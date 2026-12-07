@@ -5,6 +5,7 @@
 #include "datapump/audio_provider_timing.hpp"
 #include "datapump/background_noise.hpp"
 #include "datapump/continuous_clock.hpp"
+#include "datapump/resampler.hpp"
 #include <span>
 #include <stop_token>
 #include <functional>
@@ -20,11 +21,12 @@ std::vector<Device> devices();
 // A nonzero minimum selects the same native-rate candidate set as Options;
 // zero preserves the unrestricted bound. Callers must enforce any chosen floor.
 std::uint64_t native_roundtrip_filter_halo_samples(std::uint32_t logical_rate,
-    std::uint32_t minimum_hardware_rate=0);
+    std::uint32_t minimum_hardware_rate=0,ResamplingBand band=ResamplingBand::standard);
 // Independent endpoint floors; a local capture floor must not implicitly
 // restrict the remote transmitter's permitted hardware rates.
 std::uint64_t native_roundtrip_filter_halo_samples(std::uint32_t logical_rate,
-    std::uint32_t tx_minimum_hardware_rate,std::uint32_t rx_minimum_hardware_rate);
+    std::uint32_t tx_minimum_hardware_rate,std::uint32_t rx_minimum_hardware_rate,
+    ResamplingBand band=ResamplingBand::standard);
 // Modem callbacks and supplied/returned PCM use logical_rate. The sound card
 // may run at another supported rate; conversion is automatic and bounded.
 // usable_passband_hz describes the converter's flat passband, not a promise
@@ -241,6 +243,9 @@ struct Options {
     // Zero leaves the native provider rate uncapped. Both bounds apply before
     // opening a candidate; an already configured host rejects an invalid rate.
     std::uint32_t maximum_hardware_rate=0;
+    // The wider anti-alias filter is for locally qualified cable transports.
+    // Same-rate PCM bypasses conversion in either fixed-rate mode.
+    ResamplingBand resampling_band=ResamplingBand::standard;
 };
 // Capabilities belong to the selected audio provider, not the UI or target OS.
 bool exclusive_supported();
@@ -272,6 +277,8 @@ inline void validate_options_impl(const Options& options) {
         throw Error("maximum hardware audio rate must be zero or 64..120000000 Hz and at least the minimum");
     if(options.capture_rate_mode!=CaptureRateMode::logical && options.capture_rate_mode!=CaptureRateMode::native)
         throw Error("invalid audio capture rate mode");
+    if(options.resampling_band!=ResamplingBand::standard && options.resampling_band!=ResamplingBand::wide_audio)
+        throw Error("invalid audio resampling band");
     if(options.clock_timing)options.clock_timing->validate();
     if constexpr(CheckProvider) {
         if(options.capture_sample_map && !utc_follow_supported())

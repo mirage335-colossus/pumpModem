@@ -322,11 +322,26 @@ class FastCLI(unittest.TestCase):
         self.assertEqual(radio["waveform"], "single-carrier")
         self.assertTrue(radio["snr_preset_unmodified"])
 
-        wire = json.loads(self.run_pump("fast-info", "--profile", "wire", "--expected-snr", "62").stdout)
-        self.assertEqual(wire["snr_reference_bandwidth_hz"], 18000)
+        wire_options = ("--profile", "wire", "--expected-snr", "62")
+        wire = json.loads(self.run_pump("fast-info", *wire_options).stdout)
+        native_wire = json.loads(self.run_pump("fast-info", *wire_options, "--sample-rate", "44100").stdout)
+        self.assertEqual(wire["snr_reference_bandwidth_hz"], 17450)
+        self.assertAlmostEqual(wire["occupied_bandwidth_hz"], 17450, places=5)
+        self.assertEqual(wire["constellation"], 262144)
+        self.assertEqual(native_wire["sample_rate"], 44100)
+        self.assertTrue(native_wire["snr_preset_unmodified"])
+        for field in ("symbol_rate", "carrier_hz", "occupied_bandwidth_hz", "code_rate", "cycle_intervals"):
+            self.assertEqual(native_wire[field], wire[field])
         for spread_option in ("--delay-ms", "--doppler-hz"):
-            self.run_pump("fast-info", "--profile", "wire", "--expected-snr", "62",
-                          spread_option, "1", ok=False)
+            self.run_pump("fast-info", *wire_options, spread_option, "1", ok=False)
+        for sample_rate in ("44100", "48000"):
+            tested_wire = json.loads(self.run_pump(
+                "fast-info", "--profile", "wire", "--expected-snr", "65",
+                "--sample-rate", sample_rate).stdout)
+            self.assertEqual(tested_wire["constellation"], 1048576)
+            self.assertEqual(tested_wire["code_rate"], "8/9")
+            self.assertEqual(tested_wire["snr_reference_bandwidth_hz"], 17450)
+            self.assertAlmostEqual(tested_wire["symbol_rate"], wire["symbol_rate"])
 
         wave = self.directory / "declared-spread.wav"
         destination = self.directory / "declared-spread.txt"
@@ -397,7 +412,7 @@ class FastCLI(unittest.TestCase):
                          (4, "1/2", 1))
 
     def test_expected_snr_presets_and_overrides(self):
-        for profile, supported_snr, reference in (("wire", 25, 18000), ("acoustic", 0, 17500),
+        for profile, supported_snr, reference in (("wire", 25, 17450), ("acoustic", 0, 17500),
                                                    ("acoustic", 30, 17500), ("acoustic-short", 0, 17500),
                                                    ("acoustic-short", 30, 17500), ("ssb", 0, 2400),
                                                    ("fm", 3, 2400)):

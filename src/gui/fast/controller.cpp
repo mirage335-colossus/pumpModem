@@ -82,6 +82,9 @@ std::span<const GenerousChoice> generous_choices(fast::Channel channel) {
 std::string number(double value,int precision=1) {
     std::ostringstream out;out<<std::fixed<<std::setprecision(precision)<<value;return out.str();
 }
+std::string bandwidth_khz(double hz) {
+    return number(hz/1000.,std::fmod(hz,100.)==0.?1:2);
+}
 std::optional<std::uint64_t> parse_tape_time(std::string_view text) {
     if(text.size()<12||text.size()>16||text[4]!='-'||text[7]!='-'||text[10]!=' ')return {};
     const auto decimal=[](std::string_view value,unsigned& result) {
@@ -608,7 +611,7 @@ struct Controller::Impl {
     }
     void sync_expected_options() {
         const auto channel=settings.profile.channel;
-        const auto reference=number(fast::expected_snr_reference_band(channel).bandwidth_hz()/1000.);
+        const auto reference=bandwidth_khz(fast::expected_snr_reference_band(channel).bandwidth_hz());
         const auto tested=number(fast::default_expected_snr(channel),0);
         const auto label=[&](const std::string& name,const std::string& snr) {
             return "Auto: "+name+" "+snr+"dB SNR "+reference+"kHz bw";
@@ -1472,7 +1475,7 @@ struct Controller::Impl {
             detail+="\nBurst repair · "+std::to_string(p.burst_data_cycles)+" source cycles + "+
                 std::to_string(p.burst_parity_cycles)+" parity cycles";
             if(fast::detail::uses_long_cable_burst(p))
-                detail+=" · for encoded cable transfers over 25 MB";
+                detail+=" · full reserve over 25 MB encoded · one repair from 32 source cycles below";
         }
         if(expected_budget) {
             const auto& budget=*expected_budget;
@@ -1651,7 +1654,7 @@ struct Controller::Impl {
         if(const auto measured=loopback_signal_snr(snapshot,now)) {
             const auto age=static_cast<double>(input->samples-measured->observation_sample)/input->sample_rate;
             f(F::fast_snr).text="Last loopback signal SNR ≈ "+number(measured->db)+" dB · "+
-                number(measured->reference_bandwidth_hz/1000)+" kHz ref · "+number(age)+" s of capture ago";
+                bandwidth_khz(measured->reference_bandwidth_hz)+" kHz ref · "+number(age)+" s of capture ago";
         } else if(current_rx) {
             f(F::fast_snr).text="Input RMS "+number(20*std::log10(std::max(1e-6,static_cast<double>(input->waveform_rms))))+" dBFS";
             if(!opening.empty())f(F::fast_snr).text+=" · "+opening;

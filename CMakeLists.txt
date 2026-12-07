@@ -363,6 +363,26 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
     --seed 12467 --waveform-epoch 1796508521 --source-bytes 1048576
     --max-audio-seconds 105 --max-wall-seconds 85)
   set_tests_properties(fast_wire_generous_dense PROPERTIES LABELS fast TIMEOUT 120)
+  add_test(NAME fast_wire_generous_bulk_44100 COMMAND fast_channel_probe
+    --channel wire --wire-expected generous:40 --spread none --encryption yes --sample-rate 44100
+    --base-oscillator crystal --shift-oscillator off
+    --seed 12467 --waveform-epoch 1796574900 --source-bytes 262144
+    --max-audio-seconds 85 --max-wall-seconds 90)
+  add_test(NAME fast_wire_generous_dense_44100 COMMAND fast_channel_probe
+    --channel wire --wire-expected generous:50 --spread none --encryption yes --sample-rate 44100
+    --base-oscillator crystal --shift-oscillator off
+    --seed 7558 --waveform-epoch 1796508521 --source-bytes 262144
+    --max-audio-seconds 85 --max-wall-seconds 100)
+  set_tests_properties(fast_wire_generous_bulk_44100 fast_wire_generous_dense_44100
+    PROPERTIES LABELS fast TIMEOUT 120)
+  add_test(NAME fast_wire_dense_marker_equalization
+    COMMAND test_fast_modem --dense-wire-marker-equalization)
+  set_tests_properties(fast_wire_dense_marker_equalization PROPERTIES LABELS fast TIMEOUT 60)
+  add_test(NAME fast_wire_generous_low_snr COMMAND fast_channel_probe
+    --wire-frequency-loss --channel wire --wire-expected generous:0 --spread none --encryption yes
+    --text fox --base-oscillator crystal --shift-oscillator off --margin 1 --seed 12467
+    --waveform-epoch 1796579400 --max-audio-seconds 400 --max-wall-seconds 100)
+  set_tests_properties(fast_wire_generous_low_snr PROPERTIES LABELS fast TIMEOUT 135)
   add_test(NAME fast_ssb_narrow_ofdm_acquisition COMMAND fast_channel_probe
     --channel ssb --ssb-expected generous:20 --spread hf-best --ssb-many-ray
     --ssb-filter ripple --ssb-filter-highpass-hz 410 --ssb-filter-lowpass-hz 2520

@@ -677,8 +677,15 @@ void ReceivedFile::save(const std::filesystem::path& path,bool shellcode_mode)co
 }
 
 namespace {
-bool omit_first_cable_repairs(const Profile& p,std::uint64_t encoded_bytes) {
-    return detail::uses_long_cable_burst(p)&&encoded_bytes<=detail::cable_burst_threshold_bytes;
+unsigned final_first_group_repair_rows(const Profile& p,std::uint64_t encoded_bytes,
+                                       std::uint64_t source_rows) {
+    if(!detail::uses_long_cable_burst(p)||encoded_bytes>detail::cable_burst_threshold_bytes)
+        return p.burst_parity_cycles;
+    // A single ordinary audio dropout can erase a row. For transfers
+    // below the full interruption threshold, spend at most one repair
+    // row per 32 source rows on recovery.
+    constexpr unsigned min_source_rows=32;
+    return source_rows>=min_source_rows?1:0;
 }
 TransmitEstimate estimate_with_trailer(const Profile& p,bool encrypted,std::uint64_t bytes,
                                       std::size_t trailer_size,bool mark_tape) {
@@ -687,9 +694,12 @@ TransmitEstimate estimate_with_trailer(const Profile& p,bool encrypted,std::uint
     if(payload_bytes>xz_size_bound(attachment::source_limit(256ULL*1024*1024)))throw Error("Fast encoded source exceeds local memory budget");
     bytes+=trailer_size;
     const auto cycles=(combined_source_bootstrap(p,encrypted)?1:2)+bytes/capacity_source_bytes_per_cycle(p,encrypted);
-    const auto parity=p.burst_parity_cycles&&
-        !(cycles<=p.burst_data_cycles&&omit_first_cable_repairs(p,payload_bytes))?
-        (1+(cycles-1)/p.burst_data_cycles)*p.burst_parity_cycles:0;
+    std::uint64_t parity=0;
+    if(p.burst_parity_cycles) {
+        parity=cycles<=p.burst_data_cycles?
+            final_first_group_repair_rows(p,payload_bytes,cycles):
+            (1+(cycles-1)/p.burst_data_cycles)*p.burst_parity_cycles;
+    }
     TransmitEstimate out;out.intervals=(cycles+parity)*cycle_intervals(p);
     out.samples=transmission_samples(p,out.intervals)+end_silence_samples(p);
     if(mark_tape)out.samples+=tape_mark_samples(p);
@@ -947,15 +957,18 @@ struct StreamEncoder::Impl {
     bool next_burst_cycle() {
         if(final_cycle||burst_source_count==profile.burst_data_cycles) {
             if(!burst_source_count)return false;
-            // Only a transfer contained in the first group can omit repair.
-            // Its physical terminal leaves a locally bounded source prefix.
-            if(first_burst_group&&final_cycle&&omit_first_cable_repairs(profile,source_count)) {
+            // An early final group may send a shortened repair suffix.
+            // The receiver still uses its physical terminal and local bounds.
+            const auto repairs=first_burst_group&&final_cycle?
+                final_first_group_repair_rows(profile,source_count,burst_source_count):
+                profile.burst_parity_cycles;
+            if(!repairs) {
                 cleanse_rows(burst_repair);
                 burst_source_count=0;
                 return false;
             }
             emit_burst_row(burst_repair[burst_repair_offset],burst_repair_offset+1);
-            if(++burst_repair_offset==burst_repair.size()) {
+            if(++burst_repair_offset==repairs) {
                 cleanse_rows(burst_repair);
                 burst_source_count=0;
                 burst_repair_offset=0;

@@ -75,6 +75,13 @@ template<class F> void rejects(F f,std::source_location where=std::source_locati
     bool rejected=false;try {f();}catch(const Error&){rejected=true;}
     if(!rejected)throw std::runtime_error("invalid preset/rate accepted at line "+std::to_string(where.line()));
 }
+void check_wire_sample_rates(const Profile& p) {
+    auto local=p;
+    local.sample_rate=44100;
+    validate(local);
+    require(p.sample_rate==48000&&profile_id(local)==profile_id(p),
+        "Cable peers with different PCM sample rates chose different waveform identities");
+}
 void check_generous_preamble(const Profile& p) {
     auto base=p;
     base.generous_preamble=false;
@@ -98,7 +105,7 @@ void check_generous_presets() {
         bool acoustic;
     };
     constexpr std::array references{
-        Reference{Channel::wire,62.,18000.,false},
+        Reference{Channel::wire,65.,17450.,false},
         Reference{Channel::ssb,62.,2400.,false},
         Reference{Channel::fm,62.,2400.,false},
         Reference{Channel::acoustic,25.,17500.,true},
@@ -195,20 +202,22 @@ void check_generous_presets() {
             const auto cable=resolve_generous_snr_preset(tested,40.,0,clean);
             const auto& fast=high.profile;
             const auto rate=estimate_transmission(fast,true,50'000'000).source_bps;
-            require(fast.constellation==65536&&fast.code_rate==CodeRate::six_sevenths&&
+            require(fast.constellation==65536&&fast.code_rate==CodeRate::five_sixths&&
                 !fast.acoustic_ofdm&&fast.extended_line_blocks&&fast.burst_data_cycles==255&&
                 fast.marker_spacing_intervals==dense_cable_marker_spacing&&
                 fast.burst_parity_cycles>=3&&high.generous->bandwidth_loss_percent==0.&&
-                rate>215'000.&&rate<high.generous->capacity_bps,
+                rate>210'000.&&rate<high.generous->capacity_bps,
                 "50 dB cable did not select the qualified dense single-carrier waveform");
             require(cable.profile.extended_line_blocks&&!cable.profile.acoustic_ofdm&&
-                cable.profile.constellation==4096&&cable.profile.code_rate==CodeRate::nine_tenths&&
+                cable.profile.constellation==4096&&cable.profile.code_rate==CodeRate::eight_ninths&&
                 cable.profile.marker_spacing_intervals==dense_cable_marker_spacing&&
                 cable.profile.burst_data_cycles==255&&cable.profile.burst_parity_cycles>=2&&
                 cable.generous->bandwidth_loss_percent==0.,
                 "40 dB cable failed to select the qualified bulk geometry with its physical reserves");
             require(estimate_transmission(cable.profile,true,50'000'000).source_bps>170'000.,
                 "40 dB cable dropped below the qualified sustained file-rate range");
+            check_wire_sample_rates(fast);
+            check_wire_sample_rates(cable.profile);
         }
         rejects([&]{resolve_generous_snr_preset(generous,tested.expected_snr_db,0,clean);});
     }
@@ -662,9 +671,18 @@ void check_generous_fsk_presets() {
 
     const auto cable=resolve_snr_preset(Channel::wire,36.,clean);
     rejects([&]{resolve_snr_preset(Channel::wire,36.,clean,OfdmPolicy::disabled);});
-    const auto cable_auto=resolve_generous_snr_preset(cable,0.,0,clean);
-    require(cable_auto.profile.modulation==ModulationFamily::qam&&cable_auto.profile.acoustic_ofdm,
-        "FSK displaced the already admitted lower Expected cable OFDM waveform");
+    const auto tested_cable=resolve_snr_preset(Channel::wire,default_expected_snr(Channel::wire),clean);
+    const auto cable_auto=resolve_generous_snr_preset(tested_cable,0.,1,clean);
+    require(cable_auto.profile.modulation==ModulationFamily::qam&&cable_auto.profile.acoustic_ofdm&&
+            cable_auto.profile.constellation==4&&cable_auto.profile.code_rate==CodeRate::half&&
+            cable_auto.generous&&cable_auto.generous->declared_snr_db==0.&&cable_auto.generous->lost_carriers>0,
+        "The named 0 dB cable declaration lost its narrow half-rate OFDM waveform");
+    auto narrow_cable_ofdm=cable_auto.profile;
+    narrow_cable_ofdm.ofdm_low_hz=6000.;
+    narrow_cable_ofdm.ofdm_high_hz=6900.;
+    validate(narrow_cable_ofdm);
+    narrow_cable_ofdm.ofdm_high_hz=6700.;
+    rejects([&]{validate(narrow_cable_ofdm);});
     const auto cable_single=resolve_generous_snr_preset(cable,0.,0,clean,OfdmPolicy::disabled);
     require(!cable_single.profile.acoustic_ofdm&&uses_compact_cabled_qam(cable_single.profile),
         "The Tested OFDM reference overrode Force Disable in Generous");
@@ -858,7 +876,7 @@ int main() {try {
         const auto nominal=channel==Channel::wire?65.:channel==Channel::acoustic?13.:20.;
         const auto top=channel==Channel::ssb?62.:channel==Channel::acoustic?30.:nominal;
         const auto bottom=nominal-40.;
-        require(default_expected_snr(channel)==(channel==Channel::wire||channel==Channel::ssb?62.:channel==Channel::acoustic?25.:20.),
+        require(default_expected_snr(channel)==(channel==Channel::wire?65.:channel==Channel::ssb?62.:channel==Channel::acoustic?25.:20.),
             "Default expected SNR changed");
         require(std::find(options.begin(),options.end(),default_expected_snr(channel))!=options.end(),
             "Default expected SNR missing from options");
@@ -1140,40 +1158,63 @@ int main() {try {
     require(clean_wire.channel==Channel::wire&&clean_wire.acoustic_ofdm&&
             clean_wire.constellation==64&&clean_wire.code_rate==CodeRate::eight_ninths&&
             clean_wire.interleave_depth==8&&clean_wire.ofdm_fft_size==32768&&
-            clean_wire.ofdm_receiver_memory_samples==4096,
-        "Clean cable 36 dB Auto lost its tested OFDM geometry");
+            clean_wire.ofdm_receiver_memory_samples==4096&&
+            clean_wire.ofdm_low_hz==350.&&clean_wire.ofdm_high_hz==17800.,
+        "Clean cable 36 dB Auto lost its tested OFDM geometry or common passband");
     require(profile_id(clean_wire)!=profile_id(matching_acoustic),
         "Cable OFDM did not bind its channel identity");
     matching_acoustic.channel=Channel::wire;matching_acoustic.constellation=64;
+    matching_acoustic.ofdm_low_hz=clean_wire.ofdm_low_hz;
+    matching_acoustic.ofdm_high_hz=clean_wire.ofdm_high_hz;
     require(profile_id(clean_wire)==profile_id(matching_acoustic),
-        "Cable OFDM geometry differs from the measured acoustic waveform");
+        "Cable OFDM geometry differs from the measured acoustic waveform beyond the channel settings");
     validate_receiver_assumptions(clean_wire,clean);
     rejects([&]{resolve_snr_preset(Channel::wire,36.,clean,OfdmPolicy::disabled);});
     const auto wire_single_options=expected_snr_options(Channel::wire,OfdmPolicy::disabled);
     require(std::ranges::find(wire_single_options,36.)==wire_single_options.end(),
         "Unqualified cable single-carrier 36 dB remains an Auto option");
+    constexpr unsigned tested_wire_order=1048576;
     for(const auto snr:expected_snr_options(Channel::wire)) {
         const auto selected=resolve_snr_preset(Channel::wire,snr,clean).profile;
-        require(snr>=62.?(!selected.acoustic_ofdm&&selected.constellation==65536):
+        const auto dense_order=snr>=65.?tested_wire_order:262144U;
+        require(snr>=62.?(!selected.acoustic_ofdm&&selected.constellation==dense_order):
                           (selected.acoustic_ofdm&&selected.constellation==64),
             "Clean cable SNR choice lost its qualified constellation");
     }
     for(const auto snr:expected_snr_options(Channel::wire,OfdmPolicy::disabled)) {
         const auto selected=resolve_snr_preset(Channel::wire,snr,clean,OfdmPolicy::disabled).profile;
-        require(!selected.acoustic_ofdm&&selected.constellation<=(snr>=62.?65536U:4096U)&&
+        require(!selected.acoustic_ofdm&&selected.constellation<=(snr>=62.?tested_wire_order:4096U)&&
                 code_rate_value(selected.code_rate)<=code_rate_value(CodeRate::eight_ninths),
             "Cable Force Disable escaped the qualified single-carrier range");
     }
+    const auto calibrated_wire=resolve_snr_preset(Channel::wire,62.,clean).profile;
+    require(!calibrated_wire.acoustic_ofdm&&calibrated_wire.constellation==262144&&
+            calibrated_wire.amplitude==.126,
+        "Explicit 62 dB cable operation lost its calibrated waveform");
     auto wire_wider_clock=clean;wire_wider_clock.baseband_ppm=101.;
     rejects([&]{resolve_snr_preset(Channel::wire,36.,wire_wider_clock);});
     auto wire_rf=clean;wire_rf.shift_hz=1.;
     rejects([&]{resolve_snr_preset(Channel::wire,36.,wire_rf);});
     const auto new_wire=resolve_snr_preset(Channel::wire,default_expected_snr(Channel::wire),clean);
-    require(!new_wire.profile.acoustic_ofdm&&new_wire.profile.constellation==65536&&
-            new_wire.profile.interleave_depth==16&&new_wire.profile.amplitude==.126&&
+    require(!new_wire.profile.acoustic_ofdm&&new_wire.profile.constellation==tested_wire_order&&
+            new_wire.profile.interleave_depth==16&&new_wire.profile.amplitude==.20&&
             new_wire.profile.marker_spacing_intervals==dense_cable_marker_spacing&&
-            std::abs(occupied_bandwidth_hz(new_wire.profile)-18000.)<1e-6,
-        "Tested cable lost the measured single-carrier geometry or 18 kHz passband");
+            std::abs(occupied_lower_hz(new_wire.profile)-350.)<1e-6&&
+            std::abs(occupied_upper_hz(new_wire.profile)-17800.)<1e-6,
+        "Tested cable lost its common single-carrier geometry or 17.45 kHz passband");
+    check_wire_sample_rates(new_wire.profile);
+    require(estimate_transmission(new_wire.profile,true,50'000'000).source_bps>275'000.,
+        "Tested cable dropped below its qualified bulk transfer rate");
+    auto manual_wide_wire=new_wire.profile;
+    manual_wide_wire.carrier_hz=9950.;
+    manual_wide_wire.symbol_rate=19300./(1.+manual_wide_wire.rolloff);
+    validate(manual_wide_wire);
+    check_wire_sample_rates(manual_wide_wire);
+    auto ordinary_wire=profile(Channel::wire);
+    ordinary_wire.sample_rate=44100;
+    ordinary_wire.carrier_hz=manual_wide_wire.carrier_hz;
+    ordinary_wire.symbol_rate=manual_wide_wire.symbol_rate;
+    rejects([&]{validate(ordinary_wire);});
     auto wire_fade=clean;wire_fade.delay_ms=.5;
     auto wire_doppler=clean;wire_doppler.doppler_hz=.5;
     auto wire_fsk=profile(Channel::wire);

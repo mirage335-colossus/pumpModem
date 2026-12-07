@@ -239,7 +239,7 @@ WireFixture wire_fixture(const Profile& profile,const SimulationSettings& settin
     return fixture;
 }
 void receive_wire_fixture(const Profile& profile,const WireFixture& fixture,std::size_t chunk,
-                          bool feedback,bool interrupted=false) {
+                          bool feedback,bool interrupted=false,std::size_t expected_ldpc_frames=8) {
     static std::size_t next_call=0;
     const auto call=++next_call;
     try {
@@ -264,7 +264,7 @@ void receive_wire_fixture(const Profile& profile,const WireFixture& fixture,std:
     };
     push_to(std::min(fixture.pcm.size(),fixture.quiet_start+profile.sample_rate/4));
     require(receiver.progress().acquired&&receiver.progress().physical_complete&&!decoder.result(),
-            "wire feedback did not verify the terminal within its bounded channel drain");
+            "wire receiver did not verify the terminal within its bounded channel drain");
     const auto workspace=receiver.workspace_bytes();
     receiver.finish();
     decoder.finish(receiver.progress().physical_complete);
@@ -272,9 +272,11 @@ void receive_wire_fixture(const Profile& profile,const WireFixture& fixture,std:
     const auto file=decoder.result();
     require(receiver.backend_name()==(feedback?"wire-decision-feedback":"standard-fast"),
             "wire training selected the wrong equalizer");
+    if(state.ldpc_failed_frames)std::cerr<<"wire LDPC failed frames="<<state.ldpc_failed_frames
+                                         <<'/'<<state.ldpc_frames<<'\n';
     require(state.complete&&file&&!file->is_attachment()&&std::ranges::equal(file->bytes(),wire_text),
             "wire impairment fixture did not recover exact fox text");
-    require(state.intervals==fixture.intervals&&state.ldpc_frames==8&&state.ldpc_failed_frames==0,
+    require(state.intervals==fixture.intervals&&state.ldpc_frames==expected_ldpc_frames&&state.ldpc_failed_frames==0,
             "wire impairment fixture changed fixed geometry or lost coding frames");
     require(workspace>0&&workspace<std::numeric_limits<std::size_t>::max()&&
         receiver.workspace_bytes()==workspace,"wire workspace accounting or EOF retention changed");
@@ -290,6 +292,35 @@ void receive_wire_fixture(const Profile& profile,const WireFixture& fixture,std:
             <<" interrupted="<<interrupted<<" input_samples="<<fixture.pcm.size()<<'\n';
         throw;
     }
+}
+void dense_wire_marker_equalization() {
+    SimulationSettings settings;
+    settings.seed=12467;
+    settings.baseband_ppm=100.;
+    auto profile=resolve_snr_preset(Channel::wire,62.).profile;
+    profile.sample_rate=44100;
+    profile.constellation=65536;
+    profile.code_rate=CodeRate::five_sixths;
+    auto fixture=wire_fixture(profile,settings,true);
+
+    // A linear-phase low-pass shoulder acts on PCM before receiver noise.
+    // The opening can equalize it, but each short raw DATA marker then sees
+    // residual ISI and has a different apparent gain from the equalized data.
+    // Its amplitude response is 1 - .28 sin^4(pi f / sample_rate).
+    constexpr std::array taps{-.0175F,.07F,.895F,.07F,-.0175F};
+    std::array<float,taps.size()> history{};
+    // 50 dB Expected with the 4 dB noise reserve and 51 dB error allowance.
+    const auto noise_ratio=std::pow(10.,-46./10)+std::pow(10.,-51./10);
+    const auto sigma=profile.amplitude*std::sqrt(.25*profile.sample_rate*noise_ratio/
+                                                occupied_bandwidth_hz(profile));
+    std::mt19937 rng(0x4f2bc803u);
+    std::normal_distribution<float> noise(0.,static_cast<float>(sigma));
+    for(auto& sample:fixture.pcm) {
+        std::shift_right(history.begin(),history.end(),1);
+        history.front()=sample;
+        sample=std::inner_product(taps.begin(),taps.end(),history.begin(),0.F)+noise(rng);
+    }
+    receive_wire_fixture(profile,fixture,4093,false,false,32);
 }
 void wire_feedback_nonrepeating_opening() {
     auto p=capacity_profile(Channel::wire);
@@ -389,9 +420,10 @@ std::vector<float> offset_sample_clock(std::span<const float> input,std::uint32_
 }
 
 void terminal_marker_controls(bool dense_wire=false) {
-    const auto p=dense_wire?resolve_snr_preset(Channel::wire,62.).profile:profile(Channel::ssb);
-    if(dense_wire)require(!p.acoustic_ofdm&&p.constellation==65'536,
-        "Tested cable must exercise dense single-carrier 65,536-QAM");
+    const auto p=dense_wire?resolve_snr_preset(Channel::wire,default_expected_snr(Channel::wire)).profile:
+        profile(Channel::ssb);
+    if(dense_wire)require(!p.acoustic_ofdm&&p.constellation==1'048'576,
+        "Tested cable must exercise dense single-carrier 1,048,576-QAM");
     const auto input=data(dense_wire?32:1);
     const auto complete_wave=transmit(p,input,257);
     const auto terminal_start=static_cast<std::size_t>(std::floor(
@@ -498,7 +530,7 @@ void terminal_marker_controls(bool dense_wire=false) {
     double power=0.;
     for(auto sample:std::span(foreign_pcm).subspan(data_tick(0),data_tick(2)-data_tick(0)))power+=double(sample)*sample;
     power/=data_tick(2)-data_tick(0);
-    const auto snr_db=dense_wire?62.:28.;
+    const auto snr_db=dense_wire?default_expected_snr(Channel::wire):28.;
     const auto sigma=std::sqrt(power*p.sample_rate/(2.*occupied_bandwidth_hz(p)*std::pow(10.,snr_db/10)));
     std::mt19937 foreign_random(774882);
     std::normal_distribution<float> foreign_noise(0.,static_cast<float>(sigma));
@@ -683,6 +715,10 @@ int main(int argc,char** argv) {try {
     }
     if(argc==2&&std::string_view(argv[1])=="--wire-impairments") {
         wire_impairments();
+        return 0;
+    }
+    if(argc==2&&std::string_view(argv[1])=="--dense-wire-marker-equalization") {
+        dense_wire_marker_equalization();
         return 0;
     }
     terminal_marker_controls();

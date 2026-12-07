@@ -18,9 +18,10 @@ std::uint32_t intermediate_rate(std::uint32_t input, std::uint32_t output) {
     while(static_cast<std::uint64_t>(rate)*4<input)rate*=4;
     return rate;
 }
-std::size_t filter_radius(std::uint32_t input, std::uint32_t output) {
+std::size_t filter_radius(std::uint32_t input, std::uint32_t output, ResamplingBand band) {
     const double ratio=std::min(1.,static_cast<double>(output)/input);
-    return static_cast<std::size_t>(std::ceil(48/ratio));
+    const auto radius=band==ResamplingBand::wide_audio?96:48;
+    return static_cast<std::size_t>(std::ceil(radius/ratio));
 }
 // The response certificate does not rely on a platform libm error claim.
 // Its angles have magnitude <= pi. The 48-term exponential Taylor remainder
@@ -40,24 +41,27 @@ double response_upper(ResponseReal value) {
     return std::nextafter(static_cast<double>(value),std::numeric_limits<double>::infinity());
 }
 }
-Resampler::Resampler(std::uint32_t input_rate,std::uint32_t output_rate,bool adjustable)
-    :input_rate_(input_rate),output_rate_(output_rate),adjustable_(adjustable),capture_nominal_unshifted_(!adjustable) {
+Resampler::Resampler(std::uint32_t input_rate,std::uint32_t output_rate,bool adjustable,ResamplingBand band)
+    :input_rate_(input_rate),output_rate_(output_rate),band_(band),adjustable_(adjustable),capture_nominal_unshifted_(!adjustable) {
     validate_rates(input_rate,output_rate);
     if(input_rate==output_rate && !adjustable_)return;
     const auto intermediate=intermediate_rate(input_rate,output_rate);
     if(intermediate!=output_rate) {
-        first_stage_=std::make_unique<Resampler>(input_rate,intermediate);
-        last_stage_=std::make_unique<Resampler>(intermediate,output_rate,adjustable_);
+        first_stage_=std::make_unique<Resampler>(input_rate,intermediate,false,band);
+        last_stage_=std::make_unique<Resampler>(intermediate,output_rate,adjustable_,band);
         intermediate_.resize(256);
         return;
     }
     const double ratio=std::min(1.,static_cast<double>(output_rate)/input_rate);
-    radius_=filter_radius(input_rate,output_rate);
+    radius_=filter_radius(input_rate,output_rate,band);
     taps_=radius_*2+1;
     ring_.resize(taps_+2);
     coefficients_.resize((phases+1)*taps_);
     constexpr double pi=std::numbers::pi;
-    const double cutoff=.46*ratio;
+    // Move the transition toward Nyquist with longer filter support.
+    // At 44.1 kHz the declared band ends at 19.845 kHz, below the
+    // transition, with anti-alias rejection above 22.05 kHz.
+    const double cutoff=(band==ResamplingBand::wide_audio?.475:.46)*ratio;
     for(unsigned phase=0;phase<=phases;++phase) {
         const double fraction=static_cast<double>(phase)/phases;
         double sum=0;
@@ -73,26 +77,27 @@ Resampler::Resampler(std::uint32_t input_rate,std::uint32_t output_rate,bool adj
             coefficients_[phase*taps_+tap]=static_cast<float>(coefficients_[phase*taps_+tap]/sum);
     }
 }
-double Resampler::source_support_seconds(std::uint32_t input, std::uint32_t output, bool adjustable) {
+double Resampler::source_support_seconds(std::uint32_t input, std::uint32_t output, bool adjustable,
+    ResamplingBand band) {
     validate_rates(input,output);
     if(input==output && !adjustable)return 0;
     const auto intermediate=intermediate_rate(input,output);
     if(intermediate!=output)
-        return source_support_seconds(input,intermediate,false)+source_support_seconds(intermediate,output,adjustable);
+        return source_support_seconds(input,intermediate,false,band)+source_support_seconds(intermediate,output,adjustable,band);
     // The integer index can be one sample earlier than the fractional time.
-    return static_cast<double>(filter_radius(input,output)+1)/input;
+    return static_cast<double>(filter_radius(input,output,band)+1)/input;
 }
 std::uint64_t native_roundtrip_filter_halo_samples(std::uint32_t logical_rate,
-    std::uint32_t minimum_hardware_rate) {
-    return native_roundtrip_filter_halo_samples(logical_rate,minimum_hardware_rate,minimum_hardware_rate);
+    std::uint32_t minimum_hardware_rate,ResamplingBand band) {
+    return native_roundtrip_filter_halo_samples(logical_rate,minimum_hardware_rate,minimum_hardware_rate,band);
 }
 std::uint64_t native_roundtrip_filter_halo_samples(std::uint32_t logical_rate,
-    std::uint32_t tx_minimum_hardware_rate,std::uint32_t rx_minimum_hardware_rate) {
+    std::uint32_t tx_minimum_hardware_rate,std::uint32_t rx_minimum_hardware_rate,ResamplingBand band) {
     double playback=0, capture=0;
     for(const auto hardware:detail::rate_candidates(logical_rate,tx_minimum_hardware_rate))
-        playback=std::max(playback,Resampler::source_support_seconds(logical_rate,hardware,true));
+        playback=std::max(playback,Resampler::source_support_seconds(logical_rate,hardware,true,band));
     for(const auto hardware:detail::rate_candidates(logical_rate,rx_minimum_hardware_rate))
-        capture=std::max(capture,Resampler::source_support_seconds(hardware,logical_rate,true));
+        capture=std::max(capture,Resampler::source_support_seconds(hardware,logical_rate,true,band));
     // Both corrected sample clocks can stretch the support relative to the
     // logical calendar. Device and analog response are outside this bound.
     const auto minimum_scale=1-Resampler::maximum_rate_correction;
@@ -182,7 +187,8 @@ Resampler::Progress Resampler::process_stages(std::span<const float> input,std::
     return progress;
 }
 double Resampler::passband_hz() const noexcept {
-    return (input_rate_==output_rate_ && !adjustable_?.5:.42)*std::min(input_rate_,output_rate_);
+    const auto fraction=band_==ResamplingBand::wide_audio?.45:.42;
+    return (input_rate_==output_rate_ && !adjustable_?.5:fraction)*std::min(input_rate_,output_rate_);
 }
 Resampler::ResponseBound Resampler::response_bound(double low_hz,double high_hz,double target_grid_step_hz) const {
     ResponseBound result;
@@ -222,7 +228,7 @@ Resampler::ResponseBound Resampler::response_bound_grid(double low_hz,double hig
     ResponseBound result;
     const auto width=static_cast<ResponseReal>(high_hz)-low_hz;
     const auto points=segments+1;
-    result.support_seconds=source_support_seconds(input_rate_,output_rate_,adjustable_);
+    result.support_seconds=source_support_seconds(input_rate_,output_rate_,adjustable_,band_);
     if(first_stage_) {
         const auto first=first_stage_->response_bound_grid(low_hz,high_hz,segments);
         const auto last=last_stage_->response_bound_grid(low_hz,high_hz,segments);
@@ -292,7 +298,7 @@ Resampler::ResponseBound Resampler::response_bound_grid(double low_hz,double hig
     // exceeds those operation/error propagation counts, including the dot
     // product and moment sums (taps=2*radius+1). eps is twice unit roundoff.
     // This allowance is deliberately larger than the derived first-order bound;
-    // the largest admitted radius is 192, keeping the higher-order factor <2
+    // the largest admitted radius is 384, keeping the higher-order factor <2
     // on every supported double-or-better long-double implementation.
     const auto numeric_error=65536*eps*(4*static_cast<ResponseReal>(radius_)+4*phases+256)*(gain+1)+1e-30L;
     const auto kernel_gain=gain+blend_error+numeric_error;
@@ -395,6 +401,7 @@ void Resampler::set_output_transform(std::function<float(float,long double,std::
 }
 CaptureTransportRecipe Resampler::capture_transport()const noexcept {
     if(!capture_nominal_unshifted_ || adjustable_ || output_gain_ || output_transform_ ||
+       (band_!=ResamplingBand::standard && input_rate_!=output_rate_) ||
        (first_stage_&&first_stage_->capture_transport().kind!=CaptureTransportKind::fixed_nominal_audio) ||
        (last_stage_&&last_stage_->capture_transport().kind!=CaptureTransportKind::fixed_nominal_audio))return {};
     return {CaptureTransportKind::fixed_nominal_audio,input_rate_,output_rate_,0,0};

@@ -21,6 +21,12 @@ inline bool uses_dense_cable_qam(const Profile& p) noexcept {
         p.extended_line_blocks&&p.ldpc_frame_bits==64800&&p.constellation>=4096;
 }
 
+inline double minimum_single_carrier_samples_per_symbol(const Profile& p) noexcept {
+    // Allow explicit wider dense cable geometry at 44.1 kHz. Other
+    // single-carrier receivers keep their established interpolation guard.
+    return uses_dense_cable_qam(p)?2.32:2.49;
+}
+
 inline constexpr std::size_t dense_cable_pilot_symbols=8;
 inline constexpr std::size_t dense_cable_pilot_interval_count=4;
 static_assert(dense_cable_marker_spacing%dense_cable_pilot_interval_count==0);

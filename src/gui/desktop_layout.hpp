@@ -157,8 +157,13 @@ struct DesktopLayout {
             fast_assumption_x+=column_width+fast_assumption_gap;
         }
         out[Slot::fast_device]={margin,height-80,fast_wide_column,field_height};
-        out[Slot::fast_profile]={margin+fast_wide_column+fast_gap,height-80,fast_wide_column,field_height};
-        out[Slot::fast_expected_snr]={margin+2*(fast_wide_column+fast_gap),height-80,fast_width-2*(fast_wide_column+fast_gap),field_height};
+        // Leave room for the longest Expected SNR label beside the menu arrow.
+        constexpr int expected_label_allowance=8;
+        const int fast_profile_x=margin+fast_wide_column+fast_gap;
+        const int fast_profile_width=fast_wide_column-expected_label_allowance;
+        const int fast_expected_x=fast_profile_x+fast_profile_width+fast_gap;
+        out[Slot::fast_profile]={fast_profile_x,height-80,fast_profile_width,field_height};
+        out[Slot::fast_expected_snr]={fast_expected_x,height-80,width-margin-fast_expected_x,field_height};
         out[Slot::fast_mono]={margin,height-32,156,field_height};
         out[Slot::fast_diagnostics]={margin+174,height-31,volume_x-audio_gap-margin-174,26};
         out[Slot::fast_volume]={volume_x,height-31,volume_width,field_height};

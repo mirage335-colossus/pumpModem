@@ -335,7 +335,9 @@ High-rate cable can configure up to 255 source cycles per group. This
 amortizes the interruption reserve and lets about 25 MB of encoded data
 fit in a single group. When a transfer finishes in its first group and the
 transmitter counts at most 25,000,000 encoded source bytes before signatures
-or private authentication, it sends the physical terminal after DATA. Larger
+or private authentication, it sends one repair row before the terminal
+if there are at least 32 source rows. Smaller transfers send the terminal
+after DATA. Larger
 transfers send the configured repair suffix, including for the first and
 last groups. The receiver still follows the fixed local row schedule and
 processes a shortened group only after verified physical completion. Source

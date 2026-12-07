@@ -206,15 +206,19 @@ LoopbackBudget loopback_budget(const Profile& p,const SimulationSettings& effect
     if(source_samples<quiet)throw Error("Invalid local Fast source estimate");
     // Match the native channel's finite support, without rendering samples.
     // The estimate includes the nominal drain. Scale only its waveform.
+    const auto resampling_band=detail::wire_resampling_band(effective_profile);
+    const auto minimum_audio_rate=resampling_band==audio::ResamplingBand::wide_audio?
+        detail::wide_cable_minimum_audio_rate:0U;
     const auto padding=effects.baseband_ppm>0.?
-        std::ceil(audio::Resampler::source_support_seconds(effective_profile.sample_rate,effective_profile.sample_rate,true)*effective_profile.sample_rate)+1.:0.;
+        std::ceil(audio::Resampler::source_support_seconds(effective_profile.sample_rate,
+            effective_profile.sample_rate,true,resampling_band)*effective_profile.sample_rate)+1.:0.;
     const auto channel_tail=(effects.delay_ms>0.?std::ceil(requested.delay_ms*.001L*effective_profile.sample_rate)+3.:0.)+
         selective_tail;
     const auto waveform=std::ceil((source_samples-quiet+padding)/(1.-clock));
     // Keep the minimum transport drain for a valid terminal. Fallback uses
     // remaining capacity up to the existing deadline and audio hard limit.
     const auto source_and_transport=waveform+channel_tail+quiet+preroll+5ULL*effective_profile.sample_rate+
-        audio::native_roundtrip_filter_halo_samples(effective_profile.sample_rate);
+        audio::native_roundtrip_filter_halo_samples(effective_profile.sample_rate,minimum_audio_rate,resampling_band);
     if(!std::isfinite(source_and_transport)||source_and_transport+2ULL*effective_profile.sample_rate>hard_limit)
         too_long();
     const auto samples=std::min<long double>(hard_limit,
@@ -331,6 +335,9 @@ struct Session::Impl {
                 audio::Options options;
                 options.transmit_gain=s.transmit_gain;
                 options.exclusive=s.exclusive;
+                options.resampling_band=detail::wire_resampling_band(s.profile);
+                if(options.resampling_band==audio::ResamplingBand::wide_audio)
+                    options.minimum_hardware_rate=detail::wide_cable_minimum_audio_rate;
                 const bool native=s.profile.modulation==ModulationFamily::fsk;
                 if(native) {
                     options.minimum_hardware_rate=fsk_audio_rate_floor(s.profile);
@@ -782,6 +789,9 @@ struct Session::Impl {
         audio::Options audio_options;
         audio_options.transmit_gain=s.transmit_gain;
         audio_options.exclusive=s.exclusive;
+        audio_options.resampling_band=detail::wire_resampling_band(s.profile);
+        if(audio_options.resampling_band==audio::ResamplingBand::wide_audio)
+            audio_options.minimum_hardware_rate=detail::wide_cable_minimum_audio_rate;
         if(s.profile.modulation==ModulationFamily::fsk)
             audio_options.minimum_hardware_rate=fsk_audio_rate_floor(s.profile);
         audio::playback(s.profile.sample_rate,s.device,[&](std::span<float> output) {

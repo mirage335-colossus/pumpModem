@@ -1813,6 +1813,413 @@ receipts until subsequent cable qualification replaces them.
 [Session, GUI loopback and CLI](../local-evidence/fast-cable-near-limit/session-tests.log) ·
 [Unchanged acoustic baseline](../local-evidence/fast-cable-near-limit/baseline-ofdm/baseline-build-run-final.log).
 
+## Fast Audio cable 19.3 kHz bandwidth experiment
+
+The wider candidate occupied 300–19,600 Hz at 18,921.57
+symbols/s with 2% root-raised-cosine rolloff. The shape and center matched
+across local clocks. A 44.1 kHz clock gives 2.331 samples per symbol. The
+minimum samples-per-symbol check is 2.32 for dense cable and remains 2.49
+for the other single-carrier geometries. Both use the existing 0.45 local
+sample-rate upper-edge guard. The candidate used a 61 dB Tested reference
+in the 19.3 kHz band.
+
+The local ALC257 route was measured via the native PCM API in Left mono at
+the usual mixer settings. The swept response at 19.6 kHz was 0.017 dB below
+18 kHz with a native 48 kHz clock. At a direct ALSA native 44.1 kHz it was
+0.86 dB below 18 kHz. A third test requested 44.1 kHz on the shared server.
+The stream accepted 44.1 kHz while the ADC and DAC ran at 48 kHz, and the
+19.6 kHz tone was about 29 dB below the middle of the passband. The captured
+44.1 kHz PCM in the direct test was confirmed by the driver hardware format.
+
+At nominal modem RMS, a multitone extending to the 19.6 kHz edge had a
+61.76 dB ratio to idle in-band noise in the 48 kHz path and 57.64 dB in
+the direct 44.1 kHz path. These were single captures and give a route-specific
+reference. Representative converter specifications also vary. The PCM2902C
+44.1 kHz DAC guarantees its tight passband through 19.6245 kHz. The CS4272
+offers selectable DAC filter modes with published normalized edges that
+scale to about 18.39 and 20.02 kHz at 44.1 kHz. Class D output stages can add load-dependent filter
+response and nonlinear residue. The supported PCM rate alone cannot qualify
+those analog or server paths.
+[Local swept response](../local-evidence/fast-cable-wider/response-48000.tsv) ·
+[Direct 44.1 kHz swept response](../local-evidence/fast-cable-wider/response-44100-hw.tsv) ·
+[Shared server swept response](../local-evidence/fast-cable-wider/response-44100.tsv) ·
+[TI PCM2902C](https://www.ti.com/lit/ds/symlink/pcm2902c.pdf#page=5) ·
+[Cirrus CS4272](https://statics.cirrus.com/pubs/proDatasheet/CS4272_F1.pdf#page=13) ·
+[Class D LC filter measurement](https://pure.tudelft.nl/ws/portalfiles/portal/117736597/A_121.5_dB_THD_Class_D_Audio_Amplifier_With_49_dB_LC_Filter_Nonlinearity_Suppression.pdf).
+
+The standard software converter's flat passband ends at 18.522 kHz when
+either endpoint is 44.1 kHz. Fast cable QAM above that edge selects a longer
+filter for the wide route, including the simulation's sample-clock correction.
+Its reported mixed-rate passband extends to 19.845 kHz. At 44.1↔48 kHz,
+virtual native ALSA and WinMM tests measured worst sample errors of
+0.0000853 on playback and 0.000110 on capture for a 0.5-peak, 19.8 kHz tone
+including PCM conversion. The operating receiver does not use a new frame
+epoch or reconstruct waveform labels from transport metadata.
+[ALSA mixed-rate test](../local-evidence/fast-cable-wider/converter/wide-alsa.txt) ·
+[WinMM mixed-rate test](../local-evidence/fast-cable-wider/converter/wide-windows.txt).
+
+For a fixed received signal power and flat noise density, integrating 19.3
+instead of 18 kHz lowers the reported SNR by 0.303 dB. Both clock signs at
+44.1 kHz recovered 128 KiB at the new design SNRs, with all 48 LDPC frames
+per test exact. The 40 dB code still passed both clocks with another 0.303 dB
+of noise. The corresponding 50 dB cases lost one and eight LDPC frames
+despite verified terminals. Wider configurations around 20 kHz were less
+robust in exploratory native tests. The 40 and 50 dB experiment values
+refer to the wider band. The
+4 dB ambient and 51 dB residual allowances and zero high-SNR frequency loss
+reserve remain part of the Generous calculation.
+[Clock and noise controls](../local-evidence/wider-cable-native/integrated-44k-fixed-vs-declared.jsonl).
+
+| Expected | QAM and LDPC | 5 MB estimate | 25 MB estimate | 50 MB goodput estimate | Margin-adjusted Shannon bound |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 40 dB | 4096, 9/10 | 4 min 07 s | 17 min 42 s | 190.55 kbit/s | 229.95 kbit/s |
+| 50 dB | 65,536, 6/7 | 3 min 21 s | 14 min 04 s | 239.77 kbit/s | 287.27 kbit/s |
+
+Native estimates include startup and applicable repair airtime for these
+encoded sizes. They correspond to approximately 83% of the adjusted bounds
+and 74–75% of the unadjusted Gaussian limits. For the 40 dB 4096-QAM alphabet,
+even a bit-metric rate of 11.348 bits/symbol gives 214.7 kbit/s before
+pilots, framing and startup. The 15-minute target needs 222.22 kbit/s.
+[Native timing](../local-evidence/fast-cable-wider/native-airtimes.tsv) ·
+[Bit-metric achievable rates](https://arxiv.org/abs/1709.10393).
+
+The 40 and 50 dB candidates passed authenticated 262,144-byte physical trials
+on both the 48 kHz shared path and the direct 44.1 kHz hardware path. The 50 dB
+candidate also passed a four-megabyte 44.1 kHz design-noise simulation. The
+wide candidate was set aside for automatic use after measuring the hidden
+rate conversion. Existing manual waveform controls can still specify it for
+matching, qualified routes at both ends.
+[50 dB 44.1 kHz physical trial](../local-evidence/fast-cable-wider/final-44100-g50-live.json) ·
+[50 dB modeled four-megabyte result](../local-evidence/fast-cable-wider/g50-4mb-44100-model.json).
+
+## Fast Audio cable common default-route bandwidth
+
+The conservative control for the automatic Audio cable plan uses
+500–17,200 Hz. On the shared
+system-default route at a 44.1 kHz stream rate, 20–150 Hz had about 13 dB
+greater noise power per hertz than 2–8 kHz. At 17.2 kHz the shared conversion's
+two-sided rolloff measured 0.94 dB relative to midband, versus 4.33 dB at
+18 kHz. The tagged PipeWire 1.4.2 default kernel predicts 0.92 and 4.31 dB,
+respectively. The control includes the beginning of the shoulder. Loss
+reaches 2.15 dB at 17.6 kHz, 3.10 dB at 17.8 kHz and 4.33 dB at 18 kHz.
+[Default 44.1 kHz sweep](../local-evidence/fast-cable-wider/common-response-default-44100.tsv) ·
+[Idle noise density](../local-evidence/fast-cable-wider/common-noise-default-44100.txt) ·
+[PipeWire 1.4.2 resampling constants](https://github.com/PipeWire/pipewire/blob/1.4.2/spa/plugins/audioconvert/resample-native.c#L17-L23).
+
+The control multitone gave 64.03 dB on the system default at 48 kHz,
+63.80 dB on the system default with a 44.1 kHz stream, and 62.97 dB on the
+explicit shared-server route at 44.1 kHz. Captured 350–17,800 Hz candidate
+waveforms gave 63.68 and 63.69 dB using the pre-playback idle interval and
+the steady signal above the same noise bins. The wider band added around
+0.22 dB to measured idle noise power. This comparison used the earlier
+0.126-amplitude waveform and established the 17.45 kHz reference band.
+Each named Audio cable Expected value uses that band. The modem
+selects its waveform independently of which sound route
+either peer opens. The Audio device remains System default.
+[Default 48 kHz sweep](../local-evidence/fast-cable-wider/common-response-default-48000.tsv) ·
+[Shared 44.1 kHz repeat](../local-evidence/fast-cable-wider/common-response-pulse-44100.tsv).
+
+An ideal zero-forcing comparison averages `1/|H(f)|²` across the
+occupied band, with gain normalized to the measured 3 kHz response and
+linear interpolation of gain in dB on a 1 Hz grid. It assumes white noise
+added after the measured response. This gives the mean noise enhancement
+for an ideal inversion. A real finite equalizer also leaves residual ISI,
+and low-band input noise need not be flat. The figures motivate testing
+some shoulder overlap with the same native LDPC receiver.
+
+| Band | Baud increase over control | Upper-edge loss | Ideal noise enhancement |
+| --- | ---: | ---: | ---: |
+| 500–17,200 Hz | 0% | 0.94 dB | 0.028 dB |
+| 500–17,600 Hz | 2.40% | 2.15 dB | 0.069 dB |
+| 350–17,800 Hz | 4.49% | 3.10 dB | 0.108 dB |
+| 350–18,000 Hz | 5.69% | 4.33 dB | 0.172 dB |
+
+[Equalization and noise enhancement](https://static.aminer.org/pdf/PDF/000/274/401/partial_response_decision_feedback_equalization.pdf) ·
+[Generalized mutual information and decoder mismatch](https://arxiv.org/abs/2003.11694).
+
+The stock dense receiver used the unequalized marker at every 64 intervals
+to replace the equalizer's trained gain and post-equalizer noise estimate.
+At 17.8 kHz, raw marker gain could differ from the trained value by about
+1.7% and raw residuals reached several times the pilot-estimated variance.
+The reset distorted QAM amplitude and assigned inconsistent LLR scales
+within LDPC frames. The receiver now retains both calibrated values during
+DATA, updates its channel estimate from equalized pilots, and verifies
+timing and phase from the same independently checked markers. Preserving
+only one value still lost 32 of 32 codewords in the same 50 dB shoulder
+fixture. Preserving both recovered the exact authenticated payload and
+verified the terminal with zero failures.
+[Gain-only ablation](../local-evidence/wider-cable-equalizer/keep-gain-only.jsonl) ·
+[Variance-only ablation](../local-evidence/wider-cable-equalizer/keep-variance-only.jsonl).
+
+A linear-phase FIR fit to the measured default route added colored noise
+after the response. On holdout trials its shoulder began 200 Hz earlier,
+with another 2 dB of low-band noise. At the full Generous design noise,
+4096-QAM 8/9 (40 dB) and 65,536-QAM 5/6 (50 dB) both recovered exactly at
+each of approximately ±99 ppm in the 350–17,800 Hz band. The 18 kHz upper
+edge with 5/6 at 50 dB lost 16 of 32 codewords. Rate 6/7 at 50 dB lost
+10 of 32 in one 17.8 kHz test and 16 of 32 at each clock sign in the
+17.6 kHz holdout. Rate 9/10 at 40 dB lost five of 32 with the 500–17,800 Hz
+band. The faster designs had between 0.94 and 1.11 dB of headroom over the
+flat finite-code estimate. The lowest passing choice here had 1.34 dB.
+The resolver requires 1.2 dB of headroom for this dense cable family.
+[Conservative modeled holdouts](../local-evidence/wider-cable-equalizer/keep-both-conservative.jsonl).
+
+Both selected candidates then recovered exactly 262,144 authenticated
+bytes on the 44.1 kHz System default cable route. Replays of the clean
+captures with independent downstream white noise added at 35.86 and
+44.81 dB design SNR also completed. The 50 dB 6/7 comparison at
+500–17,600 Hz completed live but failed the receiver-added-noise replay.
+This checks noise amplification by the actual device path without
+filtering test noise together with the transmitted signal.
+[40 dB receive-noise replay](../local-evidence/fast-cable-wider/physical-350-17800-g40-262144-rx-noise.json) ·
+[50 dB receive-noise replay](../local-evidence/fast-cable-wider/physical-350-17800-g50-262144-rx-noise.json) ·
+[Faster 50 dB comparison](../local-evidence/fast-cable-wider/physical-500-17600-g50-262144-rx-noise.json).
+
+| Expected | 50 MB goodput estimate | 5 MB estimate | 25 MB estimate | Margin-adjusted Shannon bound |
+| --- | ---: | ---: | ---: | ---: |
+| 40 dB | 170.62 kbit/s | 4 min 30 s | 19 min 42 s | 207.91 kbit/s |
+| 50 dB | 211.00 kbit/s | 3 min 44 s | 15 min 57 s | 259.73 kbit/s |
+
+These estimated rates are 3.3% and 1.4% above the 16.7 kHz control. They
+are about 82% and 81% of their margin-adjusted Gaussian bounds, or 74% and
+73% of the ideal flat-channel bounds at the displayed SNR. The previous
+18 kHz automatic estimates were 177.91 and 223.93 kbit/s, using weaker
+correction. The longer airtime buys tolerance of the observed shoulder and
+the holdout noise. [Native final timing](../local-evidence/fast-cable-wider/shoulder-final-airtimes.tsv).
+
+On the 16.7 kHz control, the 40 and 50 dB profiles each recovered exactly
+262,144 authenticated bytes through the shared system-default 44.1 kHz
+stream. The 40 dB simulation with native 44.1 kHz
+processing and +99.003 ppm sample-clock error recovered 26,000,000 bytes at
+163.73 kbit/s. It verified the terminal after a three-second additive
+interruption starting at 1,150 seconds. All 132,300 source PCM samples in
+the interruption received 0.4-RMS interference. The decoder repaired one
+source row after 16 of 3,632 inner frames failed. Receiver work took 0.243
+seconds per observed second. The 26 MB control at 50 dB on the physical
+route verified its terminal but the old receiver lost five source rows
+and rejected the file. The calibrated receiver recovered all 26 MB
+and verified the physical terminal on replay of that exact capture,
+repairing two rows with the same transmitted waveform and three-second mute.
+[40 dB physical result](../local-evidence/fast-cable-wider/common-g40-default-44100-live.json) ·
+[50 dB physical result](../local-evidence/fast-cable-wider/common-g50-default-44100-live.json) ·
+[40 dB interruption result](../local-evidence/fast-cable-wider/common-g40-26mb-44100-model.json) ·
+[Matched 50 dB replay](../local-evidence/fast-cable-wider/common-g50-26mb-repaired-receiver-replay.json).
+
+The final 350–17,800 Hz 40 dB waveform recovered exactly 26,000,000
+authenticated bytes at 168.74 kbit/s in the native 44.1 kHz simulation.
+The +99.003 ppm clock case used the full design noise and a three-second,
+0.4-RMS interruption starting at 1,120 seconds. It verified the terminal,
+repaired two source rows, and lost 32 of 3,680 inner frames. Receiver work
+averaged 0.205 seconds per input second with 2.16 seconds peak modeled
+backlog. [Final 40 dB interruption run](../local-evidence/fast-cable-wider/final-g40-26mb-44100-model.json).
+
+The final 50 dB waveform recovered exactly 26,000,000 authenticated bytes
+on the shared System default 44.1 kHz route at 208.21 kbit/s. The test
+applied noise at the declared 50 dB and a three-second mute starting at
+450 seconds. It verified the terminal and repaired one source row after
+16 inner frames failed. Maximum capture backlog was 95,874 samples,
+or 2.17 seconds at the logical rate. The capture API reported continuous
+input. [Final 50 dB live interruption run](../local-evidence/fast-cable-wider/final-g50-26mb-shared-44100.json).
+
+The 0 dB control kept the half-rate stationary 4-QAM OFDM path
+when its 16.7 kHz reference reduced the occupied band just below 1 kHz. The
+fixed 32,768-sample FFT and 4,096-sample equalizer geometry still require
+at least 512 active bins and separately validate marker and nonce positions.
+The production receiver accepted the 0 dB selection with design noise at
+−4.00 dB across the reference band and seven contiguous erased carriers.
+It recovered the authenticated test text and verified its terminal after
+185.86 seconds of observed input. The generic edge-gap rule had previously
+rejected this OFDM alternative, leaving a single-carrier candidate whose
+minimum encrypted text transmission exceeded 1,000 seconds.
+[Native low-SNR regression](../CMakeLists.txt) ·
+[0 dB control receipt](../local-evidence/fast-cable-wider/common-expected/expected-matrix-0.json).
+
+The 17.45 kHz native matrix recovered exact authenticated bytes and completed
+physically in all ten admitted Audio cable choices. The named 0 dB choice
+verified the terminal at 179.03 seconds with its reserved contiguous loss.
+The −30 dB option was rejected before modulation by the timing admission
+floor. Sixteen focused CTest cases covered the dense and low-SNR cable
+presets, the codec and waveform labels, the CLI and GUI, the resampler and
+the native capture and session contracts.
+[Final Expected matrix](../local-evidence/fast-cable-wider/final-expected/expected-matrix.tsv) ·
+[Focused CTest results](../local-evidence/fast-cable-wider/final-shoulder-ctest.log).
+
+## Fast Audio cable high-order Tested waveform
+
+The historical native 48 kHz 50 MB transfer delivered 309.92 kbit/s with
+4,194,304-QAM and rate-8/9 LDPC. It used the older framing, both playback
+channels and 0.30 modem amplitude. A separate copy of that waveform gave
+64.67 dB of known-symbol signal-to-error power. The current 350–17,800 Hz
+waveform uses addressed keystream labels throughout and has its own
+training, timing and recovery schedule. At that fixed width, the 50 MB
+9/10 and 8/9 projections alone cannot qualify a waveform. At 8/9 the 18-,
+20- and 22-bit orders project 250.19, 275.68 and 301.32 kbit/s.
+[Historical hardware transfer](fast-capacity-live-study.md#result-and-scope).
+
+The theoretical clipped max-log bit metrics give 19.34, 20.07 and 21.05 bits
+per use for 22-bit QAM at effective symbol SNRs of 60, 62 and 65 dB. The
+nominal 8/9 inner-code load is 19.56 bits per symbol. Those calculations
+assume ideal timing, uniform labels and independent Gaussian errors. The
+corresponding modem also has finite LDPC codewords, correlated channel
+errors, framing airtime and a fixed marker aperture. Idle noise relative
+to a waveform or a nominal converter word length measures neither the
+combined residual nor the achievable code rate.
+[Reproducible bit-metric calculation](../_appraisal/algorithms-fastModem/fast_cable_dense_qam_bit_metric_bound.cpp) ·
+[Computed rates](../_appraisal/algorithms-fastModem/fast_cable_dense_qam_bit_metric_bound.tsv) ·
+[Bit-metric information rates](https://arxiv.org/abs/1709.10393) ·
+[ADC noise and oversampling](https://www.analog.com/media/en/training-seminars/tutorials/MT-001.pdf).
+
+The 22-bit candidate passed a 65 dB flat native test with +99 ppm sample
+clock error when injected phase diffusion was disabled. It failed all 32
+codewords in the matched test with the modeled crystal phase diffusion.
+The measured-response simulation could also fail without injected phase
+diffusion. Four reassigned pilots per two intervals retained the rated
+airtime but failed both clock directions. With eight pilots per two
+intervals and the new equalized marker timing, a flat 65 dB case recovered
+exactly at a 295.35 kbit/s steady estimate. The opposite clock lost 14 of
+32 frames and the shared-response test missed acquisition. Four more short
+holdouts at 70 dB with the measured or conservative response and full
+clock model each failed. Three lost DATA codewords and one missed acquisition.
+[Matched phase comparisons](../local-evidence/fast-cable-ultra/phase-control.jsonl) ·
+[Pilot-cadence comparisons](../local-evidence/fast-cable-ultra-phase/cadence/joint-eight.jsonl) ·
+[70 dB response holdouts](../local-evidence/fast-cable-ultra-timing/22bit-70db-holdouts.jsonl).
+
+System default recordings at 44.1 and 48 kHz used 22-bit QAM, rate 8/9
+and 0.28 amplitude. Relative to in-band idle noise their signal measured
+about 70.5 dB. With the raw-marker receiver, 256 independently addressed
+DATA intervals measured 58.70 dB of true symbol signal-to-error ratio at
+44.1 kHz and 62.02 dB at 48 kHz. Both tests verified the terminal but lost
+64 and 16 of 64 LDPC frames. The equalized marker timing recovered both
+recordings on matched replay, with exact authentication and no lost
+frames. At 44.1 kHz the true symbol ratio rose to 65.41 dB. Extending the
+equalizer from 21 to 31 taps raised it another 0.55 dB but took about 13%
+more receiver work. Both equalizer lengths lost all 32 LDPC frames in
+the corresponding measured-response model with full crystal phase noise.
+[44.1 kHz true-symbol replay and tap comparison](../local-evidence/fast-cable-ultra-phase/equalizer-taps/result.jsonl) ·
+[48 kHz corrected replay](../local-evidence/fast-cable-ultra/live-48000-4194304-28-off-8-9-joint-replay.json).
+
+The corrected 22-bit receiver then recovered a fresh 5 MB cable transfer
+at 48 kHz, with exact authentication, a verified terminal, and zero of 720
+LDPC failures. It delivered 261.78 kbit/s including acquisition and decoded
+completion. The gain setting produced a peak playback sample of 0.803 full
+scale and no clipped samples. This physical result still uses the settled
+same-card path and supplies no independent-clock or broader route guarantee.
+[22-bit physical 5 MB result](../local-evidence/fast-cable-ultra/live-48000-4194304-5mb-joint.json).
+
+The 26 MB 48 kHz physical holdout used the same constellation and a
+three-second mute. It verified the terminal but lost 258 of 3,696 LDPC
+frames, and the exact file failed whole-source verification. In addition
+to the scheduled mute, the captured stream contained three other
+near-silences of 20, 31 and 44 ms. None of the capture samples clipped.
+The queue peaked at 11.56 s, below the 17 s FIFO bound. Replaying the
+first 306 s offline reproduced 208 LDPC failures before the planned
+mute, including a burst of failures around the 31 ms dropout. The
+received PCM leaves the source of the audio dropouts unresolved.
+The physical and modeled failures leave 22-bit QAM as a manual candidate
+for further receiver work.
+[22-bit physical 26 MB holdout](../local-evidence/fast-cable-ultra/live-48000-4194304-26mb-joint.json) ·
+[Offline prefix replay](../local-evidence/fast-cable-ultra/live-48000-4194304-26mb-prefix306.analysis.json).
+The long failed recording and the short shared-server 22-bit capture are
+retained for matched reacquisition and response comparisons, respectively.
+Their raw PCM can be retired once those receiver comparisons are resolved.
+
+On the 20-bit conservative 65 dB model, the original receiver accepted
+the opening marker, but its trained phase differed from the held
+equalized marker by 0.00446 radians. The nonce failed. Updating the common
+phase using the independently admitted equalized suffix gave exact
+authenticated reception at both clock signs on both modeled responses.
+At 62 and 64 dB the opposite-clock holdout still lost 16 and five frames,
+respectively. Applying the same opening correction at 22 bits and 70 dB
+restored acquisition but lost all 32 DATA codewords. A separate
+phase-dependent likelihood trial reduced some codeword failures without
+recovering the exact source. These distinguish stale opening phase from
+uncertainty between DATA pilot groups. The opening correction retains
+the original raw marker proof and leaves the estimated frequency intact.
+[Opening-phase comparison](../local-evidence/fast-cable-ultra-opening/held-opening-holdouts.jsonl) ·
+[62–64 dB holdouts](../local-evidence/fast-cable-ultra-opening/20bit-reference-sweep.jsonl) ·
+[Phase-aware likelihood comparison](../local-evidence/fast-cable-phase-likelihood/README.md) ·
+[Phase inference under Wiener noise](https://arxiv.org/abs/2404.05344).
+
+The earlier 18-bit waveform used the original 0.126 amplitude and 62 dB
+declaration. It remains available at the explicit 62 dB setting. In the conservative shared-response
+model, both approximately ±99 ppm clock cases passed at both 44.1 and
+48 kHz. A 5 MB model test delivered 222.47 kbit/s. A 26 MB run at full
+declared SNR and an additive three-second interruption recovered the exact
+authenticated source at 247.65 kbit/s. Two source rows repaired 32 failed
+inner frames. Receiver service was 0.185 seconds per input second with
+2.53 seconds peak modeled backlog. The final native 44.1 kHz System default
+1 MiB run also recovered exactly with zero LDPC failures. The physical
+48 kHz 5 MB run gave 221.81 kbit/s, with all 720 LDPC frames decoded,
+exact authentication and a verified terminal. Maximum queue depth was
+0.35 seconds of capture. With the original repair policy, 25 MB was
+estimated at 13 min 24 s and 50 MB at 250.19 kbit/s.
+[5 MB model](../local-evidence/fast-cable-ultra-timing/18bit-5mb-shared.json) ·
+[26 MB interruption model](../local-evidence/fast-cable-ultra-timing/18bit-26mb-shared-gap.json) ·
+[44.1 kHz physical Tested](../local-evidence/fast-cable-wider/tested-18bit-live-44100-1048576.json) ·
+[48 kHz physical Tested](../local-evidence/fast-cable-wider/tested-18bit-live-48000-5000000.json) ·
+[Final native estimates](../local-evidence/fast-cable-wider/tested-final-airtimes.tsv).
+
+The 65 dB Tested waveform uses 20 bits per symbol, 0.20 amplitude and
+rate-8/9 LDPC. The 44.1 kHz capture measured 67.64 dB over
+350–17,800 Hz and recovered all 1,048,576 authenticated bytes with zero
+LDPC failures. The 48 kHz capture measured 67.57 dB over the same
+band. It lost one row after an observed 126 ms audio dropout, beyond
+the LDPC correction for that row. The previous policy sent no repair
+for this 5 MB file. Adding one outer repair after 32 source rows
+costs at most 3.125% of DATA airtime and retains the full repair
+reserve above 25 MB. The 65 dB conservative shared-response model
+recovered all 26 MB with +99 ppm, a three-second additive interruption
+and one repaired row, at 272.67 kbit/s. The updated 48 kHz System default
+test recovered all 5 MB at 237.32 kbit/s with a verified terminal. An
+intentional 126 ms mute erased one source row. The new repair row restored
+it, with exact matching source and receive hashes. The measured in-band
+ratio was 67.64 dB, and the capture peak stayed below 0.413 full scale.
+Native 44.1-to-48 and 48-to-44.1 kHz modem peers also shared the same
+wire identity and recovered 256 KiB each with 65 dB added-noise calibration,
+opposite 99 ppm offsets and zero failed LDPC frames. These are converter
+and receiver checks using modeled clocks.
+
+On the physical System default 44.1 kHz Left mono path, the final
+canonical 26 MB attachment recovered with matching SHA-256 hashes,
+authentication and a verified terminal at 272.41 kbit/s. The sampled
+completion time was 763.55 s. The capture showed a 2.998 s deliberate
+mute and two additional intervals of about 20 ms with low received
+energy. The receiver recovered all three erased source rows, covering
+48 of 3,696 failed inner frames. In-band SNR was 67.49 dB, capture and
+playback remained below full scale, and peak pending capture was 84,648
+samples (1.92 s of the 17 s FIFO). This is one physical cable path;
+the opposite clock results above use deliberate modeled offsets.
+[Canonical 26 MB physical result](../local-evidence/fast-cable-wider/final65-repaired-live-44100-26000000.json) ·
+[Observed mute times](../local-evidence/fast-cable-wider/final65-repaired-mute-44100.tsv).
+
+The estimates include the shortened repair suffix and final drain. At 25 MB the estimate is
+12 min 14 s, and at 50 MB it is 275.68 kbit/s, or 73.2% of the
+unadjusted 376.79 kbit/s reference-band Shannon limit.
+[44.1 kHz calibration transfer](../local-evidence/fast-cable-ultra-opening/20bit-physical-44100-1048576.json) ·
+[48 kHz dropout control](../local-evidence/fast-cable-ultra-opening/20bit-physical-48000-5000000.json) ·
+[48 kHz 5 MB repaired transfer](../local-evidence/fast-cable-wider/final65-repaired-live-48000-5000000.json) ·
+[Mixed-rate native modem peers](../local-evidence/fast-cable-wider/final65-mixed-rate.tsv) ·
+[26 MB model with interruption](../local-evidence/fast-cable-ultra-opening/20bit-26mb-65db-gap.json) ·
+[Updated estimates](../local-evidence/fast-cable-wider/final65-airtimes.tsv).
+
+The Generous resolver still uses the shared ambient and residual allowances.
+Held known-symbol error varied substantially at equal signal-to-idle-noise
+ratios when the band, sample conversion and receiver calibration changed.
+The 51 dB residual allowance remains the supported design assumption for
+Generous. Baseline Generous estimates 224.54 kbit/s at 50 MB. The 50 and
+40 dB choices retain their qualified denser-code geometry at 211.00 and
+170.62 kbit/s. Each of the ten selectable Expected rows including Manual
+passed the native matrix with its own waveform. The −30 dB row remained
+below the supported acquisition floor. The 20 focused CTests and the
+separate native FLTK control/layout check passed. At 65 dB, the direct
+terminal test verified completion with 19 tail samples, missing-terminal
+fallback at 45.03 s and mostly-degraded completion at 89.85 s. An
+independently lockable foreign signal kept the receiver pending for 93 s.
+[Expected matrix](../local-evidence/fast-cable-wider/final65-expected/expected-matrix.tsv) ·
+[Focused test results](../local-evidence/fast-cable-wider/final65-repair-ctest.log) ·
+[Terminal control](../local-evidence/fast-cable-wider/final65-repair-terminal.log) ·
+[Binary hashes](../local-evidence/fast-cable-wider/final65-native-binaries.sha256).
+
 ## Fast Audio Cable 40 dB bulk throughput
 
 At the same 40 dB Expected declaration, the encrypted 50 MB estimate

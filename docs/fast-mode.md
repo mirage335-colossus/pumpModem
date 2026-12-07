@@ -400,11 +400,10 @@ the active waveform family and also offers manual symbol rate, constellation
 and coding controls.
 Channel profile and **Expected** sit below the diagnostic plots. Expected
 offers **Manual**, **Auto: Tested** and the calculated **Generous** choices.
-The Tested reference is 62 dB over 18.0 kHz for Audio cable, 62 dB over
-2.4 kHz for IC-7100 SSB, 20 dB over 2.4 kHz for IC-7100 FM, and 25 dB and
+The Tested reference is 65 dB over 17.45 kHz for Audio cable, 62 dB over
+2.4 kHz for IC-7100 SSB and FM, and 25 dB and
 22 dB over 17.5 kHz for Speakers / microphone and Speakers / mic · short,
-respectively. Switching
-channels applies the new Tested reference and automatic waveform. The app
+respectively. Each channel has its own default Expected choice. The app
 remembers each channel's playback choices. [Expected profiles](fast-snr-presets.md).
 The six receiver-assumption fields appear together in the compact Console row.
 Their drafts are retained independently for each channel profile. Audio cable
@@ -860,7 +859,7 @@ The `--fast-live-loopback acoustic-short-worst 100` scenario runs one such
 test with the 35 ms and 0.50 Hz synthetic spread applied before the speakers.
 The `acoustic-short` scenario exercises authenticated text and attachments
 at the same 22 dB Expected SNR. The `wire-clean` scenario exercises a physical
-cable at its Tested setting. `--fast-wire-live 62 100 350 2097152` exercises
+cable at its Tested setting. `--fast-wire-live 65 100 350 2097152` exercises
 the Console loopback with a 2 MiB authenticated attachment at 100% transmit
 volume. `--fast-wire-live-suite` exercises the available Expected choices
 with the default cable device and spread None. The suite uses the physical
@@ -962,17 +961,14 @@ choices to waveforms that pass current signal and geometry admission. The CLI
 applies the same checks when passed `--expected-snr`. Expected SNR is an assumption, not a
 measurement. See [SNR presets](fast-snr-presets.md).
 
-Audio cable **Auto: Tested 62 dB SNR 18.0 kHz bw** selects 65,536-QAM
-single carrier with rate-8/9 LDPC and eight 64,800-bit frames per coding
-cycle at the qualified oscillator settings. It occupies the 300 Hz to
-18.3 kHz cable band and uses the transmit amplitude calibrated on the
-matched-power cable transfer. The long-source encrypted airtime estimate
-is approximately 186 kbit/s. The GUI estimates 188.78 kbit/s for public
-modem payload. **Baseline Generous** declares the same 62 dB
-reference and can choose stationary cable OFDM to reserve carrier loss. It
-budgets 4 dB of extra ambient noise, a 51 dB signal-to-residual-error ratio
-and 1% frequency-response loss. The numbered Generous choices share that
-base allowance and may add another percentage point of bandwidth loss.
+Audio cable **Auto: Tested 65 dB SNR 17.45 kHz bw** selects 1,048,576-QAM
+single carrier with rate-8/9 LDPC and sixteen 64,800-bit frames per coding
+cycle. It occupies 350–17,800 Hz and estimates 275.68 kbit/s for a 50 MB
+encrypted payload. **Baseline Generous** uses the same SNR reference with
+4 dB of extra ambient noise, a 51 dB signal-to-residual-error ratio and zero
+frequency-response loss. The numbered Generous choices share these noise
+and residual budgets. Choices below 10 dB add 1% frequency-response loss
+and may select stationary cable OFDM.
 [Cable Expected profiles](fast-snr-presets.md#audio-cable).
 
 The raw single-carrier cable reference uses **4,194,304-QAM,
@@ -1248,8 +1244,8 @@ marker or 174 with one. The 2% RRC pulse has a 640-symbol finite span to reduce
 filter truncation error in dense QAM.
 
 The earlier SSB marker and compact acoustic marker geometries are historical
-profile details and do not define current acquisition. Current single-carrier
-transmissions repeat in-band training and fit a bounded recent suffix. OFDM
+profile details. Current single-carrier transmitters send independently addressed
+in-band training and receivers fit its bounded recent suffix. OFDM
 uses independent known training blocks and its own bounded fit; see
 [short acoustic transfers](fast-acoustic-short.md).
 

@@ -274,22 +274,24 @@ struct SimulationChannel::Impl {
         const auto clock = (tx_clock - rx_clock) / rx_scale;
         report.sample_clock_error_ppm = clock;
         report.clock_bound_ppm = relative_clock_bound(assumptions) * settings.margin;
+        const auto resampling_band=detail::wire_resampling_band(profile);
+        const auto resampling_support=clock!=0?
+            audio::Resampler::source_support_seconds(sample_rate,sample_rate,true,resampling_band):0.;
         if (clock != 0) {
-            real_resampler.emplace(sample_rate, sample_rate, true);
-            imag_resampler.emplace(sample_rate, sample_rate, true);
+            real_resampler.emplace(sample_rate, sample_rate, true, resampling_band);
+            imag_resampler.emplace(sample_rate, sample_rate, true, resampling_band);
             real_resampler->initialize_timing(0, clock * 1e-6);
             imag_resampler->initialize_timing(0, clock * 1e-6);
             resampler_padding = static_cast<std::size_t>(
                 std::ceil(real_resampler->source_lookahead_seconds() * sample_rate));
             if(source_data_end)
                 converter_data_end_seconds=static_cast<long double>(*source_data_end)/sample_rate+
-                    audio::Resampler::source_support_seconds(sample_rate,sample_rate,true);
+                    resampling_support;
         } else {
             converted_data_end=source_data_end;
         }
         if(source_data_end) {
-            const auto halo=clock!=0?
-                audio::Resampler::source_support_seconds(sample_rate,sample_rate,true)*sample_rate:0.;
+            const auto halo=resampling_support*sample_rate;
             const auto earliest=std::floor(std::max(0.L,
                 (static_cast<long double>(*source_data_end)-halo)/(1+clock*1e-6L)));
             if(earliest<static_cast<long double>(std::numeric_limits<std::uint64_t>::max()))

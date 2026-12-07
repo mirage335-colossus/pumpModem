@@ -1361,9 +1361,9 @@ void long_cable_burst() {
         "wide cable failed to reconstruct its opening and a nonlegacy data coordinate");
 
     p.burst_data_cycles=255;
-    Bytes short_source(33*area+93,0xa6);
+    Bytes short_source(29*area+93,0xa6);
     const auto unprotected_wire=transfer(p,short_source);
-    check(unprotected_wire.size()==35*width,"wide cable sent needless repairs for a first terminal group");
+    check(unprotected_wire.size()==31*width,"wide cable sent a repair row beyond its airtime reserve");
     StreamDecoder good(p,crypto);
     feed_rows(good,unprotected_wire,{});
     good.finish(false);
@@ -1374,7 +1374,7 @@ void long_cable_burst() {
         "wide cable failed to accept exact authenticated data after a first group without repairs");
 
     StreamDecoder lost_tail(p,crypto);
-    feed_rows(lost_tail,unprotected_wire,std::array<std::size_t,1>{34});
+    feed_rows(lost_tail,unprotected_wire,std::array<std::size_t,1>{30});
     lost_tail.finish(true);
     check(!lost_tail.result(),"wide cable accepted a truncated unprotected source after physical completion");
 
@@ -1383,13 +1383,26 @@ void long_cable_burst() {
     check(limited.snapshot().decoding_stopped&&limited.snapshot().status=="Fast receive memory quota exceeded",
         "wide cable retained an unbounded number of staged source rows before group completion");
 
+    Bytes medium_source(30*area+93,0xa7);
+    const auto medium_wire=transfer(p,medium_source);
+    check(medium_wire.size()==33*width,"wide cable failed to add one repair after 32 source rows");
+    StreamDecoder medium_rx(p,crypto);
+    feed_rows(medium_rx,medium_wire,std::array<std::size_t,1>{13});
+    medium_rx.finish(false);
+    check(!medium_rx.result(),"wide cable published a repaired source at transport EOF");
+    medium_rx.finish(true);
+    check(medium_rx.result()&&medium_rx.result()->authenticated()&&
+          std::ranges::equal(medium_rx.result()->bytes(),medium_source)&&
+          medium_rx.snapshot().repaired_burst_cycles==1,
+        "wide cable failed to repair and authenticate one erased medium transfer row");
+
     p.interleave_depth=16;
     const auto bulk_intervals=cycle_intervals(p);
     const auto bulk_area=capacity_source_bytes_per_cycle(p,true);
     for(const auto size:{25'000'000ULL,25'000'001ULL}) {
         const auto data_cycles=2+(size+private_mac_bytes)/bulk_area;
         check(data_cycles<=p.burst_data_cycles,"threshold fixture must fit in the first local group");
-        const auto expected=(data_cycles+(size>25'000'000ULL?p.burst_parity_cycles:0))*bulk_intervals;
+        const auto expected=(data_cycles+(size>25'000'000ULL?p.burst_parity_cycles:1))*bulk_intervals;
         check(estimate_transmission(p,true,size).intervals==expected,
             "wide cable estimate lost the inclusive 25 MB repair threshold");
     }

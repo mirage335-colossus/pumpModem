@@ -173,7 +173,8 @@ void AudioEndpoint::capture(std::uint32_t logical,const audio::CaptureCallback& 
     try {
         if(rate<options.minimum_hardware_rate || (options.maximum_hardware_rate && rate>options.maximum_hardware_rate))
             throw Error("browser audio rate is outside the requested hardware range");
-        audio::Resampler converter(rate,logical);std::vector<float> output(std::max<std::size_t>(1,std::min<std::size_t>(4096,logical/20)));
+        audio::Resampler converter(rate,logical,false,options.resampling_band);
+        std::vector<float> output(std::max<std::size_t>(1,std::min<std::size_t>(4096,logical/20)));
         if(format)format({logical,rate,converter.passband_hz(),converter.workspace_bytes()+output.capacity()*sizeof(float)+max_queue_frames*sizeof(float),
             audio::TimingQuality::unavailable,0,converter.capture_transport()});
         if(native) {
@@ -251,7 +252,8 @@ void AudioEndpoint::playback(std::uint32_t logical,const audio::PlaybackCallback
             auto ready=p.changed.wait_for(lock,stop,std::chrono::seconds(3),[&]{return p.closed || !p.failure.empty() || !p.playback_failure.empty() || p.ready;});
             p.valid_playback(generation,stop);if(!ready)throw Error("host playback readiness timed out");
         }
-        audio::Resampler converter(logical,rate);std::vector<float> input(std::max<std::size_t>(1,std::min<std::size_t>(4096,logical/20))),output(std::min<std::size_t>(2048,rate/20));
+        audio::Resampler converter(logical,rate,false,options.resampling_band);
+        std::vector<float> input(std::max<std::size_t>(1,std::min<std::size_t>(4096,logical/20))),output(std::min<std::size_t>(2048,rate/20));
         converter.set_output_gain(options.playback_output_gain);
         converter.set_output_transform(options.playback_output_transform);
         if(format)format({logical,rate,converter.passband_hz(),converter.workspace_bytes()+(input.capacity()+output.capacity()+max_queue_frames)*sizeof(float)});

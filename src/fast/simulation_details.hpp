@@ -1,11 +1,23 @@
 #pragma once
 
 #include "datapump/fast/simulation.hpp"
+#include "datapump/resampler.hpp"
 #include "../channel_perturbation.hpp"
 
 #include <algorithm>
 
 namespace datapump::fast::detail {
+
+inline constexpr unsigned wide_cable_minimum_audio_rate=44100;
+
+inline audio::ResamplingBand wire_resampling_band(const Profile& profile) {
+    // The regular converter guarantees 0.42 of the lower sample rate.
+    // Use the wider kernels on cabled QAM that can exceed that band at
+    // the lowest supported wideband endpoint.
+    return profile.channel==Channel::wire&&profile.modulation==ModulationFamily::qam&&
+        occupied_upper_hz(profile)>.42*wide_cable_minimum_audio_rate?
+        audio::ResamplingBand::wide_audio:audio::ResamplingBand::standard;
+}
 
 inline constexpr double selective_am_rate_hz = 1.;
 

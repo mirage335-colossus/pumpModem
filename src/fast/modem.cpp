@@ -1649,6 +1649,24 @@ struct Receiver::Impl {
             state.opening={};
         }
     }
+    std::pair<double,double> equalized_marker_fit(double boundary,double slope) const {
+        Complex correlation=0.;
+        double energy=0.,reference_energy=0.;
+        for(std::size_t k=frame_fit_symbols;k<sync_symbols;++k) {
+            const auto age=static_cast<double>(sync_symbols-1-k);
+            const auto time=boundary-age*clock_period;
+            Complex value=0.;
+            for(std::size_t j=0;j<equalizer_size;++j) {
+                const auto offset=(static_cast<double>(j)-equalizer_size/2)*clock_period*.5;
+                value+=equalizer[j]*at(time+offset)/gain;
+            }
+            const auto expected=marker_point(k);
+            correlation+=value*std::conj(expected)*std::polar(1.,slope*age);
+            energy+=std::norm(value);
+            reference_energy+=std::norm(expected);
+        }
+        return {std::norm(correlation)/(energy*reference_energy+1e-30),std::arg(correlation)};
+    }
     void accept_marker_impl(double end,bool initial,std::optional<double> reanchor) {
         if(local_tracking){accept_local_marker(end,initial);return;}
         if(wire_feedback){accept_wire_marker(end);return;}
@@ -1657,6 +1675,7 @@ struct Receiver::Impl {
         // fit. The public ordinal and already emitted DATA do not move.
         const bool dense_ssb=config.channel==Channel::ssb&&config.constellation>=16;
         const bool dense_cable=detail::uses_dense_cable_qam(config);
+        const bool refine_cable_marker=dense_cable&&config.constellation>=262144;
         const bool recovering=(dense_ssb||dense_cable)&&!initial&&!marker_good&&data_anchor_initialized;
         const auto radius=(reanchor?.18:recovering?ssb_recovery_symbols():marker_good?.18:.5)*clock_period;
         // The short marker can correct phase and timing after an interruption.
@@ -1718,6 +1737,35 @@ struct Receiver::Impl {
             }
             marker_good=dense?verification_error<.28*verification_energy:disagreements==0;
         }
+        if(marker_good&&refine_cable_marker&&!initial) {
+            // Admission uses the independent raw marker. Refine only its
+            // current sampling time and phase in the equalized signal, where
+            // filter shoulders no longer bias the dense constellation servo.
+            const auto score=[&](double boundary) {return equalized_marker_fit(boundary,tracked_slope);};
+            auto candidate=fitted;
+            auto step=.025*clock_period;
+            auto measurement=score(candidate);
+            for(unsigned pass=0;pass<2;++pass) {
+                const auto left=score(candidate-step);
+                const auto right=score(candidate+step);
+                const auto curvature=left.first+right.first-2.*measurement.first;
+                if(curvature<-1e-14) {
+                    candidate+=step*std::clamp(.5*(left.first-right.first)/curvature,-1.,1.);
+                    measurement=score(candidate);
+                } else if(left.first>std::max(measurement.first,right.first)) {
+                    candidate-=step;
+                    measurement=left;
+                } else if(right.first>measurement.first) {
+                    candidate+=step;
+                    measurement=right;
+                }
+                step*=.25;
+            }
+            if(measurement.first>.9) {
+                fitted=candidate;
+                fitted_phase=measurement.second;
+            }
+        }
         if(!initial&&!marker_present&&capacity_marker_parts_present(end))
             marker_present=true;
         if(initial && !marker_good) {
@@ -1734,7 +1782,16 @@ struct Receiver::Impl {
                 const auto distance=total_interval_symbols(config,config.marker_spacing_intervals);
                 clock_period=std::clamp(clock_period+.08*correction/static_cast<double>(distance),sps*.999,sps*1.001);
             }
-            gain=std::abs(fit.gain);phase=fitted_phase;frequency=fitted_frequency;
+            // The stationary cable equalizer keeps the opening's input
+            // scale. Raw DATA markers still verify timing and phase, but
+            // their unequalized ISI biases both gain and residual noise.
+            // Keep the calibrated scale and the variance tracked by the
+            // equalized pilots when the addressed DATA calendar is active.
+            if(!dense_cable||initial) {
+                gain=std::abs(fit.gain);
+                noise_variance=std::clamp(1-fit.quality,1e-9,.3);
+            }
+            phase=fitted_phase;frequency=fitted_frequency;
             next_time=fitted+clock_period;
             marker_end=fitted;
             group_phase_anchor=0;
@@ -1755,8 +1812,14 @@ struct Receiver::Impl {
                         equalizer[j]+=.35*(target-actual)*std::conj(input[j])/power;
                 }
             }
-            noise_variance=std::clamp(1-fit.quality,1e-9,.3);
             fit_capacity_equalizer(fitted,dense_cable&&known_training);
+            if(refine_cable_marker&&known_training) {
+                // The opening fit excludes the marker's held suffix. Use
+                // that suffix after equalization to anchor phase before
+                // interpreting the independently protected nonce.
+                const auto [coherence,anchor]=equalized_marker_fit(fitted,frequency);
+                if(coherence>.9)phase=anchor;
+            }
         } else next_time=end+clock_period;
         state.acquired=true;locked=true;position=sync_symbols;
         state.clock_error_ppm=(clock_period/sps-1)*1e6;

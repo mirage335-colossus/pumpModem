@@ -32,7 +32,7 @@ namespace datapump::fast {
 constexpr double marker_bin_quantization_margin_db=.01;
 SnrReferenceBand expected_snr_reference_band(Channel channel) {
     switch(channel) {
-    case Channel::wire:return {300,18300};
+    case Channel::wire:return {350,17800};
     case Channel::acoustic:case Channel::acoustic_short:return {500,18000};
     case Channel::ssb:case Channel::fm:return {300,2700};
     }
@@ -44,10 +44,12 @@ constexpr double nominal_acoustic_snr_db=13.;
 constexpr double strong_acoustic_snr_db=20.;
 constexpr double short_room_snr_db=22.;
 constexpr double bulk_room_snr_db=25.;
-constexpr double tested_wire_snr_db=62.;
+constexpr double dense_wire_reference_snr_db=62.;
+constexpr double tested_wire_snr_db=65.;
+constexpr double wire_reference_amplitude=.126;
 constexpr double tested_ssb_snr_db=62.,nominal_ssb_snr_db=20.;
 constexpr double tested_fm_snr_db=62.,nominal_fm_snr_db=20.;
-constexpr unsigned tested_wire_qam_order=65536;
+constexpr unsigned tested_wire_qam_order=1048576;
 constexpr unsigned tested_wire_ofdm_order=4096;
 constexpr unsigned wire_dense_ofdm_order=16384;
 // 4096-QAM survived the flat cable but lost a cycle in a 20% notch
@@ -723,10 +725,13 @@ Profile stationary_radio_ofdm_profile(Channel channel=Channel::ssb) {
     return p;
 }
 double maximum_baud(const Profile& p) {
-    auto bandwidth=reference_bandwidth(p.channel);
+    // Expected presets apply their measured reference separately. Explicit
+    // cable symbol-rate controls retain the existing manual bandwidth.
+    auto bandwidth=p.channel==Channel::wire?occupied_bandwidth_hz(profile(Channel::wire)):
+        reference_bandwidth(p.channel);
     if(p.channel==Channel::acoustic||p.channel==Channel::acoustic_short)bandwidth=std::min(bandwidth,2*(p.carrier_hz-500));
     bandwidth=std::min({bandwidth,2*(p.carrier_hz-50),2*(p.sample_rate*.45-p.carrier_hz)});
-    return std::min(bandwidth/(1+p.rolloff),p.sample_rate/2.49);
+    return std::min(bandwidth/(1+p.rolloff),p.sample_rate/detail::minimum_single_carrier_samples_per_symbol(p));
 }
 bool valid(const Profile& p) {try {validate(p);return true;}catch(const Error&){return false;}}
 double canonical_frequency(double value) {
@@ -913,16 +918,14 @@ std::vector<double> expected_snr_options(Channel c,OfdmPolicy policy) {
     return values;
 }
 namespace {
-Profile wire_ofdm_profile(bool full_reference_band) {
+Profile wire_ofdm_profile(bool dense) {
     auto p=profile(Channel::acoustic);
     p.channel=Channel::wire;
-    p.constellation=full_reference_band?tested_wire_ofdm_order:64;
+    p.constellation=dense?tested_wire_ofdm_order:64;
     p.code_rate=CodeRate::eight_ninths;
-    if(full_reference_band) {
-        const auto edges=expected_snr_reference_band(p.channel);
-        p.ofdm_low_hz=edges.lower_hz;
-        p.ofdm_high_hz=edges.upper_hz;
-    }
+    const auto edges=expected_snr_reference_band(p.channel);
+    p.ofdm_low_hz=edges.lower_hz;
+    p.ofdm_high_hz=edges.upper_hz;
     return p;
 }
 
@@ -938,18 +941,22 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
     if((force_single_carrier||assumptions.shift_hz!=0.||!within_nominal_crystal_envelope(assumptions))&&
        ((c==Channel::wire&&expected==36.)||(c==Channel::fm&&expected==10.)))
         throw Error("This single-carrier Auto preset is unsupported by complete-receiver tests; use OFDM Auto or select a manual waveform");
-    if(c==Channel::wire&&expected>=tested_wire_snr_db&&
+    if(c==Channel::wire&&expected>=dense_wire_reference_snr_db&&
        assumptions.shift_hz==0.&&within_nominal_crystal_envelope(assumptions)) {
         // The wide single-carrier schedule uses a supervised equalizer,
         // long LDPC rows and a locally bounded repair group.
-        result.profile.constellation=tested_wire_qam_order;
+        const bool tested=expected>=tested_wire_snr_db;
+        result.profile.constellation=tested?tested_wire_qam_order:262144;
         result.profile.code_rate=CodeRate::eight_ninths;
         result.profile.interleave_depth=16;
         result.profile.extended_line_blocks=true;
         result.profile.marker_spacing_intervals=dense_cable_marker_spacing;
-        result.profile.symbol_rate=canonical_frequency(result.profile.symbol_rate);
-        result.profile.amplitude=.126;
-        result.note="The 62 dB cable reference uses single-carrier QAM and rate-8/9 LDPC.";
+        const auto cable_band=expected_snr_reference_band(c);
+        result.profile.carrier_hz=(cable_band.lower_hz+cable_band.upper_hz)/2.;
+        result.profile.symbol_rate=canonical_frequency(cable_band.bandwidth_hz()/(1.+result.profile.rolloff));
+        result.profile.amplitude=tested?.20:wire_reference_amplitude;
+        result.note="The cable reference uses single-carrier QAM and rate-8/9 LDPC over "+
+            number(band/1000.)+" kHz.";
         validate_fast_expected_snr(result.profile,expected);
         return result;
     }
@@ -1307,7 +1314,7 @@ static SnrPreset resolve_channel_snr_preset(Channel c,double expected,const Chan
         (assumptions.shared_reference?assumptions.baseband_ppm:assumptions.shift_ppm)>0.;
     const auto effective_policy=shifted_rf&&c==Channel::acoustic_short?OfdmPolicy::disabled:policy;
     auto result=resolve_snr_preset_impl(c,expected,effective_policy,assumptions);
-    if(c==Channel::wire&&expected>=tested_wire_snr_db) {
+    if(c==Channel::wire&&expected>=dense_wire_reference_snr_db) {
         result.profile=burst_protected_profile(std::move(result.profile));
         if(result.profile.burst_parity_cycles)
             result.note+=" Burst repair reserves three seconds during DATA.";
@@ -1604,6 +1611,13 @@ double generous_qam_target_db(const Profile& p) {
         !p.acoustic_ofdm&&!uses_compact_cabled_qam(p)&&!detail::uses_local_qam_tracking(p);
     const bool supervised_wire=p.channel==Channel::wire&&p.extended_line_blocks&&
         p.constellation>=4096;
+    if(detail::uses_dense_cable_qam(p)) {
+        // A flat-band finite-code estimate alone admits rates that lose
+        // rows through the common sound-server shoulder, even after
+        // equalization. The measured-response holdouts at the 40 and 50 dB
+        // design points bound the additional code-selection reserve.
+        decoder_floor+=1.2;
+    }
     if(coherent_cabled&&!supervised_wire) {
         // The coherent receiver needs usable decisions to retain pilot and
         // equalizer lock before any cycle can benefit from error correction.
@@ -1815,7 +1829,8 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
                                     OfdmPolicy policy,bool for_bulk=false) {
     if(tested.generous)
         throw Error("Fast Generous must start from the Tested preset");
-    const auto& base=tested.profile;
+    auto base=tested.profile;
+    if(detail::uses_dense_cable_qam(base))base.amplitude=wire_reference_amplitude;
     validate(base);
     validate(assumptions);
     detail::validate_channel_spread(base.channel,assumptions);

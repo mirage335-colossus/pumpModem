@@ -6,6 +6,8 @@
 #include <span>
 
 namespace datapump::audio {
+enum class ResamplingBand { standard, wide_audio };
+
 // Streaming rational-rate conversion. Samples keep their original timestamps;
 // the finite stream has ceil(input_count * output_rate / input_rate) samples.
 // A symmetric band-limited filter needs a short lookahead; stream boundaries are
@@ -15,7 +17,8 @@ namespace datapump::audio {
 class Resampler {
 public:
     struct Progress { std::size_t consumed=0, produced=0; };
-    Resampler(std::uint32_t input_rate, std::uint32_t output_rate, bool adjustable=false);
+    Resampler(std::uint32_t input_rate, std::uint32_t output_rate, bool adjustable=false,
+        ResamplingBand band=ResamplingBand::standard);
     // Optional continuous presentation-clock correction. A positive correction
     // consumes logical PCM faster. Neither phase nor input history is reset.
     // Limits are fractions (100 ppm = .0001), with slew measured per second of
@@ -41,7 +44,8 @@ public:
     struct TimingBlock {std::uint64_t frames=0;long double minimum=0,maximum=0;};
     TimingBlock timing_block() const noexcept;
     // Half support around the mapped source time, excluding buffering latency.
-    static double source_support_seconds(std::uint32_t input_rate, std::uint32_t output_rate, bool adjustable);
+    static double source_support_seconds(std::uint32_t input_rate, std::uint32_t output_rate, bool adjustable,
+        ResamplingBand band=ResamplingBand::standard);
     static constexpr double maximum_rate_correction = .001;
     double source_lookahead_seconds() const noexcept;
     // Repeat with the unconsumed input and a fresh output span. end=true marks
@@ -88,6 +92,7 @@ public:
 private:
     static constexpr unsigned phases=256;
     std::uint32_t input_rate_, output_rate_;
+    ResamplingBand band_;
     std::size_t radius_=0, taps_=0, head_=0, size_=0;
     std::uint64_t first_=0, received_=0, source_=0, produced_=0;
     std::uint32_t remainder_=0;

@@ -37,7 +37,7 @@ const char* help=R"(Fast QAM/LDPC and FSK text and file transfer (separate from 
 Matching local settings (no negotiation or received lengths):
   --profile wire|ssb|fm|acoustic|acoustic-short   Default wire
   --expected-snr DB                  Select modeled defaults over the ORIGINAL channel bandwidth
-                                    Cable 65..25 dB / 18 kHz; acoustic 30..-27 dB / 17.5 kHz
+                                    Cable 65..25 dB / 17.45 kHz; acoustic 30..-27 dB / 17.5 kHz
                                     SSB 40..-20 and FM 20..-20 dB / 2.4 kHz
                                     Weak presets narrow the occupied bandwidth.
                                     Assumed, not measured or negotiated. Explicit waveform and coding overrides are checked against this assumption.

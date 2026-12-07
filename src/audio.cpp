@@ -60,12 +60,13 @@ std::size_t sample_count(double seconds,std::uint32_t rate,std::size_t memory_li
         throw Error("audio duration/sample rate exceeds memory budget or valid range");
     return static_cast<std::size_t>(seconds*rate);
 }
-void report_format(std::uint32_t logical,std::uint32_t hardware,std::size_t workspace,const StreamFormatCallback& callback,
-                   bool timed=false,double uncertainty=0,bool adjusted=false,TimingQuality qualified=TimingQuality::unavailable,
+void report_format(std::uint32_t logical,std::uint32_t hardware,double passband,std::size_t workspace,
+                   const StreamFormatCallback& callback,bool timed=false,double uncertainty=0,
+                   TimingQuality qualified=TimingQuality::unavailable,
                    CaptureTransportRecipe capture_transport={},unsigned hardware_channels=0,
                    std::optional<std::uint32_t> selected_capture_channel={}) {
     if(callback) {
-        StreamFormat format{logical,hardware,(logical==hardware && !adjusted?.5:.42)*std::min(logical,hardware),workspace,
+        StreamFormat format{logical,hardware,passband,workspace,
             qualified!=TimingQuality::unavailable?qualified:timed?TimingQuality::estimated:TimingQuality::unavailable,
             uncertainty,capture_transport};
         format.hardware_channels=hardware_channels;
@@ -83,9 +84,10 @@ class PlaybackSource {
     std::uint64_t supplied_=0;
     std::optional<std::uint64_t> declared_end_;
 public:
-    PlaybackSource(std::uint32_t logical,std::uint32_t hardware,const PlaybackCallback& next,std::stop_token stop,bool timed=false,
+    PlaybackSource(std::uint32_t logical,std::uint32_t hardware,const PlaybackCallback& next,std::stop_token stop,bool timed,
+            ResamplingBand band,
             std::function<double(long double)> gain={},std::function<float(float,long double,std::uint32_t)> transform={})
-        :next_(next),stop_(stop),converter_(logical,hardware,timed),input_(std::min<std::size_t>(4096,logical/20)) {
+        :next_(next),stop_(stop),converter_(logical,hardware,timed,band),input_(std::min<std::size_t>(4096,logical/20)) {
         converter_.set_output_gain(std::move(gain));
         converter_.set_output_transform(std::move(transform));
     }
@@ -123,6 +125,7 @@ class CaptureSink {
     const CaptureCallback& next_;
     std::stop_token stop_;
     std::uint32_t logical_,hardware_;
+    ResamplingBand band_;
     std::optional<Resampler> converter_;
     std::vector<float> output_;
     bool timed_=false,strict_timing_=false,timing_reported_=false,timing_published_=false;
@@ -151,9 +154,10 @@ class CaptureSink {
         });
     }
 public:
-    CaptureSink(std::uint32_t logical,std::uint32_t hardware,const CaptureCallback& next,std::stop_token stop,const Options* options=nullptr)
-        :next_(next),stop_(stop),logical_(logical),hardware_(hardware),
-         converter_(std::in_place,hardware,logical,options && options->continuous_clock.has_value()),
+    CaptureSink(std::uint32_t logical,std::uint32_t hardware,const CaptureCallback& next,std::stop_token stop,
+                ResamplingBand band,const Options* options=nullptr)
+        :next_(next),stop_(stop),logical_(logical),hardware_(hardware),band_(band),
+         converter_(std::in_place,hardware,logical,options && options->continuous_clock.has_value(),band),
          output_(std::min<std::size_t>(4096,logical/20)),
          timed_(options && (options->follow_system_clock || options->request_capture_timing)),
          strict_timing_(options && options->follow_system_clock),options_(options) {
@@ -162,6 +166,7 @@ public:
         install_sample_map();
     }
     std::size_t workspace_bytes() const {return sizeof(*this)+converter_->workspace_bytes()+output_.capacity()*sizeof(float)+sample_map_.capacity()*sizeof(double);}
+    double passband_hz() const {return converter_->passband_hz();}
     CaptureTransportRecipe capture_transport()const noexcept {
         return capture_continuous_?converter_->capture_transport():CaptureTransportRecipe{};
     }
@@ -195,7 +200,7 @@ public:
     void discontinuity() {
         // emplace destroys the old filter before allocating its replacement;
         // no doubled filter workspace and no fabricated EOF/absence samples.
-        capture_continuous_=false;converter_.emplace(hardware_,logical_,continuous_clock_.has_value());
+        capture_continuous_=false;converter_.emplace(hardware_,logical_,continuous_clock_.has_value(),band_);
         produced_=0;
         sample_map_.clear();previous_mapped_frame_.reset();install_sample_map();
         if(continuous_clock_)continuous_clock_.emplace(hardware_,true,*options_->continuous_clock);
@@ -1015,6 +1020,7 @@ static void playback_device(std::uint32_t rate,const std::string& device,const P
         continuous_clock.emplace(stream.hardware_rate,false,*options->continuous_clock);
     }
     PlaybackSource source(rate,stream.hardware_rate,next_samples,stop,timed || continuous,
+        options?options->resampling_band:ResamplingBand::standard,
         options?options->playback_output_gain:std::function<double(long double)>{},
         options?options->playback_output_transform:std::function<float(float,long double,std::uint32_t)>{});
     PlaybackOutput output(stream.hardware_rate,options?options->background_noise:background_noise::Config{},gain);
@@ -1042,9 +1048,9 @@ static void playback_device(std::uint32_t rate,const std::string& device,const P
                 (options->clock_timing?"; declared Baseband rate checked as a local consistency assumption":"; generic clock-rate envelope")});
         }
         reported=true;
-        report_format(rate,stream.hardware_rate,source.workspace_bytes()+block.capacity()*sizeof(std::int16_t)+samples.capacity()*sizeof(float)+
+        report_format(rate,stream.hardware_rate,source.converter().passband_hz(),source.workspace_bytes()+block.capacity()*sizeof(std::int16_t)+samples.capacity()*sizeof(float)+
             ((timed || continuous)?sizeof(AlsaTimeline):0)+(continuous?sizeof(ContinuousClock):0)+(graph?graph->workspace_bytes():0),on_format,continuous || (timed && (estimated || !options->frame_timestamp)),
-            preflight?std::max(timing->allowance(),qualified_uncertainty-clock_phase):(timed || continuous)?timing->allowance():0,timed || continuous,
+            preflight?std::max(timing->allowance(),qualified_uncertainty-clock_phase):(timed || continuous)?timing->allowance():0,
             preflight?qualified_quality:TimingQuality::unavailable,{},stream.channels);
     };
     if(!estimated && !preflight)report();
@@ -1542,7 +1548,8 @@ static void capture_device(std::uint32_t rate,const std::string& device,const Ca
         }
     }
     const auto operating_rate=options && options->capture_rate_mode==CaptureRateMode::native?stream.hardware_rate:rate;
-    CaptureSink sink(operating_rate,stream.hardware_rate,on_chunk,stop,options);
+    CaptureSink sink(operating_rate,stream.hardware_rate,on_chunk,stop,
+        options?options->resampling_band:ResamplingBand::standard,options);
     if(!strict_timing)sink.disable_steering();
     if(!timed){sink.disable_timing();if(!continuous)timing.reset();}
     std::uint64_t received=0;
@@ -1550,9 +1557,9 @@ static void capture_device(std::uint32_t rate,const std::string& device,const Ca
     const auto chunk_limit=std::min<std::size_t>(maximum_capture_frames,stream.hardware_rate/20);
     std::vector<std::int16_t> block(chunk_limit*stream.channels);
     std::vector<float> converted(chunk_limit);
-    report_format(operating_rate,stream.hardware_rate,sink.workspace_bytes()+block.capacity()*sizeof(std::int16_t)+converted.capacity()*sizeof(float)+
+    report_format(operating_rate,stream.hardware_rate,sink.passband_hz(),sink.workspace_bytes()+block.capacity()*sizeof(std::int16_t)+converted.capacity()*sizeof(float)+
         ((timed || continuous)?sizeof(AlsaTimeline):0),on_format,continuous || (timed && !options->frame_timestamp),
-        (timed || continuous)?timing->allowance():0,continuous,TimingQuality::unavailable,sink.capture_transport(),stream.channels,0u);
+        (timed || continuous)?timing->allowance():0,TimingQuality::unavailable,sink.capture_transport(),stream.channels,0u);
     check_cancelled(stop);
     unsigned failures=0;
     const auto lose_observation=[&](const Error& error) {
@@ -1758,14 +1765,16 @@ static void playback_device(std::uint32_t rate,const std::string& device,const P
     WaveSession session(false,rate,device,options?options->minimum_hardware_rate:0,
         options?options->maximum_hardware_rate:0);
     PlaybackSource source(rate,session.hardware_rate,next_samples,stop,false,
+        options?options->resampling_band:ResamplingBand::standard,
         options?options->playback_output_gain:std::function<double(long double)>{},
         options?options->playback_output_transform:std::function<float(float,long double,std::uint32_t)>{});
     PlaybackOutput output(session.hardware_rate,options?options->background_noise:background_noise::Config{},gain);
     session.prepare();
     mm_check(waveOutPause(session.output),"waveOut pause failed");
     std::vector<float> samples(std::min<std::size_t>(WaveSession::block_frames,session.hardware_rate/20));
-    report_format(rate,session.hardware_rate,source.workspace_bytes()+sizeof(session)+samples.capacity()*sizeof(float),on_format,
-        false,0,false,TimingQuality::unavailable,{},session.channels);
+    report_format(rate,session.hardware_rate,source.converter().passband_hz(),
+        source.workspace_bytes()+sizeof(session)+samples.capacity()*sizeof(float),on_format,
+        false,0,TimingQuality::unavailable,{},session.channels);
     bool finished=false,started=false;
     std::array<bool,2> queued{};
     const auto enqueue=[&](std::size_t slot) {
@@ -1833,12 +1842,14 @@ static void capture_device(std::uint32_t rate,const std::string& device,const Ca
     WaveSession session(true,rate,device,options?options->minimum_hardware_rate:0,
         options?options->maximum_hardware_rate:0);
     const auto operating_rate=options && options->capture_rate_mode==CaptureRateMode::native?session.hardware_rate:rate;
-    CaptureSink sink(operating_rate,session.hardware_rate,on_chunk,stop);
+    CaptureSink sink(operating_rate,session.hardware_rate,on_chunk,stop,
+        options?options->resampling_band:ResamplingBand::standard);
     session.prepare();
     const auto chunk_samples=std::min<std::size_t>(WaveSession::block_frames,session.hardware_rate/20);
     std::vector<float> converted(chunk_samples);
-    report_format(operating_rate,session.hardware_rate,sink.workspace_bytes()+sizeof(session)+converted.capacity()*sizeof(float),on_format,
-        false,0,false,TimingQuality::unavailable,sink.capture_transport(),session.channels,0u);
+    report_format(operating_rate,session.hardware_rate,sink.passband_hz(),
+        sink.workspace_bytes()+sizeof(session)+converted.capacity()*sizeof(float),on_format,
+        false,0,TimingQuality::unavailable,sink.capture_transport(),session.channels,0u);
     check_cancelled(stop);
     for(auto& header:session.headers) {
         header.dwBufferLength=static_cast<DWORD>(chunk_samples*sizeof(std::int16_t));

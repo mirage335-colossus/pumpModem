@@ -81,7 +81,7 @@ physical SNR value.
 
 | Channel profile | Tested and Baseline Generous SNR | Reference bandwidth |
 | --- | ---: | ---: |
-| Audio cable · QAM / LDPC | 62 dB | 18.0 kHz |
+| Audio cable · QAM / LDPC | 65 dB | 17.45 kHz |
 | IC-7100 SSB · 2.4 kHz | 62 dB | 2.4 kHz |
 | IC-7100 FM · voice band | 62 dB | 2.4 kHz |
 | Speakers / microphone | 25 dB | 17.5 kHz |
@@ -500,14 +500,16 @@ Modem details displays this conflict when Auto selects the FSK fallback.
 
 ### Audio cable
 
-**Auto: Tested** uses 62 dB over 18 kHz. The cable measured approximately
-62.2–62.3 dB on the current Left mono route using occupied-band signal power
-and pre-playback noise. ADC and DAC distortion, residual clock error and
-receive equalization also affect the modem's usable margin.
+**Auto: Tested** uses 65 dB over 17.45 kHz. The Left mono cable captures
+with a 350–17,800 Hz waveform measured about 67.6 dB relative to pre-playback
+idle noise in the same band on the system-default shared-server route.
+Hardware filtering, distortion, clock error and equalizer residuals also
+affect usable margin. An explicit 62 dB selection retains the previous
+262,144-QAM qualification.
 
-The Tested waveform uses 65,536-QAM single carrier at 17,647.06 symbols/s,
+The Tested waveform uses 1,048,576-QAM single carrier at 17,107.84 symbols/s,
 rate-8/9 LDPC and sixteen 64,800-bit frames per cycle. It occupies
-300–18,300 Hz with 2% root-raised-cosine rolloff. The 0.126 waveform amplitude
+350–17,800 Hz with 2% root-raised-cosine rolloff. The 0.20 waveform amplitude
 reproduces the matched receive power at 100% application volume.
 
 Audio cable permits only the **None** delay/Doppler declaration. This
@@ -517,9 +519,13 @@ zero configured shift, at most 100 ppm of clock error and 0.5°/√s phase
 diffusion after margin. **Force Disable** leaves the dense single-carrier
 candidates available. Manual controls allow other admitted geometries.
 
-Cable **Baseline Generous** uses the 62 dB reference, 4 dB of extra ambient
+Cable **Baseline Generous** uses the 65 dB reference, 4 dB of extra ambient
 noise (`3 + 1` dB), a 51 dB signal-to-residual-error ratio and zero
-frequency-response loss. The residual budget subtracts a 1 dB margin from
+frequency-response loss. The dense Generous waveforms retain their qualified
+0.126 amplitude, about 4 dB below Tested on the same fixed audio path.
+Each Expected SNR describes the received power of its selected waveform
+relative to noise across the full reference band. The noise used for suite
+tests follows that waveform's signal power. The residual budget subtracts a 1 dB margin from
 the roughly 52 dB equivalent of 0.25% decision-directed EVM in the earlier
 4096-QAM OFDM 2 MiB transfer. This estimates aggregate error on the measured
 route. The model adds equivalent error power to the ambient power, which
@@ -530,18 +536,39 @@ reference here. [Mahmoud and Arslan, EVM and SNR in nondata-aided receivers](htt
 
 The 50, 40, 20 and 10 dB choices show `-00%bw` and reserve no carrier loss.
 The 0, −10, −20 and −30 dB choices show `-01%bw` and budget 1% total.
-All retain the cable's 18.0 kHz SNR reference, even when the modem selects
+All retain the cable's 17.45 kHz SNR reference, even when the modem selects
 a narrower occupied band.
+
+The system audio device remains the default. Both peers use the same fixed
+baud rate and center frequency for the selected waveform regardless of
+their audio device or local sample rate. The band includes part of the
+low-frequency rise and shared-server rolloff. The measured 44.1↔48 kHz
+path loses about 3.1 dB at the upper edge. The equalizer and selected codes
+were checked with this response and a more restrictive modeled shoulder.
+Explicitly configured wider cabled QAM can use the application's wider
+19.845 kHz converted passband at 44.1 kHz. Sound server and analog filtering
+remain properties of the local route.
+[Default-route measurements](validation.md#fast-audio-cable-common-default-route-bandwidth) ·
+[Wider-band measurements](validation.md#fast-audio-cable-193-khz-bandwidth-experiment).
 
 For full-band dense single-carrier candidates, the receiver fits a bounded
 equalizer on the known opening and verifies it against independent symbols.
-The DATA servo uses pilots to update timing and gain. The 40 dB choice uses
-4096-QAM at rate 9/10, and 50 dB uses 65,536-QAM at rate 6/7, derived by
-omitting 1,800 parity positions from the DVB-S2 rate-5/6 frame. Both qualify
-against the same design and throughput budgets derived from Tested.
+DATA markers verify timing and phase. Equalized pilots update the channel
+estimate and soft-decision noise scale. The dense-cable selector requires
+1.2 dB of headroom above its flat finite-code estimate, based on decoded
+and failed shared-response holdouts. The 40 dB choice uses 4096-QAM at
+rate 8/9, and 50 dB uses 65,536-QAM at rate 5/6. Both use the same design
+and throughput budgets derived from Tested.
+At 262,144-QAM and above, an independently accepted DATA marker also refines
+the current sampling time and phase after equalization. It checks at most
+two local curvature steps around the live marker. This keeps raw-filter
+distortion out of the high-order timing correction and retains the address
+and held marker proof used to admit it. The held equalized opening marker
+also anchors phase before the protected nonce.
+[High-density cable validation](validation.md#fast-audio-cable-high-order-tested-waveform).
 On the dense schedule, eight independently addressed pilot symbols check four
 DATA intervals at a time, and a short frame marker arrives every 64 intervals.
-This leaves less than 0.64 seconds between frame markers at either rate and
+This leaves less than 0.69 seconds between frame markers at either rate and
 stages at most four physical intervals for phase correction. An incomplete
 last group uses its own held timing word before the terminal. Each physical
 interval retains its Arbitrary anchor and differential comparisons still reset
@@ -588,7 +615,9 @@ Tested and the wideband Generous choices derived from it use the same
 [cross-cycle erasure code](fast-capacity-codec.md#audio-cable-cross-cycle-erasure-protection).
 The wide cable schedule stages up to 255 source cycles in one fixed group.
 For an encoded source of up to 25,000,000 bytes within that group, the
-transmitter skips the outer repair suffix. Above that size it budgets a
+transmitter sends one repair row if there are at least 32 source rows.
+This covers a single erased row and costs at most 3.125% of source-row
+airtime. Smaller transfers omit the suffix. Above 25,000,000 bytes it budgets a
 three-second interruption and 1.5 seconds for tracking recovery. This
 bounds the number of affected rows by `ceil(4.5 / T) + 1` for minimum row
 duration `T`. This can select three repair rows even when older, slower

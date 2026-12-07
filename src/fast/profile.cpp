@@ -325,8 +325,14 @@ void validate(const Profile& p) {
             throw Error("Invalid acoustic OFDM FFT or receiver equalizer memory");
         if(p.ofdm_pilot_stride<2||p.ofdm_pilot_stride>32)
             throw Error("Acoustic OFDM pilot stride must be 2..32");
+        // The stationary cable comb's 512-bin floor still supplies its
+        // independent calibration and verification bins below 1 kHz.
+        const bool narrow_cable=p.channel==Channel::wire&&p.constellation==4&&
+            p.code_rate==CodeRate::half&&p.ofdm_fft_size==32768&&
+            p.ofdm_receiver_memory_samples==4096;
         if(!std::isfinite(p.ofdm_low_hz)||!std::isfinite(p.ofdm_high_hz)||p.ofdm_low_hz<100||
-           p.ofdm_high_hz>20000||p.ofdm_high_hz-p.ofdm_low_hz<1000)
+           p.ofdm_high_hz>20000||p.ofdm_high_hz<=p.ofdm_low_hz||
+           (!narrow_cable&&p.ofdm_high_hz-p.ofdm_low_hz<1000))
             throw Error("Invalid acoustic OFDM passband");
         const auto active_bins=std::floor(p.ofdm_high_hz*p.ofdm_fft_size/p.sample_rate)-
             std::ceil(p.ofdm_low_hz*p.ofdm_fft_size/p.sample_rate)+1.;
@@ -383,9 +389,8 @@ void validate(const Profile& p) {
         throw Error("Fast pilot spacing must be 16..1024 symbols");
     if(p.sample_rate<44100||p.sample_rate>192000)
         throw Error("Fast sample rate must be 44100..192000 Hz");
-    // The 18 kHz / 1.02 cable waveform has 2.499 samples/symbol at
-    // 44.1 kHz. Keep peer baud fixed when only the local device rate changes.
-    if(!std::isfinite(p.symbol_rate)||p.symbol_rate<1.||p.symbol_rate>p.sample_rate/2.49)
+    if(!std::isfinite(p.symbol_rate)||p.symbol_rate<1.||
+       p.symbol_rate>p.sample_rate/detail::minimum_single_carrier_samples_per_symbol(p))
         throw Error("Invalid fast symbol rate");
     // Bound the 2048-symbol fit to 32 seconds. The stationary compact
     // receiver uses a separate 1024-symbol fit at 31.25 symbols/s.

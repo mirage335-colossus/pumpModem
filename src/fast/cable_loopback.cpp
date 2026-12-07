@@ -5,6 +5,7 @@
 #include "playback_buffer.hpp"
 #include "receive_pcm_queue.hpp"
 #include "single_carrier_waveform.hpp"
+#include "simulation_details.hpp"
 #include "../audio_rates.hpp"
 #include <algorithm>
 #include <array>
@@ -90,7 +91,8 @@ std::optional<std::uint64_t> cable_terminal_completion_minimum(const Profile& pr
     const auto nominal=cable_rescale_samples_floor(*data_end,profile.sample_rate,capture_rate);
     const auto earliest=std::floor(static_cast<long double>(nominal)/(1+clock));
     const auto hardware_rate=cable.playback_format->hardware_rate;
-    const auto support=std::ceil(audio::Resampler::source_support_seconds(profile.sample_rate,hardware_rate,false)*
+    const auto support=std::ceil(audio::Resampler::source_support_seconds(profile.sample_rate,hardware_rate,false,
+        wire_resampling_band(profile))*
         capture_rate/(1+clock));
     // Only the consumed preroll is guaranteed. The symmetric playback FIR
     // and the direct acoustic path can expose terminal symbols before the
@@ -181,6 +183,9 @@ CableResult run_cable_loopback(const CableOptions& options,const CableCallbacks&
             audio_options.transmit_gain=options.gain;
             audio_options.exclusive=options.exclusive;
             audio_options.minimum_hardware_rate=fsk_rate_floor;
+            audio_options.resampling_band=wire_resampling_band(options.profile);
+            if(audio_options.resampling_band==audio::ResamplingBand::wide_audio)
+                audio_options.minimum_hardware_rate=wide_cable_minimum_audio_rate;
             if(options.profile.modulation==ModulationFamily::fsk) {
                 audio_options.capture_rate_mode=audio::CaptureRateMode::native;
                 audio_options.maximum_hardware_rate=bank?fsk::parallel::audio_rate:192000;
@@ -284,6 +289,9 @@ CableResult run_cable_loopback(const CableOptions& options,const CableCallbacks&
                 audio_options.transmit_gain=options.gain;
                 audio_options.exclusive=options.exclusive;
                 audio_options.minimum_hardware_rate=fsk_rate_floor;
+                audio_options.resampling_band=wire_resampling_band(options.profile);
+                if(audio_options.resampling_band==audio::ResamplingBand::wide_audio)
+                    audio_options.minimum_hardware_rate=wide_cable_minimum_audio_rate;
                 audio_options.playback_discontinuity=[&](const std::string& reason) {
                     playback_error=reason;
                     throw Error(reason);

@@ -161,6 +161,12 @@ Only Speakers / microphone (short) and Speakers / microphone channel profiles wi
 
 ### Audio cable (QAM / LDPC)
 
+The current Tested and Baseline Generous references are 65 dB over
+350–17,800 Hz (17.45 kHz). Tested uses single-carrier 1,048,576-QAM and
+rate-8/9 LDPC. The example below records the earlier 62 dB proposal.
+See the [Audio cable operating settings](../docs/fast-snr-presets.md#audio-cable)
+and [high-order validation](../docs/validation.md#fast-audio-cable-high-order-tested-waveform).
+
 For Audio cable, something closer to this may be more appropriate.
 
 Auto: Tested 62dB SNR 17.5kHz bw
@@ -176,8 +182,8 @@ Auto: Generous -01%bw -30dB SNR 17.5kHz bw
 
 Baked in Generous margin (included in baseline, before any additional -##%bw):
 
-- 3dB + 1dB SNR marigin
-- 50dB and 1dB additional (ie. 51dB) Signal-to-Error-Ratio margin
+- 2dB + 1dB SNR marigin
+- Typical Plausible based on Measurements Signal-to-Error-Ratio margin
 - 0% Frequency Response Loss margin
 
 

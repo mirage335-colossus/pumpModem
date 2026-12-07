@@ -324,7 +324,7 @@ void deselect_during_fsk_preflight_stops_monitor() {
     unsigned audio_handoffs=0;
     fast_ui::Controller controller([&]{++audio_handoffs;return true;});
     controller.select(F::fast_profile,"wire");
-    select_clean_tested(controller,"62");
+    select_clean_tested(controller,"65");
     controller.select(F::fast_simulation,"loopback");
     controller.select(F::fast_constellation,"2-62.5spacing_31.25rate-FSK");
     controller.edit(F::fast_device,"fixture");controller.edit(F::fast_text,"fox");

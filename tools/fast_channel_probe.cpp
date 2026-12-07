@@ -68,7 +68,8 @@ constexpr auto large_estimate_bytes = 50'000'000ULL;
 constexpr std::string_view filename = "fast-test.bin";
 constexpr std::size_t block_samples = 4096;
 // Legacy probe captures retain the compact Short transfer and its receive tail.
-constexpr std::size_t retained_capture_samples = 105*48000;
+constexpr std::size_t retained_capture_seconds = 105;
+constexpr std::uint32_t default_probe_sample_rate = 48000;
 constexpr double standard_audio_seconds = 600, standard_wall_seconds = 900;
 constexpr double extended_audio_seconds = 1200, extended_wall_seconds = 1500;
 constexpr double long_cable_audio_seconds = 1800, long_cable_wall_seconds = 2100;
@@ -134,7 +135,8 @@ struct Options {
     double ssb_frequency_loss_position = .5;
     unsigned source_bytes = 384;
     double max_audio_seconds = 75, max_wall_seconds = 90, tx_gain = 1;
-    bool encryption = true, live = false, profile_override = false, tx_gain_specified = false;
+    bool encryption = true, live = false, exclusive = false;
+    bool profile_override = false, tx_gain_specified = false;
     bool text_specified = false, source_bytes_specified = false;
     bool bootstrap_gate = false, bootstrap_only = false;
     bool replay_paced = false, mark_tape = false;
@@ -307,6 +309,7 @@ void usage() {
         "   --assume-spread ID --assume-selective-depth D --assume-shift-hz Hz --assume-margin N]\n"
         "  [--assume-selective-slow-depth D --assume-selective-fast-depth D]\n"
         "  [--seed N] [--source-bytes N] [--text UTF8] [--max-audio-seconds S] [--max-wall-seconds S]\n"
+        "  [--sample-rate Hz]               Logical modem/PCM rate for simulation, live or replay (default 48000)\n"
         "  [--tx-gap-at S --tx-gap-seconds S] Mute an interior DATA span from the first TX sample\n"
         "                                     Base interruption probe limit is 2 MiB and 1200 audio/1500 wall seconds\n"
         "  [--tx-gap-noise-rms RMS]         For an offline wire, SSB or FM gap, add bounded white PCM instead of muting\n"
@@ -356,7 +359,7 @@ void usage() {
         "     [--ssb-ofdm-low-hz Hz] [--ssb-ofdm-high-hz Hz] [--ssb-ofdm-interleaved|--ssb-ofdm-long-delay]\n"
         "     [--ssb-burst-data N --ssb-burst-parity N]]\n"
         "  [--live (--device NAME | --capture-device NAME --playback-device NAME) [--tx-gain G]\n"
-        "     [--retain-capture NEW_F32LE_PATH]]\n"
+        "     [--exclusive] [--retain-capture NEW_F32LE_PATH]]\n"
         "  --replay-capture F32LE_PATH          Replay retained mono PCM through the canonical receiver\n"
         "    --waveform-epoch N                Use the original receipt's epoch for replay\n"
         "    [--replay-paced]                  Deliver replay blocks on the original sample clock\n";
@@ -379,7 +382,7 @@ T integer(std::string_view value, const char* name) {
 }
 
 SnrPreset resolve_expected_choice(ExpectedChoice& expected,const ChannelAssumptions& assumptions,
-                                  OfdmPolicy policy) {
+                                  OfdmPolicy policy,std::optional<std::uint32_t> sample_rate) {
     const auto channel=expected.channel;
     const auto reference=default_expected_snr(channel);
     const auto tested_id=std::to_string(std::lround(reference));
@@ -392,9 +395,15 @@ SnrPreset resolve_expected_choice(ExpectedChoice& expected,const ChannelAssumpti
     }();
     tested.profile.extended_training|=requires_extended_training(assumptions);
     expected.declared_snr_db=reference;
-    if(expected.id=="manual")return tested;
-    if(expected.id==tested_id) {
-        expected.expected_snr_db=reference;
+    const auto apply_sample_rate=[&](SnrPreset& preset) {
+        if(sample_rate&&preset.profile.sample_rate!=*sample_rate) {
+            preset.profile.sample_rate=*sample_rate;
+            validate(preset.profile);
+        }
+    };
+    if(expected.id=="manual"||expected.id==tested_id) {
+        apply_sample_rate(tested);
+        if(expected.id==tested_id)expected.expected_snr_db=reference;
         return tested;
     }
     unsigned additional_loss=0;
@@ -414,6 +423,22 @@ SnrPreset resolve_expected_choice(ExpectedChoice& expected,const ChannelAssumpti
     }
     auto resolved=resolve_generous_snr_preset(tested,expected.declared_snr_db,additional_loss,
         assumptions,policy,expected.id=="generous-baseline");
+    const bool rate_changed=sample_rate&&resolved.profile.sample_rate!=*sample_rate;
+    apply_sample_rate(resolved);
+    if(rate_changed&&resolved.profile.acoustic_ofdm&&resolved.generous) {
+        // A different sample clock moves the FFT bins relative to the fixed
+        // audio band. Recount the rounded reserve for the selected geometry.
+        const auto previous=*resolved.generous;
+        resolved.generous=generous_budget(resolved.profile,expected.declared_snr_db,additional_loss);
+        auto adjustment=resolved.expected_snr_db-previous.design_snr_db;
+        if(adjustment>0.&&previous.lost_carriers&&resolved.generous->total_carriers) {
+            const auto surviving=[](const GenerousBudget& b) {
+                return 1.-static_cast<double>(b.lost_carriers)/b.total_carriers;
+            };
+            adjustment+=10.*std::log10(surviving(previous)/surviving(*resolved.generous));
+        }
+        resolved.expected_snr_db=resolved.generous->design_snr_db+adjustment;
+    }
     expected.expected_snr_db=resolved.expected_snr_db;
     expected.budget=resolved.generous;
     return resolved;
@@ -431,6 +456,7 @@ Options parse(int argc, char** argv) {
     std::optional<SsbOfdmOverride> ofdm_override;
     std::optional<unsigned> burst_data, burst_parity;
     std::optional<unsigned> constellation, depth, pilot_spacing, marker_spacing, ldpc_bits;
+    std::optional<std::uint32_t> sample_rate;
     std::optional<std::string> code_rate, fsk_mode;
     std::string assume_base = "off", assume_shift = "off", assume_spread = "none";
     bool manual_noise=false, spread_specified=false, expected_test_noise=false;
@@ -555,6 +581,10 @@ Options parse(int argc, char** argv) {
         else if (option == "--ssb-ofdm-long-delay") ofdm().long_delay=true;
         else if (option == "--ssb-burst-data") burst_data=integer<unsigned>(value(),"SSB DATA row count");
         else if (option == "--ssb-burst-parity") burst_parity=integer<unsigned>(value(),"SSB repair row count");
+        else if (option == "--sample-rate") {
+            if(sample_rate)throw Error("--sample-rate may be specified only once");
+            sample_rate=integer<std::uint32_t>(value(),"sample rate");
+        }
         else if (option == "--fsk-mode") fsk_mode = value();
         else if (option == "--expected-snr") expected_snr = number(value(), "expected SNR");
         else if (option == "--constellation") constellation = integer<unsigned>(value(), "constellation");
@@ -566,6 +596,7 @@ Options parse(int argc, char** argv) {
         else if (option == "--rolloff") rolloff = number(value(), "rolloff");
         else if (option == "--ldpc-bits") ldpc_bits = integer<unsigned>(value(), "LDPC frame bits");
         else if (option == "--live") o.live = true;
+        else if (option == "--exclusive") o.exclusive = true;
         else if (option == "--device") o.capture_device = o.playback_device = value();
         else if (option == "--capture-device") o.capture_device = value();
         else if (option == "--playback-device") o.playback_device = value();
@@ -728,7 +759,7 @@ Options parse(int argc, char** argv) {
         throw Error("Expected test noise requires a named Expected test without a separate noise or frequency-loss override");
     const auto snr = expected_snr.value_or(default_expected_snr(channel));
     if(o.expected) {
-        const auto resolved=resolve_expected_choice(*o.expected,*o.assumptions,o.ofdm_policy);
+        const auto resolved=resolve_expected_choice(*o.expected,*o.assumptions,o.ofdm_policy,sample_rate);
         o.profile=resolved.profile;
         if(o.ofdm_frequency_loss()&&(!resolved.generous||!o.profile.acoustic_ofdm||!resolved.generous->lost_carriers))
             throw Error("Explicit OFDM frequency loss requires a Generous OFDM choice that reserves carriers for loss");
@@ -788,6 +819,10 @@ Options parse(int argc, char** argv) {
         o.profile.ofdm_interleaved=o.profile.ofdm_interleaved&&supports_ofdm_interleaving(o.profile);
         o.profile.ofdm_long_delay=o.profile.ofdm_long_delay&&supports_ofdm_long_delay(o.profile);
     }
+    if(sample_rate&&!o.expected) {
+        o.profile.sample_rate=*sample_rate;
+        validate(o.profile);
+    }
     if(!o.expected)validate_fast_expected_snr(o.profile,snr,o.assumptions.value_or(ChannelAssumptions{}));
     else if(o.expected->expected_snr_db)
         validate_fast_expected_snr(o.profile,*o.expected->expected_snr_db,*o.assumptions);
@@ -814,8 +849,11 @@ Options parse(int argc, char** argv) {
     const auto fixture_limit=o.fixture_bytes(channel);
     const bool extended_radio=(channel==Channel::ssb||channel==Channel::fm)&&o.expected&&
         !o.live&&o.replay_capture.empty();
-    const auto audio_limit=extended_radio?radio_audio_seconds:o.long_cable_fixture(channel)?long_cable_audio_seconds:
+    const auto duration_limit=extended_radio?radio_audio_seconds:o.long_cable_fixture(channel)?long_cable_audio_seconds:
         extended_limits?extended_audio_seconds:standard_audio_seconds;
+    // Keep the established PCM memory and work ceiling when running at a
+    // higher logical sample rate. Lower rates keep the same duration limit.
+    const auto audio_limit=duration_limit*std::min(1.,static_cast<double>(default_probe_sample_rate)/o.profile.sample_rate);
     const auto wall_limit=extended_radio?radio_wall_seconds:o.long_cable_fixture(channel)?long_cable_wall_seconds:
         extended_limits?extended_wall_seconds:standard_wall_seconds;
     if (o.max_audio_seconds < .05 || o.max_audio_seconds > audio_limit ||
@@ -824,11 +862,13 @@ Options parse(int argc, char** argv) {
         throw Error("Probe bounds must be 0.05.."+std::to_string(static_cast<unsigned>(audio_limit))+
             " audio and 0.05.."+std::to_string(static_cast<unsigned>(wall_limit))+
             " wall seconds; source must be 1.."+std::to_string(fixture_limit)+" bytes");
+    if(o.exclusive&&!o.live)throw Error("--exclusive requires a live cable test");
     if (o.live) {
         if (o.capture_device.empty() || o.playback_device.empty())
             throw Error("live requires explicit capture and playback devices");
         audio::Options audio_options;
         audio_options.transmit_gain = o.tx_gain;
+        audio_options.exclusive = o.exclusive;
         audio::validate_options(audio_options);
     } else if (!o.capture_device.empty() || !o.playback_device.empty() || o.tx_gain != 1 || !o.retain_capture.empty()) {
         throw Error("audio devices, transmit gain and capture retention apply only to a live cable test");
@@ -1786,7 +1826,8 @@ Run live(Probe& probe, Clock::time_point deadline, std::uint64_t limit) {
     Run run;
     if(!o.retain_capture.empty() && std::filesystem::exists(o.retain_capture))
         throw Error("retained Fast capture output already exists");
-    auto capture_limit=retained_capture_samples;
+    auto capture_limit=std::min(static_cast<std::size_t>(limit),
+        retained_capture_seconds*std::min(o.profile.sample_rate,default_probe_sample_rate));
     if(o.extended_fixture(o.profile.channel))capture_limit=static_cast<std::size_t>(limit);
     else if(o.expected&&o.expected->channel==Channel::acoustic)
         capture_limit=std::min(static_cast<std::size_t>(limit),
@@ -1798,7 +1839,7 @@ Run live(Probe& probe, Clock::time_point deadline, std::uint64_t limit) {
     }
     namespace native=datapump::fast::detail;
     const native::CableOptions options{o.profile,o.capture_device,o.playback_device,audio::ChannelMode::left_mono,
-        o.tx_gain,native::cable_upper_hz(o.profile,probe.channel.report()),false,limit,deadline};
+        o.tx_gain,native::cable_upper_hz(o.profile,probe.channel.report()),o.exclusive,limit,deadline};
     native::CableCallbacks callbacks;
     callbacks.produce=[&](std::span<float> pcm) {
         const auto count=probe.produce(pcm);
@@ -2265,7 +2306,7 @@ int finish(Probe& probe, const Run& run, Clock::time_point start, std::clock_t c
     std::cout << ",\"max_audio_seconds\":" << o.max_audio_seconds << ",\"max_wall_seconds\":" << o.max_wall_seconds
         << ",\"ofdm_policy\":" << json_string(o.ofdm_policy==OfdmPolicy::disabled?"disabled":"auto")
         << ",\"capture_device\":" << json_string(o.capture_device) << ",\"playback_device\":" << json_string(o.playback_device)
-        << ",\"tx_gain\":" << o.tx_gain << ",\"capture_format\":";
+        << ",\"exclusive\":" << o.exclusive << ",\"tx_gain\":" << o.tx_gain << ",\"capture_format\":";
     write_audio_format(run.capture_format);
     std::cout << ",\"playback_format\":";
     write_audio_format(run.playback_format);

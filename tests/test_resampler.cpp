@@ -10,11 +10,13 @@
 #include <stdexcept>
 
 using datapump::audio::Resampler;
+using datapump::audio::ResamplingBand;
 namespace {
 void require(bool value,const char* message){if(!value)throw std::runtime_error(message);}
 template<class F> void rejects(F action){try{action();}catch(const datapump::Error&){return;}throw std::runtime_error("invalid resampler input accepted");}
-std::vector<float> convert(std::span<const float> input,std::uint32_t from,std::uint32_t to,std::size_t in_chunk,std::size_t out_chunk) {
-    Resampler converter(from,to);
+std::vector<float> convert(std::span<const float> input,std::uint32_t from,std::uint32_t to,std::size_t in_chunk,std::size_t out_chunk,
+    ResamplingBand band=ResamplingBand::standard) {
+    Resampler converter(from,to,false,band);
     const auto workspace=converter.workspace_bytes();
     std::vector<float> result,output(out_chunk);
     std::size_t input_offset=0;
@@ -226,6 +228,42 @@ int main(){try {
     require(rms(std::span<const float>(rejected).subspan(200,rejected.size()-400))<.00005,"downsampling aliases out-of-band input");
     const auto preserved=convert(sine(96000,18000,96000),96000,44100,83,131);
     require(std::abs(rms(std::span<const float>(preserved).subspan(300,preserved.size()-600))-.6/std::sqrt(2.))<.001,"filter attenuates declared passband");
+    {
+        constexpr auto wide=ResamplingBand::wide_audio;
+        constexpr double edge=19800.;
+        for(const auto& [from,to]:{std::pair{44100u,48000u},std::pair{48000u,44100u}}) {
+            const auto input=sine(from,edge,from/12);
+            const auto converted=convert(input,from,to,77,113,wide);
+            const auto ideal=sine(to,edge,converted.size());
+            require(converted==convert(input,from,to,input.size(),4096,wide),
+                "wide audio conversion depends on callback boundaries");
+            for(std::size_t i=250;i+250<converted.size();++i)
+                require(std::abs(converted[i]-ideal[i])<.00015,"wide audio conversion distorts the cable band edge");
+            const Resampler standard(from,to),widened(from,to,false,wide);
+            require(standard.passband_hz()<edge&&widened.passband_hz()>=edge,
+                "wide audio format does not cover the tested band edge");
+            require(widened.capture_transport().kind==datapump::audio::CaptureTransportKind::unknown&&
+                standard.capture_transport().kind==datapump::audio::CaptureTransportKind::fixed_nominal_audio,
+                "wide audio converter presented the standard capture kernel witness");
+            const auto support=Resampler::source_support_seconds(from,to,false,wide);
+            require(std::abs(widened.source_lookahead_seconds()-support-1./from)<1e-14&&
+                widened.source_lookahead_seconds()>standard.source_lookahead_seconds(),
+                "wide audio converter did not report its actual filter support");
+            const auto response=widened.response_bound(edge,edge);
+            require(response.bounded&&response.support_seconds==support,
+                "wide audio response certificate used the standard filter support");
+        }
+        const auto aliased=convert(sine(48000,22080.,6000),48000,44100,83,131,wide);
+        require(rms(std::span(aliased).subspan(250,aliased.size()-500))<.0001,
+            "wide audio conversion admits energy above the lower Nyquist limit");
+        const auto identity=sine(44100,edge,900);
+        require(convert(identity,44100,44100,73,79,wide)==identity&&
+            Resampler(44100,44100,false,wide).passband_hz()==22050.,
+            "wide audio mode changed same-rate PCM");
+        using datapump::audio::native_roundtrip_filter_halo_samples;
+        require(native_roundtrip_filter_halo_samples(48000,44100,wide)>
+            native_roundtrip_filter_halo_samples(48000,44100),"wide audio roundtrip halo did not include both filters");
+    }
     // A non-integer ratio and many bounded calls must not accumulate clock error.
     const auto long_tone=convert(sine(44100,701,44100*3+1),44100,48000,257,191);
     const auto ideal=sine(48000,701,long_tone.size());
