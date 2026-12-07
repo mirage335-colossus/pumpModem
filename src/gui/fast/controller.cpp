@@ -1,5 +1,6 @@
 #include "controller.hpp"
 #include "datapump/execution.hpp"
+#include "datapump/execution_resources.hpp"
 #include "screen.hpp"
 #include "presentation.hpp"
 #include "../audio_controls.hpp"
@@ -26,6 +27,7 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <deque>
 #include <iomanip>
 #include <map>
 #include <mutex>
@@ -52,6 +54,7 @@ constexpr std::array suite_draft_fields{F::fast_profile,F::fast_expected_snr,F::
     F::fast_sim_margin,F::fast_sim_shift_hz,F::fast_mono,F::fast_volume,F::fast_epoch};
 constexpr std::size_t suite_result_room=8192;
 constexpr std::size_t suite_finish_room=512;
+constexpr std::size_t simulation_case_result_room=2*suite_result_room;
 constexpr std::array suite_scopes{C::fast_suite_spreads,C::fast_suite_expected,C::fast_suite_channels};
 constexpr std::string_view generous_baseline="generous-baseline";
 constexpr auto cable_apsk_id="cable-apsk24";
@@ -259,6 +262,29 @@ struct Controller::Impl {
         std::size_t next_channel=0,next_case=0;
         bool more() const {return next_case<cases.size()||next_channel<channels.size();}
     };
+    struct SuiteSimulation {
+        struct Case {
+            std::string log;
+            std::unique_ptr<fast::Session> session;
+            fast::ModulationFamily modulation=fast::ModulationFamily::qam;
+            std::size_t log_room() const {return log.size()+1+(session?simulation_case_result_room:0);}
+        };
+        std::unique_ptr<Controller> draft;
+        std::deque<Case> cases;
+        std::size_t width=1,running=0,peak_running=0,cancelled=0,log_room=0;
+        std::optional<std::uint64_t> file_quota;
+        void stop(bool closing) {
+            for(auto& item:cases)if(item.session) {
+                if(closing)item.session->close();
+                else item.session->cancel();
+            }
+        }
+        bool ready_to_close() const {
+            return std::ranges::all_of(cases,[](const auto& item) {
+                return !item.session||item.session->ready_to_close();
+            });
+        }
+    };
     struct Suite {
         Suite(C command,SuiteCases plan):scope(command),plan(std::move(plan)) {}
         C scope;
@@ -272,6 +298,7 @@ struct Controller::Impl {
         std::optional<fast::GenerousBudget> expected_budget;
         std::vector<std::pair<F,ui::FieldState>> fields;
         std::size_t attempts=0,skipped=0,succeeded=0,failed=0;
+        std::optional<SuiteSimulation> simulations;
         bool waiting=false,started=false,cancelled=false,log_full=false;
         std::string error,case_title,gain_failures,gain_inconclusive;
         std::size_t finish_room() const {
@@ -458,10 +485,14 @@ struct Controller::Impl {
         for(auto field:waveform_fields)f(field)=draft.f(field);
         for(auto field:simulation_budget_numbers)f(field)=draft.f(field);
         for(auto field:{F::fast_simulation,F::fast_sim_link_preset,F::fast_sim_noise_spectrum,F::fast_ofdm,
-                F::fast_source,F::fast_text,F::fast_file,F::fast_encryption})
+                F::fast_source,F::fast_text,F::fast_file,F::fast_encryption,F::fast_suite_noise})
             f(field)=draft.f(field);
     }
-    ~Impl() {session.close();if(worker.joinable())worker.join();}
+    ~Impl() {
+        if(suite&&suite->simulations)suite->simulations->stop(true);
+        session.close();
+        if(worker.joinable())worker.join();
+    }
     void remember_audio() {
         if(selected_channel)profile_audio[*selected_channel]={settings.channel_mode,f(F::fast_volume).selected};
     }
@@ -939,35 +970,35 @@ struct Controller::Impl {
                 capture.file&&!capture.file->is_attachment()&&capture.file->size()<=fast::text_byte_limit});
         }
     }
-    void record_snapshot() {
-        if(snapshot.loopback_test) {
+    void record_snapshot(const fast::Snapshot& capture,std::string& row_id,bool local_transmit) {
+        if(capture.loopback_test) {
             // Only terminal outcomes get a row. Incomplete tests may have no
             // acquisition at all, but still explain why no source is available.
-            if(snapshot.active||snapshot.cancelled)return;
-            if(snapshot.complete&&(!snapshot.physical_complete||!snapshot.file))return;
+            if(capture.active||capture.cancelled)return;
+            if(capture.complete&&(!capture.physical_complete||!capture.file))return;
         } else {
             // Session clears its active TX flag on teardown; keep local
             // direction through that terminal update.
-            if((current_transmitting||snapshot.transmitting||(snapshot.diagnostics&&snapshot.diagnostics->transmitting))&&
-               !snapshot.simulated)return;
+            if((local_transmit||capture.transmitting||(capture.diagnostics&&capture.diagnostics->transmitting))&&
+               !capture.simulated)return;
         }
-        const bool observed=snapshot.loopback_test||snapshot.intervals||
-            (snapshot.diagnostics&&snapshot.diagnostics->acquired);
-        if(current_history.empty()&&!observed&&!snapshot.file)return;
-        if(current_history.empty()) {
-            current_history=std::to_string(++history_id);history.push_back({current_history,{}});
-            f(F::fast_history).selected=current_history;
+        const bool observed=capture.loopback_test||capture.intervals||
+            (capture.diagnostics&&capture.diagnostics->acquired);
+        if(row_id.empty()&&!observed&&!capture.file)return;
+        if(row_id.empty()) {
+            row_id=std::to_string(++history_id);history.push_back({row_id,{}});
+            f(F::fast_history).selected=row_id;
         }
-        const auto found=std::find_if(history.begin(),history.end(),[&](const auto& entry){return entry.id==current_history;});
+        const auto found=std::ranges::find(history,row_id,&HistoryEntry::id);
         if(found==history.end())return;
-        found->snapshot=snapshot;
-        if(snapshot.loopback_test&&!snapshot.complete) {
+        found->snapshot=capture;
+        if(capture.loopback_test&&!capture.complete) {
             found->snapshot.file.reset();
             f(F::fast_files).selected.clear();
         }
         if(found->snapshot.file) {
-            if(snapshot.file->is_attachment())f(F::fast_files).selected=current_history;
-            f(F::fast_history).selected=current_history;
+            if(capture.file->is_attachment())f(F::fast_files).selected=row_id;
+            f(F::fast_history).selected=row_id;
         }
         std::uint64_t retained=0;for(const auto& entry:history)if(entry.snapshot.file)retained+=entry.snapshot.file->size();
         while(history.size()>64||retained>settings.quota_bytes) {
@@ -1002,10 +1033,10 @@ struct Controller::Impl {
         if(!next.loopback_test&&!next.active&&!next.error.empty())
             retry_after=std::chrono::steady_clock::now()+std::chrono::seconds(2);
         snapshot=next;
-        record_snapshot();++revision;
+        record_snapshot(snapshot,current_history,current_transmitting);++revision;
     }
     std::optional<double> suite_noise_snr() const {
-        if(!suite||!f(F::fast_suite_noise).checked||f(F::fast_simulation).selected=="live"||
+        if((!suite&&!suite_preview)||!f(F::fast_suite_noise).checked||f(F::fast_simulation).selected=="live"||
            f(F::fast_expected_snr).selected=="manual")return {};
         return expected_budget?expected_budget->declared_snr_db:fast::default_expected_snr(settings.profile.channel);
     }
@@ -1424,6 +1455,7 @@ struct Controller::Impl {
     }
     void begin_suite(C command) {
         auto& run=suite.emplace(command,suite_plan(command));
+        if(!live_audio_mode())run.simulations.emplace();
         run.settings=settings;
         run.declarations=declarations;
         run.profile_audio=profile_audio;
@@ -1438,6 +1470,36 @@ struct Controller::Impl {
         append_suite_log("\nSuite started · "+std::string(suite_scope(command))+" · "+option_label(F::fast_simulation)+
             "\nExecutable SHA-256: "+std::string(checksum.empty()?"Unavailable":checksum));
         if(!run.log_full)f(F::fast_suite_status).text="Starting suite…";
+    }
+    void size_suite_simulations(SuiteSimulation& jobs) const {
+        const bool text=f(F::fast_source).selected=="text";
+        if(!text) {
+            std::error_code error;
+            const auto size=std::filesystem::file_size(path_from_text(f(F::fast_file).text),error);
+            // The worker reopens the file. Keep its local quota within the
+            // size used to charge the case, even if the file grows meanwhile.
+            if(!error&&size<=settings.quota_bytes)jobs.file_quota=size;
+        }
+#ifndef DATAPUMP_EXECUTION_FIBERS
+        try {
+            const auto host=execution::host_resources();
+            if(!host.available_memory_bytes)return;
+            constexpr std::uint64_t mib=1024*1024;
+            const auto source=text?f(F::fast_text).text.size():
+                fast::attachment::source_limit(jobs.file_quota.value_or(settings.quota_bytes));
+            // The native XZ decoder admits up to 64 MiB. Allow another
+            // 32 MiB for the modem/codec, plus stack and geometric growth
+            // of the compressed and recovered source buffers.
+            const auto charge=96*mib+execution::worker_stack_bytes()+5*fast::xz_size_bound(source)+3*source;
+            const auto history_room=2*std::min(settings.quota_bytes,64*source);
+            const auto ram=*host.available_memory_bytes;
+            const auto headroom=ram/8+history_room;
+            const auto memory_width=ram>headroom?(ram-headroom)/charge:0;
+            jobs.width=std::max<std::size_t>(1,std::min<std::uint64_t>(host.hardware_threads,memory_width));
+        } catch(const Error&) {
+            // A resource query unavailable on this host leaves one case.
+        }
+#endif
     }
     void finish_suite() {
         auto run=std::move(*suite);
@@ -1460,13 +1522,18 @@ struct Controller::Impl {
         auto summary=std::string(run.cancelled?"Suite cancelled":run.log_full?"Suite stopped because the test log is full":"Suite finished")+" · "+
             std::to_string(run.attempts)+" attempted · "+std::to_string(run.succeeded)+" succeeded · "+
             std::to_string(run.failed)+" failed · "+std::to_string(run.skipped)+" skipped";
+        if(run.simulations) {
+            if(run.simulations->cancelled)summary+=" · "+std::to_string(run.simulations->cancelled)+" cancelled";
+            summary+="\nSimulation workers: peak "+std::to_string(run.simulations->peak_running)+
+                " of "+std::to_string(run.simulations->width);
+        }
         f(F::fast_suite_status).text=summary;
         if(!run.gain_failures.empty())summary+="\nExclusive input gain failures\n"+run.gain_failures;
         if(!run.gain_inconclusive.empty())summary+="\nExclusive input gain inconclusive\n"+run.gain_inconclusive;
         if(summary.ends_with('\n'))summary.pop_back();
         append_suite_log(summary);
     }
-    bool log_suite_configuration() {
+    std::string suite_configuration() const {
         const auto& detail=f(F::fast_detail).text;
         std::ostringstream entry;
         entry<<detail.substr(0,detail.find('\n'))<<'\n'<<f(F::fast_diagnostics).text<<'\n';
@@ -1500,21 +1567,18 @@ struct Controller::Impl {
             else entry<<"Off";
             entry<<" · Noise spectrum: "<<option_label(F::fast_sim_noise_spectrum);
         }
-        return append_suite_log(entry.str());
+        return entry.str();
     }
-    void log_suite_result() {
-        auto& run=*suite;
-        const bool cancelled=run.started?snapshot.cancelled:run.cancelled&&run.error.empty();
-        const bool receive_test=f(F::fast_simulation).selected!="live";
-        const bool success=run.started&&!cancelled&&snapshot.error.empty()&&
+    static bool suite_success(const fast::Snapshot& snapshot,bool started,bool cancelled,bool receive_test) {
+        return started&&!cancelled&&snapshot.error.empty()&&
             (!receive_test||(snapshot.complete&&snapshot.physical_complete&&snapshot.file));
-        if(success)++run.succeeded;
-        else if(!cancelled)++run.failed;
-        const auto& message=!run.error.empty()?run.error:!run.started?status_message:
-            snapshot.error.empty()||cancelled?snapshot.status:snapshot.error;
+    }
+    static std::string suite_result_text(const fast::Snapshot& snapshot,bool started,bool cancelled,
+            bool receive_test,fast::ModulationFamily modulation,std::string_view message,std::string_view signal) {
+        const bool success=suite_success(snapshot,started,cancelled,receive_test);
         auto result=std::string(cancelled?"CANCELLED":success?(receive_test?"COMPLETE":"TRANSMITTED"):"FAILED")+
             " · "+suite_continuation(received_text(std::string_view(message).substr(0,2048)));
-        if(run.started) {
+        if(started) {
             result+="\nElapsed: "+number(snapshot.elapsed_seconds,2)+" s · Intervals: "+std::to_string(snapshot.intervals);
             if(snapshot.waveform_epoch)result+=" · Waveform epoch: "+std::to_string(*snapshot.waveform_epoch);
             if(snapshot.marked_tape_epoch)result+=" · Received tape time: "+format_tape_time(*snapshot.marked_tape_epoch);
@@ -1533,7 +1597,7 @@ struct Controller::Impl {
                     " · Coding cycles failed: "+std::to_string(snapshot.failed_cycles)+"/"+std::to_string(snapshot.coding_cycles);
                 if(snapshot.receiver_acquired&&std::isfinite(snapshot.clock_error_ppm))
                     result+=" · RX clock estimate: "+number(snapshot.clock_error_ppm,2)+" ppm";
-                if(snapshot.intervals&&receiving_profile.modulation==fast::ModulationFamily::qam&&std::isfinite(snapshot.evm))
+                if(snapshot.intervals&&modulation==fast::ModulationFamily::qam&&std::isfinite(snapshot.evm))
                     result+=" · Last QAM EVM: "+number(100*snapshot.evm,2)+"%";
                 if(snapshot.physical_completion_input_tick)
                     result+=" · Completion RX sample: "+std::to_string(*snapshot.physical_completion_input_tick);
@@ -1546,9 +1610,24 @@ struct Controller::Impl {
                             std::to_string(snapshot.capture_queue_capacity_samples)+" samples";
                 }
             }
-            const auto signal=std::ranges::find(history,current_history,&HistoryEntry::id);
-            if(signal!=history.end())result+="\nSignals: "+suite_continuation(signal_label(signal->snapshot,true));
+            if(!signal.empty())result+="\nSignals: "+suite_continuation(std::string(signal));
             else if(const auto gain=loopback_gain_label(snapshot);!gain.empty())result+="\n"+gain;
+        }
+        return result;
+    }
+    void log_suite_result() {
+        auto& run=*suite;
+        const bool cancelled=run.started?snapshot.cancelled:run.cancelled&&run.error.empty();
+        const bool receive_test=f(F::fast_simulation).selected!="live";
+        const bool success=suite_success(snapshot,run.started,cancelled,receive_test);
+        if(success)++run.succeeded;
+        else if(!cancelled)++run.failed;
+        const auto& message=!run.error.empty()?run.error:!run.started?status_message:
+            snapshot.error.empty()||cancelled?snapshot.status:snapshot.error;
+        const auto signal=std::ranges::find(history,current_history,&HistoryEntry::id);
+        auto result=suite_result_text(snapshot,run.started,cancelled,receive_test,receiving_profile.modulation,
+            message,signal==history.end()?std::string{}:signal_label(signal->snapshot,true));
+        if(run.started) {
             if(snapshot.loopback_test&&snapshot.capture_gain_requested) {
                 const auto review=capture_gain_review(snapshot);
                 if(review.severity!=fast::CaptureGainSeverity::none) {
@@ -1668,6 +1747,38 @@ struct Controller::Impl {
             detail+="\nEstimated rate is not measured throughput or receiver qualification. Actual reliability requires link testing.";
         }
     }
+    void describe_next_waveform() {
+        const auto& p=settings.profile;
+        const bool waveform_ready=receiver_ready();
+        // A rejected draft leaves the last valid profile in settings for UI
+        // editing. Only an admitted draft has a prospective waveform and rate.
+        f(F::fast_detail).text="Next: "+std::string(fast::channel_name(p.channel));
+        if(waveform_ready) {
+            const auto constellation=fast::uses_cable_apsk(p)?cable_apsk_label(p):std::to_string(p.constellation)+"-QAM";
+            const auto waveform=p.modulation==fast::ModulationFamily::fsk?
+                std::to_string(p.fsk_tones)+"-FSK · "+(p.fsk_groups>1?
+                    std::to_string(p.fsk_groups)+" parallel groups · ":"")+
+                    number(p.fsk_spacing_hz,2)+" Hz tone spacing · "+
+                    number(p.symbol_rate,4)+" symbols/s":p.acoustic_ofdm?
+                "OFDM · "+constellation+" · "+number(fast::occupied_lower_hz(p),0)+"–"+number(fast::occupied_upper_hz(p),0)+" Hz · "+
+                    number(1000.*p.ofdm_receiver_memory_samples/p.sample_rate)+" ms equalizer memory · "+
+                    number(1000.*p.ofdm_fft_size/p.sample_rate)+" ms blocks":
+                "Single carrier · "+constellation+" · "+
+                    number(p.symbol_rate,p.symbol_rate<10?4:p.symbol_rate<64?3:p.symbol_rate<1000?2:0)+
+                    " symbols/s · "+number(p.carrier_hz,0)+" Hz carrier";
+            f(F::fast_detail).text+=" · "+waveform+" · "+number(p.sample_rate,0)+" Hz audio · "+
+                (f(F::fast_encryption).selected=="private"?"Serpent + AES-CBC + HMAC":
+                 f(F::fast_encryption).selected=="amateur_auth"?"AMATEUR zeros + Fast signing suite":"AMATEUR zeros");
+            if(p.ofdm_long_delay) {
+                const auto observations=fast::acoustic_ofdm::long_delay_observation_count(p);
+                if(observations>1)f(F::fast_detail).text+=" · "+std::to_string(observations)+
+                    " observations per coded label";
+            }
+            else if(p.ofdm_interleaved)f(F::fast_detail).text+=" · two observations per coded label";
+            else if(p.fsk_observations>1)f(F::fast_detail).text+=" · "+std::to_string(p.fsk_observations)+
+                " observations per coded label";
+        } else f(F::fast_detail).text+=" · waveform unavailable";
+    }
     void refresh() {
         if(suite_preview)return;
         const bool edit=editable();
@@ -1718,35 +1829,8 @@ struct Controller::Impl {
         f(F::fast_file).visible=!f(F::fast_text).visible;
         update_qr();
         const auto& p=settings.profile;
-        // A rejected draft leaves the last valid profile in settings for UI
-        // editing. Only an admitted draft has a prospective waveform and rate.
         const bool waveform_ready=receiver_ready();
-        f(F::fast_detail).text="Next: "+std::string(fast::channel_name(p.channel));
-        if(waveform_ready) {
-            const auto constellation=fast::uses_cable_apsk(p)?cable_apsk_label(p):std::to_string(p.constellation)+"-QAM";
-            const auto waveform=p.modulation==fast::ModulationFamily::fsk?
-                std::to_string(p.fsk_tones)+"-FSK · "+(p.fsk_groups>1?
-                    std::to_string(p.fsk_groups)+" parallel groups · ":"")+
-                    number(p.fsk_spacing_hz,2)+" Hz tone spacing · "+
-                    number(p.symbol_rate,4)+" symbols/s":p.acoustic_ofdm?
-                "OFDM · "+constellation+" · "+number(fast::occupied_lower_hz(p),0)+"–"+number(fast::occupied_upper_hz(p),0)+" Hz · "+
-                    number(1000.*p.ofdm_receiver_memory_samples/p.sample_rate)+" ms equalizer memory · "+
-                    number(1000.*p.ofdm_fft_size/p.sample_rate)+" ms blocks":
-                "Single carrier · "+constellation+" · "+
-                    number(p.symbol_rate,p.symbol_rate<10?4:p.symbol_rate<64?3:p.symbol_rate<1000?2:0)+
-                    " symbols/s · "+number(p.carrier_hz,0)+" Hz carrier";
-            f(F::fast_detail).text+=" · "+waveform+" · "+number(p.sample_rate,0)+" Hz audio · "+
-                (f(F::fast_encryption).selected=="private"?"Serpent + AES-CBC + HMAC":
-                 f(F::fast_encryption).selected=="amateur_auth"?"AMATEUR zeros + Fast signing suite":"AMATEUR zeros");
-            if(p.ofdm_long_delay) {
-                const auto observations=fast::acoustic_ofdm::long_delay_observation_count(p);
-                if(observations>1)f(F::fast_detail).text+=" · "+std::to_string(observations)+
-                    " observations per coded label";
-            }
-            else if(p.ofdm_interleaved)f(F::fast_detail).text+=" · two observations per coded label";
-            else if(p.fsk_observations>1)f(F::fast_detail).text+=" · "+std::to_string(p.fsk_observations)+
-                " observations per coded label";
-        } else f(F::fast_detail).text+=" · waveform unavailable";
+        describe_next_waveform();
         if(waveform_ready&&p.generous_preamble) {
             const auto baud=p.acoustic_ofdm?static_cast<double>(p.sample_rate)/p.ofdm_fft_size:p.symbol_rate;
             const auto extra=20*(fast::preamble_reserve_fifths(p)-5);
@@ -2046,6 +2130,10 @@ void Controller::advance_suite() {
     auto& p=*impl_;
     if(!p.suite||p.closing)return;
     auto& run=*p.suite;
+    if(run.simulations) {
+        advance_simulation_suite();
+        return;
+    }
     if(run.waiting) {
         if(p.pending_start==C::fast_transmit||p.loopback_preflighting||(run.started&&p.snapshot.active))return;
         p.log_suite_result();
@@ -2080,13 +2168,113 @@ void Controller::advance_suite() {
     if(!unavailable.empty()) {
         ++run.skipped;
         p.append_suite_log("SKIPPED · "+suite_continuation(received_text(unavailable)));
-    } else if(p.log_suite_configuration()&&
+    } else if(p.append_suite_log(p.suite_configuration())&&
               p.f(F::fast_suite_log).text.size()<=ui::fast_suite_log_byte_limit-run.finish_room()-run.result_room()) {
         ++run.attempts;
         run.waiting=true;
         activate(C::fast_transmit);
     } else run.log_full=true;
     p.selecting_suite_case=false;
+}
+void Controller::advance_simulation_suite() {
+    auto& p=*impl_;
+    auto& run=*p.suite;
+    auto& jobs=*run.simulations;
+    if(!jobs.draft&&!run.cancelled&&!run.log_full) {
+        p.size_suite_simulations(jobs);
+        jobs.draft.reset(new Controller(p));
+    }
+
+    for(auto& item:jobs.cases) {
+        if(!item.session)continue;
+        const auto snapshot=item.session->poll();
+        if(snapshot.active)continue;
+        jobs.log_room-=item.log_room();
+        --jobs.running;
+        if(Impl::suite_success(snapshot,true,snapshot.cancelled,true))++run.succeeded;
+        else if(snapshot.cancelled)++jobs.cancelled;
+        else ++run.failed;
+        std::string row;
+        if(!snapshot.cancelled)p.record_snapshot(snapshot,row,true);
+        const auto& message=snapshot.error.empty()||snapshot.cancelled?snapshot.status:snapshot.error;
+        item.log+="\n"+p.suite_result_text(snapshot,true,snapshot.cancelled,true,item.modulation,message,
+            row.empty()?std::string{}:p.signal_label(snapshot,true));
+        // Only the bounded log block waits for its turn. Signals and files
+        // go straight into the existing browser's retention budget.
+        item.session.reset();
+        jobs.log_room+=item.log_room();
+    }
+    const auto flush=[&] {
+        while(!jobs.cases.empty()&&!jobs.cases.front().session) {
+            auto& item=jobs.cases.front();
+            p.append_suite_log(item.log);
+            jobs.log_room-=item.log_room();
+            jobs.cases.pop_front();
+        }
+    };
+    flush();
+
+    if(jobs.draft&&!run.cancelled&&!run.log_full&&run.plan.more()) {
+        auto& draft=*jobs.draft;
+        auto& candidate=*draft.impl_;
+        const auto choose=[&](F field,const std::string& id){draft.select(field,id);};
+        const auto prepare_until=std::chrono::steady_clock::now()+std::chrono::milliseconds(8);
+        do {
+            if(jobs.running>=jobs.width)break;
+            const auto log_room=ui::fast_suite_log_byte_limit-p.f(F::fast_suite_log).text.size();
+            // In a nearly full log, completed blocks can wait behind an
+            // earlier session without taking that session's result space.
+            if(log_room<run.finish_room()+jobs.log_room+simulation_case_result_room+suite_result_room) {
+                if(jobs.cases.empty())run.log_full=true;
+                break;
+            }
+            const auto test=candidate.next_suite_case(run.scope,run.plan,choose);
+            if(!test)break;
+            Impl::SuiteSimulation::Case item;
+            item.log="\nCase "+std::to_string(run.attempts+run.skipped+1)+" · "+
+                candidate.option_label(F::fast_profile)+" · "+candidate.option_label(F::fast_sim_spread,test->spread)+
+                " · "+candidate.option_label(F::fast_expected_snr,test->expected);
+            if(const auto unavailable=candidate.configure_suite_case(run.scope,*test,choose);!unavailable.empty()) {
+                ++run.skipped;
+                item.log+="\nSKIPPED · "+suite_continuation(received_text(std::string_view(unavailable).substr(0,2048)));
+            } else {
+                ++run.attempts;
+                candidate.describe_next_waveform();
+                candidate.describe_waveform(candidate.settings.profile);
+                item.log+="\n"+candidate.suite_configuration();
+                item.modulation=candidate.settings.profile.modulation;
+                try {
+                    auto settings=candidate.effective_settings(true);
+                    if(jobs.width>1)settings.simulation_decode_threads=1;
+                    settings.simulation_file_max_bytes=jobs.file_quota;
+                    auto session=std::make_unique<fast::Session>();
+                    session->configure(settings);
+                    if(candidate.f(F::fast_source).selected=="text")session->transmit_text(candidate.f(F::fast_text).text);
+                    else session->transmit(path_from_text(candidate.f(F::fast_file).text));
+                    item.session=std::move(session);
+                    jobs.peak_running=std::max(jobs.peak_running,++jobs.running);
+                } catch(const std::exception& error) {
+                    ++run.failed;
+                    item.log+="\n"+p.suite_result_text({},false,false,true,item.modulation,error.what(),{});
+                }
+            }
+            jobs.log_room+=item.log_room();
+            jobs.cases.push_back(std::move(item));
+            flush();
+        } while(std::chrono::steady_clock::now()<prepare_until);
+    }
+
+    if(jobs.cases.empty()&&(run.cancelled||run.log_full||!run.plan.more())) {
+        p.finish_suite();
+        return;
+    }
+    auto status=std::string(run.cancelled?"Cancelling suite":"Simulating suite")+" · "+
+        std::to_string(jobs.running)+" running · "+std::to_string(run.succeeded+run.failed+jobs.cancelled)+
+        " finished · "+std::to_string(run.skipped)+" skipped";
+    if(status!=p.f(F::fast_suite_status).text) {
+        p.f(F::fast_suite_status).text=std::move(status);
+        ++p.revision;
+    }
 }
 void Controller::poll() {
     auto& p=*impl_;
@@ -2252,8 +2440,25 @@ void Controller::set_shellcode_mode(bool enabled) {
         (!enabled&&fast::public_audio_transfer_profile(p.receiving_profile.channel)))p.settings_changed();
     p.refresh_history();++p.revision;p.refresh();
 }
-void Controller::close() {auto& p=*impl_;if(p.closing)return;p.closing=true;p.discard_pending_start();p.worker.request_stop();p.loopback_worker.request_stop();p.session.close();p.pending_generated.reset();p.pending.clear();p.services.clear();p.refresh();}
-bool Controller::ready_to_close() const {return impl_->closing&&!impl_->key_loading&&!impl_->loopback_preflighting&&impl_->session.ready_to_close();}
+void Controller::close() {
+    auto& p=*impl_;
+    if(p.closing)return;
+    p.closing=true;
+    if(p.suite&&p.suite->simulations)p.suite->simulations->stop(true);
+    p.discard_pending_start();
+    p.worker.request_stop();
+    p.loopback_worker.request_stop();
+    p.session.close();
+    p.pending_generated.reset();
+    p.pending.clear();
+    p.services.clear();
+    p.refresh();
+}
+bool Controller::ready_to_close() const {
+    const auto& p=*impl_;
+    return p.closing&&!p.key_loading&&!p.loopback_preflighting&&p.session.ready_to_close()&&
+        (!p.suite||!p.suite->simulations||p.suite->simulations->ready_to_close());
+}
 bool Controller::active() const {return impl_->suite||impl_->session.active()||impl_->pending_start!=C::none||impl_->loopback_preflighting;}
 ui::SimulationStartup Controller::simulation_startup() const {
     const auto& error=impl_->declaration_error.empty()?impl_->simulation_validation_error:impl_->declaration_error;
@@ -2265,7 +2470,8 @@ void Controller::set_devices(const std::vector<audio::Device>& devices) {
 void Controller::edit(F field,std::string text) {
     auto& p=*impl_;if(!owns(field)||!p.f(field).enabled||!p.f(field).visible)return;
     if(field==F::fast_suite_log) {
-        const auto room=p.suite?p.suite->finish_room()+(p.suite->waiting?p.suite->result_room():0):0;
+        const auto room=p.suite?p.suite->finish_room()+(p.suite->simulations?p.suite->simulations->log_room:
+            p.suite->waiting?p.suite->result_room():0):0;
         if(text.size()>ui::fast_suite_log_byte_limit-room) {
             p.f(F::fast_suite_status).text="Shorten the log to leave room for test results and the suite report.";
             ++p.revision;return;
@@ -2582,7 +2788,10 @@ void Controller::activate(C command) {
         case C::fast_suite_spreads:case C::fast_suite_expected:case C::fast_suite_channels:
             p.begin_suite(command);break;
         case C::fast_cancel: {
-            if(p.suite)p.suite->cancelled=true;
+            if(p.suite) {
+                p.suite->cancelled=true;
+                if(p.suite->simulations)p.suite->simulations->stop(false);
+            }
             const auto current=p.session.poll();
             const bool preflighting=p.loopback_preflighting;
             p.stopping_loopback=current.active&&current.loopback_test&&!current.complete;

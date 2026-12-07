@@ -3743,6 +3743,50 @@ coefficients. The compact native receipts support the current
 comparison and can be retired when replaced by a verified rerun.
 Temporary PCM captures and scratch probes were removed after analysis.
 
+## Fast parallel simulation suites
+
+The native GUI controller ran the FM all-spreads, all-Expected suite
+with `fox`, the measured audio-cable link budget, oscillator errors
+off, and Add Expected SNR noise off. The Ryzen 5 PRO 5650U had six
+cores and 12 logical CPUs available. Each run evaluated the same 22
+cases, with 17 waveform starts and five admission skips in menu order.
+The serial baseline used `aadf7e86546fb4d8816152351226a309b790b2ff`.
+Timing covers the entire suite action, including case preparation,
+native transmit and receive simulation, and logging.
+
+| Scheduler | Wall time | Average active logical CPUs | Peak RSS |
+| --- | ---: | ---: | ---: |
+| Serial | 52.0–52.9 s | 1.02–1.05 | 64–65 MiB |
+| 24 slots, 17 active at peak | 15.3–15.7 s | 8.50–8.62 | 311–315 MiB |
+| 12-slot trial | 14.4–14.5 s | 8.49–8.88 | 259–264 MiB |
+| Final build, 12 slots | 14.7 s | 8.56 | 256 MiB |
+
+The scheduler uses one slot per effective logical CPU before memory
+admission. The 12-slot trial kept the same OS affinity and used a
+resource-query override to halve admission in the 24-slot build. The
+final build used the host query directly and ran about 3.6× as fast as
+serial. All seven runs produced complete ordered log blocks and identical
+profile and admission records. One serial run and one 12-slot run had a burst
+coding failure after physical completion on the same FM None
+1024-QAM waveform. The other runs recovered the exact text in all 17
+admitted cases. These independent waveform draws measure suite
+turnaround and do not qualify FM reliability or live audio throughput.
+[Timing method](../local-evidence/fast-parallel-suite/method.md) ·
+[Final run](../local-evidence/fast-parallel-suite/final-H.status) ·
+[Build identities](../local-evidence/fast-parallel-suite/final-H-libraries.sha256).
+
+Eleven affected checks passed in the final native build. The GUI
+simulation test covers overlap, ordered log blocks, edits, cancellation,
+restart, exact FM text and close with active cases. The native session
+test also covers file growth after admission. The loopback and Exclusive
+checks used the existing audio fixtures.
+[GUI and session checks](../local-evidence/fast-parallel-suite/ctest.log) ·
+[Rebuilt simulation and admission checks](../local-evidence/fast-parallel-suite/ctest-final-pair.log).
+
+The compact receipts support the timing comparison and can be retired
+when replaced by a comparable run. The scratch driver and binaries
+were removed after recording the results.
+
 ## Audio cable Generous 60 dB
 
 Audio cable now offers **Auto: Generous -00%bw 60dB SNR 17.45kHz bw**.

@@ -81,6 +81,10 @@ void check_settings(const Settings& s) {
     if(s.private_signing_key&&(!s.key||!s.private_signing_key->can_sign()))
         throw Error("Fast private source authentication requires a confidential keyring with its signing secret");
     if(s.receive_epoch&&!*s.receive_epoch)throw Error("Fast replay epoch must be nonzero");
+    if(s.simulation_decode_threads&&(!s.simulation||!*s.simulation_decode_threads))
+        throw Error("Fast simulation decode thread limit requires simulation and a positive value");
+    if(s.simulation_file_max_bytes&&(!s.simulation||*s.simulation_file_max_bytes>s.quota_bytes))
+        throw Error("Fast simulation file size limit requires simulation and must fit the local storage quota");
     if(uses_cable_apsk(s.profile)&&!s.expected_snr_db)
         throw Error("Fast cable APSK requires an Expected SNR declaration in 17.45 kHz");
     if(s.expected_snr_db) {
@@ -506,7 +510,8 @@ struct Session::Impl {
     }
     void simulate(std::stop_token stop, const Settings& s, Transmitter& transmitter,
                   Telemetry& telemetry, const TransmitEstimate& estimate) {
-        StreamDecoder decoder(s.profile,s.key,s.quota_bytes,SourceEncoding::xz,s.source_signing_key(),s.shellcode_mode);
+        StreamDecoder decoder(s.profile,s.key,s.quota_bytes,SourceEncoding::xz,s.source_signing_key(),s.shellcode_mode,
+            s.simulation_decode_threads);
         const auto epoch=s.mark_tape?std::nullopt:std::optional{transmitter.waveform_epoch()};
         auto receiver=make_receiver(s,decoder,telemetry,stop,{},epoch);
         const auto preroll=fsk::parallel::uses_bank(s.profile)?detail::cable_capture_preroll(s.profile.sample_rate):0U;
@@ -986,8 +991,9 @@ struct Session::Impl {
                 else if(!tx)receive(stop,s,stream_id);
                 else if(text)send(stop,s,prepare_xz_text(*text,s.quota_bytes,stop),true,stream_id);
                 else {
-                    auto source=checked_file_source(path,s.quota_bytes);
-                    send(stop,s,prepare_xz_attachment(std::move(source),attachment::filename_from_path(path),s.quota_bytes,stop),false,stream_id);
+                    const auto file_limit=s.simulation_file_max_bytes.value_or(s.quota_bytes);
+                    auto source=checked_file_source(path,file_limit);
+                    send(stop,s,prepare_xz_attachment(std::move(source),attachment::filename_from_path(path),file_limit,stop),false,stream_id);
                 }
             }
             catch(const std::exception& e) {update([&](auto& out) {

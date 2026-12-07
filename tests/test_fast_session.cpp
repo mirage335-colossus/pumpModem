@@ -1296,8 +1296,41 @@ void parallel_fsk_simulation_preroll() {
               "Parallel FSK simulation lost its observed preroll or source DATA guard");
     }
 }
+void simulation_file_size_limit() {
+    const auto path=std::filesystem::temp_directory_path()/("datapump-fast-simulation-file-"+
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".bin");
+    struct Remove {std::filesystem::path path;~Remove(){std::error_code ec;std::filesystem::remove(path,ec);}} cleanup{path};
+    {std::ofstream file(path,std::ios::binary);file.write("fox",3);}
+
+    fast::Settings settings;
+    settings.profile=fast::capacity_profile(fast::Channel::wire);
+    settings.profile.constellation=4;settings.profile.code_rate=fast::CodeRate::three_quarters;
+    settings.profile.symbol_rate=12000;settings.profile.carrier_hz=10000;settings.profile.rolloff=.20;
+    settings.profile.interleave_depth=2;settings.profile.burst_data_cycles=2;settings.profile.burst_parity_cycles=1;
+    settings.key=fast_test::key(Bytes(32,0x74));
+    settings.simulation.emplace().noise_dbm_hz.reset();
+    settings.simulation_decode_threads=1;
+    settings.simulation_file_max_bytes=3;
+    fast::Session session;
+    session.configure(settings);
+    session.transmit(path);
+    await_cable([&]{return !session.active();},"Fast bounded file simulation did not finish");
+    const auto result=session.poll();
+    if(!result.complete)throw Error("Fast bounded file simulation failed: "+result.error);
+    check(result.physical_complete&&result.authenticated&&result.file&&result.file->is_attachment()&&
+          std::ranges::equal(result.file->bytes(),Bytes{'f','o','x'}),
+          "Fast simulation file size limit changed the decoder storage quota or source content");
+
+    {std::ofstream file(path,std::ios::binary|std::ios::app);file.put('!');}
+    session.transmit(path);
+    await([&]{return !session.active();},"Fast simulation did not check the reopened file size");
+    const auto grown=session.poll();
+    check(!grown.complete&&!grown.file&&grown.error.find("Fast source exceeds local storage quota")!=std::string::npos,
+          "Fast simulation accepted a file larger than the suite budget");
+}
 int main(int argc,char** argv) try {
     if(argc==1) {
+        simulation_file_size_limit();
         fast_cancel();
         // A cancelled transmitter consumed its whole-second live epoch.
         const auto now=std::chrono::system_clock::now();
@@ -1310,6 +1343,7 @@ int main(int argc,char** argv) try {
     else if(argc==2&&std::string_view(argv[1])=="--radio-cable-admission")radio_cable_admission();
     else if(argc==2&&std::string_view(argv[1])=="--acoustic-fsk-active-tail")acoustic_fsk_active_tail_session();
     else if(argc==2&&std::string_view(argv[1])=="--parallel-fsk-preroll")parallel_fsk_simulation_preroll();
+    else if(argc==2&&std::string_view(argv[1])=="--simulation-file-size-limit")simulation_file_size_limit();
     else if(argc==2&&std::string_view(argv[1])=="--exclusive-capture-gain")exclusive_capture_gain();
     else if(argc==2&&std::string_view(argv[1])=="--exclusive-capture-weak-start")exclusive_capture_weak_start();
     else if(argc==2&&std::string_view(argv[1])=="--exclusive-loopback-gain")exclusive_loopback_gain();

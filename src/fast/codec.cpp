@@ -437,7 +437,8 @@ Bytes encode_capacity_wire(const Profile& p,std::span<const std::uint8_t> system
     return wire;
 }
 Bytes capacity_decode(const Profile& p,std::span<const float> wire,DecodeSnapshot& stats,
-                      std::size_t bootstrap_prefix=0,std::span<const int> known_area={}) {
+                      std::optional<unsigned> decode_threads,std::size_t bootstrap_prefix=0,
+                      std::span<const int> known_area={}) {
     Bytes decoded;decoded.reserve(capacity_info_bytes(p));
     const auto order=ldpc::transmission_order(p.code_rate,p.ldpc_frame_bits);
     const auto& rotations=capacity_rotations(p);
@@ -482,7 +483,7 @@ Bytes capacity_decode(const Profile& p,std::span<const float> wire,DecodeSnapsho
         return std::pair{std::move(result),changed_bits};
     };
     const auto workers=(p.acoustic_ofdm||p.burst_parity_cycles)?
-        std::min({4U,p.interleave_depth,std::max(1U,execution::concurrency())}):1U;
+        std::min({4U,p.interleave_depth,std::max(1U,execution::concurrency()),decode_threads.value_or(4U)}):1U;
     if(workers==1) {
         // Preserve the cable decoder's sequential path and scratch lifetime.
         std::vector<float> block_soft(p.ldpc_frame_bits);
@@ -1050,15 +1051,19 @@ struct StreamDecoder::Impl {
     std::array<unsigned,detail::max_burst_data_cycles+detail::dense_apsk_burst_parity_cycles> burst_roles{};
     std::uint64_t burst_wire_ordinal=0;
     const bool public_attachments;
+    const std::optional<unsigned> decode_threads;
     bool bootstrap_received=false;SourceEncoding source_encoding;
     std::optional<FailedFinalCandidate> failed_final;
     std::shared_ptr<const ReceivedFile> received;
     Impl(Profile p,const std::optional<Crypto>& c,std::uint64_t q,SourceEncoding encoding,
-         const std::optional<AmateurKey>& verifier,bool shellcode_mode):profile(p),crypto(c),signing_key(verifier),quota(std::min<std::uint64_t>(q,256ULL*1024*1024)),
+         const std::optional<AmateurKey>& verifier,bool shellcode_mode,std::optional<unsigned> workers)
+        :profile(p),crypto(c),signing_key(verifier),quota(std::min<std::uint64_t>(q,256ULL*1024*1024)),
         bootstrap_cipher(p,c,!c&&verifier.has_value()),logical_width(detail::line_input_bits(p)),
         logical_cycle(cycle_intervals(p)*logical_width),
-        public_attachments(shellcode_mode&&public_audio_transfer_profile(p.channel)),source_encoding(encoding) {
+        public_attachments(shellcode_mode&&public_audio_transfer_profile(p.channel)),
+        decode_threads(workers),source_encoding(encoding) {
         validate_codec_profile(p);
+        if(decode_threads&&!*decode_threads)throw Error("Fast decode thread limit must be positive");
         if(crypto&&!has_confidential_key(crypto))
             throw Error("Fast accepts only its public-zero mode or a non-AMATEUR keyfile");
         (void)capacity_rotations(p);
@@ -1148,7 +1153,7 @@ struct StreamDecoder::Impl {
                 systematic=std::move(**repaired);
             } else {
                 try {
-                    systematic=capacity_decode(profile,soft,stats);
+                    systematic=capacity_decode(profile,soft,stats,decode_threads);
                 }catch(const CorruptCycle& first_error) {
                     if(!before_bootstrap)throw;
                     // Retry only a failed fixed FEC word. A decodable malformed
@@ -1156,7 +1161,7 @@ struct StreamDecoder::Impl {
                     auto retry=*before_bootstrap;
                     retry.ldpc_iterations=stats.ldpc_iterations;
                     try {
-                        systematic=capacity_decode(profile,soft,retry,prefix_bytes);
+                        systematic=capacity_decode(profile,soft,retry,decode_threads,prefix_bytes);
                     }catch(const CorruptCycle&) {
                         stats.ldpc_iterations=retry.ldpc_iterations;
                         throw CorruptCycle(first_error.what());
@@ -1301,7 +1306,7 @@ struct StreamDecoder::Impl {
                 !combined_source_bootstrap(profile,crypto.has_value());
             const auto before=known_opening?std::optional{stats}:std::nullopt;
             try {
-                keep_row(SecretBytes(capacity_decode(profile,soft,stats)),profile.burst_parity_cycles);
+                keep_row(SecretBytes(capacity_decode(profile,soft,stats,decode_threads)),profile.burst_parity_cycles);
             }catch(const CorruptCycle&) {
                 // The erasure code can recover a rejected row at its original position.
             }
@@ -1312,7 +1317,7 @@ struct StreamDecoder::Impl {
                 auto retry=*before;
                 retry.ldpc_iterations=stats.ldpc_iterations;
                 try {
-                    keep_row(SecretBytes(capacity_decode(profile,soft,retry,
+                    keep_row(SecretBytes(capacity_decode(profile,soft,retry,decode_threads,
                         bootstrap_prefix_bytes(profile,crypto.has_value()))),0);
                 }catch(const CorruptCycle&) {}
                 if(row)stats=std::move(retry);
@@ -1351,7 +1356,7 @@ struct StreamDecoder::Impl {
             auto retry=candidate.before_decode;
             retry.ldpc_iterations=stats.ldpc_iterations;
             try {
-                const auto systematic=capacity_decode(profile,candidate.soft,retry,0,known_area);
+                const auto systematic=capacity_decode(profile,candidate.soft,retry,decode_threads,0,known_area);
                 stats.ldpc_iterations=retry.ldpc_iterations;
                 const auto bytes=std::span(systematic);
                 if(std::ranges::any_of(bytes.first(body_offset),[](auto byte){return byte!=0;}))continue;
@@ -1415,8 +1420,9 @@ struct StreamDecoder::Impl {
     }
 };
 StreamDecoder::StreamDecoder(Profile p,const std::optional<Crypto>& c,std::uint64_t quota,SourceEncoding encoding,
-                             const std::optional<AmateurKey>& verifier,bool shellcode_mode)
-    :impl_(std::make_unique<Impl>(p,c,quota,encoding,verifier,shellcode_mode)){}
+                             const std::optional<AmateurKey>& verifier,bool shellcode_mode,
+                             std::optional<unsigned> decode_threads)
+    :impl_(std::make_unique<Impl>(p,c,quota,encoding,verifier,shellcode_mode,decode_threads)){}
 StreamDecoder::~StreamDecoder()=default;
 StreamDecoder::StreamDecoder(StreamDecoder&&) noexcept=default;
 StreamDecoder& StreamDecoder::operator=(StreamDecoder&&) noexcept=default;

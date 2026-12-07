@@ -4,6 +4,8 @@
 #include "fast/presentation.hpp"
 #include "fast/plots.hpp"
 #include "fast/screen.hpp"
+#include "datapump/execution.hpp"
+#include "datapump/execution_resources.hpp"
 #include "datapump/types.hpp"
 #include "datapump/fast/codec.hpp"
 #include "datapump/fast/amateur_key.hpp"
@@ -12,6 +14,7 @@
 #include "datapump/tuning.hpp"
 #include "fixture_keyfile.hpp"
 #include <algorithm>
+#include <charconv>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -991,6 +994,122 @@ void fast_suite_controls() {
           "The suite lost the ordinary loopback error or fabricated a received record");
     cancelled.close();
 }
+void fast_parallel_simulation_suite() {
+    using F=ui::Field;using C=ui::Command;
+    unsigned audio_requests=0;
+    fast_ui::Controller simulation([&] {++audio_requests;return false;},true);
+    simulation.set_developer_mode(true);
+    simulation.select(F::fast_profile,"fm");
+    simulation.select(F::fast_expected_snr,"generous:30");
+    simulation.select(F::fast_sim_baseband_oscillator,"off");
+    simulation.select(F::fast_sim_shift_oscillator,"off");
+    simulation.edit(F::fast_sim_noise,"off");
+    simulation.edit(F::fast_text,"fox");
+    simulation.set_selected(true);
+    const auto spread=simulation.field(F::fast_sim_spread).selected;
+    const auto spreads=simulation.field(F::fast_sim_spread).options;
+    const auto& expected=simulation.field(F::fast_expected_snr);
+    const auto expected_option=std::ranges::find(expected.options,expected.selected,&ui::Option::id);
+    check(spreads.size()==2&&expected_option!=expected.options.end()&&expected.selected=="generous:30",
+          "The parallel Fast suite fixture could not select the two FM cases");
+    const auto expected_label=expected_option->label;
+    const auto& channels=simulation.field(F::fast_profile).options;
+    const auto fm=std::ranges::find(channels,std::string_view("fm"),&ui::Option::id);
+    check(fm!=channels.end(),"The parallel Fast suite fixture could not find the FM label");
+    const auto channel_label=fm->label;
+    const auto log=[&]() -> const std::string& {return simulation.field(F::fast_suite_log).text;};
+    const auto running=[&] {
+        const std::string_view status=simulation.field(F::fast_suite_status).text;
+        constexpr std::string_view prefix="Simulating suite · ";
+        const auto end=status.find(" running");
+        if(!status.starts_with(prefix)||end<=prefix.size()||end==std::string_view::npos)return 0U;
+        unsigned count=0;
+        const auto value=std::from_chars(status.data()+prefix.size(),status.data()+end,count);
+        return value.ec==std::errc{}&&value.ptr==status.data()+end?count:0U;
+    };
+    unsigned active_workers=1;
+#ifndef DATAPUMP_EXECUTION_FIBERS
+    try {
+        const auto resources=execution::host_resources();
+        if(resources.hardware_threads>=2&&resources.available_memory_bytes.value_or(0)>=512ULL*1024*1024)
+            active_workers=2;
+    } catch(const Error&) {
+        // The controller can use a serial fallback when resources are unknown.
+    }
+#endif
+    const auto wait=[&](const auto& ready,const char* failure) {
+        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(45);
+        while(!ready()) {
+            simulation.poll();execution::pump();
+            if(std::chrono::steady_clock::now()>=deadline)
+                throw Error(std::string(failure)+". "+simulation.field(F::fast_suite_status).text+"\n"+log());
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+    };
+    const auto blocks=[&](std::string_view footer) {
+        std::vector<std::string> titles;
+        std::size_t outcomes=0;
+        std::istringstream lines(log());
+        for(std::string line;std::getline(lines,line);) {
+            const std::string_view row=line;
+            if(row.starts_with(footer))break;
+            if(row.starts_with("Case ")) {
+                check(titles.size()==outcomes,"Two case blocks interleaved in the Fast suite log");
+                check(row.starts_with("Case "+std::to_string(titles.size()+1)+" · "),
+                      "Fast suite result blocks were duplicated or out of menu order");
+                titles.push_back(std::move(line));
+            } else if(row.starts_with("COMPLETE · ")||row.starts_with("FAILED · ")||
+                      row.starts_with("CANCELLED · ")||row.starts_with("SKIPPED · ")) {
+                ++outcomes;
+                check(outcomes==titles.size(),"A Fast suite outcome did not belong to its case block");
+            }
+        }
+        check(outcomes==titles.size(),"A Fast suite case block had no terminal outcome");
+        return titles;
+    };
+
+    simulation.edit(F::fast_suite_log,"Operator note\n");
+    simulation.activate(C::fast_suite_expected);
+    wait([&] {return running()>=active_workers;},
+         "The Expected suite did not start the permitted simultaneous simulations");
+    simulation.edit(F::fast_suite_log,"Edited note\n"+log());
+    simulation.activate(C::fast_cancel);
+    wait([&] {return !simulation.active()&&log().find("Suite cancelled")!=std::string::npos;},
+         "Cancelling the Expected suite did not drain all simulations");
+    check(blocks("Suite cancelled").size()>=active_workers&&
+          log().starts_with("Edited note\nOperator note\n")&&
+          simulation.enabled(C::fast_suite_spreads)&&!simulation.enabled(C::fast_cancel),
+          "Cancelling concurrent cases lost their ordered outcomes, a log edit, or restart controls");
+
+    simulation.activate(C::fast_clear_received);
+    simulation.edit(F::fast_suite_log,"Next run\n");
+    simulation.activate(C::fast_suite_spreads);
+    wait([&] {return !simulation.active()&&log().find("Suite finished")!=std::string::npos;},
+         "The two-spread suite did not finish after cancellation");
+    const auto titles=blocks("Suite finished");
+    check(titles.size()==spreads.size()&&log().starts_with("Next run\n")&&
+          log().find("2 attempted · 2 succeeded · 0 failed · 0 skipped")!=std::string::npos,
+          "The restarted Fast suite did not receive both FM cases exactly");
+    for(std::size_t i=0;i<titles.size();++i)
+        check(titles[i]=="Case "+std::to_string(i+1)+" · "+channel_label+" · "+spreads[i].label+" · "+expected_label,
+              "The completed Fast suite did not preserve spread menu order and labels");
+    const auto& received=simulation.field(F::fast_history).records;
+    check(received.size()==2&&std::ranges::all_of(received,[&](const auto& record) {
+        return !record.cells.empty()&&record.cells.front().text.ends_with("fox")&&
+            log().find("Signals: "+record.cells.front().text)!=std::string::npos;
+    }),"Parallel simulation lost a Signal Browser result");
+    check(simulation.field(F::fast_sim_spread).selected==spread&&
+          simulation.field(F::fast_expected_snr).selected=="generous:30"&&
+          simulation.field(F::fast_text).text=="fox"&&audio_requests==0,
+          "Parallel simulation changed the starting controls or requested live audio");
+
+    simulation.activate(C::fast_suite_expected);
+    wait([&] {return running()>=active_workers;},"The close test did not start its software simulations");
+    simulation.close();
+    wait([&] {return simulation.ready_to_close();},"Closing Fast did not drain the active simulations");
+    check(audio_requests==0,"Closing a simulated suite requested live audio");
+}
+
 void fast_simulation_controls() {
     using F=ui::Field;using C=ui::Command;
     Application app({.simulation=true});
@@ -3346,7 +3465,16 @@ void robust_native_settings() {
           "Explicitly clearing live configuration retained a stale calendar/noise model");
 }
 }
-int main() {
-    try {policy_spread_recovery();manual_qam_ofdm_policy();blocked_manual_qam_ofdm_policy();fsk_constellation_ofdm_policy();acoustic_hf_moderate();audio_settings();rate_and_spectrum_presentation();damaged_reception_presentation();fast_simulation_controls();fast_channel_defaults();fast_suite_controls();fast_fsk_catalog_ui();fast_fsk_loopback_preflight();simulation_profile_revalidation();expected_profile_controls();generous_fsk_controls();snr_and_symbol_rate_controls();message_submit_shortcut();presentation_and_retention();service_generations();retained_key_and_result_presentation();amateur_keyfile_gui_permissions();received_history_preview_boundary();live_plot_presentation();unsynchronized_plot_presentation();robust_keyfile_menu_label();robust_amateur_keyfile_recovery();robust_public_key_warning();robust_missing_startup_key();robust_boundary_keeps_polling();robust_native_settings();std::cout<<"Fast GUI isolation tests passed\n";}
+int main(int argc,char** argv) {
+    try {
+        if(argc==2&&std::string_view(argv[1])=="--parallel-suite") {
+            fast_parallel_simulation_suite();
+            std::cout<<"Fast parallel simulation suite checks passed\n";
+            return 0;
+        }
+        if(argc!=1)throw Error("Unknown Fast GUI test option");
+        fast_parallel_simulation_suite();
+        policy_spread_recovery();manual_qam_ofdm_policy();blocked_manual_qam_ofdm_policy();fsk_constellation_ofdm_policy();acoustic_hf_moderate();audio_settings();rate_and_spectrum_presentation();damaged_reception_presentation();fast_simulation_controls();fast_channel_defaults();fast_suite_controls();fast_fsk_catalog_ui();fast_fsk_loopback_preflight();simulation_profile_revalidation();expected_profile_controls();generous_fsk_controls();snr_and_symbol_rate_controls();message_submit_shortcut();presentation_and_retention();service_generations();retained_key_and_result_presentation();amateur_keyfile_gui_permissions();received_history_preview_boundary();live_plot_presentation();unsynchronized_plot_presentation();robust_keyfile_menu_label();robust_amateur_keyfile_recovery();robust_public_key_warning();robust_missing_startup_key();robust_boundary_keeps_polling();robust_native_settings();std::cout<<"Fast GUI isolation tests passed\n";
+    }
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

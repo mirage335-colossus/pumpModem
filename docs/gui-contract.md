@@ -249,7 +249,16 @@ receiver bounds. In software Simulation it selects a corresponding simplified
 channel model and bounds. **IC-7100 FM** offers **None 0Hz 0ms** for direct
 line-of-sight and satellite paths, and **HF best 0.1Hz 0.5ms** for small terrestrial
 multipath on direct or repeater paths. The Fast test suite uses the choices
-for the selected channel. Where available the presets are ordered
+for the selected channel. In Simulation, independent cases can run
+concurrently. The suite uses up to the effective logical CPU count,
+with admission limited by source size, available memory, and log space.
+Its Test log commits whole case blocks in channel, spread and Expected menu order.
+Progress shows running, finished and skipped cases while earlier cases
+are still processing. Cancelling stops new admissions and requests a
+stop from every running case. Live audio and Live loopback run serially.
+The button estimates remain sums of waveform airtime.
+
+Where available the presets are ordered
 **HF typical 0.5Hz 1ms**, **HF common 1Hz 2ms**, then **HF moderate 10Hz 6ms**.
 Every nonzero preset uses the native Gaussian two-ray approximation with full
 2σ Doppler width on both rays and the selected nominal differential delay.

@@ -54,6 +54,12 @@ struct Settings {
     bool mark_tape=false;
     // An independently generated signing bundle in a confidential Fast keyring.
     std::optional<AmateurKey> private_signing_key;
+    // Independent suite cases can share the CPU budget across simulations.
+    // Empty keeps the decoder's normal automatic worker selection.
+    std::optional<unsigned> simulation_decode_threads;
+    // Bound file content to the size budgeted by a local simulation suite.
+    // The decoder retains its separate storage quota.
+    std::optional<std::uint64_t> simulation_file_max_bytes;
     const std::optional<AmateurKey>& source_signing_key() const noexcept {
         return key?private_signing_key:amateur_key;
     }

@@ -41,6 +41,7 @@ private:
     struct Impl;
     explicit Controller(const Impl& draft);
     void advance_suite();
+    void advance_simulation_suite();
     void calculate_suite_estimates() const;
     std::unique_ptr<Impl> impl_;
 };

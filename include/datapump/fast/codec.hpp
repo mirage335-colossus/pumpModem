@@ -140,7 +140,8 @@ public:
     // Session/WAV APIs explicitly request XZ without an automatic raw fallback.
     StreamDecoder(Profile, const std::optional<Crypto>&, std::uint64_t memory_quota = 256ULL*1024*1024,
                   SourceEncoding = SourceEncoding::raw,
-                  const std::optional<AmateurKey>& = {}, bool shellcode_mode=false);
+                  const std::optional<AmateurKey>& = {}, bool shellcode_mode=false,
+                  std::optional<unsigned> decode_threads={});
     ~StreamDecoder();
     StreamDecoder(StreamDecoder&&) noexcept;
     StreamDecoder& operator=(StreamDecoder&&) noexcept;
