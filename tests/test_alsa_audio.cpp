@@ -2945,6 +2945,85 @@ void audio_options() {
     check(f::state.attempts==std::vector<std::string>{"hw:1,2","plug:SLAVE='dsnoop:1,2'","plug:SLAVE='dsnoop:1,2'"},
           "shared capture did not keep its own route after exclusive access was busy");
 }
+void exclusive_default_routes() {
+    namespace pulse=datapump::audio::detail::pulse_route;
+    std::vector<std::pair<std::string,std::string>> properties{
+        {"device.api","alsa"},{"alsa.card","1"},{"alsa.device","0"},{"api.alsa.pcm.stream","capture"}};
+    const auto property=[](const void* list,const char* key) -> const char* {
+        const auto& values=*static_cast<const decltype(properties)*>(list);
+        for(const auto& [name,value]:values)if(name==key)return value.c_str();
+        return nullptr;
+    };
+    pulse::Device source{};
+    source.flags=0x0004;
+    source.monitor=std::uint32_t(-1);
+    source.properties=&properties;
+    auto hardware=pulse::hardware(source,true,property);
+    check(hardware&&hardware->endpoint()=="hw:1,0"&&!pulse::hardware(source,false,property),
+        "Pulse ALSA properties did not establish an exact directional endpoint");
+    source.monitor=0;
+    check(!pulse::hardware(source,true,property),"A monitor source mapped to an ALSA capture PCM");
+    source.monitor=std::uint32_t(-1);
+    properties[1].second="1,2";
+    check(!pulse::hardware(source,true,property),"Invalid ALSA card metadata selected hardware");
+
+    a::Options options;
+    options.exclusive=true;
+    const std::vector<float> samples(480,.02F);
+    const auto capture=[&](std::stop_token stop={}) {
+        a::capture(48000,"default",[](auto){return false;},stop,{},options);
+    };
+    const auto playback=[&] {a::play(samples,48000,"default",{},{},a::ChannelMode::left_mono,options);};
+    f::reset();
+    f::state.available={"hw:1,0","hw:4,2","hw"};
+    f::state.pulse_default_capture="hw:1,0";
+    f::state.pulse_default_playback="hw:4,2";
+    f::state.supported_channels={2};
+    capture();playback();
+    check(f::state.attempts==std::vector<std::string>{"hw:1,0","hw:1,0","hw:4,2"}&&f::state.live==0,
+        "Exclusive must open each exact sound-server default, including stereo-only capture");
+
+    f::reset();
+    f::state.available={"hw:1,0","default","pulse"};
+    f::state.hardware_endpoints={{0,3,true,false},{1,0,true,true}};
+    capture();
+    check(f::state.attempts==std::vector<std::string>{"hw","hw:1,0"},
+        "Exclusive capture did not find the sole input when the ALSA default was missing");
+    rejects(playback);
+    check(f::state.attempts==std::vector<std::string>{"hw","hw:1,0","hw"},
+        "Exclusive playback guessed among hardware outputs or used shared audio");
+
+    f::reset();
+    f::state.configured_alsa=true;
+    f::state.available={"hw:1,0"};
+    f::state.hardware_endpoints={{1,0,true,true}};
+    rejects(capture);
+    check(f::state.attempts==std::vector<std::string>{"hw"},
+        "An unavailable explicit ALSA default switched to an unrelated input");
+
+    f::reset();
+    f::state.available={"hw:1,0","default","pulse"};
+    f::state.hardware_endpoints={{1,0,true,true}};
+    f::state.pulse_default_capture="hw:2,0";
+    rejects(capture);
+    check(f::state.attempts==std::vector<std::string>{"hw:2,0"},
+        "Missing sound-server input opened a different device");
+
+    f::reset();
+    f::state.available={"hw","default","pulse"};
+    f::state.pulse_default_error="System default is a virtual source";
+    rejects(capture);
+    check(f::state.attempts.empty(),"Exclusive opened another device for a virtual default");
+
+    f::reset();
+    f::state.pulse_default_capture="hw:1,0";
+    f::state.open_errors={{"hw:1,0",-EBUSY}};
+    std::stop_source stop;
+    f::state.after_open=[&]{if(f::state.attempts.size()==2)stop.request_stop();};
+    rejects([&]{capture(stop.get_token());});
+    check(f::state.attempts==std::vector<std::string>{"hw:1,0","hw:1,0"}&&f::state.live==0,
+        "Exclusive must retry only the busy default and honor cancellation");
+}
 void minimum_hardware_rate() {
     constexpr std::uint32_t logical=6000;
     const auto setup=[] {f::reset();f::state.available={"default"};f::state.supported_rates={8000,16000};};
@@ -3010,7 +3089,99 @@ void full_rate_background_noise_output() {
     const auto first=run(),second=run();
     check(first!=second,"separate native transmissions reused one background-noise stream");
 }
+#if defined(__linux__) && __has_include(<sound/asound.h>)
+void exclusive_capture_gain() {
+    constexpr int mixer=2,pcm=3;
+    const auto configure=[] {
+        f::reset();
+        f::state.available={"default","hw"};
+        f::state.supported_rates={48000};
+        f::state.sample=[](std::size_t,unsigned){return std::int16_t{4500};};
+        f::state.gain_elements={f::GainElement{}};
+    };
+    const auto capture=[](bool exclusive,bool requested,const a::StreamFormatCallback& format,
+                          std::stop_token stop={},std::function<void()> on_pcm={}) {
+        a::Options options;
+        options.exclusive=exclusive;options.request_capture_gain=requested;
+        a::capture(48000,"default",[&](std::span<const float> values) {
+            check(!values.empty()&&values.front()==4500.f/32768.f,"gain control changed PCM in the provider");
+            if(on_pcm)on_pcm();
+            return false;
+        },stop,format,options);
+    };
+    const std::array<long,2> original{12,8};
+    std::shared_ptr<a::CaptureGain> retained;
+    configure();
+    f::state.gain_capture_pcms={{2,2},{5,1}};
+    f::state.gain_subdevice=1;
+    f::state.gain_elements={{"Capture Volume",mixer,1},{"Mic Boost Volume",mixer,2},
+        {"Capture Volume",pcm,3,2,0},{"Capture Volume",pcm,4,2,1},{"Playback Volume",pcm,5,2,1}};
+    capture(true,true,[&](const auto& format) {
+        retained=format.capture_gain.lock();
+        check(retained&&retained->gain_db()==0.,"missing gain for an explicitly mapped hardware PCM");
+        check(f::state.gain_card_opened=="hw:7"&&f::state.selected=="hw","gain did not resolve the actual opened card");
+        check(retained->set_gain_db(2.2)==1.5,"gain did not report hardware quantization");
+        check(f::state.gain_elements[3].value==std::array<long,2>{13,8},"gain changed the unselected input channel");
+        check(f::state.gain_writes==std::vector<unsigned>{4},"gain targeted an unrelated control");
+    });
+    check(f::state.gain_writes==std::vector<unsigned>{4,4}&&f::state.gain_elements[3].value==original&&
+          f::state.gain_opens==1&&f::state.gain_closes==1&&f::state.gain_locked_id==0,
+          "capture exit failed to restore gain and release ALSA controls");
+    check(!retained->gain_db()&&!retained->set_gain_db(3.),"retained reference allowed gain writes on a closed device");
+    retained.reset();
+
+    configure();
+    capture(true,true,[&](const auto& format) {
+        auto gain=format.capture_gain.lock();
+        check(gain&&gain->set_gain_db(4.5)==4.5,"single-substream mixer gain unavailable");
+        f::state.gain_elements.front().value[1]=3;
+        check(!gain->gain_db()&&!gain->set_gain_db(3.),"external input change did not relinquish gain ownership");
+    });
+    check(f::state.gain_writes==std::vector<unsigned>{1}&&
+          f::state.gain_elements.front().value==std::array<long,2>{15,3},
+          "capture exit overwrote an externally changed control");
+
+    configure();
+    std::stop_source stopped;
+    rejects([&]{capture(true,true,[&](const auto& format) {
+        auto gain=format.capture_gain.lock();
+        check(gain&&gain->set_gain_db(-3.)==-3.,"capture gain could not attenuate");
+    },stopped.get_token(),[&]{stopped.request_stop();});});
+    check(f::state.gain_elements.front().value==original&&f::state.gain_writes==std::vector<unsigned>{1,1}&&
+          f::state.gain_closes==1,"cancelled capture failed to restore gain");
+
+    const auto unavailable=[](const a::StreamFormat& format) {
+        check(format.capture_gain.expired(),"unqualified capture published a writable gain control");
+    };
+    configure();capture(false,true,unavailable);capture(true,false,unavailable);
+    check(f::state.gain_opens==0,"unrequested or shared capture opened mixer control");
+    configure();f::state.gain_capture_pcms.emplace_back(5,1);capture(true,true,unavailable);
+    check(f::state.gain_writes.empty()&&f::state.gain_opens==f::state.gain_closes,
+          "ambiguous card-wide control was written or left open");
+    configure();f::state.gain_capture_pcms.front().second=2;capture(true,true,unavailable);
+    configure();f::state.gain_elements.push_back({"Capture Volume",mixer,2,0,0,1});capture(true,true,unavailable);
+    configure();f::state.gain_elements.front().has_db=false;capture(true,true,unavailable);
+    configure();f::state.gain_hardware_pcm=false;capture(true,true,unavailable);
+    check(f::state.gain_opens==0,"a plugin PCM gained access to a hardware mixer");
+    configure();f::state.gain_allow_lock=false;
+    capture(true,true,[](const auto& format) {
+        auto gain=format.capture_gain.lock();
+        check(gain&&!gain->set_gain_db(3.),"failed ALSA lock permitted a gain write");
+    });
+    check(f::state.gain_writes.empty(),"control value changed without its transaction lock");
+}
+#endif
 int main(int argc,char** argv){try{
+    if(argc==2&&std::string_view(argv[1])=="--exclusive-default") {
+        exclusive_default_routes();
+        std::cout<<"Exclusive default ALSA routes passed\n";return 0;
+    }
+#if defined(__linux__) && __has_include(<sound/asound.h>)
+    if(argc==2&&std::string_view(argv[1])=="--capture-gain") {
+        exclusive_capture_gain();
+        std::cout<<"Exclusive ALSA capture gain checks passed\n";return 0;
+    }
+#endif
     if(argc==2 && std::string(argv[1])=="--cancellable-io") {
         cancellable_ordinary_io();
         std::cout<<"Ordinary ALSA cancellation and finite playback checks passed\n";return 0;
@@ -3049,7 +3220,7 @@ int main(int argc,char** argv){try{
     if(argc==2 && std::string(argv[1])=="--lag") {bounded_clock_provider();std::cout<<"One-sided audio lag scheduling passed\n";return 0;}
     plugin_directories();selected_endpoint();default_shared_routes();
     native_source_endpoint_contract();shared_server_timing_fallback();native_prepared_positive_pointer();native_absolute_clock_not_steering_limit();native_running_pointer_intervals();native_slow_query_recovers();native_playback_frontiers();
-    channel_routing();capture_channel_routing();raw_capture_startup();audio_options();
+    channel_routing();capture_channel_routing();raw_capture_startup();audio_options();exclusive_default_routes();
     f::reset();f::state.available={"default:CARD=Good"};f::state.hints={{"default:CARD=Good",""}};
     rejects([&]{a::play(std::vector<float>(1),48000,"explicit-bad");});
     check(f::state.attempts==std::vector<std::string>{"explicit-bad"},"explicit endpoint must not silently change");
@@ -3169,6 +3340,9 @@ int main(int argc,char** argv){try{
     zero_audio_error_requests();
     playback_discontinuity_observer();
     independent_cover_runtime();timed_background_noise_preroll();
+#if defined(__linux__) && __has_include(<sound/asound.h>)
+    exclusive_capture_gain();
+#endif
 
     std::cout<<"ALSA default resolution and streaming tests passed\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

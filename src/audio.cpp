@@ -25,7 +25,13 @@
 #define NOMINMAX
 #include <windows.h>
 #include <mmsystem.h>
+#ifdef DATAPUMP_WINDOWS_WASAPI
+#include "wasapi_exclusive.hpp"
+#include "wasapi_capture_gain.hpp"
+#endif
 #else
+#include "alsa_capture_gain.hpp"
+#include "alsa_hardware_endpoints.hpp"
 #include "alsa_plugin_path.hpp"
 #include "pulse_playback.hpp"
 #include <dlfcn.h>
@@ -64,13 +70,15 @@ void report_format(std::uint32_t logical,std::uint32_t hardware,double passband,
                    const StreamFormatCallback& callback,bool timed=false,double uncertainty=0,
                    TimingQuality qualified=TimingQuality::unavailable,
                    CaptureTransportRecipe capture_transport={},unsigned hardware_channels=0,
-                   std::optional<std::uint32_t> selected_capture_channel={}) {
+                   std::optional<std::uint32_t> selected_capture_channel={},
+                   std::weak_ptr<CaptureGain> capture_gain={}) {
     if(callback) {
         StreamFormat format{logical,hardware,passband,workspace,
             qualified!=TimingQuality::unavailable?qualified:timed?TimingQuality::estimated:TimingQuality::unavailable,
             uncertainty,capture_transport};
         format.hardware_channels=hardware_channels;
         format.selected_capture_channel=selected_capture_channel;
+        format.capture_gain=std::move(capture_gain);
         callback(format);
     }
 }
@@ -324,7 +332,7 @@ bool hardware_arguments(std::string_view arguments) {
 }
 std::string selected_endpoint(const std::string& device,bool recording,bool exclusive) {
     const auto requested=device.empty()?std::string("default"):device;
-    if(requested=="default")return exclusive?"hw":requested;
+    if(requested=="default")return requested;
     const auto colon=requested.find(':');
     const auto kind=requested.substr(0,colon);
     const auto arguments=colon==std::string::npos?std::string{}:requested.substr(colon+1);
@@ -576,6 +584,26 @@ bool shared_server_endpoint(std::string_view endpoint) {
     return endpoint=="pulse" || endpoint=="pipewire";
 }
 constexpr int alsa_io_wait_ms=20;
+struct SystemHardware {
+    std::optional<std::string> server;
+    bool configured_alsa=false;
+};
+SystemHardware system_hardware(Alsa& api,bool recording,std::stop_token stop) {
+    check_cancelled(stop);
+#ifdef DATAPUMP_ALSA_STUB
+    using Query=const char*(*)(int,const char**,bool*);
+    const auto query=reinterpret_cast<Query>(dlsym(api.library,"datapump_test_pulse_default"));
+    SystemHardware result;
+    const char* error=nullptr;
+    const auto endpoint=query?query(recording,&error,&result.configured_alsa):nullptr;
+    if(error)throw Error(error);
+    if(endpoint)result.server=endpoint;
+    return result;
+#else
+    (void)api;
+    return {detail::local_pulse_hardware(recording,stop),detail::explicit_alsa_raw_defaults()};
+#endif
+}
 struct Stream {
     Alsa& api; Alsa::PCM* pcm=nullptr;
     std::uint32_t hardware_rate=0;
@@ -595,8 +623,11 @@ struct Stream {
         const auto& channel_order=direction!=0?capture_channel_order:playback_channel_order;
         const auto requested=device.empty()?std::string("default"):device;
         std::string attempted;
-        int last_error=0;
-        const auto try_device=[&](const std::string& name) {
+        int last_error=0,open_error=0;
+        const auto try_device=[&](const std::string& name,bool server_handoff=false) {
+            open_error=0;
+            using Clock=std::chrono::steady_clock;
+            const auto handoff_deadline=Clock::now()+std::chrono::seconds(6);
             for(const auto candidate:rates) {
                 // Preserve mono capture when available, then support endpoints
                 // that accept only interleaved stereo. Playback keeps its
@@ -606,10 +637,18 @@ struct Stream {
                     if(!attempted.empty())attempted+=", ";
                     attempted+=name+"@"+std::to_string(candidate)+"Hz/"+std::to_string(candidate_channels)+"ch";
                     constexpr int nonblock_flag=1; // SND_PCM_NONBLOCK ABI
-                    last_error=api.open(&pcm,name.c_str(),direction,nonblocking?nonblock_flag:0);
-                    if(last_error<0)pcm=nullptr;
-                    check_cancelled(stop);
+                    for(;;) {
+                        last_error=api.open(&pcm,name.c_str(),direction,nonblocking?nonblock_flag:0);
+                        if(last_error<0)pcm=nullptr;
+                        check_cancelled(stop);
+                        if(!server_handoff||last_error!=-EBUSY||Clock::now()>=handoff_deadline)break;
+                        // The shared server can keep its PCM open briefly after
+                        // its last client closes. Retry this exact raw endpoint.
+                        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                        check_cancelled(stop);
+                    }
                     if(last_error<0) {
+                        open_error=last_error;
                         attempted+=": "+std::error_code(-last_error,std::generic_category()).message();
                         return false;
                     }
@@ -633,6 +672,19 @@ struct Stream {
             }
             return false;
         };
+        if(requested=="default"&&options&&options->exclusive) {
+            const auto purpose=direction?"input":"output";
+            const auto [server,configured_alsa]=system_hardware(api,direction!=0,stop);
+            if(server?try_device(*server,true):try_device("hw")) {cleanup.committed=true;return;}
+            if(!server&&!configured_alsa&&(open_error==-ENOENT||open_error==-ENODEV||open_error==-ENXIO)) {
+                const auto sole=detail::sole_alsa_hardware(api.library,direction!=0,stop);
+                if(sole&&try_device(*sole)) {cleanup.committed=true;return;}
+            }
+            std::string message="cannot open Exclusive System default "+std::string(purpose)+" (tried "+attempted+"). ";
+            if(open_error==-EBUSY)message+="Close other audio using this device or wait for it to release the hardware.";
+            else message+="Select an explicit ALSA hardware device with this direction available.";
+            throw Error(message);
+        }
         if(try_device(requested)){cleanup.committed=true;return;}
         auto message="cannot open audio device '"+requested+"': "+
             std::error_code(-last_error,std::generic_category()).message();
@@ -961,7 +1013,8 @@ static void playback_device(std::uint32_t rate,const std::string& device,const P
     if(!next_samples)throw Error("playback callback is required");
     const bool timed=options && options->follow_system_clock;
     const bool continuous=options && options->continuous_clock.has_value();
-    const bool nonblocking=timed || continuous || stop.stop_possible();
+    const bool nonblocking=timed || continuous || stop.stop_possible() ||
+        (options && options->exclusive && device=="default");
     Alsa api; Stream stream(api,device,0,rate,stop,nonblocking,options);
     std::unique_ptr<detail::PipeWirePlayback> graph;
 #ifndef DATAPUMP_ALSA_STUB
@@ -1517,6 +1570,14 @@ static void capture_device(std::uint32_t rate,const std::string& device,const Ca
     check_cancelled(stop);
     if(!on_chunk) throw Error("capture callback is required");
     Alsa api; Stream stream(api,device,1,rate,stop,true,options);
+    std::weak_ptr<CaptureGain> capture_gain;
+#ifdef DATAPUMP_ALSA_CAPTURE_GAIN_AVAILABLE
+    detail::AlsaCaptureGainOwner gain;
+    if(on_format&&options&&options->exclusive&&options->request_capture_gain) {
+        gain.gain=detail::AlsaCaptureGain::acquire(api.library,stream.pcm);
+        capture_gain=gain.gain;
+    }
+#endif
     const bool observation_requested=options && options->request_capture_timing;
     const bool continuous=options && options->continuous_clock.has_value();
     bool strict_timing=options && options->follow_system_clock;
@@ -1559,7 +1620,7 @@ static void capture_device(std::uint32_t rate,const std::string& device,const Ca
     std::vector<float> converted(chunk_limit);
     report_format(operating_rate,stream.hardware_rate,sink.passband_hz(),sink.workspace_bytes()+block.capacity()*sizeof(std::int16_t)+converted.capacity()*sizeof(float)+
         ((timed || continuous)?sizeof(AlsaTimeline):0),on_format,continuous || (timed && !options->frame_timestamp),
-        (timed || continuous)?timing->allowance():0,TimingQuality::unavailable,sink.capture_transport(),stream.channels,0u);
+        (timed || continuous)?timing->allowance():0,TimingQuality::unavailable,sink.capture_transport(),stream.channels,0u,capture_gain);
     check_cancelled(stop);
     unsigned failures=0;
     const auto lose_observation=[&](const Error& error) {
@@ -1645,6 +1706,66 @@ static void capture_device(std::uint32_t rate,const std::string& device,const Ca
 #else
 namespace {
 std::string selected_endpoint(const std::string& device,bool,bool) {return device;}
+#ifdef DATAPUMP_WINDOWS_WASAPI
+void require_wasapi_default(const std::string& device) {
+    if(!device.empty()&&device!="default")
+        throw Error("Windows Exclusive uses the system default input and output; select System default");
+}
+
+void wasapi_playback(std::uint32_t rate,const PlaybackCallback& next,std::stop_token stop,
+    const StreamFormatCallback& on_format,ChannelMode routing,const Options& options) {
+    detail::WasapiExclusiveStream stream(false,rate,options.minimum_hardware_rate,options.maximum_hardware_rate,stop);
+    PlaybackSource source(rate,stream.hardware_rate,next,stop,false,options.resampling_band,
+        options.playback_output_gain,options.playback_output_transform);
+    PlaybackOutput output(stream.hardware_rate,options.background_noise,options.transmit_gain);
+    std::vector<float> mono(stream.frames);
+    std::vector<std::int16_t> pcm(stream.frames*stream.channels);
+    report_format(rate,stream.hardware_rate,source.converter().passband_hz(),
+        source.workspace_bytes()+sizeof(stream)+mono.capacity()*sizeof(float)+pcm.capacity()*sizeof(std::int16_t),
+        on_format,false,0,TimingQuality::unavailable,{},stream.channels);
+    bool started=false;
+    while(const auto count=source.read(mono)) {
+        output.pack_s16(std::span<const float>(mono).first(count),pcm,stream.channels,routing);
+        // An exclusive event services the complete endpoint period. Only
+        // the unwritten portion of the final period is padded with silence.
+        std::fill(pcm.begin()+static_cast<std::ptrdiff_t>(count*stream.channels),pcm.end(),0);
+        stream.render(pcm,stop);
+        if(!started) {stream.start();started=true;}
+    }
+    if(started)stream.drain(stop);
+    if(options.background_noise_report)options.background_noise_report(output.report());
+}
+
+void wasapi_capture(std::uint32_t rate,const CaptureCallback& next,std::stop_token stop,
+    const StreamFormatCallback& on_format,const CaptureMonitor& monitor,const CaptureDiscontinuity& discontinuity,
+    const Options& options) {
+    detail::WasapiExclusiveStream stream(true,rate,options.minimum_hardware_rate,options.maximum_hardware_rate,stop);
+    const auto operating_rate=options.capture_rate_mode==CaptureRateMode::native?stream.hardware_rate:rate;
+    CaptureSink sink(operating_rate,stream.hardware_rate,next,stop,options.resampling_band);
+    struct GainOwner {
+        std::shared_ptr<detail::WasapiCaptureGain> gain;
+        ~GainOwner(){if(gain)gain->close();}
+    } lease{on_format&&options.request_capture_gain?detail::WasapiCaptureGain::acquire(stream.endpoint()):nullptr};
+    std::vector<float> mono(stream.frames);
+    report_format(operating_rate,stream.hardware_rate,sink.passband_hz(),
+        sink.workspace_bytes()+sizeof(stream)+mono.capacity()*sizeof(float),on_format,false,0,
+        TimingQuality::unavailable,sink.capture_transport(),stream.channels,0u,lease.gain);
+    check_cancelled(stop);
+    stream.start();
+    for(;;) {
+        const auto packet=stream.capture(mono,stop);
+        if(packet.discontinuity) {
+            if(!discontinuity)throw Error("WASAPI capture discontinuity; received sample time was lost");
+            discontinuity();
+            sink.discontinuity();
+        }
+        check_cancelled(stop);
+        const auto samples=std::span<const float>(mono).first(packet.frames);
+        if(monitor)monitor(samples,stream.hardware_rate);
+        if(!sink.write(samples))break;
+    }
+}
+#endif
 WAVEFORMATEX format(std::uint32_t rate,unsigned channels) {
     if(rate<8000 || rate>384000) throw Error("invalid audio sample rate");
     WAVEFORMATEX f{};f.wFormatTag=WAVE_FORMAT_PCM;f.nChannels=static_cast<WORD>(channels);f.nSamplesPerSec=rate;
@@ -1762,6 +1883,13 @@ static void playback_device(std::uint32_t rate,const std::string& device,const P
     check_cancelled(stop);
     if(options && options->follow_system_clock)throw TimingPreflightUnavailable(std::numeric_limits<double>::infinity(),"Windows audio provider has no UTC presentation timestamps");
     if(!next_samples)throw Error("playback callback is required");
+#ifdef DATAPUMP_WINDOWS_WASAPI
+    if(options&&options->exclusive) {
+        require_wasapi_default(device);
+        wasapi_playback(rate,next_samples,stop,on_format,channels,*options);
+        return;
+    }
+#endif
     WaveSession session(false,rate,device,options?options->minimum_hardware_rate:0,
         options?options->maximum_hardware_rate:0);
     PlaybackSource source(rate,session.hardware_rate,next_samples,stop,false,
@@ -1839,6 +1967,13 @@ static void capture_device(std::uint32_t rate,const std::string& device,const Ca
             "Windows audio provider has no physical capture timestamps; ordinary capture retained"});
     check_cancelled(stop);
     if(!on_chunk) throw Error("capture callback is required");
+#ifdef DATAPUMP_WINDOWS_WASAPI
+    if(options&&options->exclusive) {
+        require_wasapi_default(device);
+        wasapi_capture(rate,on_chunk,stop,on_format,monitor,discontinuity,*options);
+        return;
+    }
+#endif
     WaveSession session(true,rate,device,options?options->minimum_hardware_rate:0,
         options?options->maximum_hardware_rate:0);
     const auto operating_rate=options && options->capture_rate_mode==CaptureRateMode::native?session.hardware_rate:rate;

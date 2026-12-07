@@ -1,5 +1,6 @@
 #include "datapump/fast/session.hpp"
 #include "cable_loopback.hpp"
+#include "capture_gain.hpp"
 #include "datapump/execution.hpp"
 #include "receive_pcm_queue.hpp"
 #include "playback_buffer.hpp"
@@ -248,6 +249,15 @@ struct Session::Impl {
         if(auto diagnostics=capture_display.publish())
             update([&](auto& out){out.diagnostics=std::move(diagnostics);});
     }
+    void publish_capture_gain(detail::CaptureGainFeedback& feedback) {
+        const auto gain=feedback.check();
+        update([&](auto& out) {
+            out.capture_gain_active=gain.has_value();
+            if(gain)out.capture_gain_db=gain;
+            out.capture_gain_start_db=feedback.initial_db();
+            out.capture_gain_adjustments=feedback.adjustments();
+        });
+    }
     static void record_decode_metrics(Snapshot& out,const DecodeSnapshot& coding) {
         out.intervals=coding.intervals;out.authenticated_groups=coding.authenticated_groups;
         out.checksum_groups=coding.checksum_groups;
@@ -260,8 +270,10 @@ struct Session::Impl {
     void observe_receive(const Settings& s,std::span<const float> samples, const Receiver& receiver,
                          const StreamDecoder& decoder, Telemetry& telemetry,
                          const SimulationReport* simulation = nullptr, std::uint64_t estimated_samples = 0,
-                         detail::CaptureTelemetry* capture_display = nullptr) {
+                         detail::CaptureTelemetry* capture_display = nullptr,
+                         detail::CaptureGainFeedback* capture_gain = nullptr) {
         const auto dsp=receiver.progress();const auto coding=decoder.snapshot();
+        if(capture_gain)capture_gain->record_receiver(samples.size(),dsp,coding);
         telemetry.record_opening(dsp.opening);
         std::shared_ptr<const Diagnostics> diagnostics;
         if(capture_display)capture_display->record_receiver(telemetry,samples.size(),dsp.acquired,dsp.last_present_signal);
@@ -321,6 +333,7 @@ struct Session::Impl {
         StreamDecoder decoder(s.profile,s.key,s.quota_bytes,SourceEncoding::xz,s.source_signing_key(),s.shellcode_mode);
         std::unique_ptr<Telemetry> telemetry;
         std::unique_ptr<detail::CaptureTelemetry> capture_display;
+        std::unique_ptr<detail::CaptureGainFeedback> capture_gain;
         std::unique_ptr<Receiver> receiver;
         std::shared_ptr<detail::ReceivePcmQueue> queue;
         const auto capture_clock=std::make_shared<std::atomic<double>>(0.);
@@ -337,6 +350,12 @@ struct Session::Impl {
                 audio::Options options;
                 options.transmit_gain=s.transmit_gain;
                 options.exclusive=s.exclusive;
+                if(s.exclusive) {
+                    options.request_capture_gain=true;
+                    options.capture_monitor=[&](std::span<const float> samples,std::uint32_t) {
+                        if(capture_gain)capture_gain->record_input(samples);
+                    };
+                }
                 options.resampling_band=detail::wire_resampling_band(s.profile);
                 if(options.resampling_band==audio::ResamplingBand::wide_audio)
                     options.minimum_hardware_rate=detail::wide_cable_minimum_audio_rate;
@@ -360,6 +379,7 @@ struct Session::Impl {
                             detail::waveform_clock_seconds(),steady_seconds),std::memory_order_release);
                     }
                     capture_display->record_pcm(samples);
+                    if(capture_gain)capture_gain->record_queued(samples.size());
                     return capture_callback_may_block.load(std::memory_order_acquire)?
                         queue->push_wait(samples,capture_stop):queue->push(samples);
                 },capture_stop,[&](const auto& format) {
@@ -382,6 +402,9 @@ struct Session::Impl {
                         auto prepared_receiver=std::make_unique<Receiver>(make_receiver(s,decoder,*prepared_telemetry,stop,
                             std::move(native_input),s.receive_epoch,capture_clock));
                         auto prepared_queue=std::make_shared<detail::ReceivePcmQueue>(detail::receive_pcm_capacity(input_profile));
+                        auto prepared_gain=s.exclusive&&!format.capture_gain.expired()?
+                            std::make_unique<detail::CaptureGainFeedback>(format.capture_gain,format.logical_rate,
+                                s.profile.modulation==ModulationFamily::qam):nullptr;
                         capture_callback_may_block.store(format.capture_callback_may_block,std::memory_order_release);
                         {
                             std::lock_guard lock(setup_mutex);
@@ -389,6 +412,7 @@ struct Session::Impl {
                             capture_display=std::move(prepared_display);
                             receiver=std::move(prepared_receiver);
                             capture_rate=format.logical_rate;
+                            capture_gain=std::move(prepared_gain);
                             queue=std::move(prepared_queue);
                         }
                         update([&](auto& out) {
@@ -430,6 +454,7 @@ struct Session::Impl {
             std::unique_lock lock(wait_mutex);
             while(!display_stop.stop_requested()) {
                 publish_capture(*capture_display);
+                if(capture_gain)publish_capture_gain(*capture_gain);
                 condition.wait_for(lock,display_stop,std::chrono::milliseconds(100),[]{return false;});
             }
         });
@@ -444,11 +469,12 @@ struct Session::Impl {
             capture_clock->store(capture_origin.load(std::memory_order_acquire)+
                 static_cast<double>(received_samples)/capture_rate,std::memory_order_relaxed);
             const auto consumed=receiver->consume(samples);
-            observe_receive(s,samples.first(consumed),*receiver,decoder,*telemetry,nullptr,0,capture_display.get());
+            observe_receive(s,samples.first(consumed),*receiver,decoder,*telemetry,nullptr,0,
+                capture_display.get(),capture_gain.get());
             if(receiver->progress().physical_complete||!receiver->progress().failure.empty())break;
         }
-        capture.request_stop();capture.join();
-        display.request_stop();display.join();
+        display.request_stop();
+        capture.request_stop();capture.join();display.join();
         publish_capture(*capture_display);
         const auto captured=queue->status();
         update([&](auto& out){out.peak_capture_backlog_samples=captured.peak_samples;});
@@ -598,6 +624,8 @@ struct Session::Impl {
         std::unique_ptr<Telemetry> telemetry;
         std::unique_ptr<detail::CaptureTelemetry> capture_display;
         std::atomic<detail::CaptureTelemetry*> capture_display_ptr=nullptr;
+        std::unique_ptr<detail::CaptureGainFeedback> capture_gain;
+        std::atomic<detail::CaptureGainFeedback*> capture_gain_ptr=nullptr;
         std::unique_ptr<Receiver> receiver;
         execution::Mutex report_mutex;
         auto published=channel.report();
@@ -609,15 +637,23 @@ struct Session::Impl {
         });
         detail::CableOptions options{s.profile,s.device,s.device,audio::output_channels(s.mono,s.channel_mode),
             s.transmit_gain,detail::cable_upper_hz(s.profile,published),s.exclusive,audio_limit,deadline};
+        if(s.exclusive&&(s.device.empty()||s.device=="default"))
+            options.capture_start_timeout=std::chrono::seconds(8);
         detail::CableCallbacks callbacks;
         bool early_completion=false;
         bool acquired=false;
         callbacks.has_acquired=[&]{return acquired;};
         callbacks.capture_observer=[&](std::span<const float> pcm) {
             if(auto* display=capture_display_ptr.load(std::memory_order_acquire))display->record_pcm(pcm);
+            if(capture_gain)capture_gain->record_queued(pcm.size());
             return true;
         };
-        callbacks.publish_display=[&]{if(auto* display=capture_display_ptr.load(std::memory_order_acquire))publish_capture(*display);};
+        if(s.exclusive)callbacks.capture_monitor=[&](std::span<const float> pcm,std::uint32_t) {
+            if(capture_gain)capture_gain->record_input(pcm);
+        };
+        callbacks.publish_display=[&] {
+            if(auto* display=capture_display_ptr.load(std::memory_order_acquire))publish_capture(*display);
+        };
         callbacks.publish_progress=[&](const detail::CableProgress& progress) {
             update([&](auto& out) {
                 switch(progress.phase) {
@@ -643,10 +679,14 @@ struct Session::Impl {
             if(fsk)native_input=NativeReceiverInput{format.capture_transport};
             auto prepared_receiver=std::make_unique<Receiver>(make_receiver(s,decoder,*prepared_telemetry,token,
                 std::move(native_input),s.mark_tape?std::nullopt:std::optional{epoch}));
+            if(s.exclusive&&!format.capture_gain.expired())
+                capture_gain=std::make_unique<detail::CaptureGainFeedback>(format.capture_gain,format.logical_rate,
+                    s.profile.modulation==ModulationFamily::qam);
             telemetry=std::move(prepared_telemetry);
             capture_display=std::move(prepared_display);
             receiver=std::move(prepared_receiver);
             capture_display_ptr.store(capture_display.get(),std::memory_order_release);
+            capture_gain_ptr.store(capture_gain.get(),std::memory_order_release);
             update([&](auto& out) {
                 out.receiver_backend=receiver->backend_name();
                 out.capture_queue_capacity_samples=detail::receive_pcm_capacity(input_profile);
@@ -670,7 +710,8 @@ struct Session::Impl {
                 const std::lock_guard lock(report_mutex);
                 report=published;
             }
-            observe_receive(s,pcm.first(consumed),*receiver,decoder,*telemetry,&report,estimate.samples,capture_display.get());
+            observe_receive(s,pcm.first(consumed),*receiver,decoder,*telemetry,&report,estimate.samples,
+                capture_display.get(),capture_gain.get());
             const auto ended=receiver->progress().physical_complete;
             acquired=acquired||receiver->progress().acquired;
             return detail::CableConsumed{consumed,ended,receiver->progress().failure};
@@ -678,7 +719,21 @@ struct Session::Impl {
         preparation_guard.request_stop();preparation_guard.join();
         if(Clock::now()>=deadline)
             throw Error(std::to_string(static_cast<unsigned>(budget.wall_limit_seconds))+"-second loopback test time limit reached during preparation");
+        // Device volume calls may wait in a driver. Keep the loopback
+        // deadline watchdog independent of that control API.
+        std::optional<execution::Task> gain_control;
+        if(s.exclusive)gain_control.emplace([&](std::stop_token gain_stop) {
+            execution::Mutex wait_mutex;
+            execution::StopCondition condition;
+            std::unique_lock lock(wait_mutex);
+            while(!gain_stop.stop_requested()) {
+                condition.wait_for(lock,gain_stop,std::chrono::milliseconds(100),[]{return false;});
+                if(gain_stop.stop_requested())break;
+                if(auto* gain=capture_gain_ptr.load(std::memory_order_acquire))publish_capture_gain(*gain);
+            }
+        });
         const auto transport=detail::run_cable_loopback(options,callbacks,receiver_stop);
+        if(gain_control) {gain_control->request_stop();gain_control->join();}
         callbacks.publish_display();
         if(!receiver||!telemetry)throw Error(transport.error.empty()?"Fast audio capture ended before receiver setup":transport.error);
         update([&](auto& out){out.loopback_stage="Verifying received source";});
@@ -913,6 +968,7 @@ struct Session::Impl {
                 if(out.loopback_test)out.loopback_stage=stop.stop_requested()?"Cancelled":"Incomplete";
             });}
             update([&](auto& out) {
+                out.capture_gain_active=false;
                 detail::finish_worker(out,stop.stop_requested());
             });
         });
@@ -922,6 +978,7 @@ Session::Session():impl_(std::make_unique<Impl>()){}
 Session::~Session()=default;
 void Session::configure(const Settings& s) {
     auto configured=s;
+    if(configured.exclusive)configured.device="default";
     if(configured.receiver_assumptions&&requires_extended_training(*configured.receiver_assumptions))
         configured.profile.extended_training=true;
     if(configured.simulation&&(requires_extended_training(channel_assumptions(*configured.simulation))||

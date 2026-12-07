@@ -182,6 +182,8 @@ CableResult run_cable_loopback(const CableOptions& options,const CableCallbacks&
             audio::Options audio_options;
             audio_options.transmit_gain=options.gain;
             audio_options.exclusive=options.exclusive;
+            audio_options.request_capture_gain=options.exclusive&&bool(callbacks.capture_monitor);
+            audio_options.capture_monitor=callbacks.capture_monitor;
             audio_options.minimum_hardware_rate=fsk_rate_floor;
             audio_options.resampling_band=wire_resampling_band(options.profile);
             if(audio_options.resampling_band==audio::ResamplingBand::wide_audio)

@@ -577,6 +577,10 @@ void rate_and_spectrum_presentation() {
     d->acquired=true;d->last_loopback_snr=fast::LoopbackSnrEstimate{-3,-42,17500,40000};
     check(fast_ui::loopback_signal_snr(simultaneous,now).has_value(),
         "Captured RX telemetry could not expose SNR while a loopback snapshot also reports transmission");
+    simultaneous.capture_gain_adjustments=1;
+    check(!fast_ui::loopback_signal_snr(simultaneous,now),
+        "Loopback SNR compared signal and pre-test noise after a hardware gain change");
+    simultaneous.capture_gain_adjustments=0;
     check(!fast_ui::loopback_signal_snr(simultaneous,now+std::chrono::seconds(3)),
         "Stalled capture displayed a current loopback SNR");
     d->transmitting=true;
@@ -1594,6 +1598,22 @@ void audio_settings() {
           "Fast exclusive access default or platform support is incorrect");
     controller.toggle(F::fast_exclusive,true);
     check(controller.field(F::fast_exclusive).checked==audio::exclusive_supported(),"Fast exclusive override ignored its platform support");
+    if(audio::exclusive_supported()) {
+        const auto& device=controller.field(F::fast_device);
+        check(device.selected=="default"&&device.text=="default"&&!device.enabled&&
+            device.options.front().label==audio::default_device_description(),
+            "Fast Exclusive did not display the system default device and lock the dropdown");
+        controller.select(F::fast_device,"first");controller.edit(F::fast_device,"stale-device");
+        controller.set_devices({{"first","Renamed interface"}});
+        controller.select(F::fast_profile,"wire");controller.select(F::fast_profile,"acoustic-short");
+        check(device.selected=="default"&&!device.enabled,
+            "Fast Exclusive changed device after a stale selection, inventory refresh or channel switch");
+        controller.toggle(F::fast_exclusive,false);
+        check(device.enabled&&device.selected=="custom-interface"&&device.text=="custom-interface"&&
+            std::ranges::find(device.options,"custom-interface",&ui::Option::id)!=device.options.end(),
+            "Disabling Fast Exclusive did not restore the shared custom device after enumeration");
+        controller.toggle(F::fast_exclusive,true);
+    }
     controller.edit(F::fast_text,"pending TX");controller.activate(ui::Command::fast_transmit);
     for(const auto field:{F::fast_device,F::fast_volume,F::fast_exclusive})
         check(!controller.field(field).enabled,"Fast pending transmit did not lock audio settings");

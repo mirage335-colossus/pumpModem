@@ -4,6 +4,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <stdexcept>
+#if defined(__linux__) && __has_include(<sound/asound.h>)
+#include <sound/asound.h>
+#endif
 namespace alsa_test {
 // CLI subprocesses get one deterministic 48 kHz endpoint. Unit fixtures reset
 // this state and configure their own devices before each contract scenario.
@@ -16,8 +19,159 @@ struct HardwareParams {
     unsigned long buffer=0,period=0;
 };
 struct SoftwareParams {unsigned long avail_min=0,start_threshold=0;};
+#if defined(__linux__) && __has_include(<sound/asound.h>)
+struct Control {int card;bool gain;};
+alsa_test::GainElement* gain_element(const snd_ctl_elem_id& id) {
+    auto& items=alsa_test::state.gain_elements;
+    const auto item=std::find_if(items.begin(),items.end(),[&](const auto& e){return e.id==id.numid;});
+    return item==items.end()?nullptr:&*item;
+}
+void report_gain_id(snd_ctl_elem_id& id,const alsa_test::GainElement& entry) {
+    id={};
+    id.numid=entry.id;id.iface=entry.iface;id.device=entry.device;
+    id.subdevice=entry.subdevice;id.index=entry.index;
+    std::strncpy(reinterpret_cast<char*>(id.name),entry.name.c_str(),sizeof(id.name)-1);
+}
+#endif
 }
 extern "C" {
+const char* datapump_test_pulse_default(int recording,const char** error,bool* configured_alsa) {
+    const auto& state=alsa_test::state;
+    *error=state.pulse_default_error.empty()?nullptr:state.pulse_default_error.c_str();
+    *configured_alsa=state.configured_alsa;
+    const auto& endpoint=recording?state.pulse_default_capture:state.pulse_default_playback;
+    return endpoint?endpoint->c_str():nullptr;
+}
+#if defined(__linux__) && __has_include(<sound/asound.h>)
+std::size_t snd_pcm_info_sizeof(){return sizeof(snd_pcm_info);}
+std::size_t snd_ctl_elem_id_sizeof(){return sizeof(snd_ctl_elem_id);}
+std::size_t snd_ctl_elem_list_sizeof(){return sizeof(snd_ctl_elem_list);}
+std::size_t snd_ctl_elem_info_sizeof(){return sizeof(snd_ctl_elem_info);}
+std::size_t snd_ctl_elem_value_sizeof(){return sizeof(snd_ctl_elem_value);}
+int snd_pcm_type(void*){return alsa_test::state.gain_hardware_pcm?0:2;}
+int snd_pcm_info(void*,struct snd_pcm_info* out) {
+    const auto& s=alsa_test::state;
+    *out={};out->stream=s.direction;out->card=s.gain_card;
+    out->device=s.gain_device;out->subdevice=s.gain_subdevice;
+    return 0;
+}
+int snd_card_next(int* card) {
+    int next=-1;
+    for(const auto& endpoint:alsa_test::state.hardware_endpoints)
+        if(endpoint.card>*card&&(next==-1||endpoint.card<next))next=endpoint.card;
+    *card=next;
+    return 0;
+}
+int snd_ctl_open(void** ctl,const char* name,int mode) {
+    auto& s=alsa_test::state;
+    if(mode==5) {
+        for(const auto& endpoint:s.hardware_endpoints) {
+            if(name!="hw:"+std::to_string(endpoint.card))continue;
+            for(const auto& [card,error]:s.hardware_control_errors)
+                if(card==endpoint.card)return error;
+            *ctl=new Control{endpoint.card,false};
+            return 0;
+        }
+        return -ENODEV;
+    }
+    if(mode!=1||s.gain_elements.empty()||name!="hw:"+std::to_string(s.gain_card))return -ENODEV;
+    ++s.gain_opens;s.gain_card_opened=name;*ctl=new Control{s.gain_card,true};
+    return 0;
+}
+int snd_ctl_close(void* ctl) {
+    auto* control=static_cast<Control*>(ctl);
+    if(control->gain)++alsa_test::state.gain_closes;
+    delete control;
+    return 0;
+}
+int snd_ctl_pcm_next_device(void* ctl,int* device) {
+    const auto& control=*static_cast<Control*>(ctl);
+    if(!control.gain) {
+        int next=-1;
+        for(const auto& endpoint:alsa_test::state.hardware_endpoints)
+            if(endpoint.card==control.card&&endpoint.device>*device&&(next==-1||endpoint.device<next))next=endpoint.device;
+        *device=next;
+        return 0;
+    }
+    const auto& items=alsa_test::state.gain_capture_pcms;
+    const auto next=std::find_if(items.begin(),items.end(),[&](const auto& e){return static_cast<int>(e.first)>*device;});
+    *device=next==items.end()?-1:static_cast<int>(next->first);
+    return 0;
+}
+int snd_ctl_pcm_info(void* ctl,struct snd_pcm_info* info) {
+    const auto& s=alsa_test::state;
+    const auto& control=*static_cast<Control*>(ctl);
+    if(!control.gain) {
+        const auto found=std::find_if(s.hardware_endpoints.begin(),s.hardware_endpoints.end(),[&](const auto& endpoint){
+            return endpoint.card==control.card&&static_cast<unsigned>(endpoint.device)==info->device;
+        });
+        if(found==s.hardware_endpoints.end())return -ENXIO;
+        const bool present=info->stream==SNDRV_PCM_STREAM_CAPTURE?found->capture:found->playback;
+        if(!present)return -ENOENT;
+        info->card=control.card;info->subdevices_count=1;
+        return 0;
+    }
+    const auto found=std::find_if(s.gain_capture_pcms.begin(),s.gain_capture_pcms.end(),[&](const auto& e){return e.first==info->device;});
+    if(found==s.gain_capture_pcms.end()||info->stream!=SNDRV_PCM_STREAM_CAPTURE)return -ENOENT;
+    info->card=s.gain_card;info->subdevices_count=found->second;
+    return 0;
+}
+int snd_ctl_elem_list(void*,struct snd_ctl_elem_list* list) {
+    const auto& items=alsa_test::state.gain_elements;
+    list->count=static_cast<unsigned>(items.size());
+    list->used=std::min(list->space,list->count);
+    for(unsigned i=0;i<list->used;++i)report_gain_id(list->pids[i],items[i]);
+    return 0;
+}
+int snd_ctl_elem_info(void*,struct snd_ctl_elem_info* out) {
+    const auto* item=gain_element(out->id);
+    if(!item)return -ENOENT;
+    report_gain_id(out->id,*item);
+    out->type=SNDRV_CTL_ELEM_TYPE_INTEGER;out->count=2;
+    out->access=SNDRV_CTL_ELEM_ACCESS_READWRITE|(item->has_db?SNDRV_CTL_ELEM_ACCESS_TLV_READ:0);
+    out->value.integer.min=0;out->value.integer.max=31;out->value.integer.step=1;
+    return 0;
+}
+int snd_ctl_elem_read(void*,snd_ctl_elem_value* out) {
+    const auto* item=gain_element(out->id);
+    if(!item)return -ENOENT;
+    report_gain_id(out->id,*item);
+    std::copy(item->value.begin(),item->value.end(),out->value.integer.value);
+    return 0;
+}
+int snd_ctl_elem_write(void*,snd_ctl_elem_value* in) {
+    auto& s=alsa_test::state;
+    auto* item=gain_element(in->id);
+    if(!item||s.gain_locked_id!=in->id.numid)return -EPERM;
+    std::copy_n(in->value.integer.value,2,item->value.begin());
+    s.gain_writes.push_back(item->id);
+    return 1;
+}
+int snd_ctl_elem_lock(void*,snd_ctl_elem_id* id) {
+    auto& s=alsa_test::state;
+    if(!s.gain_allow_lock||s.gain_locked_id)return -EBUSY;
+    s.gain_locked_id=id->numid;
+    return 0;
+}
+int snd_ctl_elem_unlock(void*,snd_ctl_elem_id* id) {
+    auto& s=alsa_test::state;
+    if(s.gain_locked_id!=id->numid)return -EPERM;
+    s.gain_locked_id=0;
+    return 0;
+}
+int snd_ctl_get_dB_range(void*,const snd_ctl_elem_id*,long* low,long* high) {
+    *low=-1800;*high=2850;
+    return 0;
+}
+int snd_ctl_convert_to_dB(void*,const snd_ctl_elem_id*,long value,long* db) {
+    *db=(value-12)*150;
+    return 0;
+}
+int snd_ctl_convert_from_dB(void*,const snd_ctl_elem_id*,long db,long* value,int) {
+    *value=(db+1800+75)/150;
+    return 0;
+}
+#endif
 int snd_pcm_open(void** pcm,const char* name,int direction,int mode) {
     auto& s=alsa_test::state;s.attempts.emplace_back(name);
     s.open_modes.push_back(mode);

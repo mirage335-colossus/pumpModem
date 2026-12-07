@@ -312,8 +312,18 @@ void audio_reconfiguration() {
     if(audio::exclusive_supported()) {
         ++opens;controller.toggle(F::fast_exclusive,true);
         wait([&] {return fixture::capture_opens==opens+1&&fixture::capture_active==1;},"Fast exclusive override did not restart reception");
+        {
+            std::lock_guard lock(fixture::mutex);
+            check(fixture::last_device=="default"&&fixture::last_options.exclusive,
+                "Fast Exclusive did not reopen capture on System default");
+        }
+        controller.select(F::fast_device,"first");
+        ++opens;controller.toggle(F::fast_exclusive,false);
+        wait([&] {return fixture::capture_opens==opens+1&&fixture::capture_active==1;},
+            "Turning Fast Exclusive off did not restart shared capture");
         std::lock_guard lock(fixture::mutex);
-        check(fixture::last_device=="second"&&fixture::last_options.exclusive,"Fast exclusive override lost the selected device");
+        check(fixture::last_device=="second"&&!fixture::last_options.exclusive,
+            "Turning Fast Exclusive off did not restore the shared capture route");
     }
     check(!fixture::capture_overlap,"Fast reconfiguration opened audio before the old capture closed");
     controller.close();wait([&] {return controller.ready_to_close();},"Fast reconfigured capture did not close");
@@ -1296,6 +1306,7 @@ void completion_between_polls() {
 }
 int main(int argc,char** argv) {
     try {
+        if(argc==2&&std::string_view(argv[1])=="--audio-reconfiguration") {audio_reconfiguration();return 0;}
         if(argc==2&&std::string_view(argv[1])=="--continuous-console") {continuous_console();return 0;}
         if(argc==2&&std::string_view(argv[1])=="--incomplete-history") {incomplete_history_reason();return 0;}
         if(argc==2&&std::string_view(argv[1])=="--keygen-staging") {generated_key_preserves_capture();return 0;}

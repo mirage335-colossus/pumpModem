@@ -190,6 +190,7 @@ struct Controller::Impl {
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields;
     fast::Session session;
     fast::Settings settings;
+    std::string shared_audio_device;
     fast::SimulationSettings declared_effects,simulation_settings;
     std::optional<double> rf_tuning_allowance_hz;
     std::string declaration_error,preset_error,simulation_validation_error;
@@ -369,7 +370,7 @@ struct Controller::Impl {
         f(F::fast_preamble_marker).selected="symbols";
         f(F::fast_device).text="default";
         f(F::fast_device).selected="default";
-        f(F::fast_device).options={{"default","Default audio device"}};
+        f(F::fast_device).options={{"default",audio::default_device_description()}};
         f(F::fast_volume).options=audio_controls::volume_options();
         f(F::fast_volume).selected="100";
         f(F::fast_mono).options={{"left","Left mono"},{"right","Right mono"},{"stereo","Stereo"}};
@@ -857,6 +858,12 @@ struct Controller::Impl {
             else if(file.size()<=fast::text_byte_limit&&(!for_suite||file.clipboard_allowed(false)))
                 label+=" · "+received_signal_preview(file.bytes(),file.authenticated(),!for_suite&&shellcode_mode);
         }
+        if(capture.loopback_test&&!for_suite&&capture.capture_gain_start_db) {
+            label+=" · Input gain "+number(*capture.capture_gain_start_db,1);
+            if(capture.capture_gain_db&&capture.capture_gain_db!=capture.capture_gain_start_db)
+                label+=" → "+number(*capture.capture_gain_db,1);
+            label+=" dB · "+std::to_string(capture.capture_gain_adjustments)+" gain changes";
+        }
         return label;
     }
     void refresh_history() {
@@ -944,12 +951,22 @@ struct Controller::Impl {
            f(F::fast_expected_snr).selected=="manual")return {};
         return expected_budget?expected_budget->declared_snr_db:fast::default_expected_snr(settings.profile.channel);
     }
+    std::string effective_audio_device() const {
+        return settings.exclusive?"default":f(F::fast_device).selected;
+    }
+    void set_audio_device(std::string id) {
+        auto& device=f(F::fast_device);
+        device.text=id;
+        device.selected=std::move(id);
+        if(!device.selected.empty()&&std::ranges::find(device.options,device.selected,&ui::Option::id)==device.options.end())
+            device.options.push_back({device.selected,device.selected});
+    }
     fast::Settings effective_settings(bool include_simulation) const {
         if(!receiver_ready())throw Error(declaration_error.empty()?"Select receiver channel assumptions":declaration_error);
         const auto assumptions=settings.receiver_assumptions.value_or(fast::ChannelAssumptions{});
         validate_expected(settings.profile,settings.expected_snr_db,assumptions);
         fast::validate_receiver_assumptions(settings.profile,assumptions);
-        auto effective=settings;effective.device=f(F::fast_device).selected;effective.shellcode_mode=shellcode_mode;
+        auto effective=settings;effective.device=effective_audio_device();effective.shellcode_mode=shellcode_mode;
         effective.mark_tape=developer_mode&&settings.mark_tape;
         effective.simulation=include_simulation?std::optional<fast::SimulationSettings>(simulation_settings):std::nullopt;
         if(effective.simulation) {
@@ -1432,6 +1449,15 @@ struct Controller::Impl {
                     if(snapshot.capture_queue_capacity_samples)
                         result+=" · Peak RX backlog: "+std::to_string(snapshot.peak_capture_backlog_samples)+"/"+
                             std::to_string(snapshot.capture_queue_capacity_samples)+" samples";
+                    if(settings.exclusive) {
+                        result+="\nInput gain: ";
+                        if(snapshot.capture_gain_start_db) {
+                            result+=number(*snapshot.capture_gain_start_db,1)+" dB at start";
+                            if(snapshot.capture_gain_db)
+                                result+=" · "+number(*snapshot.capture_gain_db,1)+" dB last during capture";
+                            result+=" · "+std::to_string(snapshot.capture_gain_adjustments)+" hardware adjustments";
+                        } else result+="automatic control unavailable";
+                    }
                 }
             }
             const auto signal=std::ranges::find(history,current_history,&HistoryEntry::id);
@@ -1564,6 +1590,7 @@ struct Controller::Impl {
         if(fast::uses_cable_apsk(settings.profile))
             for(const auto field:{F::fast_symbol_rate,F::fast_coding,F::fast_fec,F::fast_depth})f(field).enabled=false;
         f(F::fast_exclusive).enabled=edit&&audio::exclusive_supported();
+        f(F::fast_device).enabled=edit&&!settings.exclusive;
         const auto mode=f(F::fast_simulation).selected;
         const bool simulated=mode=="simulation";
         f(F::fast_simulation).enabled=edit&&!simulation_only;
@@ -1699,6 +1726,9 @@ struct Controller::Impl {
             f(F::fast_snr).text="Input RMS "+number(20*std::log10(std::max(1e-6,static_cast<double>(input->waveform_rms))))+" dBFS";
             if(!opening.empty())f(F::fast_snr).text+=" · "+opening;
         } else f(F::fast_snr).text="Receive level —";
+        if(snapshot.active&&(snapshot.listening||snapshot.loopback_test)&&snapshot.capture_sample_rate&&settings.exclusive)
+            f(F::fast_snr).text+=snapshot.capture_gain_active&&snapshot.capture_gain_db?
+                " · Auto input gain "+number(*snapshot.capture_gain_db,1)+" dB":" · Auto input gain unavailable";
         if(waveform_ready) describe_waveform(p);
         else f(F::fast_diagnostics).text="Waveform unavailable";
         f(F::fast_tracking).text=snapshot.intervals&&(!snapshot.transmitting||snapshot.simulated||snapshot.loopback_test)?
@@ -1798,8 +1828,9 @@ struct Controller::Impl {
         const bool amateur=f(F::fast_encryption).selected=="amateur_auth";
         key_loading=true;status_message=generate?(amateur?"Generating AMATEUR signing and verification keyfiles…":
             "Generating Fast private keyfile and its .pub verification file…"):"Loading fast keyfile…";
-        const auto input_device=f(F::fast_device).selected.empty()?std::string("default"):f(F::fast_device).selected;
-        const bool exclusive=f(F::fast_exclusive).checked;
+        auto input_device=effective_audio_device();
+        if(input_device.empty())input_device="default";
+        const bool exclusive=settings.exclusive;
         worker=execution::Task([this,path=std::move(path),generate,completion_id,input_device,exclusive,amateur](std::stop_token stop) {
             Loaded result;result.path=path;result.completion_id=completion_id;result.generated=generate;result.amateur=amateur;
             try {
@@ -2158,16 +2189,14 @@ void Controller::edit(F field,std::string text) {
         ++p.revision;p.refresh();return;
     }
     if(field==F::fast_device||field==F::fast_file||field==F::fast_text) {
-        p.f(field).text=std::move(text);
-        if(field==F::fast_file)p.inspect_file();
         if(field==F::fast_device) {
             // Preserve programmatic/custom-device edits while native adapters
             // present only the enumerated device dropdown.
-            p.f(field).selected=p.f(field).text;
-            auto& options=p.f(field).options;
-            if(!p.f(field).selected.empty()&&std::none_of(options.begin(),options.end(),[&](const auto& option){return option.id==p.f(field).selected;}))
-                options.push_back({p.f(field).selected,p.f(field).selected});
+            p.set_audio_device(std::move(text));
             p.settings_changed();
+        } else {
+            p.f(field).text=std::move(text);
+            if(field==F::fast_file)p.inspect_file();
         }
         p.invalidate_source_estimates();++p.revision;p.refresh();
     }
@@ -2195,8 +2224,8 @@ void Controller::select(F field,std::string id) {
             p.f(field).selected=std::move(id);++p.revision;p.refresh();return;
         }
         if(field==F::fast_device) {
-            if(id==p.f(field).selected)return;
-            p.f(field).text=id;p.f(field).selected=std::move(id);
+            if(p.settings.exclusive||id==p.f(field).selected)return;
+            p.set_audio_device(std::move(id));
             p.settings_changed();++p.revision;p.refresh();return;
         }
         if(field==F::fast_encryption) {
@@ -2399,6 +2428,10 @@ void Controller::toggle(F field,bool value) {
         p.f(field).checked=value;++p.revision;p.refresh();return;
     }
     if(field==F::fast_exclusive&&p.f(field).enabled&&p.f(field).checked!=value) {
+        if(value) {
+            p.shared_audio_device=p.f(F::fast_device).selected;
+            p.set_audio_device("default");
+        } else p.set_audio_device(std::exchange(p.shared_audio_device,{}));
         p.settings.exclusive=value;p.f(field).checked=value;
         p.settings_changed();++p.revision;p.refresh();return;
     }

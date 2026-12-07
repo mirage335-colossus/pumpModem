@@ -2191,7 +2191,10 @@ struct Receiver::Impl {
                         if(point_observer)try{point_observer(static_cast<std::complex<float>>(value));}catch(...){}
                     }
                 }
-                if(observed)state.evm=std::sqrt(.95*state.evm*state.evm+.05*squared_error/observed);
+                if(observed) {
+                    state.evm=std::sqrt(.95*state.evm*state.evm+.05*squared_error/observed);
+                    ++state.evm_revision;
+                }
             }
             next_time+=.16*adjustment;
         }
@@ -2344,11 +2347,13 @@ struct Receiver::Impl {
             evm=std::sqrt(.99*evm*evm+.01*error);
         }
         state.evm=evm;
+        ++state.evm_revision;
     }
     void observe_pilot_evm(double residual,std::size_t count) {
         auto variance=state.evm*state.evm;
         for(std::size_t k=0;k<count;++k)variance=.99*variance+.01*residual;
         state.evm=std::sqrt(variance);
+        ++state.evm_revision;
     }
     void complete_capacity_intervals(std::size_t ordinal_after_group,bool present,bool demapped,
                                      double correction,std::size_t pilot_count,double gain_ratio=1.,

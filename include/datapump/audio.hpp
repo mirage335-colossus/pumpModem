@@ -27,6 +27,15 @@ std::uint64_t native_roundtrip_filter_halo_samples(std::uint32_t logical_rate,
 std::uint64_t native_roundtrip_filter_halo_samples(std::uint32_t logical_rate,
     std::uint32_t tx_minimum_hardware_rate,std::uint32_t rx_minimum_hardware_rate,
     ResamplingBand band=ResamplingBand::standard);
+// An optional hardware capture control owned by the open input stream.
+// Call from a control worker. Nullopt indicates that control is unavailable
+// or has been relinquished. A write returns the actual quantized gain.
+class CaptureGain {
+public:
+    virtual ~CaptureGain()=default;
+    virtual std::optional<double> gain_db()=0;
+    virtual std::optional<double> set_gain_db(double target)=0;
+};
 // Modem callbacks and supplied/returned PCM use logical_rate. The sound card
 // may run at another supported rate; conversion is automatic and bounded.
 // usable_passband_hz describes the converter's flat passband, not a promise
@@ -62,6 +71,7 @@ struct StreamFormat {
     // byte/frame limit; throw on refusal, cancellation or a stale stream.
     // The endpoint ends input, never establishes receiver completion.
     std::function<void(std::uint64_t,std::stop_token)> capture_stop_at={};
+    std::weak_ptr<CaptureGain> capture_gain={};
 };
 using StreamFormatCallback = std::function<void(const StreamFormat&)>;
 enum class ChannelMode { left_mono, right_mono, stereo };
@@ -246,6 +256,9 @@ struct Options {
     // The wider anti-alias filter is for locally qualified cable transports.
     // Same-rate PCM bypasses conversion in either fixed-rate mode.
     ResamplingBand resampling_band=ResamplingBand::standard;
+    // Opt-in for exclusive capture. Providers without a suitable input
+    // control publish an empty capability and continue ordinary capture.
+    bool request_capture_gain=false;
 };
 // Capabilities belong to the selected audio provider, not the UI or target OS.
 bool exclusive_supported();

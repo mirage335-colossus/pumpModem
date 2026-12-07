@@ -2380,6 +2380,7 @@ struct Receiver::Impl {
                     static_cast<std::uint64_t>(std::floor(end))};
             if(!alignment_step) {
                 state.evm=std::sqrt(error/std::max<std::size_t>(count,1));
+                ++state.evm_revision;
                 if(track_channel) {
                     if(!p.ofdm_long_delay)select_tracking_signatures(fit.response);
                 }
@@ -2510,6 +2511,7 @@ struct Receiver::Impl {
             if(end>start)state.last_present_signal=ReceivedSignalRange{static_cast<std::uint64_t>(std::ceil(start)),
                 static_cast<std::uint64_t>(std::floor(end))};
             state.evm=std::sqrt(variance);
+            ++state.evm_revision;
         }
         {
             std::array<double,2> metrics;

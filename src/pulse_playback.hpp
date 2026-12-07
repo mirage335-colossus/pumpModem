@@ -6,6 +6,7 @@
 #include "datapump/audio.hpp"
 #include "audio_realtime.hpp"
 #include "audio_trace.hpp"
+#include "pulse_routes.hpp"
 #include <algorithm>
 #include <atomic>
 #include <filesystem>
@@ -71,55 +72,6 @@ struct Api {
  // survive repeated transmissions. The optional module occupies one loader ref.
  ~Api()=default;
 };
-}
-// Resolve the selected public default route, never a different native default.
-// Custom/remote server configurations remain on their explicit ALSA provider.
-inline std::string local_pipewire_sink(std::stop_token stop) {
- if(std::filesystem::exists("/etc/asound.conf") || (std::getenv("HOME") && std::filesystem::exists(std::filesystem::path(std::getenv("HOME"))/".asoundrc")))throw Error("custom ALSA configuration requires an explicit qualified timestamp provider");
- if(std::getenv("PIPEWIRE_REMOTE") || std::getenv("PULSE_SERVER") || std::getenv("ALSA_CONFIG_PATH"))
-  throw Error("custom audio server/configuration requires an explicit qualified timestamp provider");
- struct Sample {int format;std::uint32_t rate;std::uint8_t channels;};
- struct Server {const char *user,*host,*version,*name;Sample sample;const char *sink,*source;std::uint32_t cookie;};
- void* lib=dlopen("libpulse.so.0",RTLD_NOW|RTLD_LOCAL);if(!lib)throw Error("Pulse route discovery unavailable");
- struct Close {void* p;~Close(){dlclose(p);}} close{lib};
- const auto symbol=[&](const char* n){auto* p=dlsym(lib,n);if(!p)throw Error(std::string("Pulse route API missing ")+n);return p;};
- auto main_new=reinterpret_cast<void*(*)()>(symbol("pa_mainloop_new"));
- auto main_api=reinterpret_cast<void*(*)(void*)>(symbol("pa_mainloop_get_api"));
- auto iterate=reinterpret_cast<int(*)(void*,int,int*)>(symbol("pa_mainloop_iterate"));
- auto main_free=reinterpret_cast<void(*)(void*)>(symbol("pa_mainloop_free"));
- auto context_new=reinterpret_cast<void*(*)(void*,const char*)>(symbol("pa_context_new"));
- auto connect=reinterpret_cast<int(*)(void*,const char*,int,const void*)>(symbol("pa_context_connect"));
- auto state=reinterpret_cast<int(*)(const void*)>(symbol("pa_context_get_state"));
- auto local=reinterpret_cast<int(*)(const void*)>(symbol("pa_context_is_local"));
- auto disconnect=reinterpret_cast<void(*)(void*)>(symbol("pa_context_disconnect"));
- auto unref=reinterpret_cast<void(*)(void*)>(symbol("pa_context_unref"));
- auto operation_unref=reinterpret_cast<void(*)(void*)>(symbol("pa_operation_unref"));
- auto operation_cancel=reinterpret_cast<void(*)(void*)>(symbol("pa_operation_cancel"));
- auto info=reinterpret_cast<void*(*)(void*,void(*)(void*,const Server*,void*),void*)>(symbol("pa_context_get_server_info"));
- struct Sink {const char* name;std::uint32_t index;};
- auto sink_info=reinterpret_cast<void*(*)(void*,const char*,void(*)(void*,const Sink*,int,void*),void*)>(symbol("pa_context_get_sink_info_by_name"));
- void* loop=main_new();if(!loop)throw Error("Pulse route loop unavailable");
- void* ctx=nullptr;void* op=nullptr;
- struct Result {bool done=false,valid=false;std::string sink;};Result result;
- try {
-  ctx=context_new(main_api(loop),"Data Pump route discovery");if(!ctx || connect(ctx,nullptr,1,nullptr)<0)throw Error("cannot inspect selected audio server");
-  const auto begin=std::chrono::steady_clock::now();
-  const auto pump=[&]{if(stop.stop_requested())throw Error("audio operation cancelled");if(std::chrono::steady_clock::now()-begin>std::chrono::seconds(3))throw Error("audio route discovery timed out");if(iterate(loop,0,nullptr)<0 || state(ctx)>=5)throw Error("audio route discovery failed");std::this_thread::sleep_for(std::chrono::milliseconds(1));};
-  while(state(ctx)!=4)pump();
-  if(local(ctx)!=1)throw Error("remote Pulse route cannot use local PipeWire timing");
-  op=info(ctx,[](void*,const Server* value,void* user){auto& r=*static_cast<Result*>(user);r.done=true;if(!value || !value->name || !value->sink)return;r.valid=std::string_view(value->name).starts_with("PulseAudio (on PipeWire ");r.sink=value->sink;},&result);
-  if(!op)throw Error("selected audio server has no route information");while(!result.done)pump();
-  operation_unref(op);op=nullptr;
-  if(!result.valid || result.sink.empty() || result.sink.front()=='@' || result.sink=="unknown")throw Error("selected Pulse server has no native PipeWire route");
-  if(const auto* sink=std::getenv("PULSE_SINK")){
-   if(!*sink || *sink=='@')throw Error("unresolved explicit Pulse sink");
-   result.done=false;result.valid=false;
-   op=sink_info(ctx,sink,[](void*,const Sink* value,int eol,void* user){auto& r=*static_cast<Result*>(user);if(eol){r.done=true;if(eol<0)r.valid=false;return;}if(value && value->name){r.sink=value->name;r.valid=true;}},&result);
-   if(!op)throw Error("cannot resolve explicit Pulse sink");while(!result.done)pump();operation_unref(op);op=nullptr;
-   if(!result.valid || result.sink.empty() || result.sink.front()=='@')throw Error("explicit Pulse sink unavailable");
-  }
-  disconnect(ctx);unref(ctx);ctx=nullptr;main_free(loop);loop=nullptr;return result.sink;
- }catch(...){if(op){operation_cancel(op);operation_unref(op);}if(ctx){disconnect(ctx);unref(ctx);}if(loop)main_free(loop);throw;}
 }
 // All queues are in stream frames; delay is in graph ticks. The dated graph
 // observation is translated through a fresh MONOTONIC/UTC bracket, never through

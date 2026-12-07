@@ -51,6 +51,9 @@ struct CableCallbacks {
     // fallback. Such a trial only needs the normal playback/capture drain.
     std::function<bool()> has_acquired;
     audio::CaptureCallback capture_observer;
+    // Request the exclusive input gain capability and observe provider-rate
+    // input ahead of resampling. Fixed-gain probes may leave this empty.
+    audio::CaptureMonitor capture_monitor;
     // Optional display work runs on the watchdog, outside the audio and
     // receiver callbacks, with the current capture window only.
     std::function<void()> publish_display;

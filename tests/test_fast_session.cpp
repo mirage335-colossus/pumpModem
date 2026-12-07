@@ -31,12 +31,18 @@ std::atomic<unsigned> opened=0,active=0,played=0;
 std::atomic<audio::ChannelMode> last_channels=audio::ChannelMode::stereo;
 std::atomic<double> last_gain=1.0;
 std::atomic<bool> last_exclusive=false;
+std::atomic<bool> capture_gain_requested=false;
+std::atomic<double> capture_gain_db=0.;
+std::atomic<unsigned> capture_gain_changes=0;
+std::atomic<std::size_t> clipped_capture_samples=0;
 std::mutex mutex;
 std::condition_variable_any input_ready;
 std::vector<float> input;
 std::vector<float> output;
+std::string capture_device,playback_device;
 std::size_t offset=0,capture_limit=0;
 bool hold=false,record=false,loopback=false,pace_playback=false,capture_may_block=false;
+bool model_capture_gain=false,expose_capture_gain=false;
 bool playback_active=false;
 std::chrono::milliseconds block_period=50ms;
 std::atomic<bool> fail_playback=false;
@@ -45,6 +51,9 @@ void reset(std::vector<float> samples={},bool pause=false,bool record_output=fal
     std::lock_guard lock(mutex);
     input=std::move(samples);offset=0;capture_limit=0;hold=pause;record=record_output;
     loopback=loop;pace_playback=paced;playback_active=false;capture_may_block=false;
+    model_capture_gain=false;expose_capture_gain=false;capture_gain_requested=false;
+    capture_gain_db=0.;capture_gain_changes=0;clipped_capture_samples=0;
+    capture_device.clear();playback_device.clear();
     block_period=period;fail_playback=fail;output.clear();
     input_ready.notify_all();
 }
@@ -59,13 +68,51 @@ void link_live_pcm() {
 // Device fixture replaces hardware symbols only in this executable. It never
 // feeds transmitter decisions into the sampled receiver.
 namespace datapump::audio {
-void capture(std::uint32_t rate,const std::string&,const CaptureCallback& consume,std::stop_token stop,StreamFormatCallback format) {
+namespace {
+class FixtureCaptureGain final : public CaptureGain {
+public:
+    std::optional<double> gain_db() override {
+        std::lock_guard lock(mutex_);
+        if(!open_)return {};
+        return fixture::capture_gain_db.load();
+    }
+    std::optional<double> set_gain_db(double target) override {
+        std::lock_guard lock(mutex_);
+        if(!open_)return {};
+        const auto level=std::clamp(std::round(2.*target)/2.,-15.,15.);
+        if(fixture::capture_gain_db.exchange(level)!=level)++fixture::capture_gain_changes;
+        return level;
+    }
+    void close() {
+        std::lock_guard lock(mutex_);
+        open_=false;
+        fixture::capture_gain_db=original_;
+    }
+private:
+    const double original_=fixture::capture_gain_db.load();
+    std::mutex mutex_;
+    bool open_=true;
+};
+
+void capture_fixture(std::uint32_t rate,const std::string& device,const CaptureCallback& consume,std::stop_token stop,
+                     const StreamFormatCallback& format,const Options& options) {
     ++fixture::opened;++fixture::active;
     struct Done {~Done(){--fixture::active;}} done;
+    {
+        std::lock_guard lock(fixture::mutex);
+        fixture::capture_device=device;
+    }
+    struct GainLease {
+        std::shared_ptr<FixtureCaptureGain> control;
+        ~GainLease(){if(control)control->close();}
+    } lease{options.exclusive&&options.request_capture_gain&&fixture::expose_capture_gain?
+        std::make_shared<FixtureCaptureGain>():nullptr};
+    fixture::capture_gain_requested=options.request_capture_gain;
     if(format) {
         StreamFormat stream{rate,rate,rate*.49,4096};
         stream.capture_transport={CaptureTransportKind::fixed_nominal_audio,rate,rate};
         stream.capture_callback_may_block=fixture::capture_may_block;
+        stream.capture_gain=lease.control;
         format(stream);
     }
     std::size_t delivered=0;
@@ -85,6 +132,17 @@ void capture(std::uint32_t rate,const std::string&,const CaptureCallback& consum
             else if(!fixture::hold)block.assign(maximum,0);
         }
         delivered+=block.size();
+        if(fixture::model_capture_gain) {
+            const auto gain=static_cast<float>(std::pow(10.,fixture::capture_gain_db.load()/20.));
+            std::size_t clipped=0;
+            for(auto& sample:block) {
+                sample*=gain;
+                clipped+=std::abs(sample)>=1.F;
+                sample=std::clamp(sample,-1.F,1.F);
+            }
+            fixture::clipped_capture_samples.fetch_add(clipped);
+        }
+        if(options.capture_monitor&&!block.empty())options.capture_monitor(block,rate);
         if(!block.empty()&&!consume(block))break;
         // Capacity decoding is intentionally exercised against the production
         // bounded FIFO. Feed Fast's 50 ms blocks at audio pace; the old 3 ms
@@ -92,10 +150,15 @@ void capture(std::uint32_t rate,const std::string&,const CaptureCallback& consum
         std::this_thread::sleep_for(rate>=44100?fixture::block_period:3ms);
     }
 }
-void playback(std::uint32_t rate,const std::string&,const PlaybackCallback& source,std::stop_token stop,StreamFormatCallback format,ChannelMode channels) {
+}
+void capture(std::uint32_t rate,const std::string& device,const CaptureCallback& consume,std::stop_token stop,StreamFormatCallback format) {
+    capture_fixture(rate,device,consume,stop,format,{});
+}
+void playback(std::uint32_t rate,const std::string& device,const PlaybackCallback& source,std::stop_token stop,StreamFormatCallback format,ChannelMode channels) {
     fixture::last_channels=channels;
     const bool paced_playback=[&] {
         std::lock_guard lock(fixture::mutex);
+        fixture::playback_device=device;
         if(fixture::loopback)fixture::playback_active=true;
         return fixture::loopback||fixture::pace_playback;
     }();
@@ -130,7 +193,7 @@ void playback(std::uint32_t rate,const std::string&,const PlaybackCallback& sour
 }
 void capture(std::uint32_t rate,const std::string& device,const CaptureCallback& consume,std::stop_token stop,StreamFormatCallback format,Options options) {
     fixture::last_gain=options.transmit_gain;fixture::last_exclusive=options.exclusive;
-    capture(rate,device,consume,stop,std::move(format));
+    capture_fixture(rate,device,consume,stop,format,options);
 }
 void playback(std::uint32_t rate,const std::string& device,const PlaybackCallback& source,std::stop_token stop,StreamFormatCallback format,ChannelMode channels,Options options) {
     fixture::last_gain=options.transmit_gain;fixture::last_exclusive=options.exclusive;
@@ -290,6 +353,152 @@ void tape_replay_epoch(bool mark_enabled=false) {
     check(result.waveform_epoch==recorded_epoch&&result.physical_complete&&result.authenticated&&result.file&&
           std::ranges::equal(result.file->bytes(),Bytes(text.begin(),text.end())),
           "Replay did not recover the authenticated source and selected epoch from PCM");
+}
+void exclusive_capture_gain() {
+    fast::Settings settings;
+    settings.device="fixture";
+    settings.key=fast_test::sequence_key();
+    settings.profile=fast::resolve_snr_preset(fast::Channel::acoustic_short,-6).profile;
+    settings.receive_epoch=1767225600;
+    const auto rate=settings.profile.sample_rate;
+    std::vector<float> overload(rate*5/4);
+    for(std::size_t i=0;i<overload.size();++i)
+        overload[i]=static_cast<float>(1.8*std::sin(2.*std::numbers::pi*997.*i/rate));
+
+    const auto start=[&](fast::Session& session,std::vector<float> samples,bool exclusive,bool available) {
+        fixture::reset(std::move(samples));
+        fixture::model_capture_gain=true;
+        fixture::expose_capture_gain=available;
+        settings.exclusive=exclusive;
+        session.configure(settings);
+        session.listen();
+        await([&]{return fixture::clipped_capture_samples>rate/40;},
+            "Capture fixture did not reproduce pre-conversion overload");
+    };
+    const auto check_unsupported=[&](bool exclusive,bool available) {
+        fast::Session session;
+        start(session,overload,exclusive,available);
+        await([&]{return fixture::clipped_capture_samples>rate/5;},
+            "Fixed-gain capture did not continue past overload");
+        check(fixture::capture_gain_requested==exclusive&&fixture::capture_gain_changes==0&&
+              !session.poll().capture_gain_db,"Unsupported capture adjusted the input setting");
+        session.cancel();
+        await([&]{return !session.active();},"Capture without gain capability did not stop");
+    };
+    check_unsupported(false,true);
+    if(!audio::exclusive_supported())return;
+    check_unsupported(true,false);
+
+    const auto await_backoff=[](const fast::Session& session) {
+        await([&]{const auto gain=session.poll().capture_gain_db;return gain&&*gain<0.;},
+            "Exclusive Fast receive did not back off a clipping input");
+    };
+    {
+        fast::Session session;
+        start(session,overload,true,true);
+        await_backoff(session);
+        session.cancel();
+        await([&]{return !session.active();},"Gain-adjusted capture did not stop on cancellation");
+        check(fixture::capture_gain_db==0.&&!session.poll().physical_complete,
+              "Cancelled gain-adjusted capture left gain changed or claimed completion");
+    }
+
+    // Apply the hardware model to a continuous stream, including both the
+    // overload and a real keyed Fast waveform. The receiver still has to
+    // recover its opening, source, and physical terminal from captured PCM.
+    const Bytes message{'G','a','i','n',' ','c','h','e','c','k'};
+    fast::StreamEncoder encoder(settings.profile,settings.key,
+        fast::xz_source(fast::byte_source(message)),fast::SourceEncoding::xz);
+    fast::Transmitter transmitter(settings.profile,[&](auto bits){return encoder.next_interval(bits);},
+        {},{settings.key,*settings.receive_epoch});
+    auto recording=std::move(overload);
+    recording.resize(recording.size()+rate/4);
+    std::array<float,4096> block;
+    while(const auto count=transmitter.read(block))
+        recording.insert(recording.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(count));
+
+    fast::Session receiver;
+    start(receiver,std::move(recording),true,true);
+    await_backoff(receiver);
+    await_cable([&]{return !receiver.active();},"Exclusive gain-adjusted Fast reception did not finish");
+    const auto result=receiver.poll();
+    if(!result.complete)throw Error("Exclusive gain-adjusted reception failed: "+result.status+" ("+result.error+")");
+    check(result.physical_complete&&result.authenticated&&result.file&&
+          std::ranges::equal(result.file->bytes(),message),"Gain change altered the authenticated transfer or physical end");
+    check(fixture::capture_gain_changes>0&&fixture::capture_gain_db==0.,
+          "Gain-adjusted capture did not restore the original input level");
+}
+void exclusive_loopback_gain() {
+    constexpr double starting_gain=15.;
+    const std::string text="Gain check";
+    fast::Settings settings;
+    settings.device="fixture";
+    settings.key=fast_test::sequence_key();
+    settings.profile=fast::capacity_profile(fast::Channel::wire);
+    settings.profile.constellation=4;
+    settings.profile.code_rate=fast::CodeRate::three_quarters;
+    settings.profile.interleave_depth=1;
+    settings.profile.symbol_rate=12000;
+    settings.profile.carrier_hz=10000;
+    settings.profile.rolloff=.20;
+    fast::SimulationSettings channel;
+    channel.seed=7401;
+    channel.noise_dbm_hz.reset();
+
+    const auto start=[&](fast::Session& session,bool exclusive,bool gain_available) {
+        fixture::reset({},false,false,true);
+        fixture::model_capture_gain=true;
+        fixture::expose_capture_gain=gain_available;
+        fixture::capture_gain_db=starting_gain;
+        settings.exclusive=exclusive;
+        session.configure(settings);
+        session.test_loopback_text(channel,text);
+        // Preroll is initially quiet. Clipping comes from the real Fast
+        // transmit waveform passing through the mock input stage and ADC.
+        await([&]{return fixture::clipped_capture_samples>100;},
+            "Loopback transmit waveform did not overload the test capture input");
+        std::lock_guard lock(fixture::mutex);
+        const std::string_view selected=exclusive?"default":"fixture";
+        check(fixture::capture_device==selected&&fixture::playback_device==selected,
+            "Fast loopback did not use the correct device for its sharing mode");
+    };
+    const auto fixed_gain=[&](bool exclusive,bool gain_available) {
+        fast::Session session;
+        start(session,exclusive,gain_available);
+        session.cancel();
+        await_cable([&]{return !session.active();},"Fixed-input loopback did not release audio");
+        const auto result=session.poll();
+        check(fixture::capture_gain_requested==exclusive&&fixture::capture_gain_changes==0&&
+              fixture::capture_gain_db==starting_gain&&!result.capture_gain_db&&
+              !result.capture_gain_start_db&&!result.capture_gain_adjustments&&!result.capture_gain_active,
+              "Fixed-input loopback changed capture gain or reported a gain lease");
+    };
+    fixed_gain(false,true);
+    if(!audio::exclusive_supported())return;
+    fixed_gain(true,false);
+
+    fast::Session session;
+    start(session,true,true);
+    await([&] {
+        const auto progress=session.poll();
+        return progress.active&&progress.capture_gain_active&&progress.capture_gain_db&&
+            *progress.capture_gain_db<starting_gain&&progress.capture_gain_adjustments>0;
+    },"Exclusive loopback did not report attenuation during capture");
+    await_cable([&]{return !session.active();},"Exclusive gain-adjusted loopback did not finish");
+    const auto result=session.poll();
+    if(!result.complete)throw Error("Exclusive gain-adjusted loopback failed: "+result.status+" ("+result.error+")");
+    check(result.loopback_test&&result.physical_complete&&result.authenticated&&result.file&&
+          fast::detail::received_text_matches(*result.file,text),
+          "Gain-adjusted loopback lost the exact authenticated source or physical terminal");
+    check(fixture::active==0&&fixture::capture_gain_requested&&fixture::capture_gain_changes>0&&
+          fixture::capture_gain_db==starting_gain,"Exclusive loopback did not attenuate and restore its input");
+    check(result.capture_gain_start_db==starting_gain&&result.capture_gain_db&&
+          *result.capture_gain_db<starting_gain&&result.capture_gain_adjustments==fixture::capture_gain_changes&&
+          !result.capture_gain_active,
+          "Loopback result did not retain the gain used during capture or release control at completion");
+    std::cout<<"Exclusive loopback capture gain: "<<starting_gain<<" to "<<*result.capture_gain_db
+             <<" dB during capture, restored to "<<fixture::capture_gain_db.load()<<" dB after "
+             <<result.capture_gain_adjustments<<" adjustments\n";
 }
 void marked_tape_replay() {
     constexpr std::array<std::uint64_t,2> epochs{1767225600,1577836951};
@@ -888,6 +1097,8 @@ int main(int argc,char** argv) try {
     else if(argc==2&&std::string_view(argv[1])=="--radio-cable-admission")radio_cable_admission();
     else if(argc==2&&std::string_view(argv[1])=="--acoustic-fsk-active-tail")acoustic_fsk_active_tail_session();
     else if(argc==2&&std::string_view(argv[1])=="--parallel-fsk-preroll")parallel_fsk_simulation_preroll();
+    else if(argc==2&&std::string_view(argv[1])=="--exclusive-capture-gain")exclusive_capture_gain();
+    else if(argc==2&&std::string_view(argv[1])=="--exclusive-loopback-gain")exclusive_loopback_gain();
     else return 2;
     std::cout<<"Fast Session checks passed\n";
     return 0;

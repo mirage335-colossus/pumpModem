@@ -808,6 +808,52 @@ of the current audio capture. Cancel stops the bounded test without manufacturin
 a completed reception; loopback-mode monitoring then resumes if Fast remains
 selected.
 
+### Exclusive input gain
+
+Fast **Exclusive** uses **System default**. The device picker shows that
+selection until Exclusive is turned off, when the shared selection returns.
+Input and output defaults resolve independently.
+
+Linux opens the raw ALSA endpoint reported by local PulseAudio or PipeWire's
+PulseAudio interface. Fast can wait up to six seconds for the sound server
+to release that endpoint. Explicit raw ALSA defaults take precedence. With
+the ordinary ALSA default and an absent raw endpoint, Fast can use a sole
+hardware endpoint in that direction. Virtual and ambiguous routes, custom
+ALSA PCM graphs without a raw default, and persistently busy endpoints report
+why Exclusive could not open.
+
+Windows uses the default input and output in the Console device role, with
+event-driven WASAPI exclusive streams. The endpoint chooses a supported
+hardware rate and PCM format. If the device is busy, exclusive access is
+disabled in Windows, or the required audio format is unavailable, Fast reports
+the opening failure. [Windows default routing](https://learn.microsoft.com/en-us/windows/win32/coreaudio/getting-the-default-device-endpoint-for-stream-routing) ·
+[WASAPI exclusive streams](https://learn.microsoft.com/en-us/windows/win32/coreaudio/exclusive-mode-streams).
+
+During **Live audio** reception and **Live loopback**, **Exclusive** enables
+automatic input gain when the opened input exposes a calibrated hardware
+volume control. The input readout shows the current gain in dB. On Windows
+the control must report hardware volume support for exclusive capture.
+Shared capture and devices without supported hardware gain use their existing
+input settings. [Windows endpoint volume](https://learn.microsoft.com/en-us/windows/win32/coreaudio/endpoint-volume-controls).
+
+The receiver counts peaks and clipped samples before resampling. Sustained
+high peaks or clipping request attenuation even during acquisition. A quiet
+input alone leaves gain steady. Once coherent QAM or APSK tracking yields
+fresh error measurements on verified signal, the receiver can try a small
+gain change. It allows the input and equalizer to settle and retains the
+trial only when multiple comparable observations improve. New decoder errors,
+lost signal support, or worse EVM can reverse the trial. EVM is a relative
+indicator of combined noise, distortion and tracking error. FSK uses peak
+and clipping protection.
+
+The capture session restores the original hardware setting on closure when
+it still owns the change. An external mixer edit takes precedence. Gain
+control runs outside PCM delivery and decoding. ALSA controls the selected
+capture channel and Windows uses the hardware input endpoint volume. Loopback
+reports the first and last observed gain and the number of adjustments. A
+gain change invalidates the fixed-gain loopback SNR estimate.
+[Validation](validation.md#fast-exclusive-live-loopback-gain).
+
 Transmit power, path loss, and receiver noise density (or Off) remain Simulation
 link-budget controls. They are separate from the Console receiver declarations.
 Shift frequency is an RF coordinate used for oscillator bounds and test
@@ -826,8 +872,8 @@ and injection have different jobs:
   spread and selective-AM effects into the test waveform before playback; the
   copied search margin is fixed at one and is not an injected impairment. Plots
   continue to show actual captured audio.
-- Live loopback uses the selected TX volume, like ordinary transmission. It
-  does not change the system mixer or apply an automatic gain adjustment.
+- Live loopback uses the selected TX volume, like ordinary transmission.
+  Exclusive loopback can temporarily adjust the hardware input gain.
 
 Simulation preserves modeled delayed tails and propagates the continuous-symbol
 FSK terminal. Receive observations and modeled playback duration use the

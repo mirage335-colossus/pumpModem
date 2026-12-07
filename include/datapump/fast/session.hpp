@@ -93,6 +93,12 @@ struct Snapshot {
     std::shared_ptr<const ReceivedFile> file;
     std::shared_ptr<const Diagnostics> diagnostics;
     std::optional<SimulationReport> simulation;
+    // These record this session, including the last observed gain before the
+    // provider releases its temporary hardware control.
+    std::optional<double> capture_gain_db;
+    std::optional<double> capture_gain_start_db;
+    std::uint64_t capture_gain_adjustments=0;
+    bool capture_gain_active=false;
 };
 // Fast owns its local audio and simulation sessions independently of other modems.
 class Session {

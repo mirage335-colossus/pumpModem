@@ -2784,6 +2784,104 @@ during the eight-repair screen and passed a serial repeat.
 [FLTK result](../local-evidence/fast-cable-multidensity-tests/promotion-fltk.log) ·
 [Final binary hashes](../local-evidence/fast-cable-multidensity-tests/promotion-binaries.sha256).
 
+## Fast exclusive input gain
+
+On the local Realtek ALC257 (`hw:1,0`), native exclusive capture identified
+the stereo Capture Volume control and stepped the selected input from
+10.5 to 9 dB. A fresh capture confirmed restoration to 10.5 dB. The
+canonical Fast Session also received an exact, authenticated 12-byte source
+over the physical loopback and verified the terminal. The live receiver
+observed an automatic 10.5 to 12 dB gain step. Both hardware mixer values
+returned to their original settings after closure. This verifies the live
+control path on one endpoint. SNR and error-rate improvement require longer,
+paired measurements with a known disturbance.
+[Physical gain lease](../local-evidence/fast-exclusive-capture-gain/physical-lease.txt) ·
+[Physical Session result](../local-evidence/fast-exclusive-capture-gain/physical-session.log).
+
+The native Session regression feeds a pre-ADC clipping fixture into the
+actual receiver and checks exact authenticated recovery through the observed
+terminal after attenuation. Shared and unsupported capture leave gain alone.
+Cancellation and physical completion both return the control to its starting
+value. Deterministic policy fixtures exercise quantized controls, rejection
+of stale or weaker quality evidence and rollback after a decoder error
+reported during capture backlog. The fake ALSA contract verifies endpoint
+binding, selected-channel writes and external mixer takeover.
+An initial ALSA suite run during compilation missed its scheduled UTC start.
+The serial repeat passed. The physical Session used the final native Fast
+archive and production audio objects. All eight focused Fast regressions and
+the FLTK Fast-mode check passed. The FLTK check used a private virtual display
+after the sandbox prevented Xvfb from binding its local socket.
+[Fast regression results](../local-evidence/fast-exclusive-capture-gain/ctest-fast.log) ·
+[Initial ALSA run](../local-evidence/fast-exclusive-capture-gain/alsa-audio-contract.log) ·
+[Serial ALSA contract](../local-evidence/fast-exclusive-capture-gain/alsa-audio-contract-serial.log) ·
+[FLTK smoke output](../local-evidence/fast-exclusive-capture-gain/fltk-final.log) ·
+[Build hashes](../local-evidence/fast-exclusive-capture-gain/binaries.sha256).
+
+## Fast Exclusive System default routing
+
+The failing default selected bare ALSA `hw`. On the local host, card 0
+offers HDMI playback at devices 3, 7 and 8. PipeWire's PulseAudio interface
+reported ALSA card 1, device 0 for both default directions. The corrected
+exclusive path resolved those endpoints independently. Closing a shared
+capture left the raw input busy for about five seconds. Fast acquired the
+same input 5.04 seconds after shared capture closed and reported the
+hardware gain.
+
+The physical electrical loopback then used **System default**, **Exclusive**,
+**Left mono**, **Speakers / mic · short**, **Acoustic worst 0.5 Hz 35 ms**,
+and **Generous 10 dB** at 100% app volume. It recovered the exact three-byte
+`fox` test payload with authentication and a verified physical terminal.
+The native fixture covers separate sound-server defaults, stereo-only
+hardware capture, absent and ambiguous endpoints, virtual sources, and
+cancellation during a busy handoff. An unavailable explicitly configured
+ALSA default leaves other hardware untouched.
+[Physical loopback](../local-evidence/fast-exclusive-default/physical-final.log) ·
+[Native test results](../local-evidence/fast-exclusive-default/ctest.log) ·
+[Shared and native ALSA contract](../local-evidence/fast-exclusive-default/ctest-alsa.log) ·
+[Final binaries](../local-evidence/fast-exclusive-default/binaries.sha256).
+
+## Fast exclusive live loopback gain
+
+The Live loopback receiver now uses the same hardware gain policy as Live
+audio. Both open the system default under Fast Exclusive. Only a calibrated
+control on the opened capture device can change gain. At session closure
+Fast restores the starting setting if the input control still belongs to
+that session.
+
+On the local ALC257 electrical loopback, the default input was at its
+maximum gain (30 dB, raw setting 63 on both channels). Actual PCM reached
+full scale. In Exclusive mode the receiver took seven steps to 7.5 dB
+during the transmission. It recovered and authenticated `fox`, verified
+the physical terminal, and restored both mixer channels to 63. The run
+used Left mono, 100% transmit volume, Speakers / mic · short, Acoustic
+worst 0.5 Hz 35 ms, and Generous 10 dB. This establishes overload recovery
+and restoration for that default Linux device and route.
+[Physical loopback receipt](../local-evidence/fast-exclusive-cross-platform/linux-overload.log) ·
+[Linux application and probe hashes](../local-evidence/fast-exclusive-cross-platform/linux.sha256).
+
+Twelve Linux CTest cases passed across the three focused runs. The overload
+regression fed clipped PCM through the native Fast Session and checked exact
+authenticated receive, terminal completion and gain restoration. It also
+covered shared and gain-unavailable capture. GUI reconfiguration restored a
+prior shared device selection after Exclusive. The ALSA contracts exercised
+raw system-default endpoint binding, rate and channel negotiation, and
+shared-to-exclusive handoff. The full GUI loopback check also covered the
+ordinary text and file receive, cancel and monitor handoffs, and the test suite.
+[Fast and GUI results](../local-evidence/fast-exclusive-cross-platform/ctest-linux.log) ·
+[ALSA results](../local-evidence/fast-exclusive-cross-platform/ctest-alsa.log) ·
+[Full GUI loopback and transport results](../local-evidence/fast-exclusive-cross-platform/ctest-extra.log).
+
+The Windows native and entropy-helper audio translations cross-compiled with
+the MinGW Windows SDK. The linked adapter reached independent System default
+capture and playback discovery under Wine with audio drivers disabled. The
+WASAPI contract exercises PCM conversion, the device-clock boundaries, and
+hardware-only gain negotiation, stepping, endpoint binding and restoration
+using controlled COM endpoints. Real Windows driver negotiation and hardware
+gain have yet to be checked on a physical Windows host.
+[Windows evidence](../local-evidence/fast-exclusive-cross-platform/windows.md) ·
+[WASAPI device position](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclock-getposition) ·
+[Windows endpoint hardware volume](https://learn.microsoft.com/en-us/windows/win32/coreaudio/endpoint-volume-controls).
+
 ## Audio cable Generous 60 dB
 
 Audio cable now offers **Auto: Generous -00%bw 60dB SNR 17.45kHz bw**.

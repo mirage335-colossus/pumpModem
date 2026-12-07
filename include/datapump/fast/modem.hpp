@@ -85,6 +85,8 @@ struct ModemProgress {
     // End of input, cancellation and physical completion leave this empty.
     std::string_view failure;
     std::optional<std::uint64_t> marked_tape_epoch;
+    // Advances only when the receiver has a new error measurement.
+    std::uint64_t evm_revision=0;
 };
 
 // Local input provenance, never part of the wire profile or codec identity.

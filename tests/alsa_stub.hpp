@@ -1,13 +1,28 @@
 #pragma once
+#include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 #include <functional>
 #include <utility>
 namespace alsa_test {
 struct Hint {std::string name,io;};
+struct HardwareEndpoint {int card,device;bool playback,capture;};
+struct GainElement {
+    std::string name="Capture Volume";
+    int iface=2;
+    unsigned id=1,device=0,subdevice=0,index=0;
+    std::array<long,2> value{12,8};
+    bool has_db=true;
+};
 struct State {
     std::vector<Hint> hints;
+    std::vector<HardwareEndpoint> hardware_endpoints;
+    std::vector<std::pair<int,int>> hardware_control_errors;
+    std::optional<std::string> pulse_default_capture,pulse_default_playback;
+    std::string pulse_default_error;
+    bool configured_alsa=false;
     std::vector<std::string> available,wrong_format,attempts;
     std::vector<int> open_modes;
     std::vector<std::pair<std::string,int>> open_errors;
@@ -62,6 +77,14 @@ struct State {
     std::vector<int> resume_results;
     std::size_t resume_calls=0;
     std::function<void()> after_resume;
+    int gain_card=7;
+    unsigned gain_device=2,gain_subdevice=0,gain_locked_id=0;
+    bool gain_hardware_pcm=true,gain_allow_lock=true;
+    unsigned gain_opens=0,gain_closes=0;
+    std::string gain_card_opened;
+    std::vector<std::pair<unsigned,unsigned>> gain_capture_pcms{{2,1}};
+    std::vector<GainElement> gain_elements;
+    std::vector<unsigned> gain_writes;
 };
 extern State state;
 void reset();

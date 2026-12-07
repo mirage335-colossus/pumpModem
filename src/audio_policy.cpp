@@ -5,7 +5,7 @@
 
 namespace datapump::audio {
 bool exclusive_supported() {
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(DATAPUMP_WINDOWS_WASAPI)
     return false;
 #else
     return true;

@@ -124,6 +124,26 @@ Please ensure compatibility with the current configuration options, as well as t
 
 
 
+Exclusive Audio and Microphone Volume Adjustment for Fast Modem
+==============================================================================
+
+If Fast Modem Exclusive mode is checked, then it may be appropriate to automatically adjust microphone volume to nearly maximize signal level before clipping/distortion gets to the point of worsening reception, and from there to optimize SNR, distortion, and from there to then adjust to maximize servo lock, minimize inter-symbol-interference, minimize error rate, etc.
+
+If Exclusive mode is checked, the microphone volume should be adjusted from a clearly extremely too high amount to a sane volume during a live loopback test.
+
+
+Exclusive mode should use the system default audio device.
+
+Please review and ensure Exclusive mode will use sane defaults.
+
+Please review very thoroughly, research, etc, and ensure Excludive mode will be usable on both MSWindows and Linux.
+
+
+
+
+
+
+
 Memory Encryption
 =======================================
 
