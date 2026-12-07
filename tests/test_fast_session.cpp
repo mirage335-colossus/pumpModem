@@ -588,6 +588,9 @@ void exclusive_loopback_gain() {
               fixture::capture_gain_db==starting_gain&&!result.capture_gain_db&&
               !result.capture_gain_start_db&&!result.capture_gain_adjustments&&!result.capture_gain_active,
               "Fixed-input loopback changed capture gain or reported a gain lease");
+        check(result.capture_gain_requested==exclusive&&result.capture_gain_review.severity==
+              (exclusive?fast::CaptureGainSeverity::failure:fast::CaptureGainSeverity::none),
+              "Loopback did not distinguish unavailable Exclusive control from Shared audio");
     };
     fixed_gain(false,true);
     if(!audio::exclusive_supported())return;
@@ -612,6 +615,8 @@ void exclusive_loopback_gain() {
           *result.capture_gain_db<starting_gain&&result.capture_gain_adjustments==fixture::capture_gain_changes&&
           !result.capture_gain_active,
           "Loopback result did not retain the gain used during capture or release control at completion");
+    check(result.capture_gain_review.severity!=fast::CaptureGainSeverity::failure,
+          "Normal Exclusive teardown was reported as a gain control failure");
     std::cout<<"Exclusive loopback capture gain: "<<starting_gain<<" to "<<*result.capture_gain_db
              <<" dB during capture, restored to "<<fixture::capture_gain_db.load()<<" dB after "
              <<result.capture_gain_adjustments<<" adjustments\n";

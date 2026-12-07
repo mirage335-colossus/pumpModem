@@ -61,6 +61,12 @@ struct Settings {
         return shellcode_mode && public_audio_transfer_profile(profile.channel);
     }
 };
+enum class CaptureGainSeverity { none, inconclusive, failure };
+struct CaptureGainReview {
+    CaptureGainSeverity severity=CaptureGainSeverity::none;
+    std::string_view reason;
+    bool preamble=false;
+};
 struct Snapshot {
     bool active=false,transmitting=false,listening=false;
     bool physical_complete=false,complete=false,cancelled=false;
@@ -98,7 +104,9 @@ struct Snapshot {
     std::optional<double> capture_gain_db;
     std::optional<double> capture_gain_start_db;
     std::uint64_t capture_gain_adjustments=0;
-    bool capture_gain_active=false;
+    bool capture_gain_requested=false,capture_gain_active=false;
+    // Keep the most serious finding even if a later gain trial succeeds.
+    CaptureGainReview capture_gain_review;
     std::string_view capture_gain_trial_status;
     std::string_view capture_preamble_gain_trial_status;
     std::string_view capture_gain_startup_status;

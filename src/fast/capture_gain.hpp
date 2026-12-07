@@ -205,6 +205,7 @@ public:
     // Read on the control worker that polls the hardware.
     std::optional<double> initial_db() const noexcept {return initial_db_;}
     std::uint64_t adjustments() const noexcept {return adjustments_;}
+    CaptureGainReview review() const noexcept {return policy_.review();}
     std::string_view trial_status() const noexcept {
         return coherent_?policy_.trial_status():std::string_view{};
     }

@@ -930,6 +930,16 @@ error includes residual inter-symbol interference, noise and distortion.
 The loopback result separately checks physical completion and exact
 recovery of the selected source.
 
+The test suite log includes the Signals gain readout for every Exclusive
+loopback case. Its closing report lists missing or lost hardware control,
+failed restorations and clipping the controller could not reduce. Each
+entry identifies the channel, spread and Expected setting.
+It also lists inconclusive gain trials separately. Each entry says whether
+the transfer was received, failed, or was cancelled. A cancelled suite
+keeps the findings from cases it already ran. A confirmed rollback after
+an adjacent setting produced no clear improvement appears in the case
+log as a normal gain decision.
+
 Each automatic gain adjustment sets both hardware input channels to the same
 attainable level, including when the modem uses Left mono. A mono input with
 one hardware volume control uses that control. The capture session restores

@@ -21,6 +21,7 @@
 #include <iostream>
 #include <fstream>
 #include <filesystem>
+#include <memory>
 #include <mutex>
 #include <numbers>
 #include <thread>
@@ -40,12 +41,26 @@ std::atomic<std::uint64_t> capture_samples=0;
 std::atomic<bool> capture_overlap=false;
 std::atomic<bool> loopback_audio=false;
 std::atomic<bool> hold_capture_close=false;
+std::atomic<bool> relinquish_capture_gain=false;
 std::atomic<double> playback_gain=1.;
 std::string last_device;
 std::string capture_error;
 // Enabled only in the key-generation regression; never linked into the app.
 std::atomic<int> keygen_samples{0};
 audio::Options last_options;
+
+class RelinquishedCaptureGain final : public audio::CaptureGain {
+public:
+    std::optional<double> gain_db() override {
+        if(read_)return std::nullopt;
+        read_=true;
+        return 4.;
+    }
+    std::optional<double> set_gain_db(double) override {return 4.;}
+
+private:
+    bool read_=false;
+};
 }
 // Only hardware is replaced. The real Fast encoder, sampled modem, receiver,
 // telemetry worker and shared GUI controller process all samples and symbols.
@@ -155,6 +170,14 @@ void capture(std::uint32_t rate,const std::string& device,const CaptureCallback&
     ++fixture::capture_registered;
     struct Registered {~Registered(){--fixture::capture_registered;}} registered;
     auto monitor=registration.monitor(options.capture_monitor);
+    const auto gain=options.request_capture_gain&&fixture::relinquish_capture_gain?
+        std::make_shared<fixture::RelinquishedCaptureGain>():nullptr;
+    if(gain&&format) {
+        format=[publish=std::move(format),gain](StreamFormat value) {
+            value.capture_gain=gain;
+            publish(value);
+        };
+    }
     try {
         capture(rate,device,[&](std::span<const float> samples) {
             if(monitor)monitor(samples,rate);
@@ -799,20 +822,34 @@ void generated_key_preserves_capture() {
     wait([&]{return controller.ready_to_close();},"Fast keygen fixture did not close");
 }
 
-void application_suite_loopback() {
+enum class SuiteInputGain { shared, unavailable, relinquished };
+
+void application_suite_loopback(SuiteInputGain control) {
     using F=ui::Field;using C=ui::Command;
+    const bool exclusive=control!=SuiteInputGain::shared;
+    if(exclusive&&!audio::exclusive_supported())return;
+    // Audio cable has one spread, so this case runs through normal suite
+    // completion. The Short cases exercise cancellation of a running suite.
+    const bool complete_suite=control==SuiteInputGain::unavailable;
     LiveAudioLink link;
     fixture::capture_overlap=false;
+    fixture::relinquish_capture_gain=control==SuiteInputGain::relinquished;
+    struct ResetGain {~ResetGain(){fixture::relinquish_capture_gain=false;}} reset;
+    const std::string_view gain_diagnostic=control==SuiteInputGain::unavailable?
+        "Automatic input gain control unavailable":"Automatic input gain control became unavailable";
     Application app(Launch{});
     app.toggle(F::developer_mode,true);
     app.select_page(ui::Page::fast_simulation);
-    app.select(F::fast_profile,"acoustic-short");
+    app.select(F::fast_profile,complete_suite?"wire":"acoustic-short");
     app.select(F::fast_simulation,"loopback");
-    select_clean_tested(app,"22");
+    if(complete_suite)app.select(F::fast_expected_snr,"generous:50");
+    else select_clean_tested(app,"22");
     app.select(F::fast_sim_baseband_oscillator,"off");
     app.select(F::fast_sim_shift_oscillator,"off");
     app.select(F::fast_volume,"30");
     app.edit(F::fast_device,"fixture");
+    app.toggle(F::fast_exclusive,exclusive);
+    check(app.field(F::fast_exclusive).checked==exclusive,"Loopback suite did not select the intended audio mode");
     app.edit(F::fast_text,"fox");
     app.start();
     const auto wait=[&](const auto& predicate,const char* failure,std::chrono::seconds timeout) {
@@ -828,31 +865,73 @@ void application_suite_loopback() {
     };
     wait([&] {return fixture::capture_active==1&&app.enabled(C::fast_suite_spreads);},
          "Loopback suite did not start with ordinary background capture",10s);
-    app.toggle(F::fast_suite_noise,true);
-    check(app.field(F::fast_suite_noise).checked,"Live loopback did not allow the test-suite noise setting");
+    if(!complete_suite) {
+        app.toggle(F::fast_suite_noise,true);
+        check(app.field(F::fast_suite_noise).checked,"Live loopback did not allow the test-suite noise setting");
+    }
+    app.edit(F::fast_suite_log,"Loopback test note\n");
     const auto previous_opens=fixture::capture_opens.load();
     app.activate(C::fast_suite_spreads);
     const auto& log=app.field(F::fast_suite_log).text;
+    app.edit(F::fast_suite_log,"Edited loopback test note\n"+log);
     wait([&] {return log.find("Signals: LOOPBACK TEST")!=std::string::npos&&log.find("fox")!=std::string::npos;},
-         "The first live loopback suite case did not receive exact text",20s);
+         "The first live loopback suite case did not receive exact text",complete_suite?65s:20s);
     const auto& rows=app.field(F::fast_history).records;
-    check(rows.size()==1&&!rows.front().cells.empty()&&rows.front().cells.front().text.ends_with("fox")&&
-          log.find("Signals: "+rows.front().cells.front().text)!=std::string::npos&&
+    check(rows.size()==1&&!rows.front().cells.empty()&&
           fixture::capture_opens>previous_opens&&!fixture::capture_overlap&&fixture::playback_gain==.3,
           "The suite changed the normal Signals record, audio ownership or gain");
+    const auto& signal=rows.front().cells.front().text;
+    const auto case_start=log.find("Case 1 · ");
+    check(case_start!=std::string::npos,"The successful loopback has no suite case title");
+    const auto case_title=log.substr(case_start,log.find('\n',case_start)-case_start);
+    check(log.find("Signals: "+signal)!=std::string::npos,
+          "The loopback suite did not retain the signal browser result");
+    if(exclusive) {
+        check(signal.find(" · fox · ")!=std::string::npos&&signal.find(gain_diagnostic)!=std::string::npos&&
+              log.find("Input gain")!=std::string::npos&&log.find(gain_diagnostic)!=std::string::npos,
+              "The Exclusive suite did not preserve the gain diagnostic for the exact received text");
+        if(control==SuiteInputGain::relinquished)
+            check(log.find("4.0 dB")!=std::string::npos,
+                  "The Exclusive suite did not retain the gain measured before control became unavailable");
+    } else {
+        check(signal.ends_with("fox")&&log.find("Input gain")==std::string::npos,
+              "The shared-audio suite presented an Exclusive gain diagnostic or changed the Signals record");
+    }
     check(log.find("Waveform epoch: ")!=std::string::npos&&log.find("Channel seed: ")!=std::string::npos&&
           log.find("Receiver: acquired · Physical completion: yes · LDPC failed: ")!=std::string::npos&&
-          log.find("Loopback audio: TX ")!=std::string::npos&&log.find("Peak RX backlog: ")!=std::string::npos&&
-          log.find("Suite flat noise: cryptographically random · 22 dB over 17500 Hz")!=std::string::npos&&
-          log.find("Added noise: ")!=std::string::npos,
+          log.find("Loopback audio: TX ")!=std::string::npos&&log.find("Peak RX backlog: ")!=std::string::npos,
           "The loopback suite did not report the replay epoch and audio/receiver outcome");
-    check(app.enabled(C::fast_cancel),"Live suite became uncancellable after its first completed case");
-    app.activate(C::fast_cancel);
-    wait([&] {return log.find("Suite cancelled")!=std::string::npos&&fixture::capture_active==1;},
-         "Cancelling the loopback suite did not restore background capture",15s);
+    if(!complete_suite) {
+        check(log.find("Suite flat noise: cryptographically random · 22 dB over 17500 Hz")!=std::string::npos&&
+              log.find("Added noise: ")!=std::string::npos,"The Short suite lost the Expected noise diagnostic");
+        check(app.enabled(C::fast_cancel),"Live suite became uncancellable after its first completed case");
+        if(exclusive) {
+            auto oversized_edit=log;
+            oversized_edit.resize(ui::fast_suite_log_byte_limit-64,' ');
+            const auto original_size=log.size();
+            app.edit(F::fast_suite_log,std::move(oversized_edit));
+            check(log.size()==original_size,"An edit filled the space reserved for the active suite's results");
+        }
+        app.activate(C::fast_cancel);
+    }
+    const auto end=complete_suite?"Suite finished":"Suite cancelled";
+    wait([&] {return log.find(end)!=std::string::npos&&fixture::capture_active==1;},
+         "Ending the loopback suite did not restore background capture",15s);
     check(app.field(F::fast_sim_spread).selected=="none"&&app.field(F::fast_text).text=="fox"&&
           app.field(F::fast_history).records.size()==1&&!fixture::capture_overlap&&!app.enabled(C::fast_cancel),
-          "Cancelling the suite changed its initial controls or published a spurious result");
+          "Ending the suite changed its initial controls or published a spurious result");
+    const auto summary=std::string_view(log).substr(log.find(end));
+    check(log.starts_with("Edited loopback test note\nLoopback test note\n")&&
+          summary.find("1 succeeded · 0 failed")!=std::string_view::npos,
+          "The suite lost an edit or changed the successful transfer count");
+    if(exclusive)
+        check(summary.find("Exclusive input gain failures")!=std::string_view::npos&&
+              summary.find(case_title)!=std::string_view::npos&&
+              summary.find("transfer received")!=std::string_view::npos&&summary.find(gain_diagnostic)!=std::string_view::npos,
+              "The suite omitted the completed case's distinct receive and Exclusive gain outcomes");
+    else
+        check(summary.find("Exclusive input gain")==std::string_view::npos,
+              "The shared-audio suite introduced a false Exclusive gain failure");
     app.close();
     wait([&] {return app.finished()&&fixture::capture_active==0;},"Loopback suite did not release fake audio",5s);
 }
@@ -1310,8 +1389,12 @@ int main(int argc,char** argv) {
         if(argc==2&&std::string_view(argv[1])=="--continuous-console") {continuous_console();return 0;}
         if(argc==2&&std::string_view(argv[1])=="--incomplete-history") {incomplete_history_reason();return 0;}
         if(argc==2&&std::string_view(argv[1])=="--keygen-staging") {generated_key_preserves_capture();return 0;}
-        if(argc==2&&std::string_view(argv[1])=="--loopback") {application_loopback();application_suite_loopback();return 0;}
-        if(argc==2&&std::string_view(argv[1])=="--suite-loopback") {application_suite_loopback();return 0;}
+        if(argc==2&&(std::string_view(argv[1])=="--loopback"||std::string_view(argv[1])=="--suite-loopback")) {
+            if(std::string_view(argv[1])=="--loopback")application_loopback();
+            for(const auto gain:{SuiteInputGain::shared,SuiteInputGain::unavailable,SuiteInputGain::relinquished})
+                application_suite_loopback(gain);
+            return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--communications-waveform") {communications_waveform();return 0;}
         check(argc==1,"Unknown Fast GUI live test selector");
         audio_reconfiguration();deselect_during_fsk_preflight_stops_monitor();continuous_console();completion_between_polls();

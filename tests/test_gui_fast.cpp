@@ -859,6 +859,8 @@ void fast_suite_controls() {
     check(log().find("Waveform epoch: ")!=std::string::npos&&log().find("Channel seed: ")!=std::string::npos&&
           log().find("Receiver: acquired · Physical completion: yes · LDPC failed: ")!=std::string::npos,
           "The simulated suite did not report the replay epoch and receiver outcome");
+    check(log().find("Input gain")==std::string::npos&&log().find("Exclusive input gain")==std::string::npos,
+          "The simulated suite presented hardware gain findings");
     check(log().find("Suite flat noise: cryptographically random · 70 dB over 17450 Hz")!=std::string::npos&&
           log().find("Added noise: ")!=std::string::npos&&simulation.field(F::fast_suite_noise).checked&&
           simulation.field(F::fast_suite_noise).enabled,

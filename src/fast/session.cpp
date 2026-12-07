@@ -259,9 +259,10 @@ struct Session::Impl {
         if(auto diagnostics=capture_display.publish())
             update([&](auto& out){out.diagnostics=std::move(diagnostics);});
     }
-    void publish_capture_gain(detail::CaptureGainFeedback& feedback) {
+    void publish_capture_gain(detail::CaptureGainFeedback& feedback,const std::atomic<bool>* closing=nullptr) {
         const auto gain=feedback.check();
         update([&](auto& out) {
+            if(closing&&closing->load())return;
             out.capture_gain_active=gain.has_value();
             if(gain)out.capture_gain_db=gain;
             out.capture_gain_start_db=feedback.initial_db();
@@ -269,6 +270,7 @@ struct Session::Impl {
             out.capture_gain_trial_status=feedback.trial_status();
             out.capture_preamble_gain_trial_status=feedback.preamble_trial_status();
             out.capture_gain_startup_status=feedback.startup_status();
+            out.capture_gain_review=feedback.review();
         });
     }
     static void record_decode_metrics(Snapshot& out,const DecodeSnapshot& coding) {
@@ -644,6 +646,7 @@ struct Session::Impl {
         std::atomic<detail::CaptureTelemetry*> capture_display_ptr=nullptr;
         std::unique_ptr<detail::CaptureGainFeedback> capture_gain;
         std::atomic<detail::CaptureGainFeedback*> capture_gain_ptr=nullptr;
+        std::atomic<bool> capture_closing=false;
         std::unique_ptr<Receiver> receiver;
         execution::Mutex report_mutex;
         auto published=channel.report();
@@ -673,6 +676,7 @@ struct Session::Impl {
             if(auto* display=capture_display_ptr.load(std::memory_order_acquire))publish_capture(*display);
         };
         callbacks.publish_progress=[&](const detail::CableProgress& progress) {
+            if(progress.phase==detail::CablePhase::closing)capture_closing.store(true);
             update([&](auto& out) {
                 switch(progress.phase) {
                 case detail::CablePhase::opening_capture:out.loopback_stage="Opening audio input";break;
@@ -713,6 +717,8 @@ struct Session::Impl {
                 out.receiver_backend=receiver->backend_name();
                 out.capture_queue_capacity_samples=detail::receive_pcm_capacity(input_profile);
                 out.capture_sample_rate=format.logical_rate;
+                if(s.exclusive&&!tune_capture)
+                    out.capture_gain_review={CaptureGainSeverity::failure,"Automatic input gain control unavailable"};
             });
         };
         callbacks.produce=[&](std::span<float> pcm) {
@@ -750,8 +756,9 @@ struct Session::Impl {
             std::unique_lock lock(wait_mutex);
             while(!gain_stop.stop_requested()) {
                 condition.wait_for(lock,gain_stop,std::chrono::milliseconds(100),[]{return false;});
-                if(gain_stop.stop_requested())break;
-                if(auto* gain=capture_gain_ptr.load(std::memory_order_acquire))publish_capture_gain(*gain);
+                if(gain_stop.stop_requested()||capture_closing.load())break;
+                // Closing audio can release the provider while a check is in flight.
+                if(auto* gain=capture_gain_ptr.load(std::memory_order_acquire))publish_capture_gain(*gain,&capture_closing);
             }
         });
         const auto transport=detail::run_cable_loopback(options,callbacks,receiver_stop);
@@ -955,6 +962,7 @@ struct Session::Impl {
             if(!tx)current.waveform_epoch=s.receive_epoch;
             current.encrypted=s.key.has_value();current.simulated=s.simulation.has_value();
             current.loopback_test=cable.has_value();
+            current.capture_gain_requested=s.exclusive&&(cable||!tx);
             if(cable) {
                 current.loopback_stage="Preparing source";
                 current.loopback_audio_limit_seconds=budget?

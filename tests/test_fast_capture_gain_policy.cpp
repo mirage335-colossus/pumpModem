@@ -419,6 +419,8 @@ void quality_regression() {
     check(policy.observe(signal(.42,.002),10.75)==10.,"An isolated good measurement retained a worse trial");
     policy.applied(10.75,10.);
     check(policy.trial_status()=="Previous gain restored (no clear symbol-error improvement)","Measured rejection lost its result");
+    check(policy.review().severity==datapump::fast::CaptureGainSeverity::none,
+        "An ordinary rollback with no improvement was classified as a gain issue");
     hold(policy,baseline,10.,45);
     hold(policy,{4800,0,0,.01},10.,20);
     hold(policy,baseline,10.,2);
@@ -426,6 +428,8 @@ void quality_regression() {
     policy.applied(10.,10.);
     hold(policy,baseline,10.,45);
     check(policy.trial_status()=="Gain held at hardware limit","A hardware no-op was reported as measured EVM");
+    check(policy.review().severity==datapump::fast::CaptureGainSeverity::inconclusive,
+        "A hardware limit was not retained as an inconclusive comparison");
     hold(policy,{4800,0,0,.01},10.,20);
     check(policy.trial_status()=="Gain held at hardware limit","The receive tail obscured the hardware limit");
 }
@@ -497,6 +501,8 @@ void trial_vetoes() {
         policy.applied(10.75,10.);
         check(policy.trial_status()==(lost?"Previous gain restored (too few comparable symbol-error samples)":
             "Previous gain restored (reception degraded during gain trial)"),"Inconclusive trial was reported as a measured rejection");
+        check(policy.review().severity==datapump::fast::CaptureGainSeverity::inconclusive&&
+            policy.review().reason==policy.trial_status(),"The gain trial lost its inconclusive summary");
     }
 }
 
@@ -770,6 +776,9 @@ void held_ofdm_gain_feedback(GainRestoreResult restore_result,std::string_view e
     for(int i=0;i<3;++i)feed(8.,new_level,.05);
     check((control->db==10.)==(restore_result==GainRestoreResult::restored)&&
         feedback.trial_status()==expected_status,"Trial status did not reflect the OFDM gain restoration readback");
+    if(restore_result!=GainRestoreResult::restored)
+        check(feedback.review().severity==CaptureGainSeverity::failure&&feedback.review().reason==expected_status,
+            "Unconfirmed restoration was not retained as a gain failure");
     if(restore_result==GainRestoreResult::unavailable||restore_result==GainRestoreResult::exception)
         check(!feedback.check()&&feedback.trial_status()==expected_status,
             "An unavailable input control resumed or lost its restoration status");

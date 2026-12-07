@@ -1,5 +1,6 @@
 #pragma once
 
+#include "datapump/fast/session.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -68,7 +69,7 @@ public:
             if(trial_&&overload&&current_db<trial_->before_db) {
                 // Preserve attenuation if the input still clips. Increasing
                 // gain back to the reference would undo clipping protection.
-                quality_status()="Gain trial ended by clipping";
+                report_trial("Gain trial ended by clipping",CaptureGainSeverity::inconclusive);
                 if(!trial_->preamble)trial_rejected_=true;
                 trial_.reset();
             } else if(trial_&&(overload||receiver_errors))trial_->had_errors=true;
@@ -106,10 +107,12 @@ public:
         if(trial_) {
             ++trial_->slices;
             if(receiver_errors||trial_->had_errors) {
-                return restore_trial("Previous gain restored (reception degraded during gain trial)");
+                return restore_trial("Previous gain restored (reception degraded during gain trial)",
+                    CaptureGainSeverity::inconclusive);
             }
             if(trial_->preamble?input.preamble_comparison_timed_out||trial_->slices>=8:trial_->slices>=25) {
-                return restore_trial("Previous gain restored (too few comparable symbol-error samples)");
+                return restore_trial("Previous gain restored (too few comparable symbol-error samples)",
+                    CaptureGainSeverity::inconclusive);
             }
             if(quality&&matched_rms==trial_->uses_matched_rms) {
                 const double gain_ratio=std::pow(10.,(current_db-trial_->before_db)/20.);
@@ -130,7 +133,7 @@ public:
             if(!improved) {
                 return restore_trial("Previous gain restored (no clear symbol-error improvement)");
             }
-            quality_status()="Gain step reduced symbol error";
+            report_trial("Gain step reduced symbol error");
             if(!trial_->preamble)probe_pause_=30;
             trial_.reset();
             return {};
@@ -216,15 +219,18 @@ public:
         }
         if(adjustment==Adjustment::protect) {
             if(!changed)limited_protection_=pending_protection_;
+            if(!changed&&pending_protection_>=2)
+                note_review("Input gain could not reduce clipping",CaptureGainSeverity::failure);
             if(trial_) {
-                quality_status()="Gain trial ended by overload protection";
+                report_trial("Gain trial ended by overload protection",CaptureGainSeverity::inconclusive);
                 if(!trial_->preamble)trial_rejected_=true;
             }
         } else {
-            if(adjustment==Adjustment::trial)quality_status()="Gain held at hardware limit";
+            if(adjustment==Adjustment::trial)
+                report_trial("Gain held at hardware limit",CaptureGainSeverity::inconclusive);
             if(adjustment==Adjustment::restore) {
-                quality_status()=at_gain(actual_db,trial_->before_db)?trial_->restored_status:
-                    "Could not restore previous input gain";
+                if(at_gain(actual_db,trial_->before_db))report_trial(trial_->restored_status,trial_->restored_severity);
+                else report_trial("Could not restore previous input gain",CaptureGainSeverity::failure);
             }
             if(!trial_->preamble)trial_rejected_=true;
         }
@@ -241,9 +247,10 @@ public:
         return pending_==Adjustment::restore&&at_gain(actual_db,trial_->before_db);
     }
     void control_lost() noexcept {
-        if(!trial_)return;
-        quality_status()=pending_==Adjustment::restore?"Previous input gain could not be verified":
-            "Gain trial ended when input control became unavailable";
+        if(trial_)
+            report_trial(pending_==Adjustment::restore?"Previous input gain could not be verified":
+                "Gain trial ended when input control became unavailable",CaptureGainSeverity::failure);
+        else note_review("Automatic input gain control became unavailable",CaptureGainSeverity::failure);
         trial_.reset();
         pending_=Adjustment::none;
     }
@@ -254,11 +261,11 @@ public:
     void abandon_preamble_trial() noexcept {
         if(!trial_||!trial_->preamble)return;
         if(preamble_adjustment())pending_=Adjustment::none;
+        report_trial("Gain held for final preamble fit",CaptureGainSeverity::inconclusive);
         trial_.reset();
         baseline_={};
         startup_limited_=true;
         quiet_after_limit_=0;
-        preamble_trial_status_="Gain held for final preamble fit";
     }
     std::optional<double> acquisition_limit_db() const noexcept {
         return pending_==Adjustment::startup?acquisition_limit_db_:std::nullopt;
@@ -266,6 +273,7 @@ public:
     std::string_view trial_status() const noexcept {return trial_status_;}
     std::string_view preamble_trial_status() const noexcept {return preamble_trial_status_;}
     std::string_view startup_status() const noexcept {return startup_status_;}
+    CaptureGainReview review() const noexcept {return review_;}
 
 private:
     static constexpr unsigned quality_slices=3;
@@ -305,16 +313,24 @@ private:
         double margin=0.;
         Reference result{};
         std::string_view restored_status{};
+        CaptureGainSeverity restored_severity=CaptureGainSeverity::none;
         unsigned slices=0,better=0;
         bool had_errors=false,preamble=false,uses_matched_rms=false;
     };
 
-    std::string_view& quality_status() noexcept {
-        return trial_->preamble?preamble_trial_status_:trial_status_;
+    void note_review(std::string_view reason,CaptureGainSeverity severity,bool preamble=false) noexcept {
+        if(severity>review_.severity)review_={severity,reason,preamble};
     }
 
-    std::optional<double> restore_trial(std::string_view restored_status) noexcept {
+    void report_trial(std::string_view status,CaptureGainSeverity severity=CaptureGainSeverity::none) noexcept {
+        (trial_->preamble?preamble_trial_status_:trial_status_)=status;
+        note_review(status,severity,trial_->preamble);
+    }
+
+    std::optional<double> restore_trial(std::string_view restored_status,
+                                       CaptureGainSeverity severity=CaptureGainSeverity::none) noexcept {
         trial_->restored_status=restored_status;
+        trial_->restored_severity=severity;
         return request(Adjustment::restore,trial_->before_db);
     }
 
@@ -511,6 +527,7 @@ private:
     Reference baseline_;
     std::optional<Trial> trial_;
     std::string_view trial_status_,preamble_trial_status_,startup_status_;
+    CaptureGainReview review_;
     std::optional<double> initial_db_,ambient_db_,level_before_rise_,acquisition_limit_db_;
     const std::optional<double> ambient_target_dbfs_;
     std::optional<double> ambient_trim_limited_target_;

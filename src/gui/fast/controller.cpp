@@ -50,6 +50,7 @@ constexpr std::array suite_draft_fields{F::fast_profile,F::fast_expected_snr,F::
     F::fast_sim_baseband_oscillator,F::fast_sim_shift_oscillator,F::fast_sim_selective,
     F::fast_sim_margin,F::fast_sim_shift_hz,F::fast_mono,F::fast_volume,F::fast_epoch};
 constexpr std::size_t suite_result_room=8192;
+constexpr std::size_t suite_finish_room=512;
 constexpr std::array suite_scopes{C::fast_suite_spreads,C::fast_suite_expected,C::fast_suite_channels};
 constexpr std::string_view generous_baseline="generous-baseline";
 constexpr auto cable_apsk_id="cable-apsk24";
@@ -95,6 +96,17 @@ std::string number(double value,int precision=1) {
 std::string bandwidth_khz(double hz) {
     return number(hz/1000.,std::fmod(hz,100.)==0.?1:2);
 }
+fast::CaptureGainReview capture_gain_review(const fast::Snapshot& capture) {
+    if(capture.capture_gain_review.severity==fast::CaptureGainSeverity::none&&
+       capture.capture_gain_requested&&capture.capture_sample_rate&&!capture.capture_gain_start_db&&
+       !capture.active&&!capture.cancelled)
+        return {fast::CaptureGainSeverity::inconclusive,"No input gain measurement was recorded"};
+    return capture.capture_gain_review;
+}
+void append_gain_review(std::string& label,const fast::CaptureGainReview& review) {
+    if(review.preamble)label+="Preamble gain ";
+    label+=review.reason;
+}
 void append_capture_gain_status(std::string& label,const fast::Snapshot& capture) {
     if(!capture.capture_gain_startup_status.empty())
         label.append(" · ").append(capture.capture_gain_startup_status);
@@ -102,6 +114,24 @@ void append_capture_gain_status(std::string& label,const fast::Snapshot& capture
         label.append(" · Preamble gain ").append(capture.capture_preamble_gain_trial_status);
     if(!capture.capture_gain_trial_status.empty())
         label.append(" · ").append(capture.capture_gain_trial_status);
+    const auto review=capture_gain_review(capture);
+    if(!review.reason.empty()&&review.reason!=capture.capture_preamble_gain_trial_status&&
+       review.reason!=capture.capture_gain_trial_status) {
+        label+=" · ";
+        append_gain_review(label,review);
+    }
+}
+std::string loopback_gain_label(const fast::Snapshot& capture) {
+    if(!capture.loopback_test||(!capture.capture_gain_requested&&!capture.capture_gain_start_db))return {};
+    std::string label="Input gain";
+    if(capture.capture_gain_start_db) {
+        label+=" "+number(*capture.capture_gain_start_db,1);
+        if(capture.capture_gain_db&&capture.capture_gain_db!=capture.capture_gain_start_db)
+            label+=" → "+number(*capture.capture_gain_db,1);
+        label+=" dB · "+std::to_string(capture.capture_gain_adjustments)+" gain changes";
+    } else if(capture_gain_review(capture).reason.empty())label+=" · not evaluated";
+    append_capture_gain_status(label,capture);
+    return label;
 }
 std::optional<std::uint64_t> parse_tape_time(std::string_view text) {
     if(text.size()<12||text.size()>16||text[4]!='-'||text[7]!='-'||text[10]!=' ')return {};
@@ -233,7 +263,14 @@ struct Controller::Impl {
         std::vector<std::pair<F,ui::FieldState>> fields;
         std::size_t attempts=0,skipped=0,succeeded=0,failed=0;
         bool waiting=false,started=false,cancelled=false,log_full=false;
-        std::string error;
+        std::string error,case_title,gain_failures,gain_inconclusive;
+        std::size_t finish_room() const {
+            return suite_finish_room+gain_failures.size()+gain_inconclusive.size();
+        }
+        std::size_t result_room() const {
+            // Leave space for this result and its possible index entry.
+            return suite_result_room+case_title.size()+256;
+        }
     };
     std::optional<Suite> suite;
     bool selecting_suite_case=false;
@@ -867,13 +904,7 @@ struct Controller::Impl {
             else if(file.size()<=fast::text_byte_limit&&(!for_suite||file.clipboard_allowed(false)))
                 label+=" · "+received_signal_preview(file.bytes(),file.authenticated(),!for_suite&&shellcode_mode);
         }
-        if(capture.loopback_test&&!for_suite&&capture.capture_gain_start_db) {
-            label+=" · Input gain "+number(*capture.capture_gain_start_db,1);
-            if(capture.capture_gain_db&&capture.capture_gain_db!=capture.capture_gain_start_db)
-                label+=" → "+number(*capture.capture_gain_db,1);
-            label+=" dB · "+std::to_string(capture.capture_gain_adjustments)+" gain changes";
-            append_capture_gain_status(label,capture);
-        }
+        if(const auto gain=loopback_gain_label(capture);!gain.empty())label+=" · "+gain;
         return label;
     }
     void refresh_history() {
@@ -1385,6 +1416,9 @@ struct Controller::Impl {
             std::to_string(run.attempts)+" attempted · "+std::to_string(run.succeeded)+" succeeded · "+
             std::to_string(run.failed)+" failed · "+std::to_string(run.skipped)+" skipped";
         f(F::fast_suite_status).text=summary;
+        if(!run.gain_failures.empty())summary+="\nExclusive input gain failures\n"+run.gain_failures;
+        if(!run.gain_inconclusive.empty())summary+="\nExclusive input gain inconclusive\n"+run.gain_inconclusive;
+        if(summary.ends_with('\n'))summary.pop_back();
         append_suite_log(summary);
     }
     bool log_suite_configuration() {
@@ -1459,20 +1493,22 @@ struct Controller::Impl {
                     if(snapshot.capture_queue_capacity_samples)
                         result+=" · Peak RX backlog: "+std::to_string(snapshot.peak_capture_backlog_samples)+"/"+
                             std::to_string(snapshot.capture_queue_capacity_samples)+" samples";
-                    if(settings.exclusive) {
-                        result+="\nInput gain: ";
-                        if(snapshot.capture_gain_start_db) {
-                            result+=number(*snapshot.capture_gain_start_db,1)+" dB at start";
-                            if(snapshot.capture_gain_db)
-                                result+=" · "+number(*snapshot.capture_gain_db,1)+" dB last during capture";
-                            result+=" · "+std::to_string(snapshot.capture_gain_adjustments)+" hardware adjustments";
-                            append_capture_gain_status(result,snapshot);
-                        } else result+="automatic control unavailable";
-                    }
                 }
             }
             const auto signal=std::ranges::find(history,current_history,&HistoryEntry::id);
             if(signal!=history.end())result+="\nSignals: "+suite_continuation(signal_label(signal->snapshot,true));
+            else if(const auto gain=loopback_gain_label(snapshot);!gain.empty())result+="\n"+gain;
+            if(snapshot.loopback_test&&snapshot.capture_gain_requested) {
+                const auto review=capture_gain_review(snapshot);
+                if(review.severity!=fast::CaptureGainSeverity::none) {
+                    auto& list=review.severity==fast::CaptureGainSeverity::failure?run.gain_failures:run.gain_inconclusive;
+                    list+=run.case_title+" · "+(success?"transfer received":cancelled?"transfer cancelled":"transfer failed")+" · ";
+                    append_gain_review(list,review);
+                    list+='\n';
+                }
+            }
+        } else if(settings.exclusive&&f(F::fast_simulation).selected=="loopback") {
+            result+="\nInput gain · not evaluated";
         }
         append_suite_log(result);
         run.waiting=run.started=false;
@@ -1958,7 +1994,7 @@ void Controller::advance_suite() {
         p.log_suite_result();
     }
     const bool more=run.plan.more();
-    if(more&&p.f(F::fast_suite_log).text.size()>ui::fast_suite_log_byte_limit-2*suite_result_room)
+    if(more&&p.f(F::fast_suite_log).text.size()>ui::fast_suite_log_byte_limit-run.finish_room()-2*suite_result_room)
         run.log_full=true;
     if(run.cancelled||run.log_full||!more) {
         p.finish_suite();
@@ -1976,6 +2012,7 @@ void Controller::advance_suite() {
     }
     const auto title="Case "+std::to_string(run.attempts+run.skipped+1)+" · "+p.option_label(F::fast_profile)+
         " · "+p.option_label(F::fast_sim_spread,test->spread)+" · "+p.option_label(F::fast_expected_snr,test->expected);
+    run.case_title=title;
     p.f(F::fast_suite_status).text=title;
     if(!p.append_suite_log("\n"+title)) {
         p.selecting_suite_case=false;
@@ -1987,7 +2024,7 @@ void Controller::advance_suite() {
         ++run.skipped;
         p.append_suite_log("SKIPPED · "+suite_continuation(received_text(unavailable)));
     } else if(p.log_suite_configuration()&&
-              p.f(F::fast_suite_log).text.size()<=ui::fast_suite_log_byte_limit-suite_result_room) {
+              p.f(F::fast_suite_log).text.size()<=ui::fast_suite_log_byte_limit-run.finish_room()-run.result_room()) {
         ++run.attempts;
         run.waiting=true;
         activate(C::fast_transmit);
@@ -2171,9 +2208,9 @@ void Controller::set_devices(const std::vector<audio::Device>& devices) {
 void Controller::edit(F field,std::string text) {
     auto& p=*impl_;if(!owns(field)||!p.f(field).enabled||!p.f(field).visible)return;
     if(field==F::fast_suite_log) {
-        const auto room=p.suite&&p.suite->waiting?suite_result_room:0;
+        const auto room=p.suite?p.suite->finish_room()+(p.suite->waiting?p.suite->result_room():0):0;
         if(text.size()>ui::fast_suite_log_byte_limit-room) {
-            p.f(F::fast_suite_status).text="Shorten the log to leave room for the active test result.";
+            p.f(F::fast_suite_status).text="Shorten the log to leave room for test results and the suite report.";
             ++p.revision;return;
         }
         p.f(field).text=std::move(text);++p.revision;return;
