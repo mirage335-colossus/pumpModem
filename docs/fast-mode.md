@@ -850,7 +850,9 @@ input toward nominal unity.
 The controller can back down toward a 26 dB allowance above the local
 ordinary gain at unity after observing a stable idle floor. This includes
 very quiet broadband input with some spectral coloration when six of the
-last eight observations support the same level. After lowering idle gain,
+last eight observations support the same level. Radio profiles use this
+calibrated relative allowance with the existing very-low-level and
+spectral checks. After lowering idle gain,
 the receiver requires two successive structured observations more than 6 dB
 above the measured idle upper level to start raising gain again. An ADC
 noise floor after the gain stage can stay constant as gain falls, so this
@@ -889,7 +891,12 @@ the receiver can try one adjacent hardware step. It bounds the step to
 range is narrower. If the device has a coarser control, it holds that
 gain during the trial. The receiver waits for settling and compares fresh
 EVM observations whose supporting PCM has comparable RMS after compensating
-for the gain change. ADC peaks still determine clipping and headroom. The
+for the gain change. It measures freshness from receiver publication, which
+follows waveform-specific filter lookahead. Settling and RMS use the original
+PCM coordinates. The negotiated capture buffer, any PCM waiting for delivery,
+and the resampling filter set the minimum time between a gain write and
+comparable PCM. Providers with unknown buffering still permit startup and
+clipping control. ADC peaks determine clipping and headroom. The
 receiver reverses a trial when error rises, signal support is lost, or the
 improvement is too small.
 FSK uses the startup level and clipping controls.

@@ -3112,12 +3112,16 @@ void exclusive_capture_gain() {
     const std::array<long,2> original{12,8};
     std::shared_ptr<a::CaptureGain> retained;
     configure();
+    f::state.buffer_frames=24000;
     f::state.gain_capture_pcms={{2,2},{5,1}};
     f::state.gain_subdevice=1;
     f::state.gain_elements={{"Capture Volume",mixer,1},{"Mic Boost Volume",mixer,2},
         {"Capture Volume",pcm,3,2,0},{"Capture Volume",pcm,4,2,1},{"Playback Volume",pcm,5,2,1}};
     capture(true,true,[&](const auto& format) {
         check(format.hardware_channels==1&&format.logical_channels==1,"gain fixture did not open mono PCM");
+        check(format.capture_gain_buffer_seconds&&*format.capture_gain_buffer_seconds>=.55&&
+                  *format.capture_gain_buffer_seconds<.551,
+              "gain format omitted the negotiated buffer or the in-flight ALSA read");
         retained=format.capture_gain.lock();
         check(retained&&retained->gain_db()==0.,"missing gain for an explicitly mapped hardware PCM");
         check(f::state.gain_card_opened=="hw:7"&&f::state.selected=="hw","gain did not resolve the actual opened card");
@@ -3131,6 +3135,12 @@ void exclusive_capture_gain() {
     check(!retained->gain_db()&&!retained->capture_maximum_gain_db()&&!retained->set_gain_db(3.),
         "retained reference exposed gain control on a closed device");
     retained.reset();
+
+    configure();f::state.buffer_frames=0;
+    capture(true,true,[&](const auto& format) {
+        check(!format.capture_gain.expired()&&!format.capture_gain_buffer_seconds,
+              "capture with unknown buffering did not distinguish quality trials from gain control");
+    });
 
     configure();
     f::state.supported_channels={2};

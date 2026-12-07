@@ -397,15 +397,16 @@ private:
         // gives no reason to raise gain again.
         const bool clear_idle=idle_candidate&&!normalized_rise&&
             (low_motion||input.lag_correlation<=3./std::sqrt(static_cast<double>(input.samples)));
-        // A colored floor can have significant lag even in a quiet room.
+        // Very quiet broadband hardware noise can still have significant lag.
         // Limit this weaker evidence to the unity-relative cap, at levels
-        // within 12 dB of the acquisition floor and below half the profile
-        // ambient amplitude. For a single tone, max(|r1|, |r2|) >= .5.
+        // within 12 dB of the acquisition floor. Also require less than half
+        // the profile ambient amplitude when a reference is available.
+        // For a single tone, max(|r1|, |r2|) >= .5.
         const bool near_idle_gain_cap=input.unity_db&&std::isfinite(*input.unity_db)&&
             current_db>=*input.unity_db+idle_gain_cap_db-idle_gain_deadband_db;
         const bool very_low_colored_floor=idle_candidate&&!clear_idle&&near_idle_gain_cap&&
             input.band_motion&&input.rms<=4.*rms_floor&&
-            ambient_target_dbfs_&&level_dbfs<=*ambient_target_dbfs_-6.&&input.lag_correlation<.45;
+            (!ambient_target_dbfs_||level_dbfs<=*ambient_target_dbfs_-6.)&&input.lag_correlation<.45;
         if(((!structured||low_motion||very_low_colored_floor)&&!above_ambient)||input.rms<rms_floor)
             ambient_db_=std::min(ambient_db_.value_or(rms_db),rms_db);
         const bool sustained=input.rms>=rms_floor&&input.peak<=8.*input.rms;

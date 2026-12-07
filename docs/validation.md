@@ -3366,6 +3366,115 @@ authenticated SSB ±54 Hz tests and the ordinary FSK foreign-lock check.
 [Independent baseline receipts](../local-evidence/short-suite-qualification-2026-12-03/checks.txt) ·
 [Final native check log](../local-evidence/fast-exclusive-convergence/ctest-final-qualification.log).
 
+## Fast gain feedback on radio and long-delay acoustic profiles
+
+The reported SSB HF Best Generous 30 dB, FM HF Best Generous 30 dB, and
+Bulk Acoustic Worst Generous 10 dB screenshots showed exact authenticated
+reception. They also showed inconclusive fine-gain comparisons and, on
+the radio profiles, a reopened listener at its maximum input gain.
+
+The Bulk geometry takes about 214 ms of input after the end of each
+verified OFDM tile before publishing its symbol-error observation. The
+previous 250 ms check left about 36 ms of eligibility in a receiver whose
+gain monitor polls every 100 ms. The gain policy now ages those reports
+from their receiver publication frontier. The original support still
+governs same-gain settling, matched RMS and the physical age bound.
+Capture backlog and stale or repeated observations still veto a comparison.
+
+Radio can use the calibrated +26 dB relative idle allowance on stable,
+very quiet broadband input with spectral coloration. It uses the same
+level evidence and steady-window guard as the other profiles. The −54
+dBFS cable and −34 dBFS room estimates remain specific to those channels.
+The benefit of maximum starting gain depends on noise entering downstream
+of the analog gain stage. For a 3.75 dB reduction, a downstream fraction
+\(f\) of the original in-band noise can cost
+\(10\log_{10}(1+f(10^{3.75/10}-1))\) dB of C/N₀. This gives a range from
+zero to 3.75 dB. The warm-listener check specifically exercises a weak
+transmission following an already established idle trim.
+
+The six baseline Linux System default cable transfers all authenticated
+and completed exactly. In both long-delay acoustic runs, the gain trial
+had insufficient comparable samples. The four radio runs reached +30 dB
+at idle before and after the transfer. After repair, the four matching
+loopbacks, including a 122-byte acoustic message, completed exactly with
+verified terminals and zero failed LDPC frames. Both acoustic runs now
+had enough samples for comparison and reverted the trial step because
+the measured error reduction did not clear the margin. The radio
+loopbacks settled at +26.25 dB before and after the transfer. Separate
+native SSB and FM listeners started two independent 8%-playback arrivals
+from +26.25 dB, returned to +30 dB before acquiring, and received exact,
+authenticated text with verified terminals. One later reopening held
++30 dB. The controls restored both original mixer channels and microphone
+boost after each case. [Physical gain trials](../local-evidence/fast-reliability/live-gain-observations.tsv).
+
+Capture providers now report their pending-PCM bound for gain writes.
+ALSA counts its negotiated capture buffer and one in-flight read.
+Exclusive WASAPI counts the two event-driven buffers and a copied
+packet, using the actual negotiated frame count. Both include conversion
+filter support. With unknown buffering, startup and clipping controls
+remain available, and gain-quality comparisons await a stream with a
+qualified buffer. A deterministic 500 ms fixture confirmed that freshly
+published measurements from before a gain write cannot vote at the
+new setting, while measurements from settled PCM can still trigger
+rollback. The Linux capture negotiated 4,800 buffered samples at 48 kHz.
+With one 2,400-sample read and the converter allowance, about 150 ms
+is eligible to straddle a write on that route. The established 250 ms
+DATA and 500 ms preamble separations both cover it. Windows audio checks
+on the Linux build use API stubs.
+These tests do not qualify a physical Windows endpoint.
+[Local capture geometry](../local-evidence/fast-reliability/final-hw-params.txt) ·
+[WASAPI event-driven buffer contract](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-initialize#remarks).
+
+The final Linux build recovered an authenticated 122-byte Short Acoustic
+Worst Generous 10 dB message and a 1 MiB Audio cable Generous 50 dB file
+with verified terminals and zero failed LDPC frames. During the Short
+trial the receiver restored the gain because too few observations were
+comparable. The file transfer held gain at the hardware limit for the
+allowed adjustment. Both mixer settings were restored.
+[Final physical controls](../local-evidence/fast-reliability/final-physical.log) ·
+[Executable checksums](../local-evidence/fast-reliability/build-final.sha256).
+
+Nine matched native simulations of the reported geometries recovered
+exact authenticated content with physical completion and zero of 296
+failed LDPC frames. These included the named SNR test noise, 8–16 KiB
+sources, SSB filter ripple with an actual +54 Hz offset, a +450 Hz FM
+repeater model, and Bulk with 16 diffuse paths and 40% carrier loss.
+All nine passed again with the final executable and matched the waveform
+identities established during the earlier 437-entry sweep and targeted
+reruns. [Modeled controls](../local-evidence/fast-reliability/modeled-baseline/README.md) ·
+[Final modeled receipts](../local-evidence/fast-reliability/modeled-final/results.tsv).
+
+All 17 focused checks passed on the final build. They covered the native
+gain policy, injected gain changes in live sessions, ALSA and Windows
+stub backends, GUI reconfiguration, preset admission, and ciphertext
+waveform labels. [Final checks](../local-evidence/fast-reliability/ctest-final.log).
+
+The two residual private Bulk 0 dB failures have distinct causes. For
+HF Typical the first held observations verified, but the fixed nonce
+failed. On its matched synthetic source, 24 erased and 16 wrong bytes
+exceeded the 40-byte Reed–Solomon parity budget. A candidate limited to
+one independently verified adjacent pilot filled 12 erased bytes, nine
+incorrectly. It increased the error-and-erasure burden. For Sub9 Moderate
+the nonce verified without erasures. A later 20 s fade left zero adjacent
+verified pilot pairs and four LDPC frames failed. Keeping the existing
+gates protects waveform identity and DATA reliability under these fades.
+[HF audit](../local-evidence/fast-exclusive-convergence/bulk125-nonce-audit/original.trace) ·
+[Sub9 pilot trace](../local-evidence/fast-exclusive-convergence/bulk125-trace/sub9-moderate.trace).
+
+The 64-baud HF Typical alternative at a 12-symbol pilot interval falls
+outside the current 16-symbol minimum. An 80-baud candidate at interval 16
+cleared the modeled margin at 29.88 dB-Hz. It failed to acquire the
+matched private source after a 279 s waveform and 92 s receive tail. Its
+estimated steady source rate was 33.86 bit/s, compared with 52.91 bit/s
+for 125 baud. For both spreads, the common FSK checks rejected the ordinary
+tones on timing sensitivity. The wide single pair could not cover a full
+tone loss, and the ordinary and diversity banks had only 12 of 32 groups
+left at the required 60% frequency-loss allowance. The surviving groups
+were insufficient for the half-rate code. Neither investigation qualified
+a replacement automatic waveform.
+[80-baud receipt](../local-evidence/fast-exclusive-convergence/bulk80-probe/hf-midlatitude-moderate.json) ·
+[FSK admission checks](../local-evidence/fast-exclusive-convergence/bulk-fsk-inventory/admission.txt).
+
 ## Audio cable Generous 60 dB
 
 Audio cable now offers **Auto: Generous -00%bw 60dB SNR 17.45kHz bw**.

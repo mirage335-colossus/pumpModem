@@ -24,6 +24,11 @@ namespace datapump::audio::detail {
 namespace wasapi {
 using Clock=std::chrono::steady_clock;
 
+constexpr std::size_t capture_gain_buffer_frames(std::size_t packet_frames) noexcept {
+    // Two event-driven endpoint buffers and one packet copied before delivery.
+    return 3*packet_frames;
+}
+
 inline void check_cancel(std::stop_token stop) {
     if(stop.stop_requested())throw Error("audio operation cancelled");
 }

@@ -71,7 +71,7 @@ void report_format(std::uint32_t logical,std::uint32_t hardware,double passband,
                    TimingQuality qualified=TimingQuality::unavailable,
                    CaptureTransportRecipe capture_transport={},unsigned hardware_channels=0,
                    std::optional<std::uint32_t> selected_capture_channel={},
-                   std::weak_ptr<CaptureGain> capture_gain={}) {
+                   std::weak_ptr<CaptureGain> capture_gain={},std::optional<double> capture_gain_buffer_seconds=0.) {
     if(callback) {
         StreamFormat format{logical,hardware,passband,workspace,
             qualified!=TimingQuality::unavailable?qualified:timed?TimingQuality::estimated:TimingQuality::unavailable,
@@ -79,6 +79,7 @@ void report_format(std::uint32_t logical,std::uint32_t hardware,double passband,
         format.hardware_channels=hardware_channels;
         format.selected_capture_channel=selected_capture_channel;
         format.capture_gain=std::move(capture_gain);
+        format.capture_gain_buffer_seconds=capture_gain_buffer_seconds;
         callback(format);
     }
 }
@@ -175,6 +176,10 @@ public:
     }
     std::size_t workspace_bytes() const {return sizeof(*this)+converter_->workspace_bytes()+output_.capacity()*sizeof(float)+sample_map_.capacity()*sizeof(double);}
     double passband_hz() const {return converter_->passband_hz();}
+    double gain_buffer_seconds(std::size_t hardware_frames) const {
+        // Include both sides of the conversion filter's support.
+        return static_cast<double>(hardware_frames)/hardware_+2.*converter_->source_lookahead_seconds();
+    }
     CaptureTransportRecipe capture_transport()const noexcept {
         return capture_continuous_?converter_->capture_transport():CaptureTransportRecipe{};
     }
@@ -1633,9 +1638,15 @@ static void capture_device(std::uint32_t rate,const std::string& device,const Ca
     const auto chunk_limit=std::min<std::size_t>(maximum_capture_frames,stream.hardware_rate/20);
     std::vector<std::int16_t> block(chunk_limit*stream.channels);
     std::vector<float> converted(chunk_limit);
+    std::optional<double> gain_buffer;
+    if(!capture_gain.expired()&&api.get_params) {
+        unsigned long buffer=0,period=0;
+        if(api.get_params(stream.pcm,&buffer,&period)>=0&&buffer&&period&&period<=buffer)
+            gain_buffer=sink.gain_buffer_seconds(buffer+chunk_limit);
+    }
     report_format(operating_rate,stream.hardware_rate,sink.passband_hz(),sink.workspace_bytes()+block.capacity()*sizeof(std::int16_t)+converted.capacity()*sizeof(float)+
         ((timed || continuous)?sizeof(AlsaTimeline):0),on_format,continuous || (timed && !options->frame_timestamp),
-        (timed || continuous)?timing->allowance():0,TimingQuality::unavailable,sink.capture_transport(),stream.channels,0u,capture_gain);
+        (timed || continuous)?timing->allowance():0,TimingQuality::unavailable,sink.capture_transport(),stream.channels,0u,capture_gain,gain_buffer);
     check_cancelled(stop);
     unsigned failures=0;
     const auto lose_observation=[&](const Error& error) {
@@ -1762,9 +1773,10 @@ void wasapi_capture(std::uint32_t rate,const CaptureCallback& next,std::stop_tok
         ~GainOwner(){if(gain)gain->close();}
     } lease{on_format&&options.request_capture_gain?detail::WasapiCaptureGain::acquire(stream.endpoint()):nullptr};
     std::vector<float> mono(stream.frames);
+    const auto gain_buffer=lease.gain?sink.gain_buffer_seconds(detail::wasapi::capture_gain_buffer_frames(stream.frames)):0.;
     report_format(operating_rate,stream.hardware_rate,sink.passband_hz(),
         sink.workspace_bytes()+sizeof(stream)+mono.capacity()*sizeof(float),on_format,false,0,
-        TimingQuality::unavailable,sink.capture_transport(),stream.channels,0u,lease.gain);
+        TimingQuality::unavailable,sink.capture_transport(),stream.channels,0u,lease.gain,gain_buffer);
     check_cancelled(stop);
     stream.start();
     for(;;) {

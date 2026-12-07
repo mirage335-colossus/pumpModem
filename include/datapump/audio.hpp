@@ -90,6 +90,10 @@ struct StreamFormat {
     // The endpoint ends input, never establishes receiver completion.
     std::function<void(std::uint64_t,std::stop_token)> capture_stop_at={};
     std::weak_ptr<CaptureGain> capture_gain={};
+    // Capture PCM still in the device, provider or conversion filter can
+    // straddle a gain write. Report its conservative duration for comparisons,
+    // or nullopt if a gain-capable provider cannot bound its buffered PCM.
+    std::optional<double> capture_gain_buffer_seconds=0.;
 };
 using StreamFormatCallback = std::function<void(const StreamFormat&)>;
 enum class ChannelMode { left_mono, right_mono, stereo };

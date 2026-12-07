@@ -414,13 +414,14 @@ struct Session::Impl {
                         if(native)native_input=NativeReceiverInput{format.capture_transport};
                         const bool tune_capture=s.exclusive&&!format.capture_gain.expired();
                         auto prepared_receiver=std::make_unique<Receiver>(make_receiver(s,decoder,*prepared_telemetry,stop,
-                            std::move(native_input),s.receive_epoch,capture_clock,tune_capture));
+                            std::move(native_input),s.receive_epoch,capture_clock,
+                            tune_capture&&format.capture_gain_buffer_seconds.has_value()));
                         auto prepared_queue=std::make_shared<detail::ReceivePcmQueue>(detail::receive_pcm_capacity(input_profile));
                         auto prepared_gain=tune_capture?
                             std::make_unique<detail::CaptureGainFeedback>(format.capture_gain,format.logical_rate,
                                 s.profile.modulation==ModulationFamily::qam,
                                 detail::uses_dense_cable_qam(s.profile)?.40:.75,
-                                idle_noise_target_dbfs(s.profile.channel)):nullptr;
+                                idle_noise_target_dbfs(s.profile.channel),format.capture_gain_buffer_seconds):nullptr;
                         capture_callback_may_block.store(format.capture_callback_may_block,std::memory_order_release);
                         {
                             std::lock_guard lock(setup_mutex);
@@ -695,11 +696,12 @@ struct Session::Impl {
             if(fsk)native_input=NativeReceiverInput{format.capture_transport};
             const bool tune_capture=s.exclusive&&!format.capture_gain.expired();
             auto prepared_receiver=std::make_unique<Receiver>(make_receiver(s,decoder,*prepared_telemetry,token,
-                std::move(native_input),s.mark_tape?std::nullopt:std::optional{epoch},{},tune_capture));
+                std::move(native_input),s.mark_tape?std::nullopt:std::optional{epoch},{},
+                tune_capture&&format.capture_gain_buffer_seconds.has_value()));
             if(tune_capture)
                 capture_gain=std::make_unique<detail::CaptureGainFeedback>(format.capture_gain,format.logical_rate,
                     s.profile.modulation==ModulationFamily::qam,detail::uses_dense_cable_qam(s.profile)?.40:.75,
-                    idle_noise_target_dbfs(s.profile.channel));
+                    idle_noise_target_dbfs(s.profile.channel),format.capture_gain_buffer_seconds);
             telemetry=std::move(prepared_telemetry);
             capture_display=std::move(prepared_display);
             receiver=std::move(prepared_receiver);

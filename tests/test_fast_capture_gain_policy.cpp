@@ -209,6 +209,19 @@ void colored_idle_cap() {
     hold(policy,quiet,30.,5);
     check(policy.observe(quiet,30.)==26.,"Stable colored room noise did not allow the idle gain cap");
     policy.applied(30.,26.);
+    // The calibrated relative control applies on radio even without an
+    // absolute ambient target. A quiet in-band tone stays outside the trim.
+    CaptureGainPolicy radio(true);
+    hold(radio,quiet,30.,5);
+    check(radio.observe(quiet,30.)==26.,"Colored ADC noise left radio idle gain at maximum");
+    radio.applied(30.,26.25);
+    hold(radio,quiet,26.25,10);
+    auto radio_signal=quiet;
+    radio_signal.rms*=2.5;
+    radio_signal.peak*=2.5;
+    radio_signal.lag_correlation=.94;
+    hold(radio,radio_signal,26.25,1);
+    check(radio.observe(radio_signal,26.25).has_value(),"Radio idle trim blocked a weak structured onset");
     auto quieter=quiet;
     quieter.peak*=.63;
     quieter.rms*=.63;
@@ -372,7 +385,7 @@ void high_start_weak_opening() {
     CaptureGainPolicy radio(true);
     hold(radio,quiet,26.,12);
     auto unconfirmed=quiet;
-    unconfirmed.lag_correlation=.30;
+    unconfirmed.lag_correlation=.56;
     hold(radio,unconfirmed,26.,1);
     check(radio.observe(unconfirmed,26.).has_value()&&!radio.acquisition_limit_db(),
         "Radio high-start did not test ordinary gain on a level-ambiguous candidate");
@@ -644,7 +657,8 @@ void safe_start_peak_projection() {
     verify(30.,.02F,30.,true);
 }
 
-void matched_level_feedback() {
+void matched_level_feedback(std::size_t lookahead=0,bool stale=false,
+                            std::optional<double> gain_buffer_seconds=0.) {
     using namespace datapump::fast;
     struct Gain final : datapump::audio::CaptureGain {
         double db=10.;
@@ -653,9 +667,9 @@ void matched_level_feedback() {
         std::optional<double> step_fine_gain_db(int direction,double) override {return db+=.75*direction;}
     };
     auto control=std::make_shared<Gain>();
-    detail::CaptureGainFeedback feedback(control,48000,true);
+    detail::CaptureGainFeedback feedback(control,48000,true,.75,{},gain_buffer_seconds);
     constexpr std::size_t slice=4800;
-    std::vector<float> logical(slice),raw(slice);
+    std::vector<float> logical(slice+lookahead),raw(slice);
     std::uint64_t processed=0,revision=0;
     const auto feed=[&](float peak,float supported_level,double evm) {
         std::ranges::fill(raw,peak);
@@ -666,24 +680,84 @@ void matched_level_feedback() {
             logical[i]=i%2?level:-level;
         }
         feedback.record_input(raw);
-        feedback.record_queued(slice);
+        feedback.record_queued(logical.size());
         ModemProgress dsp;
         dsp.last_present_signal=ReceivedSignalRange{processed+slice/4,processed+3*slice/4};
         dsp.evm=evm;
         dsp.evm_revision=++revision;
-        feedback.record_receiver(slice,dsp,{},logical);
-        processed+=slice;
+        feedback.record_receiver(logical.size(),dsp,{},logical);
+        processed+=logical.size();
+        if(stale) {
+            // The observation was once fresh, but the receiver has consumed
+            // another quarter second by the time the monitor sees it.
+            feedback.record_queued(lookahead);
+            feedback.record_receiver(lookahead,dsp,{});
+            processed+=lookahead;
+        }
         feedback.check();
     };
     feed(.33F,.08F,.026);
     feed(.48F,.08F,.026);
     feed(.31F,.08F,.026);
+    if(stale||!gain_buffer_seconds) {
+        check(control->db==10.,"Unqualified DATA observations started a gain trial");
+        return;
+    }
     check(control->db==10.75,"Matched DATA feedback did not take a gain trial");
     for(int i=0;i<3;++i)feed(.20F,.08F,.09);
     const auto increased=static_cast<float>(.08*std::pow(10.,.75/20.));
     for(int i=0;i<3;++i)feed(.20F,increased,.024);
     check(control->db==10.75&&feedback.trial_status()=="Gain step reduced symbol error",
         "Matched EVM support was replaced with the raw monitor interval");
+}
+
+void capture_buffer_settling() {
+    using namespace datapump::fast;
+    struct Gain final : datapump::audio::CaptureGain {
+        double db=10.;
+        std::optional<double> gain_db() override {return db;}
+        std::optional<double> set_gain_db(double target) override {return db=target;}
+        std::optional<double> step_fine_gain_db(int direction,double) override {return db+=.75*direction;}
+    };
+    auto control=std::make_shared<Gain>();
+    constexpr std::uint32_t rate=48000;
+    detail::CaptureGainFeedback feedback(control,rate,true,.75,std::nullopt,.50);
+    constexpr std::size_t slice=3200;
+    constexpr float baseline_level=.08F;
+    std::uint64_t processed=0,revision=0;
+    const auto feed=[&](std::size_t count,float level,std::optional<double> evm={}) {
+        std::vector<float> pcm(count);
+        for(std::size_t i=0;i<count;++i)pcm[i]=i%2?level:-level;
+        ModemProgress dsp;
+        dsp.acquired=true;
+        if(evm) {
+            dsp.last_present_signal=ReceivedSignalRange{processed,processed+count};
+            dsp.evm=*evm;
+            ++revision;
+        }
+        dsp.evm_revision=revision;
+        feedback.record_input(pcm);
+        feedback.record_queued(count);
+        feedback.record_receiver(count,dsp,{},pcm);
+        processed+=count;
+    };
+    for(int i=0;i<3;++i) {feed(slice,baseline_level,.026);feedback.check();}
+    check(control->db==10.75,"Buffered capture fixture did not start a fine gain trial");
+    for(int i=0;i<3;++i)feedback.check();
+
+    // A delayed endpoint can deliver PCM recorded before the write after
+    // these monitor polls. All three ranges start more than .25 s beyond
+    // the application frontier, yet end before the .50 s endpoint bound.
+    feed(12800,baseline_level);
+    for(int i=0;i<3;++i) {feed(slice,baseline_level,.018);feedback.check();}
+    check(control->db==10.75&&feedback.trial_status().empty(),
+        "Buffered pre-write symbol errors were scored at the new gain");
+
+    feed(1600,baseline_level);
+    const auto new_level=static_cast<float>(baseline_level*std::pow(10.,.75/20.));
+    for(int i=0;i<3;++i) {feed(slice,new_level,.030);feedback.check();}
+    check(control->db==10.&&feedback.trial_status()=="No clear symbol-error improvement",
+        "Fresh post-write measurements did not decide the trial");
 }
 
 void backlog_veto() {
@@ -818,6 +892,10 @@ int main() try {
     attenuated_clipping_rails();
     safe_start_peak_projection();
     matched_level_feedback();
+    matched_level_feedback(12500);
+    matched_level_feedback(12500,true);
+    matched_level_feedback(0,false,std::nullopt);
+    capture_buffer_settling();
     backlog_veto();
     preamble_feedback();
 } catch(const std::exception& error) {

@@ -15,6 +15,9 @@ extern "C" HRESULT WINAPI test_create(REFCLSID, LPUNKNOWN, DWORD, REFIID, LPVOID
 #include "wasapi_capture_gain.hpp"
 #undef CoCreateInstance
 
+static_assert(datapump::audio::detail::wasapi::capture_gain_buffer_frames(2400)==7200);
+static_assert(datapump::audio::detail::wasapi::capture_gain_buffer_frames(24000)==72000);
+
 void check(bool ok,const char* what) {if(!ok)throw std::runtime_error(what);}
 constexpr wchar_t endpoint_id[]=L"captured input endpoint";
 struct Volume final:IAudioEndpointVolume {

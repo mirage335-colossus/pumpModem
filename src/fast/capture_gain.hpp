@@ -41,8 +41,10 @@ class CaptureGainFeedback {
     };
 public:
     CaptureGainFeedback(std::weak_ptr<audio::CaptureGain> control,std::uint32_t rate,bool coherent,
-                        double fine_limit_db=.75,std::optional<double> ambient_target_dbfs={})
+                        double fine_limit_db=.75,std::optional<double> ambient_target_dbfs={},
+                        std::optional<double> capture_gain_buffer_seconds=0.)
         :control_(std::move(control)),rate_(rate),coherent_(coherent),fine_limit_db_(fine_limit_db),
+        gain_buffer_seconds_(capture_gain_buffer_seconds),
         policy_(false,ambient_target_dbfs),
         signal_energy_(coherent?2ull*rate/rms_interval+2:0) {}
 
@@ -114,6 +116,11 @@ public:
             // a new one for each group. Only the new support belongs here.
             support_={std::max(support_.past_last,dsp.last_present_signal->first),
                 dsp.last_present_signal->past_last};
+            // A verified OFDM observation can require substantial filter
+            // lookahead beyond its physical support. Age the observation
+            // from the receiver's publication frontier. Keep the original
+            // PCM coordinates for level measurement and gain settling.
+            support_published_at_=processed_;
             support_evm_=coherent_&&dsp.evm_revision!=evm_revision_&&std::isfinite(dsp.evm)&&dsp.evm>0.?
                 std::optional<double>{dsp.evm}:std::nullopt;
             support_rms_=measure&&support_evm_?signal_rms(support_):std::nullopt;
@@ -184,7 +191,8 @@ public:
                     // The initial write can align the other channel without
                     // changing the first channel's reported dB.
                     // Receiver data keep their original physical coordinates.
-                    settle_until_=queued_+(preamble?rate_/2:rate_/4);
+                    const auto settle_seconds=std::max(preamble?.5:.25,gain_buffer_seconds_.value_or(0.));
+                    settle_until_=queued_+static_cast<std::uint64_t>(std::ceil(settle_seconds*rate_));
                     if(preamble)preamble_changed_at_=Clock::now();
                     input_={};
                     energy_={};
@@ -249,15 +257,15 @@ private:
     }
 
     // Call under mutex_. Charge the latest delivered PCM, delivery age and
-    // the longest 500 ms capture buffer accepted by Exclusive WASAPI.
+    // the provider's capture buffer with at least half a second of reserve.
     std::optional<double> preamble_seconds_left(Clock::time_point now) const {
-        if(!preamble_gain_||acquired_||fitting_opening_)return {};
+        if(!gain_buffer_seconds_||!preamble_gain_||acquired_||fitting_opening_)return {};
         const auto frontier=std::max(queued_,processed_);
         const auto deadline=preamble_gain_->trial_end_sample;
         const auto age=std::chrono::duration<double>(now-queued_at_).count();
         if(frontier>=deadline)return {};
         if(age>.25||frontier-processed_>rate_/4)return 0.;
-        return std::max(0.,static_cast<double>(deadline-frontier)/rate_-.5-age);
+        return std::max(0.,static_cast<double>(deadline-frontier)/rate_-std::max(.5,*gain_buffer_seconds_)-age);
     }
 
     CaptureGainObservation take(std::optional<double> clip_level) {
@@ -320,7 +328,7 @@ private:
             if(support_.past_last>reported_support_&&support_.first>=settle_until_&&
                support_.past_last+rate_>=processed_) {
                 value.fresh_signal=true;
-                if(support_.past_last+rate_/4>=processed_) {
+                if(gain_buffer_seconds_&&processed_-support_published_at_<=rate_/4) {
                     value.evm=support_evm_;
                     value.quality_rms=support_rms_;
                 }
@@ -336,6 +344,7 @@ private:
     const std::uint32_t rate_;
     const bool coherent_;
     const double fine_limit_db_;
+    const std::optional<double> gain_buffer_seconds_;
     bool released_=false,started_high_=false,startup_checked_=false;
     std::optional<double> initial_db_;
     std::uint64_t adjustments_=0;
@@ -345,7 +354,7 @@ private:
     Energy energy_;
     bool acquired_=false,fitting_opening_=false;
     std::array<RepeatedPeak,2> rails_{};
-    std::uint64_t queued_=0,processed_=0,settle_until_=0,reported_support_=0;
+    std::uint64_t queued_=0,processed_=0,settle_until_=0,reported_support_=0,support_published_at_=0;
     Clock::time_point queued_at_{};
     std::optional<Clock::time_point> preamble_changed_at_;
     std::optional<PreambleGainEvidence> preamble_gain_;
