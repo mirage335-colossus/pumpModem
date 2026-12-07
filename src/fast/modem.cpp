@@ -2265,8 +2265,9 @@ struct Receiver::Impl {
         }
         return strongest;
     }
-    std::optional<NoncePilotEvidence> compact_opening_evidence(double end,double quality,unsigned held_support) const {
-        if(!detail::uses_narrow_acoustic_tracking(config)||quality<=.85)return {};
+    std::optional<NoncePilotEvidence> provisional_opening_evidence(double end,double quality,unsigned held_support) const {
+        if(quality<=.85||(!detail::uses_narrow_acoustic_tracking(config)&&
+                         !detail::uses_fast_radio_qam_tracking(config)))return {};
         // Reuse the already fitted opening time and the two disjoint
         // holdouts. Even one faded fitting word can leave three useful
         // observations. The weaker holdouts authorize a proposal only.
@@ -2283,8 +2284,8 @@ struct Receiver::Impl {
         // One faded marker word can hide the opening even at a good mean
         // SNR. Verify the same timing against disjoint keyed preamble words.
         // These samples do not fit timing or advance the calendar.
-        // Check 1.536 seconds of the compact preamble at the fitted timing
-        // to verify words outside a fade that covered the opening.
+        // Check a fixed number of recent addressed preamble words at the
+        // fitted timing to corroborate an opening caught in a fade.
         constexpr std::size_t preamble_words=12;
         constexpr unsigned required_words=2;
         if(!held_support||schedule.training_count<preamble_words*capacity_pilot_symbols||
@@ -2337,7 +2338,7 @@ struct Receiver::Impl {
         }
         const bool present=quality>.6 && verified>=required_verified;
         if(!present&&initial) {
-            provisional_nonce_pilots=compact_opening_evidence(best,quality,held_support);
+            provisional_nonce_pilots=provisional_opening_evidence(best,quality,held_support);
             if(!provisional_nonce_pilots)return;
         }
         if(present||provisional_nonce_pilots) {

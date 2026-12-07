@@ -188,7 +188,10 @@ The RF planning range sums the endpoint tolerances and applies the selected
 margin. Larger declarations can require external coarse tuning. Captured SSB
 audio uses up to 60 Hz of that range for local acquisition. The receiver
 searches existing keyed opening observations and uses the proposed carrier
-offset to translate one native-rate audio stream. The ordinary receiver
+offset to translate one native-rate audio stream. Single-carrier QAM uses
+shorter coherent pieces within its existing fit and separate verification
+apertures when the declared Doppler spread warrants them. It sums their
+projected energies at the same carrier offset. The ordinary receiver
 verifies that stream with its full opening and held references, and its
 timing servo follows the recovered audio sample clock. The RF Shift field
 stores the operator's setting. Console shows the measured audio correction

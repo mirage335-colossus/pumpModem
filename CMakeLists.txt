@@ -438,6 +438,26 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
     --ssb-filter nominal --ssb-capture-offset-hz 54 --base-oscillator crystal --shift-oscillator off
     --seed 417 --waveform-epoch 1796579400 --text fox --encryption yes
     --max-audio-seconds 260 --max-wall-seconds 95)
+  add_test(NAME fast_ssb_eme_carrier_diffuse_private COMMAND fast_channel_probe
+    --channel ssb --ssb-expected generous:30 --spread eme-focused --ssb-capture-offset-hz 54
+    --base-oscillator crystal --shift-oscillator off --noise-dbm-hz off
+    --seed 6551 --waveform-epoch 1796684239 --text fox --encryption yes
+    --max-audio-seconds 220 --max-wall-seconds 95)
+  add_test(NAME fast_ssb_eme_carrier_diffuse_positive_edge COMMAND fast_channel_probe
+    --channel ssb --ssb-expected generous:30 --spread eme-focused --ssb-capture-offset-hz 54 --ssb-audio-offset-hz 54
+    --base-oscillator crystal --shift-oscillator off --noise-dbm-hz off
+    --seed 1617 --waveform-epoch 1796682100 --text fox --encryption no
+    --max-audio-seconds 220 --max-wall-seconds 95)
+  add_test(NAME fast_ssb_eme_carrier_diffuse_negative_edge COMMAND fast_channel_probe
+    --channel ssb --ssb-expected generous:30 --spread eme-focused --ssb-capture-offset-hz 54 --ssb-audio-offset-hz -54
+    --base-oscillator crystal --shift-oscillator off --noise-dbm-hz off
+    --seed 2049 --waveform-epoch 1796682111 --text fox --encryption no
+    --max-audio-seconds 220 --max-wall-seconds 95)
+  add_test(NAME fast_ssb_eme_nonce_after_marker_fade COMMAND fast_channel_probe
+    --channel ssb --ssb-expected generous:30 --spread eme-focused --ssb-capture-offset-hz 54
+    --base-oscillator crystal --shift-oscillator off --noise-dbm-hz off
+    --seed 129 --waveform-epoch 1796482649 --text fox --encryption no
+    --max-audio-seconds 220 --max-wall-seconds 95)
   add_test(NAME fast_acoustic_bulk_fsk_diffuse_opening COMMAND fast_channel_probe
     --channel acoustic --acoustic-expected generous:20 --spread aurora-best
     --acoustic-many-ray --acoustic-frequency-loss --base-oscillator crystal --shift-oscillator off
@@ -457,6 +477,8 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
     --max-audio-seconds 355 --max-wall-seconds 110)
   set_tests_properties(fast_ssb_generous_eme_opening fast_acoustic_bulk_fsk_diffuse_opening
     fast_acoustic_bulk_compact_extended_nonce fast_acoustic_bulk_compact_burst_repair
+    fast_ssb_eme_carrier_diffuse_private fast_ssb_eme_carrier_diffuse_positive_edge
+    fast_ssb_eme_carrier_diffuse_negative_edge fast_ssb_eme_nonce_after_marker_fade
     PROPERTIES LABELS fast TIMEOUT 110)
   set_tests_properties(fast_acoustic_bulk_compact_burst_repair PROPERTIES TIMEOUT 130)
   add_test(NAME fast_fm_direct_radio COMMAND fast_channel_probe

@@ -166,14 +166,31 @@ std::vector<std::size_t> time_peaks(std::span<Complex> reference_fft, std::span<
     return result;
 }
 
-double concentration(std::span<const Complex> despread, double hz, double rate, double norm) {
-    const auto step = std::polar(1.f, static_cast<float>(-tau * hz / rate));
-    Complex phase{1.f, 0.f}, sum{};
-    for (auto value : despread) {
-        sum += phase * value;
-        phase *= step;
+std::size_t coherence_pieces(const Search& search,const Geometry& g) {
+    // The diffuse channel can rotate as well as fade within an aperture.
+    // Use the tracked QAM phase allowance pi * B * T <= .9 per coherent
+    // piece while retaining at least 28 distinct symbols for discrimination.
+    const auto duration=g.aperture/g.rate;
+    const auto doppler=search.assumptions.doppler_hz*search.assumptions.margin;
+    const auto wanted=std::max(1.,std::ceil(std::numbers::pi*doppler*duration/.9));
+    const auto supported=std::max(1.,std::floor(duration*search.profile.symbol_rate/28.));
+    return static_cast<std::size_t>(std::min(wanted,supported));
+}
+
+double concentration(std::span<const Complex> despread,double hz,double rate,double norm,std::size_t pieces) {
+    const auto step=std::polar(1.f,static_cast<float>(-tau*hz/rate));
+    double projection=0.;
+    for(std::size_t i=0;i<pieces;++i) {
+        const auto first=i*despread.size()/pieces;
+        const auto count=(i+1)*despread.size()/pieces-first;
+        Complex phase{1.f,0.f},sum{};
+        for(auto value:despread.subspan(first,count)) {
+            sum+=phase*value;
+            phase*=step;
+        }
+        projection+=std::norm(sum);
     }
-    return std::norm(sum) / std::max(norm, 1.e-25);
+    return projection/std::max(norm,1.e-25);
 }
 
 struct Estimate { double hz, score; };
@@ -181,17 +198,25 @@ struct Estimate { double hz, score; };
 std::optional<Estimate> estimate(const Search& search, const Geometry& g,
         std::span<const Complex> observed, std::span<const Complex> reference,
         std::span<Complex> fit, std::span<Complex> held, double fit_reference, double held_reference) {
-    const auto despread = [&](std::size_t start, std::span<Complex> output) {
+    const auto pieces=coherence_pieces(search,g);
+    const auto despread = [&](std::size_t start, std::span<Complex> output,double reference_energy) {
         const auto x = observed.subspan(start, output.size());
         const auto y = reference.subspan(start, output.size());
         for (std::size_t j = 0; j < output.size(); ++j) output[j] = x[j] * std::conj(y[j]);
-        return energy(x);
+        if(pieces==1)return reference_energy*energy(x);
+        double norm=0.;
+        for(std::size_t i=0;i<pieces;++i) {
+            const auto first=i*output.size()/pieces;
+            const auto count=(i+1)*output.size()/pieces-first;
+            norm+=energy(x.subspan(first,count))*energy(y.subspan(first,count));
+        }
+        return norm;
     };
-    const auto fit_norm = fit_reference * despread(0, fit);
-    const auto held_norm = held_reference * despread(g.held, held);
+    const auto fit_norm=despread(0,fit,fit_reference);
+    const auto held_norm=despread(g.held,held,held_reference);
     Estimate best{0., 0.};
     const auto check = [&](double frequency) {
-        const auto score = concentration(fit, frequency, g.rate, fit_norm);
+        const auto score=concentration(fit,frequency,g.rate,fit_norm,pieces);
         if (score > best.score) best = {frequency, score};
     };
     // Keep worst half-grid coherent loss below the loss at a quarter turn
@@ -212,7 +237,7 @@ std::optional<Estimate> estimate(const Search& search, const Geometry& g,
     }
     // The following word does not select the fit frequency or time. Its
     // independently addressed samples must support the same proposal.
-    const auto confirmation = concentration(held, best.hz, g.rate, held_norm);
+    const auto confirmation=concentration(held,best.hz,g.rate,held_norm,pieces);
     if (confirmation < .20) return {};
     return Estimate{best.hz, std::min(best.score, confirmation)};
 }

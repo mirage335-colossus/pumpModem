@@ -3805,6 +3805,121 @@ coefficients and same-room comparison. They can be retired when replaced
 by a fresh calibration with matched holdouts. Temporary probes and PCM
 were removed after measurement.
 
+## Fast SSB EME carrier and opening recovery
+
+The reported System default Left mono loopback used IC-7100 SSB,
+EME Focused 6 Hz / 0.5 ms, Generous 30 dB, the crystal baseband clock
+model, and a ±54 Hz SSB audio aperture. The 750-baud QPSK waveform used
+its 16,200-bit half-rate LDPC frames and the normal Generous preamble
+reserve. The local ALC257 headphone-to-microphone path was at 95% output
+and 19% input on both channels. One 75-second private-key capture had
+no acquisition and clipped in parts of the preamble. An unclipped native
+simulation at the same seed and waveform epoch reproduced the miss.
+
+In the retained capture the carrier fit estimated +9.48 Hz with +13.73 Hz
+injected. Using the known offset as an offline discriminator, the centered
+receiver acquired at 57.90 s. Holding this capture fixed, the improved
+addressed carrier fit estimated +12.37 Hz and acquired at the same time.
+The receiver computes this estimate from the received waveform alone.
+Two clean public-mode controls at ±54 Hz failed the old independent
+carrier confirmation and recovered exact text with a physical terminal
+and zero failed LDPC frames after the fit change. The carrier proposal
+also improved from 30/32 to 32/32 on an independent first-second sample.
+[Capture and carrier checks](../local-evidence/fast-eme-carrier-analysis/README.md).
+
+At 6 Hz width, a Gaussian Doppler spectrum gives an endpoint correlation
+of about 0.077 across 120 ms and 0.75 across 40 ms. The fit and held checks
+use disjoint addressed observations. Each sums coherent projection energies
+over shorter pieces at the same candidate carrier frequency. The phase span
+uses the declared Doppler and the existing 0.9-radian tracked-QAM allowance.
+Low-spread apertures that already meet that allowance use their single coherent
+sum. Timing, the frequency bound, and the independent checks retain their
+existing windows and thresholds.
+[Gaussian scatter model](https://www.itu.int/rec/R-REC-F.1487-0-200005-I).
+
+Two additional EME openings nominated the carrier accurately after this
+change and then lost one of their two held marker words in a fade. The
+fast tracked radio receiver now uses the same provisional timing evidence
+as the compact acoustic receiver. A provisional marker must be followed
+by independent forward pilot evidence and a verified protected nonce before
+acquisition is reported. The receiver uses only the existing addressed
+words, sample history and symbol schedule. Tested and Generous use the
+same receive changes with their configured constellation, outer keystream,
+coding, preamble reserve, and physical completion rules.
+[Independent opening checks](../local-evidence/fast-eme-aperture/README.md).
+
+A live private GUI run with the carrier correction recovered exact `fox`
+and verified its terminal in 170.89 s. The combined receiver recovered the
+same three-byte source in a new AMATEUR-zero physical cable run in 171.33 s
+wall time, with four converged LDPC frames. Its opening verified at 57.95 s
+at +13.27 Hz estimated against +13.73 Hz injected. It captured 30,449 rail
+samples out of 8,184,000 samples and reported zero capture discontinuities.
+The first public live invocation was rejected during command approval on
+the encryption-switch interpretation. The renewed review accepted the
+public outer-keystream evidence and authorized the same local cable test.
+[Public cable run](../local-evidence/fast-eme-live/physical-public-combined.json).
+
+The final combined production GUI controller repeated the reported AMATEUR
+zeros case and listed checksum-verified `fox` in Signals in 170.97 s from
+the action. It received 40 intervals with four converged LDPC frames. A
+non-short Speakers / microphone Acoustic Worst Generous 10 dB control
+also recovered exact authenticated `fox` over the same cable. Mixer and
+device readbacks matched their original values.
+[GUI and physical checks](../local-evidence/fast-eme-live/README.md).
+
+All 19 affected checks passed on the combined build, including the two
+edge controls, the captured-failure model, the faded-marker control,
+SSB and FM acquisition, compact Bulk nonce and burst recovery, waveform
+labels, public security, and the Fast GUI. In a combined-build dry
+negative, muting nonce samples after the valid marker caused the
+provisional receiver to reject 15 unverified pilot groups. It exposed no
+acquisition, DATA, or completion. A wrong epoch also failed acquisition.
+[Focused checks](../local-evidence/fast-eme-live/ctest-combined.log) ·
+[Negative controls](../local-evidence/fast-eme-aperture/README.md).
+
+The refreshed nominal matrix accounted for all 437 GUI entries. Exact
+authenticated and physically complete transfers covered all 291 admitted
+entries. The GUI admission calculation excluded the other 146 entries.
+
+| Channel | Complete | Excluded |
+| --- | ---: | ---: |
+| Audio cable | 11 | 1 |
+| IC-7100 SSB | 121 | 48 |
+| IC-7100 FM | 17 | 5 |
+| Speakers / microphone | 71 | 46 |
+| Speakers / microphone Short | 71 | 46 |
+
+The matrix combines 156 fresh baseline runs at `7e35e1d0`, four runs with
+the same native library and a longer probe observation limit, and 131
+final-receiver runs. The final build reran all nine admitted EME choices,
+including Tested, Manual, and the low-rate FSK choice, with the nominal
+filter, diffuse rays, and design-margin noise. Those results replace the
+three overlapping baseline EME rows. The other baseline cases exercise
+the receiver paths that use the same DSP on the final build. The final
+Generous 30 dB private-key test at −54 Hz also completed exactly with
+design-margin noise, after the matching baseline missed acquisition.
+[Menu-order matrix](../local-evidence/fast-eme-matrix/coverage.tsv) ·
+[Matrix methods and build identities](../local-evidence/fast-eme-matrix/README.md).
+
+The non-short Sub9 Moderate Generous 0 dB matched stress seed 1781
+still missed acquisition. An offline native discriminator found the
+same marker and separately verified enough forward pilots to test a
+coherent estimate, using the established approach of estimating the
+channel from several pilot observations. Pooling nine local or all 20
+distinct nonce pilot words produced all 640 soft observations. Both fits
+exceeded the 60-byte RS parity budget even in the offline reliability-ranked
+error analysis, with costs of 67 and 64. The native direct and GMD decoders
+both rejected. A separate nominal seed 20262004 recovered exact
+authenticated text through physical completion. The oracle comparison
+was diagnostic only and did not influence acquisition or decoding.
+[Cavers, pilot-symbol estimation](https://www2.ensc.sfu.ca/~whitmore/courses/ensc803/materials/Cavers_1991.pdf) ·
+[Pooled nonce checks](../local-evidence/fast-eme-bulk-nonce/README.md).
+
+The retained failed PCM prefix supports a matched replay of the original
+physical acquisition problem. Keep it until a comparable physical witness
+replaces it. The matrix and focused receipts support the current validation
+record. Scratch implementations and duplicate outputs were retired.
+
 ## Fast parallel simulation suites
 
 The native GUI controller ran the FM all-spreads, all-Expected suite
