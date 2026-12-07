@@ -46,7 +46,7 @@ Getting the actually available Fast Modem Audio cable bitrate throughput towards
 The imperative of maximizing bandwidth for the Audio cable Channel profile may make tweaking for the Tested and baseline Expected profiles, as well as tweaking and broadening to Expected 50dB, and 40dB profiles, worthwhile.
 
 
-This suggests appropriate tweaking may achieve much higher rates. Intuitively, I would indeed expect such phase and amplitude modulation as QAM, at a frequency bandwidth slightly less than half the sample rate of the ADC/DAC, to still effectively be able to use nearly that full sample rate and bit depth. A sample rate higher than the maybe ~18kHz bandwidth at 16bit depth, may suggest some inherent oversampling depth to benefit from.
+This suggests appropriate tweaking may achieve much higher rates. Intuitively, I would indeed expect such phase and amplitude modulation as QAM, at a frequency bandwidth slightly less than half the sample rate of the ADC/DAC, to still effectively be able to use nearly that full sample rate and bit depth. A sample rate higher than the maybe ~18kHz bandwidth at 16bit depth, may suggest some inherent oversampling depth, and amplitude/phase constellations have two dimensions.
 
 Let's get back to that with the modern, pure ciphertext, etc, Fast Modem Audio cable Channel profile implementation, with an appropriate Tested SNR Expected profile, and appropriate corresponding Expected Generous profiles.
 
