@@ -97,12 +97,19 @@ class WasapiCaptureGain final : public CaptureGain {
         return true;
     }
 
-    void restore(IAudioEndpointVolume& volume,const Levels& target) {
+    ComPtr<IAudioEndpointVolume> activate_owned(const Apartment& apartment) {
+        auto volume=apartment?activate():nullptr;
+        if(!volume){tuning_=false;return {};}
+        if(!owns_current(*volume))return {};
+        return volume;
+    }
+
+    void restore(IAudioEndpointVolume& volume,const Levels& target,bool adjust_master=true) {
         if(!owns_current(volume)||latest_==target)return;
-        if(latest_.master!=target.master&&FAILED(volume.SetMasterVolumeLevel(target.master,nullptr)))return;
+        if(adjust_master&&latest_.master!=target.master&&FAILED(volume.SetMasterVolumeLevel(target.master,nullptr)))return;
         // A master write can move the endpoint's individual levels as well.
         const auto levels=read(volume);
-        if(!levels||levels->muted||levels->master!=target.master)return;
+        if(!levels||levels->muted||(adjust_master&&levels->master!=target.master))return;
         for(UINT i=0;i<channels_;++i)
             if(levels->channel[i]!=target.channel[i])
                 (void)volume.SetChannelVolumeLevel(i,target.channel[i],nullptr);
@@ -149,9 +156,8 @@ public:
         // Resolve this exact, opaque endpoint ID in the control thread's
         // apartment. Do not share the stream's apartment-bound interfaces.
         const Apartment apartment;
-        auto volume=apartment?activate():nullptr;
-        if(!volume){tuning_=false;return {};}
-        if(!owns_current(*volume))return {};
+        const auto volume=activate_owned(apartment);
+        if(!volume)return {};
         return step(latest_.channel[0]);
     }
 
@@ -159,21 +165,59 @@ public:
         const std::lock_guard lock(mutex_);
         if(!tuning_||!std::isfinite(target))return {};
         const Apartment apartment;
-        auto volume=apartment?activate():nullptr;
-        if(!volume){tuning_=false;return {};}
-        if(!owns_current(*volume))return {};
-        const auto previous=latest_;
-        const auto current=step(previous.channel[0]);
+        const auto volume=activate_owned(apartment);
+        if(!volume)return {};
+        const auto current=step(latest_.channel[0]);
         const auto clamped=std::clamp(target,static_cast<double>(minimum_),static_cast<double>(maximum_));
         const auto requested=step(clamped);
+        if(requested>clamped+1.5||
+           (clamped>=current&&requested<current)||(clamped<=current&&requested>current))return current;
+        return write_linked(volume.get(),requested,true);
+    }
+
+    std::optional<double> capture_unity_gain_db() override {
+        const std::lock_guard lock(mutex_);
+        if(!tuning_)return {};
+        return std::clamp(0.f,minimum_,maximum_);
+    }
+
+    std::optional<double> step_fine_gain_db(int direction,double maximum_step_db) override {
+        const std::lock_guard lock(mutex_);
+        if(!tuning_||(direction!=1&&direction!=-1)||!std::isfinite(maximum_step_db)||maximum_step_db<=0)
+            return {};
+        const Apartment apartment;
+        const auto volume=activate_owned(apartment);
+        if(!volume)return {};
+        const auto current=step(latest_.channel[0]);
+        const auto requested=step(static_cast<double>(current)+direction*static_cast<double>(increment_));
+        if((requested-current)*direction<=0)return current;
+        for(UINT channel=0;channel<channels_;++channel) {
+            const auto reported=latest_.channel[channel];
+            const auto calibrated=step(reported);
+            if(std::abs(static_cast<double>(requested)-calibrated)>maximum_step_db)return current;
+            // Windows reports the original request. At a midpoint either
+            // adjacent calibration is a possible previous hardware level.
+            if(std::abs(reported-calibrated)>=increment_*.5f) {
+                if(channel==0)return current;
+                const auto alternative=step(calibrated+std::copysign(increment_,reported-calibrated));
+                if(std::abs(static_cast<double>(requested)-alternative)>maximum_step_db)return current;
+            }
+        }
+        // A separate endpoint master can be many dB away from its
+        // channels. It must not apply a coarse change during a fine trial.
+        return write_linked(volume.get(),requested,false);
+    }
+
+private:
+    std::optional<double> write_linked(IAudioEndpointVolume* volume,float requested,bool adjust_master) {
+        const auto previous=latest_;
         const auto synchronized=std::all_of(previous.channel.begin(),previous.channel.begin()+channels_,
             [&](float level){return level==requested;});
-        if(synchronized||requested>clamped+1.5||
-           (clamped>=current&&requested<current)||(clamped<=current&&requested>current))return current;
+        if(synchronized)return step(previous.channel[0]);
         // Windows can echo the request instead of the actual hardware step.
         // Submit a calibrated step explicitly and preserve the initial raw
         // setting for restoration.
-        if(previous.master!=requested||channels_==1) {
+        if(adjust_master&&(previous.master!=requested||channels_==1)) {
             if(FAILED(volume->SetMasterVolumeLevel(requested,nullptr))){tuning_=false;return {};}
             changed_=true;
             pending_=previous;
@@ -198,7 +242,7 @@ public:
             auto expected=latest_;
             expected.channel[i]=requested;
             if(FAILED(volume->SetChannelVolumeLevel(i,requested,nullptr))) {
-                restore(*volume,previous);
+                restore(*volume,previous,adjust_master);
                 tuning_=false;
                 return {};
             }
@@ -212,7 +256,7 @@ public:
             // Individual writes can recalculate the reported master. Own
             // the new reading only when the channel response fits our write.
             if(actual->muted||(actual->channel!=expected.channel&&actual->channel!=linked)) {
-                if(*actual==latest_)restore(*volume,previous);
+                if(*actual==latest_)restore(*volume,previous,adjust_master);
                 else changed_=false;
                 tuning_=false;
                 return {};
@@ -223,6 +267,7 @@ public:
         return step(latest_.channel[0]);
     }
 
+public:
     void close() noexcept {
         const std::lock_guard lock(mutex_);
         if(changed_) {

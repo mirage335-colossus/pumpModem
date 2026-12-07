@@ -55,31 +55,86 @@ void headroom() {
     hold(policy,{4800,0,0,.72,true},8.5,40);
 }
 
+void prelock_recovery() {
+    const auto noise=CaptureGainObservation{.samples=4800,.peak=.004,.rms=.001,.lag_correlation=.02};
+    const auto signal=CaptureGainObservation{.samples=4800,.peak=.06,.rms=.018,.lag_correlation=.30};
+    CaptureGainPolicy policy;
+    hold(policy,noise,-16.5,20);
+    auto fitting=signal;
+    fitting.fitting_opening=true;
+    hold(policy,fitting,-16.5,5);
+    hold(policy,signal,-16.5,1);
+    check(policy.observe(signal,-16.5)==-4.5&&!policy.fine_adjustment(),"Weak opening needed lock before recovery");
+    policy.applied(-16.5,-4.5);
+    hold(policy,signal,-4.5,3);
+    auto acquired=signal;
+    acquired.acquired=true;
+    hold(policy,acquired,-4.5,1);
+    hold(policy,signal,-4.5,40);
+
+    CaptureGainPolicy calibrated;
+    auto quiet=noise;
+    quiet.unity_db=0.;
+    hold(calibrated,quiet,-16.5,1);
+    check(calibrated.observe(quiet,-16.5)==-4.5,"Attenuated startup did not move toward calibrated unity");
+    calibrated.applied(-16.5,-4.5);
+    hold(calibrated,quiet,-4.5,4);
+    check(calibrated.observe(quiet,-4.5)==0.,"Idle startup went past calibrated unity");
+    calibrated.applied(-4.5,0.);
+    hold(calibrated,quiet,0.,30);
+
+    for(const bool scales:{false,true}) {
+        CaptureGainPolicy cold;
+        auto continuous=signal;
+        continuous.peak=.003;
+        continuous.rms=.0008;
+        continuous.unity_db=0.;
+        hold(cold,continuous,0.,1);
+        check(cold.observe(continuous,0.)==12.,"Cold, structured input did not get a level trial");
+        cold.applied(0.,12.);
+        if(scales) {
+            continuous.peak*=4.;
+            continuous.rms*=4.;
+        }
+        hold(cold,continuous,12.,4);
+        check(cold.observe(continuous,12.)==(scales?24.:18.),
+            "Only input matching the applied gain should extend cold acquisition");
+    }
+
+    CaptureGainPolicy after_transient;
+    const auto clipped=CaptureGainObservation{.samples=4800,.near_peak_samples=480,.clipped_samples=260,.peak=1.};
+    check(after_transient.observe(clipped,-10.)==-16.,"Pre-lock clipping did not back off");
+    after_transient.applied(-10.,-16.);
+    hold(after_transient,quiet,-16.,10);
+    hold(after_transient,signal,-16.,1);
+    check(after_transient.observe(signal,-16.)==-4.,"Earlier clipping permanently suppressed a new weak opening");
+}
+
 void accepted_trial() {
     CaptureGainPolicy policy;
-    const auto baseline=signal(.38,.026);
+    const auto baseline=signal(.48,.026);
     hold(policy,baseline,10.,2);
-    check(policy.observe(baseline,10.)==11.5,"Stable verified weak signal did not start a small trial");
-    policy.applied(10.,12.);
-    hold(policy,signal(.46,.15),12.,3);
-    hold(policy,signal(.48,.019),12.,3);
-    hold(policy,signal(.48,.019),12.,25);
+    check(policy.observe(baseline,10.)==10.75,"Stable verified weak signal did not start a small trial");
+    policy.applied(10.,10.75);
+    hold(policy,signal(.52,.15),10.75,3);
+    hold(policy,signal(.52,.0246),10.75,3);
+    hold(policy,signal(.52,.0246),10.75,25);
 }
 
 void quality_regression() {
     CaptureGainPolicy policy;
     const auto baseline=signal(.36,.020);
     hold(policy,baseline,10.,2);
-    check(policy.observe(baseline,10.)==11.5,"Quality regression fixture did not start a trial");
-    policy.applied(10.,11.5);
-    hold(policy,baseline,11.5,3);
-    hold(policy,signal(.42,.034),11.5,2);
-    check(policy.observe(signal(.42,.002),11.5)==10.,"An isolated good measurement retained a worse trial");
-    policy.applied(11.5,10.);
+    check(policy.observe(baseline,10.)==10.75,"Quality regression fixture did not start a trial");
+    policy.applied(10.,10.75);
+    hold(policy,baseline,10.75,3);
+    hold(policy,signal(.42,.034),10.75,2);
+    check(policy.observe(signal(.42,.002),10.75)==10.,"An isolated good measurement retained a worse trial");
+    policy.applied(10.75,10.);
     hold(policy,baseline,10.,45);
     hold(policy,{4800,0,0,.01},10.,20);
     hold(policy,baseline,10.,2);
-    check(policy.observe(baseline,10.)==11.5,"A new signal received no gain trial after a quiet gap");
+    check(policy.observe(baseline,10.)==10.75,"A new signal received no gain trial after a quiet gap");
     policy.applied(10.,10.);
     hold(policy,baseline,10.,45);
 }
@@ -89,13 +144,13 @@ void baseline_outlier() {
     const auto clean=signal(.33,.02);
     hold(policy,clean,10.,1);
     hold(policy,signal(.34,.08),10.,1);
-    check(policy.observe(clean,10.)==11.5,"Baseline outlier fixture did not start a trial");
-    policy.applied(10.,11.5);
-    hold(policy,clean,11.5,3);
+    check(policy.observe(clean,10.)==10.75,"Baseline outlier fixture did not start a trial");
+    policy.applied(10.,10.75);
+    hold(policy,clean,10.75,3);
     const auto worse=signal(.40,.024);
-    hold(policy,worse,11.5,2);
-    check(policy.observe(worse,11.5)==10.,"A poor baseline outlier made a gain regression look better");
-    policy.applied(11.5,10.);
+    hold(policy,worse,10.75,2);
+    check(policy.observe(worse,10.75)==10.,"A poor baseline outlier made a gain regression look better");
+    policy.applied(10.75,10.);
 }
 
 void stale_baseline() {
@@ -104,8 +159,8 @@ void stale_baseline() {
     hold(policy,clean,10.,2);
     hold(policy,{4800,0,0,.33,true},10.,15);
     hold(policy,clean,10.,2);
-    check(policy.observe(clean,10.)==11.5,"Quality did not form a fresh baseline after sparse observations");
-    policy.applied(10.,11.5);
+    check(policy.observe(clean,10.)==10.75,"Quality did not form a fresh baseline after sparse observations");
+    policy.applied(10.,10.75);
 }
 
 void trial_vetoes() {
@@ -113,18 +168,18 @@ void trial_vetoes() {
     for(bool lost:{true,false}) {
         CaptureGainPolicy policy;
         hold(policy,baseline,10.,2);
-        check(policy.observe(baseline,10.)==11.5,"Trial veto fixture did not start a trial");
-        policy.applied(10.,11.5);
-        hold(policy,{},11.5,3);
+        check(policy.observe(baseline,10.)==10.75,"Trial veto fixture did not start a trial");
+        policy.applied(10.,10.75);
+        hold(policy,{},10.75,3);
         auto observation=signal(.39,.023);
         if(lost) {
             // A fade is incomparable even when a newly verified interval has
             // a deceptively better EVM. The comparison still times out.
             observation.peak=.1;
-            hold(policy,observation,11.5,24);
+            hold(policy,observation,10.75,24);
         } else observation.failed_frames=1;
-        check(policy.observe(observation,11.5)==10.,"Incomparable or failed receive evidence did not veto gain");
-        policy.applied(11.5,10.);
+        check(policy.observe(observation,10.75)==10.,"Incomparable or failed receive evidence did not veto gain");
+        policy.applied(10.75,10.);
     }
 }
 
@@ -132,23 +187,23 @@ void distortion_trial() {
     CaptureGainPolicy policy;
     const auto baseline=signal(.62,.03);
     hold(policy,baseline,4.,2);
-    check(policy.observe(baseline,4.)==2.5,"A strong verified signal did not test lower gain for distortion");
-    policy.applied(4.,2.5);
-    hold(policy,signal(.52,.022),2.5,6);
-    hold(policy,signal(.52,.022),2.5,20);
+    check(policy.observe(baseline,4.)==3.25,"A strong verified signal did not test lower gain for distortion");
+    policy.applied(4.,3.25);
+    hold(policy,signal(.52,.022),3.25,6);
+    hold(policy,signal(.52,.022),3.25,20);
 }
 
 void clipping_during_attenuation() {
     CaptureGainPolicy policy;
     const auto baseline=signal(.62,.03);
     hold(policy,baseline,4.,2);
-    check(policy.observe(baseline,4.)==2.5,"Attenuation fixture did not start a trial");
-    policy.applied(4.,2.5);
+    check(policy.observe(baseline,4.)==3.25,"Attenuation fixture did not start a trial");
+    policy.applied(4.,3.25);
     CaptureGainObservation overload{4800,800,330,.999};
     overload.erased_intervals=1;
-    hold(policy,overload,2.5,1);
-    hold(policy,signal(.52,.04),2.5,6);
-    check(policy.observe(overload,2.5)==-3.5,"Clipping must keep or increase attenuation");
+    hold(policy,overload,3.25,1);
+    hold(policy,signal(.52,.04),3.25,6);
+    check(policy.observe(overload,3.25)==-2.75,"Clipping must keep or increase attenuation");
 }
 
 void attenuated_clipping_rails() {
@@ -188,6 +243,7 @@ void backlog_veto() {
         double db=10.;
         std::optional<double> gain_db() override {return db;}
         std::optional<double> set_gain_db(double target) override {return db=target;}
+        std::optional<double> step_fine_gain_db(int direction,double) override {return db+=.75*direction;}
     };
     auto control=std::make_shared<Gain>();
     detail::CaptureGainFeedback feedback(control,48000,true);
@@ -208,7 +264,7 @@ void backlog_veto() {
         feedback.record_receiver(slice,dsp,coding);
     };
     for(int i=0;i<3;++i) {input();receive(.026);feedback.check();}
-    check(control->db==11.5,"Fresh EVM did not start an input gain trial");
+    check(control->db==10.75,"Fresh EVM did not start an input gain trial");
     input();input();input();input();
     ++coding.ldpc_failed_frames;
     receive(.019);
@@ -224,6 +280,7 @@ int main() try {
     overload();
     coarse_gain_steps();
     headroom();
+    prelock_recovery();
     accepted_trial();
     quality_regression();
     baseline_outlier();

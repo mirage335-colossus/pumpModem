@@ -43,6 +43,8 @@ std::string capture_device,playback_device;
 std::size_t offset=0,capture_limit=0;
 bool hold=false,record=false,loopback=false,pace_playback=false,capture_may_block=false;
 bool model_capture_gain=false,expose_capture_gain=false;
+std::optional<double> capture_unity_gain;
+float capture_adc_noise=0.F;
 bool playback_active=false;
 std::chrono::milliseconds block_period=50ms;
 std::atomic<bool> fail_playback=false;
@@ -52,6 +54,7 @@ void reset(std::vector<float> samples={},bool pause=false,bool record_output=fal
     input=std::move(samples);offset=0;capture_limit=0;hold=pause;record=record_output;
     loopback=loop;pace_playback=paced;playback_active=false;capture_may_block=false;
     model_capture_gain=false;expose_capture_gain=false;capture_gain_requested=false;
+    capture_unity_gain.reset();capture_adc_noise=0.F;
     capture_gain_db=0.;capture_gain_changes=0;clipped_capture_samples=0;
     capture_device.clear();playback_device.clear();
     block_period=period;fail_playback=fail;output.clear();
@@ -79,9 +82,15 @@ public:
     std::optional<double> set_gain_db(double target) override {
         std::lock_guard lock(mutex_);
         if(!open_)return {};
-        const auto level=std::clamp(std::round(2.*target)/2.,-15.,15.);
-        if(fixture::capture_gain_db.exchange(level)!=level)++fixture::capture_gain_changes;
-        return level;
+        return apply(target);
+    }
+    std::optional<double> capture_unity_gain_db() override {return unity_;}
+    std::optional<double> step_fine_gain_db(int direction,double maximum_step_db) override {
+        std::lock_guard lock(mutex_);
+        if(!open_)return {};
+        const auto gain=fixture::capture_gain_db.load();
+        if((direction!=1&&direction!=-1)||maximum_step_db<.5)return gain;
+        return apply(gain+.5*direction);
     }
     void close() {
         std::lock_guard lock(mutex_);
@@ -89,7 +98,13 @@ public:
         fixture::capture_gain_db=original_;
     }
 private:
+    static double apply(double target) {
+        const auto level=std::clamp(std::round(2.*target)/2.,-15.,15.);
+        if(fixture::capture_gain_db.exchange(level)!=level)++fixture::capture_gain_changes;
+        return level;
+    }
     const double original_=fixture::capture_gain_db.load();
+    const std::optional<double> unity_=fixture::capture_unity_gain;
     std::mutex mutex_;
     bool open_=true;
 };
@@ -116,6 +131,9 @@ void capture_fixture(std::uint32_t rate,const std::string& device,const CaptureC
         format(stream);
     }
     std::size_t delivered=0;
+    const auto noise_peak=fixture::capture_adc_noise;
+    std::minstd_rand noise_engine(1027);
+    std::uniform_real_distribution<float> adc_noise(-noise_peak,noise_peak);
     while(!stop.stop_requested()) {
         std::vector<float> block;
         {
@@ -137,6 +155,8 @@ void capture_fixture(std::uint32_t rate,const std::string& device,const CaptureC
             std::size_t clipped=0;
             for(auto& sample:block) {
                 sample*=gain;
+                // Converter noise is independent of the upstream hardware gain.
+                if(noise_peak>0.F)sample+=adc_noise(noise_engine);
                 clipped+=std::abs(sample)>=1.F;
                 sample=std::clamp(sample,-1.F,1.F);
             }
@@ -427,6 +447,96 @@ void exclusive_capture_gain() {
           std::ranges::equal(result.file->bytes(),message),"Gain change altered the authenticated transfer or physical end");
     check(fixture::capture_gain_changes>0&&fixture::capture_gain_db==0.,
           "Gain-adjusted capture did not restore the original input level");
+}
+void exclusive_capture_weak_start() {
+    if(!audio::exclusive_supported())return;
+    constexpr double starting_gain=-15.;
+    const Bytes message{'W','e','a','k',' ','i','n','p','u','t'};
+    fast::Settings settings;
+    settings.exclusive=true;
+    settings.key=fast_test::sequence_key();
+    settings.profile=fast::resolve_snr_preset(fast::Channel::acoustic_short,-6).profile;
+    settings.receive_epoch=1767225600;
+    const auto rate=settings.profile.sample_rate;
+    fast::StreamEncoder encoder(settings.profile,settings.key,
+        fast::xz_source(fast::byte_source(message)),fast::SourceEncoding::xz);
+    fast::Transmitter transmitter(settings.profile,[&](auto bits){return encoder.next_interval(bits);},
+        {},{settings.key,*settings.receive_epoch});
+    std::vector<float> waveform;
+    std::array<float,4096> block;
+    while(const auto count=transmitter.read(block))
+        waveform.insert(waveform.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(count));
+    float peak=0.F;
+    for(const auto sample:waveform)peak=std::max(peak,std::abs(sample));
+    check(peak>0.F,"Weak capture test did not produce Fast PCM");
+    // This electrical path puts the coded opening near the bottom of the
+    // converter's useful range at the initial mixer setting.
+    constexpr float opening_peak=.005F;
+    const auto path_gain=opening_peak/(peak*static_cast<float>(std::pow(10.,starting_gain/20.)));
+    const auto opening=std::span(waveform).first(std::min<std::size_t>(waveform.size(),rate/2));
+    double opening_power=0.;
+    for(const auto sample:opening)opening_power+=std::pow(sample*opening_peak/peak,2);
+    std::cout<<"Weak-start fixture opening signal RMS "<<std::sqrt(opening_power/opening.size())
+             <<" FS before gain adjustment, converter noise peak .002 FS\n";
+    for(auto& sample:waveform)sample*=path_gain;
+
+    struct Start {
+        const char* description;
+        bool noise_first;
+        std::optional<double> unity;
+    };
+    for(const auto start:{Start{"with signal already present",false,{}},
+                          Start{"after noise-only prefix",true,{}},
+                          Start{"with calibrated unity",true,0.}}) {
+        fixture::reset(start.noise_first?std::vector<float>(rate):waveform);
+        fixture::model_capture_gain=true;
+        fixture::expose_capture_gain=true;
+        fixture::capture_gain_db=starting_gain;
+        fixture::capture_unity_gain=start.unity;
+        fixture::capture_adc_noise=.002F;
+        fast::Session receiver;
+        receiver.configure(settings);
+        receiver.listen();
+        if(start.noise_first) {
+            await([&]{
+                std::lock_guard lock(fixture::mutex);
+                return fixture::offset>=rate*3/4;
+            },"Weak capture fixture did not deliver its noise-only prefix");
+            check(!receiver.poll().receiver_acquired,"Converter noise alone caused false acquisition");
+            if(start.unity) {
+                await([&]{return fixture::capture_gain_db>starting_gain;},
+                    "Calibrated weak capture did not raise hardware gain before the opening arrived");
+                check(fixture::capture_gain_db<=*start.unity,
+                    "Calibrated idle capture exceeded the provider's unity setting");
+            } else {
+                check(fixture::capture_gain_changes==0,"Converter noise alone caused an uncalibrated gain change");
+            }
+            std::lock_guard lock(fixture::mutex);
+            fixture::input.insert(fixture::input.end(),waveform.begin(),waveform.end());
+        }
+        fast::Snapshot first_adjustment;
+        await([&]{
+            const auto progress=receiver.poll();
+            check(!progress.receiver_acquired,"Weak input did not receive gain until after acquisition");
+            const bool adjusted=progress.capture_gain_db&&*progress.capture_gain_db>starting_gain&&
+                progress.capture_gain_adjustments>0;
+            if(adjusted)first_adjustment=progress;
+            return adjusted;
+        },"Exclusive capture did not raise a weak input before lock");
+        await_cable([&]{return !receiver.active();},"Weak exclusive reception did not finish");
+        const auto result=receiver.poll();
+        if(!result.complete)throw Error("Weak exclusive reception failed: "+result.status+" ("+result.error+")");
+        check(result.receiver_acquired&&result.physical_complete&&result.physical_completion_input_tick&&
+              result.authenticated&&result.file&&
+              std::ranges::equal(result.file->bytes(),message),
+              "Weak exclusive reception lost the authenticated source or physical terminal");
+        check(fixture::capture_gain_requested&&fixture::capture_gain_changes>0&&
+              fixture::clipped_capture_samples==0&&fixture::capture_gain_db==starting_gain,
+              "Weak capture did not restore input gain or clipped the received source");
+        std::cout<<"Weak exclusive capture "<<start.description
+                 <<" raised input from "<<starting_gain<<" to "<<*first_adjustment.capture_gain_db
+                 <<" dB before acquisition and recovered the authenticated source\n";
+    }
 }
 void exclusive_loopback_gain() {
     constexpr double starting_gain=15.;
@@ -1098,6 +1208,7 @@ int main(int argc,char** argv) try {
     else if(argc==2&&std::string_view(argv[1])=="--acoustic-fsk-active-tail")acoustic_fsk_active_tail_session();
     else if(argc==2&&std::string_view(argv[1])=="--parallel-fsk-preroll")parallel_fsk_simulation_preroll();
     else if(argc==2&&std::string_view(argv[1])=="--exclusive-capture-gain")exclusive_capture_gain();
+    else if(argc==2&&std::string_view(argv[1])=="--exclusive-capture-weak-start")exclusive_capture_weak_start();
     else if(argc==2&&std::string_view(argv[1])=="--exclusive-loopback-gain")exclusive_loopback_gain();
     else return 2;
     std::cout<<"Fast Session checks passed\n";

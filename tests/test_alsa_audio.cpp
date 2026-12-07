@@ -3215,10 +3215,52 @@ void exclusive_capture_gain() {
         check(gain->set_gain_db(18.5)==18.5&&f::state.gain_elements[0].value==std::array<long,2>{11,11}&&
               f::state.gain_elements[1].value==std::array<long,2>{2,2},
             "ordinary gain adjustment changed the upstream boost");
+        check(gain->capture_unity_gain_db()==20.&&f::state.gain_writes==std::vector<unsigned>{2,1},
+            "capture unity did not describe 0 dB on the fine control without a write");
     });
     check(f::state.gain_elements[0].value==original&&f::state.gain_elements[1].value==external_boost.value&&
           f::state.gain_elements[2].value==internal_boost.value&&f::state.gain_locked_ids.empty(),
         "capture exit did not restore both gain stages or left the mixer locked");
+
+    configure_boost("analog-input-mic");
+    constexpr std::array<long,2> balanced{12,12};
+    f::state.gain_elements[0].value=balanced;
+    capture(true,true,[&](const auto& format) {
+        auto gain=format.capture_gain.lock();
+        check(gain&&gain->step_fine_gain_db(1,.4)==30.&&f::state.gain_writes.empty(),
+            "fine gain step exceeded the receiver's limit");
+        check(gain->step_fine_gain_db(1,1.5)==31.5&&f::state.gain_elements[0].value==std::array<long,2>{13,13},
+            "fine gain did not increase by one admitted paired hardware step");
+        check(gain->step_fine_gain_db(-1,1.5)==30.&&gain->step_fine_gain_db(-1,1.5)==28.5&&
+              f::state.gain_elements[0].value==std::array<long,2>{11,11}&&
+              f::state.gain_elements[1].value==external_boost.value&&f::state.gain_writes==std::vector<unsigned>{1,1,1},
+            "fine attenuation skipped a step, split the gain, or changed the upstream control");
+    });
+    check(f::state.gain_elements[0].value==balanced&&f::state.gain_elements[1].value==external_boost.value,
+        "capture exit did not restore the paired fine gain after a trial");
+
+    configure_boost("analog-input-mic");
+    capture(true,true,[&](const auto& format) {
+        auto gain=format.capture_gain.lock();
+        check(gain&&gain->step_fine_gain_db(1,1.5)==30.&&f::state.gain_writes.empty()&&
+              f::state.gain_elements[0].value==original,
+            "fine gain step exceeded the receiver's limit on the other mixer channel");
+    });
+
+    configure_boost("analog-input-mic");
+    f::state.gain_elements[0].value={31,31};
+    f::state.gain_elements[1].value={0,0};
+    capture(true,true,[&](const auto& format) {
+        auto gain=format.capture_gain.lock();
+        check(gain&&gain->gain_db()==28.5,"acquisition fixture did not start at the capture-volume ceiling");
+        check(gain->raise_acquisition_gain_db(34.,38.)==28.5&&f::state.gain_writes.empty(),
+            "acquisition allowed a boost step that exceeded the measured headroom");
+        check(gain->raise_acquisition_gain_db(34.,39.)==38.5&&f::state.gain_writes==std::vector<unsigned>{2}&&
+              f::state.gain_elements[1].value==std::array<long,2>{1,1},
+            "acquisition did not take the adjacent paired boost step within the measured headroom");
+    });
+    check(f::state.gain_elements[1].value==std::array<long,2>{0,0},
+        "capture exit did not restore the acquisition boost");
 
     configure_boost("analog-input-internal-mic");
     capture(true,true,[&](const auto& format) {

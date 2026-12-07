@@ -836,22 +836,37 @@ the control must report hardware volume support for exclusive capture.
 Shared capture and devices without supported hardware gain use their existing
 input settings. [Windows endpoint volume](https://learn.microsoft.com/en-us/windows/win32/coreaudio/endpoint-volume-controls).
 
-The receiver counts peaks and clipped samples before resampling. Sustained
-high peaks or clipping request attenuation even during acquisition. A quiet
-input alone leaves gain steady. On Linux, when System default resolves to a
+The receiver measures signal energy, peaks and clipping before resampling.
+Mixer percentages describe the device's control position. The controller
+uses calibrated dB and PCM headroom. A heavily attenuated input can move
+toward the provider's nominal capture unity before any signal arrives.
+Before lock, a weak, sustained signal can also raise gain. Structure in
+the PCM, energy above the observed ambient level and a settled response
+to a known gain change help distinguish weak input from converter noise.
+Gain increases leave headroom and pause while the receiver fits the
+opening. If clipping protection has already run before lock, several quiet
+observations followed by sustained new input can rearm startup gain. Once
+acquired, a dropout does not restart the startup gain sweep.
+
+Clipping still takes priority. On Linux, when System default resolves to a
 supported external or internal ALSA microphone path, sustained clipping
 first reduces the identified hardware microphone boost. This can prevent
 clipping ahead of the ordinary Capture Volume control. The displayed gain
 combines both calibrated stages. Repeated extreme samples near the expected
 attenuated full-scale level can also expose clipping before Capture Volume,
-even when its attenuation keeps PCM below full scale. Peak headroom and
-ordinary quality trials continue to use Capture Volume. Once coherent QAM or APSK tracking yields
-fresh error measurements on verified signal, the receiver can try a small
-gain change. It allows the input and equalizer to settle and retains the
-trial only when multiple comparable observations improve. New decoder errors,
-lost signal support, or worse EVM can reverse the trial. EVM is a relative
-indicator of combined noise, distortion and tracking error. FSK uses peak
-and clipping protection.
+even when its attenuation keeps PCM below full scale. With confirmed weak
+input before opening fit, a mapped ALSA microphone boost can rise one step
+when Capture Volume has reached its maximum and the measured peak predicts
+at least 5 dB of remaining PCM headroom. Normal level adjustments and
+quality trials use Capture Volume. Once coherent
+QAM or APSK tracking yields fresh error measurements on verified signal,
+the receiver can try one adjacent hardware step. It bounds the step to
+0.75 dB, or 0.40 dB for dense cable waveforms whose amplitude tracking
+range is narrower. If the device has a coarser control, it holds that
+gain during the trial. The receiver waits for settling, compares multiple
+fresh EVM samples at comparable input levels, and reverses a trial when
+error rises, signal support is lost, or the improvement is too small.
+FSK uses the startup level and clipping controls.
 
 Each automatic gain adjustment sets both hardware input channels to the same
 attainable level, including when the modem uses Left mono. A mono input with
@@ -863,7 +878,8 @@ reports the first and last observed gain and the number of adjustments. A
 gain change invalidates the fixed-gain loopback SNR estimate.
 [Live loopback validation](validation.md#fast-exclusive-live-loopback-gain) ·
 [Paired gain validation](validation.md#fast-exclusive-paired-microphone-gain) ·
-[Audio cable overload validation](validation.md#fast-exclusive-cable-upstream-overload).
+[Audio cable overload validation](validation.md#fast-exclusive-cable-upstream-overload) ·
+[Weak-start gain validation](validation.md#fast-exclusive-weak-start-and-fine-gain).
 
 Transmit power, path loss, and receiver noise density (or Off) remain Simulation
 link-budget controls. They are separate from the Console receiver declarations.

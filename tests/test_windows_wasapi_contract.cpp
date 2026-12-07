@@ -232,10 +232,52 @@ void check_capture_gain() {
     check(volume.channels==std::array{10.f,7.f},"mono hardware restores its sole input");
 }
 
+void check_fine_capture_gain() {
+    using datapump::audio::detail::WasapiCaptureGain;
+    const datapump::audio::detail::wasapi::ComApartment capture_apartment;
+    volume.channel_count=2;
+    volume.master=10.f;
+    volume.channels={7.f,5.5f};
+    const auto writes=volume.writes;
+    const auto channel_writes=volume.channel_writes;
+    auto gain=WasapiCaptureGain::acquire(&endpoint);
+    check(gain&&gain->capture_unity_gain_db()==0.,"fine gain exposes calibrated unity");
+    check(gain->step_fine_gain_db(1,.5)==7.&&volume.writes==writes,
+        "fine gain refuses a step that would move the other channel beyond its cap");
+    gain->close();
+
+    volume.channels={7.f,7.f};
+    gain=WasapiCaptureGain::acquire(&endpoint);
+    check(gain&&gain->step_fine_gain_db(1,.49)==7.&&volume.writes==writes,
+        "fine gain refuses a hardware increment above the requested cap");
+    check(gain->step_fine_gain_db(1,.5)==7.5&&volume.channels==std::array{7.5f,7.5f},
+        "fine gain advances both channels by their adjacent calibrated step");
+    check(gain->step_fine_gain_db(-1,.5)==7.&&volume.channels==std::array{7.f,7.f},
+        "fine gain reverses a trial step on both channels");
+    check(gain->step_fine_gain_db(-1,.5)==6.5&&volume.writes-writes==6&&
+        volume.channel_writes-channel_writes==6,"fine gain writes only the two channel levels per step");
+    gain->close();
+    check(volume.channels==std::array{7.f,7.f}&&!gain->gain_db(),
+        "close restores both input levels and revokes the fine gain lease");
+
+    volume.master=10.f;
+    gain=WasapiCaptureGain::acquire(&endpoint);
+    const auto rollback_writes=volume.writes;
+    const auto rollback_channel_writes=volume.channel_writes;
+    volume.failed_channel=1;
+    check(gain&&!gain->step_fine_gain_db(1,.5)&&!gain->gain_db(),
+        "a failed second fine write relinquishes the gain lease");
+    gain->close();
+    check(volume.channels==std::array{7.f,7.f}&&volume.writes-rollback_writes==2&&
+        volume.channel_writes-rollback_channel_writes==2,
+        "fine rollback restores the first channel without a master write");
+}
+
 int main() {
     try {
         check_pcm_and_clock();
         check_capture_gain();
+        check_fine_capture_gain();
         std::puts("Windows WASAPI format, clock and gain contracts passed");
         return 0;
     } catch(const std::exception& e) {

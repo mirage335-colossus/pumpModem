@@ -207,18 +207,27 @@ class AlsaCaptureGain final : public CaptureGain {
     }
     bool owns_current() {return !external_change_&&owns(volume_)&&(!boost_||owns(*boost_));}
     double total_db() const {return (volume_.db+(boost_?boost_->db:0))/100.;}
-    bool adjust(Control& control,double target,bool coarse) {
+    bool adjust(Control& control,double target,int rounding,std::optional<double> maximum_step={}) {
         const auto centidb=std::lround(100.*std::clamp(target,control.minimum_db/100.,control.maximum_db/100.));
         long raw_gain=0,planned_db=0;
-        if(api_.from_db(ctl_,&control.id,centidb,&raw_gain,coarse?-1:0)<0||
+        if(api_.from_db(ctl_,&control.id,centidb,&raw_gain,rounding)<0||
            raw_gain<control.minimum_raw||raw_gain>control.maximum_raw||
            api_.to_db(ctl_,&control.id,raw_gain,&planned_db)<0||
            planned_db<control.minimum_db||planned_db>control.maximum_db)return false;
         Values requested{};
         // The mixer control can be stereo even when the PCM stream is mono.
         std::fill_n(requested.begin(),control.channels,raw_gain);
-        if(requested==control.latest||planned_db>centidb+150||
+        if(requested==control.latest||(!maximum_step&&planned_db>centidb+150)||
            (centidb>=control.db&&planned_db<control.db)||(centidb<=control.db&&planned_db>control.db))return true;
+        if(maximum_step) {
+            if((planned_db-control.db)*rounding<=0)return true;
+            for(unsigned channel=0;channel<control.channels;++channel) {
+                long channel_db=0;
+                if(api_.to_db(ctl_,&control.id,control.latest[channel],&channel_db)<0||
+                   channel_db<control.minimum_db||channel_db>control.maximum_db||
+                   std::abs(planned_db-channel_db)/100.>*maximum_step)return true;
+            }
+        }
         const auto previous=control.latest;
         const bool written=write(control,requested);
         const auto actual=read(control);
@@ -234,9 +243,9 @@ class AlsaCaptureGain final : public CaptureGain {
         control.db=planned_db;
         return true;
     }
-    std::optional<double> set_gain(double target,bool clipping) {
+    std::optional<double> set_gain(double target,bool clipping,std::optional<double> acquisition_limit={}) {
         const std::lock_guard lock(mutex_);
-        if(!tuning_||!std::isfinite(target))return {};
+        if(!tuning_||!std::isfinite(target)||(acquisition_limit&&!std::isfinite(*acquisition_limit)))return {};
         const ElementLock volume_lock{*this,&volume_.id};
         if(!volume_lock.locked)return {};
         const ElementLock boost_lock{*this,boost_?&boost_->id:nullptr};
@@ -245,10 +254,16 @@ class AlsaCaptureGain final : public CaptureGain {
             // Attenuation at Capture Volume may only scale an already-clipped
             // signal. Round toward less gain at the verified upstream stage.
             const auto before=boost_->db;
-            if(!adjust(*boost_,target-volume_.db/100.,true))return {};
+            if(!adjust(*boost_,target-volume_.db/100.,-1))return {};
             if(boost_->db!=before)return total_db();
         }
-        if(!adjust(volume_,target-(boost_?boost_->db/100.:0.),false))return {};
+        if(!adjust(volume_,target-(boost_?boost_->db/100.:0.),0))return {};
+        if(acquisition_limit&&boost_&&volume_.db==volume_.maximum_db&&
+           boost_->db<boost_->maximum_db&&*acquisition_limit>total_db()) {
+            // Keep preamp increases discrete and below the PCM headroom
+            // bound. Do not increase this stage in quiet startup or DATA.
+            if(!adjust(*boost_,(boost_->db+1)/100.,1,*acquisition_limit-total_db()))return {};
+        }
         return total_db();
     }
 
@@ -267,6 +282,28 @@ public:
     }
     std::optional<double> set_gain_db(double target) override {return set_gain(target,false);}
     std::optional<double> reduce_overload_db(double target) override {return set_gain(target,true);}
+    std::optional<double> raise_acquisition_gain_db(double target,double limit) override {
+        return set_gain(target,false,limit);
+    }
+    std::optional<double> capture_unity_gain_db() override {
+        const std::lock_guard lock(mutex_);
+        if(!tuning_)return {};
+        const auto unity=std::clamp(0L,volume_.minimum_db,volume_.maximum_db);
+        return (unity+(boost_?boost_->db:0))/100.;
+    }
+    std::optional<double> step_fine_gain_db(int direction,double maximum_step_db) override {
+        const std::lock_guard lock(mutex_);
+        if(!tuning_||(direction!=1&&direction!=-1)||!std::isfinite(maximum_step_db)||maximum_step_db<=0)
+            return {};
+        const ElementLock volume_lock{*this,&volume_.id};
+        if(!volume_lock.locked)return {};
+        const ElementLock boost_lock{*this,boost_?&boost_->id:nullptr};
+        if(!boost_lock.locked||!owns_current())return {};
+        // ALSA's TLV dB conversion can round one centi-dB beyond the
+        // current value to the next distinguishable setting on this control.
+        if(!adjust(volume_,(volume_.db+direction)/100.,direction,maximum_step_db))return {};
+        return total_db();
+    }
     std::optional<double> attenuated_clip_level() override {
         const std::lock_guard lock(mutex_);
         if(!tuning_||!boost_||boost_->db<=boost_->minimum_db||volume_.db>=0)return {};

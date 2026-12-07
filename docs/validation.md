@@ -2972,6 +2972,69 @@ preset calculations or the ciphertext waveform.
 [Expected menu inventory and test scope](../local-evidence/exclusive-dense-expected-sweep/README.md) ·
 [Model results](../local-evidence/exclusive-dense-expected-sweep/model/results.tsv).
 
+## Fast Exclusive weak start and fine gain
+
+Three native Session fixtures cover weak input already present at capture,
+weak input following uncorrelated converter noise, and nominal capture-unity
+recovery while waiting. The uncalibrated cases rose from −15 to −3 dB
+before lock. With calibrated unity, the old controller did not move
+before the signal and the corrected controller rose to 0 dB. All three
+corrected cases received the exact authenticated payload, observed
+physical completion, and restored the starting gain. A deterministic
+control test covers rearming after an overload, settling, and a later
+weak opening. A dropout after acquisition cannot rearm startup.
+[Calibrated baseline](../local-evidence/exclusive-gain-weak-fixture/calibrated-baseline.log) ·
+[Native Session fixtures](../local-evidence/exclusive-gain-weak-fixture/final.log).
+
+The physical comparison used Linux System default Exclusive on the ALC257
+cable, Left mono, Audio cable Generous 50 dB, and a private loopback key.
+Both controls were preset on both channels and read back after the receiver
+released them. At 8% playback amplitude, Capture Volume raw 1/63 (about 2%
+on that hardware control, −16.5 dB) and 0 dB Mic Boost gave the old controller
+too little input to acquire. A newer startup controller reached the +30 dB
+Capture Volume ceiling and still missed. A matched fixed comparison failed
+with +30 dB alone and passed with +10 dB additional Mic Boost. That
+finite controlled comparison supports a bounded pre-lock boost increase
+after Capture Volume is exhausted when the observed peak safely allows it.
+At 4% playback amplitude, fixed +40 dB input did acquire but had 16 failed
+LDPC frames and did not recover the payload. The experiment deliberately
+reduced transmit amplitude to expose the capture sensitivity limit.
+[Weak-start controls](../local-evidence/fast-exclusive-gain-finesse/compare.tsv) ·
+[Fixed-gain threshold](../local-evidence/fast-exclusive-gain-finesse/threshold.tsv) ·
+[4% comparison](../local-evidence/fast-exclusive-gain-finesse/weak-explicit.tsv).
+
+The corrected 8% run started at −16.5 dB, reached +30 dB after 2.20 s,
+and selected the +10 dB upstream step by 2.70 s. It acquired at 29.14 s
+and recovered exact authenticated `fox` with a physical terminal and zero
+failed LDPC frames. At normal transmit level, a middle start at raw 31/63
+and no boost recovered the exact authenticated 1 MiB file with physical
+completion and zero failed LDPC frames. The full-gain start initially clipped
+at 60 dB combined gain. The controller reduced it to 21 dB by 2.30 s and
+received the exact authenticated text with physical completion and zero
+failed LDPC frames. Both controls returned to each fixture's paired starting
+values when capture closed. The post-sweep hardware readback was 63/63
+Capture Volume and 3/3 Mic Boost, the original settings.
+[Weak input timeline](../local-evidence/fast-exclusive-gain-finesse/verified-wire-1-0-.08-text.log) ·
+[Physical comparison summary](../local-evidence/fast-exclusive-gain-finesse/verified.tsv).
+
+Fine coherent trials compare multiple fresh EVM observations at comparable
+levels and use only an adjacent calibrated step. The limit is 0.40 dB for
+dense cable timing and amplitude tracking, or 0.75 dB elsewhere. Paired
+ALSA and WASAPI control fixtures check the step limits, reversal, restoration,
+and the effect of unequal initial channels. The Windows SDK build and
+scripted endpoint fixture passed under Wine with host audio disabled.
+Physical Windows gain and Windows device-driver behavior were outside this
+measurement. FSK uses the shared startup and overload controls.
+[Eleven focused native tests](../local-evidence/fast-exclusive-gain-finesse/ctest-verified.log) ·
+[Windows build and endpoint contract](../local-evidence/fast-exclusive-gain-servo/windows.md).
+
+All 11 selectable Audio cable Expected rows, including Manual, passed native
+modeled reception and the −30 dB row remained unavailable. The two Acoustic
+Worst 10 dB profiles, SSB HF Best 20 dB, and FM HF Best 0 dB also passed.
+All tested waveform identities and audio durations matched their previous
+run. These checks cover waveform, payload and completion in the channel model.
+[Modeled Expected results and scope](../local-evidence/fast-exclusive-gain-finesse/model/README.md).
+
 ## Audio cable Generous 60 dB
 
 Audio cable now offers **Auto: Generous -00%bw 60dB SNR 17.45kHz bw**.

@@ -404,7 +404,8 @@ struct Session::Impl {
                         auto prepared_queue=std::make_shared<detail::ReceivePcmQueue>(detail::receive_pcm_capacity(input_profile));
                         auto prepared_gain=s.exclusive&&!format.capture_gain.expired()?
                             std::make_unique<detail::CaptureGainFeedback>(format.capture_gain,format.logical_rate,
-                                s.profile.modulation==ModulationFamily::qam):nullptr;
+                                s.profile.modulation==ModulationFamily::qam,
+                                detail::uses_dense_cable_qam(s.profile)?.40:.75):nullptr;
                         capture_callback_may_block.store(format.capture_callback_may_block,std::memory_order_release);
                         {
                             std::lock_guard lock(setup_mutex);
@@ -681,7 +682,7 @@ struct Session::Impl {
                 std::move(native_input),s.mark_tape?std::nullopt:std::optional{epoch}));
             if(s.exclusive&&!format.capture_gain.expired())
                 capture_gain=std::make_unique<detail::CaptureGainFeedback>(format.capture_gain,format.logical_rate,
-                    s.profile.modulation==ModulationFamily::qam);
+                    s.profile.modulation==ModulationFamily::qam,detail::uses_dense_cable_qam(s.profile)?.40:.75);
             telemetry=std::move(prepared_telemetry);
             capture_display=std::move(prepared_display);
             receiver=std::move(prepared_receiver);

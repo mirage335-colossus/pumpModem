@@ -23,12 +23,18 @@ class CaptureGainFeedback {
             else if(candidate==level)count+=hits;
         }
     };
+    struct Energy {
+        double sum=0.,squares=0.,lag1=0.,lag2=0.;
+    };
 public:
-    CaptureGainFeedback(std::weak_ptr<audio::CaptureGain> control,std::uint32_t rate,bool coherent)
-        :control_(std::move(control)),rate_(rate),coherent_(coherent) {}
+    CaptureGainFeedback(std::weak_ptr<audio::CaptureGain> control,std::uint32_t rate,bool coherent,
+                        double fine_limit_db=.75)
+        :control_(std::move(control)),rate_(rate),coherent_(coherent),fine_limit_db_(fine_limit_db) {}
 
     void record_input(std::span<const float> samples) {
         CaptureGainObservation block;
+        Energy energy;
+        double previous=0.,previous2=0.;
         std::array<RepeatedPeak,2> rails{};
         for(float sample:samples) {
             const auto level=std::abs(sample);
@@ -38,12 +44,23 @@ public:
             block.clipped_samples+=level>=.998F;
             block.peak=std::max(block.peak,static_cast<double>(level));
             rails[sample<0].include(level);
+            const double x=sample;
+            energy.sum+=x;
+            energy.squares+=x*x;
+            energy.lag1+=x*previous;
+            energy.lag2+=x*previous2;
+            previous2=previous;
+            previous=x;
         }
         std::lock_guard guard(mutex_);
         input_.samples+=block.samples;
         input_.near_peak_samples+=block.near_peak_samples;
         input_.clipped_samples+=block.clipped_samples;
         input_.peak=std::max(input_.peak,block.peak);
+        energy_.sum+=energy.sum;
+        energy_.squares+=energy.squares;
+        energy_.lag1+=energy.lag1;
+        energy_.lag2+=energy.lag2;
         for(std::size_t i=0;i<rails.size();++i)rails_[i].include(rails[i].level,rails[i].count);
     }
 
@@ -55,6 +72,8 @@ public:
     void record_receiver(std::size_t count,const ModemProgress& dsp,const DecodeSnapshot& coding) {
         std::lock_guard guard(mutex_);
         processed_+=count;
+        acquired_=acquired_||dsp.acquired;
+        fitting_opening_=dsp.opening.stage!=OpeningStage::searching;
         if(dsp.last_present_signal&&dsp.last_present_signal->past_last>support_.past_last) {
             // Some receivers extend a contiguous range instead of emitting
             // a new one for each group. Only the new support belongs here.
@@ -76,10 +95,14 @@ public:
             const auto before=control->gain_db();
             if(!before||!std::isfinite(*before)) {released_=true;return {};}
             if(!initial_db_)initial_db_=before;
-            const auto observation=take(control->attenuated_clip_level());
+            auto observation=take(control->attenuated_clip_level());
+            if(!observation.acquired)observation.unity_db=control->capture_unity_gain_db();
             if(const auto target=policy_.observe(observation,*before)) {
-                const auto after=policy_.reducing_clipping()?
-                    control->reduce_overload_db(*target):control->set_gain_db(*target);
+                auto after=std::optional<double>{};
+                if(policy_.reducing_clipping())after=control->reduce_overload_db(*target);
+                else if(policy_.fine_adjustment())after=control->step_fine_gain_db(*target>*before?1:-1,fine_limit_db_);
+                else if(const auto limit=policy_.acquisition_limit_db())after=control->raise_acquisition_gain_db(*target,*limit);
+                else after=control->set_gain_db(*target);
                 if(!after||!std::isfinite(*after)) {released_=true;return {};}
                 policy_.applied(*before,*after);
                 if(*after!=*before) {
@@ -89,6 +112,7 @@ public:
                     // Receiver data keep their original physical coordinates.
                     settle_until_=queued_+rate_/4;
                     input_={};
+                    energy_={};
                     rails_={};
                 }
                 return after;
@@ -109,6 +133,17 @@ private:
         std::lock_guard guard(mutex_);
         auto value=input_;
         input_={};
+        if(value.samples) {
+            const auto dc=energy_.sum*energy_.sum/value.samples;
+            const auto variance=energy_.squares-dc;
+            if(variance>0.) {
+                value.rms=std::sqrt(variance/value.samples);
+                value.lag_correlation=std::max(std::abs(energy_.lag1-dc),std::abs(energy_.lag2-dc))/variance;
+            }
+        }
+        energy_={};
+        value.acquired=acquired_;
+        value.fitting_opening=fitting_opening_;
         if(clip_level&&std::isfinite(*clip_level)&&*clip_level>0.&&*clip_level<1.) {
             // A clip pins the extreme codes. Allow calibration and integer
             // sample scaling error. A larger extremum vetoes the inference.
@@ -151,12 +186,15 @@ private:
     std::weak_ptr<audio::CaptureGain> control_;
     const std::uint32_t rate_;
     const bool coherent_;
+    const double fine_limit_db_;
     bool released_=false;
     std::optional<double> initial_db_;
     std::uint64_t adjustments_=0;
     CaptureGainPolicy policy_;
     execution::Mutex mutex_;
     CaptureGainObservation input_;
+    Energy energy_;
+    bool acquired_=false,fitting_opening_=false;
     std::array<RepeatedPeak,2> rails_{};
     std::uint64_t queued_=0,processed_=0,settle_until_=0,reported_support_=0;
     std::uint64_t evm_revision_=0;

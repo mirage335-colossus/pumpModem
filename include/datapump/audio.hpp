@@ -41,6 +41,15 @@ public:
     // Possible PCM magnitude of an upstream clip after the provider's
     // capture attenuation. Consumers must still verify a clipping rail.
     virtual std::optional<double> attenuated_clip_level() {return {};}
+    // Nominal unity at the ordinary capture volume, on the combined gain
+    // scale if the provider also controls a preceding input stage.
+    virtual std::optional<double> capture_unity_gain_db() {return {};}
+    // A confirmed weak opening can use a mapped input boost if ordinary
+    // capture volume has reached its ceiling. The boost must fit the limit.
+    virtual std::optional<double> raise_acquisition_gain_db(double target,double) {return set_gain_db(target);}
+    // Try the next hardware step without exceeding the receiver's allowed
+    // level change. Unqualified or coarser hardware leaves the gain steady.
+    virtual std::optional<double> step_fine_gain_db(int,double) {return gain_db();}
 };
 // Modem callbacks and supplied/returned PCM use logical_rate. The sound card
 // may run at another supported rate; conversion is automatic and bounded.
