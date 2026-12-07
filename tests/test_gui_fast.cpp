@@ -948,6 +948,22 @@ void fast_suite_controls() {
                     check(log().find(" · "+channels[i].label+" · "+spread.label+" · "+expected_profile.label+"\n")!=
                           std::string::npos,"The suite omitted a radio spread or Expected combination");
     }
+    simulation.select(F::fast_profile,"wire");
+    simulation.select(F::fast_expected_snr,"generous:0");
+    simulation.select(F::fast_sim_link_preset,"speakers-mic");
+    simulation.edit(F::fast_suite_log,{});
+    simulation.activate(C::fast_suite_spreads);
+    wait(simulation,[&] {return log().find("Suite finished")!=std::string::npos;},
+         "Fast speaker and microphone preset simulation suite did not finish");
+    check(count_lines(log(),"Case ")==1&&count_lines(log(),"SKIPPED")==0&&
+          log().find("Link budget: Speakers / mic · 95% output, 32% input")!=std::string::npos&&
+          log().find(" · Transmit power: "+simulation.field(F::fast_sim_tx_power).text+" W · Path loss: "+
+                     simulation.field(F::fast_sim_path_loss).text+" dB · Noise: "+
+                     simulation.field(F::fast_sim_noise).text+" dBm/Hz · Noise spectrum: Speakers and microphone")!=std::string::npos&&
+          log().find("Suite flat noise: cryptographically random · 0 dB over 17450 Hz")!=std::string::npos&&
+          log().find("Channel seed: ")!=std::string::npos&&log().find("Added noise: ")!=std::string::npos&&
+          simulation.field(F::fast_sim_link_preset).selected=="speakers-mic"&&audio_requests==0,
+          "The suite did not exercise the measured room budget with independent Expected SNR noise");
     simulation.close();
 
     // Delay audio ownership to cancel an actual queued loopback without a device.
@@ -1225,29 +1241,38 @@ void fast_simulation_controls() {
     app.edit(control(F::fast_sim_tx_power),"75");
     app.edit(control(F::fast_sim_noise),"-155");
     app.select(noise_spectrum,"audio-cable");
-    app.select(link_preset,"audio-cable");
-    const auto measured=fast::audio_cable_calibration();
-    check(app.field(F::fast_sim_link_preset).selected=="audio-cable"&&
-          app.field(F::fast_sim_noise_spectrum).selected=="audio-cable"&&
-          std::stod(app.field(F::fast_sim_tx_power).text)==measured.transmit_watts&&
-          std::stod(app.field(F::fast_sim_path_loss).text)==measured.path_loss_db&&
-          std::stod(app.field(F::fast_sim_noise).text)==measured.noise_dbm_hz,
-          "The cable preset did not display the measured power, loss, density and spectrum");
+    const auto select_measured_budget=[&](const char* id,const auto& measured) {
+        app.select(link_preset,id);
+        check(app.field(F::fast_sim_link_preset).selected==id&&
+              app.field(F::fast_sim_noise_spectrum).selected==id&&
+              std::stod(app.field(F::fast_sim_tx_power).text)==measured.transmit_watts&&
+              std::stod(app.field(F::fast_sim_path_loss).text)==measured.path_loss_db&&
+              std::stod(app.field(F::fast_sim_noise).text)==measured.noise_dbm_hz,
+              "The measured link preset did not display its power, loss, density and spectrum");
+    };
+    select_measured_budget("audio-cable",fast::audio_cable_calibration());
+    select_measured_budget("speakers-mic",fast::speakers_microphone_calibration());
+    select_measured_budget("audio-cable",fast::audio_cable_calibration());
+    select_measured_budget("speakers-mic",fast::speakers_microphone_calibration());
     for(const auto field:{F::fast_sim_tx_power,F::fast_sim_path_loss,F::fast_sim_noise,F::fast_sim_noise_spectrum})
         check(!app.field(field).enabled&&app.field(field).disabled_text.empty(),
               "The measured settings were editable or their values were hidden");
     app.select(mode,"loopback");
     check(!app.field(F::fast_sim_link_preset).enabled&&!app.field(F::fast_sim_noise_spectrum).enabled&&
-          app.field(F::fast_sim_link_preset).selected=="audio-cable",
+          app.field(F::fast_sim_link_preset).selected=="speakers-mic",
           "Live loopback applied or erased the measured Simulation selection");
     app.select(mode,"simulation");
-    check(app.field(F::fast_sim_link_preset).selected=="audio-cable"&&app.field(F::fast_sim_link_preset).enabled,
+    check(app.field(F::fast_sim_link_preset).selected=="speakers-mic"&&app.field(F::fast_sim_link_preset).enabled,
           "Returning to Simulation lost the measured link preset");
     app.select(link_preset,"manual");
     check(app.field(F::fast_sim_tx_power).text=="75"&&app.field(F::fast_sim_path_loss).text=="180"&&
           app.field(F::fast_sim_noise).text=="-155"&&app.field(F::fast_sim_noise_spectrum).selected=="audio-cable"&&
           app.field(F::fast_sim_noise_spectrum).enabled,
           "Re-selecting Manual did not restore its independent numeric and spectrum settings");
+    app.select(noise_spectrum,"speakers-mic");
+    check(app.field(F::fast_sim_noise_spectrum).selected=="speakers-mic"&&
+          app.field(F::fast_sim_link_preset).selected=="manual"&&app.field(F::fast_sim_tx_power).text=="75",
+          "Selecting the room noise spectrum in Manual replaced the independent link budget");
     app.edit(control(F::fast_sim_tx_power),"40");
     app.edit(control(F::fast_sim_noise),"-174");
     app.select(noise_spectrum,"flat");

@@ -3743,6 +3743,68 @@ coefficients. The compact native receipts support the current
 comparison and can be retired when replaced by a verified rerun.
 Temporary PCM captures and scratch probes were removed after analysis.
 
+## Fast measured speakers and microphone simulation
+
+The Sim / live room preset represents the local System default ALC257
+built-in speakers and internal microphone through shared PipeWire. The
+active ports and both mixer channels were verified at 95% output and
+32% input before and after capture. Calibration used Left mono at 100%
+application transmit gain. The fit used periodic broadband test blocks
+and active digital silence with the audio path open.
+
+The measured 500 Hz–18 kHz gain was −4.21 dB at 48 kHz and −4.17 dB
+at 44.1 kHz. The preset uses 1 equivalent watt and 4.21 dB path loss.
+At 48 kHz the gain averaged −1.01 dB in 500 Hz–8 kHz and −11.54 dB
+in 8–18 kHz. The static 2,048-tap response keeps 42.7 ms of support
+including the early taper, with the buffering latency removed. It is
+normalized over 500 Hz–18 kHz. The 48 kHz fit predicted the held-out
+higher-level broadband block with a 28.6 dB signal-to-residual ratio. At other
+modem rates the simulator converts the measured response to that rate.
+The shared 44.1 kHz conversion filters reproduced the measured gain within
+0.05 dB over 500 Hz–18 kHz and 0.09 dB over 18–19.5 kHz.
+
+Four active-silence windows at 48 and 44.1 kHz informed the colored
+noise model. Its white component is −103.5 dBFS/Hz, displayed as
+−73.50 equivalent dBm/Hz. Continuous driven filters fit the low-frequency
+excess, a recurring component near 754 Hz, and upper-band features. In
+500 Hz–18 kHz the model gave −52.37 dBFS versus −52.87 to −50.85 dBFS
+in the measurement windows. In 8–18 kHz the model gave −58.48 dBFS
+versus −58.56 to −58.29 dBFS. The coefficients represent this room,
+placement and background interval.
+[Calibration receipts](../local-evidence/fast-room-calibration/measurement-summary.md).
+
+Two independent live runs of each Short geometry were held out of the
+fit. Each live run and its modeled counterpart recovered the exact
+authenticated text and verified its physical terminal. Both environments
+had zero failed LDPC frames out of 16 across the four runs. The local
+transmit reference was used after reception to count raw coded-symbol
+sign errors and erasures. It was unavailable to the decoder.
+
+| Short geometry | Physical raw errors | Modeled raw errors | Live time | Simulation time |
+| --- | ---: | ---: | ---: | ---: |
+| Acoustic Worst, Generous 10 dB | 49 / 16,384 | 43 / 16,384 | 11.43–11.44 s | 0.93–0.96 s |
+| None, Tested 22 dB | 5 / 24,576, plus 3 erasures | 4 / 24,576 | 5.28–5.31 s | 0.32–0.34 s |
+
+The displayed unweighted EVM varied substantially with the equalized
+tone estimates in both environments on Tested None. The correction and
+payload results agreed more closely. These checks cover the recorded
+room, route and input levels. The fit represents a stationary impulse
+response and stochastic background, so changing positions, ambient
+interference and nonlinear sound-card or speaker behavior can give
+different results.
+[Matched holdout receipts](../local-evidence/fast-room-holdout/README.md).
+
+The Fast simulation, Fast GUI, shared layout, and GUI contract checks
+passed. The native FLTK test selected the room preset at the minimum
+window size and verified that returning to Manual restores its draft.
+[Native and shared GUI checks](../local-evidence/fast-room-calibration/qualified-ctest.log) ·
+[FLTK check](../local-evidence/fast-room-calibration/gui-fltk.log).
+
+The retained calibration and receiver receipts support the fitted
+coefficients and same-room comparison. They can be retired when replaced
+by a fresh calibration with matched holdouts. Temporary probes and PCM
+were removed after measurement.
+
 ## Fast parallel simulation suites
 
 The native GUI controller ran the FM all-spreads, all-Expected suite

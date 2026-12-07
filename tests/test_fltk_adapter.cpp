@@ -832,6 +832,22 @@ void fast_mode_visibility() {
                 app.application.field(ui::Field::fast_sim_noise_spectrum).selected=="audio-cable"&&
                 !noise_spectrum->active_r(),"The native cable choice did not load and lock its noise spectrum");
         capture_fast_layout(*window,"simulation-cable-preset");
+        const auto* room=std::find_if(link_budget->menu(),link_budget->menu()+link_budget->size(),
+            [](const Fl_Menu_Item& item) {
+                return item.label()&&std::string_view(item.label())=="Speakers / mic · 95% output, 32% input";
+            });
+        require(room!=link_budget->menu()+link_budget->size(),"FLTK omitted the measured speaker and microphone choice");
+        fl_font(link_budget->textfont(),link_budget->textsize());
+        require(fl_width(room->label())<=link_budget->w()-32,
+            "The speaker and microphone choice clips at the native minimum window size");
+        link_budget->picked(room);refresh();
+        require(app.application.field(ui::Field::fast_sim_link_preset).selected=="speakers-mic"&&
+                app.application.field(ui::Field::fast_sim_noise_spectrum).selected=="speakers-mic"&&
+                !noise_spectrum->active_r(),"The native speaker and microphone choice did not load and lock its spectrum");
+        fl_font(noise_spectrum->textfont(),noise_spectrum->textsize());
+        require(noise_spectrum->text(noise_spectrum->value())&&
+                fl_width(noise_spectrum->text(noise_spectrum->value()))<=noise_spectrum->w()-32,
+            "The speaker and microphone noise spectrum clips at the native minimum window size");
         app.application.select(ui::Field::fast_sim_link_preset,"manual");refresh();
         require(noise_spectrum->active_r()&&app.application.field(ui::Field::fast_sim_noise_spectrum).selected=="flat",
             "Returning to Manual did not restore the editable flat spectrum");

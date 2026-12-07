@@ -16,14 +16,17 @@ namespace datapump::fast {
 // Select whether modeled link budget/noise describes a receiver simulation or
 // whether only explicit waveform impairments are included in playback.
 enum class ChannelPurpose { receiver_simulation, live_playback };
-enum class NoiseSpectrum { flat, audio_cable };
-enum class SimulationFrontEnd { ideal, measured_audio_cable };
+enum class NoiseSpectrum { flat, audio_cable, speakers_microphone };
+enum class SimulationFrontEnd { ideal, measured_audio_cable, measured_speakers_microphone };
 
-struct AudioCableCalibration {
+struct AudioLinkCalibration {
     double transmit_watts, path_loss_db, noise_dbm_hz;
 };
+using AudioCableCalibration = AudioLinkCalibration;
 // System default ALC257 headphone-to-microphone loopback at 95% / 19%.
 AudioCableCalibration audio_cable_calibration() noexcept;
+// System default ALC257 speakers and internal microphone at 95% / 32%.
+AudioLinkCalibration speakers_microphone_calibration() noexcept;
 
 struct SimulationSettings {
     double transmit_watts = 40;

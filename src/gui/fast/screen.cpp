@@ -124,7 +124,7 @@ const std::vector<Control>& screen() {
             c.help="Live audio sends the selected modem waveform for communications. Simulation applies the modeled channel in software. Live loopback applies the selected oscillator, spread and fading effects to playback and uses the physical input. It monitors live input between tests.";return c;}(),
         [] {auto c=placed(Kind::choice,Field::fast_sim_link_preset,Command::none,"Link budget",Slot::none);
             c.page=Page::fast_simulation;c.row=0;c.stretch=2;c.purpose=ControlPurpose::setup;
-            c.help="Simulation only. Select the measured headphones-to-microphone cable setup, or use Manual to edit power, path loss, noise density, and noise spectrum. The measured setup uses normalized equivalent power.";return c;}(),
+            c.help="Simulation only. Select a measured cable or speaker-to-microphone setup, or use Manual to edit power, path loss, noise density, and noise spectrum. Measured setups use normalized equivalent power.";return c;}(),
         [] {auto c=placed(Kind::text,Field::fast_sim_tx_power,Command::none,"Transmit power (W)",Slot::none);
             c.page=Page::fast_simulation;c.row=1;c.stretch=1;c.purpose=ControlPurpose::planning;
             c.help="Simulation only. Average transmit power assumed in the modeled receive link budget.";return c;}(),

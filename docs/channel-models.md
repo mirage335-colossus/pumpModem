@@ -57,6 +57,26 @@ The channel's selected spread and oscillator effects still apply.
 The calibration describes this cable and shared sound-card route at
 those settings. [Physical and modeled comparisons](validation.md#fast-measured-audio-cable-simulation).
 
+### Measured speakers and microphone budget
+
+In **Sim / live → Simulation**, choose **Speakers / mic · 95% output, 32%
+input** from **Link budget**. The preset represents the measured System
+default ALC257 built-in speakers and internal microphone in a room, with
+Left mono and 100% application TX gain. The preset populates power, loss,
+noise density, and spectrum. **Manual** restores the previous custom budget
+and allows selecting the **Speakers and microphone** noise shape by itself.
+
+Power and loss use the same equivalent PCM units as the cable model. The
+room model uses a measured finite impulse response, including the speaker
+and microphone response and stationary reflections. The simulator applies
+it after the selected oscillator, Doppler/delay and selective-AM effects,
+matching their order in Live loopback. It preserves the measured filter
+tail. Converter buffering latency is removed from the response. Changing
+the preset never changes device mixer settings. The noise floor is anchored
+in capture PCM and produced from fresh cryptographic noise independently
+of the room response and **Add Expected SNR noise**.
+[Physical and modeled comparisons](validation.md#fast-measured-speakers-and-microphone-simulation).
+
 The Fast test suite can enable **Add Expected SNR noise** for Simulation or
 Live loopback. The setting starts off. Manual has no named SNR and receives
 no added test noise. Each enabled case uses fresh cryptographic white noise
@@ -66,7 +86,7 @@ channel's reference bandwidth. The variance across the real PCM Nyquist
 band is the in-band variance multiplied by the Nyquist bandwidth divided by
 the reference bandwidth. The named SNR enters this formula before the
 Generous profile's allowances. These settings leave the ordinary simulation
-link budget independent. With the measured cable budget, this additional
+link budget independent. With a measured audio budget, this additional
 white noise is scaled to nominal received signal power and added at
 the software receiver. The calibrated floor and the added test noise
 use independent randomness.

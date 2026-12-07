@@ -444,6 +444,29 @@ void expected_test_noise() {
     require(rejected,"Fast Expected test noise accepted a nonfinite named SNR");
 }
 
+double low_to_high_noise_power(std::span<const float> samples) {
+    // Both calibrated 48 kHz routes have low-frequency excess. Reject
+    // drift far below the modem band with short, tapered projections.
+    constexpr std::size_t width = 480;
+    constexpr std::array bins{6, 8, 10, 60, 72, 90};
+    std::array<double,2> power{};
+    for (std::size_t band = 0; band < bins.size(); ++band) {
+        std::array<std::complex<double>,width> basis;
+        for (std::size_t i = 0; i < width; ++i) {
+            const double phase = 2 * std::numbers::pi * static_cast<double>(i) / width;
+            basis[i] = std::polar(.5 - .5 * std::cos(phase), phase * bins[band]);
+        }
+        for (std::size_t position = 0; position + width <= samples.size(); position += width) {
+            const auto aperture = samples.subspan(position,width);
+            std::complex<double> projection{};
+            for (std::size_t i = 0; i < width; ++i)
+                projection += static_cast<double>(aperture[i]) * basis[i];
+            power[band / 3] += std::norm(projection);
+        }
+    }
+    return power[0] / power[1];
+}
+
 void audio_cable_calibration_contract() {
     const auto p = profile(Channel::wire);
     const auto calibration = audio_cable_calibration();
@@ -540,32 +563,10 @@ void audio_cable_calibration_contract() {
     auto flat = cable;
     flat.noise_spectrum = NoiseSpectrum::flat;
     const auto [flat_noise, flat_report] = reference(p, flat, 701, 230400);
-    const auto band_ratio = [&](std::span<const float> samples) {
-        // Compare the measured low-frequency excess within the modem's
-        // passband, with a tapered window to reject slower DC wander.
-        constexpr std::size_t width = 480;
-        constexpr std::array frequencies{600., 800., 1000., 6000., 7200., 9000.};
-        samples = samples.last(230400);
-        std::array<double,2> power{};
-        for (std::size_t band = 0; band < frequencies.size(); ++band) {
-            std::array<std::complex<double>,width> basis;
-            for (std::size_t i = 0; i < width; ++i) {
-                const double phase = 2 * std::numbers::pi * static_cast<double>(i) / width;
-                basis[i] = std::polar(.5 - .5 * std::cos(phase), phase * frequencies[band] * width / p.sample_rate);
-            }
-            for (std::size_t position = 0; position < samples.size(); position += width) {
-                const auto aperture = samples.subspan(position,width);
-                std::complex<double> projection{};
-                for (std::size_t i = 0; i < width; ++i)
-                    projection += static_cast<double>(aperture[i]) * basis[i];
-                power[band / 3] += std::norm(projection);
-            }
-        }
-        return power[0] / power[1];
-    };
     const auto flat_density = std::pow(10., (calibration.noise_dbm_hz - 30.) / 10.);
     require(std::abs(flat_report.noise_variance / (flat_density * p.sample_rate / 2.) - 1.) < 1e-12 &&
-            std::abs(band_ratio(flat_noise) - 1.) < .17 && band_ratio(noise) > 1.3,
+            std::abs(low_to_high_noise_power(std::span(flat_noise).last(230400)) - 1.) < .17 &&
+            low_to_high_noise_power(std::span(noise).last(230400)) > 1.3,
             "Cable noise shaping was absent or changed the flat PCM noise reference");
 
     auto expected = cable;
@@ -582,6 +583,131 @@ void audio_cable_calibration_contract() {
             std::abs(10 * std::log10(received_nominal / expected_in_band) - *expected.expected_noise_snr_db) < 1e-10 &&
             std::abs(mixed_power / (mixed_report.noise_variance + mixed_report.expected_noise_variance) - 1.) < .25,
             "Expected SNR did not remain a separate additive noise at the calibrated receive level");
+}
+
+void speakers_microphone_calibration_contract() {
+    const auto p = profile(Channel::acoustic_short);
+    const auto calibration = speakers_microphone_calibration();
+    SimulationSettings room;
+    room.seed = 11884;
+    room.transmit_watts = calibration.transmit_watts;
+    room.path_loss_db = calibration.path_loss_db;
+    room.noise_dbm_hz = calibration.noise_dbm_hz;
+    room.front_end = SimulationFrontEnd::measured_speakers_microphone;
+    room.noise_spectrum = NoiseSpectrum::speakers_microphone;
+    const double gain = std::sqrt(room.transmit_watts) * std::pow(10., -room.path_loss_db / 20.);
+
+    auto clean = room;
+    clean.noise_dbm_hz.reset();
+    auto attenuated = clean;
+    attenuated.transmit_watts /= 4.;
+    constexpr std::size_t source_samples = 3067;
+    constexpr std::size_t data_end = 1231;
+    double duration_48k = 0;
+    for (const auto rate : {48000U, 44100U}) {
+        // The single-carrier profile also admits the 44.1 kHz frontend path.
+        auto test_profile = rate == 48000 ? p : profile(Channel::wire);
+        test_profile.sample_rate = rate;
+        const auto source = [&] { return tone(source_samples, rate, 1200., .125); };
+        SimulationChannel whole(test_profile, clean, source(), ChannelPurpose::receiver_simulation, data_end);
+        SimulationChannel split(test_profile, clean, source(), ChannelPurpose::receiver_simulation, data_end);
+        SimulationChannel lower(test_profile, attenuated, source());
+        std::array<float, 251> prefix{};
+        require(split.read(prefix) == prefix.size() && !split.report().data_end_sample &&
+                !split.report().earliest_data_end_sample && !split.report().quiet_start_sample,
+                "Room channel published a DATA or quiet endpoint before observing it");
+        const auto signal = collect(whole, 4096);
+        auto divided = collect(split, 317);
+        divided.insert(divided.begin(), prefix.begin(), prefix.end());
+        const auto quieter = collect(lower, 1024);
+        const auto& report = whole.report();
+        require(report.front_end == room.front_end && report.noise_spectrum == room.noise_spectrum &&
+                std::abs(report.signal_gain / gain - 1.) < 1e-12 && report.noise_variance == 0. &&
+                std::abs(report.received_power_dbm - (30. + 10. * std::log10(gain * gain * report.nominal_signal_power))) < 1e-10,
+                "Room receiver did not use its calibrated PCM link budget and Noise Off");
+        require(report.propagation_tail_samples > 0 && report.earliest_data_end_sample == data_end &&
+                report.data_end_sample == data_end + report.propagation_tail_samples &&
+                report.quiet_start_sample == source_samples + report.propagation_tail_samples &&
+                signal.size() == *report.quiet_start_sample + end_silence_samples(test_profile) &&
+                report.quiet_start_sample == split.report().quiet_start_sample &&
+                report.data_end_sample == split.report().data_end_sample &&
+                signal.size() == divided.size() && signal.size() == quieter.size(),
+                "Room convolution lost bounded DATA support or changed the sampled quiet schedule");
+        const auto tail = std::span(signal).subspan(source_samples, report.propagation_tail_samples);
+        const auto quiet = std::span(signal).subspan(*report.quiet_start_sample);
+        const double tolerance = 1.e-6 * gain;
+        require(std::ranges::any_of(tail, [&](float sample) { return std::abs(sample) > tolerance; }) &&
+                std::ranges::all_of(quiet, [&](float sample) { return std::abs(sample) < tolerance; }),
+                "Room response omitted the acoustic tail or leaked past the quiet boundary");
+        for (std::size_t i = 0; i < signal.size(); ++i)
+            require(std::abs(signal[i] - divided[i]) < tolerance && std::abs(signal[i] / 2. - quieter[i]) < tolerance,
+                    "Room response changed with PCM block size or ignored transmit power");
+        if (rate == 48000) {
+            duration_48k = static_cast<double>(report.propagation_tail_samples) / rate;
+        } else {
+            // The cable fixture supplies the shared conversion-filter support.
+            // The room adds its rate-scaled acoustic response on top of it.
+            auto conversion = clean;
+            conversion.front_end = SimulationFrontEnd::measured_audio_cable;
+            const SimulationChannel conversion_only(test_profile, conversion, impulse());
+            const auto conversion_tail = conversion_only.report().propagation_tail_samples;
+            require(conversion_tail > 0 && report.propagation_tail_samples > conversion_tail,
+                    "Room frontend omitted the converter or acoustic support at 44.1 kHz");
+            const auto duration = static_cast<double>(report.propagation_tail_samples - conversion_tail) / rate;
+            require(std::abs(duration - duration_48k) < .00025,
+                    "Room impulse support was not scaled for 44.1 kHz audio");
+        }
+    }
+
+    SimulationChannel live_room(p, room, impulse(), ChannelPurpose::live_playback);
+    SimulationChannel live_ideal(p, SimulationSettings{}, impulse(), ChannelPurpose::live_playback);
+    require(collect(live_room, 509) == collect(live_ideal, 1024) &&
+            !live_room.report().link_budget_applied && live_room.report().noise_variance == 0. &&
+            live_room.report().signal_gain == 1., "Room calibration changed Live loopback playback");
+
+    auto flat = room;
+    flat.noise_spectrum = NoiseSpectrum::flat;
+    const SimulationChannel flat_probe(p, flat, impulse());
+    const double flat_variance = .5 * p.sample_rate * std::pow(10., (calibration.noise_dbm_hz - 30.) / 10.);
+    require(std::abs(flat_probe.report().noise_variance / flat_variance - 1.) < 1e-12,
+            "Room noise density was not anchored to absolute receiver PCM");
+
+    constexpr std::size_t aperture = 192000;
+    const auto capture_quiet = [&](const SimulationSettings& settings, std::size_t block) {
+        auto silence = [](std::span<std::complex<float>>) { return std::size_t{0}; };
+        SimulationChannel channel(p, settings, silence);
+        channel.reserve_quiet_observation(aperture);
+        auto samples = collect(channel, block);
+        const auto& report = channel.report();
+        require(report.quiet_start_sample && samples.size() >= *report.quiet_start_sample + aperture,
+                "Room channel lost the sampled quiet observation");
+        return std::pair{std::move(samples), report};
+    };
+    const auto [ambient, ambient_report] = capture_quiet(room, 1024);
+    const auto [repeat, repeat_report] = capture_quiet(room, 701);
+    require(ambient != repeat && ambient_report.quiet_start_sample == repeat_report.quiet_start_sample &&
+            ambient_report.noise_variance > flat_variance && ambient_report.noise_variance == repeat_report.noise_variance &&
+            ambient_report.cn0_db_hz && !ambient_report.expected_noise_snr_db,
+            "Room noise reused its randomness or changed the quiet or Expected noise settings");
+    require(low_to_high_noise_power(std::span(ambient).last(aperture)) > 6.,
+            "Room calibration lost the measured in-band low-frequency noise excess");
+
+    const double bandwidth = expected_snr_reference_band(p.channel).bandwidth_hz();
+    const double nominal_received = ambient_report.nominal_signal_power * gain * gain;
+    const auto mean_square = [](std::span<const float> samples) {
+        const auto observed = samples.last(aperture);
+        return std::inner_product(observed.begin(), observed.end(), observed.begin(), 0.) / observed.size();
+    };
+    auto with_expected = room;
+    const double expected_variance = ambient_report.noise_variance;
+    with_expected.expected_noise_snr_db = 10. * std::log10(nominal_received * .5 * p.sample_rate /
+        (expected_variance * bandwidth));
+    const auto [mixed, mixed_report] = capture_quiet(with_expected, 1024);
+    require(mixed_report.expected_noise_snr_db == with_expected.expected_noise_snr_db &&
+            mixed_report.noise_variance == ambient_report.noise_variance &&
+            std::abs(mixed_report.expected_noise_variance / expected_variance - 1.) < 1e-10 &&
+            std::abs(mean_square(mixed) / (mixed_report.noise_variance + expected_variance) - 1.) < .35,
+            "Room ambient and Expected noise did not add independently at the calibrated receive level");
 }
 
 void continuous_noise_and_oscillators() {
@@ -1024,6 +1150,10 @@ void compact_fading_rejection() {
 } // namespace
 
 int main(int argc,char** argv) try {
+    if(argc==2&&std::string_view(argv[1])=="--speakers-microphone-calibration") {
+        speakers_microphone_calibration_contract();
+        return 0;
+    }
     if(argc==2&&std::string_view(argv[1])=="--audio-cable-calibration") {
         audio_cable_calibration_contract();
         return 0;
@@ -1062,6 +1192,7 @@ int main(int argc,char** argv) try {
     live_playback_excludes_synthetic_link_budget();
     expected_test_noise();
     audio_cable_calibration_contract();
+    speakers_microphone_calibration_contract();
     continuous_noise_and_oscillators();
     measured_clock_and_shift();
     encrypted_session();
