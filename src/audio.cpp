@@ -587,6 +587,7 @@ constexpr int alsa_io_wait_ms=20;
 struct SystemHardware {
     std::optional<std::string> server;
     bool configured_alsa=false;
+    std::string_view capture_boost_control{};
 };
 SystemHardware system_hardware(Alsa& api,bool recording,std::stop_token stop) {
     check_cancelled(stop);
@@ -597,11 +598,21 @@ SystemHardware system_hardware(Alsa& api,bool recording,std::stop_token stop) {
     const char* error=nullptr;
     const auto endpoint=query?query(recording,&error,&result.configured_alsa):nullptr;
     if(error)throw Error(error);
-    if(endpoint)result.server=endpoint;
+    if(endpoint) {
+        result.server=endpoint;
+        if(recording) {
+            using CapturePort=const char*(*)();
+            const auto capture_port=reinterpret_cast<CapturePort>(dlsym(api.library,"datapump_test_pulse_capture_port"));
+            if(const auto port=capture_port?capture_port():nullptr)
+                result.capture_boost_control=detail::pulse_route::capture_boost_control(port);
+        }
+    }
     return result;
 #else
     (void)api;
-    return {detail::local_pulse_hardware(recording,stop),detail::explicit_alsa_raw_defaults()};
+    const auto route=detail::local_pulse_hardware(recording,stop);
+    return {route?std::optional{route->endpoint()}:std::nullopt,detail::explicit_alsa_raw_defaults(),
+        route?route->boost_control:std::string_view{}};
 #endif
 }
 struct Stream {
@@ -609,6 +620,7 @@ struct Stream {
     std::uint32_t hardware_rate=0;
     unsigned channels=1;
     std::string endpoint;
+    std::string_view capture_boost_control;
     Stream(Alsa& a,const std::string& device,int direction,std::uint32_t rate,std::stop_token stop,bool nonblocking=false,const Options* options=nullptr):api(a) {
         // A throwing constructor has no Stream destructor. Keep the in-flight
         // handle guarded until configuration and cancellation checks complete.
@@ -674,8 +686,11 @@ struct Stream {
         };
         if(requested=="default"&&options&&options->exclusive) {
             const auto purpose=direction?"input":"output";
-            const auto [server,configured_alsa]=system_hardware(api,direction!=0,stop);
-            if(server?try_device(*server,true):try_device("hw")) {cleanup.committed=true;return;}
+            const auto [server,configured_alsa,boost_control]=system_hardware(api,direction!=0,stop);
+            if(server?try_device(*server,true):try_device("hw")) {
+                capture_boost_control=boost_control;
+                cleanup.committed=true;return;
+            }
             if(!server&&!configured_alsa&&(open_error==-ENOENT||open_error==-ENODEV||open_error==-ENXIO)) {
                 const auto sole=detail::sole_alsa_hardware(api.library,direction!=0,stop);
                 if(sole&&try_device(*sole)) {cleanup.committed=true;return;}
@@ -1574,7 +1589,7 @@ static void capture_device(std::uint32_t rate,const std::string& device,const Ca
 #ifdef DATAPUMP_ALSA_CAPTURE_GAIN_AVAILABLE
     detail::AlsaCaptureGainOwner gain;
     if(on_format&&options&&options->exclusive&&options->request_capture_gain) {
-        gain.gain=detail::AlsaCaptureGain::acquire(api.library,stream.pcm);
+        gain.gain=detail::AlsaCaptureGain::acquire(api.library,stream.pcm,stream.capture_boost_control);
         capture_gain=gain.gain;
     }
 #endif

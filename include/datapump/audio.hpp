@@ -35,6 +35,12 @@ public:
     virtual ~CaptureGain()=default;
     virtual std::optional<double> gain_db()=0;
     virtual std::optional<double> set_gain_db(double target)=0;
+    // Clipping can precede the ordinary volume control. Providers with a
+    // verified input boost stage can use it to reduce this overload.
+    virtual std::optional<double> reduce_overload_db(double target) {return set_gain_db(target);}
+    // Possible PCM magnitude of an upstream clip after the provider's
+    // capture attenuation. Consumers must still verify a clipping rail.
+    virtual std::optional<double> attenuated_clip_level() {return {};}
 };
 // Modem callbacks and supplied/returned PCM use logical_rate. The sound card
 // may run at another supported rate; conversion is automatic and bounded.

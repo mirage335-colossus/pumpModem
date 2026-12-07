@@ -2910,6 +2910,68 @@ microphone behavior remains unverified.
 [Windows gain contract](../local-evidence/fast-exclusive-stereo-gain/windows.md) ·
 [Windows per-channel volume API](https://learn.microsoft.com/en-us/windows/win32/api/endpointvolume/nf-endpointvolume-iaudioendpointvolume-setchannelvolumelevel).
 
+## Fast Exclusive cable upstream overload
+
+The reported Audio cable Generous 50 dB failure reproduced on the ALC257
+System default with Left mono, 100% TX and crystal declarations. The
+original receiver applied six Capture Volume steps from 30 to −3 dB by
+3.10 s. The waveform still peaked at about 0.707 full scale through the
+opening, consistent with attenuating a saturated upstream signal by 3 dB.
+The receiver never acquired training. The external microphone boost was
+also at 30 dB. Temporarily setting that separate stage to 0 dB gave the
+same preset and modeled crystal realization unclipped training, exact
+`fox`, a verified terminal, and zero failed LDPC frames. The test restored
+the original boost afterward.
+[Original failure](../local-evidence/fast-exclusive-dense-cable/baseline-high-50.log) ·
+[Independent boost control](../local-evidence/fast-exclusive-dense-cable/baseline-zero-boost-50.log).
+
+The corrected Linux capture lease uses the selected local PulseAudio or
+PipeWire ALSA microphone path to qualify the upstream boost control. Under
+clipping it reduced that stage in calibrated steps and then reduced Capture
+Volume. On the same physical 50 dB loopback it reduced combined gain from
+60 to 22.5 dB before training, acquired at about 29.16 s, received exact
+`fox`, and verified the terminal with zero failed LDPC frames. Both original
+paired mixer settings were restored. The public zero-key fixture checks
+exact source and physical completion.
+[Corrected 50 dB loopback](../local-evidence/fast-exclusive-dense-cable/fixed-high-50.log) ·
+[Native audio and gain checks](../local-evidence/fast-exclusive-dense-cable/ctest-final.log).
+
+All ten selectable automatic Audio cable Expected rows recovered the same
+three-byte source and physically completed on that Linux cable route. Each
+case started at the normal, high hardware gain and restored both controls
+when capture closed. The dense Tested row recovered the source with three
+failed LDPC frames. The other nine rows reported zero. These are single
+receipts per setting, including the slow −20 dB case.
+[Physical Expected results](../local-evidence/fast-exclusive-dense-cable/physical.tsv) ·
+[Gain and acquisition times](../local-evidence/fast-exclusive-dense-cable/physical-timing.tsv).
+
+With Mic Boost at +30 dB and Capture Volume already at −6 dB, the original
+boost-first detector and a first two-sided rail detector both missed the
+opening. The captured negative rail repeated at −0.5 full scale while the
+positive crest varied below it. The final detector considers the rail
+predicted by the calibrated attenuation. It requires more repeated codes
+for a one-sided rail, requires signal on the opposite polarity, and rejects
+peaks above the predicted clipping level. The matched run reduced combined
+input gain from 24 to 14 dB at about 1.00 s, acquired at 29.13 s and recovered
+`fox` with physical completion and zero failed LDPC frames. It restored
+both controls. A separate high-start 50 dB private loopback recovered an
+exact authenticated 1 MiB file with physical completion and zero failed
+LDPC frames. The gain adjustments for that transfer finished before training.
+[Low-gain comparison and private-file result](../local-evidence/fast-exclusive-dense-cable/low-start.tsv) ·
+[Measured signed extrema](../local-evidence/fast-exclusive-dense-cable/scaled-extrema.log) ·
+[Corrected low-gain loopback](../local-evidence/fast-exclusive-dense-cable/low-start-final.log).
+
+The fresh modeled matrix on the gain patch's base recovered exact
+authenticated sources with physical completion for all eleven selectable
+Audio cable Expected menu rows. The −30 dB row remained disabled by service
+admission. Their waveform identities matched the preceding matrix. Four
+cross-channel controls also passed, covering Acoustic Worst at 10 dB for
+both acoustic profiles, SSB HF Best at 20 dB and FM HF Best at 0 dB. This
+mixer repair uses the common Fast receive/loopback path and does not change
+preset calculations or the ciphertext waveform.
+[Expected menu inventory and test scope](../local-evidence/exclusive-dense-expected-sweep/README.md) ·
+[Model results](../local-evidence/exclusive-dense-expected-sweep/model/results.tsv).
+
 ## Audio cable Generous 60 dB
 
 Audio cable now offers **Auto: Generous -00%bw 60dB SNR 17.45kHz bw**.

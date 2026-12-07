@@ -16,12 +16,13 @@ struct GainElement {
     std::array<long,2> value{12,8};
     bool has_db=true;
     unsigned channels=2;
+    long raw_max=31,minimum_db=-1800,step_db=150;
 };
 struct State {
     std::vector<Hint> hints;
     std::vector<HardwareEndpoint> hardware_endpoints;
     std::vector<std::pair<int,int>> hardware_control_errors;
-    std::optional<std::string> pulse_default_capture,pulse_default_playback;
+    std::optional<std::string> pulse_default_capture,pulse_default_playback,pulse_capture_port;
     std::string pulse_default_error;
     bool configured_alsa=false;
     std::vector<std::string> available,wrong_format,attempts;
@@ -79,14 +80,14 @@ struct State {
     std::size_t resume_calls=0;
     std::function<void()> after_resume;
     int gain_card=7;
-    unsigned gain_device=2,gain_subdevice=0,gain_locked_id=0;
+    unsigned gain_device=2,gain_subdevice=0;
     bool gain_hardware_pcm=true,gain_allow_lock=true;
     bool gain_partial_write_once=false;
     unsigned gain_opens=0,gain_closes=0;
     std::string gain_card_opened;
     std::vector<std::pair<unsigned,unsigned>> gain_capture_pcms{{2,1}};
     std::vector<GainElement> gain_elements;
-    std::vector<unsigned> gain_writes;
+    std::vector<unsigned> gain_writes,gain_locked_ids;
 };
 extern State state;
 void reset();

@@ -838,7 +838,14 @@ input settings. [Windows endpoint volume](https://learn.microsoft.com/en-us/wind
 
 The receiver counts peaks and clipped samples before resampling. Sustained
 high peaks or clipping request attenuation even during acquisition. A quiet
-input alone leaves gain steady. Once coherent QAM or APSK tracking yields
+input alone leaves gain steady. On Linux, when System default resolves to a
+supported external or internal ALSA microphone path, sustained clipping
+first reduces the identified hardware microphone boost. This can prevent
+clipping ahead of the ordinary Capture Volume control. The displayed gain
+combines both calibrated stages. Repeated extreme samples near the expected
+attenuated full-scale level can also expose clipping before Capture Volume,
+even when its attenuation keeps PCM below full scale. Peak headroom and
+ordinary quality trials continue to use Capture Volume. Once coherent QAM or APSK tracking yields
 fresh error measurements on verified signal, the receiver can try a small
 gain change. It allows the input and equalizer to settle and retains the
 trial only when multiple comparable observations improve. New decoder errors,
@@ -855,7 +862,8 @@ outside PCM delivery and decoding. Loopback
 reports the first and last observed gain and the number of adjustments. A
 gain change invalidates the fixed-gain loopback SNR estimate.
 [Live loopback validation](validation.md#fast-exclusive-live-loopback-gain) ·
-[Paired gain validation](validation.md#fast-exclusive-paired-microphone-gain).
+[Paired gain validation](validation.md#fast-exclusive-paired-microphone-gain) ·
+[Audio cable overload validation](validation.md#fast-exclusive-cable-upstream-overload).
 
 Transmit power, path loss, and receiver noise density (or Off) remain Simulation
 link-budget controls. They are separate from the Console receiver declarations.

@@ -42,6 +42,10 @@ const char* datapump_test_pulse_default(int recording,const char** error,bool* c
     const auto& endpoint=recording?state.pulse_default_capture:state.pulse_default_playback;
     return endpoint?endpoint->c_str():nullptr;
 }
+const char* datapump_test_pulse_capture_port() {
+    const auto& port=alsa_test::state.pulse_capture_port;
+    return port?port->c_str():nullptr;
+}
 #if defined(__linux__) && __has_include(<sound/asound.h>)
 std::size_t snd_pcm_info_sizeof(){return sizeof(snd_pcm_info);}
 std::size_t snd_ctl_elem_id_sizeof(){return sizeof(snd_ctl_elem_id);}
@@ -129,7 +133,7 @@ int snd_ctl_elem_info(void*,struct snd_ctl_elem_info* out) {
     report_gain_id(out->id,*item);
     out->type=SNDRV_CTL_ELEM_TYPE_INTEGER;out->count=item->channels;
     out->access=SNDRV_CTL_ELEM_ACCESS_READWRITE|(item->has_db?SNDRV_CTL_ELEM_ACCESS_TLV_READ:0);
-    out->value.integer.min=0;out->value.integer.max=31;out->value.integer.step=1;
+    out->value.integer.min=0;out->value.integer.max=item->raw_max;out->value.integer.step=1;
     return 0;
 }
 int snd_ctl_elem_read(void*,snd_ctl_elem_value* out) {
@@ -142,7 +146,7 @@ int snd_ctl_elem_read(void*,snd_ctl_elem_value* out) {
 int snd_ctl_elem_write(void*,snd_ctl_elem_value* in) {
     auto& s=alsa_test::state;
     auto* item=gain_element(in->id);
-    if(!item||s.gain_locked_id!=in->id.numid)return -EPERM;
+    if(!item||std::ranges::find(s.gain_locked_ids,in->id.numid)==s.gain_locked_ids.end())return -EPERM;
     const auto channels=std::exchange(s.gain_partial_write_once,false)?1u:item->channels;
     std::copy_n(in->value.integer.value,channels,item->value.begin());
     s.gain_writes.push_back(item->id);
@@ -150,26 +154,33 @@ int snd_ctl_elem_write(void*,snd_ctl_elem_value* in) {
 }
 int snd_ctl_elem_lock(void*,snd_ctl_elem_id* id) {
     auto& s=alsa_test::state;
-    if(!s.gain_allow_lock||s.gain_locked_id)return -EBUSY;
-    s.gain_locked_id=id->numid;
+    if(!s.gain_allow_lock||std::ranges::find(s.gain_locked_ids,id->numid)!=s.gain_locked_ids.end())return -EBUSY;
+    s.gain_locked_ids.push_back(id->numid);
     return 0;
 }
 int snd_ctl_elem_unlock(void*,snd_ctl_elem_id* id) {
     auto& s=alsa_test::state;
-    if(s.gain_locked_id!=id->numid)return -EPERM;
-    s.gain_locked_id=0;
+    if(!std::erase(s.gain_locked_ids,id->numid))return -EPERM;
     return 0;
 }
-int snd_ctl_get_dB_range(void*,const snd_ctl_elem_id*,long* low,long* high) {
-    *low=-1800;*high=2850;
+int snd_ctl_get_dB_range(void*,const snd_ctl_elem_id* id,long* low,long* high) {
+    const auto* item=gain_element(*id);
+    if(!item||!item->has_db)return -ENOENT;
+    *low=item->minimum_db;*high=item->minimum_db+item->raw_max*item->step_db;
     return 0;
 }
-int snd_ctl_convert_to_dB(void*,const snd_ctl_elem_id*,long value,long* db) {
-    *db=(value-12)*150;
+int snd_ctl_convert_to_dB(void*,const snd_ctl_elem_id* id,long value,long* db) {
+    const auto* item=gain_element(*id);
+    if(!item||!item->has_db)return -ENOENT;
+    *db=item->minimum_db+value*item->step_db;
     return 0;
 }
-int snd_ctl_convert_from_dB(void*,const snd_ctl_elem_id*,long db,long* value,int) {
-    *value=(db+1800+75)/150;
+int snd_ctl_convert_from_dB(void*,const snd_ctl_elem_id* id,long db,long* value,int round) {
+    const auto* item=gain_element(*id);
+    if(!item||!item->has_db)return -ENOENT;
+    const auto offset=std::clamp(db-item->minimum_db,0L,item->raw_max*item->step_db);
+    const auto rounding=round<0?0L:round>0?item->step_db-1:item->step_db/2;
+    *value=(offset+rounding)/item->step_db;
     return 0;
 }
 #endif

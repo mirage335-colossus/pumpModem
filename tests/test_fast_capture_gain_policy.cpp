@@ -25,6 +25,7 @@ void overload() {
     hold(policy,{4800,0,0,.005,false,.015},10.,60);
     hold(policy,{4800,0,1,.999},10.,3);
     check(policy.observe({4800,80,9,.999},10.)==7.,"Overload did not promptly lower capture gain");
+    check(policy.reducing_clipping(),"Actual clipping did not request upstream overload reduction");
     policy.applied(10.,7.);
     hold(policy,{4800,80,9,.999},7.,3);
     check(policy.observe({4800,800,330,.999},7.)==1.,"Sustained clipping did not request more attenuation");
@@ -49,6 +50,7 @@ void headroom() {
     hold(policy,{4800,0,0,.51},10.,1);
     hold(policy,high,10.,1);
     check(policy.observe(high,10.)==8.5,"Persistently low headroom did not reduce gain");
+    check(!policy.reducing_clipping(),"Clean peak headroom unnecessarily selected upstream overload reduction");
     policy.applied(10.,8.5);
     hold(policy,{4800,0,0,.72,true},8.5,40);
 }
@@ -149,6 +151,37 @@ void clipping_during_attenuation() {
     check(policy.observe(overload,2.5)==-3.5,"Clipping must keep or increase attenuation");
 }
 
+void attenuated_clipping_rails() {
+    struct Gain final : datapump::audio::CaptureGain {
+        double db=24.;
+        unsigned boost_steps=0;
+        std::optional<double> gain_db() override {return db;}
+        std::optional<double> set_gain_db(double target) override {return db=target;}
+        std::optional<double> attenuated_clip_level() override {return std::pow(10.,-6./20.);}
+        std::optional<double> reduce_overload_db(double target) override {++boost_steps;return db=target;}
+    };
+    const auto verify=[](std::span<const float> pcm,double expected,unsigned steps) {
+        auto gain=std::make_shared<Gain>();
+        datapump::fast::detail::CaptureGainFeedback feedback(gain,48000,true);
+        feedback.record_input(pcm);
+        check(feedback.check()==expected&&gain->boost_steps==steps,"Attenuated clipping rail evidence misclassified");
+    };
+    std::vector<float> pcm(4800,.1F);
+    for(int i=0;i<480;++i)pcm[i]=i%2?.500F:-.500F;
+    verify(pcm,18.,1);
+    pcm.back()=.63F;
+    verify(pcm,24.,0);
+
+    std::ranges::fill(pcm,.1F);
+    std::fill_n(pcm.begin(),4,-.500F);
+    pcm.back()=.451F;
+    verify(pcm,24.,0);
+    std::fill_n(pcm.begin(),32,-.500F);
+    verify(pcm,21.,1);
+    pcm.back()=.1F;
+    verify(pcm,24.,0);
+}
+
 void backlog_veto() {
     using namespace datapump::fast;
     struct Gain final : datapump::audio::CaptureGain {
@@ -198,6 +231,7 @@ int main() try {
     trial_vetoes();
     distortion_trial();
     clipping_during_attenuation();
+    attenuated_clipping_rails();
     backlog_veto();
 } catch(const std::exception& error) {
     std::cerr<<error.what()<<'\n';

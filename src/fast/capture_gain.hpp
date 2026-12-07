@@ -5,6 +5,7 @@
 #include "datapump/fast/codec.hpp"
 #include "datapump/fast/modem.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <mutex>
 
@@ -14,12 +15,21 @@ namespace datapump::fast::detail {
 // worker owns the policy and all hardware requests. The audio stream owns the
 // control, including restoration, and may revoke it during a device failure.
 class CaptureGainFeedback {
+    struct RepeatedPeak {
+        float level=0;
+        std::uint64_t count=0;
+        void include(float candidate,std::uint64_t hits=1) {
+            if(candidate>level){level=candidate;count=hits;}
+            else if(candidate==level)count+=hits;
+        }
+    };
 public:
     CaptureGainFeedback(std::weak_ptr<audio::CaptureGain> control,std::uint32_t rate,bool coherent)
         :control_(std::move(control)),rate_(rate),coherent_(coherent) {}
 
     void record_input(std::span<const float> samples) {
         CaptureGainObservation block;
+        std::array<RepeatedPeak,2> rails{};
         for(float sample:samples) {
             const auto level=std::abs(sample);
             if(!std::isfinite(level))continue;
@@ -27,12 +37,14 @@ public:
             block.near_peak_samples+=level>=.70F;
             block.clipped_samples+=level>=.998F;
             block.peak=std::max(block.peak,static_cast<double>(level));
+            rails[sample<0].include(level);
         }
         std::lock_guard guard(mutex_);
         input_.samples+=block.samples;
         input_.near_peak_samples+=block.near_peak_samples;
         input_.clipped_samples+=block.clipped_samples;
         input_.peak=std::max(input_.peak,block.peak);
+        for(std::size_t i=0;i<rails.size();++i)rails_[i].include(rails[i].level,rails[i].count);
     }
 
     void record_queued(std::size_t count) {
@@ -64,9 +76,10 @@ public:
             const auto before=control->gain_db();
             if(!before||!std::isfinite(*before)) {released_=true;return {};}
             if(!initial_db_)initial_db_=before;
-            auto observation=take();
+            const auto observation=take(control->attenuated_clip_level());
             if(const auto target=policy_.observe(observation,*before)) {
-                const auto after=control->set_gain_db(*target);
+                const auto after=policy_.reducing_clipping()?
+                    control->reduce_overload_db(*target):control->set_gain_db(*target);
                 if(!after||!std::isfinite(*after)) {released_=true;return {};}
                 policy_.applied(*before,*after);
                 if(*after!=*before) {
@@ -76,6 +89,7 @@ public:
                     // Receiver data keep their original physical coordinates.
                     settle_until_=queued_+rate_/4;
                     input_={};
+                    rails_={};
                 }
                 return after;
             }
@@ -91,10 +105,30 @@ public:
     std::uint64_t adjustments() const noexcept {return adjustments_;}
 
 private:
-    CaptureGainObservation take() {
+    CaptureGainObservation take(std::optional<double> clip_level) {
         std::lock_guard guard(mutex_);
         auto value=input_;
         input_={};
+        if(clip_level&&std::isfinite(*clip_level)&&*clip_level>0.&&*clip_level<1.) {
+            // A clip pins the extreme codes. Allow calibration and integer
+            // sample scaling error. A larger extremum vetoes the inference.
+            const auto predicted=*clip_level;
+            const auto tolerance=std::max(2./32768.,.005*predicted);
+            if(value.peak<=predicted+tolerance) {
+                const auto hits=[&](const RepeatedPeak& rail) {
+                    return std::abs(rail.level-predicted)<=tolerance?rail.count:0;
+                };
+                const auto positive=hits(rails_[0]),negative=hits(rails_[1]);
+                const auto one_sided=std::max<std::uint64_t>(8,value.samples/500);
+                // Require more repeated codes for a one-sided rail, and
+                // substantial excursions of the opposite polarity.
+                if((positive>=3&&negative>=3)||
+                   (positive>=one_sided&&rails_[1].level>=.7*predicted)||
+                   (negative>=one_sided&&rails_[0].level>=.7*predicted))
+                    value.clipped_samples=std::max(value.clipped_samples,positive+negative);
+            }
+        }
+        rails_={};
         // Preserve error evidence during backlog and gain transitions. It
         // can invalidate a trial but cannot establish a quality improvement.
         value.erased_intervals=erased_>previous_erased_?erased_-previous_erased_:0;
@@ -123,6 +157,7 @@ private:
     CaptureGainPolicy policy_;
     execution::Mutex mutex_;
     CaptureGainObservation input_;
+    std::array<RepeatedPeak,2> rails_{};
     std::uint64_t queued_=0,processed_=0,settle_until_=0,reported_support_=0;
     std::uint64_t evm_revision_=0;
     std::uint64_t erased_=0,failed_=0,previous_erased_=0,previous_failed_=0;

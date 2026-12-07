@@ -3126,7 +3126,7 @@ void exclusive_capture_gain() {
         check(f::state.gain_writes==std::vector<unsigned>{4},"gain targeted an unrelated control");
     });
     check(f::state.gain_writes==std::vector<unsigned>{4,4}&&f::state.gain_elements[3].value==original&&
-          f::state.gain_opens==1&&f::state.gain_closes==1&&f::state.gain_locked_id==0,
+          f::state.gain_opens==1&&f::state.gain_closes==1&&f::state.gain_locked_ids.empty(),
           "capture exit failed to restore gain and release ALSA controls");
     check(!retained->gain_db()&&!retained->set_gain_db(3.),"retained reference allowed gain writes on a closed device");
     retained.reset();
@@ -3191,6 +3191,75 @@ void exclusive_capture_gain() {
         check(gain&&!gain->set_gain_db(3.),"failed ALSA lock permitted a gain write");
     });
     check(f::state.gain_writes.empty(),"control value changed without its transaction lock");
+
+    const f::GainElement external_boost{.name="Mic Boost Volume",.id=2,.value={3,1},
+        .raw_max=3,.minimum_db=0,.step_db=1000};
+    const f::GainElement internal_boost{.name="Internal Mic Boost Volume",.id=3,.value={2,1},
+        .raw_max=3,.minimum_db=0,.step_db=1000};
+    const auto configure_boost=[&](const char* port) {
+        configure();
+        f::state.pulse_default_capture="hw:7,2";
+        f::state.pulse_capture_port=port;
+        f::state.available.push_back(*f::state.pulse_default_capture);
+        f::state.gain_elements.push_back(external_boost);
+        f::state.gain_elements.push_back(internal_boost);
+    };
+    configure_boost("analog-input-mic");
+    capture(true,true,[&](const auto& format) {
+        auto gain=format.capture_gain.lock();
+        check(format.hardware_channels==1&&f::state.selected=="hw:7,2"&&gain&&gain->gain_db()==30.,
+            "gain did not include the selected jack boost on its mono PCM route");
+        check(gain->reduce_overload_db(24.)==20.&&f::state.gain_elements[1].value==std::array<long,2>{2,2}&&
+              f::state.gain_elements[0].value==original&&f::state.gain_elements[2].value==internal_boost.value,
+            "overload did not reduce the coarse upstream stage on both channels only");
+        check(gain->set_gain_db(18.5)==18.5&&f::state.gain_elements[0].value==std::array<long,2>{11,11}&&
+              f::state.gain_elements[1].value==std::array<long,2>{2,2},
+            "ordinary gain adjustment changed the upstream boost");
+    });
+    check(f::state.gain_elements[0].value==original&&f::state.gain_elements[1].value==external_boost.value&&
+          f::state.gain_elements[2].value==internal_boost.value&&f::state.gain_locked_ids.empty(),
+        "capture exit did not restore both gain stages or left the mixer locked");
+
+    configure_boost("analog-input-internal-mic");
+    capture(true,true,[&](const auto& format) {
+        auto gain=format.capture_gain.lock();
+        check(gain&&gain->gain_db()==20.&&gain->reduce_overload_db(14.)==10.&&
+              f::state.gain_elements[1].value==external_boost.value&&f::state.gain_elements[2].value==std::array<long,2>{1,1},
+            "internal microphone overload changed the external jack control or skipped its own control");
+    });
+
+    const auto fine_only=[&](const auto& format) {
+        auto gain=format.capture_gain.lock();
+        check(gain&&gain->gain_db()==0.&&gain->reduce_overload_db(-3.)==-3.&&
+              f::state.gain_elements[0].value==std::array<long,2>{10,10}&&
+              f::state.gain_elements[1].value==external_boost.value&&f::state.gain_elements[2].value==internal_boost.value,
+            "an unproved active port or ambiguous control allowed a microphone boost write");
+    };
+    configure_boost("analog-input-mic-extra");capture(true,true,fine_only);
+    configure_boost("analog-input-mic");f::state.pulse_default_capture.reset();capture(true,true,fine_only);
+    configure_boost("analog-input-mic");
+    auto duplicate=external_boost;
+    duplicate.id=4;
+    f::state.gain_elements.push_back(duplicate);
+    capture(true,true,fine_only);
+
+    configure_boost("analog-input-mic");f::state.gain_partial_write_once=true;
+    capture(true,true,[&](const auto& format) {
+        auto gain=format.capture_gain.lock();
+        check(gain&&!gain->reduce_overload_db(24.)&&!gain->gain_db()&&
+              f::state.gain_elements[1].value==external_boost.value&&f::state.gain_elements[0].value==original,
+            "partial upstream gain write was accepted or did not roll back");
+    });
+
+    configure_boost("analog-input-mic");
+    capture(true,true,[](const auto& format) {
+        auto gain=format.capture_gain.lock();
+        check(gain&&gain->set_gain_db(28.5)==28.5,"fine gain fixture did not change the capture volume");
+        f::state.gain_elements[1].value[1]=0;
+        check(!gain->gain_db()&&!gain->reduce_overload_db(24.),"an external boost edit did not relinquish the lease");
+    });
+    check(f::state.gain_writes==std::vector<unsigned>{1}&&f::state.gain_elements[1].value==std::array<long,2>{3,0},
+        "capture exit wrote to an externally edited boost route");
 }
 #endif
 int main(int argc,char** argv){try{

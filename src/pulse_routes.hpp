@@ -45,6 +45,24 @@ struct Device {
     unsigned flags;
     const void* properties;
 };
+struct SourcePort { const char* name; };
+struct SourceDevice {
+    Device common;
+    std::uint64_t configured_latency;
+    std::uint32_t base_volume;
+    int state;
+    std::uint32_t volume_steps,card,port_count;
+    const void* ports;
+    const SourcePort* active_port;
+};
+
+inline std::string_view capture_boost_control(std::string_view port) {
+    // Match the ACP path's own merged element. Keep unknown paths and their
+    // mixer controls outside the gain lease.
+    if(port=="analog-input-mic")return "Mic Boost Volume";
+    if(port=="analog-input-internal-mic")return "Internal Mic Boost Volume";
+    return {};
+}
 
 using GetProperty=const char*(*)(const void*,const char*);
 using Clock=std::chrono::steady_clock;
@@ -62,6 +80,7 @@ inline std::optional<unsigned> decimal(const char* value) {
 struct Hardware {
     unsigned card,device;
     std::optional<unsigned> subdevice;
+    std::string_view boost_control{};
     std::string endpoint() const {
         auto result="hw:"+std::to_string(card)+","+std::to_string(device);
         if(subdevice)result+=","+std::to_string(*subdevice);
@@ -206,17 +225,21 @@ public:
             bool recording,completed=false,failed=false;
             GetProperty property;
         } result{{},recording,false,false,identify_hardware?symbol<GetProperty>("pa_proplist_gets"):nullptr};
-        const auto query=symbol<void*(*)(void*,const char*,void(*)(void*,const Device*,int,void*),void*)>(
+        const auto query=symbol<void*(*)(void*,const char*,void(*)(void*,const void*,int,void*),void*)>(
             recording?"pa_context_get_source_info_by_name":"pa_context_get_sink_info_by_name");
         check();
-        auto* operation=query(context_,name.c_str(),[](void*,const Device* info,int eol,void* user) noexcept {
+        auto* operation=query(context_,name.c_str(),[](void*,const void* record,int eol,void* user) noexcept {
             auto& r=*static_cast<Result*>(user);
             if(eol) { r.completed=true; r.failed|=eol<0; return; }
+            const auto* source=r.recording?static_cast<const SourceDevice*>(record):nullptr;
+            const auto* info=source?&source->common:static_cast<const Device*>(record);
             if(info&&info->name) {
                 try {
                     if(!r.route.name.empty()) { r.failed=true; return; }
                     r.route.name=info->name;
                     if(r.property)r.route.alsa=hardware(*info,r.recording,r.property);
+                    if(r.route.alsa&&source&&source->active_port&&source->active_port->name)
+                        r.route.alsa->boost_control=capture_boost_control(source->active_port->name);
                 } catch(...) { r.failed=true; }
             }
         },&result);
@@ -247,7 +270,7 @@ inline bool custom_alsa_config() {
 
 // This does not activate a sound-server stream or suspend other clients. An
 // authoritative virtual/default route must never open unrelated hardware.
-inline std::optional<std::string> local_pulse_hardware(bool recording,std::stop_token stop) {
+inline std::optional<pulse_route::Hardware> local_pulse_hardware(bool recording,std::stop_token stop) {
     if(stop.stop_requested())throw Error("audio operation cancelled");
     if(std::getenv("PIPEWIRE_REMOTE"))throw Error("cannot select exclusive hardware for a custom PipeWire server");
     const auto* variable=recording?"PULSE_SOURCE":"PULSE_SINK";
@@ -270,11 +293,12 @@ inline std::optional<std::string> local_pulse_hardware(bool recording,std::stop_
     const auto name=selected&&std::string_view(selected)!=default_alias?selected:connection.default_device(recording).name;
     const auto direction=recording?"input":"output";
     if(!pulse_route::valid_name(name))throw Error(std::string("selected audio server has no default ")+direction);
-    const auto route=connection.device(recording,name,true);
+    auto route=connection.device(recording,name,true);
     if(route.name.empty())throw Error(std::string("selected audio server ")+direction+" '"+name+"' is unavailable");
     if(!route.alsa)throw Error(std::string("selected audio server ")+direction+" '"+name+
         "' has no exclusive ALSA hardware endpoint");
-    return route.alsa->endpoint();
+    if(selected&&std::string_view(selected)!=default_alias)route.alsa->boost_control={};
+    return route.alsa;
 }
 
 // Resolve the selected public default route, never a different native default.

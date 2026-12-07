@@ -15,6 +15,7 @@
 #include <cstring>
 #include <dlfcn.h>
 #include <mutex>
+#include <string_view>
 #include <vector>
 
 namespace datapump::audio::detail {
@@ -62,18 +63,25 @@ class AlsaCaptureGain final : public CaptureGain {
         }
     } api_;
 
+    struct Control {
+        snd_ctl_elem_id id{};
+        unsigned channels=0;
+        long minimum_db=0,maximum_db=0,minimum_raw=0,maximum_raw=0,db=0;
+        Values original{},latest{};
+        bool changed() const {return latest!=original;}
+    } volume_;
+    std::optional<Control> boost_;
     void* ctl_=nullptr;
-    snd_ctl_elem_id id_{};
     std::mutex mutex_;
-    unsigned channels_=0;
-    long minimum_db_=0,maximum_db_=0,minimum_raw_=0,maximum_raw_=0,latest_db_=0;
-    Values original_{},latest_{};
-    bool tuning_=false,changed_=false;
+    bool tuning_=false,external_change_=false;
 
     struct ElementLock {
+        ElementLock(AlsaCaptureGain& owner,snd_ctl_elem_id* element)
+            :gain(owner),id(element),locked(!id||gain.api_.lock(gain.ctl_,id)>=0) {}
+        ~ElementLock(){if(locked&&id)gain.api_.unlock(gain.ctl_,id);}
         AlsaCaptureGain& gain;
-        bool locked=gain.api_.lock(gain.ctl_,&gain.id_)>=0;
-        ~ElementLock(){if(locked)gain.api_.unlock(gain.ctl_,&gain.id_);}
+        snd_ctl_elem_id* id;
+        bool locked;
     };
 
     static bool same_id(const snd_ctl_elem_id& a,const snd_ctl_elem_id& b) {
@@ -102,88 +110,152 @@ class AlsaCaptureGain final : public CaptureGain {
         }
         return false;
     }
-    bool pick_element(const snd_pcm_info& active) {
+    bool pick_elements(const snd_pcm_info& active,std::string_view boost_name) {
         snd_ctl_elem_list list{};
         if(api_.list(ctl_,&list)<0||list.count==0||list.count>4096)return false;
         std::vector<snd_ctl_elem_id> elements(list.count);
         list.space=static_cast<unsigned>(elements.size());
         list.pids=elements.data();
         if(api_.list(ctl_,&list)<0||list.used!=elements.size()||list.count!=list.used)return false;
-        std::optional<snd_ctl_elem_id> pcm,mixer;
-        bool ambiguous_mixer=false;
+        std::optional<snd_ctl_elem_id> pcm,mixer,preamp;
+        bool ambiguous_mixer=false,ambiguous_boost=false;
         for(const auto& element:elements) {
-            if(!element.numid||std::strncmp(reinterpret_cast<const char*>(element.name),
-               "Capture Volume",sizeof(element.name))!=0)continue;
+            if(!element.numid)continue;
+            const auto* name=reinterpret_cast<const char*>(element.name);
+            const std::string_view label(name,strnlen(name,sizeof(element.name)));
+            const bool card_mixer=element.iface==SNDRV_CTL_ELEM_IFACE_MIXER&&
+                !element.device&&!element.subdevice&&!element.index;
+            if(!boost_name.empty()&&label==boost_name&&element.iface==SNDRV_CTL_ELEM_IFACE_MIXER) {
+                if(preamp||!card_mixer)ambiguous_boost=true;
+                preamp=element;
+            }
+            if(label!="Capture Volume")continue;
             if(element.iface==SNDRV_CTL_ELEM_IFACE_PCM&&element.device==active.device&&
                element.subdevice==active.subdevice) {
                 if(pcm)return false;
                 pcm=element;
             }
             if(element.iface==SNDRV_CTL_ELEM_IFACE_MIXER) {
-                if(mixer||element.device||element.subdevice||element.index)ambiguous_mixer=true;
+                if(mixer||!card_mixer)ambiguous_mixer=true;
                 mixer=element;
             }
         }
-        if(pcm)id_=*pcm;
-        else if(mixer&&!ambiguous_mixer&&sole_capture_pcm(active))id_=*mixer;
+        const bool sole=(!pcm||(preamp&&!ambiguous_boost))&&sole_capture_pcm(active);
+        if(pcm)volume_.id=*pcm;
+        else if(mixer&&!ambiguous_mixer&&sole)volume_.id=*mixer;
         else return false;
+        if(sole&&preamp&&!ambiguous_boost) {
+            Control control;
+            control.id=*preamp;
+            if(read_control(control)&&control.minimum_db>=0)boost_=control;
+        }
         return true;
     }
-    bool open(void* library,void* pcm) {
+    bool open(void* library,void* pcm,std::string_view boost_name) {
         constexpr int hardware_pcm_type=0; // SND_PCM_TYPE_HW
         snd_pcm_info active{};
         if(!api_.open(library)||api_.pcm_type(pcm)!=hardware_pcm_type||api_.pcm_info(pcm,&active)<0||
            active.stream!=SNDRV_PCM_STREAM_CAPTURE||active.card<0)return false;
         const auto card="hw:"+std::to_string(active.card);
-        if(api_.ctl_open(&ctl_,card.c_str(),1)<0||!pick_element(active))return false; // SND_CTL_NONBLOCK
-        snd_ctl_elem_info info{};
-        info.id=id_;
-        constexpr unsigned required=SNDRV_CTL_ELEM_ACCESS_READWRITE|SNDRV_CTL_ELEM_ACCESS_TLV_READ;
-        constexpr unsigned excluded=SNDRV_CTL_ELEM_ACCESS_INACTIVE|SNDRV_CTL_ELEM_ACCESS_VOLATILE|SNDRV_CTL_ELEM_ACCESS_USER;
-        if(api_.info(ctl_,&info)<0||!same_id(info.id,id_)||info.type!=SNDRV_CTL_ELEM_TYPE_INTEGER||
-           (info.access&required)!=required||(info.access&excluded)||info.count==0||info.count>original_.size())return false;
-        channels_=info.count;
-        minimum_raw_=info.value.integer.min;
-        maximum_raw_=info.value.integer.max;
-        const auto values=read();
-        // Decline mute endpoints and nonphysical metadata. These limits are
-        // also well inside the range of the centi-dB arithmetic below.
-        if(!values||api_.db_range(ctl_,&id_,&minimum_db_,&maximum_db_)<0||
-           minimum_db_<-15000||maximum_db_>15000||minimum_db_>=maximum_db_||
-           api_.to_db(ctl_,&id_,(*values)[0],&latest_db_)<0||
-           latest_db_<minimum_db_||latest_db_>maximum_db_)return false;
-        original_=latest_=*values;
+        if(api_.ctl_open(&ctl_,card.c_str(),1)<0||!pick_elements(active,boost_name)||!read_control(volume_))
+            return false; // SND_CTL_NONBLOCK
         tuning_=true;
         return true;
     }
-    std::optional<Values> read() const {
+    bool read_control(Control& control) const {
+        snd_ctl_elem_info info{};
+        info.id=control.id;
+        constexpr unsigned required=SNDRV_CTL_ELEM_ACCESS_READWRITE|SNDRV_CTL_ELEM_ACCESS_TLV_READ;
+        constexpr unsigned excluded=SNDRV_CTL_ELEM_ACCESS_INACTIVE|SNDRV_CTL_ELEM_ACCESS_VOLATILE|SNDRV_CTL_ELEM_ACCESS_USER;
+        if(api_.info(ctl_,&info)<0||!same_id(info.id,control.id)||info.type!=SNDRV_CTL_ELEM_TYPE_INTEGER||
+           (info.access&required)!=required||(info.access&excluded)||info.count==0||info.count>control.original.size())return false;
+        control.channels=info.count;
+        control.minimum_raw=info.value.integer.min;
+        control.maximum_raw=info.value.integer.max;
+        const auto values=read(control);
+        // Decline mute endpoints and nonphysical metadata. These limits are
+        // also well inside the range of the centi-dB arithmetic below.
+        if(!values||api_.db_range(ctl_,&control.id,&control.minimum_db,&control.maximum_db)<0||
+           control.minimum_db<-15000||control.maximum_db>15000||control.minimum_db>=control.maximum_db||
+           api_.to_db(ctl_,&control.id,(*values)[0],&control.db)<0||
+           control.db<control.minimum_db||control.db>control.maximum_db)return false;
+        control.original=control.latest=*values;
+        return true;
+    }
+    std::optional<Values> read(const Control& control) const {
         snd_ctl_elem_value value{};
-        value.id=id_;
-        if(api_.read(ctl_,&value)<0||!same_id(value.id,id_))return {};
+        value.id=control.id;
+        if(api_.read(ctl_,&value)<0||!same_id(value.id,control.id))return {};
         Values raw{};
-        for(unsigned i=0;i<channels_;++i) {
+        for(unsigned i=0;i<control.channels;++i) {
             raw[i]=value.value.integer.value[i];
-            if(raw[i]<minimum_raw_||raw[i]>maximum_raw_)return {};
+            if(raw[i]<control.minimum_raw||raw[i]>control.maximum_raw)return {};
         }
         return raw;
     }
-    bool write(const Values& values) const {
+    bool write(const Control& control,const Values& values) const {
         snd_ctl_elem_value value{};
-        value.id=id_;
-        std::copy_n(values.begin(),channels_,value.value.integer.value);
+        value.id=control.id;
+        std::copy_n(values.begin(),control.channels,value.value.integer.value);
         return api_.write(ctl_,&value)>=0;
     }
-    bool owns_current() {
-        const auto raw=read();
+    bool owns(const Control& control) {
+        const auto raw=read(control);
         if(!raw){tuning_=false;return false;}
-        if(*raw!=latest_){tuning_=changed_=false;return false;}
+        if(*raw!=control.latest){tuning_=false;external_change_=true;return false;}
         return true;
+    }
+    bool owns_current() {return !external_change_&&owns(volume_)&&(!boost_||owns(*boost_));}
+    double total_db() const {return (volume_.db+(boost_?boost_->db:0))/100.;}
+    bool adjust(Control& control,double target,bool coarse) {
+        const auto centidb=std::lround(100.*std::clamp(target,control.minimum_db/100.,control.maximum_db/100.));
+        long raw_gain=0,planned_db=0;
+        if(api_.from_db(ctl_,&control.id,centidb,&raw_gain,coarse?-1:0)<0||
+           raw_gain<control.minimum_raw||raw_gain>control.maximum_raw||
+           api_.to_db(ctl_,&control.id,raw_gain,&planned_db)<0||
+           planned_db<control.minimum_db||planned_db>control.maximum_db)return false;
+        Values requested{};
+        // The mixer control can be stereo even when the PCM stream is mono.
+        std::fill_n(requested.begin(),control.channels,raw_gain);
+        if(requested==control.latest||planned_db>centidb+150||
+           (centidb>=control.db&&planned_db<control.db)||(centidb<=control.db&&planned_db>control.db))return true;
+        const auto previous=control.latest;
+        const bool written=write(control,requested);
+        const auto actual=read(control);
+        if(!actual||!written||*actual!=requested) {
+            if(!actual||*actual!=previous) {
+                (void)write(control,previous);
+                control.latest=read(control).value_or(actual.value_or(requested));
+            }
+            tuning_=false;
+            return false;
+        }
+        control.latest=*actual;
+        control.db=planned_db;
+        return true;
+    }
+    std::optional<double> set_gain(double target,bool clipping) {
+        const std::lock_guard lock(mutex_);
+        if(!tuning_||!std::isfinite(target))return {};
+        const ElementLock volume_lock{*this,&volume_.id};
+        if(!volume_lock.locked)return {};
+        const ElementLock boost_lock{*this,boost_?&boost_->id:nullptr};
+        if(!boost_lock.locked||!owns_current())return {};
+        if(clipping&&boost_&&boost_->db>boost_->minimum_db&&target<total_db()) {
+            // Attenuation at Capture Volume may only scale an already-clipped
+            // signal. Round toward less gain at the verified upstream stage.
+            const auto before=boost_->db;
+            if(!adjust(*boost_,target-volume_.db/100.,true))return {};
+            if(boost_->db!=before)return total_db();
+        }
+        if(!adjust(volume_,target-(boost_?boost_->db/100.:0.),false))return {};
+        return total_db();
     }
 
 public:
-    static std::shared_ptr<AlsaCaptureGain> acquire(void* library,void* pcm) {
+    static std::shared_ptr<AlsaCaptureGain> acquire(void* library,void* pcm,std::string_view boost_name={}) {
         auto gain=std::make_shared<AlsaCaptureGain>();
-        if(!gain->open(library,pcm))return {};
+        if(!gain->open(library,pcm,boost_name))return {};
         return gain;
     }
     ~AlsaCaptureGain() override {close();}
@@ -191,53 +263,29 @@ public:
     std::optional<double> gain_db() override {
         const std::lock_guard lock(mutex_);
         if(!tuning_||!owns_current())return {};
-        return latest_db_/100.;
+        return total_db();
     }
-    std::optional<double> set_gain_db(double target) override {
+    std::optional<double> set_gain_db(double target) override {return set_gain(target,false);}
+    std::optional<double> reduce_overload_db(double target) override {return set_gain(target,true);}
+    std::optional<double> attenuated_clip_level() override {
         const std::lock_guard lock(mutex_);
-        if(!tuning_||!std::isfinite(target))return {};
-        ElementLock element{*this};
-        if(!element.locked||!owns_current())return {};
-        const auto centidb=std::lround(100.*std::clamp(target,minimum_db_/100.,maximum_db_/100.));
-        long raw_gain=0;
-        long planned_db=0;
-        if(api_.from_db(ctl_,&id_,centidb,&raw_gain,0)<0||
-           raw_gain<minimum_raw_||raw_gain>maximum_raw_||
-           api_.to_db(ctl_,&id_,raw_gain,&planned_db)<0||planned_db<minimum_db_||planned_db>maximum_db_)return {};
-        // The mixer control can be stereo even when the PCM stream is mono.
-        // Submit the same attainable gain for all of its channels in one write.
-        Values requested{};
-        std::fill_n(requested.begin(),channels_,raw_gain);
-        // A large hardware step cannot consume the controller's headroom.
-        if(requested==latest_||planned_db>centidb+150||
-           (centidb>=latest_db_&&planned_db<latest_db_)||(centidb<=latest_db_&&planned_db>latest_db_))return latest_db_/100.;
-        const auto previous=latest_;
-        const bool written=write(requested);
-        const auto actual=read();
-        if(!actual||!written||*actual!=requested) {
-            // Undo an unverified or partial change while holding the lock.
-            if(actual&&*actual==previous)latest_=previous;
-            else {
-                (void)write(previous);
-                latest_=read().value_or(actual.value_or(requested));
-            }
-            changed_=latest_!=original_;
-            tuning_=false;
-            return {};
-        }
-        latest_=*actual;
-        changed_=latest_!=original_;
-        latest_db_=planned_db;
-        return latest_db_/100.;
+        if(!tuning_||!boost_||boost_->db<=boost_->minimum_db||volume_.db>=0)return {};
+        const auto level=std::pow(10.,volume_.db/2000.);
+        if(level<1./16.)return {};
+        return level;
     }
     void close() noexcept {
         const std::lock_guard lock(mutex_);
         if(!ctl_)return;
-        if(changed_) {
-            ElementLock element{*this};
-            if(element.locked&&owns_current())(void)write(original_);
+        if(!external_change_&&(volume_.changed()||(boost_&&boost_->changed()))) {
+            const ElementLock volume_lock{*this,&volume_.id};
+            const ElementLock boost_lock{*this,boost_?&boost_->id:nullptr};
+            if(volume_lock.locked&&boost_lock.locked&&owns_current()) {
+                if(volume_.changed())(void)write(volume_,volume_.original);
+                if(boost_&&boost_->changed())(void)write(*boost_,boost_->original);
+            }
         }
-        tuning_=changed_=false;
+        tuning_=false;
         api_.ctl_close(ctl_);
         ctl_=nullptr;
     }

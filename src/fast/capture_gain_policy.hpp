@@ -119,6 +119,10 @@ public:
         trial_.reset();
     }
 
+    bool reducing_clipping() const noexcept {
+        return pending_==Adjustment::protect&&pending_protection_>=2;
+    }
+
 private:
     static constexpr unsigned quality_slices=3;
     enum class Adjustment { none, protect, trial, restore };
