@@ -842,7 +842,7 @@ void fast_mode_visibility() {
         for(const auto& [channel, tested, selected, bandwidth, acoustic]:{
                 SnrDefault{"fm","62","generous:30","2.4",false},
                 SnrDefault{"ssb","62","generous:30","2.4",false},
-                SnrDefault{"wire","70","generous:40","17.45",false},
+                SnrDefault{"wire","70","generous:50","17.45",false},
                 SnrDefault{"acoustic","25","generous:10","17.5",true},
                 SnrDefault{"acoustic-short","22","generous:10","17.5",true}}) {
             app.application.select(ui::Field::fast_profile,channel);refresh();

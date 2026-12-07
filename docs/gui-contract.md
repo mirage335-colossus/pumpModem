@@ -97,7 +97,7 @@ Ordinary launches select **Speakers / mic · short** with **Acoustic worst
 0.5Hz 35ms** and **Auto: Generous -20%bw 10dB SNR 17.5kHz bw**. The
 full-length Speakers / microphone profile uses the same spread and Expected
 selection. IC-7100 SSB and FM start at HF Best and Generous 30 dB. Audio cable
-uses no declared spread and starts at Generous 40 dB. Previously edited
+uses no declared spread and starts at Generous 50 dB. Previously edited
 channel declarations are kept when switching profiles during a session.
 The channel opens on Tested if those declarations or a retained OFDM setting
 rule out the usual Generous default.

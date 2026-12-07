@@ -178,7 +178,7 @@ def check_fast_simulation(process, state):
     assert control("Doppler / delay")["selected"] == "acoustic-worst"
     assert control("Expected")["selected"] == "generous:10"
     for channel, spread, expected in (
-        ("wire", None, "generous:40"),
+        ("wire", None, "generous:50"),
         ("ssb", "hf-best", "generous:30"),
         ("fm", "hf-best", "generous:30"),
         ("acoustic", "acoustic-worst", "generous:10"),

@@ -21,7 +21,8 @@ void presentation_and_isolation() {
     const auto encryption=app.field(F::key).selected,carrier=app.field(F::carrier).text,fec=app.field(F::fec).selected;
     app.select(F::fast_mode,"fast");app.edit(F::fast_text,"retained fast text");
     app.select(F::fast_profile,"wire"); // The short acoustic default only offers QPSK.
-    app.select(F::fast_constellation,"256");app.toggle(F::fast_encryption,true);
+    app.select(F::fast_expected_snr,"70");
+    app.select(F::fast_constellation,"256");app.select(F::fast_encryption,"private");
     app.select(F::fast_mode,"legacy");
     check(app.field(F::fast_mode).options.size()==3&&app.field(F::fast_mode).options.back().label=="Legacy Modem","Legacy dropdown choice missing");
     const auto legacy_sizing=app.window_sizing();
@@ -64,7 +65,7 @@ void presentation_and_isolation() {
     app.select(F::legacy_squelch,"normal");
     app.edit(F::legacy_text,"CQ TEST\n");app.edit(F::legacy_carrier,"1700");app.select(F::legacy_profile,"bpsk125");
     check(app.enabled(C::legacy_transmit),"Legacy text draft did not enable TX");
-    app.edit(F::binary,"111");app.select(F::fec,"rs60");app.toggle(F::fast_encryption,false);app.edit(F::fast_text,"stale fast");
+    app.edit(F::binary,"111");app.select(F::fec,"rs60");app.select(F::fast_encryption,"amateur_zeros");app.edit(F::fast_text,"stale fast");
     app.select(F::fast_mode,"robust");
     const auto robust_sizing=app.window_sizing();
     check(robust_sizing.width==ui::default_width&&robust_sizing.height==ui::default_height&&
@@ -78,7 +79,7 @@ void presentation_and_isolation() {
     check(fast_sizing.width==ui::default_width&&fast_sizing.height==ui::fast_default_height&&
           fast_sizing.min_width==ui::min_width&&fast_sizing.min_height==ui::fast_min_height,
           "Fast selection must retain its existing compact window size");
-    check(app.field(F::fast_text).text=="retained fast text"&&app.field(F::fast_encryption).checked&&app.field(F::fast_constellation).selected=="256",
+    check(app.field(F::fast_text).text=="retained fast text"&&app.field(F::fast_encryption).selected=="private"&&app.field(F::fast_constellation).selected=="256",
         "Legacy changed Fast source/encryption/modulation settings");
     app.select(F::fast_mode,"legacy");
     check(app.field(F::legacy_text).text=="CQ TEST\n"&&app.field(F::legacy_carrier).text=="1700"&&app.field(F::legacy_profile).selected=="bpsk125",

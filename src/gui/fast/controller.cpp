@@ -725,7 +725,7 @@ struct Controller::Impl {
             if(preset.id=="hf-midlatitude-moderate")add_spread(tuning::fast_hf_common_spread);
         }
         const auto default_spread=acoustic?tuning::fast_acoustic_worst_spread.id:radio?"hf-best":"none";
-        const auto default_expected=wired?"generous:40":radio?"generous:30":"generous:10";
+        const auto default_expected=wired?"generous:50":radio?"generous:30":"generous:10";
         const DeclarationDraft initial{{"crystal",radio?"ic-7100":"crystal",
             std::string(default_spread),"off"},{"1",ssb?"54000000":fm?"450000000":"0"}};
         const auto& draft=declarations.try_emplace(channel,initial).first->second;

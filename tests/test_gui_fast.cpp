@@ -650,10 +650,10 @@ void fast_channel_defaults() {
         controller.select(F::fast_profile,channel);
         const std::string_view name=channel;
         const bool ssb=name=="ssb",fm=name=="fm",radio=ssb||fm,wire=name=="wire";
-        const auto expected_id=radio?"generous:30":wire?"generous:40":"generous:10";
+        const auto expected_id=radio?"generous:30":wire?"generous:50":"generous:10";
         const auto spread_id=radio?"hf-best":wire?"none":"acoustic-worst";
         const auto expected_label=radio?"Auto: Generous -00%bw 30dB SNR 2.4kHz bw":
-            wire?"Auto: Generous -00%bw 40dB SNR 17.45kHz bw":"Auto: Generous -20%bw 10dB SNR 17.5kHz bw";
+            wire?"Auto: Generous -00%bw 50dB SNR 17.45kHz bw":"Auto: Generous -20%bw 10dB SNR 17.5kHz bw";
         const auto& expected=controller.field(F::fast_expected_snr);
         const auto row=std::ranges::find(expected.options,expected_id,&ui::Option::id);
         check(controller.field(F::fast_sim_spread).selected==spread_id&&expected.selected==expected_id&&
@@ -944,7 +944,7 @@ void fast_suite_controls() {
     wait(cancelled,[&] {return cancelled.field(F::fast_suite_log).text.find("Suite cancelled")!=std::string::npos;},
          "Cancelling a queued Fast suite did not end the suite");
     check(cancelled.field(F::fast_sim_spread).selected=="none"&&
-          cancelled.field(F::fast_expected_snr).selected=="generous:40"&&cancelled.field(F::fast_history).records.empty()&&
+          cancelled.field(F::fast_expected_snr).selected=="generous:50"&&cancelled.field(F::fast_history).records.empty()&&
           cancelled.enabled(C::fast_suite_expected)&&!cancelled.enabled(C::fast_cancel),
           "Cancelled Fast loopback suite started playback, retained suite settings, or stayed active");
     // Leave the same unavailable audio acquisition pending through the normal
@@ -2162,7 +2162,7 @@ void snr_and_symbol_rate_controls() {
     check(controller.field(F::fast_symbol_rate).selected==rate->id,
         "Manual constellation edit reset explicit symbol timing");
     controller.select(F::fast_profile,"wire");
-    check(controller.field(F::fast_expected_snr).selected=="generous:40"&&
+    check(controller.field(F::fast_expected_snr).selected=="generous:50"&&
         controller.field(F::fast_symbol_rate).selected=="auto"&&controller.field(F::fast_mono).selected=="left"&&
         controller.field(F::fast_volume).selected=="100",
         "Acoustic overrides leaked into the cable profile");
@@ -2239,8 +2239,8 @@ void snr_and_symbol_rate_controls() {
         controller.field(F::fast_mono).selected=="right",
         "Returning to short-transfer acoustic did not reset SNR while retaining its output routing");
     controller.select(F::fast_profile,"wire");
-    check(controller.field(F::fast_expected_snr).selected=="generous:40",
-        "Returning to cable restored an old Expected SNR instead of its Generous 40 dB default");
+    check(controller.field(F::fast_expected_snr).selected=="generous:50",
+        "Returning to cable did not select its Generous 50 dB default");
     controller.select(F::fast_expected_snr,"70");
     controller.set_selected(true);controller.activate(C::fast_listen);
     check(acquisitions==1&&controller.active()&&controller.field(F::fast_expected_snr).enabled&&
