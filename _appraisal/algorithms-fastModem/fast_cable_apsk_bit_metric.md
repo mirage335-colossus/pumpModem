@@ -119,3 +119,118 @@ option. It is a different constellation and wire identity from the older
 22-bit experiments above.
 [Measurement provenance and sensitivity](../../local-evidence/fast-cable-expected-apsk/README.md) ·
 [Physical validation](../../docs/validation.md#fixed-24-bit-cable-apsk).
+
+## Matched PCM crest across densities
+
+The [multidensity calculation](fast_cable_multidensity_bound.cpp) compares
+equiprobable Gray square and rectangular QAM with aligned-ring APSK from
+12 to 26 bits per symbol. It measures the 99.99th-percentile crest of the
+real pulse-shaped waveform on 36,000 independent symbols per shape at each
+of 44.1 and 48 kHz. The pulse is the native 2% rolloff RRC at 17,107.84
+symbols/s. Each comparison adopts the larger crest difference of the two
+rates, relative to the corresponding automatic QAM design. The temporary
+crest estimate depends on the sampled tail and is not a clipping bound.
+Dense APSK gain can disappear if only equal mean power is compared because
+stronger Gaussian shaping can have a higher real PCM crest. This follows
+the joint crest and phase-noise design question in the recent single-carrier
+study, whose radio results use a different channel and much lower order.
+[Marasinghe et al., phase noise and geometric shaping](https://arxiv.org/abs/2311.12433).
+
+The 40, 50 and Baseline rows use model reference SNRs of 35.93, 45.36 and
+53.73 dB, the decision algorithm's effective noise budgets at the time of
+the comparison. They include a modeled 0.5°/√s pilot-interpolation phase
+bridge and 0.015% RMS fractional gain variation. The smaller added terms
+make the screen slightly more conservative because the starting budgets
+already contain a residual-error allowance. The Tested row resamples
+radial and tangential residuals from held groups in the saved 44.1 kHz
+physical trace. The nominal 70.6 dB label identifies the physical link.
+The resampled symbol errors include hardware and tracking residuals and
+give effective SER near 65 dB. Separated draws destroy correlations over
+time. Expanded noise, filter, acquisition and LDPC trials therefore need
+the native receiver. The calculated bit-metric decoding (BMD) rates can
+reject a candidate whose requested code rate already needs more evidence
+than this approximate channel supplies. A positive modeled margin is
+unqualified until whole codewords survive the weaker route and clock cases.
+[Bit-metric information-rate methods](https://arxiv.org/abs/1709.10393) ·
+[Physical DATA trace provenance](../../local-evidence/fast-cable-expected-apsk/README.md).
+
+| Expected row | QAM reference width and code | APSK candidate | Matched amplitude | Calculated BMD | Code input bits per symbol |
+| --- | --- | --- | ---: | ---: | ---: |
+| 40 dB | 12 bits, 8/9 | 13 bits, truncation 1.0, 6/7 | 0.12777 | 11.488 | 11.143 |
+| 50 dB | 16 bits, 5/6 | 17 bits, truncation 1.6, 5/6 | 0.11999 | 14.532 | 14.167 |
+| Baseline | 18 bits, 8/9 | 19 bits, truncation 1.6, 8/9 | 0.12499 | 17.428 | 16.889 |
+| Tested | 22 bits, 8/9 | 23 bits, truncation 1.0, 8/9 | 0.26713 | 21.195 | 20.444 |
+
+Even-width comparisons explain why the odd orders are interesting.
+At 40 dB, 14-bit APSK at its best reaches 11.346 bits per symbol, compared
+with 11.361 for 14-bit QAM. At 50 dB, 18-bit APSK reaches 14.441, compared
+with 14.143 for 18-bit QAM. The corresponding 20-bit Baseline values are
+17.416 and 17.099. At Tested, 24-bit APSK at truncation 1.6 reaches 21.252,
+near 21.234 for the qualified 2.3 crest setting. The 26-bit candidate
+reaches at most 20.921 and rate 5/6 would require 21.667 before framing.
+The 24-bit 6/7 results from the native impairment tests above show that
+even margins above half a bit per symbol can disappear under correlated
+receiver errors. The odd orders adjust offered rate without relying on
+that higher punctured code rate at every noise level.
+
+At the same odd widths, the rectangular QAM controls achieved 10.788,
+13.666, 16.632 and 20.389 bits per symbol in the four rows above. Their
+matched-crest backoffs were 0.90, 1.16, 0.74 and 1.04 dB relative to the
+installed square-QAM references. Thus the APSK results reflect both the
+new code-rate choices and the simulated shape advantage over a rectangular
+alphabet at equal cardinality and PCM crest.
+
+Staggering adjacent rings by half an angular step is inexpensive to score
+as a pair of interleaved radial grids. The ideal local packing can improve
+minimum distance, while the chosen Gray mapping and bit-metric costs set
+the rate of the actual receiver. At its own matched PCM crest the best
+staggered 24-bit shape fell to 20.945 bits per symbol and the best 18-bit
+shape at 50 dB fell to 14.201. The 20-bit Baseline staggered result fell to
+17.145. The parity-split metric matched full 256-point enumeration in a
+check of 6,600 observations with both aligned and staggered shapes. These
+measurements support leaving this staggered geometry out of the shortlist.
+[Regular APSK and independent bit channels](https://arxiv.org/abs/1812.02540).
+
+The 18 kHz real baseband already accounts for two real dimensions per
+complex symbol through \(B\log_2(1+\mathrm{SNR})\). A 44.1 kHz sample rate
+gives only \(10\log_{10}(44.1/(2\cdot18))=0.88\) dB of in-band process gain
+for white quantization noise. Independent ideal 16-bit converters and 12 dB
+of modem waveform headroom give the roughly 502 kbit/s reference documented
+in the validation record. Equiprobable shaping can reduce the gap to the
+average-power Gaussian input. Finite-order labels, peak headroom, analog
+distortion and the measured cable error remain separate constraints. A
+recent learned probability-and-geometry study uses an iterative receiver
+and a biased shaping encoder. The waveform here maps each independently
+masked ciphertext label to a valid point with a fixed bijection.
+[Quantization and process gain](https://www.analog.com/media/en/training-seminars/tutorials/MT-001.pdf) ·
+[Equiprobable APSK asymptote](https://arxiv.org/abs/1503.04752) ·
+[Learned probabilistic and geometric shaping](https://arxiv.org/abs/2510.22608).
+
+### Reproduction
+
+The paired symbol trace was generated from authenticated test data. It has
+24,064 rows of sent I, sent Q, received I and received Q in little-endian
+float32. Keep it for this calculation until a new matched DATA capture
+replaces the physical-residual reference. Its SHA-256 is
+`d4b1a17bd873f56c45f2cad4990c057f1bd8b153596e53e9e01a088c1a583088`.
+The [numerical outputs](fast_cable_multidensity_bound.tsv) and
+[matched crest inputs](fast_cable_multidensity_crest.tsv) retain the
+crest and receiver assumptions separately from finite-code outcomes.
+
+```bash
+c++ -O3 -std=c++20 -Iinclude -Isrc \
+  _appraisal/algorithms-fastModem/fast_cable_multidensity_bound.cpp \
+  build/dev/libdatapump_fast.a build/dev/libdatapump.a build/dev/libdatapump_fft.a \
+  build/dev/libdatapump_fast_signatures.a build/dev/libdatapump.a \
+  build/dev/third_party/xz/liblzma.a build/dev/libdatapump_background_noise.a \
+  -lcrypto -ldl -pthread -o /tmp/fast-cable-multidensity-bound
+/tmp/fast-cable-multidensity-bound verify
+trace=local-evidence/fast-cable-expected-apsk/known-iq.f32
+/tmp/fast-cable-multidensity-bound "$trace" 36000 170504 crest > /tmp/cable-crest.tsv
+/tmp/fast-cable-multidensity-bound "$trace" 36000 170504 odd-crest > /tmp/cable-odd-crest.tsv
+/tmp/fast-cable-multidensity-bound "$trace" 36000 170504 staggered-crest > /tmp/cable-staggered-crest.tsv
+/tmp/fast-cable-multidensity-bound "$trace" 80000 170505 rate < /tmp/cable-crest.tsv
+{ cat /tmp/cable-crest.tsv; tail -n +2 /tmp/cable-odd-crest.tsv; } |
+  /tmp/fast-cable-multidensity-bound "$trace" 80000 170505 odd
+/tmp/fast-cable-multidensity-bound "$trace" 80000 170505 staggered < /tmp/cable-staggered-crest.tsv
+```

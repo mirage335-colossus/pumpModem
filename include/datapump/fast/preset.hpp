@@ -34,7 +34,9 @@ enum class OfdmPolicy { automatic, disabled };
 SnrReferenceBand expected_snr_reference_band(Channel channel);
 double default_expected_snr(Channel channel);
 inline constexpr double cable_apsk_minimum_snr_db=70.;
-Profile cable_apsk_profile();
+Profile cable_apsk_profile(CodeRate rate=CodeRate::five_sixths);
+// The established 22-bit waveform remains available as a manual selection.
+Profile cable_tested_qam_profile();
 unsigned generous_additional_loss(Channel channel,double declared_snr_db) noexcept;
 // Ideal white-noise capacity over the occupied bandwidth, assuming the same
 // received signal power and flat noise density as in the reference band.

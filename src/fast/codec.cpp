@@ -374,11 +374,13 @@ const Bytes& capacity_rotations(const Profile& p) {
     struct Cached {std::once_flag once;Bytes rotations;};
     // The finite frame/depth/modulation grid bounds this cache. Normal use
     // initializes only the selected geometry, before audio.
-    // One-bit FSK occupies slot zero. The even bit widths 2..24 follow.
-    static std::array<std::array<std::array<Cached,13>,16>,6> cache;
+    // One-bit FSK occupies slot zero. Even bit widths 2..24 keep their
+    // existing slots. Odd APSK widths 13..23 use six additional slots.
+    static std::array<std::array<std::array<Cached,19>,16>,6> cache;
     const auto frame_slot=p.code_rate==CodeRate::six_sevenths?5:p.ldpc_frame_bits==64800?0:
         p.ldpc_frame_bits==16200?1:p.ldpc_frame_bits==648?2:p.ldpc_frame_bits==1296?3:4;
-    auto& entry=cache[frame_slot][depth-1][bps/2];
+    const auto width_slot=(bps%2&&bps>1)?13+(bps-13)/2:bps/2;
+    auto& entry=cache[frame_slot][depth-1][width_slot];
     std::call_once(entry.once,[&] {
         std::array<std::array<unsigned,24>,16> counts{};
         const auto columns=ldpc::transmission_order(p.code_rate,p.ldpc_frame_bits).size();
@@ -685,7 +687,9 @@ unsigned final_first_group_repair_rows(const Profile& p,std::uint64_t encoded_by
     // One dense-cable DATA row can be lost while the high-order receiver
     // settles at the common-route clock and filter extremes. Protect that
     // row even when the first group is too short for the ordinary reserve.
-    if(detail::uses_dense_cable_qam(p)&&p.constellation==4194304&&p.burst_parity_cycles==4)
+    if(detail::uses_dense_cable_qam(p)&&
+       ((p.constellation==4194304&&p.burst_parity_cycles==detail::max_burst_parity_cycles)||
+        p.burst_parity_cycles==detail::dense_apsk_burst_parity_cycles))
         return 1;
     // A single ordinary audio dropout can erase a row. For transfers
     // below the full interruption threshold, spend at most one repair
@@ -1043,7 +1047,7 @@ struct StreamDecoder::Impl {
     std::optional<OuterCipher> transfer_cipher;
     const std::size_t logical_width,logical_cycle;
     std::vector<std::optional<Bytes>> burst_rows;
-    std::array<unsigned,detail::max_burst_data_cycles+detail::max_burst_parity_cycles> burst_roles{};
+    std::array<unsigned,detail::max_burst_data_cycles+detail::dense_apsk_burst_parity_cycles> burst_roles{};
     std::uint64_t burst_wire_ordinal=0;
     const bool public_attachments;
     bool bootstrap_received=false;SourceEncoding source_encoding;

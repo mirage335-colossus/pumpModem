@@ -16,6 +16,7 @@ namespace datapump::fast::detail {
 inline constexpr unsigned max_standard_burst_data_cycles = 32;
 inline constexpr unsigned max_burst_data_cycles = 255;
 inline constexpr unsigned max_burst_parity_cycles = 4;
+inline constexpr unsigned dense_apsk_burst_parity_cycles = 8;
 inline constexpr std::uint64_t cable_burst_threshold_bytes = 25'000'000;
 
 inline bool uses_long_cable_burst(const Profile& p) noexcept {
@@ -27,7 +28,7 @@ namespace burst_erasure_detail {
 inline void validate_geometry(std::size_t data_count, std::size_t parity_count,
                               std::size_t row_bytes) {
     if (!data_count || data_count > max_burst_data_cycles ||
-        !parity_count || parity_count > max_burst_parity_cycles ||
+        !parity_count || parity_count > dense_apsk_burst_parity_cycles ||
         !row_bytes || row_bytes % 2)
         throw Error("Invalid Fast burst repair geometry");
 }
@@ -35,10 +36,13 @@ inline void validate_geometry(std::size_t data_count, std::size_t parity_count,
 // Distinct data and parity points make every square Cauchy submatrix
 // invertible. XOR is subtraction in this field.
 inline std::uint16_t coefficient(unsigned parity, unsigned data) {
-    // New source points skip the original four repair points.
+    // Preserve the original Cauchy coordinates. Additional repair rows
+    // occupy field points beyond every assigned source point.
     const auto data_point = data < max_standard_burst_data_cycles ? data : data + max_burst_parity_cycles;
+    const auto parity_point = parity < max_burst_parity_cycles ?
+        max_standard_burst_data_cycles + parity : 512 + parity - max_burst_parity_cycles;
     return outer_rs::detail::field().div(
-        1, static_cast<std::uint16_t>((max_standard_burst_data_cycles + parity) ^ data_point));
+        1, static_cast<std::uint16_t>(parity_point ^ data_point));
 }
 
 inline void add_scaled(Bytes& target, const Bytes& source, std::uint16_t factor) {
@@ -52,11 +56,11 @@ inline void add_scaled(Bytes& target, const Bytes& source, std::uint16_t factor)
     }
 }
 
-using Matrix = std::array<std::array<std::uint16_t, 2 * max_burst_parity_cycles>,
-                          max_burst_parity_cycles>;
+using Matrix = std::array<std::array<std::uint16_t, 2 * dense_apsk_burst_parity_cycles>,
+                          dense_apsk_burst_parity_cycles>;
 
 struct RepairScratch {
-    std::array<Bytes,max_burst_parity_cycles> residuals,recovered;
+    std::array<Bytes,dense_apsk_burst_parity_cycles> residuals,recovered;
     ~RepairScratch() {
         for(auto& row:residuals)OPENSSL_cleanse(row.data(),row.size());
         for(auto& row:recovered)OPENSSL_cleanse(row.data(),row.size());
@@ -103,7 +107,7 @@ inline bool repair_burst(std::span<std::optional<Bytes>> rows, unsigned data_cou
     for (const auto& row : rows)
         if (row && row->size() != row_bytes) throw Error("Mismatched Fast burst repair row size");
 
-    std::array<unsigned, max_burst_parity_cycles> missing{};
+    std::array<unsigned, dense_apsk_burst_parity_cycles> missing{};
     unsigned missing_count = 0;
     for (unsigned column = 0; column < data_count; ++column) {
         if (rows[column]) continue;
@@ -112,7 +116,7 @@ inline bool repair_burst(std::span<std::optional<Bytes>> rows, unsigned data_cou
     }
     if (!missing_count) return true;
 
-    std::array<unsigned, max_burst_parity_cycles> checks{};
+    std::array<unsigned, dense_apsk_burst_parity_cycles> checks{};
     unsigned check_count = 0;
     for (unsigned row = 0; row < parity_count && check_count < missing_count; ++row)
         if (rows[data_count + row]) checks[check_count++] = row;

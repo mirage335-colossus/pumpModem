@@ -251,6 +251,7 @@ std::vector<Complex> encode_single_carrier(const Profile& p,std::uint64_t epoch)
     const auto g=geometry(p);
     const auto bits=timestamp_bits(epoch,word_bytes);
     const auto random=random_labels(word_bits,p.constellation);
+    const SingleCarrierSchedule schedule(p);
     RrcPulseTable pulse(p.rolloff,g.radius);
     const auto grid_sps=g.sps/g.grid_step;
     std::vector<Complex> grid((g.span-1)/g.grid_step+3);
@@ -261,7 +262,7 @@ std::vector<Complex> encode_single_carrier(const Profile& p,std::uint64_t epoch)
         for(auto i=first;i<past;++i)grid[i]+=point*static_cast<float>(pulse((i-center)/grid_sps));
     };
     for(std::size_t i=0;i<word_bits;++i) {
-        const auto point=static_cast<Complex>(single_carrier_point(p.constellation,random[i]));
+        const auto point=static_cast<Complex>(schedule.point(random[i]));
         add(2*i,point);
         // A quarter-turn stays in the alphabet and changes the point.
         // Cable APSK has at least four angular positions on each ring.

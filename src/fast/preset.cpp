@@ -54,6 +54,18 @@ constexpr double tested_fm_snr_db=62.,nominal_fm_snr_db=20.;
 constexpr unsigned tested_wire_qam_order=4194304;
 constexpr unsigned tested_wire_ofdm_order=4096;
 constexpr unsigned wire_dense_ofdm_order=16384;
+struct CableApskChoice {
+    unsigned width;
+    CableApskShape shape;
+    CodeRate rate;
+    double amplitude,minimum_snr;
+};
+// Full-band cable receiver limits at the reference noise bandwidth, using
+// matched playback crest and both directions of the modeled clock error.
+constexpr std::array generous_cable_apsk_choices{
+    CableApskChoice{13,CableApskShape::t10,CodeRate::five_sixths,.12777,35.93},
+    CableApskChoice{16,CableApskShape::t16,CodeRate::six_sevenths,.125,45.29},
+    CableApskChoice{19,CableApskShape::t16,CodeRate::six_sevenths,.12499,53.66}};
 // 4096-QAM survived the flat cable but lost a cycle in a 20% notch
 // holdout. The 1024-point constellation passed the same impaired input model.
 constexpr unsigned wire_qam_order_with_carrier_loss=1024;
@@ -300,9 +312,20 @@ void validate_snr_admission(const Profile& p,double cn0_db_hz,const ChannelAssum
     if(!std::isfinite(cn0_db_hz))
         throw Error("Fast SNR admission requires a finite C/N0");
     if(uses_cable_apsk(p)) {
-        const auto minimum=cable_apsk_minimum_snr_db+10.*std::log10(reference_bandwidth(p.channel));
+        double reference_snr=cable_apsk_minimum_snr_db;
+        if(p.constellation!=cable_apsk_order) {
+            const auto width=modulation_bits_per_symbol(p);
+            const auto match=std::ranges::find_if(generous_cable_apsk_choices,[&](const auto& choice) {
+                return choice.width==width&&choice.shape==cable_apsk_shape(p)&&choice.rate==p.code_rate;
+            });
+            if(match==generous_cable_apsk_choices.end())throw Error("Fast cable APSK has no qualified SNR floor");
+            reference_snr=match->minimum_snr;
+        }
+        const auto minimum=reference_snr+10.*std::log10(reference_bandwidth(p.channel));
         if(!meets_cn0_floor(cn0_db_hz,minimum))
-            throw Error("Fast 24-bit APSK requires at least 70 dB Expected SNR in 17.45 kHz");
+            throw Error(p.constellation==cable_apsk_order?
+                "Fast 24-bit APSK requires at least 70 dB Expected SNR in 17.45 kHz":
+                "Fast cable APSK is below its qualified Expected SNR in 17.45 kHz");
         return;
     }
     if(p.modulation==ModulationFamily::fsk) {
@@ -938,6 +961,22 @@ Profile wire_ofdm_profile(bool dense) {
     return p;
 }
 
+Profile dense_wire_qam_profile(double expected) {
+    auto p=profile(Channel::wire);
+    const bool tested=expected>=tested_wire_snr_db;
+    const bool twenty_bit=expected>=wire_twenty_bit_snr_db;
+    p.constellation=tested?tested_wire_qam_order:twenty_bit?1048576U:262144U;
+    p.code_rate=CodeRate::eight_ninths;
+    p.interleave_depth=16;
+    p.extended_line_blocks=true;
+    p.marker_spacing_intervals=dense_cable_marker_spacing;
+    const auto band=expected_snr_reference_band(Channel::wire);
+    p.carrier_hz=(band.lower_hz+band.upper_hz)/2.;
+    p.symbol_rate=canonical_frequency(band.bandwidth_hz()/(1.+p.rolloff));
+    p.amplitude=tested?.28:twenty_bit?.20:wire_reference_amplitude;
+    return p;
+}
+
 SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
                                  const ChannelAssumptions& assumptions) {
     const auto nominal=acoustic_channel(c)?nominal_acoustic_snr_db:
@@ -952,21 +991,11 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
         throw Error("This single-carrier Auto preset is unsupported by complete-receiver tests; use OFDM Auto or select a manual waveform");
     if(c==Channel::wire&&expected>=dense_wire_reference_snr_db&&
        assumptions.shift_hz==0.&&within_nominal_crystal_envelope(assumptions)) {
-        // The wide single-carrier schedule uses a supervised equalizer,
-        // long LDPC rows and a locally bounded repair group.
-        const bool tested=expected>=tested_wire_snr_db;
-        const bool twenty_bit=expected>=wire_twenty_bit_snr_db;
-        result.profile.constellation=tested?tested_wire_qam_order:twenty_bit?1048576U:262144U;
-        result.profile.code_rate=CodeRate::eight_ninths;
-        result.profile.interleave_depth=16;
-        result.profile.extended_line_blocks=true;
-        result.profile.marker_spacing_intervals=dense_cable_marker_spacing;
-        const auto cable_band=expected_snr_reference_band(c);
-        result.profile.carrier_hz=(cable_band.lower_hz+cable_band.upper_hz)/2.;
-        result.profile.symbol_rate=canonical_frequency(cable_band.bandwidth_hz()/(1.+result.profile.rolloff));
-        result.profile.amplitude=tested?.28:twenty_bit?.20:wire_reference_amplitude;
-        result.note="The cable reference uses single-carrier QAM and rate-8/9 LDPC over "+
-            number(band/1000.)+" kHz.";
+        const bool apsk=expected>=cable_apsk_minimum_snr_db;
+        result.profile=apsk?cable_apsk_profile(CodeRate::six_sevenths):dense_wire_qam_profile(expected);
+        result.note=apsk?"The cable reference uses single-carrier 24-bit APSK and rate-6/7 LDPC over "+
+            number(band/1000.)+" kHz. Burst repair reserves three seconds during DATA.":
+            "The cable reference uses single-carrier QAM and rate-8/9 LDPC over "+number(band/1000.)+" kHz.";
         validate_fast_expected_snr(result.profile,expected);
         return result;
     }
@@ -1134,20 +1163,24 @@ SnrPreset resolve_snr_preset(Channel c,double expected) {
     return resolve_snr_preset(c,expected,ChannelAssumptions{},OfdmPolicy::automatic);
 }
 
-Profile cable_apsk_profile() {
+Profile cable_apsk_profile(CodeRate rate) {
     auto p=profile(Channel::wire);
     p.constellation=cable_apsk_order;
-    p.code_rate=CodeRate::five_sixths;
+    p.code_rate=rate;
     p.interleave_depth=16;
     p.extended_line_blocks=true;
     p.marker_spacing_intervals=dense_cable_marker_spacing;
     p.carrier_hz=9075.;
     p.symbol_rate=detail::dense_cable_apsk::symbol_rate;
     p.burst_data_cycles=detail::max_burst_data_cycles;
-    p.burst_parity_cycles=3;
+    p.burst_parity_cycles=rate==CodeRate::six_sevenths?detail::dense_apsk_burst_parity_cycles:3U;
     p.amplitude=.263729087;
     validate(p);
     return p;
+}
+
+Profile cable_tested_qam_profile() {
+    return normalize_dense_cable_burst(burst_protected_profile(dense_wire_qam_profile(tested_wire_snr_db)));
 }
 
 std::optional<Profile> spread_qam_profile(Channel c,const ChannelAssumptions& assumptions,unsigned constellation) {
@@ -1340,7 +1373,7 @@ static SnrPreset resolve_channel_snr_preset(Channel c,double expected,const Chan
         (assumptions.shared_reference?assumptions.baseband_ppm:assumptions.shift_ppm)>0.;
     const auto effective_policy=shifted_rf&&c==Channel::acoustic_short?OfdmPolicy::disabled:policy;
     auto result=resolve_snr_preset_impl(c,expected,effective_policy,assumptions);
-    if(c==Channel::wire&&expected>=dense_wire_reference_snr_db) {
+    if(c==Channel::wire&&expected>=dense_wire_reference_snr_db&&!uses_cable_apsk(result.profile)) {
         result.profile=normalize_dense_cable_burst(burst_protected_profile(std::move(result.profile)));
         if(result.profile.burst_parity_cycles)
             result.note+=" Burst repair reserves three seconds during DATA.";
@@ -1866,15 +1899,27 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
                                     OfdmPolicy policy,bool for_bulk=false) {
     if(tested.generous)
         throw Error("Fast Generous must start from the Tested preset");
-    auto base=tested.profile;
+    const auto& tested_waveform=tested.profile;
+    auto base=tested_waveform;
+    if(uses_cable_apsk(tested_waveform)) {
+        // The dense QAM family supplies the candidate geometry for
+        // margin-adjusted operation below the 24-bit APSK admission floor.
+        base=cable_tested_qam_profile();
+        base.sample_rate=tested_waveform.sample_rate;
+        base.line_code=tested_waveform.line_code;
+        base.differential_encoding=tested_waveform.differential_encoding;
+        base.timing_marker=tested_waveform.timing_marker;
+        base.preamble_marker=tested_waveform.preamble_marker;
+        base.terminator_marker=tested_waveform.terminator_marker;
+    }
     if(detail::uses_dense_cable_qam(base))base.amplitude=wire_reference_amplitude;
     validate(base);
     validate(assumptions);
     detail::validate_channel_spread(base.channel,assumptions);
     const auto margins=generous_margins(base,declared_snr_db,additional_loss_percent);
     const auto reference=reference_bandwidth(base.channel);
-    const auto tested_rate=source_information_rate(base);
-    const auto tested_delivered_rate=delivered_source_rate(base);
+    const auto tested_rate=source_information_rate(tested_waveform);
+    const auto tested_delivered_rate=delivered_source_rate(tested_waveform);
     const bool allow_multicarrier=policy==OfdmPolicy::automatic;
     const bool radio_spread=radio_audio_channel(base.channel)&&(assumptions.delay_ms>0.||assumptions.doppler_hz>0.);
     auto best_rate=0.;
@@ -1893,7 +1938,8 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
     };
     const auto consider=[&](Profile p,bool rank_delivered=false) {
         try {
-            if(base.burst_parity_cycles||(base.channel==Channel::ssb&&tested.expected_snr_db>=tested_ssb_snr_db))
+            if(!uses_cable_apsk(p)&&(base.burst_parity_cycles||
+               (base.channel==Channel::ssb&&tested.expected_snr_db>=tested_ssb_snr_db)))
                 p=burst_protected_profile(std::move(p));
             const auto budget=generous_budget(p,declared_snr_db,additional_loss_percent);
             if(budget.total_carriers&&code_rate_value(p.code_rate)>=surviving_fraction(budget))
@@ -1949,7 +1995,7 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
             validate_fast_expected_snr(p,admission_snr,assumptions);
             if(uses_short_fsk_timing_budget(p))
                 validate_short_fsk_tone_contrast(p,margins,surviving_fraction(budget),reference);
-            if(p.modulation==ModulationFamily::qam &&
+            if(p.modulation==ModulationFamily::qam&&!uses_cable_apsk(p)&&
                qam_design_esn0_db(p,admission_snr+10.*std::log10(reference),assumptions)<
                    generous_qam_target_db(p,cabled_ofdm?surviving_fraction(budget):1.))
                 throw Error("Fast design SNR falls below the QAM tracking or finite-code estimate");
@@ -2116,6 +2162,16 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
             dense.interleave_depth=16;
             dense.extended_line_blocks=true;
             consider(dense,true);
+        }
+        for(const auto& choice:generous_cable_apsk_choices) {
+            auto shaped=cable_apsk_profile();
+            shaped.constellation=1u<<choice.width;
+            shaped.cable_apsk_shape=choice.shape;
+            shaped.code_rate=choice.rate;
+            shaped.amplitude=choice.amplitude;
+            shaped.sample_rate=base.sample_rate;
+            apply_reference_framing(shaped);
+            consider(shaped,true);
         }
     }
 
@@ -2294,7 +2350,7 @@ Profile normalize_ssb_frame_size(Profile p) noexcept {
     return p;
 }
 Profile normalize_dense_cable_burst(Profile p) {
-    if(p.channel!=Channel::wire||p.burst_data_cycles!=detail::max_burst_data_cycles)
+    if(p.channel!=Channel::wire||uses_cable_apsk(p)||p.burst_data_cycles!=detail::max_burst_data_cycles)
         return p;
     if(detail::uses_dense_cable_qam(p)&&p.constellation==4194304&&p.code_rate==CodeRate::eight_ninths&&
        p.interleave_depth==16&&

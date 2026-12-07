@@ -323,9 +323,7 @@ void dense_wire_marker_equalization() {
     receive_wire_fixture(profile,fixture,4093,false,false,32);
 }
 void dense_cable_dropout_recovery() {
-    auto p=resolve_snr_preset(Channel::wire,default_expected_snr(Channel::wire)).profile;
-    p.constellation=4194304;
-    p.amplitude=.28;
+    const auto p=cable_tested_qam_profile();
     constexpr std::size_t intervals=520;
     const auto input=data(intervals);
     auto clean=transmit(p,input,4093);
@@ -429,23 +427,38 @@ void dense_cable_dropout_recovery() {
     }
 }
 void dense_cable_noise_transition() {
-    auto p=resolve_generous_snr_preset(
+    const auto apsk=resolve_generous_snr_preset(
         resolve_snr_preset(Channel::wire,default_expected_snr(Channel::wire)),40.,0,{}).profile;
+    auto qam=cable_tested_qam_profile();
+    qam.constellation=4096;
+    qam.amplitude=.126;
+    qam.burst_parity_cycles=2;
+    qam.generous_preamble=true;
     const auto input=data(224);
-    auto pcm=transmit(p,input,4093);
-    const auto transition=static_cast<std::size_t>((preamble_symbols(p)+pulse_tail_symbols(p)/2+
-        total_interval_symbols(p,48))*p.sample_rate/p.symbol_rate);
-    std::mt19937 generator(31804);
-    std::normal_distribution<float> noise;
-    const auto sigma=p.amplitude*std::sqrt(.25*p.sample_rate/occupied_bandwidth_hz(p));
-    const auto quiet=sigma*std::pow(10.,-70./20);
-    const auto noisy=sigma*std::pow(10.,-49./20);
-    for(std::size_t i=0;i<pcm.size();++i)
-        pcm[i]+=static_cast<float>(noise(generator)*(i<transition?quiet:noisy));
+    for(const auto& p:{qam,apsk}) {
+        auto pcm=transmit(p,input,4093);
+        const auto transition=static_cast<std::size_t>((preamble_symbols(p)+pulse_tail_symbols(p)/2+
+            total_interval_symbols(p,48))*p.sample_rate/p.symbol_rate);
+        std::mt19937 generator(31804);
+        std::normal_distribution<float> noise;
+        const auto sigma=p.amplitude*std::sqrt(.25*p.sample_rate/occupied_bandwidth_hz(p));
+        const auto quiet=sigma*std::pow(10.,-70./20);
+        const auto noisy=sigma*std::pow(10.,-49./20);
+        for(std::size_t i=0;i<pcm.size();++i)
+            pcm[i]+=static_cast<float>(noise(generator)*(i<transition?quiet:noisy));
 
-    const auto result=receive(p,pcm,4093,true);
-    require(result.progress.acquired&&result.erasures==0&&result.output==input,
-            "Dense cable treated an in-margin increase in steady noise as missing DATA");
+        const auto result=receive(p,pcm,4093,true);
+        require(result.progress.acquired&&result.completion_tick&&result.erasures==0&&
+            result.output.size()==input.size(),"Dense cable treated an in-margin increase in noise as missing DATA");
+        std::size_t errors=0;
+        for(std::size_t i=0;i<input.size();++i)
+            for(std::size_t bit=0;bit<physical_interval_bits;++bit)
+                errors+=input[i][bit]!=result.output[i][bit];
+        // The shaped alphabet tolerates a few uncoded bit errors at its
+        // narrowest point spacings. This check bypasses LDPC deliberately.
+        const auto maximum_errors=uses_cable_apsk(p)?input.size()*physical_interval_bits/10'000:0;
+        require(errors<=maximum_errors,"Dense cable raw bit errors increased after the noise transition");
+    }
 }
 void wire_feedback_nonrepeating_opening(unsigned constellation=64,bool extended_line_blocks=false) {
     auto p=capacity_profile(Channel::wire);
@@ -548,9 +561,8 @@ std::vector<float> offset_sample_clock(std::span<const float> input,std::uint32_
 enum class TerminalFixture { ssb,cable_twenty_bit,cable_high_order };
 void terminal_marker_controls(TerminalFixture selected=TerminalFixture::ssb) {
     const bool dense_wire=selected!=TerminalFixture::ssb;
-    const auto wire_snr=selected==TerminalFixture::cable_twenty_bit?65.:default_expected_snr(Channel::wire);
-    const auto p=dense_wire?resolve_snr_preset(Channel::wire,wire_snr).profile:
-        profile(Channel::ssb);
+    const auto p=selected==TerminalFixture::cable_high_order?cable_tested_qam_profile():
+        dense_wire?resolve_snr_preset(Channel::wire,65.).profile:profile(Channel::ssb);
     if(dense_wire)require(!p.acoustic_ofdm&&p.constellation==
         (selected==TerminalFixture::cable_twenty_bit?1048576U:4194304U),
         "Cable terminal fixture lost its dense single-carrier geometry");

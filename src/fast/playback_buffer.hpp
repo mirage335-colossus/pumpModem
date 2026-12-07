@@ -13,6 +13,7 @@
 #include <span>
 #include <stop_token>
 #include <utility>
+#include <vector>
 
 namespace datapump::fast::detail {
 
@@ -21,6 +22,14 @@ inline bool needs_playback_buffer(const Profile& profile) noexcept {
     // dense cable's interleaved LDPC and outer repair rows.
     return profile.channel==Channel::acoustic||profile.channel==Channel::ssb||
         uses_dense_cable_qam(profile);
+}
+
+inline constexpr std::size_t default_playback_buffer_blocks=8;
+inline constexpr std::size_t dense_cable_playback_buffer_blocks=128;
+inline std::size_t playback_buffer_block_count(const Profile& profile) noexcept {
+    // Dense cable row generation can be delayed by shared CPU contention.
+    // Allow up to 307,200 PCM samples, or 6.4 seconds at 48 kHz.
+    return uses_dense_cable_qam(profile)?dense_cable_playback_buffer_blocks:default_playback_buffer_blocks;
 }
 
 // A producer owns modulation, encoding and generation telemetry. The audio
@@ -32,18 +41,24 @@ public:
         std::optional<Produced> delivered;
     };
 
-    explicit PlaybackBuffer(std::stop_token stop,std::function<Produced(std::span<float>)> produce)
-        :stop_(stop),produce_(std::move(produce)) {}
+    explicit PlaybackBuffer(std::stop_token stop,std::function<Produced(std::span<float>)> produce,
+                            std::size_t block_count=default_playback_buffer_blocks)
+        :stop_(stop),produce_(std::move(produce)),blocks_(checked_block_count(block_count)) {}
+
+    std::size_t workspace_bytes() const noexcept {
+        return sizeof(*this)+blocks_.capacity()*sizeof(Block);
+    }
 
     Read read(std::span<float> output) {
         if(stop_.stop_requested()||output.empty())return {};
         const auto first=!producer_.joinable();
         if(first)producer_=execution::Task([this](std::stop_token stop){produce(stop);});
         std::unique_lock lock(mutex_);
-        // The first request precedes device submission. Keep epoch selection
-        // there and prime 19,200 samples (400 ms at the preset rate of 48 kHz)
-        // to absorb coding-cycle refill bursts.
-        if(first)ready_.wait(lock,stop_,[&]{return queued_==blocks_.size()||ended_;});
+        // Keep initial priming short because the first PCM read chooses
+        // the waveform epoch. A larger queue fills during transmission.
+        if(first)ready_.wait(lock,stop_,[&]{
+            return queued_>=std::min(default_playback_buffer_blocks,blocks_.size())||ended_;
+        });
         if(stop_.stop_requested())return {};
         if(failure_)std::rethrow_exception(failure_);
         if(!queued_) {
@@ -66,6 +81,11 @@ public:
     }
 
 private:
+    static std::size_t checked_block_count(std::size_t count) {
+        if(!count||count>dense_cable_playback_buffer_blocks)throw Error("Invalid Fast playback reserve");
+        return count;
+    }
+
     struct Block {
         std::array<float,2400> pcm;
         Produced produced;
@@ -103,7 +123,7 @@ private:
 
     std::stop_token stop_;
     std::function<Produced(std::span<float>)> produce_;
-    std::array<Block,8> blocks_;
+    std::vector<Block> blocks_;
     execution::Mutex mutex_;
     execution::StopCondition ready_,space_;
     std::size_t head_=0,queued_=0,offset_=0;

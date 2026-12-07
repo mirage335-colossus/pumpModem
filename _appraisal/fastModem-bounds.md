@@ -169,14 +169,15 @@ Only Speakers / microphone (short) and Speakers / microphone channel profiles wi
 
 
 
-### Audio cable (QAM / LDPC)
+### Audio cable
 
 The current Tested and Baseline Generous references are 70 dB over
-350–17,800 Hz (17.45 kHz). Tested uses single-carrier 4,194,304-QAM and
-rate-8/9 LDPC. The CLI retains the previously qualified 65 dB
+350–17,800 Hz (17.45 kHz). Tested uses single-carrier 24-bit APSK and
+rate-6/7 LDPC. The 22-bit QAM waveform remains available for manual use.
+The CLI retains the previously qualified 65 dB
 1,048,576-QAM waveform. The example below records the earlier 62 dB proposal.
 See the [Audio cable operating settings](../docs/fast-snr-presets.md#audio-cable)
-and [70 dB validation](../docs/validation.md#dense-cable-expected-qualification).
+and [cable validation](../docs/validation.md#multi-density-cable-expected-profiles).
 
 For Audio cable, something closer to this may be more appropriate.
 

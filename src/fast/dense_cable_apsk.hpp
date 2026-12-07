@@ -7,6 +7,7 @@
 #include <complex>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <vector>
@@ -48,22 +49,23 @@ struct Distances {
 // The fixed radial quantile follows a truncated complex Gaussian.
 class Polar {
 public:
-    Polar() : disc_span_(-std::expm1(-shape)) {
+    Polar(unsigned width,double shape) : width_(width),order_(1u<<width),
+        shape_(shape),disc_span_(-std::expm1(-shape)) {
         double energy=0.;
-        for(unsigned start=0,remaining=order;remaining;) {
+        for(unsigned start=0,remaining=order_;remaining;) {
             const unsigned group_count=std::min(remaining,std::max(16u,start));
             const unsigned symbol_bits=std::countr_zero(group_count);
-            const double inner=radius(static_cast<double>(start)/order);
-            const double outer=radius(static_cast<double>(start+group_count)/order);
-            const double center=radius((static_cast<double>(start)+.5*group_count)/order);
+            const double inner=radius(static_cast<double>(start)/order_);
+            const double outer=radius(static_cast<double>(start+group_count)/order_);
+            const double center=radius((static_cast<double>(start)+.5*group_count)/order_);
             const double angular=std::sqrt(twopi*center*group_count/(outer-inner));
             const unsigned angle_bits=static_cast<unsigned>(std::clamp(std::lround(std::log2(angular)),2L,
                 static_cast<long>(symbol_bits)));
             const unsigned radial_bits=symbol_bits-angle_bits;
             const unsigned rings=1u<<radial_bits;
-            auto& annulus=annuli_.emplace_back(Annulus{start,group_count,symbol_bits,angle_bits,outer,static_cast<double>(order)/(1u<<angle_bits),{}});
+            auto& annulus=annuli_.emplace_back(Annulus{start,group_count,symbol_bits,angle_bits,outer,static_cast<double>(order_)/(1u<<angle_bits),{}});
             for(unsigned k=0;k<rings;++k) {
-                const double q=(start+(k+.5)*(1u<<angle_bits))/order;
+                const double q=(start+(k+.5)*(1u<<angle_bits))/order_;
                 const double r=radius(q);
                 annulus.radii.push_back(r);
                 energy+=(1u<<angle_bits)*r*r;
@@ -71,14 +73,15 @@ public:
             start+=group_count;
             remaining-=group_count;
         }
-        scale_=std::sqrt(order/energy);
+        scale_=std::sqrt(order_/energy);
         for(auto& group:annuli_) {
             group.outer*=scale_;
             for(auto& r:group.radii)r*=scale_;
         }
     }
+    unsigned width() const noexcept {return width_;}
     Complex point(unsigned label) const {
-        if(label>=order)throw std::out_of_range("Fast 24-bit APSK label is outside the constellation");
+        if(label>=order_)throw std::out_of_range("Fast cable APSK label is outside the constellation");
         const auto& group=*std::upper_bound(annuli_.begin(),annuli_.end(),label,
             [](unsigned label,const Annulus& g){return label<g.start+g.count;});
         const auto local=label-group.start;
@@ -87,9 +90,40 @@ public:
         const auto amplitude=inverse_gray(local>>group.angle_bits);
         return std::polar(group.radii[amplitude],twopi*angular/angles);
     }
+    // A 2048-bit interval ends with 8 unknown and 16 filled bits.
+    // Use only already known angular bits. Independent radius checks
+    // prevent an annulus mistake from selecting the angle geometry.
+    std::optional<double> filled_symbol_phase(Complex point,unsigned mask,double sigma) const {
+        constexpr unsigned known_bits=16;
+        if(width_!=24)return {};
+        const auto r=std::abs(point);
+        const auto it=std::lower_bound(annuli_.begin(),annuli_.end(),r,
+            [](const Annulus& a,double v){return a.outer<v;});
+        if(it==annuli_.end())return {};
+        const auto& g=*it;
+        const auto inner=it==annuli_.begin()?0.:(it-1)->outer;
+        if(g.angle_bits>known_bits||r<inner+5.*sigma||r>g.outer-5.*sigma||r<.2)return {};
+        const unsigned known_mask=(1u<<known_bits)-1u;
+        const unsigned local=(1u<<g.symbol_bits)-1u;
+        if(((mask^g.start)&(known_mask&~local))!=0)return {};
+        const unsigned angles=1u<<g.angle_bits;
+        const unsigned known_radius=std::min(g.symbol_bits-g.angle_bits,known_bits-g.angle_bits);
+        const unsigned range=1u<<known_radius;
+        const unsigned known_radius_gray=(mask>>g.angle_bits)&(range-1);
+        const auto radial=nearest_radial(g,r);
+        const auto block=static_cast<int>(radial/range);
+        auto distance=infinity;
+        for(int alternative=std::max(0,block-1);alternative<=block+1;++alternative) {
+            const auto index=inverse_gray((gray(static_cast<unsigned>(alternative))<<known_radius)|known_radius_gray);
+            if(index<g.radii.size())distance=std::min(distance,std::abs(r-g.radii[index]));
+        }
+        if(distance>4.*sigma)return {};
+        const auto theta=twopi*inverse_gray(mask&(angles-1))/angles;
+        return std::remainder(std::arg(point)-theta,twopi);
+    }
     unsigned nearest_radial(const Annulus& g,double target) const {
         const auto max_index=static_cast<unsigned>(g.radii.size()-1);
-        const double index=g.normalizer*(cdf(target/scale_)-static_cast<double>(g.start)/order)-.5;
+        const double index=g.normalizer*(cdf(target/scale_)-static_cast<double>(g.start)/order_)-.5;
         const auto a=static_cast<unsigned>(std::clamp(std::floor(index),0.,static_cast<double>(max_index)));
         const auto b=std::min(max_index,a+1);
         return std::abs(g.radii[a]-target)<std::abs(g.radii[b]-target)?a:b;
@@ -135,7 +169,7 @@ private:
         const double base_angle=angle_cost(angular_index),base_radius=radius_cost(radial);
         const double near=base_angle+base_radius;
         if(near<out.nearest){out.nearest=near;out.label=label;}
-        for(unsigned b=0;b<bits;++b) {
+        for(unsigned b=0;b<width_;++b) {
             const unsigned value=(label>>b)&1;
             out.bit[b][value]=std::min(out.bit[b][value],near);
             if(b>=g.symbol_bits)continue;
@@ -156,31 +190,47 @@ private:
         }
     }
     double radius(double q) const {
-        return std::sqrt(-std::log1p(-disc_span_*q)/shape);
+        return std::sqrt(-std::log1p(-disc_span_*q)/shape_);
     }
     double cdf(double r) const {
         const double x=std::clamp(r,0.,1.);
-        return std::expm1(-shape*x*x)/-disc_span_;
+        return std::expm1(-shape_*x*x)/-disc_span_;
     }
-    static constexpr double shape=2.3;
-    double disc_span_,scale_=1.;
+    const unsigned width_,order_;
+    const double shape_,disc_span_;
+    double scale_=1.;
     std::vector<Annulus> annuli_;
 };
 
 
-inline const Polar& constellation() {
-    static const Polar polar;
-    return polar;
+inline const Polar& constellation(unsigned count,CableApskShape shape) {
+    if(count==(1u<<13)&&shape==CableApskShape::t10) {
+        static const Polar table(13,1.0);
+        return table;
+    }
+    if(count==(1u<<16)&&shape==CableApskShape::t16) {
+        static const Polar table(16,1.6);
+        return table;
+    }
+    if(count==(1u<<19)&&shape==CableApskShape::t16) {
+        static const Polar table(19,1.6);
+        return table;
+    }
+    if(count==order&&shape==CableApskShape::t23) {
+        static const Polar table(bits,2.3);
+        return table;
+    }
+    throw std::invalid_argument("Invalid dense cable APSK geometry");
 }
-inline unsigned demap(Complex point,std::span<double> values,double variance,double bridge=0.) {
-    if(values.size()!=bits||!std::isfinite(point.real())||!std::isfinite(point.imag()))
+
+inline unsigned demap(const Polar& polar,Complex point,std::span<double> values,double variance,double bridge=0.) {
+    if(values.size()!=polar.width()||!std::isfinite(point.real())||!std::isfinite(point.imag()))
         throw std::invalid_argument("Invalid dense cable APSK soft decision");
     const auto scale=std::max(1e-9,variance);
-    // Residual phase innovation changes tangential noise in proportion
-    // to point energy. Bridge variance is zero before pilot calibration.
-    const auto distances=constellation().phase_decode(point,scale,scale+2.*std::norm(point)*bridge);
-    for(unsigned bit=0;bit<bits;++bit)
-        values[bit]=scale*(distances.bit[bits-1-bit][0]-distances.bit[bits-1-bit][1]);
+    // The current pilot bridge changes tangential variance only.
+    const auto distances=polar.phase_decode(point,scale,scale+2.*std::norm(point)*bridge);
+    for(unsigned bit=0;bit<values.size();++bit)
+        values[bit]=scale*(distances.bit[values.size()-1-bit][0]-distances.bit[values.size()-1-bit][1]);
     return distances.label;
 }
 } // namespace datapump::fast::detail::dense_cable_apsk

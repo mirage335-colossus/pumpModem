@@ -81,7 +81,7 @@ void check_settings(const Settings& s) {
         throw Error("Fast private source authentication requires a confidential keyring with its signing secret");
     if(s.receive_epoch&&!*s.receive_epoch)throw Error("Fast replay epoch must be nonzero");
     if(uses_cable_apsk(s.profile)&&!s.expected_snr_db)
-        throw Error("Fast 24-bit APSK requires a cable Expected SNR declaration of at least 70 dB");
+        throw Error("Fast cable APSK requires an Expected SNR declaration in 17.45 kHz");
     if(s.expected_snr_db) {
         const auto assumptions=s.receiver_assumptions.value_or(s.simulation?channel_assumptions(*s.simulation):ChannelAssumptions{});
         validate_fast_expected_snr(s.profile,*s.expected_snr_db,assumptions);
@@ -786,7 +786,8 @@ struct Session::Impl {
             telemetry.record_samples(output.first(count));
             return Produced{count,encoder.intervals_emitted(),transmitter.waveform_epoch(),telemetry.publish(false)};
         };
-        auto buffer=detail::needs_playback_buffer(s.profile)?std::make_unique<Buffer>(stop,produce):nullptr;
+        auto buffer=detail::needs_playback_buffer(s.profile)?std::make_unique<Buffer>(
+            stop,produce,detail::playback_buffer_block_count(s.profile)):nullptr;
         std::uint64_t posted=0;
         audio::Options audio_options;
         audio_options.transmit_gain=s.transmit_gain;

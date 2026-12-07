@@ -72,6 +72,9 @@ void check_playback_profiles() {
     const ChannelAssumptions clean{};
     const auto wire=resolve_snr_preset(Channel::wire,default_expected_snr(Channel::wire),clean);
     stages(wire.profile,"Tested dense Audio cable skipped PCM staging");
+    require(playback_buffer_block_count(wire.profile)==128&&
+            playback_buffer_block_count(capacity_profile(Channel::ssb))==default_playback_buffer_blocks,
+        "Dense cable and radio must use their respective PCM reserve bounds");
     for(const auto snr:{40.,50.})
         stages(resolve_generous_snr_preset(wire,snr,0,clean).profile,"Generous dense Audio cable skipped PCM staging");
     for(const auto channel:{Channel::acoustic_short,Channel::wire,Channel::fm})
@@ -81,12 +84,14 @@ void check_playback_profiles() {
 void check_playback_continuity() {
     using namespace std::chrono_literals;
     struct Produced { std::size_t samples=0,end_sample=0; };
-    for(const bool starve:{false,true}) {
+    const std::array cases{std::pair{false,default_playback_buffer_blocks},
+        std::pair{true,default_playback_buffer_blocks},std::pair{true,dense_cable_playback_buffer_blocks}};
+    for(const auto [starve,blocks]:cases) {
         std::stop_source stop;
         datapump::execution::Mutex mutex;
         datapump::execution::StopCondition condition;
         const auto caller=datapump::execution::current_context();
-        constexpr std::size_t reserve=2400*8;
+        const auto reserve=2400*blocks;
         const auto length=starve?reserve:2400*2+17;
         std::size_t generated=0,posted=0,block_end=0;
         std::atomic<bool> started=false;
@@ -103,7 +108,8 @@ void check_playback_continuity() {
             const auto count=std::min(length-generated,output.size());
             for(auto& sample:output.first(count))sample=static_cast<float>(++generated);
             return Produced{count,generated};
-        });
+        },blocks);
+        require(buffer.workspace_bytes()>=reserve*sizeof(float),"PCM reserve omitted owned storage from workspace");
         struct Cancel {
             std::stop_source& stop;
             ~Cancel() {stop.request_stop();}

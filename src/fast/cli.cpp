@@ -10,6 +10,7 @@
 #include "datapump/received_text.hpp"
 #include "fsk_parallel.hpp"
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -39,13 +40,15 @@ Matching local settings (no negotiation or received lengths):
   --expected-snr DB                  Select modeled defaults over the ORIGINAL channel bandwidth
                                     Cable 70..25 dB / 17.45 kHz; acoustic 30..-27 dB / 17.5 kHz
                                     SSB 40..-20 and FM 20..-20 dB / 2.4 kHz
+                                    Cable at 70 dB uses 24-bit APSK with LDPC 6/7.
+                                    Explicit waveform overrides at cable 70 dB start from 22-bit QAM.
                                     Weak presets narrow the occupied bandwidth.
                                     Assumed, not measured or negotiated. Explicit waveform and coding overrides are checked against this assumption.
   --delay-ms MS --doppler-hz HZ     Declare maximum differential delay and diffuse Doppler width (2 RMS)
   --spread-margin N                 Multiply the declared spread bounds by 1..3 (default 1)
                                     With nonzero spread, Auto uses the profile's default Expected SNR when omitted.
   --qam 4|16|64|256|1024|4096|16384|65536|262144|1048576|4194304
-                                    Cable default 4194304-QAM, LDPC 8/9
+                                    Select square QAM. At 70 dB, 4194304 selects the 22-bit cable waveform.
   --cable-apsk                      Fixed single-carrier 24-bit APSK, LDPC 5/6
                                     Audio cable only, at least 70 dB over 17.45 kHz
                                     Defaults to a 70 dB declaration. Match this option at both ends.
@@ -172,11 +175,11 @@ void generate_keyfiles(const Args& a) {
 Settings settings(const Args& a,bool load_key,bool transmitting=false) {
     Settings s;const auto channel=parse_channel(a.get("profile","wire"));
     const bool cable_apsk=a.has("cable-apsk");
+    constexpr std::array waveform_options{"qam","fsk-mode","code-rate","interleave","symbol-rate","carrier",
+        "rolloff","marker-spacing","pilot-spacing","ofdm-fft","ofdm-equalizer-memory","ofdm-low","ofdm-high","ofdm-pilots"};
     if(cable_apsk) {
         if(channel!=Channel::wire)throw Error("--cable-apsk requires the Audio cable profile");
-        for(const auto* option:{"qam","fsk-mode","code-rate","interleave","symbol-rate","carrier",
-                                "rolloff","marker-spacing","pilot-spacing","ofdm-fft",
-                                "ofdm-equalizer-memory","ofdm-low","ofdm-high","ofdm-pilots"})
+        for(const auto* option:waveform_options)
             if(a.has(option))throw Error(std::string("--cable-apsk fixes the waveform and conflicts with --")+option);
     }
     if(a.has("fsk-mode")&&a.has("qam"))throw Error("--fsk-mode conflicts with --qam");
@@ -199,7 +202,13 @@ Settings settings(const Args& a,bool load_key,bool transmitting=false) {
             s.expected_snr_db=channel==Channel::acoustic_short?default_expected_snr(channel):
                 fsk::parallel::bulk_minimum_snr_db;
     }
-    else if(s.expected_snr_db&&!cable_apsk)s.profile=resolve_snr_preset(channel,*s.expected_snr_db,declaration).profile;
+    else if(s.expected_snr_db&&!cable_apsk) {
+        s.profile=resolve_snr_preset(channel,*s.expected_snr_db,declaration).profile;
+        const bool manual_waveform=a.has("amplitude")||
+            std::ranges::any_of(waveform_options,[&](const auto* option){return a.has(option);});
+        if(uses_cable_apsk(s.profile)&&manual_waveform)
+            s.profile=cable_tested_qam_profile();
+    }
     if(a.has("ofdm-fft")&&!a.has("fsk-mode")&&s.expected_snr_db&&!s.profile.acoustic_ofdm) {
         if(const auto ofdm=spread_acoustic_ofdm_profile(channel,*s.expected_snr_db,declaration))s.profile=*ofdm;
     }
@@ -366,7 +375,7 @@ int cli_main(int argc,char** argv) {
             const auto expected=*s.expected_snr_db;
             const auto reference=expected_snr_reference_band(p.channel).bandwidth_hz();
             const auto selected=expected+10*std::log10(reference/occupied_bandwidth_hz(p));
-            const bool automatic=!a.has("fsk-mode")&&!uses_cable_apsk(p);
+            const bool automatic=!a.has("fsk-mode")&&!a.has("cable-apsk");
             const auto preset=automatic?std::optional<SnrPreset>(resolve_snr_preset(p.channel,expected,
                 s.receiver_assumptions.value_or(ChannelAssumptions{}))):std::nullopt;
             std::cout<<",\"expected_snr_db\":"<<expected<<",\"snr_reference_bandwidth_hz\":"<<reference

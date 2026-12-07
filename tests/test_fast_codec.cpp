@@ -6,6 +6,7 @@
 #include "datapump/fast/outer_rs.hpp"
 #include "datapump/fast/preset.hpp"
 #include "datapump/stream_codec.hpp"
+#include "../src/fast/burst_erasure.hpp"
 #include "../src/fast/line_code.hpp"
 #include <openssl/evp.h>
 #include <algorithm>
@@ -1319,7 +1320,7 @@ void wire_burst_public_text() {
 }
 
 void dense_cable_bootstrap_fill() {
-    const auto p=resolve_snr_preset(Channel::wire,default_expected_snr(Channel::wire)).profile;
+    const auto p=cable_tested_qam_profile();
     const auto crypto=key();
     const Bytes source{'k','n','o','w','n',' ','f','i','l','l'};
     auto wire=transmit(p,crypto,source);
@@ -1366,6 +1367,24 @@ void dense_cable_bootstrap_fill() {
 }
 
 void long_cable_burst() {
+    constexpr auto data_rows=detail::max_burst_data_cycles;
+    constexpr auto repair_rows=detail::dense_apsk_burst_parity_cycles;
+    constexpr std::size_t row_bytes=64;
+    std::vector<std::optional<Bytes>> rows(data_rows+repair_rows);
+    std::vector<Bytes> parity;
+    std::mt19937 random(7913);
+    for(unsigned row=0;row<data_rows;++row) {
+        Bytes source(row_bytes);
+        std::ranges::generate(source,[&]{return static_cast<std::uint8_t>(random());});
+        detail::accumulate_burst_parity(parity,repair_rows,source,row);
+        rows[row]=std::move(source);
+    }
+    std::ranges::move(parity,rows.begin()+data_rows);
+    const auto complete=rows;
+    for(const auto row:{0U,31U,32U,35U,36U,128U,253U,254U})rows[row].reset();
+    check(detail::repair_burst(rows,data_rows,row_bytes)&&rows==complete,
+        "eight-repair cable geometry must preserve the old Cauchy coordinates and repair eight timed erasures");
+
     auto p=capacity_profile(Channel::wire);
     p.interleave_depth=1;
     p.burst_data_cycles=35;

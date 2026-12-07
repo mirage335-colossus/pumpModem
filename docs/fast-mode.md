@@ -961,14 +961,14 @@ choices to waveforms that pass current signal and geometry admission. The CLI
 applies the same checks when passed `--expected-snr`. Expected SNR is an assumption, not a
 measurement. See [SNR presets](fast-snr-presets.md).
 
-Audio cable **Auto: Tested 65 dB SNR 17.45 kHz bw** selects 1,048,576-QAM
-single carrier with rate-8/9 LDPC and sixteen 64,800-bit frames per coding
-cycle. It occupies 350–17,800 Hz and estimates 275.68 kbit/s for a 50 MB
+Audio cable **Auto: Tested 70 dB SNR 17.45 kHz bw** selects 24-bit APSK
+single carrier with rate-6/7 LDPC and sixteen 64,800-bit frames per coding
+cycle. It occupies 350–17,800 Hz and estimates 308.23 kbit/s for a 50 MB
 encrypted payload. **Baseline Generous** uses the same SNR reference with
-4 dB of extra ambient noise, a 51 dB signal-to-residual-error ratio and zero
-frequency-response loss. The numbered Generous choices share these noise
-and residual budgets. Choices below 10 dB add 1% frequency-response loss
-and may select stationary cable OFDM.
+4 dB of extra ambient noise, a 54 dB signal-to-residual-error ratio for the
+dense single carrier and zero frequency-response loss. The numbered
+Generous choices share these noise and residual budgets. Choices from
+0 dB downward add 1% frequency-response loss and may select another waveform.
 [Cable Expected profiles](fast-snr-presets.md#audio-cable).
 
 The raw single-carrier cable reference uses **4,194,304-QAM,
@@ -1013,7 +1013,7 @@ on a stationary path. See the [routing diagnosis](fast-acoustic-routing-diagnosi
 for the default change and the [acoustic live study](fast-acoustic-live-study.md)
 for earlier measurements and their limits. Select `--qam 64 --stereo` explicitly
 to reproduce the earlier preset; matching QAM is required at both peers.
-The GUI channel selector offers **Audio cable · QAM / LDPC**, **IC-7100 SSB ·
+The GUI channel selector offers **Audio cable**, **IC-7100 SSB ·
 2.4 kHz**, **IC-7100 FM · voice band**, **Speakers / microphone**, and
 **Speakers / mic · short**. The separate [short acoustic profile](fast-acoustic-short.md)
 uses smaller fixed coding blocks. Its single-carrier and OFDM profiles transmit
@@ -1131,9 +1131,9 @@ number of LDPC frames in one locally fixed cycle. Marker spacing and pilot
 spacing are additional matching CLI settings. There is no over-air negotiation,
 automatic transmitted-format fallback, or adaptive bit loading.
 
-The Audio cable profile also offers a fixed, single-carrier 24-bit APSK
-waveform with rate-5/6 LDPC, a 70 dB Expected declaration, and the same
-addressed outer keystream as dense QAM. Both peers select it explicitly.
+The Audio cable profile also has equiprobable single-carrier APSK waveforms.
+The configured Expected choice sets the density and LDPC rate with the same
+addressed outer keystream as dense QAM. Both peers select the matching waveform.
 See [Audio cable configuration](fast-snr-presets.md#audio-cable).
 
 ### Retired Classic settings

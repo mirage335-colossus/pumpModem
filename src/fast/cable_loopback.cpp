@@ -283,8 +283,9 @@ CableResult run_cable_loopback(const CableOptions& options,const CableCallbacks&
                     generated+=block.samples;
                     return block;
                 };
-                auto buffer=needs_playback_buffer(options.profile)?std::make_unique<Buffer>(audio_token,produce):nullptr;
-                if(buffer)playback_workspace=sizeof(Buffer);
+                auto buffer=needs_playback_buffer(options.profile)?std::make_unique<Buffer>(
+                    audio_token,produce,playback_buffer_block_count(options.profile)):nullptr;
+                if(buffer)playback_workspace=buffer->workspace_bytes();
                 audio::Options audio_options;
                 audio_options.transmit_gain=options.gain;
                 audio_options.exclusive=options.exclusive;

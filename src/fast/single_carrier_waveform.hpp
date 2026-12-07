@@ -11,6 +11,8 @@
 
 namespace datapump::fast::detail {
 
+namespace dense_cable_apsk {class Polar;}
+
 inline constexpr double slow_compact_qam_baud=31.25;
 inline constexpr std::size_t slowest_compact_qam_training_symbols=448;
 inline constexpr std::size_t qam_activity_minimum_symbols=32;
@@ -127,6 +129,7 @@ public:
 
     const unsigned bits_per_symbol;
     const unsigned constellation;
+    const dense_cable_apsk::Polar* const apsk;
     const std::size_t data_symbols;
     const std::size_t pilot_stride;
     const std::size_t pilot_count; // Known symbols after each payload group.
@@ -151,6 +154,7 @@ public:
     std::size_t interval_symbols(std::size_t interval_ordinal,
                                  std::size_t bits=physical_interval_bits) const;
     std::size_t total_interval_symbols(std::size_t interval_count) const;
+    std::complex<double> point(unsigned label) const;
     std::complex<double> training_symbol(std::size_t position) const;
     std::complex<double> training_symbol(std::size_t position,const WaveformContext&) const;
     // Geometry-only schedules leave known_value zero unless a waveform is supplied.
@@ -165,7 +169,7 @@ private:
 
 // Canonical Gray QAM mapper without allocating a full constellation table.
 std::complex<double> square_qam_point(unsigned order,unsigned label);
-std::complex<double> single_carrier_point(unsigned order,unsigned label);
+std::complex<double> single_carrier_point(unsigned order,unsigned label,CableApskShape shape=CableApskShape::none);
 
 double single_carrier_pulse_radius(const Profile& validated_profile);
 std::size_t single_carrier_low_rate_decimation(const Profile& validated_profile);

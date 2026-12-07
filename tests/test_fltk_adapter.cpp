@@ -1033,8 +1033,11 @@ void fast_mode_visibility() {
         shift_oscillator->picked(shift_oscillator->menu()+std::distance(oscillator_options.begin(),crystal));refresh();
         const auto before_shift=app.application.field(ui::Field::fast_detail).text;
         require(app.application.field(ui::Field::fast_expected_snr).selected=="70"&&
+            app.application.field(ui::Field::fast_constellation).selected=="configured-cable-apsk"&&
+            app.application.field(ui::Field::fast_coding).selected=="six-sevenths"&&
+            before_shift.find("Single carrier · 24-bit APSK")!=std::string::npos&&
             app.application.enabled(ui::Command::fast_transmit),
-            "The clean cable Tested simulation was unavailable before changing Shift");
+            "The clean cable Tested simulation did not select 24-bit APSK before changing Shift");
         shift->value("5800000000");shift->do_callback();refresh();
         require(app.application.field(ui::Field::fast_sim_shift_hz).text=="5800000000"&&
             app.application.field(ui::Field::fast_expected_snr).selected=="70"&&

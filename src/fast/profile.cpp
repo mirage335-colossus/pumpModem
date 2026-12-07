@@ -357,14 +357,23 @@ void validate(const Profile& p) {
     if(p.ldpc_frame_bits!=64800&&p.code_rate!=CodeRate::half&&
        p.code_rate!=CodeRate::two_thirds&&p.code_rate!=CodeRate::three_quarters)
         throw Error("Short Fast LDPC rate must be 1/2, 2/3 or 3/4");
-    const bool apsk=p.constellation==detail::dense_cable_apsk::order;
-    if(apsk&&(!detail::uses_dense_cable_qam(p)||p.code_rate!=CodeRate::five_sixths||
-       p.interleave_depth!=16||p.marker_spacing_intervals!=dense_cable_marker_spacing||
-       p.pilot_spacing_symbols!=256||p.burst_data_cycles!=255||p.burst_parity_cycles!=3||
-       p.extended_training||p.generous_preamble||!detail::use_differential_encoding(p)||
-       p.ofdm_training_blocks!=16||p.carrier_hz!=9075.||p.rolloff!=.02||
-       p.symbol_rate!=detail::dense_cable_apsk::symbol_rate))
-        throw Error("Fast 24-bit APSK requires the fixed single-carrier Audio Cable waveform");
+    const bool apsk=uses_cable_apsk(p);
+    if(apsk) {
+        const auto shape=cable_apsk_shape(p);
+        const bool lower_order=(p.constellation==(1u<<13)&&shape==CableApskShape::t10&&p.code_rate==CodeRate::five_sixths)||
+            ((p.constellation==(1u<<16)||p.constellation==(1u<<19))&&shape==CableApskShape::t16&&
+             p.code_rate==CodeRate::six_sevenths);
+        const bool high_order=p.constellation==cable_apsk_order&&shape==CableApskShape::t23&&
+            (p.code_rate==CodeRate::five_sixths||p.code_rate==CodeRate::six_sevenths)&&!p.generous_preamble;
+        const auto repair_rows=high_order&&p.code_rate==CodeRate::six_sevenths?
+            detail::dense_apsk_burst_parity_cycles:3U;
+        if((!lower_order&&!high_order)||!detail::uses_dense_cable_qam(p)||p.interleave_depth!=16||
+           p.marker_spacing_intervals!=dense_cable_marker_spacing||p.pilot_spacing_symbols!=256||
+           p.burst_data_cycles!=255||p.burst_parity_cycles!=repair_rows||p.extended_training||
+           !detail::use_differential_encoding(p)||p.ofdm_training_blocks!=16||p.carrier_hz!=9075.||
+           p.rolloff!=.02||p.symbol_rate!=detail::dense_cable_apsk::symbol_rate)
+            throw Error("Fast APSK requires a qualified single-carrier Audio cable waveform");
+    }
     if(!apsk&&!fsk&&(p.constellation<4||p.constellation>4194304||!std::has_single_bit(p.constellation)||std::countr_zero(p.constellation)%2))
         throw Error("Fast QAM order must be a power of four from 4 through 4194304");
     if(p.code_rate==CodeRate::five_sixths&&(p.channel!=Channel::wire||p.acoustic_ofdm))
@@ -380,11 +389,12 @@ void validate(const Profile& p) {
         (radio_audio_channel(p.channel)&&(p.ldpc_frame_bits==64800||p.ldpc_frame_bits==16200));
     const auto max_burst_data=p.channel==Channel::wire?
         detail::max_burst_data_cycles:detail::max_standard_burst_data_cycles;
+    const auto max_burst_parity=apsk?detail::dense_apsk_burst_parity_cycles:detail::max_burst_parity_cycles;
     if((p.burst_data_cycles||p.burst_parity_cycles)&&
        (!burst_geometry||!p.capacity_mode||p.modulation!=ModulationFamily::qam||
         !p.burst_data_cycles||p.burst_data_cycles>max_burst_data||
-        !p.burst_parity_cycles||p.burst_parity_cycles>detail::max_burst_parity_cycles))
-        throw Error("Fast cross-cycle erasure protection requires cable QAM with full LDPC frames (1..255 data cycles) or radio QAM with full or short LDPC frames (1..32 data cycles), and 1..4 parity cycles");
+        !p.burst_parity_cycles||p.burst_parity_cycles>max_burst_parity))
+        throw Error("Fast cross-cycle erasure protection requires cable with full LDPC frames (1..255 data cycles) or radio QAM with full or short LDPC frames (1..32 data cycles), and 1..4 parity cycles or the fixed eight-row cable APSK reserve");
     if(small_ldpc_frame(p.ldpc_frame_bits)) {
         if(!p.acoustic_ofdm&&!fsk&&p.constellation!=4)throw Error("Small LDPC single carrier requires 4-QAM");
         const auto k=p.code_rate==CodeRate::half?p.ldpc_frame_bits/2:
@@ -552,9 +562,16 @@ Bytes profile_id(const Profile& p) {
     append(detail::capacity_data_pilot_symbols(p));
     if(const auto period=detail::capacity_data_pilot_period(p);period>1)append(period);
     append_framing_identity(out,p);
-    if(p.constellation==detail::dense_cable_apsk::order) {
-        constexpr std::string_view geometry="/experimental-apsk24-outer-ring-t23/v1";
-        out.insert(out.end(),geometry.begin(),geometry.end());
+    if(uses_cable_apsk(p)) {
+        const auto shape=cable_apsk_shape(p);
+        if(p.constellation==cable_apsk_order&&shape==CableApskShape::t23) {
+            constexpr std::string_view geometry="/experimental-apsk24-outer-ring-t23/v1";
+            out.insert(out.end(),geometry.begin(),geometry.end());
+        } else {
+            constexpr std::string_view geometry="/cable-apsk-ring/v1";
+            out.insert(out.end(),geometry.begin(),geometry.end());
+            out.push_back(static_cast<std::uint8_t>(shape));
+        }
     }
     return out;
 }

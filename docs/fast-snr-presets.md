@@ -82,7 +82,7 @@ physical SNR value.
 
 | Channel profile | Tested and Baseline Generous SNR | Reference bandwidth |
 | --- | ---: | ---: |
-| Audio cable · QAM / LDPC | 70 dB | 17.45 kHz |
+| Audio cable | 70 dB | 17.45 kHz |
 | IC-7100 SSB · 2.4 kHz | 62 dB | 2.4 kHz |
 | IC-7100 FM · voice band | 62 dB | 2.4 kHz |
 | Speakers / microphone | 25 dB | 17.5 kHz |
@@ -501,26 +501,27 @@ Modem details displays this conflict when Auto selects the FSK fallback.
 
 ### Audio cable
 
-**Auto: Tested** uses 70 dB over 17.45 kHz. The 350–17,800 Hz Left mono
-waveform measured about 70.6 dB relative to idle noise in the same band
-through System default at both tested rates. The Tested waveform uses
-4,194,304-QAM at 17,107.84 symbols/s, rate-8/9 LDPC, sixteen 64,800-bit
-frames per cycle, and 2% root-raised-cosine rolloff. The waveform amplitude
-is 0.28. The CLI retains 1,048,576-QAM at 65 dB and 262,144-QAM at 62 dB.
-Hardware filtering, distortion, clock error and equalization also affect
-usable margin. [44.1 kHz and 48 kHz qualification](validation.md#dense-cable-expected-qualification).
+The high-rate choices use the 350–17,800 Hz band at 17,107.84 symbols/s
+with 2% root-raised-cosine rolloff and sixteen LDPC frames per cycle.
+**Auto: Tested** declares 70 dB over this band. **Baseline Generous** starts
+from the same declaration. The numbered Generous choices apply the same
+ambient and residual reserves before selecting the fastest qualified waveform.
 
-For a qualified cable path, start from **Auto: Tested**, enable Developer mode,
-and select **24-bit APSK** under Modem details. On the CLI, use
-`--profile wire --cable-apsk` on both ends. This selects a fixed single-carrier
-waveform with rate-5/6 LDPC and 16 frames per cycle. The 70 dB declaration,
-350–17,800 Hz edges, and 17,107.84 symbols/s are common to both peers. Device
-sample rate and playback gain are local. The modem uses the same addressed
-outer keystream and source authentication as the other Fast waveforms.
-On System default at 44.1 kHz, the cable APSK trial delivered 26 MB at
-302.57 kbit/s through a three-second mute. For 50 MB its estimate is
-306.34 kbit/s. Tested and Generous default to the more broadly qualified QAM
-waveforms at these high rates. [Cable APSK qualification](validation.md#fixed-24-bit-cable-apsk).
+| Expected | Waveform | LDPC | Estimated 50 MB encoded goodput |
+| --- | --- | --- | ---: |
+| Tested 70 dB | 24-bit APSK | 6/7 | 308.23 kbit/s |
+| Baseline Generous | 19-bit APSK | 6/7 | 252.52 kbit/s |
+| Generous 50 dB | 16-bit APSK | 6/7 | 217.21 kbit/s |
+| Generous 40 dB | 13-bit APSK | 5/6 | 172.26 kbit/s |
+
+Both peers select the matching Expected waveform. Device sample rate and
+playback gain are local. Developer mode also offers the established 24-bit
+APSK at rate 5/6 and the 22-bit QAM at rate 8/9. On the CLI, use
+`--profile wire --expected-snr 70` for Tested, `--profile wire --cable-apsk`
+for the fixed rate-5/6 APSK, or `--profile wire --expected-snr 70 --qam 4194304`
+for the 22-bit QAM. The CLI retains the 65 dB and 62 dB QAM profiles.
+All use the existing addressed outer keystream and source authentication.
+[Multi-density cable qualification](validation.md#multi-density-cable-expected-profiles).
 
 Audio cable permits only the **None** delay/Doppler declaration. This
 applies to Automatic and Manual modes, the controller suite and the native
@@ -532,10 +533,10 @@ candidates available. Manual controls allow other admitted geometries.
 Cable **Baseline Generous** uses the 70 dB reference, 4 dB of ambient
 reserve (`3 + 1` dB), and zero frequency-response loss. Dense single-carrier
 candidates in the qualified band use a 54 dB signal-to-residual-error
-allowance. This conservatively budgets the newer wire receiver's measured
+allowance. This conservatively budgets the wire receiver's measured
 known-symbol error. Other cable waveforms retain the 51 dB allowance. The
-dense Generous waveforms use 0.126 amplitude. Baseline chooses 262,144-QAM
-and rate-8/9 LDPC at about 249 kbit/s for 50 MB.
+shaped waveforms use density-specific amplitude calibrated against the
+matching square-QAM waveform's PCM crest.
 Each Expected SNR describes the received power of its selected waveform
 relative to noise across the full reference band. The noise used for suite
 tests follows that waveform's signal power. The original 51 dB allowance
@@ -576,14 +577,17 @@ checked halves must agree before the receiver changes the scale. For a
 usable pilot the gain correction is interpolated over the preceding DATA
 group. A poor word still erases that group, even when its gain evidence
 is strong enough to reset the scale for the next group.
-The dense-cable selector requires
-1.2 dB of headroom above its flat finite-code estimate, based on decoded
-and failed shared-response holdouts. The 40 dB choice uses 4096-QAM at
-rate 8/9, and 50 dB uses 65,536-QAM at rate 5/6. Both use the same design
-and throughput budgets derived from Tested.
-At 262,144-QAM and above, an independently accepted DATA marker also refines
-the current sampling time and phase after equalization. It checks at most
-two local curvature steps around the live marker. This keeps raw-filter
+The dense-cable QAM selector requires 1.2 dB of headroom above its flat
+finite-code estimate. APSK uses the SNR floors qualified on the paired cable
+response and clock models, subject to the same design and throughput
+budgets. At 50 dB, the selector admits 16-bit APSK with the verified
+equalized-marker refinement. The Tested rate-6/7 waveform has eight
+repairs per 255 source rows for long transfers. A single first group of up
+to 25 MB of encoded payload sends one
+repair to cover a row lost during initial receiver settling.
+At 65,536 constellation points and above, an independently accepted DATA
+marker also refines the current sampling time and phase after equalization.
+It checks at most two local curvature steps around the live marker. This keeps raw-filter
 distortion out of the high-order timing correction and retains the address
 and held marker proof used to admit it. The held equalized opening marker
 also anchors phase before the protected nonce.
@@ -593,7 +597,9 @@ fit checked against disjoint preamble symbols, and error calibration from
 the first verified DATA marker. Consecutive verified pilots estimate the
 remaining phase uncertainty within a group. The receiver uses that estimate
 in its soft bit weights and continues to use the existing pilot evidence
-for timing, lock and completion.
+for timing, lock and completion. Rate-6/7 24-bit APSK uses the already-masked
+fill bits of its partial DATA labels to refine phase within the current
+verified pilot group.
 For 22-bit QAM, a missed timing word can also start a bounded search for
 the current nonce-addressed pilot within 45 ms of its expected position.
 A missed frame marker requires independent support from the next scheduled

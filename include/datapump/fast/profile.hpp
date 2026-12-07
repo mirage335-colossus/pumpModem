@@ -30,6 +30,8 @@ enum class EndpointMarker { symbols, noise };
 inline constexpr std::uint32_t fsk_public_minimum_hardware_rate=44100;
 inline constexpr unsigned dense_cable_marker_spacing=64;
 inline constexpr unsigned cable_apsk_order=1u<<24;
+// Shape identifiers are part of the cable waveform identity.
+enum class CableApskShape : std::uint8_t { none=0, t23=1, t10=2, t16=3 };
 struct Profile {
     Channel channel=Channel::wire;
     // Capacity formats use fixed cycles and explicit channel probes.
@@ -89,9 +91,15 @@ struct Profile {
     bool generous_preamble=false;
     // Full-frame cable QAM can use the longer Arbitrary line blocks.
     bool extended_line_blocks=false;
+    CableApskShape cable_apsk_shape=CableApskShape::none;
 };
+inline constexpr CableApskShape cable_apsk_shape(const Profile& p) noexcept {
+    if(p.constellation==cable_apsk_order&&p.cable_apsk_shape==CableApskShape::none)
+        return CableApskShape::t23;
+    return p.cable_apsk_shape;
+}
 inline constexpr bool uses_cable_apsk(const Profile& p) noexcept {
-    return p.constellation==cable_apsk_order;
+    return cable_apsk_shape(p)!=CableApskShape::none;
 }
 inline constexpr unsigned preamble_reserve_fifths(const Profile& p) noexcept {
     return !p.generous_preamble?5:p.channel==Channel::acoustic_short?6:7;

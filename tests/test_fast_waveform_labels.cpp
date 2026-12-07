@@ -112,10 +112,12 @@ void tape_marks_do_not_change_ciphertext() {
     constexpr std::uint64_t early=1577836951,late=1767225600;
     const auto short_qam=resolve_snr_preset(Channel::acoustic_short,-6).profile;
     const auto wide_ofdm=resolve_snr_preset(Channel::acoustic_short,22).profile;
+    const auto cable_tested=resolve_snr_preset(Channel::wire,default_expected_snr(Channel::wire));
+    const auto cable_generous=resolve_generous_snr_preset(cable_tested,40.,0,{}).profile;
     auto fsk=capacity_profile(Channel::acoustic_short);
     apply_fsk_mode(fsk,fsk_modes().front().id);
     const auto key=fast_test::sequence_key();
-    for(const auto& profile:{short_qam,wide_ofdm,fsk,cable_apsk_profile()}) {
+    for(const auto& profile:{short_qam,wide_ofdm,fsk,cable_apsk_profile(),cable_generous}) {
         const auto length=tape_mark_samples(profile);
         const auto ordinary=[&](bool marked,std::uint64_t epoch) {
             const auto intervals=cycle_intervals(profile);
@@ -253,7 +255,7 @@ void check_single_carrier_mapping(Profile profile,const Interval& bits,const Wav
         const auto expected=data_label(bits,label_index*width,width)^masking;
         Scalar point;
         if(fsk_mode)point={2.*fsk::label_to_tone(expected)/(profile.fsk_tones-1)-1.,0.};
-        else point=detail::single_carrier_point(profile.constellation,expected);
+        else point=detail::single_carrier_point(profile.constellation,expected,cable_apsk_shape(profile));
         require(std::abs(static_cast<Scalar>(points[index])-point)<1e-6,
             "Emitted DATA is not the post-line-coding ciphertext constellation point");
         transmitted.push_back(expected);
@@ -273,7 +275,12 @@ void single_carrier_mapping() {
     qam.line_code=LineCode::arbitrary;
     auto fsk4=profile(Channel::acoustic_short);
     apply_fsk_mode(fsk4,fsk_modes().front().id);
-    for(auto p:{qam,fsk4,cable_apsk_profile()}) {
+    const auto tested=resolve_snr_preset(Channel::wire,default_expected_snr(Channel::wire));
+    const auto generous40=resolve_generous_snr_preset(tested,40.,0,{}).profile;
+    const auto generous50=resolve_generous_snr_preset(tested,50.,0,{}).profile;
+    require(uses_cable_apsk(generous40)&&modulation_bits_per_symbol(generous40)==13,
+        "Cable waveform fixture lost its odd-width APSK schedule");
+    for(auto p:{qam,fsk4,cable_apsk_profile(),tested.profile,generous40,generous50}) {
         p.line_code=LineCode::arbitrary;
         const auto bits=coded_interval(p);
         const auto key=fast_test::sequence_key();
@@ -286,7 +293,8 @@ void single_carrier_mapping() {
     const auto wire_tested=resolve_snr_preset(Channel::wire,62.);
     for(const auto expected:{40.,50.}) {
         const auto dense=resolve_generous_snr_preset(wire_tested,expected,0,{}).profile;
-        require(!dense.acoustic_ofdm&&detail::line_input_bits(dense)==2016,
+        const auto width=modulation_bits_per_symbol(dense);
+        require(!dense.acoustic_ofdm&&detail::line_input_bits(dense)==(physical_interval_bits/width-2)*width,
                 "Fixture must exercise the full-interval cable line blocks");
         const auto coded=coded_interval(dense);
         std::array<float,physical_interval_bits> soft{};
