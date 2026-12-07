@@ -846,13 +846,16 @@ lost signal support, or worse EVM can reverse the trial. EVM is a relative
 indicator of combined noise, distortion and tracking error. FSK uses peak
 and clipping protection.
 
-The capture session restores the original hardware setting on closure when
-it still owns the change. An external mixer edit takes precedence. Gain
-control runs outside PCM delivery and decoding. ALSA controls the selected
-capture channel and Windows uses the hardware input endpoint volume. Loopback
+Each automatic gain adjustment sets both hardware input channels to the same
+attainable level, including when the modem uses Left mono. A mono input with
+one hardware volume control uses that control. The capture session restores
+each channel's original setting on closure when it still owns the change.
+An external mixer edit on either channel takes precedence. Gain control runs
+outside PCM delivery and decoding. Loopback
 reports the first and last observed gain and the number of adjustments. A
 gain change invalidates the fixed-gain loopback SNR estimate.
-[Validation](validation.md#fast-exclusive-live-loopback-gain).
+[Live loopback validation](validation.md#fast-exclusive-live-loopback-gain) ·
+[Paired gain validation](validation.md#fast-exclusive-paired-microphone-gain).
 
 Transmit power, path loss, and receiver noise density (or Off) remain Simulation
 link-budget controls. They are separate from the Console receiver declarations.

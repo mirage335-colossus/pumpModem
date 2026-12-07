@@ -199,27 +199,34 @@ public:
         ElementLock element{*this};
         if(!element.locked||!owns_current())return {};
         const auto centidb=std::lround(100.*std::clamp(target,minimum_db_/100.,maximum_db_/100.));
-        auto requested=latest_;
+        long raw_gain=0;
         long planned_db=0;
-        if(api_.from_db(ctl_,&id_,centidb,&requested[0],0)<0||
-           requested[0]<minimum_raw_||requested[0]>maximum_raw_||
-           api_.to_db(ctl_,&id_,requested[0],&planned_db)<0||planned_db<minimum_db_||planned_db>maximum_db_)return {};
+        if(api_.from_db(ctl_,&id_,centidb,&raw_gain,0)<0||
+           raw_gain<minimum_raw_||raw_gain>maximum_raw_||
+           api_.to_db(ctl_,&id_,raw_gain,&planned_db)<0||planned_db<minimum_db_||planned_db>maximum_db_)return {};
+        // The mixer control can be stereo even when the PCM stream is mono.
+        // Submit the same attainable gain for all of its channels in one write.
+        Values requested{};
+        std::fill_n(requested.begin(),channels_,raw_gain);
         // A large hardware step cannot consume the controller's headroom.
         if(requested==latest_||planned_db>centidb+150||
            (centidb>=latest_db_&&planned_db<latest_db_)||(centidb<=latest_db_&&planned_db>latest_db_))return latest_db_/100.;
         const auto previous=latest_;
         const bool written=write(requested);
         const auto actual=read();
-        latest_=actual.value_or(requested);
-        changed_=latest_!=original_;
-        if(!actual||!written||(*actual)[1]!=previous[1]||(*actual)[0]!=requested[0]) {
-            // A driver with unexpected quantization or linked channels does
-            // not match this lease. Undo the step while holding its lock.
-            if(write(previous))latest_=previous;
+        if(!actual||!written||*actual!=requested) {
+            // Undo an unverified or partial change while holding the lock.
+            if(actual&&*actual==previous)latest_=previous;
+            else {
+                (void)write(previous);
+                latest_=read().value_or(actual.value_or(requested));
+            }
             changed_=latest_!=original_;
             tuning_=false;
             return {};
         }
+        latest_=*actual;
+        changed_=latest_!=original_;
         latest_db_=planned_db;
         return latest_db_/100.;
     }

@@ -15,6 +15,7 @@ struct GainElement {
     unsigned id=1,device=0,subdevice=0,index=0;
     std::array<long,2> value{12,8};
     bool has_db=true;
+    unsigned channels=2;
 };
 struct State {
     std::vector<Hint> hints;
@@ -80,6 +81,7 @@ struct State {
     int gain_card=7;
     unsigned gain_device=2,gain_subdevice=0,gain_locked_id=0;
     bool gain_hardware_pcm=true,gain_allow_lock=true;
+    bool gain_partial_write_once=false;
     unsigned gain_opens=0,gain_closes=0;
     std::string gain_card_opened;
     std::vector<std::pair<unsigned,unsigned>> gain_capture_pcms{{2,1}};

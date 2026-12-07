@@ -127,7 +127,7 @@ int snd_ctl_elem_info(void*,struct snd_ctl_elem_info* out) {
     const auto* item=gain_element(out->id);
     if(!item)return -ENOENT;
     report_gain_id(out->id,*item);
-    out->type=SNDRV_CTL_ELEM_TYPE_INTEGER;out->count=2;
+    out->type=SNDRV_CTL_ELEM_TYPE_INTEGER;out->count=item->channels;
     out->access=SNDRV_CTL_ELEM_ACCESS_READWRITE|(item->has_db?SNDRV_CTL_ELEM_ACCESS_TLV_READ:0);
     out->value.integer.min=0;out->value.integer.max=31;out->value.integer.step=1;
     return 0;
@@ -136,14 +136,15 @@ int snd_ctl_elem_read(void*,snd_ctl_elem_value* out) {
     const auto* item=gain_element(out->id);
     if(!item)return -ENOENT;
     report_gain_id(out->id,*item);
-    std::copy(item->value.begin(),item->value.end(),out->value.integer.value);
+    std::copy_n(item->value.begin(),item->channels,out->value.integer.value);
     return 0;
 }
 int snd_ctl_elem_write(void*,snd_ctl_elem_value* in) {
     auto& s=alsa_test::state;
     auto* item=gain_element(in->id);
     if(!item||s.gain_locked_id!=in->id.numid)return -EPERM;
-    std::copy_n(in->value.integer.value,2,item->value.begin());
+    const auto channels=std::exchange(s.gain_partial_write_once,false)?1u:item->channels;
+    std::copy_n(in->value.integer.value,channels,item->value.begin());
     s.gain_writes.push_back(item->id);
     return 1;
 }

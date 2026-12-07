@@ -18,20 +18,27 @@ extern "C" HRESULT WINAPI test_create(REFCLSID, LPUNKNOWN, DWORD, REFIID, LPVOID
 void check(bool ok,const char* what) {if(!ok)throw std::runtime_error(what);}
 constexpr wchar_t endpoint_id[]=L"captured input endpoint";
 struct Volume final:IAudioEndpointVolume {
-    int writes=0;
+    int writes=0,channel_writes=0,failed_channel=-1;
+    UINT channel_count=2;
     float master=10.15f;
     std::array<float,2> channels{10.15f,7.25f};
     float increment=.5f;
-    bool hardware=true,muted=false,invalid_read=false, fail_read_after_write=false;
+    bool hardware=true,muted=false,invalid_read=false,fail_read_after_write=false;
+    bool preserve_balance=true,fail_read_after_channel_write=false;
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID,void**) override{return E_NOINTERFACE;}
     ULONG STDMETHODCALLTYPE AddRef() override{return 2;}
     ULONG STDMETHODCALLTYPE Release() override{return 1;}
     HRESULT STDMETHODCALLTYPE RegisterControlChangeNotify(IAudioEndpointVolumeCallback*) override{return E_NOTIMPL;}
     HRESULT STDMETHODCALLTYPE UnregisterControlChangeNotify(IAudioEndpointVolumeCallback*) override{return E_NOTIMPL;}
-    HRESULT STDMETHODCALLTYPE GetChannelCount(UINT* n) override{*n=2;return S_OK;}
+    HRESULT STDMETHODCALLTYPE GetChannelCount(UINT* n) override{*n=channel_count;return S_OK;}
     HRESULT STDMETHODCALLTYPE SetMasterVolumeLevel(float level,LPCGUID) override{
         if(level<-40.f||level>20.f)return E_INVALIDARG;
-        ++writes;master=level;channels.fill(level);
+        ++writes;
+        for(UINT i=0;i<channel_count;++i) {
+            auto& channel=channels[i];
+            channel=preserve_balance&&channel!=master?std::clamp(level+(channel-master),-40.f,20.f):level;
+        }
+        master=level;
         invalid_read=fail_read_after_write;
         return S_OK;
     }
@@ -39,10 +46,19 @@ struct Volume final:IAudioEndpointVolume {
     HRESULT STDMETHODCALLTYPE GetMasterVolumeLevel(float* level) override{if(invalid_read)return E_FAIL;*level=master;return S_OK;}
     HRESULT STDMETHODCALLTYPE GetMasterVolumeLevelScalar(float*) override{return E_NOTIMPL;}
     HRESULT STDMETHODCALLTYPE SetChannelVolumeLevel(UINT n,float level,LPCGUID) override{
-        channels.at(n)=level;master=std::max(channels[0],channels[1]);++writes;return S_OK;
+        if(n>=channel_count||level<-40.f||level>20.f)return E_INVALIDARG;
+        if(static_cast<int>(n)==failed_channel) {failed_channel=-1;return E_FAIL;}
+        channels[n]=level;
+        master=*std::max_element(channels.begin(),channels.begin()+channel_count);
+        ++writes;++channel_writes;
+        invalid_read=fail_read_after_channel_write;
+        return S_OK;
     }
     HRESULT STDMETHODCALLTYPE SetChannelVolumeLevelScalar(UINT,float,LPCGUID) override{return E_NOTIMPL;}
-    HRESULT STDMETHODCALLTYPE GetChannelVolumeLevel(UINT n,float* level) override{*level=channels.at(n);return S_OK;}
+    HRESULT STDMETHODCALLTYPE GetChannelVolumeLevel(UINT n,float* level) override{
+        if(n>=channel_count)return E_INVALIDARG;
+        *level=channels[n];return S_OK;
+    }
     HRESULT STDMETHODCALLTYPE GetChannelVolumeLevelScalar(UINT,float*) override{return E_NOTIMPL;}
     HRESULT STDMETHODCALLTYPE SetMute(BOOL,LPCGUID) override{return E_NOTIMPL;}
     HRESULT STDMETHODCALLTYPE GetMute(BOOL* out) override{*out=muted;return S_OK;}
@@ -137,8 +153,10 @@ void check_capture_gain() {
     check(gain!=nullptr&&volume.writes==0,"capture lease opens without writes");
     std::async(std::launch::async,[&]{
         check(gain->gain_db()==10.,"requested dB is snapped to hardware step");
-        check(gain->set_gain_db(8.31)==8.5&&volume.master==8.5f,"target dB is snapped before write");
-        check(gain->set_gain_db(-100.)==-40.&&volume.master==-40.f,"target clamps to attainable gain");
+        check(gain->set_gain_db(8.31)==8.5&&volume.master==8.5f&&volume.channels==std::array{8.5f,8.5f}&&
+            volume.channel_writes==1,"a master that preserves balance requires channel alignment");
+        check(gain->set_gain_db(-100.)==-40.&&volume.channels==std::array{-40.f,-40.f},
+            "both channels clamp to attainable gain");
     }).get();
     gain->close();
     check(volume.master==10.15f&&volume.channels==std::array{10.15f,7.25f}&&!gain->gain_db(),
@@ -151,11 +169,67 @@ void check_capture_gain() {
     gain->close();
     check(volume.writes==writes&&volume.channels[1]==7.1f,"external channel edit preserved");
     gain=WasapiCaptureGain::acquire(&endpoint);
+    check(gain->set_gain_db(8)==8.&&volume.channels==std::array{8.f,8.f},
+        "a target equal to the left gain still aligns the right channel");
+    gain->close();
+    check(volume.channels==std::array{8.f,7.1f},"right-only alignment restores the original right gain");
+    gain=WasapiCaptureGain::acquire(&endpoint);
+    volume.preserve_balance=false;
     volume.fail_read_after_write=true;
     check(!gain->set_gain_db(7.),"temporarily lost read-back suspends software control");
     volume.invalid_read=volume.fail_read_after_write=false;
     gain->close();
     check(volume.master==8.f&&volume.channels==std::array{8.f,7.1f},"exact pending gain safely restores");
+    gain=WasapiCaptureGain::acquire(&endpoint);
+    volume.fail_read_after_channel_write=true;
+    check(!gain->set_gain_db(8.)&&volume.channels==std::array{8.f,8.f},
+        "temporarily lost channel read-back suspends software control");
+    volume.invalid_read=volume.fail_read_after_channel_write=false;
+    gain->close();
+    check(volume.channels==std::array{8.f,7.1f},"exact pending per-channel gain safely restores");
+    gain=WasapiCaptureGain::acquire(&endpoint);
+    volume.fail_read_after_channel_write=true;
+    check(!gain->set_gain_db(8.),"channel read-back is unavailable");
+    volume.invalid_read=volume.fail_read_after_channel_write=false;
+    volume.channels[1]=7.4f;
+    const auto writes_after_override=volume.writes;
+    gain->close();
+    check(volume.writes==writes_after_override&&volume.channels[1]==7.4f,
+        "an unrecognized pending state leaves the user's gain untouched");
+
+    volume.master=10.f;
+    volume.channels={10.f,7.f};
+    volume.preserve_balance=true;
+    gain=WasapiCaptureGain::acquire(&endpoint);
+    volume.failed_channel=1;
+    check(!gain->set_gain_db(8.)&&!gain->gain_db(),"failed second-channel alignment releases automatic control");
+    check(volume.master==10.f&&volume.channels==std::array{10.f,7.f},"failed adjustment rolls back the master write");
+    gain->close();
+
+    volume.master=10.f;
+    volume.channels={7.f,11.f};
+    gain=WasapiCaptureGain::acquire(&endpoint);
+    check(gain->gain_db()==7.,"feedback uses the captured channel gain");
+    check(gain->set_gain_db(6.)==6.&&volume.channels==std::array{6.f,6.f},
+        "alignment tolerates the master following the louder channel between writes");
+    gain->close();
+    check(volume.channels==std::array{7.f,11.f}&&volume.master==11.f,
+        "original channel gains are restored when the driver recomputes the master");
+
+    volume.master=10.f;
+    gain=WasapiCaptureGain::acquire(&endpoint);
+    volume.failed_channel=1;
+    check(!gain->set_gain_db(6.)&&!gain->gain_db(),"failed second setter ends a partial paired adjustment");
+    check(volume.channels==std::array{7.f,11.f},"failure after the first channel write restores both starting gains");
+    gain->close();
+
+    volume.master=10.f;
+    volume.channels={10.f,7.f};
+    volume.channel_count=1;
+    gain=WasapiCaptureGain::acquire(&endpoint);
+    check(gain&&gain->set_gain_db(6.)==6.&&volume.channels==std::array{6.f,7.f},"mono hardware adjusts its sole input");
+    gain->close();
+    check(volume.channels==std::array{10.f,7.f},"mono hardware restores its sole input");
 }
 
 int main() {

@@ -2882,6 +2882,34 @@ gain have yet to be checked on a physical Windows host.
 [WASAPI device position](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclock-getposition) ·
 [Windows endpoint hardware volume](https://learn.microsoft.com/en-us/windows/win32/coreaudio/endpoint-volume-controls).
 
+## Fast Exclusive paired microphone gain
+
+Automatic gain adjustments set both calibrated input controls to the same
+attainable setting. Capture still uses one logical channel. The physical
+ALC257 System default capture received at 48 kHz with two hardware channels
+and one logical channel. The gain control brought deliberately split raw
+levels of `63,56` to `55,55` (24 dB both). Closing capture restored the
+split starting levels. The fixture then returned both mixer controls to
+their pre-test values of `63,63`.
+[Physical capture receipt](../local-evidence/fast-exclusive-paired-gain/physical.log) ·
+[Source and binary hashes](../local-evidence/fast-exclusive-paired-gain/linux.sha256).
+
+All five focused Linux CTest cases passed. The ALSA fixture exercised mono
+PCM with stereo hardware controls, stereo PCM fallback, mono hardware,
+partial-write rollback, cancellation restoration and an external change to
+the second control. The Fast Session tests continued to qualify Live audio
+and Live loopback overload handling.
+[ALSA gain fixture](../local-evidence/fast-exclusive-paired-gain/alsa-gain.log) ·
+[Linux CTest results](../local-evidence/fast-exclusive-paired-gain/ctest-linux.log).
+
+The Windows contract passed with the MinGW SDK under Wine with host audio
+disabled. The fixtures covered joined controls, a master that preserves
+stereo balance, per-channel master readback changes, restoration after a
+failed second write, external edits and mono hardware. Physical Windows
+microphone behavior remains unverified.
+[Windows gain contract](../local-evidence/fast-exclusive-stereo-gain/windows.md) ·
+[Windows per-channel volume API](https://learn.microsoft.com/en-us/windows/win32/api/endpointvolume/nf-endpointvolume-iaudioendpointvolume-setchannelvolumelevel).
+
 ## Audio cable Generous 60 dB
 
 Audio cable now offers **Auto: Generous -00%bw 60dB SNR 17.45kHz bw**.

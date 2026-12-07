@@ -3117,11 +3117,12 @@ void exclusive_capture_gain() {
     f::state.gain_elements={{"Capture Volume",mixer,1},{"Mic Boost Volume",mixer,2},
         {"Capture Volume",pcm,3,2,0},{"Capture Volume",pcm,4,2,1},{"Playback Volume",pcm,5,2,1}};
     capture(true,true,[&](const auto& format) {
+        check(format.hardware_channels==1&&format.logical_channels==1,"gain fixture did not open mono PCM");
         retained=format.capture_gain.lock();
         check(retained&&retained->gain_db()==0.,"missing gain for an explicitly mapped hardware PCM");
         check(f::state.gain_card_opened=="hw:7"&&f::state.selected=="hw","gain did not resolve the actual opened card");
-        check(retained->set_gain_db(2.2)==1.5,"gain did not report hardware quantization");
-        check(f::state.gain_elements[3].value==std::array<long,2>{13,8},"gain changed the unselected input channel");
+        check(retained->set_gain_db(-2.2)==-1.5,"gain did not report hardware quantization");
+        check(f::state.gain_elements[3].value==std::array<long,2>{11,11},"mono capture did not set both mixer channels to the requested gain");
         check(f::state.gain_writes==std::vector<unsigned>{4},"gain targeted an unrelated control");
     });
     check(f::state.gain_writes==std::vector<unsigned>{4,4}&&f::state.gain_elements[3].value==original&&
@@ -3131,9 +3132,12 @@ void exclusive_capture_gain() {
     retained.reset();
 
     configure();
+    f::state.supported_channels={2};
     capture(true,true,[&](const auto& format) {
+        check(format.hardware_channels==2&&format.logical_channels==1,"gain fixture lost native stereo fallback");
         auto gain=format.capture_gain.lock();
         check(gain&&gain->set_gain_db(4.5)==4.5,"single-substream mixer gain unavailable");
+        check(f::state.gain_elements.front().value==std::array<long,2>{15,15},"stereo PCM did not adjust both mixer channels");
         f::state.gain_elements.front().value[1]=3;
         check(!gain->gain_db()&&!gain->set_gain_db(3.),"external input change did not relinquish gain ownership");
     });
@@ -3141,11 +3145,29 @@ void exclusive_capture_gain() {
           f::state.gain_elements.front().value==std::array<long,2>{15,3},
           "capture exit overwrote an externally changed control");
 
+    configure();f::state.gain_partial_write_once=true;
+    capture(true,true,[&](const auto& format) {
+        auto gain=format.capture_gain.lock();
+        check(gain&&!gain->set_gain_db(-3.)&&!gain->gain_db(),"incomplete stereo gain write was accepted");
+        check(f::state.gain_elements.front().value==original,"incomplete stereo gain write was not rolled back");
+    });
+    check(f::state.gain_writes==std::vector<unsigned>{1,1},"gain attempted another write after rolling back the failed step");
+
+    configure();f::state.gain_elements.front().channels=1;
+    capture(true,true,[](const auto& format) {
+        auto gain=format.capture_gain.lock();
+        check(gain&&gain->set_gain_db(-3.)==-3.,"mono mixer gain unavailable");
+        check(f::state.gain_elements.front().value==std::array<long,2>{10,8},"mono mixer did not write its sole advertised channel");
+    });
+    check(f::state.gain_elements.front().value==original&&f::state.gain_writes==std::vector<unsigned>{1,1},
+          "mono mixer did not restore its starting gain");
+
     configure();
     std::stop_source stopped;
     rejects([&]{capture(true,true,[&](const auto& format) {
         auto gain=format.capture_gain.lock();
         check(gain&&gain->set_gain_db(-3.)==-3.,"capture gain could not attenuate");
+        check(f::state.gain_elements.front().value==std::array<long,2>{10,10},"cancelling fixture did not set both channels");
     },stopped.get_token(),[&]{stopped.request_stop();});});
     check(f::state.gain_elements.front().value==original&&f::state.gain_writes==std::vector<unsigned>{1,1}&&
           f::state.gain_closes==1,"cancelled capture failed to restore gain");
