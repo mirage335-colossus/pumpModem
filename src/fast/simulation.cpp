@@ -52,6 +52,153 @@ double nominal_signal_power(const Profile& profile) {
                                  : .5 * profile.amplitude * profile.amplitude;
 }
 
+struct CableNoisePole { double corner_hz, dc_power; };
+// Power relative to the -124.91 dBFS/Hz broadband component. Fit to
+// native shared capture during active digital silence at 95% / 19%.
+constexpr std::array cable_noise_poles{
+    CableNoisePole{1.,41900.}, CableNoisePole{190.,8.38}, CableNoisePole{1327.,1.37}};
+
+double pole_coefficient(double corner_hz, double sample_rate) {
+    return std::exp(-tau * corner_hz / sample_rate);
+}
+
+double cable_noise_power_ratio(double frequency, double sample_rate) {
+    const auto sine = std::sin(std::numbers::pi * frequency / sample_rate);
+    double ratio = 1.;
+    for (const auto [corner, power] : cable_noise_poles) {
+        const auto a = pole_coefficient(corner,sample_rate);
+        const auto dc = (1-a)*(1-a);
+        ratio += power * dc / (dc + 4*a*sine*sine);
+    }
+    return ratio;
+}
+
+// Single-pass frequency response fitted to the square root of the
+// measured 44.1 kHz round-trip response. The 48 kHz path is effectively
+// flat over Fast's occupied bands. Taps run from center to outermost.
+constexpr std::array cable_44100_half_taps{
+     .8498255823,    .1433364497,  -.1242170994,   .09652149872,  -.06531114912,
+     .0356984214,   -.01167092321, -.004631997785, .01304412738,  -.0149647055,
+     .01263909301,  -.008401614,    .00410429397, -.0008437929988,-.001022966953,
+     .001669653643, -.00152456733,  .001033984118,-.0005221472467,.0001520686515,
+     .00004375886058,-.0001053733991,.00009303084469,-.00005622647718,.00002339197629};
+constexpr auto cable_filter_radius=cable_44100_half_taps.size()-1;
+constexpr auto cable_filter_size=2*cable_filter_radius+1;
+
+double cable_44100_power_gain(double frequency) {
+    const auto phase = tau * frequency / 44100.;
+    double gain=cable_44100_half_taps.front();
+    for(std::size_t i=1;i<cable_44100_half_taps.size();++i)
+        gain+=2.*cable_44100_half_taps[i]*std::cos(phase*i);
+    return gain*gain;
+}
+
+class CableConversionFilter {
+public:
+    double process(double input) {
+        cursor_=cursor_?cursor_-1:cable_filter_size-1;
+        history_[cursor_]=history_[cursor_+cable_filter_size]=input;
+        const auto center=cursor_+cable_filter_radius;
+        double output=cable_44100_half_taps.front()*history_[center];
+        for(std::size_t i=1;i<cable_44100_half_taps.size();++i)
+            output+=cable_44100_half_taps[i]*(history_[center-i]+history_[center+i]);
+        return output;
+    }
+private:
+    std::array<double,2*cable_filter_size> history_{};
+    std::size_t cursor_=0;
+};
+
+class CableNoise {
+public:
+    CableNoise(double variance, double sample_rate)
+        :random_({.mode=background_noise::Mode::RelativeWatts,.value=variance,
+                  .reference_mean_square=1.,.reference_watts=1.}) {
+        for(std::size_t i=0;i<poles_.size();++i) {
+            const auto [corner,power]=cable_noise_poles[i];
+            auto& pole=poles_[i];
+            pole.a=pole_coefficient(corner,sample_rate);
+            pole.drive=std::sqrt(power)*(1.-pole.a);
+            pole.power=power*(1.-pole.a)/(1.+pole.a);
+            pole.state=std::sqrt(pole.power)*normal();
+        }
+    }
+
+    double next() {
+        double sample=normal();
+        for(auto& pole:poles_) {
+            pole.state=pole.a*pole.state+pole.drive*normal();
+            sample+=pole.state;
+        }
+        return sample;
+    }
+
+    double covariance(std::size_t lag) const {
+        double value=lag==0?1.:0.;
+        for(const auto& pole:poles_)value+=pole.power*std::pow(pole.a,lag);
+        return value*random_.variance();
+    }
+
+private:
+    double normal() {
+        if(spare_)return *std::exchange(spare_,std::nullopt);
+        double x,y,s;
+        do {
+            x=random_.real()/random_.peak();
+            y=random_.real()/random_.peak();
+            s=x*x+y*y;
+        } while(s==0.||s>=1.);
+        const auto scale=std::sqrt(-2.*std::log(s)*random_.variance()/s);
+        spare_=y*scale;
+        return x*scale;
+    }
+    struct Pole { double a, drive, power, state; };
+    std::array<Pole,cable_noise_poles.size()> poles_{};
+    background_noise::Generator random_;
+    std::optional<double> spare_;
+};
+
+double cable_filtered_variance(double white_variance,const std::optional<CableNoise>& noise) {
+    const auto coefficient=[](std::size_t i) {
+        return cable_44100_half_taps[i<cable_filter_radius?cable_filter_radius-i:i-cable_filter_radius];
+    };
+    double sum=0.;
+    for(std::size_t lag=0;lag<cable_filter_size;++lag) {
+        double autocorrelation=0.;
+        for(std::size_t i=lag;i<cable_filter_size;++i)
+            autocorrelation+=coefficient(i)*coefficient(i-lag);
+        const auto covariance=noise?noise->covariance(lag):(lag==0?white_variance:0.);
+        sum+=(lag==0?1.:2.)*autocorrelation*covariance;
+    }
+    return sum;
+}
+
+double link_power_dbm(const SimulationSettings& settings) {
+    return 30.+10.*std::log10(settings.transmit_watts)-settings.path_loss_db;
+}
+
+double link_cn0(const Profile& profile,const SimulationSettings& settings) {
+    auto cn0=link_power_dbm(settings)-*settings.noise_dbm_hz;
+    const bool measured=settings.front_end==SimulationFrontEnd::measured_audio_cable;
+    if(measured)cn0+=10.*std::log10(nominal_signal_power(profile));
+    const bool conversion=measured&&profile.sample_rate==44100;
+    const bool colored=settings.noise_spectrum==NoiseSpectrum::audio_cable;
+    if(conversion||colored) {
+        const auto low=occupied_lower_hz(profile);
+        constexpr unsigned points=128;
+        const auto step=(occupied_upper_hz(profile)-low)/points;
+        double noise=0.,signal=0.;
+        for(unsigned i=0;i<points;++i) {
+            const auto f=low+(i+.5)*step;
+            const auto gain=conversion?cable_44100_power_gain(f):1.;
+            noise+=gain*(colored?cable_noise_power_ratio(f,profile.sample_rate):1.);
+            signal+=gain*gain;
+        }
+        cn0+=10.*std::log10(signal/noise);
+    }
+    return cn0;
+}
+
 double expected_noise_variance(const Profile& profile, double snr_db) {
     const auto bandwidth = expected_snr_reference_band(profile.channel).bandwidth_hz();
     // Refer the requested in-band mean square to the whole real-sample Nyquist band.
@@ -70,6 +217,12 @@ std::uint64_t random_seed() {
 }
 
 } // namespace
+
+AudioCableCalibration audio_cable_calibration() noexcept {
+    // One equivalent watt denotes unit PCM mean-square. The measured
+    // positive net gain is represented by 2.16 W at zero modeled loss.
+    return {2.16,0.,-94.91};
+}
 
 ChannelAssumptions channel_assumptions(const SimulationSettings& settings) noexcept {
     auto law=settings.spread_evolution;
@@ -115,11 +268,14 @@ void validate(const Profile& profile, const SimulationSettings& settings, Channe
          !in_range(settings.path_loss_db, 0, 300) ||
          (settings.noise_dbm_hz && !in_range(*settings.noise_dbm_hz, -250, 0))))
         throw Error("Fast simulated link budget is outside the supported ranges");
+    if(purpose==ChannelPurpose::receiver_simulation&&
+       ((settings.noise_spectrum!=NoiseSpectrum::flat&&settings.noise_spectrum!=NoiseSpectrum::audio_cable)||
+        (settings.front_end!=SimulationFrontEnd::ideal&&settings.front_end!=SimulationFrontEnd::measured_audio_cable)))
+        throw Error("Unknown Fast simulation noise spectrum or front end");
 
     // This service screen applies only to a known simulated carrier/noise ratio.
     if (purpose == ChannelPurpose::receiver_simulation && settings.noise_dbm_hz)
-        validate_fast_cn0(profile, 30 + 10 * std::log10(settings.transmit_watts) -
-            settings.path_loss_db - *settings.noise_dbm_hz,assumptions);
+        validate_fast_cn0(profile,link_cn0(profile,settings),assumptions);
     if (settings.expected_noise_snr_db)
         (void)expected_noise_variance(profile,*settings.expected_noise_snr_db);
 
@@ -215,6 +371,9 @@ struct SimulationChannel::Impl {
 
     std::mt19937_64 phase_rng, noise_rng;
     std::normal_distribution<double> phase_normal, noise_normal;
+    std::optional<CableNoise> cable_noise;
+    struct CableConverters { CableConversionFilter playback,capture; };
+    std::optional<CableConverters> cable_converters;
     std::optional<background_noise::Generator> expected_noise;
     std::optional<double> expected_noise_pcm_limit;
     Complex rotation{1, 0}, rotation_step{1, 0};
@@ -230,19 +389,32 @@ struct SimulationChannel::Impl {
         report.seed = settings.seed ? *settings.seed : random_seed();
         report.spread_evolution = assumptions.spread_evolution;
         report.propagation_frequency_allowance_hz = propagation_frequency_allowance(settings);
-        // Link loss and TX watts determine receiver C/N0 rather than PCM gain.
         report.nominal_signal_power = nominal_signal_power(profile);
         if (report.link_budget_applied) {
-            report.received_power_dbm = 30 + 10 * std::log10(settings.transmit_watts) - settings.path_loss_db;
+            report.front_end=settings.front_end;
+            report.noise_spectrum=settings.noise_spectrum;
+            report.received_power_dbm=link_power_dbm(settings);
+            if(settings.front_end==SimulationFrontEnd::measured_audio_cable) {
+                report.signal_gain=std::sqrt(settings.transmit_watts)*std::pow(10.,-settings.path_loss_db/20.);
+                report.received_power_dbm+=10.*std::log10(report.nominal_signal_power);
+                if(sample_rate==44100)cable_converters.emplace();
+            }
         }
         if (report.link_budget_applied && settings.noise_dbm_hz) {
-            report.cn0_db_hz = report.received_power_dbm - *settings.noise_dbm_hz;
-            report.noise_variance = report.nominal_signal_power * (.5 * sample_rate) *
-                std::pow(10., -*report.cn0_db_hz / 10);
-            noise_sigma = std::sqrt(report.noise_variance);
+            report.cn0_db_hz=link_cn0(profile,settings);
+            const auto white_variance=report.front_end==SimulationFrontEnd::measured_audio_cable?
+                (.5*sample_rate)*std::pow(10.,(*settings.noise_dbm_hz-30.)/10.):
+                report.nominal_signal_power * (.5 * sample_rate) *
+                std::pow(10.,- (report.received_power_dbm-*settings.noise_dbm_hz) / 10.);
+            if(settings.noise_spectrum==NoiseSpectrum::audio_cable)
+                cable_noise.emplace(white_variance,sample_rate);
+            else noise_sigma=std::sqrt(white_variance);
+            report.noise_variance=cable_converters?cable_filtered_variance(white_variance,cable_noise):
+                cable_noise?cable_noise->covariance(0):white_variance;
         }
         if (settings.expected_noise_snr_db) {
-            const auto variance = expected_noise_variance(profile,*settings.expected_noise_snr_db);
+            const auto variance = expected_noise_variance(profile,*settings.expected_noise_snr_db)*
+                report.signal_gain*report.signal_gain;
             if (purpose == ChannelPurpose::live_playback) {
                 if (!std::isfinite(playback_gain) || playback_gain <= 0)
                     throw Error("Fast Expected test noise requires a positive finite playback gain");
@@ -375,6 +547,7 @@ struct SimulationChannel::Impl {
 
         if (selective_am)
             tail_remaining += detail::selective_am_tail_samples(physical_sample_rate, report.selective_spacing_hz);
+        if(cable_converters)tail_remaining+=2*(cable_filter_size-1);
         report.propagation_tail_samples = tail_remaining;
         quiet_remaining = end_silence_samples(profile);
     }
@@ -499,7 +672,12 @@ struct SimulationChannel::Impl {
             } else {
                 break;
             }
-            double pcm = propagate(value).real() + (noise_sigma == 0 ? 0. : noise_sigma * noise_normal(noise_rng));
+            double pcm=propagate(value).real()*report.signal_gain;
+            if(cable_converters)pcm=cable_converters->playback.process(pcm);
+            if(cable_noise)pcm+=cable_noise->next();
+            else if(noise_sigma!=0.)pcm+=noise_sigma*noise_normal(noise_rng);
+            if(cable_converters)pcm=cable_converters->capture.process(pcm);
+            if(report.front_end==SimulationFrontEnd::measured_audio_cable)pcm=std::clamp(pcm,-1.,1.);
             if (expected_noise) {
                 pcm = report.expected_noise_mix_gain * pcm + expected_noise->real();
                 if (expected_noise_pcm_limit && std::abs(pcm) > *expected_noise_pcm_limit)

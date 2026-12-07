@@ -147,12 +147,15 @@ SimulationChannel::Source impulse() {
     };
 }
 
-SimulationChannel::Source tone(std::size_t samples, double sample_rate, double frequency = 1200.) {
-    return [samples, sample_rate, frequency, position = std::size_t{0}](std::span<std::complex<float>> output) mutable {
+SimulationChannel::Source tone(std::size_t samples, double sample_rate, double frequency = 1200.,
+                               double amplitude = 1.) {
+    return [samples, sample_rate, frequency, amplitude, position = std::size_t{0}]
+        (std::span<std::complex<float>> output) mutable {
         const auto count = std::min(output.size(), samples - position);
         for (std::size_t i = 0; i < count; ++i) {
             const auto phase = 2 * std::numbers::pi * frequency * static_cast<double>(position + i) / sample_rate;
-            output[i] = {static_cast<float>(std::cos(phase)), static_cast<float>(std::sin(phase))};
+            output[i] = {static_cast<float>(amplitude * std::cos(phase)),
+                         static_cast<float>(amplitude * std::sin(phase))};
         }
         position += count;
         return count;
@@ -439,6 +442,146 @@ void expected_test_noise() {
         rejected=std::string_view(error.what()).find("Expected test noise")!=std::string_view::npos;
     }
     require(rejected,"Fast Expected test noise accepted a nonfinite named SNR");
+}
+
+void audio_cable_calibration_contract() {
+    const auto p = profile(Channel::wire);
+    const auto calibration = audio_cable_calibration();
+    SimulationSettings cable;
+    cable.seed = 11883;
+    cable.transmit_watts = calibration.transmit_watts;
+    cable.path_loss_db = calibration.path_loss_db;
+    cable.noise_dbm_hz = calibration.noise_dbm_hz;
+    cable.front_end = SimulationFrontEnd::measured_audio_cable;
+    cable.noise_spectrum = NoiseSpectrum::audio_cable;
+    const double signal_gain = std::sqrt(cable.transmit_watts) * std::pow(10., -cable.path_loss_db / 20.);
+    const auto mean_square = [](std::span<const float> samples) {
+        return std::accumulate(samples.begin(), samples.end(), 0., [](double power, float value) {
+            return power + static_cast<double>(value) * value;
+        }) / static_cast<double>(samples.size());
+    };
+
+    auto no_noise = cable;
+    no_noise.noise_dbm_hz.reset();
+    auto converted = p;
+    converted.sample_rate = 44100;
+    constexpr std::size_t tone_samples = 22050;
+    constexpr double amplitude = .125;
+    SimulationChannel whole(converted, no_noise, tone(tone_samples,converted.sample_rate,1200.,amplitude),
+        ChannelPurpose::receiver_simulation, tone_samples / 2);
+    SimulationChannel chunked(converted, no_noise, tone(tone_samples,converted.sample_rate,1200.,amplitude),
+        ChannelPurpose::receiver_simulation, tone_samples / 2);
+    const auto signal = collect(whole, 4096);
+    require(signal == collect(chunked, 137), "Cable response changed with sample block boundaries");
+    const auto& report = whole.report();
+    require(report.link_budget_applied && report.front_end == cable.front_end &&
+            report.noise_spectrum == cable.noise_spectrum &&
+            std::abs(report.signal_gain - signal_gain) < 1e-12 && report.noise_variance == 0.,
+            "Cable simulation did not use its calibrated receive gain and Noise Off");
+    const auto measured_gain = std::sqrt(2 * mean_square(std::span(signal).subspan(8820,8820))) / amplitude;
+    require(std::abs(measured_gain / signal_gain - 1.) < .02,
+            "Cable mid-band tone did not match the measured front-end gain");
+    require(report.data_end_sample && report.propagation_tail_samples > 0 &&
+            *report.data_end_sample == tone_samples / 2 + report.propagation_tail_samples &&
+            report.quiet_start_sample == tone_samples + report.propagation_tail_samples &&
+            signal.size() == *report.quiet_start_sample + end_silence_samples(converted),
+            "Cable response lost the finite DATA support or nominal receive tail");
+    SimulationChannel upper_band(converted, no_noise, tone(tone_samples,converted.sample_rate,20000.,amplitude));
+    const auto upper = collect(upper_band, 701);
+    const auto upper_gain = std::sqrt(2 * mean_square(std::span(upper).subspan(8820,8820))) / amplitude;
+    require(upper_gain < .25 * measured_gain, "Cable 44.1 kHz conversion did not reproduce the measured rolloff");
+
+    auto ideal = cable;
+    ideal.front_end = SimulationFrontEnd::ideal;
+    ideal.noise_spectrum = NoiseSpectrum::flat;
+    SimulationChannel live_cable(p, cable, impulse(), ChannelPurpose::live_playback);
+    SimulationChannel live_ideal(p, ideal, impulse(), ChannelPurpose::live_playback);
+    require(collect(live_cable, 37) == collect(live_ideal, 701) &&
+            !live_cable.report().link_budget_applied && live_cable.report().noise_variance == 0. &&
+            live_cable.report().signal_gain == 1.,
+            "The calibrated receiver environment changed Live loopback playback");
+
+    constexpr std::size_t variance_aperture = 1536000;
+    constexpr std::size_t warmup = 9600;
+    const auto silence = [](std::span<std::complex<float>>) { return std::size_t{0}; };
+    const auto reference = [&](const Profile& profile, const SimulationSettings& settings, std::size_t block,
+                               std::size_t aperture) {
+        SimulationChannel channel(profile, settings, silence);
+        channel.reserve_quiet_observation(aperture + warmup);
+        auto samples = collect(channel, block);
+        const auto& quiet_report = channel.report();
+        require(quiet_report.quiet_start_sample && quiet_report.noise_variance > 0.,
+                "Cable receiver did not produce its modeled quiet noise");
+        require(samples.size() >= *quiet_report.quiet_start_sample + aperture + warmup,
+                "Cable noise interrupted the observed quiet tail");
+        return std::pair{std::move(samples), quiet_report};
+    };
+    const auto [noise, noise_report] = reference(p, cable, 137, variance_aperture);
+    const auto [repeat, repeat_report] = reference(p, cable, 4096, variance_aperture);
+    require(noise.size() == repeat.size() && noise != repeat &&
+            noise_report.noise_variance == repeat_report.noise_variance &&
+            noise_report.quiet_start_sample == repeat_report.quiet_start_sample,
+            "Cable noise reused a stream or changed the quiet schedule on replay");
+    auto narrow = profile(Channel::ssb);
+    const auto [other, other_report] = reference(narrow, cable, 4096, 230400);
+    require(noise_report.noise_variance == other_report.noise_variance,
+            "Cable quiet noise depended on waveform amplitude");
+    const auto noise_power = mean_square(std::span(noise).last(variance_aperture));
+    const auto repeat_power = mean_square(std::span(repeat).last(variance_aperture));
+    // Very low frequency noise dominates the unweighted RMS and supplies
+    // far fewer independent observations than the PCM count suggests.
+    require(std::abs((noise_power + repeat_power) / (2. * noise_report.noise_variance) - 1.) < .35,
+            "Cable measured noise variance disagreed with its stationary PCM model");
+    narrow.sample_rate = 44100;
+    const auto [lower_rate, lower_report] = reference(narrow, cable, 701, variance_aperture);
+    require(std::abs(mean_square(std::span(lower_rate).last(variance_aperture)) / lower_report.noise_variance - 1.) < .45,
+            "Cable measured noise power at 44.1 kHz disagreed with its report");
+
+    auto flat = cable;
+    flat.noise_spectrum = NoiseSpectrum::flat;
+    const auto [flat_noise, flat_report] = reference(p, flat, 701, 230400);
+    const auto band_ratio = [&](std::span<const float> samples) {
+        // Compare the measured low-frequency excess within the modem's
+        // passband, with a tapered window to reject slower DC wander.
+        constexpr std::size_t width = 480;
+        constexpr std::array frequencies{600., 800., 1000., 6000., 7200., 9000.};
+        samples = samples.last(230400);
+        std::array<double,2> power{};
+        for (std::size_t band = 0; band < frequencies.size(); ++band) {
+            std::array<std::complex<double>,width> basis;
+            for (std::size_t i = 0; i < width; ++i) {
+                const double phase = 2 * std::numbers::pi * static_cast<double>(i) / width;
+                basis[i] = std::polar(.5 - .5 * std::cos(phase), phase * frequencies[band] * width / p.sample_rate);
+            }
+            for (std::size_t position = 0; position < samples.size(); position += width) {
+                const auto aperture = samples.subspan(position,width);
+                std::complex<double> projection{};
+                for (std::size_t i = 0; i < width; ++i)
+                    projection += static_cast<double>(aperture[i]) * basis[i];
+                power[band / 3] += std::norm(projection);
+            }
+        }
+        return power[0] / power[1];
+    };
+    const auto flat_density = std::pow(10., (calibration.noise_dbm_hz - 30.) / 10.);
+    require(std::abs(flat_report.noise_variance / (flat_density * p.sample_rate / 2.) - 1.) < 1e-12 &&
+            std::abs(band_ratio(flat_noise) - 1.) < .17 && band_ratio(noise) > 1.3,
+            "Cable noise shaping was absent or changed the flat PCM noise reference");
+
+    auto expected = cable;
+    const double bandwidth = expected_snr_reference_band(p.channel).bandwidth_hz();
+    const double received_nominal = noise_report.nominal_signal_power * signal_gain * signal_gain;
+    const double quiet_in_band_if_flat = noise_report.noise_variance * bandwidth / (.5 * p.sample_rate);
+    // Give both noise sources similar power so replacing either one is observable.
+    expected.expected_noise_snr_db = 10 * std::log10(received_nominal / quiet_in_band_if_flat);
+    const auto [mixed, mixed_report] = reference(p, expected, 4096, variance_aperture);
+    const double expected_in_band = mixed_report.expected_noise_variance * bandwidth / (.5 * p.sample_rate);
+    const double mixed_power = mean_square(std::span(mixed).last(variance_aperture));
+    require(mixed_report.noise_variance == noise_report.noise_variance &&
+            mixed_report.expected_noise_snr_db == expected.expected_noise_snr_db &&
+            std::abs(10 * std::log10(received_nominal / expected_in_band) - *expected.expected_noise_snr_db) < 1e-10 &&
+            std::abs(mixed_power / (mixed_report.noise_variance + mixed_report.expected_noise_variance) - 1.) < .25,
+            "Expected SNR did not remain a separate additive noise at the calibrated receive level");
 }
 
 void continuous_noise_and_oscillators() {
@@ -881,6 +1024,10 @@ void compact_fading_rejection() {
 } // namespace
 
 int main(int argc,char** argv) try {
+    if(argc==2&&std::string_view(argv[1])=="--audio-cable-calibration") {
+        audio_cable_calibration_contract();
+        return 0;
+    }
     if(argc==2&&std::string_view(argv[1])=="--expected-test-noise") {
         expected_test_noise();
         return 0;
@@ -914,6 +1061,7 @@ int main(int argc,char** argv) try {
     gaussian_spread_continuity();
     live_playback_excludes_synthetic_link_budget();
     expected_test_noise();
+    audio_cable_calibration_contract();
     continuous_noise_and_oscillators();
     measured_clock_and_shift();
     encrypted_session();

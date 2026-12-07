@@ -812,6 +812,29 @@ void fast_mode_visibility() {
         require(mode_frame.y==app.application.tabs_bounds(window->w(),window->h()).y+
                 app.application.tabs_bounds(window->w(),window->h()).h+24,
             "Fast Simulation Mode must begin directly below its tabs");
+        auto* link_budget=field_widget.template operator()<NativeChoice>("Link budget");
+        const auto* noise_spectrum=field_widget.template operator()<NativeChoice>("Noise spectrum");
+        require(link_budget&&link_budget->visible_r()&&noise_spectrum&&noise_spectrum->visible_r(),
+            "Fast Sim / live omitted the link budget or noise spectrum dropdown");
+        app.application.select(ui::Field::fast_simulation,"simulation");refresh();
+        require(link_budget->active_r()&&noise_spectrum->active_r(),
+            "Manual Simulation did not expose its link budget and noise spectrum");
+        const auto* cable=std::find_if(link_budget->menu(),link_budget->menu()+link_budget->size(),
+            [](const Fl_Menu_Item& item) {
+                return item.label()&&std::string_view(item.label())=="Audio cable · Headphones 95%, Mic 19%";
+            });
+        require(cable!=link_budget->menu()+link_budget->size(),"FLTK omitted the measured audio cable choice");
+        fl_font(link_budget->textfont(),link_budget->textsize());
+        require(fl_width(cable->label())<=link_budget->w()-32,
+            "The measured audio cable choice clips at the native minimum window size");
+        link_budget->picked(cable);refresh();
+        require(app.application.field(ui::Field::fast_sim_link_preset).selected=="audio-cable"&&
+                app.application.field(ui::Field::fast_sim_noise_spectrum).selected=="audio-cable"&&
+                !noise_spectrum->active_r(),"The native cable choice did not load and lock its noise spectrum");
+        capture_fast_layout(*window,"simulation-cable-preset");
+        app.application.select(ui::Field::fast_sim_link_preset,"manual");refresh();
+        require(noise_spectrum->active_r()&&app.application.field(ui::Field::fast_sim_noise_spectrum).selected=="flat",
+            "Returning to Manual did not restore the editable flat spectrum");
         const auto* suite_log=field_widget.template operator()<NativeEditor>("Test log",true);
         require(suite_log&&suite_log->visible_r()&&suite_log->active_r(),
             "Fast Sim / live did not expose the editable suite log");

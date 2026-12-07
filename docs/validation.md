@@ -3672,6 +3672,77 @@ was discarded because it did not recover the stress transfer.
 [Stress control trace](../local-evidence/fast-gain-message/opening-pool/sub9-moderate-holdout1781-pooled.trace) ·
 [Nonce error comparison](../local-evidence/fast-gain-message/opening-pool/nonce-oracle/sub9-moderate-holdout1781-oracle-prefix.trace).
 
+## Fast measured audio cable simulation
+
+The **Sim / live** cable budget preset represents the System default
+shared PipeWire route through the Realtek ALC257 and the connected
+headphone-to-microphone cable. The desktop mixer reported 95% output
+and 19% input on both channels before and after calibration. Native
+capture used Left mono with 100% application transmit gain at 48 kHz
+and 44.1 kHz.
+
+Five seconds of active digital silence gave −81.89 dBFS in 550–18,000 Hz
+and −88.00 dBFS in 300–2,700 Hz at 48 kHz. The 44.1 kHz values were
+−81.90 and −87.97 dBFS. The 48 kHz noise floor averaged −124.85 dBFS/Hz
+in 10–15 kHz and −110.32 dBFS/Hz in 20–100 Hz. A white component and
+three filtered components at 1, 190 and 1,327 Hz reproduced the
+measured 48 kHz band means to approximately 0.31 dB through 21 kHz.
+The lowest band is sensitive to the finite-record baseline.
+
+The unclipped medium multitone measured +3.35 dB gain in the modem
+band at 48 kHz. The route's relative clock error was below 0.001 ppm
+over the calibrated stimulus. The model keeps the separate simulated
+oscillator setting in force. At 44.1 kHz the measured circuit was
+down by 3.1 dB at 17.8 kHz and 16.2 dB at 19 kHz, relative to
+midband. The pair of modeled conversion filters uses that measured
+shoulder. Strong peaks reached the ADC rails, so the model includes
+receive clipping. The fit uses active-silence and multitone recordings.
+The modem transfers below were held out of the fit.
+[48 kHz measurements](../local-evidence/fast-cable-calibration/analysis-48000.json) ·
+[44.1 kHz measurements](../local-evidence/fast-cable-calibration/analysis-44100.json).
+
+| Holdout | Physical median EVM | Modeled median EVM | LDPC frames failed |
+| --- | ---: | ---: | ---: |
+| Cable Generous 50 dB, 48 kHz, 96 KiB | 0.0718% | 0.0689% | 0/32 in both |
+| Cable Generous 50 dB, 44.1 kHz, 96 KiB | 0.0721% | 0.0692% | 0/32 in both |
+| Cable Tested 70 dB, 48 kHz, 96 KiB | 0.0290% | 0.0281–0.0283% | 0/48 in each |
+| Short Acoustic Worst Generous 10 dB, 48 kHz, text | 31.9% | 34.2% | 0 in both |
+| SSB HF Best Generous 30 dB, 48 kHz, text | 8.56% | 8.85% | 0/8 in both |
+
+Every row recovered the exact authenticated source and physical terminal.
+The 50 dB transfers changed zero LDPC bits in both models and hardware.
+The dense Tested transfer changed 47,923 bits in the physical run and
+43,993–44,830 across three simulations with the same geometry. The
+first simulation used the physical source and epoch. Two independent
+repeats used different sources and epochs. It used 225 LDPC iterations
+live and 185–192 in simulation. The physical capture had 17 rail
+samples; the three simulations had 8–12. The SSB comparison changed 181
+LDPC bits in the physical run and 165 in software, with 12 and 13
+rail samples, respectively. It used the same 54 Hz capture aperture
+and modeled frequency shift in both runs.
+
+The 48 kHz Generous 50 dB case took 36.9 seconds over the cable and
+9.6–19.7 seconds in software. The SSB case took 93.5 and 5.35 seconds,
+respectively. These are short, local comparisons at the recorded
+settings and host loads.
+[Measurement summary](../local-evidence/fast-cable-calibration/measurements.md) ·
+[Physical dense replay](../local-evidence/fast-cable-calibration/replay-wire70-48.json) ·
+[Modeled dense receipt](../local-evidence/fast-cable-calibration/sim-wire70-48.json).
+
+An additional Short Acoustic Worst Generous 10 dB comparison enabled
+**Add Expected SNR noise** in both modes. Both recovered the exact
+authenticated text and verified the terminal with zero failed LDPC
+frames. The physical playback reserved its normal audio headroom.
+The simulation used the measured ambient floor and its separate
+10 dB test noise at the receiver.
+[Live holdout](../local-evidence/fast-cable-calibration/live-short10-extra.json) ·
+[Simulated holdout](../local-evidence/fast-cable-calibration/sim-short10-extra.json).
+
+The retained band and transfer measurements support the fitted
+coefficients. The compact native receipts support the current
+comparison and can be retired when replaced by a verified rerun.
+Temporary PCM captures and scratch probes were removed after analysis.
+
 ## Audio cable Generous 60 dB
 
 Audio cable now offers **Auto: Generous -00%bw 60dB SNR 17.45kHz bw**.

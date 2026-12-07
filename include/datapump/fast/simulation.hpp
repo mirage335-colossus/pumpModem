@@ -16,6 +16,15 @@ namespace datapump::fast {
 // Select whether modeled link budget/noise describes a receiver simulation or
 // whether only explicit waveform impairments are included in playback.
 enum class ChannelPurpose { receiver_simulation, live_playback };
+enum class NoiseSpectrum { flat, audio_cable };
+enum class SimulationFrontEnd { ideal, measured_audio_cable };
+
+struct AudioCableCalibration {
+    double transmit_watts, path_loss_db, noise_dbm_hz;
+};
+// System default ALC257 headphone-to-microphone loopback at 95% / 19%.
+AudioCableCalibration audio_cable_calibration() noexcept;
+
 struct SimulationSettings {
     double transmit_watts = 40;
     double path_loss_db = 130;
@@ -45,6 +54,8 @@ struct SimulationSettings {
     double ssb_capture_offset_hz = 0;
     // Absent uses two independently drawn endpoint errors within the bound.
     std::optional<double> ssb_capture_error_hz;
+    NoiseSpectrum noise_spectrum = NoiseSpectrum::flat;
+    SimulationFrontEnd front_end = SimulationFrontEnd::ideal;
 };
 
 struct TunedRadioAudio {
@@ -78,6 +89,7 @@ struct SimulationReport {
     std::optional<std::uint64_t> earliest_data_end_sample;
     std::optional<std::uint64_t> quiet_start_sample;
     double received_power_dbm = 0;
+    // Equivalent C/N0 in the occupied band when noise or gain is frequency dependent.
     std::optional<double> cn0_db_hz;
     double noise_variance = 0;
     double nominal_signal_power = 0;
@@ -99,6 +111,9 @@ struct SimulationReport {
     std::optional<double> expected_noise_snr_db;
     double expected_noise_variance = 0;
     double expected_noise_mix_gain = 1;
+    NoiseSpectrum noise_spectrum = NoiseSpectrum::flat;
+    SimulationFrontEnd front_end = SimulationFrontEnd::ideal;
+    double signal_gain = 1;
 };
 
 void validate(const Profile& profile, const SimulationSettings& settings,

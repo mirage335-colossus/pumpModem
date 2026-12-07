@@ -120,8 +120,11 @@ const std::vector<Control>& screen() {
         [] {auto c=plot(Bitmap::fast_qr,"",Slot::fast_qr,"Click to expand the message QR code. Escape restores the console.");c.bitmap_caption=BitmapCaption::overlay_error;c.click=Command::fast_toggle_qr_expanded;return c;}(),
         placed(Kind::label,Field::fast_status,Command::none,"",Slot::fast_status),
         [] {auto c=placed(Kind::choice,Field::fast_simulation,Command::none,"Mode",Slot::none);
-            c.page=Page::fast_simulation;c.row=0;c.stretch=3;c.purpose=ControlPurpose::setup;
+            c.page=Page::fast_simulation;c.row=0;c.stretch=1;c.purpose=ControlPurpose::setup;
             c.help="Live audio sends the selected modem waveform for communications. Simulation applies the modeled channel in software. Live loopback applies the selected oscillator, spread and fading effects to playback and uses the physical input. It monitors live input between tests.";return c;}(),
+        [] {auto c=placed(Kind::choice,Field::fast_sim_link_preset,Command::none,"Link budget",Slot::none);
+            c.page=Page::fast_simulation;c.row=0;c.stretch=2;c.purpose=ControlPurpose::setup;
+            c.help="Simulation only. Select the measured headphones-to-microphone cable setup, or use Manual to edit power, path loss, noise density, and noise spectrum. The measured setup uses normalized equivalent power.";return c;}(),
         [] {auto c=placed(Kind::text,Field::fast_sim_tx_power,Command::none,"Transmit power (W)",Slot::none);
             c.page=Page::fast_simulation;c.row=1;c.stretch=1;c.purpose=ControlPurpose::planning;
             c.help="Simulation only. Average transmit power assumed in the modeled receive link budget.";return c;}(),
@@ -131,6 +134,9 @@ const std::vector<Control>& screen() {
         [] {auto c=placed(Kind::text,Field::fast_sim_noise,Command::none,"Noise (dBm/Hz or off)",Slot::none);
             c.page=Page::fast_simulation;c.row=1;c.stretch=1;c.purpose=ControlPurpose::planning;
             c.help="Simulation only. Assumed receiver noise density in dBm/Hz. Enter off to disable modeled noise.";return c;}(),
+        [] {auto c=placed(Kind::choice,Field::fast_sim_noise_spectrum,Command::none,"Noise spectrum",Slot::none);
+            c.page=Page::fast_simulation;c.row=1;c.stretch=1;c.purpose=ControlPurpose::planning;
+            c.help="Simulation only. Shapes the modeled receiver noise. Add Expected SNR noise is a separate test control.";return c;}(),
         placed(Kind::choice,Field::fast_sim_baseband_oscillator,Command::none,"Baseband oscillator",Slot::fast_baseband_oscillator,
             "Declared relative oscillator bound for receiver search and automatic transmission settings. Values describe both ends, not measured device performance or hardware control. Simulation and explicit loopback tests also inject the selected model; ordinary Live transmission stays clean."),
         placed(Kind::choice,Field::fast_sim_shift_oscillator,Command::none,"Shift oscillator",Slot::fast_shift_oscillator,

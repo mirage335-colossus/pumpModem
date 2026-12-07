@@ -42,7 +42,8 @@ namespace {
 constexpr std::array declaration_choices{F::fast_sim_baseband_oscillator,F::fast_sim_shift_oscillator,
     F::fast_sim_spread,F::fast_sim_selective};
 constexpr std::array declaration_numbers{F::fast_sim_margin,F::fast_sim_shift_hz};
-constexpr std::array simulation_budget_fields{F::fast_sim_tx_power,F::fast_sim_path_loss,F::fast_sim_noise};
+constexpr std::array simulation_budget_numbers{F::fast_sim_tx_power,F::fast_sim_path_loss,F::fast_sim_noise};
+constexpr std::string_view audio_cable_simulation_id="audio-cable";
 constexpr std::array waveform_fields{F::fast_symbol_rate,F::fast_constellation,F::fast_coding,
     F::fast_fec,F::fast_depth,F::fast_pure_ciphertext,F::fast_line_code,F::fast_differential,F::fast_timing_marker,
     F::fast_terminator_marker,F::fast_preamble_marker};
@@ -92,6 +93,11 @@ std::span<const GenerousChoice> generous_choices(fast::Channel channel) {
 }
 std::string number(double value,int precision=1) {
     std::ostringstream out;out<<std::fixed<<std::setprecision(precision)<<value;return out.str();
+}
+std::string link_budget_number(double value) {
+    std::array<char,64> buffer{};
+    const auto result=std::to_chars(buffer.data(),buffer.data()+buffer.size(),value);
+    return {buffer.data(),result.ptr};
 }
 std::string bandwidth_khz(double hz) {
     return number(hz/1000.,std::fmod(hz,100.)==0.?1:2);
@@ -230,6 +236,10 @@ struct Controller::Impl {
     fast::Settings settings;
     std::string shared_audio_device;
     fast::SimulationSettings declared_effects,simulation_settings;
+    struct SimulationBudgetDraft {
+        std::array<std::string,simulation_budget_numbers.size()> numbers;
+        std::string spectrum;
+    } manual_simulation_budget;
     std::optional<double> rf_tuning_allowance_hz;
     std::string declaration_error,preset_error,simulation_validation_error;
     struct DeclarationDraft {
@@ -362,12 +372,17 @@ struct Controller::Impl {
         f(F::fast_simulation).options={{"live","Live audio",!simulation_only},{"simulation","Simulation"},
                                       {"loopback","Live loopback test",!simulation_only}};
         f(F::fast_simulation).selected=simulation_only?"simulation":"live";
+        f(F::fast_sim_link_preset).options={{"manual","Manual"},
+            {std::string(audio_cable_simulation_id),"Audio cable · Headphones 95%, Mic 19%"}};
+        f(F::fast_sim_link_preset).selected="manual";
         f(F::fast_sim_tx_power).text="40";
         f(F::fast_sim_tx_power).options={{"40","Manual · 40 W"},{"150000","150 kW"}};
         f(F::fast_sim_path_loss).text="130";
         f(F::fast_sim_path_loss).options={{"130","130 dB"},{"180","180 dB"}};
         f(F::fast_sim_noise).text="-174";
         f(F::fast_sim_noise).options={{"-174","−174 dBm/Hz"},{"off","Off"}};
+        f(F::fast_sim_noise_spectrum).options={{"flat","Flat"},{std::string(audio_cable_simulation_id),"Audio cable"}};
+        f(F::fast_sim_noise_spectrum).selected="flat";
         f(F::fast_sim_margin).options={{"1","1×"},{"3","3×"}};
         f(F::fast_sim_shift_hz).options={{"0","0 Hz"},{"30000000","30 MHz"},{"54000000","54 MHz"},
             {"450000000","450 MHz"},{"5800000000","5.8 GHz"}};
@@ -432,6 +447,7 @@ struct Controller::Impl {
     // session owns no audio, and the log, history and plots are not copied.
     explicit Impl(const Impl& draft)
         :settings(draft.settings),declared_effects(draft.declared_effects),simulation_settings(draft.simulation_settings),
+         manual_simulation_budget(draft.manual_simulation_budget),
          rf_tuning_allowance_hz(draft.rf_tuning_allowance_hz),declaration_error(draft.declaration_error),preset_error(draft.preset_error),
          simulation_validation_error(draft.simulation_validation_error),declarations(draft.declarations),
          profile_audio(draft.profile_audio),selecting_suite_case(true),expected_budget(draft.expected_budget),
@@ -440,8 +456,9 @@ struct Controller::Impl {
          simulation_only(draft.simulation_only),suite_preview(true) {
         for(auto field:suite_draft_fields)f(field)=draft.f(field);
         for(auto field:waveform_fields)f(field)=draft.f(field);
-        for(auto field:simulation_budget_fields)f(field)=draft.f(field);
-        for(auto field:{F::fast_simulation,F::fast_ofdm,F::fast_source,F::fast_text,F::fast_file,F::fast_encryption})
+        for(auto field:simulation_budget_numbers)f(field)=draft.f(field);
+        for(auto field:{F::fast_simulation,F::fast_sim_link_preset,F::fast_sim_noise_spectrum,F::fast_ofdm,
+                F::fast_source,F::fast_text,F::fast_file,F::fast_encryption})
             f(field)=draft.f(field);
     }
     ~Impl() {session.close();if(worker.joinable())worker.join();}
@@ -1118,6 +1135,24 @@ struct Controller::Impl {
         } catch(const std::invalid_argument&) {} catch(const std::out_of_range&) {}
         throw Error(std::string(name)+" must be a finite number");
     }
+    void select_simulation_link_preset(std::string id) {
+        if(id==audio_cable_simulation_id) {
+            const auto measured=fast::audio_cable_calibration();
+            const std::array values{measured.transmit_watts,measured.path_loss_db,measured.noise_dbm_hz};
+            for(std::size_t i=0;i<values.size();++i) {
+                auto& input=f(simulation_budget_numbers[i]).text;
+                manual_simulation_budget.numbers[i]=std::exchange(input,link_budget_number(values[i]));
+            }
+            manual_simulation_budget.spectrum=std::exchange(f(F::fast_sim_noise_spectrum).selected,
+                std::string(audio_cable_simulation_id));
+        } else {
+            for(std::size_t i=0;i<simulation_budget_numbers.size();++i)
+                f(simulation_budget_numbers[i]).text=std::move(manual_simulation_budget.numbers[i]);
+            f(F::fast_sim_noise_spectrum).selected=std::move(manual_simulation_budget.spectrum);
+        }
+        f(F::fast_sim_link_preset).selected=std::move(id);
+        revalidate_channel_settings();
+    }
     fast::SimulationSettings read_effects(double shift_hz) const {
         fast::SimulationSettings value;
         const auto baseband_off=f(F::fast_sim_baseband_oscillator).selected=="off";
@@ -1204,11 +1239,21 @@ struct Controller::Impl {
             value.margin=1;
             const bool simulated=!live_audio_mode();
             if(simulated) {
-                value.transmit_watts=simulation_number(F::fast_sim_tx_power,"Transmit power");
-                value.path_loss_db=simulation_number(F::fast_sim_path_loss,"Path loss");
-                const auto& noise=f(F::fast_sim_noise).text;
-                if(noise=="off"||noise=="Off")value.noise_dbm_hz.reset();
-                else value.noise_dbm_hz=simulation_number(F::fast_sim_noise,"Noise density");
+                if(f(F::fast_sim_link_preset).selected==audio_cable_simulation_id) {
+                    const auto measured=fast::audio_cable_calibration();
+                    value.transmit_watts=measured.transmit_watts;
+                    value.path_loss_db=measured.path_loss_db;
+                    value.noise_dbm_hz=measured.noise_dbm_hz;
+                    value.front_end=fast::SimulationFrontEnd::measured_audio_cable;
+                } else {
+                    value.transmit_watts=simulation_number(F::fast_sim_tx_power,"Transmit power");
+                    value.path_loss_db=simulation_number(F::fast_sim_path_loss,"Path loss");
+                    const auto& noise=f(F::fast_sim_noise).text;
+                    if(noise=="off"||noise=="Off")value.noise_dbm_hz.reset();
+                    else value.noise_dbm_hz=simulation_number(F::fast_sim_noise,"Noise density");
+                }
+                if(f(F::fast_sim_noise_spectrum).selected==audio_cable_simulation_id)
+                    value.noise_spectrum=fast::NoiseSpectrum::audio_cable;
             }
             fast::validate(settings.profile,value,simulated?
                 fast::ChannelPurpose::receiver_simulation:fast::ChannelPurpose::live_playback);
@@ -1447,8 +1492,14 @@ struct Controller::Impl {
             <<" · Mark tape: "<<(settings.mark_tape?"on":"off");
         if(live_audio_mode())entry<<" · Device: "<<option_label(F::fast_device)<<" · Routing: "<<option_label(F::fast_mono)
             <<" · Volume: "<<option_label(F::fast_volume)<<" · Exclusive: "<<(settings.exclusive?"yes":"no");
-        else entry<<" · Transmit power: "<<f(F::fast_sim_tx_power).text<<" W · Path loss: "
-            <<f(F::fast_sim_path_loss).text<<" dB · Noise: "<<f(F::fast_sim_noise).text<<" dBm/Hz or off";
+        else {
+            entry<<"\nLink budget: "<<option_label(F::fast_sim_link_preset)
+                <<" · Transmit power: "<<f(F::fast_sim_tx_power).text<<" W · Path loss: "
+                <<f(F::fast_sim_path_loss).text<<" dB · Noise: ";
+            if(simulation_settings.noise_dbm_hz)entry<<f(F::fast_sim_noise).text<<" dBm/Hz";
+            else entry<<"Off";
+            entry<<" · Noise spectrum: "<<option_label(F::fast_sim_noise_spectrum);
+        }
         return append_suite_log(entry.str());
     }
     void log_suite_result() {
@@ -1644,10 +1695,16 @@ struct Controller::Impl {
         f(F::fast_suite_log).enabled=!closing;
         f(F::fast_suite_noise).enabled=edit&&!suite&&mode!="live";
         f(F::fast_suite_noise).disabled_text=mode=="live"?"Simulation and Live loopback only":"";
-        for(const auto field:simulation_budget_fields) {
-            f(field).enabled=edit&&simulated;
+        auto& link_preset=f(F::fast_sim_link_preset);
+        link_preset.enabled=edit&&simulated;
+        link_preset.disabled_text=simulated?"":"Simulation only";
+        const auto budget_field=[&](F field) {
+            const bool manual=link_preset.selected=="manual";
+            f(field).enabled=edit&&simulated&&manual;
             f(field).disabled_text=simulated?"":"Simulation only";
-        }
+        };
+        for(const auto field:simulation_budget_numbers)budget_field(field);
+        budget_field(F::fast_sim_noise_spectrum);
         for(const auto field:declaration_choices)f(field).enabled=edit;
         for(const auto field:declaration_numbers)f(field).enabled=edit;
         const auto channel=settings.profile.channel;
@@ -2269,6 +2326,12 @@ void Controller::select(F field,std::string id) {
             const bool was_live=p.live_audio_mode();
             p.f(field).selected=std::move(id);
             p.declaration_changed(was_live!=p.live_audio_mode());
+            ++p.revision;p.refresh();return;
+        }
+        if(field==F::fast_sim_link_preset||field==F::fast_sim_noise_spectrum) {
+            if(id==p.f(field).selected)return;
+            if(field==F::fast_sim_link_preset)p.select_simulation_link_preset(std::move(id));
+            else {p.f(field).selected=std::move(id);p.revalidate_channel_settings();}
             ++p.revision;p.refresh();return;
         }
         if(field==F::fast_volume) {

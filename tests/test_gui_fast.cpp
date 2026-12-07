@@ -870,6 +870,26 @@ void fast_suite_controls() {
           simulation.field(F::fast_text).text=="fox"&&audio_requests==0&&!simulation.enabled(C::fast_cancel),
           "The simulation suite changed the starting controls or requested an audio device");
 
+    simulation.select(F::fast_expected_snr,"generous:40");
+    simulation.select(F::fast_sim_link_preset,"audio-cable");
+    simulation.edit(F::fast_suite_log,{});
+    check(simulation.enabled(C::fast_suite_spreads)&&simulation.field(F::fast_suite_noise).checked,
+          "Selecting the cable budget blocked the single-spread suite or dropped its independent noise setting");
+    simulation.activate(C::fast_suite_spreads);
+    wait(simulation,[&] {return log().find("Suite finished")!=std::string::npos;},
+         "Fast cable preset simulation suite did not finish");
+    check(log().find("1 succeeded")!=std::string::npos&&
+          log().find("Link budget: Audio cable · Headphones 95%, Mic 19%")!=std::string::npos&&
+          log().find(" · Transmit power: "+simulation.field(F::fast_sim_tx_power).text+" W · Path loss: "+
+                     simulation.field(F::fast_sim_path_loss).text+" dB · Noise: "+
+                     simulation.field(F::fast_sim_noise).text+" dBm/Hz · Noise spectrum: Audio cable")!=std::string::npos&&
+          log().find("Suite flat noise: cryptographically random · 40 dB over 17450 Hz")!=std::string::npos&&
+          log().find("Added noise: ")!=std::string::npos&&
+          simulation.field(F::fast_sim_link_preset).selected=="audio-cable"&&audio_requests==0,
+          "The suite lost the measured budget, its resolved spectrum, or its separate Expected SNR noise");
+    simulation.select(F::fast_sim_link_preset,"manual");
+    check(simulation.field(F::fast_sim_noise).text=="off", "The cable preset replaced the Manual noise draft");
+
     // A shared invalid simulation value blocks playback while still exercising
     // the real menu and preflight for every combination of the largest scope.
     const auto channels=simulation.field(F::fast_profile).options;
@@ -902,7 +922,7 @@ void fast_suite_controls() {
     wait(simulation,[&] {return log().find("Suite finished")!=std::string::npos;},
          "The preflight-only all-channel suite did not finish");
     check(count_lines(log(),"Case ")==matrix_size&&count_lines(log(),"SKIPPED")==matrix_size&&
-          log().find("Noise density")!=std::string::npos&&simulation.field(F::fast_history).records.size()==1&&audio_requests==0,
+          log().find("Noise density")!=std::string::npos&&simulation.field(F::fast_history).records.size()==2&&audio_requests==0,
           "All-channel preflight did not enumerate and skip the complete channel, spread and Expected matrix");
     check(simulation.field(F::fast_profile).selected==channels.front().id&&
           simulation.field(F::fast_sim_spread).selected==initial_spread&&
@@ -1014,6 +1034,12 @@ void fast_simulation_controls() {
     const auto& mode=control(F::fast_simulation);
     check(app.control(mode).visible&&app.field(F::fast_simulation).selected=="live",
           "Fast page did not default to live audio with a visible mode selector");
+    const auto& link_preset=control(F::fast_sim_link_preset);
+    const auto& noise_spectrum=control(F::fast_sim_noise_spectrum);
+    check(link_preset.page==ui::Page::fast_simulation&&noise_spectrum.page==ui::Page::fast_simulation&&
+          link_preset.kind==ui::Kind::choice&&noise_spectrum.kind==ui::Kind::choice&&
+          app.control(link_preset).visible&&app.control(noise_spectrum).visible,
+          "Fast Sim / live is missing the link budget or noise spectrum dropdown");
     app.toggle(control(F::fast_suite_noise),true);
     check(!app.field(F::fast_suite_noise).enabled&&!app.field(F::fast_suite_noise).checked,
         "The Expected noise checkbox allowed injection in Live communications");
@@ -1033,7 +1059,7 @@ void fast_simulation_controls() {
     check(app.field(F::fast_status).text.find("selective amplitude modulation")!=std::string::npos,
           "Switching back to Live reused the simulation's receiver declaration");
     app.select(F::fast_sim_selective,"off");
-    for(const auto field:{F::fast_sim_tx_power,F::fast_sim_path_loss,F::fast_sim_noise})
+    for(const auto field:{F::fast_sim_link_preset,F::fast_sim_tx_power,F::fast_sim_path_loss,F::fast_sim_noise,F::fast_sim_noise_spectrum})
         check(!app.field(field).enabled,"Simulation-only link budget remained editable in live mode");
     const std::array declarations{F::fast_sim_baseband_oscillator,F::fast_sim_shift_oscillator,F::fast_sim_spread,
         F::fast_sim_selective,F::fast_sim_margin,F::fast_sim_shift_hz};
@@ -1064,7 +1090,8 @@ void fast_simulation_controls() {
     check(has_selective("off")&&!has_selective("ft8")&&has_selective("each-65"),
           "Fast selective-amplitude choices must retain None and percentage controls without a diffuse-fading entry");
     app.select(mode,"simulation");
-    check(app.field(F::fast_sim_noise).text=="-174"&&app.field(F::fast_sim_tx_power).enabled,
+    check(app.field(F::fast_sim_noise).text=="-174"&&app.field(F::fast_sim_tx_power).enabled&&
+          app.field(F::fast_sim_link_preset).selected=="manual"&&app.field(F::fast_sim_noise_spectrum).selected=="flat",
           "Simulation did not expose its independent channel assumptions and normal noise default");
     check(app.field(F::fast_sim_tx_power).options.size()>=2&&app.field(F::fast_sim_path_loss).options.size()>=2&&
           app.field(F::fast_sim_noise).options.size()>=2&&app.field(F::fast_sim_margin).options.size()>=2&&
@@ -1076,6 +1103,35 @@ void fast_simulation_controls() {
           "Simulation text controls lack their shared preset dropdowns");
     app.preset(control(F::fast_sim_path_loss),"180");
     check(app.field(F::fast_sim_path_loss).text=="180","Path-loss dropdown did not update the editable value");
+    app.edit(control(F::fast_sim_tx_power),"75");
+    app.edit(control(F::fast_sim_noise),"-155");
+    app.select(noise_spectrum,"audio-cable");
+    app.select(link_preset,"audio-cable");
+    const auto measured=fast::audio_cable_calibration();
+    check(app.field(F::fast_sim_link_preset).selected=="audio-cable"&&
+          app.field(F::fast_sim_noise_spectrum).selected=="audio-cable"&&
+          std::stod(app.field(F::fast_sim_tx_power).text)==measured.transmit_watts&&
+          std::stod(app.field(F::fast_sim_path_loss).text)==measured.path_loss_db&&
+          std::stod(app.field(F::fast_sim_noise).text)==measured.noise_dbm_hz,
+          "The cable preset did not display the measured power, loss, density and spectrum");
+    for(const auto field:{F::fast_sim_tx_power,F::fast_sim_path_loss,F::fast_sim_noise,F::fast_sim_noise_spectrum})
+        check(!app.field(field).enabled&&app.field(field).disabled_text.empty(),
+              "The measured settings were editable or their values were hidden");
+    app.select(mode,"loopback");
+    check(!app.field(F::fast_sim_link_preset).enabled&&!app.field(F::fast_sim_noise_spectrum).enabled&&
+          app.field(F::fast_sim_link_preset).selected=="audio-cable",
+          "Live loopback applied or erased the measured Simulation selection");
+    app.select(mode,"simulation");
+    check(app.field(F::fast_sim_link_preset).selected=="audio-cable"&&app.field(F::fast_sim_link_preset).enabled,
+          "Returning to Simulation lost the measured link preset");
+    app.select(link_preset,"manual");
+    check(app.field(F::fast_sim_tx_power).text=="75"&&app.field(F::fast_sim_path_loss).text=="180"&&
+          app.field(F::fast_sim_noise).text=="-155"&&app.field(F::fast_sim_noise_spectrum).selected=="audio-cable"&&
+          app.field(F::fast_sim_noise_spectrum).enabled,
+          "Re-selecting Manual did not restore its independent numeric and spectrum settings");
+    app.edit(control(F::fast_sim_tx_power),"40");
+    app.edit(control(F::fast_sim_noise),"-174");
+    app.select(noise_spectrum,"flat");
     app.preset(control(F::fast_sim_path_loss),"130");
     app.select_page(ui::Page::console);
     for(const auto field:declarations)

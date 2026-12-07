@@ -29,6 +29,34 @@ filter-decay tails. Receivers that score quiet receive the modeled post-transmit
 interval. Continuous-symbol FSK receives its legal-tone terminal through the same
 propagation path. Simulation runs entirely in software.
 
+### Measured audio cable budget
+
+In **Sim / live**, select **Simulation** and the **Audio cable · Headphones
+95%, Mic 19%** link budget preset to reproduce the measured System default
+Realtek ALC257 cable path. It represents Left mono with 100% app transmit
+gain and the operating-system volumes in the preset label. The choice
+applies to ordinary Simulate and every simulated test-suite case. Its
+resolved values and spectrum are recorded in the suite log. **Manual**
+restores the editable link budget and spectrum.
+
+The cable calibration uses equivalent link-budget units. A unit PCM
+mean-square has a reference of 1 W, so the measured +3.35 dB net gain
+is represented by 2.16 W with 0 dB path loss. The broadband component
+of the input floor is −124.91 dBFS/Hz, displayed as −94.91 equivalent
+dBm/Hz. The floor is anchored in absolute PCM units across waveforms.
+An analog wattage or impedance measurement would require additional
+instrumentation.
+
+The noise spectrum uses a fresh cryptographic stream passed through
+continuous filters fitted to active-silence capture. Three independent
+low-frequency components reproduce the observed increase toward DC.
+The 44.1 kHz path applies the measured conversion shoulder to the
+signal and capture noise. The 48 kHz path is modeled as flat in the
+modem band. The front end limits PCM at the measured input rails.
+The channel's selected spread and oscillator effects still apply.
+The calibration describes this cable and shared sound-card route at
+those settings. [Physical and modeled comparisons](validation.md#fast-measured-audio-cable-simulation).
+
 The Fast test suite can enable **Add Expected SNR noise** for Simulation or
 Live loopback. The setting starts off. Manual has no named SNR and receives
 no added test noise. Each enabled case uses fresh cryptographic white noise
@@ -38,7 +66,10 @@ channel's reference bandwidth. The variance across the real PCM Nyquist
 band is the in-band variance multiplied by the Nyquist bandwidth divided by
 the reference bandwidth. The named SNR enters this formula before the
 Generous profile's allowances. These settings leave the ordinary simulation
-link budget independent.
+link budget independent. With the measured cable budget, this additional
+white noise is scaled to nominal received signal power and added at
+the software receiver. The calibrated floor and the added test noise
+use independent randomness.
 
 Live loopback reserves fixed sample headroom for the bounded uniform noise
 and selected playback gain. The same attenuation applies to the signal and
