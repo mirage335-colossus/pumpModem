@@ -879,7 +879,7 @@ void fast_mode_visibility() {
                     ids.push_back("generous:"+std::string(snr));
                     labels.push_back("Auto: Generous "+std::string(loss)+std::string(snr)+suffix);
                 };
-                if(ssb)generous("60","-00%bw ");
+                if(wire||ssb)generous("60","-00%bw ");
                 if(wire||ssb)generous("50","-00%bw ");
                 if(wire||ssb||fm)generous("40","-00%bw ");
                 if(ssb||fm)generous("30","-00%bw ");

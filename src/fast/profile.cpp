@@ -362,7 +362,8 @@ void validate(const Profile& p) {
         const auto shape=cable_apsk_shape(p);
         const bool lower_order=(p.constellation==(1u<<13)&&shape==CableApskShape::t10&&p.code_rate==CodeRate::five_sixths)||
             ((p.constellation==(1u<<16)||p.constellation==(1u<<19))&&shape==CableApskShape::t16&&
-             p.code_rate==CodeRate::six_sevenths);
+             p.code_rate==CodeRate::six_sevenths)||
+            (p.constellation==(1u<<18)&&shape==CableApskShape::t16&&p.code_rate==CodeRate::eight_ninths);
         const bool high_order=p.constellation==cable_apsk_order&&shape==CableApskShape::t23&&
             (p.code_rate==CodeRate::five_sixths||p.code_rate==CodeRate::six_sevenths)&&!p.generous_preamble;
         const auto repair_rows=high_order&&p.code_rate==CodeRate::six_sevenths?

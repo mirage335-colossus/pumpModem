@@ -212,6 +212,10 @@ inline const Polar& constellation(unsigned count,CableApskShape shape) {
         static const Polar table(16,1.6);
         return table;
     }
+    if(count==(1u<<18)&&shape==CableApskShape::t16) {
+        static const Polar table(18,1.6);
+        return table;
+    }
     if(count==(1u<<19)&&shape==CableApskShape::t16) {
         static const Polar table(19,1.6);
         return table;

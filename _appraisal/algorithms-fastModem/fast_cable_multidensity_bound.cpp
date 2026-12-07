@@ -465,12 +465,14 @@ int main(int argc, char** argv) {
         verify_phase_demapper();
         return 0;
     }
-    if(argc!=5)throw std::invalid_argument("usage: screen PAIRED-IQ TRIALS SEED {crest|odd-crest|staggered-crest|rate|odd|staggered}");
+    if(argc!=5)throw std::invalid_argument(
+        "usage: screen PAIRED-IQ TRIALS SEED {crest|odd-crest|staggered-crest|rate|odd|staggered|rate-60|odd-60}");
     const unsigned count=std::stoul(argv[2]);
     const unsigned seed=std::stoul(argv[3]);
     const std::string_view mode=argv[4];
+    const bool cable_sixty=mode=="rate-60"||mode=="odd-60";
     if(mode!="crest"&&mode!="odd-crest"&&mode!="staggered-crest"&&
-       mode!="rate"&&mode!="odd"&&mode!="staggered")
+       mode!="rate"&&mode!="odd"&&mode!="staggered"&&!cable_sixty)
         throw std::invalid_argument("unrecognized screen mode");
     if(!count||count>2500000)throw std::invalid_argument("draw count outside 1..2500000");
     const auto fit=captured_model(argv[1]);
@@ -481,7 +483,7 @@ int main(int argc, char** argv) {
     const std::array odd_cases{
         CableDesign{"40",13,15,12,35.93}, CableDesign{"50",15,19,16,45.36},
         CableDesign{"baseline",19,21,18,53.73}, CableDesign{"tested",23,25,22,70.6}};
-    const bool odd=mode=="odd-crest"||mode=="odd";
+    const bool odd=mode=="odd-crest"||mode=="odd"||mode=="odd-60";
     const bool staggered=mode=="staggered"||mode=="staggered-crest";
     constexpr std::array shapes{0.,1.,1.6,2.3,3.2};
     if(mode=="crest"||mode=="odd-crest"||mode=="staggered-crest") {
@@ -520,7 +522,7 @@ int main(int argc, char** argv) {
     };
     std::cout<<"design\tbits\tgeometry\tshape\tangular_ratio\tchannel\treference_snr_db\tphase_aware\tcrest_cost_db\tactual_ser_db"
         "\tBMD_bits\tstandard_error\tBER\tannuli\n"<<std::setprecision(8);
-    for(const auto& target:odd?odd_cases:cases) {
+    const auto evaluate=[&](const CableDesign& target) {
         for(unsigned bits=target.low;bits<=target.high;bits+=2) {
             const auto stream=fixtures(bits,count,seed);
             const auto trial=target.baseline<22?Trial::bridge:Trial::empirical;
@@ -532,5 +534,13 @@ int main(int argc, char** argv) {
                 simulate(bits,shapes[shape],1.,&polar,fit,stream,trial,target.snr,crest_diff(bits,target.baseline,shape+1));
             }
         }
+    };
+    if(cable_sixty) {
+        // The 60 dB declaration includes 4 dB of ambient reserve and
+        // a 54 dB equivalent residual in the existing 17.45 kHz geometry.
+        const auto snr=-10.*std::log10(std::pow(10.,-5.6)+std::pow(10.,-5.4));
+        evaluate(CableDesign{"60",odd?17u:16u,odd?21u:22u,18,snr});
+    } else {
+        for(const auto& target:odd?odd_cases:cases)evaluate(target);
     }
 }

@@ -202,6 +202,18 @@ void check_generous_presets() {
                 !p.acoustic_ofdm&&p.interleave_depth==16&&generous.generous->design_snr_db>53.&&
                 estimate_transmission(p,true,50'000'000).source_bps>252'000.,
                 "Cable Baseline did not select the qualified higher-density single-carrier preset");
+            const auto mid=resolve_generous_snr_preset(tested,60.,0,clean);
+            const auto mid_rate=estimate_transmission(mid.profile,true,50'000'000).source_bps;
+            require(uses_cable_apsk(mid.profile)&&modulation_bits_per_symbol(mid.profile)==18&&
+                mid.profile.code_rate==CodeRate::eight_ninths&&mid.generous->bandwidth_loss_percent==0.&&
+                std::abs(mid.generous->design_snr_db-51.875573972)<1e-6&&
+                mid_rate>248'000.&&mid_rate<mid.generous->capacity_bps,
+                "60 dB cable did not select the qualified 18-bit APSK preset at the common design budget");
+            auto same_order_qam=mid.profile;
+            same_order_qam.cable_apsk_shape=CableApskShape::none;
+            require(profile_id(same_order_qam)!=profile_id(mid.profile),
+                "Same-size cable QAM and APSK must have different waveform identities");
+            check_wire_sample_rates(mid.profile);
             const auto high=resolve_generous_snr_preset(tested,50.,0,clean);
             const auto cable=resolve_generous_snr_preset(tested,40.,0,clean);
             const auto& fast=high.profile;

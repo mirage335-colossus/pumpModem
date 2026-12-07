@@ -511,6 +511,7 @@ ambient and residual reserves before selecting the fastest qualified waveform.
 | --- | --- | --- | ---: |
 | Tested 70 dB | 24-bit APSK | 6/7 | 308.23 kbit/s |
 | Baseline Generous | 19-bit APSK | 6/7 | 252.52 kbit/s |
+| Generous 60 dB | 18-bit APSK | 8/9 | 248.94 kbit/s |
 | Generous 50 dB | 16-bit APSK | 6/7 | 217.21 kbit/s |
 | Generous 40 dB | 13-bit APSK | 5/6 | 172.26 kbit/s |
 
@@ -521,7 +522,8 @@ APSK at rate 5/6 and the 22-bit QAM at rate 8/9. On the CLI, use
 for the fixed rate-5/6 APSK, or `--profile wire --expected-snr 70 --qam 4194304`
 for the 22-bit QAM. The CLI retains the 65 dB and 62 dB QAM profiles.
 All use the existing addressed outer keystream and source authentication.
-[Multi-density cable qualification](validation.md#multi-density-cable-expected-profiles).
+[Multi-density cable qualification](validation.md#multi-density-cable-expected-profiles) ·
+[Generous 60 dB qualification](validation.md#audio-cable-generous-60-db).
 
 Audio cable permits only the **None** delay/Doppler declaration. This
 applies to Automatic and Manual modes, the controller suite and the native
@@ -548,7 +550,7 @@ Decision errors can bias this EVM estimate, especially at lower SNR or
 with dense constellations. The idle PCM analysis supplies the independent
 reference here. [Mahmoud and Arslan, EVM and SNR in nondata-aided receivers](https://doi.org/10.1109/TWC.2009.080862).
 
-The 50, 40, 20 and 10 dB choices show `-00%bw` and reserve no carrier loss.
+The 60, 50, 40, 20 and 10 dB choices show `-00%bw` and reserve no carrier loss.
 The 0, −10, −20 and −30 dB choices show `-01%bw` and budget 1% total.
 All retain the cable's 17.45 kHz SNR reference, even when the modem selects
 a narrower occupied band.
@@ -580,7 +582,9 @@ is strong enough to reset the scale for the next group.
 The dense-cable QAM selector requires 1.2 dB of headroom above its flat
 finite-code estimate. APSK uses the SNR floors qualified on the paired cable
 response and clock models, subject to the same design and throughput
-budgets. At 50 dB, the selector admits 16-bit APSK with the verified
+budgets. The 60 dB declaration gives an effective design SNR of 51.88 dB
+in 17.45 kHz and selects 18-bit APSK with rate-8/9 LDPC. At 50 dB, the
+selector admits 16-bit APSK with the verified
 equalized-marker refinement. The Tested rate-6/7 waveform has eight
 repairs per 255 source rows for long transfers. A single first group of up
 to 25 MB of encoded payload sends one
@@ -600,11 +604,13 @@ in its soft bit weights and continues to use the existing pilot evidence
 for timing, lock and completion. Rate-6/7 24-bit APSK uses the already-masked
 fill bits of its partial DATA labels to refine phase within the current
 verified pilot group.
-For 22-bit QAM, a missed timing word can also start a bounded search for
-the current nonce-addressed pilot within 45 ms of its expected position.
-A missed frame marker requires independent support from the next scheduled
-pilot as well. Recovery keeps the original interval positions and emits
-uncertain DATA as erasures. [Dropout recovery validation](validation.md#fast-audio-cable-300-kbits-follow-up).
+For 22-bit QAM and the dense cable APSK modes, a missed timing word can
+start a bounded search for the current nonce-addressed pilot within 45 ms
+of its expected position. Quiet pilot windows leave the two full searches
+per frame-marker epoch available. A missed frame marker requires independent
+support from the next scheduled pilot as well. Recovery keeps the original
+interval positions and emits uncertain DATA as erasures.
+[Dropout recovery validation](validation.md#audio-cable-generous-60-db).
 Selecting the dense 22-bit cable configuration with rate-8/9 LDPC and
 16-block interleaving reserves four repair rows in each long group of
 255 source rows. At or below 25,000,000 encoded bytes the 22-bit schedule
@@ -612,7 +618,7 @@ sends one repair row for early DATA loss. Other cable orders send zero or
 one under their established short schedule. The maximum repair count
 is part of the addressed waveform identity at every transfer length.
 Both endpoints need the matching program version and profile settings.
-`--profile wire --expected-snr 70` selects this waveform in the CLI.
+`--profile wire --expected-snr 70 --qam 4194304` selects 22-bit QAM in the CLI.
 On the dense schedule, eight independently addressed pilot symbols check four
 DATA intervals at a time, and a short frame marker arrives every 64 intervals.
 This leaves less than 0.69 seconds between frame markers at either rate and

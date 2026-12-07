@@ -426,6 +426,37 @@ void dense_cable_dropout_recovery() {
         check_gain_transition(lower_order,std::move(pcm));
     }
 }
+void dense_cable_resume_after_quiet() {
+    const auto p=resolve_generous_snr_preset(
+        resolve_snr_preset(Channel::wire,default_expected_snr(Channel::wire)),50.,0,{}).profile;
+    constexpr std::size_t mute_begin=49,resume=88,inserted_samples=1074,block=64;
+    const auto input=data(155);
+    auto pcm=transmit(p,input,4093);
+    const auto sample_of=[&](std::size_t interval) {
+        return static_cast<std::size_t>((preamble_symbols(p)+pulse_tail_symbols(p)/2+
+            total_interval_symbols(p,interval))*p.sample_rate/p.symbol_rate);
+    };
+    const auto resume_sample=sample_of(resume);
+    // The mute spans a full marker and several short timing words. Audio
+    // returns 22.375 ms late, inside the short-pilot search aperture.
+    std::fill(pcm.begin()+sample_of(mute_begin),pcm.begin()+resume_sample,0.F);
+    pcm.insert(pcm.begin()+resume_sample,inserted_samples,0.F);
+    pcm.resize(pcm.size()+p.sample_rate/2,0.F);
+
+    std::size_t received=0;
+    std::optional<std::size_t> first_intact;
+    auto rx=fixture_receiver(p,[&](std::span<const float> soft) {
+        require(received<input.size(),"Resumed cable added a timed DATA interval");
+        if(received>=resume&&!first_intact&&std::ranges::equal(soft,input[received],
+            [](float value,std::uint8_t bit){return value!=0.F&&(value>0.F)==bool(bit);}))
+            first_intact=received;
+        ++received;
+    });
+    for(std::size_t at=0;at<pcm.size();at+=block)
+        rx.push(std::span<const float>(pcm).subspan(at,std::min(block,pcm.size()-at)));
+    require(first_intact&&*first_intact<=96&&received==input.size()&&rx.progress().physical_complete,
+        "Quiet timing words exhausted short-pilot recovery before cable audio returned");
+}
 void dense_cable_noise_transition() {
     const auto apsk=resolve_generous_snr_preset(
         resolve_snr_preset(Channel::wire,default_expected_snr(Channel::wire)),40.,0,{}).profile;
@@ -870,6 +901,7 @@ int main(int argc,char** argv) {try {
     }
     if(argc==2&&std::string_view(argv[1])=="--dense-cable-dropout-recovery") {
         dense_cable_dropout_recovery();
+        dense_cable_resume_after_quiet();
         dense_cable_noise_transition();
         wire_feedback_nonrepeating_opening(4096,true);
         return 0;

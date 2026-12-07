@@ -278,9 +278,10 @@ void single_carrier_mapping() {
     const auto tested=resolve_snr_preset(Channel::wire,default_expected_snr(Channel::wire));
     const auto generous40=resolve_generous_snr_preset(tested,40.,0,{}).profile;
     const auto generous50=resolve_generous_snr_preset(tested,50.,0,{}).profile;
+    const auto generous60=resolve_generous_snr_preset(tested,60.,0,{}).profile;
     require(uses_cable_apsk(generous40)&&modulation_bits_per_symbol(generous40)==13,
         "Cable waveform fixture lost its odd-width APSK schedule");
-    for(auto p:{qam,fsk4,cable_apsk_profile(),tested.profile,generous40,generous50}) {
+    for(auto p:{qam,fsk4,cable_apsk_profile(),tested.profile,generous40,generous50,generous60}) {
         p.line_code=LineCode::arbitrary;
         const auto bits=coded_interval(p);
         const auto key=fast_test::sequence_key();
@@ -291,7 +292,7 @@ void single_carrier_mapping() {
     }
 
     const auto wire_tested=resolve_snr_preset(Channel::wire,62.);
-    for(const auto expected:{40.,50.}) {
+    for(const auto expected:{40.,50.,60.}) {
         const auto dense=resolve_generous_snr_preset(wire_tested,expected,0,{}).profile;
         const auto width=modulation_bits_per_symbol(dense);
         require(!dense.acoustic_ofdm&&detail::line_input_bits(dense)==(physical_interval_bits/width-2)*width,

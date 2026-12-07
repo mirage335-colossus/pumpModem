@@ -2784,6 +2784,104 @@ during the eight-repair screen and passed a serial repeat.
 [FLTK result](../local-evidence/fast-cable-multidensity-tests/promotion-fltk.log) ·
 [Final binary hashes](../local-evidence/fast-cable-multidensity-tests/promotion-binaries.sha256).
 
+## Audio cable Generous 60 dB
+
+Audio cable now offers **Auto: Generous -00%bw 60dB SNR 17.45kHz bw**.
+The common margin solver combines the ambient and residual allowances in
+linear power, giving 51.8756 dB effective SNR and a 300.71 kbit/s flat Gaussian
+bound. The 18-bit, truncation-1.6 APSK waveform uses rate-8/9 LDPC and estimates
+248.94 kbit/s for 50 MB, about 82.8% of that bound. The paired trials used
+51.8466 dB after matching playback crest to 18-bit square QAM. Both 2 MiB and
+4 MiB pairs recovered exact authenticated sources and verified their terminals,
+with 0/320 and 0/624 failed LDPC frames on each route. The two filters used
+opposite clock offsets near 99 ppm. The measured and conservative 4 MiB
+receivers used 0.339 and 0.340 seconds of processing per second of input.
+[Theoretical screen](../_appraisal/algorithms-fastModem/fast_cable_apsk_bit_metric.md#theoretical-60-db-design-screen) ·
+[Native filter and clock trials](../local-evidence/fast-cable60-phy/README.md).
+
+The equal-rate 18-bit QAM control had the same scheduled goodput and lost
+2/64 LDPC frames on the short conservative trial. The 18-bit APSK control
+had 0/64 on both routes. The native QAM and APSK paths use 21 and 41 taps,
+respectively. The separate bit-metric calculation compares the shapes at
+matched playback headroom. At the lower 60 dB budget, the Baseline 19-bit
+6/7 waveform lost 23/64 and 33/64 frames. Reducing its code rate to 5/6
+recovered both longer trials but lowered its 50 MB estimate to 245.87 kbit/s.
+At the higher Baseline design point, exploratory 19-bit APSK at 8/9 lost
+18/64 and 26/64 frames. The 20-bit APSK 6/7 control lost 48/64 on each route.
+Those latter candidates did not qualify for Baseline.
+[60 dB waveform comparisons](../local-evidence/fast-cable60-phy/README.md) ·
+[Baseline rate controls](../local-evidence/fast-cable60-baseline/screen.jsonl) ·
+[20-bit APSK control](../local-evidence/fast-cable60-baseline/candidate-screen.jsonl).
+
+A wider 350–18,450 Hz APSK version estimated 258.01 kbit/s and passed short
+screening when given the common band's 54 dB residual allowance. The wider
+setting falls under the 51 dB allowance. At the resulting 49.90 dB effective
+reference SNR after crest matching, both short wider trials lost 48/64
+LDPC frames and failed source recovery. They each verified the terminal.
+A fresh pair of 2 MiB trials used the same 54 dB allowance as the common
+band. The measured route passed with 0/320 failed frames. The conservative
+route lost 21/320 frames and failed to recover the source. An earlier
+physical 22-bit QAM witness measured a 2.71 dB reduction in held training
+SER with the same 41-tap witness as the band widened. The admitted waveform
+uses the 350–17,800 Hz common band.
+[Wider-band check](../local-evidence/fast-cable60-phy/README.md) ·
+[Fresh matched-budget pair](../local-evidence/fast-cable60-phy/wide-common-budget-fresh.jsonl) ·
+[Physical residual measurement](../local-evidence/fast-cable-expected-phy/README.md).
+
+The production 60 dB choice selected the same waveform identity on both
+physical runs. System default recovered 1 MiB at 44.1 kHz and 2 MiB at
+48 kHz with the suite's flat 60 dB noise. Both transfers authenticated and
+verified the terminal, with 0/176 and 0/320 failed frames and zero clipped
+capture samples. Separate 44.1→48 and 48→44.1 kHz endpoint simulations
+recovered 256 KiB with opposite 99 ppm clock offsets and 0/64 failed frames
+in each direction.
+[Physical 44.1 kHz](../local-evidence/fast-cable60-verify/live-44100.json) ·
+[Physical 48 kHz](../local-evidence/fast-cable60-verify/live-48000.json) ·
+[Mixed-rate simulations](../local-evidence/fast-cable60-verify/mixed-rate.tsv).
+
+The final native receiver recovered all 26,000,000 authenticated bytes at
+245.26 kbit/s including the opening, repair rows and physical terminal. The
+44.1 kHz simulation applied the conservative shoulder, 51.8466 dB reference
+SNR, +99.14 ppm acquired clock error and a three-second mute at 240 seconds.
+The mute lost 32 of 3,696 LDPC frames across two rows, both recovered from
+the three-row burst-repair allowance. The final run linked the production
+modem archive and reproduced the independent candidate receipt byte for
+byte at the source.
+[Final 26 MB conservative trial](../local-evidence/fast-cable60-bulk/26MB-final.json) ·
+[Configuration and hashes](../local-evidence/fast-cable60-bulk/26MB-final.command.json).
+
+Every selectable Audio cable Expected entry passed the native modeled matrix
+with an exact authenticated payload and physical completion. The 11 entries
+include Manual, Tested, Baseline Generous and eight numeric Generous choices.
+The −30 dB entry remained disabled at the existing FSK service floor. The
+60 dB trial also completed with OFDM forced off and used the same waveform
+identity as Auto.
+[Expected matrix](../local-evidence/fast-cable60-verify/matrix/expected-matrix.tsv) ·
+[Forced single-carrier trial](../local-evidence/fast-cable60-verify/ofdm-disabled.json).
+
+Dense cable can now skip quiet pilot windows without spending either of
+its two full searches in the current marker epoch. A matched 50 dB APSK
+test muted across a full marker and resumed with a 22.375 ms sample-origin
+shift. The first exact fully observed interval moved from ordinal 128 to
+92, arriving 401 ms sooner and preserving 36 additional DATA intervals.
+Both receivers delivered all 155 timed interval positions and agreed on
+the verified terminal. Reacquisition still requires the held suffix and
+the second independently addressed timing word. The experiment measures
+timed raw recovery through the native receiver. Payload coding and the
+transmitted waveform use the existing addressed masks.
+[Shifted-resume experiment](../local-evidence/fast-cable60-dropout/README.md).
+
+The 38 focused regressions covered the new 60 dB selection, shifted resume,
+physical terminal and fallback, ciphertext labels, GUI, CLI, and shared
+acoustic and radio fixtures. The first wrapper was interrupted after 17
+successful cases. The subsequent batches passed the remaining 21 cases.
+The FLTK Fast-mode check also passed under Xvfb.
+[Initial regressions](../local-evidence/fast-cable60-verify/ctest.log) ·
+[Receiver and GUI regressions](../local-evidence/fast-cable60-verify/ctest-remainder.log) ·
+[Remaining contracts](../local-evidence/fast-cable60-verify/ctest-final.log) ·
+[FLTK check](../local-evidence/fast-cable60-verify/fltk.log) ·
+[Binary hashes](../local-evidence/fast-cable60-verify/binaries.sha256).
+
 ## Fast Audio Cable 40 dB bulk throughput
 
 At the same 40 dB Expected declaration, the encrypted 50 MB estimate

@@ -65,6 +65,7 @@ struct CableApskChoice {
 constexpr std::array generous_cable_apsk_choices{
     CableApskChoice{13,CableApskShape::t10,CodeRate::five_sixths,.12777,35.93},
     CableApskChoice{16,CableApskShape::t16,CodeRate::six_sevenths,.125,45.29},
+    CableApskChoice{18,CableApskShape::t16,CodeRate::eight_ninths,.12558,51.84},
     CableApskChoice{19,CableApskShape::t16,CodeRate::six_sevenths,.12499,53.66}};
 // 4096-QAM survived the flat cable but lost a cycle in a 20% notch
 // holdout. The 1024-point constellation passed the same impaired input model.
@@ -2015,8 +2016,16 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
             // does not promote a different inner modem at a cost in ordinary
             // row failures, which could consume the interruption reserve.
             const auto candidate_rate=radio_audio_channel(p.channel)?delivered_source_rate(p):rate;
-            if(rank_delivered?(!best||delivered_source_rate(p)>delivered_source_rate(best->profile)):
-               candidate_rate>best_rate) {
+            bool preferred=candidate_rate>best_rate;
+            if(rank_delivered) {
+                const auto delivered=delivered_source_rate(p);
+                const auto previous=best?delivered_source_rate(best->profile):0.;
+                // The qualified shaped cable candidate takes the equal-rate
+                // tie: it passed both response arms at its admitted floor.
+                preferred=delivered>previous||(best&&delivered==previous&&
+                    uses_cable_apsk(p)&&!uses_cable_apsk(best->profile));
+            }
+            if(preferred) {
                 best_rate=candidate_rate;
                 best=SnrPreset{p,admission_snr,reference,
                     "Theoretical reserve for "+number(budget.bandwidth_loss_percent,4)+

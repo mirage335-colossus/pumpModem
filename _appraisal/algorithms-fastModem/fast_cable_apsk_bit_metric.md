@@ -206,6 +206,42 @@ masked ciphertext label to a valid point with a fixed bijection.
 [Equiprobable APSK asymptote](https://arxiv.org/abs/1503.04752) ·
 [Learned probabilistic and geometric shaping](https://arxiv.org/abs/2510.22608).
 
+## Theoretical 60 dB design screen
+
+The 60 dB cable declaration uses the full 17.45 kHz reference band. The
+current dense-cable solver adds the 4 dB ambient reserve and 54 dB equivalent
+residual in linear power, giving
+\(-10\log_{10}(10^{-56/10}+10^{-54/10})=51.875574\) dB. The flat Gaussian
+limits over that band are 347.81 kbit/s at the declaration and 300.71 kbit/s
+after those allowances. Both limits assume independent Gaussian noise. The
+analogue shoulder and bounded receiver affect the usable rate.
+
+The [60 dB calculation](fast_cable_multidensity_60_bound.tsv) reuses the
+preceding model, 80,000 draws per geometry, and the larger matched PCM crest
+cost at 44.1 or 48 kHz. Its common amplitude reference is the square 18-bit
+QAM waveform. Keeping the same reference preserves a comparison at similar
+playback headroom across density and shape.
+
+| Coded bits per symbol | QAM bit-metric rate | Best APSK bit-metric rate | APSK truncation |
+| ---: | ---: | ---: | ---: |
+| 17 | 16.063 | 16.510 | 1.0 |
+| 18 | 16.644 | 16.850 | 1.6 |
+| 19 | 15.963 | 16.833 | 1.6 |
+| 20 | 16.412 | 16.741 | 1.6 |
+| 22 | 16.156 | 16.462 | 2.3 |
+
+The shaped 18-bit candidate gains about 0.206 information bits
+per symbol over equal-crest square QAM under this model. The 18-bit APSK
+rate-8/9 option requests 16.000 information bits per symbol before framing.
+The 19-bit rate-6/7 option requests 16.286. The 20-bit rate-5/6 option
+requests 16.667 and has only 0.074 bits per symbol of model headroom.
+At 22 bits, even rate 7/9 requests 17.111, above the modeled APSK bit-metric
+rate. A higher offered rate needs substantial changes to the effective
+channel or the constellation and code. The finite LDPC decoder, the
+analogue response and clock tracking require separate native validation.
+[Equiprobable APSK theory](https://arxiv.org/abs/1503.04752) ·
+[Bit-metric rates and codes](https://arxiv.org/abs/1709.10393).
+
 ### Reproduction
 
 The paired symbol trace was generated from authenticated test data. It has
@@ -233,4 +269,13 @@ trace=local-evidence/fast-cable-expected-apsk/known-iq.f32
 { cat /tmp/cable-crest.tsv; tail -n +2 /tmp/cable-odd-crest.tsv; } |
   /tmp/fast-cable-multidensity-bound "$trace" 80000 170505 odd
 /tmp/fast-cable-multidensity-bound "$trace" 80000 170505 staggered < /tmp/cable-staggered-crest.tsv
+```
+
+Run the 60 dB modes with the same crest inputs and simulator. The odd
+calculation also needs the common 18-bit QAM reference from the even table.
+
+```bash
+/tmp/fast-cable-multidensity-bound "$trace" 80000 170505 rate-60 < /tmp/cable-crest.tsv
+{ cat /tmp/cable-crest.tsv; tail -n +2 /tmp/cable-odd-crest.tsv; } |
+  /tmp/fast-cable-multidensity-bound "$trace" 80000 170505 odd-60
 ```

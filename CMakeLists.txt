@@ -373,7 +373,12 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
     --base-oscillator crystal --shift-oscillator off
     --seed 7558 --waveform-epoch 1796508521 --source-bytes 262144
     --max-audio-seconds 85 --max-wall-seconds 100)
-  set_tests_properties(fast_wire_generous_bulk_44100 fast_wire_generous_dense_44100
+  add_test(NAME fast_wire_generous_60_44100 COMMAND fast_channel_probe
+    --channel wire --wire-expected generous:60 --spread none --encryption yes --sample-rate 44100
+    --base-oscillator crystal --shift-oscillator off
+    --seed 21573 --waveform-epoch 1796714807 --source-bytes 262144
+    --max-audio-seconds 75 --max-wall-seconds 90)
+  set_tests_properties(fast_wire_generous_bulk_44100 fast_wire_generous_dense_44100 fast_wire_generous_60_44100
     PROPERTIES LABELS fast TIMEOUT 120)
   add_test(NAME fast_wire_dense_marker_equalization
     COMMAND test_fast_modem --dense-wire-marker-equalization)

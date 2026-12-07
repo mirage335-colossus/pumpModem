@@ -220,6 +220,7 @@ void policy_spread_recovery() {
     struct LowerCableApsk {const char* expected;const char* modulation;const char* coding;const char* rate;};
     for(const auto& choice:std::array{LowerCableApsk{"generous:40","13-bit APSK","five-sixths","5/6"},
                                      LowerCableApsk{"generous:50","16-bit APSK","six-sevenths","6/7"},
+                                     LowerCableApsk{"generous:60","18-bit APSK","eight-ninths","8/9"},
                                      LowerCableApsk{"generous-baseline","19-bit APSK","six-sevenths","6/7"}}) {
         retained_policy.select(F::fast_expected_snr,choice.expected);
         const auto& constellation=retained_policy.field(F::fast_constellation);
@@ -1793,6 +1794,7 @@ void expected_profile_controls() {
     constexpr std::array cable_menu{
         MenuRow{"manual","Manual"},MenuRow{"70","Auto: Tested 70dB SNR 17.45kHz bw"},
         MenuRow{"generous-baseline","Auto: Baseline Generous 70dB SNR 17.45kHz bw"},
+        MenuRow{"generous:60","Auto: Generous -00%bw 60dB SNR 17.45kHz bw"},
         MenuRow{"generous:50","Auto: Generous -00%bw 50dB SNR 17.45kHz bw"},
         MenuRow{"generous:40","Auto: Generous -00%bw 40dB SNR 17.45kHz bw"},
         MenuRow{"generous:20","Auto: Generous -00%bw 20dB SNR 17.45kHz bw"},
@@ -1804,6 +1806,11 @@ void expected_profile_controls() {
     check(std::ranges::equal(expected.options,cable_menu,[](const ui::Option& option,const MenuRow& row) {
         return option.id==row.first&&option.label==row.second;
     }),"Audio Cable Expected menu did not match its specified order and labels");
+    controller.select(F::fast_expected_snr,"generous:60");
+    check(expected.selected=="generous:60"&&controller.enabled(C::fast_transmit)&&controller.enabled(C::fast_listen)&&
+        generous_detail.find("Generous theoretical estimate · 60 dB declared")!=std::string::npos&&
+        generous_detail.find("0% bandwidth loss")!=std::string::npos,
+        "Audio Cable did not admit the 60 dB Generous budget");
     controller.select(F::fast_expected_snr,"generous-baseline");
     check(expected.selected=="generous-baseline"&&controller.enabled(C::fast_transmit)&&
         generous_detail.find("Generous theoretical estimate · 70 dB declared")!=std::string::npos&&
@@ -1835,7 +1842,7 @@ void expected_profile_controls() {
     check_auto_snr(expected,"22","17.5");
     check(expected.options.size()==short_menu.size()&&
         std::ranges::none_of(expected.options,[](const ui::Option& option) {
-            return option.id=="generous:50"||option.id=="generous:40";
+            return option.id=="generous:60"||option.id=="generous:50"||option.id=="generous:40";
         }),"Audio Cable Expected choices leaked into the Short profile");
 
     controller.select(F::fast_profile,"ssb");

@@ -321,9 +321,9 @@ void usage() {
         "                                     generous:20/10/0/-10/-20/-30\n"
         "                                     Offline noise override uses the same selected waveform\n"
         "  [--wire-expected ID]              Resolve a wire GUI Expected choice with spread None\n"
-        "  [--cable-apsk]                    Use the fixed 70 dB single-carrier cable APSK waveform\n"
         "                                     IDs: manual, Tested SNR number, generous-baseline,\n"
-        "                                     generous:50/40/20/10/0/-10/-20/-30\n"
+        "                                     generous:60/50/40/20/10/0/-10/-20/-30\n"
+        "  [--cable-apsk]                    Use the fixed 70 dB single-carrier cable APSK waveform\n"
         "  [--wire-frequency-loss]          In offline wire Generous tests, erase the reserved contiguous OFDM bins\n"
         "                                     Wire Expected supports 50 MB and 1800 audio/2100 wall seconds\n"
         "  [--ssb-expected ID]               Resolve an IC-7100 SSB GUI Expected choice, default spread ft8-disturbed\n"
@@ -416,7 +416,7 @@ SnrPreset resolve_expected_choice(ExpectedChoice& expected,const ChannelAssumpti
         constexpr std::array allowed{20,10,0,-10,-20,-30};
         const auto declared=integer<int>(std::string_view(expected.id).substr(9),"Expected SNR");
         const bool wire=channel==Channel::wire;
-        const bool stronger_wire=wire&&(declared==50||declared==40);
+        const bool stronger_wire=wire&&(declared==60||declared==50||declared==40);
         const bool stronger_radio=(channel==Channel::ssb&&declared>=30&&declared<=60&&declared%10==0)||
             (channel==Channel::fm&&(declared==30||declared==40));
         if(std::ranges::find(allowed,declared)==allowed.end()&&!stronger_wire&&!stronger_radio)

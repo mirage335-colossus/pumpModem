@@ -2715,13 +2715,15 @@ struct Receiver::Impl {
         const auto aperture=.045*processing_rate;
         if(!pilot_reanchor_ready)pilot_reanchor_ready=next_time+separation+aperture+equalizer_lookahead();
         if(sample<=*pilot_reanchor_ready)return CablePilotReanchor::pending;
-        pilot_reanchor_ready.reset();++pilot_reanchor_attempts;
+        pilot_reanchor_ready.reset();
         // A quiet aperture cannot provide a word. This test only skips work;
         // successful source evidence still requires both addressed checks.
         double local_energy=0.;
         for(double time=next_time-aperture;time<=next_time+aperture;time+=4.*clock_period)
             local_energy=std::max(local_energy,std::norm(at_cubic(time)));
         if(local_energy<gain*gain*.1)return CablePilotReanchor::idle;
+        // Count actual searches so a muted span cannot spend the budget.
+        ++pilot_reanchor_attempts;
 
         const auto coarse_step=.125*clock_period;
         const auto bins=static_cast<int>(std::floor(aperture/coarse_step));

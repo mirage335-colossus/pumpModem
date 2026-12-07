@@ -67,7 +67,8 @@ constexpr std::array generic_generous_choices{
     GenerousChoice{"generous:0",0}, GenerousChoice{"generous:-10",-10},
     GenerousChoice{"generous:-20",-20}, GenerousChoice{"generous:-30",-30}};
 constexpr std::array wire_generous_choices{
-    GenerousChoice{"generous:50",50}, GenerousChoice{"generous:40",40},
+    GenerousChoice{"generous:60",60}, GenerousChoice{"generous:50",50},
+    GenerousChoice{"generous:40",40},
     GenerousChoice{"generous:20",20}, GenerousChoice{"generous:10",10},
     GenerousChoice{"generous:0",0}, GenerousChoice{"generous:-10",-10},
     GenerousChoice{"generous:-20",-20}, GenerousChoice{"generous:-30",-30}};
