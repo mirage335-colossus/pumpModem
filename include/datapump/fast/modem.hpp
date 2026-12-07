@@ -68,6 +68,11 @@ struct OpeningProgress {
     OpeningStage stage=OpeningStage::searching;
     std::optional<double> carrier_error_hz,clock_error_ppm;
 };
+struct PreambleGainEvidence {
+    ReceivedSignalRange support;
+    std::uint64_t trial_end_sample;
+    double evm;
+};
 struct ModemProgress {
     bool acquired = false;
     bool physical_complete = false;
@@ -87,6 +92,9 @@ struct ModemProgress {
     std::optional<std::uint64_t> marked_tape_epoch;
     // Advances only when the receiver has a new error measurement.
     std::uint64_t evm_revision=0;
+    // Receiver-local evidence from independently checked early training.
+    // Neither this evidence nor its expiration admits payload reception.
+    std::optional<PreambleGainEvidence> preamble_gain;
 };
 
 // Local input provenance, never part of the wire profile or codec identity.
@@ -180,7 +188,8 @@ public:
     Receiver(Profile profile, ValidatedIntervalSink sink, SymbolObserver observer,SymbolObserver input_observer,
              std::stop_token stop,std::optional<ChannelAssumptions> assumptions={},
              std::optional<NativeReceiverInput> native_input={},ReceiverInputModel input_model=ReceiverInputModel::unknown,
-             WaveformSettings waveform={},SymbolObserver preamble_observer={},SymbolObserver fsk_scatter={});
+             WaveformSettings waveform={},SymbolObserver preamble_observer={},SymbolObserver fsk_scatter={},
+             bool preamble_gain_feedback=false);
     ~Receiver();
     Receiver(Receiver&&) noexcept;
     Receiver& operator=(Receiver&&) noexcept;

@@ -34,6 +34,7 @@ std::atomic<bool> last_exclusive=false;
 std::atomic<bool> capture_gain_requested=false;
 std::atomic<double> capture_gain_db=0.;
 std::atomic<unsigned> capture_gain_changes=0;
+std::atomic<unsigned> capture_fine_gain_changes=0;
 std::atomic<std::size_t> clipped_capture_samples=0;
 std::mutex mutex;
 std::condition_variable_any input_ready;
@@ -55,7 +56,7 @@ void reset(std::vector<float> samples={},bool pause=false,bool record_output=fal
     loopback=loop;pace_playback=paced;playback_active=false;capture_may_block=false;
     model_capture_gain=false;expose_capture_gain=false;capture_gain_requested=false;
     capture_unity_gain.reset();capture_adc_noise=0.F;
-    capture_gain_db=0.;capture_gain_changes=0;clipped_capture_samples=0;
+    capture_gain_db=0.;capture_gain_changes=0;capture_fine_gain_changes=0;clipped_capture_samples=0;
     capture_device.clear();playback_device.clear();
     block_period=period;fail_playback=fail;output.clear();
     input_ready.notify_all();
@@ -90,7 +91,9 @@ public:
         if(!open_)return {};
         const auto gain=fixture::capture_gain_db.load();
         if((direction!=1&&direction!=-1)||maximum_step_db<.5)return gain;
-        return apply(gain+.5*direction);
+        const auto next=apply(gain+.5*direction);
+        if(next!=gain)++fixture::capture_fine_gain_changes;
+        return next;
     }
     void close() {
         std::lock_guard lock(mutex_);
@@ -609,6 +612,46 @@ void exclusive_loopback_gain() {
     std::cout<<"Exclusive loopback capture gain: "<<starting_gain<<" to "<<*result.capture_gain_db
              <<" dB during capture, restored to "<<fixture::capture_gain_db.load()<<" dB after "
              <<result.capture_gain_adjustments<<" adjustments\n";
+}
+void exclusive_preamble_gain() {
+    if(!audio::exclusive_supported())return;
+    fast::SimulationSettings effects;
+    effects.seed=7401;
+    effects.noise_dbm_hz.reset();
+    const auto assumptions=fast::channel_assumptions(effects);
+    const auto tested=fast::resolve_snr_preset(fast::Channel::wire,
+        fast::default_expected_snr(fast::Channel::wire),assumptions);
+    const auto preset=fast::resolve_generous_snr_preset(tested,50.,0,assumptions);
+    fast::Settings settings;
+    settings.device="fixture";
+    settings.key=fast_test::sequence_key();
+    settings.exclusive=true;
+    settings.profile=preset.profile;
+    settings.receiver_assumptions=assumptions;
+    settings.expected_snr_db=preset.expected_snr_db;
+    const std::string text="Preamble gain check";
+    fixture::reset({},false,false,true);
+    fixture::model_capture_gain=true;
+    fixture::expose_capture_gain=true;
+    fixture::capture_adc_noise=.0001F;
+    fast::Session session;
+    session.configure(settings);
+    session.test_loopback_text(effects,text);
+    await([&]{return fixture::capture_fine_gain_changes>0;},
+        "Dense Exclusive opening did not try an adjacent hardware gain step");
+    const auto trial=session.poll();
+    check(!trial.receiver_acquired&&trial.transmitted_samples<8ULL*settings.profile.sample_rate,
+        "Dense cable gain trial missed the early training window");
+    await_cable([&]{return !session.active();},"Preamble gain loopback did not finish");
+    const auto result=session.poll();
+    check(result.complete&&result.physical_complete&&result.authenticated&&result.file&&
+          fast::detail::received_text_matches(*result.file,text)&&!result.ldpc_failed_frames,
+        "Preamble gain step disturbed the terminal, first DATA, or exact source");
+    check(!result.capture_preamble_gain_trial_status.empty()&&
+          fixture::capture_fine_gain_changes<=2&&fixture::capture_gain_db==0.,
+        "Session lost the preamble trial outcome, retried DATA gain, or failed to restore hardware");
+    std::cout<<"Dense preamble hardware changes "<<fixture::capture_fine_gain_changes.load()
+             <<" · "<<result.capture_preamble_gain_trial_status<<" · exact authenticated source\n";
 }
 void marked_tape_replay() {
     constexpr std::array<std::uint64_t,2> epochs{1767225600,1577836951};
@@ -1210,6 +1253,7 @@ int main(int argc,char** argv) try {
     else if(argc==2&&std::string_view(argv[1])=="--exclusive-capture-gain")exclusive_capture_gain();
     else if(argc==2&&std::string_view(argv[1])=="--exclusive-capture-weak-start")exclusive_capture_weak_start();
     else if(argc==2&&std::string_view(argv[1])=="--exclusive-loopback-gain")exclusive_loopback_gain();
+    else if(argc==2&&std::string_view(argv[1])=="--exclusive-preamble-gain")exclusive_preamble_gain();
     else return 2;
     std::cout<<"Fast Session checks passed\n";
     return 0;

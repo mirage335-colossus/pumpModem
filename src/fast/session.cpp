@@ -113,7 +113,7 @@ void check_format(const Settings& s,const audio::StreamFormat& f,bool native_cap
 }
 Receiver make_receiver(const Settings& settings,StreamDecoder& decoder,Telemetry& telemetry,std::stop_token stop,
                        std::optional<NativeReceiverInput> native_input={},std::optional<std::uint64_t> epoch={},
-                       std::shared_ptr<const std::atomic<double>> capture_clock={}) {
+                       std::shared_ptr<const std::atomic<double>> capture_clock={},bool preamble_gain_feedback=false) {
     const SymbolObserver measure_symbol=[&telemetry](std::complex<float> symbol) noexcept {
         telemetry.record_symbol(symbol);
     };
@@ -125,7 +125,7 @@ Receiver make_receiver(const Settings& settings,StreamDecoder& decoder,Telemetry
         std::move(native_input),ReceiverInputModel::unknown,
         {settings.key,epoch,std::move(capture_clock),{},settings.mark_tape},
         [&telemetry](std::complex<float> point) noexcept {telemetry.record_preamble(point);},
-        fsk?measure_symbol:SymbolObserver{});
+        fsk?measure_symbol:SymbolObserver{},preamble_gain_feedback);
 }
 std::string first_cycle_timing_diagnostic(const fsk::Receiver& receiver,const Settings& settings,bool native_audio) {
     const auto timing=receiver.quiet_progress();
@@ -256,6 +256,8 @@ struct Session::Impl {
             if(gain)out.capture_gain_db=gain;
             out.capture_gain_start_db=feedback.initial_db();
             out.capture_gain_adjustments=feedback.adjustments();
+            out.capture_gain_trial_status=feedback.trial_status();
+            out.capture_preamble_gain_trial_status=feedback.preamble_trial_status();
         });
     }
     static void record_decode_metrics(Snapshot& out,const DecodeSnapshot& coding) {
@@ -399,10 +401,11 @@ struct Session::Impl {
                         auto prepared_display=std::make_unique<detail::CaptureTelemetry>(input_profile,stream_id);
                         std::optional<NativeReceiverInput> native_input;
                         if(native)native_input=NativeReceiverInput{format.capture_transport};
+                        const bool tune_capture=s.exclusive&&!format.capture_gain.expired();
                         auto prepared_receiver=std::make_unique<Receiver>(make_receiver(s,decoder,*prepared_telemetry,stop,
-                            std::move(native_input),s.receive_epoch,capture_clock));
+                            std::move(native_input),s.receive_epoch,capture_clock,tune_capture));
                         auto prepared_queue=std::make_shared<detail::ReceivePcmQueue>(detail::receive_pcm_capacity(input_profile));
-                        auto prepared_gain=s.exclusive&&!format.capture_gain.expired()?
+                        auto prepared_gain=tune_capture?
                             std::make_unique<detail::CaptureGainFeedback>(format.capture_gain,format.logical_rate,
                                 s.profile.modulation==ModulationFamily::qam,
                                 detail::uses_dense_cable_qam(s.profile)?.40:.75):nullptr;
@@ -678,9 +681,10 @@ struct Session::Impl {
                 detail::cable_capture_preroll(format.logical_rate));
             std::optional<NativeReceiverInput> native_input;
             if(fsk)native_input=NativeReceiverInput{format.capture_transport};
+            const bool tune_capture=s.exclusive&&!format.capture_gain.expired();
             auto prepared_receiver=std::make_unique<Receiver>(make_receiver(s,decoder,*prepared_telemetry,token,
-                std::move(native_input),s.mark_tape?std::nullopt:std::optional{epoch}));
-            if(s.exclusive&&!format.capture_gain.expired())
+                std::move(native_input),s.mark_tape?std::nullopt:std::optional{epoch},{},tune_capture));
+            if(tune_capture)
                 capture_gain=std::make_unique<detail::CaptureGainFeedback>(format.capture_gain,format.logical_rate,
                     s.profile.modulation==ModulationFamily::qam,detail::uses_dense_cable_qam(s.profile)?.40:.75);
             telemetry=std::move(prepared_telemetry);

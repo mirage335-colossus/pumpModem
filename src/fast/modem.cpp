@@ -597,8 +597,27 @@ struct Receiver::Impl {
     std::size_t capacity_group_size=0;
     static constexpr std::size_t maximum_equalizer_size=41;
     using EqualizerSamples=std::array<Complex,maximum_equalizer_size>;
+    using EqualizerEquations=std::array<std::array<Complex,maximum_equalizer_size+1>,maximum_equalizer_size>;
     const std::size_t equalizer_size;
     EqualizerSamples equalizer{};
+    struct GainTraining {
+        static constexpr std::size_t measurement_symbols=1024;
+        struct Reference {
+            detail::WaveformContext context;
+            std::array<Complex,sync_symbols> word{};
+            double prefix_energy=0.;
+        };
+        explicit GainTraining(std::size_t ordinal):landmark(ordinal) {}
+        const std::size_t landmark;
+        std::vector<Reference> candidates;
+        std::optional<detail::WaveformContext> selected;
+        std::uint64_t next_refresh=0,trial_end_sample=0;
+        double best_end=0.,best_score=0.,proposal_until=0.;
+        std::size_t best_candidate=0;
+        double next_first=0.,period=0.;
+        std::size_t next_ordinal=0;
+    };
+    std::unique_ptr<GainTraining> gain_training;
     struct PilotChannel {
         Complex gain=0.;
         double residual=0.,quality=0.;
@@ -1051,6 +1070,221 @@ struct Receiver::Impl {
         return {std::norm(sum)/(reference_energy*energy+1e-30),
             sum/reference_energy,energy/count,weighted_position/reference_energy};
     }
+    void refresh_gain_training(GainTraining& training) {
+        training.next_refresh=sample+static_cast<std::uint64_t>(std::ceil(processing_rate));
+        if(waveform_settings.epoch&&!training.candidates.empty())return;
+        const auto age=static_cast<double>(training.landmark+sync_symbols-1)/config.symbol_rate;
+        auto waveforms=detail::receive_waveforms(config,waveform_settings,age);
+        if(std::ranges::equal(waveforms,training.candidates,{},&detail::WaveformContext::epoch,
+            [](const auto& entry){return entry.context.epoch();}))return;
+        training.candidates.clear();
+        training.candidates.reserve(waveforms.size());
+        for(auto& context:waveforms) {
+            auto& candidate=training.candidates.emplace_back(GainTraining::Reference{std::move(context)});
+            for(std::size_t k=0;k<sync_symbols;++k) {
+                candidate.word[k]=schedule.training_symbol(training.landmark+k,candidate.context);
+                if(k<frame_fit_symbols)candidate.prefix_energy+=std::norm(candidate.word[k]);
+            }
+        }
+    }
+    void propose_gain_training(double end,std::span<const Complex> observed,double energy) {
+        if(gain_training->selected)return;
+        auto& training=*gain_training;
+        for(std::size_t i=0;i<training.candidates.size();++i) {
+            const auto& candidate=training.candidates[i];
+            Complex cross{};
+            for(std::size_t k=0;k<frame_fit_symbols;++k)
+                cross+=observed[k]*std::conj(candidate.word[k]);
+            const auto score=std::norm(cross)/(candidate.prefix_energy*energy+1e-30);
+            if(score<=.72||score<=training.best_score)continue;
+            training.best_candidate=i;
+            training.best_score=score;
+            training.best_end=end;
+            if(!training.proposal_until)training.proposal_until=end+sps;
+        }
+    }
+    Correlation gain_training_fit(double first,double period,std::span<const Complex> word) const {
+        if(word.empty())return {};
+        Complex cross{};
+        double reference=0.,observed=0.,weighted_position=0.;
+        for(std::size_t k=0;k<word.size();++k) {
+            const auto value=at(first+k*period);
+            const auto power=std::norm(word[k]);
+            cross+=value*std::conj(word[k]);
+            reference+=power;
+            observed+=std::norm(value);
+            weighted_position+=k*power;
+        }
+        if(reference<=0.)return {};
+        return {std::norm(cross)/(reference*observed+1e-30),cross/reference,
+            observed/word.size(),weighted_position/reference};
+    }
+    double gain_training_timing(double first,double period,std::span<const Complex> word,
+                                double aperture) const {
+        constexpr int half_steps=8;
+        const auto step=aperture*period/half_steps;
+        auto best=first,best_quality=gain_training_fit(first,period,word).quality;
+        for(int index=-half_steps;index<=half_steps;++index) {
+            const auto time=first+index*step;
+            const auto quality=gain_training_fit(time,period,word).quality;
+            if(quality>best_quality) {best=time;best_quality=quality;}
+        }
+        const auto left=gain_training_fit(best-step,period,word).quality;
+        const auto right=gain_training_fit(best+step,period,word).quality;
+        const auto curvature=left-2*best_quality+right;
+        if(curvature< -1e-9)best+=std::clamp(.5*(left-right)/curvature,-1.,1.)*step;
+        return best;
+    }
+    void confirm_gain_training(GainTraining& training) {
+        const auto& candidate=training.candidates[training.best_candidate];
+        const auto word=std::span(candidate.word);
+        const auto prefix=word.first(frame_fit_symbols);
+        const auto first=gain_training_timing(training.best_end-(sync_symbols-1)*sps,sps,prefix,.65);
+        const auto fit=gain_training_fit(first,sps,prefix);
+        training.proposal_until=training.best_score=0.;
+        if(fit.quality<=.72||fit.energy<=1e-12)return;
+        // The timing and complex scale were estimated only from the prefix.
+        // Require a different ciphertext suffix at that timing and scale.
+        double held_power=0.,held_error=0.;
+        for(std::size_t k=frame_fit_symbols;k<sync_symbols;++k) {
+            const auto observed=at(first+k*sps);
+            held_power+=std::norm(observed);
+            held_error+=std::norm(observed-fit.gain*word[k]);
+        }
+        if(held_power<=1e-12||held_error>.40*held_power)return;
+        const auto training_end=first+(emitted_training_symbols(config)-training.landmark)*sps;
+        // Keep the ordinary final fit and a second of timing margin even if
+        // a future cable profile shortens the training preceding the marker.
+        const auto deadline=std::min(first+2.5*processing_rate,
+            training_end-schedule.training_count*sps-processing_rate);
+        if(deadline<sample+processing_rate)return;
+        training.trial_end_sample=static_cast<std::uint64_t>(std::floor(raw_center(deadline)));
+        training.selected=candidate.context;
+        training.period=sps;
+        training.next_first=first+(sync_symbols+32)*sps;
+        training.next_ordinal=training.landmark+sync_symbols+32;
+    }
+    void measure_gain_training(GainTraining& training) {
+        constexpr auto span_symbols=GainTraining::measurement_symbols;
+        constexpr std::size_t timing_symbols=48, fit_symbols=768;
+        constexpr auto separation=span_symbols-timing_symbols;
+        const auto predicted=training.next_first;
+        const auto nominal_period=training.period;
+        const auto cadence=std::max(span_symbols+32,
+            static_cast<std::size_t>(std::ceil(.10*config.symbol_rate)));
+        training.next_first+=cadence*nominal_period;
+        const auto ordinal=training.next_ordinal;
+        training.next_ordinal+=cadence;
+        const auto scope=equalizer_lookahead()+2*nominal_period;
+        if(raw_center(predicted+(span_symbols-1)*nominal_period+scope)>=training.trial_end_sample)return;
+        std::array<Complex,span_symbols> expected{};
+        for(std::size_t k=0;k<expected.size();++k)
+            expected[k]=schedule.training_symbol(ordinal+k,*training.selected);
+        const auto first_word=std::span(expected).first(timing_symbols);
+        const auto last_word=std::span(expected).last(timing_symbols);
+        auto first=gain_training_timing(predicted,nominal_period,first_word,1.2);
+        const auto last=gain_training_timing(first+separation*nominal_period,nominal_period,last_word,1.2);
+        auto period=(last-first)/separation;
+        if(period<sps*.999||period>sps*1.001)return;
+        const auto a=gain_training_fit(first,period,first_word);
+        const auto b=gain_training_fit(last,period,last_word);
+        if(a.quality<.68||b.quality<.68||std::norm(a.gain)<1e-12||std::norm(b.gain)<1e-12)return;
+        auto slope=std::arg(b.gain*std::conj(a.gain))/(separation+b.center-a.center);
+        auto phase=std::arg(a.gain)-slope*a.center;
+        const auto scale=std::sqrt(.5*(std::norm(a.gain)+std::norm(b.gain)));
+        const auto n=equalizer_size;
+        constexpr std::size_t guard=16;
+        const auto input=[&](std::size_t row,double shift=0.) {
+            EqualizerSamples taps{};
+            const auto rotation=std::polar(1./scale,-phase-slope*row);
+            for(std::size_t k=0;k<n;++k)
+                taps[k]=at(first+(row+(static_cast<double>(k)-n/2)*.5)*period+shift)*rotation;
+            return taps;
+        };
+        const auto fit=[&](EqualizerSamples& weights) {
+            EqualizerEquations equations{};
+            for(std::size_t k=guard;k<fit_symbols-guard;++k) {
+                const auto taps=input(k);
+                for(std::size_t i=0;i<n;++i) {
+                    const auto conjugate=std::conj(taps[i]);
+                    for(std::size_t j=i;j<n;++j)equations[i][j]+=conjugate*taps[j];
+                    equations[i][n]+=conjugate*expected[k];
+                }
+            }
+            for(std::size_t i=0;i<n;++i) {
+                for(std::size_t j=0;j<i;++j)equations[i][j]=std::conj(equations[j][i]);
+                equations[i][i]+=1e-4;
+            }
+            equations[n/2][n]+=1e-4;
+            return solve_equalizer(equations,weights,n);
+        };
+        EqualizerSamples weights{};
+        if(!fit(weights))return;
+        const auto equalized=[&](std::size_t row,double shift=0.) {
+            const auto taps=input(row,shift);
+            Complex actual{};
+            for(std::size_t i=0;i<n;++i)actual+=weights[i]*taps[i];
+            return actual;
+        };
+        // Independent short timing words can estimate slightly different
+        // clocks through ISI. Refine the two remaining drift slopes by
+        // linearizing the equalized error on fitting symbols only.
+        constexpr auto center=.5*(fit_symbols-1);
+        const auto perturbation=.04*period;
+        double clock_energy=0.,phase_energy=0.,cross=0.,clock_error=0.,phase_error=0.;
+        for(std::size_t k=guard;k<fit_symbols-guard;k+=2) {
+            const auto actual=equalized(k);
+            const auto error=actual-expected[k];
+            const auto age=k-center;
+            const auto dp=(equalized(k,perturbation)-equalized(k,-perturbation))*(age/(2*perturbation));
+            const auto df=Complex{0.,-age}*actual;
+            clock_energy+=std::norm(dp);
+            phase_energy+=std::norm(df);
+            cross+=std::real(std::conj(dp)*df);
+            clock_error-=std::real(std::conj(dp)*error);
+            phase_error-=std::real(std::conj(df)*error);
+        }
+        const auto determinant=clock_energy*phase_energy-cross*cross;
+        if(determinant>1e-6*clock_energy*phase_energy) {
+            const auto clock_delta=(clock_error*phase_energy-phase_error*cross)/determinant;
+            const auto phase_delta=(phase_error*clock_energy-clock_error*cross)/determinant;
+            if(std::abs(clock_delta)<.0005*sps&&std::abs(phase_delta)<.002&&
+               period+clock_delta>=sps*.999&&period+clock_delta<=sps*1.001) {
+                period+=clock_delta;first-=center*clock_delta;
+                slope+=phase_delta;phase-=center*phase_delta;
+                if(!fit(weights))return;
+            }
+        }
+        training.period=period;
+        training.next_first=first+cadence*period;
+        double error=0.,reference=0.;
+        // Exclude the two timing-nomination words and the fit samples.
+        for(std::size_t k=fit_symbols;k<span_symbols-timing_symbols-guard;++k) {
+            error+=std::norm(equalized(k)-expected[k]);
+            reference+=std::norm(expected[k]);
+        }
+        if(reference<=0.||!std::isfinite(error)||error<=0.)return;
+        const auto first_raw=static_cast<std::uint64_t>(std::max(0.,std::floor(raw_center(first-scope))));
+        const auto last_raw=static_cast<std::uint64_t>(std::ceil(raw_center(first+(span_symbols-1)*period+scope)));
+        if(last_raw>=training.trial_end_sample)return;
+        state.preamble_gain=PreambleGainEvidence{{first_raw,last_raw},training.trial_end_sample,
+            std::sqrt(error/reference)};
+    }
+    void process_gain_training(double time) {
+        auto& training=*gain_training;
+        if(training.selected) {
+            if(raw_center(sample)>=training.trial_end_sample) {
+                gain_training.reset();
+                state.preamble_gain.reset();
+            } else if(sample>=training.next_first+GainTraining::measurement_symbols*training.period+
+                       equalizer_lookahead()+4*sps) {
+                state.preamble_gain.reset();
+                measure_gain_training(training);
+            }
+        } else if(training.proposal_until) {
+            if(time>=training.proposal_until)confirm_gain_training(training);
+        } else if(sample>=training.next_refresh)refresh_gain_training(training);
+    }
     void propose_opening(double end) {
         double received_energy=0.;
         const auto count=frame_fit_symbols;
@@ -1061,6 +1295,7 @@ struct Receiver::Impl {
                 received_energy+=std::norm(observed[k]);
             }
             if(received_energy<=count*1e-12)return;
+            if(gain_training)propose_gain_training(end,observed,received_energy);
         }
         // The compact cable fallback uses the same independently checked
         // opening as compact acoustic QAM, with the same symbol-energy floor.
@@ -1329,6 +1564,24 @@ struct Receiver::Impl {
             phase=std::arg(refined);
         }
     }
+    static bool solve_equalizer(EqualizerEquations& equations,EqualizerSamples& weights,
+                                std::size_t n) {
+        for(std::size_t i=0;i<n;++i) {
+            auto pivot=i;
+            for(std::size_t j=i+1;j<n;++j)
+                if(std::norm(equations[j][i])>std::norm(equations[pivot][i]))pivot=j;
+            std::swap(equations[i],equations[pivot]);
+            const auto divisor=equations[i][i];
+            if(std::abs(divisor)<1e-15)return false;
+            for(std::size_t j=i;j<=n;++j)equations[i][j]/=divisor;
+            for(std::size_t row=0;row<n;++row)if(row!=i) {
+                const auto multiplier=equations[row][i];
+                for(std::size_t j=i;j<=n;++j)equations[row][j]-=multiplier*equations[i][j];
+            }
+        }
+        for(std::size_t j=0;j<n;++j)weights[j]=equations[j][n];
+        return true;
+    }
     void fit_capacity_equalizer(double end,bool initial=false) {
         // Solve a bounded regularized least-squares fractional-spaced filter
         // from the known marker. Decision-directed payload adaptation cannot
@@ -1346,7 +1599,7 @@ struct Receiver::Impl {
             training_word[k]:
             marker_point(k-training);};
         for(unsigned pass=0;pass<3;++pass) {
-            std::array<std::array<Complex,maximum_equalizer_size+1>,maximum_equalizer_size> equations{};
+            EqualizerEquations equations{};
             for(std::size_t k=guard;k<fitting_count-guard;++k) {
                 const auto time=end-static_cast<double>(training+sync_symbols-1-k)*clock_period;
                 EqualizerSamples x{};
@@ -1360,19 +1613,7 @@ struct Receiver::Impl {
             const double ridge=compact_acoustic_framing(config)?8.:1e-4;
             for(std::size_t i=0;i<n;++i)equations[i][i]+=ridge;
             equations[n/2][n]+=ridge;
-            for(std::size_t i=0;i<n;++i) {
-                auto pivot=i;
-                for(std::size_t j=i+1;j<n;++j)if(std::norm(equations[j][i])>std::norm(equations[pivot][i]))pivot=j;
-                std::swap(equations[i],equations[pivot]);
-                const auto divisor=equations[i][i];
-                if(std::abs(divisor)<1e-15)return;
-                for(std::size_t j=i;j<=n;++j)equations[i][j]/=divisor;
-                for(std::size_t row=0;row<n;++row)if(row!=i) {
-                    const auto multiplier=equations[row][i];
-                    for(std::size_t j=i;j<=n;++j)equations[row][j]-=multiplier*equations[i][j];
-                }
-            }
-            for(std::size_t j=0;j<n;++j)equalizer[j]=equations[j][n];
+            if(!solve_equalizer(equations,equalizer,n))return;
             double sw=0,sy=0,residual=0;
             for(std::size_t k=guard;k<fitting_count-guard;++k) {
                 const auto age=static_cast<double>(training+sync_symbols-1-k);
@@ -2867,6 +3108,7 @@ struct Receiver::Impl {
             const auto time=static_cast<double>(sample)-8*sps-18;
             if(time<static_cast<double>(sync_symbols+2)*sps)return;
             if(!candidate_until&&sample>=next_epoch_refresh)refresh_epochs();
+            if(gain_training)process_gain_training(time);
             // The coarse search proposes a clock epoch and a timing
             // hypothesis. Full-precision held-out evidence admits lock.
             propose_opening(time);
@@ -2876,6 +3118,10 @@ struct Receiver::Impl {
                 frame_word=candidates[candidate_index].frame;
                 display_opening(best_time);
                 accept_marker(best_time,true);
+                if(locked&&gain_training) {
+                    gain_training.reset();
+                    state.preamble_gain.reset();
+                }
                 best_quality=0;candidate_until=0;
             }
         }
@@ -3341,7 +3587,7 @@ void Receiver::initialize_standard(Profile p,IntervalSink sink,SymbolObserver ob
 Receiver::Receiver(Profile p,ValidatedIntervalSink sink,SymbolObserver observer,SymbolObserver input_observer,
                    std::stop_token stop,std::optional<ChannelAssumptions> assumptions,
                    std::optional<NativeReceiverInput> native_input,ReceiverInputModel model,WaveformSettings waveform,
-                   SymbolObserver preamble_observer,SymbolObserver fsk_scatter)
+                   SymbolObserver preamble_observer,SymbolObserver fsk_scatter,bool preamble_gain_feedback)
     : stop_(stop) {
     validate(p);
     input_sample_rate_=p.sample_rate;
@@ -3385,6 +3631,8 @@ Receiver::Receiver(Profile p,ValidatedIntervalSink sink,SymbolObserver observer,
     initialize_standard(p,std::move(standard),std::move(observer),std::move(input_observer),
         std::move(preamble_observer),admission,
         std::move(waveform),assumptions&&assumptions->doppler_hz>0.);
+    if(impl_&&preamble_gain_feedback&&detail::uses_dense_cable_qam(p))
+        impl_->gain_training=std::make_unique<Impl::GainTraining>(static_cast<std::size_t>(4*p.symbol_rate));
     if(impl_&&impl_->uses_cable_fill_phase()) {
         constexpr double nominal_phase_rad_sqrt_s=.5*std::numbers::pi/180.;
         const auto declared=assumptions?
@@ -3429,6 +3677,8 @@ std::size_t Receiver::workspace_bytes() const {
     const auto direct=impl_?sizeof(Impl)+(impl_->raw.capacity()+impl_->filtered.capacity())*sizeof(Complex)+
         impl_->taps.capacity()*sizeof(double)+impl_->decimators.capacity()*sizeof(HalfBandDecimator)+
         impl_->candidates.capacity()*sizeof(Impl::OpeningCandidate)+
+        (impl_->gain_training?sizeof(Impl::GainTraining)+
+            impl_->gain_training->candidates.capacity()*sizeof(Impl::GainTraining::Reference):0)+
         impl_->wire_fit_workspace():0;
     return direct;
 }

@@ -43,6 +43,8 @@ set(_aliases
   "fast_configuration_admission=test_fast_configuration_contract"
   "fast_exclusive_capture_gain=test_fast_session"
   "fast_exclusive_capture_weak_start=test_fast_session"
+  "fast_exclusive_preamble_gain=test_fast_session"
+  "fast_wire_preamble_gain_evidence=test_fast_modem"
   "fast_exclusive_loopback_gain=test_fast_session"
   "fast_cable_slowest_sensitivity=test_fast_low_rate"
   "fast_parallel_fsk_bulk_nonce=test_fast_parallel_fsk"

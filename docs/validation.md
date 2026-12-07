@@ -3035,6 +3035,115 @@ All tested waveform identities and audio durations matched their previous
 run. These checks cover waveform, payload and completion in the channel model.
 [Modeled Expected results and scope](../local-evidence/fast-exclusive-gain-finesse/model/README.md).
 
+## Fast Exclusive fixed-gain symbol error
+
+The ALC257 cable sweeps that lowered or raised gain before lock made no
+post-lock gain changes. The ALC257 Capture Volume moves in 0.75 dB
+increments. The dense cable pilot amplitude correction admits ratios from
+0.95 to 1.05, and the active-trial limit is 0.40 dB. Holding gain on this
+hardware therefore leaves the local error curve unmeasured. The current
+Exclusive gain readout and loopback reports expose a refused hardware
+step separately from an inconclusive, rejected, or accepted EVM trial.
+
+A fixed-gain physical comparison used Exclusive System default, Audio cable
+Generous 50 dB, 48 kHz capture, Left mono, and 100% transmit gain. The same
+192 KiB source and channel seed 12467 were used with a fresh live waveform each
+time. Both hardware input channels were set together. Mic Boost stayed at
++20 dB. Capture Volume raw 11/63 and 15/63 gave +11 and +14 dB combined,
+respectively. The lower, higher, higher, lower order brackets drift. Each
+run's summary is the median receiver EVM from 2 to 8 seconds after the first
+verified DATA support with a fresh EVM. Nearby EVM updates are correlated,
+so two-second blocks and the separate repeated runs are the descriptive
+units. No independent-symbol confidence bound is inferred.
+
+At +11 dB, median EVM was 0.06354% and 0.06332%. At +14 dB, it was
+0.05920% and 0.05270%. An adjacent-step comparison at +13.25 and +14 dB
+used the same reversed pairs. The +13.25 dB medians were 0.06099% and
+0.05693%. The +14 dB medians were 0.06416% and 0.05987%. Both adjacent
+comparisons favored the lower gain by about 5%, within the run-to-run
+variation seen at +14 dB. Eight transfers recovered the exact authenticated
+source, verified physical completion, and reported zero clipped samples
+and zero failed LDPC frames. The 3 dB comparisons showed a measurable
+change in settled error, which combines noise, distortion and inter-symbol
+interference. The adjacent comparison leaves the local optimum uncertain.
+The measurements used fixed hardware gain throughout DATA.
+[Fixed-gain run receipts](../local-evidence/fast-exclusive-gain-plateau/result.tsv) ·
+[Windowed EVM comparison](../local-evidence/fast-exclusive-gain-plateau/evm.tsv).
+
+A production Session loopback with automatic gain changed once during the
+opening, then reported **No safe hardware gain step** after acquisition.
+The result preserved that reason through physical completion. It recovered
+the exact authenticated text with zero failed LDPC frames and restored both
+controls. The 11 focused regression checks passed, including policy
+diagnostics, ALSA, live GUI reconfiguration, and Fast waveform and security
+contracts.
+[Automatic loopback receipt](../local-evidence/fast-exclusive-gain-plateau/auto.log) ·
+[Native test results](../local-evidence/fast-exclusive-gain-plateau/ctest.log).
+
+## Fast Exclusive preamble fine gain
+
+The dense cable receiver fitted its original keyed opening only near the
+end of training. The last 2,048 symbols supply that fit, followed by the
+nonce and DATA. This left too little room to try a 0.75 dB hardware step
+before entering the established 0.40 dB DATA limit. The new receiver-only
+observation uses an existing opening address approximately four seconds
+into training, with an independent checked suffix. It follows only
+subsequent scheduled training windows, with held-out error measurements and
+a 2.5-second opportunity. The final opening fit and DATA remain on their
+original schedule. Generous still rounds 1.4× for non-short profiles and
+1.2× for Short to each waveform's indivisible unit.
+
+The native direct fixture observed first qualified support at about 4.085 s
+and new support after a modeled +0.75 dB step at about 5.285 s. Its fixed
+deadline was about 6.519 s. Private wrong-key and wrong-epoch inputs and
+the opt-out fixture produced no such evidence. Training support never
+reported DATA acquisition or physical completion. Separate native runs
+with a nominal 100 ppm declaration and phase noise, 44.1 kHz capture, and
+a live-style clock without an explicit received epoch also obtained fresh
+support and ultimately reached the original terminal. The fit-only
+timing and phase correction reduced median clean window EVM from 0.1404%
+to 0.0207% in the matched synthetic comparison. The raw step transient
+can still dominate an overlapping window, which is excluded from the
+controller's settled observations.
+[DSP comparison](../local-evidence/fast-exclusive-preamble-gain/dsp/summary.tsv).
+
+The hardware comparison uses three disjoint settled measurements before
+and after one adjacent step. It keeps a new setting only when the three
+post-change observations clear the prior measurements and the
+gain-dependent margin. This is a conservative test for repeatable
+improvement and does not assign a confidence level to the time series.
+The controller reserves 0.5 s for buffered capture, checks current capture
+and consumer progress before writing, and can reverse only within its
+qualified training window.
+
+In the final Linux System default Exclusive Audio cable Generous 50 dB
+1 MiB loopback, the ALC257 changed from +18 to +17.25 dB during training,
+then reversed in about 0.90 s when held-out error gave no clear
+improvement. The adjustment and reversal preceded final acquisition by
+roughly 23 seconds. The recovered file was exact and authenticated, with a
+verified physical terminal and zero failed LDPC frames. Both mixer
+channels returned to their original settings.
+[Physical Session log](../local-evidence/fast-exclusive-preamble-gain/physical-31-0-1-file.log).
+
+A second physical loopback started at about 2% Capture Volume and used
+8% playback. The startup controller reached +40 dB before the trial,
+tested +39.25 dB, and reversed in about 0.90 s. It also recovered exactly,
+verified the terminal, and had zero failed LDPC frames. The sweep
+restored both channel settings on Capture Volume and Mic Boost.
+[Weak-start trace](../local-evidence/fast-exclusive-preamble-gain/physical-1-0-.08-text.log) ·
+[Physical results](../local-evidence/fast-exclusive-preamble-gain/physical-final.log).
+
+All 13 focused native tests passed, including actual reserve calculations,
+ciphertext waveform checks and exact Session completion after a modeled
+hardware step. All eleven selectable Audio cable Expected choices passed
+the matched waveform simulation. The −30 dB choice remained disabled.
+Acoustic Worst 10 dB on both acoustic profiles, SSB HF Best 20 dB, and FM
+HF Best 0 dB passed. The previous waveform identity and sampled duration
+matched in every row. The early hardware trial applies to dense cable QAM
+and APSK. The physical gain measurements cover one Linux cable path.
+[Native checks](../local-evidence/fast-exclusive-preamble-gain/ctest-final.log) ·
+[Modeled settings](../local-evidence/fast-exclusive-preamble-gain/model/results.tsv).
+
 ## Audio cable Generous 60 dB
 
 Audio cable now offers **Auto: Generous -00%bw 60dB SNR 17.45kHz bw**.

@@ -3,6 +3,7 @@
 #include "datapump/fast/preset.hpp"
 #include "datapump/fast/simulation.hpp"
 #include "datapump/resampler.hpp"
+#include "fast_test_key.hpp"
 #include "../src/fast/filter_history.hpp"
 #include "../src/fast/single_carrier_waveform.hpp"
 #include <algorithm>
@@ -876,6 +877,75 @@ void short_forward_opening() {
     receive_opening(waveform,false,false);
 }
 
+void wire_preamble_gain_evidence() {
+    const auto profile=cable_tested_qam_profile();
+    auto addressed=waveform;
+    addressed.key=fast_test::sequence_key(31);
+    const auto rate=profile.sample_rate;
+    const auto training_end=static_cast<std::uint64_t>(preamble_symbols(profile)*rate/profile.symbol_rate);
+    constexpr std::size_t block_size=701;
+    const auto gain_step=5*rate;
+    const auto gain_ratio=static_cast<float>(std::pow(10.,.75/20.));
+    const auto prefix_size=8*rate;
+    require(training_end>prefix_size,"The gain fixture must be wholly inside the dense cable opening");
+    Transmitter tx(profile,[](auto){return false;},{},addressed);
+    std::vector<float> pcm(prefix_size);
+    require(tx.read(pcm)==pcm.size(),"The dense cable transmitter shortened the gain fixture");
+    for(auto& sample:std::span(pcm).subspan(gain_step))sample*=gain_ratio;
+
+    const auto check_opening=[&](const WaveformSettings& settings,bool enabled,bool expect_evidence) {
+        std::size_t intervals=0;
+        Receiver rx(profile,[&](std::span<const float>,bool)->std::optional<ValidatedCapacityCycle> {
+            ++intervals;
+            return std::nullopt;
+        },{},{},{},{},{},ReceiverInputModel::unknown,settings,{},{},enabled);
+        std::optional<PreambleGainEvidence> first,last,after_step;
+        std::size_t observations=0;
+        const auto limit=expect_evidence?pcm.size():6*rate;
+        for(std::size_t start=0;start<limit;) {
+            const auto size=std::min(block_size,limit-start);
+            require(rx.consume(std::span(pcm).subspan(start,size))==size,
+                "Gain-only input stopped the receiver");
+            start+=size;
+            const auto& progress=rx.progress();
+            require(!progress.acquired&&!progress.physical_complete&&!progress.last_present_signal&&!intervals,
+                "Preamble gain evidence was used as DATA or completion evidence");
+            const auto& evidence=progress.preamble_gain;
+            if(!evidence)continue;
+            require(expect_evidence,"Unaddressed or unrequested gain evidence was published");
+            if(last&&evidence->support.past_last==last->support.past_last)continue;
+            require(evidence->support.first<evidence->support.past_last&&
+                evidence->support.past_last<=start&&evidence->trial_end_sample>evidence->support.past_last&&
+                std::isfinite(evidence->evm)&&evidence->evm>0.&&evidence->evm<.1,
+                "Early gain evidence lacks valid observed samples or a finite held-symbol error");
+            if(last)require(evidence->support.first>=last->support.past_last&&
+                evidence->trial_end_sample==last->trial_end_sample,"Gain tracking changed its deadline or reused old PCM");
+            else first=evidence;
+            last=evidence;
+            if(!after_step&&evidence->support.first>=gain_step+rate/5)after_step=evidence;
+            ++observations;
+        }
+        require(!rx.progress().preamble_gain,"A gain observation outlived its trial window");
+        if(!expect_evidence)return;
+        require(first&&after_step&&observations>3&&first->support.past_last<gain_step&&
+            first->trial_end_sample>=first->support.past_last+2*rate&&
+            first->trial_end_sample+rate<training_end,
+            "Dense preamble did not provide a bounded gain window and fresh evidence after the step");
+        std::cout<<"Dense cable preamble gain evidence first="<<double(first->support.past_last)/rate
+            <<" s after-step="<<double(after_step->support.past_last)/rate
+            <<" s deadline="<<double(first->trial_end_sample)/rate
+            <<" s observations="<<observations<<'\n';
+    };
+    check_opening(addressed,true,true);
+    check_opening(addressed,false,false);
+    auto wrong_key=addressed;
+    wrong_key.key=fast_test::sequence_key(32);
+    check_opening(wrong_key,true,false);
+    auto wrong_epoch=addressed;
+    ++*wrong_epoch.epoch;
+    check_opening(wrong_epoch,true,false);
+}
+
 int main(int argc,char** argv) {try {
     if(argc==2&&std::string_view(argv[1])=="--short-opening") {
         short_forward_opening();
@@ -897,6 +967,10 @@ int main(int argc,char** argv) {try {
     }
     if(argc==2&&std::string_view(argv[1])=="--dense-wire-marker-equalization") {
         dense_wire_marker_equalization();
+        return 0;
+    }
+    if(argc==2&&std::string_view(argv[1])=="--wire-preamble-gain-evidence") {
+        wire_preamble_gain_evidence();
         return 0;
     }
     if(argc==2&&std::string_view(argv[1])=="--dense-cable-dropout-recovery") {

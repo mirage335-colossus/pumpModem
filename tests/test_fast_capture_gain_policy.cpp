@@ -1,7 +1,9 @@
 #include "../src/fast/capture_gain.hpp"
 
+#include <functional>
 #include <iostream>
 #include <stdexcept>
+#include <vector>
 
 using datapump::fast::detail::CaptureGainObservation;
 using datapump::fast::detail::CaptureGainPolicy;
@@ -13,6 +15,10 @@ void check(bool condition,const char* message) {
 
 CaptureGainObservation signal(double peak,double evm) {
     return {4800,0,0,peak,true,evm};
+}
+
+CaptureGainObservation training(double peak,double evm,double remaining=1.65) {
+    return {.samples=4800,.peak=peak,.preamble_seconds_remaining=remaining,.preamble_evm=evm};
 }
 
 void hold(CaptureGainPolicy& policy,const CaptureGainObservation& observation,double gain,unsigned slices) {
@@ -118,6 +124,7 @@ void accepted_trial() {
     policy.applied(10.,10.75);
     hold(policy,signal(.52,.15),10.75,3);
     hold(policy,signal(.52,.0246),10.75,3);
+    check(policy.trial_status()=="Gain step reduced symbol error","Accepted trial lost its measured result");
     hold(policy,signal(.52,.0246),10.75,25);
 }
 
@@ -131,12 +138,16 @@ void quality_regression() {
     hold(policy,signal(.42,.034),10.75,2);
     check(policy.observe(signal(.42,.002),10.75)==10.,"An isolated good measurement retained a worse trial");
     policy.applied(10.75,10.);
+    check(policy.trial_status()=="No clear symbol-error improvement","Measured rejection lost its result");
     hold(policy,baseline,10.,45);
     hold(policy,{4800,0,0,.01},10.,20);
     hold(policy,baseline,10.,2);
     check(policy.observe(baseline,10.)==10.75,"A new signal received no gain trial after a quiet gap");
     policy.applied(10.,10.);
     hold(policy,baseline,10.,45);
+    check(policy.trial_status()=="No safe hardware gain step","A hardware no-op was reported as measured EVM");
+    hold(policy,{4800,0,0,.01},10.,20);
+    check(policy.trial_status()=="No safe hardware gain step","The receive tail obscured the hardware limit");
 }
 
 void baseline_outlier() {
@@ -180,6 +191,8 @@ void trial_vetoes() {
         } else observation.failed_frames=1;
         check(policy.observe(observation,10.75)==10.,"Incomparable or failed receive evidence did not veto gain");
         policy.applied(10.75,10.);
+        check(policy.trial_status()==(lost?"Insufficient comparable symbol-error samples":
+            "Gain trial ended after reception degraded"),"Inconclusive trial was reported as a measured rejection");
     }
 }
 
@@ -191,6 +204,83 @@ void distortion_trial() {
     policy.applied(4.,3.25);
     hold(policy,signal(.52,.022),3.25,6);
     hold(policy,signal(.52,.022),3.25,20);
+}
+
+void preamble_trials() {
+    for(bool improve:{false,true}) {
+        CaptureGainPolicy policy;
+        const auto before=training(.48,.026);
+        hold(policy,before,10.,2);
+        check(policy.observe(before,10.)==10.75&&policy.preamble_adjustment(),
+            "Verified training did not start its adjacent gain trial");
+        policy.applied(10.,10.75);
+        hold(policy,training(.52,.15),10.75,3);
+        const auto scored=training(.52,improve?.024:.034,.70);
+        hold(policy,scored,10.75,2);
+        if(improve) {
+            hold(policy,scored,10.75,1);
+            check(policy.preamble_trial_status()=="Gain step reduced symbol error",
+                "Improved training result was not retained");
+        } else {
+            check(policy.observe(scored,10.75)==10.&&policy.preamble_adjustment(),
+                "In-window preamble trial could not reverse a worse result");
+            policy.applied(10.75,10.);
+            check(policy.preamble_trial_status()=="No clear symbol-error improvement",
+                "Measured training rejection was not recorded");
+        }
+        hold(policy,before,improve?10.75:10.,12);
+        check(policy.trial_status().empty(),"Training modified DATA gain diagnostics");
+    }
+
+    CaptureGainPolicy late;
+    hold(late,training(.40,.02,1.0),10.,10);
+    check(late.preamble_trial_status().empty(),"Late training began a hardware gain trial");
+
+    CaptureGainPolicy no_quality;
+    const auto strong=training(.62,.025);
+    hold(no_quality,strong,10.,2);
+    check(no_quality.observe(strong,10.)==9.25&&no_quality.preamble_adjustment(),
+        "Strong training did not test an adjacent decrease");
+    no_quality.applied(10.,9.25);
+    auto unscored=training(.57,.02,.80);
+    unscored.preamble_evm.reset();
+    hold(no_quality,unscored,9.25,3);
+    unscored.preamble_comparison_timed_out=true;
+    check(no_quality.observe(unscored,9.25)==10.&&no_quality.preamble_adjustment(),
+        "Inconclusive training was not reversed while the window remained open");
+    no_quality.applied(9.25,10.);
+    check(no_quality.preamble_trial_status()=="Insufficient comparable symbol-error samples",
+        "Timed out training was reported as a completed comparison");
+
+    CaptureGainPolicy variable_fit;
+    hold(variable_fit,training(.40,.025),10.,1);
+    hold(variable_fit,training(.40,.040),10.,1);
+    check(variable_fit.observe(training(.40,.045),10.)==10.75,
+        "Variable-training fixture did not start its comparison");
+    variable_fit.applied(10.,10.75);
+    hold(variable_fit,training(.44,.030),10.75,5);
+    check(variable_fit.observe(training(.44,.030),10.75)==10.,
+        "Improvement within observed training-fit variation changed gain");
+    variable_fit.applied(10.75,10.);
+
+    for(bool final_fit:{false,true}) {
+        CaptureGainPolicy policy;
+        const auto before=training(.40,.025);
+        hold(policy,before,10.,2);
+        check(policy.observe(before,10.)==10.75,"Preamble cutoff fixture did not arm");
+        policy.applied(10.,10.75);
+        hold(policy,training(.44,.030),10.75,3);
+        auto too_late=training(.44,.030,final_fit?1.5:.30);
+        too_late.fitting_opening=final_fit;
+        too_late.preamble_comparison_timed_out=true;
+        hold(policy,too_late,10.75,1);
+        check(policy.preamble_trial_status()=="Gain held for final preamble fit",
+            "An expired preamble trial attempted a late reversal");
+        const auto data=signal(.44,.025);
+        hold(policy,data,10.75,2);
+        check(policy.observe(data,10.75)==11.50&&!policy.preamble_adjustment(),
+            "Preamble evidence armed a coarse DATA trial");
+    }
 }
 
 void clipping_during_attenuation() {
@@ -274,6 +364,79 @@ void backlog_veto() {
     for(int i=0;i<3;++i)receive(.019);
     check(feedback.check()==10.,"Backlogged decoder error did not roll back the trial");
 }
+
+void preamble_feedback() {
+    using namespace datapump::fast;
+    struct Gain final : datapump::audio::CaptureGain {
+        double db=10.;
+        std::vector<double> attempted_limits;
+        std::function<void()> during_unity;
+        std::optional<double> gain_db() override {return db;}
+        std::optional<double> set_gain_db(double target) override {return db=target;}
+        std::optional<double> capture_unity_gain_db() override {
+            if(during_unity)during_unity();
+            return {};
+        }
+        std::optional<double> step_fine_gain_db(int direction,double maximum) override {
+            attempted_limits.push_back(maximum);
+            return maximum>=.75?db+=.75*direction:db;
+        }
+    };
+    constexpr std::uint64_t deadline=120000;
+    constexpr std::size_t slice=4800;
+    const auto run=[&](bool delay_write) {
+        auto control=std::make_shared<Gain>();
+        detail::CaptureGainFeedback feedback(control,48000,true,.40);
+        std::vector<float> pcm(slice,.38F);
+        std::uint64_t processed=0,revision=0;
+        const auto feed=[&](double evm,bool data=false,bool overlap=false) {
+            feedback.record_input(pcm);
+            feedback.record_queued(slice);
+            ModemProgress dsp;
+            const ReceivedSignalRange range{processed-(overlap?slice:0),processed+slice};
+            if(data) {
+                dsp.acquired=true;
+                dsp.last_present_signal=range;
+                dsp.evm=evm;
+                dsp.evm_revision=++revision;
+            } else dsp.preamble_gain=PreambleGainEvidence{range,deadline,evm};
+            processed+=slice;
+            feedback.record_receiver(slice,dsp,{});
+            feedback.check();
+        };
+        feed(.026);
+        feed(.026,false,true);
+        feed(.026);
+        check(control->attempted_limits.empty(),"Overlapping training observations armed the gain trial");
+        if(delay_write) {
+            // Actual queued input advanced while the monitor queried unity.
+            // Even a previously eligible observation cannot permit the write.
+            control->during_unity=[&] {feedback.record_queued(deadline);};
+            feed(.026);
+            check(control->attempted_limits.empty()&&control->db==10.,
+                "An earlier preamble decision authorized a backlogged hardware write");
+            check(feedback.preamble_trial_status()=="Gain held for final preamble fit",
+                "A late hardware write veto lost its outcome");
+            return;
+        }
+        feed(.026);
+        check(control->attempted_limits==std::vector{.75}&&control->db==10.75,
+            "Verified preamble observations did not authorize a .75 dB step");
+        // These readings were buffered around the earlier gain. They would
+        // reject the trial if mistaken for settled observations.
+        for(int i=0;i<5;++i)feed(.1);
+        for(int i=0;i<3;++i)feed(.024);
+        check(control->attempted_limits==std::vector{.75}&&control->db==10.75&&
+              feedback.preamble_trial_status()=="Gain step reduced symbol error",
+            "Buffered preamble EVM contaminated the comparison");
+        for(int i=0;i<3;++i)feed(.024,true);
+        check(control->attempted_limits==std::vector{.75,.40}&&
+              feedback.trial_status()=="No safe hardware gain step",
+            "Verified DATA received the larger preamble hardware allowance");
+    };
+    run(false);
+    run(true);
+}
 } // namespace
 
 int main() try {
@@ -287,9 +450,11 @@ int main() try {
     stale_baseline();
     trial_vetoes();
     distortion_trial();
+    preamble_trials();
     clipping_during_attenuation();
     attenuated_clipping_rails();
     backlog_veto();
+    preamble_feedback();
 } catch(const std::exception& error) {
     std::cerr<<error.what()<<'\n';
     return 1;

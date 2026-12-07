@@ -6,6 +6,7 @@
 #include "datapump/fast/modem.hpp"
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <mutex>
 
@@ -15,6 +16,8 @@ namespace datapump::fast::detail {
 // worker owns the policy and all hardware requests. The audio stream owns the
 // control, including restoration, and may revoke it during a device failure.
 class CaptureGainFeedback {
+    using Clock=std::chrono::steady_clock;
+
     struct RepeatedPeak {
         float level=0;
         std::uint64_t count=0;
@@ -67,6 +70,7 @@ public:
     void record_queued(std::size_t count) {
         std::lock_guard guard(mutex_);
         queued_+=count;
+        if(count)queued_at_=Clock::now();
     }
 
     void record_receiver(std::size_t count,const ModemProgress& dsp,const DecodeSnapshot& coding) {
@@ -74,6 +78,11 @@ public:
         processed_+=count;
         acquired_=acquired_||dsp.acquired;
         fitting_opening_=dsp.opening.stage!=OpeningStage::searching;
+        if(coherent_&&dsp.preamble_gain&&
+           dsp.preamble_gain->support.first<dsp.preamble_gain->support.past_last&&
+           dsp.preamble_gain->support.past_last<dsp.preamble_gain->trial_end_sample&&
+           (!preamble_gain_||dsp.preamble_gain->support.past_last>preamble_gain_->support.past_last))
+            preamble_gain_=dsp.preamble_gain;
         if(dsp.last_present_signal&&dsp.last_present_signal->past_last>support_.past_last) {
             // Some receivers extend a contiguous range instead of emitting
             // a new one for each group. Only the new support belongs here.
@@ -98,9 +107,20 @@ public:
             auto observation=take(control->attenuated_clip_level());
             if(!observation.acquired)observation.unity_db=control->capture_unity_gain_db();
             if(const auto target=policy_.observe(observation,*before)) {
+                const bool preamble=policy_.preamble_adjustment();
+                if(preamble) {
+                    // Loading the mixer state can wait in a driver. Recheck
+                    // the capture frontier just before attempting a write.
+                    std::lock_guard guard(mutex_);
+                    if(preamble_seconds_left(Clock::now()).value_or(0.)<policy_.required_preamble_seconds()) {
+                        policy_.abandon_preamble_trial();
+                        return before;
+                    }
+                }
                 auto after=std::optional<double>{};
                 if(policy_.reducing_clipping())after=control->reduce_overload_db(*target);
-                else if(policy_.fine_adjustment())after=control->step_fine_gain_db(*target>*before?1:-1,fine_limit_db_);
+                else if(policy_.fine_adjustment())
+                    after=control->step_fine_gain_db(*target>*before?1:-1,preamble?.75:fine_limit_db_);
                 else if(const auto limit=policy_.acquisition_limit_db())after=control->raise_acquisition_gain_db(*target,*limit);
                 else after=control->set_gain_db(*target);
                 if(!after||!std::isfinite(*after)) {released_=true;return {};}
@@ -110,7 +130,8 @@ public:
                     std::lock_guard guard(mutex_);
                     // Exclude queued or device-buffered pre-change observations.
                     // Receiver data keep their original physical coordinates.
-                    settle_until_=queued_+rate_/4;
+                    settle_until_=queued_+(preamble?rate_/2:rate_/4);
+                    if(preamble)preamble_changed_at_=Clock::now();
                     input_={};
                     energy_={};
                     rails_={};
@@ -127,8 +148,24 @@ public:
     // Read on the control worker that polls the hardware.
     std::optional<double> initial_db() const noexcept {return initial_db_;}
     std::uint64_t adjustments() const noexcept {return adjustments_;}
+    std::string_view trial_status() const noexcept {
+        return coherent_?policy_.trial_status():std::string_view{};
+    }
+    std::string_view preamble_trial_status() const noexcept {return policy_.preamble_trial_status();}
 
 private:
+    // Call under mutex_. Charge the latest delivered PCM, delivery age and
+    // the longest 500 ms capture buffer accepted by Exclusive WASAPI.
+    std::optional<double> preamble_seconds_left(Clock::time_point now) const {
+        if(!preamble_gain_||acquired_||fitting_opening_)return {};
+        const auto frontier=std::max(queued_,processed_);
+        const auto deadline=preamble_gain_->trial_end_sample;
+        const auto age=std::chrono::duration<double>(now-queued_at_).count();
+        if(frontier>=deadline)return {};
+        if(age>.25||frontier-processed_>rate_/4)return 0.;
+        return std::max(0.,static_cast<double>(deadline-frontier)/rate_-.5-age);
+    }
+
     CaptureGainObservation take(std::optional<double> clip_level) {
         std::lock_guard guard(mutex_);
         auto value=input_;
@@ -168,6 +205,19 @@ private:
         // can invalidate a trial but cannot establish a quality improvement.
         value.erased_intervals=erased_>previous_erased_?erased_-previous_erased_:0;
         value.failed_frames=failed_>previous_failed_?failed_-previous_failed_:0;
+        const auto now=Clock::now();
+        value.preamble_seconds_remaining=preamble_seconds_left(now);
+        value.preamble_comparison_timed_out=preamble_changed_at_&&now-*preamble_changed_at_>=std::chrono::seconds(1);
+        if(previous_monitor_frontier_>=settle_until_&&value.preamble_seconds_remaining.value_or(0.)>0.&&
+           preamble_gain_->support.past_last>reported_preamble_&&
+           preamble_gain_->support.first>=reported_preamble_&&
+           preamble_gain_->support.first>=settle_until_&&
+           preamble_gain_->support.past_last<=processed_&&
+           processed_-preamble_gain_->support.past_last<=rate_/4) {
+            value.preamble_evm=preamble_gain_->evm;
+            reported_preamble_=preamble_gain_->support.past_last;
+        }
+        previous_monitor_frontier_=queued_;
         if(processed_>=settle_until_&&processed_+rate_/4>=queued_) {
             // Reusing the last displayed EVM would turn one observation into
             // arbitrarily many measurements and hide loss of the live lock.
@@ -197,6 +247,10 @@ private:
     bool acquired_=false,fitting_opening_=false;
     std::array<RepeatedPeak,2> rails_{};
     std::uint64_t queued_=0,processed_=0,settle_until_=0,reported_support_=0;
+    Clock::time_point queued_at_{};
+    std::optional<Clock::time_point> preamble_changed_at_;
+    std::optional<PreambleGainEvidence> preamble_gain_;
+    std::uint64_t reported_preamble_=0,previous_monitor_frontier_=0;
     std::uint64_t evm_revision_=0;
     std::uint64_t erased_=0,failed_=0,previous_erased_=0,previous_failed_=0;
     ReceivedSignalRange support_{0,0};

@@ -95,6 +95,12 @@ std::string number(double value,int precision=1) {
 std::string bandwidth_khz(double hz) {
     return number(hz/1000.,std::fmod(hz,100.)==0.?1:2);
 }
+void append_capture_gain_trial_status(std::string& label,const fast::Snapshot& capture) {
+    if(!capture.capture_preamble_gain_trial_status.empty())
+        label.append(" · Preamble gain ").append(capture.capture_preamble_gain_trial_status);
+    if(!capture.capture_gain_trial_status.empty())
+        label.append(" · ").append(capture.capture_gain_trial_status);
+}
 std::optional<std::uint64_t> parse_tape_time(std::string_view text) {
     if(text.size()<12||text.size()>16||text[4]!='-'||text[7]!='-'||text[10]!=' ')return {};
     const auto decimal=[](std::string_view value,unsigned& result) {
@@ -863,6 +869,7 @@ struct Controller::Impl {
             if(capture.capture_gain_db&&capture.capture_gain_db!=capture.capture_gain_start_db)
                 label+=" → "+number(*capture.capture_gain_db,1);
             label+=" dB · "+std::to_string(capture.capture_gain_adjustments)+" gain changes";
+            append_capture_gain_trial_status(label,capture);
         }
         return label;
     }
@@ -1456,6 +1463,7 @@ struct Controller::Impl {
                             if(snapshot.capture_gain_db)
                                 result+=" · "+number(*snapshot.capture_gain_db,1)+" dB last during capture";
                             result+=" · "+std::to_string(snapshot.capture_gain_adjustments)+" hardware adjustments";
+                            append_capture_gain_trial_status(result,snapshot);
                         } else result+="automatic control unavailable";
                     }
                 }
@@ -1726,9 +1734,13 @@ struct Controller::Impl {
             f(F::fast_snr).text="Input RMS "+number(20*std::log10(std::max(1e-6,static_cast<double>(input->waveform_rms))))+" dBFS";
             if(!opening.empty())f(F::fast_snr).text+=" · "+opening;
         } else f(F::fast_snr).text="Receive level —";
-        if(snapshot.active&&(snapshot.listening||snapshot.loopback_test)&&snapshot.capture_sample_rate&&settings.exclusive)
-            f(F::fast_snr).text+=snapshot.capture_gain_active&&snapshot.capture_gain_db?
-                " · Auto input gain "+number(*snapshot.capture_gain_db,1)+" dB":" · Auto input gain unavailable";
+        if(snapshot.active&&(snapshot.listening||snapshot.loopback_test)&&snapshot.capture_sample_rate&&settings.exclusive) {
+            auto& level=f(F::fast_snr).text;
+            if(snapshot.capture_gain_active&&snapshot.capture_gain_db) {
+                level+=" · Auto input gain "+number(*snapshot.capture_gain_db,1)+" dB";
+                append_capture_gain_trial_status(level,snapshot);
+            } else level+=" · Auto input gain unavailable";
+        }
         if(waveform_ready) describe_waveform(p);
         else f(F::fast_diagnostics).text="Waveform unavailable";
         f(F::fast_tracking).text=snapshot.intervals&&(!snapshot.transmitting||snapshot.simulated||snapshot.loopback_test)?

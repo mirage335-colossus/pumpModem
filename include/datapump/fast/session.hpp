@@ -99,6 +99,8 @@ struct Snapshot {
     std::optional<double> capture_gain_start_db;
     std::uint64_t capture_gain_adjustments=0;
     bool capture_gain_active=false;
+    std::string_view capture_gain_trial_status;
+    std::string_view capture_preamble_gain_trial_status;
 };
 // Fast owns its local audio and simulation sessions independently of other modems.
 class Session {

@@ -868,6 +868,24 @@ fresh EVM samples at comparable input levels, and reverses a trial when
 error rises, signal support is lost, or the improvement is too small.
 FSK uses the startup level and clipping controls.
 
+Dense cable reception can also refine gain during the existing preamble.
+The receiver checks an independently addressed training window about four
+seconds into the signal and uses fresh, held-out symbol error to compare
+one adjacent hardware step of up to 0.75 dB. The controller reserves time
+to settle and, if needed, reverse the step before the final opening fit.
+It keeps an adjustment only when all three settled measurements improve
+by more than the comparison margin. A late or missed training window can
+leave gain fixed during the opening. The local check uses the existing
+keyed symbols and preamble duration. The Generous reserve remains 1.4×
+for non-short channels and 1.2× for Short, rounded to whole symbols or
+blocks. This keeps the time available for gain settling elsewhere in the
+audio or radio path.
+
+The gain readout and loopback report distinguish a measured trial with no
+clear symbol-error improvement from a control that has no safe hardware
+step. A mixer percentage alone cannot tell which outcome applies. Symbol
+error includes residual inter-symbol interference, noise and distortion.
+
 Each automatic gain adjustment sets both hardware input channels to the same
 attainable level, including when the modem uses Left mono. A mono input with
 one hardware volume control uses that control. The capture session restores
@@ -879,7 +897,9 @@ gain change invalidates the fixed-gain loopback SNR estimate.
 [Live loopback validation](validation.md#fast-exclusive-live-loopback-gain) ·
 [Paired gain validation](validation.md#fast-exclusive-paired-microphone-gain) ·
 [Audio cable overload validation](validation.md#fast-exclusive-cable-upstream-overload) ·
-[Weak-start gain validation](validation.md#fast-exclusive-weak-start-and-fine-gain).
+[Weak-start gain validation](validation.md#fast-exclusive-weak-start-and-fine-gain) ·
+[Fixed-gain symbol-error comparison](validation.md#fast-exclusive-fixed-gain-symbol-error) ·
+[Preamble fine gain validation](validation.md#fast-exclusive-preamble-fine-gain).
 
 Transmit power, path loss, and receiver noise density (or Off) remain Simulation
 link-budget controls. They are separate from the Console receiver declarations.
