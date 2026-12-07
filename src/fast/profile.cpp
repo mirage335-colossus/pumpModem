@@ -97,6 +97,7 @@ void apply_fsk_mode(Profile& p,std::string_view id) {
     p.ofdm_long_delay=false;
     p.burst_data_cycles=0;
     p.burst_parity_cycles=0;
+    p.extended_single_carrier_nonce=false;
     p.extended_line_blocks=false;
     p.modulation=ModulationFamily::fsk;p.fsk_tones=mode.tones;p.fsk_spacing_hz=mode.spacing_hz;
     p.fsk_groups=mode.groups;p.fsk_observations=1;
@@ -386,7 +387,8 @@ void validate(const Profile& p) {
        p.code_rate!=CodeRate::eight_ninths&&p.code_rate!=CodeRate::nine_tenths)
         throw Error("Fast capacity LDPC rate must be 1/2, 2/3, 3/4, 7/9, 5/6, 6/7, 8/9 or 9/10");
     if(!p.interleave_depth||p.interleave_depth>16)throw Error("Fast LDPC interleave depth must be 1..16");
-    const auto burst_geometry=(p.channel==Channel::wire&&p.ldpc_frame_bits==64800)||
+    const auto burst_geometry=detail::supports_extended_single_carrier_nonce(p)||
+        (p.channel==Channel::wire&&p.ldpc_frame_bits==64800)||
         (radio_audio_channel(p.channel)&&(p.ldpc_frame_bits==64800||p.ldpc_frame_bits==16200));
     const auto max_burst_data=p.channel==Channel::wire?
         detail::max_burst_data_cycles:detail::max_standard_burst_data_cycles;
@@ -395,7 +397,7 @@ void validate(const Profile& p) {
        (!burst_geometry||!p.capacity_mode||p.modulation!=ModulationFamily::qam||
         !p.burst_data_cycles||p.burst_data_cycles>max_burst_data||
         !p.burst_parity_cycles||p.burst_parity_cycles>max_burst_parity))
-        throw Error("Fast cross-cycle erasure protection requires cable with full LDPC frames (1..255 data cycles) or radio QAM with full or short LDPC frames (1..32 data cycles), and 1..4 parity cycles or the fixed eight-row cable APSK reserve");
+        throw Error("Fast cross-cycle erasure protection requires cable with full LDPC frames (1..255 data cycles), radio QAM with full or short LDPC frames, or narrow Bulk acoustic QAM (both 1..32 data cycles), and 1..4 parity cycles or the fixed eight-row cable APSK reserve");
     if(small_ldpc_frame(p.ldpc_frame_bits)) {
         if(!p.acoustic_ofdm&&!fsk&&p.constellation!=4)throw Error("Small LDPC single carrier requires 4-QAM");
         const auto k=p.code_rate==CodeRate::half?p.ldpc_frame_bits/2:
@@ -560,6 +562,10 @@ Bytes profile_id(const Profile& p) {
     append(p.marker_spacing_intervals);
     append(sync_symbols);
     append(p.pilot_spacing_symbols);
+    if(detail::single_carrier_nonce_bits(p)==detail::extended_waveform_nonce_bits) {
+        constexpr std::string_view nonce_version="/single-carrier-extended-nonce/v1";
+        out.insert(out.end(),nonce_version.begin(),nonce_version.end());
+    }
     append(detail::capacity_data_pilot_symbols(p));
     if(const auto period=detail::capacity_data_pilot_period(p);period>1)append(period);
     append_framing_identity(out,p);

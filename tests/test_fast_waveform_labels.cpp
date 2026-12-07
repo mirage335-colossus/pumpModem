@@ -279,9 +279,21 @@ void single_carrier_mapping() {
     const auto generous40=resolve_generous_snr_preset(tested,40.,0,{}).profile;
     const auto generous50=resolve_generous_snr_preset(tested,50.,0,{}).profile;
     const auto generous60=resolve_generous_snr_preset(tested,60.,0,{}).profile;
+    ChannelAssumptions hf_typical;
+    hf_typical.doppler_hz=.5;
+    hf_typical.delay_ms=1.;
+    const auto tested_room=resolve_snr_preset(Channel::acoustic,default_expected_snr(Channel::acoustic),hf_typical);
+    const auto compact_room=resolve_generous_snr_preset(tested_room,0.,generous_additional_loss(Channel::acoustic,0.),
+        hf_typical).profile;
+    require(detail::single_carrier_nonce_bits(compact_room)==detail::extended_waveform_nonce_bits,
+        "Weak compact Bulk waveform lost the extended nonce");
+    auto old_opening=compact_room;
+    old_opening.extended_single_carrier_nonce=false;
+    require(profile_id(old_opening)!=profile_id(compact_room)&&preamble_symbols(old_opening)<preamble_symbols(compact_room),
+        "Extended nonce is missing from the fixed opening length or waveform identity");
     require(uses_cable_apsk(generous40)&&modulation_bits_per_symbol(generous40)==13,
         "Cable waveform fixture lost its odd-width APSK schedule");
-    for(auto p:{qam,fsk4,cable_apsk_profile(),tested.profile,generous40,generous50,generous60}) {
+    for(auto p:{qam,fsk4,cable_apsk_profile(),tested.profile,generous40,generous50,generous60,compact_room}) {
         p.line_code=LineCode::arbitrary;
         const auto bits=coded_interval(p);
         const auto key=fast_test::sequence_key();

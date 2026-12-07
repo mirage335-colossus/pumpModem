@@ -83,6 +83,9 @@ std::optional<Profile> spread_acoustic_ofdm_profile(Channel,double,const Channel
 Profile normalize_ssb_frame_size(Profile profile) noexcept;
 // Reserve a fourth long-group repair for the dense 22-bit cable waveform.
 Profile normalize_dense_cable_burst(Profile profile);
+// Clear the narrow Bulk nonce and repair options if a manual edit changes
+// to a geometry that cannot use them.
+Profile normalize_acoustic_repair(Profile profile) noexcept;
 
 struct SymbolRateOption {std::string id,label;};
 std::vector<SymbolRateOption> symbol_rate_options(const Profile& profile);

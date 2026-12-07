@@ -893,7 +893,14 @@ gain during the trial. The receiver waits for settling and compares fresh
 EVM observations whose supporting PCM has comparable RMS after compensating
 for the gain change. It measures freshness from receiver publication, which
 follows waveform-specific filter lookahead. Settling and RMS use the original
-PCM coordinates. The negotiated capture buffer, any PCM waiting for delivery,
+PCM coordinates. Long-delay OFDM measures the error on a fixed set of
+independently checked timing tones before inverse equalization. It divides
+the sum of squared residuals by the sum of predicted signal energy, so a
+deeply faded carrier cannot dominate by division through its own response.
+The observation carries its full interpolation aperture, including any
+receiver-side SSB translation filter. The constellation plot separately
+shows error in the equalized payload symbols.
+The negotiated capture buffer, any PCM waiting for delivery,
 and the resampling filter set the minimum time between a gain write and
 comparable PCM. Providers with unknown buffering still permit startup and
 clipping control. ADC peaks determine clipping and headroom. The

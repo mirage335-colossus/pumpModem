@@ -711,6 +711,52 @@ void matched_level_feedback(std::size_t lookahead=0,bool stale=false,
         "Matched EVM support was replaced with the raw monitor interval");
 }
 
+void held_ofdm_gain_feedback() {
+    using namespace datapump::fast;
+    struct Gain final : datapump::audio::CaptureGain {
+        double db=10.;
+        std::optional<double> gain_db() override {return db;}
+        std::optional<double> set_gain_db(double target) override {return db=target;}
+        std::optional<double> step_fine_gain_db(int direction,double) override {return db+=.75*direction;}
+    };
+    auto control=std::make_shared<Gain>();
+    detail::CaptureGainFeedback feedback(control,48000,true,.75,{},0.,true);
+    constexpr std::size_t slice=4800;
+    std::vector<float> pcm(slice);
+    std::uint64_t processed=0,revision=0;
+    const auto feed=[&](double display,float level,std::optional<double> held={},
+                        std::optional<std::uint64_t> first={}) {
+        for(std::size_t i=0;i<pcm.size();++i)pcm[i]=i%2?level:-level;
+        ModemProgress dsp;
+        dsp.acquired=true;
+        dsp.evm=display;
+        dsp.evm_revision=++revision;
+        dsp.last_present_signal=ReceivedSignalRange{processed+slice/2,processed+slice};
+        if(held)dsp.data_gain=DataGainEvidence{{first.value_or(processed),processed+slice},*held};
+        feedback.record_input(pcm);
+        feedback.record_queued(pcm.size());
+        feedback.record_receiver(pcm.size(),dsp,{},pcm);
+        processed+=pcm.size();
+        feedback.check();
+    };
+    for(int i=0;i<3;++i)feed(.03,.08F);
+    check(control->db==10.,"Display EVM substituted for missing held OFDM evidence");
+    for(int i=0;i<3;++i)feed(8.,.08F,.026);
+    check(control->db==10.75,"A deep null in display EVM vetoed held OFDM gain evidence");
+
+    const auto old_support=processed+2*slice;
+    const auto new_level=static_cast<float>(.08*std::pow(10.,.75/20.));
+    for(int i=0;i<3;++i)feed(8.,new_level);
+    // These display intervals start after settling. Their actual measurement
+    // aperture includes samples from before the hardware settled.
+    for(int i=0;i<3;++i)feed(8.,new_level,.010,old_support);
+    check(control->db==10.75&&feedback.trial_status().empty(),
+        "A mixed-gain OFDM aperture voted using only the display interval");
+    for(int i=0;i<3;++i)feed(8.,new_level,.05);
+    check(control->db==10.&&feedback.trial_status()=="No clear symbol-error improvement",
+        "Fresh held OFDM evidence did not restore the previous gain");
+}
+
 void capture_buffer_settling() {
     using namespace datapump::fast;
     struct Gain final : datapump::audio::CaptureGain {
@@ -895,6 +941,7 @@ int main() try {
     matched_level_feedback(12500);
     matched_level_feedback(12500,true);
     matched_level_feedback(0,false,std::nullopt);
+    held_ofdm_gain_feedback();
     capture_buffer_settling();
     backlog_veto();
     preamble_feedback();

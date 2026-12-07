@@ -443,8 +443,22 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
     --acoustic-many-ray --acoustic-frequency-loss --base-oscillator crystal --shift-oscillator off
     --seed 20262011 --waveform-epoch 1796579400 --text fox --encryption yes
     --max-audio-seconds 255 --max-wall-seconds 95)
+  # Former private compact opening miss. The capture limit ends before
+  # the missing-terminal fallback could approve this fixture.
+  add_test(NAME fast_acoustic_bulk_compact_extended_nonce COMMAND fast_channel_probe
+    --channel acoustic --acoustic-expected generous:0 --spread hf-midlatitude-moderate
+    --acoustic-many-ray --acoustic-frequency-loss --base-oscillator crystal --shift-oscillator off
+    --seed 417 --waveform-epoch 1796579400 --text fox --encryption yes
+    --max-audio-seconds 225 --max-wall-seconds 95)
+  add_test(NAME fast_acoustic_bulk_compact_burst_repair COMMAND fast_channel_probe
+    --channel acoustic --acoustic-expected generous:0 --spread sub9-moderate
+    --acoustic-many-ray --acoustic-frequency-loss --base-oscillator crystal --shift-oscillator off
+    --seed 20262004 --waveform-epoch 1796579400 --text fox --encryption yes
+    --max-audio-seconds 355 --max-wall-seconds 110)
   set_tests_properties(fast_ssb_generous_eme_opening fast_acoustic_bulk_fsk_diffuse_opening
+    fast_acoustic_bulk_compact_extended_nonce fast_acoustic_bulk_compact_burst_repair
     PROPERTIES LABELS fast TIMEOUT 110)
+  set_tests_properties(fast_acoustic_bulk_compact_burst_repair PROPERTIES TIMEOUT 130)
   add_test(NAME fast_fm_direct_radio COMMAND fast_channel_probe
     --channel fm --fm-expected 62 --spread none --fm-link direct --fm-rf-cn-db 55 --fm-keyup-ms 300
     --fm-rf-offset-hz -450

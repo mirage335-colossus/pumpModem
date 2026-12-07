@@ -65,6 +65,7 @@ public:
     Translation(std::uint32_t sample_rate,double observed_offset_hz);
     std::span<const float> push(std::span<const float>);
     std::size_t workspace_bytes() const noexcept;
+    std::size_t radius() const noexcept {return radius_;}
     static constexpr std::size_t maximum_block=2048;
 private:
     std::vector<double> kernel_;

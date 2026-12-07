@@ -600,6 +600,7 @@ struct Controller::Impl {
         const auto assumptions=settings.receiver_assumptions.value_or(fast::ChannelAssumptions{});
         candidate.ofdm_interleaved=candidate.ofdm_interleaved&&fast::supports_ofdm_interleaving(candidate);
         candidate.ofdm_long_delay=candidate.ofdm_long_delay&&fast::supports_ofdm_long_delay(candidate);
+        candidate=fast::normalize_acoustic_repair(std::move(candidate));
         candidate.extended_training=f(F::fast_sim_selective).selected!="off"||
             fast::requires_extended_training(assumptions);
         return candidate;

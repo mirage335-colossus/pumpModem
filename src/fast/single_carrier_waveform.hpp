@@ -86,6 +86,15 @@ inline bool uses_narrow_acoustic_tracking(const Profile& p) noexcept {
         p.pilot_spacing_symbols==16;
 }
 
+inline bool supports_extended_single_carrier_nonce(const Profile& p) noexcept {
+    return p.channel==Channel::acoustic&&uses_narrow_acoustic_tracking(p);
+}
+
+inline std::size_t single_carrier_nonce_bits(const Profile& p) noexcept {
+    return p.extended_single_carrier_nonce&&supports_extended_single_carrier_nonce(p)?
+        extended_waveform_nonce_bits:waveform_nonce_bits;
+}
+
 inline bool uses_fast_radio_qam_tracking(const Profile& p) noexcept {
     const bool pilot_geometry=(p.symbol_rate==500.&&p.pilot_spacing_symbols==32)||
         (p.symbol_rate==750.&&p.pilot_spacing_symbols==16)||
@@ -131,6 +140,7 @@ public:
     const unsigned constellation;
     const dense_cable_apsk::Polar* const apsk;
     const std::size_t data_symbols;
+    const std::size_t nonce_bits;
     const std::size_t pilot_stride;
     const std::size_t pilot_count; // Known symbols after each payload group.
     const std::size_t marker_cadence;

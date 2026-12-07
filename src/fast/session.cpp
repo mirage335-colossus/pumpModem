@@ -421,7 +421,8 @@ struct Session::Impl {
                             std::make_unique<detail::CaptureGainFeedback>(format.capture_gain,format.logical_rate,
                                 s.profile.modulation==ModulationFamily::qam,
                                 detail::uses_dense_cable_qam(s.profile)?.40:.75,
-                                idle_noise_target_dbfs(s.profile.channel),format.capture_gain_buffer_seconds):nullptr;
+                                idle_noise_target_dbfs(s.profile.channel),format.capture_gain_buffer_seconds,
+                                s.profile.ofdm_long_delay):nullptr;
                         capture_callback_may_block.store(format.capture_callback_may_block,std::memory_order_release);
                         {
                             std::lock_guard lock(setup_mutex);
@@ -701,7 +702,8 @@ struct Session::Impl {
             if(tune_capture)
                 capture_gain=std::make_unique<detail::CaptureGainFeedback>(format.capture_gain,format.logical_rate,
                     s.profile.modulation==ModulationFamily::qam,detail::uses_dense_cable_qam(s.profile)?.40:.75,
-                    idle_noise_target_dbfs(s.profile.channel),format.capture_gain_buffer_seconds);
+                    idle_noise_target_dbfs(s.profile.channel),format.capture_gain_buffer_seconds,
+                    s.profile.ofdm_long_delay);
             telemetry=std::move(prepared_telemetry);
             capture_display=std::move(prepared_display);
             receiver=std::move(prepared_receiver);

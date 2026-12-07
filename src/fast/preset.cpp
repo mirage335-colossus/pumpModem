@@ -2359,7 +2359,38 @@ SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_sn
     if(tested.profile.generous_preamble)throw Error("Fast Generous must start from the Tested preset");
     auto preset=resolve_generous_unextended(tested,declared_snr_db,additional_loss_percent,assumptions,policy,baseline);
     // Apply this after choosing the waveform and any Short-to-Bulk reuse.
-    preset.profile.generous_preamble=true;
+    auto& p=preset.profile;
+    p.generous_preamble=true;
+    p.extended_single_carrier_nonce=false;
+    if(detail::supports_extended_single_carrier_nonce(p)) {
+        // Coherent Gray QPSK averaged over Rayleigh fading. Charge the
+        // standard 60-byte word with the union bound of eight bit errors
+        // per byte, and two parity bytes per error.
+        const auto cn0=preset.expected_snr_db+10.*std::log10(preset.reference_bandwidth_hz);
+        const auto esn0=qam_design_esn0_db(p,cn0,assumptions);
+        const auto ebn0=.5*std::pow(10.,esn0/10.);
+        const auto bit_error=.5*(1.-std::sqrt(ebn0/(1.+ebn0)));
+        p.extended_single_carrier_nonce=2.*detail::waveform_nonce_bits*bit_error>40.;
+        if(p.extended_single_carrier_nonce) {
+            preset.note+=" The fixed opening uses an RS(80,20) nonce.";
+            if(assumptions.doppler_hz>0.) {
+                // For stationary flat Rayleigh fading with a Gaussian
+                // Doppler spectrum, B=2 sigma. Below normalized power x,
+                // the mean fade duration is the outage probability divided
+                // by the level-crossing rate. Compare that mean to the
+                // ideal erasure time budget of one inner LDPC cycle.
+                // This selects bounded outer repair, not a fade guarantee.
+                const auto x=std::pow(10.,(qam_marker_esn0_floor(p)-esn0)/10.);
+                const auto fade_seconds=std::expm1(x)/(std::sqrt(std::numbers::pi*x)*assumptions.doppler_hz);
+                const auto inner_budget=(1.-code_rate_value(p.code_rate))*minimum_qam_cycle_seconds(p);
+                if(fade_seconds>inner_budget) {
+                    p.burst_data_cycles=8;
+                    p.burst_parity_cycles=2;
+                    preset.note+=" Two outer repair cycles protect each group of eight DATA cycles.";
+                }
+            }
+        }
+    }
     return preset;
 }
 
@@ -2384,6 +2415,15 @@ Profile normalize_dense_cable_burst(Profile p) {
     }
     return p;
 }
+Profile normalize_acoustic_repair(Profile p) noexcept {
+    if(detail::supports_extended_single_carrier_nonce(p))return p;
+    p.extended_single_carrier_nonce=false;
+    if(acoustic_channel(p.channel)) {
+        p.burst_data_cycles=0;
+        p.burst_parity_cycles=0;
+    }
+    return p;
+}
 std::string symbol_rate_option_id(const Profile& p) {
     validate(p);
     if(p.modulation==ModulationFamily::fsk)return "fsk:"+number(p.symbol_rate);
@@ -2404,6 +2444,7 @@ std::vector<SymbolRateOption> symbol_rate_options(const Profile& p) {
     const auto add=[&](Profile q) {
         q=normalize_ssb_frame_size(q);
         q.ofdm_interleaved=q.ofdm_interleaved&&supports_ofdm_interleaving(q);
+        q=normalize_acoustic_repair(q);
         if(!valid(q))return;
         if(std::none_of(choices.begin(),choices.end(),[&](const auto& old){return symbol_rate_option_id(old)==symbol_rate_option_id(q);}))choices.push_back(q);
     };
@@ -2452,7 +2493,7 @@ Profile apply_symbol_rate_option(Profile p,std::string_view id) {
     if(id=="auto") {
         if(detail::uses_fast_radio_qam_tracking(p)||
            (acoustic_channel(p.channel)&&detail::uses_local_qam_tracking(p))||
-           (radio_audio_channel(p.channel)&&uses_compact_cabled_qam(p)))return p;
+           (radio_audio_channel(p.channel)&&uses_compact_cabled_qam(p)))return normalize_acoustic_repair(p);
         const auto c=waveform_channel(p);
         const auto base=compact_acoustic_framing(p)&&!p.acoustic_ofdm?resolve_snr_preset(c,-6).profile:
             p.acoustic_ofdm?profile(p.channel==Channel::wire||p.channel==Channel::fm?
@@ -2473,6 +2514,7 @@ Profile apply_symbol_rate_option(Profile p,std::string_view id) {
     } else throw Error("Symbol-rate selection does not match the current Fast waveform");
     p=normalize_ssb_frame_size(p);
     p.ofdm_interleaved=p.ofdm_interleaved&&supports_ofdm_interleaving(p);
+    p=normalize_acoustic_repair(p);
     validate(p);return p;
 }
 }

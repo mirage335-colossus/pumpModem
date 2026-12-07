@@ -73,6 +73,10 @@ struct PreambleGainEvidence {
     std::uint64_t trial_end_sample;
     double evm;
 };
+struct DataGainEvidence {
+    ReceivedSignalRange support;
+    double evm;
+};
 struct ModemProgress {
     bool acquired = false;
     bool physical_complete = false;
@@ -95,6 +99,9 @@ struct ModemProgress {
     // Receiver-local evidence from independently checked early training.
     // Neither this evidence nor its expiration admits payload reception.
     std::optional<PreambleGainEvidence> preamble_gain;
+    // A held-out DATA measurement with its full input PCM support.
+    // Independent of the displayed payload constellation and its EVM.
+    std::optional<DataGainEvidence> data_gain;
 };
 
 // Local input provenance, never part of the wire profile or codec identity.

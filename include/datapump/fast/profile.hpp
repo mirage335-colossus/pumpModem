@@ -92,6 +92,8 @@ struct Profile {
     // Full-frame cable QAM can use the longer Arbitrary line blocks.
     bool extended_line_blocks=false;
     CableApskShape cable_apsk_shape=CableApskShape::none;
+    // Use a versioned RS(80,20) opening nonce on supported narrow acoustic QAM.
+    bool extended_single_carrier_nonce=false;
 };
 inline constexpr CableApskShape cable_apsk_shape(const Profile& p) noexcept {
     if(p.constellation==cable_apsk_order&&p.cable_apsk_shape==CableApskShape::none)

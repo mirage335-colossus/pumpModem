@@ -49,7 +49,8 @@ std::size_t emitted_training_symbols(const Profile& p) {
     if(!p.generous_preamble)return training;
     // Preserve the marker, nonce and bounded coherent fit. Send the reserve
     // as fresh addressed symbols ahead of that fit so the channel can settle.
-    const auto opening=detail::SingleCarrierSchedule(p).interval_symbols(0,detail::waveform_nonce_bits);
+    const detail::SingleCarrierSchedule schedule(p);
+    const auto opening=schedule.interval_symbols(0,schedule.nonce_bits);
     return with_preamble_reserve(p,training+opening)-opening;
 }
 constexpr unsigned table_resolution = 2048;
@@ -135,6 +136,7 @@ SingleCarrierSchedule::SingleCarrierSchedule(const Profile& p,std::optional<Wave
     constellation(p.constellation),apsk(uses_cable_apsk(p)?
         &dense_cable_apsk::constellation(p.constellation,cable_apsk_shape(p)):nullptr),
     data_symbols((physical_interval_bits+bits_per_symbol-1)/bits_per_symbol),
+    nonce_bits(single_carrier_nonce_bits(p)),
     pilot_stride(spacing(p)),pilot_count(capacity_data_pilot_symbols(p)),
     marker_cadence(p.marker_spacing_intervals),
     training_count(coherent_training_symbols(p)),
@@ -310,8 +312,9 @@ std::size_t pulse_tail_symbols(const Profile& p) {validate(p);if(p.modulation==M
 std::size_t preamble_symbols(const Profile& p) {
     validate(p);
     if(p.modulation==ModulationFamily::fsk)return fsk::preamble_symbols(p);
-    return p.acoustic_ofdm?acoustic_ofdm::preamble_symbols(p):emitted_training_symbols(p)+
-        detail::SingleCarrierSchedule(p).interval_symbols(0,detail::waveform_nonce_bits);
+    if(p.acoustic_ofdm)return acoustic_ofdm::preamble_symbols(p);
+    const detail::SingleCarrierSchedule schedule(p);
+    return emitted_training_symbols(p)+schedule.interval_symbols(0,schedule.nonce_bits);
 }
 std::uint64_t transmission_samples(const Profile& p,std::size_t count) {
     validate(p);
@@ -359,7 +362,7 @@ struct Transmitter::Impl {
     SymbolObserver observer;
     detail::RrcPulseTable pulse;
     std::array<std::uint8_t,physical_interval_bits> bits{};
-    std::array<std::uint8_t,detail::waveform_nonce_bits> nonce_bits{};
+    std::array<std::uint8_t,detail::extended_waveform_nonce_bits> nonce_bits{};
     std::deque<std::pair<std::uint64_t,Complex>> history;
     std::uint64_t sample=0, symbol=0;
     std::size_t training=0,opening_position=0,position=0,interval_index=0;
@@ -380,7 +383,7 @@ struct Transmitter::Impl {
         validate(p);
         if(!source)throw std::invalid_argument("fast transmitter requires an interval source");
         const auto nonce=waveform.transmit_nonce();
-        nonce_bits=detail::encode_waveform_nonce(nonce);
+        detail::encode_waveform_nonce(nonce,std::span(nonce_bits).first(schedule.nonce_bits));
         transfer_waveform.emplace(waveform.with_nonce(nonce));
         low_rate_factor=low_rate_decimation(p);
         if(low_rate_factor>1)carrier_step=std::polar(1.,omega);
@@ -398,8 +401,8 @@ struct Transmitter::Impl {
             output=schedule.training_symbol(training,waveform);
             ++training; return true;
         }
-        if(opening_position<schedule.interval_symbols(0,detail::waveform_nonce_bits)) {
-            const auto slot=schedule.position(0,opening_position++,&waveform,detail::waveform_nonce_bits);
+        if(opening_position<schedule.interval_symbols(0,schedule.nonce_bits)) {
+            const auto slot=schedule.position(0,opening_position++,&waveform,schedule.nonce_bits);
             output=slot.kind==detail::SingleCarrierSchedule::Kind::data?
                 masked_label(slot,nonce_bits,detail::WaveformDomain::nonce,0,waveform):slot.known_value;
             return true;
@@ -991,8 +994,8 @@ struct Receiver::Impl {
         const auto tentative=provisional_nonce_pilots.has_value();
         if(tentative&&provisional_nonce_pilots->verified<provisional_nonce_pilots->minimum())
             return reject_nonce();
-        unmask_data(detail::WaveformDomain::nonce,detail::waveform_nonce_bits,interval_index);
-        const auto evidence=std::span(soft).first(detail::waveform_nonce_bits);
+        unmask_data(detail::WaveformDomain::nonce,schedule.nonce_bits,interval_index);
+        const auto evidence=std::span(soft).first(schedule.nonce_bits);
         auto nonce=detail::decode_waveform_nonce(evidence);
         if(!nonce&&!tentative&&detail::uses_narrow_acoustic_tracking(config)&&
            std::ranges::any_of(evidence,[](float value){return value==0.F;})) {
@@ -2723,7 +2726,7 @@ struct Receiver::Impl {
                 wire_feedback->adapt(*feedback_input,expected-value);
             wire_feedback->observe(wire_signal?expected:Complex{});
         };
-        const auto protected_bits=transfer_waveform?physical_interval_bits:detail::waveform_nonce_bits;
+        const auto protected_bits=transfer_waveform?physical_interval_bits:schedule.nonce_bits;
         const auto data_count=(protected_bits+bps-1)/bps;
         const auto pilot_count=schedule.pilot_count_for_interval(interval_index,protected_bits);
         const bool grouped=transfer_waveform&&schedule.pilot_period()>1;
@@ -3356,6 +3359,10 @@ struct Receiver::Tape {
             signal->first=input_tick(signal->first);
             signal->past_last=input_tick(signal->past_last);
         }
+        if(auto& gain=state.data_gain;gain) {
+            gain->support.first=input_tick(gain->support.first);
+            gain->support.past_last=input_tick(gain->support.past_last);
+        }
     }
 
     void start_addressed_receiver() {
@@ -3460,6 +3467,16 @@ struct Receiver::Carrier {
         if(auto& signal=state.last_present_signal;signal) {
             signal->first+=offset;
             signal->past_last+=offset;
+        }
+        if(auto& gain=state.data_gain;gain) {
+            // Translation preserves output coordinates but draws from both
+            // sides of each tick. A startup window can include synthetic pad.
+            const auto radius=translator?translator->radius():0;
+            if(gain->support.first<radius)gain.reset();
+            else {
+                gain->support.first=gain->support.first-radius+offset;
+                gain->support.past_last+=radius+offset;
+            }
         }
     }
 

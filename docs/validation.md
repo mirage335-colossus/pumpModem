@@ -3475,6 +3475,113 @@ a replacement automatic waveform.
 [80-baud receipt](../local-evidence/fast-exclusive-convergence/bulk80-probe/hf-midlatitude-moderate.json) ·
 [FSK admission checks](../local-evidence/fast-exclusive-convergence/bulk-fsk-inventory/admission.txt).
 
+## Fast GUI defaults and compact acoustic recovery
+
+The physical Linux System default test invoked the production GUI
+controller, its normal key import, Console loopback, and copy or save
+services. The connected headphone-to-microphone cable carried the
+actual PCM. Each channel used its freshly selected GUI Expected choice.
+All five baseline runs authenticated and returned exact `fox`. Bulk
+and FM reproduced the inconclusive gain report.
+
+| GUI channel | Default Expected | Declared spread | Revised exact result |
+| --- | --- | --- | --- |
+| Speakers / mic · short | Generous 10 dB | Acoustic Worst | 3-byte and 122-byte text |
+| Speakers / microphone | Generous 10 dB | Acoustic Worst | 3-byte text |
+| IC-7100 SSB | Generous 30 dB | HF Best | 3-byte text |
+| IC-7100 FM | Generous 30 dB | HF Best | 3-byte text |
+| Audio cable | Generous 50 dB | None | 1 MiB attachment |
+
+The GUI independently copied or saved the authenticated source and
+matched its bytes. Both mixer channels and microphone boost returned
+to their original settings after each case. The modeled profile effects
+were injected over the cable. Room acoustics, RF, and Windows hardware
+need their own qualification.
+[Device trial receipts](../local-evidence/fast-gui-defaults/live-defaults.tsv).
+
+The Short and Bulk baseline traces each had two otherwise comparable
+RMS observations rejected solely because displayed EVM exceeded one.
+A faded tone contributes an error proportional to its own inverse
+fitted gain in that display. For hardware adjustment, the long-delay
+receiver now compares aggregate predicted energy against the error on
+its fixed held timing bank in raw FFT units. The measurement runs
+before inverse equalization, uses the complete sampling aperture, and
+is published only on independently verified DATA. SSB includes the
+translation filter's corresponding raw PCM support. The same-level
+comparison still rejects physical fades. One revised SSB trial lacked
+comparable windows. A repeat compared three windows in seven monitor
+polls and reversed the step after finding no clear improvement.
+[Short matched observations](../local-evidence/fast-gui-defaults/baseline-1-acoustic-short-fox.log) ·
+[Bulk matched observations](../local-evidence/fast-gui-defaults/baseline-2-acoustic-fox.log) ·
+[SSB repeat](../local-evidence/fast-gui-defaults/fine-followup-1-ssb-fox.log).
+
+An offline matched trial found that a longer RS(80,20) nonce helped
+the two private HF Typical sources. A geometry-wide change to that
+opening also changed the keyed waveform address and broke acquisition
+in three formerly passing HF Common settings. The automatic solver
+therefore charges the standard 60-byte nonce up to
+\(2\times60\times8P_b\) parity bytes from the ideal Gray QPSK Rayleigh
+mean bit error and a byte union bound. It uses the longer nonce when
+that charge exceeds 40, at a design \(E_s/N_0\) below about 10.22 dB.
+This is a trigger for the stronger code. Actual errors can occur
+in correlated bursts during a fade. It selects four weak
+compact Bulk rows and keeps the stronger HF Common choices on their
+established waveform. The extended opening costs about 1.792 seconds
+including the 40% reserve. Matching peers need a build that uses the
+new waveform identity for those rows.
+[Nonce controls](../local-evidence/fast-defaults-depth-study/README.md).
+
+For the same narrow geometry, the solver compares an ideal Gaussian
+Doppler Rayleigh fade duration against the inner code's erasure time.
+With \(B=2\sigma\), normalized threshold power \(x\), and the 6 dB
+marker threshold, the modeled mean is
+\((e^x-1)/(B\sqrt{\pi x})\). At the 9.415 dB design point, the
+33.8-second ideal inner envelope is exceeded by Sub9 Best and
+Moderate, at about 482 and 96 seconds, and the solver adds eight
+DATA rows with two repair rows. HF Best and Typical give about 4.82
+and 0.97 seconds and keep the existing DATA schedule. The two outer
+rows improve recovery from bounded erasures. Acquisition and physical
+completion still need the usual verification. On the original Sub9
+Moderate fixture the long-source estimate is 39.30 bit/s versus
+52.91 bit/s, with about 137 seconds added to the observed short test.
+[Level crossing and fade duration](https://www.itu.int/dms_pubrec/itu-r/rec/p/R-REC-P.1407-8-202109-I%21%21PDF-E.pdf#page=22) ·
+[Repair experiments](../local-evidence/fast-defaults-depth-study/README.md).
+
+The final native probe recovered both remaining nominal failures in
+the previous 437-menu-entry sweep, bringing its layered record to
+291 exact transfers and 146 entries unavailable under admission.
+HF Typical completed the original private source after 50.51 seconds
+of observed lock loss beyond its DATA tail. Its separate seed 417
+control verified the transmitted terminal. Sub9 Moderate verified the
+terminal and recovered one erased source cycle on the original case and
+on a seed 417 control with a 20-second mute. Force Disable OFDM kept
+the same waveform identities and exact results in both compact modes.
+The three HF Common Generous controls and the Tested control also
+passed. Twelve of thirteen final compact trials recovered exactly
+with authentication and physical completion. The remaining Sub9
+Moderate seed 1781 missed acquisition. At the selected noise level,
+correlation was 0.799 and only one of two required held timing words
+verified. With 12 dB less additive noise, the same seed, waveform,
+eight paths, and clock configuration verified both held words, decoded
+the nonce without erasures, and recovered the exact authenticated
+source and physical terminal with zero failed LDPC frames. This
+locates the miss in opening sensitivity ahead of the nonce decoder.
+The existing fixed-time preamble fallback also had only one of its
+twelve candidate words above 0.75 at the nominal noise level, below
+its two-word requirement.
+[Final compact replays](../local-evidence/fast-gui-defaults/compact-outage/results.tsv) ·
+[Matched noise control](../local-evidence/fast-gui-defaults/stress-control/sub9-1781-plus12.json) ·
+[Preamble word scores](../local-evidence/fast-gui-defaults/stress-control/held-preamble/opening-1781-design.trace).
+
+All 16 gain-stage checks passed, including the GUI live fixture. All
+nine focused checks finished successfully on the final build across
+the initial run and the rerun of its three interrupted checks. These
+covered the two compact recovery fixtures, waveform labels, public
+security, and GUI configuration. [Gain checks](../local-evidence/fast-gui-defaults/ctest-gain.log) ·
+[Final check run](../local-evidence/fast-gui-defaults/ctest-outage.log) ·
+[Final check rerun](../local-evidence/fast-gui-defaults/ctest-outage-completion.log) ·
+[Executable checksums](../local-evidence/fast-gui-defaults/current-build.sha256).
+
 ## Audio cable Generous 60 dB
 
 Audio cable now offers **Auto: Generous -00%bw 60dB SNR 17.45kHz bw**.

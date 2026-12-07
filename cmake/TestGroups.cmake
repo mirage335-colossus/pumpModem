@@ -78,6 +78,8 @@ set(_aliases
   "fast_ssb_diffuse_compact_54=fast_channel_probe"
   "fast_ssb_diffuse_compact_-54=fast_channel_probe"
   "fast_acoustic_bulk_fsk_diffuse_opening=fast_channel_probe"
+  "fast_acoustic_bulk_compact_extended_nonce=fast_channel_probe"
+  "fast_acoustic_bulk_compact_burst_repair=fast_channel_probe"
   "fast_ssb_narrow_carrier_54=fast_channel_probe"
   "fast_ssb_narrow_carrier_-54=fast_channel_probe"
   "fast_fm_direct_radio=fast_channel_probe"

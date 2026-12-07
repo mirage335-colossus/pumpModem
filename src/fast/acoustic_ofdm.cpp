@@ -635,6 +635,7 @@ struct Receiver::Impl {
         }
         bank=std::move(next);
     }
+    static constexpr int interpolation_left=15,interpolation_right=16;
     double sample_at(double time) const {
         // Keep a legal fallback element even for empty storage. Selecting the
         // pointer through the dependency helper avoids relying on a predicted
@@ -646,7 +647,7 @@ struct Receiver::Impl {
         const auto extent=count+static_cast<std::size_t>(count==0);
         const auto center=static_cast<std::int64_t>(std::floor(time));
         double value=0,total=0;
-        for(int j=-15;j<=16;++j) {
+        for(int j=-interpolation_left;j<=interpolation_right;++j) {
             const auto index=center+j;
             if(index<static_cast<std::int64_t>(first)||index>=static_cast<std::int64_t>(received))continue;
             const auto t=static_cast<double>(index)-time;
@@ -2173,6 +2174,25 @@ struct Receiver::Impl {
         }
         return raw;
     }
+    std::optional<DataGainEvidence> measure_data_gain(std::span<const C> observed,
+                                                     const BlockFit& fit,double origin) const {
+        const auto start=std::floor(origin)-interpolation_left;
+        const auto end=std::floor(origin+(g.n-1)*period)+interpolation_right+1;
+        if(!(start>=first&&end<=received&&start<end))return {};
+        double residual=0.,signal=0.;
+        // Use the same held bank for every measurement. Aggregate in received
+        // units so dividing by a near-null carrier cannot dominate the result.
+        // The raw tracking fit contains no input outside this FFT aperture.
+        for(auto k:marker_tones) {
+            const auto expected=fit.response[k]*known(WaveformDomain::timing,block,k);
+            signal+=std::norm(expected);
+            residual+=std::norm(observed[k]-expected);
+        }
+        if(!(signal>1e-16&&std::isfinite(signal)&&residual>0.&&std::isfinite(residual)))return {};
+        const auto evm=std::sqrt(residual/signal);
+        if(!std::isfinite(evm))return {};
+        return DataGainEvidence{{static_cast<std::uint64_t>(start),static_cast<std::uint64_t>(end)},evm};
+    }
     void process_block() {
         if(block==std::numeric_limits<std::uint64_t>::max())throw Error("Acoustic OFDM block counter exhausted");
         alias_support=0.;
@@ -2180,6 +2200,8 @@ struct Receiver::Impl {
         auto y=spectrum(first,period,!track_channel);
         const auto domain=refresh?WaveformDomain::frame:WaveformDomain::timing;
         auto fit=fit_block(y,domain,block);
+        const auto gain_evidence=p.ofdm_long_delay&&!refresh&&!nonce_pending?
+            measure_data_gain(y,fit,first):std::nullopt;
         const bool acoustic_data=p.ofdm_long_delay&&!refresh&&!nonce_pending&&
             (p.channel==Channel::acoustic||p.channel==Channel::acoustic_short);
         if(p.ofdm_long_delay) {
@@ -2379,6 +2401,7 @@ struct Receiver::Impl {
                 state.last_present_signal=ReceivedSignalRange{static_cast<std::uint64_t>(std::ceil(start)),
                     static_cast<std::uint64_t>(std::floor(end))};
             if(!alignment_step) {
+                if(gain_evidence)state.data_gain=gain_evidence;
                 state.evm=std::sqrt(error/std::max<std::size_t>(count,1));
                 ++state.evm_revision;
                 if(track_channel) {

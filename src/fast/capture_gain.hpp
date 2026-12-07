@@ -42,9 +42,9 @@ class CaptureGainFeedback {
 public:
     CaptureGainFeedback(std::weak_ptr<audio::CaptureGain> control,std::uint32_t rate,bool coherent,
                         double fine_limit_db=.75,std::optional<double> ambient_target_dbfs={},
-                        std::optional<double> capture_gain_buffer_seconds=0.)
+                        std::optional<double> capture_gain_buffer_seconds=0.,bool dedicated_data_gain=false)
         :control_(std::move(control)),rate_(rate),coherent_(coherent),fine_limit_db_(fine_limit_db),
-        gain_buffer_seconds_(capture_gain_buffer_seconds),
+        gain_buffer_seconds_(capture_gain_buffer_seconds),dedicated_data_gain_(dedicated_data_gain),
         policy_(false,ambient_target_dbfs),
         signal_energy_(coherent?2ull*rate/rms_interval+2:0) {}
 
@@ -116,16 +116,11 @@ public:
             // a new one for each group. Only the new support belongs here.
             support_={std::max(support_.past_last,dsp.last_present_signal->first),
                 dsp.last_present_signal->past_last};
-            // A verified OFDM observation can require substantial filter
-            // lookahead beyond its physical support. Age the observation
-            // from the receiver's publication frontier. Keep the original
-            // PCM coordinates for level measurement and gain settling.
-            support_published_at_=processed_;
-            support_evm_=coherent_&&dsp.evm_revision!=evm_revision_&&std::isfinite(dsp.evm)&&dsp.evm>0.?
-                std::optional<double>{dsp.evm}:std::nullopt;
-            support_rms_=measure&&support_evm_?signal_rms(support_):std::nullopt;
-            if(measure&&!support_rms_)support_evm_.reset();
+            if(coherent_&&!dedicated_data_gain_&&dsp.evm_revision!=evm_revision_)
+                record_quality(support_,dsp.evm,measure);
         }
+        if(measure&&dedicated_data_gain_&&dsp.data_gain)
+            record_quality(dsp.data_gain->support,dsp.data_gain->evm,true);
         evm_revision_=dsp.evm_revision;
         erased_=dsp.erased_intervals;
         failed_=coding.ldpc_failed_frames;
@@ -220,6 +215,17 @@ public:
     }
 
 private:
+    void record_quality(ReceivedSignalRange support,double evm,bool measure) {
+        if(support.first>=support.past_last||support.past_last>processed_||
+           support.past_last<=quality_support_.past_last||!std::isfinite(evm)||evm<=0.)return;
+        quality_support_=support;
+        // Delayed verification ages from publication. Level and gain
+        // settling still refer to the waveform's physical PCM support.
+        quality_published_at_=processed_;
+        quality_rms_=measure?signal_rms(support):std::nullopt;
+        quality_evm_=!measure||quality_rms_?std::optional{evm}:std::nullopt;
+    }
+
     void record_signal_energy(std::span<const float> pcm) {
         auto tick=processed_;
         while(!pcm.empty()) {
@@ -328,11 +334,15 @@ private:
             if(support_.past_last>reported_support_&&support_.first>=settle_until_&&
                support_.past_last+rate_>=processed_) {
                 value.fresh_signal=true;
-                if(gain_buffer_seconds_&&processed_-support_published_at_<=rate_/4) {
-                    value.evm=support_evm_;
-                    value.quality_rms=support_rms_;
-                }
                 reported_support_=support_.past_last;
+            }
+            if(gain_buffer_seconds_&&quality_support_.past_last>reported_quality_&&
+               quality_support_.first>=settle_until_&&quality_support_.past_last+rate_>=processed_&&
+               processed_-quality_published_at_<=rate_/4) {
+                value.fresh_signal=true;
+                value.evm=quality_evm_;
+                value.quality_rms=quality_rms_;
+                reported_quality_=quality_support_.past_last;
             }
         }
         previous_erased_=erased_;
@@ -345,6 +355,7 @@ private:
     const bool coherent_;
     const double fine_limit_db_;
     const std::optional<double> gain_buffer_seconds_;
+    const bool dedicated_data_gain_;
     bool released_=false,started_high_=false,startup_checked_=false;
     std::optional<double> initial_db_;
     std::uint64_t adjustments_=0;
@@ -354,15 +365,15 @@ private:
     Energy energy_;
     bool acquired_=false,fitting_opening_=false;
     std::array<RepeatedPeak,2> rails_{};
-    std::uint64_t queued_=0,processed_=0,settle_until_=0,reported_support_=0,support_published_at_=0;
+    std::uint64_t queued_=0,processed_=0,settle_until_=0,reported_support_=0,reported_quality_=0,quality_published_at_=0;
     Clock::time_point queued_at_{};
     std::optional<Clock::time_point> preamble_changed_at_;
     std::optional<PreambleGainEvidence> preamble_gain_;
     std::uint64_t reported_preamble_=0,previous_monitor_frontier_=0;
     std::uint64_t evm_revision_=0;
     std::uint64_t erased_=0,failed_=0,previous_erased_=0,previous_failed_=0;
-    ReceivedSignalRange support_{0,0};
-    std::optional<double> support_evm_,support_rms_;
+    ReceivedSignalRange support_{0,0},quality_support_{0,0};
+    std::optional<double> quality_evm_,quality_rms_;
     std::vector<SignalEnergy> signal_energy_;
 };
 
