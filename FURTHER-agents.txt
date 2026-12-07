@@ -37,6 +37,10 @@ For the Audio cable Channel profile...
 
 Seems possibly worth another attempt to still get actually close to the Shannon limit, what the Shannon limit should be for a >=44.1kHz sample rate ~18kHz frequency bandwith 16bit DAC/ADC pair connected by short looback cable with minimal external noise, etc...
 
+There have been at least a couple underexplored opportunities: actually using the significant additional bits per symbol or better optimized dedicated ideally shaped no-compromises arbitrary Audio cable Channel profile only APSK constellation (not used or ported to any other Channel profiles as the requirements are more than likely more suited to QAM), and making 22-bit or denser constellations actually reasonably used in the Expected profiles. Slightly more quick recovery opportunity for brief audio dropout may or may not provide enough margin for a compensating increase in throughput.
+
+Getting the cable upwards of 300 kbit/s, a 50 MB transfer drops by minutes. That’s meaningful for frequent large transfers.
+
 
 This suggests appropriate tweaking may achieve much higher rates. Intuitively, I would indeed expect such phase and amplitude modulation as QAM, at a frequency bandwidth slightly less than half the sample rate of the ADC/DAC, to still effectively be able to use nearly that full sample rate and bit depth.
 
@@ -63,7 +67,7 @@ The 20-bit candidate recovered an exact, authenticated 1 MiB through System defa
 ```
 
 
-For the Audio cable Channel profile... SNR 50dB, 40dB at least... it may be possible and appropriate to use a frequency bandwidth wider than 18kHz . Only the frequency filtering, etc, of the audio sound card, etc, (beware the possibility of modern Class D sound card outputs), the usual sample rate at both ends being only reasonably commonly assured to reach 44100Hz, etc, should affect the frequency response in this unusual case (eg. Speakers / mic may be more constrained to the audible frequency response of up to maybe 18kHz).
+For the Audio cable Channel profile... Tested... Baseline... SNR 50dB, 40dB at least... it may be possible and appropriate to use a frequency bandwidth wider than 18kHz . Only the frequency filtering, etc, of the audio sound card, etc, (beware the possibility of modern Class D sound card outputs), the usual sample rate at both ends being only reasonably commonly assured to reach 44100Hz, etc, should affect the frequency response in this unusual case (eg. Speakers / mic may be more constrained to the audible frequency response of up to maybe 18kHz).
 
 
 For the Audio cable Channel profile, sustained higher bitrate throughput is most imperative. Narrowing the bandwidth to totally avoid high frequency attenuation and low frequency thermal noise may be worse than a compromise. This is not to suggest neglecting compatibility (eg. with the PipeWire case), rather, this is to suggest some bandwidth overlap with undesirable characteristics in that and other cases, before the resulting error rates jump high enough to actually reduce throughput or reliability, might be appropriate. After all, that is what the LDPC error correction is basically for: to increase throughput by tolerating much more noise.
@@ -78,7 +82,7 @@ Similarly, there is usually more thermal noise at the very lowest frequency of t
 Also, it is potentially much more fragile to use audio devices by default other than the system default.
 
 
-Audio cable Channel profile... SNR 50dB, 40dB... improving the bitrate throughput by a factor of a few... near the Shannon limit... if possible to do reasonably reliably, could be very useful, as transferring large files (ie. tens of megabytes) will be quite common and important.
+Audio cable Channel profile... Tested... Baseline... SNR 50dB, 40dB... improving the bitrate throughput by a factor of a few... near the Shannon limit... if possible to do reasonably reliably, could be very useful, as transferring large files (ie. tens of megabytes) will be quite common and important.
 
 The Audio cable Channel profile is a unique case. If a short message was needed, the Speakers / microphone short Channel profile could have been used over the Audio cable with extremely excellent margins. The purpose of the Audio cable Channel profile really is just to transfer large files as quickly as possible.
 

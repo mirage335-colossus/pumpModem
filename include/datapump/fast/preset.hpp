@@ -77,6 +77,8 @@ std::optional<Profile> spread_acoustic_ofdm_profile(Channel,double,const Channel
 // An explicit wire edit outside the supported short SSB geometries selects the
 // ordinary capacity frame. Matching edits retain the current frame size.
 Profile normalize_ssb_frame_size(Profile profile) noexcept;
+// Reserve a fourth long-group repair for the dense 22-bit cable waveform.
+Profile normalize_dense_cable_burst(Profile profile);
 
 struct SymbolRateOption {std::string id,label;};
 std::vector<SymbolRateOption> symbol_rate_options(const Profile& profile);

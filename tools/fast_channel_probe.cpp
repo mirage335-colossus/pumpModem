@@ -62,7 +62,7 @@ namespace fft=datapump::modem::detail::search_fft;
 constexpr auto source_quota = 1ULL << 20;
 constexpr unsigned standard_fixture_bytes = 512 * 1024, gap_fixture_bytes = 2 * 1024 * 1024;
 constexpr unsigned extended_fixture_bytes = 5 * 1024 * 1024;
-constexpr unsigned long_cable_fixture_bytes = 30 * 1024 * 1024;
+constexpr unsigned long_cable_fixture_bytes = 50'000'000;
 constexpr auto decoder_quota = 256ULL * 1024 * 1024;
 constexpr auto large_estimate_bytes = 50'000'000ULL;
 constexpr std::string_view filename = "fast-test.bin";
@@ -322,7 +322,7 @@ void usage() {
         "                                     IDs: manual, Tested SNR number, generous-baseline,\n"
         "                                     generous:50/40/20/10/0/-10/-20/-30\n"
         "  [--wire-frequency-loss]          In offline wire Generous tests, erase the reserved contiguous OFDM bins\n"
-        "                                     Wire Expected supports 30 MiB and 1800 audio/2100 wall seconds\n"
+        "                                     Wire Expected supports 50 MB and 1800 audio/2100 wall seconds\n"
         "  [--ssb-expected ID]               Resolve an IC-7100 SSB GUI Expected choice, default spread ft8-disturbed\n"
         "                                     IDs: manual, Tested SNR number, generous-baseline,\n"
         "                                     generous:60/50/40/30/20/10/0/-10/-20/-30\n"

@@ -59,6 +59,8 @@ set(_aliases
   "fast_wire_generous_bulk_44100=fast_channel_probe"
   "fast_wire_generous_dense_44100=fast_channel_probe"
   "fast_wire_dense_marker_equalization=test_fast_modem"
+  "fast_wire_dense_dropout_recovery=test_fast_modem"
+  "fast_wire_dense_terminal_fallback=test_fast_modem"
   "fast_wire_generous_low_snr=fast_channel_probe"
   "fast_ssb_narrow_ofdm_acquisition=fast_channel_probe"
   "fast_ssb_narrow_ofdm_clock_drift=fast_channel_probe"

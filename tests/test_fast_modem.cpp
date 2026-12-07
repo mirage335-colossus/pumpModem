@@ -322,9 +322,135 @@ void dense_wire_marker_equalization() {
     }
     receive_wire_fixture(profile,fixture,4093,false,false,32);
 }
-void wire_feedback_nonrepeating_opening() {
+void dense_cable_dropout_recovery() {
+    auto p=resolve_snr_preset(Channel::wire,default_expected_snr(Channel::wire)).profile;
+    p.constellation=4194304;
+    p.amplitude=.28;
+    constexpr std::size_t intervals=520;
+    const auto input=data(intervals);
+    auto clean=transmit(p,input,4093);
+    const auto data_sample=[&](std::size_t interval) {
+        return static_cast<std::size_t>((preamble_symbols(p)+pulse_tail_symbols(p)/2+
+            total_interval_symbols(p,interval))*p.sample_rate/p.symbol_rate);
+    };
+    std::mt19937 generator(31804);
+    const auto sigma=p.amplitude*std::sqrt(.25*p.sample_rate/occupied_bandwidth_hz(p)*1e-7);
+    std::normal_distribution<float> noise(0.F,static_cast<float>(sigma));
+    for(auto& value:clean)value+=noise(generator);
+
+    auto disturbed=clean;
+    // After a brief audio gap the arriving waveform has moved by 22.375 ms.
+    const auto insertion=data_sample(87);
+    constexpr std::size_t inserted_samples=1074;
+    disturbed.insert(disturbed.begin()+static_cast<std::ptrdiff_t>(insertion),inserted_samples,0.F);
+    // A separate sound corrupts pilots without changing the sample calendar.
+    const auto sound_start=data_sample(240)+inserted_samples;
+    constexpr auto tone_seconds=.17;
+    const auto sound_samples=static_cast<std::size_t>(tone_seconds*p.sample_rate);
+    for(std::size_t i=0;i<sound_samples;++i) {
+        const auto t=static_cast<double>(i)/p.sample_rate;
+        const auto envelope=std::pow(std::sin(std::numbers::pi*t/tone_seconds),2.);
+        disturbed[sound_start+i]+=static_cast<float>(envelope*(.14*std::sin(2*std::numbers::pi*527.*t)+
+                                                             .04*std::sin(2*std::numbers::pi*1054.*t)));
+    }
+
+    const auto bit_error_rate=[&](const Reception& result,std::size_t first,std::size_t end) {
+        require(result.output.size()==input.size(),"Dense cable changed timed DATA interval positions");
+        std::size_t errors=0;
+        for(auto index=first;index<end;++index)
+            for(std::size_t bit=0;bit<physical_interval_bits;++bit)
+                errors+=result.output[index][bit]!=input[index][bit];
+        return static_cast<double>(errors)/((end-first)*physical_interval_bits);
+    };
+    const auto control=receive(p,clean,4093,true);
+    const auto recovered=receive(p,disturbed,4093,true);
+    require(control.progress.acquired&&bit_error_rate(control,0,intervals)<.005,
+            "Clean dense cable control exceeded the bit-error bound");
+    require(recovered.progress.acquired&&recovered.erasures>0&&recovered.completion_tick&&
+            *recovered.completion_tick<=disturbed.size()+p.sample_rate/4,
+            "Dense cable lost the timed erasures or verified terminal");
+    const auto after_step=bit_error_rate(recovered,96,224);
+    const auto after_sound=bit_error_rate(recovered,384,intervals);
+    std::cout<<"Dense cable raw BER after sample step="<<after_step
+             <<" after additive sound="<<after_sound<<" erased_bits="<<recovered.erasures<<'\n';
+    require(after_step<.01&&after_sound<.01,
+            "A damaged pilot left stale equalizer or soft-decision state on clean DATA");
+
+    const auto analytic=transmit<std::complex<float>>(p,input,4093);
+    const auto phase_transition=data_sample(83);
+    const auto phase_step=std::polar(1.F,.24F);
+    std::vector<float> rotated(analytic.size());
+    for(std::size_t i=0;i<analytic.size();++i)
+        rotated[i]=(i<phase_transition?analytic[i]:analytic[i]*phase_step).real();
+    const auto phase_recovery=receive(p,rotated,4093,true);
+    require(phase_recovery.progress.acquired&&bit_error_rate(phase_recovery,96,128)<.005&&
+            bit_error_rate(phase_recovery,128,intervals)<.005,
+            "A coherent phase step contaminated the next DATA groups");
+
+    const auto check_gain_transition=[&](const Profile& profile,std::vector<float> scaled) {
+        const auto sample_of=[&](std::size_t interval) {
+            return static_cast<std::size_t>((preamble_symbols(profile)+pulse_tail_symbols(profile)/2+
+                total_interval_symbols(profile,interval))*profile.sample_rate/profile.symbol_rate);
+        };
+        const auto gain_start=sample_of(87);
+        const auto gain_end=sample_of(255);
+        // Briefly change scale inside the final addressed pilot of a group.
+        const auto pilot_half=static_cast<std::size_t>(std::lround(
+            detail::dense_cable_pilot_symbols*.5*profile.sample_rate/profile.symbol_rate));
+        const auto transient=sample_of(376)-pilot_half;
+        for(std::size_t i=gain_start;i<scaled.size();++i) {
+            const auto seconds=static_cast<double>(i-gain_start)/profile.sample_rate;
+            // Gain moves by about 1% on each step, with damped variation
+            // between consecutive pilots as in the captured cable run.
+            const auto scale=i<gain_end?1.009+.002*std::exp(-2.*seconds)*std::cos(24.*seconds):.989;
+            scaled[i]*=static_cast<float>(scale+(i>=transient&&i<transient+pilot_half?.04:0.));
+        }
+        const auto gain_recovery=receive(profile,scaled,4093,true);
+        const auto after_gain_rise=bit_error_rate(gain_recovery,96,245);
+        const auto after_gain_drop=bit_error_rate(gain_recovery,265,365);
+        const auto after_gain_transient=bit_error_rate(gain_recovery,385,intervals);
+        std::cout<<profile.constellation<<"-QAM raw BER after gain rise="<<after_gain_rise
+                 <<" after gain drop="<<after_gain_drop<<" after transient="<<after_gain_transient<<'\n';
+        require(gain_recovery.progress.acquired&&gain_recovery.completion_tick&&
+                after_gain_rise<.005&&after_gain_drop<.005&&after_gain_transient<.005,
+                "A changing cable gain hid clean DATA from the pilot servo");
+    };
+    check_gain_transition(p,std::move(clean));
+    const auto reference_snr=default_expected_snr(Channel::wire);
+    const auto tested=resolve_snr_preset(Channel::wire,reference_snr);
+    const auto baseline=resolve_generous_snr_preset(tested,reference_snr,0,{},OfdmPolicy::automatic,true);
+    for(const auto& lower_order:{tested.profile,baseline.profile}) {
+        auto pcm=transmit(lower_order,input,4093);
+        const auto rms=lower_order.amplitude*std::sqrt(.25*lower_order.sample_rate/
+            occupied_bandwidth_hz(lower_order)*1e-7);
+        std::normal_distribution<float> background(0.F,static_cast<float>(rms));
+        for(auto& value:pcm)value+=background(generator);
+        check_gain_transition(lower_order,std::move(pcm));
+    }
+}
+void dense_cable_noise_transition() {
+    auto p=resolve_generous_snr_preset(
+        resolve_snr_preset(Channel::wire,default_expected_snr(Channel::wire)),40.,0,{}).profile;
+    const auto input=data(224);
+    auto pcm=transmit(p,input,4093);
+    const auto transition=static_cast<std::size_t>((preamble_symbols(p)+pulse_tail_symbols(p)/2+
+        total_interval_symbols(p,48))*p.sample_rate/p.symbol_rate);
+    std::mt19937 generator(31804);
+    std::normal_distribution<float> noise;
+    const auto sigma=p.amplitude*std::sqrt(.25*p.sample_rate/occupied_bandwidth_hz(p));
+    const auto quiet=sigma*std::pow(10.,-70./20);
+    const auto noisy=sigma*std::pow(10.,-49./20);
+    for(std::size_t i=0;i<pcm.size();++i)
+        pcm[i]+=static_cast<float>(noise(generator)*(i<transition?quiet:noisy));
+
+    const auto result=receive(p,pcm,4093,true);
+    require(result.progress.acquired&&result.erasures==0&&result.output==input,
+            "Dense cable treated an in-margin increase in steady noise as missing DATA");
+}
+void wire_feedback_nonrepeating_opening(unsigned constellation=64,bool extended_line_blocks=false) {
     auto p=capacity_profile(Channel::wire);
-    p.constellation=64;
+    p.constellation=constellation;
+    p.extended_line_blocks=extended_line_blocks;
     p.symbol_rate=5000.;
     p.carrier_hz=6500.;
     p.rolloff=.10;
@@ -419,11 +545,17 @@ std::vector<float> offset_sample_clock(std::span<const float> input,std::uint32_
 }
 }
 
-void terminal_marker_controls(bool dense_wire=false) {
-    const auto p=dense_wire?resolve_snr_preset(Channel::wire,default_expected_snr(Channel::wire)).profile:
+enum class TerminalFixture { ssb,cable_tested,cable_high_order };
+void terminal_marker_controls(TerminalFixture selected=TerminalFixture::ssb) {
+    const bool dense_wire=selected!=TerminalFixture::ssb;
+    auto p=dense_wire?resolve_snr_preset(Channel::wire,default_expected_snr(Channel::wire)).profile:
         profile(Channel::ssb);
     if(dense_wire)require(!p.acoustic_ofdm&&p.constellation==1'048'576,
         "Tested cable must exercise dense single-carrier 1,048,576-QAM");
+    if(selected==TerminalFixture::cable_high_order) {
+        p.constellation=4194304;
+        p.amplitude=.28;
+    }
     const auto input=data(dense_wire?32:1);
     const auto complete_wave=transmit(p,input,257);
     const auto terminal_start=static_cast<std::size_t>(std::floor(
@@ -486,6 +618,11 @@ void terminal_marker_controls(bool dense_wire=false) {
     const auto degraded=occupied.physical_completion_input_tick();
     require(degraded&&*degraded==prefix.size()+ambiguous+remaining,
             "A clock-like tone pair prevented the mostly-unlocked 90-second limit");
+    if(selected==TerminalFixture::cable_high_order) {
+        std::cout<<"22-bit cable fallback seconds="<<double(partial+tail)/p.sample_rate
+                 <<" degraded seconds="<<double(ambiguous+remaining)/p.sample_rate<<'\n';
+        return;
+    }
 
     const WaveformSettings unrelated{std::nullopt,0x7126,{},
         std::array<std::uint8_t,16>{0xca,0xdd,0x31,0x8f}};
@@ -710,7 +847,7 @@ int main(int argc,char** argv) {try {
         return 0;
     }
     if(argc==2&&std::string_view(argv[1])=="--cable-tested-terminal") {
-        terminal_marker_controls(true);
+        terminal_marker_controls(TerminalFixture::cable_tested);
         return 0;
     }
     if(argc==2&&std::string_view(argv[1])=="--wire-impairments") {
@@ -721,8 +858,18 @@ int main(int argc,char** argv) {try {
         dense_wire_marker_equalization();
         return 0;
     }
+    if(argc==2&&std::string_view(argv[1])=="--dense-cable-dropout-recovery") {
+        dense_cable_dropout_recovery();
+        dense_cable_noise_transition();
+        wire_feedback_nonrepeating_opening(4096,true);
+        return 0;
+    }
+    if(argc==2&&std::string_view(argv[1])=="--dense-cable-terminal-fallback") {
+        terminal_marker_controls(TerminalFixture::cable_high_order);
+        return 0;
+    }
     terminal_marker_controls();
-    terminal_marker_controls(true);
+    terminal_marker_controls(TerminalFixture::cable_tested);
     acoustic_terminal_with_echo();
     short_forward_opening();
     // Independent numerical filter and wire mapping vectors, not a shared

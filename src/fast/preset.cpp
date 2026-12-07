@@ -2253,6 +2253,22 @@ Profile normalize_ssb_frame_size(Profile p) noexcept {
         p.ldpc_frame_bits=64800;
     return p;
 }
+Profile normalize_dense_cable_burst(Profile p) {
+    if(p.channel!=Channel::wire||p.burst_data_cycles!=detail::max_burst_data_cycles)
+        return p;
+    if(detail::uses_dense_cable_qam(p)&&p.constellation==4194304&&p.code_rate==CodeRate::eight_ninths&&
+       p.interleave_depth==16&&
+       detail::capacity_data_pilot_period(p)==detail::dense_cable_pilot_interval_count) {
+        // In addition to the interruption and marker recovery, a long 22-bit
+        // physical recording needed one more repair for separately lost DATA.
+        // The short-transfer policy still sends at most one repair row.
+        p.burst_parity_cycles=detail::max_burst_parity_cycles;
+    } else if(p.burst_parity_cycles==detail::max_burst_parity_cycles) {
+        // Removing the dense option restores the ordinary duration budget.
+        p=burst_protected_profile(std::move(p));
+    }
+    return p;
+}
 std::string symbol_rate_option_id(const Profile& p) {
     validate(p);
     if(p.modulation==ModulationFamily::fsk)return "fsk:"+number(p.symbol_rate);

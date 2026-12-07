@@ -2220,6 +2220,228 @@ independently lockable foreign signal kept the receiver pending for 93 s.
 [Terminal control](../local-evidence/fast-cable-wider/final65-repair-terminal.log) ·
 [Binary hashes](../local-evidence/fast-cable-wider/final65-native-binaries.sha256).
 
+## Fast Audio cable 300 kbit/s follow-up
+
+At 44.1 kHz, an ideal, level-matched 16-bit DAC and ADC pair with
+independent, white quantization error gives 95.96 dB over 18 kHz
+at full-scale-sine power. Twelve decibels of waveform headroom leave
+83.96 dB and a 502.05 kbit/s Gaussian capacity. Over the qualified
+17.45 kHz band the same assumptions give 84.10 dB and 487.49 kbit/s.
+These calculations assume linear analog stages, quantization as the
+only noise, and a uniform channel in the occupied band.
+[Converter quantization calculation](https://www.analog.com/media/en/training-seminars/tutorials/MT-001.pdf) ·
+[Reproducible cable bounds](../_appraisal/algorithms-fastModem/fast_cable_capacity_bound.py) ·
+[Computed bounds](../_appraisal/algorithms-fastModem/fast_cable_capacity_bound.tsv).
+
+The retained physical 48 kHz recording at 0.28 amplitude measured
+70.58 dB in the modem band from 203 established DATA spectral windows
+and 16 windows during the deliberate three-second transmit mute.
+Integrating the Gaussian expression over the measured signal and idle
+noise spectra gives 409.22 kbit/s. Changing the quiet analysis window
+and spectral smoothing gave 408.55–409.80 kbit/s. This reference counts
+ambient noise only. Receiver phase and timing errors, converter
+nonlinearity, and interruptions reduce achievable performance.
+[Capture-derived spectrum and capacity](../local-evidence/fast-cable-22-timeline/captured-capacity.tsv).
+
+The 44.1 kHz measured-response calculation uses a constant total
+transmit power, the measured tone amplitudes, and the measured idle
+spectral density. At 65 dB referenced to 350–17,800 Hz, it estimates
+377.57 kbit/s for the existing band, 383.28 for 350–18,100 Hz, and
+387.86 for 350–18,350 Hz. The average noise enhancement of ideal
+inversion rises from 0.09 to 0.19 and 0.34 dB. At 300–19,600 Hz it
+rises to 9.13 dB. An ideal Gaussian receiver can gain bandwidth from
+attenuated bins, while their inverse response may be expensive for a
+single-carrier finite equalizer. The idle density is extrapolated flat
+above the last measured 16.5 kHz band for this calculation.
+[Tone sweep and noise measurements](#fast-audio-cable-common-default-route-bandwidth).
+
+The old failed 22-bit physical capture has three independent sample-time
+steps of +1,074, +1,577 and +304 PCM samples. The deliberate three-second
+mute preserves its schedule. A separate 527/1055 Hz interference burst
+around 189.7 seconds preserves sample time too. A clean marker
+correlates at 0.9994 after the interference, while the previous
+receiver retains a normalized noise estimate of 0.011 and loses seven
+successive source rows. The captured PCM establishes the disturbances
+and their effect on the receiver. It does not identify their source.
+[Matched raw-PCM and marker timeline](../local-evidence/fast-cable-22-timeline/README.md).
+
+The receiver now verifies a complete addressed pilot through the
+pre-word equalizer. Candidate tap updates are discarded if that word
+has excessive residual error. The channel phase and noise estimate wait
+for usable pilots. A minimum acceptance allowance of one squared
+half-spacing in the selected constellation permits a sustained noise
+increase that the constellation can still resolve. On a deterministic
+4096-QAM control from 70 to 49 dB, a purely relative gate erased
+40 intervals. The constellation-aware gate recovered every interval.
+
+In the matched 306-second replay, independent pilot verification with
+residual gating reduced failed LDPC frames from 208 to 22. Across the
+retained 26 MB capture it reduced failures from 258 to 70. The recovered
+receiver still lost five source rows across the separate disturbances
+and the deliberate mute; the recorded waveform has only three repair
+rows in that group. An additional deterministic regression measures
+post-event raw bit error after a 1,074-sample step and a separate
+170 ms additive sound. It also verifies the same timed interval count
+and physical terminal.
+[Original replay](../local-evidence/fast-cable-recovery/trace306.json) ·
+[Frozen-pilot short replay](../local-evidence/fast-cable-recovery/reliable306.json) ·
+[26 MB replay](../local-evidence/fast-cable-recovery/canonical-full26.json).
+
+For 22-bit cable QAM the receiver can reanchor at the currently addressed
+pilot after a failed word. It fits five of the eight known positions and
+checks the remaining three separately. A missed full marker additionally
+requires the next addressed pilot to agree with the same displacement,
+gain and tracked frequency. The search is bounded to ±45 ms with at most
+two attempts per regular frame-marker region. It preserves the nonce and
+interval positions. Earlier decisions stay fixed and ambiguous positions
+are erasures. A fitted common phase jump with an otherwise clean word
+updates phase while preserving the equalizer and noise scale.
+
+On the retained 26 MB physical recording, the integrated receiver recovered
+the third timing step, about 304 samples, after a frame marker fell within
+the dropout. It recovered all 26,000,000 bytes at 297.53 kbit/s in captured
+time, with authentication and a verified terminal. All three repair rows
+were used and 48 of 3,696 inner frames failed. The second observed timing
+step recovered about 53 ms after recorded energy resumed. Three simulated
+replacements, a mute, broadband noise and a wrong-address valid waveform,
+produced zero accepted reanchors while retaining timed positions through
+the real terminal.
+[Matching replay result](../local-evidence/fast-cable-300-qualification/final-replay26.json) ·
+[Recovery and negative control traces](../local-evidence/fast-cable-recovery/earlier-two26.log).
+
+A separate 0.24-radian phase-step fixture distinguished a clean phase jump
+from an unreliable channel fit. Keeping the held filter and tracked
+frequency while accepting the new phase reduced post-step raw BER over
+32 intervals from 21.34% with residual gating alone to 0.00153%. The
+native test also covers the 4096-QAM decision-feedback crossover. That
+receiver uses its own equalizer path.
+
+A separate live 50 MB run used 22-bit QAM at rate 8/9, four outer repair
+rows, and the 17.45 kHz band on System default at 48 kHz. The 22 min 8 s
+captured signal reached the physical terminal. The file failed verification
+with 272 of 7,120 failed LDPC frames. The capture has the planned
+three-second mute and six additional near-silences of 18–62 ms, followed
+by persistent sample-time steps of 45–3,072 samples. There was no reported
+capture FIFO discontinuity or PCM clipping, and the measured in-band
+signal-to-idle-noise ratio was 70.67 dB. Replay with the faster timing
+recovery reduced the failed frame count to 224. Of those, 160 failed
+before the first near-silence, across ten consecutive source rows.
+At the first failing pilot, the independently fitted amplitude rose
+1.06% with a matching phase. Fitting the common amplitude reduced its
+squared prediction error from 0.000112 to 0.000000432. The phase-only
+tracking overestimated error and held the stale gain through later words.
+[Live result](../local-evidence/fast-cable-300-qualification/highrate-48000-50mb.json) ·
+[Matched timing replay](../local-evidence/fast-cable-300-qualification/integrated-replay50.json) ·
+[Independent gain and sample-time analysis](../local-evidence/fast-cable-22-timeline/README-50.md).
+
+Verified frame markers and DATA pilots now admit a common gain correction
+when the two halves support the same response. An independently accepted
+pilot interpolates gain over the staged DATA. An abrupt transition may
+still erase that DATA while updating the scale for subsequent words. The
+candidate applied to the first 80 seconds of the live capture reduced
+failures from 160 to 32 of 320 with frame gain alone, to 16 with added
+pilot gain correction, and to zero with pilot interpolation. The noise
+transition, gain change and recovery tests exercise the Tested 20-bit,
+Baseline Generous 16-bit, and manual dense 22-bit cable waveforms.
+An earlier, faster synthetic ramp superimposed 0.4% gain oscillation
+at 36 radians/s on the first 0.8% step, with a 0.5-second decay time.
+The 22-bit receiver recorded 13.6% raw bit errors in the early scoring
+interval of that fixture. The capture-calibrated fixture uses 0.2%
+at 24 radians/s, with the same decay time and a 0.9% first step.
+Its passed assertion retains the original 0.5% raw bit error limit.
+On the complete 50 MB recording, the final receiver recovered all
+50,000,000 source bytes, including all four repairable source rows, at
+301.25 kbit/s in captured time. It verified the source and the terminal.
+Only 64 of 7,120 inner frames failed, versus 224 with timing recovery
+alone. Replay charged 0.256 receiver seconds per recorded second in
+this concurrent local test. The original hardware run had incomplete
+delivery with the earlier receiver.
+[Exact matched 50 MB replay](../local-evidence/fast-cable-300-qualification/final-replay50.json).
+
+A fresh live 50 MB transfer on System default at 48 kHz, Left mono,
+used the final 22-bit recovery paths, four repair rows, and a new source
+and waveform epoch. The deliberate three-second mute was applied in full
+at 400 seconds. The receiver accepted the physical terminal after
+1,327.599 seconds of captured sample time, verified authentication, and
+returned all 50,000,000 bytes with the matching source hash. Live goodput
+was 301.30 kbit/s. The mute caused 32 of 7,120 inner frames to fail across
+two source rows, both repaired. Peak capture backlog was 156,176 of
+816,000 samples, with no reported FIFO discontinuity or clipped samples.
+Receiver processing took 0.245 seconds per observed second. The mute's
+idle spectrum gave 70.61 dB over 17.45 kHz and a 409.51 kbit/s ambient-noise
+capacity estimate. The measured goodput is 73.6% of that reference. The
+full probe, including source preparation and final checks, took 1,351.192
+seconds. The probe receipt and binary hashes identify the tested receiver.
+[Fresh live result](../local-evidence/fast-cable-300-qualification/final-live50.json) ·
+[Fresh spectrum calculation](../local-evidence/fast-cable-300-qualification/final-live50-capacity.tsv) ·
+[Live probe binary hashes](../local-evidence/fast-cable-300-qualification/final.sha256).
+
+Explicit dense 22-bit selection now resolves the same four-repair profile
+in the normal CLI and GUI settings. At 25,000,000 encoded bytes the stock
+CLI still uses a single repair. Adding one encoded byte switches the
+estimated schedule from 113,960 to 115,514 intervals, three more repair
+rows of 518 intervals each. The explicit configuration's profile SHA-256
+matches both physical 50 MB receipts. The shipped Tested and Generous
+identities passed the same configuration check. The final 7 affected
+entry-point tests passed after the 23 focused receiver and integration
+tests. Native simulation recovered exact authenticated data and the
+physical terminal on all ten selectable cable settings, including Manual.
+The −30 dB choice is below the supported acquisition floor.
+[CLI boundary](../local-evidence/fast-cable-300-qualification/four-repair-cli.jsonl) ·
+[Profile identity](../local-evidence/fast-cable-300-qualification/four-repair-profile.sha256) ·
+[Final entry-point tests](../local-evidence/fast-cable-300-qualification/entrypoint-final-ctest.log) ·
+[Final application binary hashes](../local-evidence/fast-cable-300-qualification/entrypoint-final.sha256) ·
+[Expected matrix](../local-evidence/fast-cable-300-qualification/integrated-expected/expected-matrix.tsv).
+
+The first 50 MB PCM and the failed 44.1 kHz PCM remain available for
+matched receiver comparisons on the distinct gain, timing and bootstrap
+failures. Retire them after compact replay fixtures cover those cases.
+The fresh live recording is represented by its receipt and measured
+spectrum.
+
+The 18.10 kHz candidate at 22 bits and rate 6/7 projects 301.49 kbit/s
+at 50 MB. A 41-tap equalizer, phase evidence from existing masked DATA
+fill, and initial calibration against the held first DATA marker jointly
+passed 256 KiB at 70 dB with both clock-offset signs and the more restrictive
+modeled shoulder. A new seed and epoch failed the nonce at the same
+nominal SNR. Refining timing on the independently verified opening could
+recover the nonce in the same case. All 32 inner codewords still failed.
+A live 1 MiB cable transfer through System default at 44.1 kHz used the
+18.10 kHz, 41-tap candidate with masked fill and first-marker calibration.
+The receiver reached the terminal but failed 14 of 176 inner frames
+and did not recover an authenticated file. Removing both the masked-fill
+phase cue and its phase-uncertainty model reduced the same recording to
+one failed bootstrap codeword. All 160 later codewords passed. The
+matched pilot observations showed gain variation around 0.02% RMS,
+while the 50 MB capture had a distinct 1.06% gain step.
+A 31- or 41-tap equalizer reduced the separate 44.1 kHz physical replay
+from 31 to 16 of 176 failures at 17.45 kHz and rate 8/9. Residual scale,
+early equalizer adjustment, or doubling fractional interpolation support
+did not recover that file. These comparisons distinguish margin at the
+common band edge from interruption recovery.
+[44.1 kHz physical result](../local-evidence/fast-cable-300-qualification/wide-44100-1048576.json) ·
+[44.1 kHz receiver likelihood comparison](../local-evidence/fast-cable-intragroup/README.md) ·
+[22-bit native variants](../local-evidence/fast-cable-stronger-code/) ·
+[Intra-group and first-marker comparisons](../local-evidence/fast-cable-intragroup/).
+
+The cable-only APSK screen kept uniformly distributed ciphertext labels
+and a fixed bijective mapping. At equal power, a structured ring geometry
+increased the modeled 22-bit bit-metric rate from 20.095 to 20.408 bits
+per symbol. In one matched 70 dB 44.1 kHz model, it reduced failed LDPC
+frames from 25 of 32 to one. Fresh 256 KiB and wider-band holdouts at the
+target rate remained incomplete. The constellation remains a research
+candidate.
+[APSK methods, numerical results, and live limitations](../_appraisal/algorithms-fastModem/fast_cable_apsk_bit_metric.md).
+
+At the 40 dB design noise, expanding to 18.10 kHz passed the short
+measured-route checks. Conservative 256 KiB holdouts lost 13 and 29
+of 64 LDPC frames across the two clock signs. At 50 dB, 17.80 kHz and
+31 taps passed the initial 8 KiB test, while matching longer holdouts
+lost 16 and three of 64 frames. The shared-route results support keeping
+the qualified 17.45 kHz Generous band.
+[40 dB width comparison](../local-evidence/fast-cable-stronger-code/g40-width-holdouts.jsonl) ·
+[50 dB width comparison](../local-evidence/fast-cable-stronger-code/g50-17p8k-31-holdouts.jsonl).
+
 ## Fast Audio Cable 40 dB bulk throughput
 
 At the same 40 dB Expected declaration, the encrypted 50 MB estimate

@@ -140,6 +140,16 @@ The correct way to improve the implementation is to only tweak the implementatio
 
 
 
+### Audio cable Specilizations
+
+Improvements made to the Audio cable Channel profile may emphasize extreme fine tuning for very high bit rate. Such specializations may have such marginal benefits that these should not be backported to other Channel profiles, as the resulting software maintenance development could introduce more bugs, for negligible gains.
+
+In particular, a non-QAM, non-FSK, arbitrary APSK constellation may be used to tweak around the finer difficulties with consumer audio DAC and ADC hardware, etc. QAM is much more proven, with a strong known theoretical basis for communications through diffuse spread, and the benefit of a more tightly optimized is usually a negligible (~1.56dB) throughput advantage, whereas other Channel profiles emphasize reliability, accepting modest throughput tradeoffs to get that reliability.
+
+Explicitly, it is not appropriate to add this arbitrary Audio cable specialized APSK constellation as a dropdown option for other Channel profiles, etc, without extensive research and testing to definitely prove and demonstrate worthwhile benefit.
+
+
+
 ### Speakers / microphone and Speakers / microphone (short)
 
 - Nominal frequency bandwidth should 500 Hz to 18 kHz .

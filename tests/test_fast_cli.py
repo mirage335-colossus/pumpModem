@@ -92,6 +92,21 @@ class FastCLI(unittest.TestCase):
         self.assertEqual(info["estimated_samples"], samples)
         self.assertAlmostEqual(info["estimated_source_bps"], 8 * 50_000_000 * 48_000 / samples)
 
+    def test_dense_cable_long_burst_reserve(self):
+        tested = ("--profile", "wire", "--expected-snr", "65")
+        dense = (*tested, "--qam", "4194304", "--amplitude", ".28")
+        default = json.loads(self.run_pump("fast-info", *tested).stdout)
+        self.assertEqual(default["constellation"], 1048576)
+        self.assertEqual(default["burst_parity_cycles"], 3)
+        at_cutoff, above_cutoff = (
+            json.loads(self.run_pump("fast-info", *dense, "--estimate-bytes", size).stdout)
+            for size in (25_000_000, 25_000_001)
+        )
+        self.assertEqual(at_cutoff["burst_data_cycles"], 255)
+        self.assertEqual(at_cutoff["burst_parity_cycles"], 4)
+        self.assertEqual(above_cutoff["estimated_intervals"] - at_cutoff["estimated_intervals"],
+                         3 * at_cutoff["cycle_intervals"])
+
     def test_fsk_catalog_cli_admission(self):
         modes = (
             ("4-31.25spacing_31.25rate-FSK", 4, 31.25),

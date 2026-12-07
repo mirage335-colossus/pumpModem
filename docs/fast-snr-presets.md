@@ -553,8 +553,17 @@ remain properties of the local route.
 
 For full-band dense single-carrier candidates, the receiver fits a bounded
 equalizer on the known opening and verifies it against independent symbols.
-DATA markers verify timing and phase. Equalized pilots update the channel
-estimate and soft-decision noise scale. The dense-cable selector requires
+DATA markers verify timing and phase. The ordinary dense-cable DATA pilots
+are scored through the equalizer held at the start of each word. Usable words
+update the channel and soft-decision scale. The receiver retains that state
+through a poor word and handles a separately verified common phase step
+without treating it as a frequency change.
+Verified markers and pilot words also track common gain. Two independently
+checked halves must agree before the receiver changes the scale. For a
+usable pilot the gain correction is interpolated over the preceding DATA
+group. A poor word still erases that group, even when its gain evidence
+is strong enough to reset the scale for the next group.
+The dense-cable selector requires
 1.2 dB of headroom above its flat finite-code estimate, based on decoded
 and failed shared-response holdouts. The 40 dB choice uses 4096-QAM at
 rate 8/9, and 50 dB uses 65,536-QAM at rate 5/6. Both use the same design
@@ -566,6 +575,20 @@ distortion out of the high-order timing correction and retains the address
 and held marker proof used to admit it. The held equalized opening marker
 also anchors phase before the protected nonce.
 [High-density cable validation](validation.md#fast-audio-cable-high-order-tested-waveform).
+For 22-bit QAM, a missed timing word can also start a bounded search for
+the current nonce-addressed pilot within 45 ms of its expected position.
+A missed frame marker requires independent support from the next scheduled
+pilot as well. Recovery keeps the original interval positions and emits
+uncertain DATA as erasures. [Dropout recovery validation](validation.md#fast-audio-cable-300-kbits-follow-up).
+Selecting the dense 22-bit cable configuration with rate-8/9 LDPC and
+16-block interleaving reserves four repair rows in each long group of
+255 source rows. At or below 25,000,000 encoded bytes, the existing short
+schedule still sends zero or one repair row. The maximum repair count
+is part of the addressed waveform identity at every transfer length.
+Both endpoints need the matching program version and profile settings.
+The high-rate cable trial used `--profile wire --expected-snr 65 --qam 4194304 --amplitude .28`
+on the fixed 350–17,800 Hz channel. These options select the four-row
+configuration in the CLI.
 On the dense schedule, eight independently addressed pilot symbols check four
 DATA intervals at a time, and a short frame marker arrives every 64 intervals.
 This leaves less than 0.69 seconds between frame markers at either rate and

@@ -155,6 +155,12 @@ void policy_spread_recovery() {
     check_auto_snr(retained_policy.field(F::fast_expected_snr),"65","17.45");
     check(retained_policy.field(F::fast_ofdm).selected=="auto"&&retained_policy.enabled(C::fast_transmit),
         "Returning to OFDM Auto did not recover the cable draft");
+    retained_policy.select(F::fast_constellation,"4194304");
+    check(retained_policy.field(F::fast_detail).text.find("255 source cycles + 4 parity cycles")!=std::string::npos,
+        "Explicit dense 22-bit cable did not expose its long burst reserve");
+    retained_policy.select(F::fast_constellation,"1048576");
+    check(retained_policy.field(F::fast_detail).text.find("255 source cycles + 3 parity cycles")!=std::string::npos,
+        "Changing back to 20-bit cable did not restore its ordinary burst reserve");
     retained_policy.close();
 }
 void manual_qam_ofdm_policy() {

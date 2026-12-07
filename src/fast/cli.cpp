@@ -231,6 +231,7 @@ Settings settings(const Args& a,bool load_key,bool transmitting=false) {
         s.mono?audio::ChannelMode::left_mono:audio::ChannelMode::stereo;
     auto quota=a.integer("quota-mb",256);if(!quota||quota>256)throw Error("Fast quota must be 1..256 MiB");s.quota_bytes=quota*1024*1024;
     s.profile=normalize_ssb_frame_size(std::move(s.profile));
+    if(a.has("qam"))s.profile=normalize_dense_cable_burst(std::move(s.profile));
     s.profile.ofdm_interleaved=s.profile.ofdm_interleaved&&supports_ofdm_interleaving(s.profile);
     s.profile.ofdm_long_delay=s.profile.ofdm_long_delay&&supports_ofdm_long_delay(s.profile);
     s.profile.extended_training|=extended_training;

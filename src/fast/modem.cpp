@@ -35,6 +35,7 @@ std::size_t marker_size(const Profile& p,std::size_t index) { return index%p.mar
 constexpr std::size_t maximum_coherent_training_symbols=2048;
 constexpr std::size_t compact_carrier_lag=32;
 constexpr double dense_cable_reanchor_seconds=.20;
+constexpr double dense_cable_pilot_excess_variance=16.;
 std::size_t coherent_training_symbols(const Profile& p) {
     if(detail::uses_slowest_compact_qam(p))return detail::slowest_compact_qam_training_symbols;
     return p.symbol_rate==detail::slow_compact_qam_baud&&detail::supports_slow_compact_qam(p)?
@@ -625,6 +626,8 @@ struct Receiver::Impl {
     bool eof=false,locked=false,marker_good=false,marker_present=false;
     bool terminal_boundary_checked=false,data_anchor_initialized=false;
     std::optional<double> frame_reanchor_ready;
+    std::optional<double> pilot_reanchor_ready;
+    unsigned pilot_reanchor_attempts=0;
     detail::CompletionWatch completion;
     using Lock = detail::CompletionWatch::Lock;
     struct ActivityObservation {
@@ -827,6 +830,7 @@ struct Receiver::Impl {
         }
     };
     std::optional<ActivityObservation> activity;
+    std::array<Complex,equalizer_size> pilot_equalizer_start{};
     bool capacity_pilot_present=true,capacity_interval_present=false,compact_pilot_recovery=false;
     double next_time=0,clock_period=0,phase=0,frequency=0,gain=1;
     double next_input_time=0;
@@ -838,6 +842,8 @@ struct Receiver::Impl {
     std::size_t pending_absent_intervals=0;
     Complex pilot_correlation=0;
     double pilot_energy=0,pilot_error=0,group_phase_anchor=0;
+    Complex pilot_prefix_projection{};
+    double pilot_prefix_energy=0;
     unsigned pilot_disagreements=0;
     struct Correlation { double quality=0; Complex gain=0; double energy=0; double center=0; };
     Impl(Profile p,IntervalSink target,SymbolObserver observe,SymbolObserver observe_input,SymbolObserver observe_preamble,
@@ -1667,6 +1673,34 @@ struct Receiver::Impl {
         }
         return {std::norm(correlation)/(energy*reference_energy+1e-30),std::arg(correlation)};
     }
+    void track_cable_marker_gain(double boundary) {
+        // The marker was already verified using the raw prefix and suffix.
+        // Here the equalized tail provides an amplitude estimate. Fit its
+        // first half and check the prediction on the other half, so ISI or
+        // a changing channel cannot be mistaken for simple gain variation.
+        struct Projection {
+            Complex cross{};
+            double reference=0,observed=0;
+        };
+        std::array<Projection,2> halves{};
+        for(std::size_t k=frame_fit_symbols;k<sync_symbols;++k) {
+            const auto age=static_cast<double>(sync_symbols-1-k);
+            std::array<Complex,21> input{};
+            const auto value=equalized(boundary-age*clock_period,input)*std::polar(1.,frequency*age);
+            const auto expected=marker_point(k);
+            auto& half=halves[k>=(frame_fit_symbols+sync_symbols)/2];
+            half.cross+=value*std::conj(expected);
+            half.reference+=std::norm(expected);
+            half.observed+=std::norm(value);
+        }
+        const auto& fit=halves[0];
+        const auto& hold=halves[1];
+        const auto model=fit.cross/fit.reference;
+        const auto error=hold.observed/hold.reference+std::norm(model)-
+            2.*std::real(std::conj(model)*hold.cross)/hold.reference;
+        const auto factor=std::abs(fit.cross+hold.cross)/(fit.reference+hold.reference);
+        if(error<5e-6&&factor>.95&&factor<1.05)gain*=factor;
+    }
     void accept_marker_impl(double end,bool initial,std::optional<double> reanchor) {
         if(local_tracking){accept_local_marker(end,initial);return;}
         if(wire_feedback){accept_wire_marker(end);return;}
@@ -1813,6 +1847,8 @@ struct Receiver::Impl {
                 }
             }
             fit_capacity_equalizer(fitted,dense_cable&&known_training);
+            if(dense_cable&&transfer_waveform&&!initial)
+                track_cable_marker_gain(fitted);
             if(refine_cable_marker&&known_training) {
                 // The opening fit excludes the marker's held suffix. Use
                 // that suffix after equalization to anchor phase before
@@ -2110,9 +2146,9 @@ struct Receiver::Impl {
             equalizer[k]+=mu*(target-actual)*std::conj(input[k])/power;
     }
     void demap_capacity_group(std::size_t start,std::size_t available,double correction,
-                              std::size_t pilot_count,std::size_t group_offset=0) {
+                              std::size_t pilot_count,std::size_t group_offset=0,double gain_ratio=1.) {
         // Keep only one bounded group. The independent timing word gives
-        // the endpoint for residual phase interpolation across its DATA.
+        // the endpoint for residual phase and gain interpolation across DATA.
         std::array<double,22> metrics{};
         auto evm=state.evm;
         const auto& point_observer=!transfer_waveform&&preamble_observer?preamble_observer:observer;
@@ -2121,7 +2157,8 @@ struct Receiver::Impl {
             const auto index=group_offset+symbol_index;
             const auto fraction=(static_cast<double>(index)+pilot_count*.5+1)/(count+pilot_count);
             const auto residual=group_phase_anchor*(1-fraction)+correction*fraction;
-            const auto value=capacity_group[index]*std::polar(1.,-residual);
+            auto value=capacity_group[index]*std::polar(1.,-residual);
+            if(gain_ratio!=1.)value/=1.+fraction*(gain_ratio-1.);
             const auto closest=square_qam_soft_demodulate(config.constellation,value,std::span<double>(metrics).first(bps));
             if(point_observer)try{point_observer(static_cast<std::complex<float>>(value));}catch(...){}
             const auto offset=(start+symbol_index)*bps;
@@ -2138,7 +2175,7 @@ struct Receiver::Impl {
         state.evm=std::sqrt(variance);
     }
     void complete_capacity_intervals(std::size_t ordinal_after_group,bool present,bool demapped,
-                                     double correction,std::size_t pilot_count) {
+                                     double correction,std::size_t pilot_count,double gain_ratio=1.) {
         // Commit the staged intervals in their original order only after
         // the following timing word independently confirms presence.
         const auto intervals=capacity_group_size/schedule.data_symbols;
@@ -2147,7 +2184,7 @@ struct Receiver::Impl {
             for(std::size_t interval=0;interval<intervals;++interval) {
                 soft.fill(0);
                 if(demapped)demap_capacity_group(0,schedule.data_symbols,correction,pilot_count,
-                                                 interval*schedule.data_symbols);
+                                                 interval*schedule.data_symbols,gain_ratio);
                 if(std::none_of(soft.begin(),soft.end(),[](float f){return f!=0;}))++state.erased_intervals;
                 unmask_data(detail::WaveformDomain::data,physical_interval_bits,ordinal_after_group-intervals+interval);
                 sink(soft);++state.intervals;
@@ -2284,15 +2321,32 @@ struct Receiver::Impl {
             if(index+1==pilot_count&&!complete_local_group(start,available))return;
         } else {
             const auto index=within-available;
+            const bool protect_cable_pilot=transfer_waveform&&!wire_feedback&&detail::uses_dense_cable_qam(config);
             if(index==0) {
+                if(protect_cable_pilot)pilot_equalizer_start=equalizer;
                 pilot_correlation=0;pilot_energy=0;pilot_error=0;pilot_disagreements=0;
                 wire_pilot_prediction={};
+                pilot_prefix_projection={};pilot_prefix_energy=0;
             }
             const auto expected=pilot_word[index];
-            pilot_correlation+=value*std::conj(expected);pilot_energy+=std::norm(value);
-            pilot_error+=std::norm(value-expected);
-            pilot_disagreements+=(value.real()>0)!=(expected.real()>0);
-            pilot_disagreements+=(value.imag()>0)!=(expected.imag()>0);
+            auto observed=value;
+            if(protect_cable_pilot) {
+                // Candidate tap updates must not validate their own pilot.
+                // Read the whole addressed word through the same trusted
+                // equalizer that was used to observe the adjacent DATA.
+                Complex fixed{};
+                for(std::size_t tap=0;tap<equalizer_size;++tap)
+                    fixed+=pilot_equalizer_start[tap]*input[tap];
+                observed=fixed*std::polar(1.,-phase);
+            }
+            pilot_correlation+=observed*std::conj(expected);pilot_energy+=std::norm(observed);
+            if(protect_cable_pilot&&index<pilot_count/2) {
+                pilot_prefix_projection+=observed*std::conj(expected);
+                pilot_prefix_energy+=std::norm(expected);
+            }
+            pilot_error+=std::norm(observed-expected);
+            pilot_disagreements+=(observed.real()>0)!=(expected.real()>0);
+            pilot_disagreements+=(observed.imag()>0)!=(expected.imag()>0);
             if(wire_feedback)wire_pilot_prediction.add(wire_observed,expected-wire_correction);
             adapt(expected,true);
             if(index+1==pilot_count) {
@@ -2318,11 +2372,51 @@ struct Receiver::Impl {
                     if(activity)activity->verified=true;
                 }
                 capacity_pilot_present=capacity_group_present;
-                const auto demapped=pilot_error/expected_pilot_energy<=(compact_acoustic_framing(config)?.8:.3)&&!incoherent;
+                // The normal presence test permits residual errors far too
+                // large to train a stationary high-order cable equalizer.
+                // Keep the last usable fit through a dropout or added sound.
+                // The 12 dB observation allowance leaves room for the short
+                // pilot's noise estimate to fluctuate around its running mean.
+                // Half a square-QAM step in signal amplitude is the minimum
+                // allowance, so a previously quiet link can admit a genuine
+                // increase in noise that its constellation can still resolve.
+                const auto pilot_fit_limit=std::max(
+                    dense_cable_pilot_excess_variance*noise_variance,1.5/(config.constellation-1));
+                const bool reliable_pilot=!protect_cable_pilot||
+                    (capacity_group_present&&prediction_error<=pilot_fit_limit);
                 const auto pilot_correction=std::arg(pilot_correlation);
+                // A coherent jump changes phase at the current word. Its
+                // size and phase-independent fit justify holding the old
+                // channel, frequency and noise estimates across the step.
+                const bool phase_jump=protect_cable_pilot&&capacity_group_present&&
+                    prediction_error<=std::min(.02,4.*pilot_fit_limit)&&
+                    2.*(1.-std::cos(pilot_correction))>25.*pilot_fit_limit;
+                const bool demapped=reliable_pilot&&
+                    pilot_error/expected_pilot_energy<=(compact_acoustic_framing(config)?.8:.3)&&!incoherent;
+                double gain_ratio=1.;
+                auto channel_error=prediction_error;
+                if(protect_cable_pilot&&marker_good&&capacity_group_present) {
+                    const auto first=pilot_prefix_projection/pilot_prefix_energy;
+                    const auto second=(pilot_correlation-pilot_prefix_projection)/
+                        (expected_pilot_energy-pilot_prefix_energy);
+                    const auto adjusted_error=std::max(0.,pilot_energy/expected_pilot_energy-
+                        std::norm(pilot_correlation/expected_pilot_energy));
+                    const auto scale=std::abs(pilot_correlation)/expected_pilot_energy;
+                    const auto noise_limit=std::max(1.5/(config.constellation-1),4.*noise_variance);
+                    // Two halves must agree on the same complex gain. A
+                    // significant coherent scale change is a servo correction,
+                    // while a poor fit remains an erasure under the old gate.
+                    if(scale>.95&&scale<1.05&&std::norm(first-second)<noise_limit&&adjusted_error<noise_limit&&
+                       (scale-1.)*(scale-1.)>std::max(2.e-8,.3*adjusted_error)) {
+                        gain_ratio=scale;
+                        channel_error=adjusted_error;
+                    }
+                }
+                if(protect_cable_pilot&&(!demapped||phase_jump||gain_ratio!=1.))equalizer=pilot_equalizer_start;
                 const auto tracked_symbols=(grouped?capacity_group_size:available)+pilot_count;
                 if(grouped)complete_capacity_intervals(interval_index+1,capacity_group_present,demapped,
-                                                       pilot_correction,pilot_count);
+                                                       pilot_correction,pilot_count,gain_ratio);
+                gain*=gain_ratio;
                 if(!demapped) {
                     const auto begin=std::min(start*bps,soft.size()),end=std::min((start+available)*bps,soft.size());
                     // Coherent acoustic pilots can have substantial residual
@@ -2335,27 +2429,35 @@ struct Receiver::Impl {
                     // Only this group is erased; a later good pilot can resume
                     // demapping and tracking without waiting for a new marker.
                     group_phase_anchor=0;
-                    // A coherent phase jump is signal. Re-anchor common
-                    // phase for the next group once the current word verifies.
-                    if(marker_good&&capacity_group_present)phase+=std::arg(pilot_correlation);
+                    // A coherent phase or gain jump can spoil the current
+                    // group. Anchor the next group on the verified word.
+                    if(marker_good&&capacity_group_present&&(reliable_pilot||phase_jump||gain_ratio!=1.))
+                        phase+=pilot_correction;
                 } else if(marker_good) {
                     // Known pilots carry unambiguous carrier evidence.
-                    const auto correction=std::arg(pilot_correlation);
-                    if(!grouped)demap_capacity_group(start,available,correction,pilot_count);
+                    if(!grouped)demap_capacity_group(start,available,pilot_correction,pilot_count,0,gain_ratio);
                     observe_pilot_evm(std::max(0.,prediction_error),pilot_count);
                     if(capacity_group_present)observe_present_group(tracked_symbols);
-                    phase+=.8*correction;
-                    const auto frequency_bound=slow_wire?pi/compact_carrier_lag:.06;
-                    frequency=std::clamp(frequency+(compact_acoustic_framing(config)?.03:.15)*correction/
-                        static_cast<double>(tracked_symbols),-frequency_bound,frequency_bound);
-                    group_phase_anchor=.2*correction;
-                    if(wire_feedback)
-                        noise_variance=std::clamp(.8*noise_variance+.2*pilot_error/expected_pilot_energy,1e-9,.3);
-                    else if(detail::uses_dense_cable_qam(config))
-                        noise_variance=std::clamp(.95*noise_variance+.05*std::max(0.,prediction_error),1e-9,.3);
+                    if(phase_jump) {
+                        phase+=pilot_correction;
+                        group_phase_anchor=0.;
+                    } else {
+                        phase+=.8*pilot_correction;
+                        const auto frequency_bound=slow_wire?pi/compact_carrier_lag:.06;
+                        frequency=std::clamp(frequency+(compact_acoustic_framing(config)?.03:.15)*pilot_correction/
+                            static_cast<double>(tracked_symbols),-frequency_bound,frequency_bound);
+                        group_phase_anchor=.2*pilot_correction;
+                        if(wire_feedback)
+                            noise_variance=std::clamp(.8*noise_variance+.2*pilot_error/expected_pilot_energy,1e-9,.3);
+                        else if(detail::uses_dense_cable_qam(config))
+                            noise_variance=std::clamp(.95*noise_variance+.05*std::max(0.,channel_error),1e-9,.3);
+                    }
                 }
             }
         }
+        advance_symbol(protected_bits,grouped);
+    }
+    void advance_symbol(std::size_t protected_bits,bool grouped) {
         next_time+=clock_period;
         if(++position==schedule.interval_symbols(interval_index,protected_bits)) {
             if(!transfer_waveform) {
@@ -2379,6 +2481,152 @@ struct Receiver::Impl {
             // an independent coherence/presence and timing decision on it.
             if(marker_size(config,interval_index))prepare_frame();
         }
+    }
+
+    using CablePilotRotations=std::array<Complex,detail::dense_cable_pilot_symbols>;
+    std::pair<double,Complex> cable_pilot_fit(double end,std::size_t count,
+                                             const CablePilotRotations& rotation,bool fixed_equalizer) const {
+        Complex sum{};
+        double received_energy=0.,reference_energy=0.;
+        for(std::size_t index=0;index<count;++index) {
+            const auto age=static_cast<double>(detail::dense_cable_pilot_symbols-1-index);
+            const auto time=end-age*clock_period;
+            Complex measurement{};
+            if(fixed_equalizer) {
+                for(std::size_t tap=0;tap<equalizer_size;++tap) {
+                    const auto offset=(static_cast<double>(tap)-equalizer_size/2)*clock_period*.5;
+                    measurement+=pilot_equalizer_start[tap]*at(time+offset)/gain;
+                }
+            } else measurement=at_cubic(time)/gain;
+            measurement*=rotation[index];
+            sum+=measurement*std::conj(pilot_word[index]);
+            received_energy+=std::norm(measurement);
+            reference_energy+=std::norm(pilot_word[index]);
+        }
+        return {std::norm(sum)/(reference_energy*received_energy+1.e-30),sum/reference_energy};
+    }
+
+    enum class CablePilotReanchor { idle,pending,recovered };
+    CablePilotReanchor try_cable_pilot_reanchor() {
+        // One currently addressed short word after a previous word failed.
+        // The fitting prefix cannot verify itself. Keep any shift proposals
+        // inside 45 ms and attempt at most twice before the normal marker.
+        if(!transfer_waveform||(marker_good&&capacity_pilot_present)||!data_anchor_initialized||
+           pilot_reanchor_attempts>=2||!detail::uses_dense_cable_qam(config)||config.constellation!=4194304||
+           schedule.pilot_period()!=detail::dense_cable_pilot_interval_count||
+           position!=schedule.interval_symbols(interval_index)-1||
+           !schedule.pilot_count_for_interval(interval_index,physical_interval_bits))return CablePilotReanchor::idle;
+        constexpr std::size_t count=detail::dense_cable_pilot_symbols,fit_count=5;
+        const bool missed_frame=!marker_good;
+        const auto next_ordinal=interval_index+schedule.pilot_period();
+        if(missed_frame&&next_ordinal/config.marker_spacing_intervals!=interval_index/config.marker_spacing_intervals)
+            return CablePilotReanchor::idle;
+        const auto span=missed_frame?
+            schedule.total_interval_symbols(next_ordinal+1)-schedule.total_interval_symbols(interval_index+1):0;
+        const auto separation=span*clock_period;
+        const auto aperture=.045*processing_rate;
+        if(!pilot_reanchor_ready)pilot_reanchor_ready=next_time+separation+aperture+8*sps+18;
+        if(sample<=*pilot_reanchor_ready)return CablePilotReanchor::pending;
+        pilot_reanchor_ready.reset();++pilot_reanchor_attempts;
+        // A quiet aperture cannot provide a word. This test only skips work;
+        // successful source evidence still requires both addressed checks.
+        double local_energy=0.;
+        for(double time=next_time-aperture;time<=next_time+aperture;time+=4.*clock_period)
+            local_energy=std::max(local_energy,std::norm(at_cubic(time)));
+        if(local_energy<gain*gain*.1)return CablePilotReanchor::idle;
+
+        const auto coarse_step=.125*clock_period;
+        const auto bins=static_cast<int>(std::floor(aperture/coarse_step));
+        CablePilotRotations rotation;
+        for(std::size_t k=0;k<count;++k)
+            rotation[k]=std::polar(1.,frequency*static_cast<double>(count-1-k));
+        double score=.94,fitted=next_time;
+        bool found=false;
+        for(int i=-bins;i<=bins;++i) {
+            if((i+bins)%256==0&&coherent_stop.stop_requested())return CablePilotReanchor::pending;
+            if(std::abs(i)<=2)continue;
+            const auto time=next_time+i*coarse_step;
+            const auto [q,projection]=cable_pilot_fit(time,fit_count,rotation,false);
+            if(q>score&&std::abs(projection)>.8&&std::abs(projection)<1.2) {
+                score=q;fitted=time;found=true;
+            }
+        }
+        if(!found)return CablePilotReanchor::idle;
+
+        const auto refine=[&](double point,std::size_t used) {
+            auto step=coarse_step;
+            for(unsigned k=0;k<3;++k) {
+                const auto left=cable_pilot_fit(point-step,used,rotation,true).first;
+                const auto mid=cable_pilot_fit(point,used,rotation,true).first;
+                const auto right=cable_pilot_fit(point+step,used,rotation,true).first;
+                const auto curve=left+right-2.*mid;
+                if(curve<-1e-12)point+=step*std::clamp(.5*(left-right)/curve,-1.,1.);
+                else if(left>std::max(mid,right))point-=step;
+                else if(right>mid)point+=step;
+                step*=.25;
+            }
+            return point;
+        };
+
+        fitted=refine(fitted,fit_count);
+        const auto [fit_quality,prefix_gain]=cable_pilot_fit(fitted,fit_count,rotation,true);
+        double held_energy=0.,held_error=0.;
+        for(std::size_t index=fit_count;index<count;++index) {
+            const auto age=static_cast<double>(count-1-index);
+            Complex observed{};
+            for(std::size_t tap=0;tap<equalizer_size;++tap) {
+                const auto offset=(static_cast<double>(tap)-equalizer_size/2)*clock_period*.5;
+                observed+=pilot_equalizer_start[tap]*at(fitted-age*clock_period+offset)/gain;
+            }
+            observed*=rotation[index];
+            held_energy+=std::norm(pilot_word[index]);
+            held_error+=std::norm(observed-prefix_gain*pilot_word[index]);
+        }
+        if(fit_quality<.97||held_error>.012*held_energy||
+           std::abs(prefix_gain)<.85||std::abs(prefix_gain)>1.15)
+            return CablePilotReanchor::idle;
+
+        fitted=refine(fitted,count);
+        const auto [full_quality,pilot_gain]=cable_pilot_fit(fitted,count,rotation,true);
+        if(full_quality<.97||std::abs(fitted-next_time)>aperture)
+            return CablePilotReanchor::idle;
+
+        if(missed_frame) {
+            // A missed full marker needs more proof than one timing word.
+            // Check the immediately following address at the same proposed
+            // displacement and tracked phase. Neither timing nor phase is
+            // fitted again on those eight held symbols.
+            double second_error=0.;
+            const auto second_first=schedule.interval_symbols(next_ordinal)-count;
+            const auto predicted_gain=pilot_gain*std::polar(1.,frequency*span);
+            double second_energy=0.;
+            for(std::size_t index=0;index<count;++index) {
+                const auto known=reference(detail::WaveformDomain::timing,next_ordinal,second_first+index);
+                const auto age=static_cast<double>(count-1-index);
+                Complex observed{};
+                for(std::size_t tap=0;tap<equalizer_size;++tap) {
+                    const auto offset=(static_cast<double>(tap)-equalizer_size/2)*clock_period*.5;
+                    observed+=pilot_equalizer_start[tap]*at(fitted+separation-age*clock_period+offset)/gain;
+                }
+                observed*=rotation[index];
+                second_energy+=std::norm(known);
+                second_error+=std::norm(observed-predicted_gain*known);
+            }
+            second_error/=second_energy;
+            if(second_error>.001)return CablePilotReanchor::idle;
+        }
+        marker_good=true;
+        equalizer=pilot_equalizer_start;
+        phase=std::arg(pilot_gain);group_phase_anchor=0.;
+        next_time=fitted;
+        capacity_pilot_present=capacity_interval_present=true;
+        if(activity)activity->verified=true;
+        ++state.symbols;
+        // This group was observed before reanchoring. Emit its erasures at
+        // the original positions and let following groups advance normally.
+        complete_capacity_intervals(interval_index+1,true,false,0.,count);
+        advance_symbol(physical_interval_bits,true);
+        return CablePilotReanchor::recovered;
     }
     void process_baseband(Complex mixed) {
         raw[sample%raw.size()]=mixed;
@@ -2484,9 +2732,14 @@ struct Receiver::Impl {
                         reanchor=propose_frame_reanchor(end,aperture);
                     }
                 }
+                pilot_reanchor_attempts=0;
                 accept_marker(end,false,reanchor);
                 state.symbols+=sync_symbols;
-            } else process_symbol();
+            } else {
+                const auto outcome=try_cable_pilot_reanchor();
+                if(outcome==CablePilotReanchor::pending)break;
+                if(outcome==CablePilotReanchor::idle)process_symbol();
+            }
         }
         if(activity&&!state.physical_complete&&!coherent_stop.stop_requested()) {
             if(const auto lock=activity->observe(filtered_value,sample,clock_period)) {

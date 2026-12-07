@@ -552,6 +552,7 @@ struct Controller::Impl {
         candidate.terminator_marker=f(F::fast_terminator_marker).selected=="noise"?fast::EndpointMarker::noise:fast::EndpointMarker::symbols;
         candidate.preamble_marker=f(F::fast_preamble_marker).selected=="noise"?fast::EndpointMarker::noise:fast::EndpointMarker::symbols;
         candidate=fast::normalize_ssb_frame_size(std::move(candidate));
+        candidate=fast::normalize_dense_cable_burst(std::move(candidate));
         const auto assumptions=settings.receiver_assumptions.value_or(fast::ChannelAssumptions{});
         candidate.ofdm_interleaved=candidate.ofdm_interleaved&&fast::supports_ofdm_interleaving(candidate);
         candidate.ofdm_long_delay=candidate.ofdm_long_delay&&fast::supports_ofdm_long_delay(candidate);

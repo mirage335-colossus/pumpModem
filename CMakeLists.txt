@@ -377,7 +377,13 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
     PROPERTIES LABELS fast TIMEOUT 120)
   add_test(NAME fast_wire_dense_marker_equalization
     COMMAND test_fast_modem --dense-wire-marker-equalization)
+  add_test(NAME fast_wire_dense_dropout_recovery
+    COMMAND test_fast_modem --dense-cable-dropout-recovery)
+  add_test(NAME fast_wire_dense_terminal_fallback
+    COMMAND test_fast_modem --dense-cable-terminal-fallback)
   set_tests_properties(fast_wire_dense_marker_equalization PROPERTIES LABELS fast TIMEOUT 60)
+  set_tests_properties(fast_wire_dense_dropout_recovery fast_wire_dense_terminal_fallback
+    PROPERTIES LABELS fast TIMEOUT 120)
   add_test(NAME fast_wire_generous_low_snr COMMAND fast_channel_probe
     --wire-frequency-loss --channel wire --wire-expected generous:0 --spread none --encryption yes
     --text fox --base-oscillator crystal --shift-oscillator off --margin 1 --seed 12467
