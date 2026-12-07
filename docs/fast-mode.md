@@ -839,16 +839,24 @@ input settings. [Windows endpoint volume](https://learn.microsoft.com/en-us/wind
 The receiver measures signal energy, peaks and clipping before resampling.
 Mixer percentages describe the device's control position. The controller
 uses calibrated dB and PCM headroom. On a supported Exclusive capture,
-it first sets the ordinary input volume to its calibrated maximum on both
-channels if the arriving samples leave headroom. This gives weak signals
-full ordinary input sensitivity while the receiver searches. The separate
+it first measures the incoming PCM. It raises both channels toward the
+hardware maximum while keeping the projected peak within 60% of full scale.
+This leaves room for mixer rounding and gives weak signals
+high ordinary input sensitivity while the receiver searches. The separate
 Linux microphone boost follows the weak-input and overload rules below.
 Providers without a calibrated maximum can still move a heavily attenuated
 input toward nominal unity.
 
-After a stable, noise-like idle floor has been observed, the controller can
-back down toward a 26 dB allowance above the local ordinary gain at unity.
-It also compares clear idle PCM against approximate targets of −54 dBFS
+The controller can back down toward a 26 dB allowance above the local
+ordinary gain at unity after observing a stable idle floor. This includes
+very quiet broadband input with some spectral coloration when six of the
+last eight observations support the same level. After lowering idle gain,
+the receiver requires two successive structured observations more than 6 dB
+above the measured idle upper level to start raising gain again. An ADC
+noise floor after the gain stage can stay constant as gain falls, so this
+check uses the measured PCM level. Newly settled idle observations refresh
+that level even when the mixer stays on the same step. The controller also
+compares clearly noise-like idle PCM against approximate targets of −54 dBFS
 for cable and −34 dBFS for speakers and microphone, based on representative
 quiet measurements. These wideband RMS targets are estimates from specific
 devices and rooms. Weak-signal gain recovery also checks sample variation
@@ -879,9 +887,11 @@ QAM or APSK tracking yields fresh error measurements on verified signal,
 the receiver can try one adjacent hardware step. It bounds the step to
 0.75 dB, or 0.40 dB for dense cable waveforms whose amplitude tracking
 range is narrower. If the device has a coarser control, it holds that
-gain during the trial. The receiver waits for settling, compares multiple
-fresh EVM samples at comparable input levels, and reverses a trial when
-error rises, signal support is lost, or the improvement is too small.
+gain during the trial. The receiver waits for settling and compares fresh
+EVM observations whose supporting PCM has comparable RMS after compensating
+for the gain change. ADC peaks still determine clipping and headroom. The
+receiver reverses a trial when error rises, signal support is lost, or the
+improvement is too small.
 FSK uses the startup level and clipping controls.
 
 Dense cable reception can also refine gain during the existing preamble.
@@ -906,8 +916,9 @@ attainable level, including when the modem uses Left mono. A mono input with
 one hardware volume control uses that control. The capture session restores
 each channel's original setting on closure when it still owns the change.
 An external mixer edit on either channel takes precedence. Gain control runs
-outside PCM delivery and decoding. Loopback
-reports the first and last observed gain and the number of adjustments.
+outside PCM delivery and decoding. Loopback reports the first and last
+observed gain and the number of adjustments. When the listener resumes
+after a loopback, it measures the current input again under a new gain lease.
 The fixed-gain loopback SNR estimate requires stable input controls,
 including when startup aligns a split stereo pair.
 [Live loopback validation](validation.md#fast-exclusive-live-loopback-gain) ·
@@ -1495,8 +1506,9 @@ After acquired reception loses lock, Fast continues observing its fixed
 physical schedule. **45 consecutive seconds** without evidence of lockable
 activity end the reception. Plausible physical activity breaks this run
 regardless of whether its address can be read. A **rolling 90-second**
-window ends the reception when more than half the observed time is
-unconfirmed. Brief locks count toward that window without resetting it.
+window makes the fallback due when more than half the observed time is
+unconfirmed. A confirmed physical lock defers completion until the next
+unconfirmed aperture. Brief locks still count toward the window.
 A mostly locked 45-second span clears prior losses. Fast measures both
 limits on actual received samples.
 EOF, transport gaps, processing backlog, cancellation and quotas provide

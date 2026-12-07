@@ -10,6 +10,7 @@
 #include <cmath>
 #include <mutex>
 #include <numbers>
+#include <vector>
 
 namespace datapump::fast::detail {
 
@@ -31,11 +32,19 @@ class CaptureGainFeedback {
         double sum=0.,squares=0.,lag1=0.,lag2=0.;
         double reference_motion=0.,motion_at_48khz=0.;
     };
+    // Keep the moments of short, fixed PCM intervals. EVM can refer to an
+    // earlier interval than the monitor's newest ADC peak window.
+    static constexpr std::size_t rms_interval=64;
+    struct SignalEnergy {
+        double sum=0.,squares=0.;
+        std::size_t count=0;
+    };
 public:
     CaptureGainFeedback(std::weak_ptr<audio::CaptureGain> control,std::uint32_t rate,bool coherent,
                         double fine_limit_db=.75,std::optional<double> ambient_target_dbfs={})
         :control_(std::move(control)),rate_(rate),coherent_(coherent),fine_limit_db_(fine_limit_db),
-        policy_(false,ambient_target_dbfs) {}
+        policy_(false,ambient_target_dbfs),
+        signal_energy_(coherent?2ull*rate/rms_interval+2:0) {}
 
     void record_input(std::span<const float> samples,std::uint32_t hardware_rate=0) {
         CaptureGainObservation block;
@@ -87,8 +96,11 @@ public:
         if(count)queued_at_=Clock::now();
     }
 
-    void record_receiver(std::size_t count,const ModemProgress& dsp,const DecodeSnapshot& coding) {
+    void record_receiver(std::size_t count,const ModemProgress& dsp,const DecodeSnapshot& coding,
+                         std::span<const float> pcm={}) {
         std::lock_guard guard(mutex_);
+        const bool measure=coherent_&&!pcm.empty();
+        if(measure)record_signal_energy(pcm);
         processed_+=count;
         acquired_=acquired_||dsp.acquired;
         fitting_opening_=dsp.opening.stage!=OpeningStage::searching;
@@ -104,6 +116,8 @@ public:
                 dsp.last_present_signal->past_last};
             support_evm_=coherent_&&dsp.evm_revision!=evm_revision_&&std::isfinite(dsp.evm)&&dsp.evm>0.?
                 std::optional<double>{dsp.evm}:std::nullopt;
+            support_rms_=measure&&support_evm_?signal_rms(support_):std::nullopt;
+            if(measure&&!support_rms_)support_evm_.reset();
         }
         evm_revision_=dsp.evm_revision;
         erased_=dsp.erased_intervals;
@@ -117,24 +131,32 @@ public:
         try {
             const auto before=control->gain_db();
             if(!before||!std::isfinite(*before)) {released_=true;return {};}
-            const bool first=!initial_db_;
             if(!initial_db_)initial_db_=before;
             auto observation=take(control->attenuated_clip_level());
             if(!observation.acquired)observation.unity_db=control->capture_unity_gain_db();
+            std::optional<double> initial_target;
             std::optional<double> maximum;
-            if(first&&!observation.acquired&&!observation.fresh_signal&&!observation.fitting_opening&&
-               !observation.preamble_seconds_remaining) {
+            const bool opening=observation.acquired||observation.fresh_signal||observation.fitting_opening||
+                observation.preamble_seconds_remaining.has_value();
+            if(!startup_checked_&&(opening||observation.samples>=256)) {
+                startup_checked_=true;
                 if(const auto limit=control->capture_maximum_gain_db();
-                   limit&&std::isfinite(*limit)&&*limit>=*before) {
+                   !opening&&limit&&std::isfinite(*limit)&&*limit>=*before) {
+                    maximum=limit;
                     policy_.enable_high_start();
-                    // A stream may already be active. Give the existing
-                    // overload protection priority over the initial raise.
-                    if(observation.peak<.70&&!observation.clipped_samples)maximum=limit;
+                    // Project the measured peak to the proposed gain. Leave
+                    // about 1.5 dB below the near-rail threshold for mixer
+                    // rounding. Direct overload evidence takes precedence.
+                    if(observation.peak<.60&&!observation.clipped_samples) {
+                        const double safe=observation.peak>0.?
+                            *before+20.*std::log10(.60/observation.peak):*limit;
+                        initial_target=std::min(*limit,safe);
+                    }
                 }
             }
-            const auto target=maximum?maximum:policy_.observe(observation,*before);
+            const auto target=initial_target?initial_target:policy_.observe(observation,*before);
             if(target) {
-                const bool preamble=!maximum&&policy_.preamble_adjustment();
+                const bool preamble=!initial_target&&policy_.preamble_adjustment();
                 if(preamble) {
                     // Loading the mixer state can wait in a driver. Recheck
                     // the capture frontier just before attempting a write.
@@ -145,18 +167,18 @@ public:
                     }
                 }
                 auto after=std::optional<double>{};
-                if(maximum)after=control->set_gain_db(*target);
+                if(initial_target)after=control->set_gain_db(*target);
                 else if(policy_.reducing_clipping())after=control->reduce_overload_db(*target);
                 else if(policy_.fine_adjustment())
                     after=control->step_fine_gain_db(*target>*before?1:-1,preamble?.75:fine_limit_db_);
                 else if(const auto limit=policy_.acquisition_limit_db())after=control->raise_acquisition_gain_db(*target,*limit);
                 else after=control->set_gain_db(*target);
                 if(!after||!std::isfinite(*after)) {released_=true;return {};}
-                if(maximum)started_high_=*after>=*maximum-.01;
+                if(initial_target)started_high_=*after>=*maximum-.01;
                 else policy_.applied(*before,*after);
                 const bool changed=*after!=*before;
                 if(changed)++adjustments_;
-                if(changed||maximum) {
+                if(changed||initial_target) {
                     std::lock_guard guard(mutex_);
                     // Exclude queued or device-buffered pre-change observations.
                     // The initial write can align the other channel without
@@ -190,6 +212,42 @@ public:
     }
 
 private:
+    void record_signal_energy(std::span<const float> pcm) {
+        auto tick=processed_;
+        while(!pcm.empty()) {
+            const auto offset=static_cast<std::size_t>(tick%rms_interval);
+            auto& energy=signal_energy_[(tick/rms_interval)%signal_energy_.size()];
+            if(!offset)energy={};
+            const auto count=std::min(pcm.size(),rms_interval-offset);
+            for(float sample:pcm.first(count)) {
+                if(!std::isfinite(sample))continue;
+                const double value=sample;
+                energy.sum+=value;
+                energy.squares+=value*value;
+                ++energy.count;
+            }
+            tick+=count;
+            pcm=pcm.subspan(count);
+        }
+    }
+
+    std::optional<double> signal_rms(ReceivedSignalRange support) const {
+        const auto first=(support.first+rms_interval-1)/rms_interval;
+        const auto end=support.past_last/rms_interval;
+        if(end<=first||support.past_last>processed_||processed_/rms_interval-first>=signal_energy_.size())
+            return {};
+        SignalEnergy total;
+        for(auto i=first;i<end;++i) {
+            const auto& part=signal_energy_[i%signal_energy_.size()];
+            total.sum+=part.sum;
+            total.squares+=part.squares;
+            total.count+=part.count;
+        }
+        if(total.count<(support.past_last-support.first)/2)return {};
+        const auto variance=(total.squares-total.sum*total.sum/total.count)/total.count;
+        return variance>0.?std::optional{std::sqrt(variance)}:std::nullopt;
+    }
+
     // Call under mutex_. Charge the latest delivered PCM, delivery age and
     // the longest 500 ms capture buffer accepted by Exclusive WASAPI.
     std::optional<double> preamble_seconds_left(Clock::time_point now) const {
@@ -262,7 +320,10 @@ private:
             if(support_.past_last>reported_support_&&support_.first>=settle_until_&&
                support_.past_last+rate_>=processed_) {
                 value.fresh_signal=true;
-                if(support_.past_last+rate_/4>=processed_)value.evm=support_evm_;
+                if(support_.past_last+rate_/4>=processed_) {
+                    value.evm=support_evm_;
+                    value.quality_rms=support_rms_;
+                }
                 reported_support_=support_.past_last;
             }
         }
@@ -275,7 +336,7 @@ private:
     const std::uint32_t rate_;
     const bool coherent_;
     const double fine_limit_db_;
-    bool released_=false,started_high_=false;
+    bool released_=false,started_high_=false,startup_checked_=false;
     std::optional<double> initial_db_;
     std::uint64_t adjustments_=0;
     CaptureGainPolicy policy_;
@@ -292,7 +353,8 @@ private:
     std::uint64_t evm_revision_=0;
     std::uint64_t erased_=0,failed_=0,previous_erased_=0,previous_failed_=0;
     ReceivedSignalRange support_{0,0};
-    std::optional<double> support_evm_;
+    std::optional<double> support_evm_,support_rms_;
+    std::vector<SignalEnergy> signal_energy_;
 };
 
 } // namespace datapump::fast::detail

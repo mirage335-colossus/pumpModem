@@ -388,8 +388,8 @@ void validate_snr_admission(const Profile& p,double cn0_db_hz,const ChannelAssum
             const auto opening_axis=1.-.5*std::erfc(std::sqrt(.5*opening_esn0));
             if(opening_axis*opening_axis<.98)
                 throw Error("Fast compact SSB QAM is below the diffuse opening decision floor");
-            if(p.channel==Channel::fm&&opening_esn0<diffuse_qam_decision_esn0(p.constellation))
-                throw Error("Fast compact FM QAM is below the 90% Rayleigh average symbol-decision floor");
+            if(opening_esn0<diffuse_qam_decision_esn0(p.constellation))
+                throw Error("Fast compact radio QAM is below the 90% Rayleigh average symbol-decision floor");
         }
         double tracking_error=0.;
         for(unsigned i=0;i<p.pilot_spacing_symbols;++i) {
@@ -1939,6 +1939,16 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
     };
     const auto consider=[&](Profile p,bool rank_delivered=false) {
         try {
+            if(detail::uses_fast_radio_qam_tracking(p)) {
+                // Keep the same diffuse spread reserve used by the other
+                // adaptive receivers before approaching either physical
+                // symbol-rate limit. This gives a half-symbol delay bound
+                // and five symbols per Doppler interval after padding.
+                const auto spread=detail::qam_spread_bounds(assumptions);
+                if(p.symbol_rate*acoustic_spread_reserve>spread.maximum_symbol_rate()||
+                   p.symbol_rate<acoustic_spread_reserve*spread.minimum_symbol_rate())
+                    throw Error("Fast Generous tracked radio QAM lacks the diffuse spread reserve");
+            }
             if(!uses_cable_apsk(p)&&(base.burst_parity_cycles||
                (base.channel==Channel::ssb&&tested.expected_snr_db>=tested_ssb_snr_db)))
                 p=burst_protected_profile(std::move(p));
@@ -2223,8 +2233,8 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
         compact.rolloff=.10;
         compact.pilot_spacing_symbols=16;
         consider(compact);
-        if(base.channel==Channel::fm) {
-            compact.symbol_rate=detail::narrow_fm_compact_qam_baud;
+        if(radio_audio_channel(base.channel)) {
+            compact.symbol_rate=detail::narrow_radio_compact_qam_baud;
             consider(compact);
         }
         compact.symbol_rate=detail::slow_compact_qam_baud;

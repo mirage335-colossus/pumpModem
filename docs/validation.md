@@ -3222,6 +3222,150 @@ and receive outcomes.
 [Broader regressions](../local-evidence/fast-exclusive-high-start/ctest-qualified.log) ·
 [Modeled results](../local-evidence/fast-exclusive-high-start/model/results.tsv).
 
+## Fast Exclusive gain convergence
+
+Fast now measures input PCM before choosing its initial hardware gain. The
+0.60 full-scale projected peak leaves 1.34 dB to the 0.70 near-rail
+threshold. An independent clipping check takes precedence. After an idle
+trim, downstream ADC noise can remain at its previous raw level while
+appearing louder when normalized by the new gain. The ramp-up gate uses the
+measured idle upper level in raw PCM. It takes two successive indications of
+structured activity at least 6 dB above that level before raising gain.
+
+For verified coherent DATA, the gain trial compares DC-removed RMS from the
+same input support as the symbol-error estimate. It retains direct ADC peaks
+for headroom and overload. Fixtures distinguish a change in crest factor from
+a change in signal level, reject fades and missing EVM support, and check
+both an unchanged downstream noise floor and a sustained onset after clipping.
+
+The starting-mixer comparison used the Linux System default ALC257 path
+with a physical cable. The modem applied the declared Acoustic Worst spread
+for the Short 10 dB waveform. Baseline `09cf7c3f` recovered all four `fox`
+trials from alternating low and maximum starting positions. Its final
+receive gain was +17.25 to +18 dB. The reopened idle listener stayed at
++30 dB in those runs. Each capture's original paired mixer settings were
+restored on closure. Mixer percentages identify control positions on that
+device, while the comparisons use its calibrated dB scale.
+
+With the revised controller, the same four live trials again recovered
+the exact text and verified the terminal with zero failed LDPC frames.
+The final receive gain was +17.25 to +18 dB for both starting positions.
+All four restarted listeners reached the available +26.25 dB mixer step
+within the five-second observation interval and held it for the remainder
+of that interval. Three of the four first-open idle observations also
+reached that step within five seconds. A separate 122-byte Short trial and
+the non-short Acoustic Worst 10 dB trial completed exactly. Both cable
+controls completed with authentication, including 8% transmit
+volume from near-minimum capture and a +60 dB combined overloaded start.
+The first control ended at +40 dB and the second ended at +22.5 dB.
+These trials qualify that wired Linux path with modeled acoustic spread and
+the cable controls. The room and radio profile results come from simulation.
+
+The final idle-reference renewal again recovered all four `fox` trials and
+the low-playback authenticated cable control with exact data, verified
+terminals, and zero failed LDPC frames. Both first-open and restarted idle
+listeners reached +26.25 dB within five seconds in all four Short trials.
+Both mixer settings were restored. All nine affected native checks passed
+on this revision, including the quieter-room recovery fixture, both audio
+backend contract fixtures, and GUI audio reconfiguration. Seventeen focused
+checks and the GUI live loopback fixture passed before this final renewal.
+
+### Expected profile matrix and acquisition repairs
+
+The initial native sweep covered 437 menu entries across the five channel
+families. It returned 281 exact physically complete transfers, 146 entries
+rejected in admission, and ten receive failures. Four of the 281 transfers
+used an instrumented driver with an 850 s capture limit to observe the
+terminal of an otherwise identical waveform after the original 600 s
+instrumentation limit. The native modem libraries were identical in both
+drivers.
+
+The ordinary Short-style parallel FSK bank used to require a 4× rise over
+its estimated idle power before proposing an opening. The matched Bulk
+Aurora Best Generous 20 dB private test reached 3.986× at the first onset.
+It therefore missed the opening. The corresponding public test reached
+4.470× and acquired. The 1.75× threshold now allows the private test to
+proceed through the same addressed timing checks, held observations, and
+nonce verification. The native receiver recovered the exact authenticated
+source, with verified physical completion at 152.515 s and all eight LDPC
+frames recovered. The alternative eight-observation bank also passed this
+fixture with about one quarter of the ordinary bank's estimated goodput.
+The repaired ordinary bank also delivered exact authenticated text over
+the wired Linux System default path with modeled Aurora Best spread,
+verified its terminal, and restored both original mixer settings.
+
+For a flat Gaussian noise model, the bank sums 352 distinct positive
+FFT bins from the periodic Hann window. The bin covariance is bounded by
+8/3 of its mean bin power, giving an effective shape of at least 132.
+For an input-to-reference power ratio of 1.75 and four independent
+reference windows, the Chernoff bound is 1.05×10⁻⁸ per proposal window.
+That is at most about 0.0012 proposals per hour at a 32 ms cadence under
+the modeled flat-noise null. The bound covers the initial proposal.
+Structured interference and the independent addressed acceptance checks
+have separate contracts.
+
+The SSB EME Focused Generous 900-baud waveform missed acquisition in six
+Expected choices. The matched Tested waveform acquired at the Generous
+noise level. Turning off added noise did not recover the Generous opening.
+The Generous solver now pads the fast tracked radio geometry by the same
+20% diffuse-spread reserve used in the existing automatic calculations.
+A declared 0.5 ms delay occupies 0.6 ms with the reserve, giving a
+half-symbol ceiling of about 833 baud. All six repaired choices selected
+750-baud QPSK, retained the 1.4× preamble and two cross-cycle repair rows,
+and verified exact authenticated completion in the matched eight-ray run.
+Peers using a changed SSB Expected choice need to select the same waveform.
+
+The first repair probe (`5a78021c1369813f0e22458f869740d125caf069a70a87a1280fcce0549e3603`)
+passed every admitted entry in the 81 affected nominal cases and the
+separate FM repeater control. In the remaining SSB Sub9 Best 0 dB miss,
+the eight-ray opening power was about 7 dB below the modeled ensemble
+mean. With the existing 64-baud radio geometry, the nominal symbol energy
+at that C/N₀ is 11.28 dB instead of the 125-baud waveform's 8.38 dB. The
+diffuse opening screen uses the common 90% Rayleigh-average decision floor
+of 9.31 dB for 4-QAM, then charges the coherence allowance for the declared
+Doppler. The 64-baud alternative passed the original seed at both ends of
+the ±54 Hz aperture and an independent HF Best seed at +27 Hz.
+
+The closing probe (`2c76b61092e515390c34d20f18c71fa2a167dda11a2625cab28f306b4ada0caf`)
+checked 39 SSB Expected and spread pairs at 10, 0, and −10 dB. It also
+reran the two remaining private Bulk 0 dB cases. The 64-baud choice
+recovered exact authenticated text in Sub9 Best, Sub9 Moderate and HF
+Best. The first of those was the remaining SSB miss. Across the original
+sweep and the targeted reruns, 289 entries completed exactly, 146 were
+rejected during admission, and two modeled misses remain. Bulk Sub9
+Moderate missed LDPC decoding after acquisition and Bulk HF Typical
+missed acquisition. Both completed in matching public-zero controls.
+The SNR budget uses an ensemble mean, while a particular opening sees its
+individual fade.
+
+A bounded 64-baud Bulk diagnostic retained depth-four interleaving,
+half-rate LDPC, the Generous preamble, and the recalculated loss budget.
+It recovered the original Sub9 Moderate private miss. Independent seed
+417 completed at both rates, taking 199.432 s at 125 baud and 334.922 s
+at 64 baud. Seed 1781 missed acquisition at both rates. For HF Typical,
+the candidate's 5.87 dB post-tracking symbol budget fell below the
+existing 6 dB marker-acquisition floor and native admission rejected it.
+The Bulk selector retains the existing qualified geometry.
+[Matrix coverage and retained failure evidence](../local-evidence/fast-exclusive-convergence/matrix/README.md) ·
+[ITU-R Gaussian scatter model](https://www.itu.int/rec/R-REC-F.1487-0-200005-I).
+
+### Active FSK lost-marker observations
+
+The rolling fallback now defers completion while the current aperture
+verifies a physical lock. Any accumulated deadline is evaluated at the
+first subsequent unconfirmed aperture. The coherent and ordinary FSK
+foreign-lock regressions passed. The ordinary 4-FSK absent-signal control
+still met its 45 s completion window. The ambiguous-tone and intermittent
+pilot cases reproduced the independent `bad45722` baseline's 45.4203 s
+completion after DATA, with the same raw timing-pilot counts and loss
+ledgers. These are still mismatches with the fixture's expectation of 90 s
+after DATA. The rolling window currently includes uncertain evidence
+from before the final DATA aperture in both cases.
+The final focused suite passed 20 of 22 checks, including the new
+authenticated SSB ±54 Hz tests and the ordinary FSK foreign-lock check.
+[Independent baseline receipts](../local-evidence/short-suite-qualification-2026-12-03/checks.txt) ·
+[Final native check log](../local-evidence/fast-exclusive-convergence/ctest-final-qualification.log).
+
 ## Audio cable Generous 60 dB
 
 Audio cable now offers **Auto: Generous -00%bw 60dB SNR 17.45kHz bw**.

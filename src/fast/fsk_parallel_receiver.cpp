@@ -836,7 +836,11 @@ struct Receiver::Impl {
         const auto power = std::accumulate(spectrum.begin(), spectrum.end(), 0.);
         // An onset proposes an opening; it never identifies a waveform or
         // moves the timing calendar without the addressed label checks.
-        if(noise.ready() && power > (schedule.diverse()?1.5:4.) * std::max(noise.band_power, 1.e-12)) {
+        // The Short-style bank sums 352 distinct Hann bins. Even with FFT
+        // covariance, a 1.75 ratio has an AWGN proposal bound of 1.1e-8 per
+        // window against four independent reference windows.
+        const auto onset_ratio=schedule.diverse()?1.5:short_bank?1.75:4.;
+        if(noise.ready() && power > onset_ratio * std::max(noise.band_power, 1.e-12)) {
             noise.freeze();
             // A transient may precede the addressed opening, and a diffuse
             // fade may delay the energy rise. Search one second to either

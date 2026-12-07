@@ -27,6 +27,8 @@ struct CaptureGainObservation {
     std::optional<double> band_motion{};
     // First-difference RMS, normalized to the 48 kHz reference sample rate.
     std::optional<double> band_motion_rms{};
+    // DC-removed RMS over the input support that produced the DATA EVM.
+    std::optional<double> quality_rms{};
 };
 
 // Poll at the session's 100 ms monitor cadence. Every proposed change must be
@@ -50,6 +52,7 @@ public:
             preamble_seen_=true;
             startup_limited_=true;
             quiet_after_limit_=weak_slices_=0;
+            reset_ambient_observations();
         }
         if(trial_&&trial_->preamble&&
             (!preamble||*input.preamble_seconds_remaining<minimum_reverse_seconds)) {
@@ -86,17 +89,20 @@ public:
             pending_protection_=protection;
             startup_limited_=true;
             quiet_after_limit_=0;
-            ambient_trim_slices_=0;
+            reset_ambient_observations();
             waiting_for_band_motion_=false;
             return request(Adjustment::protect,target);
         }
         if(!acquired_&&!preamble) {
-            if(input.fitting_opening) {weak_slices_=ambient_trim_slices_=0;return {};}
+            if(input.fitting_opening) {weak_slices_=0;reset_ambient_observations();return {};}
             return startup(input,current_db);
         }
 
         const double evm=preamble?input.preamble_evm.value_or(0.):input.fresh_signal?input.evm.value_or(0.):0.;
         const bool quality=input.samples&&evm>0.&&evm<=1.&&input.peak>0.&&input.peak<=1.;
+        const double rms=input.quality_rms.value_or(0.);
+        const bool matched_rms=!preamble&&rms>0.&&rms<=1.;
+        const double level=matched_rms?rms:input.peak;
         if(trial_) {
             ++trial_->slices;
             if(receiver_errors||trial_->had_errors) {
@@ -107,11 +113,11 @@ public:
                 quality_status()="Insufficient comparable symbol-error samples";
                 return request(Adjustment::restore,trial_->before_db);
             }
-            if(quality) {
+            if(quality&&matched_rms==trial_->uses_matched_rms) {
                 const double gain_ratio=std::pow(10.,(current_db-trial_->before_db)/20.);
-                const double equivalent_peak=input.peak/gain_ratio;
-                if(equivalent_peak>=trial_->reference_peak*.80&&equivalent_peak<=trial_->reference_peak*1.25) {
-                    trial_->result.add(evm,input.peak);
+                const double equivalent_level=level/gain_ratio;
+                if(equivalent_level>=trial_->reference_level*.80&&equivalent_level<=trial_->reference_level*1.25) {
+                    trial_->result.add(evm,level,input.peak);
                     if(evm<trial_->reference_evm*(1.-trial_->margin/2.))++trial_->better;
                 }
             }
@@ -149,7 +155,14 @@ public:
         // receiver still verifies data without reporting usable quality.
         if((baseline_.slices&&++baseline_.elapsed>=15)||receiver_errors)baseline_={};
         if(!quality||receiver_errors||(!preamble&&trial_rejected_)||high_level)return {};
-        baseline_.add(evm,input.peak);
+        // A peak can authorize headroom but is not comparable to an RMS.
+        // Once matched measurements arrive, keep the entire baseline in RMS.
+        if(baseline_.uses_matched_rms&&!matched_rms)return {};
+        if(matched_rms&&!baseline_.uses_matched_rms) {
+            baseline_={};
+            baseline_.uses_matched_rms=true;
+        }
+        baseline_.add(evm,level,input.peak);
         if(baseline_.slices<quality_slices)return {};
         const auto baseline=baseline_;
         baseline_={};
@@ -157,8 +170,10 @@ public:
 
         // The low threshold leaves room for a quantized step and level
         // transients. At higher peaks, try less input gain to check distortion.
-        const double reference=preamble?std::ranges::min(baseline.errors):baseline.median_evm();
-        trial_=Trial{current_db,reference,baseline.peak};
+        const double reference=preamble?std::ranges::min(baseline.errors):median(baseline.errors);
+        const double reference_level=preamble?baseline.peak:median(baseline.levels);
+        trial_=Trial{current_db,reference,reference_level};
+        trial_->uses_matched_rms=baseline.uses_matched_rms;
         trial_->preamble=preamble;
         preamble_trial_spent_|=preamble;
         return request(Adjustment::trial,current_db+(baseline.peak<=.50?.75:-.75));
@@ -176,11 +191,14 @@ public:
             limited_protection_=0;
             baseline_={};
             ambient_trim_limited_target_.reset();
-            ambient_trim_slices_=0;
+            reset_ambient_observations();
             waiting_for_band_motion_=false;
         }
         if(adjustment==Adjustment::ambient_trim) {
-            if(changed)startup_status_="Lowered idle gain";
+            if(changed) {
+                startup_status_="Lowered idle gain";
+                idle_input_ceiling_dbfs_=ambient_trim_upper_dbfs_;
+            }
             else ambient_trim_limited_target_=ambient_trim_target_;
             return;
         }
@@ -189,6 +207,7 @@ public:
             startup_limited_=!changed&&!waiting_for_band_motion_;
             if(!changed)quiet_after_limit_=0;
             if(!changed||actual_db-old_db<6.)level_before_rise_.reset();
+            if(changed&&actual_db>old_db)idle_input_ceiling_dbfs_.reset();
             return;
         }
         if(adjustment==Adjustment::trial&&changed) {
@@ -240,23 +259,26 @@ public:
 
 private:
     static constexpr unsigned quality_slices=3;
+    static constexpr double idle_gain_cap_db=26.;
+    static constexpr double idle_gain_deadband_db=1.;
     // Allow one 1 s comparison and .35 s for a possible reversal/settling.
     static constexpr double minimum_reverse_seconds=.35;
     static constexpr double minimum_start_seconds=1.+minimum_reverse_seconds;
     enum class Adjustment { none, protect, ambient_trim, startup, startup_needs_band_motion, trial, restore };
+    static double median(std::array<double,quality_slices> values) {
+        std::ranges::sort(values);
+        return values[quality_slices/2];
+    }
     struct Reference {
-        std::array<double,quality_slices> errors{};
+        std::array<double,quality_slices> errors{},levels{};
         double peak=0.;
         unsigned slices=0,elapsed=0;
+        bool uses_matched_rms=false;
 
-        void add(double error,double observed_peak) {
-            errors[slices++]=error;
+        void add(double error,double level,double observed_peak) {
+            errors[slices]=error;
+            levels[slices++]=level;
             peak=std::max(peak,observed_peak);
-        }
-        double median_evm() const {
-            auto ordered=errors;
-            std::ranges::sort(ordered);
-            return ordered[quality_slices/2];
         }
         double mean_evm() const {
             double sum=0.;
@@ -265,58 +287,90 @@ private:
         }
     };
     struct Trial {
-        double before_db,reference_evm,reference_peak;
+        double before_db,reference_evm,reference_level;
         double margin=0.;
         Reference result{};
         unsigned slices=0,better=0;
-        bool had_errors=false,preamble=false;
+        bool had_errors=false,preamble=false,uses_matched_rms=false;
     };
 
     std::string_view& quality_status() noexcept {
         return trial_->preamble?preamble_trial_status_:trial_status_;
     }
 
+    void reset_ambient_observations() {
+        ambient_trim_slices_=0;
+        idle_cap_levels_={};
+        idle_cap_next_=0;
+    }
+
     std::optional<double> trim_ambient(const CaptureGainObservation& input,double current_db,
-                                       double level_dbfs,bool clear_idle) {
-        // Wait for a stable, low-crest, noise-like floor. A correlated or
-        // newly louder input could be a transmission that has not locked yet.
-        if(!clear_idle||!input.unity_db||!std::isfinite(*input.unity_db)) {
-            ambient_trim_slices_=0;
+                                       double level_dbfs,bool clear_idle,bool very_low_colored_floor) {
+        if(!input.unity_db||!std::isfinite(*input.unity_db)) {
+            reset_ambient_observations();
             return {};
         }
         const auto input_level=level_dbfs-current_db;
-        if(!ambient_trim_slices_||std::abs(input_level-ambient_trim_reference_)>3.) {
-            ambient_trim_reference_=input_level;
-            ambient_trim_slices_=1;
-            return {};
+        idle_cap_levels_[idle_cap_next_]=clear_idle||very_low_colored_floor?std::optional{input_level}:std::nullopt;
+        idle_cap_next_=(idle_cap_next_+1)%idle_cap_levels_.size();
+        double upper=input_level;
+        if(clear_idle) {
+            if(!ambient_trim_slices_||std::abs(input_level-ambient_trim_reference_)>3.) {
+                ambient_trim_reference_=ambient_trim_upper_=input_level;
+                ambient_trim_slices_=1;
+            } else {
+                ambient_trim_upper_=std::max(ambient_trim_upper_,input_level);
+                ambient_trim_slices_=std::min(6U,ambient_trim_slices_+1);
+            }
+            if(ambient_trim_slices_<6)return {};
+            upper=ambient_trim_upper_;
+        } else {
+            ambient_trim_slices_=0;
+            if(!very_low_colored_floor)return {};
+            // This only qualifies the relative cap. Allow two brief idle
+            // fluctuations while requiring the current level to agree.
+            unsigned observations=0;
+            for(const auto& level:idle_cap_levels_) {
+                if(!level||std::abs(*level-input_level)>3.)continue;
+                ++observations;
+                upper=std::max(upper,*level);
+            }
+            if(observations<6)return {};
         }
-        constexpr unsigned stable_windows=6;
-        ambient_trim_slices_=std::min(stable_windows,ambient_trim_slices_+1);
-        if(ambient_trim_slices_<stable_windows)return {};
 
         // At fixed upstream boost, +26 dB ordinary gain allows at most
         // that increase over the local unity noise on a linear path. For
         // profiles with an observed reference, also limit settled PCM RMS.
         const auto unity=*input.unity_db;
         auto floor=unity;
-        auto target=unity+26.;
-        if(ambient_target_dbfs_) {
+        auto target=unity+idle_gain_cap_db;
+        if(clear_idle&&ambient_target_dbfs_) {
             target=std::min(target,current_db+*ambient_target_dbfs_-level_dbfs);
             // Some hardware exposes attenuation only, with its maximum at
             // unity. Allow a small backoff for genuinely excessive idle RMS.
             if(level_dbfs+unity-current_db>*ambient_target_dbfs_+6.)floor-=6.;
         }
         target=std::max({target,floor,current_db-6.});
-        constexpr double deadband=1.;
-        if(current_db-target<deadband||
-           (ambient_trim_limited_target_&&std::abs(target-*ambient_trim_limited_target_)<deadband))return {};
+        const auto settled_upper_dbfs=upper+current_db;
+        if(current_db-target<idle_gain_deadband_db||
+           (ambient_trim_limited_target_&&std::abs(target-*ambient_trim_limited_target_)<idle_gain_deadband_db)) {
+            // A settled floor can fall even when the mixer is already at the
+            // right step. Renew the hold only after another qualified group.
+            if(idle_input_ceiling_dbfs_&&
+               std::abs(settled_upper_dbfs-*idle_input_ceiling_dbfs_)>=idle_gain_deadband_db) {
+                idle_input_ceiling_dbfs_=settled_upper_dbfs;
+                reset_ambient_observations();
+            }
+            return {};
+        }
+        ambient_trim_upper_dbfs_=settled_upper_dbfs;
         ambient_trim_target_=target;
         return request(Adjustment::ambient_trim,target);
     }
 
     std::optional<double> startup(const CaptureGainObservation& input,double current_db) {
         if(input.samples<256) {
-            ambient_trim_slices_=0;
+            reset_ambient_observations();
             return {};
         }
         if(!initial_db_)initial_db_=current_db;
@@ -331,8 +385,28 @@ private:
         // correlated. Its level alone doesn't corroborate a weak opening.
         const bool has_band_motion=!high_start_||!input.band_motion||*input.band_motion>=1.;
         const bool low_motion=high_start_&&input.band_motion&&*input.band_motion<=.25;
-        const bool above_ambient=has_band_motion&&ambient_db_&&rms_db>*ambient_db_+6.;
-        if(((!structured||low_motion)&&!above_ambient)||input.rms<rms_floor)
+        const bool normalized_rise=has_band_motion&&ambient_db_&&rms_db>*ambient_db_+6.;
+        // After an idle reduction the preceding upper raw level still
+        // bounds both input-referred noise and a downstream converter floor.
+        const bool above_ambient=has_band_motion&&(idle_input_ceiling_dbfs_?
+            level_dbfs>*idle_input_ceiling_dbfs_+6.:normalized_rise);
+        const bool idle_candidate=high_start_&&!preamble_seen_&&!above_ambient&&input.peak<=.20&&
+            input.peak<=8.*input.rms;
+        // A normalized rise can mean that attenuation failed to lower the
+        // converter floor. Stop absolute trim even if the raw RMS still
+        // gives no reason to raise gain again.
+        const bool clear_idle=idle_candidate&&!normalized_rise&&
+            (low_motion||input.lag_correlation<=3./std::sqrt(static_cast<double>(input.samples)));
+        // A colored floor can have significant lag even in a quiet room.
+        // Limit this weaker evidence to the unity-relative cap, at levels
+        // within 12 dB of the acquisition floor and below half the profile
+        // ambient amplitude. For a single tone, max(|r1|, |r2|) >= .5.
+        const bool near_idle_gain_cap=input.unity_db&&std::isfinite(*input.unity_db)&&
+            current_db>=*input.unity_db+idle_gain_cap_db-idle_gain_deadband_db;
+        const bool very_low_colored_floor=idle_candidate&&!clear_idle&&near_idle_gain_cap&&
+            input.band_motion&&input.rms<=4.*rms_floor&&
+            ambient_target_dbfs_&&level_dbfs<=*ambient_target_dbfs_-6.&&input.lag_correlation<.45;
+        if(((!structured||low_motion||very_low_colored_floor)&&!above_ambient)||input.rms<rms_floor)
             ambient_db_=std::min(ambient_db_.value_or(rms_db),rms_db);
         const bool sustained=input.rms>=rms_floor&&input.peak<=8.*input.rms;
         // An ADC noise floor downstream of the gain can look louder after
@@ -340,10 +414,9 @@ private:
         // timing evidence of a structured signal as well as useful level.
         const bool candidate=sustained&&((structured&&has_band_motion)||(!high_start_&&above_ambient));
         if(high_start_&&!preamble_seen_) {
-            const bool clear_idle=!above_ambient&&input.peak<=.20&&input.peak<=8.*input.rms&&
-                (low_motion||input.lag_correlation<=3./std::sqrt(static_cast<double>(input.samples)));
-            if(const auto trim=trim_ambient(input,current_db,level_dbfs,clear_idle))return trim;
+            if(const auto trim=trim_ambient(input,current_db,level_dbfs,clear_idle,very_low_colored_floor))return trim;
         }
+        const bool idle_hold=very_low_colored_floor||(idle_input_ceiling_dbfs_&&!above_ambient);
         const bool measured_band_motion=high_start_&&ambient_target_dbfs_&&input.band_motion_rms;
         const bool strong_band_motion=measured_band_motion&&*input.band_motion_rms>=
             std::pow(10.,(*ambient_target_dbfs_+(above_ambient?0.:6.))/20.);
@@ -351,8 +424,9 @@ private:
             // A loud sound before synchronization must not disable gain
             // recovery for the next opening. Require a separate quiet period
             // and a corroborated new signal, without raising during that gap.
-            if(!candidate&&input.peak<=.20) {
+            if((!candidate||idle_hold)&&input.peak<=.20) {
                 quiet_after_limit_=std::min(6U,quiet_after_limit_+1);
+                weak_slices_=0;
                 return {};
             }
             if(quiet_after_limit_<6||!candidate||!structured||!above_ambient) {
@@ -363,6 +437,7 @@ private:
             tracks_gain_=false;
             level_before_rise_.reset();
         }
+        if(idle_hold) {weak_slices_=0;return {};}
         if(level_before_rise_) {
             tracks_gain_=sustained&&structured&&std::abs(rms_db-*level_before_rise_)<=3.;
             level_before_rise_.reset();
@@ -418,7 +493,10 @@ private:
     std::optional<double> initial_db_,ambient_db_,level_before_rise_,acquisition_limit_db_;
     const std::optional<double> ambient_target_dbfs_;
     std::optional<double> ambient_trim_limited_target_;
-    double ambient_trim_reference_=0.,ambient_trim_target_=0.;
+    std::optional<double> idle_input_ceiling_dbfs_;
+    std::array<std::optional<double>,8> idle_cap_levels_{};
+    std::size_t idle_cap_next_=0;
+    double ambient_trim_reference_=0.,ambient_trim_upper_=0.,ambient_trim_upper_dbfs_=0.,ambient_trim_target_=0.;
     Adjustment pending_=Adjustment::none;
     unsigned settling_=0,high_slices_=0,unverified_slices_=0;
     unsigned limited_protection_=0,pending_protection_=0;

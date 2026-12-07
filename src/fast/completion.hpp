@@ -54,6 +54,11 @@ private:
         recent_unconfirmed_ = recovery_unconfirmed_ = 0;
     }
 
+    bool degraded_due() const noexcept {
+        return filled_ == history_.size() &&
+            recent_unconfirmed_ > completion_degraded_seconds * rate_ / 2;
+    }
+
     // Use exact sample totals in one-second buckets. Checking each complete
     // second bounds storage and keeps old good intervals out of the decision.
     bool observe_degraded(std::uint64_t span, bool unconfirmed) noexcept {
@@ -83,10 +88,12 @@ private:
                 clear_degraded();
                 return false;
             }
-            if (filled_ == history_.size() &&
-                recent_unconfirmed_ > completion_degraded_seconds * rate_ / 2) return true;
+            if (unconfirmed && degraded_due()) return true;
         }
-        return false;
+        // Earlier loss can make the deadline due, but a presently verified
+        // physical lock blocks completion. Check again on the first new
+        // unconfirmed aperture, even inside the same one-second bucket.
+        return unconfirmed && degraded_due();
     }
 
     std::uint32_t rate_;

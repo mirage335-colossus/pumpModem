@@ -46,9 +46,11 @@ void recurrent_loss() {
     watch.arm(0);
     for (unsigned i = 0; i < 9; ++i) {
         require(!watch.observe((10ULL * i + 8) * rate, Lock::possible), "Intermittent reception ended before 90 seconds");
-        require(watch.observe((10ULL * i + 10) * rate, Lock::locked) == (i == 8),
-                "Two-second locks reset the mostly-unlocked deadline");
+        require(!watch.observe((10ULL * i + 10) * rate, Lock::locked),
+                "The degraded deadline ended reception during a confirmed lock");
     }
+    require(watch.observe(90ULL * rate + 1, Lock::possible),
+            "Two-second locks reset the mostly-unlocked deadline");
 }
 
 void recovery_and_rolling_majority() {
@@ -63,7 +65,8 @@ void recovery_and_rolling_majority() {
     };
     for (unsigned i = 0; i < 100; ++i)
         require(!second(rate / 2), "An exactly half-locked window ended reception");
-    require(second(3 * rate / 4), "Early lock history hid a new predominantly unlocked 90 seconds");
+    require(!second(3 * rate / 4), "A short lock did not defer the degraded deadline");
+    require(watch.observe(++tick, Lock::possible), "Early lock history hid a new predominantly unlocked 90 seconds");
 
     watch.arm(tick);
     for (unsigned i = 0; i < 120; ++i)
@@ -74,10 +77,12 @@ void recovery_and_rolling_majority() {
 
     watch.arm(0);
     require(!watch.observe(89ULL * rate, Lock::possible), "Ended before sustained recovery");
-    require(watch.observe(90ULL * rate, Lock::locked), "One second of lock erased a predominantly unlocked window");
+    require(!watch.observe(90ULL * rate, Lock::locked), "A deadline ended reception during a confirmed lock");
+    require(watch.observe(90ULL * rate + 1, Lock::possible), "One second of lock erased a predominantly unlocked window");
     watch.arm(0);
     require(!watch.observe(80ULL * rate, Lock::possible), "Unconfirmed activity ended before 90 seconds");
-    require(watch.observe(125ULL * rate, Lock::locked), "A large input block skipped the degraded deadline");
+    require(!watch.observe(125ULL * rate, Lock::locked), "A large block of renewed lock ended reception");
+    require(!watch.observe(169ULL * rate, Lock::unlocked), "Sustained recovery kept old loss-of-lock evidence");
     watch.arm(0);
     require(!watch.observe(40ULL * rate, Lock::possible), "Ended before a recovered transmission");
     require(!watch.observe(85ULL * rate, Lock::locked), "Sustained recovery failed to clear the degraded window");

@@ -202,6 +202,116 @@ void high_start_background() {
     hold(protected_opening,fitting,30.,20);
 }
 
+void colored_idle_cap() {
+    const CaptureGainObservation quiet{.samples=4800,.peak=.0043,.rms=.00107,.lag_correlation=.33,
+        .unity_db=0.,.band_motion=20.};
+    CaptureGainPolicy policy(true,-34.);
+    hold(policy,quiet,30.,5);
+    check(policy.observe(quiet,30.)==26.,"Stable colored room noise did not allow the idle gain cap");
+    policy.applied(30.,26.);
+    auto quieter=quiet;
+    quieter.peak*=.63;
+    quieter.rms*=.63;
+    hold(policy,quiet,26.,12);
+    check(policy.startup_status()=="Lowered idle gain","Colored idle trim lost its diagnostic");
+
+    CaptureGainPolicy quieted_room(true,-34.);
+    hold(quieted_room,quiet,30.,5);
+    check(quieted_room.observe(quiet,30.)==26.,"Room fixture did not reach the idle gain cap");
+    quieted_room.applied(30.,26.);
+    auto new_background=quiet;
+    new_background.rms*=.1;
+    new_background.peak*=.1;
+    hold(quieted_room,new_background,26.,10);
+    auto quiet_opening=quiet;
+    quiet_opening.rms=.0007;
+    quiet_opening.peak=.0028;
+    quiet_opening.lag_correlation=.65;
+    hold(quieted_room,quiet_opening,26.,1);
+    check(quieted_room.observe(quiet_opening,26.)==38.,
+        "Stale idle level blocked a weak opening after the room quieted");
+    quieted_room.applied(26.,30.);
+
+    CaptureGainPolicy brief_transient(true,-34.);
+    auto transient=quiet;
+    transient.peak=.02;
+    hold(brief_transient,quiet,30.,3);
+    hold(brief_transient,transient,30.,1);
+    hold(brief_transient,quiet,30.,2);
+    hold(brief_transient,transient,30.,1);
+    check(brief_transient.observe(quiet,30.)==26.,
+        "Two isolated crests blocked the initial idle cap");
+    brief_transient.applied(30.,26.);
+
+    // An ADC floor downstream of volume changes by 0 dB when capture
+    // gain falls. Its gain-normalized level is nevertheless 4 dB higher.
+    // Distinct idle coloration cannot spend that difference on a gain hike.
+    auto adc_floor=quiet;
+    adc_floor.lag_correlation=.58;
+    adc_floor.band_motion_rms=.001;
+    hold(policy,adc_floor,26.,8);
+    adc_floor.peak*=1.65;
+    adc_floor.rms*=1.65;
+    hold(policy,adc_floor,26.,8);
+    auto packet=adc_floor;
+    packet.peak*=1.5;
+    packet.rms*=1.5;
+    packet.band_motion_rms=.002;
+    hold(policy,packet,26.,1);
+    hold(policy,quieter,26.,1);
+    hold(policy,packet,26.,1);
+    check(policy.observe(packet,26.)==38.,"A sustained weak onset could not wake gain after the idle cap");
+    policy.applied(26.,30.);
+
+    const auto clipped=CaptureGainObservation{.samples=4800,.near_peak_samples=480,.clipped_samples=260,.peak=1.};
+    hold(brief_transient,adc_floor,26.,3);
+    check(brief_transient.observe(clipped,26.)==20.&&brief_transient.reducing_clipping(),
+        "An idle hold suppressed overload protection");
+    brief_transient.applied(26.,20.);
+    hold(brief_transient,adc_floor,20.,9);
+    hold(brief_transient,packet,20.,1);
+    check(brief_transient.observe(packet,20.)==32.,"A held idle floor could not rearm gain after clipping");
+    brief_transient.applied(20.,30.);
+
+    CaptureGainPolicy unstable(true,-34.);
+    auto varying=quiet;
+    varying.peak*=.67;
+    varying.rms*=.67;
+    for(unsigned i=0;i<20;++i) {
+        hold(unstable,varying,30.,1);
+        hold(unstable,quiet,30.,1);
+    }
+
+    CaptureGainPolicy onset(true,-34.);
+    auto low=quiet;
+    low.peak*=.4;
+    low.rms*=.4;
+    hold(onset,low,30.,5);
+    hold(onset,quiet,30.,1);
+    check(onset.observe(quiet,30.)==42.,"A weak level rise was mistaken for stationary colored noise");
+    onset.applied(30.,30.);
+
+    CaptureGainPolicy attenuated(true,-34.);
+    hold(attenuated,quiet,12.,1);
+    check(attenuated.observe(quiet,12.)==24.,"The idle cap prevented an attenuated weak-input recovery");
+    attenuated.applied(12.,24.);
+
+    // A tone's larger absolute first or second autocorrelation is at least
+    // one half. An opening fit independently inhibits all idle trimming.
+    for(bool fitting:{false,true}) {
+        CaptureGainPolicy protected_input(true,-34.);
+        auto signal=quiet;
+        signal.fitting_opening=fitting;
+        signal.lag_correlation=fitting?.33:.55;
+        if(!fitting) {
+            hold(protected_input,signal,30.,1);
+            check(protected_input.observe(signal,30.)==42.,"Stationary tone entered the idle trim path");
+            protected_input.applied(30.,30.);
+        }
+        hold(protected_input,signal,30.,15);
+    }
+}
+
 void high_start_weak_opening() {
     CaptureGainPolicy policy(true,-54.);
     const auto signal=CaptureGainObservation{.samples=4800,.peak=.12,.rms=.03,.lag_correlation=.30,.unity_db=0.,
@@ -319,6 +429,30 @@ void baseline_outlier() {
     hold(policy,worse,10.75,2);
     check(policy.observe(worse,10.75)==10.,"A poor baseline outlier made a gain regression look better");
     policy.applied(10.75,10.);
+}
+
+void matched_level_trial() {
+    const auto matched=[](double peak,double evm,double rms) {
+        auto observation=signal(peak,evm);
+        observation.quality_rms=rms;
+        return observation;
+    };
+    const auto clean=matched(.35,.026,.08);
+    CaptureGainPolicy policy;
+    // Do not let the old peak proxy enter a baseline once support-aligned
+    // evidence arrives. A crest and RMS outlier cannot move the DATA median.
+    hold(policy,signal(.46,.026),10.,2);
+    hold(policy,clean,10.,1);
+    hold(policy,matched(.47,.026,.126),10.,1);
+    check(policy.observe(clean,10.)==10.75,"Comparable matched DATA did not arm a gain trial");
+    policy.applied(10.,10.75);
+    hold(policy,clean,10.75,3);
+    hold(policy,signal(.35,.018),10.75,3);
+    hold(policy,matched(.35,.018,.04),10.75,3);
+    check(policy.trial_status().empty(),"Missing or faded matched levels voted on a gain trial");
+    hold(policy,matched(.29,.024,.08*std::pow(10.,.75/20.)),10.75,3);
+    check(policy.trial_status()=="Gain step reduced symbol error",
+        "Raw crest variation vetoed an improvement at the same gain-normalized RMS");
 }
 
 void stale_baseline() {
@@ -484,6 +618,74 @@ void attenuated_clipping_rails() {
     verify(pcm,24.,0);
 }
 
+void safe_start_peak_projection() {
+    struct Gain final : datapump::audio::CaptureGain {
+        double db;
+        unsigned reads=0,writes=0;
+        explicit Gain(double start):db(start) {}
+        std::optional<double> gain_db() override {return db;}
+        std::optional<double> capture_maximum_gain_db() override {++reads;return 30.;}
+        std::optional<double> set_gain_db(double target) override {++writes;return db=target;}
+    };
+    const auto verify=[](double start,float peak,double expected,bool maximum) {
+        auto gain=std::make_shared<Gain>(start);
+        datapump::fast::detail::CaptureGainFeedback feedback(gain,48000,false);
+        check(feedback.check()==start&&!gain->reads&&!gain->writes,"Empty capture authorized a startup gain write");
+        std::vector<float> pcm(4800,peak);
+        feedback.record_input(pcm);
+        const auto result=feedback.check();
+        check(result&&std::abs(*result-expected)<.001&&gain->reads==1&&gain->writes==1,
+            "Initial gain did not respect the projected capture peak");
+        check((feedback.startup_status()=="Started at maximum capture volume")==maximum,
+            "Startup status did not reflect the applied gain");
+    };
+    verify(0.,.02F,20.*std::log10(.60/.02),false);
+    verify(0.,.002F,30.,true);
+    verify(30.,.02F,30.,true);
+}
+
+void matched_level_feedback() {
+    using namespace datapump::fast;
+    struct Gain final : datapump::audio::CaptureGain {
+        double db=10.;
+        std::optional<double> gain_db() override {return db;}
+        std::optional<double> set_gain_db(double target) override {return db=target;}
+        std::optional<double> step_fine_gain_db(int direction,double) override {return db+=.75*direction;}
+    };
+    auto control=std::make_shared<Gain>();
+    detail::CaptureGainFeedback feedback(control,48000,true);
+    constexpr std::size_t slice=4800;
+    std::vector<float> logical(slice),raw(slice);
+    std::uint64_t processed=0,revision=0;
+    const auto feed=[&](float peak,float supported_level,double evm) {
+        std::ranges::fill(raw,peak);
+        // The addressed support covers the middle half. Disjoint PCM is
+        // louder after the step and must not distort the EVM level match.
+        for(std::size_t i=0;i<slice;++i) {
+            const auto level=i>=slice/4&&i<3*slice/4?supported_level:peak;
+            logical[i]=i%2?level:-level;
+        }
+        feedback.record_input(raw);
+        feedback.record_queued(slice);
+        ModemProgress dsp;
+        dsp.last_present_signal=ReceivedSignalRange{processed+slice/4,processed+3*slice/4};
+        dsp.evm=evm;
+        dsp.evm_revision=++revision;
+        feedback.record_receiver(slice,dsp,{},logical);
+        processed+=slice;
+        feedback.check();
+    };
+    feed(.33F,.08F,.026);
+    feed(.48F,.08F,.026);
+    feed(.31F,.08F,.026);
+    check(control->db==10.75,"Matched DATA feedback did not take a gain trial");
+    for(int i=0;i<3;++i)feed(.20F,.08F,.09);
+    const auto increased=static_cast<float>(.08*std::pow(10.,.75/20.));
+    for(int i=0;i<3;++i)feed(.20F,increased,.024);
+    check(control->db==10.75&&feedback.trial_status()=="Gain step reduced symbol error",
+        "Matched EVM support was replaced with the raw monitor interval");
+}
+
 void backlog_veto() {
     using namespace datapump::fast;
     struct Gain final : datapump::audio::CaptureGain {
@@ -602,16 +804,20 @@ int main() try {
     headroom();
     prelock_recovery();
     high_start_background();
+    colored_idle_cap();
     high_start_weak_opening();
     accepted_trial();
     quality_regression();
     baseline_outlier();
+    matched_level_trial();
     stale_baseline();
     trial_vetoes();
     distortion_trial();
     preamble_trials();
     clipping_during_attenuation();
     attenuated_clipping_rails();
+    safe_start_peak_projection();
+    matched_level_feedback();
     backlog_veto();
     preamble_feedback();
 } catch(const std::exception& error) {

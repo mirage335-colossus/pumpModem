@@ -49,7 +49,7 @@ inline bool uses_slowest_compact_qam(const Profile& p) noexcept {
 }
 
 inline bool uses_cabled_qam_eye(const Profile& p) noexcept {
-    if(uses_compact_cabled_qam(p))return p.symbol_rate>=narrow_fm_compact_qam_baud||uses_slowest_compact_qam(p);
+    if(uses_compact_cabled_qam(p))return p.symbol_rate>=narrow_radio_compact_qam_baud||uses_slowest_compact_qam(p);
     return (p.channel==Channel::wire||p.channel==Channel::ssb)&&p.modulation==ModulationFamily::qam&&p.capacity_mode&&
         !p.acoustic_ofdm&&p.constellation>=16;
 }
@@ -75,7 +75,7 @@ inline bool supports_slow_compact_qam(const Profile& p) noexcept {
 }
 
 inline bool uses_narrow_acoustic_tracking(const Profile& p) noexcept {
-    if(uses_compact_cabled_qam(p))return p.symbol_rate>=narrow_fm_compact_qam_baud;
+    if(uses_compact_cabled_qam(p))return p.symbol_rate>=narrow_radio_compact_qam_baud;
     return uses_short_acoustic_waveform(p) && p.capacity_mode &&
         p.modulation==ModulationFamily::qam && !p.acoustic_ofdm &&
         p.constellation==4 && p.sample_rate==48000 &&

@@ -153,16 +153,16 @@ bool supports_ofdm_long_delay(const Profile&) noexcept;
 // Compact single-carrier geometries for cabled and voice-band radio audio.
 namespace detail {
 inline constexpr double slowest_compact_qam_baud=15.625;
-inline constexpr double narrow_fm_compact_qam_baud=64.;
+inline constexpr double narrow_radio_compact_qam_baud=64.;
 }
 inline bool uses_compact_cabled_qam(const Profile& p) noexcept {
     if((p.channel!=Channel::wire&&!radio_audio_channel(p.channel))||p.modulation!=ModulationFamily::qam||!p.capacity_mode||
        p.acoustic_ofdm||p.compact_convolutional||p.robust||p.sample_rate!=48000||p.constellation!=4||
        p.ldpc_frame_bits!=1944||p.code_rate!=CodeRate::half||p.interleave_depth!=1||p.marker_spacing_intervals!=1)
         return false;
-    // The 64-baud FM choice fits the same 2048-symbol acquisition in 32 s.
+    // The 64-baud radio choice fits the same 2048-symbol acquisition in 32 s.
     const bool tracked_rate=p.symbol_rate==125.||
-        (p.channel==Channel::fm&&p.symbol_rate==detail::narrow_fm_compact_qam_baud);
+        (radio_audio_channel(p.channel)&&p.symbol_rate==detail::narrow_radio_compact_qam_baud);
     return (tracked_rate&&p.carrier_hz==1500.&&p.rolloff==.10&&p.pilot_spacing_symbols==16)||
            ((p.symbol_rate==31.25||p.symbol_rate==detail::slowest_compact_qam_baud)&&p.carrier_hz==1800.&&
             p.rolloff==.20&&p.pilot_spacing_symbols==32);

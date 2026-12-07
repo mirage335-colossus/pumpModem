@@ -421,12 +421,30 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
       --ssb-capture-offset-hz 54 --ssb-audio-offset-hz ${offset} --expected-test-noise
       --max-audio-seconds 100 --max-wall-seconds 45)
     set_tests_properties(fast_ssb_narrow_carrier_${offset} PROPERTIES LABELS fast TIMEOUT 60)
+    add_test(NAME fast_ssb_diffuse_compact_${offset} COMMAND fast_channel_probe
+      --channel ssb --ssb-expected generous:0 --spread sub9-best --ssb-many-ray
+      --ssb-filter nominal --ssb-capture-offset-hz 54 --ssb-audio-offset-hz ${offset}
+      --base-oscillator crystal --shift-oscillator off --seed 417 --waveform-epoch 1796579400
+      --text fox --encryption yes --max-audio-seconds 250 --max-wall-seconds 95)
+    set_tests_properties(fast_ssb_diffuse_compact_${offset} PROPERTIES LABELS fast TIMEOUT 110)
   endforeach()
   add_test(NAME fast_ssb_narrow_ofdm_clock_drift COMMAND fast_channel_probe
     --channel ssb --ssb-expected generous:20 --spread ft8-disturbed --ssb-many-ray
     --ssb-filter tight --margin 1.12 --seed 60631 --source-bytes 65536
     --tx-gap-at 425.3 --tx-gap-seconds 3 --max-audio-seconds 1100 --max-wall-seconds 280)
   set_tests_properties(fast_ssb_narrow_ofdm_clock_drift PROPERTIES LABELS fast TIMEOUT 300)
+  add_test(NAME fast_ssb_generous_eme_opening COMMAND fast_channel_probe
+    --channel ssb --ssb-expected generous-baseline --spread eme-focused --ssb-many-ray
+    --ssb-filter nominal --ssb-capture-offset-hz 54 --base-oscillator crystal --shift-oscillator off
+    --seed 417 --waveform-epoch 1796579400 --text fox --encryption yes
+    --max-audio-seconds 260 --max-wall-seconds 95)
+  add_test(NAME fast_acoustic_bulk_fsk_diffuse_opening COMMAND fast_channel_probe
+    --channel acoustic --acoustic-expected generous:20 --spread aurora-best
+    --acoustic-many-ray --acoustic-frequency-loss --base-oscillator crystal --shift-oscillator off
+    --seed 20262011 --waveform-epoch 1796579400 --text fox --encryption yes
+    --max-audio-seconds 255 --max-wall-seconds 95)
+  set_tests_properties(fast_ssb_generous_eme_opening fast_acoustic_bulk_fsk_diffuse_opening
+    PROPERTIES LABELS fast TIMEOUT 110)
   add_test(NAME fast_fm_direct_radio COMMAND fast_channel_probe
     --channel fm --fm-expected 62 --spread none --fm-link direct --fm-rf-cn-db 55 --fm-keyup-ms 300
     --fm-rf-offset-hz -450

@@ -412,10 +412,13 @@ void check_ssb_expected_geometry() {
     eme.doppler_hz=6.;
     const auto eme_reference=resolve_snr_preset(channel,expected,eme);
     const auto eme_g20=resolve_generous_snr_preset(eme_reference,20.,0,eme).profile;
-    require(!eme_g20.acoustic_ofdm&&eme_g20.constellation==4&&eme_g20.symbol_rate==900.&&
-        eme_g20.pilot_spacing_symbols==23&&eme_g20.burst_data_cycles==12&&eme_g20.burst_parity_cycles==2&&
+    const auto padded_delay_seconds=1.2*eme.delay_ms*.001;
+    require(eme_reference.profile.symbol_rate*padded_delay_seconds>.5&&
+        !eme_g20.acoustic_ofdm&&eme_g20.constellation==4&&eme_g20.symbol_rate*padded_delay_seconds<=.5&&
+        eme_g20.symbol_rate==750.&&eme_g20.pilot_spacing_symbols==16&&
+        eme_g20.burst_data_cycles&&eme_g20.burst_parity_cycles==2&&
         profile_id(apply_symbol_rate_option(eme_g20,"auto"))==profile_id(eme_g20),
-        "SSB focused EME did not retain its qualified tracked waveform and repair reserve");
+        "SSB focused EME did not select tracked QAM with both spread and interruption reserves");
     eme.margin=1.2;
     const auto dense_reference=resolve_snr_preset(channel,expected,eme);
     const auto eme_fallback=resolve_generous_snr_preset(dense_reference,20.,0,eme).profile;

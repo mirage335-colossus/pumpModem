@@ -286,7 +286,7 @@ struct Session::Impl {
                          detail::CaptureTelemetry* capture_display = nullptr,
                          detail::CaptureGainFeedback* capture_gain = nullptr) {
         const auto dsp=receiver.progress();const auto coding=decoder.snapshot();
-        if(capture_gain)capture_gain->record_receiver(samples.size(),dsp,coding);
+        if(capture_gain)capture_gain->record_receiver(samples.size(),dsp,coding,samples);
         telemetry.record_opening(dsp.opening);
         std::shared_ptr<const Diagnostics> diagnostics;
         if(capture_display)capture_display->record_receiver(telemetry,samples.size(),dsp.acquired,dsp.last_present_signal);
