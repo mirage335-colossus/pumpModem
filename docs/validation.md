@@ -3582,6 +3582,96 @@ security, and GUI configuration. [Gain checks](../local-evidence/fast-gui-defaul
 [Final check rerun](../local-evidence/fast-gui-defaults/ctest-outage-completion.log) ·
 [Executable checksums](../local-evidence/fast-gui-defaults/current-build.sha256).
 
+## Fast Exclusive symbol-error trial reporting
+
+The Linux System default headphone-to-microphone cable reproduced the
+reported IC-7100 SSB, HF Best, Generous 30 dB console loopback in Exclusive
+mode. The production GUI controller copied the exact three bytes of
+`fox` from the result. The AMATEUR zeros loopback verified its checksum
+and physical completion. On the baseline build it also reported
+`No clear symbol-error improvement`.
+[Baseline receipt](../local-evidence/fast-gain-message/baseline-1-ssb-fox.log).
+
+In the earlier same-geometry private-key trace, the reference median
+EVM was 8.32% at +15 dB. One −0.75 dB trial averaged 8.97% across the
+three comparable measurements. The trial needed a mean below 7.98%
+and at least two individual improvements against the smaller per-window
+threshold. Returning to +15 dB was consistent with those observations.
+This decision concerns one adjacent step. Other gain changes in the
+capture count include clipping protection and startup.
+[Matched trace](../local-evidence/fast-gui-defaults/fine-followup-1-ssb-fox.log).
+
+The trial status now confirms restoration only after the provider
+reports the previous setting. Deterministic cases exercise successful,
+partial and unchanged readbacks, a revoked control and a provider
+exception. The independent loopback completion checks still require
+physical completion and exact source bytes. The revised cable run
+started at the maximum +30 dB hardware gain and completed the same
+three-byte loopback at +15 dB. Its brief fine trial had too few
+comparable observations and the GUI confirmed restoration of +15 dB.
+Both mixer channels and microphone boost returned to their original
+settings after the loopback closed.
+[Revised receipt](../local-evidence/fast-gain-message/revised-1-ssb-fox.log) ·
+[Mixer readback](../local-evidence/fast-gain-message/revised-mixer.log).
+
+The four remaining GUI defaults also passed on this cable in Exclusive
+mode. Short and non-short Speakers / microphone used Acoustic Worst
+at Generous 10 dB. FM used HF Best at Generous 30 dB. All three
+returned the exact checksum-verified `fox` in AMATEUR zeros mode.
+Audio cable used None at Generous 50 dB and saved the exact
+authenticated 1 MiB attachment. The revised runs included low and
+maximum starting capture settings. Both channels and boost returned
+to the original state after each case.
+[GUI default receipts](../local-evidence/fast-gain-message/defaults-mixer.log).
+
+Six fixed-gain loopbacks at 48 kHz compared +14.25 and +15.75 dB against
++15 dB on the same System default ALC257 path. Two modeled HF Best
+seeds were tested in opposite gain orders with fresh encrypted sources.
+The comparisons used matching DATA ordinals in three two-second
+windows per run. Gain-normalized RMS ratios stayed within 3.2% of
+unity. Relative to +15 dB, lowering gain increased median EVM by
+1.1% and 5.4%. Raising gain reduced it by 9.6% in one seed and
+increased it by 9.6% in the other. The higher setting reached the
+input rail in both runs, with three and two clipped samples.
+All six recovered the authenticated `fox` exactly, verified the
+terminal, and had zero failed LDPC frames. These results support
+retaining +15 dB for this path and keeping the current fine-gain
+threshold and headroom checks.
+[Fixed-gain results](../local-evidence/fast-gain-message/fixed/cable-1/analysis.txt).
+
+All 19 focused tests passed, including Exclusive gain and capture,
+the GUI loopback, the platform capture contracts exercised on Linux,
+presets, admission, public security, waveform labels, and non-short
+acoustic nonce and burst-repair cases.
+[Focused test receipt](../local-evidence/fast-gain-message/ctest.log).
+
+The fresh modeled matrix exercised all 437 menu combinations. All
+291 admitted combinations recovered exact authenticated bytes with
+physical completion. The other 146 were excluded by the existing
+admission calculation before PCM generation. Both acoustic profiles
+had 71 exact cases and 46 exclusions. Five runs hit the host time
+limit under parallel load and passed when retried with a longer host
+budget. Four of those use the existing 850-second diagnostic audio
+cap to cover signals longer than the ordinary 600-second probe cap.
+These are simulated channels. The physical tests used the Linux
+cable path described above.
+[Matrix results](../local-evidence/fast-gain-message/matrix/matrix.tsv) ·
+[Executable checksums](../local-evidence/fast-gain-message/final.sha256).
+
+As a separate acoustic stress control, pooling the existing fixed-time
+preamble observations provisionally admitted Bulk Sub9 Moderate
+Generous 0 dB seed 1781, using both existing marker holdouts. The
+unchanged nonce decoder then rejected the candidate with 288 of 640 bit
+observations erased. An offline comparison with the synthetic source
+found 36 erased bytes and 23 incorrect bytes in the 80-byte nonce.
+The best existing confidence trial cost 72 parity bytes against 60
+available. Ranking by whole-byte confidence at the same seven trial
+counts cost 76 at best. The matched nominal seed still completed and
+authenticated its exact payload. The experimental admission change
+was discarded because it did not recover the stress transfer.
+[Stress control trace](../local-evidence/fast-gain-message/opening-pool/sub9-moderate-holdout1781-pooled.trace) ·
+[Nonce error comparison](../local-evidence/fast-gain-message/opening-pool/nonce-oracle/sub9-moderate-holdout1781-oracle-prefix.trace).
+
 ## Audio cable Generous 60 dB
 
 Audio cable now offers **Auto: Generous -00%bw 60dB SNR 17.45kHz bw**.

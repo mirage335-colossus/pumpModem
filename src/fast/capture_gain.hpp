@@ -129,10 +129,10 @@ public:
     std::optional<double> check() {
         if(released_)return {};
         const auto control=control_.lock();
-        if(!control)return {};
+        if(!control)return release_control();
         try {
             const auto before=control->gain_db();
-            if(!before||!std::isfinite(*before)) {released_=true;return {};}
+            if(!before||!std::isfinite(*before))return release_control();
             if(!initial_db_)initial_db_=before;
             auto observation=take(control->attenuated_clip_level());
             if(!observation.acquired)observation.unity_db=control->capture_unity_gain_db();
@@ -171,11 +171,12 @@ public:
                 auto after=std::optional<double>{};
                 if(initial_target)after=control->set_gain_db(*target);
                 else if(policy_.reducing_clipping())after=control->reduce_overload_db(*target);
+                else if(policy_.restoration_already_at_target(*before))after=before;
                 else if(policy_.fine_adjustment())
                     after=control->step_fine_gain_db(*target>*before?1:-1,preamble?.75:fine_limit_db_);
                 else if(const auto limit=policy_.acquisition_limit_db())after=control->raise_acquisition_gain_db(*target,*limit);
                 else after=control->set_gain_db(*target);
-                if(!after||!std::isfinite(*after)) {released_=true;return {};}
+                if(!after||!std::isfinite(*after))return release_control();
                 if(initial_target)started_high_=*after>=*maximum-.01;
                 else policy_.applied(*before,*after);
                 const bool changed=*after!=*before;
@@ -197,8 +198,7 @@ public:
             }
             return before;
         } catch(const std::exception&) {
-            released_=true;
-            return {};
+            return release_control();
         }
     }
 
@@ -215,6 +215,12 @@ public:
     }
 
 private:
+    std::optional<double> release_control() noexcept {
+        released_=true;
+        policy_.control_lost();
+        return {};
+    }
+
     void record_quality(ReceivedSignalRange support,double evm,bool measure) {
         if(support.first>=support.past_last||support.past_last>processed_||
            support.past_last<=quality_support_.past_last||!std::isfinite(evm)||evm<=0.)return;

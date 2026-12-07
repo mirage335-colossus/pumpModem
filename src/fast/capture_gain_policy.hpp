@@ -106,12 +106,10 @@ public:
         if(trial_) {
             ++trial_->slices;
             if(receiver_errors||trial_->had_errors) {
-                quality_status()="Gain trial ended after reception degraded";
-                return request(Adjustment::restore,trial_->before_db);
+                return restore_trial("Previous gain restored (reception degraded during gain trial)");
             }
             if(trial_->preamble?input.preamble_comparison_timed_out||trial_->slices>=8:trial_->slices>=25) {
-                quality_status()="Insufficient comparable symbol-error samples";
-                return request(Adjustment::restore,trial_->before_db);
+                return restore_trial("Previous gain restored (too few comparable symbol-error samples)");
             }
             if(quality&&matched_rms==trial_->uses_matched_rms) {
                 const double gain_ratio=std::pow(10.,(current_db-trial_->before_db)/20.);
@@ -130,8 +128,7 @@ public:
                 std::ranges::max(trial_->result.errors)<threshold:
                 trial_->better>=2&&trial_->result.mean_evm()<threshold;
             if(!improved) {
-                quality_status()="No clear symbol-error improvement";
-                return request(Adjustment::restore,trial_->before_db);
+                return restore_trial("Previous gain restored (no clear symbol-error improvement)");
             }
             quality_status()="Gain step reduced symbol error";
             if(!trial_->preamble)probe_pause_=30;
@@ -183,7 +180,7 @@ public:
         const auto adjustment=pending_;
         pending_=Adjustment::none;
         if(adjustment==Adjustment::none)return;
-        const bool changed=std::isfinite(actual_db)&&std::abs(old_db-actual_db)>.01;
+        const bool changed=std::isfinite(actual_db)&&std::abs(old_db-actual_db)>gain_readback_tolerance_db;
 
         if(changed) {
             settling_=3;
@@ -225,7 +222,10 @@ public:
             }
         } else {
             if(adjustment==Adjustment::trial)quality_status()="Gain held at hardware limit";
-            if(adjustment==Adjustment::restore&&!changed)quality_status()="Could not reverse gain trial";
+            if(adjustment==Adjustment::restore) {
+                quality_status()=at_gain(actual_db,trial_->before_db)?trial_->restored_status:
+                    "Could not restore previous input gain";
+            }
             if(!trial_->preamble)trial_rejected_=true;
         }
         trial_.reset();
@@ -236,6 +236,16 @@ public:
     }
     bool fine_adjustment() const noexcept {
         return pending_==Adjustment::trial||pending_==Adjustment::restore;
+    }
+    bool restoration_already_at_target(double actual_db) const noexcept {
+        return pending_==Adjustment::restore&&at_gain(actual_db,trial_->before_db);
+    }
+    void control_lost() noexcept {
+        if(!trial_)return;
+        quality_status()=pending_==Adjustment::restore?"Previous input gain could not be verified":
+            "Gain trial ended when input control became unavailable";
+        trial_.reset();
+        pending_=Adjustment::none;
     }
     bool preamble_adjustment() const noexcept {return fine_adjustment()&&trial_&&trial_->preamble;}
     double required_preamble_seconds() const noexcept {
@@ -259,12 +269,16 @@ public:
 
 private:
     static constexpr unsigned quality_slices=3;
+    static constexpr double gain_readback_tolerance_db=.01;
     static constexpr double idle_gain_cap_db=26.;
     static constexpr double idle_gain_deadband_db=1.;
     // Allow one 1 s comparison and .35 s for a possible reversal/settling.
     static constexpr double minimum_reverse_seconds=.35;
     static constexpr double minimum_start_seconds=1.+minimum_reverse_seconds;
     enum class Adjustment { none, protect, ambient_trim, startup, startup_needs_band_motion, trial, restore };
+    static bool at_gain(double actual_db,double target_db) noexcept {
+        return std::abs(actual_db-target_db)<=gain_readback_tolerance_db;
+    }
     static double median(std::array<double,quality_slices> values) {
         std::ranges::sort(values);
         return values[quality_slices/2];
@@ -290,12 +304,18 @@ private:
         double before_db,reference_evm,reference_level;
         double margin=0.;
         Reference result{};
+        std::string_view restored_status{};
         unsigned slices=0,better=0;
         bool had_errors=false,preamble=false,uses_matched_rms=false;
     };
 
     std::string_view& quality_status() noexcept {
         return trial_->preamble?preamble_trial_status_:trial_status_;
+    }
+
+    std::optional<double> restore_trial(std::string_view restored_status) noexcept {
+        trial_->restored_status=restored_status;
+        return request(Adjustment::restore,trial_->before_db);
     }
 
     void reset_ambient_observations() {

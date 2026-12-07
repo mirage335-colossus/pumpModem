@@ -921,9 +921,14 @@ for non-short channels and 1.2× for Short, rounded to whole symbols or
 blocks. This keeps the time available for gain settling elsewhere in the
 audio or radio path.
 
-The gain readout and loopback report distinguish a measured trial with no
-clear symbol-error improvement from a gain held at the hardware limit.
-Symbol error includes residual inter-symbol interference, noise and distortion.
+The gain readout and loopback report name the reason for reversing a trial
+and confirm that the previous input gain was restored when the device
+reports it again. A missing or mismatched device readback gets its own
+status. A trial with no clear symbol-error improvement means the adjacent
+step did not reduce the measured error by the required margin. Symbol
+error includes residual inter-symbol interference, noise and distortion.
+The loopback result separately checks physical completion and exact
+recovery of the selected source.
 
 Each automatic gain adjustment sets both hardware input channels to the same
 attainable level, including when the modem uses Left mono. A mono input with

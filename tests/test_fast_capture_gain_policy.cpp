@@ -418,7 +418,7 @@ void quality_regression() {
     hold(policy,signal(.42,.034),10.75,2);
     check(policy.observe(signal(.42,.002),10.75)==10.,"An isolated good measurement retained a worse trial");
     policy.applied(10.75,10.);
-    check(policy.trial_status()=="No clear symbol-error improvement","Measured rejection lost its result");
+    check(policy.trial_status()=="Previous gain restored (no clear symbol-error improvement)","Measured rejection lost its result");
     hold(policy,baseline,10.,45);
     hold(policy,{4800,0,0,.01},10.,20);
     hold(policy,baseline,10.,2);
@@ -495,8 +495,8 @@ void trial_vetoes() {
         } else observation.failed_frames=1;
         check(policy.observe(observation,10.75)==10.,"Incomparable or failed receive evidence did not veto gain");
         policy.applied(10.75,10.);
-        check(policy.trial_status()==(lost?"Insufficient comparable symbol-error samples":
-            "Gain trial ended after reception degraded"),"Inconclusive trial was reported as a measured rejection");
+        check(policy.trial_status()==(lost?"Previous gain restored (too few comparable symbol-error samples)":
+            "Previous gain restored (reception degraded during gain trial)"),"Inconclusive trial was reported as a measured rejection");
     }
 }
 
@@ -529,7 +529,7 @@ void preamble_trials() {
             check(policy.observe(scored,10.75)==10.&&policy.preamble_adjustment(),
                 "In-window preamble trial could not reverse a worse result");
             policy.applied(10.75,10.);
-            check(policy.preamble_trial_status()=="No clear symbol-error improvement",
+            check(policy.preamble_trial_status()=="Previous gain restored (no clear symbol-error improvement)",
                 "Measured training rejection was not recorded");
         }
         hold(policy,before,improve?10.75:10.,12);
@@ -553,7 +553,7 @@ void preamble_trials() {
     check(no_quality.observe(unscored,9.25)==10.&&no_quality.preamble_adjustment(),
         "Inconclusive training was not reversed while the window remained open");
     no_quality.applied(9.25,10.);
-    check(no_quality.preamble_trial_status()=="Insufficient comparable symbol-error samples",
+    check(no_quality.preamble_trial_status()=="Previous gain restored (too few comparable symbol-error samples)",
         "Timed out training was reported as a completed comparison");
 
     CaptureGainPolicy variable_fit;
@@ -711,15 +711,30 @@ void matched_level_feedback(std::size_t lookahead=0,bool stale=false,
         "Matched EVM support was replaced with the raw monitor interval");
 }
 
-void held_ofdm_gain_feedback() {
+enum class GainRestoreResult { restored, unchanged, partial, unavailable, exception };
+
+void held_ofdm_gain_feedback(GainRestoreResult restore_result,std::string_view expected_status) {
     using namespace datapump::fast;
     struct Gain final : datapump::audio::CaptureGain {
         double db=10.;
+        GainRestoreResult restore_result=GainRestoreResult::restored;
         std::optional<double> gain_db() override {return db;}
         std::optional<double> set_gain_db(double target) override {return db=target;}
-        std::optional<double> step_fine_gain_db(int direction,double) override {return db+=.75*direction;}
+        std::optional<double> step_fine_gain_db(int direction,double) override {
+            if(direction<0) {
+                switch(restore_result) {
+                case GainRestoreResult::restored: break;
+                case GainRestoreResult::unchanged: return db;
+                case GainRestoreResult::partial: return db-=.5;
+                case GainRestoreResult::unavailable: return {};
+                case GainRestoreResult::exception: throw std::runtime_error("Input control revoked");
+                }
+            }
+            return db+=.75*direction;
+        }
     };
     auto control=std::make_shared<Gain>();
+    control->restore_result=restore_result;
     detail::CaptureGainFeedback feedback(control,48000,true,.75,{},0.,true);
     constexpr std::size_t slice=4800;
     std::vector<float> pcm(slice);
@@ -753,8 +768,11 @@ void held_ofdm_gain_feedback() {
     check(control->db==10.75&&feedback.trial_status().empty(),
         "A mixed-gain OFDM aperture voted using only the display interval");
     for(int i=0;i<3;++i)feed(8.,new_level,.05);
-    check(control->db==10.&&feedback.trial_status()=="No clear symbol-error improvement",
-        "Fresh held OFDM evidence did not restore the previous gain");
+    check((control->db==10.)==(restore_result==GainRestoreResult::restored)&&
+        feedback.trial_status()==expected_status,"Trial status did not reflect the OFDM gain restoration readback");
+    if(restore_result==GainRestoreResult::unavailable||restore_result==GainRestoreResult::exception)
+        check(!feedback.check()&&feedback.trial_status()==expected_status,
+            "An unavailable input control resumed or lost its restoration status");
 }
 
 void capture_buffer_settling() {
@@ -802,7 +820,7 @@ void capture_buffer_settling() {
     feed(1600,baseline_level);
     const auto new_level=static_cast<float>(baseline_level*std::pow(10.,.75/20.));
     for(int i=0;i<3;++i) {feed(slice,new_level,.030);feedback.check();}
-    check(control->db==10.&&feedback.trial_status()=="No clear symbol-error improvement",
+    check(control->db==10.&&feedback.trial_status()=="Previous gain restored (no clear symbol-error improvement)",
         "Fresh post-write measurements did not decide the trial");
 }
 
@@ -941,7 +959,11 @@ int main() try {
     matched_level_feedback(12500);
     matched_level_feedback(12500,true);
     matched_level_feedback(0,false,std::nullopt);
-    held_ofdm_gain_feedback();
+    held_ofdm_gain_feedback(GainRestoreResult::restored,"Previous gain restored (no clear symbol-error improvement)");
+    held_ofdm_gain_feedback(GainRestoreResult::unchanged,"Could not restore previous input gain");
+    held_ofdm_gain_feedback(GainRestoreResult::partial,"Could not restore previous input gain");
+    held_ofdm_gain_feedback(GainRestoreResult::unavailable,"Previous input gain could not be verified");
+    held_ofdm_gain_feedback(GainRestoreResult::exception,"Previous input gain could not be verified");
     capture_buffer_settling();
     backlog_veto();
     preamble_feedback();
