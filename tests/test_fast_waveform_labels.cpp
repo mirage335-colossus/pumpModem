@@ -115,7 +115,7 @@ void tape_marks_do_not_change_ciphertext() {
     auto fsk=capacity_profile(Channel::acoustic_short);
     apply_fsk_mode(fsk,fsk_modes().front().id);
     const auto key=fast_test::sequence_key();
-    for(const auto& profile:{short_qam,wide_ofdm,fsk}) {
+    for(const auto& profile:{short_qam,wide_ofdm,fsk,cable_apsk_profile()}) {
         const auto length=tape_mark_samples(profile);
         const auto ordinary=[&](bool marked,std::uint64_t epoch) {
             const auto intervals=cycle_intervals(profile);
@@ -253,7 +253,7 @@ void check_single_carrier_mapping(Profile profile,const Interval& bits,const Wav
         const auto expected=data_label(bits,label_index*width,width)^masking;
         Scalar point;
         if(fsk_mode)point={2.*fsk::label_to_tone(expected)/(profile.fsk_tones-1)-1.,0.};
-        else point=detail::square_qam_point(profile.constellation,expected);
+        else point=detail::single_carrier_point(profile.constellation,expected);
         require(std::abs(static_cast<Scalar>(points[index])-point)<1e-6,
             "Emitted DATA is not the post-line-coding ciphertext constellation point");
         transmitted.push_back(expected);
@@ -263,13 +263,17 @@ void check_single_carrier_mapping(Profile profile,const Interval& bits,const Wav
 }
 
 void single_carrier_mapping() {
+    bool rejected_label=false;
+    try {(void)detail::single_carrier_point(cable_apsk_order,cable_apsk_order);}
+    catch(const std::out_of_range&) {rejected_label=true;}
+    require(rejected_label,"Fast cable APSK accepted an out-of-range label");
     auto qam=profile(Channel::wire);
     // Six bits exercises the partial final label of each 2048-bit interval.
     qam.constellation=64;
     qam.line_code=LineCode::arbitrary;
     auto fsk4=profile(Channel::acoustic_short);
     apply_fsk_mode(fsk4,fsk_modes().front().id);
-    for(auto p:{qam,fsk4}) {
+    for(auto p:{qam,fsk4,cable_apsk_profile()}) {
         p.line_code=LineCode::arbitrary;
         const auto bits=coded_interval(p);
         const auto key=fast_test::sequence_key();

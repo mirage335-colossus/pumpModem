@@ -26,7 +26,7 @@ namespace datapump::fast {
 namespace {
 volatile std::sig_atomic_t interrupted=0;
 void on_interrupt(int){interrupted=1;}
-const char* help=R"(Fast QAM/LDPC and FSK text and file transfer (separate from regular mode)
+const char* help=R"(Fast Modem text and file transfer (separate from regular mode)
   pump fast-keygen --output KEY [--device DEVICE] [--pad PATH]
   pump fast-keygen --output KEY --amateur-authentication
   pump fast-info [profile options]
@@ -37,7 +37,7 @@ const char* help=R"(Fast QAM/LDPC and FSK text and file transfer (separate from 
 Matching local settings (no negotiation or received lengths):
   --profile wire|ssb|fm|acoustic|acoustic-short   Default wire
   --expected-snr DB                  Select modeled defaults over the ORIGINAL channel bandwidth
-                                    Cable 65..25 dB / 17.45 kHz; acoustic 30..-27 dB / 17.5 kHz
+                                    Cable 70..25 dB / 17.45 kHz; acoustic 30..-27 dB / 17.5 kHz
                                     SSB 40..-20 and FM 20..-20 dB / 2.4 kHz
                                     Weak presets narrow the occupied bandwidth.
                                     Assumed, not measured or negotiated. Explicit waveform and coding overrides are checked against this assumption.
@@ -46,6 +46,9 @@ Matching local settings (no negotiation or received lengths):
                                     With nonzero spread, Auto uses the profile's default Expected SNR when omitted.
   --qam 4|16|64|256|1024|4096|16384|65536|262144|1048576|4194304
                                     Cable default 4194304-QAM, LDPC 8/9
+  --cable-apsk                      Fixed single-carrier 24-bit APSK, LDPC 5/6
+                                    Audio cable only, at least 70 dB over 17.45 kHz
+                                    Defaults to a 70 dB declaration. Match this option at both ends.
   --fsk-mode ID                     Select a fixed FSK waveform:
                                     4-31.25spacing_31.25rate-FSK
                                     2-62.5spacing_31.25rate-FSK
@@ -99,7 +102,7 @@ Output routing is local; peers need not use the same --mono/--right-mono/--stere
 struct Args {
     std::map<std::string,std::string> values;
     Args(int argc,char** argv) {
-        const std::set<std::string> flags{"help","json","stereo","mono","right-mono","encrypt","no-encryption","amateur-zeros","amateur-authentication","estimate-attachment"};
+        const std::set<std::string> flags{"help","json","stereo","mono","right-mono","encrypt","no-encryption","amateur-zeros","amateur-authentication","estimate-attachment","cable-apsk"};
         const std::set<std::string> options{"input","text","output","save","epoch","keyfile","amateur-keyfile","key-name","pad","profile","qam","fsk-mode","code-rate","interleave","sample-rate","device","quota-mb","seconds","symbol-rate","carrier","rolloff","amplitude","marker-spacing","pilot-spacing","estimate-bytes","estimate-original-bytes","ofdm-fft","ofdm-equalizer-memory","ofdm-low","ofdm-high","ofdm-pilots","expected-snr","delay-ms","doppler-hz","spread-margin"};
         for(int i=2;i<argc;++i) {
             std::string name=argv[i];if(!name.starts_with("--"))throw Error("Expected a fast --option");name.erase(0,2);
@@ -168,6 +171,14 @@ void generate_keyfiles(const Args& a) {
 }
 Settings settings(const Args& a,bool load_key,bool transmitting=false) {
     Settings s;const auto channel=parse_channel(a.get("profile","wire"));
+    const bool cable_apsk=a.has("cable-apsk");
+    if(cable_apsk) {
+        if(channel!=Channel::wire)throw Error("--cable-apsk requires the Audio cable profile");
+        for(const auto* option:{"qam","fsk-mode","code-rate","interleave","symbol-rate","carrier",
+                                "rolloff","marker-spacing","pilot-spacing","ofdm-fft",
+                                "ofdm-equalizer-memory","ofdm-low","ofdm-high","ofdm-pilots"})
+            if(a.has(option))throw Error(std::string("--cable-apsk fixes the waveform and conflicts with --")+option);
+    }
     if(a.has("fsk-mode")&&a.has("qam"))throw Error("--fsk-mode conflicts with --qam");
     if(a.has("delay-ms")||a.has("doppler-hz")||a.has("spread-margin")) {
         auto& declared=s.receiver_assumptions.emplace();
@@ -178,9 +189,9 @@ Settings settings(const Args& a,bool load_key,bool transmitting=false) {
     }
     const auto declaration=s.receiver_assumptions.value_or(ChannelAssumptions{});
     const bool extended_training=requires_extended_training(declaration);
-    if(a.has("expected-snr")||(extended_training&&!a.has("fsk-mode")))
-        s.expected_snr_db=a.real("expected-snr",default_expected_snr(channel));
-    s.profile=capacity_profile(channel);
+    if(cable_apsk||a.has("expected-snr")||(extended_training&&!a.has("fsk-mode")))
+        s.expected_snr_db=a.real("expected-snr",cable_apsk?cable_apsk_minimum_snr_db:default_expected_snr(channel));
+    s.profile=cable_apsk?cable_apsk_profile():capacity_profile(channel);
     if(a.has("fsk-mode")) {
         const auto mode=parse_fsk_mode(a.get("fsk-mode"));
         apply_fsk_mode(s.profile,mode.id);
@@ -188,7 +199,7 @@ Settings settings(const Args& a,bool load_key,bool transmitting=false) {
             s.expected_snr_db=channel==Channel::acoustic_short?default_expected_snr(channel):
                 fsk::parallel::bulk_minimum_snr_db;
     }
-    else if(s.expected_snr_db)s.profile=resolve_snr_preset(channel,*s.expected_snr_db,declaration).profile;
+    else if(s.expected_snr_db&&!cable_apsk)s.profile=resolve_snr_preset(channel,*s.expected_snr_db,declaration).profile;
     if(a.has("ofdm-fft")&&!a.has("fsk-mode")&&s.expected_snr_db&&!s.profile.acoustic_ofdm) {
         if(const auto ofdm=spread_acoustic_ofdm_profile(channel,*s.expected_snr_db,declaration))s.profile=*ofdm;
     }
@@ -198,7 +209,7 @@ Settings settings(const Args& a,bool load_key,bool transmitting=false) {
        (a.has("interleave")&&a.integer("interleave",1)!=1)))
         throw Error("Fast FSK requires its fixed 1/2 coding rate and interleave depth 1");
     const auto order=a.integer("qam",s.profile.constellation),depth=a.integer("interleave",s.profile.interleave_depth),rate=a.integer("sample-rate",48000);
-    if(order>4194304||depth>16||rate>192000)throw Error("Fast profile value exceeds local bound");
+    if((a.has("qam")&&order>4194304)||depth>16||rate>192000)throw Error("Fast profile value exceeds local bound");
     s.profile.constellation=static_cast<unsigned>(order);s.profile.interleave_depth=static_cast<unsigned>(depth);s.profile.sample_rate=static_cast<std::uint32_t>(rate);
     s.profile.code_rate=parse_code_rate(a.get("code-rate",std::string(code_rate_name(s.profile.code_rate))));
     s.profile.symbol_rate=a.real("symbol-rate",s.profile.symbol_rate);s.profile.carrier_hz=a.real("carrier",s.profile.carrier_hz);
@@ -322,7 +333,7 @@ int cli_main(int argc,char** argv) {
         std::cout<<"{\"profile\":\""<<channel_name(p.channel)<<"\",\"sample_rate\":"<<p.sample_rate<<",\"symbol_rate\":"<<(p.acoustic_ofdm?double(p.sample_rate)/p.ofdm_fft_size:p.symbol_rate)
             <<",\"format\":\"capacity\",\"code_rate\":\""<<code_rate_name(p.code_rate)<<"\""
             <<",\"carrier_hz\":"<<(p.acoustic_ofdm?(occupied_lower_hz(p)+occupied_upper_hz(p))*.5:p.carrier_hz)<<",\"occupied_bandwidth_hz\":"<<occupied_bandwidth_hz(p)
-            <<",\"modulation\":\""<<(p.modulation==ModulationFamily::fsk?"fsk":"qam")<<"\""
+            <<",\"modulation\":\""<<(p.modulation==ModulationFamily::fsk?"fsk":uses_cable_apsk(p)?"apsk":"qam")<<"\""
             <<modulation_configuration
             <<",\"amplitude\":"<<p.amplitude
             <<",\"mono\":"<<(s.mono?"true":"false")
@@ -355,7 +366,7 @@ int cli_main(int argc,char** argv) {
             const auto expected=*s.expected_snr_db;
             const auto reference=expected_snr_reference_band(p.channel).bandwidth_hz();
             const auto selected=expected+10*std::log10(reference/occupied_bandwidth_hz(p));
-            const bool automatic= !a.has("fsk-mode");
+            const bool automatic=!a.has("fsk-mode")&&!uses_cable_apsk(p);
             const auto preset=automatic?std::optional<SnrPreset>(resolve_snr_preset(p.channel,expected,
                 s.receiver_assumptions.value_or(ChannelAssumptions{}))):std::nullopt;
             std::cout<<",\"expected_snr_db\":"<<expected<<",\"snr_reference_bandwidth_hz\":"<<reference

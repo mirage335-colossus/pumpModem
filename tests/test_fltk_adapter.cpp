@@ -842,7 +842,7 @@ void fast_mode_visibility() {
         for(const auto& [channel, tested, selected, bandwidth, acoustic]:{
                 SnrDefault{"fm","62","generous:30","2.4",false},
                 SnrDefault{"ssb","62","generous:30","2.4",false},
-                SnrDefault{"wire","65","generous:40","17.45",false},
+                SnrDefault{"wire","70","generous:40","17.45",false},
                 SnrDefault{"acoustic","25","generous:10","17.5",true},
                 SnrDefault{"acoustic-short","22","generous:10","17.5",true}}) {
             app.application.select(ui::Field::fast_profile,channel);refresh();
@@ -1022,7 +1022,7 @@ void fast_mode_visibility() {
         find_button(*window,"Console")->do_callback();refresh();
         require(shift->visible_r()&&shift->active_r(),"Console receiver declaration is not editable in Simulation");
         require(!find_label(*window,"Doppler / delay",true),"Developer cable Console showed a Doppler control");
-        app.application.select(ui::Field::fast_expected_snr,"65");refresh();
+        app.application.select(ui::Field::fast_expected_snr,"70");refresh();
         auto* shift_oscillator=field_widget.template operator()<NativeChoice>("Shift oscillator");
         const auto& oscillator_options=app.application.field(ui::Field::fast_sim_shift_oscillator).options;
         const auto gpsdo=std::find_if(oscillator_options.begin(),oscillator_options.end(),[](const auto& option){return option.id=="gpsdo-ocxo";});
@@ -1032,14 +1032,14 @@ void fast_mode_visibility() {
         require(crystal!=oscillator_options.end(),"Native testing page omitted its crystal oscillator preset");
         shift_oscillator->picked(shift_oscillator->menu()+std::distance(oscillator_options.begin(),crystal));refresh();
         const auto before_shift=app.application.field(ui::Field::fast_detail).text;
-        require(app.application.field(ui::Field::fast_expected_snr).selected=="65"&&
+        require(app.application.field(ui::Field::fast_expected_snr).selected=="70"&&
             app.application.enabled(ui::Command::fast_transmit),
             "The clean cable Tested simulation was unavailable before changing Shift");
         shift->value("5800000000");shift->do_callback();refresh();
         require(app.application.field(ui::Field::fast_sim_shift_hz).text=="5800000000"&&
-            app.application.field(ui::Field::fast_expected_snr).selected=="65"&&
+            app.application.field(ui::Field::fast_expected_snr).selected=="70"&&
             !app.application.enabled(ui::Command::fast_transmit),
-            "Native Shift frequency callback did not keep unsupported cable settings blocked at 65 dB");
+            "Native Shift frequency callback did not keep unsupported cable settings blocked at 70 dB");
         shift->value("0");shift->do_callback();refresh();
         require(app.application.field(ui::Field::fast_sim_shift_hz).text=="0"&&
             app.application.field(ui::Field::fast_detail).text==before_shift&&

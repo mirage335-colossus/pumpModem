@@ -1318,6 +1318,53 @@ void wire_burst_public_text() {
         "wire repair keeps public AMATEUR text unauthenticated and preserves its export limit");
 }
 
+void dense_cable_bootstrap_fill() {
+    const auto p=resolve_snr_preset(Channel::wire,default_expected_snr(Channel::wire)).profile;
+    const auto crypto=key();
+    const Bytes source{'k','n','o','w','n',' ','f','i','l','l'};
+    auto wire=transmit(p,crypto,source);
+    auto opening=std::span(wire).first(cycle_intervals(p)*physical_interval_bits);
+    const auto soft=unframe_cycle(p,opening,0,crypto,{});
+    Bytes logical(soft.size());
+    std::ranges::transform(soft,logical.begin(),[](float evidence){return evidence>0.F;});
+    const auto order=ldpc::transmission_order(p.code_rate,p.ldpc_frame_bits);
+    const auto information_bits=ldpc::data_bits(p.code_rate,p.ldpc_frame_bits);
+    // The middle LDPC frame's information is canonical opening fill.
+    // Corrupt that evidence while keeping the digest and credential on air.
+    const auto block=p.interleave_depth/2;
+    for(std::size_t column=0;column<order.size();++column)if(order[column]<information_bits) {
+        const auto frame=(block+fast::testing::capacity_interleave_rotation(p,column))%p.interleave_depth;
+        logical[column*p.interleave_depth+frame]^=1U;
+    }
+    frame_cycle(p,logical,opening,0,crypto,{});
+
+    StreamDecoder rx(p,crypto);
+    feed(rx,wire);
+    rx.finish(false);
+    check(!rx.result(),"known opening bypassed physical completion");
+    rx.finish(true);
+    check(rx.result()&&rx.result()->authenticated()&&std::ranges::equal(rx.result()->bytes(),source)&&
+          !rx.snapshot().repaired_burst_cycles,"dense cable could not recover authenticated opening fill");
+
+    StreamDecoder early_loss(p,crypto);
+    const auto row_width=opening.size();
+    const auto clean=transmit(p,crypto,source);
+    check(clean.size()==3*row_width,"dense cable short transfer lost its opening repair row");
+    feed(early_loss,std::span(clean).first(row_width));
+    const std::array<float,physical_interval_bits> erased{};
+    for(std::size_t i=0;i<cycle_intervals(p);++i)early_loss.push_interval(erased);
+    feed(early_loss,std::span(clean).subspan(2*row_width));
+    early_loss.finish(true);
+    check(early_loss.result()&&early_loss.result()->authenticated()&&
+          std::ranges::equal(early_loss.result()->bytes(),source)&&early_loss.snapshot().repaired_burst_cycles==1,
+          "dense cable short transfer did not repair an erased first DATA row");
+
+    StreamDecoder wrong(p,key(77));
+    feed(wrong,wire);
+    wrong.finish(true);
+    check(!wrong.result(),"known opening bypassed the selected credential");
+}
+
 void long_cable_burst() {
     auto p=capacity_profile(Channel::wire);
     p.interleave_depth=1;
@@ -1464,7 +1511,8 @@ int main(int argc,char** argv) {
             continue_after_damaged_cycle();std::cout<<"fast damaged-cycle continuation tests passed\n";return 0;
         }
         if(argc>1 && std::string_view(argv[1])=="--wire-burst-repair") {
-            wire_burst_repair();wire_burst_repair(true);wire_burst_public_text();long_cable_burst();
+            wire_burst_repair();wire_burst_repair(true);wire_burst_public_text();
+            dense_cable_bootstrap_fill();long_cable_burst();
             std::cout<<"fast wire burst repair tests passed\n";return 0;
         }
         if(argc>1 && std::string_view(argv[1])=="--punctured-cable") {
@@ -1483,6 +1531,7 @@ int main(int argc,char** argv) {
         wire_burst_repair();
         wire_burst_repair(true);
         wire_burst_public_text();
+        dense_cable_bootstrap_fill();
         long_cable_burst();
         punctured_cable_roundtrip();
         std::cout<<"fast fixed-cadence crypto/FEC/source tests passed\n";

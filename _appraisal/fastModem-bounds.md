@@ -171,24 +171,26 @@ Only Speakers / microphone (short) and Speakers / microphone channel profiles wi
 
 ### Audio cable (QAM / LDPC)
 
-The current Tested and Baseline Generous references are 65 dB over
-350–17,800 Hz (17.45 kHz). Tested uses single-carrier 1,048,576-QAM and
-rate-8/9 LDPC. The example below records the earlier 62 dB proposal.
+The current Tested and Baseline Generous references are 70 dB over
+350–17,800 Hz (17.45 kHz). Tested uses single-carrier 4,194,304-QAM and
+rate-8/9 LDPC. The CLI retains the previously qualified 65 dB
+1,048,576-QAM waveform. The example below records the earlier 62 dB proposal.
 See the [Audio cable operating settings](../docs/fast-snr-presets.md#audio-cable)
-and [high-order validation](../docs/validation.md#fast-audio-cable-high-order-tested-waveform).
+and [70 dB validation](../docs/validation.md#dense-cable-expected-qualification).
 
 For Audio cable, something closer to this may be more appropriate.
 
-Auto: Tested 62dB SNR 17.5kHz bw
-Auto: Baseline Generous 62dB SNR 17.5kHz bw
-Auto: Generous -00%bw 50dB SNR 17.5kHz bw
-Auto: Generous -00%bw 40dB SNR 17.5kHz bw
-Auto: Generous -00%bw 20dB SNR 17.5kHz bw
-Auto: Generous -00%bw 10dB SNR 17.5kHz bw
-Auto: Generous -01%bw 0dB SNR 17.5kHz bw
-Auto: Generous -01%bw -10dB SNR 17.5kHz bw
-Auto: Generous -01%bw -20dB SNR 17.5kHz bw
-Auto: Generous -01%bw -30dB SNR 17.5kHz bw
+Auto: Tested YYdB SNR XX.XkHz bw
+Auto: Baseline Generous YYdB SNR XX.XkHz bw
+Auto: Generous -00%bw 60dB SNR XX.XkHz bw
+Auto: Generous -00%bw 50dB SNR XX.XkHz bw
+Auto: Generous -00%bw 40dB SNR XX.XkHz bw
+Auto: Generous -00%bw 20dB SNR XX.XkHz bw
+Auto: Generous -00%bw 10dB SNR XX.XkHz bw
+Auto: Generous -01%bw 0dB SNR XX.XkHz bw
+Auto: Generous -01%bw -10dB SNR XX.XkHz bw
+Auto: Generous -01%bw -20dB SNR XX.XkHz bw
+Auto: Generous -01%bw -30dB SNR XX.XkHz bw
 
 Baked in Generous margin (included in baseline, before any additional -##%bw):
 

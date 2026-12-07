@@ -93,19 +93,61 @@ class FastCLI(unittest.TestCase):
         self.assertAlmostEqual(info["estimated_source_bps"], 8 * 50_000_000 * 48_000 / samples)
 
     def test_dense_cable_long_burst_reserve(self):
-        tested = ("--profile", "wire", "--expected-snr", "65")
-        dense = (*tested, "--qam", "4194304", "--amplitude", ".28")
-        default = json.loads(self.run_pump("fast-info", *tested).stdout)
-        self.assertEqual(default["constellation"], 1048576)
-        self.assertEqual(default["burst_parity_cycles"], 3)
+        dense = ("--profile", "wire", "--expected-snr", "70")
+        legacy = json.loads(self.run_pump("fast-info", "--profile", "wire", "--expected-snr", "65").stdout)
+        self.assertEqual(legacy["constellation"], 1048576)
+        self.assertEqual(legacy["burst_parity_cycles"], 3)
         at_cutoff, above_cutoff = (
             json.loads(self.run_pump("fast-info", *dense, "--estimate-bytes", size).stdout)
             for size in (25_000_000, 25_000_001)
         )
+        self.assertTrue(at_cutoff["snr_preset_unmodified"])
+        self.assertEqual(at_cutoff["constellation"], 4194304)
         self.assertEqual(at_cutoff["burst_data_cycles"], 255)
         self.assertEqual(at_cutoff["burst_parity_cycles"], 4)
         self.assertEqual(above_cutoff["estimated_intervals"] - at_cutoff["estimated_intervals"],
                          3 * at_cutoff["cycle_intervals"])
+
+    def test_cable_apsk_admission(self):
+        info = json.loads(self.run_pump("fast-info", "--cable-apsk", "--sample-rate", 44100,
+                                       "--estimate-bytes", 50_000_000).stdout)
+        self.assertEqual(info["modulation"], "apsk")
+        self.assertEqual(info["waveform"], "single-carrier")
+        self.assertEqual(info["constellation"], 1 << 24)
+        self.assertEqual(info["code_rate"], "5/6")
+        self.assertEqual(info["ldpc_blocks_per_cycle"], 16)
+        self.assertEqual(info["burst_data_cycles"], 255)
+        self.assertEqual(info["burst_parity_cycles"], 3)
+        self.assertEqual(info["marker_spacing_intervals"], 64)
+        self.assertEqual(info["audio_channels"], "left")
+        self.assertEqual(info["sample_rate"], 44100)
+        self.assertAlmostEqual(info["occupied_bandwidth_hz"], 17450, delta=.001)
+        self.assertEqual(info["expected_snr_db"], 70)
+        self.assertFalse(info["snr_preset_unmodified"])
+        self.assertGreater(info["estimated_source_bps"], 300_000)
+        for options in (("--profile", "ssb"), ("--expected-snr", 69.99),
+                        ("--qam", 4194304), ("--fsk-mode", "2-62.5spacing_31.25rate-FSK"),
+                        ("--code-rate", "8/9"), ("--ofdm-fft", 8192),
+                        ("--delay-ms", .5)):
+            with self.subTest(options=options):
+                self.run_pump("fast-info", "--cable-apsk", *options, ok=False)
+        self.run_pump("fast-info", "--qam", 1 << 24, ok=False)
+
+    def test_cable_apsk_encrypted_s16_wav(self):
+        options = ("--profile", "wire", "--cable-apsk", "--sample-rate", 44100, *self.key_options)
+        wave = self.directory / "cable-apsk.wav"
+        out = self.directory / "cable-apsk.bin"
+        self.run_pump("fast-tx", *options, "--input", self.source, "--output", wave)
+        with wave.open("rb") as stream:
+            header = stream.read(FAST_WAV_HEADER_SIZE)
+        self.assertEqual(struct.unpack_from("<HHIIHH", header, 20),
+                         (1, 1, 44100, 88200, 2, 16))
+        received = json.loads(self.run_pump("fast-rx", *options, "--input", wave, "--save", out,
+                                           "--json").stdout)
+        self.assertTrue(received["complete"] and received["physical_complete"])
+        self.assertTrue(received["encrypted"] and received["authenticated"])
+        self.assertEqual(received["ldpc_failed_frames"], 0)
+        self.assertEqual(out.read_bytes(), SOURCE_BYTES)
 
     def test_fsk_catalog_cli_admission(self):
         modes = (
@@ -351,9 +393,10 @@ class FastCLI(unittest.TestCase):
             self.run_pump("fast-info", *wire_options, spread_option, "1", ok=False)
         for sample_rate in ("44100", "48000"):
             tested_wire = json.loads(self.run_pump(
-                "fast-info", "--profile", "wire", "--expected-snr", "65",
+                "fast-info", "--profile", "wire", "--expected-snr", "70",
                 "--sample-rate", sample_rate).stdout)
-            self.assertEqual(tested_wire["constellation"], 1048576)
+            self.assertEqual(tested_wire["constellation"], 4194304)
+            self.assertEqual(tested_wire["burst_parity_cycles"], 4)
             self.assertEqual(tested_wire["code_rate"], "8/9")
             self.assertEqual(tested_wire["snr_reference_bandwidth_hz"], 17450)
             self.assertAlmostEqual(tested_wire["symbol_rate"], wire["symbol_rate"])

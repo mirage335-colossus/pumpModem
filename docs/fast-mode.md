@@ -1131,6 +1131,11 @@ number of LDPC frames in one locally fixed cycle. Marker spacing and pilot
 spacing are additional matching CLI settings. There is no over-air negotiation,
 automatic transmitted-format fallback, or adaptive bit loading.
 
+The Audio cable profile also offers a fixed, single-carrier 24-bit APSK
+waveform with rate-5/6 LDPC, a 70 dB Expected declaration, and the same
+addressed outer keystream as dense QAM. Both peers select it explicitly.
+See [Audio cable configuration](fast-snr-presets.md#audio-cable).
+
 ### Retired Classic settings
 
 Former Classic APSK presets and measurements are historical. They do not

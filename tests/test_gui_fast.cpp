@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <iostream>
 #include <numbers>
+#include <optional>
 #include <random>
 #include <sstream>
 #include <thread>
@@ -66,7 +67,7 @@ bool cable_tested_single_carrier_available() {
     assumptions.baseband_ppm=crystal.clock_error_ppm;
     assumptions.baseband_phase_rad_sqrt_s=crystal.phase_noise_degrees_per_sqrt_second*std::numbers::pi/180.;
     try {
-        (void)fast::resolve_snr_preset(fast::Channel::wire,65.,assumptions,fast::OfdmPolicy::disabled);
+        (void)fast::resolve_snr_preset(fast::Channel::wire,70.,assumptions,fast::OfdmPolicy::disabled);
         return true;
     } catch(const Error&) {
         return false;
@@ -78,7 +79,7 @@ void policy_spread_recovery() {
         fast_ui::Controller controller([] {return false;});
         controller.select(F::fast_profile,channel);
         const bool wire=std::string_view(channel)=="wire";
-        const auto tested=wire?"65":"62";
+        const auto tested=wire?"70":"62";
         const auto reference=wire?"17.45":"2.4";
         select_clean_tested(controller,tested);
         controller.edit(F::fast_text,"Spread recovery");
@@ -143,7 +144,7 @@ void policy_spread_recovery() {
     check(retained_policy.field(F::fast_ofdm).selected=="disabled"&&retained_policy.enabled(C::fast_transmit),
         "The acoustic default did not admit Force Disable for the channel switch");
     retained_policy.select(F::fast_profile,"wire");
-    retained_policy.select(F::fast_expected_snr,"65");
+    retained_policy.select(F::fast_expected_snr,"70");
     const auto wire_single_carrier=cable_tested_single_carrier_available();
     check(retained_policy.field(F::fast_profile).selected=="wire"&&
           retained_policy.field(F::fast_ofdm).selected=="disabled"&&
@@ -151,16 +152,64 @@ void policy_spread_recovery() {
           retained_policy.enabled(C::fast_transmit)==wire_single_carrier,
         "Switching to cable with Force Disable did not reflect receiver admission");
     retained_policy.select(F::fast_ofdm,"auto");
-    retained_policy.select(F::fast_expected_snr,"65");
-    check_auto_snr(retained_policy.field(F::fast_expected_snr),"65","17.45");
+    retained_policy.select(F::fast_expected_snr,"70");
+    check_auto_snr(retained_policy.field(F::fast_expected_snr),"70","17.45");
     check(retained_policy.field(F::fast_ofdm).selected=="auto"&&retained_policy.enabled(C::fast_transmit),
         "Returning to OFDM Auto did not recover the cable draft");
-    retained_policy.select(F::fast_constellation,"4194304");
-    check(retained_policy.field(F::fast_detail).text.find("255 source cycles + 4 parity cycles")!=std::string::npos,
-        "Explicit dense 22-bit cable did not expose its long burst reserve");
+    check(retained_policy.field(F::fast_constellation).selected=="4194304"&&
+          retained_policy.field(F::fast_detail).text.find("255 source cycles + 4 parity cycles")!=std::string::npos,
+        "Tested cable did not expose its dense 22-bit waveform and long burst reserve");
     retained_policy.select(F::fast_constellation,"1048576");
-    check(retained_policy.field(F::fast_detail).text.find("255 source cycles + 3 parity cycles")!=std::string::npos,
-        "Changing back to 20-bit cable did not restore its ordinary burst reserve");
+    check(retained_policy.field(F::fast_constellation).selected=="1048576"&&
+          retained_policy.field(F::fast_detail).text.find("255 source cycles + 3 parity cycles")!=std::string::npos,
+        "Selecting manual 20-bit cable did not restore its ordinary burst reserve");
+    retained_policy.select(F::fast_constellation,"4194304");
+    check(retained_policy.field(F::fast_constellation).selected=="4194304"&&
+          retained_policy.field(F::fast_detail).text.find("255 source cycles + 4 parity cycles")!=std::string::npos,
+        "Selecting manual 22-bit cable did not restore its long burst reserve");
+    constexpr auto apsk_id="cable-apsk24";
+    const auto apsk_option_enabled=[&]() -> std::optional<bool> {
+        const auto& options=retained_policy.field(F::fast_constellation).options;
+        const auto it=std::find_if(options.begin(),options.end(),[&](const auto& option) {
+            return option.id==apsk_id;
+        });
+        if(it==options.end())return {};
+        return it->enabled;
+    };
+    check(!apsk_option_enabled().has_value(),"Cable APSK was offered outside Developer mode");
+    retained_policy.set_developer_mode(true);
+    check(apsk_option_enabled()==true,"Cable APSK was not available with its 70 dB reference");
+    retained_policy.select(F::fast_constellation,apsk_id);
+    check(retained_policy.field(F::fast_constellation).selected==apsk_id&&
+          retained_policy.field(F::fast_expected_snr).selected=="manual"&&
+          retained_policy.field(F::fast_coding).selected=="five-sixths"&&
+          !retained_policy.field(F::fast_coding).enabled&&
+          retained_policy.field(F::fast_depth).selected=="16"&&
+          !retained_policy.field(F::fast_symbol_rate).enabled&&
+          retained_policy.field(F::fast_detail).text.find("Single carrier · 24-bit APSK")!=std::string::npos&&
+          retained_policy.field(F::fast_detail).text.find("70 dB expected SNR")!=std::string::npos&&
+          retained_policy.enabled(C::fast_transmit),
+        "Selecting cable APSK did not preserve the fixed waveform and reference level");
+    retained_policy.select(F::fast_ofdm,"disabled");
+    retained_policy.select(F::fast_ofdm,"auto");
+    check(retained_policy.field(F::fast_constellation).selected==apsk_id&&retained_policy.enabled(C::fast_transmit),
+        "Changing the OFDM policy replaced the fixed APSK carrier");
+    retained_policy.select(F::fast_constellation,"4194304");
+    check(retained_policy.field(F::fast_coding).selected=="eight-ninths"&&
+          retained_policy.field(F::fast_coding).enabled&&
+          retained_policy.field(F::fast_detail).text.find("255 source cycles + 4 parity cycles")!=std::string::npos,
+        "Switching APSK to manual QAM did not restore the normal cable geometry");
+    retained_policy.select(F::fast_constellation,apsk_id);
+    retained_policy.select(F::fast_expected_snr,"70");
+    check(retained_policy.field(F::fast_constellation).selected=="4194304",
+        "Selecting Tested did not replace manual APSK with automatic 22-bit QAM");
+    retained_policy.select(F::fast_expected_snr,"generous:40");
+    check(apsk_option_enabled()==false,"Cable APSK was enabled below its 70 dB reference");
+    retained_policy.select(F::fast_expected_snr,"70");
+    retained_policy.select(F::fast_constellation,apsk_id);
+    retained_policy.select(F::fast_profile,"acoustic");
+    check(!apsk_option_enabled().has_value()&&retained_policy.field(F::fast_constellation).selected!=apsk_id,
+        "Changing to the acoustic profile retained a cable-only APSK option or waveform");
     retained_policy.close();
 }
 void manual_qam_ofdm_policy() {
@@ -459,7 +508,7 @@ void acoustic_hf_moderate() {
     }
 }
 void rate_and_spectrum_presentation() {
-    auto profile=fast::resolve_snr_preset(fast::Channel::wire,65).profile;
+    auto profile=fast::resolve_snr_preset(fast::Channel::wire,70).profile;
     const auto payload=fast_ui::expected_modem_bitrate(profile,false);
     check(payload>0&&payload<fast::gross_bitrate(profile)*fast::code_rate_value(profile.code_rate),
         "Displayed expected rate omitted outer parity, integrity or modem framing");
@@ -768,7 +817,7 @@ void fast_suite_controls() {
     check(log().find("Waveform epoch: ")!=std::string::npos&&log().find("Channel seed: ")!=std::string::npos&&
           log().find("Receiver: acquired · Physical completion: yes · LDPC failed: ")!=std::string::npos,
           "The simulated suite did not report the replay epoch and receiver outcome");
-    check(log().find("Suite flat noise: cryptographically random · 65 dB over 17450 Hz")!=std::string::npos&&
+    check(log().find("Suite flat noise: cryptographically random · 70 dB over 17450 Hz")!=std::string::npos&&
           log().find("Added noise: ")!=std::string::npos&&simulation.field(F::fast_suite_noise).checked&&
           simulation.field(F::fast_suite_noise).enabled,
         "The suite did not use the named Generous SNR or retain its test-only noise setting");
@@ -1347,7 +1396,7 @@ void fast_fsk_loopback_preflight() {
     unsigned acquisitions=0;
     fast_ui::Controller controller([&]{++acquisitions;return false;});
     controller.select(F::fast_profile,"wire");
-    select_clean_tested(controller,"65");
+    select_clean_tested(controller,"70");
     controller.select(F::fast_constellation,"2-62.5spacing_31.25rate-FSK");
     controller.select(F::fast_source,"file");
     controller.edit(F::fast_file,path.string());
@@ -1371,7 +1420,7 @@ void fast_fsk_loopback_preflight() {
     unsigned small_acquisitions=0;
     fast_ui::Controller small([&]{++small_acquisitions;return false;});
     small.select(F::fast_profile,"wire");
-    select_clean_tested(small,"65");
+    select_clean_tested(small,"70");
     small.select(F::fast_constellation,"2-62.5spacing_31.25rate-FSK");
     small.edit(F::fast_text,"fox");
     small.select(F::fast_simulation,"loopback");
@@ -1403,7 +1452,7 @@ void fast_fsk_loopback_preflight() {
     unsigned cancelled_acquisitions=0;
     fast_ui::Controller cancelled([&]{++cancelled_acquisitions;return false;});
     cancelled.select(F::fast_profile,"wire");
-    select_clean_tested(cancelled,"65");
+    select_clean_tested(cancelled,"70");
     cancelled.select(F::fast_constellation,"2-62.5spacing_31.25rate-FSK");
     cancelled.select(F::fast_source,"file");cancelled.edit(F::fast_file,cancel_path.string());
     load_fast_amateur_signer(cancelled,cancel_signer_path);
@@ -1704,13 +1753,13 @@ void expected_profile_controls() {
 
     controller.select(F::fast_expected_snr,"generous-baseline");
     controller.select(F::fast_profile,"wire");
-    select_clean_tested(controller,"65");
-    check_auto_snr(expected,"65","17.45");
-    check(generous_detail.find("Burst repair · 255 source cycles + 3 parity cycles")!=std::string::npos,
+    select_clean_tested(controller,"70");
+    check_auto_snr(expected,"70","17.45");
+    check(generous_detail.find("Burst repair · 255 source cycles + 4 parity cycles")!=std::string::npos,
         "The Tested Audio Cable detail did not report its cross-cycle repair geometry");
     constexpr std::array cable_menu{
-        MenuRow{"manual","Manual"},MenuRow{"65","Auto: Tested 65dB SNR 17.45kHz bw"},
-        MenuRow{"generous-baseline","Auto: Baseline Generous 65dB SNR 17.45kHz bw"},
+        MenuRow{"manual","Manual"},MenuRow{"70","Auto: Tested 70dB SNR 17.45kHz bw"},
+        MenuRow{"generous-baseline","Auto: Baseline Generous 70dB SNR 17.45kHz bw"},
         MenuRow{"generous:50","Auto: Generous -00%bw 50dB SNR 17.45kHz bw"},
         MenuRow{"generous:40","Auto: Generous -00%bw 40dB SNR 17.45kHz bw"},
         MenuRow{"generous:20","Auto: Generous -00%bw 20dB SNR 17.45kHz bw"},
@@ -1724,7 +1773,7 @@ void expected_profile_controls() {
     }),"Audio Cable Expected menu did not match its specified order and labels");
     controller.select(F::fast_expected_snr,"generous-baseline");
     check(expected.selected=="generous-baseline"&&controller.enabled(C::fast_transmit)&&
-        generous_detail.find("Generous theoretical estimate · 65 dB declared")!=std::string::npos&&
+        generous_detail.find("Generous theoretical estimate · 70 dB declared")!=std::string::npos&&
         generous_detail.find("0% bandwidth loss")!=std::string::npos&&
         generous_detail.find("Burst repair · 255 source cycles + 3 parity cycles")!=std::string::npos,
         "Cable Baseline Generous did not apply its modeled reserve at the new reference");
@@ -1999,7 +2048,7 @@ void snr_and_symbol_rate_controls() {
     }
     struct DefaultSnr {std::string_view channel;std::string_view id;std::string_view reference;};
     constexpr std::array snr_defaults{
-        DefaultSnr{"wire","65","17.45"},DefaultSnr{"ssb","62","2.4"},DefaultSnr{"fm","62","2.4"},
+        DefaultSnr{"wire","70","17.45"},DefaultSnr{"ssb","62","2.4"},DefaultSnr{"fm","62","2.4"},
         DefaultSnr{"acoustic","25","17.5"},DefaultSnr{"acoustic-short","22","17.5"}
     };
     for(const auto& preset:snr_defaults) {
@@ -2153,12 +2202,12 @@ void snr_and_symbol_rate_controls() {
     controller.select(F::fast_profile,"wire");
     check(controller.field(F::fast_expected_snr).selected=="generous:40",
         "Returning to cable restored an old Expected SNR instead of its Generous 40 dB default");
-    controller.select(F::fast_expected_snr,"65");
+    controller.select(F::fast_expected_snr,"70");
     controller.set_selected(true);controller.activate(C::fast_listen);
     check(acquisitions==1&&controller.active()&&controller.field(F::fast_expected_snr).enabled&&
         controller.field(F::fast_symbol_rate).enabled,"Pending listening disabled editable modem settings");
-    controller.select(F::fast_expected_snr,"65");controller.edit(F::fast_text,"Draft while waiting for input");
-    check(controller.field(F::fast_expected_snr).selected=="65"&&controller.enabled(C::fast_transmit),
+    controller.select(F::fast_expected_snr,"70");controller.edit(F::fast_text,"Draft while waiting for input");
+    check(controller.field(F::fast_expected_snr).selected=="70"&&controller.enabled(C::fast_transmit),
         "Listening could not accept a new profile or transmit draft");
     check(!controller.enabled(C::fast_cancel),"A pending listener exposed Cancel transmission");
     controller.activate(C::fast_cancel);check(controller.active(),"Cancel transmission stopped a listener");
@@ -2385,7 +2434,7 @@ void presentation_and_retention() {
           app.field(F::fast_depth).selected=="8",
           "Manual SSB high-rate choices did not normalize transactionally to the standard frame");
     app.select(F::fast_profile,"wire");
-    select_clean_tested(app,"65");
+    select_clean_tested(app,"70");
     check(app.field(F::fast_detail).text.find("Auto preset")!=std::string::npos&&
           app.field(F::fast_detail).text.find("Pre-data training")!=std::string::npos&&
           app.field(F::fast_detail).text.find("not measured throughput or receiver qualification")!=std::string::npos,
@@ -2483,13 +2532,13 @@ void presentation_and_retention() {
     app.select(F::fast_coding,"half");
     check(app.field(F::fast_coding).selected=="half","Acoustic LDPC1/2 option missing");
     app.select(F::fast_profile,"wire");
-    select_clean_tested(app,"65");
+    select_clean_tested(app,"70");
     check(app.field(F::fast_mono).selected=="left","Cable profile did not retain left mono routing");
     app.toggle(F::fast_mono,true);check(app.field(F::fast_mono).checked,"Explicit cable left-mono override ignored");
-    const auto wire=fast::resolve_snr_preset(fast::Channel::wire,65).profile;
+    const auto wire=fast::resolve_snr_preset(fast::Channel::wire,70).profile;
     check(app.field(F::fast_constellation).selected==std::to_string(wire.constellation)&&
         app.field(F::fast_depth).selected==std::to_string(wire.interleave_depth)&&
-        app.field(F::fast_fec).selected=="sparse", "Cable 65 dB defaults differ from the resolved modem preset");
+        app.field(F::fast_fec).selected=="sparse", "Cable 70 dB defaults differ from the resolved modem preset");
     const auto wire_auto_detail=app.field(F::fast_detail).text;
     const bool single_carrier_available=cable_tested_single_carrier_available();
     check(std::any_of(app.field(F::fast_ofdm).options.begin(),app.field(F::fast_ofdm).options.end(),
@@ -2500,20 +2549,20 @@ void presentation_and_retention() {
         "Cable policy selection differed from its availability");
     app.select(F::fast_ofdm,"auto");
     app.select(F::fast_constellation,"64");app.select(F::fast_ofdm,"disabled");
-    check(app.field(F::fast_expected_snr).selected=="65"&&
+    check(app.field(F::fast_expected_snr).selected=="70"&&
           app.field(F::fast_detail).text.find("Manual waveform")!=std::string::npos&&
           app.field(F::fast_detail).text.find("Single carrier")!=std::string::npos,
         "Cable manual waveform could not restore single-carrier geometry at the channel's SNR");
-    app.select(F::fast_ofdm,"auto");app.select(F::fast_expected_snr,"65");
+    app.select(F::fast_ofdm,"auto");app.select(F::fast_expected_snr,"70");
     check(app.field(F::fast_detail).text==wire_auto_detail,"Cable OFDM Auto did not restore the preset");
     app.select(F::fast_constellation,"1024");app.select(F::fast_coding,"nine-tenths");app.select(F::fast_depth,"8");
     check(app.field(F::fast_constellation).selected=="1024"&&app.field(F::fast_coding).selected=="nine-tenths"&&
         app.field(F::fast_depth).selected=="8","Capacity QAM/LDPC choices ignored");
     app.select(F::fast_coding,"half");check(app.field(F::fast_coding).selected=="half","Capacity LDPC1/2 choice ignored");
+    app.select(F::fast_profile,"fm");
     check(std::none_of(app.field(F::fast_constellation).options.begin(),app.field(F::fast_constellation).options.end(),
         [](const auto& option){return option.label.find("APSK")!=std::string::npos;}),
-        "Fast modulation choices still expose the retired APSK format");
-    app.select(F::fast_profile,"fm");
+        "The FM modulation choices exposed an Audio cable APSK format");
     select_clean_tested(app,"62");
     const auto fm_auto_detail=app.field(F::fast_detail).text;
     check(app.field(F::fast_profile).selected=="fm"&&app.field(F::fast_expected_snr).selected=="62"&&

@@ -261,10 +261,11 @@ std::vector<Complex> encode_single_carrier(const Profile& p,std::uint64_t epoch)
         for(auto i=first;i<past;++i)grid[i]+=point*static_cast<float>(pulse((i-center)/grid_sps));
     };
     for(std::size_t i=0;i<word_bits;++i) {
-        const auto point=static_cast<Complex>(square_qam_point(p.constellation,random[i]));
+        const auto point=static_cast<Complex>(single_carrier_point(p.constellation,random[i]));
         add(2*i,point);
-        // A quarter-turn preserves every square QAM alphabet and always
-        // changes the point. Every pair starts at a fresh random label.
+        // A quarter-turn stays in the alphabet and changes the point.
+        // Cable APSK has at least four angular positions on each ring.
+        // Every pair starts at a fresh random label.
         add(2*i+1,point*Complex{0.f,bits[i]?1.f:-1.f});
     }
 

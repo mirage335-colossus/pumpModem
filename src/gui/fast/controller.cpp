@@ -52,6 +52,7 @@ constexpr std::array suite_draft_fields{F::fast_profile,F::fast_expected_snr,F::
 constexpr std::size_t suite_result_room=8192;
 constexpr std::array suite_scopes{C::fast_suite_spreads,C::fast_suite_expected,C::fast_suite_channels};
 constexpr std::string_view generous_baseline="generous-baseline";
+constexpr auto cable_apsk_id="cable-apsk24";
 struct GenerousChoice { std::string_view id; int snr_db; };
 constexpr std::array generic_generous_choices{
     GenerousChoice{"generous:20",20}, GenerousChoice{"generous:10",10},
@@ -502,6 +503,23 @@ struct Controller::Impl {
                 "RS · approximately 0.3%"}};
         }
         const auto channel=settings.profile.channel;
+        if(channel==fast::Channel::wire) {
+            bool apsk_enabled=developer_mode&&settings.expected_snr_db&&settings.receiver_assumptions&&
+                *settings.expected_snr_db>=fast::cable_apsk_minimum_snr_db;
+            if(apsk_enabled)try {
+                const auto candidate=configured_profile(fast::cable_apsk_profile());
+                fast::validate_receiver_assumptions(candidate,*settings.receiver_assumptions);
+                fast::validate_fast_expected_snr(candidate,*settings.expected_snr_db,*settings.receiver_assumptions);
+            } catch(const Error&) {
+                apsk_enabled=false;
+            }
+            if(developer_mode||fast::uses_cable_apsk(settings.profile))
+                f(F::fast_constellation).options.push_back({cable_apsk_id,"24-bit APSK · 70 dB cable",apsk_enabled});
+            if(fast::uses_cable_apsk(settings.profile)) {
+                f(F::fast_coding).options={{"five-sixths","LDPC 5/6 · fixed for APSK"}};
+                f(F::fast_depth).options={{"16","16 LDPC blocks · fixed for APSK"}};
+            }
+        }
         for(const auto& mode:fast::fsk_modes(channel)) {
             const bool wide=mode.id==fast::fsk::parallel::constellation_id;
             auto label=std::to_string(mode.tones)+"-FSK · "+number(mode.spacing_hz,2)+
@@ -531,7 +549,8 @@ struct Controller::Impl {
                     candidate.symbol_rate==settings.profile.symbol_rate;
             });
             f(F::fast_constellation).selected=mode==modes.end()?std::string{}:std::string(mode->id);
-        } else f(F::fast_constellation).selected=std::to_string(settings.profile.constellation);
+        } else f(F::fast_constellation).selected=fast::uses_cable_apsk(settings.profile)?
+            cable_apsk_id:std::to_string(settings.profile.constellation);
         f(F::fast_coding).selected=coding_id(settings.profile.code_rate);
         f(F::fast_fec).selected="sparse";
     }
@@ -1317,6 +1336,7 @@ struct Controller::Impl {
         preset_error=std::move(run.preset_error);
         revalidate_channel_settings();
         sync_expected_options();
+        if(settings.profile.channel==fast::Channel::wire)sync_coding_options();
         settings_changed();
         auto summary=std::string(run.cancelled?"Suite cancelled":run.log_full?"Suite stopped because the test log is full":"Suite finished")+" · "+
             std::to_string(run.attempts)+" attempted · "+std::to_string(run.succeeded)+" succeeded · "+
@@ -1525,6 +1545,8 @@ struct Controller::Impl {
         for(const auto field:{F::fast_profile,F::fast_expected_snr,F::fast_symbol_rate,F::fast_constellation,F::fast_coding,F::fast_fec,F::fast_depth,F::fast_ofdm,F::fast_device,F::fast_mono,F::fast_volume,F::fast_encryption,F::fast_pure_ciphertext,F::fast_line_code,F::fast_differential,F::fast_timing_marker,F::fast_terminator_marker,F::fast_preamble_marker,F::fast_source,F::fast_text,F::fast_file,F::fast_epoch})f(field).enabled=edit;
         f(F::fast_mark_tape).enabled=edit&&!suite&&developer_mode;
         if(expected_budget)for(const auto field:waveform_fields)f(field).enabled=false;
+        if(fast::uses_cable_apsk(settings.profile))
+            for(const auto field:{F::fast_symbol_rate,F::fast_coding,F::fast_fec,F::fast_depth})f(field).enabled=false;
         f(F::fast_exclusive).enabled=edit&&audio::exclusive_supported();
         const auto mode=f(F::fast_simulation).selected;
         const bool simulated=mode=="simulation";
@@ -1554,15 +1576,16 @@ struct Controller::Impl {
         const bool waveform_ready=receiver_ready();
         f(F::fast_detail).text="Next: "+std::string(fast::channel_name(p.channel));
         if(waveform_ready) {
+            const auto constellation=fast::uses_cable_apsk(p)?"24-bit APSK":std::to_string(p.constellation)+"-QAM";
             const auto waveform=p.modulation==fast::ModulationFamily::fsk?
                 std::to_string(p.fsk_tones)+"-FSK · "+(p.fsk_groups>1?
                     std::to_string(p.fsk_groups)+" parallel groups · ":"")+
                     number(p.fsk_spacing_hz,2)+" Hz tone spacing · "+
                     number(p.symbol_rate,4)+" symbols/s":p.acoustic_ofdm?
-                "OFDM · "+std::to_string(p.constellation)+"-QAM · "+number(fast::occupied_lower_hz(p),0)+"–"+number(fast::occupied_upper_hz(p),0)+" Hz · "+
+                "OFDM · "+constellation+" · "+number(fast::occupied_lower_hz(p),0)+"–"+number(fast::occupied_upper_hz(p),0)+" Hz · "+
                     number(1000.*p.ofdm_receiver_memory_samples/p.sample_rate)+" ms equalizer memory · "+
                     number(1000.*p.ofdm_fft_size/p.sample_rate)+" ms blocks":
-                "Single carrier · "+std::to_string(p.constellation)+"-QAM · "+
+                "Single carrier · "+constellation+" · "+
                     number(p.symbol_rate,p.symbol_rate<10?4:p.symbol_rate<64?3:p.symbol_rate<1000?2:0)+
                     " symbols/s · "+number(p.carrier_hz,0)+" Hz carrier";
             f(F::fast_detail).text+=" · "+waveform+" · "+number(p.sample_rate,0)+" Hz audio · "+
@@ -2035,6 +2058,7 @@ void Controller::set_selected(bool selected) {
 void Controller::set_developer_mode(bool enabled) {
     auto& p=*impl_;if(p.developer_mode==enabled)return;
     p.developer_mode=enabled;
+    if(p.settings.profile.channel==fast::Channel::wire)p.sync_coding_options();
     if(!enabled&&p.settings.mark_tape) {
         p.settings.mark_tape=false;
         p.f(F::fast_mark_tape).checked=false;
@@ -2240,6 +2264,13 @@ void Controller::select(F field,std::string id) {
             if(id!="auto")p.make_manual();
             p.sync_profile_fields();p.sync_rate_options();
         }
+        else if(field==F::fast_constellation&&id==cable_apsk_id) {
+            p.commit_profile(fast::cable_apsk_profile());
+            p.expected_budget.reset();
+            p.f(F::fast_expected_snr).selected="manual";
+            p.manual_ofdm_profile.reset();
+            p.make_manual();p.sync_rate_options();
+        }
         else if(field==F::fast_constellation) {
             const auto modes=fast::fsk_modes(p.settings.profile.channel);
             const auto fsk_mode=std::find_if(modes.begin(),modes.end(),[&](const auto& mode) {
@@ -2250,6 +2281,8 @@ void Controller::select(F field,std::string id) {
                 candidate=p.fsk_constellation_profile(id,p.ofdm_policy());
             }
             else {
+                if(fast::uses_cable_apsk(candidate))
+                    candidate=p.resolved_preset(candidate.channel,p.ofdm_policy()).profile;
                 if(candidate.modulation==fast::ModulationFamily::fsk) {
                     const bool parallel=fast::fsk::parallel::matches(candidate);
                     candidate=p.base_qam_profile();

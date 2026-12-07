@@ -105,7 +105,7 @@ void check_generous_presets() {
         bool acoustic;
     };
     constexpr std::array references{
-        Reference{Channel::wire,65.,17450.,false},
+        Reference{Channel::wire,70.,17450.,false},
         Reference{Channel::ssb,62.,2400.,false},
         Reference{Channel::fm,62.,2400.,false},
         Reference{Channel::acoustic,25.,17500.,true},
@@ -142,7 +142,7 @@ void check_generous_presets() {
         }
         const auto noise_margin=acoustic?7.:4.;
         const auto ambient=modeled_bandwidth/reference*std::pow(10.,(noise_margin-snr)/10.);
-        const auto residual=std::pow(10.,(acoustic?-19.6:-51.)/10.);
+        const auto residual=std::pow(10.,(acoustic?-19.6:wire?-54.:-51.)/10.);
         const auto usable=surviving_fraction*modeled_bandwidth;
         require(std::abs(fixed_budget.usable_bandwidth_hz-usable)<1e-8&&
             std::abs(fixed_budget.design_snr_db-10.*std::log10(usable/reference/(ambient+residual)))<1e-8&&
@@ -198,6 +198,10 @@ void check_generous_presets() {
         require(code_rate_value(p.code_rate)<surviving,
             "Generous left no coding reserve after accounting for lost carriers");
         if(channel==Channel::wire) {
+            require(p.constellation==262144&&p.code_rate==CodeRate::eight_ninths&&
+                !p.acoustic_ofdm&&p.interleave_depth==16&&generous.generous->design_snr_db>53.&&
+                estimate_transmission(p,true,50'000'000).source_bps>248'000.,
+                "Cable Baseline did not select the qualified higher-density single-carrier preset");
             const auto high=resolve_generous_snr_preset(tested,50.,0,clean);
             const auto cable=resolve_generous_snr_preset(tested,40.,0,clean);
             const auto& fast=high.profile;
@@ -874,9 +878,9 @@ int main() {try {
     for(const auto channel:{Channel::wire,Channel::acoustic,Channel::ssb}) {
         const auto options=expected_snr_options(channel);
         const auto nominal=channel==Channel::wire?65.:channel==Channel::acoustic?13.:20.;
-        const auto top=channel==Channel::ssb?62.:channel==Channel::acoustic?30.:nominal;
+        const auto top=channel==Channel::ssb?62.:channel==Channel::acoustic?30.:70.;
         const auto bottom=nominal-40.;
-        require(default_expected_snr(channel)==(channel==Channel::wire?65.:channel==Channel::ssb?62.:channel==Channel::acoustic?25.:20.),
+        require(default_expected_snr(channel)==(channel==Channel::wire?70.:channel==Channel::ssb?62.:channel==Channel::acoustic?25.:20.),
             "Default expected SNR changed");
         require(std::find(options.begin(),options.end(),default_expected_snr(channel))!=options.end(),
             "Default expected SNR missing from options");
@@ -1173,10 +1177,10 @@ int main() {try {
     const auto wire_single_options=expected_snr_options(Channel::wire,OfdmPolicy::disabled);
     require(std::ranges::find(wire_single_options,36.)==wire_single_options.end(),
         "Unqualified cable single-carrier 36 dB remains an Auto option");
-    constexpr unsigned tested_wire_order=1048576;
+    constexpr unsigned tested_wire_order=4194304;
     for(const auto snr:expected_snr_options(Channel::wire)) {
         const auto selected=resolve_snr_preset(Channel::wire,snr,clean).profile;
-        const auto dense_order=snr>=65.?tested_wire_order:262144U;
+        const auto dense_order=snr>=70.?tested_wire_order:snr>=65.?1048576U:262144U;
         require(snr>=62.?(!selected.acoustic_ofdm&&selected.constellation==dense_order):
                           (selected.acoustic_ofdm&&selected.constellation==64),
             "Clean cable SNR choice lost its qualified constellation");
@@ -1197,13 +1201,13 @@ int main() {try {
     rejects([&]{resolve_snr_preset(Channel::wire,36.,wire_rf);});
     const auto new_wire=resolve_snr_preset(Channel::wire,default_expected_snr(Channel::wire),clean);
     require(!new_wire.profile.acoustic_ofdm&&new_wire.profile.constellation==tested_wire_order&&
-            new_wire.profile.interleave_depth==16&&new_wire.profile.amplitude==.20&&
+            new_wire.profile.interleave_depth==16&&new_wire.profile.amplitude==.28&&new_wire.profile.burst_parity_cycles==4&&
             new_wire.profile.marker_spacing_intervals==dense_cable_marker_spacing&&
             std::abs(occupied_lower_hz(new_wire.profile)-350.)<1e-6&&
             std::abs(occupied_upper_hz(new_wire.profile)-17800.)<1e-6,
         "Tested cable lost its common single-carrier geometry or 17.45 kHz passband");
     check_wire_sample_rates(new_wire.profile);
-    require(estimate_transmission(new_wire.profile,true,50'000'000).source_bps>275'000.,
+    require(estimate_transmission(new_wire.profile,true,50'000'000).source_bps>299'000.,
         "Tested cable dropped below its qualified bulk transfer rate");
     auto manual_wide_wire=new_wire.profile;
     manual_wide_wire.carrier_hz=9950.;

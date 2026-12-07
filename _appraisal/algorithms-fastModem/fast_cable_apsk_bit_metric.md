@@ -102,3 +102,20 @@ both variants, and neither setting recovered the exact authenticated file.
 This isolates a variance contribution in the conservative response while
 leaving its first-row reception failure unresolved.
 [Matched receiver-variance comparison](../../local-evidence/fast-cable-apsk/joint-cold.jsonl).
+
+## Follow-up at 24 bits per symbol
+
+A later trial used the 2.3 shape at 24 bits over the same 17.45 kHz cable
+band. It fitted radial and tangential likelihoods to pilot evidence and
+matched pulse-shaped crest against 22-bit QAM with 0.52 dB of additional
+APSK backoff. Resampled held DATA residuals from the 44.1 kHz shared
+audio route gave about 21.24 bit-metric bits/symbol for APSK and 20.95 for
+24-bit square QAM. The fixture preserves radius-dependent residuals but
+does not preserve their temporal correlations. Rate 6/7 exceeded the
+decoding margin under both response and clock-offset holdouts. Rate 5/6
+recovered those holdouts and exact authenticated 26 MB in the subsequent
+physical loopback. The shipped waveform is the explicit cable-only 24-bit
+option. It is a different constellation and wire identity from the older
+22-bit experiments above.
+[Measurement provenance and sensitivity](../../local-evidence/fast-cable-expected-apsk/README.md) ·
+[Physical validation](../../docs/validation.md#fixed-24-bit-cable-apsk).

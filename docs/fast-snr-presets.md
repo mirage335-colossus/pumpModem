@@ -59,8 +59,9 @@ Auto: Generous -40%bw -20dB SNR 17.5kHz bw
 Auto: Generous -40%bw -30dB SNR 17.5kHz bw
 ```
 
-Selecting **Manual** retains the current waveform and clears the numeric SNR
-assumption. Receiver geometry and timing checks apply in every mode. Developer
+Selecting **Manual** retains the current waveform and usually clears the numeric
+SNR assumption. The fixed cable APSK option keeps its required 70 dB declaration.
+Receiver geometry and timing checks apply in every mode. Developer
 edits to rate, constellation, LDPC or depth while **Tested** is selected use
 the Tested SNR as an admission bound and produce a manual waveform.
 Reselecting **Tested** restores automatic waveform selection. Switching
@@ -81,7 +82,7 @@ physical SNR value.
 
 | Channel profile | Tested and Baseline Generous SNR | Reference bandwidth |
 | --- | ---: | ---: |
-| Audio cable · QAM / LDPC | 65 dB | 17.45 kHz |
+| Audio cable · QAM / LDPC | 70 dB | 17.45 kHz |
 | IC-7100 SSB · 2.4 kHz | 62 dB | 2.4 kHz |
 | IC-7100 FM · voice band | 62 dB | 2.4 kHz |
 | Speakers / microphone | 25 dB | 17.5 kHz |
@@ -500,17 +501,26 @@ Modem details displays this conflict when Auto selects the FSK fallback.
 
 ### Audio cable
 
-**Auto: Tested** uses 65 dB over 17.45 kHz. The Left mono cable captures
-with a 350–17,800 Hz waveform measured about 67.6 dB relative to pre-playback
-idle noise in the same band on the system-default shared-server route.
-Hardware filtering, distortion, clock error and equalizer residuals also
-affect usable margin. An explicit 62 dB selection retains the previous
-262,144-QAM qualification.
+**Auto: Tested** uses 70 dB over 17.45 kHz. The 350–17,800 Hz Left mono
+waveform measured about 70.6 dB relative to idle noise in the same band
+through System default at both tested rates. The Tested waveform uses
+4,194,304-QAM at 17,107.84 symbols/s, rate-8/9 LDPC, sixteen 64,800-bit
+frames per cycle, and 2% root-raised-cosine rolloff. The waveform amplitude
+is 0.28. The CLI retains 1,048,576-QAM at 65 dB and 262,144-QAM at 62 dB.
+Hardware filtering, distortion, clock error and equalization also affect
+usable margin. [44.1 kHz and 48 kHz qualification](validation.md#dense-cable-expected-qualification).
 
-The Tested waveform uses 1,048,576-QAM single carrier at 17,107.84 symbols/s,
-rate-8/9 LDPC and sixteen 64,800-bit frames per cycle. It occupies
-350–17,800 Hz with 2% root-raised-cosine rolloff. The 0.20 waveform amplitude
-reproduces the matched receive power at 100% application volume.
+For a qualified cable path, start from **Auto: Tested**, enable Developer mode,
+and select **24-bit APSK** under Modem details. On the CLI, use
+`--profile wire --cable-apsk` on both ends. This selects a fixed single-carrier
+waveform with rate-5/6 LDPC and 16 frames per cycle. The 70 dB declaration,
+350–17,800 Hz edges, and 17,107.84 symbols/s are common to both peers. Device
+sample rate and playback gain are local. The modem uses the same addressed
+outer keystream and source authentication as the other Fast waveforms.
+On System default at 44.1 kHz, the cable APSK trial delivered 26 MB at
+302.57 kbit/s through a three-second mute. For 50 MB its estimate is
+306.34 kbit/s. Tested and Generous default to the more broadly qualified QAM
+waveforms at these high rates. [Cable APSK qualification](validation.md#fixed-24-bit-cable-apsk).
 
 Audio cable permits only the **None** delay/Doppler declaration. This
 applies to Automatic and Manual modes, the controller suite and the native
@@ -519,15 +529,18 @@ zero configured shift, at most 100 ppm of clock error and 0.5°/√s phase
 diffusion after margin. **Force Disable** leaves the dense single-carrier
 candidates available. Manual controls allow other admitted geometries.
 
-Cable **Baseline Generous** uses the 65 dB reference, 4 dB of extra ambient
-noise (`3 + 1` dB), a 51 dB signal-to-residual-error ratio and zero
-frequency-response loss. The dense Generous waveforms retain their qualified
-0.126 amplitude, about 4 dB below Tested on the same fixed audio path.
+Cable **Baseline Generous** uses the 70 dB reference, 4 dB of ambient
+reserve (`3 + 1` dB), and zero frequency-response loss. Dense single-carrier
+candidates in the qualified band use a 54 dB signal-to-residual-error
+allowance. This conservatively budgets the newer wire receiver's measured
+known-symbol error. Other cable waveforms retain the 51 dB allowance. The
+dense Generous waveforms use 0.126 amplitude. Baseline chooses 262,144-QAM
+and rate-8/9 LDPC at about 249 kbit/s for 50 MB.
 Each Expected SNR describes the received power of its selected waveform
 relative to noise across the full reference band. The noise used for suite
-tests follows that waveform's signal power. The residual budget subtracts a 1 dB margin from
-the roughly 52 dB equivalent of 0.25% decision-directed EVM in the earlier
-4096-QAM OFDM 2 MiB transfer. This estimates aggregate error on the measured
+tests follows that waveform's signal power. The original 51 dB allowance
+comes from the roughly 52 dB equivalent of 0.25% decision-directed EVM in
+the earlier 4096-QAM OFDM 2 MiB transfer, with a 1 dB reserve. This estimates aggregate error on the measured
 route. The model adds equivalent error power to the ambient power, which
 can count some ambient noise twice and approximates cable distortion.
 Decision errors can bias this EVM estimate, especially at lower SNR or
@@ -575,6 +588,12 @@ distortion out of the high-order timing correction and retains the address
 and held marker proof used to admit it. The held equalized opening marker
 also anchors phase before the protected nonce.
 [High-density cable validation](validation.md#fast-audio-cable-high-order-tested-waveform).
+The highest order uses a 41-tap equalizer, an energy-weighted phase-slope
+fit checked against disjoint preamble symbols, and error calibration from
+the first verified DATA marker. Consecutive verified pilots estimate the
+remaining phase uncertainty within a group. The receiver uses that estimate
+in its soft bit weights and continues to use the existing pilot evidence
+for timing, lock and completion.
 For 22-bit QAM, a missed timing word can also start a bounded search for
 the current nonce-addressed pilot within 45 ms of its expected position.
 A missed frame marker requires independent support from the next scheduled
@@ -582,13 +601,12 @@ pilot as well. Recovery keeps the original interval positions and emits
 uncertain DATA as erasures. [Dropout recovery validation](validation.md#fast-audio-cable-300-kbits-follow-up).
 Selecting the dense 22-bit cable configuration with rate-8/9 LDPC and
 16-block interleaving reserves four repair rows in each long group of
-255 source rows. At or below 25,000,000 encoded bytes, the existing short
-schedule still sends zero or one repair row. The maximum repair count
+255 source rows. At or below 25,000,000 encoded bytes the 22-bit schedule
+sends one repair row for early DATA loss. Other cable orders send zero or
+one under their established short schedule. The maximum repair count
 is part of the addressed waveform identity at every transfer length.
 Both endpoints need the matching program version and profile settings.
-The high-rate cable trial used `--profile wire --expected-snr 65 --qam 4194304 --amplitude .28`
-on the fixed 350–17,800 Hz channel. These options select the four-row
-configuration in the CLI.
+`--profile wire --expected-snr 70` selects this waveform in the CLI.
 On the dense schedule, eight independently addressed pilot symbols check four
 DATA intervals at a time, and a short frame marker arrives every 64 intervals.
 This leaves less than 0.69 seconds between frame markers at either rate and

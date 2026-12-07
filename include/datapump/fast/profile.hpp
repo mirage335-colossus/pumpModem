@@ -29,9 +29,10 @@ enum class EndpointMarker { symbols, noise };
 // raise this requirement but can never relax the fixed operating minimum.
 inline constexpr std::uint32_t fsk_public_minimum_hardware_rate=44100;
 inline constexpr unsigned dense_cable_marker_spacing=64;
+inline constexpr unsigned cable_apsk_order=1u<<24;
 struct Profile {
     Channel channel=Channel::wire;
-    // Capacity formats use Gray QAM, fixed cycles and explicit channel probes.
+    // Capacity formats use fixed cycles and explicit channel probes.
     bool capacity_mode=true;
     bool acoustic_ofdm=false;
     unsigned ofdm_fft_size=8192;
@@ -89,6 +90,9 @@ struct Profile {
     // Full-frame cable QAM can use the longer Arbitrary line blocks.
     bool extended_line_blocks=false;
 };
+inline constexpr bool uses_cable_apsk(const Profile& p) noexcept {
+    return p.constellation==cable_apsk_order;
+}
 inline constexpr unsigned preamble_reserve_fifths(const Profile& p) noexcept {
     return !p.generous_preamble?5:p.channel==Channel::acoustic_short?6:7;
 }

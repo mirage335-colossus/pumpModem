@@ -165,6 +165,7 @@ private:
 
 // Canonical Gray QAM mapper without allocating a full constellation table.
 std::complex<double> square_qam_point(unsigned order,unsigned label);
+std::complex<double> single_carrier_point(unsigned order,unsigned label);
 
 double single_carrier_pulse_radius(const Profile& validated_profile);
 std::size_t single_carrier_low_rate_decimation(const Profile& validated_profile);

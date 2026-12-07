@@ -374,13 +374,13 @@ const Bytes& capacity_rotations(const Profile& p) {
     struct Cached {std::once_flag once;Bytes rotations;};
     // The finite frame/depth/modulation grid bounds this cache. Normal use
     // initializes only the selected geometry, before audio.
-    // One-bit FSK occupies slot zero. The even bit widths 2..22 follow.
-    static std::array<std::array<std::array<Cached,12>,16>,6> cache;
+    // One-bit FSK occupies slot zero. The even bit widths 2..24 follow.
+    static std::array<std::array<std::array<Cached,13>,16>,6> cache;
     const auto frame_slot=p.code_rate==CodeRate::six_sevenths?5:p.ldpc_frame_bits==64800?0:
         p.ldpc_frame_bits==16200?1:p.ldpc_frame_bits==648?2:p.ldpc_frame_bits==1296?3:4;
     auto& entry=cache[frame_slot][depth-1][bps/2];
     std::call_once(entry.once,[&] {
-        std::array<std::array<unsigned,22>,16> counts{};
+        std::array<std::array<unsigned,24>,16> counts{};
         const auto columns=ldpc::transmission_order(p.code_rate,p.ldpc_frame_bits).size();
         entry.rotations.resize(columns);
         for(std::size_t column=0;column<columns;++column) {
@@ -448,11 +448,12 @@ Bytes capacity_decode(const Profile& p,std::span<const float> wire,DecodeSnapsho
         std::vector<float> before_fill;
         if(bootstrap_prefix) {
             // The locally fixed bootstrap prefix is followed by canonical
-            // zeros up to the RS parity. Exclude the LDPC alignment byte.
+            // zeros up to the end of the source row. The burst row digest,
+            // RS parity and LDPC alignment byte have separate checks.
             const auto frame_bytes=ldpc::data_bits(p.code_rate,p.ldpc_frame_bits)/8;
             const auto frame_start=block*frame_bytes;
             const auto start=std::max(frame_start,bootstrap_prefix);
-            const auto end=std::min(frame_start+frame_bytes,capacity_data_bytes(p));
+            const auto end=std::min(frame_start+frame_bytes,systematic_bytes(p));
             if(start<end) {
                 before_fill=input;
                 std::fill(input.begin()+static_cast<std::ptrdiff_t>((start-frame_start)*8),
@@ -681,6 +682,11 @@ unsigned final_first_group_repair_rows(const Profile& p,std::uint64_t encoded_by
                                        std::uint64_t source_rows) {
     if(!detail::uses_long_cable_burst(p)||encoded_bytes>detail::cable_burst_threshold_bytes)
         return p.burst_parity_cycles;
+    // One dense-cable DATA row can be lost while the high-order receiver
+    // settles at the common-route clock and filter extremes. Protect that
+    // row even when the first group is too short for the ordinary reserve.
+    if(detail::uses_dense_cable_qam(p)&&p.constellation==4194304&&p.burst_parity_cycles==4)
+        return 1;
     // A single ordinary audio dropout can erase a row. For transfers
     // below the full interruption threshold, spend at most one repair
     // row per 32 source rows on recovery.
@@ -1277,18 +1283,36 @@ struct StreamDecoder::Impl {
             stats.ldpc_frames+=profile.interleave_depth;
             stats.ldpc_failed_frames+=profile.interleave_depth;
         } else {
-            try {
-                SecretBytes tagged(capacity_decode(profile,soft,stats));
+            const auto keep_row=[&](SecretBytes tagged,unsigned last_role) {
                 const auto bits=std::span<const std::uint8_t>(tagged.bytes);
                 const auto body=bits.first(systematic_bytes(profile));
-                for(unsigned role=0;role<=profile.burst_parity_cycles;++role) {
+                for(unsigned role=0;role<=last_role;++role) {
                     if(!same(bits.last(burst_row_digest_bytes),burst_row_digest(body,index,role)))continue;
                     burst_roles[slot]=role;
                     row.emplace(body.begin(),body.end());
                     break;
                 }
+            };
+            const bool known_opening=index==0&&detail::uses_dense_cable_qam(profile)&&
+                !combined_source_bootstrap(profile,crypto.has_value());
+            const auto before=known_opening?std::optional{stats}:std::nullopt;
+            try {
+                keep_row(SecretBytes(capacity_decode(profile,soft,stats)),profile.burst_parity_cycles);
             }catch(const CorruptCycle&) {
                 // The erasure code can recover a rejected row at its original position.
+            }
+            if(!row&&before) {
+                // The first fixed source row has canonical padding after
+                // the bootstrap prefix. Use it once after normal decoding
+                // fails. Admit only its normal digest and source role.
+                auto retry=*before;
+                retry.ldpc_iterations=stats.ldpc_iterations;
+                try {
+                    keep_row(SecretBytes(capacity_decode(profile,soft,retry,
+                        bootstrap_prefix_bytes(profile,crypto.has_value()))),0);
+                }catch(const CorruptCycle&) {}
+                if(row)stats=std::move(retry);
+                else stats.ldpc_iterations=retry.ldpc_iterations;
             }
         }
         clear_soft();

@@ -149,7 +149,9 @@ struct Options {
     bool extended_fixture(Channel channel) const {
         return channel==Channel::wire||((channel==Channel::ssb||channel==Channel::fm)&&expected.has_value());
     }
-    bool long_cable_fixture(Channel channel) const {return channel==Channel::wire&&expected.has_value();}
+    bool long_cable_fixture(Channel channel) const {
+        return channel==Channel::wire&&(expected.has_value()||uses_cable_apsk(profile));
+    }
     unsigned fixture_bytes(Channel channel) const {
         if(long_cable_fixture(channel))return long_cable_fixture_bytes;
         if(extended_fixture(channel))return extended_fixture_bytes;
@@ -319,6 +321,7 @@ void usage() {
         "                                     generous:20/10/0/-10/-20/-30\n"
         "                                     Offline noise override uses the same selected waveform\n"
         "  [--wire-expected ID]              Resolve a wire GUI Expected choice with spread None\n"
+        "  [--cable-apsk]                    Use the fixed 70 dB single-carrier cable APSK waveform\n"
         "                                     IDs: manual, Tested SNR number, generous-baseline,\n"
         "                                     generous:50/40/20/10/0/-10/-20/-30\n"
         "  [--wire-frequency-loss]          In offline wire Generous tests, erase the reserved contiguous OFDM bins\n"
@@ -459,7 +462,7 @@ Options parse(int argc, char** argv) {
     std::optional<std::uint32_t> sample_rate;
     std::optional<std::string> code_rate, fsk_mode;
     std::string assume_base = "off", assume_shift = "off", assume_spread = "none";
-    bool manual_noise=false, spread_specified=false, expected_test_noise=false;
+    bool manual_noise=false, spread_specified=false, expected_test_noise=false, cable_apsk=false;
     std::optional<Channel> expected_channel;
     const auto declared = [&]() -> ChannelAssumptions& {
         if(!o.assumptions)o.assumptions.emplace();
@@ -539,6 +542,7 @@ Options parse(int argc, char** argv) {
         else if (option == "--bootstrap-gate") o.bootstrap_gate = true;
         else if (option == "--bootstrap-only") o.bootstrap_only = true;
         else if (option == "--profile-override") o.profile_override = true;
+        else if (option == "--cable-apsk") cable_apsk = true;
         else if (option == "--ofdm-disabled") o.ofdm_policy=OfdmPolicy::disabled;
         else if (option == "--acoustic-expected" || option == "--short-expected" ||
                 option == "--wire-expected" || option == "--ssb-expected" || option == "--fm-expected") {
@@ -645,6 +649,9 @@ Options parse(int argc, char** argv) {
     if((burst_data||burst_parity)&&(channel!=Channel::ssb||!burst_data||!burst_parity))
         throw Error("Explicit SSB DATA and repair rows must be supplied together");
     if((channel==Channel::wire||channel==Channel::fm)&&!spread_specified)o.spread="none";
+    if(cable_apsk&&(channel!=Channel::wire||o.expected||o.profile_override||
+       tuning::parse_fast_spread_preset(o.spread).id!="none"))
+        throw Error("--cable-apsk requires Audio cable, spread None and its fixed waveform");
     if(expected_channel==Channel::ssb&&!spread_specified)o.spread=tuning::fast_hf_common_spread.id;
     if(o.fm_af_snr_db) {
         if(channel!=Channel::fm||o.live||!o.replay_capture.empty()||manual_noise||
@@ -757,7 +764,7 @@ Options parse(int argc, char** argv) {
     if(expected_test_noise&&(!o.expected||o.expected->id=="manual"||!o.replay_capture.empty()||
        manual_noise||o.acoustic_frequency_loss||o.ofdm_frequency_loss()))
         throw Error("Expected test noise requires a named Expected test without a separate noise or frequency-loss override");
-    const auto snr = expected_snr.value_or(default_expected_snr(channel));
+    const auto snr = expected_snr.value_or(cable_apsk?cable_apsk_minimum_snr_db:default_expected_snr(channel));
     if(o.expected) {
         const auto resolved=resolve_expected_choice(*o.expected,*o.assumptions,o.ofdm_policy,sample_rate);
         o.profile=resolved.profile;
@@ -787,7 +794,8 @@ Options parse(int argc, char** argv) {
             o.channel.noise_dbm_hz=30.+10.*std::log10(o.channel.transmit_watts)-o.channel.path_loss_db-
                 noise_snr-10.*std::log10(resolved.reference_bandwidth_hz);
         }
-    } else o.profile = fsk_mode||ofdm_override ? datapump::fast::profile(channel) :
+    } else if(cable_apsk) o.profile=cable_apsk_profile();
+    else o.profile = fsk_mode||ofdm_override ? datapump::fast::profile(channel) :
         resolve_snr_preset(channel,snr,o.assumptions.value_or(ChannelAssumptions{}),o.ofdm_policy).profile;
     if(fsk_mode)apply_fsk_mode(o.profile,*fsk_mode);
     if(ofdm_override) {
@@ -2208,7 +2216,7 @@ int finish(Probe& probe, const Run& run, Clock::time_point start, std::clock_t c
         << ",\"carrier_hz\":" << p.carrier_hz << ",\"occupied_lower_hz\":" << occupied_lower_hz(p)
         << ",\"occupied_upper_hz\":" << occupied_upper_hz(p) << ",\"rolloff\":" << p.rolloff
         << ",\"gross_bitrate\":" << gross_bitrate(p) << ",\"constellation\":" << p.constellation
-        << ",\"modulation\":" << json_string(p.modulation==ModulationFamily::fsk?"fsk":"qam")
+        << ",\"modulation\":" << json_string(p.modulation==ModulationFamily::fsk?"fsk":uses_cable_apsk(p)?"apsk":"qam")
         << ",\"fsk_tones\":" << p.fsk_tones << ",\"fsk_groups\":" << p.fsk_groups
         << ",\"fsk_spacing_hz\":" << p.fsk_spacing_hz
         << ",\"fsk_observations\":" << p.fsk_observations

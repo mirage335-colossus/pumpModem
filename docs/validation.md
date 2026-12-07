@@ -2429,8 +2429,7 @@ and a fixed bijective mapping. At equal power, a structured ring geometry
 increased the modeled 22-bit bit-metric rate from 20.095 to 20.408 bits
 per symbol. In one matched 70 dB 44.1 kHz model, it reduced failed LDPC
 frames from 25 of 32 to one. Fresh 256 KiB and wider-band holdouts at the
-target rate remained incomplete. The constellation remains a research
-candidate.
+target rate remained incomplete for that 22-bit candidate.
 [APSK methods, numerical results, and live limitations](../_appraisal/algorithms-fastModem/fast_cable_apsk_bit_metric.md).
 
 At the 40 dB design noise, expanding to 18.10 kHz passed the short
@@ -2441,6 +2440,147 @@ lost 16 and three of 64 frames. The shared-route results support keeping
 the qualified 17.45 kHz Generous band.
 [40 dB width comparison](../local-evidence/fast-cable-stronger-code/g40-width-holdouts.jsonl) ·
 [50 dB width comparison](../local-evidence/fast-cable-stronger-code/g50-17p8k-31-holdouts.jsonl).
+
+## Dense cable Expected qualification
+
+The narrow 44.1 kHz System default route and the 48 kHz control both
+measured about 70.6 dB ambient SNR. The 44.1 kHz route attenuated the
+17.8 kHz edge by 3.12 dB relative to 3 kHz. Its measured clock offset was
+under 0.0014 ppm on this hardware loopback. Independent known-symbol
+fits on held training data increased equalized signal-to-error ratio
+from 60.36 dB with 21 taps to 67.49 dB with 41 taps. The 48 kHz control
+measured 68.57 and 68.77 dB. At 18.45 kHz, the 44.1 kHz response was down
+8.35 dB and the wide candidate's 41-tap residual was appreciably higher.
+[Addressed-symbol and response measurements](../local-evidence/fast-cable-expected-phy/README.md).
+
+The 22-bit receiver now uses 41 taps, weighs the known training slope by
+symbol energy, and verifies the slope using the other half of the
+preamble at the same admitted timing. The first accepted DATA marker
+calibrates the likelihood scale. Consecutive accepted pilot words also
+measure within-group phase diffusion. This adjusts bit confidence while
+the independent framing checks still govern timing, physical completion,
+and erasure placement. The frozen acoustic terminal filter uses the same
+active tap count and center as its DATA filter. A regression check with
+an interrupted pilot exposed a five-symbol shift when the terminal filter
+instead centered on the larger cable storage. The terminal still requires
+the original independent held-symbol proof. The first rejected dense cable
+bootstrap row may retry its existing canonical padding after normal decoding
+fails. It still requires the row digest and source credential. This retry uses the
+known-bit principle from shortened LDPC decoding without omitting any
+symbols from the transmitted Fast waveform.
+[Matched receiver comparisons](../local-evidence/fast-cable-expected-opening/README.md) ·
+[ATSC LDPC decoding recommendation](https://www.atsc.org/wp-content/uploads/2026/03/A327-2026-03-Physical-Layer-RP.pdf#page=105).
+
+At the 17.45 kHz reference band, a fresh 44.1 kHz System default trial
+delivered an authenticated 1 MiB and verified the terminal with 0 of 176
+failed frames. A separate 26 MB physical run used 22-bit QAM, rate-8/9,
+amplitude 0.28, the same wire identity as the 48 kHz run, four repair
+rows, and Left mono. Both reported device stream formats in that trial
+were 44.1 kHz on one host. It returned all 26,000,000 bytes with the
+matching SHA-256, authenticated them, and verified the physical terminal.
+The three-second transmit mute caused 32 of 3,712 LDPC frames to fail
+across two rows, both repaired. It achieved 296.27 kbit/s over 702.061 audio
+seconds. The full probe took 714.363 seconds. Receiver service was 0.349
+seconds per captured second, with peak backlog 181,478 of 749,700 samples.
+Pre-playback quiet and active modulation measured 70.79 dB over 17.45 kHz.
+The earlier 48 kHz trial of the same wire identity delivered 50 MB at
+301.30 kbit/s. The model independently exercised both relative-clock
+polarities close to 100 ppm.
+[Fresh 1 MiB receipt](../local-evidence/fast-cable-expected-codec/live-narrow-44100-1MiB.json) ·
+[Fresh 26 MB receipt](../local-evidence/fast-cable-expected-codec/live-narrow-44100-26mb.json) ·
+[Model and physical provenance](../local-evidence/fast-cable-expected-codec/live-dense-binaries.sha256).
+
+The normal 70 dB Tested selection now resolves the qualified 22-bit
+wire geometry. Two separate modeled 2 MiB runs under this exact profile
+identity, at +98.93 ppm measured route and −99.12 ppm conservative route,
+were authenticated and exact, each with 0 of 320 LDPC failures. A harsher
+conservative +99.42 ppm short trial with this identity lost the entire
+first payload row at both 69 and 70 dB. The 22-bit short schedule now
+always sends one repair row, preserving its four-row reserve for more
+than 25 MB encoded. The protection costs about three seconds in short
+transfers that previously sent no repair; the 50 MB schedule is unchanged.
+The matched reruns at 69 and 70 dB recovered that row with one repair
+and delivered exact authenticated data. Observed complete receiver service
+in these concurrent model runs was 0.709–0.710 seconds per audio second,
+with peak modeled backlog of 10.3–10.4 seconds.
+[Measured shoulder holdout](../local-evidence/fast-cable-expected-codec/final-model-70-measured-26541.json) ·
+[Conservative shoulder holdout](../local-evidence/fast-cable-expected-codec/final-model-70-conservative-21573.json) ·
+[Short transfer with repair](../local-evidence/fast-cable-expected-codec/protected-short-70-conservative-25366.json).
+
+Baseline Generous uses 18-bit QAM and rate-8/9 LDPC, increasing the 50 MB
+estimate from about 225 to 249 kbit/s. Its dense single-carrier error
+allowance uses 54 dB while preserving the 4 dB ambient reserve. In
+addition to the selectable-setting matrix, two fresh conservative 44.1 kHz
+2 MiB tests passed at 53.21 dB model SNR with opposite relative clock
+errors and no failed frames. The checked 50 dB and 40 dB choices use the
+existing 16-bit 5/6 and 12-bit 8/9 waveforms. The 50 dB candidate with
+punctured 6/7 lost payload frames on both conservative clock polarities.
+The final simulated matrix recovered exact authenticated sources and
+verified physical completion for every selectable cable Expected row,
+including Manual. The −30 dB row was rejected by the timing service floor.
+The matrix used 96 KiB for the rows from 10 dB up and three-byte messages
+for the admitted lower-SNR rows.
+[Baseline and lower-SNR comparisons](../local-evidence/fast-cable-expected-rates/README.md) ·
+[Selectable Expected tests](../local-evidence/fast-cable-expected-codec/final-expected-apsk/expected-matrix.tsv).
+
+### Fixed 24-bit cable APSK
+
+The Audio cable Developer option maps each 24-bit addressed ciphertext label
+to one equiprobable amplitude and phase point. The map uses a truncated
+Gaussian radius and Gray-coded radial and angular indices within each annulus.
+The same geometry is used by DATA, training, pilots, and the terminal. The
+receiver weights radial and tangential bit evidence separately using the
+verified pilot phase estimate. Receiver geometry and completion stay
+independent of source size. The sender uses the existing repair schedule.
+[Bit-metric method](https://arxiv.org/abs/1709.10393) ·
+[Polar constellations under phase noise](https://arxiv.org/abs/1209.5221).
+
+The 24-bit waveform uses rate-5/6 LDPC at depth 16 with up to three repairs
+per 255 source rows. Its reference declaration is 70 dB in 17.45 kHz.
+The tested amplitude was 0.263729087, about 0.52 dB below the 22-bit QAM
+waveform, to keep comparable peak headroom. On System default, Left mono,
+44.1 kHz, the physical test authenticated and recovered 26,000,000 exact
+bytes and verified the terminal. It delivered 302.57 kbit/s over 687.44
+audio seconds with a three-second transmit mute at 180 seconds. The decoder
+repaired two rows containing all 32 failed inner frames. There was no
+clipping. Ambient SNR measured 70.26 dB over the modem band. Complete
+receiver work was 0.404 seconds per input second. The fixed-waveform
+estimate for 50 MB is 306.34 kbit/s.
+The integrated receiver reproduced the exact hash and two repairs from the
+same captured PCM. A new System default physical run at 48 kHz recovered an
+exact authenticated 1 MiB with zero of 176 LDPC failures and verified the
+terminal.
+[Physical 44.1 kHz trial](../local-evidence/fast-cable-expected-apsk/wire24-adaptive-live-44100-26mb.json) ·
+[Integrated 44.1 kHz replay](../local-evidence/fast-cable-expected-apsk/canonical-replay-44100-26mb.json) ·
+[Integrated 48 kHz physical trial](../local-evidence/fast-cable-expected-apsk/canonical-live-48000-1MiB.json).
+
+The flat-noise Gaussian limit at the measured 70.26 dB over 17.45 kHz is
+407.3 kbit/s. The measured APSK goodput is about 74% of that limit. An ideal
+44.1 kHz 16-bit DAC and ADC pair over 18 kHz would have about 84 dB SNR
+with 12 dB of waveform headroom, assuming independent white quantization
+errors and no analog noise or distortion. That idealized budget gives about
+502 kbit/s. It does not predict the usable SNR of the physical route.
+[Converter quantization budget](https://www.analog.com/media/en/training-seminars/tutorials/MT-001.pdf#page=4).
+
+The 5/6 choice also completed both modeled 44.1 kHz response fixtures with
+opposite relative-clock offsets near 100 ppm. The higher rate-6/7 choice
+passed the clean control but lost 47–48 of 64 inner frames in the two
+impaired fixtures. The physical measurements use the local hardware
+loopback. The independent-clock coverage is modeled. The 24-bit option is
+explicit and shares the same receiver as dense cable QAM. Automatic Tested
+and Generous continue to use QAM for these high-rate cable choices.
+Retain the long PCM as a fixed interruption and route comparison until an
+independently clocked long APSK cable trial can supersede it.
+[Shaping and code-rate comparisons](../local-evidence/fast-cable-expected-apsk/README.md).
+
+The final build passed 27 focused regressions and five additional
+cross-channel checks spanning Short and Bulk acoustic, diffuse SSB and an
+FM voice repeater. The native FLTK Fast checks also passed. The wider FLTK
+suite reproduced the pre-existing Robust compact-airtime label failure in
+the checked baseline binary.
+[Focused final regressions](../local-evidence/fast-cable-expected-codec/final-equalizer-center-ctest.log) ·
+[Cross-channel checks](../local-evidence/fast-cable-expected-codec/final-cross-channel-ctest.log) ·
+[Baseline FLTK comparison](../local-evidence/fast-cable-expected-codec/fltk-compression-baseline.log).
 
 ## Fast Audio Cable 40 dB bulk throughput
 

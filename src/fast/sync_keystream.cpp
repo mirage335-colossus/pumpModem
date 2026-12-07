@@ -191,7 +191,7 @@ std::optional<WireNonce> decode_waveform_nonce_gmd(std::span<const float> eviden
 unsigned WaveformContext::label(WaveformDomain domain,std::uint64_t ordinal,std::uint64_t index,unsigned width) const {
     constexpr std::size_t page_labels=512;
     constexpr auto maximum_ordinal=(std::uint64_t{1}<<56)-1;
-    if(!width||width>22||ordinal>maximum_ordinal||index>std::numeric_limits<std::uint64_t>::max()/4)
+    if(!width||width>24||ordinal>maximum_ordinal||index>std::numeric_limits<std::uint64_t>::max()/4)
         throw Error("Fast physical label address exceeds its fixed AES partition");
     const auto partition=static_cast<std::uint8_t>(domain);
     const auto page_index=index/page_labels;

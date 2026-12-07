@@ -1,3 +1,4 @@
+#include "dense_cable_apsk.hpp"
 #include "datapump/fast/profile.hpp"
 #include "acoustic_ofdm.hpp"
 #include "burst_erasure.hpp"
@@ -356,7 +357,15 @@ void validate(const Profile& p) {
     if(p.ldpc_frame_bits!=64800&&p.code_rate!=CodeRate::half&&
        p.code_rate!=CodeRate::two_thirds&&p.code_rate!=CodeRate::three_quarters)
         throw Error("Short Fast LDPC rate must be 1/2, 2/3 or 3/4");
-    if(!fsk&&(p.constellation<4||p.constellation>4194304||!std::has_single_bit(p.constellation)||std::countr_zero(p.constellation)%2))
+    const bool apsk=p.constellation==detail::dense_cable_apsk::order;
+    if(apsk&&(!detail::uses_dense_cable_qam(p)||p.code_rate!=CodeRate::five_sixths||
+       p.interleave_depth!=16||p.marker_spacing_intervals!=dense_cable_marker_spacing||
+       p.pilot_spacing_symbols!=256||p.burst_data_cycles!=255||p.burst_parity_cycles!=3||
+       p.extended_training||p.generous_preamble||!detail::use_differential_encoding(p)||
+       p.ofdm_training_blocks!=16||p.carrier_hz!=9075.||p.rolloff!=.02||
+       p.symbol_rate!=detail::dense_cable_apsk::symbol_rate))
+        throw Error("Fast 24-bit APSK requires the fixed single-carrier Audio Cable waveform");
+    if(!apsk&&!fsk&&(p.constellation<4||p.constellation>4194304||!std::has_single_bit(p.constellation)||std::countr_zero(p.constellation)%2))
         throw Error("Fast QAM order must be a power of four from 4 through 4194304");
     if(p.code_rate==CodeRate::five_sixths&&(p.channel!=Channel::wire||p.acoustic_ofdm))
         throw Error("Fast rate-5/6 LDPC requires single-carrier Audio cable");
@@ -543,6 +552,10 @@ Bytes profile_id(const Profile& p) {
     append(detail::capacity_data_pilot_symbols(p));
     if(const auto period=detail::capacity_data_pilot_period(p);period>1)append(period);
     append_framing_identity(out,p);
+    if(p.constellation==detail::dense_cable_apsk::order) {
+        constexpr std::string_view geometry="/experimental-apsk24-outer-ring-t23/v1";
+        out.insert(out.end(),geometry.begin(),geometry.end());
+    }
     return out;
 }
 double gross_bitrate(const Profile& p) {

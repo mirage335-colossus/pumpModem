@@ -39,10 +39,14 @@ Seems possibly worth another attempt to still get actually close to the Shannon 
 
 There have been at least a couple underexplored opportunities: actually using the significant additional bits per symbol or better optimized dedicated ideally shaped no-compromises arbitrary Audio cable Channel profile only APSK constellation (not used or ported to any other Channel profiles as the requirements are more than likely more suited to QAM), and making 22-bit or denser constellations actually reasonably used in the Expected profiles. Slightly more quick recovery opportunity for brief audio dropout may or may not provide enough margin for a compensating increase in throughput.
 
-Getting the cable upwards of 300 kbit/s, a 50 MB transfer drops by minutes. That’s meaningful for frequent large transfers.
+Intuitively, an arbitrary APSK constellation might be a better fit at lower densities as well as higher densities. Multiple densities of the Audio cable Channel profile specialized APSK constellation may be relevant.
+
+Getting the actually available Fast Modem Audio cable bitrate throughput towards or upwards of 300 kbit/s, a 50 MB transfer drops by minutes. That’s meaningful for frequent large transfers.
+
+The imperative of maximizing bandwidth for the Audio cable Channel profile may make tweaking for the Tested and baseline Expected profiles, as well as tweaking and broadening to Expected 50dB, and 40dB profiles, worthwhile.
 
 
-This suggests appropriate tweaking may achieve much higher rates. Intuitively, I would indeed expect such phase and amplitude modulation as QAM, at a frequency bandwidth slightly less than half the sample rate of the ADC/DAC, to still effectively be able to use nearly that full sample rate and bit depth.
+This suggests appropriate tweaking may achieve much higher rates. Intuitively, I would indeed expect such phase and amplitude modulation as QAM, at a frequency bandwidth slightly less than half the sample rate of the ADC/DAC, to still effectively be able to use nearly that full sample rate and bit depth. A sample rate higher than the maybe ~18kHz bandwidth at 16bit depth, may suggest some inherent oversampling depth to benefit from.
 
 Let's get back to that with the modern, pure ciphertext, etc, Fast Modem Audio cable Channel profile implementation, with an appropriate Tested SNR Expected profile, and appropriate corresponding Expected Generous profiles.
 

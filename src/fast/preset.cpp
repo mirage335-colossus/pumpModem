@@ -4,6 +4,7 @@
 #include "datapump/fast/session.hpp"
 #include "acoustic_ofdm.hpp"
 #include "burst_erasure.hpp"
+#include "dense_cable_apsk.hpp"
 #include "fsk_active_receiver.hpp"
 #include "fsk_active_startup.hpp"
 #include "fsk_compatibility.hpp"
@@ -45,11 +46,12 @@ constexpr double strong_acoustic_snr_db=20.;
 constexpr double short_room_snr_db=22.;
 constexpr double bulk_room_snr_db=25.;
 constexpr double dense_wire_reference_snr_db=62.;
-constexpr double tested_wire_snr_db=65.;
+constexpr double wire_twenty_bit_snr_db=65.;
+constexpr double tested_wire_snr_db=70.;
 constexpr double wire_reference_amplitude=.126;
 constexpr double tested_ssb_snr_db=62.,nominal_ssb_snr_db=20.;
 constexpr double tested_fm_snr_db=62.,nominal_fm_snr_db=20.;
-constexpr unsigned tested_wire_qam_order=1048576;
+constexpr unsigned tested_wire_qam_order=4194304;
 constexpr unsigned tested_wire_ofdm_order=4096;
 constexpr unsigned wire_dense_ofdm_order=16384;
 // 4096-QAM survived the flat cable but lost a cycle in a 20% notch
@@ -68,7 +70,7 @@ constexpr std::array ssb_short_ofdm_choices{
 bool acoustic_channel(Channel c) {return c==Channel::acoustic||c==Channel::acoustic_short;}
 double maximum_expected_snr(Channel c) {
     switch(c) {
-    case Channel::wire:return 65;
+    case Channel::wire:return tested_wire_snr_db;
     case Channel::acoustic:case Channel::acoustic_short:return 30;
     case Channel::ssb:return tested_ssb_snr_db;
     case Channel::fm:return tested_fm_snr_db;
@@ -78,6 +80,7 @@ double maximum_expected_snr(Channel c) {
 double minimum_expected_snr(Channel c) {
     // Extending the strong SSB declarations retains its existing lower guard.
     if(acoustic_channel(c))return nominal_acoustic_snr_db-40.;
+    if(c==Channel::wire)return 25.;
     if(c==Channel::ssb)return -20.;
     if(c==Channel::fm)return -30.;
     return maximum_expected_snr(c)-40.;
@@ -296,6 +299,12 @@ void validate_snr_admission(const Profile& p,double cn0_db_hz,const ChannelAssum
     validate(assumptions);
     if(!std::isfinite(cn0_db_hz))
         throw Error("Fast SNR admission requires a finite C/N0");
+    if(uses_cable_apsk(p)) {
+        const auto minimum=cable_apsk_minimum_snr_db+10.*std::log10(reference_bandwidth(p.channel));
+        if(!meets_cn0_floor(cn0_db_hz,minimum))
+            throw Error("Fast 24-bit APSK requires at least 70 dB Expected SNR in 17.45 kHz");
+        return;
+    }
     if(p.modulation==ModulationFamily::fsk) {
         if(fsk::parallel::uses_bank(p)) {
             validate_wide_fsk_cn0(p,cn0_db_hz,assumptions);
@@ -946,7 +955,8 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
         // The wide single-carrier schedule uses a supervised equalizer,
         // long LDPC rows and a locally bounded repair group.
         const bool tested=expected>=tested_wire_snr_db;
-        result.profile.constellation=tested?tested_wire_qam_order:262144;
+        const bool twenty_bit=expected>=wire_twenty_bit_snr_db;
+        result.profile.constellation=tested?tested_wire_qam_order:twenty_bit?1048576U:262144U;
         result.profile.code_rate=CodeRate::eight_ninths;
         result.profile.interleave_depth=16;
         result.profile.extended_line_blocks=true;
@@ -954,7 +964,7 @@ SnrPreset resolve_snr_preset_impl(Channel c,double expected,OfdmPolicy policy,
         const auto cable_band=expected_snr_reference_band(c);
         result.profile.carrier_hz=(cable_band.lower_hz+cable_band.upper_hz)/2.;
         result.profile.symbol_rate=canonical_frequency(cable_band.bandwidth_hz()/(1.+result.profile.rolloff));
-        result.profile.amplitude=tested?.20:wire_reference_amplitude;
+        result.profile.amplitude=tested?.28:twenty_bit?.20:wire_reference_amplitude;
         result.note="The cable reference uses single-carrier QAM and rate-8/9 LDPC over "+
             number(band/1000.)+" kHz.";
         validate_fast_expected_snr(result.profile,expected);
@@ -1122,6 +1132,22 @@ SnrPreset resolve_snr_preset(Channel c,double expected) {
     // Match the clean acoustic defaults used by the GUI. Fade margin is an
     // explicit channel declaration, not a hidden cost of the CLI/API route.
     return resolve_snr_preset(c,expected,ChannelAssumptions{},OfdmPolicy::automatic);
+}
+
+Profile cable_apsk_profile() {
+    auto p=profile(Channel::wire);
+    p.constellation=cable_apsk_order;
+    p.code_rate=CodeRate::five_sixths;
+    p.interleave_depth=16;
+    p.extended_line_blocks=true;
+    p.marker_spacing_intervals=dense_cable_marker_spacing;
+    p.carrier_hz=9075.;
+    p.symbol_rate=detail::dense_cable_apsk::symbol_rate;
+    p.burst_data_cycles=detail::max_burst_data_cycles;
+    p.burst_parity_cycles=3;
+    p.amplitude=.263729087;
+    validate(p);
+    return p;
 }
 
 std::optional<Profile> spread_qam_profile(Channel c,const ChannelAssumptions& assumptions,unsigned constellation) {
@@ -1315,7 +1341,7 @@ static SnrPreset resolve_channel_snr_preset(Channel c,double expected,const Chan
     const auto effective_policy=shifted_rf&&c==Channel::acoustic_short?OfdmPolicy::disabled:policy;
     auto result=resolve_snr_preset_impl(c,expected,effective_policy,assumptions);
     if(c==Channel::wire&&expected>=dense_wire_reference_snr_db) {
-        result.profile=burst_protected_profile(std::move(result.profile));
+        result.profile=normalize_dense_cable_burst(burst_protected_profile(std::move(result.profile)));
         if(result.profile.burst_parity_cycles)
             result.note+=" Burst repair reserves three seconds during DATA.";
     }
@@ -1481,6 +1507,10 @@ constexpr double wire_noise_margin_db=4.;
 // The native 2 MiB cable run reported 0.25% decision-directed EVM,
 // about 52 dB signal-to-error. Budget the additional dB separately.
 constexpr double wire_signal_error_ratio_db=51.;
+// Known-symbol wideband measurements support more headroom for the trained
+// single-carrier cable receiver. Keep a reserve below the measured residual
+// and apply it only inside the qualified full-band geometry.
+constexpr double dense_wire_signal_error_ratio_db=54.;
 constexpr double acoustic_noise_margin_db=7.;
 constexpr double acoustic_signal_error_ratio_db=19.6;
 
@@ -1490,7 +1520,8 @@ struct GenerousMargins {
     double residual_error_to_signal;
 };
 
-GenerousMargins generous_margins(Channel channel,double declared,unsigned additional_loss) {
+GenerousMargins generous_margins(const Profile& profile,double declared,unsigned additional_loss) {
+    const auto channel=profile.channel;
     const bool acoustic=acoustic_channel(channel);
     const bool wire=channel==Channel::wire;
     const bool ssb=channel==Channel::ssb;
@@ -1500,10 +1531,16 @@ GenerousMargins generous_margins(Channel channel,double declared,unsigned additi
     if(!std::isfinite(declared)||additional_loss>(999-baseline_loss)/10)
         throw Error("Fast Generous requires finite declared SNR and bandwidth loss below 100%");
     const auto noise_margin=acoustic?acoustic_noise_margin_db:wire_noise_margin_db;
+    const auto band=expected_snr_reference_band(channel);
+    const bool dense_wire=detail::uses_dense_cable_qam(profile)&&profile.interleave_depth==16&&
+        profile.marker_spacing_intervals==dense_cable_marker_spacing&&
+        occupied_lower_hz(profile)>=band.lower_hz-1e-6&&occupied_upper_hz(profile)<=band.upper_hz+1e-6;
+    const auto signal_error=acoustic?acoustic_signal_error_ratio_db:
+        dense_wire?dense_wire_signal_error_ratio_db:wire_signal_error_ratio_db;
     return {
         baseline_loss+10*additional_loss,
         std::pow(10.,(noise_margin-declared)/10.),
-        std::pow(10.,-(acoustic?acoustic_signal_error_ratio_db:wire_signal_error_ratio_db)/10.)
+        std::pow(10.,-signal_error/10.)
     };
 }
 
@@ -1786,7 +1823,7 @@ std::optional<Profile> narrow_generous_qam(Profile p,const GenerousMargins& marg
 
 GenerousBudget generous_budget(const Profile& p,double declared_snr_db,unsigned additional_loss_percent) {
     validate(p);
-    const auto margins=generous_margins(p.channel,declared_snr_db,additional_loss_percent);
+    const auto margins=generous_margins(p,declared_snr_db,additional_loss_percent);
     const auto reference=reference_bandwidth(p.channel);
     auto bandwidth=occupied_bandwidth_hz(p);
     GenerousBudget budget{declared_snr_db,0.,0.,0.,margins.bandwidth_loss_permille/10.,0,0};
@@ -1834,7 +1871,7 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
     validate(base);
     validate(assumptions);
     detail::validate_channel_spread(base.channel,assumptions);
-    const auto margins=generous_margins(base.channel,declared_snr_db,additional_loss_percent);
+    const auto margins=generous_margins(base,declared_snr_db,additional_loss_percent);
     const auto reference=reference_bandwidth(base.channel);
     const auto tested_rate=source_information_rate(base);
     const auto tested_delivered_rate=delivered_source_rate(base);
@@ -2062,8 +2099,11 @@ static SnrPreset resolve_generous_channel_preset(const SnrPreset& tested,double 
         // Tested ceilings, using delivered file rate to include repair.
         constexpr std::array choices{std::pair{4096U,CodeRate::eight_ninths},
             std::pair{4096U,CodeRate::nine_tenths},std::pair{16384U,CodeRate::eight_ninths},
-            std::pair{65536U,CodeRate::five_sixths},std::pair{65536U,CodeRate::six_sevenths},
-            std::pair{65536U,CodeRate::eight_ninths}};
+            std::pair{65536U,CodeRate::five_sixths},std::pair{65536U,CodeRate::eight_ninths},
+            // The punctured 65,536-QAM 6/7 candidate lost rows at the
+            // 50 dB design point. The unpunctured 18-bit candidate passed
+            // independent shared-route holdouts at the Baseline budget.
+            std::pair{262144U,CodeRate::eight_ninths}};
         for(const auto& [order,rate]:choices) {
             // At a lower order, a higher code rate can still carry fewer
             // information bits than Tested. Use the common source-rate and
@@ -2317,6 +2357,7 @@ std::vector<SymbolRateOption> symbol_rate_options(const Profile& p) {
 }
 Profile apply_symbol_rate_option(Profile p,std::string_view id) {
     validate(p);
+    if(uses_cable_apsk(p)&&id=="auto")return p;
     if(acoustic_ofdm::stationary_radio_geometry(p)&&id=="auto")return p;
     if(acoustic_ofdm::MovingOfdmSchedule::matches(p)) {
         if(id!="auto"&&id!=symbol_rate_option_id(p))

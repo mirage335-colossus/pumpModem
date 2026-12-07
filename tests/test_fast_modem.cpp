@@ -419,7 +419,7 @@ void dense_cable_dropout_recovery() {
     const auto reference_snr=default_expected_snr(Channel::wire);
     const auto tested=resolve_snr_preset(Channel::wire,reference_snr);
     const auto baseline=resolve_generous_snr_preset(tested,reference_snr,0,{},OfdmPolicy::automatic,true);
-    for(const auto& lower_order:{tested.profile,baseline.profile}) {
+    for(const auto& lower_order:{resolve_snr_preset(Channel::wire,65.).profile,baseline.profile}) {
         auto pcm=transmit(lower_order,input,4093);
         const auto rms=lower_order.amplitude*std::sqrt(.25*lower_order.sample_rate/
             occupied_bandwidth_hz(lower_order)*1e-7);
@@ -545,17 +545,15 @@ std::vector<float> offset_sample_clock(std::span<const float> input,std::uint32_
 }
 }
 
-enum class TerminalFixture { ssb,cable_tested,cable_high_order };
+enum class TerminalFixture { ssb,cable_twenty_bit,cable_high_order };
 void terminal_marker_controls(TerminalFixture selected=TerminalFixture::ssb) {
     const bool dense_wire=selected!=TerminalFixture::ssb;
-    auto p=dense_wire?resolve_snr_preset(Channel::wire,default_expected_snr(Channel::wire)).profile:
+    const auto wire_snr=selected==TerminalFixture::cable_twenty_bit?65.:default_expected_snr(Channel::wire);
+    const auto p=dense_wire?resolve_snr_preset(Channel::wire,wire_snr).profile:
         profile(Channel::ssb);
-    if(dense_wire)require(!p.acoustic_ofdm&&p.constellation==1'048'576,
-        "Tested cable must exercise dense single-carrier 1,048,576-QAM");
-    if(selected==TerminalFixture::cable_high_order) {
-        p.constellation=4194304;
-        p.amplitude=.28;
-    }
+    if(dense_wire)require(!p.acoustic_ofdm&&p.constellation==
+        (selected==TerminalFixture::cable_twenty_bit?1048576U:4194304U),
+        "Cable terminal fixture lost its dense single-carrier geometry");
     const auto input=data(dense_wire?32:1);
     const auto complete_wave=transmit(p,input,257);
     const auto terminal_start=static_cast<std::size_t>(std::floor(
@@ -847,7 +845,7 @@ int main(int argc,char** argv) {try {
         return 0;
     }
     if(argc==2&&std::string_view(argv[1])=="--cable-tested-terminal") {
-        terminal_marker_controls(TerminalFixture::cable_tested);
+        terminal_marker_controls(TerminalFixture::cable_twenty_bit);
         return 0;
     }
     if(argc==2&&std::string_view(argv[1])=="--wire-impairments") {
@@ -869,7 +867,7 @@ int main(int argc,char** argv) {try {
         return 0;
     }
     terminal_marker_controls();
-    terminal_marker_controls(TerminalFixture::cable_tested);
+    terminal_marker_controls(TerminalFixture::cable_twenty_bit);
     acoustic_terminal_with_echo();
     short_forward_opening();
     // Independent numerical filter and wire mapping vectors, not a shared

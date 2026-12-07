@@ -1,3 +1,4 @@
+#include "dense_cable_apsk.hpp"
 #include "datapump/fast/modem.hpp"
 #include "acoustic_ofdm.hpp"
 #include "coherent_quiet_observer.hpp"
@@ -129,7 +130,7 @@ double interpolation_weight(double coordinate) {
 
 namespace detail {
 SingleCarrierSchedule::SingleCarrierSchedule(const Profile& p,std::optional<WaveformContext> waveform):
-    bits_per_symbol(label_bits(p.constellation)),
+    bits_per_symbol(modulation_bits_per_symbol(p)),
     constellation(p.constellation),
     data_symbols((physical_interval_bits+bits_per_symbol-1)/bits_per_symbol),
     pilot_stride(spacing(p)),pilot_count(capacity_data_pilot_symbols(p)),
@@ -158,7 +159,7 @@ std::size_t SingleCarrierSchedule::total_interval_symbols(std::size_t count) con
     return count*data_symbols+groups*pilots_per_interval*pilot_count+markers*marker_span;
 }
 Complex SingleCarrierSchedule::training_symbol(std::size_t k,const WaveformContext& waveform) const {
-    return square_qam_point(constellation,waveform.label(WaveformDomain::opening,0,k,bits_per_symbol));
+    return single_carrier_point(constellation,waveform.label(WaveformDomain::opening,0,k,bits_per_symbol));
 }
 Complex SingleCarrierSchedule::training_symbol(std::size_t k) const {
     if(!waveform_)throw std::invalid_argument("single-carrier reference waveform was not configured");
@@ -169,7 +170,7 @@ SingleCarrierSchedule::Position SingleCarrierSchedule::position(std::size_t ordi
     if(k>=interval_symbols(ordinal,bits))throw std::out_of_range("single-carrier interval position out of range");
     if(!waveform&&waveform_)waveform=&*waveform_;
     const auto reference=[&](WaveformDomain domain) {
-        return waveform?square_qam_point(constellation,waveform->label(domain,ordinal,k,bits_per_symbol)):Complex{};
+        return waveform?single_carrier_point(constellation,waveform->label(domain,ordinal,k,bits_per_symbol)):Complex{};
     };
     const auto marker_count=marker_symbols(ordinal);
     if(k<marker_count)return {Kind::marker,reference(WaveformDomain::frame)};
@@ -182,6 +183,10 @@ SingleCarrierSchedule::Position SingleCarrierSchedule::position(std::size_t ordi
     if(within>=available)return {Kind::pilot,reference(WaveformDomain::timing)};
     const auto bit_offset=(start+within)*bits_per_symbol;
     return {Kind::data,{},bit_offset,static_cast<unsigned>(std::min<std::size_t>(bits_per_symbol,bits-bit_offset))};
+}
+Complex single_carrier_point(unsigned order,unsigned label) {
+    if(order==dense_cable_apsk::order)return dense_cable_apsk::constellation().point(label);
+    return square_qam_point(order,label);
 }
 Complex square_qam_point(unsigned order,unsigned label) {
     const auto axis_bits=label_bits(order)/2,side=1u<<axis_bits;
@@ -380,7 +385,7 @@ struct Transmitter::Impl {
         for(unsigned b=0;b<slot.bit_count;++b)label=(label<<1)|input[slot.bit_offset+b];
         label<<=schedule.bits_per_symbol-slot.bit_count;
         label^=context.label(domain,ordinal,slot.bit_offset/schedule.bits_per_symbol,schedule.bits_per_symbol);
-        return detail::square_qam_point(config.constellation,label);
+        return detail::single_carrier_point(config.constellation,label);
     }
     bool next(Complex& output) {
         if(training<emitted_training) {
@@ -410,12 +415,12 @@ struct Transmitter::Impl {
                     // These unused timing coordinates are distinct from
                     // DATA, all other pilots, and the separately keyed terminal.
                     const auto coordinate=schedule.interval_symbols(interval_index-1)+terminal_position++;
-                    output=detail::square_qam_point(config.constellation,transfer_waveform->label(detail::WaveformDomain::timing,
+                    output=detail::single_carrier_point(config.constellation,transfer_waveform->label(detail::WaveformDomain::timing,
                         interval_index-1,coordinate,schedule.bits_per_symbol));
                     return true;
                 }
                 if(terminal_position>=final_pilot+endpoint_symbols)return false;
-                output=detail::square_qam_point(config.constellation,transfer_waveform->label(detail::WaveformDomain::terminal,
+                output=detail::single_carrier_point(config.constellation,transfer_waveform->label(detail::WaveformDomain::terminal,
                     interval_index,terminal_position++-final_pilot,schedule.bits_per_symbol));
                 return true;
             }
@@ -584,7 +589,10 @@ struct Receiver::Impl {
     std::array<float,physical_interval_bits> soft{};
     std::array<Complex,1024> capacity_group{};
     std::size_t capacity_group_size=0;
-    std::array<Complex,21> equalizer{};
+    static constexpr std::size_t maximum_equalizer_size=41;
+    using EqualizerSamples=std::array<Complex,maximum_equalizer_size>;
+    const std::size_t equalizer_size;
+    EqualizerSamples equalizer{};
     struct PilotChannel {
         Complex gain=0.;
         double residual=0.,quality=0.;
@@ -614,7 +622,6 @@ struct Receiver::Impl {
     std::stop_token coherent_stop;
     WirePrediction wire_pilot_prediction;
     std::vector<HalfBandDecimator> decimators;
-    static constexpr std::size_t equalizer_size=21;
     ModemProgress state;
     unsigned bps;
     const bool local_tracking;
@@ -830,11 +837,18 @@ struct Receiver::Impl {
         }
     };
     std::optional<ActivityObservation> activity;
-    std::array<Complex,equalizer_size> pilot_equalizer_start{};
+    EqualizerSamples pilot_equalizer_start{};
     bool capacity_pilot_present=true,capacity_interval_present=false,compact_pilot_recovery=false;
     double next_time=0,clock_period=0,phase=0,frequency=0,gain=1;
     double next_input_time=0;
     double noise_variance=.001;
+    struct CablePilotPhase {
+        double center,angle,variance;
+        std::size_t ordinal;
+    };
+    std::optional<CablePilotPhase> previous_cable_pilot;
+    double cable_phase_diffusion=0.;
+    unsigned cable_phase_observations=0;
     double best_quality=0,best_time=0,best_opening_frequency=0,candidate_until=0;
     double next_wire_fit=0;
     std::size_t position=0, interval_index=0;
@@ -850,8 +864,13 @@ struct Receiver::Impl {
          std::stop_token cancel,WaveformSettings waveform)
         :config(p),schedule(p),waveform_settings(std::move(waveform)),sink(std::move(target)),observer(std::move(observe)),
         input_observer(std::move(observe_input)),preamble_observer(std::move(observe_preamble)),
-        coherent_stop(cancel),
-        bps(label_bits(p.constellation)),local_tracking(detail::uses_local_qam_tracking(p)),
+        // The 22-bit spacing benefits from more trained filter support
+        // across the shared-route shoulder. Lower orders and radio keep
+        // their established equalizer aperture.
+        equalizer_size(detail::uses_dense_cable_qam(p)&&
+            (p.constellation==4194304||p.constellation==detail::dense_cable_apsk::order)?
+            maximum_equalizer_size:21),coherent_stop(cancel),
+        bps(modulation_bits_per_symbol(p)),local_tracking(detail::uses_local_qam_tracking(p)),
         low_rate_factor(low_rate_decimation(p)),
         processing_rate(static_cast<double>(p.sample_rate)/low_rate_factor),sps(processing_rate/p.symbol_rate),
         omega(2*pi*p.carrier_hz/p.sample_rate),completion(p.sample_rate),clock_period(sps) {
@@ -875,7 +894,7 @@ struct Receiver::Impl {
         return transfer_waveform?*transfer_waveform:candidates[candidate_index].context;
     }
     Complex reference(detail::WaveformDomain domain,std::size_t ordinal,std::size_t index) const {
-        return detail::square_qam_point(config.constellation,waveform().label(domain,ordinal,index,bps));
+        return detail::single_carrier_point(config.constellation,waveform().label(domain,ordinal,index,bps));
     }
     Complex marker_point(std::size_t index) const {
         return locked?frame_word[index]:candidates[candidate_index].frame[index];
@@ -892,7 +911,7 @@ struct Receiver::Impl {
         for(auto& context:current) {
             auto& entry=candidates.emplace_back(OpeningCandidate{std::move(context)});
             for(std::size_t k=0;k<sync_symbols;++k) {
-                entry.frame[k]=detail::square_qam_point(config.constellation,
+                entry.frame[k]=detail::single_carrier_point(config.constellation,
                     entry.context.label(detail::WaveformDomain::frame,0,k,bps));
                 if(k<frame_fit_symbols)entry.fitting_energy+=std::norm(entry.frame[k]);
             }
@@ -1134,8 +1153,8 @@ struct Receiver::Impl {
         const auto observe=[&](double time) {
             if(!filter)return at(time);
             Complex value=0.;
-            for(std::size_t j=0;j<equalizer.size();++j) {
-                const auto offset=(static_cast<double>(j)-equalizer.size()/2)*clock_period*.5;
+            for(std::size_t j=0;j<equalizer_size;++j) {
+                const auto offset=(static_cast<double>(j)-equalizer_size/2)*clock_period*.5;
                 value+=(equalizer[j]/gain)*at(time+offset);
             }
             return value;
@@ -1274,11 +1293,40 @@ struct Receiver::Impl {
         }
         return {end,period};
     }
+    void refine_dense_cable_opening_frequency(double end) {
+        // The raw marker already admitted this clock and aperture. Weight
+        // the preamble's phase residuals by symbol energy, then require the
+        // independently sampled half to favor the same small slope change.
+        constexpr std::size_t guard=8;
+        double weight=0.,age_sum=0.,age_square_sum=0.,phase_sum=0.,age_phase_sum=0.;
+        for(std::size_t k=guard+1;k<schedule.training_count-guard;k+=2) {
+            const auto age=static_cast<double>(schedule.training_count+sync_symbols-1-k);
+            const auto expected=training_word[k];
+            const auto cross=at(end-age*clock_period)*std::conj(expected)*std::polar(1.,-phase+frequency*age);
+            const auto energy=std::norm(expected),residual=std::arg(cross);
+            weight+=energy;age_sum+=energy*age;age_square_sum+=energy*age*age;
+            phase_sum+=energy*residual;age_phase_sum+=energy*age*residual;
+        }
+        const auto adjustment=(age_phase_sum-age_sum*phase_sum/weight)/
+            (age_square_sum-age_sum*age_sum/weight);
+        if(!std::isfinite(adjustment)||std::abs(adjustment)>3e-5)return;
+        Complex original{},refined{};
+        for(std::size_t k=guard;k<schedule.training_count-guard;k+=2) {
+            const auto age=static_cast<double>(schedule.training_count+sync_symbols-1-k);
+            const auto cross=at(end-age*clock_period)*std::conj(training_word[k])*std::polar(1.,frequency*age);
+            original+=cross;
+            refined+=cross*std::polar(1.,-adjustment*age);
+        }
+        if(std::norm(refined)>std::norm(original)) {
+            frequency-=adjustment;
+            phase=std::arg(refined);
+        }
+    }
     void fit_capacity_equalizer(double end,bool initial=false) {
         // Solve a bounded regularized least-squares fractional-spaced filter
         // from the known marker. Decision-directed payload adaptation cannot
         // reliably bootstrap a 128x128 constellation through channel tilt.
-        constexpr std::size_t n=21;
+        const auto n=equalizer_size;
         constexpr std::size_t guard=8;
         // A stationary wide cable supports a longer supervised fit. Keep
         // it through later markers, whose short fitting prefix has too few
@@ -1291,10 +1339,10 @@ struct Receiver::Impl {
             training_word[k]:
             marker_point(k-training);};
         for(unsigned pass=0;pass<3;++pass) {
-            std::array<std::array<Complex,n+1>,n> equations{};
+            std::array<std::array<Complex,maximum_equalizer_size+1>,maximum_equalizer_size> equations{};
             for(std::size_t k=guard;k<fitting_count-guard;++k) {
                 const auto time=end-static_cast<double>(training+sync_symbols-1-k)*clock_period;
-                std::array<Complex,n> x{};
+                EqualizerSamples x{};
                 for(std::size_t j=0;j<n;++j)x[j]=at(time+(static_cast<double>(j)-n/2)*clock_period*.5)/gain;
                 const auto target=expected(k)*std::polar(1.,phase-frequency*static_cast<double>(training+sync_symbols-1-k));
                 for(std::size_t i=0;i<n;++i) {
@@ -1685,7 +1733,7 @@ struct Receiver::Impl {
         std::array<Projection,2> halves{};
         for(std::size_t k=frame_fit_symbols;k<sync_symbols;++k) {
             const auto age=static_cast<double>(sync_symbols-1-k);
-            std::array<Complex,21> input{};
+            EqualizerSamples input{};
             const auto value=equalized(boundary-age*clock_period,input)*std::polar(1.,frequency*age);
             const auto expected=marker_point(k);
             auto& half=halves[k>=(frame_fit_symbols+sync_symbols)/2];
@@ -1700,6 +1748,25 @@ struct Receiver::Impl {
             2.*std::real(std::conj(model)*hold.cross)/hold.reference;
         const auto factor=std::abs(fit.cross+hold.cross)/(fit.reference+hold.reference);
         if(error<5e-6&&factor>.95&&factor<1.05)gain*=factor;
+    }
+    void calibrate_first_dense_cable_word(double boundary) {
+        // The accepted first DATA marker measures error at the same clock
+        // and amplitude as DATA. The older preamble residual can include
+        // phase and gain offsets that have already been corrected.
+        if(equalized_marker_fit(boundary,frequency).first<=.99)return;
+        double energy=0.,error=0.;
+        for(std::size_t k=frame_fit_symbols;k<sync_symbols;++k) {
+            const auto age=static_cast<double>(sync_symbols-1-k);
+            EqualizerSamples input{};
+            const auto value=equalized(boundary-age*clock_period,input)*std::polar(1.,frequency*age);
+            const auto expected=marker_point(k);
+            energy+=std::norm(expected);
+            error+=std::norm(value-expected);
+        }
+        if(energy>2.&&error<.01*energy) {
+            const auto estimate=std::clamp(error/(sync_symbols-frame_fit_symbols-1),1e-9,.3);
+            noise_variance=std::min(noise_variance,1.5*estimate);
+        }
     }
     void accept_marker_impl(double end,bool initial,std::optional<double> reanchor) {
         if(local_tracking){accept_local_marker(end,initial);return;}
@@ -1835,7 +1902,7 @@ struct Receiver::Impl {
                 equalizer.fill(0);equalizer[equalizer_size/2]=1.;
                 for(unsigned pass=0;pass<24;++pass)for(std::size_t k=6;k<fit_count-6;++k) {
                     const auto time=fitted-static_cast<double>(sync_symbols-1-k)*clock_period;
-                    std::array<Complex,21> input{};Complex actual=0;double power=.01;
+                    EqualizerSamples input{};Complex actual=0;double power=.01;
                     for(std::size_t j=0;j<equalizer_size;++j) {
                         input[j]=at(time+(static_cast<double>(j)-10)*clock_period*.5)/gain;
                         actual+=equalizer[j]*input[j];power+=std::norm(input[j]);
@@ -1846,9 +1913,13 @@ struct Receiver::Impl {
                         equalizer[j]+=.35*(target-actual)*std::conj(input[j])/power;
                 }
             }
+            const bool highest_cable_order=equalizer_size==maximum_equalizer_size;
+            if(highest_cable_order&&known_training)refine_dense_cable_opening_frequency(fitted);
             fit_capacity_equalizer(fitted,dense_cable&&known_training);
             if(dense_cable&&transfer_waveform&&!initial)
                 track_cable_marker_gain(fitted);
+            if(highest_cable_order&&transfer_waveform&&!initial&&interval_index==0)
+                calibrate_first_dense_cable_word(fitted);
             if(refine_cable_marker&&known_training) {
                 // The opening fit excludes the marker's held suffix. Use
                 // that suffix after equalization to anchor phase before
@@ -2076,7 +2147,7 @@ struct Receiver::Impl {
                     previous_channel.gain*std::polar(1.,phase_span);
                 double squared_error=0.;
                 std::size_t observed=0;
-                std::array<double,22> metrics;
+                std::array<double,detail::dense_cable_apsk::bits> metrics;
                 for(std::size_t index=0;index<available;++index) {
                     const auto fraction=(index+.5*(count+1.))/(available+count);
                     auto h=previous_gain*(1.-fraction)+current.gain*fraction;
@@ -2100,9 +2171,9 @@ struct Receiver::Impl {
                             closest={std::copysign(std::numbers::sqrt2*.5,value.real()),
                                 std::copysign(std::numbers::sqrt2*.5,value.imag())};
                         } else {
-                            const auto label=square_qam_soft_demodulate(config.constellation,value,
+                            const auto label=demap_single_carrier(value,
                                 std::span<double>(metrics).first(bps));
-                            closest=detail::square_qam_point(config.constellation,label);
+                            closest=detail::single_carrier_point(config.constellation,label);
                             const auto reliability=2.*channel_power/nv;
                             for(unsigned bit=0;bit<bps&&offset+bit<soft.size();++bit)
                                 soft[offset+bit]=static_cast<float>(std::clamp(metrics[bit]*reliability,-24.,24.));
@@ -2120,7 +2191,7 @@ struct Receiver::Impl {
         previous_channel=current;
         return true;
     }
-    Complex equalized(double time,std::array<Complex,21>& input) const {
+    Complex equalized(double time,EqualizerSamples& input) const {
         Complex value=0;
         for(std::size_t k=0;k<equalizer_size;++k) {
             input[k]=at(time+(static_cast<double>(k)-static_cast<double>(equalizer_size/2))*clock_period*.5)/gain;
@@ -2128,7 +2199,7 @@ struct Receiver::Impl {
         }
         return value*std::polar(1.,-phase);
     }
-    void track(Complex value,Complex expected,const std::array<Complex,21>& input,bool train) {
+    void track(Complex value,Complex expected,const EqualizerSamples& input,bool train) {
         // At high baud and constellation order the coded stream can be
         // decodable even when many individual hard labels are wrong.
         if(!marker_good||(detail::uses_dense_cable_qam(config)&&!train))return;
@@ -2145,26 +2216,70 @@ struct Receiver::Impl {
         for(std::size_t k=0;k<equalizer_size;++k)
             equalizer[k]+=mu*(target-actual)*std::conj(input[k])/power;
     }
+    double observe_cable_pilot_phase(double correction,double residual,double reference_energy,
+                                     std::size_t pilot_count) {
+        const auto age=.5*(pilot_count-1);
+        const CablePilotPhase current{next_time-age*clock_period,phase+correction-age*frequency,
+            .5*std::max(0.,residual)/reference_energy,interval_index};
+        const auto previous=std::exchange(previous_cable_pilot,current);
+        if(!previous||previous->ordinal+schedule.pilot_period()!=interval_index||
+           previous->ordinal/config.marker_spacing_intervals!=interval_index/config.marker_spacing_intervals)
+            return 0.;
+        const auto width=(current.center-previous->center)/clock_period;
+        if(width<=200.||width>=800.)return 0.;
+        // Projection noise accounts for part of the apparent phase motion.
+        // Use only the remaining innovation to estimate the variance within
+        // this group. The pilot validity and servo state remain independent.
+        const auto innovation=std::remainder(current.angle-previous->angle-width*frequency,2*pi);
+        const auto diffusion=(innovation*innovation-current.variance-previous->variance)/width;
+        cable_phase_diffusion+=.08*(diffusion-cable_phase_diffusion);
+        if(cable_phase_observations<8)++cable_phase_observations;
+        return cable_phase_observations==8?std::clamp(cable_phase_diffusion,0.,1e-7)*width:0.;
+    }
+    unsigned demap_single_carrier(Complex value,std::span<double> metrics,double bridge=0.) const {
+        if(config.constellation==detail::dense_cable_apsk::order)
+            return detail::dense_cable_apsk::demap(value,metrics,noise_variance,bridge);
+        return square_qam_soft_demodulate(config.constellation,value,metrics);
+    }
     void demap_capacity_group(std::size_t start,std::size_t available,double correction,
-                              std::size_t pilot_count,std::size_t group_offset=0,double gain_ratio=1.) {
+                              std::size_t pilot_count,std::size_t group_offset=0,double gain_ratio=1.,
+                              double phase_variance=0.) {
         // Keep only one bounded group. The independent timing word gives
         // the endpoint for residual phase and gain interpolation across DATA.
-        std::array<double,22> metrics{};
+        std::array<double,detail::dense_cable_apsk::bits> metrics{};
         auto evm=state.evm;
         const auto& point_observer=!transfer_waveform&&preamble_observer?preamble_observer:observer;
         const auto count=capacity_group_size?capacity_group_size:available;
+        const bool apsk=config.constellation==detail::dense_cable_apsk::order;
+        const auto variance=std::max(1e-9,noise_variance);
         for(std::size_t symbol_index=0;symbol_index<available;++symbol_index) {
             const auto index=group_offset+symbol_index;
             const auto fraction=(static_cast<double>(index)+pilot_count*.5+1)/(count+pilot_count);
             const auto residual=group_phase_anchor*(1-fraction)+correction*fraction;
             auto value=capacity_group[index]*std::polar(1.,-residual);
             if(gain_ratio!=1.)value/=1.+fraction*(gain_ratio-1.);
-            const auto closest=square_qam_soft_demodulate(config.constellation,value,std::span<double>(metrics).first(bps));
+            const auto phase_bridge=phase_variance*fraction*(1.-fraction);
+            const auto closest=demap_single_carrier(value,std::span<double>(metrics).first(bps),phase_bridge);
             if(point_observer)try{point_observer(static_cast<std::complex<float>>(value));}catch(...){}
             const auto offset=(start+symbol_index)*bps;
-            if(std::norm(value)<6)for(unsigned bit=0;bit<bps&&offset+bit<soft.size();++bit)
-                soft[offset+bit]=static_cast<float>(std::clamp(metrics[bit]/std::max(1e-9,noise_variance),-24.,24.));
-            const auto error=std::norm(value-detail::square_qam_point(config.constellation,closest));
+            if(std::norm(value)<6) {
+                const auto bits=offset<soft.size()?std::min<std::size_t>(bps,soft.size()-offset):0;
+                if(!apsk&&phase_variance>0.) {
+                    // Conditioning on the two pilot phases leaves bridge
+                    // variance u(1-u). Rotation couples the other axis into
+                    // each projection. Scale the axis variance to the same
+                    // units as the complex additive noise estimate.
+                    const auto bridge=2.*phase_variance*fraction*(1.-fraction);
+                    const auto i_precision=1./(variance+bridge*value.imag()*value.imag());
+                    const auto q_precision=1./(variance+bridge*value.real()*value.real());
+                    for(std::size_t bit=0;bit<bits;++bit)
+                        soft[offset+bit]=static_cast<float>(std::clamp(metrics[bit]*(bit<bps/2?i_precision:q_precision),-24.,24.));
+                } else {
+                    for(std::size_t bit=0;bit<bits;++bit)
+                        soft[offset+bit]=static_cast<float>(std::clamp(metrics[bit]/variance,-24.,24.));
+                }
+            }
+            const auto error=std::norm(value-detail::single_carrier_point(config.constellation,closest));
             evm=std::sqrt(.99*evm*evm+.01*error);
         }
         state.evm=evm;
@@ -2175,7 +2290,8 @@ struct Receiver::Impl {
         state.evm=std::sqrt(variance);
     }
     void complete_capacity_intervals(std::size_t ordinal_after_group,bool present,bool demapped,
-                                     double correction,std::size_t pilot_count,double gain_ratio=1.) {
+                                     double correction,std::size_t pilot_count,double gain_ratio=1.,
+                                     double phase_variance=0.) {
         // Commit the staged intervals in their original order only after
         // the following timing word independently confirms presence.
         const auto intervals=capacity_group_size/schedule.data_symbols;
@@ -2184,7 +2300,7 @@ struct Receiver::Impl {
             for(std::size_t interval=0;interval<intervals;++interval) {
                 soft.fill(0);
                 if(demapped)demap_capacity_group(0,schedule.data_symbols,correction,pilot_count,
-                                                 interval*schedule.data_symbols,gain_ratio);
+                                                 interval*schedule.data_symbols,gain_ratio,phase_variance);
                 if(std::none_of(soft.begin(),soft.end(),[](float f){return f!=0;}))++state.erased_intervals;
                 unmask_data(detail::WaveformDomain::data,physical_interval_bits,ordinal_after_group-intervals+interval);
                 sink(soft);++state.intervals;
@@ -2219,7 +2335,7 @@ struct Receiver::Impl {
             Complex correlation=0.;
             double energy=0.,reference_energy=0.;
             for(std::size_t k=0;k<count;++k) {
-                std::array<Complex,21> input{};
+                EqualizerSamples input{};
                 const auto value=equalized(first+k*clock_period,input)*
                     std::polar(1.,-frequency*static_cast<double>(k+1));
                 correlation+=value*std::conj(word[k]);
@@ -2271,7 +2387,7 @@ struct Receiver::Impl {
     }
     void process_symbol() {
         ++state.symbols;
-        std::array<Complex,21> input{};
+        EqualizerSamples input{};
         phase+=frequency;
         const bool use_local_pilots=local_tracking||compact_pilot_recovery;
         std::optional<WireDecisionFeedback::Input> feedback_input;
@@ -2312,9 +2428,9 @@ struct Receiver::Impl {
         if(within<available) {
             capacity_group[grouped?capacity_group_size++:within]=value;
             if(!use_local_pilots&&(!grouped||wire_feedback)) {
-                std::array<double,22> metrics;
-                const auto closest=square_qam_soft_demodulate(config.constellation,value,std::span<double>(metrics).first(bps));
-                adapt(detail::square_qam_point(config.constellation,closest),false);
+                std::array<double,detail::dense_cable_apsk::bits> metrics;
+                const auto closest=demap_single_carrier(value,std::span<double>(metrics).first(bps));
+                adapt(detail::single_carrier_point(config.constellation,closest),false);
             }
         } else if(use_local_pilots) {
             const auto index=within-available;
@@ -2414,8 +2530,14 @@ struct Receiver::Impl {
                 }
                 if(protect_cable_pilot&&(!demapped||phase_jump||gain_ratio!=1.))equalizer=pilot_equalizer_start;
                 const auto tracked_symbols=(grouped?capacity_group_size:available)+pilot_count;
+                double phase_variance=0.;
+                if(grouped&&equalizer_size==maximum_equalizer_size) {
+                    if(marker_good&&demapped&&!phase_jump&&gain_ratio==1.)
+                        phase_variance=observe_cable_pilot_phase(pilot_correction,channel_error,expected_pilot_energy,pilot_count);
+                    else previous_cable_pilot.reset();
+                }
                 if(grouped)complete_capacity_intervals(interval_index+1,capacity_group_present,demapped,
-                                                       pilot_correction,pilot_count,gain_ratio);
+                                                       pilot_correction,pilot_count,gain_ratio,phase_variance);
                 gain*=gain_ratio;
                 if(!demapped) {
                     const auto begin=std::min(start*bps,soft.size()),end=std::min((start+available)*bps,soft.size());
@@ -2512,7 +2634,8 @@ struct Receiver::Impl {
         // The fitting prefix cannot verify itself. Keep any shift proposals
         // inside 45 ms and attempt at most twice before the normal marker.
         if(!transfer_waveform||(marker_good&&capacity_pilot_present)||!data_anchor_initialized||
-           pilot_reanchor_attempts>=2||!detail::uses_dense_cable_qam(config)||config.constellation!=4194304||
+           pilot_reanchor_attempts>=2||!detail::uses_dense_cable_qam(config)||
+           (config.constellation!=4194304&&config.constellation!=detail::dense_cable_apsk::order)||
            schedule.pilot_period()!=detail::dense_cable_pilot_interval_count||
            position!=schedule.interval_symbols(interval_index)-1||
            !schedule.pilot_count_for_interval(interval_index,physical_interval_bits))return CablePilotReanchor::idle;
@@ -2525,7 +2648,7 @@ struct Receiver::Impl {
             schedule.total_interval_symbols(next_ordinal+1)-schedule.total_interval_symbols(interval_index+1):0;
         const auto separation=span*clock_period;
         const auto aperture=.045*processing_rate;
-        if(!pilot_reanchor_ready)pilot_reanchor_ready=next_time+separation+aperture+8*sps+18;
+        if(!pilot_reanchor_ready)pilot_reanchor_ready=next_time+separation+aperture+equalizer_lookahead();
         if(sample<=*pilot_reanchor_ready)return CablePilotReanchor::pending;
         pilot_reanchor_ready.reset();++pilot_reanchor_attempts;
         // A quiet aperture cannot provide a word. This test only skips work;
@@ -2628,6 +2751,9 @@ struct Receiver::Impl {
         advance_symbol(physical_interval_bits,true);
         return CablePilotReanchor::recovered;
     }
+    double equalizer_lookahead() const {
+        return std::max(8.,.5*(equalizer_size/2))*sps+18.;
+    }
     void process_baseband(Complex mixed) {
         raw[sample%raw.size()]=mixed;
         Complex filtered_value=0;
@@ -2704,7 +2830,7 @@ struct Receiver::Impl {
                     break;
                 }
             }
-            if(static_cast<double>(sample)<=next_time+8*sps+18)break;
+            if(static_cast<double>(sample)<=next_time+equalizer_lookahead())break;
             if(position==0 && marker_size(config,interval_index)) {
                 const auto end=next_time;
                 std::optional<double> reanchor;
@@ -2725,7 +2851,7 @@ struct Receiver::Impl {
                     const auto aperture=std::min(.5*distance*clock_period,seconds*processing_rate);
                     if(!frame_reanchor_ready&&correlation(end,frequency).quality<=.72&&
                        correlation(refine(end,.18*clock_period,frequency),frequency).quality<=.72)
-                        frame_reanchor_ready=end+aperture+8*sps+18;
+                        frame_reanchor_ready=end+aperture+equalizer_lookahead();
                     if(frame_reanchor_ready) {
                         if(static_cast<double>(sample)<=*frame_reanchor_ready)break;
                         frame_reanchor_ready.reset();
