@@ -563,8 +563,32 @@ struct Receiver::Impl {
     std::optional<std::uint64_t> completion_input_tick;
     std::size_t block_in_cycle=0,soft_count=0;
     std::array<float,detail::extended_waveform_nonce_bits> nonce_soft{};
+    std::optional<std::uint64_t> last_timing_verified_block;
     std::unique_ptr<MovingReceive> moving;
     std::stop_token stop_token;
+
+    void publish_waveform_timing(const detail::WaveformContext& waveform,
+                                 const detail::WireNonce& nonce,double input_origin,double origin_uncertainty=0.) {
+        state.waveform_timing=WaveformTiming{waveform.epoch(),nonce,input_origin,0,origin_uncertainty};
+        last_timing_verified_block.reset();
+    }
+
+    void observe_timing_lock(std::uint64_t ordinal,bool verified,double sample_period=1.) {
+        if(!state.waveform_timing)return;
+        if(!verified) {
+            state.waveform_timing->locked_samples=0;
+            last_timing_verified_block.reset();
+            return;
+        }
+        const auto tile_samples=static_cast<std::uint64_t>(std::max(0.,std::floor(g.n*sample_period)));
+        auto& count=state.waveform_timing->locked_samples;
+        if(!last_timing_verified_block||*last_timing_verified_block==std::numeric_limits<std::uint64_t>::max()||
+           ordinal!=*last_timing_verified_block+1)count=tile_samples;
+        else if(tile_samples>std::numeric_limits<std::uint64_t>::max()-count)
+            count=std::numeric_limits<std::uint64_t>::max();
+        else count+=tile_samples;
+        last_timing_verified_block=ordinal;
+    }
     Impl(Profile config,IntervalSink target,SymbolObserver cb,SymbolObserver input,
          DiagnosticObserver diag,WaveformSettings waveform,bool tracking,std::stop_token stop,SymbolObserver preamble)
         :p(checked(config)),g(p),sink(std::move(target)),observer(std::move(cb)),
@@ -2098,6 +2122,10 @@ struct Receiver::Impl {
         }
         if(!nonce)return reject_opening();
         context=context->with_nonce(*nonce);
+        // The training candidate is already several tiles into the opening.
+        // Move from that verified boundary back to the primary waveform start.
+        const auto prefix=double(first_nonce_tile(p)-p.ofdm_training_blocks)*g.n;
+        publish_waveform_timing(*context,*nonce,candidate-prefix*period,g.memory*period+.002*prefix+2.);
         for(auto& bank:opening_references)bank.clear();
         nonce_pending=false;
         state.acquired=true;
@@ -2320,6 +2348,11 @@ struct Receiver::Impl {
                 return;
             }
         }
+        // A verified terminal closes this waveform rather than indicating a
+        // loss of servo lock. Preserve the accumulated span through that
+        // authenticated physical end; unsuccessful terminal trials and all
+        // ordinary erased tiles still reset it below.
+        if(state.acquired&&!nonce_pending)observe_timing_lock(block,present&&!alignment_step,period);
         // A strict signature still confirms this tile on its own. Two
         // adjacent addressed timing observations can establish presence at
         // lower SNR. They use different AES addresses and held-out signs.
@@ -2522,12 +2555,14 @@ struct Receiver::Impl {
         // are independent of that fit and supply physical presence evidence.
         if(g.moving->training(cycle_tile)) {
             const bool present=rx.verified_frames[ordinal%rx.verified_frames.size()]==ordinal;
+            observe_timing_lock(ordinal,present,rx.lock->clock.period);
             moving_observe_completion(ordinal,present);
             return;
         }
         const auto domain=WaveformDomain::timing;
         const auto variance=fitted?moving_presence(values,ordinal,domain,g.verify):std::numeric_limits<double>::infinity();
         const bool present=std::isfinite(variance);
+        observe_timing_lock(ordinal,present,rx.lock->clock.period);
         if(moving_observe_completion(ordinal,present))return;
         if(present) {
             commit_pending_intervals();
@@ -2631,6 +2666,7 @@ struct Receiver::Impl {
             rx.lock=rx.tracker.advance(moving_capture(),opening_observer,preamble_observer,input_observer,state.opening);
             if(!rx.lock) {discard_audio(rx.tracker.oldest_input_needed());return;}
             state.acquired=true;
+            publish_waveform_timing(rx.lock->waveform,rx.lock->nonce,rx.lock->clock.sample(0));
             state.clock_error_ppm=(rx.lock->clock.period-1.)*1e6;
             state.opening={};
             completion.arm(observed_tick(rx.lock->clock.sample(rx.next_tile)));

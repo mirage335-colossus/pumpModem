@@ -52,6 +52,8 @@ struct Settings {
     std::optional<std::uint64_t> receive_epoch;
     // Explicitly permit the public UTC tape timestamp opening.
     bool mark_tape=false;
+    // Capture a timing candidate from a physically complete authenticated receive.
+    bool receive_time=false;
     // An independently generated signing bundle in a confidential Fast keyring.
     std::optional<AmateurKey> private_signing_key;
     // Independent suite cases can share the CPU budget across simulations.
@@ -72,6 +74,12 @@ struct CaptureGainReview {
     CaptureGainSeverity severity=CaptureGainSeverity::none;
     std::string_view reason;
     bool preamble=false;
+};
+struct ClockCorrection {
+    static constexpr double application_allowance_seconds=.05;
+    std::int64_t utc_microseconds;
+    std::chrono::steady_clock::time_point reference;
+    double uncertainty_seconds;
 };
 struct Snapshot {
     bool active=false,transmitting=false,listening=false;
@@ -104,6 +112,8 @@ struct Snapshot {
     std::optional<std::uint64_t> marked_tape_epoch;
     std::string_view receiver_backend;
     std::optional<std::uint64_t> physical_completion_input_tick;
+    std::optional<ClockCorrection> clock_correction;
+    std::string receive_time_status;
     std::string status="Fast mode ready",error;
     // Supplementary receive evidence captured at the failed bootstrap.
     std::string timing_diagnostic;

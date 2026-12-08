@@ -1,6 +1,7 @@
 #pragma once
 
 #include "audio_rates.hpp"
+#include "datapump/utc_timing.hpp"
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -23,6 +24,12 @@
 namespace datapump::audio::detail {
 namespace wasapi {
 using Clock=std::chrono::steady_clock;
+using PreciseSystemTime=VOID (WINAPI*)(LPFILETIME);
+inline PreciseSystemTime precise_system_time() noexcept {
+    static const auto function=reinterpret_cast<PreciseSystemTime>(
+        GetProcAddress(GetModuleHandleW(L"kernel32.dll"),"GetSystemTimePreciseAsFileTime"));
+    return function;
+}
 
 constexpr std::size_t capture_gain_buffer_frames(std::size_t packet_frames) noexcept {
     // Two event-driven endpoint buffers and one packet copied before delivery.
@@ -303,8 +310,13 @@ public:
         started_=true;
     }
 
-    struct Packet {std::size_t frames;bool discontinuity;};
-    Packet capture(std::span<float> mono,std::stop_token stop) {
+    struct Packet {
+        std::size_t frames;
+        bool discontinuity;
+        std::optional<FrameTimestamp> timestamp;
+    };
+    Packet capture(std::span<float> mono,std::stop_token stop,bool timestamp_requested=false,
+        double system_clock_slew=.001) {
         if(!started_||!capture_||mono.size()<frames)throw Error("invalid Windows exclusive capture buffer");
         const auto deadline=Clock::now()+std::chrono::seconds(3);
         for(;;) {
@@ -312,8 +324,25 @@ public:
             BYTE* data=nullptr;
             UINT32 count=0;
             DWORD flags=0;
-            UINT64 position=0;
-            const auto result=capture_->GetBuffer(&data,&count,&flags,&position,nullptr);
+            UINT64 position=0,qpc_position=0;
+            LARGE_INTEGER qpc_before{},qpc_after{};
+            FILETIME wall{};
+            const auto precise_time=timestamp_requested?wasapi::precise_system_time():nullptr;
+            if(timestamp_requested) {
+                if(!precise_time) {
+                    // Keep ordinary PCM available on systems without the UTC
+                    // clock API; do not silently substitute a lower precision
+                    // wall-clock read for the requested physical timestamp.
+                    timestamp_requested=false;
+                }
+            }
+            if(timestamp_requested) {
+                if(!QueryPerformanceCounter(&qpc_before))throw Error("cannot query Windows performance counter");
+                precise_time(&wall);
+                if(!QueryPerformanceCounter(&qpc_after))throw Error("cannot query Windows performance counter");
+            }
+            const auto result=capture_->GetBuffer(&data,&count,&flags,&position,
+                timestamp_requested?&qpc_position:nullptr);
             if(result==AUDCLNT_S_BUFFER_EMPTY||result==AUDCLNT_E_BUFFER_ERROR) {wait(deadline,stop);continue;}
             wasapi::check(result,"cannot read Windows exclusive audio input");
             if(!count) {wait(deadline,stop);continue;}
@@ -322,6 +351,7 @@ public:
                 throw Error("Windows exclusive capture returned an invalid packet");
             }
             const bool position_valid=!(flags&AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR);
+            const bool qpc_valid=timestamp_requested&&position_valid&&position<=UINT64_MAX-count;
             const bool gap=captured_&&((flags&AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY)||
                 (position_valid&&next_capture_position_&&*next_capture_position_!=position));
             if(flags&AUDCLNT_BUFFERFLAGS_SILENT)std::fill_n(mono.begin(),count,0.F);
@@ -336,7 +366,31 @@ public:
             if(position_valid&&position<=UINT64_MAX-count)next_capture_position_=position+count;
             else next_capture_position_.reset();
             wasapi::check_cancel(stop);
-            return {count,gap};
+            std::optional<FrameTimestamp> timestamp;
+            if(qpc_valid&&qpc_after.QuadPart>=qpc_before.QuadPart) {
+                LARGE_INTEGER frequency{};
+                if(!QueryPerformanceFrequency(&frequency)||frequency.QuadPart<=0)
+                    throw Error("cannot query Windows performance counter frequency");
+                constexpr long double filetime_epoch=11644473600.L;
+                constexpr long double qpc_100ns_per_second=10000000.L;
+                const auto before=static_cast<long double>(qpc_before.QuadPart)/frequency.QuadPart;
+                const auto after=static_cast<long double>(qpc_after.QuadPart)/frequency.QuadPart;
+                const auto anchor=(before+after)/2;
+                const auto packet_time=static_cast<long double>(qpc_position)/qpc_100ns_per_second;
+                const auto filetime_ticks=(static_cast<std::uint64_t>(wall.dwHighDateTime)<<32)|wall.dwLowDateTime;
+                const auto utc=static_cast<long double>(filetime_ticks)/qpc_100ns_per_second-
+                    filetime_epoch+(packet_time-anchor);
+                const auto bracket=static_cast<double>(after-before);
+                const auto clock_slew=system_clock_slew;
+                // GetBuffer's QPC value dates the first frame. The UTC read is
+                // bracketed by QPC samples; retain that full query radius and
+                // the documented sub-microsecond UTC-read precision.
+                const auto error=bracket/2+1e-6+1e-7+
+                    clock_slew*static_cast<double>(std::abs(packet_time-anchor));
+                timestamp=FrameTimestamp{static_cast<long double>(position),utc,packet_time,
+                    error,error+bracket/2+2e-6,TimingQuality::bounded,0};
+            }
+            return {count,gap,std::move(timestamp)};
         }
     }
 

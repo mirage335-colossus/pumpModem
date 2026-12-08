@@ -41,8 +41,10 @@ SourceReader memory_source(Bytes data) {
         std::copy_n(data.begin()+static_cast<std::ptrdiff_t>(position),count,out.begin());position+=count;return count;
     };
 }
-Bytes transmit(const Profile& p,const std::optional<Crypto>& crypto,const Bytes& bytes,SourceEncoding encoding=SourceEncoding::raw) {
-    StreamEncoder encoder(p,crypto,byte_source(bytes),encoding);Bytes wire;std::array<std::uint8_t,physical_interval_bits> interval{};
+Bytes transmit(const Profile& p,const std::optional<Crypto>& crypto,const Bytes& bytes,SourceEncoding encoding=SourceEncoding::raw,
+               std::optional<WaveformTimeAnchor> anchor={}) {
+    StreamEncoder encoder(p,crypto,bytes,{static_cast<std::uint64_t>(bytes.size()),false},encoding,{},false,anchor);
+    Bytes wire;std::array<std::uint8_t,physical_interval_bits> interval{};
     while(encoder.next_interval(interval))wire.insert(wire.end(),interval.begin(),interval.end());
     check(encoder.source_bytes()==bytes.size(),"TX byte counter");
     check(encoder.intervals_emitted()*physical_interval_bits==wire.size(),"TX physical cadence counter");return wire;
@@ -1284,6 +1286,38 @@ void private_source_authentication(SourceEncoding encoding) {
               "whole-source MAC catches altered payload or tag before publishing any received source");
     }
 }
+void authenticated_waveform_time_binding() {
+    auto p=capacity_profile();p.interleave_depth=1;
+    const auto crypto=key();
+    const Bytes source{0x00,0x80,0x12,0xfe,0x00,0x81,0x17};
+    WaveformTimeAnchor anchor{1'800'000'000,{0x19,0x28,0x37,0x46,0x55,0x64,0x73,0x82,
+        0x91,0xa0,0xb9,0xc8,0xd7,0xe6,0xf5,0x04},375};
+    const auto wire=transmit(p,crypto,source,SourceEncoding::raw,anchor);
+    const auto receive=[&](std::span<const std::uint8_t> data) {
+        StreamDecoder decoder(p,crypto);
+        feed(decoder,data);decoder.finish(true);
+        return decoder.result();
+    };
+    const auto bound=receive(wire);
+    check(bound&&bound->authenticated()&&std::ranges::equal(bound->bytes(),source),
+          "private waveform-time fixture did not complete as authenticated source");
+    const auto start=bound->waveform_start_microseconds(anchor.epoch,anchor.nonce);
+    check(start&&*start==static_cast<std::int64_t>(anchor.epoch)*1'000'000+anchor.milliseconds*1'000,
+          "authenticated private transfer did not release its exact matching waveform start");
+    check(!bound->waveform_start_microseconds(anchor.epoch+1,anchor.nonce),
+          "authenticated waveform time accepted a mismatched epoch");
+    auto wrong_nonce=anchor.nonce;wrong_nonce[0]^=0x80;
+    check(!bound->waveform_start_microseconds(anchor.epoch,wrong_nonce),
+          "authenticated waveform time accepted a mismatched nonce");
+
+    const auto ordinary_wire=transmit(p,crypto,source);
+    const auto ordinary=receive(ordinary_wire);
+    check(ordinary&&ordinary->authenticated()&&std::ranges::equal(ordinary->bytes(),source)&&
+          !ordinary->waveform_start_microseconds(anchor.epoch,anchor.nonce),
+          "ordinary private receiver changed bytes or inferred an unbound waveform time");
+    rejects([&]{(void)transmit(p,std::nullopt,source,SourceEncoding::raw,anchor);},
+          "unsigned public source was allowed to bind an authenticated waveform time");
+}
 void wire_burst_repair(bool signing=false) {
     auto p=capacity_profile(Channel::wire);
     p.interleave_depth=1;
@@ -1603,6 +1637,9 @@ int main(int argc,char** argv) {
         if(argc>1 && std::string_view(argv[1])=="--punctured-cable") {
             punctured_cable_roundtrip();return 0;
         }
+        if(argc>1 && std::string_view(argv[1])=="--waveform-time") {
+            authenticated_waveform_time_binding();return 0;
+        }
         capacity_rs();capacity_interleaver_balance();capacity_roundtrips();capacity_malformed();capacity_malformed(Channel::acoustic_short);small_ldpc_contracts();capacity_alignment_fill_recovery();
         for(const bool long_delay:{false,true}) {
             short_bootstrap_fill_recovery(long_delay);
@@ -1620,6 +1657,7 @@ int main(int argc,char** argv) {
         dense_cable_bootstrap_fill();
         long_cable_burst();
         punctured_cable_roundtrip();
+        authenticated_waveform_time_binding();
         std::cout<<"fast fixed-cadence crypto/FEC/source tests passed\n";
     }catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

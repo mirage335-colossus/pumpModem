@@ -185,10 +185,17 @@ struct ActiveFskStream::Impl {
     std::optional<NextPilot> next_pilot;
     std::optional<Closing> closing;
     std::optional<std::uint64_t> completed;
+    bool terminal_prefix_skipped=false;
     std::uint64_t activity_cursor{};
     std::array<ReceivedSignalRange,8> verified_apertures{};
     std::size_t next_verified_aperture{};
     std::uint64_t next_group=1,committed_groups=0;
+    std::uint64_t lock_group{};
+    long double lock_first_hi{};
+    bool lock_started=false;
+    double opening_input_origin{};
+    double opening_origin_uncertainty{};
+    std::uint64_t opening_epoch{};
     double carrier_hz=0.;
     bool interrupted=false,interval_present=false;
 
@@ -223,13 +230,45 @@ struct ActiveFskStream::Impl {
             state.clock_error_ppm=carrier_hz/config.acquisition.center_hz*1.e6;
         last_positive=*verified;
         waveform=candidate.waveform;
+        // Back-project the verified first public pilot across the opening and
+        // settling symbols. Keep this origin independent of later clock drift.
+        const auto analysis_to_input=double(config.acquisition.sample_rate)/acquisition_analysis_rate;
+        const auto prefix=static_cast<long double>(symbol_tick(acquisition_analysis_rate,
+            fsk::active_settling_symbols+fsk::active_opening_symbols));
+        const auto drift=prefix*clock*1.e-6L;
+        opening_epoch=candidate.waveform->epoch();
+        opening_input_origin=static_cast<double>((verified->lo+verified->hi)/2-prefix)*analysis_to_input;
+        opening_origin_uncertainty=static_cast<double>((verified->hi-verified->lo)/2+drift+1)*analysis_to_input;
         return true;
+    }
+
+    void break_lock() noexcept {
+        lock_started=false;
+        if(state.waveform_timing)state.waveform_timing->locked_samples=0;
+    }
+
+    void note_lock(std::uint64_t group,const detail::FskTimingInterval& interval) noexcept {
+        if(!state.waveform_timing)return;
+        if(!lock_started||group!=lock_group+1) {
+            lock_started=true;
+            lock_group=group;
+            lock_first_hi=interval.hi;
+            state.waveform_timing->locked_samples=0;
+            return;
+        }
+        lock_group=group;
+        const auto elapsed=std::max(0.L,interval.lo-lock_first_hi);
+        const auto native=elapsed*config.acquisition.sample_rate/acquisition_analysis_rate;
+        state.waveform_timing->locked_samples=native>=std::numeric_limits<std::uint64_t>::max()?
+            std::numeric_limits<std::uint64_t>::max():static_cast<std::uint64_t>(std::floor(native));
     }
 
     void reset_terminal() {
         if(!closing)return;
         closing.reset();
         hooks.interrupt_terminal();
+        if(terminal_prefix_skipped)break_lock();
+        terminal_prefix_skipped=false;
     }
 
     void interrupt(std::string_view failure={}) {
@@ -375,6 +414,9 @@ struct ActiveFskStream::Impl {
         const auto nonce=detail::decode_waveform_nonce(nonce_soft);
         if(!nonce) {interrupt(nonce_rejected);return;}
         data_waveform=waveform->with_nonce(*nonce);
+        state.waveform_timing=WaveformTiming{opening_epoch,*nonce,opening_input_origin,0,
+            opening_origin_uncertainty};
+        break_lock();
         if(hooks.establish_nonce)hooks.establish_nonce(*data_waveform);
         if(hooks.activity)reset_loss_monitor();
     }
@@ -496,6 +538,11 @@ struct ActiveFskStream::Impl {
                 const auto prefix=terminal_prefix(stop);
                 if(!prefix)return;
                 if(*prefix) {
+                    // This short authenticated prefix reserves its overlapping
+                    // pilot aperture but does not itself prove physical end.
+                    // Keep the last real servo span until the terminal ledger
+                    // confirms completion or rejects this hypothesis.
+                    terminal_prefix_skipped=true;
                     ++next_group;
                     next_pilot.reset();
                     continue;
@@ -505,6 +552,7 @@ struct ActiveFskStream::Impl {
             const auto group=next_group++;
             if(group>first_data_group&&!data_waveform) {interrupt(nonce_rejected);return;}
             if(predicted.hi<iq.first()) {
+                if(!terminal_prefix_skipped)break_lock();
                 if(group==first_data_group)observe_nonce(group,nullptr);
                 continue;
             }
@@ -516,12 +564,14 @@ struct ActiveFskStream::Impl {
             if(!assessment.positive_timing||
                !interval_within(*assessment.positive_timing,predicted.reference_tick,iq.first(),iq.past())||
                !timing.observe(*assessment.positive_timing)) {
+                if(!terminal_prefix_skipped)break_lock();
                 if(group==first_data_group)observe_nonce(group,nullptr);
                 continue;
             }
             const auto verified=timing.predict(predicted.reference_tick);
-            if(!verified) {interrupt(timing_exhausted);return;}
+            if(!verified) {break_lock();interrupt(timing_exhausted);return;}
             if(group<=config.startup_training_groups) {
+                break_lock();
                 last_positive=*verified;
                 continue;
             }
@@ -540,10 +590,12 @@ struct ActiveFskStream::Impl {
             const auto* data=result.leading_word_consistent&&result.following_word_consistent&&
                 result.data.bit_count==bits_per_group?&result.data:nullptr;
             if(group<=first_data_group) {
+                break_lock();
                 last_positive=*verified;
                 observe_nonce(group,data);
                 continue;
             }
+            note_lock(group,*verified);
             const auto source_groups=group-first_data_group;
             if(completion_watch.armed()) {
                 if(assessment.observed_pilot)note_verified_aperture(*assessment.observed_pilot);

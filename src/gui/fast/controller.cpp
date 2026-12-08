@@ -11,6 +11,7 @@
 #include "datapump/audio_entropy.hpp"
 #include "plots.hpp"
 #include "datapump/fast/session.hpp"
+#include "clock_control.hpp"
 #include "datapump/fast/signing_keyfile.hpp"
 #include "datapump/fast/codec.hpp"
 #include "datapump/fast/compression.hpp"
@@ -24,6 +25,7 @@
 #include "../../fast/fsk_parallel.hpp"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -338,6 +340,16 @@ struct Controller::Impl {
     bool manual_waveform=false;
     fast::Snapshot snapshot;
     std::string status_message="Choose matching settings at both ends.";
+    std::string clock_status_message;
+    ClockControl clock_control;
+    bool clock_armed=false,clock_probe_running=false,clock_set_running=false;
+    std::uint64_t clock_generation=0;
+    std::shared_ptr<std::atomic_bool> clock_operation_authorized=std::make_shared<std::atomic_bool>(false);
+    std::optional<fast::ClockCorrection> pending_clock_correction;
+    std::uint64_t last_clock_status_revision=0;
+    struct ClockResult {std::uint64_t generation=0;bool probe=false;std::string error;};
+    std::optional<ClockResult> clock_result;
+    execution::Task clock_worker;
     std::string last_loopback_status;
     std::optional<fast::LoopbackSnrEstimate> last_loopback_snr;
     bool stopping_loopback=false;
@@ -417,8 +429,9 @@ struct Controller::Impl {
     const ui::FieldState& f(F field) const {return fields.at(static_cast<std::size_t>(field));}
     const bool simulation_only;
     const bool suite_preview=false;
-    explicit Impl(std::function<bool()> acquire,bool restrict_to_simulation)
-        :acquire_audio(std::move(acquire)),simulation_only(restrict_to_simulation) {
+    explicit Impl(std::function<bool()> acquire,bool restrict_to_simulation,ClockControl clock)
+        :clock_control(std::move(clock)),acquire_audio(std::move(acquire)),simulation_only(restrict_to_simulation) {
+        if(!clock_control.check||!clock_control.set)clock_control=system_clock_control();
         f(F::fast_simulation).options={{"live","Live audio",!simulation_only},{"simulation","Simulation"},
                                       {"loopback","Live loopback test",!simulation_only}};
         f(F::fast_simulation).selected=simulation_only?"simulation":"live";
@@ -516,6 +529,8 @@ struct Controller::Impl {
     }
     ~Impl() {
         if(suite&&suite->simulations)suite->simulations->stop(true);
+        clock_worker.request_stop();
+        if(clock_worker.joinable())clock_worker.join();
         session.close();
         if(worker.joinable())worker.join();
     }
@@ -892,7 +907,7 @@ struct Controller::Impl {
     bool editable() const {
         // The worker can release audio between UI polls. Keep controls locked
         // until the cancelled loopback's terminal result has been observed.
-        return !closing&&(!suite||selecting_suite_case)&&!key_loading&&!loopback_preflighting&&
+        return !closing&&(!suite||selecting_suite_case)&&!key_loading&&!loopback_preflighting&&!clock_worker.joinable()&&
             !stopping_loopback&&!transmit_command(pending_start)&&!session.poll().transmitting;
     }
     bool active_noise() const {return snapshot.active&&snapshot.transmitting&&snapshot.noise;}
@@ -903,6 +918,15 @@ struct Controller::Impl {
         if(f(F::fast_encryption).selected=="private")return settings.key.has_value();
         if(f(F::fast_encryption).selected=="amateur_auth")return settings.amateur_key.has_value();
         return true;
+    }
+    bool authenticated_receiver_ready() const {
+        const auto& security=f(F::fast_encryption).selected;
+        return (security=="private"&&settings.key.has_value())||
+            (security=="amateur_auth"&&settings.amateur_key.has_value());
+    }
+    bool receive_time_eligible() const {
+        return developer_mode&&selected&&!closing&&!suite&&!simulation_only&&live_audio_mode()&&
+            receiver_ready()&&authenticated_receiver_ready()&&tape_time_valid&&!settings.receive_epoch;
     }
     bool signing_ready() const {
         return key_ready()&&(f(F::fast_encryption).selected!="amateur_auth"||
@@ -937,6 +961,7 @@ struct Controller::Impl {
         case C::fast_cancel: {
             const auto current=session.poll();
             if(suite)return !suite->cancelled;
+            if(clock_armed||clock_probe_running||clock_set_running)return true;
             return transmit_command(pending_start)||
                 (current.active&&current.transmitting&&!stopping_loopback&&!current.force_stopping_noise);
         }
@@ -957,7 +982,7 @@ struct Controller::Impl {
         case C::fast_source_action:case C::fast_use_text:case C::fast_choose_file:return edit;
         case C::fast_transmit:return edit&&source_ready()&&receiver_ready()&&simulation_validation_error.empty()&&
             (f(F::fast_source).selected=="text"||attachment_permitted());
-        case C::fast_listen:return !suite&&live_audio_mode()&&edit&&key_ready()&&receiver_ready()&&tape_time_valid&&
+        case C::fast_listen:return !suite&&!clock_set_running&&live_audio_mode()&&edit&&key_ready()&&receiver_ready()&&tape_time_valid&&
             pending_start==C::none&&!session.active();
         case C::fast_open_key:case C::fast_generate_key:return edit&&f(F::fast_encryption).selected!="amateur_zeros";
         default:return false;
@@ -1143,6 +1168,7 @@ struct Controller::Impl {
         validate_expected(settings.profile,settings.expected_snr_db,assumptions);
         fast::validate_receiver_assumptions(settings.profile,assumptions);
         auto effective=settings;effective.device=effective_audio_device();effective.shellcode_mode=shellcode_mode;
+        effective.receive_time=clock_armed;
         effective.mark_tape=developer_mode&&settings.mark_tape;
         effective.simulation=include_simulation?std::optional<fast::SimulationSettings>(simulation_settings):std::nullopt;
         if(effective.simulation) {
@@ -1429,6 +1455,7 @@ struct Controller::Impl {
     }
     void settings_changed() {
         if(suite_preview)return;
+        if((clock_armed||clock_probe_running||clock_set_running)&&!receive_time_eligible())revoke_clock_sync();
         invalidate_estimates();retry_after={};
         const bool monitor=selected&&!suite&&live_audio_mode()&&key_ready()&&receiver_ready()&&tape_time_valid;
         if(pending_start==C::fast_listen) {
@@ -1444,6 +1471,112 @@ struct Controller::Impl {
     }
     bool loopback_start() const {
         return transmit_command(pending_start)&&(pending_loopback.has_value()||loopback_preflighting);
+    }
+    void revoke_clock_sync(bool clear_status=true) {
+        ++clock_generation;
+        clock_operation_authorized->store(false,std::memory_order_release);
+        if(clock_worker.joinable())clock_worker.request_stop();
+        clock_probe_running=false;clock_set_running=false;clock_armed=false;
+        pending_clock_correction.reset();settings.receive_time=false;
+        last_clock_status_revision=0;
+        f(F::fast_receive_time).checked=false;
+        if(clear_status)clock_status_message.clear();
+    }
+    void start_clock_probe() {
+        if(!receive_time_eligible())throw Error("Receive time requires Developer mode, Fast live reception, and an authentication key");
+        if(!clock_control.check||!clock_control.set)throw Error("system clock synchronization is unavailable on this platform");
+        if(clock_worker.joinable())clock_worker.join();
+        const auto generation=++clock_generation;
+        clock_operation_authorized=std::make_shared<std::atomic_bool>(true);
+        clock_probe_running=true;clock_set_running=false;clock_armed=false;
+        pending_clock_correction.reset();settings.receive_time=false;
+        last_clock_status_revision=0;
+        clock_status_message="Checking system clock setting permission…";
+        const auto check=clock_control.check;
+        const auto authorized=clock_operation_authorized;
+        clock_worker=execution::Task([this,generation,check,authorized](std::stop_token stop) {
+            ClockResult result;result.generation=generation;result.probe=true;
+            try {
+                if(stop.stop_requested()||!authorized->load(std::memory_order_acquire))throw Error("system clock permission check was cancelled");
+                check(stop);
+            }catch(const std::exception& error) {result.error=error.what();}
+            catch(...) {result.error="system clock permission check failed";}
+            std::lock_guard lock(mutex);clock_result=std::move(result);
+        });
+    }
+    void start_clock_set(fast::ClockCorrection correction) {
+        if(!clock_armed||!receive_time_eligible()||closing)return;
+        if(correction.uncertainty_seconds>0.75||correction.uncertainty_seconds<0.0||
+           !std::isfinite(correction.uncertainty_seconds)) {
+            clock_status_message="Authenticated time was not synchronized: accuracy confidence was worse than 0.75 seconds.";
+            revoke_clock_sync(false);return;
+        }
+        if(clock_worker.joinable())clock_worker.join();
+        const auto generation=++clock_generation;
+        clock_operation_authorized=std::make_shared<std::atomic_bool>(true);
+        clock_probe_running=false;clock_set_running=true;
+        pending_clock_correction=correction;
+        clock_status_message="Applying authenticated Fast time…";
+        const auto set=clock_control.set;
+        const auto authorized=clock_operation_authorized;
+        if(!set) {
+            clock_status_message="System clock synchronization is unavailable on this platform.";
+            revoke_clock_sync(false);return;
+        }
+        clock_worker=execution::Task([this,generation,correction,set,authorized](std::stop_token stop) {
+            ClockResult result;result.generation=generation;result.probe=false;
+            try {
+                if(stop.stop_requested()||!authorized->load(std::memory_order_acquire))throw Error("system clock update was cancelled");
+                set(correction.utc_microseconds,correction.reference,stop);
+            }
+            catch(const std::exception& error) {result.error=error.what();}
+            catch(...) {result.error="system clock update failed";}
+            std::lock_guard lock(mutex);clock_result=std::move(result);
+        });
+    }
+    void poll_clock_result() {
+        std::optional<ClockResult> result;
+        {std::lock_guard lock(mutex);result.swap(clock_result);}
+        if(!result)return;
+        if(clock_worker.joinable())clock_worker.join();
+        if(result->generation!=clock_generation||closing)return;
+        if(result->probe) {
+            clock_probe_running=false;
+            if(!result->error.empty()||!receive_time_eligible()||!f(F::fast_receive_time).checked) {
+                clock_operation_authorized->store(false,std::memory_order_release);
+                f(F::fast_receive_time).checked=false;
+                settings.receive_time=false;clock_armed=false;
+                clock_status_message=result->error.empty()?"Receive time was cancelled before permission was confirmed":
+                    "Receive time unavailable: "+result->error;
+            } else {
+                clock_armed=true;settings.receive_time=true;
+                clock_status_message="Receive time armed; waiting for a complete authenticated transmission.";
+                settings_changed();
+            }
+            ++revision;
+            return;
+        }
+        clock_set_running=false;
+        if(!result->error.empty()) {
+            clock_status_message="Authenticated time received, but clock synchronization could not be confirmed · "+result->error;
+            revoke_clock_sync(false);
+        } else {
+            clock_status_message="System clock synchronized from authenticated Fast time. Modeled timing uncertainty "+
+                number(pending_clock_correction?pending_clock_correction->uncertainty_seconds:0.,3)+" s.";
+            revoke_clock_sync(false);
+        }
+        ++revision;
+    }
+    void inspect_clock_correction(const fast::Snapshot& next) {
+        if(next.complete&&next.physical_complete&&next.authenticated&&!next.active&&!session.active()&&clock_armed&&
+           next.revision!=last_clock_status_revision) {
+            last_clock_status_revision=next.revision;
+            if(next.clock_correction)start_clock_set(*next.clock_correction);
+            else if(!next.receive_time_status.empty()) {
+                clock_status_message="Authenticated transmission did not qualify for clock setting: "+next.receive_time_status;
+                ++revision;
+            }
+        }
     }
     void discard_pending_start() {
         if(loopback_preflighting) {
@@ -1548,6 +1681,7 @@ struct Controller::Impl {
         return unavailable;
     }
     void begin_suite(C command) {
+        revoke_clock_sync();
         auto& run=suite.emplace(command,suite_plan(command));
         if(!live_audio_mode())run.simulations.emplace();
         run.settings=settings;
@@ -1759,6 +1893,7 @@ struct Controller::Impl {
             if(!status.empty())status+=" · ";
             status+="Last loopback: "+last_loopback_status;
         }
+        if(!clock_status_message.empty())status=clock_status_message;
         auto& test=f(F::fast_sim_status).text;
         if(loopback_preflighting)test="LOOPBACK TEST · "+status;
         else if(loopback_start())test="LOOPBACK TEST · "+status;
@@ -1889,6 +2024,10 @@ struct Controller::Impl {
         }
         for(const auto field:{F::fast_profile,F::fast_expected_snr,F::fast_symbol_rate,F::fast_constellation,F::fast_coding,F::fast_fec,F::fast_depth,F::fast_ofdm,F::fast_device,F::fast_mono,F::fast_volume,F::fast_encryption,F::fast_pure_ciphertext,F::fast_line_code,F::fast_differential,F::fast_timing_marker,F::fast_terminator_marker,F::fast_preamble_marker,F::fast_source,F::fast_text,F::fast_file,F::fast_epoch})f(field).enabled=edit;
         f(F::fast_mark_tape).enabled=edit&&!suite&&developer_mode;
+        f(F::fast_receive_time).visible=developer_mode;
+        f(F::fast_receive_time).checked=clock_probe_running||clock_armed||clock_set_running;
+        f(F::fast_receive_time).enabled=receive_time_eligible()&&clock_control.check&&clock_control.set&&
+            (f(F::fast_receive_time).checked||(edit&&!clock_worker.joinable()));
         if(expected_budget)for(const auto field:waveform_fields)f(field).enabled=false;
         if(fast::uses_cable_apsk(settings.profile))
             for(const auto field:{F::fast_symbol_rate,F::fast_coding,F::fast_fec,F::fast_depth})f(field).enabled=false;
@@ -2163,8 +2302,9 @@ struct Controller::Impl {
         });
     }
 };
-Controller::Controller(std::function<bool()> acquire,bool simulation_only)
-    :impl_(std::make_unique<Impl>(std::move(acquire),simulation_only)) {}
+Controller::Controller(std::function<bool()> acquire,bool simulation_only,std::optional<ClockControl> clock_control)
+    :impl_(std::make_unique<Impl>(std::move(acquire),simulation_only,
+        clock_control?std::move(*clock_control):system_clock_control())) {}
 Controller::Controller(const Impl& draft):impl_(std::make_unique<Impl>(draft)) {}
 Controller::~Controller() {close();}
 void Controller::calculate_suite_estimates() const {
@@ -2382,6 +2522,7 @@ void Controller::advance_simulation_suite() {
 }
 void Controller::poll() {
     auto& p=*impl_;
+    p.poll_clock_result();
     std::optional<Impl::Loaded> loaded;
     std::optional<Impl::LoopbackPreflightResult> loopback_result;
     std::optional<std::string> key_progress;
@@ -2448,6 +2589,7 @@ void Controller::poll() {
     }
     const auto snapshot=p.session.poll();
     p.observe_snapshot(snapshot);
+    p.inspect_clock_correction(snapshot);
     if(!p.closing&&!p.suite&&p.pending_generated&&!snapshot.active&&!p.session.active()) {
         auto ready=std::move(*p.pending_generated);p.pending_generated.reset();
         p.apply_loaded_key(std::move(ready));++p.revision;
@@ -2462,7 +2604,8 @@ void Controller::poll() {
         p.fail_start(p.pending_start,snapshot.active?
             "Timed out waiting for the previous audio capture to stop.":
             "Timed out waiting for the audio device.");
-    } else if(!p.closing&&!p.loopback_preflighting&&p.pending_start!=C::none&&!snapshot.active&&!p.key_loading) {
+    } else if(!p.closing&&!p.loopback_preflighting&&p.pending_start!=C::none&&!snapshot.active&&!p.key_loading&&
+              !p.clock_worker.joinable()) {
         const auto command=p.pending_start;
         try {
             if(!p.live_audio_mode()) {
@@ -2492,6 +2635,7 @@ void Controller::set_selected(bool selected) {
     auto& p=*impl_;if(p.closing||p.selected==selected)return;
     p.selected=selected;p.retry_after={};
     if(!selected) {
+        p.revoke_clock_sync();
         if(p.suite&&!p.suite->cancelled)activate(C::fast_cancel);
         p.cancel_pending_start();
         const auto current=p.session.poll();
@@ -2506,6 +2650,7 @@ void Controller::set_selected(bool selected) {
 void Controller::set_developer_mode(bool enabled) {
     auto& p=*impl_;if(p.developer_mode==enabled)return;
     p.developer_mode=enabled;
+    if(!enabled)p.revoke_clock_sync();
     if(p.settings.profile.channel==fast::Channel::wire)p.sync_coding_options();
     if(!enabled&&p.settings.mark_tape) {
         p.settings.mark_tape=false;
@@ -2548,6 +2693,7 @@ void Controller::close() {
     auto& p=*impl_;
     if(p.closing)return;
     p.closing=true;
+    p.revoke_clock_sync();
     if(p.suite&&p.suite->simulations)p.suite->simulations->stop(true);
     p.discard_pending_start();
     p.worker.request_stop();
@@ -2560,10 +2706,13 @@ void Controller::close() {
 }
 bool Controller::ready_to_close() const {
     const auto& p=*impl_;
-    return p.closing&&!p.key_loading&&!p.loopback_preflighting&&p.session.ready_to_close()&&
+    return p.closing&&!p.key_loading&&!p.loopback_preflighting&&!p.clock_worker.joinable()&&p.session.ready_to_close()&&
         (!p.suite||!p.suite->simulations||p.suite->simulations->ready_to_close());
 }
-bool Controller::active() const {return impl_->suite||impl_->session.active()||impl_->pending_start!=C::none||impl_->loopback_preflighting;}
+bool Controller::active() const {
+    return impl_->suite||impl_->session.active()||impl_->pending_start!=C::none||impl_->loopback_preflighting||
+        impl_->clock_worker.joinable();
+}
 ui::SimulationStartup Controller::simulation_startup() const {
     const auto& error=impl_->declaration_error.empty()?impl_->simulation_validation_error:impl_->declaration_error;
     return {!impl_->live_audio_mode()&&error.empty(),error};
@@ -2853,6 +3002,20 @@ void Controller::toggle(F field,bool value) {
         p.invalidate_source_estimates();
         p.settings_changed();++p.revision;p.refresh();return;
     }
+    if(field==F::fast_receive_time&&p.f(field).visible&&p.f(field).enabled&&
+       p.f(field).checked!=value) {
+        if(value) {
+            p.f(field).checked=true;
+            try {p.start_clock_probe();}
+            catch(const std::exception& error) {
+                p.f(field).checked=false;p.clock_status_message="Receive time unavailable: "+std::string(error.what());
+            }
+        } else {
+            p.revoke_clock_sync(true);
+            p.settings_changed();
+        }
+        ++p.revision;p.refresh();return;
+    }
     if(field==F::fast_suite_noise&&p.f(field).enabled&&p.f(field).checked!=value) {
         p.f(field).checked=value;++p.revision;p.refresh();return;
     }
@@ -2901,11 +3064,14 @@ void Controller::activate(C command) {
         case C::fast_suite_spreads:case C::fast_suite_expected:case C::fast_suite_channels:
             p.begin_suite(command);break;
         case C::fast_cancel: {
+            const auto current=p.session.poll();
+            const bool finish_noise_loopback=current.active&&current.loopback_test&&current.noise&&
+                current.transmitting&&!current.finishing_noise;
+            if(!finish_noise_loopback)p.revoke_clock_sync();
             if(p.suite) {
                 p.suite->cancelled=true;
                 if(p.suite->simulations)p.suite->simulations->stop(false);
             }
-            const auto current=p.session.poll();
             const bool force_noise=p.active_noise()&&p.snapshot.finishing_noise;
             const bool preflighting=p.loopback_preflighting;
             p.stopping_loopback=current.active&&current.loopback_test&&!current.complete&&(!current.noise||force_noise);

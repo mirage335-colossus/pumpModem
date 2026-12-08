@@ -77,6 +77,14 @@ struct DataGainEvidence {
     ReceivedSignalRange support;
     double evm;
 };
+struct WaveformTiming {
+    std::uint64_t epoch=0;
+    std::array<std::uint8_t,16> nonce{};
+    // Input PCM coordinate of the primary (non-tape) waveform start.
+    double input_origin=0;
+    std::uint64_t locked_samples=0;
+    double origin_uncertainty_samples=0;
+};
 struct ModemProgress {
     bool acquired = false;
     bool physical_complete = false;
@@ -102,6 +110,7 @@ struct ModemProgress {
     // A held-out DATA measurement with its full input PCM support.
     // Independent of the displayed payload constellation and its EVM.
     std::optional<DataGainEvidence> data_gain;
+    std::optional<WaveformTiming> waveform_timing;
 };
 
 // Local input provenance, never part of the wire profile or codec identity.

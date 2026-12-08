@@ -30,6 +30,38 @@ Please carefully ensure this does not otherwise more seriously, unnecessarily, i
 
 
 
+Receive Time through Fast Modem
+=======================================
+
+Please add 'Receive time' toggle checkbox for Fast Modem. If the user has checked 'Mark tape', then that plaintext time mechanism may also be used for coarse timing. However, the usual pure-ciphertext of whatever Channel profile, Expected profile, delcared spread, etc, transmission, is used for exact timing.
+
+Because the servo lock synchronizes to a keystream originating from system clock, it should be possible to exactly synchronize to the 'Transmit noise' transmission, and that is preferred.
+
+Receive time, until cancelled or until an authenticated time is received, will listen for an authenticated message, and after authentication, synchronize the system clock to that time. This must achieve at least 0.75s accuracy to the upstream transmission, and preferably 0.3s or better. To accept a time, Receive time must have at least 5seconds of servo locked reception for confidence, and the transmission must be authenticated.
+
+
+Obviously, the purpose is to synchronize system clocks using whatever Fast Modem communications are available.
+
+
+This Receive time checkbox must be hidden, and Receive time must be entirely disabled, if Developer mode is not checked.
+
+
+If Receive time has successfully received, authenticated, and synchronized, the system clock, a status message must show this.
+
+
+It would be preferable if this was implemented in such a way as to permit Live loopback testing, which intuitively, should be possible, since the system clock should only be adjusted after the transmitted message has been completely received, after authentication, etc, so the transmitter should be done by then.
+
+
+This should use 'sudo -n' to get root permissions: if passwordless root is not available, this feature should not be usable.
+
+Wine does not provide adequate features to test this. Also it is expected MSWindows users will need to run the Data Pump software in administrator mode, which is otherwise discouraged.
+
+
+
+
+
+
+
 Higher Throughput Audio Cable
 =======================================
 

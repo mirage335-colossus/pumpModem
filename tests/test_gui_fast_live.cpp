@@ -4,6 +4,7 @@
 #include "theme.hpp"
 #include "datapump/audio.hpp"
 #include "datapump/audio_entropy.hpp"
+#include "datapump/utc_timing.hpp"
 #include "datapump/fast/codec.hpp"
 #include "datapump/fast/modem.hpp"
 #include "datapump/fast/preset.hpp"
@@ -37,12 +38,16 @@ std::mutex mutex;
 std::condition_variable_any input_ready;
 std::vector<float> transmitted,input;
 std::size_t position=0;
+long double input_utc_origin=0;
+bool input_utc_valid=false;
+thread_local long double capture_first_sample_utc=0;
 bool loopback_playing=false;
 audio::ChannelMode last_channels=audio::ChannelMode::stereo;
 std::atomic<unsigned> capture_opens=0,capture_active=0,capture_registered=0;
 std::atomic<std::uint64_t> capture_samples=0;
 std::atomic<bool> capture_overlap=false;
 std::atomic<bool> loopback_audio=false;
+std::atomic<bool> clocked_playback=false;
 std::atomic<bool> hold_capture_close=false;
 std::atomic<bool> relinquish_capture_gain=false;
 std::atomic<double> playback_gain=1.;
@@ -73,11 +78,14 @@ std::vector<Device> devices() {return {{"fixture","Fast fixture"}};}
 void playback(std::uint32_t rate,const std::string&,const PlaybackCallback& source,
               std::stop_token stop,StreamFormatCallback format,ChannelMode channels,Options options) {
     const bool loopback=fixture::loopback_audio;
+    const bool clocked=fixture::clocked_playback;
+    std::optional<detail::UtcPlaybackScope> utc_scope;
+    if(clocked)utc_scope.emplace(true);
     fixture::playback_gain=options.transmit_gain;
     {
         std::lock_guard lock(fixture::mutex);
         fixture::last_channels=channels;
-        if(loopback)fixture::loopback_playing=true;
+        if(loopback&&!clocked)fixture::loopback_playing=true;
     }
     struct PlaybackEnded {
         bool loopback;
@@ -88,6 +96,21 @@ void playback(std::uint32_t rate,const std::string&,const PlaybackCallback& sour
         }
     } ended{loopback};
     if(format)format({rate,rate,rate*.49,4096});
+    if(clocked&&detail::utc_playback_epoch) {
+        const auto target=std::chrono::system_clock::time_point(
+            std::chrono::duration_cast<std::chrono::system_clock::duration>(
+                std::chrono::duration<long double>(*detail::utc_playback_epoch)));
+        while(!stop.stop_requested()&&std::chrono::system_clock::now()<target)
+            std::this_thread::sleep_for(1ms);
+    }
+    if(loopback&&clocked) {
+        {std::lock_guard lock(fixture::mutex);
+            fixture::input_utc_origin=detail::utc_playback_epoch.value_or(0.);
+            fixture::input_utc_valid=detail::utc_playback_epoch.has_value();
+            fixture::loopback_playing=true;
+        }
+        fixture::input_ready.notify_all();
+    }
     std::vector<float> block(rate/20);
     while(!stop.stop_requested()) {
         const auto count=source(block);if(!count)break;
@@ -115,6 +138,7 @@ void capture(std::uint32_t rate,const std::string&,const CaptureCallback& consum
     }
     std::uint32_t sample_state=0x6d2b79f5U;
     std::uint64_t idle_sample=0;
+    std::uint64_t dated_idle_samples=0;
     while(!stop.stop_requested()) {
         std::vector<float> block;
         {std::unique_lock lock(fixture::mutex);
@@ -135,12 +159,17 @@ void capture(std::uint32_t rate,const std::string&,const CaptureCallback& consum
                 if(fixture::loopback_audio&&!fixture::input_ready.wait(lock,stop,[]{
                     return !fixture::loopback_playing||fixture::position<fixture::input.size();
                 }))break;
+                const auto first=fixture::position;
                 const auto count=std::min<std::size_t>(rate/20,fixture::input.size()-fixture::position);
                 block.assign(fixture::input.begin()+static_cast<std::ptrdiff_t>(fixture::position),
                              fixture::input.begin()+static_cast<std::ptrdiff_t>(fixture::position+count));
                 fixture::position+=count;
+                fixture::capture_first_sample_utc=fixture::input_utc_valid?
+                    fixture::input_utc_origin+static_cast<long double>(first+dated_idle_samples)/rate:
+                    std::chrono::duration<long double>(std::chrono::system_clock::now().time_since_epoch()).count();
                 if(!count&&fixture::loopback_audio) {
                     block.resize(rate/20);
+                    if(fixture::input_utc_valid)dated_idle_samples+=block.size();
                     for(auto& sample:block) {
                         sample=.006F*std::sin(2*std::numbers::pi*137.0*static_cast<double>(idle_sample++)/rate);
                     }
@@ -184,6 +213,15 @@ void capture(std::uint32_t rate,const std::string& device,const CaptureCallback&
     try {
         capture(rate,device,[&](std::span<const float> samples) {
             if(monitor)monitor(samples,rate);
+            if(options.capture_timing) {
+                audio::TimePrediction prediction;
+                prediction.utc_seconds=fixture::capture_first_sample_utc;
+                prediction.seconds_per_frame=1.0L/rate;
+                prediction.quality=audio::TimingQuality::bounded;
+                prediction.uncertainty_seconds=.015;
+                prediction.rate_uncertainty_fraction=1e-5;
+                options.capture_timing(prediction);
+            }
             return consume(samples);
         },stop,std::move(format));
         while(fixture::hold_capture_close)std::this_thread::sleep_for(5ms);
@@ -204,6 +242,7 @@ struct LiveAudioLink {
     LiveAudioLink() {
         std::lock_guard lock(fixture::mutex);
         fixture::input.clear();fixture::position=0;
+        fixture::input_utc_origin=0;fixture::input_utc_valid=false;
         fixture::loopback_audio=true;
     }
     LiveAudioLink(const LiveAudioLink&)=delete;
@@ -1550,6 +1589,169 @@ void independent_live_noise() {
     std::cout<<"Fast independent Live peers verified private noise and physical completion\n";
 }
 
+void authenticated_receive_time_live_noise(bool short_profile=false) {
+    LiveAudioLink link;
+    fixture::clocked_playback=true;
+    struct DisableClockedPlayback {~DisableClockedPlayback(){fixture::clocked_playback=false;}} disable;
+    using F=ui::Field;using C=ui::Command;
+    const auto signer=fast::AmateurKey::generate();
+    const auto key_path=std::filesystem::temp_directory_path()/
+        ("datapump-fast-clock-signer-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".key");
+    struct RemoveSigner {std::filesystem::path path;~RemoveSigner(){std::error_code e;std::filesystem::remove(path,e);}} remove{key_path};
+    signer.save_signing(key_path);
+    std::atomic<unsigned> permission_checks=0,set_calls=0;
+    std::atomic<bool> setter_after_audio_close=false;
+    std::atomic<std::int64_t> set_utc=0;
+    fast_ui::ClockControl clock_control;
+    clock_control.check=[&](std::stop_token) {++permission_checks;};
+    clock_control.set=[&](std::int64_t utc,std::chrono::steady_clock::time_point reference,std::stop_token) {
+        const auto now=std::chrono::steady_clock::now();
+        const auto corrected=std::chrono::system_clock::time_point(std::chrono::microseconds(utc))+
+            std::chrono::duration_cast<std::chrono::system_clock::duration>(now-reference);
+        setter_after_audio_close=fixture::capture_active==0&&fixture::capture_registered==0;
+        set_utc=std::chrono::duration_cast<std::chrono::microseconds>(corrected.time_since_epoch()).count();
+        ++set_calls;
+    };
+    fast_ui::Controller controller([] {return true;},false,clock_control);
+    controller.select(F::fast_profile,short_profile?"acoustic-short":"wire");
+    if(short_profile)select_clean_tested(controller,"22");
+    else controller.select(F::fast_expected_snr,"generous:50");
+    controller.edit(F::fast_device,"fixture");
+    controller.select(F::fast_simulation,"loopback");
+    controller.select(F::fast_encryption,"amateur_auth");
+    controller.activate(C::fast_open_key);
+    const auto key_request=controller.take_services();
+    check(key_request.size()==1,"Receive-time fixture did not request an AMATEUR signing key");
+    controller.complete_service({key_request.front().id,false,path_text(key_path),{}});
+    controller.set_selected(true);
+    controller.activate(C::fast_listen);
+    const auto wait=[&](auto predicate,const char* message,std::chrono::seconds timeout=90s) {
+        const auto deadline=std::chrono::steady_clock::now()+timeout;
+        while(!predicate()) {
+            controller.poll();
+            if(std::chrono::steady_clock::now()>=deadline)
+                throw Error(std::string(message)+"; "+controller.field(F::fast_status).text+"; "+
+                            controller.field(F::fast_sim_status).text);
+            std::this_thread::sleep_for(5ms);
+        }
+    };
+    wait([&]{return fixture::capture_active==1&&controller.active();},"Receive-time monitor did not start",5s);
+    check(!controller.field(F::fast_receive_time).visible,
+          "Receive time was visible before Developer mode was enabled");
+    controller.toggle(F::fast_receive_time,true);
+    check(permission_checks==0&&!controller.field(F::fast_receive_time).checked,
+          "Hidden Receive time attempted a permission check or armed the clock");
+    controller.set_developer_mode(true);
+    check(controller.field(F::fast_receive_time).visible&&controller.field(F::fast_receive_time).enabled,
+          "Developer mode did not expose authenticated Receive time");
+    controller.toggle(F::fast_receive_time,true);
+    wait([&]{return controller.field(F::fast_status).text.starts_with("Receive time armed");},
+         "Receive-time permission check did not arm the authenticated listener",5s);
+    check(permission_checks==1,"Receive time did not perform exactly one read-only privilege check");
+
+    fixture::capture_samples=0;
+    controller.activate(C::fast_transmit_noise);
+    wait([&]{return controller.command_label(C::fast_transmit_noise).ends_with(" · Stop noise")&&
+                    controller.command_label(C::fast_transmit_noise)!="0bit · Stop noise";},
+         "Receive-time loopback did not start transmitting authenticated noise",55s);
+    const auto lock_interval=std::chrono::steady_clock::now()+9s;
+    while(std::chrono::steady_clock::now()<lock_interval) {
+        controller.poll();
+        std::this_thread::sleep_for(10ms);
+    }
+    controller.activate(C::fast_cancel);
+    check(controller.enabled(C::fast_cancel)&&controller.command_label(C::fast_cancel)=="Force Stop Noise",
+          "Graceful Receive-time noise stop did not offer Force Stop Noise");
+    wait([&]{return set_calls==1&&controller.field(F::fast_status).text.starts_with("System clock synchronized");},
+         "Authenticated Receive time did not complete after graceful noise stop");
+    const auto actual=std::chrono::system_clock::now();
+    const auto target=std::chrono::system_clock::time_point(std::chrono::microseconds(set_utc.load()));
+    const auto clock_error=std::chrono::duration<double>(target-actual).count();
+    if(!setter_after_audio_close||set_calls!=1||std::abs(clock_error)>.75)
+        throw Error("Injected clock setter verification failed: closed="+std::to_string(setter_after_audio_close)+
+            " calls="+std::to_string(set_calls.load())+" same-host error="+
+            std::to_string(clock_error)+" s");
+    controller.close();
+    wait([&]{return controller.ready_to_close();},"Receive-time Controller did not close after clock synchronization",5s);
+    std::cout<<"Fast Receive time proposed a correction of "<<clock_error
+             <<" s after authenticated loopback noise and audio close\n";
+}
+
+void receive_time_permission_and_developer_cancel() {
+    using F=ui::Field;using C=ui::Command;
+    const auto signer=fast::AmateurKey::generate();
+    const auto key_path=std::filesystem::temp_directory_path()/
+        ("datapump-fast-clock-permission-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".key");
+    struct RemoveSigner {std::filesystem::path path;~RemoveSigner(){std::error_code e;std::filesystem::remove(path,e);}} remove{key_path};
+    signer.save_signing(key_path);
+    std::atomic<unsigned> checks=0,sets=0;
+    std::atomic<bool> second_check_entered=false,second_check_cancelled=false;
+    fast_ui::ClockControl clock_control;
+    clock_control.check=[&](std::stop_token stop) {
+        if(++checks==1)throw Error("fixture denied passwordless clock permission");
+        second_check_entered=true;
+        while(!stop.stop_requested())std::this_thread::sleep_for(1ms);
+        second_check_cancelled=true;
+        throw Error("fixture permission check cancelled");
+    };
+    clock_control.set=[&](std::int64_t,std::chrono::steady_clock::time_point,std::stop_token){++sets;};
+    fast_ui::Controller controller([] {return true;},false,clock_control);
+    controller.select(F::fast_profile,"wire");
+    controller.select(F::fast_expected_snr,"generous:50");
+    controller.edit(F::fast_device,"fixture");
+    controller.select(F::fast_simulation,"live");
+    controller.select(F::fast_encryption,"amateur_auth");
+    controller.activate(C::fast_open_key);
+    const auto key_request=controller.take_services();
+    check(key_request.size()==1,"Receive-time permission fixture did not request a signing key");
+    controller.complete_service({key_request.front().id,false,path_text(key_path),{}});
+    const auto key_deadline=std::chrono::steady_clock::now()+5s;
+    while(!controller.field(F::fast_key_path).text.ends_with(" (signing credential)")) {
+        controller.poll();
+        if(std::chrono::steady_clock::now()>=key_deadline)
+            throw Error("Receive-time permission signing key did not load: "+controller.field(F::fast_status).text);
+        std::this_thread::sleep_for(2ms);
+    }
+    controller.set_selected(true);
+    check(!controller.field(F::fast_receive_time).visible,
+          "Receive time was visible while Developer mode was disabled");
+    controller.toggle(F::fast_receive_time,true);
+    check(checks==0&&!controller.field(F::fast_receive_time).checked&&sets==0,
+          "Hidden Receive time attempted permission or clock operations");
+    controller.set_developer_mode(true);
+    if(!controller.field(F::fast_receive_time).enabled)
+        throw Error("Authenticated Developer-mode Receive time was not enabled before audio started: "+
+            controller.field(F::fast_status).text+"; security="+controller.field(F::fast_encryption).selected+
+            "; key rows="+std::to_string(controller.field(F::fast_key).options.size())+
+            "; profile="+controller.field(F::fast_profile).selected+
+            "; expected="+controller.field(F::fast_expected_snr).selected);
+    controller.toggle(F::fast_receive_time,true);
+    const auto wait=[&](auto predicate,const char* message,std::chrono::seconds timeout=5s) {
+        const auto deadline=std::chrono::steady_clock::now()+timeout;
+        while(!predicate()) {
+            controller.poll();
+            if(std::chrono::steady_clock::now()>=deadline)
+                throw Error(std::string(message)+"; "+controller.field(F::fast_status).text);
+            std::this_thread::sleep_for(2ms);
+        }
+    };
+    wait([&]{return controller.field(F::fast_status).text.starts_with("Receive time unavailable:");},
+         "Receive time did not reject missing passwordless clock permission");
+    check(checks==1&&!controller.field(F::fast_receive_time).checked&&sets==0,
+          "Denied clock permission left Receive time armed or attempted to set the clock");
+    controller.toggle(F::fast_receive_time,true);
+    wait([&]{return second_check_entered.load();},"Second permission check did not enter its cancellable wait");
+    controller.set_developer_mode(false);
+    wait([&]{return second_check_cancelled.load();},
+         "Turning Developer mode off did not cancel the pending permission check");
+    controller.poll();
+    check(!controller.field(F::fast_receive_time).visible&&!controller.field(F::fast_receive_time).checked&&
+          checks==2&&sets==0,"Developer-mode cancellation left Receive time armed or invoked the setter");
+    controller.close();
+    wait([&]{return controller.ready_to_close();},"Permission fixture Controller did not close",5s);
+    std::cout<<"Fast Receive time denied unprivileged use and cancelled its pending permission check when Developer mode turned off\n";
+}
+
 void independent_public_live_noise() {
     LiveAudioLink link;
     fast::Settings settings;
@@ -1814,6 +2016,15 @@ int main(int argc,char** argv) {
         if(argc==2&&std::string_view(argv[1])=="--noise-loopback") {application_noise_loopback();return 0;}
         if(argc==2&&std::string_view(argv[1])=="--noise-live") {
             independent_public_live_noise();independent_live_noise();return 0;
+        }
+        if(argc==2&&std::string_view(argv[1])=="--receive-time-live-noise") {
+            authenticated_receive_time_live_noise();return 0;
+        }
+        if(argc==2&&std::string_view(argv[1])=="--receive-time-short-live-noise") {
+            authenticated_receive_time_live_noise(true);return 0;
+        }
+        if(argc==2&&std::string_view(argv[1])=="--receive-time-permission") {
+            receive_time_permission_and_developer_cancel();return 0;
         }
         if(argc==2&&std::string_view(argv[1])=="--shellcode-live-noise") {
             receiver_shellcode_live_noise();return 0;

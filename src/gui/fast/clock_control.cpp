@@ -1,0 +1,275 @@
+#include "clock_control.hpp"
+
+#include "datapump/types.hpp"
+#include "datapump/fast/session.hpp"
+
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <ctime>
+#include <limits>
+#include <string>
+
+#ifdef _WIN32
+#define NOMINMAX
+#include <windows.h>
+#include <sddl.h>
+#elif defined(__linux__) && !defined(__EMSCRIPTEN__)
+#include <array>
+#include <cerrno>
+#include <charconv>
+#include <csignal>
+#include <filesystem>
+#include <spawn.h>
+#include <string_view>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <thread>
+#include <unistd.h>
+#include <vector>
+extern char** environ;
+#endif
+
+namespace datapump::gui::fast_ui {
+namespace {
+
+#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+void verify_clock(std::int64_t target_us,std::chrono::steady_clock::time_point target_at) {
+    const auto before=std::chrono::steady_clock::now();
+    const std::chrono::duration<long double> wall=std::chrono::system_clock::now().time_since_epoch();
+    const auto after=std::chrono::steady_clock::now();
+    const std::chrono::duration<long double> elapsed=before+(after-before)/2-target_at;
+    const long double expected=target_us*.000001L+elapsed.count();
+    if(std::abs(wall.count()-expected)+std::chrono::duration<long double>(after-before).count()/2>
+       fast::ClockCorrection::application_allowance_seconds)
+        throw Error("the clock was updated, but its applied value differed from the requested time by more than the 50 ms allowance");
+}
+#endif
+
+#ifdef _WIN32
+class TimePrivilege {
+public:
+    explicit TimePrivilege(bool require_enabled) {
+        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES, &token_))
+            throw Error("cannot inspect Windows system-time privilege: " + std::to_string(GetLastError()));
+        if (!LookupPrivilegeValueW(nullptr, L"SeSystemtimePrivilege", &luid_))
+            fail("cannot locate Windows system-time privilege");
+        TOKEN_PRIVILEGES requested{};
+        requested.PrivilegeCount = 1;
+        requested.Privileges[0].Luid = luid_;
+        requested.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+        SetLastError(ERROR_SUCCESS);
+        if (!AdjustTokenPrivileges(token_, FALSE, &requested, sizeof(previous_), &previous_, nullptr))
+            fail("cannot enable Windows system-time privilege");
+        const DWORD error = GetLastError();
+        if (error == ERROR_NOT_ALL_ASSIGNED) fail("Windows system-time privilege is not assigned; run Data Pump as administrator");
+        enabled_ = true;
+        if (require_enabled && error != ERROR_SUCCESS)
+            fail("Windows system-time privilege could not be enabled");
+    }
+    ~TimePrivilege() {
+        if (enabled_) (void)AdjustTokenPrivileges(token_, FALSE, &previous_, 0, nullptr, nullptr);
+        if (token_) CloseHandle(token_);
+    }
+    TimePrivilege(const TimePrivilege&) = delete;
+    TimePrivilege& operator=(const TimePrivilege&) = delete;
+private:
+    [[noreturn]] void fail(const char* reason) {
+        const DWORD code = GetLastError();
+        if (token_) { CloseHandle(token_); token_ = nullptr; }
+        throw Error(std::string(reason) + " (Windows error " + std::to_string(code) + ")");
+    }
+    HANDLE token_ = nullptr;
+    LUID luid_{};
+    TOKEN_PRIVILEGES previous_{};
+    bool enabled_ = false;
+};
+
+void check_stop(std::stop_token stop) {
+    if (stop.stop_requested()) throw Error("system clock synchronization was cancelled");
+}
+
+void set_windows_time(std::int64_t target_us,
+    std::chrono::steady_clock::time_point target_at, std::stop_token stop) {
+    check_stop(stop);
+    constexpr std::int64_t windows_epoch_offset_us = 11'644'473'600LL * 1'000'000LL;
+    const auto age = std::chrono::steady_clock::now() - target_at;
+    if (age < std::chrono::steady_clock::duration::zero() || age > std::chrono::hours(1))
+        throw Error("authenticated clock time is stale or has an invalid monotonic reference");
+    const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
+        age).count();
+    if (target_us > std::numeric_limits<std::int64_t>::max() - windows_epoch_offset_us - elapsed)
+        throw Error("authenticated clock time is outside the supported range");
+    const auto windows_us = target_us + windows_epoch_offset_us + elapsed;
+    if (windows_us < windows_epoch_offset_us)
+        throw Error("authenticated clock time is before the Windows clock epoch");
+    const auto seconds = windows_us / 1'000'000LL;
+    const auto micros = windows_us % 1'000'000LL;
+    const std::time_t unix_seconds = static_cast<std::time_t>(seconds - 11'644'473'600LL);
+    std::tm utc{};
+    if (gmtime_s(&utc, &unix_seconds) != 0)
+        throw Error("authenticated clock time cannot be represented by Windows");
+    SYSTEMTIME value{};
+    value.wYear = static_cast<WORD>(utc.tm_year + 1900);
+    value.wMonth = static_cast<WORD>(utc.tm_mon + 1);
+    value.wDay = static_cast<WORD>(utc.tm_mday);
+    value.wHour = static_cast<WORD>(utc.tm_hour);
+    value.wMinute = static_cast<WORD>(utc.tm_min);
+    value.wSecond = static_cast<WORD>(utc.tm_sec);
+    value.wMilliseconds = static_cast<WORD>(micros / 1000LL);
+    check_stop(stop);
+    TimePrivilege privilege(true);
+    if (!SetSystemTime(&value))
+        throw Error("Windows rejected the system clock update (error " + std::to_string(GetLastError()) + ")");
+    verify_clock(target_us,target_at);
+}
+#elif defined(__linux__) && !defined(__EMSCRIPTEN__)
+constexpr auto operation_deadline = std::chrono::seconds(8);
+constexpr auto max_clock_request_age = std::chrono::hours(1);
+
+void check_stop(std::stop_token stop) {
+    if (stop.stop_requested()) throw Error("system clock synchronization was cancelled");
+}
+
+std::int64_t monotonic_microseconds(std::chrono::steady_clock::time_point value) {
+    return std::chrono::duration_cast<std::chrono::microseconds>(value.time_since_epoch()).count();
+}
+
+bool trusted_root_path(const std::filesystem::path& path) {
+    // sudo must never execute a helper replaceable by the unprivileged user.
+    // Canonicalize first, then reject any writable/non-root path component.
+    std::error_code ec;
+    const auto canonical = std::filesystem::canonical(path, ec);
+    if (ec || canonical != path) return false;
+    auto component = canonical.root_path();
+    for (const auto& part : canonical.relative_path()) {
+        component /= part;
+        struct stat st{};
+        if (::lstat(component.c_str(), &st) != 0 || S_ISLNK(st.st_mode) ||
+            (component == canonical && !S_ISREG(st.st_mode)) ||
+            (component != canonical && !S_ISDIR(st.st_mode)) || st.st_uid != 0 ||
+            (st.st_mode & (S_IWGRP | S_IWOTH)) != 0 ||
+            (component == canonical && (st.st_mode & S_IXUSR) == 0)) return false;
+    }
+    return true;
+}
+
+std::filesystem::path secure_helper_path() {
+    std::array<char, 8192> buffer{};
+    const auto count = ::readlink("/proc/self/exe", buffer.data(), buffer.size());
+    if (count > 0 && static_cast<std::size_t>(count) < buffer.size()) {
+        const auto exe=std::filesystem::path(std::string(buffer.data(),static_cast<std::size_t>(count)));
+        const auto helper=exe.parent_path()/"datapump-clock";
+        if (trusted_root_path(helper))return helper;
+    }
+    for (const auto* helper : {"/usr/local/bin/datapump-clock", "/usr/bin/datapump-clock"}) {
+        if (trusted_root_path(helper))return helper;
+    }
+    throw Error("system clock synchronization requires an installed, root-owned datapump-clock helper in a protected directory");
+}
+
+std::filesystem::path sudo_path() {
+    for (const auto* candidate : {"/usr/bin/sudo", "/bin/sudo"}) {
+        if (::access(candidate, X_OK) == 0 && trusted_root_path(candidate)) return candidate;
+    }
+    throw Error("secure sudo is unavailable; Linux clock synchronization requires a root-owned sudo binary and passwordless sudo -n");
+}
+
+void run_helper(const std::vector<std::string>& arguments, std::stop_token stop) {
+    check_stop(stop);
+    const auto helper = secure_helper_path();
+    const auto sudo = sudo_path();
+    // With a command, -k ignores cached credentials for this invocation.
+    std::vector<std::string> storage{sudo.string(), "-n", "-k", "-u", "root", "--", helper.string()};
+    storage.insert(storage.end(), arguments.begin(), arguments.end());
+    std::vector<char*> argv;
+    argv.reserve(storage.size() + 1);
+    for (auto& arg : storage) argv.push_back(arg.data());
+    argv.push_back(nullptr);
+    pid_t child = -1;
+    posix_spawnattr_t attributes;
+    if (::posix_spawnattr_init(&attributes) != 0)
+        throw Error("cannot initialize the sudo clock helper process");
+    const int group_error = ::posix_spawnattr_setpgroup(&attributes, 0);
+    const int flags_error = group_error == 0
+        ? ::posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP) : group_error;
+    if (flags_error != 0) {
+        ::posix_spawnattr_destroy(&attributes);
+        throw Error("cannot isolate the sudo clock helper process");
+    }
+    const int spawned = ::posix_spawn(&child, sudo.c_str(), nullptr, &attributes, argv.data(), environ);
+    ::posix_spawnattr_destroy(&attributes);
+    if (spawned != 0)
+        throw Error("cannot start sudo for clock synchronization: " + std::string(std::strerror(spawned)));
+
+    const auto deadline = std::chrono::steady_clock::now() + operation_deadline;
+    int status = 0;
+    for (;;) {
+        const auto waited = ::waitpid(child, &status, WNOHANG);
+        if (waited == child) break;
+        if (waited < 0 && errno != EINTR) {
+            (void)::kill(-child, SIGKILL);
+            while (::waitpid(child, &status, 0) < 0 && errno == EINTR) {}
+            throw Error("cannot wait for the clock helper");
+        }
+        if (stop.stop_requested() || std::chrono::steady_clock::now() >= deadline) {
+            (void)::kill(-child, SIGTERM);
+            const auto terminate_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
+            while (std::chrono::steady_clock::now() < terminate_deadline) {
+                const auto stopped = ::waitpid(child, &status, WNOHANG);
+                if (stopped == child) break;
+                if (stopped < 0 && errno != EINTR) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            if (::waitpid(child, &status, WNOHANG) == 0) {
+                (void)::kill(-child, SIGKILL);
+                while (::waitpid(child, &status, 0) < 0 && errno == EINTR) {}
+            }
+            if (stop.stop_requested()) throw Error("system clock synchronization was cancelled");
+            throw Error("sudo clock helper timed out");
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 0) return;
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 77)
+        throw Error("passwordless sudo -n is not authorized for the installed datapump-clock helper");
+    throw Error("datapump-clock failed (exit " +
+        (WIFEXITED(status) ? std::to_string(WEXITSTATUS(status)) : std::string("signal")) + ")");
+}
+
+void set_linux_time(std::int64_t target_us,
+    std::chrono::steady_clock::time_point target_at, std::stop_token stop) {
+    check_stop(stop);
+    const auto age = std::chrono::steady_clock::now() - target_at;
+    if (age < std::chrono::steady_clock::duration::zero() || age > max_clock_request_age)
+        throw Error("authenticated clock time is stale or has an invalid monotonic reference");
+    const auto ref_us = monotonic_microseconds(target_at);
+    run_helper({"--set", std::to_string(target_us), std::to_string(ref_us)}, stop);
+    verify_clock(target_us,target_at);
+}
+#endif
+
+} // namespace
+
+ClockControl system_clock_control() {
+#ifdef _WIN32
+    return {
+        [](std::stop_token stop) {
+            if (stop.stop_requested()) throw Error("system clock synchronization was cancelled");
+            TimePrivilege privilege(true);
+        },
+        set_windows_time
+    };
+#elif defined(__linux__) && !defined(__EMSCRIPTEN__)
+    return {
+        [](std::stop_token stop) { run_helper({"--check"}, stop); },
+        set_linux_time
+    };
+#else
+    return {};
+#endif
+}
+
+} // namespace datapump::gui::fast_ui

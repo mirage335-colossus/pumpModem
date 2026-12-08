@@ -3,6 +3,7 @@
 #include "datapump/crypto.hpp"
 #include "datapump/fast/amateur_key.hpp"
 #include "datapump/fast/profile.hpp"
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -42,6 +43,14 @@ std::size_t capacity_source_bytes_per_cycle(const Profile&,bool encrypted);
 std::size_t capacity_parity_symbols(const Profile&);
 struct TransmitEstimate { std::uint64_t intervals=0,samples=0; double seconds=0,source_bps=0; };
 struct SourceDescription { std::uint64_t bytes; bool attachment=false; };
+// Authenticated commitment to the UTC start of the transmitted waveform.
+// The nonce is independent per transmission; milliseconds is the precision
+// carried by the existing transfer-salt authentication.
+struct WaveformTimeAnchor {
+    std::uint64_t epoch;
+    std::array<std::uint8_t,16> nonce;
+    std::uint16_t milliseconds=0;
+};
 // Geometry of bytes supplied directly to StreamEncoder. Includes the private
 // whole-source MAC or the AMATEUR signature when selected. Production passes
 // encoded XZ bytes here. Use estimate_xz_transmission for original sources.
@@ -67,6 +76,10 @@ public:
     bool authenticated() const;
     bool clipboard_allowed(bool shellcode_mode=false) const;
     bool save_allowed(bool shellcode_mode=false) const;
+    // Available only for a successfully authenticated, physically complete
+    // reception whose salt contains this epoch and nonce commitment.
+    std::optional<std::int64_t> waveform_start_microseconds(
+        std::uint64_t epoch,const std::array<std::uint8_t,16>& nonce) const;
     const std::string& filename() const;
     // Exact content bytes; a completed attachment's leading envelope is omitted.
     std::span<const std::uint8_t> bytes() const;
@@ -122,12 +135,14 @@ public:
                   SourceEncoding = SourceEncoding::raw,
                   const std::optional<AmateurKey>& = {});
     StreamEncoder(Profile, const std::optional<Crypto>&, Bytes, SourceDescription,
-                 SourceEncoding, const std::optional<AmateurKey>&, bool mark_tape=false);
+                 SourceEncoding, const std::optional<AmateurKey>&, bool mark_tape=false,
+                 std::optional<WaveformTimeAnchor> waveform_time_anchor={});
     // Incrementally encode ordinary XZ wire data without preparing the
     // complete source. AMATEUR signing reads the local source description at EOF.
     static StreamEncoder stream_xz(Profile, const std::optional<Crypto>&, SourceReader encoded,
                                    std::function<SourceDescription()> describe,
-                                   const std::optional<AmateurKey>&, bool mark_tape=false);
+                                   const std::optional<AmateurKey>&, bool mark_tape=false,
+                                   std::optional<WaveformTimeAnchor> waveform_time_anchor={});
     ~StreamEncoder();
     StreamEncoder(StreamEncoder&&) noexcept;
     StreamEncoder& operator=(StreamEncoder&&) noexcept;

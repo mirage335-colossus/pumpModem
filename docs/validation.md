@@ -105,6 +105,38 @@ updates averaging 0.510 seconds. At minimum Fast window size the
 The transfer finished 13.57 seconds after stop and saved matching
 442,326-byte files.
 
+## Fast Receive time
+
+The 48 kHz same-clock Audio cable loopback at Expected Generous 50 dB
+completed two AMATEUR-authenticated noise captures with Receive time enabled.
+The proposed corrections were −0.01885 seconds without Mark tape and
+−0.01898 seconds with it. Both passed the five-second verified-lock gate.
+The modeled timing uncertainty was 0.3033 seconds. An earlier unmarked run
+authenticated the waveform but rejected timing because normal servo retiming
+was incorrectly treated as a loss of continuous lock. The corrected receiver
+requires verified timing support and resets credit for missing support.
+
+The clocked GUI fixtures use an injected setter to exercise the whole
+operation through graceful noise stop and audio teardown. An early mock
+wire run proposed −0.318 seconds, outside the preferred 0.3-second target.
+The initial stationary Short fixture exposed a −2.016-second origin error.
+Its verified training boundary was about two seconds into the waveform.
+The receiver now back-projects that boundary to the primary waveform start.
+With the final fixtures, Audio cable Generous 50 dB proposed −0.02910 seconds
+and Acoustic Short Tested 22 dB proposed +0.03226 seconds. Each invoked the
+injected setter once after capture and playback closed.
+The active FSK fixture verified an interval enclosing its known start sample
+and preserved five seconds of verified lock through terminal confirmation.
+The synthetic capture reference covered offsets of −2.5 and +0.25 seconds
+and rejected short lock, undated capture and timing beyond the 0.75-second
+budget. GUI checks also covered permission denial and cancellation when
+Developer mode was turned off during the permission check.
+
+These checks did not set the host clock or measure a separate remote
+oscillator, radio delay or replay freshness. The unprivileged Linux helper
+rejected the capability check. Native Windows WASAPI and clock-setting
+qualification remain open.
+
 ## Fast signing suites and Expected profiles
 
 The signing migration replaces DPAMKEY1 Ed25519 files with DPAMKEY2 private

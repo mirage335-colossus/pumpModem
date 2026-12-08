@@ -2,6 +2,7 @@
 #include "datapump/fast/session.hpp"
 #include "../src/fast/cable_loopback.hpp"
 #include "../src/fast/session_state.hpp"
+#include "../src/fast/session_time.hpp"
 #include "../src/fast/telemetry.hpp"
 #include "../src/fast/fsk_schedule.hpp"
 #include "../src/fast/fsk_parallel.hpp"
@@ -1328,8 +1329,45 @@ void simulation_file_size_limit() {
     check(!grown.complete&&!grown.file&&grown.error.find("Fast source exceeds local storage quota")!=std::string::npos,
           "Fast simulation accepted a file larger than the suite budget");
 }
+void receive_time_reference() {
+    constexpr std::uint32_t rate=48000;
+    const fast::WaveformTiming waveform{0,{},rate/2.,5ULL*rate};
+    const auto unbound_file=fast::ReceivedFile::local_attachment("message.bin",{1});
+    fast::Snapshot snapshot;
+    fast::ModemProgress progress;
+    progress.waveform_timing=waveform;
+    --progress.waveform_timing->locked_samples;
+    fast::detail::evaluate_receive_time(snapshot,*unbound_file,progress,{},rate,{});
+    check(!snapshot.clock_correction&&snapshot.receive_time_status.find("five continuous seconds")!=std::string::npos,
+        "Less than five seconds of verified lock passed the Receive time gate");
+    progress.waveform_timing=waveform;
+    fast::detail::evaluate_receive_time(snapshot,*unbound_file,progress,{},rate,{});
+    check(!snapshot.clock_correction&&snapshot.receive_time_status.find("no matching waveform time reference")!=std::string::npos,
+        "An unbound file passed the Receive time gate");
+    for(const auto offset:{-2.5L,.25L}) {
+        fast::detail::ReceiveTimeCapture capture;
+        const std::chrono::duration<long double> base=std::chrono::system_clock::now().time_since_epoch();
+        const auto start=static_cast<std::int64_t>(std::llround((base.count()-1.5L+offset)*1000000.L));
+        const auto now=[] {return std::chrono::steady_clock::now();};
+        check(!capture.correction(waveform,start,now(),0),"Undated audio authorized clock correction");
+        capture.stamp({base.count()-2.L,.01,1./rate,audio::TimingQuality::estimated,1e-5});
+        capture.pcm(rate);
+        const auto correction=capture.correction(waveform,start,now(),0);
+        check(correction.has_value(),"Dated waveform did not yield a clock correction");
+        const auto elapsed=std::chrono::duration<long double>(now()-correction->reference).count();
+        const std::chrono::duration<long double> wall=std::chrono::system_clock::now().time_since_epoch();
+        const auto estimated=correction->utc_microseconds*.000001L+elapsed-wall.count();
+        check(std::abs(estimated-offset)<.03L,"Fast time estimate did not preserve the clock offset");
+        capture.pcm(rate);
+        check(!capture.correction(waveform,start,now(),0),"Capture without a timing witness retained clock eligibility");
+        capture.stamp({base.count(),.8,1./rate,audio::TimingQuality::estimated,1e-5});
+        capture.pcm(rate);
+        check(!capture.correction(waveform,start,now(),0),"Fast time estimate exceeded its accuracy limit");
+    }
+}
 int main(int argc,char** argv) try {
     if(argc==1) {
+        receive_time_reference();
         simulation_file_size_limit();
         fast_cancel();
         // A cancelled transmitter consumed its whole-second live epoch.
@@ -1349,6 +1387,7 @@ int main(int argc,char** argv) try {
     else if(argc==2&&std::string_view(argv[1])=="--exclusive-loopback-gain")exclusive_loopback_gain();
     else if(argc==2&&std::string_view(argv[1])=="--exclusive-high-start-gain")exclusive_high_start_gain();
     else if(argc==2&&std::string_view(argv[1])=="--exclusive-preamble-gain")exclusive_preamble_gain();
+    else if(argc==2&&std::string_view(argv[1])=="--receive-time-reference")receive_time_reference();
     else return 2;
     std::cout<<"Fast Session checks passed\n";
     return 0;

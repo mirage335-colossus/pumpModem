@@ -3167,9 +3167,55 @@ void fast_live_acoustic_peer() {
     wait([&]{return application.finished();},Clock::now()+std::chrono::seconds(4),
         "Ordinary Live Fast receiver did not close within four seconds");
 }
+void fast_live_receive_time(bool mark_tape) {
+    fast::Settings settings;
+    const auto channel=fast::Channel::wire;
+    const auto tested=fast::resolve_snr_preset(channel,fast::default_expected_snr(channel));
+    settings.profile=fast::resolve_generous_snr_preset(tested,50.,
+        fast::generous_additional_loss(channel,50.),{},fast::OfdmPolicy::automatic).profile;
+    settings.expected_snr_db=50.;
+    settings.exclusive=true;
+    settings.amateur_key=fast::AmateurKey::generate();
+    settings.receive_time=true;
+    settings.mark_tape=mark_tape;
+    fast::Session session;
+    session.configure(settings);
+    fast::SimulationSettings effects;
+    effects.noise_dbm_hz.reset();
+    session.test_loopback_noise(effects);
+    const auto wait=[&](auto predicate,std::chrono::seconds timeout,const char* failure) {
+        const auto deadline=Clock::now()+timeout;
+        while(!predicate()) {
+            const auto snapshot=session.poll();
+            if(Clock::now()>=deadline||!snapshot.active)
+                throw std::runtime_error(std::string(failure)+" · "+snapshot.status);
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    };
+    const auto data_end=fast::simulation_source_data_end_sample(settings.profile,4*fast::cycle_intervals(settings.profile))+
+        (mark_tape?fast::tape_mark_samples(settings.profile):0);
+    wait([&]{return session.poll().transmitted_samples>=data_end;},std::chrono::seconds(100),
+        "Fast time loopback did not send enough DATA");
+    session.cancel();
+    wait([&]{return !session.active();},std::chrono::seconds(45),"Fast time loopback did not complete");
+    const auto result=session.poll();
+    require(result.physical_complete&&result.complete&&result.authenticated,result.status.c_str());
+    require(result.clock_correction.has_value(),result.receive_time_status.c_str());
+    const auto& correction=*result.clock_correction;
+    const auto wall=std::chrono::duration<long double>(std::chrono::system_clock::now().time_since_epoch()).count();
+    const auto elapsed=std::chrono::duration<long double>(Clock::now()-correction.reference).count();
+    const auto error=correction.utc_microseconds*.000001L+elapsed-wall;
+    std::cout<<"Fast same-clock cable correction "<<error<<" s, timing radius "
+             <<correction.uncertainty_seconds<<" s\n";
+    require(std::abs(error)<=.75L,"Fast time loopback error exceeded 0.75 s");
+}
 int main(int argc,char** argv) {
     try {
         const std::string_view command=argc>1?argv[1]:"";
+        if(argc==2&&(command=="--fast-receive-time-live"||command=="--fast-receive-time-live-marked")) {
+            fast_live_receive_time(command=="--fast-receive-time-live-marked");
+            return 0;
+        }
         if((argc==2||argc==3)&&command=="--fast-bulk-tape-time-first-suite") {
             const auto timeout=argc==3?std::stoi(argv[2]):180;
             require(timeout>0,"Acoustic first suite case wall limit must be positive");

@@ -26,6 +26,7 @@ struct CableOptions {
     std::chrono::milliseconds capture_start_timeout{5000};
     // Zero selects the full native fallback observation allowance.
     std::uint64_t completion_grace_samples=0;
+    bool date_audio=false;
 };
 struct CableProduced {
     std::size_t samples;
@@ -68,6 +69,8 @@ struct CableCallbacks {
     // Called after capture format validation and before the first PCM callback.
     // Receivers and sample-rate-dependent state must be ready before returning.
     std::function<void(const audio::StreamFormat&)> capture_ready;
+    // Native provider timing for the first output sample after capture rate conversion.
+    std::function<void(const audio::TimePrediction&)> capture_timing;
 };
 enum class CableEnd { receiver, receiver_failure, capture_eof, capture_timeout, playback_eof, no_completion, audio_limit, wall_limit, cancelled, audio_error };
 struct CableResult {

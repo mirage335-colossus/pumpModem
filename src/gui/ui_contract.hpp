@@ -21,7 +21,7 @@ enum class Field {
     reference_alphabet, waveform_zoom, short_bits, short_bits_detail, received_raw_bits,
     compression_codes, transmit_scope, transmit_scope_caption, transmit_scope_format, profile_reference,
     gpu, developer_mode, shellcode_mode, fast_mode, fast_profile, fast_expected_snr, fast_symbol_rate, fast_constellation, fast_coding, fast_fec, fast_depth,
-    fast_device, fast_mono, fast_volume, fast_exclusive, fast_encryption, fast_key, fast_key_path, fast_source, fast_text, fast_file, fast_epoch, fast_mark_tape, fast_status,
+    fast_device, fast_mono, fast_volume, fast_exclusive, fast_encryption, fast_key, fast_key_path, fast_source, fast_text, fast_file, fast_epoch, fast_mark_tape, fast_receive_time, fast_status,
     fast_pure_ciphertext, fast_line_code, fast_differential, fast_timing_marker, fast_terminator_marker, fast_preamble_marker,
     fast_progress, fast_rate, fast_tracking, fast_correction, fast_auth, fast_detail, fast_ofdm, fast_history, fast_airtime, fast_diagnostics, fast_snr, fast_qr_brightness, fast_files,
     fast_simulation, fast_sim_link_preset, fast_sim_tx_power, fast_sim_path_loss, fast_sim_noise, fast_sim_noise_spectrum,

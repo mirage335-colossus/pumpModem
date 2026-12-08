@@ -1,15 +1,18 @@
 #pragma once
 #include "../ui_contract.hpp"
 #include "../bitmap.hpp"
+#include "clock_control.hpp"
 #include "datapump/audio.hpp"
 #include <functional>
 #include <memory>
+#include <optional>
 namespace datapump::gui::fast_ui {
 // Owns fast settings, key loading, file selections and the independent session.
 // The mode host supplies exclusive audio acquisition; no toolkit enters here.
 class Controller {
 public:
-    explicit Controller(std::function<bool()> acquire_audio,bool simulation_only=false);
+    explicit Controller(std::function<bool()> acquire_audio,bool simulation_only=false,
+                        std::optional<ClockControl> clock_control=std::nullopt);
     ~Controller();
     void poll();
     // Selected Fast mode keeps receiving until explicitly paused.

@@ -130,6 +130,13 @@ void test() {
     const auto state=rx.progress();
     require(state.intervals==encoder.intervals_emitted()&&state.physical_complete&&calibrated.minimum_terminal_margin>4.,
         "Canonical stream did not retain fixed coding cadence and terminal margin");
+    require(state.waveform_timing&&state.waveform_timing->epoch==*waveform.epoch&&
+        state.waveform_timing->nonce==*waveform.nonce&&state.waveform_timing->locked_samples>=5ULL*rate,
+        "Verified active FSK terminal discarded the authenticated five-second servo span");
+    require(state.waveform_timing->input_origin-state.waveform_timing->origin_uncertainty_samples<=lead&&
+        state.waveform_timing->input_origin+state.waveform_timing->origin_uncertainty_samples>=lead&&
+        state.waveform_timing->origin_uncertainty_samples<.3*rate,
+        "Active FSK opening origin did not cover the known waveform start within 0.3 seconds");
     codec.finish(state.physical_complete);
     const auto file=codec.result();
     require(file&&std::ranges::equal(file->bytes(),message)&&codec.snapshot().authenticated_groups>0,

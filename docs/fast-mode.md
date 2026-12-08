@@ -476,6 +476,47 @@ attachments. **Signals** shows the receive outcome. An attachment the receiver
 refuses or that exceeds its quota produces an incomplete receive result. Choose
 different paths to save both copies from a loopback test.
 
+### Receive time
+
+With **Developer mode** enabled, select a Fast authentication key and check
+**Receive time** on the Console. The checkbox arms one clock correction in
+Live audio or Live loopback test. Use matching settings at the authenticated
+sender and leave the manual **Tape time (UTC)** field blank. **Transmit noise**
+lets you keep the waveform on long enough for the receiver to verify at least
+five continuous seconds of servo lock. Stop the noise normally to send the
+authentication and terminator.
+
+The receiver requires physical completion, successful source authentication,
+and an authenticated UTC commitment matching the epoch and nonce recovered
+from the primary waveform. **Mark tape** can supply a coarse search hint.
+The mark itself supplies no clock-setting authority. The receiver takes its
+fine timing from the keyed waveform and dated capture samples. It rejects a
+correction when the available audio timing cannot support the 0.75-second
+limit. The correction is applied after audio closes. The checkbox clears and
+the Console reports success when the operating system accepts the new time.
+Uncheck it or use **Cancel** to disarm.
+
+Unmarked reception tries the local UTC second at the detected opening and the
+two adjacent seconds. Use the public mark at both ends when the local clock
+is too far off for that acquisition window.
+
+A timed sender needs a provider that can schedule playback against its UTC
+clock. Ordinary fallback playback can still send authenticated content.
+Only a sender with a dated playback schedule commits a time reference.
+Clock accuracy also depends on the absolute delay of the live audio or radio
+link. A one-way authenticated waveform carries no proof that it was delivered
+without delay. Use this mode with a trusted live link. An old recording can
+retain valid cryptographic authentication.
+
+Linux uses `sudo -n -k` with the installed `datapump-clock` helper. Install
+the helper in a protected system directory such as `/usr/local/bin`, or
+beside an application installed in a root-owned, protected directory.
+An administrator must grant passwordless authorization for that specific
+helper. The Console checks the privilege without setting the clock when you
+arm the operation. Windows clock setting requires an elevated process with
+the system-time privilege and exclusive WASAPI capture. Windows playback
+currently sends authenticated content without a dated time reference.
+
 Fast settings, key selection, text/file drafts and history remain independent
 of other modem settings and drafts. Robust uses its own native session and
 configured-calendar controls. Shared mode handoff coordinates audio ownership:

@@ -178,6 +178,40 @@ Bytes random_bytes(std::size_t size) {
     if(RAND_bytes(value.data(),static_cast<int>(size))!=1)throw Error("Fast random generation failed");
     return value;
 }
+constexpr std::uint64_t maximum_time_anchor_epoch=
+    static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())/1'000'000;
+Bytes waveform_time_commitment(std::span<const std::uint8_t> salt_prefix,
+    std::uint64_t epoch,const std::array<std::uint8_t,16>& nonce,std::uint16_t milliseconds) {
+    Bytes input=label("DataPump/fast/waveform-time-anchor/v1");
+    append(input,salt_prefix);
+    ordinal_bytes(input,epoch);
+    append(input,nonce);
+    input.push_back(static_cast<std::uint8_t>(milliseconds>>8));
+    input.push_back(static_cast<std::uint8_t>(milliseconds));
+    auto digest=checksum(input);
+    digest.resize(16);
+    return digest;
+}
+Bytes transfer_salt(std::function<Bytes(std::size_t)>& entropy,const Profile& profile,
+    const std::optional<Crypto>& crypto,const std::optional<AmateurKey>& signer,
+    const std::optional<WaveformTimeAnchor>& anchor) {
+    auto salt=entropy(transfer_salt_bytes);
+    if(salt.size()!=transfer_salt_bytes)throw Error("Fast entropy source returned an invalid salt width");
+    if(!anchor)return salt;
+    if(!crypto&&!signer)throw Error("Fast waveform time anchor requires authenticated transmission");
+    if(anchor->milliseconds>=1000)throw Error("Fast waveform time anchor milliseconds must be below 1000");
+    if(anchor->epoch>maximum_time_anchor_epoch ||
+       anchor->milliseconds>(static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())-
+           anchor->epoch*1'000'000)/1000)
+        throw Error("Fast waveform time anchor epoch is out of range");
+    if(crypto&&!has_confidential_key(crypto))throw Error("Fast waveform time anchor requires an authenticated key");
+    if(signer&&!signer->can_sign())throw Error("Fast waveform time anchor requires a private signing keyfile");
+    (void)profile;
+    const auto digest=waveform_time_commitment(std::span<const std::uint8_t>(salt).first(16),
+        anchor->epoch,anchor->nonce,anchor->milliseconds);
+    std::copy(digest.begin(),digest.end(),salt.begin()+16);
+    return salt;
+}
 void validate_codec_profile(const Profile& p) {
     validate(p);
     if(!p.capacity_mode)throw Error("Classic Fast stream format is no longer supported");
@@ -648,6 +682,7 @@ struct ReceivedFile::Impl {
     bool authenticated=false;
     bool public_audio_profile=false;
     bool locally_generated=false;
+    std::optional<Bytes> authenticated_transfer_salt;
 };
 ReceivedFile::ReceivedFile(std::shared_ptr<Impl> impl):impl_(std::move(impl)){}
 std::shared_ptr<const ReceivedFile> ReceivedFile::local_attachment(std::string_view filename,Bytes contents) {
@@ -662,6 +697,23 @@ ReceivedFile::~ReceivedFile()=default;
 std::uint64_t ReceivedFile::size()const{return impl_->data.size()-impl_->prefix_bytes;}
 bool ReceivedFile::is_attachment()const{return !impl_->filename.empty();}
 bool ReceivedFile::authenticated()const{return impl_->authenticated;}
+std::optional<std::int64_t> ReceivedFile::waveform_start_microseconds(
+    std::uint64_t epoch,const std::array<std::uint8_t,16>& nonce)const {
+    if(!impl_->authenticated||!impl_->authenticated_transfer_salt||
+       impl_->authenticated_transfer_salt->size()!=transfer_salt_bytes||epoch>maximum_time_anchor_epoch)
+        return std::nullopt;
+    const auto& salt=*impl_->authenticated_transfer_salt;
+    std::optional<std::int64_t> match;
+    for(std::uint16_t milliseconds=0;milliseconds<1000;++milliseconds) {
+        const auto expected=waveform_time_commitment(std::span<const std::uint8_t>(salt).first(16),
+            epoch,nonce,milliseconds);
+        if(same(expected,std::span<const std::uint8_t>(salt).subspan(16,16))&&!match &&
+           static_cast<std::uint64_t>(milliseconds)<=
+               (static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())-epoch*1'000'000)/1000)
+            match=static_cast<std::int64_t>(epoch*1'000'000+static_cast<std::uint64_t>(milliseconds)*1000);
+    }
+    return match;
+}
 bool ReceivedFile::clipboard_allowed(bool shellcode_mode)const{
     return !is_attachment()&&size()<=(save_allowed(shellcode_mode)?text_byte_limit:unauthenticated_export_limit);
 }
@@ -861,8 +913,10 @@ struct StreamEncoder::Impl {
     bool stream_mark_tape=false;
     std::uint64_t public_stream_offset=0;
     Impl(Profile p,const std::optional<Crypto>& c,SourceReader r,std::function<Bytes(std::size_t)> entropy,
-         SourceEncoding encoding,const std::optional<AmateurKey>& signer):
-        profile(p),crypto(c),signing_key(signer),reader(std::move(r)),random(std::move(entropy)),salt(random(transfer_salt_bytes)),
+         SourceEncoding encoding,const std::optional<AmateurKey>& signer,
+         const std::optional<WaveformTimeAnchor>& waveform_time_anchor={}):
+        profile(p),crypto(c),signing_key(signer),reader(std::move(r)),random(std::move(entropy)),
+        salt(transfer_salt(random,p,c,signer,waveform_time_anchor)),
         bootstrap_cipher(p,c,!c&&signer.has_value()),transfer_cipher(p,c,!c&&signer.has_value(),salt),
         source_encoding(encoding) {
         validate_codec_profile(p);
@@ -1042,17 +1096,19 @@ StreamEncoder::StreamEncoder(Profile p,const std::optional<Crypto>& c,SourceRead
                              const std::optional<AmateurKey>& signer):
     impl_(std::make_unique<Impl>(p,c,std::move(r),random_bytes,encoding,signer)){impl_->prepare_reader();}
 StreamEncoder::StreamEncoder(Profile p,const std::optional<Crypto>& c,Bytes encoded,SourceDescription original,
-                             SourceEncoding encoding,const std::optional<AmateurKey>& signer,bool mark_tape):
-    impl_(std::make_unique<Impl>(p,c,SourceReader{},random_bytes,encoding,signer)){
+                             SourceEncoding encoding,const std::optional<AmateurKey>& signer,bool mark_tape,
+                             std::optional<WaveformTimeAnchor> waveform_time_anchor):
+    impl_(std::make_unique<Impl>(p,c,SourceReader{},random_bytes,encoding,signer,waveform_time_anchor)){
     if(impl_->amateur_signed())impl_->prepare_amateur(std::move(encoded),original,mark_tape);
     else impl_->reader=byte_source(std::move(encoded));
 }
 StreamEncoder::StreamEncoder(std::unique_ptr<Impl> impl):impl_(std::move(impl)){}
 StreamEncoder StreamEncoder::stream_xz(Profile p,const std::optional<Crypto>& c,SourceReader encoded,
                                        std::function<SourceDescription()> describe,
-                                       const std::optional<AmateurKey>& signer,bool mark_tape) {
+                                       const std::optional<AmateurKey>& signer,bool mark_tape,
+                                       std::optional<WaveformTimeAnchor> waveform_time_anchor) {
     if(!encoded||!describe)throw Error("Fast streaming XZ requires a source reader and description");
-    auto impl=std::make_unique<Impl>(p,c,std::move(encoded),random_bytes,SourceEncoding::xz,signer);
+    auto impl=std::make_unique<Impl>(p,c,std::move(encoded),random_bytes,SourceEncoding::xz,signer,waveform_time_anchor);
     impl->input_limit=std::min(impl->input_limit,capacity_source_bytes_per_cycle(p,c.has_value()));
     if(impl->amateur_signed()) {
         impl->source_digest=new_source_digest();
@@ -1571,6 +1627,7 @@ void StreamDecoder::finish(bool physical_end) {
             throw Error("Fast authenticated source description does not match the payload");
         if(!output->authenticated && !output->prefix_bytes && output->data.size()>text_byte_limit)
             throw Error("Fast unauthenticated text exceeds the local presentation limit");
+        if(output->authenticated)output->authenticated_transfer_salt=impl_->salt;
         impl_->received=std::shared_ptr<const ReceivedFile>(new ReceivedFile(std::move(output)));
         impl_->stats.source_bytes=impl_->received->size();
         impl_->stats.complete=true;impl_->stats.authenticated=impl_->received->authenticated();

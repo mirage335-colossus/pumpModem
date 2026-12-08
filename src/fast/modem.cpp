@@ -576,6 +576,10 @@ struct Receiver::Impl {
     detail::SingleCarrierSchedule schedule;
     WaveformSettings waveform_settings;
     std::optional<detail::WaveformContext> transfer_waveform;
+    std::optional<double> opening_input_origin;
+    std::optional<double> last_timing_support_end;
+    std::optional<detail::WireNonce> accepted_nonce;
+    std::uint64_t timing_locked_samples=0;
     struct OpeningCandidate {
         detail::WaveformContext context;
         std::array<Complex,sync_symbols> frame{};
@@ -984,6 +988,11 @@ struct Receiver::Impl {
         clear_nonce_observations();
         locked=state.acquired=false;
         state.opening={};
+        opening_input_origin.reset();
+        last_timing_support_end.reset();
+        accepted_nonce.reset();
+        timing_locked_samples=0;
+        state.waveform_timing.reset();
         wire_feedback.reset();
         clock_period=sps;
         equalizer.fill(0);
@@ -1012,6 +1021,12 @@ struct Receiver::Impl {
                 state.opening={};
             }
             transfer_waveform.emplace(waveform().with_nonce(*nonce));
+            accepted_nonce=*nonce;
+            if(!opening_input_origin) {
+                const auto symbols=emitted_training_symbols(config)+schedule.interval_symbols(0,schedule.nonce_bits);
+                opening_input_origin=raw_center(next_time-static_cast<double>(symbols)*clock_period);
+            }
+            state.waveform_timing=WaveformTiming{transfer_waveform->epoch(),*nonce,*opening_input_origin,0};
             // The chosen transfer context is sufficient for all later
             // ordinals. Recovery stays on the current timing calendar.
             std::vector<OpeningCandidate>().swap(candidates);
@@ -1026,6 +1041,12 @@ struct Receiver::Impl {
         reject_nonce();
     }
     std::uint64_t input_samples() const noexcept {return low_rate_factor==1?sample:input_sample;}
+    void clear_timing_lock() noexcept {
+        last_timing_support_end.reset();
+        timing_locked_samples=0;
+        if(transfer_waveform&&opening_input_origin&&accepted_nonce)
+            state.waveform_timing=WaveformTiming{transfer_waveform->epoch(),*accepted_nonce,*opening_input_origin,0};
+    }
     double raw_filter_delay() const noexcept {
         // Each half-band stage delays 31 of its own input ticks and emits on
         // its second input. The matched-filter center is in decimated ticks.
@@ -2603,7 +2624,7 @@ struct Receiver::Impl {
                 }
             }
             next_time+=.16*adjustment;
-        }
+        } else if(transfer_waveform)clear_timing_lock();
         previous_channel=current;
         return true;
     }
@@ -2840,6 +2861,22 @@ struct Receiver::Impl {
         const auto begin=static_cast<std::uint64_t>(std::ceil(first));
         const auto end=static_cast<std::uint64_t>(std::floor(last));
         if(begin>=end)return;
+        if(transfer_waveform&&opening_input_origin&&accepted_nonce) {
+            // These reports are emitted only after a scheduled DATA/pilot
+            // group has passed independent presence checks. Servo phase
+            // updates can move the fitted support edge by a fraction of a
+            // symbol, so sample-adjacent ranges are not a continuity test.
+            // Invalid or erased groups reset the run at their decision site.
+            if(last_timing_support_end) {
+                const auto prior=static_cast<std::uint64_t>(std::floor(*last_timing_support_end));
+                if(end>prior&&timing_locked_samples<=std::numeric_limits<std::uint64_t>::max()-(end-prior))
+                    timing_locked_samples+=end-prior;
+                else if(end>prior)timing_locked_samples=std::numeric_limits<std::uint64_t>::max();
+            } else timing_locked_samples=end-begin;
+            if(!last_timing_support_end||last>*last_timing_support_end)last_timing_support_end=last;
+            state.waveform_timing=WaveformTiming{transfer_waveform->epoch(),*accepted_nonce,
+                *opening_input_origin,timing_locked_samples};
+        }
         auto& range=state.last_present_signal;
         if(range && begin>=range->first && begin<=range->past_last+1 && end>=range->past_last)
             range->past_last=end;
@@ -3015,6 +3052,8 @@ struct Receiver::Impl {
                 if(grouped)complete_capacity_intervals(interval_index+1,capacity_group_present,demapped,
                                                        pilot_correction,pilot_count,gain_ratio,phase_variance);
                 gain*=gain_ratio;
+                if(demapped&&capacity_group_present)observe_present_group(tracked_symbols);
+                else clear_timing_lock();
                 if(!demapped) {
                     const auto begin=std::min(start*bps,soft.size()),end=std::min((start+available)*bps,soft.size());
                     // Coherent acoustic pilots can have substantial residual
@@ -3035,7 +3074,6 @@ struct Receiver::Impl {
                     // Known pilots carry unambiguous carrier evidence.
                     if(!grouped)demap_capacity_group(start,available,pilot_correction,pilot_count,0,gain_ratio);
                     observe_pilot_evm(std::max(0.,prediction_error),pilot_count);
-                    if(capacity_group_present)observe_present_group(tracked_symbols);
                     if(phase_jump) {
                         phase+=pilot_correction;
                         group_phase_anchor=0.;
@@ -3538,6 +3576,7 @@ struct Receiver::Tape {
             signal->first=input_tick(signal->first);
             signal->past_last=input_tick(signal->past_last);
         }
+        if(state.waveform_timing)state.waveform_timing->input_origin+=static_cast<double>(offset);
         if(auto& gain=state.data_gain;gain) {
             gain->support.first=input_tick(gain->support.first);
             gain->support.past_last=input_tick(gain->support.past_last);
@@ -3647,6 +3686,7 @@ struct Receiver::Carrier {
             signal->first+=offset;
             signal->past_last+=offset;
         }
+        if(state.waveform_timing)state.waveform_timing->input_origin+=static_cast<double>(offset);
         if(auto& gain=state.data_gain;gain) {
             // Translation preserves output coordinates but draws from both
             // sides of each tick. A startup window can include synthetic pad.

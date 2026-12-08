@@ -52,6 +52,7 @@ struct MovingOfdmClock {
 
 struct MovingOfdmLock {
     detail::WaveformContext waveform;
+    detail::WireNonce nonce{};
     MovingOfdmClock clock;
     ShortBlockEqualizer::Anchor last_training;
     std::array<double, ShortBlockEqualizer::maximum_paths> paths{};
@@ -460,7 +461,7 @@ private:
         const auto first = delays.front(), period = 1. + ppm*1e-6;
         for(std::size_t i = 0; i < paths; ++i) delays[i] = (delays[i]-first)/period;
         if(delays[paths-1] > Equalizer::maximum_fitted_delay) return {};
-        return MovingOfdmLock{candidate_->waveform,{origin,candidate_->sample+first,period},{},delays,paths};
+        return MovingOfdmLock{candidate_->waveform,{}, {origin,candidate_->sample+first,period},{},delays,paths};
     }
 
     double noise_floor(MovingOfdmCapture capture, const MovingOfdmClock& clock, std::uint64_t origin) const {
@@ -680,6 +681,7 @@ private:
         }
         const auto nonce = detail::decode_waveform_nonce(soft);
         if(!nonce)return false;
+        lock.nonce=*nonce;
         lock.waveform = lock.waveform.with_nonce(*nonce);
         return true;
     }

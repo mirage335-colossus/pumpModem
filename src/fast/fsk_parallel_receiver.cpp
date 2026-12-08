@@ -463,6 +463,9 @@ struct Receiver::Impl {
     std::array<float, physical_interval_bits> soft{};
     std::uint64_t group = 0, written_groups = 0;
     unsigned interval_missing = 0;
+    bool lock_started=false;
+    std::uint64_t lock_first_group{};
+    double lock_first_tick{};
     detail::CompletionWatch completion_watch{audio_rate};
     std::uint64_t verified_past = 0;
     std::optional<std::uint64_t> absence_window;
@@ -1165,6 +1168,26 @@ struct Receiver::Impl {
         phase=State::data;
     }
 
+    void break_lock() noexcept {
+        lock_started=false;
+        if(state.waveform_timing)state.waveform_timing->locked_samples=0;
+    }
+
+    void note_lock(std::uint64_t at_group,double at) noexcept {
+        if(!state.waveform_timing)return;
+        if(!lock_started||at_group!=lock_first_group+1) {
+            lock_started=true;
+            lock_first_group=at_group;
+            lock_first_tick=at;
+            state.waveform_timing->locked_samples=0;
+            return;
+        }
+        lock_first_group=at_group;
+        const auto elapsed=std::max(0.,at-lock_first_tick-2.*cadence_fit_radius);
+        state.waveform_timing->locked_samples=elapsed>=double(std::numeric_limits<std::uint64_t>::max())?
+            std::numeric_limits<std::uint64_t>::max():static_cast<std::uint64_t>(std::floor(elapsed));
+    }
+
     bool establish_nonce() {
         if(schedule.narrow()) {
             if(narrow_nonce_next<schedule.nonce_size()) {
@@ -1190,6 +1213,7 @@ struct Receiver::Impl {
                 opening.reset();
                 state.acquired=true;
                 state.clock_error_ppm=clock.ppm();
+                state.waveform_timing=WaveformTiming{stream->epoch(),*nonce,clock.at(0),0};
                 begin_data();
             }
             return true;
@@ -1219,6 +1243,7 @@ struct Receiver::Impl {
             opening.reset();
             state.acquired = true;
             state.clock_error_ppm = clock.ppm();
+            state.waveform_timing=WaveformTiming{stream->epoch(),*nonce,clock.at(0),0};
             begin_data();
             discard(window_at(clock.at(schedule.first_data())-cadence_fit_radius));
         }
@@ -1598,6 +1623,7 @@ struct Receiver::Impl {
                 return false;
             }
             if(!timing || terminal) {
+                break_lock();
                 if(!absence_window)begin_absence();
                 ++group;
                 return true;
@@ -1626,6 +1652,7 @@ struct Receiver::Impl {
         if(stop.stop_requested())return false;
         write_group(timing);
         if(stop.stop_requested())return false;
+        note_lock(group,timing);
         verified_past=data_past;
         update_clock(slot,timing);
         pending_timing.reset();

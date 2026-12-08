@@ -1767,7 +1767,12 @@ void wasapi_capture(std::uint32_t rate,const CaptureCallback& next,std::stop_tok
     const Options& options) {
     detail::WasapiExclusiveStream stream(true,rate,options.minimum_hardware_rate,options.maximum_hardware_rate,stop);
     const auto operating_rate=options.capture_rate_mode==CaptureRateMode::native?stream.hardware_rate:rate;
-    CaptureSink sink(operating_rate,stream.hardware_rate,next,stop,options.resampling_band);
+    CaptureSink sink(operating_rate,stream.hardware_rate,next,stop,options.resampling_band,&options);
+    std::optional<UtcTimeline> timeline;
+    std::optional<long double> timeline_frame_origin;
+    if(options.request_capture_timing)
+        timeline.emplace(stream.hardware_rate,.001,UtcTimeline::Prediction::timestamp_intersection,
+            1.1e-6,true,options.clock_timing);
     struct GainOwner {
         std::shared_ptr<detail::WasapiCaptureGain> gain;
         ~GainOwner(){if(gain)gain->close();}
@@ -1779,17 +1784,40 @@ void wasapi_capture(std::uint32_t rate,const CaptureCallback& next,std::stop_tok
         TimingQuality::unavailable,sink.capture_transport(),stream.channels,0u,lease.gain,gain_buffer);
     check_cancelled(stop);
     stream.start();
+    const auto lose_timing=[&](const std::string& reason) {
+        timeline.reset();
+        sink.disable_timing();
+        if(options.timing_status)options.timing_status({false,options.maximum_utc_error_seconds,
+            std::numeric_limits<double>::infinity(),reason+"; ordinary capture retained"});
+    };
     for(;;) {
-        const auto packet=stream.capture(mono,stop);
+        const auto packet=stream.capture(mono,stop,options.request_capture_timing,
+            options.clock_timing?options.clock_timing->system_clock_slew_fraction:.001);
         if(packet.discontinuity) {
             if(!discontinuity)throw Error("WASAPI capture discontinuity; received sample time was lost");
             discontinuity();
             sink.discontinuity();
+            if(timeline) {
+                lose_timing("WASAPI capture discontinuity invalidated UTC timestamps");
+            }
         }
         check_cancelled(stop);
         const auto samples=std::span<const float>(mono).first(packet.frames);
         if(monitor)monitor(samples,stream.hardware_rate);
-        if(!sink.write(samples))break;
+        if(timeline) {
+            if(!packet.timestamp) {
+                lose_timing("WASAPI packet has no valid physical timestamp");
+            } else {
+                auto timestamp=*packet.timestamp;
+                if(!timeline_frame_origin)timeline_frame_origin=timestamp.frame;
+                timestamp.frame-=*timeline_frame_origin;
+                try {timeline->observe(timestamp);}
+                catch(const Error& error) {
+                    lose_timing(std::string("WASAPI UTC timeline invalid: ")+error.what());
+                }
+            }
+        }
+        if(!sink.write(samples,timeline?&*timeline:nullptr))break;
     }
 }
 #endif
@@ -1989,9 +2017,13 @@ static void capture_device(std::uint32_t rate,const std::string& device,const Ca
         ordinary.timing_stop_duration_seconds=0;ordinary.timing_independent_cover_seconds=0;ordinary.reported_xrun_budget_seconds=0;ordinary.reported_xrun_window_seconds=0;ordinary.estimated_timing.reset();ordinary.allow_timing_fallback=false;
         capture_device(rate,device,on_chunk,stop,std::move(on_format),monitor,discontinuity,&ordinary);return;
     }
-    if(options && options->request_capture_timing && options->timing_status)
+    if(options && options->request_capture_timing && options->timing_status
+#ifdef DATAPUMP_WINDOWS_WASAPI
+       && !options->exclusive
+#endif
+       )
         options->timing_status({false,options->maximum_utc_error_seconds,std::numeric_limits<double>::infinity(),
-            "Windows audio provider has no physical capture timestamps; ordinary capture retained"});
+            "Windows capture route has no physical timestamps; ordinary capture retained"});
     check_cancelled(stop);
     if(!on_chunk) throw Error("capture callback is required");
 #ifdef DATAPUMP_WINDOWS_WASAPI

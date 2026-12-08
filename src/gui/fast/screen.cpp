@@ -13,6 +13,8 @@ Control placed(Kind kind,Field field,Command command,const char* label,Slot slot
         c.purpose=ControlPurpose::operating_parameter;break;
     case Slot::clear:case Slot::fast_transmit:case Slot::fast_cancel:case Slot::fast_transmit_noise:
         c.purpose=ControlPurpose::operation;break;
+    case Slot::fast_receive_time:
+        c.purpose=ControlPurpose::setup;break;
     case Slot::fast_device:case Slot::fast_mono:case Slot::fast_exclusive:
     case Slot::fast_encryption:case Slot::fast_key:case Slot::fast_open_key:case Slot::fast_generate_key:
     case Slot::fast_pure_ciphertext:case Slot::fast_line_code:case Slot::fast_differential:
@@ -103,6 +105,8 @@ const std::vector<Control>& screen() {
             "Format YYYY-MM-DD N (UTC), where N is seconds since midnight. Enter the recorded time for manual replay. An automatically displayed time is informational.");c.byte_limit=16;return c;}(),
         placed(Kind::toggle,Field::fast_mark_tape,Command::none,"Mark tape",Slot::fast_mark_tape,
             "Developer mode enables this option to send and receive a public tape timestamp so a receiver can follow a recording. Treat that time as untrusted metadata. You can enter Tape time manually."),
+        [] {auto c=placed(Kind::toggle,Field::fast_receive_time,Command::none,"Receive time",Slot::fast_receive_time,
+            "Listen for an authenticated time over a fully received Fast transmission. Requires Developer mode, an authenticated security mode and available clock-setting privilege.");c.developer_only=true;return c;}(),
         placed(Kind::action,Field::count,Command::fast_save,"Save selected…",Slot::fast_save),
         placed(Kind::label,Field::fast_progress,Command::none,"",Slot::fast_progress),
         plot(Bitmap::fast_waveform,"Fast waveform",Slot::fast_waveform,"Actual recent PCM at the audio sample rate. The fixed vertical range is −1 to +1; dense samples retain their minimum and maximum. RMS is the recent audio level in dBFS; CLIPPING marks samples reaching full scale."),

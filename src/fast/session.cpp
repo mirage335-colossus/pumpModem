@@ -5,6 +5,7 @@
 #include "receive_pcm_queue.hpp"
 #include "playback_buffer.hpp"
 #include "session_state.hpp"
+#include "session_time.hpp"
 #include "fsk_compatibility.hpp"
 #include "fsk_receiver.hpp"
 #include "fsk_parallel.hpp"
@@ -68,6 +69,18 @@ private:
 constexpr std::string_view generated_filename="message.bin";
 bool authenticated_transmission(const Settings& settings) {
     return settings.key.has_value()||settings.amateur_key.has_value();
+}
+std::optional<WaveformTimeAnchor> schedule_time_anchor(const Settings& settings,std::stop_token stop) {
+    // A fallback or an ordinary audio provider has no verified presentation
+    // schedule. Such a transfer still authenticates content as usual.
+    const auto lead=audio::minimum_lead_seconds();
+    if(lead<=0.)return {};
+    const auto tape=settings.mark_tape?
+        static_cast<double>(tape_mark_samples(settings.profile))/settings.profile.sample_rate:0.;
+    const auto epoch=std::ceil(detail::waveform_clock_seconds()+lead+tape+3.);
+    if(!std::isfinite(epoch)||epoch<1.||epoch>=0x1p53)throw Error("Fast waveform time is outside the supported clock range");
+    audio::schedule_output(epoch-tape,stop);
+    return WaveformTimeAnchor{static_cast<std::uint64_t>(epoch),detail::new_waveform_nonce(),0};
 }
 std::size_t generated_chunk_bytes(const Settings& settings) {
     return std::min<std::size_t>(16384,capacity_source_bytes_per_cycle(settings.profile,settings.key.has_value()));
@@ -220,6 +233,8 @@ void check_settings(const Settings& s) {
     if(s.private_signing_key&&(!s.key||!s.private_signing_key->can_sign()))
         throw Error("Fast private source authentication requires a confidential keyring with its signing secret");
     if(s.receive_epoch&&!*s.receive_epoch)throw Error("Fast replay epoch must be nonzero");
+    if(s.receive_time&&(s.receive_epoch||s.simulation))
+        throw Error("Receive time requires live audio with automatic waveform acquisition");
     if(s.simulation_decode_threads&&(!s.simulation||!*s.simulation_decode_threads))
         throw Error("Fast simulation decode thread limit requires simulation and a positive value");
     if(s.simulation_file_max_bytes&&(!s.simulation||*s.simulation_file_max_bytes>s.quota_bytes))
@@ -464,7 +479,9 @@ struct Session::Impl {
         });
     }
     void finish_receive(std::stop_token stop, Receiver& receiver, StreamDecoder& decoder,
-                        std::string_view simulation_completion_error = {}) {
+                        std::string_view simulation_completion_error = {},
+                        const detail::ReceiveTimeCapture* capture_time=nullptr,
+                        const Settings* time_settings=nullptr) {
         receiver.finish();
         const auto failure=simulation_completion_error.empty()?receiver.progress().failure:simulation_completion_error;
         const bool end=!stop.stop_requested()&&receiver.progress().physical_complete&&failure.empty();
@@ -478,6 +495,9 @@ struct Session::Impl {
             out.encrypted=result.encrypted;out.authenticated=result.authenticated;
             record_decode_metrics(out,result);
             out.file=decoder.result();out.status=result.status;
+            if(capture_time&&time_settings&&end&&result.complete&&result.authenticated&&out.file)
+                detail::evaluate_receive_time(out,*out.file,receiver.progress(),*capture_time,
+                    receiver.input_sample_rate(),*time_settings);
             if(result.decoding_stopped&&!out.timing_diagnostic.empty())
                 out.status+=". "+out.timing_diagnostic;
             if(!failure.empty()&&!stop.stop_requested())out.status=failure;
@@ -496,6 +516,7 @@ struct Session::Impl {
         std::unique_ptr<Receiver> receiver;
         std::shared_ptr<detail::ReceivePcmQueue> queue;
         const auto capture_clock=std::make_shared<std::atomic<double>>(0.);
+        detail::ReceiveTimeCapture capture_time;
         std::atomic<double> capture_origin{};
         detail::CaptureClockAnchor capture_anchor;
         std::uint32_t capture_rate=0;
@@ -509,6 +530,10 @@ struct Session::Impl {
                 audio::Options options;
                 options.transmit_gain=s.transmit_gain;
                 options.exclusive=s.exclusive;
+                if(s.receive_time) {
+                    options.request_capture_timing=true;
+                    options.capture_timing=[&](const audio::TimePrediction& value){capture_time.stamp(value);};
+                }
                 if(s.exclusive) {
                     options.request_capture_gain=true;
                     options.capture_monitor=[&](std::span<const float> samples,std::uint32_t hardware_rate) {
@@ -533,6 +558,7 @@ struct Session::Impl {
                     if(capture_stop.stop_requested() || stop.stop_requested())return false;
                     if(!queue)return false;
                     if(!samples.empty()) {
+                        if(s.receive_time)capture_time.pcm(samples.size());
                         const auto steady_seconds=std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
                         capture_origin.store(capture_anchor.observe(samples.size(),capture_rate,
                             detail::waveform_clock_seconds(),steady_seconds),std::memory_order_release);
@@ -646,7 +672,7 @@ struct Session::Impl {
             if(captured.overflow)throw Error("Fast capture overrun: missing sample time; transfer incomplete");
             if(!captured.error.empty())throw Error(captured.error);
         }
-        finish_receive(stop,*receiver,decoder);
+        finish_receive(stop,*receiver,decoder,{},&capture_time,s.receive_time?&s:nullptr);
     }
     void simulate(std::stop_token stop, const Settings& s, Transmitter& transmitter,
                   Telemetry& telemetry, const TransmitEstimate& estimate) {
@@ -699,7 +725,8 @@ struct Session::Impl {
         finish_receive(stop,receiver,decoder,early_completion?
             "Receiver completion fell outside the observed simulated DATA boundary":"");
     }
-    StreamEncoder noise_encoder(const Settings& s,NoiseSource& source,std::stop_token stop) {
+    StreamEncoder noise_encoder(const Settings& s,NoiseSource& source,std::stop_token stop,
+                                std::optional<WaveformTimeAnchor> anchor={}) {
         SourceReader raw=[this,&source](std::span<std::uint8_t> output) {
             const auto count=source.read(output);
             if(!count)update([](auto& out){out.finishing_noise=true;});
@@ -708,7 +735,7 @@ struct Session::Impl {
         raw=attachment::source(std::move(raw),generated_filename,std::numeric_limits<std::uint64_t>::max());
         auto encoded=live_xz_source(std::move(raw),generated_chunk_bytes(s),stop);
         return StreamEncoder::stream_xz(s.profile,s.key,std::move(encoded),[&source]{return source.description();},
-            s.source_signing_key(),s.mark_tape);
+            s.source_signing_key(),s.mark_tape,std::move(anchor));
     }
     void loopback(std::stop_token stop,const Settings& s,const SimulationSettings& effects,std::uint64_t stream_id,
                   const std::filesystem::path& path,const std::optional<std::string>& text,
@@ -811,29 +838,40 @@ struct Session::Impl {
         if(Clock::now()>=deadline)
             throw Error("Fast loopback time limit reached during source preparation");
         preparation_guard=start_preparation_guard(deadline);
-        auto encoder=filler?noise_encoder(s,*filler,token):
-            StreamEncoder(s.profile,s.key,std::move(input.encoded),source,SourceEncoding::xz,s.source_signing_key(),s.mark_tape);
         if(token.stop_requested()||Clock::now()>=deadline)
             throw Error("Fast loopback ended during source preparation");
-        const auto epoch=s.mark_tape?detail::tape_mark::current_epoch():detail::random_waveform_epoch();
+        const bool date_audio=s.receive_time&&authenticated_transmission(s);
+        std::uint64_t epoch=0;
+        std::optional<StreamEncoder> encoder;
+        std::optional<Transmitter> transmitter;
         std::optional<NoiseTransmitProgress> noise_progress;
         if(filler)noise_progress.emplace(s);
         bool all_intervals=false;
-        Transmitter transmitter(s.profile,[&](std::span<std::uint8_t> bits) {
-            if(token.stop_requested())return false;
-            const auto available=encoder.next_interval(bits);
-            if(available&&noise_progress)noise_progress->record_interval(encoder);
-            all_intervals=!available;
-            return available;
-        },{},{s.key,epoch,{},{},s.mark_tape});
+        const auto prepare_source=[&](const std::optional<WaveformTimeAnchor>& anchor) {
+            encoder.emplace(filler?noise_encoder(s,*filler,token,anchor):
+                StreamEncoder(s.profile,s.key,std::move(input.encoded),source,SourceEncoding::xz,
+                    s.source_signing_key(),s.mark_tape,anchor));
+            epoch=anchor?anchor->epoch:(date_audio||s.mark_tape)?detail::tape_mark::current_epoch():
+                detail::random_waveform_epoch();
+            WaveformSettings waveform{s.key,epoch,{},{},s.mark_tape};
+            if(anchor)waveform.nonce=anchor->nonce;
+            transmitter.emplace(s.profile,[&](std::span<std::uint8_t> bits) {
+                if(token.stop_requested())return false;
+                const auto available=encoder->next_interval(bits);
+                if(available&&noise_progress)noise_progress->record_interval(*encoder);
+                all_intervals=!available;
+                return available;
+            },SymbolObserver{},std::move(waveform));
+        };
+        if(!date_audio)prepare_source({});
         const auto tape_samples=s.mark_tape?tape_mark_samples(s.profile):0;
         const auto data_end=simulation_source_data_end_sample(s.profile,estimate.intervals)+tape_samples;
         bool declared_end=false;
         SimulationChannel channel(s.profile,effects,[&](std::span<std::complex<float>> output) {
             if(token.stop_requested())return std::size_t{0};
-            const auto count=transmitter.read_analytic(output);
+            const auto count=transmitter->read_analytic(output);
             if(filler&&all_intervals&&!declared_end) {
-                channel.set_source_data_end(simulation_source_data_end_sample(s.profile,encoder.intervals_emitted())+tape_samples);
+                channel.set_source_data_end(simulation_source_data_end_sample(s.profile,encoder->intervals_emitted())+tape_samples);
                 declared_end=true;
             }
             return count;
@@ -856,13 +894,32 @@ struct Session::Impl {
         });
         detail::CableOptions options{s.profile,s.device,s.device,audio::output_channels(s.mono,s.channel_mode),
             s.transmit_gain,detail::cable_upper_hz(s.profile,published),s.exclusive,audio_limit,deadline};
+        options.date_audio=date_audio;
         if(s.exclusive&&(s.device.empty()||s.device=="default"))
             options.capture_start_timeout=std::chrono::seconds(8);
         detail::CableCallbacks callbacks;
+        detail::ReceiveTimeCapture capture_time;
+        detail::CaptureClockAnchor capture_anchor;
+        const auto capture_clock=std::make_shared<std::atomic<double>>(0.);
+        std::atomic<double> capture_origin=0;
+        std::uint64_t receiver_samples=0;
+        if(date_audio) {
+            callbacks.capture_timing=[&](const audio::TimePrediction& value){capture_time.stamp(value);};
+            callbacks.playback_ready=[&] {
+                prepare_source(schedule_time_anchor(s,token));
+                update([&](auto& out){out.waveform_epoch=epoch;});
+            };
+        }
         bool early_completion=false;
         bool acquired=false;
         callbacks.has_acquired=[&]{return acquired;};
         callbacks.capture_observer=[&](std::span<const float> pcm) {
+            if(date_audio&&!pcm.empty()) {
+                capture_time.pcm(pcm.size());
+                const auto steady=std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
+                capture_origin.store(capture_anchor.observe(pcm.size(),receiver->input_sample_rate(),
+                    detail::waveform_clock_seconds(),steady),std::memory_order_release);
+            }
             if(auto* display=capture_display_ptr.load(std::memory_order_acquire))display->record_pcm(pcm);
             if(capture_gain)capture_gain->record_queued(pcm.size());
             return true;
@@ -902,7 +959,8 @@ struct Session::Impl {
             if(fsk)native_input=NativeReceiverInput{format.capture_transport};
             const bool tune_capture=s.exclusive&&!format.capture_gain.expired();
             auto prepared_receiver=std::make_unique<Receiver>(make_receiver(s,decoder,*prepared_telemetry,token,
-                std::move(native_input),s.mark_tape?std::nullopt:std::optional{epoch},{},
+                std::move(native_input),(s.mark_tape||date_audio)?std::nullopt:std::optional{epoch},
+                date_audio?capture_clock:nullptr,
                 tune_capture&&format.capture_gain_buffer_seconds.has_value()));
             if(tune_capture)
                 capture_gain=std::make_unique<detail::CaptureGainFeedback>(format.capture_gain,format.logical_rate,
@@ -935,6 +993,11 @@ struct Session::Impl {
         };
         callbacks.consume=[&](std::span<const float> pcm,bool) {
             if(!receiver||!telemetry)throw Error("Fast receiver was not prepared before captured PCM");
+            if(date_audio) {
+                receiver_samples+=pcm.size();
+                capture_clock->store(capture_origin.load(std::memory_order_acquire)+
+                    static_cast<double>(receiver_samples)/receiver->input_sample_rate(),std::memory_order_relaxed);
+            }
             const auto consumed=receiver->consume(pcm);
             SimulationReport report;
             {
@@ -1024,6 +1087,8 @@ struct Session::Impl {
             // test has proved physical completion, integrity and exact source
             // equality. Failed, cancelled and mismatched tests expose no file.
             out.file=complete?file:nullptr;
+            if(s.receive_time&&complete&&decoded.authenticated&&out.file)
+                detail::evaluate_receive_time(out,*out.file,receiver->progress(),capture_time,receiver->input_sample_rate(),s);
             const auto quiet=channel.report().quiet_start_sample;
             const bool sent=complete||(quiet&&transport.transmitted_samples>=*quiet&&transport.error.empty());
             if(filler&&publish&&sent)
@@ -1060,21 +1125,31 @@ struct Session::Impl {
             s.amateur_key.has_value(),s.mark_tape,source);
         update([&](auto& out){out.estimated_seconds=estimate.seconds;});
         Telemetry telemetry(s.profile,!s.simulation,stream_id);
-        auto encoder=filler?noise_encoder(s,*filler,stop):
-            StreamEncoder(s.profile,s.key,std::move(input.encoded),source,SourceEncoding::xz,s.source_signing_key(),s.mark_tape);
         if(stop.stop_requested())return;
-        WaveformSettings waveform{s.key,{},{},{},s.mark_tape};
-        if(s.simulation)waveform.epoch=s.mark_tape?detail::tape_mark::simulated_epoch():detail::random_waveform_epoch();
+        std::optional<StreamEncoder> encoder;
+        std::optional<Transmitter> transmitter;
         std::optional<NoiseTransmitProgress> noise_progress;
         if(filler)noise_progress.emplace(s);
-        Transmitter transmitter(s.profile,[&](std::span<std::uint8_t> bits) {
-            if(stop.stop_requested())return false;
-            const auto available=encoder.next_interval(bits);
-            if(available&&noise_progress)noise_progress->record_interval(encoder);
-            return available;
-        },[&](std::complex<float> symbol) noexcept {if(!s.simulation)telemetry.record_symbol(symbol);},std::move(waveform));
+        const auto prepare_source=[&](const std::optional<WaveformTimeAnchor>& anchor) {
+            encoder.emplace(filler?noise_encoder(s,*filler,stop,anchor):
+                StreamEncoder(s.profile,s.key,std::move(input.encoded),source,SourceEncoding::xz,
+                    s.source_signing_key(),s.mark_tape,anchor));
+            WaveformSettings waveform{s.key,{},{},{},s.mark_tape};
+            if(anchor) {
+                waveform.epoch=anchor->epoch;
+                waveform.nonce=anchor->nonce;
+            } else if(s.simulation)waveform.epoch=s.mark_tape?detail::tape_mark::simulated_epoch():detail::random_waveform_epoch();
+            transmitter.emplace(s.profile,[&](std::span<std::uint8_t> bits) {
+                if(stop.stop_requested())return false;
+                const auto available=encoder->next_interval(bits);
+                if(available&&noise_progress)noise_progress->record_interval(*encoder);
+                return available;
+            },[&](std::complex<float> symbol) noexcept {if(!s.simulation)telemetry.record_symbol(symbol);},std::move(waveform));
+        };
+        const bool date_audio=!s.simulation&&authenticated_transmission(s)&&audio::utc_follow_supported();
+        if(!date_audio)prepare_source({});
         if(s.simulation) {
-            simulate(stop,s,transmitter,telemetry,estimate);
+            simulate(stop,s,*transmitter,telemetry,estimate);
             return;
         }
         // XZ bytes are prepared in bounded RAM before audio opens. Bulk acoustic
@@ -1090,15 +1165,15 @@ struct Session::Impl {
         using Buffer=detail::PlaybackBuffer<Produced>;
         const auto produce=[&](std::span<float> output) {
             if(stop.stop_requested())return Produced{};
-            auto count=transmitter.read(output);
+            auto count=transmitter->read(output);
             if(!count&&silence) {
                 count=static_cast<std::size_t>(std::min<std::uint64_t>(output.size(),silence));
                 std::fill_n(output.begin(),count,0);silence-=count;
             }
             telemetry.record_samples(output.first(count));
-            return Produced{count,encoder.intervals_emitted(),transmitter.waveform_epoch(),
+            return Produced{count,encoder->intervals_emitted(),transmitter->waveform_epoch(),
                 filler?filler->size():source.bytes,telemetry.publish(false),
-                noise_progress?noise_progress->source_bits(transmitter.samples_generated()):0,
+                noise_progress?noise_progress->source_bits(transmitter->samples_generated()):0,
                 noise_progress&&noise_progress->first_block_complete()};
         };
         auto buffer=detail::needs_playback_buffer(s.profile)?std::make_unique<Buffer>(
@@ -1107,6 +1182,12 @@ struct Session::Impl {
         audio::Options audio_options;
         audio_options.transmit_gain=s.transmit_gain;
         audio_options.exclusive=s.exclusive;
+        if(date_audio) {
+            audio_options.follow_system_clock=true;
+            audio_options.maximum_utc_error_seconds=detail::time_playback_allowance;
+            audio_options.allow_timing_fallback=true;
+            audio_options.timing_status=[](const audio::TimingStatus&) {};
+        }
         audio_options.resampling_band=detail::wire_resampling_band(s.profile);
         if(audio_options.resampling_band==audio::ResamplingBand::wide_audio)
             audio_options.minimum_hardware_rate=detail::wide_cable_minimum_audio_rate;
@@ -1140,7 +1221,10 @@ struct Session::Impl {
                     (filler?"noise":text?"text":"file");
             });
             return next.samples;
-        },stop,[&](const auto& format){check_format(s,format);},audio::output_channels(s.mono,s.channel_mode),std::move(audio_options));
+        },stop,[&](const auto& format){
+            check_format(s,format);
+            if(!transmitter)prepare_source(schedule_time_anchor(s,stop));
+        },audio::output_channels(s.mono,s.channel_mode),std::move(audio_options));
         buffer.reset();
         update([&](auto& out) {
             out.status=stop.stop_requested()?"Transmission cancelled":
@@ -1148,7 +1232,7 @@ struct Session::Impl {
             if(!stop.stop_requested()) {
                 out.transmit_fraction=1;
                 if(filler) {
-                    if(transmitter.finished())out.sent_file=filler->sent_file();
+                    if(transmitter&&transmitter->finished())out.sent_file=filler->sent_file();
                     if(!out.sent_file)out.status+=". Generated file unavailable for local saving.";
                 }
             }
