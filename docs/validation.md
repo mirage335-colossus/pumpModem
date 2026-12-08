@@ -3267,6 +3267,26 @@ ALSA and GUI audio reconfiguration.
 [Windows build and test evidence](../local-evidence/windows-gain-build/README.md) ·
 [Linux regression results](../local-evidence/windows-gain-checks/ctest.log).
 
+The follow-up against `174e77f3` found that immediate setter confirmation
+could accept an unrelated mixer edit if one part of the readback matched.
+Confirmation now checks master, mute and both channels before alignment
+continues. The dense DATA limit now compares calibrated hardware intervals
+at the endpoint API's precision. This accepts a nominal 0.40 dB interval
+whose difference between rounded dB coordinates is slightly larger. The
+original adapter reproduced both faults with scripted endpoints.
+
+The expanded Windows contract runs the shared Fast gain feedback and
+WASAPI adapter in one MinGW executable. It exercised split-stereo startup
+from low and maximum input levels, idle trimming, coarse clipping
+protection, preamble refinement, the narrower dense DATA cap, settling
+after buffered PCM, rejection of a worse gain trial, and paired restoration.
+The full contract passed under Wine 10 with scripted endpoints and host
+audio disabled. Both production audio translations compiled against the
+same Windows SDK. All seven focused Linux checks passed, including the
+session gain tests, GUI audio reconfiguration and the WinMM capture fixture.
+[Windows integration evidence](../local-evidence/windows-gain-integration/toolchain/README.md) ·
+[Linux regression results](../local-evidence/windows-gain-integration/linux-ctest.log).
+
 ## Fast Exclusive fixed-gain symbol error
 
 The ALC257 cable sweeps that lowered or raised gain before lock made no

@@ -1050,7 +1050,10 @@ trials still use their stricter step limits. If a write succeeds and its
 readback temporarily fails, cleanup restores the original levels when the
 full endpoint readback matches the attempted write. This includes a
 master write that preserves balance and a channel write that updates the
-reported master. [WASAPI hardware steps](https://learn.microsoft.com/en-us/windows/win32/api/endpointvolume/nf-endpointvolume-iaudioendpointvolume-getvolumerange).
+reported master. Immediate readback also checks the entire endpoint state
+before another write, so an unexpected mixer edit takes precedence.
+The dense DATA limit admits a nominal 0.40 dB hardware step even when
+rounded dB readings differ by slightly more. [WASAPI hardware steps](https://learn.microsoft.com/en-us/windows/win32/api/endpointvolume/nf-endpointvolume-iaudioendpointvolume-getvolumerange).
 
 [Live loopback validation](validation.md#fast-exclusive-live-loopback-gain) ·
 [Paired gain validation](validation.md#fast-exclusive-paired-microphone-gain) ·

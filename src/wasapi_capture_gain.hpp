@@ -92,7 +92,14 @@ class WasapiCaptureGain final : public CaptureGain {
     bool matches_pending(const Levels& actual) const {
         if(!pending_||actual.muted)return false;
         const auto& [expected,alternate,master_follows_channels]=*pending_;
-        if(actual.channel!=expected.channel&&actual.channel!=alternate)return false;
+        if(actual.channel!=expected.channel&&actual.channel!=alternate) {
+            if(master_follows_channels)return false;
+            // A balance-preserving master control can report either its
+            // shifted requests or those levels quantized to the dB grid.
+            auto calibrated=alternate;
+            for(UINT i=0;i<channels_;++i)calibrated[i]=step(calibrated[i]);
+            if(actual.channel!=calibrated)return false;
+        }
         return actual.master==expected.master||(master_follows_channels&&
             actual.master==*std::max_element(actual.channel.begin(),actual.channel.begin()+channels_));
     }
@@ -117,6 +124,18 @@ class WasapiCaptureGain final : public CaptureGain {
         return volume;
     }
 
+    bool confirm_write(IAudioEndpointVolume& volume) {
+        const auto actual=read(volume);
+        if(!actual)return false;
+        const bool confirmed=matches_pending(*actual);
+        pending_.reset();
+        // Leave an unexplained endpoint change to its owner, including
+        // changes that left the just-written channel or master intact.
+        if(confirmed)latest_=*actual;
+        changed_=*actual==latest_&&latest_!=original_;
+        return confirmed;
+    }
+
     bool write_master(IAudioEndpointVolume& volume,float level) {
         auto expected=latest_;
         expected.master=level;
@@ -128,16 +147,7 @@ class WasapiCaptureGain final : public CaptureGain {
         changed_=true;
         master_written_=true;
         pending_=PendingWrite{expected,balanced};
-        const auto actual=read(volume);
-        if(!actual)return false;
-        pending_.reset();
-        if(actual->muted||actual->master!=level) {
-            changed_=*actual==latest_&&latest_!=original_;
-            return false;
-        }
-        latest_=*actual;
-        changed_=latest_!=original_;
-        return true;
+        return confirm_write(volume);
     }
 
     bool write_channel(IAudioEndpointVolume& volume,UINT channel,float level) {
@@ -149,17 +159,7 @@ class WasapiCaptureGain final : public CaptureGain {
         if(FAILED(volume.SetChannelVolumeLevel(channel,level,nullptr)))return false;
         changed_=true;
         pending_=PendingWrite{expected,joined,true};
-        const auto actual=read(volume);
-        if(!actual)return false;
-        pending_.reset();
-        // A channel setter can also recompute the endpoint master.
-        if(actual->muted||(actual->channel!=expected.channel&&actual->channel!=joined)) {
-            if(*actual!=latest_)changed_=false;
-            return false;
-        }
-        latest_=*actual;
-        changed_=latest_!=original_;
-        return true;
+        return confirm_write(volume);
     }
 
     void restore(IAudioEndpointVolume& volume,const Levels& target,bool adjust_master=true) {
@@ -244,16 +244,23 @@ public:
         const auto current=step(latest_.channel[0]);
         const auto requested=step(static_cast<double>(current)+direction*static_cast<double>(increment_));
         if((requested-current)*direction<=0)return current;
+        const auto exceeds_limit=[&](float calibrated) {
+            // Compare calibrated intervals in the endpoint API's precision.
+            // Subtracting two rounded dB coordinates can turn a nominal
+            // 0.4 dB hardware step into an apparent step above that cap.
+            const auto steps=std::round(std::abs(static_cast<double>(requested)-calibrated)/increment_);
+            return static_cast<float>(steps*increment_)>static_cast<float>(maximum_step_db);
+        };
         for(UINT channel=0;channel<channels_;++channel) {
             const auto reported=latest_.channel[channel];
             const auto calibrated=step(reported);
-            if(std::abs(static_cast<double>(requested)-calibrated)>maximum_step_db)return current;
+            if(exceeds_limit(calibrated))return current;
             // Windows reports the original request. At a midpoint either
             // adjacent calibration is a possible previous hardware level.
             if(std::abs(reported-calibrated)>=increment_*.5f) {
                 if(channel==0)return current;
                 const auto alternative=step(calibrated+std::copysign(increment_,reported-calibrated));
-                if(std::abs(static_cast<double>(requested)-alternative)>maximum_step_db)return current;
+                if(exceeds_limit(alternative))return current;
             }
         }
         // A separate endpoint master can be many dB away from its

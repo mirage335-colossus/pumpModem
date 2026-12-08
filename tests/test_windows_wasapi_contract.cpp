@@ -1,4 +1,5 @@
 #include "wasapi_exclusive.hpp"
+#include "fast/capture_gain.hpp"
 #include <endpointvolume.h>
 #include <mmdeviceapi.h>
 #include <objbase.h>
@@ -26,6 +27,7 @@ struct Volume final:IAudioEndpointVolume {
     float master=10.15f;
     std::array<float,2> channels{10.15f,7.25f};
     float minimum=-40.f,maximum=20.f,increment=.5f;
+    std::optional<float> external_right_after_master,external_master_after_channel;
     bool hardware=true,muted=false,invalid_read=false,fail_read_after_write=false;
     bool preserve_balance=true,fail_read_after_channel_write=false;
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID,void**) override{return E_NOINTERFACE;}
@@ -42,6 +44,7 @@ struct Volume final:IAudioEndpointVolume {
             channel=preserve_balance&&channel!=master?std::clamp(level+(channel-master),minimum,maximum):level;
         }
         master=level;
+        if(external_right_after_master)channels[1]=*external_right_after_master;
         invalid_read=fail_read_after_write;
         return S_OK;
     }
@@ -53,6 +56,7 @@ struct Volume final:IAudioEndpointVolume {
         if(static_cast<int>(n)==failed_channel) {failed_channel=-1;return E_FAIL;}
         channels[n]=level;
         master=*std::max_element(channels.begin(),channels.begin()+channel_count);
+        if(external_master_after_channel)master=*external_master_after_channel;
         ++writes;++channel_writes;
         invalid_read=fail_read_after_channel_write;
         return S_OK;
@@ -378,6 +382,165 @@ void check_coarse_capture_overload() {
         "close restores the original coarse setting");
 }
 
+void check_capture_mixer_takeover_during_write() {
+    using datapump::audio::detail::WasapiCaptureGain;
+    const datapump::audio::detail::wasapi::ComApartment capture_apartment;
+    volume=Volume{};
+    volume.master=10.f;
+    volume.channels={10.f,7.f};
+    auto gain=WasapiCaptureGain::acquire(&endpoint);
+    volume.external_right_after_master=6.f;
+    check(gain&&!gain->set_gain_db(8.)&&!gain->gain_db()&&volume.writes==1&&
+        volume.channel_writes==0&&volume.channels==std::array{8.f,6.f},
+        "An external channel change during a master write stops automatic alignment");
+    gain->close();
+    check(volume.writes==1&&volume.master==8.f&&volume.channels==std::array{8.f,6.f},
+        "Close preserves a mixer edit that interrupted a master write");
+
+    volume=Volume{};
+    volume.master=7.f;
+    volume.channels={7.f,7.f};
+    gain=WasapiCaptureGain::acquire(&endpoint);
+    volume.external_master_after_channel=8.f;
+    check(gain&&!gain->step_fine_gain_db(1,.5)&&!gain->gain_db()&&volume.channel_writes==1&&
+        volume.master==8.f&&volume.channels==std::array{7.5f,7.f},
+        "An external master change during a channel write stops paired refinement");
+    gain->close();
+    check(volume.writes==1&&volume.master==8.f&&volume.channels==std::array{7.5f,7.f},
+        "Close preserves the changed master after an interrupted channel write");
+}
+
+void check_nominal_dense_capture_step() {
+    using datapump::audio::detail::WasapiCaptureGain;
+    const datapump::audio::detail::wasapi::ComApartment capture_apartment;
+    volume=Volume{};
+    volume.minimum=-4.f;
+    volume.maximum=0.f;
+    volume.increment=.4f;
+    volume.master=-2.4f;
+    volume.channels={-2.4f,-2.4f};
+    auto gain=WasapiCaptureGain::acquire(&endpoint);
+    check(gain&&gain->step_fine_gain_db(1,.40)==-2.&&volume.channels==std::array{-2.f,-2.f},
+        "A nominal .40 dB Windows hardware step fits the dense DATA cap");
+    const auto restored=gain->step_fine_gain_db(-1,.40);
+    check(restored&&std::abs(*restored+2.4)<1e-6&&volume.channels==std::array{-2.4f,-2.4f},
+        "The nominal .40 dB Windows hardware step is reversible at the dense DATA cap");
+    gain->close();
+}
+
+void check_fast_capture_startup() {
+    using datapump::audio::detail::WasapiCaptureGain;
+    using datapump::fast::detail::CaptureGainFeedback;
+    const datapump::audio::detail::wasapi::ComApartment capture_apartment;
+    constexpr std::array<float,8> quiet{1.f,1.f,1.f,-1.f,1.f,-1.f,-1.f,-1.f};
+    std::array<float,4800> pcm{};
+    for(const auto original:{std::array{-34.f,-18.f},std::array{20.f,8.f}}) {
+        volume=Volume{};
+        volume.master=std::max(original[0],original[1]);
+        volume.channels=original;
+        auto gain=WasapiCaptureGain::acquire(&endpoint);
+        CaptureGainFeedback feedback(gain,48000,false,.75,-54.,.15);
+        const auto feed_quiet=[&] {
+            // -70 dBFS at unity with the actual captured channel's gain.
+            const auto level=static_cast<float>(std::pow(10.,(-70.+volume.channels[0])/20.));
+            for(std::size_t i=0;i<pcm.size();++i)pcm[i]=level*quiet[i%quiet.size()];
+            feedback.record_input(pcm);
+            feedback.record_queued(pcm.size());
+            feedback.record_receiver(pcm.size(),{},{});
+            return feedback.check();
+        };
+        check(feedback.check()==original[0]&&volume.writes==0,"Fast waits for Windows startup PCM before writing gain");
+        check(feed_quiet()==20.&&volume.channels==std::array{20.f,20.f}&&
+            feedback.startup_status()=="Started at maximum capture volume",
+            "Fast startup links a split Windows mixer even when its capture channel is already at maximum");
+        for(int i=0;i<20;++i)feed_quiet();
+        check(volume.channels==std::array{16.f,16.f}&&feedback.startup_status()=="Lowered idle gain",
+            "Fast applies the same Windows idle trim after low and high starting gain");
+        gain->close();
+        check(volume.channels==original&&volume.master==std::max(original[0],original[1]),
+            "Windows restores the independent input levels after Fast startup and trim");
+    }
+
+    volume=Volume{};
+    volume.maximum=16.f;
+    volume.increment=8.f;
+    volume.master=8.f;
+    volume.channels={8.f,8.f};
+    auto gain=WasapiCaptureGain::acquire(&endpoint);
+    CaptureGainFeedback feedback(gain,48000,false);
+    pcm.fill(.01F);
+    std::fill_n(pcm.begin(),12,1.F);
+    feedback.record_input(pcm);
+    check(feedback.check()==0.&&volume.channels==std::array{0.f,0.f},
+        "Moderate capture clipping takes the available Windows reduction without waiting for severe clipping");
+    gain->close();
+    check(volume.channels==std::array{8.f,8.f},"Windows restores the coarse setting after Fast clipping protection");
+}
+
+void check_fast_capture_refinement() {
+    using datapump::audio::detail::WasapiCaptureGain;
+    using namespace datapump::fast;
+    const datapump::audio::detail::wasapi::ComApartment capture_apartment;
+    constexpr std::uint32_t rate=48000;
+    constexpr std::uint64_t deadline=4*rate;
+    std::array<float,4800> pcm{};
+    for(const auto step:{.375f,.5f}) {
+        volume=Volume{};
+        volume.increment=step;
+        volume.master=8.f;
+        volume.channels={8.f,8.f};
+        auto gain=WasapiCaptureGain::acquire(&endpoint);
+        detail::CaptureGainFeedback feedback(gain,rate,true,.40,{},.60,true);
+        std::uint64_t processed=0;
+        const auto feed=[&](bool data,double evm,float recorded_gain) {
+            const auto level=static_cast<float>(.08*std::pow(10.,(recorded_gain-8.)/20.));
+            for(std::size_t i=0;i<pcm.size();++i)pcm[i]=i%2?level:-level;
+            ModemProgress progress;
+            const ReceivedSignalRange support{processed,processed+pcm.size()};
+            if(data) {
+                progress.acquired=true;
+                progress.data_gain=DataGainEvidence{support,evm};
+            } else progress.preamble_gain=PreambleGainEvidence{support,deadline,evm};
+            feedback.record_input(pcm);
+            feedback.record_queued(pcm.size());
+            feedback.record_receiver(pcm.size(),progress,{},pcm);
+            processed=support.past_last;
+            return feedback.check();
+        };
+        for(int i=0;i<3;++i)feed(false,.030,8.f);
+        const auto preamble=8.f+step;
+        check(volume.channels==std::array{preamble,preamble}&&volume.writes==2&&volume.channel_writes==2,
+            "Verified Fast preamble takes an adjacent Windows hardware step on both channels");
+        for(int i=0;i<6;++i)feed(false,.10,8.f);
+        check(volume.channels==std::array{preamble,preamble}&&feedback.preamble_trial_status().empty(),
+            "Windows PCM buffered before the hardware gain write does not decide the preamble trial");
+        for(int i=0;i<3;++i)feed(false,.020,preamble);
+        check(volume.channels==std::array{preamble,preamble}&&
+            feedback.preamble_trial_status()=="Gain step reduced symbol error",
+            "Settled Fast preamble evidence accepts the Windows paired refinement");
+
+        for(int i=0;i<3;++i)feed(true,.020,preamble);
+        if(step>.40f) {
+            check(volume.channels==std::array{preamble,preamble}&&volume.writes==2&&
+                feedback.trial_status()=="Gain held at hardware limit",
+                "Dense Fast DATA applies the smaller hardware step cap on Windows");
+        } else {
+            const auto trial=preamble+step;
+            check(volume.channels==std::array{trial,trial},"Verified Fast DATA takes an admissible Windows gain step");
+            for(int i=0;i<6;++i)feed(true,.010,preamble);
+            check(volume.channels==std::array{trial,trial}&&feedback.trial_status().empty(),
+                "Buffered Windows DATA cannot make a gain trial look better");
+            for(int i=0;i<3;++i)feed(true,.035,trial);
+            check(volume.channels==std::array{preamble,preamble}&&volume.writes==volume.channel_writes&&
+                feedback.trial_status()=="Previous gain restored (no clear symbol-error improvement)",
+                "Fresh Fast DATA evidence rolls back the Windows trial on both channels");
+        }
+        gain->close();
+        check(volume.channels==std::array{8.f,8.f}&&volume.master==8.f,
+            "Windows restores capture gain when the Fast refinement lease closes");
+    }
+}
+
 int main() {
     try {
         check_pcm_and_clock();
@@ -388,6 +551,10 @@ int main() {
         check_interrupted_master_capture_gain();
         check_capture_acquisition_limit();
         check_coarse_capture_overload();
+        check_capture_mixer_takeover_during_write();
+        check_nominal_dense_capture_step();
+        check_fast_capture_startup();
+        check_fast_capture_refinement();
         std::puts("Windows WASAPI format, clock and gain contracts passed");
         return 0;
     } catch(const std::exception& e) {
