@@ -37,7 +37,12 @@ Geometry geometry(const Profile& p, unsigned input_rate, double bound_hz) {
     const auto symbols_to_samples = rate / p.symbol_rate;
     const auto anchor = static_cast<std::size_t>(std::ceil(
         (single_carrier_pulse_radius(p) + 4.) * symbols_to_samples));
-    const auto aperture = static_cast<std::size_t>(std::ceil(std::max(.12 * rate, 28. * symbols_to_samples)));
+    // The compact 125-baud waveform needs more timing evidence over the
+    // full SSB aperture under noise. Preserve disjoint fit and hold windows;
+    // the Doppler bound still limits each coherent part.
+    const auto minimum_symbols=p.channel==Channel::ssb&&p.symbol_rate==125.&&uses_compact_cabled_qam(p)?
+        56.:28.;
+    const auto aperture = static_cast<std::size_t>(std::ceil(std::max(.12 * rate, minimum_symbols * symbols_to_samples)));
     const auto lag = static_cast<std::size_t>(std::max(1., std::round(symbols_to_samples)));
     return {stride, rate, anchor, 8U * stride, aperture, lag, aperture + lag + 2};
 }

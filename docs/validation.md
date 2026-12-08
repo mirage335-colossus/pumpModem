@@ -4025,6 +4025,82 @@ termination after inserted and dropped samples.
 [Named checks](../local-evidence/fast-suite169/ctest-v3.log) ·
 [GUI rerun](../local-evidence/fast-suite169/gui-v3-recheck.log).
 
+## Fast compact SSB residual carrier and EME opening
+
+The next full measured-cable GUI suite used the previous Fast receiver
+and the same 437 menu entries. It delivered exact `fox` with physical
+completion on 289 of 291 admitted cases. The 146 exclusions matched
+the established matrix. It ran with AMATEUR zeros and Add Expected SNR
+noise off. Both reported misses occurred on SSB. The five configured
+channel defaults completed.
+
+Case 112 used HF Common, Generous 10 dB and 125-baud compact 4-QAM.
+It acquired and verified the physical end, but its single LDPC frame
+and Reed–Solomon cycle could not recover the payload. The matched
+replay injected −34.75 Hz and nominated −33.30 Hz. The remaining
+−1.45 Hz rotates the endpoints by about 2.33 radians over a 32-symbol
+pilot interval. A diagnostic using the actual frequency reduced the
+wrong hard signs in the two intervals from 332 and 294 to 28 and 25.
+The production receiver estimates this residual from short-lag products
+of distinct addressed preamble symbols. Odd samples must independently
+support the phase fitted on even samples. The receiver applies that
+phase to the existing pilot interpolation. The same logic applies to
+compact radio profiles using this tracker.
+[Pilot interpolation analysis](https://www2.ensc.sfu.ca/~whitmore/courses/ensc803/materials/Cavers_1991.pdf).
+
+The compact 125-baud SSB acquisition now uses 56 symbols each for
+the separate timing fit and confirmation. The earlier 28-symbol
+windows missed the full offset search with the separate 10 dB
+Expected SNR noise injection and on an independent +54 Hz draw.
+The longer aperture preserves the phase-coherence subdivision and
+verification thresholds. Both adjustments use existing on-wire
+symbols and leave the profile selector, coding, airtime and sustained
+rate intact.
+The integrated receiver completed the original measured replay, an
+independent +54 Hz trial with 10 dB Expected noise, and a fresh encrypted
+trial at the same Expected noise level. All three converged every LDPC
+frame and completed physically. The encrypted source also authenticated.
+[Compact radio measurements](../local-evidence/fast-suite112-173/common/README.md).
+
+Case 173 used EME Focused, Generous 50 dB and 750-baud 4-QAM. The
+receiver nominated the carrier within 0.37 Hz of the injected offset,
+then rejected the faded opening. A fractional phase correction from
+the preamble produced two strong words in each disjoint six-word set
+and one strong independent marker holdout. This combination can now
+start a provisional nonce trial. Acquisition still requires two of
+the first three pilots, seven total and the existing nonce checksum.
+The matched replay verified 14 of 15 pilots and recovered exact
+`fox` with physical completion and all four LDPC frames. A repeat
+with 50 dB Expected SNR noise added and a separate authenticated
+private replay also completed. The wrong-epoch and muted-nonce
+controls exposed no DATA or completion. The 750-baud waveform keeps
+its existing masked 480-bit nonce and wire identity.
+[EME reproduction and checks](../local-evidence/fast-suite112-173/eme/README.md).
+
+Both affected GUI profiles recovered exact `fox` using System default
+shared Left mono over the connected analog cable. EME Focused completed
+in 170.64 s. HF Common completed in 98.69 s on the final build with
+the longer aperture and the residual-phase repair. Both
+channels of the system mixer remained at 95% playback and 19% capture.
+The cable trials applied the channel effects in software.
+[Loopback receipts](../local-evidence/fast-suite112-173/live/README.md).
+
+One complete rerun on the final GUI controller and receiver delivered
+exact, checksum-verified text with physical completion in all 291
+admitted combinations. Its 146 admission exclusions match the original
+suite. The final run included both acoustic profiles, including all 71
+admitted non-short cases. It used the measured cable model with Add
+Expected SNR noise off. The added-noise tests above were separate.
+[Final suite log](../local-evidence/fast-suite112-173/audit/final.log).
+
+All 24 focused native checks passed, including the two reported seeds,
+and the GUI isolation check passed. The first native run was terminated
+after 17 completed passes. The seven uncompleted checks passed on
+restart with the same binaries.
+[First native run](../local-evidence/fast-suite112-173/checks/ctest.log) ·
+[Remaining native checks](../local-evidence/fast-suite112-173/checks/ctest-remaining.log) ·
+[GUI isolation check](../local-evidence/fast-suite112-173/checks/gui.log).
+
 ## Fast parallel simulation suites
 
 The native GUI controller ran the FM all-spreads, all-Expected suite

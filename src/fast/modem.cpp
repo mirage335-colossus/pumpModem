@@ -2302,8 +2302,12 @@ struct Receiver::Impl {
         }
         return {};
     }
-    double refine_local_opening_time(double end) const {
-        if(schedule.training_count<local_opening_preamble_words*capacity_pilot_symbols)return end;
+    struct LocalOpeningTime {
+        double sample;
+        bool both_preamble_halves_verified;
+    };
+    LocalOpeningTime refine_local_opening_time(double end) const {
+        if(schedule.training_count<local_opening_preamble_words*capacity_pilot_symbols)return {end,false};
         // A single strong marker word can select a poor fractional sampling
         // phase in a selective fade. Fit across alternating addressed words
         // immediately before this marker, then check the remaining words.
@@ -2320,19 +2324,20 @@ struct Receiver::Impl {
             return std::pair{score,verified};
         };
         auto best=end;
-        auto best_score=measure(end,2).first;
+        auto best_fit=measure(end,2);
         for(int offset=-6;offset<=6;++offset) {
-            if(coherent_stop.stop_requested())return end;
+            if(coherent_stop.stop_requested())return {end,false};
             const auto trial=end+offset*.08*clock_period;
-            const auto score=measure(trial,2).first;
-            if(score>best_score) {
+            const auto fit=measure(trial,2);
+            if(fit.first>best_fit.first) {
                 best=trial;
-                best_score=score;
+                best_fit=fit;
             }
         }
-        if(best==end)return end;
+        if(best==end)return {end,false};
         const auto [score,verified]=measure(best,1);
-        return verified>=2&&score>measure(end,1).first?best:end;
+        if(verified<2||score<=measure(end,1).first)return {end,false};
+        return {best,best_fit.second>=2};
     }
     std::pair<double,double> fit_local_marker(double end,bool initial) const {
         double best=end,quality=local_marker_quality(end,false);
@@ -2361,6 +2366,36 @@ struct Receiver::Impl {
             result.edge=scored;
         }
         return result;
+    }
+    bool tracks_compact_radio_phase() const {
+        return radio_audio_channel(config.channel)&&detail::uses_narrow_acoustic_tracking(config);
+    }
+    double fit_compact_radio_phase(double end) const {
+        // The RF proposal can include the instantaneous phase slope of a
+        // fading path. Average short-lag products from the addressed
+        // preamble to estimate the residual over a longer observation.
+        // The even symbols fit the phase. The odd symbols verify it.
+        constexpr std::size_t lag=8,guard=8;
+        std::array<Complex,lag> history{};
+        std::array<Complex,2> sums{};
+        std::array<double,2> normalization{};
+        for(std::size_t k=guard;k+guard<schedule.training_count;++k) {
+            if(k%64==0&&coherent_stop.stop_requested())return 0.;
+            const auto age=static_cast<double>(schedule.training_count+sync_symbols-1-k);
+            const auto value=at(end-age*clock_period)*std::conj(training_word[k]);
+            auto& previous=history[k%lag];
+            if(k>=guard+lag) {
+                const auto product=value*std::conj(previous);
+                sums[k%2]+=product;
+                normalization[k%2]+=std::abs(product);
+            }
+            previous=value;
+        }
+        const auto turn=std::arg(sums[0]);
+        const auto prediction=std::real(sums[1]*std::polar(1.,-turn));
+        if(std::abs(sums[0])<=.55*normalization[0]||prediction<=.55*normalization[1]||
+           prediction<=sums[1].real())return 0.;
+        return turn/lag;
     }
     std::optional<double> propose_local_frame_reanchor(double end,double aperture) const {
         const auto step=.25*clock_period;
@@ -2398,7 +2433,8 @@ struct Receiver::Impl {
             if(!detail::uses_narrow_acoustic_tracking(config)&&
                !detail::uses_fast_radio_qam_tracking(config))return;
             provisional_nonce_pilots=provisional_opening_evidence(best,quality,held.support);
-            const auto refined=refine_local_opening_time(best);
+            const auto refinement=refine_local_opening_time(best);
+            const auto refined=refinement.sample;
             if(refined!=best) {
                 const auto refined_held=check_local_marker(refined,true);
                 // A preamble fit can rescue the sampling phase of a marker
@@ -2413,6 +2449,13 @@ struct Receiver::Impl {
                     // the marker tail and upcoming pilots must corroborate it.
                     provisional_nonce_pilots=provisional_opening_evidence(refined,quality,refined_held.support);
                 }
+                if(!present&&!provisional_nonce_pilots&&quality>.6&&refined_held.verified&&
+                   refinement.both_preamble_halves_verified) {
+                    // A faded opening still needs an independent marker
+                    // word at the corroborated phase. Admit only the fixed
+                    // nonce trial, subject to all forward pilot checks.
+                    provisional_nonce_pilots=NoncePilotEvidence{ProvisionalOpening::single_prefix_with_holdouts};
+                }
                 if(present||provisional_nonce_pilots) {
                     best=refined;
                     held=refined_held;
@@ -2424,6 +2467,10 @@ struct Receiver::Impl {
             // A discrete change in PCM time is independent of the sample rate.
             if(!initial&&!reanchor)clock_period=std::clamp(clock_period+.03*(best-end)/interval_symbols(config,interval_index),
                 sps*.9997,sps*1.0003);
+            if(initial&&tracks_compact_radio_phase()) {
+                frequency=fit_compact_radio_phase(best);
+                state.carrier_error_hz=frequency*config.symbol_rate/(2*pi);
+            }
             previous_channel=held.edge;
         } else previous_channel={};
         marker_present=capacity_interval_present=present;
@@ -2460,9 +2507,10 @@ struct Receiver::Impl {
         constexpr auto count=capacity_pilot_symbols;
         const auto first=next_time-(count-1)*clock_period;
         const auto known_pilot=[&](std::size_t index) {return pilot_word[index];};
-        // Refer each pilot fit to its center. At the slowest wire rate the
-        // time between pilot centers can span more than half a carrier turn.
-        const auto phase_slope=detail::uses_slowest_compact_qam(config)?frequency:0.;
+        // Refer each pilot fit to its center and remove measured residual
+        // rotation before interpolating between non-overlapping pilot words.
+        const auto phase_slope=(detail::uses_slowest_compact_qam(config)||tracks_compact_radio_phase())?
+            frequency:0.;
         auto current=local_channel(first,known_pilot,false,phase_slope);
         double adjustment=0.;
         if(provisional_nonce_pilots&&!current.usable()&&config.extended_single_carrier_nonce&&

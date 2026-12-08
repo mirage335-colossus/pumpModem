@@ -468,7 +468,18 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
     --base-oscillator crystal --shift-oscillator off --noise-dbm-hz off
     --seed 13335610608375933864 --waveform-epoch 10926610347796313421 --text fox --encryption no
     --max-audio-seconds 140 --max-wall-seconds 150)
+  add_test(NAME fast_ssb_compact_residual_carrier COMMAND fast_channel_probe
+    --channel ssb --ssb-expected generous:10 --spread ft8-disturbed --ssb-capture-offset-hz 54
+    --base-oscillator crystal --shift-oscillator off --noise-dbm-hz off
+    --seed 7617919872688268055 --waveform-epoch 11682359840947655044 --text fox --encryption no
+    --max-audio-seconds 130 --max-wall-seconds 150)
+  add_test(NAME fast_ssb_eme_held_preamble COMMAND fast_channel_probe
+    --channel ssb --ssb-expected generous:50 --spread eme-focused --ssb-capture-offset-hz 54
+    --base-oscillator crystal --shift-oscillator off --noise-dbm-hz off
+    --seed 3722052843579985481 --waveform-epoch 14962810351145068614 --text fox --encryption no
+    --max-audio-seconds 200 --max-wall-seconds 150)
   set_tests_properties(fast_ssb_eme_opening_fractional_timing fast_ssb_eme_extended_nonce
+    fast_ssb_compact_residual_carrier fast_ssb_eme_held_preamble
     PROPERTIES LABELS fast TIMEOUT 165)
   add_test(NAME fast_acoustic_bulk_fsk_diffuse_opening COMMAND fast_channel_probe
     --channel acoustic --acoustic-expected generous:20 --spread aurora-best

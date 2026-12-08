@@ -81,6 +81,8 @@ set(_aliases
   "fast_ssb_eme_nonce_after_marker_fade=fast_channel_probe"
   "fast_ssb_eme_opening_fractional_timing=fast_channel_probe"
   "fast_ssb_eme_extended_nonce=fast_channel_probe"
+  "fast_ssb_compact_residual_carrier=fast_channel_probe"
+  "fast_ssb_eme_held_preamble=fast_channel_probe"
   "fast_ssb_diffuse_compact_54=fast_channel_probe"
   "fast_ssb_diffuse_compact_-54=fast_channel_probe"
   "fast_acoustic_bulk_fsk_diffuse_opening=fast_channel_probe"
