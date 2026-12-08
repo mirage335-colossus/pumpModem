@@ -1065,6 +1065,16 @@ struct Controller::Impl {
         if(!device.selected.empty()&&std::ranges::find(device.options,device.selected,&ui::Option::id)==device.options.end())
             device.options.push_back({device.selected,device.selected});
     }
+    bool set_exclusive(bool value) {
+        if(settings.exclusive==value)return false;
+        if(value) {
+            shared_audio_device=f(F::fast_device).selected;
+            set_audio_device("default");
+        } else set_audio_device(std::exchange(shared_audio_device,{}));
+        settings.exclusive=value;
+        f(F::fast_exclusive).checked=value;
+        return true;
+    }
     fast::Settings effective_settings(bool include_simulation) const {
         if(!receiver_ready())throw Error(declaration_error.empty()?"Select receiver channel assumptions":declaration_error);
         const auto assumptions=settings.receiver_assumptions.value_or(fast::ChannelAssumptions{});
@@ -2548,6 +2558,7 @@ void Controller::select(F field,std::string id) {
     const auto& options=p.f(field).options;
     if(std::none_of(options.begin(),options.end(),[&](const auto& option){return option.id==id&&option.enabled;}))return;
     try {
+        bool audio_route_changed=false;
         if(field==F::fast_simulation) {
             if(id==p.f(field).selected)return;
             const bool was_live=p.live_audio_mode();
@@ -2595,7 +2606,10 @@ void Controller::select(F field,std::string id) {
         }
         if(field==F::fast_profile) {
             if(id==p.f(field).selected)return;
-            p.set_profile(fast::parse_channel(id));
+            const auto channel=fast::parse_channel(id);
+            p.set_profile(channel);
+            if(!p.selecting_suite_case&&channel==fast::Channel::wire&&audio::exclusive_supported())
+                audio_route_changed=p.set_exclusive(true);
         }
         else if(field==F::fast_expected_snr) {
             if(id=="manual") {
@@ -2752,7 +2766,7 @@ void Controller::select(F field,std::string id) {
         // as for an invalid oscillator or spread edit. Device/key changes
         // continue to invalidate the previous capture ownership normally.
         if(field!=F::fast_source&&field!=F::fast_mono&&field!=F::fast_qr_brightness&&
-           (!waveform_edit||p.receiver_ready()))p.settings_changed();
+           (audio_route_changed||!waveform_edit||p.receiver_ready()))p.settings_changed();
         ++p.revision;p.refresh();
     }catch(const std::exception& e) {
         report_error(e.what());
@@ -2769,12 +2783,7 @@ void Controller::toggle(F field,bool value) {
     if(field==F::fast_suite_noise&&p.f(field).enabled&&p.f(field).checked!=value) {
         p.f(field).checked=value;++p.revision;p.refresh();return;
     }
-    if(field==F::fast_exclusive&&p.f(field).enabled&&p.f(field).checked!=value) {
-        if(value) {
-            p.shared_audio_device=p.f(F::fast_device).selected;
-            p.set_audio_device("default");
-        } else p.set_audio_device(std::exchange(p.shared_audio_device,{}));
-        p.settings.exclusive=value;p.f(field).checked=value;
+    if(field==F::fast_exclusive&&p.f(field).enabled&&p.set_exclusive(value)) {
         p.settings_changed();++p.revision;p.refresh();return;
     }
     if(field==F::fast_encryption)select(field,value?"private":"amateur_zeros");

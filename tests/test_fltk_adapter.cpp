@@ -889,6 +889,13 @@ void fast_mode_visibility() {
             const bool fm=channel_id=="fm";
             const bool ssb=channel_id=="ssb";
             const bool wire=channel_id=="wire";
+            if(wire) {
+                const bool supported=app.application.field(ui::Field::fast_exclusive).enabled;
+                auto* exclusive=dynamic_cast<NativeCheckbox*>(find_label(*window,"Exclusive",true));
+                require(app.application.field(ui::Field::fast_exclusive).checked==supported&&
+                        exclusive&&static_cast<bool>(exclusive->value())==supported,
+                    "Selecting Fast Audio cable did not check the native Exclusive control when supported");
+            }
             require(app.application.field(ui::Field::fast_sim_spread).selected==
                     (acoustic?"acoustic-worst":wire?"none":"hf-best"),
                 "FLTK did not select the channel's default spread");
@@ -1102,6 +1109,7 @@ void fast_mode_visibility() {
         require(app.application.page()==ui::Page::console&&console_tab->visible_r()&&
                 !modem_tab->visible_r()&&!simulation_tab->visible_r(),
             "FLTK did not restore Console and hide both developer tabs after each viewport pass");
+        app.application.toggle(ui::Field::fast_exclusive,false);refresh();
         selector->picked(selector->menu()+1);refresh();
         require(app.application.field(ui::Field::fast_mode).selected=="robust"&&selector->visible_r()&&selector->active_r()&&
             !choose->visible_r()&&!text->visible_r()&&regular->visible_r()&&app.application.field(ui::Field::binary).text=="001",

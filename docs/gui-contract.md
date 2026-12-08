@@ -102,6 +102,10 @@ channel declarations are kept when switching profiles during a session.
 The channel opens on Tested if those declarations or a retained OFDM setting
 rule out the usual Generous default.
 
+Selecting Audio cable enables **Exclusive** on supported audio backends and
+routes audio through **System default**. Turning **Exclusive** off restores the
+previous shared audio device.
+
 **Search margin** appears in Developer mode. **Shift frequency** also
 appears with either IC-7100 channel. Audio cable hides **Doppler / delay**.
 
@@ -138,9 +142,8 @@ which content the log can include. Live audio records transmission results.
 Simulation and live loopback record reception results, public waveform epoch,
 channel seed, acquisition and physical completion, and decoder counts. Live
 loopback also records sample counts and peak receiver backlog. Replaying the
-same physical test requires its captured PCM. Each suite uses the
-selected source and audio device. Changing a channel profile does not switch
-the physical audio connection.
+same physical test requires its captured PCM. Each suite uses the selected
+source and audio device across all its cases.
 
 The **OFDM** choice in Modem details offers **Auto** and **Force Disable**.
 The constellation dropdown lists the FSK tone count, tone spacing and symbol

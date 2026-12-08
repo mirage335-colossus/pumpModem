@@ -164,6 +164,13 @@
                     application.toggle(ui::Field::developer_mode,true);application.select_page(ui::Page::fast_modem);settle();
                     for(const auto* channel:{"wire","acoustic","ssb","fm","acoustic-short"}) {
                         application.select(ui::Field::fast_profile,channel);settle();
+                        if(std::string_view(channel)=="wire") {
+                            const bool supported=application.field(ui::Field::fast_exclusive).enabled;
+                            auto* exclusive=by_field(ui::Field::fast_exclusive).toggle;
+                            require(application.field(ui::Field::fast_exclusive).checked==supported&&
+                                    exclusive&&exclusive->value.get()==supported,
+                                "Selecting Rev Fast Audio cable did not check native Exclusive when supported");
+                        }
                         auto& ofdm_binding=by_field(ui::Field::fast_ofdm);
                         auto* ofdm=ofdm_binding.choice;
                         const auto verify_ofdm=[&] {
@@ -289,6 +296,7 @@
                         tabs.at(ui::Page::fast_modem)->resolved.hidden&&
                         tabs.at(ui::Page::fast_simulation)->resolved.hidden,
                         "Rev Fast did not restore Console and hide both developer tabs after each viewport pass");
+                    application.toggle(ui::Field::fast_exclusive,false);settle();
                 }
                 for(auto& b:bindings) {
                     if(b.control.scope==ui::ScreenScope::fast) {

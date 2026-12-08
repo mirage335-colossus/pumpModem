@@ -333,12 +333,14 @@ void audio_reconfiguration() {
         check(fixture::last_device=="second"&&fixture::last_options.transmit_gain==.001&&!fixture::last_options.exclusive,
               "Fast device restart lost the selected device or volume");}
     if(audio::exclusive_supported()) {
-        ++opens;controller.toggle(F::fast_exclusive,true);
-        wait([&] {return fixture::capture_opens==opens+1&&fixture::capture_active==1;},"Fast exclusive override did not restart reception");
+        ++opens;controller.select(F::fast_profile,"wire");
+        wait([&] {return fixture::capture_opens==opens+1&&fixture::capture_active==1;},
+            "Selecting Fast Audio cable did not restart reception in Exclusive mode");
         {
             std::lock_guard lock(fixture::mutex);
-            check(fixture::last_device=="default"&&fixture::last_options.exclusive,
-                "Fast Exclusive did not reopen capture on System default");
+            check(fixture::last_device=="default"&&fixture::last_options.exclusive&&
+                  fixture::last_options.request_capture_gain,
+                "Fast Audio cable did not reopen capture on System default with Exclusive access");
         }
         controller.select(F::fast_device,"first");
         ++opens;controller.toggle(F::fast_exclusive,false);
