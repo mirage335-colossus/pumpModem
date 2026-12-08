@@ -253,20 +253,38 @@ void overlay_focus_policy() {
     require(app.field(c.field).text=="basex","replaced overlay lost original desktop focus or caret");app.close();
 }
 void popup_live_options() {
-    Application app({});app.toggle(ui::Field::developer_mode,true);
-    app.select(ui::Field::fast_sim_spread,"none");
-    app.select(ui::Field::fast_expected_snr,"22");
-    auto choice=declaration(ui::Field::fast_coding);choice.placement={20,40,0,0,300,30};
-    app.select(choice.field,"two-thirds");
-    require(app.field(choice.field).selected=="two-thirds","popup fixture could not select its starting rate");
+    using F=ui::Field;
+    Application app({.simulation_only=true});
+    app.select(F::fast_mode,"fast");app.toggle(F::developer_mode,true);
+    app.select(F::fast_profile,"wire");
+    app.select(F::fast_expected_snr,"70");
+    app.select(F::fast_constellation,"256");
+    auto choice=declaration(F::fast_coding);choice.placement={20,40,0,0,300,30};
+    app.select(choice.field,"five-sixths");
+    const auto& coding=app.field(choice.field);
+    require(coding.enabled&&coding.selected=="five-sixths","popup fixture could not select its starting rate");
     ui::OverlayDefinition overlay;overlay.controls={choice};app.show_overlay(overlay);
-    framebuffer::Session session(app,false);session.resize({1200,1048,{6,18}});session.tick();click(session,24,44);
-    key(session,surface::Key::down); // three-quarters, initially index one
-    app.select(ui::Field::fast_profile,"wire");
-    app.select(ui::Field::fast_expected_snr,"62");session.tick();
-    require(std::any_of(session.scene().primitives.begin(),session.scene().primitives.end(),[](const auto& p){return p.text=="LDPC 2/3";}),"open pixel popup did not refresh options");
+    framebuffer::Session session(app,false);session.resize({1200,1048,{6,18}});session.tick();
+    const auto renders=[&](std::string_view label) {
+        return std::any_of(session.scene().primitives.begin(),session.scene().primitives.end(),[&](const auto& p){return p.text==label;});
+    };
+    click(session,24,44);
+    require(renders("LDPC 8/9")&&!renders("LDPC 6/7"),"popup fixture did not open with the starting options");
+    key(session,surface::Key::down); // Highlight 8/9. The update inserts 6/7 before it.
+    app.select(F::fast_constellation,"4096");session.tick();
+    require(coding.enabled&&coding.selected=="five-sixths"&&renders("LDPC 6/7"),
+            "open pixel popup did not refresh options");
     key(session,surface::Key::enter);
-    require(app.field(choice.field).selected=="three-quarters","popup refresh lost selected option identity");app.close();
+    require(coding.selected=="eight-ninths","popup refresh lost highlighted option identity");
+
+    click(session,24,44);
+    require(renders("LDPC 9/10"),"popup fixture could not reopen the coding choices");
+    app.select(F::fast_expected_snr,"generous:50");session.tick();
+    require(!coding.enabled&&!renders("LDPC 9/10"),"pixel popup stayed open after coding was locked");
+    const auto fixed_rate=coding.selected;
+    key(session,surface::Key::enter);
+    require(coding.selected==fixed_rate,"closed pixel popup accepted stale input");
+    app.close();
 }
 void overlay_keyboard_scope() {
     Application app({});app.select(ui::Field::fast_mode,"robust");
