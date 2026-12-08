@@ -35,7 +35,7 @@ enum class Slot {
     fast_profile, fast_expected_snr, fast_symbol_rate, fast_constellation, fast_coding, fast_fec, fast_depth, fast_device, fast_mono, fast_encryption,
     fast_pure_ciphertext, fast_line_code, fast_differential, fast_timing_marker, fast_terminator_marker, fast_preamble_marker,
     fast_key, fast_open_key, fast_generate_key, fast_text, fast_file, fast_epoch, fast_mark_tape, fast_source_action,
-    fast_transmit, fast_cancel, fast_save, fast_progress, fast_rate, fast_tracking,
+    fast_transmit, fast_cancel, fast_transmit_noise, fast_save, fast_progress, fast_rate, fast_tracking,
     fast_correction, fast_auth, fast_detail, fast_ofdm, fast_history, fast_status, fast_volume, fast_exclusive,
     fast_waveform, fast_waterfall, fast_constellation_plot, fast_airtime, fast_diagnostics, fast_snr, fast_files, fast_copy_signal, fast_paste_signal, fast_qr, fast_qr_brightness,
     fast_baseband_oscillator, fast_shift_oscillator, fast_spread, fast_selective, fast_margin, fast_shift_hz,
@@ -108,9 +108,10 @@ struct DesktopLayout {
         out[Slot::fast_qr]={width-margin-fast_qr_size,123,fast_qr_size,fast_qr_size};
         out[Slot::fast_source_action]={margin,compact_source_y,124,action_height};
         out[Slot::fast_transmit]={margin+134,compact_source_y,144,action_height};
-        out[Slot::fast_cancel]={margin+288,compact_source_y,144,action_height};
-        out[Slot::fast_epoch]={margin+446,compact_source_y+9,192,24};
-        out[Slot::fast_mark_tape]={margin+648,compact_source_y+9,112,24};
+        out[Slot::fast_cancel]={margin+288,compact_source_y,136,action_height};
+        out[Slot::fast_transmit_noise]={margin+432,compact_source_y,206,action_height};
+        out[Slot::fast_epoch]={margin+648,compact_source_y+9,192,24};
+        out[Slot::fast_mark_tape]={margin+850,compact_source_y+9,112,24};
         // Keep the whole security row clear of the received-list headings.
         constexpr int fast_security_width=274,fast_key_action_width=140,fast_key_gap=12;
         const int fast_key_x=margin+fast_security_width+fast_key_gap;

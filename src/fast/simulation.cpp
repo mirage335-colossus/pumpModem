@@ -485,11 +485,13 @@ std::uint64_t simulation_source_data_end_sample(const Profile& profile,std::size
 struct SimulationChannel::Impl {
     Source source;
     SimulationReport report;
-    const std::optional<std::uint64_t> source_data_end;
+    std::optional<std::uint64_t> source_data_end;
     const std::uint32_t sample_rate;
     std::optional<long double> converter_data_end_seconds;
     std::optional<std::uint64_t> converted_data_end;
     std::optional<std::uint64_t> earliest_data_end;
+    long double source_clock_correction=0.;
+    long double resampling_support_seconds=0.;
     std::array<std::complex<float>, chunk_samples> analytic{};
     std::array<float, chunk_samples> in_real{}, in_imag{}, out_real{}, out_imag{};
     std::optional<audio::Resampler> real_resampler, imag_resampler;
@@ -590,6 +592,8 @@ struct SimulationChannel::Impl {
         const auto resampling_band=detail::wire_resampling_band(profile);
         const auto resampling_support=clock!=0?
             audio::Resampler::source_support_seconds(sample_rate,sample_rate,true,resampling_band):0.;
+        source_clock_correction=clock*1.e-6L;
+        resampling_support_seconds=resampling_support;
         if (clock != 0) {
             real_resampler.emplace(sample_rate, sample_rate, true, resampling_band);
             imag_resampler.emplace(sample_rate, sample_rate, true, resampling_band);
@@ -597,19 +601,10 @@ struct SimulationChannel::Impl {
             imag_resampler->initialize_timing(0, clock * 1e-6);
             resampler_padding = static_cast<std::size_t>(
                 std::ceil(real_resampler->source_lookahead_seconds() * sample_rate));
-            if(source_data_end)
-                converter_data_end_seconds=static_cast<long double>(*source_data_end)/sample_rate+
-                    resampling_support;
         } else {
             converted_data_end=source_data_end;
         }
-        if(source_data_end) {
-            const auto halo=resampling_support*sample_rate;
-            const auto earliest=std::floor(std::max(0.L,
-                (static_cast<long double>(*source_data_end)-halo)/(1+clock*1e-6L)));
-            if(earliest<static_cast<long double>(std::numeric_limits<std::uint64_t>::max()))
-                earliest_data_end=static_cast<std::uint64_t>(earliest);
-        }
+        if(source_data_end)configure_source_data_end(*source_data_end);
 
         const double shift_ppm = relative_shift_ppm(assumptions);
         if (settings.shift_hz != 0) {
@@ -692,6 +687,22 @@ struct SimulationChannel::Impl {
         if(room_filter)tail_remaining+=room_filter->tail_samples();
         report.propagation_tail_samples = tail_remaining;
         quiet_remaining = end_silence_samples(profile);
+    }
+
+    void configure_source_data_end(std::uint64_t endpoint) {
+        source_data_end=endpoint;
+        converter_data_end_seconds.reset();
+        converted_data_end.reset();
+        earliest_data_end.reset();
+        if(source_clock_correction!=0.) {
+            converter_data_end_seconds=static_cast<long double>(endpoint)/sample_rate+
+                resampling_support_seconds;
+        } else converted_data_end=endpoint;
+        const auto halo=resampling_support_seconds*sample_rate;
+        const auto earliest=std::floor(std::max(0.L,
+            (static_cast<long double>(endpoint)-halo)/(1+source_clock_correction)));
+        if(earliest<static_cast<long double>(std::numeric_limits<std::uint64_t>::max()))
+            earliest_data_end=static_cast<std::uint64_t>(earliest);
     }
 
     void load_source() {
@@ -885,8 +896,33 @@ SimulationChannel::~SimulationChannel() = default;
 SimulationChannel::SimulationChannel(SimulationChannel&&) noexcept = default;
 SimulationChannel& SimulationChannel::operator=(SimulationChannel&&) noexcept = default;
 std::size_t SimulationChannel::read(std::span<float> output) { return impl_->read(output); }
+void SimulationChannel::set_source_data_end(std::uint64_t endpoint) {
+    if(!endpoint)throw Error("Fast simulation DATA endpoint requires a nonempty waveform");
+    if(impl_->source_data_end)throw Error("Fast simulation DATA endpoint is already configured");
+    impl_->configure_source_data_end(endpoint);
+    if(!impl_->earliest_data_end) {
+        impl_->source_data_end.reset();
+        impl_->converter_data_end_seconds.reset();
+        impl_->converted_data_end.reset();
+        throw Error("Fast simulation DATA endpoint exceeds the sample counter range");
+    }
+}
 void SimulationChannel::reserve_quiet_observation(std::uint64_t samples) {
     impl_->quiet_remaining=std::max(impl_->quiet_remaining,samples);
+}
+std::uint64_t SimulationChannel::completed_source_samples() const noexcept {
+    const auto& channel=*impl_;
+    const auto& report=channel.report;
+    if(report.output_samples<=report.propagation_tail_samples)return 0;
+    const auto converted=report.output_samples-report.propagation_tail_samples;
+    if(!channel.real_resampler)return std::min(converted,report.source_samples);
+    // Invert the fixed clock conversion and allow for the converter's full
+    // support and rounding at the boundary.
+    const auto source=converted*(1+channel.source_clock_correction)-
+        std::ceil(channel.resampling_support_seconds*channel.sample_rate)-1;
+    if(source<=0)return 0;
+    if(source>=report.source_samples)return report.source_samples;
+    return static_cast<std::uint64_t>(source);
 }
 const SimulationReport& SimulationChannel::report() const { return impl_->report; }
 std::size_t SimulationChannel::workspace_bytes() const { return impl_->workspace_bytes(); }

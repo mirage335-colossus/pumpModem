@@ -79,6 +79,11 @@ struct Snapshot {
     // Latched for this transfer even if the latest receiver frame lost lock.
     bool receiver_acquired=false;
     bool encrypted=false,authenticated=false,simulated=false;
+    // Local generated transmission state. Ordinary receivers never set these flags.
+    bool noise=false,finishing_noise=false,force_stopping_noise=false;
+    // Encoded source bits submitted for playback, estimated inside a block.
+    std::uint64_t noise_transmitted_bits=0;
+    bool noise_first_block_complete=false;
     bool loopback_test=false;
     std::string loopback_stage;
     double loopback_audio_limit_seconds=0,loopback_wall_limit_seconds=0;
@@ -103,6 +108,7 @@ struct Snapshot {
     // Supplementary receive evidence captured at the failed bootstrap.
     std::string timing_diagnostic;
     std::shared_ptr<const ReceivedFile> file;
+    std::shared_ptr<const ReceivedFile> sent_file;
     std::shared_ptr<const Diagnostics> diagnostics;
     std::optional<SimulationReport> simulation;
     // These record this session, including the last observed gain before the
@@ -128,6 +134,7 @@ public:
     void transmit(const std::filesystem::path& source);
     // Exact UTF-8 bytes use the same source stream as files, with no type header.
     void transmit_text(const std::string& text);
+    void transmit_noise();
     void listen();
     // Tests the selected source on the configured device in both directions.
     // Selected waveform impairments are applied before playback; physical
@@ -138,7 +145,10 @@ public:
         std::optional<LoopbackBudget> budget={});
     void test_loopback_file(const SimulationSettings& channel,const std::filesystem::path& source,
         std::optional<LoopbackBudget> budget={});
+    void test_loopback_noise(const SimulationSettings& channel);
+    // Noise ends at source EOF and drains its terminal. Other transfers abort.
     void cancel();
+    void force_stop_noise();
     Snapshot poll() const;
     void save(const std::filesystem::path& destination) const;
     // Release the session's completed file handle; history may own other copies.

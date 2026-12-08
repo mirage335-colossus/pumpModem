@@ -9,6 +9,10 @@ namespace datapump::fast {
 // the raw Fast coding API. Reader calls and scratch stay locally bounded.
 SourceReader xz_source(SourceReader,std::uint64_t source_quota=256ULL*1024*1024,
                        std::stop_token={});
+// Incrementally encodes bounded source chunks as one standard XZ stream.
+// Unlike xz_source, this reader has no total source quota and sync-flushes
+// after each chunk so callers can transmit an indefinite source live.
+SourceReader live_xz_source(SourceReader,std::size_t chunk_bytes,std::stop_token={});
 struct PreparedXzSource {
     Bytes encoded;
     std::uint64_t source_bytes=0;
@@ -30,6 +34,9 @@ Bytes decode_xz(std::span<const std::uint8_t>,std::uint64_t output_quota);
 // Bound for this pinned streaming encoder (one block, no intermediate flush),
 // for a source whose compressed content is not yet known.
 std::uint64_t xz_size_bound(std::uint64_t source_bytes);
+// Conservative encoded-size bound for live_xz_source, including per-chunk
+// synchronization flush overhead. Short reads are coalesced into chunks.
+std::uint64_t live_xz_size_bound(std::uint64_t source_bytes,std::size_t chunk_bytes);
 // Streams a local compression prepass without retaining the complete source.
 // The returned airtime includes actual XZ bytes and physical end silence;
 // source_bps counts original source bytes, not XZ bytes.

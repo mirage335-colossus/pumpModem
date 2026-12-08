@@ -68,6 +68,9 @@ constexpr std::size_t suite_result_room=8192;
 constexpr std::size_t suite_finish_room=512;
 constexpr std::size_t simulation_case_result_room=2*suite_result_room;
 constexpr std::array suite_scopes{C::fast_suite_spreads,C::fast_suite_expected,C::fast_suite_channels};
+constexpr bool transmit_command(C command) {
+    return command==C::fast_transmit||command==C::fast_transmit_noise;
+}
 constexpr std::string_view generous_baseline="generous-baseline";
 constexpr auto cable_apsk_id="cable-apsk24";
 std::string configured_cable_apsk_id(const fast::Profile& p) {
@@ -344,11 +347,18 @@ struct Controller::Impl {
     std::string qr_text,qr_error,qr_brightness;
     std::uint64_t qr_revision=1;
     fast::Profile receiving_profile;
-    struct HistoryEntry {std::string id;fast::Snapshot snapshot;};
+    struct HistoryEntry {
+        std::string id;
+        fast::Snapshot snapshot;
+        std::shared_ptr<const fast::ReceivedFile> sent_file;
+        const auto& file() const {return sent_file?sent_file:snapshot.file;}
+    };
     std::vector<HistoryEntry> history;
     std::string current_history;
     bool selected=false,current_transmitting=false;
     bool developer_mode=false,shellcode_mode=false,received_draft=false;
+    std::uint64_t displayed_noise_transmitted_bits=0;
+    std::chrono::steady_clock::time_point next_noise_label_refresh{};
     std::chrono::steady_clock::time_point retry_after{};
     std::string estimate_key;
     std::optional<fast::TransmitEstimate> source_estimate;
@@ -388,7 +398,7 @@ struct Controller::Impl {
     bool tape_time_valid=true,show_transmit_tape_time=false;
     C pending_start=C::none;
     std::chrono::steady_clock::time_point acquire_deadline;
-    struct Loaded {std::vector<KeyEntry> keys;std::optional<fast::AmateurKey> signing_key;std::filesystem::path path;std::string error,warning;bool saved=false,generated=false,created=false,amateur=false;std::uint64_t completion_id=0;};
+    struct Loaded {std::vector<KeyEntry> keys;std::optional<fast::AmateurKey> signing_key;std::filesystem::path path;std::string error,warning;bool saved=false,saved_sent=false,generated=false,created=false,amateur=false;std::uint64_t completion_id=0;};
     std::optional<Loaded> pending_generated;
     execution::Task worker;
     std::optional<Loaded> loaded;
@@ -397,6 +407,7 @@ struct Controller::Impl {
         C command;
         std::shared_ptr<const fast::ReceivedFile> file;
         std::string security_mode;
+        bool sent_file=false;
         bool revoked=false;
     };
     std::map<std::uint64_t,Pending> pending;
@@ -882,8 +893,10 @@ struct Controller::Impl {
         // The worker can release audio between UI polls. Keep controls locked
         // until the cancelled loopback's terminal result has been observed.
         return !closing&&(!suite||selecting_suite_case)&&!key_loading&&!loopback_preflighting&&
-            !stopping_loopback&&pending_start!=C::fast_transmit&&!session.poll().transmitting;
+            !stopping_loopback&&!transmit_command(pending_start)&&!session.poll().transmitting;
     }
+    bool active_noise() const {return snapshot.active&&snapshot.transmitting&&snapshot.noise;}
+    bool noise_requested() const {return pending_start==C::fast_transmit_noise||active_noise();}
     bool live_audio_mode() const {return f(F::fast_simulation).selected!="simulation";}
     bool receiver_ready() const {return declaration_error.empty()&&settings.receiver_assumptions.has_value();}
     bool key_ready() const {
@@ -891,21 +904,27 @@ struct Controller::Impl {
         if(f(F::fast_encryption).selected=="amateur_auth")return settings.amateur_key.has_value();
         return true;
     }
-    bool source_ready() const {
+    bool signing_ready() const {
         return key_ready()&&(f(F::fast_encryption).selected!="amateur_auth"||
-            (settings.amateur_key&&settings.amateur_key->can_sign()))&&
-            !f(f(F::fast_source).selected=="text"?F::fast_text:F::fast_file).text.empty();
+            (settings.amateur_key&&settings.amateur_key->can_sign()));
+    }
+    bool attachment_permitted() const {
+        return f(F::fast_encryption).selected!="amateur_zeros"||
+            (shellcode_mode&&fast::public_audio_transfer_profile(settings.profile.channel));
+    }
+    bool source_ready() const {
+        return signing_ready()&&!f(f(F::fast_source).selected=="text"?F::fast_text:F::fast_file).text.empty();
     }
     std::uint64_t attachment_encoded_upper_bound() const {
         if(!file_size||*file_size>settings.quota_bytes)throw Error("Fast source size is unavailable or exceeds its quota");
         const auto prefix=fast::attachment::prefix(fast::attachment::filename_from_path(path_from_text(f(F::fast_file).text)));
         return fast::xz_size_bound(*file_size+prefix.size());
     }
-    std::shared_ptr<const fast::ReceivedFile> selected_file() const {
+    const HistoryEntry* selected_file_entry() const {
         const auto id=!f(F::fast_files).selected.empty()?f(F::fast_files).selected:f(F::fast_history).selected;
-        const auto found=std::find_if(history.begin(),history.end(),[&](const auto& entry){return entry.id==id;});
-        if(found==history.end()||!found->snapshot.file||!found->snapshot.file->is_attachment())return nullptr;
-        return found->snapshot.file;
+        const auto found=std::ranges::find(history,id,&HistoryEntry::id);
+        if(found==history.end()||!found->file()||!found->file()->is_attachment())return nullptr;
+        return &*found;
     }
     std::shared_ptr<const fast::ReceivedFile> selected_signal() const {
         const auto found=std::find_if(history.begin(),history.end(),[&](const auto& entry){return entry.id==f(F::fast_history).selected;});
@@ -918,12 +937,16 @@ struct Controller::Impl {
         case C::fast_cancel: {
             const auto current=session.poll();
             if(suite)return !suite->cancelled;
-            return pending_start==C::fast_transmit||(current.active&&current.transmitting&&!stopping_loopback);
+            return transmit_command(pending_start)||
+                (current.active&&current.transmitting&&!stopping_loopback&&!current.force_stopping_noise);
         }
+        case C::fast_transmit_noise:
+            if(noise_requested())return (!active_noise()||!snapshot.finishing_noise)&&enabled(C::fast_cancel);
+            return edit&&live_audio_mode()&&signing_ready()&&receiver_ready()&&simulation_validation_error.empty();
         case C::fast_suite_spreads:case C::fast_suite_expected:case C::fast_suite_channels:
             return edit&&selected&&pending.empty()&&source_ready();
         case C::fast_save: {
-            const auto file=selected_file();return !suite&&file&&file->save_allowed(shellcode_mode)&&!key_loading;
+            const auto entry=selected_file_entry();return !suite&&entry&&entry->file()->save_allowed(shellcode_mode)&&!key_loading;
         }
         case C::fast_copy_signal:case C::fast_paste_signal: {
             const auto file=selected_signal();return file&&file->clipboard_allowed(command==C::fast_copy_signal&&shellcode_mode)&&
@@ -933,8 +956,7 @@ struct Controller::Impl {
         case C::fast_toggle_qr_expanded:return true;
         case C::fast_source_action:case C::fast_use_text:case C::fast_choose_file:return edit;
         case C::fast_transmit:return edit&&source_ready()&&receiver_ready()&&simulation_validation_error.empty()&&
-            (f(F::fast_source).selected=="text"||f(F::fast_encryption).selected!="amateur_zeros"||
-                (shellcode_mode&&fast::public_audio_transfer_profile(settings.profile.channel)));
+            (f(F::fast_source).selected=="text"||attachment_permitted());
         case C::fast_listen:return !suite&&live_audio_mode()&&edit&&key_ready()&&receiver_ready()&&tape_time_valid&&
             pending_start==C::none&&!session.active();
         case C::fast_open_key:case C::fast_generate_key:return edit&&f(F::fast_encryption).selected!="amateur_zeros";
@@ -974,16 +996,33 @@ struct Controller::Impl {
         auto& signals=f(F::fast_history);auto& files=f(F::fast_files);
         signals.records.clear();files.records.clear();
         for(const auto& entry:history) {
+            if(const auto& file=entry.file();file&&file->is_attachment()) {
+                auto label=received_text(file->filename())+" · "+std::to_string(file->size())+" bytes";
+                if(entry.sent_file)label="Sent · "+label;
+                files.records.push_back({entry.id,{{std::move(label),5,1,-8,26,12}},true,true});
+            }
+            if(entry.sent_file)continue;
             const auto& capture=entry.snapshot;
             auto label=signal_label(capture);
-            if(capture.file&&capture.file->is_attachment()) {
-                const auto filename=received_text(capture.file->filename());
-                files.records.push_back({entry.id,{{filename+" · "+std::to_string(capture.file->size())+" bytes",5,1,-8,26,12}},true,true});
-            }
             signals.records.push_back({entry.id,{{std::move(label),5,1,-8,ui::fast_signal_row_height-2,12,
                 ui::TextTone::normal,false,true}},true,
                 capture.file&&!capture.file->is_attachment()&&capture.file->size()<=fast::text_byte_limit});
         }
+    }
+    void trim_history() {
+        std::map<const fast::ReceivedFile*,std::size_t> references;
+        std::uint64_t retained=0;
+        for(const auto& entry:history) {
+            if(const auto& file=entry.file();file&&references[file.get()]++==0)retained+=file->size();
+        }
+        while(history.size()>64||retained>settings.quota_bytes) {
+            if(const auto& file=history.front().file();file&&--references.at(file.get())==0)retained-=file->size();
+            const auto& id=history.front().id;
+            if(f(F::fast_files).selected==id)f(F::fast_files).selected.clear();
+            if(f(F::fast_history).selected==id)f(F::fast_history).selected.clear();
+            history.erase(history.begin());
+        }
+        refresh_history();
     }
     void record_snapshot(const fast::Snapshot& capture,std::string& row_id,bool local_transmit) {
         if(capture.loopback_test) {
@@ -1001,12 +1040,13 @@ struct Controller::Impl {
             (capture.diagnostics&&capture.diagnostics->acquired);
         if(row_id.empty()&&!observed&&!capture.file)return;
         if(row_id.empty()) {
-            row_id=std::to_string(++history_id);history.push_back({row_id,{}});
+            row_id=std::to_string(++history_id);history.push_back({row_id,{},{}});
             f(F::fast_history).selected=row_id;
         }
         const auto found=std::ranges::find(history,row_id,&HistoryEntry::id);
         if(found==history.end())return;
         found->snapshot=capture;
+        found->snapshot.sent_file.reset();
         if(capture.loopback_test&&!capture.complete) {
             found->snapshot.file.reset();
             f(F::fast_files).selected.clear();
@@ -1015,18 +1055,11 @@ struct Controller::Impl {
             if(capture.file->is_attachment())f(F::fast_files).selected=row_id;
             f(F::fast_history).selected=row_id;
         }
-        std::uint64_t retained=0;for(const auto& entry:history)if(entry.snapshot.file)retained+=entry.snapshot.file->size();
-        while(history.size()>64||retained>settings.quota_bytes) {
-            if(history.front().snapshot.file)retained-=history.front().snapshot.file->size();
-            const auto id=history.front().id;
-            if(f(F::fast_files).selected==id)f(F::fast_files).selected.clear();
-            if(f(F::fast_history).selected==id)f(F::fast_history).selected.clear();
-            history.erase(history.begin());
-        }
-        refresh_history();
+        trim_history();
     }
     void observe_snapshot(const fast::Snapshot& next) {
         if(plots.update(next.diagnostics,next.active))++revision;
+        update_noise_label(next);
         if(next.revision==snapshot.revision)return;
         if(show_transmit_tape_time&&next.waveform_epoch) {
             const auto displayed=format_tape_time(*next.waveform_epoch);
@@ -1047,8 +1080,37 @@ struct Controller::Impl {
         }
         if(!next.loopback_test&&!next.active&&!next.error.empty())
             retry_after=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+        const bool sent=!next.active&&!next.cancelled&&next.sent_file&&
+            (snapshot.active||next.sent_file!=snapshot.sent_file);
         snapshot=next;
-        record_snapshot(snapshot,current_history,current_transmitting);++revision;
+        record_snapshot(snapshot,current_history,current_transmitting);
+        if(sent) {
+            auto id=std::to_string(++history_id);
+            f(F::fast_files).selected=id;
+            history.push_back({std::move(id),{},next.sent_file});
+            trim_history();
+        }
+        ++revision;
+    }
+    void update_noise_label(const fast::Snapshot& next) {
+        const bool active=next.active&&next.transmitting&&next.noise;
+        if(!active) {
+            if(displayed_noise_transmitted_bits) {
+                displayed_noise_transmitted_bits=0;
+                ++revision;
+            }
+            next_noise_label_refresh={};
+            return;
+        }
+        const auto now=std::chrono::steady_clock::now();
+        const bool phase_changed=next.noise_first_block_complete!=snapshot.noise_first_block_complete||
+            next.finishing_noise!=snapshot.finishing_noise;
+        if(phase_changed||now>=next_noise_label_refresh) {
+            const auto changed=displayed_noise_transmitted_bits!=next.noise_transmitted_bits;
+            displayed_noise_transmitted_bits=next.noise_transmitted_bits;
+            next_noise_label_refresh=now+std::chrono::milliseconds(500);
+            if(changed)++revision;
+        }
     }
     std::optional<double> suite_noise_snr() const {
         if((!suite&&!suite_preview)||!f(F::fast_suite_noise).checked||f(F::fast_simulation).selected=="live"||
@@ -1095,7 +1157,7 @@ struct Controller::Impl {
         if(f(F::fast_encryption).selected!="amateur_auth")effective.amateur_key.reset();
         return effective;
     }
-    PendingLoopback loopback_request() const {
+    PendingLoopback loopback_request(bool noise=false) const {
         if(!simulation_validation_error.empty())throw Error(simulation_validation_error);
         auto effective=effective_settings(false);
         auto effects=simulation_settings;
@@ -1106,6 +1168,7 @@ struct Controller::Impl {
            fast::requires_extended_training(declared_assumptions))
             effective.profile.extended_training=true;
         fast::validate(effective.profile,effects,fast::ChannelPurpose::live_playback);
+        if(noise)return {std::move(effective),std::move(effects)};
         const bool text_source=f(F::fast_source).selected=="text";
         const auto& source=f(text_source?F::fast_text:F::fast_file).text;
         if(source.empty())throw Error("Loopback test requires nonempty Console text or a selected file");
@@ -1373,14 +1436,14 @@ struct Controller::Impl {
             else {pending_start=C::none;pending_monitor_settings.reset();}
         }
         const auto active=session.poll();
-        if(active.active&&active.listening&&!active.transmitting&&pending_start!=C::fast_transmit) {
+        if(active.active&&active.listening&&!active.transmitting&&!transmit_command(pending_start)) {
             if(monitor)pending_monitor_settings=effective_settings(false);
             session.cancel();pending_start=monitor?C::fast_listen:C::none;
             acquire_deadline=std::chrono::steady_clock::now()+std::chrono::seconds(2);
         }
     }
     bool loopback_start() const {
-        return pending_start==C::fast_transmit&&(pending_loopback.has_value()||loopback_preflighting);
+        return transmit_command(pending_start)&&(pending_loopback.has_value()||loopback_preflighting);
     }
     void discard_pending_start() {
         if(loopback_preflighting) {
@@ -1391,7 +1454,7 @@ struct Controller::Impl {
         pending_monitor_settings.reset();
     }
     void cancel_pending_start() {
-        if(pending_start==C::fast_transmit) {
+        if(transmit_command(pending_start)) {
             status_message=loopback_start()?"Loopback test cancelled before audio was acquired.":"Cancelled before audio was acquired.";
             if(loopback_start()) {
                 last_loopback_status=status_message;
@@ -1401,7 +1464,7 @@ struct Controller::Impl {
         discard_pending_start();
     }
     void fail_start(C command,std::string error) {
-        if(command==C::fast_transmit&&f(F::fast_simulation).selected=="loopback") {
+        if(transmit_command(command)&&f(F::fast_simulation).selected=="loopback") {
             last_loopback_status="Loopback test incomplete · "+error;
             last_loopback_snr.reset();
             error=last_loopback_status;
@@ -1685,7 +1748,7 @@ struct Controller::Impl {
                 "Cancelling FSK source preflight at the 1200-second preparation limit…":pending_start==C::fast_transmit?
                 "Preparing the exact local FSK source and estimating its bounded airtime…":
                 "Cancelling local FSK source preflight…";
-        else if(pending_start==C::fast_transmit)
+        else if(transmit_command(pending_start))
             status=snapshot.active&&snapshot.listening&&!snapshot.transmitting?
                 "Pausing reception for transmission…":"Waiting for the audio device…";
         else if(stopping_loopback)status="Stopping loopback test…";
@@ -1877,13 +1940,15 @@ struct Controller::Impl {
             f(F::fast_detail).text+=std::string("\nLOOPBACK TEST")+
                 (declaration_error.empty()?"":" blocked")+" · sends the selected Console "+
                 std::string(f(F::fast_source).selected=="text"?"text":"file")+
-                " with declared effects. Enter a source to start.\nUses TX volume · ";
+                " or generates filler with Transmit noise. Applies declared effects.\nUses TX volume · ";
             f(F::fast_detail).text+=waveform_ready&&p.modulation==fast::ModulationFamily::fsk?
                 "preflights the XZ source and tail with source-derived audio and elapsed-time limits up to 1200 s.":
                 "source-derived audio and elapsed-time limits up to 1200 s, including preparation and receiver guards.";
         }
         const bool active_loopback=snapshot.active&&snapshot.loopback_test;
-        const auto loopback_stage=stopping_loopback?"Stopping loopback test":
+        const bool active_noise=snapshot.active&&snapshot.transmitting&&snapshot.noise;
+        const auto loopback_stage=snapshot.force_stopping_noise?"Stopping noise":stopping_loopback?"Stopping loopback test":
+            snapshot.finishing_noise?"Finishing noise":
             snapshot.loopback_stage.empty()?"Loopback test":snapshot.loopback_stage;
         f(F::fast_progress).text=pending_start!=C::none?"WAITING FOR AUDIO":
             active_loopback?loopback_stage:transfer_stage(snapshot);
@@ -1916,8 +1981,12 @@ struct Controller::Impl {
         }
         f(F::fast_airtime).text=mode=="loopback"?"Loopback test · selected source":waveform_ready&&source_estimate?
             std::string(f(F::fast_text).visible?"Transmit ≈ ":"Transmit ≤ ")+number(source_estimate->seconds)+" s":"Transmit time —";
-        if(waveform_ready&&source_estimate&&mode!="loopback")rate+=" · Estimated source: "+number(source_estimate->source_bps/1000)+" kbit/s";
+        if(waveform_ready&&source_estimate&&mode!="loopback"&&!active_noise)
+            rate+=" · Estimated source: "+number(source_estimate->source_bps/1000)+" kbit/s";
         if(active_loopback)f(F::fast_airtime).text=loopback_stage+" · "+number(snapshot.elapsed_seconds,0)+" s elapsed";
+        else if(active_noise)f(F::fast_airtime).text=
+            std::string(snapshot.force_stopping_noise?"Stopping noise":snapshot.finishing_noise?"Finishing noise":"Transmitting noise")+" · "+
+            number(snapshot.elapsed_seconds,0)+" s elapsed";
         else if(snapshot.active&&snapshot.transmitting&&snapshot.estimated_seconds>0)f(F::fast_airtime).text=
             std::string(snapshot.simulated?"Simulating ":"Transmitting ")+
             number(snapshot.transmit_fraction*100,0)+"% · ≈ "+
@@ -1975,15 +2044,16 @@ struct Controller::Impl {
         // A worker may finish after the last UI poll. Retain its final result
         // before launch replaces the Session snapshot and reception identity.
         observe_snapshot(session.poll());
+        const bool noise=command==C::fast_transmit_noise;
         std::optional<PendingLoopback> loopback;
-        if(command==C::fast_transmit&&pending_loopback) {
+        if(transmit_command(command)&&pending_loopback) {
             loopback=std::move(pending_loopback);pending_loopback.reset();
         } else if(command==C::fast_transmit&&f(F::fast_simulation).selected=="loopback") {
             loopback=loopback_request();
             if(loopback->settings.profile.modulation==fast::ModulationFamily::fsk)
                 throw Error("Fast FSK loopback requires its completed local source preflight");
         }
-        if(loopback&&loopback->settings.profile.modulation==fast::ModulationFamily::fsk&&!loopback->budget)
+        if(loopback&&!noise&&loopback->settings.profile.modulation==fast::ModulationFamily::fsk&&!loopback->budget)
             throw Error("Fast FSK loopback requires a validated local source budget");
         std::optional<fast::Settings> monitor;
         if(command==C::fast_listen) {
@@ -1992,16 +2062,18 @@ struct Controller::Impl {
         }
         if(loopback&&!shellcode_mode)loopback->settings.shellcode_mode=false;
         const auto* captured=loopback?&loopback->settings:monitor?&*monitor:nullptr;
-        configure_session(captured);plots.reset();current_history.clear();current_transmitting=command==C::fast_transmit;
+        configure_session(captured);plots.reset();current_history.clear();current_transmitting=transmit_command(command);
         show_transmit_tape_time=false;
         stopping_loopback=false;
         receiving_profile=captured?captured->profile:settings.profile;
-        if(command==C::fast_transmit) {
+        if(current_transmitting) {
             if(loopback) {
                 last_loopback_snr.reset();
-                if(loopback->text_source)session.test_loopback_text(loopback->channel,loopback->text,loopback->budget);
+                if(noise)session.test_loopback_noise(loopback->channel);
+                else if(loopback->text_source)session.test_loopback_text(loopback->channel,loopback->text,loopback->budget);
                 else session.test_loopback_file(loopback->channel,loopback->path,loopback->budget);
             }
+            else if(noise)session.transmit_noise();
             else if(f(F::fast_source).selected=="text")session.transmit_text(f(F::fast_text).text);
             else session.transmit(path_from_text(f(F::fast_file).text));
             if(suite&&suite->waiting)suite->started=true;
@@ -2012,8 +2084,9 @@ struct Controller::Impl {
     }
     void request(C command,ui::ServiceKind kind,std::string title,std::string value={}) {
         const auto id=++service_id;
-        auto file=command==C::fast_save?selected_file():command==C::fast_copy_signal?selected_signal():nullptr;
-        pending.emplace(id,Pending{command,std::move(file),f(F::fast_encryption).selected});
+        const auto* entry=command==C::fast_save?selected_file_entry():nullptr;
+        auto file=entry?entry->file():command==C::fast_copy_signal?selected_signal():nullptr;
+        pending.emplace(id,Pending{command,std::move(file),f(F::fast_encryption).selected,entry&&entry->sent_file});
         services.push_back({id,kind,std::move(title),std::move(value)});
     }
     void show_key_path(const std::filesystem::path& path,const std::string& warning,const std::string& suffix={}) {
@@ -2361,7 +2434,7 @@ void Controller::poll() {
                 }
                 report_error(loaded->error);
             }
-            else if(loaded->saved)p.status_message="Saved complete received bytes.";
+            else if(loaded->saved)p.status_message=loaded->saved_sent?"Saved complete sent bytes.":"Saved complete received bytes.";
             else {
                 const auto current=p.session.poll();
                 if(loaded->generated&&current.active&&current.listening) {
@@ -2386,7 +2459,7 @@ void Controller::poll() {
     }
     const auto now=std::chrono::steady_clock::now();
     if(!p.closing&&p.loopback_start()&&!p.loopback_preflighting&&now>=p.acquire_deadline) {
-        p.fail_start(C::fast_transmit,snapshot.active?
+        p.fail_start(p.pending_start,snapshot.active?
             "Timed out waiting for the previous audio capture to stop.":
             "Timed out waiting for the audio device.");
     } else if(!p.closing&&!p.loopback_preflighting&&p.pending_start!=C::none&&!snapshot.active&&!p.key_loading) {
@@ -2793,6 +2866,7 @@ void Controller::activate(C command) {
     if(command==C::fast_source_action)
         command=p.f(F::fast_source).selected=="text"?C::fast_choose_file:C::fast_use_text;
     if(!p.enabled(command))return;
+    if(command==C::fast_transmit_noise&&p.noise_requested())command=C::fast_cancel;
     try {
         switch(command) {
         case C::fast_open_key:p.request(command,ui::ServiceKind::open_file,
@@ -2815,9 +2889,15 @@ void Controller::activate(C command) {
             // Consume a terminal update that arrived between UI polls before
             // clearing, so the next poll cannot recreate that cleared row.
             p.observe_snapshot(p.session.poll());
-            p.session.clear_received();p.snapshot.file.reset();p.history.clear();p.current_history.clear();p.f(F::fast_history).selected.clear();p.f(F::fast_files).selected.clear();
-            p.refresh_history();p.status_message="Received content cleared from memory.";break;
-        case C::fast_save:p.request(command,ui::ServiceKind::save_file,"Save received attachment",received_text(p.selected_file()->filename()));break;
+            p.session.clear_received();p.snapshot.file.reset();p.snapshot.sent_file.reset();
+            p.history.clear();p.current_history.clear();p.f(F::fast_history).selected.clear();p.f(F::fast_files).selected.clear();
+            p.refresh_history();p.status_message="Signals and files cleared from memory.";break;
+        case C::fast_save: {
+            const auto& entry=*p.selected_file_entry();
+            p.request(command,ui::ServiceKind::save_file,entry.sent_file?"Save sent file":"Save received attachment",
+                received_text(entry.file()->filename()));
+            break;
+        }
         case C::fast_suite_spreads:case C::fast_suite_expected:case C::fast_suite_channels:
             p.begin_suite(command);break;
         case C::fast_cancel: {
@@ -2826,20 +2906,24 @@ void Controller::activate(C command) {
                 if(p.suite->simulations)p.suite->simulations->stop(false);
             }
             const auto current=p.session.poll();
+            const bool force_noise=p.active_noise()&&p.snapshot.finishing_noise;
             const bool preflighting=p.loopback_preflighting;
-            p.stopping_loopback=current.active&&current.loopback_test&&!current.complete;
+            p.stopping_loopback=current.active&&current.loopback_test&&!current.complete&&(!current.noise||force_noise);
             p.cancel_pending_start();
-            if(!preflighting)p.session.cancel();
+            if(force_noise)p.session.force_stop_noise();
+            else if(!preflighting)p.session.cancel();
+            if(current.noise)p.observe_snapshot(p.session.poll());
             break;
         }
-        case C::fast_transmit:case C::fast_listen:
+        case C::fast_transmit:case C::fast_transmit_noise:case C::fast_listen:
             fast::validate(p.settings.profile);
             if(command==C::fast_listen)p.pending_monitor_settings=p.effective_settings(false);
             else p.pending_monitor_settings.reset();
-            if(command==C::fast_transmit&&p.f(F::fast_simulation).selected=="loopback") {
+            if(transmit_command(command)&&p.f(F::fast_simulation).selected=="loopback") {
                 const auto request_started=std::chrono::steady_clock::now();
-                auto request=p.loopback_request();
-                if(request.settings.profile.modulation==fast::ModulationFamily::fsk) {
+                const bool noise=command==C::fast_transmit_noise;
+                auto request=p.loopback_request(noise);
+                if(!noise&&request.settings.profile.modulation==fast::ModulationFamily::fsk) {
                     p.pending_start=command;
                     p.start_loopback_preflight(std::move(request),request_started);
                     p.status_message="Preparing the exact local FSK source and bounded loopback airtime.";
@@ -2860,7 +2944,7 @@ void Controller::activate(C command) {
         }
         ++p.revision;p.refresh();
     }catch(const std::exception& e) {
-        if(command==C::fast_listen||command==C::fast_transmit) {
+        if(command==C::fast_listen||transmit_command(command)) {
             p.fail_start(command,e.what());p.refresh();
         } else report_error(e.what());
     }
@@ -2885,9 +2969,20 @@ std::string Controller::command_label(C command,bool include_suite_estimate) con
         const auto action=impl_->f(F::fast_simulation).selected=="simulation"?"Simulate ":"Transmit ";
         return std::string(action)+(impl_->f(F::fast_source).selected=="text"?"text":"file");
     }
+    if(command==C::fast_transmit_noise) {
+        if(!impl_->noise_requested())return "Transmit noise";
+        if(impl_->pending_start==C::fast_transmit_noise)return "0bit · Stop noise";
+        const auto finishing=impl_->active_noise()&&impl_->snapshot.finishing_noise;
+        return noise_bit_count_label(impl_->displayed_noise_transmitted_bits,
+            impl_->snapshot.noise_first_block_complete)+" · "+(finishing?"Finishing":"Stop noise");
+    }
     if(command==C::fast_source_action)
         return impl_->f(F::fast_source).selected=="text"?"Attach file…":"Use text";
-    if(command==C::fast_cancel)return "Cancel";
+    if(command==C::fast_cancel) {
+        if(impl_->active_noise()&&impl_->snapshot.finishing_noise)
+            return impl_->snapshot.force_stopping_noise?"Stopping noise…":"Force Stop Noise";
+        return "Cancel";
+    }
     return {};
 }
 const ui::FieldState& Controller::field(F field) const {return impl_->f(field);}
@@ -2909,11 +3004,12 @@ void Controller::complete_service(ui::ServiceResult result) {
         case C::fast_copy_signal:p.status_message="Received text copied to the clipboard.";break;
         case C::fast_save:if(pending.file) {
             if(pending.revoked||p.key_loading||!pending.file->save_allowed(p.shellcode_mode))
-                throw Error("Fast received file is unavailable for saving under the current settings");
-            p.key_loading=true;p.status_message="Saving complete received bytes…";
+                throw Error("Fast file is unavailable for saving under the current settings");
+            p.key_loading=true;
+            p.status_message=pending.sent_file?"Saving complete sent bytes…":"Saving complete received bytes…";
             p.worker=execution::Task([&p,file=pending.file,path=path_from_text(result.value),
-                shellcode_mode=p.shellcode_mode,completion_id=result.track_completion?result.id:0] {
-                Impl::Loaded saved;saved.saved=true;saved.completion_id=completion_id;
+                shellcode_mode=p.shellcode_mode,sent_file=pending.sent_file,completion_id=result.track_completion?result.id:0] {
+                Impl::Loaded saved;saved.saved=true;saved.saved_sent=sent_file;saved.completion_id=completion_id;
                 try {file->save(path,shellcode_mode);}catch(const std::exception& e) {saved.error=e.what();}
                 std::lock_guard lock(p.mutex);p.loaded=std::move(saved);
             });

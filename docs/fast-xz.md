@@ -61,10 +61,14 @@ ratio and per-message startup/end overhead.
 
 The low-level `StreamEncoder`/`StreamDecoder` raw coding API and raw geometry
 estimator remain available for independent Fast wire vectors and coding studies.
-Production `Session` and WAV transfer APIs explicitly wrap sources in XZ and
-select `SourceEncoding::xz` in both the encoder and decoder. The decoder waits
+Production text and file APIs explicitly wrap sources in XZ and select
+`SourceEncoding::xz` in both the encoder and decoder. The decoder waits
 for physical completion before decompression. This preserves the frozen
 coding vectors without importing or modifying regular modem compression.
+[Transmit noise](fast-mode.md#integrity-physical-completion-and-bounded-storage)
+streams incompressible filler through the same XZ format. Bounded synchronous
+flushes let playback draw an encoded chunk before generating the next one. The
+live encoder has its own size bound for loopback admission.
 
 ## Attachment source prefix
 

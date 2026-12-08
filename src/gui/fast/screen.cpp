@@ -11,7 +11,7 @@ Control placed(Kind kind,Field field,Command command,const char* label,Slot slot
     case Slot::fast_baseband_oscillator:case Slot::fast_shift_oscillator:case Slot::fast_spread:
     case Slot::fast_selective:case Slot::fast_margin:case Slot::fast_shift_hz:case Slot::fast_epoch:case Slot::fast_mark_tape:
         c.purpose=ControlPurpose::operating_parameter;break;
-    case Slot::clear:case Slot::fast_transmit:case Slot::fast_cancel:
+    case Slot::clear:case Slot::fast_transmit:case Slot::fast_cancel:case Slot::fast_transmit_noise:
         c.purpose=ControlPurpose::operation;break;
     case Slot::fast_device:case Slot::fast_mono:case Slot::fast_exclusive:
     case Slot::fast_encryption:case Slot::fast_key:case Slot::fast_open_key:case Slot::fast_generate_key:
@@ -56,10 +56,14 @@ Control suite(Kind kind,Field field,Command command,const char* label,Slot slot,
 }
 }
 bool owns(Field field) {return field>=Field::fast_profile&&field<=Field::fast_suite_log;}
-bool owns(Command command) {return command>=Command::fast_open_key&&command<=Command::fast_source_action;}
+bool owns(Command command) {
+    return (command>=Command::fast_open_key&&command<=Command::fast_source_action)||
+        command==Command::fast_transmit_noise;
+}
 const std::vector<Control>& screen() {
     static const std::vector<Control> controls{
-        placed(Kind::action,Field::count,Command::fast_clear_received,"Clear received",Slot::clear),
+        placed(Kind::action,Field::count,Command::fast_clear_received,"Clear received",Slot::clear,
+            "Clear the signal and file browsers."),
         placed(Kind::label,Field::fast_airtime,Command::none,"",Slot::fast_airtime),
         placed(Kind::choice,Field::fast_profile,Command::none,"Channel profile",Slot::fast_profile,"Both ends must use identical local profile, constellation and coding selections."),
         placed(Kind::choice,Field::fast_expected_snr,Command::none,"Expected",Slot::fast_expected_snr,"Tested restores the channel's reference preset. Generous applies theoretical margins and tries QAM before FSK. Choices outside the receiver limits are disabled. Manual keeps the current waveform and clears the SNR assumption. Both peers must match."),
@@ -93,6 +97,8 @@ const std::vector<Control>& screen() {
         placed(Kind::action,Field::count,Command::fast_source_action,"Attach file…",Slot::fast_source_action),
         placed(Kind::action,Field::count,Command::fast_transmit,"Transmit text",Slot::fast_transmit),
         placed(Kind::action,Field::count,Command::fast_cancel,"Cancel",Slot::fast_cancel),
+        placed(Kind::action,Field::count,Command::fast_transmit_noise,"Transmit noise",Slot::fast_transmit_noise,
+            "Sends message.bin with the selected security. The receiver applies its normal receive and save rules. The count estimates encoded source bits from playback progress. A leading zero marks an incomplete first source block. Click again or use Cancel to finish normally. Force Stop Noise aborts the remaining transmission."),
         [] {auto c=placed(Kind::text,Field::fast_epoch,Command::none,"Tape time (UTC)",Slot::fast_epoch,
             "Format YYYY-MM-DD N (UTC), where N is seconds since midnight. Enter the recorded time for manual replay. An automatically displayed time is informational.");c.byte_limit=16;return c;}(),
         placed(Kind::toggle,Field::fast_mark_tape,Command::none,"Mark tape",Slot::fast_mark_tape,
@@ -110,7 +116,7 @@ const std::vector<Control>& screen() {
         [] {auto c=placed(Kind::list,Field::fast_history,Command::none,"Signals",Slot::fast_history);
             c.help="Received bytes outside the restricted ASCII set appear as underscores, including Copy and Paste as message. Newlines are allowed in both modes. Developer Shellcode mode permits additional printable ASCII text.";
             c.list_row_height=fast_signal_row_height;c.follow_tail=true;c.activate_record=Command::fast_copy_signal;c.activate_on_select=true;c.empty_text="No received signals";return c;}(),
-        [] {auto c=placed(Kind::list,Field::fast_files,Command::none,"Files in memory",Slot::fast_files);c.list_row_height=36;c.activate_record=Command::fast_save;c.empty_text="No received files";return c;}(),
+        [] {auto c=placed(Kind::list,Field::fast_files,Command::none,"Files in memory",Slot::fast_files);c.list_row_height=36;c.activate_record=Command::fast_save;c.empty_text="No files in memory";return c;}(),
         placed(Kind::action,Field::count,Command::fast_copy_signal,"Copy selected",Slot::fast_copy_signal),
         placed(Kind::action,Field::count,Command::fast_paste_signal,"Paste as message",Slot::fast_paste_signal),
         [] {auto c=placed(Kind::label,Field::fast_diagnostics,Command::none,"",Slot::fast_diagnostics);c.font_size=12;return c;}(),

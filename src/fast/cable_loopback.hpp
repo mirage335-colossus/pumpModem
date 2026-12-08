@@ -30,6 +30,9 @@ struct CableOptions {
 struct CableProduced {
     std::size_t samples;
     bool quiet_started;
+    // Cumulative source bit count whose complete DATA support is in this PCM block.
+    std::uint64_t source_bits=0;
+    bool first_source_block_complete=false;
 };
 struct CableConsumed {
     std::size_t samples;
@@ -42,6 +45,9 @@ struct CableProgress {
     CablePhase phase=CablePhase::opening_capture;
     std::uint64_t transmitted_samples=0,captured_samples=0,consumed_samples=0;
     std::uint32_t capture_sample_rate=0;
+    // Cumulative source bits from fully consumed PCM blocks.
+    std::uint64_t transmitted_source_bits=0;
+    bool first_source_block_complete=false;
 };
 struct CableCallbacks {
     std::function<CableProduced(std::span<float>)> produce;
@@ -70,6 +76,8 @@ struct CableResult {
     std::size_t playback_workspace_bytes=0;
     std::uint64_t consumed_samples=0;
     std::uint64_t transmitted_samples=0,captured_samples=0;
+    std::uint64_t transmitted_source_bits=0;
+    bool first_source_block_complete=false;
     std::uint32_t capture_sample_rate=0;
     std::optional<audio::StreamFormat> capture_format,playback_format;
     bool capture_discontinuity=false;

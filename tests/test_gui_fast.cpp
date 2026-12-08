@@ -642,12 +642,14 @@ void damaged_reception_presentation() {
     check(fast_ui::transfer_stage(replay)=="SIMULATING / MISSING DATA",
         "Simulation transmission state hid receiver damage");
     fast::Snapshot loopback;loopback.loopback_test=loopback.transmitting=loopback.active=true;
+    loopback.noise=true;
     check(fast_ui::transfer_stage(loopback)=="LOOPBACK TEST / CAPTURING AND CHECKING",
         "Loopback test was presented as ordinary transmit or receive traffic");
     loopback.complete=loopback.physical_complete=true;loopback.authenticated=true;
     check(fast_ui::transfer_stage(loopback)=="LOOPBACK TEST · authenticated"&&
-          fast_ui::integrity_label(loopback).find("LOOPBACK TEST · ")==0,
-        "Completed loopback test was not clearly distinguished from regular received content");
+          fast_ui::integrity_label(loopback).find("LOOPBACK TEST · ")==0&&
+          fast_ui::integrity_label(loopback).find("test validated")!=std::string::npos,
+        "Completed loopback results revealed the local noise source");
     s.cancelled=true;
     check(fast_ui::transfer_stage(s)=="CANCELLED · no completion implied",
         "Damaged reception hid the explicit cancellation state");
@@ -1777,6 +1779,54 @@ const ui::Control& action(ui::Command command) {
     for(const auto& c:ui::console_screen())if(c.command==command)return c;
     throw Error("Missing shared fast action");
 }
+void fast_noise_control() {
+    using F=ui::Field;using C=ui::Command;
+    check(fast_ui::noise_bit_count_label(0)=="0bit"&&
+          fast_ui::noise_bit_count_label(128,false)=="0128bit"&&
+          fast_ui::noise_bit_count_label(1299,false)=="01.2kbit"&&
+          fast_ui::noise_bit_count_label(999)=="999bit"&&
+          fast_ui::noise_bit_count_label(1000)=="1kbit"&&
+          fast_ui::noise_bit_count_label(1299)=="1.2kbit"&&
+          fast_ui::noise_bit_count_label(1000000)=="1mbit"&&
+          fast_ui::noise_bit_count_label(1000000000)=="1gbit",
+          "Fast noise bit count did not use abbreviated decimal units");
+    unsigned acquisitions=0;
+    fast_ui::Controller controller([&] {++acquisitions;return false;});
+    controller.select(F::fast_simulation,"live");
+    check(controller.enabled(C::fast_transmit_noise)&&
+          controller.field(F::fast_status).text.find("Noise files require")==std::string::npos,
+        "Default AMATEUR zeros Fast noise required a key or retained the old disable cue");
+    for(const auto* profile:{"ssb","acoustic-short","acoustic","wire"}) {
+        controller.select(F::fast_profile,profile);
+        check(controller.enabled(C::fast_transmit_noise),
+            "Default Fast noise was not available on a normally eligible live profile");
+    }
+    for(const auto* mode:{"live","loopback"}) {
+        controller.select(F::fast_simulation,mode);
+        check(controller.enabled(C::fast_transmit_noise)&&!controller.enabled(C::fast_transmit),
+            "Fast noise required a Console source");
+        for(const auto stop:{C::fast_transmit_noise,C::fast_cancel}) {
+            const auto previous=acquisitions;
+            controller.activate(C::fast_transmit_noise);
+            check(acquisitions==previous+1&&controller.active()&&controller.enabled(C::fast_cancel)&&
+                controller.command_label(C::fast_transmit_noise)=="0bit · Stop noise"&&
+                !controller.field(F::fast_expected_snr).enabled,
+                "A queued Fast noise start failed to lock settings and enable both stop controls");
+            controller.activate(stop);
+            check(!controller.active()&&!controller.enabled(C::fast_cancel)&&
+                controller.enabled(C::fast_transmit_noise)&&controller.command_label(C::fast_transmit_noise)=="Transmit noise",
+                "Stopping a queued Fast noise start did not release pending audio acquisition");
+        }
+    }
+    controller.select(F::fast_simulation,"simulation");
+    check(!controller.enabled(C::fast_transmit_noise),"Software-only simulation enabled Fast noise playback");
+    controller.select(F::fast_simulation,"live");
+    for(const auto* security:{"private","amateur_auth"}) {
+        controller.select(F::fast_encryption,security);
+        check(!controller.enabled(C::fast_transmit_noise),"Fast noise enabled transmission without its selected key");
+    }
+    controller.close();
+}
 void audio_settings() {
     using F=ui::Field;
     fast_ui::Controller controller([] {return false;});
@@ -2613,7 +2663,16 @@ void presentation_and_retention() {
         "Fast must label its four-point QAM choice consistently");
     check(!app.field(F::fast_encryption).checked&&app.field(F::fast_encryption).selected=="amateur_zeros"&&
         app.enabled(C::fast_listen)&&!app.enabled(C::fast_transmit),"Fast defaults must use AMATEUR zeros and require nonempty transmit text");
+    app.select(F::fast_simulation,"live");
     const auto& tape_time_control=control(F::fast_epoch);
+    const auto& cancel_control=action(C::fast_cancel);
+    const auto& noise_control=action(C::fast_transmit_noise);
+    check(&noise_control==&cancel_control+1&& &tape_time_control==&noise_control+1&&
+          app.control(noise_control).visible&&app.control(noise_control).enabled&&
+          noise_control.help&&std::string_view(noise_control.help).find("selected security")!=std::string_view::npos&&
+          std::string_view(noise_control.help).find("normal receive and save rules")!=std::string_view::npos&&
+          app.control(noise_control).label=="Transmit noise",
+          "Fast Console omitted or failed to explain Transmit noise between Cancel and Tape time");
     const auto& tape_time_presentation=app.control(tape_time_control);
     check(tape_time_presentation.visible&&tape_time_control.kind==ui::Kind::text&&
           tape_time_control.byte_limit==16&&tape_time_control.label=="Tape time (UTC)",
@@ -2769,6 +2828,9 @@ void presentation_and_retention() {
             if(geometry.has_label&&geometry.label.y<r.y) {r.h+=r.y-geometry.label.y;r.y=geometry.label.y;}
             return r;
         };
+        const auto cancel=occupied(cancel_control),noise=occupied(noise_control),tape=occupied(tape_time_control);
+        check(cancel.x+cancel.w<=noise.x&&noise.x+noise.w<=tape.x&&cancel.y==noise.y,
+            "Transmit noise did not fit between Cancel and Tape time");
         for(const auto field:{F::fast_expected_snr,F::fast_symbol_rate}) {
             const auto r=occupied(control(field));
             check(r.w>=180,"SNR/rate dropdowns lost room for their descriptive choices");
@@ -3224,6 +3286,9 @@ void amateur_keyfile_gui_permissions() {
     const auto verification=fast::AmateurKey::load(verification_path);
     check(signing.can_sign()&&!verification.can_sign(),
         "Generated AMATEUR signing and verification files have the wrong permissions");
+    controller.select(F::fast_simulation,"live");
+    check(controller.enabled(C::fast_transmit_noise),
+        "AMATEUR signing credentials did not admit Fast noise as an authenticated attachment");
 
     controller.select(F::fast_source,"file");
     controller.edit(F::fast_file,"selected.bin");
@@ -3231,10 +3296,15 @@ void amateur_keyfile_gui_permissions() {
     controller.select(F::fast_encryption,"amateur_zeros");
     controller.select(F::fast_source,"text");
     controller.edit(F::fast_text,"public text");
+    check(controller.enabled(C::fast_transmit_noise),
+        "AMATEUR zeros required public-attachment opt-in for Fast noise");
     check(controller.enabled(C::fast_transmit),"AMATEUR zeros did not permit public text transmission");
+    controller.select(F::fast_profile,"wire");
     controller.select(F::fast_source,"file");
     controller.edit(F::fast_file,"unsigned.bin");
     check(!controller.enabled(C::fast_transmit),"AMATEUR zeros permitted unauthenticated file transmission");
+    check(controller.enabled(C::fast_transmit_noise),
+        "Ordinary public file rejection incorrectly disabled noise transmission");
 
     controller.select(F::fast_encryption,"amateur_auth");
     controller.activate(C::fast_open_key);
@@ -3524,7 +3594,7 @@ int main(int argc,char** argv) {
         }
         if(argc!=1)throw Error("Unknown Fast GUI test option");
         fast_parallel_simulation_suite();
-        policy_spread_recovery();manual_qam_ofdm_policy();blocked_manual_qam_ofdm_policy();fsk_constellation_ofdm_policy();acoustic_hf_moderate();audio_settings();rate_and_spectrum_presentation();damaged_reception_presentation();fast_simulation_controls();fast_channel_defaults();fast_suite_controls();fast_fsk_catalog_ui();fast_fsk_loopback_preflight();simulation_profile_revalidation();expected_profile_controls();generous_fsk_controls();snr_and_symbol_rate_controls();message_submit_shortcut();presentation_and_retention();service_generations();retained_key_and_result_presentation();amateur_keyfile_gui_permissions();received_history_preview_boundary();live_plot_presentation();unsynchronized_plot_presentation();robust_keyfile_menu_label();robust_amateur_keyfile_recovery();robust_public_key_warning();robust_missing_startup_key();robust_boundary_keeps_polling();robust_native_settings();std::cout<<"Fast GUI isolation tests passed\n";
+        policy_spread_recovery();manual_qam_ofdm_policy();blocked_manual_qam_ofdm_policy();fsk_constellation_ofdm_policy();acoustic_hf_moderate();audio_settings();rate_and_spectrum_presentation();damaged_reception_presentation();fast_simulation_controls();fast_noise_control();fast_channel_defaults();fast_suite_controls();fast_fsk_catalog_ui();fast_fsk_loopback_preflight();simulation_profile_revalidation();expected_profile_controls();generous_fsk_controls();snr_and_symbol_rate_controls();message_submit_shortcut();presentation_and_retention();service_generations();retained_key_and_result_presentation();amateur_keyfile_gui_permissions();received_history_preview_boundary();live_plot_presentation();unsynchronized_plot_presentation();robust_keyfile_menu_label();robust_amateur_keyfile_recovery();robust_public_key_warning();robust_missing_startup_key();robust_boundary_keeps_polling();robust_native_settings();std::cout<<"Fast GUI isolation tests passed\n";
     }
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

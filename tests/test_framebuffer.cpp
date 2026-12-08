@@ -531,7 +531,7 @@ void mfd_operating_subset() {
     struct Inventory {const char* modem;std::vector<std::string_view> tune,actions;};
     const Inventory inventories[]{
         {"fast",{"Fast Mdm","Chan profile","Expected","TX vol","Baseband oscillator","Shift oscillator",
-            "Doppler / delay"},{"Clear RX","TX text","Cancel"}},
+            "Doppler / delay"},{"Clear RX","TX text","Cancel","TX noise"}},
         {"robust",{"Robust Mdm","Rate","Carrier","Shift","Doppler","Target SNR","TX vol"},
             {"Clear RX","Helper","TX","TX noise","Cancel TX"}},
         {"legacy",{"Legacy Mdm","Modulation","Squelch","TX vol"},{"TX"}}

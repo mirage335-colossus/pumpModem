@@ -155,9 +155,15 @@ public:
     SimulationChannel& operator=(const SimulationChannel&) = delete;
 
     std::size_t read(std::span<float> output);
+    // Set the exclusive DATA endpoint after a streaming source determines
+    // its final waveform length. The endpoint is in transmitter samples.
+    void set_source_data_end(std::uint64_t source_data_end_sample);
     // Extend explicit modeled observations after the waveform and channel
     // tail, using the existing converter, propagation and receiver noise.
     void reserve_quiet_observation(std::uint64_t samples);
+    // Conservative source position after conversion and channel support have
+    // been read into output PCM. This is for transmit display only.
+    std::uint64_t completed_source_samples() const noexcept;
     const SimulationReport& report() const;
     std::size_t workspace_bytes() const;
 

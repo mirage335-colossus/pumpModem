@@ -10,6 +10,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 
 namespace datapump::fast {
 
@@ -57,6 +58,9 @@ std::size_t source_bytes_per_group(const Profile&,bool encrypted);
 
 class ReceivedFile {
 public:
+    // A locally generated, fully sent attachment is saveable without a
+    // reception or authentication claim. The caller owns the retention quota.
+    static std::shared_ptr<const ReceivedFile> local_attachment(std::string_view filename,Bytes contents);
     ~ReceivedFile();
     std::uint64_t size() const;
     bool is_attachment() const;
@@ -119,6 +123,11 @@ public:
                   const std::optional<AmateurKey>& = {});
     StreamEncoder(Profile, const std::optional<Crypto>&, Bytes, SourceDescription,
                  SourceEncoding, const std::optional<AmateurKey>&, bool mark_tape=false);
+    // Incrementally encode ordinary XZ wire data without preparing the
+    // complete source. AMATEUR signing reads the local source description at EOF.
+    static StreamEncoder stream_xz(Profile, const std::optional<Crypto>&, SourceReader encoded,
+                                   std::function<SourceDescription()> describe,
+                                   const std::optional<AmateurKey>&, bool mark_tape=false);
     ~StreamEncoder();
     StreamEncoder(StreamEncoder&&) noexcept;
     StreamEncoder& operator=(StreamEncoder&&) noexcept;
@@ -128,6 +137,7 @@ public:
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
+    explicit StreamEncoder(std::unique_ptr<Impl>);
     StreamEncoder(Profile,const std::optional<Crypto>&,SourceReader,std::function<Bytes(std::size_t)>,
                   SourceEncoding,const std::optional<AmateurKey>& = {});
     friend StreamEncoder testing::deterministic_encoder(Profile,const Crypto&,SourceReader,std::uint64_t);

@@ -8,6 +8,8 @@
 #include "fsk_compatibility.hpp"
 #include "fsk_receiver.hpp"
 #include "fsk_parallel.hpp"
+#include "fsk_schedule.hpp"
+#include "moving_ofdm_schedule.hpp"
 #include "simulation_details.hpp"
 #include "ssb_receiver.hpp"
 #include "sync_keystream.hpp"
@@ -22,7 +24,9 @@
 #include "datapump/fast/preset.hpp"
 #include "datapump/audio.hpp"
 #include "datapump/resampler.hpp"
+#include "datapump/serpent.hpp"
 #include <openssl/evp.h>
+#include <openssl/rand.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -60,6 +64,141 @@ public:
     }
 private:
     std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)> context_{EVP_MD_CTX_new(),EVP_MD_CTX_free};
+};
+constexpr std::string_view generated_filename="message.bin";
+bool authenticated_transmission(const Settings& settings) {
+    return settings.key.has_value()||settings.amateur_key.has_value();
+}
+std::size_t generated_chunk_bytes(const Settings& settings) {
+    return std::min<std::size_t>(16384,capacity_source_bytes_per_cycle(settings.profile,settings.key.has_value()));
+}
+class NoiseTransmitProgress {
+public:
+    explicit NoiseTransmitProgress(const Settings& settings)
+        :profile_(settings.profile),block_intervals_(cycle_intervals(profile_)),
+         tape_samples_(settings.mark_tape?tape_mark_samples(profile_):0) {}
+
+    void record_interval(const StreamEncoder& encoder) {
+        const auto bytes=encoder.source_bytes();
+        const auto intervals=encoder.intervals_emitted();
+        if(bytes==scheduled_bytes_)return;
+        // The encoder consumes a block's source bytes when it fills the
+        // first interval. Record its full extent before passing on that PCM.
+        const auto preceding=intervals-1;
+        if(preceding>std::numeric_limits<std::size_t>::max()-block_intervals_)return;
+        const auto before=static_cast<std::size_t>(preceding);
+        const auto past=before+block_intervals_;
+        pending_.push_back({block_start(before)+tape_samples_,
+            simulation_source_data_end_sample(profile_,past)+tape_samples_,bytes});
+        scheduled_bytes_=bytes;
+    }
+
+    std::uint64_t source_bits(std::uint64_t samples) {
+        while(!pending_.empty()&&samples>=pending_.front().past_last) {
+            completed_bytes_=pending_.front().bytes;
+            pending_.pop_front();
+        }
+        constexpr auto max_bytes=std::numeric_limits<std::uint64_t>::max()/8;
+        const auto complete_bits=8*std::min(completed_bytes_,max_bytes);
+        if(pending_.empty()||samples<=pending_.front().first)return complete_bits;
+        // A coded block distributes its source information across the
+        // waveform. Estimate the fraction sent inside the block and use the
+        // exact source byte count at the block end.
+        const auto& block=pending_.front();
+        const auto fraction=static_cast<double>(samples-block.first)/(block.past_last-block.first);
+        const auto remaining_bits=8*(std::min(block.bytes,max_bytes)-std::min(completed_bytes_,max_bytes));
+        return complete_bits+static_cast<std::uint64_t>(fraction*remaining_bits);
+    }
+    bool first_block_complete() const {return completed_bytes_!=0;}
+
+private:
+    std::uint64_t block_start(std::size_t preceding_intervals) const {
+        if(preceding_intervals) {
+            // Stationary acoustic OFDM sends one refresh tile between blocks.
+            const auto refresh=profile_.acoustic_ofdm&&!acoustic_ofdm::MovingOfdmSchedule::matches(profile_)?
+                profile_.ofdm_fft_size:0;
+            return simulation_source_data_end_sample(profile_,preceding_intervals)+refresh;
+        }
+        if(fsk::parallel::uses_bank(profile_))
+            return fsk::parallel::leading_samples+fsk::preamble_symbols(profile_)*fsk::parallel::cell_samples;
+        if(profile_.modulation==ModulationFamily::fsk)
+            return fsk::symbol_tick(profile_.sample_rate,fsk::preamble_symbols(profile_));
+        if(profile_.acoustic_ofdm)return preamble_symbols(profile_)*profile_.ofdm_fft_size;
+        return transmission_samples(profile_,0);
+    }
+    struct Endpoint {std::uint64_t first,past_last,bytes;};
+    const Profile& profile_;
+    const std::size_t block_intervals_;
+    const std::uint64_t tape_samples_;
+    std::deque<Endpoint> pending_;
+    std::uint64_t scheduled_bytes_=0,completed_bytes_=0;
+};
+class NoiseSource {
+public:
+    NoiseSource(std::stop_token finish,const Settings& settings,std::optional<std::uint64_t> loopback_limit={})
+        :cipher_(fresh_cipher()),finish_(finish),loopback_limit_(loopback_limit),
+         retention_limit_(settings.quota_bytes) {
+        if(loopback_limit_)digest_.emplace();
+    }
+    std::size_t read(std::span<std::uint8_t> output) {
+        if(finish_.stop_requested())return 0;
+        const auto count=loopback_limit_?
+            static_cast<std::size_t>(std::min<std::uint64_t>(*loopback_limit_-bytes_,output.size())):output.size();
+        if(count>std::numeric_limits<std::uint64_t>::max()-bytes_)
+            throw Error("Fast noise source counter exhausted");
+        for(auto& byte:output.first(count)) {
+            if(offset_==block_.size()) {
+                cipher_.encrypt_blocks(counter_.data(),block_.data(),1);
+                for(auto i=counter_.rbegin();i!=counter_.rend();++i)if(++*i)break;
+                offset_=0;
+            }
+            byte=block_[offset_++];
+        }
+        if(count&&digest_)digest_->append(output.first(count));
+        if(retention_limit_&&count) {
+            if(count<=retention_limit_-bytes_) {
+                try {
+                    const auto needed=retained_.size()+count;
+                    if(needed>retained_.capacity())retained_.reserve(static_cast<std::size_t>(
+                        std::min<std::uint64_t>(retention_limit_,std::max(needed,retained_.capacity()*2))));
+                    retained_.insert(retained_.end(),output.begin(),output.begin()+static_cast<std::ptrdiff_t>(count));
+                }catch(const std::bad_alloc&){discard_retention();}
+            } else discard_retention();
+        }
+        bytes_+=count;
+        return count;
+    }
+    std::uint64_t size() const {return bytes_;}
+    bool at_limit() const {return loopback_limit_==bytes_;}
+    SourceHash digest() {return digest_->finish();}
+    SourceDescription description() const {return {bytes_,true};}
+    std::shared_ptr<const ReceivedFile> sent_file() {
+        if(!retention_limit_)return {};
+        return ReceivedFile::local_attachment(generated_filename,std::move(retained_));
+    }
+private:
+    void discard_retention() {
+        Bytes{}.swap(retained_);
+        retention_limit_=0;
+    }
+    static Serpent256 fresh_cipher() {
+        struct Key {
+            std::array<std::uint8_t,32> bytes{};
+            ~Key(){OPENSSL_cleanse(bytes.data(),bytes.size());}
+        } key;
+        if(RAND_priv_bytes(key.bytes.data(),key.bytes.size())!=1)
+            throw Error("Cannot generate a temporary Fast noise key");
+        return Serpent256(key.bytes);
+    }
+    Serpent256 cipher_;
+    std::stop_token finish_;
+    std::optional<std::uint64_t> loopback_limit_;
+    std::uint64_t retention_limit_;
+    std::uint64_t bytes_=0;
+    std::array<std::uint8_t,16> counter_{},block_{};
+    std::size_t offset_=block_.size();
+    std::optional<SourceDigest> digest_;
+    Bytes retained_;
 };
 SourceReader checked_file_source(const std::filesystem::path& path,std::uint64_t quota) {
     std::error_code error;
@@ -249,6 +388,7 @@ struct Session::Impl {
     Settings settings;
     Snapshot current;
     execution::Task worker;
+    std::stop_source finish_noise;
     bool closing=false;
     Clock::time_point started{};
 
@@ -559,9 +699,20 @@ struct Session::Impl {
         finish_receive(stop,receiver,decoder,early_completion?
             "Receiver completion fell outside the observed simulated DATA boundary":"");
     }
+    StreamEncoder noise_encoder(const Settings& s,NoiseSource& source,std::stop_token stop) {
+        SourceReader raw=[this,&source](std::span<std::uint8_t> output) {
+            const auto count=source.read(output);
+            if(!count)update([](auto& out){out.finishing_noise=true;});
+            return count;
+        };
+        raw=attachment::source(std::move(raw),generated_filename,std::numeric_limits<std::uint64_t>::max());
+        auto encoded=live_xz_source(std::move(raw),generated_chunk_bytes(s),stop);
+        return StreamEncoder::stream_xz(s.profile,s.key,std::move(encoded),[&source]{return source.description();},
+            s.source_signing_key(),s.mark_tape);
+    }
     void loopback(std::stop_token stop,const Settings& s,const SimulationSettings& effects,std::uint64_t stream_id,
                   const std::filesystem::path& path,const std::optional<std::string>& text,
-                  const std::optional<LoopbackBudget>& requested_budget) {
+                  const std::optional<LoopbackBudget>& requested_budget,std::optional<std::stop_token> noise) {
         const bool fsk=s.profile.modulation==ModulationFamily::fsk;
         const auto operation_start=started;
         const auto hard_wall_seconds=1200;
@@ -595,7 +746,7 @@ struct Session::Impl {
         SourceHash expected_hash{};
         PreparedXzSource input;
         if(text) input=prepare_xz_text(*text,s.quota_bytes,token);
-        else {
+        else if(!noise) {
             filename=attachment::filename_from_path(path);
             auto source=checked_file_source(path,s.quota_bytes);
             SourceDigest digest;
@@ -608,11 +759,38 @@ struct Session::Impl {
             },filename,s.quota_bytes,token);
             expected_hash=digest.finish();
         }
-        if(text?text->empty():!input.source_bytes)throw Error("Choose nonempty Fast loopback test text or file content");
+        if(!noise&&(text?text->empty():!input.source_bytes))throw Error("Choose nonempty Fast loopback test text or file content");
         const auto source=input.source_description();
-        const auto estimate=estimate_transmission(s.profile,s.key.has_value(),input.encoded.size(),
-            s.amateur_key.has_value(),s.mark_tape,source);
-        auto budget=loopback_budget(s.profile,effects,estimate,s.mark_tape);
+        TransmitEstimate estimate;
+        LoopbackBudget budget;
+        std::optional<NoiseSource> filler;
+        if(noise) {
+            // The existing hard cable-test deadline also covers a graceful
+            // source ending, worst-case signature suffix and receive tail.
+            const auto prefix_bytes=attachment::prefix(generated_filename).size();
+            const auto budget_for=[&](std::uint64_t bytes) {
+                const auto encoded=live_xz_size_bound(bytes+prefix_bytes,generated_chunk_bytes(s));
+                const auto upper=estimate_transmission_upper_bound(s.profile,s.key.has_value(),encoded,
+                    s.amateur_key.has_value(),s.mark_tape,{bytes,true});
+                return loopback_budget(s.profile,effects,upper,s.mark_tape);
+            };
+            budget=budget_for(0);
+            // Each physical interval occupies at least one sample and can
+            // contribute no more source bits than its fixed width.
+            std::uint64_t low=0,high=std::uint64_t{max_loopback_audio_seconds}*s.profile.sample_rate*
+                physical_interval_bits/8;
+            while(low<high) {
+                const auto middle=low+(high-low+1)/2;
+                try {budget=budget_for(middle);low=middle;}
+                catch(const Error&) {high=middle-1;}
+            }
+            if(!low)throw Error("No Fast noise payload fits the local loopback budget");
+            filler.emplace(*noise,s,low);
+        } else {
+            estimate=estimate_transmission(s.profile,s.key.has_value(),input.encoded.size(),
+                s.amateur_key.has_value(),s.mark_tape,source);
+            budget=loopback_budget(s.profile,effects,estimate,s.mark_tape);
+        }
         if(requested_budget) {
             if(budget.audio_limit_samples>requested_budget->audio_limit_samples)
                 throw Error("The selected Fast source exceeds its preflight loopback audio budget");
@@ -633,18 +811,33 @@ struct Session::Impl {
         if(Clock::now()>=deadline)
             throw Error("Fast loopback time limit reached during source preparation");
         preparation_guard=start_preparation_guard(deadline);
-        StreamEncoder encoder(s.profile,s.key,std::move(input.encoded),source,SourceEncoding::xz,s.source_signing_key(),s.mark_tape);
+        auto encoder=filler?noise_encoder(s,*filler,token):
+            StreamEncoder(s.profile,s.key,std::move(input.encoded),source,SourceEncoding::xz,s.source_signing_key(),s.mark_tape);
         if(token.stop_requested()||Clock::now()>=deadline)
             throw Error("Fast loopback ended during source preparation");
         const auto epoch=s.mark_tape?detail::tape_mark::current_epoch():detail::random_waveform_epoch();
+        std::optional<NoiseTransmitProgress> noise_progress;
+        if(filler)noise_progress.emplace(s);
+        bool all_intervals=false;
         Transmitter transmitter(s.profile,[&](std::span<std::uint8_t> bits) {
-            return !token.stop_requested() && encoder.next_interval(bits);
+            if(token.stop_requested())return false;
+            const auto available=encoder.next_interval(bits);
+            if(available&&noise_progress)noise_progress->record_interval(encoder);
+            all_intervals=!available;
+            return available;
         },{},{s.key,epoch,{},{},s.mark_tape});
-        const auto data_end=simulation_source_data_end_sample(s.profile,estimate.intervals)+
-            (s.mark_tape?tape_mark_samples(s.profile):0);
+        const auto tape_samples=s.mark_tape?tape_mark_samples(s.profile):0;
+        const auto data_end=simulation_source_data_end_sample(s.profile,estimate.intervals)+tape_samples;
+        bool declared_end=false;
         SimulationChannel channel(s.profile,effects,[&](std::span<std::complex<float>> output) {
-            return token.stop_requested()?std::size_t{0}:transmitter.read_analytic(output);
-        },ChannelPurpose::live_playback,data_end,s.transmit_gain);
+            if(token.stop_requested())return std::size_t{0};
+            const auto count=transmitter.read_analytic(output);
+            if(filler&&all_intervals&&!declared_end) {
+                channel.set_source_data_end(simulation_source_data_end_sample(s.profile,encoder.intervals_emitted())+tape_samples);
+                declared_end=true;
+            }
+            return count;
+        },ChannelPurpose::live_playback,filler?std::nullopt:std::optional{data_end},s.transmit_gain);
         StreamDecoder decoder(s.profile,s.key,s.quota_bytes,SourceEncoding::xz,s.source_signing_key(),s.shellcode_mode);
         std::unique_ptr<Telemetry> telemetry;
         std::unique_ptr<detail::CaptureTelemetry> capture_display;
@@ -691,7 +884,10 @@ struct Session::Impl {
                 case detail::CablePhase::closing:out.loopback_stage="Closing audio";break;
                 }
                 out.transmitted_samples=progress.transmitted_samples;
-                out.transmit_fraction=std::min(.999,static_cast<double>(progress.transmitted_samples)/estimate.samples);
+                out.noise_transmitted_bits=progress.transmitted_source_bits;
+                out.noise_first_block_complete=progress.first_source_block_complete;
+                if(estimate.samples)
+                    out.transmit_fraction=std::min(.999,static_cast<double>(progress.transmitted_samples)/estimate.samples);
                 out.captured_samples=progress.captured_samples;
                 if(progress.capture_sample_rate)out.capture_sample_rate=progress.capture_sample_rate;
             });
@@ -733,7 +929,9 @@ struct Session::Impl {
                 const std::lock_guard lock(report_mutex);
                 published=report;
             }
-            return detail::CableProduced{count,report.quiet_start_sample.has_value()};
+            const auto source_bits=noise_progress?noise_progress->source_bits(channel.completed_source_samples()):0;
+            return detail::CableProduced{count,report.quiet_start_sample.has_value(),source_bits,
+                noise_progress&&noise_progress->first_block_complete()};
         };
         callbacks.consume=[&](std::span<const float> pcm,bool) {
             if(!receiver||!telemetry)throw Error("Fast receiver was not prepared before captured PCM");
@@ -784,9 +982,15 @@ struct Session::Impl {
         const auto decoded=decoder.snapshot();
         const auto file=decoder.result();
         bool passed=false;
-        if(end && decoded.complete && ((!s.key&&!s.amateur_key) || decoded.authenticated) && file &&
+        if(end && decoded.complete && file && (!authenticated_transmission(s) || decoded.authenticated) &&
            (!s.mark_tape||receiver->progress().marked_tape_epoch==epoch)) {
-            if(text)passed=detail::received_text_matches(*file,*text);
+            if(filler) {
+                if(file->is_attachment()&&file->filename()==generated_filename&&file->size()==filler->size()) {
+                    SourceDigest digest;
+                    if(file->size())digest.append(file->bytes());
+                    passed=digest.finish()==filler->digest();
+                }
+            } else if(text)passed=detail::received_text_matches(*file,*text);
             else if(file->is_attachment() && file->filename()==filename && file->size()==source.bytes) {
                 SourceDigest digest;
                 digest.append(file->bytes());
@@ -804,7 +1008,10 @@ struct Session::Impl {
             out.capture_queue_workspace_bytes=transport.workspace_bytes-transport.playback_workspace_bytes;
             out.peak_capture_backlog_samples=transport.peak_samples;
             out.transmitted_samples=transport.transmitted_samples;
-            out.transmit_fraction=std::min(.999,static_cast<double>(transport.transmitted_samples)/estimate.samples);
+            out.noise_transmitted_bits=transport.transmitted_source_bits;
+            out.noise_first_block_complete=transport.first_source_block_complete;
+            if(estimate.samples)
+                out.transmit_fraction=std::min(.999,static_cast<double>(transport.transmitted_samples)/estimate.samples);
             out.captured_samples=transport.captured_samples;
             out.capture_sample_rate=transport.capture_sample_rate;
             out.physical_complete=physical;
@@ -812,17 +1019,22 @@ struct Session::Impl {
             if(complete)out.marked_tape_epoch=receiver->progress().marked_tape_epoch;
             out.complete=complete;
             out.authenticated=complete&&decoded.authenticated;
-            out.source_bytes=complete?source.bytes:0;
+            out.source_bytes=complete?decoded.source_bytes:0;
             // Publish the actual decoded receive only after the bounded cable
             // test has proved physical completion, integrity and exact source
             // equality. Failed, cancelled and mismatched tests expose no file.
             out.file=complete?file:nullptr;
+            const auto quiet=channel.report().quiet_start_sample;
+            const bool sent=complete||(quiet&&transport.transmitted_samples>=*quiet&&transport.error.empty());
+            if(filler&&publish&&sent)
+                out.sent_file=complete?file:filler->sent_file();
             out.loopback_stage=complete?"Complete":!publish?"Cancelled":"Incomplete";
             if(!publish)out.status="Loopback test cancelled; transfer incomplete";
             else if(complete) {
                 out.transmit_fraction=1.;
-                out.status=std::string("Loopback test passed · exact selected ")+(text?"text":"file")+
-                    " received ("+std::to_string(source.bytes)+" bytes)";
+                out.status=std::string("Loopback test passed · exact ")+(filler?"generated source":text?"selected text":"selected file")+
+                    " received ("+std::to_string(out.source_bytes)+" bytes)";
+                if(filler&&filler->at_limit())out.status+=" · local test limit reached";
             } else {
                 const auto reason=!transport.error.empty()?transport.error:
                     timed_out?std::string(cable_failure(detail::CableEnd::wall_limit)):
@@ -838,19 +1050,28 @@ struct Session::Impl {
             if(!complete&&publish)out.error=out.status;
         });
     }
-    void send(std::stop_token stop,const Settings& s,PreparedXzSource input,bool text,std::uint64_t stream_id) {
+    void send(std::stop_token stop,const Settings& s,PreparedXzSource input,bool text,std::uint64_t stream_id,
+              std::optional<std::stop_token> noise={}) {
         const auto source=input.source_description();
-        const auto estimate=estimate_transmission(s.profile,s.key.has_value(),input.encoded.size(),
+        std::optional<NoiseSource> filler;
+        TransmitEstimate estimate;
+        if(noise)filler.emplace(*noise,s);
+        else estimate=estimate_transmission(s.profile,s.key.has_value(),input.encoded.size(),
             s.amateur_key.has_value(),s.mark_tape,source);
         update([&](auto& out){out.estimated_seconds=estimate.seconds;});
         Telemetry telemetry(s.profile,!s.simulation,stream_id);
-        StreamEncoder encoder(s.profile,s.key,std::move(input.encoded),source,SourceEncoding::xz,s.source_signing_key(),s.mark_tape);
+        auto encoder=filler?noise_encoder(s,*filler,stop):
+            StreamEncoder(s.profile,s.key,std::move(input.encoded),source,SourceEncoding::xz,s.source_signing_key(),s.mark_tape);
         if(stop.stop_requested())return;
         WaveformSettings waveform{s.key,{},{},{},s.mark_tape};
         if(s.simulation)waveform.epoch=s.mark_tape?detail::tape_mark::simulated_epoch():detail::random_waveform_epoch();
+        std::optional<NoiseTransmitProgress> noise_progress;
+        if(filler)noise_progress.emplace(s);
         Transmitter transmitter(s.profile,[&](std::span<std::uint8_t> bits) {
             if(stop.stop_requested())return false;
-            return encoder.next_interval(bits);
+            const auto available=encoder.next_interval(bits);
+            if(available&&noise_progress)noise_progress->record_interval(encoder);
+            return available;
         },[&](std::complex<float> symbol) noexcept {if(!s.simulation)telemetry.record_symbol(symbol);},std::move(waveform));
         if(s.simulation) {
             simulate(stop,s,transmitter,telemetry,estimate);
@@ -861,8 +1082,10 @@ struct Session::Impl {
         auto silence=end_silence_samples(s.profile);
         struct Produced {
             std::size_t samples=0;
-            std::uint64_t intervals=0,epoch=0;
+            std::uint64_t intervals=0,epoch=0,source_bytes=0;
             std::shared_ptr<const Diagnostics> diagnostics;
+            std::uint64_t noise_transmitted_bits=0;
+            bool noise_first_block_complete=false;
         };
         using Buffer=detail::PlaybackBuffer<Produced>;
         const auto produce=[&](std::span<float> output) {
@@ -873,7 +1096,10 @@ struct Session::Impl {
                 std::fill_n(output.begin(),count,0);silence-=count;
             }
             telemetry.record_samples(output.first(count));
-            return Produced{count,encoder.intervals_emitted(),transmitter.waveform_epoch(),telemetry.publish(false)};
+            return Produced{count,encoder.intervals_emitted(),transmitter.waveform_epoch(),
+                filler?filler->size():source.bytes,telemetry.publish(false),
+                noise_progress?noise_progress->source_bits(transmitter.samples_generated()):0,
+                noise_progress&&noise_progress->first_block_complete()};
         };
         auto buffer=detail::needs_playback_buffer(s.profile)?std::make_unique<Buffer>(
             stop,produce,detail::playback_buffer_block_count(s.profile)):nullptr;
@@ -902,24 +1128,39 @@ struct Session::Impl {
                     if(!out.waveform_epoch&&block.epoch)out.waveform_epoch=block.epoch;
                     if(block.diagnostics)out.diagnostics=block.diagnostics;
                     out.intervals=block.intervals;
+                    out.source_bytes=block.source_bytes;
+                    out.noise_transmitted_bits=block.noise_transmitted_bits;
+                    out.noise_first_block_complete=block.noise_first_block_complete;
                 }
-                out.transmit_fraction=std::min(.999,static_cast<double>(posted)/static_cast<double>(estimate.samples));
-                out.source_bytes=source.bytes;
-                out.status=std::string("Transmitting fast ")+(s.key?"confidential ":s.amateur_key?"authenticated ":"public-zero ")+(text?"text":"file");
+                out.transmitted_samples=posted;
+                if(estimate.samples)
+                    out.transmit_fraction=std::min(.999,static_cast<double>(posted)/static_cast<double>(estimate.samples));
+                out.status=out.finishing_noise?"Finishing Fast noise transmission":
+                    std::string("Transmitting fast ")+(s.key?"confidential ":s.amateur_key?"authenticated ":"public-zero ")+
+                    (filler?"noise":text?"text":"file");
             });
             return next.samples;
         },stop,[&](const auto& format){check_format(s,format);},audio::output_channels(s.mono,s.channel_mode),std::move(audio_options));
+        buffer.reset();
         update([&](auto& out) {
-            out.status=stop.stop_requested()?"Transmission cancelled":"Transmission sent with a termination marker";
-            if(!stop.stop_requested())out.transmit_fraction=1;
+            out.status=stop.stop_requested()?"Transmission cancelled":
+                filler?"Fast noise sent with a termination marker":"Transmission sent with a termination marker";
+            if(!stop.stop_requested()) {
+                out.transmit_fraction=1;
+                if(filler) {
+                    if(transmitter.finished())out.sent_file=filler->sent_file();
+                    if(!out.sent_file)out.status+=". Generated file unavailable for local saving.";
+                }
+            }
             // A sender cannot claim remote reception or authentication.
             out.complete=false;
         });
     }
     void launch(bool tx,const std::filesystem::path& path={},std::optional<std::string> text={},
-                std::optional<SimulationSettings> cable={},std::optional<LoopbackBudget> budget={}) {
+                std::optional<SimulationSettings> cable={},std::optional<LoopbackBudget> budget={},bool noise=false) {
         Settings s;
         std::uint64_t stream_id=0;
+        std::optional<std::stop_token> noise_token;
         {
             std::lock_guard lock(mutex);
             if(closing)throw Error("Fast session is closing");
@@ -932,7 +1173,7 @@ struct Session::Impl {
                     settings.receiver_assumptions,ChannelPurpose::live_playback);
                 if(settings.expected_snr_db)
                     validate_fast_expected_snr(settings.profile,*settings.expected_snr_db,*applied_effects);
-                if(text?text->empty():path.empty())throw Error("Choose nonempty Fast loopback test text or a source file");
+                if(!noise&&(text?text->empty():path.empty()))throw Error("Choose nonempty Fast loopback test text or a source file");
                 const auto max_audio=std::uint64_t{max_loopback_audio_seconds};
                 const auto max_wall=1200.;
                 if(budget&&(!budget->audio_limit_samples||budget->audio_limit_samples>max_audio*settings.profile.sample_rate||
@@ -944,6 +1185,7 @@ struct Session::Impl {
                     throw Error("The Fast loopback preflight budget expired before audio handoff");
             }
             if(!tx&&settings.simulation)throw Error("Fast simulation starts from a local transmission");
+            if(noise&&settings.simulation)throw Error("Fast noise transmission requires live audio");
             if(text&&(text->size()>text_byte_limit||text->size()>settings.quota_bytes))
                 throw Error("Fast text exceeds the local 32768-byte limit");
             if(text&&!settings.key&&!settings.amateur_key&&!settings.permits_public_attachments()&&
@@ -951,7 +1193,9 @@ struct Session::Impl {
                 throw Error("Fast attachment text requires authentication or Shellcode mode on a local audio profile");
             if(tx&&settings.amateur_key&&!settings.amateur_key->can_sign())
                 throw Error("Fast transmission requires the signing half of the selected AMATEUR keyfile");
-            if(tx&&!text&&!settings.key&&!settings.amateur_key&&!settings.permits_public_attachments())
+            // A generated probe may use AMATEUR zeros. Receiver admission
+            // and file export still follow the ordinary attachment policy.
+            if(tx&&!text&&!noise&&!authenticated_transmission(settings)&&!settings.permits_public_attachments())
                 throw Error("Fast file transfer requires authentication or Shellcode mode on a local audio profile");
             s=settings;
             if((applied_effects&&requires_extended_training(*applied_effects))||
@@ -964,6 +1208,11 @@ struct Session::Impl {
                 throw Error("The Fast loopback preflight budget expired before audio handoff");
             const auto revision=current.revision+1;current={};current.revision=revision;
             current.active=true;current.transmitting=tx;current.listening=!tx||cable.has_value();
+            if(noise) {
+                finish_noise=std::stop_source{};
+                noise_token=finish_noise.get_token();
+                current.noise=true;
+            }
             if(!tx)current.waveform_epoch=s.receive_epoch;
             current.encrypted=s.key.has_value();current.simulated=s.simulation.has_value();
             current.loopback_test=cable.has_value();
@@ -981,14 +1230,15 @@ struct Session::Impl {
             }
             stream_id=next_diagnostics_stream_id();
             current.diagnostics=initial_diagnostics(s.profile,tx&&!s.simulation&&!cable,stream_id);
-            current.status=cable?"Preparing Fast loopback test":s.simulation?"Preparing Fast simulation":
+            current.status=noise?"Preparing Fast noise transmission":cable?"Preparing Fast loopback test":s.simulation?"Preparing Fast simulation":
                 tx?"Preparing fast transmission":"Opening fast audio input";
         }
         if(worker.joinable())worker.join();
-        worker=execution::Task([this,s=std::move(s),tx,path,text=std::move(text),cable=std::move(cable),budget=std::move(budget),stream_id](std::stop_token stop) {
+        worker=execution::Task([this,s=std::move(s),tx,path,text=std::move(text),cable=std::move(cable),budget=std::move(budget),stream_id,noise_token](std::stop_token stop) {
             try {
-                if(cable)loopback(stop,s,*cable,stream_id,path,text,budget);
+                if(cable)loopback(stop,s,*cable,stream_id,path,text,budget,noise_token);
                 else if(!tx)receive(stop,s,stream_id);
+                else if(noise_token)send(stop,s,{},false,stream_id,noise_token);
                 else if(text)send(stop,s,prepare_xz_text(*text,s.quota_bytes,stop),true,stream_id);
                 else {
                     const auto file_limit=s.simulation_file_max_bytes.value_or(s.quota_bytes);
@@ -1029,25 +1279,52 @@ void Session::transmit_text(const std::string& text) {
     if(text.size()>text_byte_limit)throw Error("Fast text exceeds the local 32768-byte limit");
     impl_->launch(true,{},text);
 }
+void Session::transmit_noise(){impl_->launch(true,{},{},{},{},true);}
 void Session::listen(){impl_->launch(false);}
 void Session::test_loopback_text(const SimulationSettings& channel,const std::string& text,
     std::optional<LoopbackBudget> budget){impl_->launch(true,{},text,channel,std::move(budget));}
 void Session::test_loopback_file(const SimulationSettings& channel,const std::filesystem::path& source,
     std::optional<LoopbackBudget> budget){impl_->launch(true,source,{},channel,std::move(budget));}
-void Session::cancel(){impl_->worker.request_stop();}
+void Session::test_loopback_noise(const SimulationSettings& channel){impl_->launch(true,{},{},channel,{},true);}
+void Session::cancel() {
+    {
+        std::lock_guard lock(impl_->mutex);
+        auto& current=impl_->current;
+        if(current.active&&current.transmitting&&current.noise) {
+            if(current.finishing_noise)return;
+            impl_->finish_noise.request_stop();
+            current.finishing_noise=true;
+            current.status="Finishing Fast noise transmission";
+            ++current.revision;
+            return;
+        }
+    }
+    impl_->worker.request_stop();
+}
+void Session::force_stop_noise() {
+    {
+        std::lock_guard lock(impl_->mutex);
+        auto& current=impl_->current;
+        if(!current.active||!current.transmitting||!current.noise||!current.finishing_noise||current.force_stopping_noise)return;
+        current.force_stopping_noise=true;
+        current.status="Stopping Fast noise transmission";
+        ++current.revision;
+    }
+    impl_->worker.request_stop();
+}
 Snapshot Session::poll() const {std::lock_guard lock(impl_->mutex);return impl_->current;}
 void Session::save(const std::filesystem::path& destination) const {
     std::shared_ptr<const ReceivedFile> file;
     bool shellcode_mode;
     {
         std::lock_guard lock(impl_->mutex);
-        if(!impl_->current.complete||!impl_->current.file)throw Error("No complete fast file is available");
-        file=impl_->current.file;
+        file=impl_->current.complete?impl_->current.file:impl_->current.sent_file;
+        if(!file)throw Error("No complete Fast file is available");
         shellcode_mode=impl_->settings.shellcode_mode;
     }
     file->save(destination,shellcode_mode);
 }
-void Session::clear_received(){std::lock_guard lock(impl_->mutex);impl_->current.file.reset();}
+void Session::clear_received(){std::lock_guard lock(impl_->mutex);impl_->current.file.reset();impl_->current.sent_file.reset();}
 bool Session::active() const {std::lock_guard lock(impl_->mutex);return impl_->current.active;}
 void Session::close(){std::lock_guard lock(impl_->mutex);impl_->closing=true;impl_->worker.request_stop();}
 bool Session::ready_to_close() const{return !active();}

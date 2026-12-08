@@ -273,7 +273,7 @@ void sampled_completion(const char* label,bool encrypted,bool attachment,bool sh
         "short acoustic termination was not observed within the marker and receive-filter drain");
     if(attachment&&!encrypted) {
         require(!state.complete&&!result&&!state.source_bytes&&
-            state.status=="Fast refuses unauthenticated file transfers",
+            state.status=="Fast refuses unauthenticated file transfers on this profile",
             "short acoustic AMATEUR zeros attachment escaped authentication checks");
     } else {
         require(state.complete&&result,std::string(label)+": noisy short acoustic source did not complete exactly");

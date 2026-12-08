@@ -1,5 +1,6 @@
 #include "fast_test_key.hpp"
 #include "datapump/fast/codec.hpp"
+#include "datapump/fast/attachment.hpp"
 #include "datapump/fast/compression.hpp"
 #include "datapump/fast/ldpc.hpp"
 #include "datapump/fast/modem.hpp"
@@ -1153,6 +1154,70 @@ void compact_short_final_padding_recovery() {
         "final-padding fixture uses the compact Short QAM preset");
     short_public_final_padding_recovery(profile);
 }
+void live_xz_filler() {
+    const auto signer=std::optional{AmateurKey::generate()};
+    const std::optional<Crypto> private_key=key();
+    auto profile=capacity_profile(Channel::wire);
+    profile.interleave_depth=1;
+    const auto exercise=[&](const std::optional<Crypto>& crypto,const std::optional<AmateurKey>& credential,
+                            std::size_t size,bool attachment_mode,bool complete,bool shellcode=false) {
+        constexpr std::string_view filename="message.bin";
+        const auto chunk=std::min(std::size_t{16384},capacity_source_bytes_per_cycle(profile,crypto.has_value()));
+        Bytes source(size);
+        std::mt19937 random(96);
+        std::ranges::generate(source,[&]{return static_cast<std::uint8_t>(random());});
+        std::size_t generated=0;
+        bool ended=false;
+        SourceReader reader=[&](std::span<std::uint8_t> out) {
+            check(out.size()<=chunk,"Live XZ source read beyond its bounded chunk");
+            const auto count=std::min(out.size(),source.size()-generated);
+            std::copy_n(source.begin()+static_cast<std::ptrdiff_t>(generated),count,out.begin());
+            generated+=count;
+            ended=count==0;
+            return count;
+        };
+        if(attachment_mode)reader=attachment::source(std::move(reader),filename,source.size());
+        unsigned descriptions=0;
+        auto tx=StreamEncoder::stream_xz(profile,crypto,live_xz_source(std::move(reader),chunk),[&] {
+            check(ended,"Live XZ encoder asked for a final source description before EOF");
+            ++descriptions;
+            return SourceDescription{generated,attachment_mode};
+        },credential);
+        check(!generated&&!ended,"Live XZ encoder staged the source before playback");
+
+        StreamDecoder rx(profile,crypto,1U<<20,SourceEncoding::xz,credential,shellcode);
+        std::array<std::uint8_t,physical_interval_bits> interval{};
+        check(tx.next_interval(interval)&&!ended,"Live XZ encoder waited for source EOF before transmitting");
+        feed(rx,interval);
+        while(tx.next_interval(interval))feed(rx,interval);
+        check(ended&&generated==size&&descriptions==(credential?1U:0U),
+              "Live XZ encoder did not stream to the final source description");
+        rx.finish(false);
+        const auto pending=rx.snapshot();
+        check(!pending.physical_end&&!pending.complete&&!pending.authenticated&&!rx.result(),
+              "Live XZ source was published before physical completion");
+        rx.finish(true);
+        const auto result=rx.snapshot();
+        if(!complete) {
+            check(result.physical_end&&result.failed&&!result.complete&&!rx.result(),
+                  "Streamed public data bypassed the ordinary Fast receive limit");
+            return;
+        }
+        if(!result.complete)throw Error("Ordinary Fast XZ decoder rejected streamed source: "+result.status);
+        const auto file=rx.result();
+        check(result.physical_end&&result.source_bytes==size&&
+              result.authenticated==(crypto.has_value()||credential.has_value())&&file&&
+              file->is_attachment()==attachment_mode&&(!attachment_mode||file->filename()==filename)&&
+              std::ranges::equal(file->bytes(),source),
+              "Normal Fast receiver did not expose the exact streamed random bytes");
+    };
+    exercise({},{},0,false,true);
+    exercise({},{},511,false,true);
+    exercise({},{},text_byte_limit+4096,false,false);
+    exercise({},{},text_byte_limit+4096,true,true,true);
+    exercise(private_key,{},text_byte_limit+4096,true,true);
+    exercise({},signer,text_byte_limit+4096,true,true);
+}
 void streamed(std::size_t total,bool encrypted=true) {
     auto p=capacity_profile();p.interleave_depth=4;const auto crypto=encrypted?std::optional<Crypto>(key()):std::nullopt;std::size_t generated=0,max_request=0;
     StreamEncoder tx(p,crypto,[&](std::span<std::uint8_t> output) {
@@ -1512,6 +1577,7 @@ void punctured_cable_roundtrip() {
 }
 int main(int argc,char** argv) {
     try {
+        if(argc>1&&std::string_view(argv[1])=="--noise") {live_xz_filler();return 0;}
         if(argc>1 && std::string_view(argv[1])=="--bootstrap-fill") {
             for(const bool long_delay:{false,true})short_bootstrap_fill_recovery(long_delay);
             return 0;
@@ -1545,6 +1611,7 @@ int main(int argc,char** argv) {
         compact_short_final_padding_recovery();
         signature_airtime();
         continue_after_damaged_cycle();capacity_acoustic_contracts();capacity_ofdm_context();capacity_parallel_decode();
+        live_xz_filler();
         streamed(1024);streamed(1024,false);
         private_source_authentication(SourceEncoding::raw);private_source_authentication(SourceEncoding::xz);
         wire_burst_repair();

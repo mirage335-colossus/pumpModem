@@ -13,6 +13,7 @@ constexpr std::uint64_t maximum_content=256ULL*1024*1024;
 constexpr std::uint64_t maximum_source=maximum_content+attachment::prefix_limit;
 constexpr std::uint64_t decoder_memory=64ULL*1024*1024;
 constexpr std::size_t small_source_limit=128;
+constexpr std::size_t maximum_live_chunk=16*1024;
 [[noreturn]] void fail(lzma_ret status) {
     if(status==LZMA_MEM_ERROR||status==LZMA_MEMLIMIT_ERROR)
         throw Error("Fast XZ compression memory limit exceeded");
@@ -111,9 +112,84 @@ struct Encoder {
         return out.size()-state.avail_out;
     }
 };
+struct LiveEncoder {
+    Stream stream;
+    SourceReader reader;
+    std::stop_token stop;
+    std::vector<std::uint8_t> input;
+    Bytes pending;
+    std::size_t pending_offset=0;
+    std::uint64_t source_bytes=0;
+    bool eof=false,finished=false;
+
+    LiveEncoder(SourceReader source,std::size_t chunk_bytes,std::stop_token token)
+        :reader(std::move(source)),stop(token),input(chunk_bytes) {
+        if(!reader)throw Error("Missing Fast XZ source reader");
+        initialize_stream(stream.value);
+    }
+    void encode(lzma_action action,std::size_t input_size,std::uint64_t output_limit) {
+        auto& state=stream.value;
+        state.next_in=input_size?input.data():nullptr;
+        state.avail_in=input_size;
+        pending.clear();pending_offset=0;
+        std::array<std::uint8_t,4096> output{};
+        for(;;) {
+            const auto remaining=output_limit-pending.size();
+            // Keep one probe byte available at the limit so the encoder can
+            // report flush/stream completion without producing more output.
+            const auto capacity=static_cast<std::size_t>(std::min<std::uint64_t>(
+                output.size(),std::max<std::uint64_t>(1,remaining)));
+            state.next_out=output.data();state.avail_out=capacity;
+            const auto old_in=state.avail_in;
+            const auto status=lzma_code(&state,action);
+            const auto produced=capacity-state.avail_out;
+            if(produced>output_limit-pending.size())throw Error("Fast live XZ output exceeded its checked bound");
+            pending.insert(pending.end(),output.begin(),output.begin()+static_cast<std::ptrdiff_t>(produced));
+            if(status==LZMA_STREAM_END) {
+                if(state.avail_in)throw Error("Fast live XZ encoder ended with input remaining");
+                if(action==LZMA_FINISH)finished=true;
+                return;
+            }
+            if(status!=LZMA_OK)fail(status);
+            if(stop.stop_requested())throw Error("Fast XZ compression cancelled");
+            if(old_in==state.avail_in&&!produced)throw Error("Fast live XZ encoder made no progress");
+        }
+    }
+    void prepare_next() {
+        if(finished)return;
+        std::size_t count=0;
+        while(count<input.size()&&!eof) {
+            if(stop.stop_requested())throw Error("Fast XZ compression cancelled");
+            const auto n=reader(std::span(input).subspan(count));
+            if(n>input.size()-count)throw Error("Fast source reader exceeded its buffer");
+            if(n>std::numeric_limits<std::uint64_t>::max()-source_bytes)
+                throw Error("Fast live XZ source size overflow");
+            source_bytes+=n;count+=n;eof=n==0;
+        }
+        if(stop.stop_requested())throw Error("Fast XZ compression cancelled");
+        const auto bound=live_xz_size_bound(count,input.size());
+        if(count)encode(LZMA_SYNC_FLUSH,count,bound);
+        else encode(LZMA_FINISH,0,bound);
+    }
+    std::size_t read(std::span<std::uint8_t> out) {
+        if(stop.stop_requested())throw Error("Fast XZ compression cancelled");
+        if(out.empty()||(finished&&pending_offset==pending.size()))return 0;
+        if(pending_offset==pending.size())prepare_next();
+        const auto count=std::min(out.size(),pending.size()-pending_offset);
+        std::copy_n(pending.begin()+static_cast<std::ptrdiff_t>(pending_offset),count,out.begin());
+        pending_offset+=count;
+        return count;
+    }
+};
 }
 SourceReader xz_source(SourceReader reader,std::uint64_t quota,std::stop_token stop) {
     auto encoder=std::make_shared<Encoder>(std::move(reader),quota,stop);
+    return [encoder](std::span<std::uint8_t> out){return encoder->read(out);};
+}
+SourceReader live_xz_source(SourceReader reader,std::size_t chunk_bytes,std::stop_token stop) {
+    if(!chunk_bytes||chunk_bytes>maximum_live_chunk)
+        throw Error("Fast live XZ chunk must be between 1 and 16 KiB");
+    auto encoder=std::make_shared<LiveEncoder>(std::move(reader),chunk_bytes,stop);
     return [encoder](std::span<std::uint8_t> out){return encoder->read(out);};
 }
 PreparedXzSource prepare_xz_source(SourceReader source,std::uint64_t quota,std::stop_token stop) {
@@ -193,6 +269,23 @@ std::uint64_t xz_size_bound(std::uint64_t bytes) {
     // 128 bytes cover our one-block XZ header/check/index/footer, padding
     // and LZMA2 end marker. See docs/fast-xz.md for the pinned-source proof.
     return bytes+6*(bytes/1024+1)+128;
+}
+std::uint64_t live_xz_size_bound(std::uint64_t bytes,std::size_t chunk_bytes) {
+    if(!chunk_bytes||chunk_bytes>maximum_live_chunk)
+        throw Error("Fast live XZ chunk must be between 1 and 16 KiB");
+    const auto chunk=static_cast<std::uint64_t>(chunk_bytes);
+    const auto source_chunks=bytes/chunk+(bytes%chunk!=0);
+    // live_xz_source fills each bounded raw chunk before flushing, so each
+    // nonempty source chunk contributes exactly one synchronization flush.
+    const auto flushes=source_chunks;
+    if(flushes>std::numeric_limits<std::uint64_t>::max()/128)
+        throw Error("Fast live XZ size bound overflow");
+    const auto flush_overhead=flushes*128;
+    const auto lzma_overhead=6*(bytes/1024+1)+128;
+    if(bytes>std::numeric_limits<std::uint64_t>::max()-lzma_overhead||
+       bytes+lzma_overhead>std::numeric_limits<std::uint64_t>::max()-flush_overhead)
+        throw Error("Fast live XZ size bound overflow");
+    return bytes+lzma_overhead+flush_overhead;
 }
 TransmitEstimate estimate_xz_transmission(const Profile& profile,bool encrypted,SourceReader source,
                                          std::uint64_t quota,std::stop_token stop,bool amateur_signed,bool mark_tape,

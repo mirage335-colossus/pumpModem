@@ -4,15 +4,34 @@
 #include "datapump/fast/modem.hpp"
 #include "datapump/received_text.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
 #include <numeric>
 #include <optional>
 #include <iomanip>
 #include <sstream>
 #include <span>
 #include <string>
+#include <string_view>
 
 namespace datapump::gui::fast_ui {
+inline std::string noise_bit_count_label(std::uint64_t bits,bool first_block_complete=true) {
+    constexpr std::array<std::uint64_t,4> scales{1,1000,1000000,1000000000};
+    constexpr std::array<std::string_view,4> units{"bit","kbit","mbit","gbit"};
+    std::size_t unit=0;
+    while(unit+1<scales.size()&&bits>=scales[unit+1])++unit;
+    const auto scale=scales[unit];
+    std::string label;
+    if(!first_block_complete&&bits)label='0';
+    label+=std::to_string(bits/scale);
+    if(unit) {
+        const auto tenth=(bits%scale)*10/scale;
+        if(tenth)label+='.'+std::to_string(tenth);
+    }
+    label+=units[unit];
+    return label;
+}
 inline std::string received_signal_preview(std::span<const std::uint8_t> bytes,
                                            bool authenticated,bool shellcode_mode) {
     const std::size_t preview_limit=authenticated?160:unauthenticated_export_limit;
@@ -57,9 +76,7 @@ inline std::optional<fast::LoopbackSnrEstimate> loopback_signal_snr(const fast::
 // Reception labels describe the captured result, never a later settings edit.
 inline std::string transfer_stage(const fast::Snapshot& snapshot) {
     const auto completed_label=[&] {
-        if(snapshot.loopback_test)return std::string("LOOPBACK TEST")+
-            (snapshot.authenticated?" · authenticated":" · checksum verified, unauthenticated");
-        return std::string(snapshot.simulated?"SIMULATED":"RECEIVED")+
+        return std::string(snapshot.loopback_test?"LOOPBACK TEST":snapshot.simulated?"SIMULATED":"RECEIVED")+
             (snapshot.authenticated?" · authenticated":" · checksum verified, unauthenticated");
     };
     // Content completion is already gated on observed physical absence. The
@@ -71,13 +88,18 @@ inline std::string transfer_stage(const fast::Snapshot& snapshot) {
             if(snapshot.failed_cycles)return "LOOPBACK TEST / MISSING DATA";
             return "LOOPBACK TEST / CAPTURING AND CHECKING";
         }
-        if(snapshot.transmitting&&!snapshot.simulated)return "TRANSMITTING";
-        const std::string operation=snapshot.simulated?"SIMULATING":"RECEIVING";
+        if(snapshot.transmitting&&!snapshot.simulated) {
+            if(snapshot.force_stopping_noise)return "STOPPING NOISE";
+            if(snapshot.finishing_noise)return "FINISHING NOISE";
+            return snapshot.noise?"TRANSMITTING NOISE":"TRANSMITTING";
+        }
+        const auto operation=std::string(snapshot.simulated?"SIMULATING":"RECEIVING");
         if(snapshot.decoding_stopped)return operation+" / DECODING STOPPED";
         if(snapshot.failed_cycles)return operation+" / MISSING DATA";
         return operation+" / PENDING";
     }
-    if(snapshot.cancelled)return snapshot.loopback_test?"LOOPBACK TEST · CANCELLED · no completion implied":"CANCELLED · no completion implied";
+    if(snapshot.cancelled)
+        return snapshot.loopback_test?"LOOPBACK TEST · CANCELLED · no completion implied":"CANCELLED · no completion implied";
     if(snapshot.loopback_test)return "LOOPBACK TEST · INCOMPLETE";
     if(snapshot.failed_cycles||snapshot.decoding_stopped||!snapshot.error.empty())return "INCOMPLETE";
     return snapshot.source_bytes?"TRANSMISSION FINISHED":"READY";

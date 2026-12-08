@@ -121,12 +121,19 @@ CableResult run_cable_loopback(const CableOptions& options,const CableCallbacks&
     std::atomic<bool> callback_may_block=false;
     std::atomic<bool> quiet_started=false,unexpected_playback_end=false,timed_out=false;
     std::atomic<bool> source_finished=false,output_limit=false;
-    std::atomic<std::uint64_t> transmitted=0,captured_samples=0,consumed_samples=0,completion_limit=0,completion_start=0;
+    std::atomic<std::uint64_t> transmitted=0,transmitted_source_bits=0,captured_samples=0,consumed_samples=0,
+        completion_limit=0,completion_start=0;
+    std::atomic<bool> first_source_block_complete=false;
     std::atomic<CablePhase> phase=CablePhase::opening_capture;
     auto capture_deadline=std::min(options.deadline,Clock::now()+options.capture_start_timeout);
     const auto publish_progress=[&] {
+        // Acquire the completion latch first. Its release publication follows
+        // the matching source-bit count, so a true flag cannot pair with an
+        // older count in the periodic snapshot.
+        const auto first_block_complete=first_source_block_complete.load(std::memory_order_acquire);
+        const auto source_bits=transmitted_source_bits.load(std::memory_order_acquire);
         if(callbacks.publish_progress)callbacks.publish_progress({phase.load(),transmitted.load(),
-            captured_samples.load(),consumed_samples.load(),capture_rate.load()});
+            captured_samples.load(),consumed_samples.load(),capture_rate.load(),source_bits,first_block_complete});
     };
     std::string playback_error;
     std::stop_source audio_stop;
@@ -272,7 +279,8 @@ CableResult run_cable_loopback(const CableOptions& options,const CableCallbacks&
         const auto capture_start=captured_samples.load();
         playback=execution::Task([&,capture_start](std::stop_token task_stop) {
             std::stop_callback stop_audio(task_stop,[&]{audio_stop.request_stop();});
-            std::uint64_t posted=0;
+            std::uint64_t posted=0,posted_source_bits=0;
+            bool posted_first_source_block_complete=false;
             try {
                 using Buffer=PlaybackBuffer<CableProduced>;
                 std::uint64_t generated=0;
@@ -318,6 +326,11 @@ CableResult run_cable_loopback(const CableOptions& options,const CableCallbacks&
                         if(next.delivered&&next.delivered->quiet_started) {
                             quiet_started.store(true);phase.store(CablePhase::waiting_completion);
                         }
+                        if(next.delivered) {
+                            posted_source_bits=next.delivered->source_bits;
+                            posted_first_source_block_complete=
+                                next.delivered->first_source_block_complete;
+                        }
                         if(!count) {
                             // Source EOF only bounds a failed local trial. It
                             // is never receiver completion. Include both the
@@ -345,6 +358,9 @@ CableResult run_cable_loopback(const CableOptions& options,const CableCallbacks&
                         std::fill(output.begin(),output.end(),0.f);count=output.size();
                     }
                     posted+=count;transmitted.store(posted);
+                    transmitted_source_bits.store(posted_source_bits,std::memory_order_release);
+                    if(posted_first_source_block_complete)
+                        first_source_block_complete.store(true,std::memory_order_release);
                     return count;
                 },audio_token,[&](const auto& format) {
                     result.playback_format=format;
@@ -423,6 +439,8 @@ CableResult run_cable_loopback(const CableOptions& options,const CableCallbacks&
     result.playback_workspace_bytes=playback_workspace;
     result.workspace_bytes+=result.playback_workspace_bytes;
     result.transmitted_samples=transmitted.load();result.captured_samples=captured_samples.load();
+    result.transmitted_source_bits=transmitted_source_bits.load();
+    result.first_source_block_complete=first_source_block_complete.load();
     result.capture_sample_rate=capture_rate.load();
     if(captured.overflow)result.error="capture FIFO overflow; sample time was lost";
     else if(!captured.error.empty())result.error="capture: "+captured.error;

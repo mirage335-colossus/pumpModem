@@ -2440,10 +2440,11 @@ void run_acoustic_live_suite(NativeApp& app,NativeWindow& window,unsigned timeou
 }
 // Explicit opt-in physical cable check. Never part of unattended CTest: this
 // exercises native callbacks, the shared Application and the real audio route.
+enum class NoiseCheck { off, public_zero, authenticated, unkeyed };
 void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_view gain="30",
                         std::string_view requested_expected={},bool inspect_expected=false,
                         std::string_view requested_spread={},unsigned timeout_seconds=0,bool suite=false,
-                        bool suite_first_only=false,std::size_t wire_file_size=0) {
+                        bool suite_first_only=false,std::size_t wire_file_size=0,NoiseCheck noise_check=NoiseCheck::off) {
     using F=ui::Field;using C=ui::Command;
     auto& report=suite?std::cerr:std::cout;
     const bool acoustic_worst=scenario=="acoustic-short-worst";
@@ -2465,6 +2466,10 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
     Launch launch;launch.simulation=inspect_expected;
     NativeApp app(launch);auto* window=application_window();
     require(window,"Physical Fast check has no native window");
+    if(noise_check!=NoiseCheck::off) {
+        window->size(ui::min_width,ui::fast_min_height);
+        Fl::check();
+    }
     auto& application=app.application;
     application.enable_service_completions(true);
     if(inspect_expected||suite||wire_expected)application.select(F::fast_mode,"fast");
@@ -2596,6 +2601,183 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
     monitor("before");
     if(suite) {
         run_acoustic_live_suite(app,*window,timeout_seconds,suite_first_only);
+        return;
+    }
+    if(noise_check!=NoiseCheck::off) {
+        require(wire_scenario&&wire_expected,"Fast noise loopback requires an explicit Expected cable profile");
+        application.select_page(ui::Page::console);
+        const bool authenticate=noise_check==NoiseCheck::authenticated;
+        if(authenticate) {
+            const auto key=temporary/"noise-test.signer";
+            fast::AmateurKey::generate().save_signing(key);
+            application.select(F::fast_encryption,"amateur_auth");
+            application.activate(C::fast_open_key);
+            const auto requests=application.take_services();
+            require(requests.size()==1,"Fast noise fixture could not open its signing key");
+            application.complete_service({requests.front().id,false,key.string(),{}});
+        } else if(noise_check==NoiseCheck::public_zero) {
+            application.toggle(F::shellcode_mode,true);
+            require(application.field(F::shellcode_mode).checked,"Public cable fixture requires ordinary Shellcode attachments");
+        } else {
+            application.select(F::fast_encryption,"amateur_zeros");
+            require(application.field(F::fast_encryption).selected=="amateur_zeros"&&
+                    !application.field(F::shellcode_mode).checked,
+                    "Unkeyed noise must use AMATEUR zeros without Shellcode mode");
+        }
+        wait([&]{return application.enabled(C::fast_transmit_noise);},std::chrono::seconds(8),
+            "Transmit noise action stayed disabled");
+        Fl_Button* button=nullptr;
+        const std::function<void(Fl_Group&)> find_noise=[&](Fl_Group& group) {
+            for(int i=0;i<group.children();++i) {
+                auto* widget=group.child(i);
+                if(auto* candidate=dynamic_cast<Fl_Button*>(widget);candidate&&candidate->label()&&
+                    candidate->visible_r()&&
+                    (std::string_view(candidate->label())=="Transmit noise"||
+                     std::string_view(candidate->label()).ends_with(" · Stop noise")||
+                     std::string_view(candidate->label()).ends_with(" · Finishing")))button=candidate;
+                if(auto* nested=dynamic_cast<Fl_Group*>(widget))find_noise(*nested);
+            }
+        };
+        wait([&]{find_noise(*window);return button!=nullptr;},std::chrono::seconds(8),
+            "Native Transmit noise button is unavailable");
+        button->do_callback();
+        if(application.command_label(C::fast_transmit_noise)!="0bit · Stop noise")
+            throw std::runtime_error("Fast noise button did not start at zero bits");
+        wait([&]{
+            const auto& progress=application.field(F::fast_airtime).text;
+            return application.enabled(C::fast_cancel)&&
+                (progress.find("Sending")!=std::string::npos||
+                 progress.find("Waiting for physical completion")!=std::string::npos);
+        },std::chrono::seconds(15),"Fast noise never reached active loopback transmission");
+        wait([&]{
+            button=nullptr;find_noise(*window);
+            const auto label=button?std::string_view(button->label()):std::string_view{};
+            return label.ends_with(" · Stop noise")&&label!="0bit · Stop noise"&&
+                label.front()=='0'&&label[1]!='b';
+        },std::chrono::seconds(timeout_seconds),"Fast noise did not show a leading zero during its first source block");
+        const auto first_partial_label=std::string(button->label());
+        auto previous_label=first_partial_label;
+        const auto first_partial=Clock::now();
+        auto last_partial=first_partial;
+        std::size_t partial_updates=0;
+        wait([&]{
+            button=nullptr;find_noise(*window);
+            if(!button)return false;
+            const auto label=std::string(button->label());
+            if(label!=previous_label) {
+                if(label.ends_with(" · Stop noise")&&label.front()=='0'&&label[1]!='b') {
+                    last_partial=Clock::now();++partial_updates;
+                }
+                previous_label=label;
+            }
+            return label.ends_with(" · Stop noise")&&label.front()!='0';
+        },std::chrono::seconds(20),"Fast noise did not clear its prefix after the first complete source block");
+        if(!partial_updates)
+            throw std::runtime_error("Fast noise did not refresh partial-block progress before the first block completed");
+        const auto mean_update=std::chrono::duration<double>(last_partial-first_partial).count()/partial_updates;
+        report<<"Fast noise displayed "<<first_partial_label<<", then "<<button->label()
+              <<" after "<<partial_updates<<" partial updates averaging "<<mean_update<<" s\n";
+        if(mean_update<.35||mean_update>.8)
+            throw std::runtime_error("Fast noise display updates deviated from the half-second cadence");
+        const auto transmitting_until=Clock::now()+
+            std::chrono::seconds(noise_check==NoiseCheck::unkeyed?8:2);
+        while(Clock::now()<transmitting_until)Fl::wait(.01);
+        // Exercise the new button's toggle path. Cancel uses the same session
+        // operation and is covered by the deterministic GUI regression.
+        button=nullptr;
+        wait([&]{find_noise(*window);return button!=nullptr&&
+            std::string_view(button->label()).ends_with(" · Stop noise");},std::chrono::seconds(2),
+            "Transmit noise did not expose its stop state");
+        const auto stopped=Clock::now();
+        button->do_callback();
+        wait([&]{return application.enabled(C::fast_cancel)&&application.command_label(C::fast_cancel)=="Force Stop Noise";},
+             std::chrono::seconds(2),"Native Fast noise did not offer Force Stop Noise while finishing");
+        wait([&]{find_noise(*window);return button&&std::string_view(button->label()).ends_with(" · Finishing");},
+             std::chrono::seconds(2),"Native Fast noise finishing label was not found");
+        fl_font(button->labelfont(),button->labelsize());
+        const auto label_width=fl_width(button->label());
+        if(label_width>button->w()-12)
+            throw std::runtime_error("Native Fast noise finishing label exceeds its button width");
+        report<<"Fast noise displayed "<<button->label()<<" at "<<label_width
+              <<" px in a "<<button->w()<<" px button\n";
+        wait([&]{
+            const auto& status=application.field(F::fast_sim_status).text;
+            return !application.enabled(C::fast_cancel)&&application.enabled(C::fast_transmit_noise)&&
+                (status.find("passed")!=std::string::npos||status.find("incomplete")!=std::string::npos);
+        },std::chrono::seconds(timeout_seconds),"Stopped Fast noise did not finish receiver verification");
+        const auto& rows=application.field(F::fast_history).records;
+        require(rows.size()==1,"Fast noise loopback did not publish exactly one received Signals row");
+        const auto row=rows.front();
+        const auto save_entry=[&](const std::string& id,const std::filesystem::path& path) {
+            application.select(F::fast_files,id);
+            require(application.enabled(C::fast_save),"Fast random attachment row cannot be saved");
+            application.activate(C::fast_save);
+            const auto requests=application.take_services();
+            require(requests.size()==1&&requests.front().kind==ui::ServiceKind::save_file&&
+                    requests.front().value=="message.bin","Fast random attachment bypassed the normal Save service");
+            application.complete_service({requests.front().id,false,path.string(),{},true});
+            wait([&]{
+                for(const auto& result:application.take_service_completions())if(result.id==requests.front().id) {
+                    require(result.error.empty(),"Fast random attachment Save reported an error");
+                    return true;
+                }
+                return false;
+            },std::chrono::seconds(8),"Fast random attachment Save did not finish");
+            std::ifstream input(path,std::ios::binary);
+            require(static_cast<bool>(input),"Fast random attachment Save did not create the requested destination");
+            return std::string(std::istreambuf_iterator<char>(input),{});
+        };
+        if(noise_check==NoiseCheck::unkeyed) {
+            const auto& label=row.cells.front().text;
+            require(label.starts_with("LOOPBACK TEST · INCOMPLETE")&&
+                    label.find("Fast receive memory quota exceeded")!=std::string::npos&&
+                    !row.activatable&&!application.enabled(C::fast_copy_signal),
+                    "Oversize unkeyed noise was not kept as an incomplete, non-copyable receive");
+            const auto files=application.field(F::fast_files).records;
+            require(files.size()==1&&files.front().cells.front().text.starts_with("Sent · message.bin"),
+                    "Unkeyed noise did not retain only its local sent file after the bounded receiver rejected it");
+            const auto sent_bytes=save_entry(files.front().id,temporary/"unkeyed-sent.bin");
+            require(sent_bytes.size()>fast::text_byte_limit,
+                    "Unkeyed noise fixture did not exceed the public receive file bound");
+            require(application.field(F::fast_text).text=="fox",
+                    "Unkeyed Fast noise loopback changed the Console message draft");
+            report<<"Unkeyed Fast noise loopback completed in "
+                  <<std::chrono::duration<double>(Clock::now()-stopped).count()
+                  <<" s after stop: "<<label<<" · saved "<<sent_bytes.size()
+                  <<" sent bytes\n";
+            application.close();wait([&]{return application.finished();},std::chrono::seconds(8),
+                "Native unkeyed Fast noise loopback did not release audio on close");
+            return;
+        }
+        const auto expected_label=authenticate?"LOOPBACK TEST · authenticated":
+            "LOOPBACK TEST · checksum verified, unauthenticated";
+        const auto& label=row.cells.front().text;
+        if(!label.starts_with(expected_label)||label.find("message.bin")==std::string::npos||
+           label.find(" · 0 bytes")!=std::string::npos)
+            throw std::runtime_error("Fast random source did not receive as an ordinary attachment: "+label);
+        const auto files=application.field(F::fast_files).records;
+        require(files.size()==2&&!row.activatable&&!application.enabled(C::fast_copy_signal),
+                "Fast random attachment did not follow the ordinary receive/export path");
+        const auto received=std::ranges::find_if(files,[](const auto& file){
+            return file.cells.front().text.starts_with("message.bin");
+        });
+        require(received!=files.end(),"Fast random attachment did not appear in Files");
+        const auto received_bytes=save_entry(received->id,temporary/"received.bin");
+        require(!received_bytes.empty(),"Fast random attachment was empty");
+        const auto sent=std::ranges::find_if(files,[](const auto& file) {
+            return file.cells.front().text.starts_with("Sent · message.bin");
+        });
+        require(sent!=files.end(),"Fast random attachment did not retain a sent file");
+        const auto sent_bytes=save_entry(sent->id,temporary/"sent.bin");
+        require(sent_bytes==received_bytes,
+                "Sent and physically received Fast random attachment Save output differs");
+        require(application.field(F::fast_text).text=="fox",
+            "Fast noise loopback changed the Console message draft");
+        std::cout<<"Fast noise loopback completed in "<<std::chrono::duration<double>(Clock::now()-stopped).count()
+                 <<" s after stop: "<<row.cells.front().text<<"; saved "<<received_bytes.size()
+                 <<" matching sent/received bytes; achieved\n";
+        application.close();wait([&]{return application.finished();},std::chrono::seconds(8),
+            "Native Fast noise loopback did not release audio on close");
         return;
     }
     std::string attachment_bytes("f\0x",3);
@@ -3027,6 +3209,18 @@ int main(int argc,char** argv) {
             theme::apply_palette();
             fast_live_loopback("wire-clean",argv[3],argv[2],false,{},static_cast<unsigned>(timeout),
                 false,false,static_cast<std::size_t>(file_size));
+            return 0;
+        }
+        if((argc==2||argc==5)&&(command=="--fast-noise-live"||command=="--fast-noise-live-auth"||
+                                command=="--fast-noise-live-unkeyed")) {
+            const auto gain=argc==5?std::string_view(argv[2]):std::string_view("100");
+            const auto expected=argc==5?std::string_view(argv[3]):std::string_view("generous:50");
+            const auto timeout=argc==5?std::stoul(argv[4]):120UL;
+            require(timeout>0&&timeout<=1500,"Noise loopback wall limit must be within 1–1500 seconds");
+            theme::apply_palette();
+            fast_live_loopback("wire-clean",gain,expected,false,{},static_cast<unsigned>(timeout),
+                false,false,0,command=="--fast-noise-live-auth"?NoiseCheck::authenticated:
+                    command=="--fast-noise-live-unkeyed"?NoiseCheck::unkeyed:NoiseCheck::public_zero);
             return 0;
         }
         if((argc==2||argc==3)&&command=="--fast-wire-live-suite") {

@@ -5,9 +5,11 @@
 #include "datapump/audio.hpp"
 #include "datapump/audio_entropy.hpp"
 #include "datapump/fast/codec.hpp"
+#include "datapump/fast/modem.hpp"
 #include "datapump/fast/preset.hpp"
 #include "datapump/fast/session.hpp"
 #include "datapump/resampler.hpp"
+#include "fast_test_key.hpp"
 #include "fixture_keyfile.hpp"
 #include "datapump/types.hpp"
 #include <algorithm>
@@ -25,6 +27,7 @@
 #include <mutex>
 #include <numbers>
 #include <thread>
+#include <vector>
 
 using namespace datapump;
 using namespace datapump::gui;
@@ -1309,6 +1312,423 @@ void application_loopback() {
     std::cout<<"Fast Application loopback Signals, Files, monitoring, tab and cancellation checks passed\n";
 }
 
+void application_noise_loopback() {
+    using F=ui::Field;using C=ui::Command;
+    LiveAudioLink link;
+    {
+        std::lock_guard lock(fixture::mutex);
+        fixture::transmitted.clear();fixture::capture_error.clear();
+    }
+    fixture::capture_overlap=false;
+    Application app(Launch{});
+    app.enable_service_completions(true);
+    app.toggle(F::developer_mode,true);
+    app.select(F::fast_profile,"acoustic-short");
+    select_clean_tested(app,"22");
+    app.select(F::fast_sim_selective,"off");
+    app.edit(F::fast_device,"fixture");
+    app.select_page(ui::Page::fast_simulation);
+    app.select(F::fast_simulation,"loopback");
+    check(app.field(F::fast_simulation).selected=="loopback","Fast noise fixture did not select Live loopback test");
+    app.select_page(ui::Page::console);
+    app.select(F::fast_volume,"30");
+    app.start();
+    const auto wait=[&](auto predicate,const char* message,std::chrono::seconds timeout) {
+        const auto deadline=std::chrono::steady_clock::now()+timeout;
+        do {
+            app.tick();
+            if(predicate())return;
+            std::this_thread::sleep_for(5ms);
+        }while(std::chrono::steady_clock::now()<deadline);
+        throw Error(std::string(message)+"; "+app.field(F::fast_status).text+"; "+
+                    app.field(F::fast_sim_status).text);
+    };
+    wait([&]{return fixture::capture_active==1;},
+         "Fast noise could not start from the idle loopback monitor",10s);
+    check(app.field(F::fast_text).text.empty()&&!app.enabled(C::fast_transmit)&&
+          app.enabled(C::fast_transmit_noise),
+          "Keyless Fast noise was not admitted independently of ordinary transmission");
+    const auto profile=fast::resolve_snr_preset(fast::Channel::acoustic_short,22.).profile;
+    const auto started_data=fast::transmission_samples(profile,2*fast::cycle_intervals(profile));
+    const std::string retained_draft="Keep this draft while transmitting noise";
+    const auto temporary=std::filesystem::temp_directory_path()/
+        ("datapump-fast-noise-loopback-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directory(temporary);
+    struct RemoveTemporary {
+        std::filesystem::path path;
+        ~RemoveTemporary(){std::error_code error;std::filesystem::remove_all(path,error);}
+    } remove_temporary{temporary};
+    const auto signer_path=temporary/"amateur.key";
+    fast::AmateurKey::generate().save_signing(signer_path);
+    app.select(F::fast_encryption,"amateur_auth");
+    app.activate(C::fast_open_key);
+    const auto key_request=app.take_services();
+    check(key_request.size()==1,"Fast noise did not request the configured signing key");
+    app.complete_service({key_request.front().id,false,path_text(signer_path),{}});
+    wait([&]{return fixture::capture_active==1&&app.enabled(C::fast_transmit_noise);},
+         "Loading the AMATEUR authentication key did not enable Fast noise",10s);
+    const auto start_probe=[&] {
+        std::size_t sent_before=0;
+        {std::lock_guard lock(fixture::mutex);sent_before=fixture::transmitted.size();}
+        app.activate(C::fast_transmit_noise);
+        check(app.command_label(C::fast_transmit_noise)=="0bit · Stop noise",
+              "Fast noise did not reset its bit count at start");
+        wait([&]{
+            std::lock_guard lock(fixture::mutex);
+            return fixture::transmitted.size()-sent_before>=started_data;
+        },"Fast noise never transmitted DATA",20s);
+        wait([&]{
+            const auto label=app.command_label(C::fast_transmit_noise);
+            return label.ends_with(" · Stop noise")&&label!="0bit · Stop noise";
+        },"Fast noise stop label did not count transmitted source bits",2s);
+        check(app.enabled(C::fast_transmit_noise)&&app.enabled(C::fast_cancel)&&!app.enabled(C::fast_transmit),
+              "Fast noise did not enable both stop controls while keeping ordinary transmission unavailable");
+    };
+    const auto save_entry=[&](const std::string& id,const std::filesystem::path& destination) {
+        app.select(F::fast_files,id);
+        check(app.enabled(C::fast_save),"Fast binary file row did not expose Save");
+        app.activate(C::fast_save);
+        const auto request=app.take_services();
+        check(request.size()==1&&request.front().kind==ui::ServiceKind::save_file&&
+              request.front().value=="message.bin"&&!std::filesystem::exists(destination),
+              "Fast noise attachment did not use the ordinary explicit Save service");
+        app.complete_service({request.front().id,false,path_text(destination),{},true});
+        std::optional<ui::ServiceCompletion> finished;
+        wait([&]{
+            for(const auto& completion:app.take_service_completions())
+                if(completion.id==request.front().id)finished=completion;
+            return finished.has_value();
+        },"Fast binary attachment save did not complete",5s);
+        check(finished->error.empty(),"Fast binary attachment save failed");
+        std::ifstream saved(destination,std::ios::binary);
+        check(static_cast<bool>(saved),"Fast binary attachment destination was not created");
+        return std::string(std::istreambuf_iterator<char>(saved),{});
+    };
+
+    std::size_t expected_rows=0;
+    for(const auto stop:{C::fast_transmit_noise,C::fast_cancel}) {
+        const auto draft=app.field(F::fast_text).text;
+        start_probe();
+        check(app.field(F::fast_history).records.size()==expected_rows&&
+              app.field(F::fast_files).records.size()==expected_rows*2,
+              "Fast noise loopback published content while transmitting");
+        app.activate(stop);
+        check(app.enabled(C::fast_cancel)&&app.command_label(C::fast_cancel)=="Force Stop Noise"&&
+              !app.enabled(C::fast_transmit_noise),"Stopping Fast noise did not offer the Force Stop Noise action");
+        const auto finishing_label=app.command_label(C::fast_transmit_noise);
+        check(finishing_label.ends_with(" · Finishing")&&finishing_label!="0bit · Finishing",
+              "Fast noise finishing label lost its accumulated source bit count");
+        ++expected_rows;
+        wait([&]{return app.field(F::fast_history).records.size()==expected_rows&&
+                        fixture::capture_active==1&&!app.enabled(C::fast_cancel);},
+             "Stopping Fast noise did not return to the loopback monitor",30s);
+        const auto row=app.field(F::fast_history).records.back();
+        const auto& label=row.cells.front().text;
+        const auto expected_label="LOOPBACK TEST · authenticated";
+        if(!label.starts_with(expected_label)||label.find(" · 0 bytes")!=std::string::npos)
+            throw Error("Fast random source did not receive as an ordinary completed message: "+label);
+        app.select(F::fast_history,row.id);
+        const auto files=app.field(F::fast_files).records;
+        check(!row.activatable&&!app.enabled(C::fast_copy_signal)&&files.size()==expected_rows*2,
+              "Authenticated Fast random source did not produce ordinary received and sent attachment rows");
+        const auto& sent=files.back();
+        const auto received=std::ranges::find(files,row.id,[](const auto& item){return item.id;});
+        check(sent.cells.front().text.starts_with("Sent · message.bin")&&received!=files.end()&&
+              received->cells.front().text.starts_with("message.bin"),
+              "Fast Files did not distinguish the latest local and received attachments");
+        const auto round=std::to_string(expected_rows);
+        const auto sent_bytes=save_entry(sent.id,temporary/("sent-"+round+".bin"));
+        const auto received_bytes=save_entry(received->id,temporary/("received-"+round+".bin"));
+        check(!sent_bytes.empty()&&sent_bytes==received_bytes,
+              "Saving the sent and received random files produced different bytes");
+        check(app.field(F::fast_text).text==draft,"Fast noise changed the message draft");
+        app.edit(F::fast_text,retained_draft);
+    }
+
+    std::vector<std::string> retained_file_ids;
+    for(const auto& item:app.field(F::fast_files).records)retained_file_ids.push_back(item.id);
+    start_probe();
+    app.activate(C::fast_transmit_noise);
+    check(app.enabled(C::fast_cancel)&&app.command_label(C::fast_cancel)=="Force Stop Noise",
+          "Stopping Fast noise did not arm the force-stop control");
+    app.activate(C::fast_cancel);
+    wait([&]{return !app.enabled(C::fast_cancel)&&app.enabled(C::fast_transmit_noise)&&
+                    app.field(F::fast_sim_status).text.find("incomplete")!=std::string::npos;},
+         "Force Stop Noise did not abort the final drain",10s);
+    const auto& rows=app.field(F::fast_history).records;
+    const auto successes=std::ranges::count_if(rows,[](const auto& item) {
+        const auto& label=item.cells.front().text;
+        return label.starts_with("LOOPBACK TEST · authenticated")||
+            label.starts_with("LOOPBACK TEST · checksum verified, unauthenticated");
+    });
+    std::vector<std::string> files_after_abort;
+    for(const auto& item:app.field(F::fast_files).records)files_after_abort.push_back(item.id);
+    check(successes==static_cast<std::ptrdiff_t>(expected_rows)&&files_after_abort==retained_file_ids,
+          "Force Stop Noise exposed an incomplete transfer as received or fully sent");
+    check(!fixture::capture_overlap,"Fast noise handoffs opened overlapping capture owners");
+    app.close();
+    wait([&]{return app.finished()&&fixture::capture_active==0;},
+         "Closing after Fast noise left the audio fixture active",5s);
+    std::cout<<"Fast noise loopback verified ordinary receive, matching saved files, and both stop actions\n";
+}
+
+void independent_live_noise() {
+    LiveAudioLink link;
+    fast::Settings settings;
+    const auto channel=fast::Channel::acoustic_short;
+    const auto expected=fast::default_expected_snr(channel);
+    settings.profile=fast::resolve_snr_preset(channel,expected).profile;
+    settings.expected_snr_db=expected;
+    settings.key=fast_test::sequence_key();
+    settings.device="fixture";
+    fast::Session sender,receiver;
+    sender.configure(settings);
+    receiver.configure(settings);
+    const auto wait=[&](auto predicate,const char* message,std::chrono::seconds timeout) {
+        const auto deadline=std::chrono::steady_clock::now()+timeout;
+        while(!predicate()) {
+            if(std::chrono::steady_clock::now()>=deadline)
+                throw Error(std::string(message)+"; TX "+sender.poll().status+"; RX "+receiver.poll().status);
+            std::this_thread::sleep_for(5ms);
+        }
+    };
+
+    const auto capture_before=fixture::capture_samples.load();
+    receiver.listen();
+    wait([&]{return fixture::capture_samples>capture_before;},"Fast noise peer capture did not start",5s);
+    sender.transmit_noise();
+    const auto data_samples=fast::transmission_samples(settings.profile,2*fast::cycle_intervals(settings.profile));
+    const auto first_source_end=fast::simulation_source_data_end_sample(settings.profile,
+        (settings.key?2:1)*fast::cycle_intervals(settings.profile));
+    std::uint64_t last_transmitted_bits=0;
+    bool count_regressed=false;
+    bool saw_partial_waveform=false;
+    bool saw_partial_count=false;
+    bool first_source_block_completed_early=false;
+    bool first_source_block_complete=false;
+    wait([&]{
+        const auto current=sender.poll();
+        if(current.noise_transmitted_bits<last_transmitted_bits)count_regressed=true;
+        last_transmitted_bits=current.noise_transmitted_bits;
+        if(current.transmitted_samples>0) {
+            if(current.transmitted_samples<first_source_end) {
+                saw_partial_waveform=true;
+                if(current.noise_first_block_complete)first_source_block_completed_early=true;
+            }
+            if(current.noise_transmitted_bits&&!current.noise_first_block_complete)saw_partial_count=true;
+        }
+        first_source_block_complete=first_source_block_complete||current.noise_first_block_complete;
+        return current.transmitted_samples>=data_samples;
+    },"Fast noise peer did not transmit DATA",20s);
+    wait([&]{return sender.poll().noise_first_block_complete;},
+         "Fast noise count did not snap to its first complete source block",3s);
+    const auto data_snapshot=sender.poll();
+    first_source_block_complete=first_source_block_complete||data_snapshot.noise_first_block_complete;
+    check(!count_regressed&&saw_partial_waveform&&!first_source_block_completed_early&&
+          saw_partial_count&&first_source_block_complete&&
+          data_snapshot.noise_transmitted_bits>0,
+          "Fast noise count regressed, lacked partial first-block progress or missed exact source-block completion");
+    check(sender.poll().active&&!receiver.poll().complete,"Fast noise completed before the stop request");
+    sender.cancel();
+    check(sender.poll().finishing_noise,"Fast noise peer Cancel did not request a graceful finish");
+    wait([&]{return !sender.active()&&!receiver.active();},"Fast noise peers did not finish",30s);
+
+    const auto sent=sender.poll();
+    const auto received=receiver.poll();
+    if(!received.complete)throw Error("Fast noise peer did not verify reception: "+received.status);
+    check(!received.noise&&received.physical_complete&&received.encrypted&&received.authenticated&&
+          received.source_bytes>0&&received.source_bytes==sent.source_bytes&&received.file&&
+          received.file->is_attachment()&&received.file->filename()=="message.bin"&&
+          received.error.empty()&&!received.cancelled&&!received.loopback_test,
+          "Fast noise peer did not produce an ordinary authenticated attachment");
+    check(sent.noise&&!sent.complete&&!sent.physical_complete&&!sent.authenticated&&!sent.file&&
+          sent.sent_file&&sent.sent_file->save_allowed()&&!sent.sent_file->authenticated()&&
+          sent.sent_file->filename()==received.file->filename()&&
+          std::ranges::equal(sent.sent_file->bytes(),received.file->bytes())&&
+          sent.error.empty()&&!sent.cancelled&&!sent.loopback_test,
+          "Fast noise sender did not retain the exact emitted file independently of reception");
+    std::cout<<"Fast independent Live peers verified private noise and physical completion\n";
+}
+
+void independent_public_live_noise() {
+    LiveAudioLink link;
+    fast::Settings settings;
+    const auto channel=fast::Channel::acoustic_short;
+    const auto expected=fast::default_expected_snr(channel);
+    settings.profile=fast::resolve_snr_preset(channel,expected).profile;
+    settings.expected_snr_db=expected;
+    settings.device="fixture";
+    settings.quota_bytes=1024*1024;
+    check(!settings.key&&!settings.amateur_key&&!settings.permits_public_attachments(),
+          "Keyless noise mock unexpectedly enabled encryption, signing, or public-file policy");
+    fast::Session sender,receiver;
+    sender.configure(settings);
+    receiver.configure(settings);
+    const auto wait=[&](auto predicate,const char* message,std::chrono::seconds timeout) {
+        const auto deadline=std::chrono::steady_clock::now()+timeout;
+        while(!predicate()) {
+            if(std::chrono::steady_clock::now()>=deadline)
+                throw Error(std::string(message)+"; TX "+sender.poll().status+"; RX "+receiver.poll().status);
+            std::this_thread::sleep_for(5ms);
+        }
+    };
+
+    const auto capture_before=fixture::capture_samples.load();
+    receiver.listen();
+    wait([&]{return fixture::capture_samples>capture_before;},"Keyless noise peer capture did not start",5s);
+    sender.transmit_noise();
+    const auto data_samples=fast::transmission_samples(settings.profile,2*fast::cycle_intervals(settings.profile));
+    wait([&]{return sender.poll().transmitted_samples>=data_samples;},
+         "Keyless Fast noise did not physically play DATA",20s);
+    check(sender.poll().active&&!receiver.poll().complete,
+          "Keyless Fast noise completed before the graceful stop request");
+    sender.cancel();
+    check(sender.poll().finishing_noise,"Keyless Fast noise Cancel did not request a graceful finish");
+    wait([&]{return !sender.active()&&!receiver.active();},
+         "Keyless Fast noise transmission or reception did not finish",30s);
+
+    const auto sent=sender.poll();
+    const auto received=receiver.poll();
+    check(sent.noise&&sent.error.empty()&&!sent.cancelled&&sent.source_bytes>0&&
+          sent.source_bytes<=settings.quota_bytes&&sent.sent_file&&sent.sent_file->is_attachment()&&
+          sent.sent_file->save_allowed()&&!sent.sent_file->authenticated()&&
+          sent.sent_file->filename()=="message.bin"&&sent.sent_file->size()<=settings.quota_bytes,
+          "Keyless generated attachment was not retained as a locally saveable file within quota");
+    check(!received.complete&&!received.authenticated&&!received.file&&received.physical_complete&&
+          received.error.find("Fast refuses unauthenticated file transfers")!=std::string::npos,
+          "Ordinary keyless receiver exposed a public attachment without public-file policy");
+
+    const auto destination=std::filesystem::temp_directory_path()/
+        ("datapump-fast-public-noise-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".bin");
+    struct RemoveSaved {std::filesystem::path path;~RemoveSaved(){std::error_code ec;std::filesystem::remove(path,ec);}} remove_saved{destination};
+    sent.sent_file->save(destination);
+    std::ifstream saved(destination,std::ios::binary);
+    const std::string bytes((std::istreambuf_iterator<char>(saved)),std::istreambuf_iterator<char>());
+    check(std::ranges::equal(std::as_bytes(std::span(bytes)),std::as_bytes(sent.sent_file->bytes())),
+          "Keyless generated file could not be saved with its exact transmitted bytes");
+    std::cout<<"Fast independent Live peers verified keyless noise playback, local save, and ordinary RX refusal\n";
+}
+
+void receiver_shellcode_live_noise() {
+    using F=ui::Field;using C=ui::Command;
+    LiveAudioLink link;
+    {
+        std::lock_guard lock(fixture::mutex);
+        fixture::transmitted.clear();fixture::capture_error.clear();
+    }
+    fixture::capture_overlap=false;
+
+    Application receiver(Launch{});
+    receiver.enable_service_completions(true);
+    receiver.toggle(F::developer_mode,true);
+    receiver.select(F::fast_profile,"wire");
+    receiver.select(F::fast_expected_snr,"generous:50");
+    receiver.edit(F::fast_device,"fixture");
+    receiver.start();
+    const auto samples_before=fixture::capture_samples.load();
+    const auto wait=[&](auto predicate,const char* message,std::chrono::seconds timeout) {
+        const auto deadline=std::chrono::steady_clock::now()+timeout;
+        do {
+            receiver.tick();
+            if(predicate())return;
+            if(std::chrono::steady_clock::now()>=deadline)
+                throw Error(std::string(message)+"; "+receiver.field(F::fast_status).text);
+            std::this_thread::sleep_for(5ms);
+        }while(true);
+    };
+    wait([&]{return fixture::capture_active==1&&fixture::capture_samples>samples_before;},
+         "Fast receiver did not begin listening before Shellcode was enabled",10s);
+    check(!receiver.field(F::shellcode_mode).checked,
+          "Fast receiver test did not start with Shellcode mode off");
+
+    const auto tested=fast::resolve_snr_preset(fast::Channel::wire,
+        fast::default_expected_snr(fast::Channel::wire));
+    const auto profile=fast::resolve_generous_snr_preset(tested,50.,
+        fast::generous_additional_loss(fast::Channel::wire,50.),{},fast::OfdmPolicy::automatic).profile;
+    fast::Settings peer_settings;
+    peer_settings.profile=profile;
+    peer_settings.expected_snr_db=50.;
+    peer_settings.device="fixture";
+    peer_settings.quota_bytes=1024*1024;
+    fast::Session sender;
+    sender.configure(peer_settings);
+
+    const auto opens=fixture::capture_opens.load();
+    receiver.toggle(F::shellcode_mode,true);
+    check(receiver.field(F::shellcode_mode).checked,"Fast receiver did not enable Shellcode mode");
+    wait([&]{return fixture::capture_opens==opens+1&&fixture::capture_active==1;},
+         "Enabling Shellcode did not restart Fast's live receiver with the new setting",10s);
+    check(!fixture::capture_overlap,"Enabling Shellcode opened a second capture before the first closed");
+
+    const auto data_samples=fast::transmission_samples(profile,2*fast::cycle_intervals(profile));
+    sender.transmit_noise();
+    wait([&]{return sender.poll().transmitted_samples>=data_samples;},
+         "Fast noise did not transmit DATA to the Shellcode-enabled receiver",60s);
+    sender.cancel();
+    check(sender.poll().finishing_noise,"Fast noise Cancel did not request a graceful finish");
+    wait([&]{return !sender.active()&&receiver.field(F::fast_files).records.size()==1;},
+         "Shellcode-enabled Fast receiver did not complete the noise attachment",45s);
+
+    const auto sent=sender.poll();
+    const auto row=receiver.field(F::fast_files).records.front();
+    check(row.cells.front().text.starts_with("message.bin")&&receiver.enabled(C::fast_save)&&
+          receiver.field(F::fast_history).records.size()==1,
+          "Shellcode-enabled Fast receiver did not publish ordinary Signals and Files rows");
+    receiver.select(F::fast_files,row.id);
+    receiver.activate(C::fast_save);
+    const auto requests=receiver.take_services();
+    check(requests.size()==1&&requests.front().kind==ui::ServiceKind::save_file&&
+          requests.front().value=="message.bin",
+          "Shellcode-enabled Fast receiver did not offer the ordinary message.bin Save action");
+    const auto temporary=std::filesystem::temp_directory_path() /
+        ("datapump-fast-shellcode-noise-"+
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directory(temporary);
+    struct RemoveSaved {std::filesystem::path path;~RemoveSaved(){std::error_code error;std::filesystem::remove_all(path,error);}};
+    auto remove_saved=RemoveSaved{temporary};
+    const auto occupied=temporary/"message.bin";
+    const std::string existing_contents="keep this existing file";
+    {std::ofstream output(occupied,std::ios::binary);output<<existing_contents;}
+    receiver.complete_service({requests.front().id,false,path_text(occupied),{},true});
+    std::optional<ui::ServiceCompletion> completion;
+    wait([&]{
+        for(const auto& item:receiver.take_service_completions())
+            if(item.id==requests.front().id)completion=item;
+        return completion.has_value();
+    },"Shellcode-enabled Fast receiver did not finish checking the occupied Save destination",5s);
+    std::ifstream occupied_file(occupied,std::ios::binary);
+    const std::string preserved((std::istreambuf_iterator<char>(occupied_file)),{});
+    check(completion->error=="Fast save destination already exists. Choose a different filename."&&
+          preserved==existing_contents,
+          "Saving over an existing destination did not report failure and preserve its contents");
+
+    receiver.activate(C::fast_save);
+    const auto retry=receiver.take_services();
+    check(retry.size()==1&&retry.front().kind==ui::ServiceKind::save_file&&
+          retry.front().value=="message.bin",
+          "Fast receiver could not retry Save after an occupied destination");
+    const auto destination=temporary/"received.bin";
+    receiver.complete_service({retry.front().id,false,path_text(destination),{},true});
+    completion.reset();
+    wait([&]{
+        for(const auto& item:receiver.take_service_completions())
+            if(item.id==retry.front().id)completion=item;
+        return completion.has_value();
+    },"Shellcode-enabled Fast receiver did not finish saving message.bin",5s);
+    check(completion->error.empty()&&sent.sent_file&&sent.sent_file->is_attachment()&&
+          !sent.sent_file->authenticated()&&sent.sent_file->filename()=="message.bin",
+          "Fast noise sender did not retain the expected ordinary keyless attachment");
+    std::ifstream saved(destination,std::ios::binary);
+    const std::vector<std::uint8_t> bytes(std::istreambuf_iterator<char>(saved),{});
+    check(!bytes.empty()&&sent.source_bytes>0&&std::ranges::equal(bytes,sent.sent_file->bytes()),
+          "Shellcode-enabled Fast receiver Save changed the transmitted message.bin bytes");
+    check(!fixture::capture_overlap,"Fast Shellcode receive overlapped audio capture owners");
+    receiver.close();
+    wait([&]{return receiver.finished()&&fixture::capture_active==0;},
+         "Fast receiver did not release live audio after saving the Shellcode attachment",10s);
+    std::cout<<"Fast Shellcode enabled during live monitoring, received keyless noise, and saved message.bin\n";
+}
+
 void completion_between_polls() {
     using F=ui::Field;using C=ui::Command;
     // The independent peer generates a fresh Live opening for each reception.
@@ -1391,8 +1811,18 @@ int main(int argc,char** argv) {
         if(argc==2&&std::string_view(argv[1])=="--continuous-console") {continuous_console();return 0;}
         if(argc==2&&std::string_view(argv[1])=="--incomplete-history") {incomplete_history_reason();return 0;}
         if(argc==2&&std::string_view(argv[1])=="--keygen-staging") {generated_key_preserves_capture();return 0;}
+        if(argc==2&&std::string_view(argv[1])=="--noise-loopback") {application_noise_loopback();return 0;}
+        if(argc==2&&std::string_view(argv[1])=="--noise-live") {
+            independent_public_live_noise();independent_live_noise();return 0;
+        }
+        if(argc==2&&std::string_view(argv[1])=="--shellcode-live-noise") {
+            receiver_shellcode_live_noise();return 0;
+        }
         if(argc==2&&(std::string_view(argv[1])=="--loopback"||std::string_view(argv[1])=="--suite-loopback")) {
-            if(std::string_view(argv[1])=="--loopback")application_loopback();
+            if(std::string_view(argv[1])=="--loopback") {
+                application_loopback();
+                application_noise_loopback();
+            }
             for(const auto gain:{SuiteInputGain::shared,SuiteInputGain::unavailable,SuiteInputGain::relinquished})
                 application_suite_loopback(gain);
             return 0;
@@ -1401,6 +1831,7 @@ int main(int argc,char** argv) {
         check(argc==1,"Unknown Fast GUI live test selector");
         audio_reconfiguration();deselect_during_fsk_preflight_stops_monitor();continuous_console();completion_between_polls();
         incomplete_history_reason();communications_waveform();
+        independent_public_live_noise();independent_live_noise();receiver_shellcode_live_noise();
         // Exercise the ordinary controller/session path for cable and both
         // separate acoustic profiles, including their startup, coding cycle
         // and physical-end geometry.

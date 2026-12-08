@@ -51,6 +51,60 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Fast Transmit noise
+
+The earlier tagged-probe implementation confirmed physical termination on the
+48 kHz analog cable, with three nonempty 229,376-byte probes taking about
+13.3 seconds to complete after the stop click. A stop two seconds into the
+28.013-second training sequence exercised only an empty source. Those runs
+predate ordinary XZ framing and file saving. Current hardware checks wait for
+received DATA before timing the stop.
+
+The ordinary XZ implementation passed codec checks in all three security
+modes. Independent Live peers on the mock audio path saved identical private
+attachment bytes. The mock GUI loopback also checked both graceful stop
+controls, both Save entries and forced cancellation without a partial file.
+A physical signed run at Expected Generous 50 dB timed out before DATA. A
+40 dB retry reported a busy exclusive input before capture started. The host
+reported speakers and internal microphone as active, with the headphone and
+external microphone ports unavailable. The ALSA driver also reported both
+external jacks off. Physical cable qualification of the revised format
+was unavailable for those two attempts.
+
+After the cable was reconnected, both external jacks were detected. A signed
+FLTK loopback on the 48 kHz analog cable at Expected Generous 50 dB finished
+13.42 seconds after stop and saved identical sent and received
+`message.bin` files of 229,334 bytes. The test used a temporary AMATEUR signing
+key and the ordinary authenticated attachment result in Signals. At the same
+Expected setting, an AMATEUR zeros run with Shellcode mode enabled saved
+identical 229,334-byte files 13.38 seconds after stop. Its received file was
+checksum-verified. The ordinary public-file policy applied in both the Console
+and the receiver.
+
+The keyless-start check used AMATEUR zeros with Shellcode off on the same
+cable and Expected setting. The transmission finished 11.15 seconds after
+stop and the GUI saved the local 327,638-byte `message.bin`. The receiver
+reported its ordinary memory quota failure and offered no received file.
+Independent Live sessions on the mock audio path also completed a small
+probe, saved the exact local bytes, and preserved the receiver's ordinary
+public-attachment refusal after physical completion.
+
+An independent keyless Live sender and an Audio cable receiver at Expected
+Generous 50 dB exercised the mock audio path with Shellcode enabled after
+listening started. The receiver reopened capture serially, offered the
+completed `message.bin`, preserved an existing destination with that name,
+and saved the exact sent bytes to a fresh path.
+
+The independent Live mock reported increasing partial source-bit progress
+before the first complete block. At Expected Generous 50 dB the native
+48 kHz cable check displayed `0105.6kbit · Stop noise` during that block
+and `881.2kbit · Stop noise` after it. An initial per-update 450 ms minimum
+check failed. The repeat measured six intervals between visible partial
+updates averaging 0.510 seconds. At minimum Fast window size the
+`1.3mbit · Finishing` text measured 152 pixels in a 206-pixel button.
+The transfer finished 13.57 seconds after stop and saved matching
+442,326-byte files.
+
 ## Fast signing suites and Expected profiles
 
 The signing migration replaces DPAMKEY1 Ed25519 files with DPAMKEY2 private
