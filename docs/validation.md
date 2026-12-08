@@ -4101,6 +4101,77 @@ restart with the same binaries.
 [Remaining native checks](../local-evidence/fast-suite112-173/checks/ctest-remaining.log) ·
 [GUI isolation check](../local-evidence/fast-suite112-173/checks/gui.log).
 
+## Fast long-delay acoustic inverse conditioning
+
+The next measured-cable suite passed 290 of 291 admitted combinations
+and retained the same 146 exclusions. The original desktop binary
+had SHA-256
+`64db5754910a6ccc76908a79f91378a1aa0394e45774cb6253f28411b2f64e44`.
+Case 225 was the sole miss. It used non-short Speakers / microphone,
+Sub9 Best (0.001 Hz Doppler, 0.005 ms delay), Generous 20 dB, and
+8,192-point 4-QAM OFDM with four observations per coded label. The
+suite used `fox`, AMATEUR zeros and Add Expected SNR noise off.
+
+The matched receiver nominated the addressed opening pair and fitted
+the clock at approximately +73.93 ppm. It failed the held-tone gate
+before the nonce and DATA decoder. In one retained failing model input,
+the final opening tile had zero raw sign errors out of 256 and raw
+residual-to-signal power of 0.000024. At the same servo origin the
+overlap inverse raised the power ratio to 1.14. The input recorded zero
+clipped samples. Independent colored-noise draws could fall on either
+side of the equalized held gate with the same propagation seed and
+epoch. An ideal no-noise replay completed.
+
+A scratch comparison recovered all three failing captures with the
+existing, strict raw terminal-style proof applied to the opening. The
+shared repair instead applies the established relative inverse-loading
+floor to long-delay Short and Bulk acoustic OFDM. The floor is 0.001
+times the fitted peak channel power and applies only when greater than
+the measured noise term. It limits gain at spectral near-nulls before
+truncation to the overlap aperture. The receiver still uses the
+measured noise for confidence and requires the normal independent
+held evidence, nonce and physical completion. The waveform identity,
+transmitted symbols, coding policy and declared Expected settings are
+the existing ones.
+
+The corrected receiver recovered the exact payload and confirmed
+physical completion on all three retained failing inputs, a fresh
+measured-cable simulation and a separate measured-cable simulation with
+the 20 dB Expected noise enabled. All five reached completion at about
+127.85 audio seconds with zero failed LDPC frames. The adjacent-epoch
+control produced no acquisition. Six additional simulations with the
+measured Speakers / microphone model passed, including two fresh draws
+of Case 225, the Short counterpart and both acoustic GUI defaults.
+
+The physical headphones-to-microphone cable loopback also passed Case
+225 at 48 kHz on System default. It verified the opening by 60.18 s
+and recovered the exact `fox` in 128.51 s with zero failed LDPC frames.
+Both playback channels stayed at 95% and both capture channels at 19%.
+The five GUI defaults also recovered exact `fox` and reached physical
+completion on that route. Short Acoustic Worst 10 dB took 11.52 s,
+Audio cable 50 dB took 36.85 s, SSB and FM HF Best 30 dB took 93.51 s
+and 93.31 s, and Bulk Acoustic Worst 10 dB took 87.37 s. The loopback
+applied the declared spreads in software with Add Expected SNR noise
+off.
+
+The corrected build passed all 291 admitted cases in the full ordered
+GUI controller suite with the same measured cable model. This covers
+11 Audio cable, 121 SSB, 17 FM, 71 Bulk acoustic, and 71 Short acoustic
+cases. Each recovered exact text with physical completion and zero
+failed LDPC frames or coding cycles. All static configuration digests
+matched and the 146 exclusions retained their original reasons. The
+final desktop binary SHA-256 is
+`35502854bc7c96bc28f63244be2514df3b85b96c58f6c276bb1a6cc750305501`.
+The headless suite runner linked the same native receiver archive.
+All 24 focused native checks and the isolated `gui_fast` test passed.
+The matched replay receipts retain capture hashes and diagnostics.
+The temporary PCM and scratch builds were removed after review.
+[Full simulation log](../local-evidence/fast-225/audit/final.log) ·
+[Binary hashes](../local-evidence/fast-225/audit/final-build.sha256) ·
+[Matched replays](../local-evidence/fast-225/replay) ·
+[Room simulations](../local-evidence/fast-225/audit/room) ·
+[Physical loopback cases](../local-evidence/fast-225/live).
+
 ## Fast parallel simulation suites
 
 The native GUI controller ran the FM all-spreads, all-Expected suite

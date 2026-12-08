@@ -1347,11 +1347,13 @@ struct Receiver::Impl {
         }
     }
     void regularize_overlap_inverse(double inverse_floor) {
-        if(matched_transmit_pulse||stationary_wire_alignment()) {
-            // A transmit skirt or a cable filter can leave near-nulls in
-            // the fitted response. Their reciprocals ring after truncating
-            // the overlap inverse. Bound that gain without changing the
-            // measured noise used for confidence and terminal decisions.
+        const bool long_acoustic=p.ofdm_long_delay&&
+            (p.channel==Channel::acoustic||p.channel==Channel::acoustic_short);
+        if(matched_transmit_pulse||stationary_wire_alignment()||long_acoustic) {
+            // A transmit skirt, cable filter or acoustic channel fit can
+            // leave near-nulls in the response. Their reciprocals ring after
+            // truncating the overlap inverse. Bound that gain using the same
+            // measured noise for confidence and terminal decisions.
             double peak=0.;
             for(const auto tone:equalizer)peak=std::max(peak,std::norm(tone));
             inverse_floor=std::max(inverse_floor,.001*peak);

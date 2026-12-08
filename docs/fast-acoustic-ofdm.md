@@ -351,6 +351,11 @@ tap power while retaining stronger individual taps. This window spans
 RMS residual on the separate noise bank reaches 10% of its predicted
 RMS signal on that bank. Low-residual fits keep the ordinary
 single-tile inverse.
+Both acoustic long-delay profiles bound the overlap inverse before
+truncation using the larger of the measured noise term and 0.001
+times the fitted peak channel power. This limits ringing from
+near-nulls on clean paths. Symbol confidence uses the measured noise
+and the resulting inverse weights.
 No earlier observation contributes after a tile gap. The nonce, frame
 refresh and terminal retain their own current-tile fits. At the expected
 terminal coordinate the receiver can also use the raw-tile fit when it
