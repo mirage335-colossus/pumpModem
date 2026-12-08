@@ -281,6 +281,9 @@ struct Options {
     // Opt-in for exclusive capture. Providers without a suitable input
     // control publish an empty capability and continue ordinary capture.
     bool request_capture_gain=false;
+    // Fast's dated playback permits 48 kHz source PCM on a 44.1 kHz device.
+    // A sub-frame start adjustment still counts against the UTC error budget.
+    bool allow_timed_44100_playback=false;
 };
 // Capabilities belong to the selected audio provider, not the UI or target OS.
 bool exclusive_supported();

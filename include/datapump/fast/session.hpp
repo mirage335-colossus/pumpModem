@@ -62,6 +62,8 @@ struct Settings {
     // Bound file content to the size budgeted by a local simulation suite.
     // The decoder retains its separate storage quota.
     std::optional<std::uint64_t> simulation_file_max_bytes;
+    // Optional device-clock ceiling for native audio. The waveform rate is unchanged.
+    std::uint32_t maximum_hardware_rate=0;
     const std::optional<AmateurKey>& source_signing_key() const noexcept {
         return key?private_signing_key:amateur_key;
     }
@@ -97,6 +99,7 @@ struct Snapshot {
     double loopback_audio_limit_seconds=0,loopback_wall_limit_seconds=0;
     std::uint64_t transmitted_samples=0,captured_samples=0;
     std::uint32_t capture_sample_rate=0;
+    std::uint32_t capture_hardware_sample_rate=0,playback_hardware_sample_rate=0;
     bool decoding_stopped=false;
     std::uint64_t revision=0,source_bytes=0,intervals=0,authenticated_groups=0;
     std::uint64_t checksum_groups=0;

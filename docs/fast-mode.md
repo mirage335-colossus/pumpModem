@@ -501,21 +501,22 @@ two adjacent seconds. Use the public mark at both ends when the local clock
 is too far off for that acquisition window.
 
 A timed sender needs a provider that can schedule playback against its UTC
-clock. Ordinary fallback playback can still send authenticated content.
+clock. Fast can date its 48 kHz waveform when the native audio device runs
+at 44.1 kHz, subject to the profile's audio bandwidth requirements. Ordinary
+fallback playback can still send authenticated content.
 Only a sender with a dated playback schedule commits a time reference.
 Clock accuracy also depends on the absolute delay of the live audio or radio
 link. A one-way authenticated waveform carries no proof that it was delivered
 without delay. Use this mode with a trusted live link. An old recording can
 retain valid cryptographic authentication.
 
-Linux uses `sudo -n -k` with the installed `datapump-clock` helper. Install
-the helper in a protected system directory such as `/usr/local/bin`, or
-beside an application installed in a root-owned, protected directory.
-An administrator must grant passwordless authorization for that specific
-helper. The Console checks the privilege without setting the clock when you
-arm the operation. Windows clock setting requires an elevated process with
-the system-time privilege and exclusive WASAPI capture. Windows playback
-currently sends authenticated content without a dated time reference.
+On Linux, the Console uses `sudo -n` to run the running Data Pump binary's
+built-in clock command. It checks permission when you arm the operation and
+clears the checkbox with an error if the check fails. Data Pump can remove
+group and other write permissions from its executable when you own it.
+Windows clock setting requires an elevated process with the system-time
+privilege and exclusive WASAPI capture. Windows playback currently sends
+authenticated content without a dated time reference.
 
 Fast settings, key selection, text/file drafts and history remain independent
 of other modem settings and drafts. Robust uses its own native session and

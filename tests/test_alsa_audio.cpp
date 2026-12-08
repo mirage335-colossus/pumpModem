@@ -2261,6 +2261,53 @@ void timed_background_noise_preroll() {
           noise_report.active_samples<=f::state.played.size()-predicted_active+4,
         "noise accounting included preparation or omitted scheduled source frames");
 }
+void dated_44100_playback() {
+    constexpr unsigned logical=48000,hardware=44100;
+    constexpr std::size_t source_frames=logical/10,first_frame=hardware/10+1;
+    for(const bool admit:{false,true}) {
+        f::reset();f::state.available={"default"};f::state.supported_rates={hardware};
+        const auto epoch=std::ceil(std::chrono::duration<double>(
+            std::chrono::system_clock::now().time_since_epoch()).count())+5;
+        // The first DAC frame after the epoch is 0.97 DAC frames later,
+        // outside the converter's ordinary single source-sample phase range.
+        const auto origin=epoch-(first_frame-.97L)/hardware;
+        a::Options options;options.follow_system_clock=true;options.allow_timed_44100_playback=admit;
+        unsigned qualified=0;
+        std::size_t generated=0,calibration_frames=0;
+        options.timing_status=[&](const auto& value) {
+            check(value.following_system_clock,"44.1 kHz provider unexpectedly fell back");
+            ++qualified;
+        };
+        options.frame_timestamp=[&](std::uint64_t frames,bool capture) {
+            check(!capture,"44.1 kHz playback queried the capture clock");
+            const auto elapsed=static_cast<long double>(frames)/hardware;
+            return a::FrameTimestamp{static_cast<long double>(frames),origin+elapsed,elapsed,
+                2e-9,2e-9,a::TimingQuality::bounded,135};
+        };
+        std::string error;
+        try {a::playback(logical,"default",[&](std::span<float> output) {
+            const auto count=std::min(output.size(),source_frames-generated);
+            std::fill_n(output.begin(),count,.125f);generated+=count;return count;
+        },{},[&](const auto& format) {
+            check(format.logical_rate==logical && format.hardware_rate==hardware &&
+                format.timing_quality==a::TimingQuality::bounded,"44.1 kHz clocked format was not selected");
+            calibration_frames=f::state.played.size();
+            a::schedule_output(epoch);
+        },a::ChannelMode::left_mono,options);}
+        catch(const datapump::Error& e){error=e.what();}
+        check(!f::state.live,"44.1 kHz timed playback leaked a device");
+        if(!admit) {
+            check(error.find("requires a hardware rate at least the logical rate")!=std::string::npos &&
+                !qualified && !generated && f::state.played.empty(),"strict UTC playback implicitly admitted 44.1 kHz");
+            continue;
+        }
+        if(!error.empty())throw datapump::Error("44.1 kHz timed playback failed: "+error);
+        const auto first=static_cast<std::size_t>(std::find_if(f::state.played.begin(),f::state.played.end(),
+            [](auto sample){return sample!=0;})-f::state.played.begin());
+        check(qualified==1 && generated==source_frames && first==calibration_frames+first_frame &&
+            f::state.played.size()==first+hardware/10,"44.1 kHz timed playback changed source length or the first eligible DAC frame");
+    }
+}
 void bounded_clock_provider() {
     // Independently supplied device timestamps exercise native scheduling and
     // partial writes without wall-clock sleeps or relying on ALSA delay jitter.
@@ -3366,6 +3413,9 @@ int main(int argc,char** argv){try{
         passive_capture_timing_preserves_pcm();passive_capture_timing_loss();passive_capture_discontinuity_and_cancel();
         std::cout<<"Independent passive capture timing passed\n";return 0;
     }
+    if(argc==2 && std::string_view(argv[1])=="--dated-44100") {
+        dated_44100_playback();std::cout<<"44.1 kHz dated ALSA playback passed\n";return 0;
+    }
     if(argc==2 && std::string(argv[1])=="--pipewire") {native_pipewire_dated_observations();independent_cover_runtime();std::cout<<"Native PipeWire dated observations passed\n";return 0;}
     if(argc==2 && std::string(argv[1])=="--live-debug") {native_source_endpoint_contract();shared_server_timing_fallback();native_prepared_positive_pointer();native_prepared_delay_readiness();return 0;}
     if(argc==2 && std::string(argv[1])=="--absolute-rate") {native_absolute_clock_not_steering_limit();return 0;}
@@ -3373,7 +3423,7 @@ int main(int argc,char** argv){try{
     if(argc==2 && std::string(argv[1])=="--native-frontier") {native_playback_frontiers();return 0;}
     if(argc==2 && std::string(argv[1])=="--utc-runtime") {
         native_pipewire_dated_observations();native_source_endpoint_contract();shared_server_timing_fallback();native_prepared_positive_pointer();native_absolute_clock_not_steering_limit();native_running_pointer_intervals();native_slow_query_recovers();native_playback_frontiers();native_audio_error_model();native_period_refinement();native_protected_period_reserve();
-        independent_cover_runtime();bounded_clock_provider();timed_background_noise_preroll();
+        independent_cover_runtime();bounded_clock_provider();timed_background_noise_preroll();dated_44100_playback();
         std::cout<<"Native runtime UTC timing passed\n";return 0;
     }
     if(argc==2 && std::string(argv[1])=="--background-noise-preroll") {timed_background_noise_preroll();return 0;}
@@ -3500,7 +3550,7 @@ int main(int argc,char** argv){try{
     bounded_clock_provider();
     zero_audio_error_requests();
     playback_discontinuity_observer();
-    independent_cover_runtime();timed_background_noise_preroll();
+    independent_cover_runtime();timed_background_noise_preroll();dated_44100_playback();
 #if defined(__linux__) && __has_include(<sound/asound.h>)
     exclusive_capture_gain();
 #endif

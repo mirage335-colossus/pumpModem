@@ -1,5 +1,6 @@
 #include "application.hpp"
 #include "controller.hpp"
+#include "fast/clock_command.hpp"
 #include "fast/controller.hpp"
 #include "fast/screen.hpp"
 #include "legacy/controller.hpp"
@@ -700,6 +701,9 @@ void gui_self_check() {
     std::cout<<"Data Pump shared GUI self-check passed; no display required.\n";
 }
 int gui_main(int argc,char** argv,const char* backend,const std::function<int(Launch)>& run,const char* program_name) {
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+    if(const auto status=fast_ui::handle_clock_command(argc,argv))return *status;
+#endif
     bool self_check_requested=false;
     try {
         Launch launch;bool audio_device_option=false;

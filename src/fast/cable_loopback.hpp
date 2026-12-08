@@ -27,6 +27,7 @@ struct CableOptions {
     // Zero selects the full native fallback observation allowance.
     std::uint64_t completion_grace_samples=0;
     bool date_audio=false;
+    std::uint32_t maximum_hardware_rate=0;
 };
 struct CableProduced {
     std::size_t samples;

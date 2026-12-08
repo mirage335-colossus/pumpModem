@@ -3,6 +3,8 @@
 #include "gui_extension_fixture.hpp"
 #include "overlay_fixture.hpp"
 #include "fixture_keyfile.hpp"
+#include "fast/clock_command.hpp"
+#include "fast/clock_control.hpp"
 #include "fast/screen.hpp"
 #include "datapump/fast/amateur_key.hpp"
 #include "datapump/fast/session.hpp"
@@ -3167,7 +3169,7 @@ void fast_live_acoustic_peer() {
     wait([&]{return application.finished();},Clock::now()+std::chrono::seconds(4),
         "Ordinary Live Fast receiver did not close within four seconds");
 }
-void fast_live_receive_time(bool mark_tape) {
+void fast_live_receive_time(bool mark_tape,std::uint32_t hardware_rate,std::string_view device) {
     fast::Settings settings;
     const auto channel=fast::Channel::wire;
     const auto tested=fast::resolve_snr_preset(channel,fast::default_expected_snr(channel));
@@ -3175,6 +3177,8 @@ void fast_live_receive_time(bool mark_tape) {
         fast::generous_additional_loss(channel,50.),{},fast::OfdmPolicy::automatic).profile;
     settings.expected_snr_db=50.;
     settings.exclusive=true;
+    settings.device=device;
+    settings.maximum_hardware_rate=hardware_rate;
     settings.amateur_key=fast::AmateurKey::generate();
     settings.receive_time=true;
     settings.mark_tape=mark_tape;
@@ -3199,7 +3203,17 @@ void fast_live_receive_time(bool mark_tape) {
     session.cancel();
     wait([&]{return !session.active();},std::chrono::seconds(45),"Fast time loopback did not complete");
     const auto result=session.poll();
+    std::cout<<"Fast cable playback "<<result.playback_hardware_sample_rate
+             <<" Hz and capture "<<result.capture_hardware_sample_rate
+             <<" Hz, waveform "<<settings.profile.sample_rate
+             <<" Hz, receiver "<<result.capture_sample_rate<<" Hz\n";
     require(result.physical_complete&&result.complete&&result.authenticated,result.status.c_str());
+    if(hardware_rate) {
+        require(result.playback_hardware_sample_rate==hardware_rate&&result.capture_hardware_sample_rate==hardware_rate,
+            "Fast time loopback did not negotiate the requested hardware rate on both endpoints");
+        require(settings.profile.sample_rate==48000&&result.capture_sample_rate==48000,
+            "Fast time loopback did not retain 48 kHz waveform and receiver rates");
+    }
     require(result.clock_correction.has_value(),result.receive_time_status.c_str());
     const auto& correction=*result.clock_correction;
     const auto wall=std::chrono::duration<long double>(std::chrono::system_clock::now().time_since_epoch()).count();
@@ -3212,8 +3226,19 @@ void fast_live_receive_time(bool mark_tape) {
 int main(int argc,char** argv) {
     try {
         const std::string_view command=argc>1?argv[1]:"";
-        if(argc==2&&(command=="--fast-receive-time-live"||command=="--fast-receive-time-live-marked")) {
-            fast_live_receive_time(command=="--fast-receive-time-live-marked");
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+        if(const auto status=fast_ui::handle_clock_command(argc,argv))return *status;
+        if(argc==2&&command=="--fast-receive-time-permission-live") {
+            fast_ui::system_clock_control().check({});
+            std::cout<<"Linux built-in Receive time clock check passed\n";
+            return 0;
+        }
+#endif
+        if(command=="--fast-receive-time-live"||command=="--fast-receive-time-live-marked") {
+            require(argc<=4&&(argc==2||std::string_view(argv[2])=="44100"),
+                "Fast Receive time live test accepts optional 44100 [DEVICE]");
+            fast_live_receive_time(command=="--fast-receive-time-live-marked",argc>=3?44100U:0U,
+                argc==4?argv[3]:"default");
             return 0;
         }
         if((argc==2||argc==3)&&command=="--fast-bulk-tape-time-first-suite") {

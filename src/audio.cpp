@@ -1062,6 +1062,8 @@ static void playback_device(std::uint32_t rate,const std::string& device,const P
     const auto prepare=[&]{return graph?0:api.prepare(stream.pcm);};
     detail::UtcPlaybackScope timing_scope(timed);
     std::unique_ptr<AlsaTimeline> timing;
+    const bool timed_44100=timed && options->allow_timed_44100_playback &&
+        rate==48000 && stream.hardware_rate==44100;
     if(timed) {
         // ALSA shared-server latency interpolation is unsuitable for this
         // timing model. A native dated PipeWire graph clock can replace it on
@@ -1070,7 +1072,7 @@ static void playback_device(std::uint32_t rate,const std::string& device,const P
         if(!graph && !options->frame_timestamp && shared_server_endpoint(stream.endpoint))
             throw TimingPreflightUnavailable(std::numeric_limits<double>::infinity(),
                 "Shared audio server ("+stream.endpoint+") has no qualified UTC presentation clock; ordinary playback; peer arrival timing unqualified");
-        if(rate>stream.hardware_rate)throw TimingPreflightUnavailable(
+        if(rate>stream.hardware_rate && !timed_44100)throw TimingPreflightUnavailable(
             std::numeric_limits<double>::infinity(),"UTC playback requires a hardware rate at least the logical rate");
         try {timing=std::make_unique<AlsaTimeline>(api,stream,options,true,graph.get());}
         catch(const Error& e) {throw TimingPreflightUnavailable(std::numeric_limits<double>::infinity(),e.what());}
@@ -1274,6 +1276,12 @@ static void playback_device(std::uint32_t rate,const std::string& device,const P
                     const auto start=predicted.utc_seconds+leading*predicted.seconds_per_frame;
                     auto fraction=static_cast<double>((start-epoch)*rate);
                     if(fraction<0 && fraction>=-rounding*rate*predicted.seconds_per_frame)fraction=0;
+                    // At 44.1 kHz the first DAC frame after the epoch can be
+                    // just over one 48 kHz source sample late. Start the
+                    // converter just below that sample and keep charging the
+                    // residual phase in the ordinary UTC presentation checks.
+                    if(timed_44100 && fraction>=1. && fraction<predicted.seconds_per_frame*rate)
+                        fraction=std::nextafter(1.,0.);
                     if(fraction<0 || fraction>=1)throw Error("UTC scheduled start was missed before source generation");
                     // Install the bounded initial correction before the first
                     // private sample; subsequent corrections keep the original

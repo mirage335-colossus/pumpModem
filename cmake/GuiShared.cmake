@@ -9,7 +9,8 @@ if(NOT TARGET datapump_gui_application)
   add_library(datapump_gui_application STATIC EXCLUDE_FROM_ALL
     src/gui/application.cpp src/gui/controller.cpp src/gui/executable_checksum.cpp src/gui/gui_smoke.cpp src/gui/launch_command.cpp
     src/gui/screen_console.cpp src/gui/plot_render.cpp src/gui/resource_monitor.cpp src/gui/state.cpp
-    src/gui/fast/controller.cpp src/gui/fast/screen.cpp src/gui/fast/plots.cpp src/gui/fast/clock_control.cpp
+    src/gui/fast/controller.cpp src/gui/fast/screen.cpp src/gui/fast/plots.cpp
+    src/gui/fast/clock_control.cpp src/gui/fast/clock_command.cpp
     src/gui/legacy/controller.cpp src/gui/legacy/screen.cpp src/gui/legacy/plots.cpp
     src/gui/inspection_model.cpp src/gui/link_planner_model.cpp src/gui/link_planner_sample.cpp src/gui/link_planner_page.cpp)
   add_dependencies(datapump_gui_application datapump_gui_boundary)

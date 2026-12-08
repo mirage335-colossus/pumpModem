@@ -249,7 +249,11 @@ void check_settings(const Settings& s) {
     if(s.simulation)(void)receiver_assumptions_for_effects(s.profile,*s.simulation,s.receiver_assumptions);
     else {
         validate_receiver_assumptions(s.profile,s.receiver_assumptions.value_or(ChannelAssumptions{}));
-        audio::validate_options({s.transmit_gain,s.exclusive});
+        audio::Options options;
+        options.transmit_gain=s.transmit_gain;
+        options.exclusive=s.exclusive;
+        options.maximum_hardware_rate=s.maximum_hardware_rate;
+        audio::validate_options(options);
         if(s.device.empty())throw Error("Select a fast audio device");
     }
     if(s.quota_bytes<65536||s.quota_bytes>256ULL*1024*1024)
@@ -530,6 +534,7 @@ struct Session::Impl {
                 audio::Options options;
                 options.transmit_gain=s.transmit_gain;
                 options.exclusive=s.exclusive;
+                options.maximum_hardware_rate=s.maximum_hardware_rate;
                 if(s.receive_time) {
                     options.request_capture_timing=true;
                     options.capture_timing=[&](const audio::TimePrediction& value){capture_time.stamp(value);};
@@ -546,7 +551,9 @@ struct Session::Impl {
                 const bool native=s.profile.modulation==ModulationFamily::fsk;
                 if(native) {
                     options.minimum_hardware_rate=fsk_audio_rate_floor(s.profile);
-                    options.maximum_hardware_rate=fsk::parallel::uses_bank(s.profile)?fsk::parallel::audio_rate:192000;
+                    const auto ceiling=fsk::parallel::uses_bank(s.profile)?fsk::parallel::audio_rate:192000U;
+                    if(!options.maximum_hardware_rate||options.maximum_hardware_rate>ceiling)
+                        options.maximum_hardware_rate=ceiling;
                     options.capture_rate_mode=audio::CaptureRateMode::native;
                 }
                 options.capture_discontinuity=[&queue] {
@@ -610,6 +617,7 @@ struct Session::Impl {
                             out.capture_queue_capacity_samples=queue->capacity();
                             out.capture_queue_workspace_bytes=queue->workspace_bytes();
                             out.capture_sample_rate=format.logical_rate;
+                            out.capture_hardware_sample_rate=format.hardware_rate;
                         });
                         setup_ready.notify_all();
                     } catch(const std::exception& error) {
@@ -895,6 +903,7 @@ struct Session::Impl {
         detail::CableOptions options{s.profile,s.device,s.device,audio::output_channels(s.mono,s.channel_mode),
             s.transmit_gain,detail::cable_upper_hz(s.profile,published),s.exclusive,audio_limit,deadline};
         options.date_audio=date_audio;
+        options.maximum_hardware_rate=s.maximum_hardware_rate;
         if(s.exclusive&&(s.device.empty()||s.device=="default"))
             options.capture_start_timeout=std::chrono::seconds(8);
         detail::CableCallbacks callbacks;
@@ -976,6 +985,7 @@ struct Session::Impl {
                 out.receiver_backend=receiver->backend_name();
                 out.capture_queue_capacity_samples=detail::receive_pcm_capacity(input_profile);
                 out.capture_sample_rate=format.logical_rate;
+                out.capture_hardware_sample_rate=format.hardware_rate;
                 if(s.exclusive&&!tune_capture)
                     out.capture_gain_review={CaptureGainSeverity::failure,"Automatic input gain control unavailable"};
             });
@@ -1077,6 +1087,8 @@ struct Session::Impl {
                 out.transmit_fraction=std::min(.999,static_cast<double>(transport.transmitted_samples)/estimate.samples);
             out.captured_samples=transport.captured_samples;
             out.capture_sample_rate=transport.capture_sample_rate;
+            if(transport.capture_format)out.capture_hardware_sample_rate=transport.capture_format->hardware_rate;
+            if(transport.playback_format)out.playback_hardware_sample_rate=transport.playback_format->hardware_rate;
             out.physical_complete=physical;
             out.physical_completion_input_tick=physical?receiver->physical_completion_input_tick():std::nullopt;
             if(complete)out.marked_tape_epoch=receiver->progress().marked_tape_epoch;
@@ -1182,8 +1194,10 @@ struct Session::Impl {
         audio::Options audio_options;
         audio_options.transmit_gain=s.transmit_gain;
         audio_options.exclusive=s.exclusive;
+        audio_options.maximum_hardware_rate=s.maximum_hardware_rate;
         if(date_audio) {
             audio_options.follow_system_clock=true;
+            audio_options.allow_timed_44100_playback=true;
             audio_options.maximum_utc_error_seconds=detail::time_playback_allowance;
             audio_options.allow_timing_fallback=true;
             audio_options.timing_status=[](const audio::TimingStatus&) {};
@@ -1223,6 +1237,7 @@ struct Session::Impl {
             return next.samples;
         },stop,[&](const auto& format){
             check_format(s,format);
+            update([&](auto& out){out.playback_hardware_sample_rate=format.hardware_rate;});
             if(!transmitter)prepare_source(schedule_time_anchor(s,stop));
         },audio::output_channels(s.mono,s.channel_mode),std::move(audio_options));
         buffer.reset();

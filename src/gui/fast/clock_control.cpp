@@ -1,4 +1,5 @@
 #include "clock_control.hpp"
+#include "clock_command.hpp"
 
 #include "datapump/types.hpp"
 #include "datapump/fast/session.hpp"
@@ -16,11 +17,10 @@
 #include <windows.h>
 #include <sddl.h>
 #elif defined(__linux__) && !defined(__EMSCRIPTEN__)
-#include <array>
 #include <cerrno>
-#include <charconv>
 #include <csignal>
 #include <filesystem>
+#include <fcntl.h>
 #include <spawn.h>
 #include <string_view>
 #include <sys/stat.h>
@@ -138,8 +138,6 @@ std::int64_t monotonic_microseconds(std::chrono::steady_clock::time_point value)
 }
 
 bool trusted_root_path(const std::filesystem::path& path) {
-    // sudo must never execute a helper replaceable by the unprivileged user.
-    // Canonicalize first, then reject any writable/non-root path component.
     std::error_code ec;
     const auto canonical = std::filesystem::canonical(path, ec);
     if (ec || canonical != path) return false;
@@ -156,50 +154,62 @@ bool trusted_root_path(const std::filesystem::path& path) {
     return true;
 }
 
-std::filesystem::path secure_helper_path() {
-    std::array<char, 8192> buffer{};
-    const auto count = ::readlink("/proc/self/exe", buffer.data(), buffer.size());
-    if (count > 0 && static_cast<std::size_t>(count) < buffer.size()) {
-        const auto exe=std::filesystem::path(std::string(buffer.data(),static_cast<std::size_t>(count)));
-        const auto helper=exe.parent_path()/"datapump-clock";
-        if (trusted_root_path(helper))return helper;
+std::string clock_executable() {
+    // This procfs link identifies the running inode even if its pathname
+    // is renamed or replaced while sudo is starting.
+    const auto path="/proc/"+std::to_string(::getpid())+"/exe";
+    const int fd=::open(path.c_str(),O_RDONLY|O_CLOEXEC);
+    if(fd<0)throw Error("cannot open the running Data Pump executable: "+std::string(std::strerror(errno)));
+    struct Descriptor {int fd;~Descriptor(){::close(fd);}} descriptor{fd};
+    struct stat info{};
+    if(::fstat(fd,&info)!=0||!S_ISREG(info.st_mode)||(info.st_uid!=::geteuid()&&info.st_uid!=0))
+        throw Error("the Data Pump executable must be owned by the current user or root");
+    constexpr mode_t shared_write=S_IWGRP|S_IWOTH;
+    if(info.st_mode&shared_write) {
+        if(info.st_uid!=::geteuid()||::fchmod(fd,info.st_mode&07777&~shared_write)!=0)
+            throw Error("cannot remove group and other write permissions from the running Data Pump executable");
     }
-    for (const auto* helper : {"/usr/local/bin/datapump-clock", "/usr/bin/datapump-clock"}) {
-        if (trusted_root_path(helper))return helper;
-    }
-    throw Error("system clock synchronization requires an installed, root-owned datapump-clock helper in a protected directory");
+    return path;
 }
 
 std::filesystem::path sudo_path() {
     for (const auto* candidate : {"/usr/bin/sudo", "/bin/sudo"}) {
         if (::access(candidate, X_OK) == 0 && trusted_root_path(candidate)) return candidate;
     }
-    throw Error("secure sudo is unavailable; Linux clock synchronization requires a root-owned sudo binary and passwordless sudo -n");
+    throw Error("sudo -n is unavailable for clock synchronization");
 }
 
-void run_helper(const std::vector<std::string>& arguments, std::stop_token stop) {
+void run_clock_command(const std::vector<std::string>& arguments, std::stop_token stop) {
     check_stop(stop);
-    const auto helper = secure_helper_path();
     const auto sudo = sudo_path();
-    // With a command, -k ignores cached credentials for this invocation.
-    std::vector<std::string> storage{sudo.string(), "-n", "-k", "-u", "root", "--", helper.string()};
+    const auto executable = clock_executable();
+    check_stop(stop);
+    std::vector<std::string> storage{sudo.string(), "-n", "-u", "root", "--", executable};
     storage.insert(storage.end(), arguments.begin(), arguments.end());
     std::vector<char*> argv;
     argv.reserve(storage.size() + 1);
     for (auto& arg : storage) argv.push_back(arg.data());
     argv.push_back(nullptr);
     pid_t child = -1;
+    posix_spawn_file_actions_t files;
+    if(::posix_spawn_file_actions_init(&files)!=0)
+        throw Error("cannot prepare the sudo clock command");
+    struct FileActions {posix_spawn_file_actions_t& value;~FileActions(){::posix_spawn_file_actions_destroy(&value);}} actions{files};
+    // An empty search entry in a development binary's loader path can use
+    // the working directory. Start the privileged command in the system root.
+    if(::posix_spawn_file_actions_addchdir_np(&files,"/")!=0)
+        throw Error("cannot set the sudo clock command working directory");
     posix_spawnattr_t attributes;
     if (::posix_spawnattr_init(&attributes) != 0)
-        throw Error("cannot initialize the sudo clock helper process");
+        throw Error("cannot initialize the sudo clock command");
     const int group_error = ::posix_spawnattr_setpgroup(&attributes, 0);
     const int flags_error = group_error == 0
         ? ::posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP) : group_error;
     if (flags_error != 0) {
         ::posix_spawnattr_destroy(&attributes);
-        throw Error("cannot isolate the sudo clock helper process");
+        throw Error("cannot isolate the sudo clock command");
     }
-    const int spawned = ::posix_spawn(&child, sudo.c_str(), nullptr, &attributes, argv.data(), environ);
+    const int spawned = ::posix_spawn(&child, sudo.c_str(), &files, &attributes, argv.data(), environ);
     ::posix_spawnattr_destroy(&attributes);
     if (spawned != 0)
         throw Error("cannot start sudo for clock synchronization: " + std::string(std::strerror(spawned)));
@@ -212,7 +222,7 @@ void run_helper(const std::vector<std::string>& arguments, std::stop_token stop)
         if (waited < 0 && errno != EINTR) {
             (void)::kill(-child, SIGKILL);
             while (::waitpid(child, &status, 0) < 0 && errno == EINTR) {}
-            throw Error("cannot wait for the clock helper");
+            throw Error("cannot wait for the sudo clock command");
         }
         if (stop.stop_requested() || std::chrono::steady_clock::now() >= deadline) {
             (void)::kill(-child, SIGTERM);
@@ -228,14 +238,14 @@ void run_helper(const std::vector<std::string>& arguments, std::stop_token stop)
                 while (::waitpid(child, &status, 0) < 0 && errno == EINTR) {}
             }
             if (stop.stop_requested()) throw Error("system clock synchronization was cancelled");
-            throw Error("sudo clock helper timed out");
+            throw Error("sudo -n clock command timed out");
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     if (WIFEXITED(status) && WEXITSTATUS(status) == 0) return;
-    if (WIFEXITED(status) && WEXITSTATUS(status) == 77)
-        throw Error("passwordless sudo -n is not authorized for the installed datapump-clock helper");
-    throw Error("datapump-clock failed (exit " +
+    if (WIFEXITED(status) && WEXITSTATUS(status) == clock_permission_denied)
+        throw Error("sudo -n started Data Pump, but the process lacks the system-time privilege");
+    throw Error("sudo -n could not run the Data Pump clock command (exit " +
         (WIFEXITED(status) ? std::to_string(WEXITSTATUS(status)) : std::string("signal")) + ")");
 }
 
@@ -246,7 +256,7 @@ void set_linux_time(std::int64_t target_us,
     if (age < std::chrono::steady_clock::duration::zero() || age > max_clock_request_age)
         throw Error("authenticated clock time is stale or has an invalid monotonic reference");
     const auto ref_us = monotonic_microseconds(target_at);
-    run_helper({"--set", std::to_string(target_us), std::to_string(ref_us)}, stop);
+    run_clock_command({clock_set_argument, std::to_string(target_us), std::to_string(ref_us)}, stop);
     verify_clock(target_us,target_at);
 }
 #endif
@@ -264,7 +274,7 @@ ClockControl system_clock_control() {
     };
 #elif defined(__linux__) && !defined(__EMSCRIPTEN__)
     return {
-        [](std::stop_token stop) { run_helper({"--check"}, stop); },
+        [](std::stop_token stop) { run_clock_command({clock_check_argument}, stop); },
         set_linux_time
     };
 #else

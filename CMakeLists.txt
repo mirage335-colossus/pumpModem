@@ -211,14 +211,6 @@ if(NOT DATAPUMP_BUILD_WASM AND (DATAPUMP_BUILD_CLI OR DATAPUMP_BUILD_GUI OR
   set(DATAPUMP_INSTALL_AUDIO_HELPER ON)
   list(APPEND datapump_executables datapump-audio-entropy)
 endif()
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND DATAPUMP_BUILD_GUI AND NOT DATAPUMP_BUILD_WASM)
-  # This helper is intentionally an ordinary root-owned installed executable,
-  # never setuid. Runtime calls it only through sudo -n after validating its
-  # path and every parent directory as root-owned and non-writable by others.
-  add_executable(datapump-clock src/fast/clock_setter_main.cpp)
-  target_compile_options(datapump-clock PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
-  list(APPEND datapump_executables datapump-clock)
-endif()
 if(DATAPUMP_BUILD_CLI)
   target_compile_definitions(pump PRIVATE DATAPUMP_VERSION="${DATAPUMP_VERSION}")
   if(MSVC)

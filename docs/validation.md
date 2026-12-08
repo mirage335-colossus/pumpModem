@@ -132,10 +132,22 @@ and rejected short lock, undated capture and timing beyond the 0.75-second
 budget. GUI checks also covered permission denial and cancellation when
 Developer mode was turned off during the permission check.
 
-These checks did not set the host clock or measure a separate remote
-oscillator, radio delay or replay freshness. The unprivileged Linux helper
-rejected the capability check. Native Windows WASAPI and clock-setting
-qualification remain open.
+Fast's dated playback originally rejected a 44.1 kHz device when the modem
+generated 48 kHz PCM. The ALSA fixture covers the start phase just beyond one
+logical sample and verifies that the ordinary UTC playback policy still
+rejects the downsampled path without the Fast opt-in. The physical Audio
+cable Generous 50 dB loopbacks negotiated 44,100 Hz for both playback and
+capture, with a 48,000 Hz waveform and receiver. The proposed corrections
+were −0.01965 seconds unmarked and −0.01961 seconds marked, with a modeled
+timing uncertainty of about 0.317 seconds.
+
+These dry runs left the system clock untouched. Separate remote oscillators,
+radio delay and replay freshness were outside the checks. The Linux test
+environment prevented sudo from gaining privilege. The built-in read-only
+check on a temporary executable with a space in its path removed group
+write permission (0775 to 0755) and surfaced the sudo denial in 0.01 seconds.
+The GUI permission fixture cleared Receive time and displayed the error.
+Native Windows WASAPI and clock-setting qualification remain open.
 
 ## Fast signing suites and Expected profiles
 

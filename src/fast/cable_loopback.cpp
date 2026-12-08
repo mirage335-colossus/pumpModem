@@ -196,12 +196,15 @@ CableResult run_cable_loopback(const CableOptions& options,const CableCallbacks&
                 audio_options.capture_timing=callbacks.capture_timing;
             }
             audio_options.minimum_hardware_rate=fsk_rate_floor;
+            audio_options.maximum_hardware_rate=options.maximum_hardware_rate;
             audio_options.resampling_band=wire_resampling_band(options.profile);
             if(audio_options.resampling_band==audio::ResamplingBand::wide_audio)
                 audio_options.minimum_hardware_rate=wide_cable_minimum_audio_rate;
             if(options.profile.modulation==ModulationFamily::fsk) {
                 audio_options.capture_rate_mode=audio::CaptureRateMode::native;
-                audio_options.maximum_hardware_rate=bank?fsk::parallel::audio_rate:192000;
+                const auto ceiling=bank?fsk::parallel::audio_rate:192000U;
+                if(!audio_options.maximum_hardware_rate||audio_options.maximum_hardware_rate>ceiling)
+                    audio_options.maximum_hardware_rate=ceiling;
             }
             audio_options.capture_discontinuity=[&] {
                 constexpr auto reason="audio input discontinuity; received sample time was lost";
@@ -305,6 +308,7 @@ CableResult run_cable_loopback(const CableOptions& options,const CableCallbacks&
                 audio_options.exclusive=options.exclusive;
                 if(options.date_audio) {
                     audio_options.follow_system_clock=audio::utc_follow_supported();
+                    audio_options.allow_timed_44100_playback=audio_options.follow_system_clock;
                     audio_options.maximum_utc_error_seconds=.12;
                     audio_options.allow_timing_fallback=true;
                     // playback_ready runs after the provider's UTC preflight;
@@ -313,6 +317,7 @@ CableResult run_cable_loopback(const CableOptions& options,const CableCallbacks&
                     audio_options.timing_status=[](const audio::TimingStatus&) {};
                 }
                 audio_options.minimum_hardware_rate=fsk_rate_floor;
+                audio_options.maximum_hardware_rate=options.maximum_hardware_rate;
                 audio_options.resampling_band=wire_resampling_band(options.profile);
                 if(audio_options.resampling_band==audio::ResamplingBand::wide_audio)
                     audio_options.minimum_hardware_rate=wide_cable_minimum_audio_rate;
