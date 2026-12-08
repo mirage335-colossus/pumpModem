@@ -43,9 +43,9 @@ std::size_t capacity_source_bytes_per_cycle(const Profile&,bool encrypted);
 std::size_t capacity_parity_symbols(const Profile&);
 struct TransmitEstimate { std::uint64_t intervals=0,samples=0; double seconds=0,source_bps=0; };
 struct SourceDescription { std::uint64_t bytes; bool attachment=false; };
-// Authenticated commitment to the UTC start of the transmitted waveform.
-// The nonce is independent per transmission; milliseconds is the precision
-// carried by the existing transfer-salt authentication.
+// Commitment to the UTC start of the transmitted waveform. The nonce is
+// independent per transmission. Private and signed transfers authenticate
+// the commitment through their existing transfer-salt authentication.
 struct WaveformTimeAnchor {
     std::uint64_t epoch;
     std::array<std::uint8_t,16> nonce;
@@ -183,6 +183,11 @@ public:
     void finish(bool physical_end);
     DecodeSnapshot snapshot() const;
     std::shared_ptr<const ReceivedFile> result() const;
+    // Available only for AMATEUR zeros received with Shellcode mode and
+    // complete checked wire geometry at physical end, even if file admission
+    // fails. This time reference has no sender authentication.
+    std::optional<std::int64_t> public_waveform_start_microseconds(
+        std::uint64_t epoch,const std::array<std::uint8_t,16>& nonce) const;
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

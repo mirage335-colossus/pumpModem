@@ -3169,7 +3169,7 @@ void fast_live_acoustic_peer() {
     wait([&]{return application.finished();},Clock::now()+std::chrono::seconds(4),
         "Ordinary Live Fast receiver did not close within four seconds");
 }
-void fast_live_receive_time(bool mark_tape,std::uint32_t hardware_rate,std::string_view device) {
+void fast_live_receive_time(bool mark_tape,std::uint32_t hardware_rate,std::string_view device,bool keyless) {
     fast::Settings settings;
     const auto channel=fast::Channel::wire;
     const auto tested=fast::resolve_snr_preset(channel,fast::default_expected_snr(channel));
@@ -3179,7 +3179,8 @@ void fast_live_receive_time(bool mark_tape,std::uint32_t hardware_rate,std::stri
     settings.exclusive=true;
     settings.device=device;
     settings.maximum_hardware_rate=hardware_rate;
-    settings.amateur_key=fast::AmateurKey::generate();
+    settings.shellcode_mode=keyless;
+    if(!keyless)settings.amateur_key=fast::AmateurKey::generate();
     settings.receive_time=true;
     settings.mark_tape=mark_tape;
     fast::Session session;
@@ -3207,7 +3208,7 @@ void fast_live_receive_time(bool mark_tape,std::uint32_t hardware_rate,std::stri
              <<" Hz and capture "<<result.capture_hardware_sample_rate
              <<" Hz, waveform "<<settings.profile.sample_rate
              <<" Hz, receiver "<<result.capture_sample_rate<<" Hz\n";
-    require(result.physical_complete&&result.complete&&result.authenticated,result.status.c_str());
+    require(result.physical_complete&&result.complete&&result.authenticated==!keyless,result.status.c_str());
     if(hardware_rate) {
         require(result.playback_hardware_sample_rate==hardware_rate&&result.capture_hardware_sample_rate==hardware_rate,
             "Fast time loopback did not negotiate the requested hardware rate on both endpoints");
@@ -3216,6 +3217,7 @@ void fast_live_receive_time(bool mark_tape,std::uint32_t hardware_rate,std::stri
     }
     require(result.clock_correction.has_value(),result.receive_time_status.c_str());
     const auto& correction=*result.clock_correction;
+    require(correction.authenticated==!keyless,"Fast time loopback reported the wrong authentication state");
     const auto wall=std::chrono::duration<long double>(std::chrono::system_clock::now().time_since_epoch()).count();
     const auto elapsed=std::chrono::duration<long double>(Clock::now()-correction.reference).count();
     const auto error=correction.utc_microseconds*.000001L+elapsed-wall;
@@ -3234,11 +3236,12 @@ int main(int argc,char** argv) {
             return 0;
         }
 #endif
-        if(command=="--fast-receive-time-live"||command=="--fast-receive-time-live-marked") {
-            require(argc<=4&&(argc==2||std::string_view(argv[2])=="44100"),
-                "Fast Receive time live test accepts optional 44100 [DEVICE]");
-            fast_live_receive_time(command=="--fast-receive-time-live-marked",argc>=3?44100U:0U,
-                argc==4?argv[3]:"default");
+        const bool keyless_time=command=="--fast-receive-time-live-keyless";
+        if(command=="--fast-receive-time-live"||command=="--fast-receive-time-live-marked"||keyless_time) {
+            require(argc<=4&&((argc==2&&!keyless_time)||(argc>=3&&std::string_view(argv[2])=="44100")),
+                "Specify 44100 before an optional device name. The keyless case requires 44100.");
+            fast_live_receive_time(command!="--fast-receive-time-live",argc>=3?44100U:0U,
+                argc==4?argv[3]:"default",keyless_time);
             return 0;
         }
         if((argc==2||argc==3)&&command=="--fast-bulk-tape-time-first-suite") {

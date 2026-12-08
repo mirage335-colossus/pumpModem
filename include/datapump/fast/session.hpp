@@ -52,7 +52,8 @@ struct Settings {
     std::optional<std::uint64_t> receive_epoch;
     // Explicitly permit the public UTC tape timestamp opening.
     bool mark_tape=false;
-    // Capture a timing candidate from a physically complete authenticated receive.
+    // Capture timing from a physically complete receive. Public timing also
+    // requires Shellcode mode and a checksum-verified AMATEUR zeros stream.
     bool receive_time=false;
     // An independently generated signing bundle in a confidential Fast keyring.
     std::optional<AmateurKey> private_signing_key;
@@ -82,6 +83,7 @@ struct ClockCorrection {
     std::int64_t utc_microseconds;
     std::chrono::steady_clock::time_point reference;
     double uncertainty_seconds;
+    bool authenticated=false;
 };
 struct Snapshot {
     bool active=false,transmitting=false,listening=false;

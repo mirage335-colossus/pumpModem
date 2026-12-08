@@ -537,8 +537,11 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME gui_fast_receive_time COMMAND test_gui_fast_live --receive-time-live-noise)
     add_test(NAME gui_fast_receive_time_short COMMAND test_gui_fast_live --receive-time-short-live-noise)
+    add_test(NAME gui_fast_receive_time_public COMMAND test_gui_fast_live --receive-time-public-live-noise)
+    add_test(NAME gui_fast_receive_time_public_revocation COMMAND test_gui_fast_live --receive-time-public-revocation)
     add_test(NAME gui_fast_receive_time_permission COMMAND test_gui_fast_live --receive-time-permission)
-    set_tests_properties(gui_fast_receive_time gui_fast_receive_time_short PROPERTIES
+    set_tests_properties(gui_fast_receive_time gui_fast_receive_time_short
+      gui_fast_receive_time_public gui_fast_receive_time_public_revocation PROPERTIES
       LABELS "gui;fast" RUN_SERIAL TRUE TIMEOUT 150)
     set_tests_properties(gui_fast_receive_time_permission PROPERTIES LABELS "gui;fast" TIMEOUT 15)
   endif()

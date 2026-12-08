@@ -104,15 +104,17 @@ attachments also require Shellcode mode at reception, and explicit save and
 clipboard actions check the current mode. Saving always uses a locally chosen
 path and preserves the source quota and scored quiet requirement.
 
-For **Receive time**, a dated authenticated sender uses the second half of its
+For **Receive time**, a dated sender uses the second half of its
 32-byte source salt to commit to its waveform epoch, fresh physical nonce and
 UTC millisecond position. The independently random first half is included in
 the domain-separated SHA-256 commitment. The normal private MAC or AMATEUR
-authentication binds the whole salt. A receiver checks the commitment against
-the recovered waveform identity only after source authentication and physical
-completion. The optional public tape mark remains an acquisition hint. A
-matching commitment authenticates the sender's time reference. One-way
-delivery still requires a live path with bounded propagation delay.
+authentication binds the whole salt. On those modes, the receiver checks the
+commitment against the recovered waveform identity after source authentication
+and physical completion. An explicitly selected **AMATEUR zeros** receiver
+can accept a matching commitment after complete public coding checks and
+physical completion with **Shellcode mode** enabled. Any sender can create a
+public commitment. The tape mark supplies an acquisition hint. One-way timing
+requires a trusted live path with bounded propagation delay.
 
 This supports a tape sneakernet workflow. A user can record a radio receiver's
 audio on a pocket cassette recorder, carry the tape to the computer that needs

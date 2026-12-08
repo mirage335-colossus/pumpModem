@@ -1294,8 +1294,10 @@ void authenticated_waveform_time_binding() {
         0x91,0xa0,0xb9,0xc8,0xd7,0xe6,0xf5,0x04},375};
     const auto wire=transmit(p,crypto,source,SourceEncoding::raw,anchor);
     const auto receive=[&](std::span<const std::uint8_t> data) {
-        StreamDecoder decoder(p,crypto);
+        StreamDecoder decoder(p,crypto,1U<<20,SourceEncoding::raw,{},true);
         feed(decoder,data);decoder.finish(true);
+        check(!decoder.public_waveform_start_microseconds(anchor.epoch,anchor.nonce),
+              "private mode acquired a public waveform time receipt");
         return decoder.result();
     };
     const auto bound=receive(wire);
@@ -1315,8 +1317,83 @@ void authenticated_waveform_time_binding() {
     check(ordinary&&ordinary->authenticated()&&std::ranges::equal(ordinary->bytes(),source)&&
           !ordinary->waveform_start_microseconds(anchor.epoch,anchor.nonce),
           "ordinary private receiver changed bytes or inferred an unbound waveform time");
-    rejects([&]{(void)transmit(p,std::nullopt,source,SourceEncoding::raw,anchor);},
-          "unsigned public source was allowed to bind an authenticated waveform time");
+}
+void public_waveform_time_binding() {
+    auto profile=capacity_profile();profile.interleave_depth=1;
+    constexpr std::uint64_t quota=1U<<20;
+    const Bytes source{0x40,0x80,0x12,0x00};
+    const WaveformTimeAnchor anchor{1'800'000'000,{0x19,0x28,0x37,0x46,0x55,0x64,0x73,0x82,
+        0x91,0xa0,0xb9,0xc8,0xd7,0xe6,0xf5,0x04},375};
+    const auto expected=static_cast<std::int64_t>(anchor.epoch)*1'000'000+anchor.milliseconds*1'000;
+    const auto wire=transmit(profile,{},source,SourceEncoding::raw,anchor);
+    const auto time=[&](const StreamDecoder& rx) {
+        return rx.public_waveform_start_microseconds(anchor.epoch,anchor.nonce);
+    };
+    StreamDecoder allowed(profile,{},quota,SourceEncoding::raw,{},true);
+    feed(allowed,wire);allowed.finish(false);
+    check(!time(allowed),"public waveform time was available without physical completion");
+    allowed.finish(true);
+    check(time(allowed)==expected&&allowed.result()&&!allowed.result()->authenticated()&&
+          !allowed.result()->waveform_start_microseconds(anchor.epoch,anchor.nonce)&&
+          std::ranges::equal(allowed.result()->bytes(),source),
+          "public waveform time changed the transfer bytes or authentication state");
+    auto wrong_nonce=anchor.nonce;wrong_nonce[0]^=0x80;
+    check(!allowed.public_waveform_start_microseconds(anchor.epoch,wrong_nonce)&&
+          !allowed.public_waveform_start_microseconds(anchor.epoch+1,anchor.nonce),
+          "public waveform time receipt accepted a different waveform identity");
+
+    StreamDecoder disabled(profile,{},quota);
+    feed(disabled,wire);disabled.finish(true);
+    check(disabled.result()&&!time(disabled),"Shellcode-off AMATEUR zeros released public waveform time");
+
+    StreamDecoder unbound(profile,{},quota,SourceEncoding::raw,{},true);
+    feed(unbound,transmit(profile,{},source));unbound.finish(true);
+    check(unbound.result()&&!time(unbound),"ordinary public waveform was read as a dated transfer");
+
+    StreamDecoder partial(profile,{},quota,SourceEncoding::raw,{},true);
+    feed(partial,std::span(wire).first(wire.size()-physical_interval_bits));partial.finish(true);
+    check(!partial.result()&&!time(partial),"incomplete public wire geometry released waveform time");
+
+    const auto cycle=cycle_intervals(profile)*physical_interval_bits;
+    check(wire.size()==2*cycle,"public time fixture has a bootstrap and one source cycle");
+    const auto bootstrap=std::span(wire).first(cycle);
+    const auto header=systematic(profile,bootstrap);
+    const auto salt=std::span(header).first(32);
+    for(bool bad_checksum:{false,true}) {
+        Bytes area(source_bytes_per_group(profile,false));
+        area[0]=bad_checksum?1:0;
+        area[1]=0x80;
+        auto group=public_group(profile,salt,0,area);
+        if(bad_checksum)group.back()^=1;
+        StreamDecoder corrupt(profile,{},quota,SourceEncoding::raw,{},true);
+        feed(corrupt,bootstrap);feed(corrupt,code_systematic(profile,group,1,0,{},salt));corrupt.finish(true);
+        check(!corrupt.result()&&!time(corrupt),"bad checksum or final flag released public waveform time");
+    }
+
+    const auto short_profile=capacity_profile(Channel::acoustic_short);
+    auto attachment=prepare_xz_attachment(byte_source(source),"time.bin");
+    auto attachment_description=attachment.source_description();
+    StreamEncoder attachment_tx(short_profile,{},std::move(attachment.encoded),attachment_description,
+        SourceEncoding::xz,{},false,anchor);
+    StreamDecoder short_rx(short_profile,{},quota,SourceEncoding::xz,{},true);
+    std::array<std::uint8_t,physical_interval_bits> interval{};
+    while(attachment_tx.next_interval(interval))feed(short_rx,interval);
+    short_rx.finish(true);
+    check(!short_rx.result()&&short_rx.snapshot().status=="Fast refuses unauthenticated file transfers on this profile"&&
+          time(short_rx)==expected,"Short attachment policy either admitted the file or discarded the public waveform time");
+
+    const auto signer=AmateurKey::generate();
+    const auto unrelated_signer=AmateurKey::generate();
+    StreamEncoder signed_tx(profile,{},source,{source.size(),false},SourceEncoding::raw,signer,false,anchor);
+    StreamDecoder wrong_key(profile,{},quota,SourceEncoding::raw,unrelated_signer,true);
+    StreamDecoder wrong_mode(profile,{},quota,SourceEncoding::raw,{},true);
+    while(signed_tx.next_interval(interval)) {
+        feed(wrong_key,interval);
+        feed(wrong_mode,interval);
+    }
+    wrong_key.finish(true);wrong_mode.finish(true);
+    check(!wrong_key.result()&&!time(wrong_key)&&!wrong_mode.result()&&!time(wrong_mode),
+          "signed waveform with mismatched receiver credentials downgraded to public time");
 }
 void wire_burst_repair(bool signing=false) {
     auto p=capacity_profile(Channel::wire);
@@ -1638,7 +1715,7 @@ int main(int argc,char** argv) {
             punctured_cable_roundtrip();return 0;
         }
         if(argc>1 && std::string_view(argv[1])=="--waveform-time") {
-            authenticated_waveform_time_binding();return 0;
+            authenticated_waveform_time_binding();public_waveform_time_binding();return 0;
         }
         capacity_rs();capacity_interleaver_balance();capacity_roundtrips();capacity_malformed();capacity_malformed(Channel::acoustic_short);small_ldpc_contracts();capacity_alignment_fill_recovery();
         for(const bool long_delay:{false,true}) {
@@ -1658,6 +1735,7 @@ int main(int argc,char** argv) {
         long_cable_burst();
         punctured_cable_roundtrip();
         authenticated_waveform_time_binding();
+        public_waveform_time_binding();
         std::cout<<"fast fixed-cadence crypto/FEC/source tests passed\n";
     }catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

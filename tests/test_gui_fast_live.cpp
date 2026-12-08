@@ -1677,6 +1677,118 @@ void authenticated_receive_time_live_noise(bool short_profile=false) {
              <<" s after authenticated loopback noise and audio close\n";
 }
 
+void public_receive_time_live_noise(bool revoke_at_setter=false) {
+    LiveAudioLink link;
+    fixture::clocked_playback=true;
+    struct DisableClockedPlayback {~DisableClockedPlayback(){fixture::clocked_playback=false;}} disable;
+    using F=ui::Field;using C=ui::Command;
+    std::atomic<unsigned> checks=0,set_attempts=0,applied=0;
+    std::atomic<bool> setter_after_audio_close=false,setter_cancelled=false;
+    std::atomic<double> clock_error=0;
+    fast_ui::ClockControl clock_control;
+    clock_control.check=[&](std::stop_token) {++checks;};
+    clock_control.set=[&](std::int64_t utc,std::chrono::steady_clock::time_point reference,std::stop_token stop) {
+        {
+            std::lock_guard lock(fixture::mutex);
+            setter_after_audio_close=fixture::capture_active==0&&fixture::capture_registered==0&&
+                !fixture::loopback_playing;
+        }
+        ++set_attempts;
+        if(revoke_at_setter) {
+            const auto deadline=std::chrono::steady_clock::now()+5s;
+            while(!stop.stop_requested()&&std::chrono::steady_clock::now()<deadline)
+                std::this_thread::sleep_for(1ms);
+            if(stop.stop_requested()) {
+                setter_cancelled=true;
+                throw Error("Fixture clock update cancelled");
+            }
+        }
+        const auto elapsed=std::chrono::steady_clock::now()-reference;
+        const auto expected=std::chrono::system_clock::time_point(std::chrono::microseconds(utc))+
+            std::chrono::duration_cast<std::chrono::system_clock::duration>(elapsed);
+        clock_error=std::chrono::duration<double>(expected-std::chrono::system_clock::now()).count();
+        ++applied;
+    };
+    fast_ui::Controller controller([] {return true;},false,clock_control);
+    controller.select(F::fast_profile,"acoustic-short");
+    select_clean_tested(controller,"22");
+    controller.edit(F::fast_device,"fixture");
+    controller.select(F::fast_simulation,"loopback");
+    controller.select(F::fast_encryption,"amateur_zeros");
+    controller.set_selected(true);
+    controller.set_developer_mode(true);
+    const auto wait=[&](auto predicate,const char* message,std::chrono::seconds timeout) {
+        const auto deadline=std::chrono::steady_clock::now()+timeout;
+        do {
+            controller.poll();
+            if(predicate())return;
+            if(std::chrono::steady_clock::now()>=deadline)
+                throw Error(std::string(message)+"; "+controller.field(F::fast_status).text+"; "+
+                            controller.field(F::fast_sim_status).text);
+            std::this_thread::sleep_for(5ms);
+        }while(true);
+    };
+    check(controller.field(F::fast_receive_time).visible&&!controller.field(F::fast_receive_time).enabled,
+          "AMATEUR zeros exposed clock arming with Shellcode mode off");
+    controller.toggle(F::fast_receive_time,true);
+    check(!controller.field(F::fast_receive_time).checked&&checks==0,
+          "AMATEUR zeros began checking clock permission without Shellcode mode");
+    controller.set_shellcode_mode(true);
+    check(controller.field(F::fast_receive_time).enabled,"Shellcode did not enable AMATEUR zeros clock arming");
+    controller.toggle(F::fast_receive_time,true);
+    wait([&]{return controller.field(F::fast_status).text.starts_with(
+            "Receive time armed; waiting for a complete unauthenticated AMATEUR zeros transmission");},
+         "Public Receive time did not arm after the permission check",5s);
+    check(checks==1,"Public Receive time did not check permission exactly once");
+
+    controller.activate(C::fast_transmit_noise);
+    wait([&]{return controller.command_label(C::fast_transmit_noise).ends_with(" · Stop noise")&&
+                    controller.command_label(C::fast_transmit_noise)!="0bit · Stop noise";},
+         "AMATEUR zeros loopback did not start transmitting source bits",55s);
+    const auto lock_interval=std::chrono::steady_clock::now()+8s;
+    while(std::chrono::steady_clock::now()<lock_interval) {
+        controller.poll();
+        std::this_thread::sleep_for(10ms);
+    }
+    check(set_attempts==0,"Public Receive time invoked the setter before the waveform ended");
+    controller.activate(C::fast_cancel);
+    check(controller.command_label(C::fast_cancel)=="Force Stop Noise",
+          "Graceful public noise stop did not offer Force Stop Noise");
+    wait([&]{return set_attempts==1;},"Public Receive time did not reach the setter after graceful stop",45s);
+    check(setter_after_audio_close,"Public Receive time invoked the setter with audio open");
+
+    if(revoke_at_setter) {
+        check(controller.field(F::fast_status).text.starts_with("Applying unauthenticated Fast time"),
+              "Public setter was not marked unauthenticated while pending");
+        controller.set_shellcode_mode(false);
+        wait([&]{return setter_cancelled.load();},"Shellcode off did not cancel the pending public setter",5s);
+        check(applied==0&&!controller.field(F::fast_receive_time).checked&&
+              !controller.field(F::fast_receive_time).enabled&&
+              controller.field(F::fast_status).text=="Receive time cancelled because Shellcode mode was turned off.",
+              "Turning Shellcode off left a public clock correction active or announced success");
+    } else {
+        wait([&]{return controller.field(F::fast_status).text.starts_with(
+                "System clock synchronized from unauthenticated Fast time.");},
+             "Public Receive time did not report unauthenticated synchronization",5s);
+        check(applied==1&&set_attempts==1&&std::abs(clock_error.load())<=.75&&
+              !controller.field(F::fast_receive_time).checked,
+              "Public Receive time did not apply a single correction within 0.75 s and disarm");
+    }
+    const auto& signals=controller.field(F::fast_history).records;
+    check(std::ranges::any_of(signals,[](const auto& row) {
+        return row.cells.front().text.find("Fast refuses unauthenticated file transfers on this profile")!=std::string::npos;
+    }),"Public timing superseded the Short profile's attachment refusal");
+    const auto& files=controller.field(F::fast_files).records;
+    check(std::ranges::all_of(files,[](const auto& row) {
+        return row.cells.front().text.starts_with("Sent · ");
+    }),"Public timing exposed a received attachment on Short");
+    controller.close();
+    wait([&]{return controller.ready_to_close();},"Public Receive time controller did not close",5s);
+    if(revoke_at_setter)std::cout<<"Shellcode off cancelled the pending unauthenticated clock setter\n";
+    else std::cout<<"Fast Receive time proposed a correction of "<<clock_error.load()
+                  <<" s after unauthenticated loopback noise with the attachment refused\n";
+}
+
 void receive_time_permission_and_developer_cancel() {
     using F=ui::Field;using C=ui::Command;
     const auto signer=fast::AmateurKey::generate();
@@ -2022,6 +2134,12 @@ int main(int argc,char** argv) {
         }
         if(argc==2&&std::string_view(argv[1])=="--receive-time-short-live-noise") {
             authenticated_receive_time_live_noise(true);return 0;
+        }
+        if(argc==2&&std::string_view(argv[1])=="--receive-time-public-live-noise") {
+            public_receive_time_live_noise();return 0;
+        }
+        if(argc==2&&std::string_view(argv[1])=="--receive-time-public-revocation") {
+            public_receive_time_live_noise(true);return 0;
         }
         if(argc==2&&std::string_view(argv[1])=="--receive-time-permission") {
             receive_time_permission_and_developer_cancel();return 0;

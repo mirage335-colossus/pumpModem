@@ -72,8 +72,11 @@ private:
     std::optional<Stamp> pending_,last_;
 };
 
-inline void evaluate_receive_time(Snapshot& out,const ReceivedFile& file,const ModemProgress& progress,
+inline void evaluate_receive_time(Snapshot& out,const StreamDecoder& decoder,const ModemProgress& progress,
     const ReceiveTimeCapture& capture,std::uint32_t rate,const Settings& settings) {
+    const auto file=decoder.result();
+    const bool authenticated=file&&file->authenticated();
+    if(!authenticated&&(!settings.shellcode_mode||settings.key||settings.amateur_key))return;
     const auto& timing=progress.waveform_timing;
     if(!timing||!rate) {
         out.receive_time_status="The receiver did not establish a verified waveform timing origin.";
@@ -84,15 +87,19 @@ inline void evaluate_receive_time(Snapshot& out,const ReceivedFile& file,const M
             std::to_string(timing->locked_samples*1000ULL/rate)+" ms.";
         return;
     }
-    const auto start=file.waveform_start_microseconds(timing->epoch,timing->nonce);
+    const auto start=authenticated?file->waveform_start_microseconds(timing->epoch,timing->nonce):
+        decoder.public_waveform_start_microseconds(timing->epoch,timing->nonce);
     if(!start) {
-        out.receive_time_status="The authenticated transfer has no matching waveform time reference.";
+        out.receive_time_status=authenticated?"The authenticated transfer has no matching waveform time reference.":
+            "The public transfer has no matching waveform time reference from complete checked coding.";
         return;
     }
     const auto assumptions=settings.receiver_assumptions.value_or(ChannelAssumptions{});
     out.clock_correction=capture.correction(*timing,*start,TimeClock::now(),
         assumptions.delay_ms*assumptions.margin*.001);
-    if(!out.clock_correction)
+    if(out.clock_correction)
+        out.clock_correction->authenticated=authenticated;
+    else
         out.receive_time_status="Audio timing could not establish a clock correction within 0.75 s.";
 }
 

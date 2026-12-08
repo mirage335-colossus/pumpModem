@@ -480,20 +480,23 @@ different paths to save both copies from a loopback test.
 
 With **Developer mode** enabled, select a Fast authentication key and check
 **Receive time** on the Console. The checkbox arms one clock correction in
-Live audio or Live loopback test. Use matching settings at the authenticated
-sender and leave the manual **Tape time (UTC)** field blank. **Transmit noise**
-lets you keep the waveform on long enough for the receiver to verify at least
-five continuous seconds of servo lock. Stop the noise normally to send the
-authentication and terminator.
+Live audio or Live loopback test. Use matching settings at the sender and
+leave the manual **Tape time (UTC)** field blank. **Transmit noise** lets you
+keep the waveform on long enough for the receiver to verify at least five
+continuous seconds of servo lock. Stop the noise normally to end the transfer.
 
-The receiver requires physical completion, successful source authentication,
-and an authenticated UTC commitment matching the epoch and nonce recovered
-from the primary waveform. **Mark tape** can supply a coarse search hint.
-The mark itself supplies no clock-setting authority. The receiver takes its
-fine timing from the keyed waveform and dated capture samples. It rejects a
-correction when the available audio timing cannot support the 0.75-second
-limit. The correction is applied after audio closes. The checkbox clears and
-the Console reports success when the operating system accepts the new time.
+For keyless clock recovery, select **AMATEUR zeros** at both ends and enable
+**Shellcode mode** at the receiver before checking **Receive time**. A
+checksum-verified public transfer can provide unauthenticated time after
+physical completion. The usual profile and quota rules still govern access to
+the received content. Turning Shellcode mode off disarms public clock recovery.
+
+The committed UTC reference must match the epoch and nonce recovered from the
+primary waveform. **Mark tape** supplies a coarse search hint when enabled.
+The receiver takes its fine timing from the waveform and dated capture samples.
+It rejects a correction when the available audio timing cannot support the
+0.75-second limit. The correction is applied after audio closes. The checkbox
+clears and the Console reports whether the time was authenticated upon success.
 Uncheck it or use **Cancel** to disarm.
 
 Unmarked reception tries the local UTC second at the detected opening and the
@@ -503,7 +506,7 @@ is too far off for that acquisition window.
 A timed sender needs a provider that can schedule playback against its UTC
 clock. Fast can date its 48 kHz waveform when the native audio device runs
 at 44.1 kHz, subject to the profile's audio bandwidth requirements. Ordinary
-fallback playback can still send authenticated content.
+fallback playback can still send ordinary content.
 Only a sender with a dated playback schedule commits a time reference.
 Clock accuracy also depends on the absolute delay of the live audio or radio
 link. A one-way authenticated waveform carries no proof that it was delivered
@@ -516,7 +519,7 @@ clears the checkbox with an error if the check fails. Data Pump can remove
 group and other write permissions from its executable when you own it.
 Windows clock setting requires an elevated process with the system-time
 privilege and exclusive WASAPI capture. Windows playback currently sends
-authenticated content without a dated time reference.
+content without a dated time reference.
 
 Fast settings, key selection, text/file drafts and history remain independent
 of other modem settings and drafts. Robust uses its own native session and

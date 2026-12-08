@@ -50,6 +50,7 @@ std::optional<double> capture_maximum_gain;
 float capture_adc_noise=0.F;
 bool playback_active=false;
 std::chrono::milliseconds block_period=50ms;
+std::optional<long double> capture_utc_origin;
 std::atomic<bool> fail_playback=false;
 void reset(std::vector<float> samples={},bool pause=false,bool record_output=false,bool loop=false,bool fail=false,bool paced=false,
            std::chrono::milliseconds period=50ms) {
@@ -60,6 +61,7 @@ void reset(std::vector<float> samples={},bool pause=false,bool record_output=fal
     capture_unity_gain.reset();capture_maximum_gain.reset();capture_adc_noise=0.F;
     capture_gain_db=0.;capture_gain_changes=0;capture_fine_gain_changes=0;clipped_capture_samples=0;
     capture_device.clear();playback_device.clear();
+    capture_utc_origin.reset();
     block_period=period;fail_playback=fail;output.clear();
     input_ready.notify_all();
 }
@@ -120,10 +122,11 @@ void capture_fixture(std::uint32_t rate,const std::string& device,const CaptureC
                      const StreamFormatCallback& format,const Options& options) {
     ++fixture::opened;++fixture::active;
     struct Done {~Done(){--fixture::active;}} done;
-    {
+    const auto utc_origin=[&] {
         std::lock_guard lock(fixture::mutex);
         fixture::capture_device=device;
-    }
+        return fixture::capture_utc_origin;
+    }();
     struct GainLease {
         std::shared_ptr<FixtureCaptureGain> control;
         ~GainLease(){if(control)control->close();}
@@ -156,7 +159,6 @@ void capture_fixture(std::uint32_t rate,const std::string& device,const CaptureC
             if(n) {block.assign(fixture::input.begin()+static_cast<std::ptrdiff_t>(fixture::offset),fixture::input.begin()+static_cast<std::ptrdiff_t>(fixture::offset+n));fixture::offset+=n;}
             else if(!fixture::hold)block.assign(maximum,0);
         }
-        delivered+=block.size();
         if(fixture::model_capture_gain) {
             const auto gain=static_cast<float>(std::pow(10.,fixture::capture_gain_db.load()/20.));
             std::size_t clipped=0;
@@ -170,7 +172,13 @@ void capture_fixture(std::uint32_t rate,const std::string& device,const CaptureC
             fixture::clipped_capture_samples.fetch_add(clipped);
         }
         if(options.capture_monitor&&!block.empty())options.capture_monitor(block,rate);
-        if(!block.empty()&&!consume(block))break;
+        if(!block.empty()) {
+            if(utc_origin&&options.capture_timing)
+                options.capture_timing({*utc_origin+static_cast<long double>(delivered)/rate,
+                    .01,1./rate,TimingQuality::bounded,0.});
+            delivered+=block.size();
+            if(!consume(block))break;
+        }
         // Capacity decoding is intentionally exercised against the production
         // bounded FIFO. Feed Fast's 50 ms blocks at audio pace; the old 3 ms
         // fixture clock imposed an unrelated 16.7x real-time requirement.
@@ -787,6 +795,67 @@ void marked_tape_replay() {
         "Manual Tape time did not acquire the ordinary waveform after an ignored mark");
     tape_replay_epoch(true);
 }
+void marked_public_clock_recovery() {
+    constexpr auto offset=std::chrono::duration_cast<std::chrono::seconds>(48h).count();
+    const auto local_epoch=std::chrono::floor<std::chrono::seconds>(
+        std::chrono::system_clock::now()-120s).time_since_epoch().count();
+    const fast::WaveformTimeAnchor anchor{static_cast<std::uint64_t>(local_epoch-offset),
+        {0x19,0x28,0x37,0x46,0x55,0x64,0x73,0x82,0x91,0xa0,0xb9,0xc8,0xd7,0xe6,0xf5,0x04},375};
+    fast::Settings settings;
+    settings.device="fixture";
+    settings.profile=fast::resolve_snr_preset(fast::Channel::acoustic_short,22.).profile;
+    settings.receive_time=true;
+    settings.mark_tape=true;
+    const auto rate=settings.profile.sample_rate;
+    const auto leading=rate/4;
+    const auto tape_samples=fast::tape_mark_samples(settings.profile);
+    Bytes payload(4096);
+    std::mt19937 random(92);
+    std::ranges::generate(payload,[&]{return static_cast<std::uint8_t>(random());});
+    auto encoded=fast::prepare_xz_attachment(fast::byte_source(std::move(payload)),"recovery.bin");
+    fast::StreamEncoder encoder(settings.profile,{},std::move(encoded.encoded),encoded.source_description(),
+        fast::SourceEncoding::xz,{},true,anchor);
+    fast::Transmitter transmitter(settings.profile,[&](auto bits){return encoder.next_interval(bits);},
+        {},{{},anchor.epoch,{},anchor.nonce,true});
+    std::vector<float> recording(leading);
+    std::array<float,4096> block;
+    while(const auto count=transmitter.read(block))
+        recording.insert(recording.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(count));
+    recording.resize(recording.size()+fast::end_silence_samples(settings.profile));
+
+    for(bool shellcode:{false,true}) {
+        settings.shellcode_mode=shellcode;
+        fixture::reset(recording,true,false,false,false,false,10ms);
+        fixture::capture_may_block=true;
+        // Replay the same waveform in the local UTC domain. The marker and
+        // primary waveform epoch remain 48 hours behind the capture clock.
+        fixture::capture_utc_origin=local_epoch+anchor.milliseconds*.001L-
+            static_cast<long double>(leading+tape_samples)/rate;
+        fast::Session receiver;
+        receiver.configure(settings);
+        receiver.listen();
+        await_cable([&]{return !receiver.active();},"Marked keyless Receive time did not finish");
+        const auto result=receiver.poll();
+        if(!result.physical_complete||result.complete||result.authenticated||result.file||
+           result.status.find("refuses unauthenticated file transfers on this profile")==std::string::npos)
+            throw Error("Marked keyless recovery changed Short's payload policy: "+result.status);
+        if(!shellcode) {
+            check(!result.clock_correction,"Marked keyless time escaped the Shellcode gate");
+            continue;
+        }
+        if(!result.clock_correction)throw Error("Marked keyless clock recovery failed: "+result.receive_time_status);
+        const auto& correction=*result.clock_correction;
+        const auto elapsed=std::chrono::duration<long double>(
+            std::chrono::steady_clock::now()-correction.reference).count();
+        const auto local_utc=std::chrono::duration<long double>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        const auto error=correction.utc_microseconds*.000001L+elapsed-(local_utc-offset);
+        std::cout<<"Marked keyless clock recovery estimated a 48-hour offset with "<<error
+                 <<" s error and "<<correction.uncertainty_seconds<<" s modeled uncertainty\n";
+        check(!correction.authenticated&&std::abs(error)<.3L,
+            "Marked keyless recovery did not estimate the 48-hour offset within 0.3 s");
+    }
+}
 void damaged_cycle_continues() {
     fast::Settings s;s.device="fixture";s.profile=fast::capacity_profile(fast::Channel::wire);
     s.profile.constellation=4;s.profile.code_rate=fast::CodeRate::three_quarters;
@@ -1332,18 +1401,21 @@ void simulation_file_size_limit() {
 void receive_time_reference() {
     constexpr std::uint32_t rate=48000;
     const fast::WaveformTiming waveform{0,{},rate/2.,5ULL*rate};
-    const auto unbound_file=fast::ReceivedFile::local_attachment("message.bin",{1});
+    fast::Settings settings;
+    settings.shellcode_mode=true;
+    fast::StreamDecoder unbound(settings.profile,{},settings.quota_bytes,
+        fast::SourceEncoding::xz,{},settings.shellcode_mode);
     fast::Snapshot snapshot;
     fast::ModemProgress progress;
     progress.waveform_timing=waveform;
     --progress.waveform_timing->locked_samples;
-    fast::detail::evaluate_receive_time(snapshot,*unbound_file,progress,{},rate,{});
+    fast::detail::evaluate_receive_time(snapshot,unbound,progress,{},rate,settings);
     check(!snapshot.clock_correction&&snapshot.receive_time_status.find("five continuous seconds")!=std::string::npos,
         "Less than five seconds of verified lock passed the Receive time gate");
     progress.waveform_timing=waveform;
-    fast::detail::evaluate_receive_time(snapshot,*unbound_file,progress,{},rate,{});
+    fast::detail::evaluate_receive_time(snapshot,unbound,progress,{},rate,settings);
     check(!snapshot.clock_correction&&snapshot.receive_time_status.find("no matching waveform time reference")!=std::string::npos,
-        "An unbound file passed the Receive time gate");
+        "An unbound public waveform passed the Receive time gate");
     for(const auto offset:{-2.5L,.25L}) {
         fast::detail::ReceiveTimeCapture capture;
         const std::chrono::duration<long double> base=std::chrono::system_clock::now().time_since_epoch();
@@ -1388,6 +1460,7 @@ int main(int argc,char** argv) try {
     else if(argc==2&&std::string_view(argv[1])=="--exclusive-high-start-gain")exclusive_high_start_gain();
     else if(argc==2&&std::string_view(argv[1])=="--exclusive-preamble-gain")exclusive_preamble_gain();
     else if(argc==2&&std::string_view(argv[1])=="--receive-time-reference")receive_time_reference();
+    else if(argc==2&&std::string_view(argv[1])=="--receive-time-shellcode-marked")marked_public_clock_recovery();
     else return 2;
     std::cout<<"Fast Session checks passed\n";
     return 0;

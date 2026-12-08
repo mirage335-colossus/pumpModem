@@ -107,6 +107,8 @@ add_test(NAME fast_session_acoustic_fsk_active_tail COMMAND test_fast_session --
 add_test(NAME fast_session_parallel_fsk_preroll COMMAND test_fast_session --parallel-fsk-preroll)
 add_test(NAME fast_session_marked_tape COMMAND test_fast_session --marked-tape)
 set_tests_properties(fast_session_marked_tape PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
+add_test(NAME fast_session_receive_time_shellcode_marked COMMAND test_fast_session --receive-time-shellcode-marked)
+set_tests_properties(fast_session_receive_time_shellcode_marked PROPERTIES TIMEOUT 60)
 add_executable(test_fast_tape_pcm tests/test_fast_tape_pcm.cpp)
 target_include_directories(test_fast_tape_pcm PRIVATE src)
 target_link_libraries(test_fast_tape_pcm PRIVATE datapump_fast datapump)

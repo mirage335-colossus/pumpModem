@@ -499,8 +499,8 @@ struct Session::Impl {
             out.encrypted=result.encrypted;out.authenticated=result.authenticated;
             record_decode_metrics(out,result);
             out.file=decoder.result();out.status=result.status;
-            if(capture_time&&time_settings&&end&&result.complete&&result.authenticated&&out.file)
-                detail::evaluate_receive_time(out,*out.file,receiver.progress(),*capture_time,
+            if(capture_time&&time_settings&&end)
+                detail::evaluate_receive_time(out,decoder,receiver.progress(),*capture_time,
                     receiver.input_sample_rate(),*time_settings);
             if(result.decoding_stopped&&!out.timing_diagnostic.empty())
                 out.status+=". "+out.timing_diagnostic;
@@ -848,14 +848,17 @@ struct Session::Impl {
         preparation_guard=start_preparation_guard(deadline);
         if(token.stop_requested()||Clock::now()>=deadline)
             throw Error("Fast loopback ended during source preparation");
-        const bool date_audio=s.receive_time&&authenticated_transmission(s);
+        const bool public_time=s.shellcode_mode&&!authenticated_transmission(s);
+        const bool date_audio=s.receive_time&&(authenticated_transmission(s)||public_time);
         std::uint64_t epoch=0;
+        std::optional<WaveformTimeAnchor> transmitted_anchor;
         std::optional<StreamEncoder> encoder;
         std::optional<Transmitter> transmitter;
         std::optional<NoiseTransmitProgress> noise_progress;
         if(filler)noise_progress.emplace(s);
         bool all_intervals=false;
         const auto prepare_source=[&](const std::optional<WaveformTimeAnchor>& anchor) {
+            transmitted_anchor=anchor;
             encoder.emplace(filler?noise_encoder(s,*filler,token,anchor):
                 StreamEncoder(s.profile,s.key,std::move(input.encoded),source,SourceEncoding::xz,
                     s.source_signing_key(),s.mark_tape,anchor));
@@ -1099,8 +1102,14 @@ struct Session::Impl {
             // test has proved physical completion, integrity and exact source
             // equality. Failed, cancelled and mismatched tests expose no file.
             out.file=complete?file:nullptr;
-            if(s.receive_time&&complete&&decoded.authenticated&&out.file)
-                detail::evaluate_receive_time(out,*out.file,receiver->progress(),capture_time,receiver->input_sample_rate(),s);
+            // Restricted public content can be withheld without hiding the
+            // clock result. Require this loopback's own dated waveform in that case.
+            const auto& timing=receiver->progress().waveform_timing;
+            const bool public_loopback_time=public_time&&transmitted_anchor&&timing&&
+                timing->epoch==transmitted_anchor->epoch&&timing->nonce==transmitted_anchor->nonce&&
+                (!decoded.complete||passed);
+            if(s.receive_time&&physical&&((complete&&decoded.authenticated)||public_loopback_time))
+                detail::evaluate_receive_time(out,decoder,receiver->progress(),capture_time,receiver->input_sample_rate(),s);
             const auto quiet=channel.report().quiet_start_sample;
             const bool sent=complete||(quiet&&transport.transmitted_samples>=*quiet&&transport.error.empty());
             if(filler&&publish&&sent)
@@ -1158,7 +1167,7 @@ struct Session::Impl {
                 return available;
             },[&](std::complex<float> symbol) noexcept {if(!s.simulation)telemetry.record_symbol(symbol);},std::move(waveform));
         };
-        const bool date_audio=!s.simulation&&authenticated_transmission(s)&&audio::utc_follow_supported();
+        const bool date_audio=!s.simulation&&audio::utc_follow_supported();
         if(!date_audio)prepare_source({});
         if(s.simulation) {
             simulate(stop,s,*transmitter,telemetry,estimate);

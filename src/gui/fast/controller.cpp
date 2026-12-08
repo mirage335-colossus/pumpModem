@@ -343,6 +343,8 @@ struct Controller::Impl {
     std::string clock_status_message;
     ClockControl clock_control;
     bool clock_armed=false,clock_probe_running=false,clock_set_running=false;
+    // A retained result from before the current arming cannot set the clock.
+    bool clock_session_armed=false;
     std::uint64_t clock_generation=0;
     std::shared_ptr<std::atomic_bool> clock_operation_authorized=std::make_shared<std::atomic_bool>(false);
     std::optional<fast::ClockCorrection> pending_clock_correction;
@@ -924,9 +926,13 @@ struct Controller::Impl {
         return (security=="private"&&settings.key.has_value())||
             (security=="amateur_auth"&&settings.amateur_key.has_value());
     }
+    bool unauthenticated_receive_time_ready() const {
+        return shellcode_mode&&f(F::fast_encryption).selected=="amateur_zeros";
+    }
     bool receive_time_eligible() const {
         return developer_mode&&selected&&!closing&&!suite&&!simulation_only&&live_audio_mode()&&
-            receiver_ready()&&authenticated_receiver_ready()&&tape_time_valid&&!settings.receive_epoch;
+            receiver_ready()&&(authenticated_receiver_ready()||unauthenticated_receive_time_ready())&&
+            tape_time_valid&&!settings.receive_epoch;
     }
     bool signing_ready() const {
         return key_ready()&&(f(F::fast_encryption).selected!="amateur_auth"||
@@ -1477,18 +1483,21 @@ struct Controller::Impl {
         clock_operation_authorized->store(false,std::memory_order_release);
         if(clock_worker.joinable())clock_worker.request_stop();
         clock_probe_running=false;clock_set_running=false;clock_armed=false;
+        clock_session_armed=false;
         pending_clock_correction.reset();settings.receive_time=false;
         last_clock_status_revision=0;
         f(F::fast_receive_time).checked=false;
         if(clear_status)clock_status_message.clear();
     }
     void start_clock_probe() {
-        if(!receive_time_eligible())throw Error("Receive time requires Developer mode, Fast live reception, and an authentication key");
+        if(!receive_time_eligible())
+            throw Error("Receive time requires Developer mode, Fast live reception, and an authentication key or AMATEUR zeros with Shellcode mode");
         if(!clock_control.check||!clock_control.set)throw Error("system clock synchronization is unavailable on this platform");
         if(clock_worker.joinable())clock_worker.join();
         const auto generation=++clock_generation;
         clock_operation_authorized=std::make_shared<std::atomic_bool>(true);
         clock_probe_running=true;clock_set_running=false;clock_armed=false;
+        clock_session_armed=false;
         pending_clock_correction.reset();settings.receive_time=false;
         last_clock_status_revision=0;
         clock_status_message="Checking system clock setting permission…";
@@ -1505,10 +1514,12 @@ struct Controller::Impl {
         });
     }
     void start_clock_set(fast::ClockCorrection correction) {
-        if(!clock_armed||!receive_time_eligible()||closing)return;
+        if(!clock_armed||clock_set_running||!receive_time_eligible())return;
+        const bool trust_allowed=correction.authenticated?authenticated_receiver_ready():unauthenticated_receive_time_ready();
+        if(!trust_allowed)return;
         if(correction.uncertainty_seconds>0.75||correction.uncertainty_seconds<0.0||
            !std::isfinite(correction.uncertainty_seconds)) {
-            clock_status_message="Authenticated time was not synchronized: accuracy confidence was worse than 0.75 seconds.";
+            clock_status_message="Fast time exceeded the 0.75-second uncertainty bound.";
             revoke_clock_sync(false);return;
         }
         if(clock_worker.joinable())clock_worker.join();
@@ -1516,7 +1527,7 @@ struct Controller::Impl {
         clock_operation_authorized=std::make_shared<std::atomic_bool>(true);
         clock_probe_running=false;clock_set_running=true;
         pending_clock_correction=correction;
-        clock_status_message="Applying authenticated Fast time…";
+        clock_status_message=correction.authenticated?"Applying authenticated Fast time…":"Applying unauthenticated Fast time…";
         const auto set=clock_control.set;
         const auto authorized=clock_operation_authorized;
         if(!set) {
@@ -1550,30 +1561,37 @@ struct Controller::Impl {
                     "Receive time unavailable: "+result->error;
             } else {
                 clock_armed=true;settings.receive_time=true;
-                clock_status_message="Receive time armed; waiting for a complete authenticated transmission.";
+                clock_status_message=unauthenticated_receive_time_ready()?
+                    "Receive time armed; waiting for a complete unauthenticated AMATEUR zeros transmission.":
+                    "Receive time armed; waiting for a complete authenticated transmission.";
                 settings_changed();
             }
             ++revision;
             return;
         }
         clock_set_running=false;
+        const std::string trust=pending_clock_correction&&pending_clock_correction->authenticated?
+            "authenticated":"unauthenticated";
         if(!result->error.empty()) {
-            clock_status_message="Authenticated time received, but clock synchronization could not be confirmed · "+result->error;
+            clock_status_message="Could not confirm synchronization from "+trust+" Fast time · "+result->error;
             revoke_clock_sync(false);
         } else {
-            clock_status_message="System clock synchronized from authenticated Fast time. Modeled timing uncertainty "+
+            clock_status_message="System clock synchronized from "+trust+" Fast time. Modeled timing uncertainty "+
                 number(pending_clock_correction?pending_clock_correction->uncertainty_seconds:0.,3)+" s.";
             revoke_clock_sync(false);
         }
         ++revision;
     }
     void inspect_clock_correction(const fast::Snapshot& next) {
-        if(next.complete&&next.physical_complete&&next.authenticated&&!next.active&&!session.active()&&clock_armed&&
+        if(next.physical_complete&&!next.cancelled&&!next.active&&!session.active()&&clock_armed&&clock_session_armed&&
            next.revision!=last_clock_status_revision) {
             last_clock_status_revision=next.revision;
-            if(next.clock_correction)start_clock_set(*next.clock_correction);
-            else if(!next.receive_time_status.empty()) {
-                clock_status_message="Authenticated transmission did not qualify for clock setting: "+next.receive_time_status;
+            if(next.clock_correction) {
+                if(!next.clock_correction->authenticated||(next.complete&&next.authenticated))
+                    start_clock_set(*next.clock_correction);
+            } else if(!next.receive_time_status.empty()) {
+                clock_status_message=std::string(next.authenticated?"Authenticated":"Unauthenticated")+
+                    " transmission did not qualify for clock setting. "+next.receive_time_status;
                 ++revision;
             }
         }
@@ -2199,7 +2217,10 @@ struct Controller::Impl {
             monitor=std::move(pending_monitor_settings);pending_monitor_settings.reset();
             if(!monitor)throw Error("Fast receive start has no validated settings");
         }
-        if(loopback&&!shellcode_mode)loopback->settings.shellcode_mode=false;
+        if(loopback) {
+            if(!shellcode_mode)loopback->settings.shellcode_mode=false;
+            if(!clock_armed)loopback->settings.receive_time=false;
+        }
         const auto* captured=loopback?&loopback->settings:monitor?&*monitor:nullptr;
         configure_session(captured);plots.reset();current_history.clear();current_transmitting=transmit_command(command);
         show_transmit_tape_time=false;
@@ -2218,6 +2239,7 @@ struct Controller::Impl {
             if(suite&&suite->waiting)suite->started=true;
         }
         else session.listen();
+        clock_session_armed=clock_armed&&captured&&captured->receive_time;
         show_transmit_tape_time=current_transmitting&&f(F::fast_simulation).selected=="live";
         observe_snapshot(session.poll());
     }
@@ -2663,10 +2685,17 @@ void Controller::set_developer_mode(bool enabled) {
 }
 void Controller::set_shellcode_mode(bool enabled) {
     auto& p=*impl_;if(p.shellcode_mode==enabled)return;
+    const bool revoke_clock=!enabled&&
+        (((p.clock_armed||p.clock_probe_running)&&p.unauthenticated_receive_time_ready())||
+         (p.pending_clock_correction&&!p.pending_clock_correction->authenticated));
     p.shellcode_mode=enabled;
     p.invalidate_estimates();
     if(p.suite&&!p.suite->cancelled)activate(C::fast_cancel);
     if(!enabled) {
+        if(revoke_clock) {
+            p.revoke_clock_sync(false);
+            p.clock_status_message="Receive time cancelled because Shellcode mode was turned off.";
+        }
         for(auto& [id,request]:p.pending)
             if(request.command==C::fast_save&&request.file&&!request.file->save_allowed())
                 request.revoked=true;
@@ -2685,7 +2714,7 @@ void Controller::set_shellcode_mode(bool enabled) {
         for(auto& request:p.services)if(request.kind==ui::ServiceKind::clipboard)
             request.value=received_text(request.value);
     }
-    if(fast::public_audio_transfer_profile(p.settings.profile.channel)||
+    if(revoke_clock||fast::public_audio_transfer_profile(p.settings.profile.channel)||
         (!enabled&&fast::public_audio_transfer_profile(p.receiving_profile.channel)))p.settings_changed();
     p.refresh_history();++p.revision;p.refresh();
 }
@@ -2805,6 +2834,7 @@ void Controller::select(F field,std::string id) {
         }
         if(field==F::fast_encryption) {
             if(p.f(field).selected==id)return;
+            if(id=="amateur_zeros"||p.f(field).selected=="amateur_zeros")p.revoke_clock_sync();
             p.discard_pending_key();
             p.f(field).selected=id;
             const auto display=id=="private"?p.private_key_display:

@@ -192,13 +192,26 @@ Bytes waveform_time_commitment(std::span<const std::uint8_t> salt_prefix,
     digest.resize(16);
     return digest;
 }
-Bytes transfer_salt(std::function<Bytes(std::size_t)>& entropy,const Profile& profile,
+std::optional<std::int64_t> match_waveform_start_microseconds(std::span<const std::uint8_t> salt,
+    std::uint64_t epoch,const std::array<std::uint8_t,16>& nonce) {
+    if(salt.size()!=transfer_salt_bytes||epoch>maximum_time_anchor_epoch)return std::nullopt;
+    const auto seconds_us=epoch*1'000'000;
+    const auto maximum_milliseconds=
+        (static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())-seconds_us)/1000;
+    std::optional<std::int64_t> match;
+    for(std::uint16_t milliseconds=0;milliseconds<1000;++milliseconds) {
+        const auto expected=waveform_time_commitment(salt.first(16),epoch,nonce,milliseconds);
+        if(same(expected,salt.subspan(16,16))&&!match&&milliseconds<=maximum_milliseconds)
+            match=static_cast<std::int64_t>(seconds_us+static_cast<std::uint64_t>(milliseconds)*1000);
+    }
+    return match;
+}
+Bytes transfer_salt(std::function<Bytes(std::size_t)>& entropy,
     const std::optional<Crypto>& crypto,const std::optional<AmateurKey>& signer,
     const std::optional<WaveformTimeAnchor>& anchor) {
     auto salt=entropy(transfer_salt_bytes);
     if(salt.size()!=transfer_salt_bytes)throw Error("Fast entropy source returned an invalid salt width");
     if(!anchor)return salt;
-    if(!crypto&&!signer)throw Error("Fast waveform time anchor requires authenticated transmission");
     if(anchor->milliseconds>=1000)throw Error("Fast waveform time anchor milliseconds must be below 1000");
     if(anchor->epoch>maximum_time_anchor_epoch ||
        anchor->milliseconds>(static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())-
@@ -206,7 +219,6 @@ Bytes transfer_salt(std::function<Bytes(std::size_t)>& entropy,const Profile& pr
         throw Error("Fast waveform time anchor epoch is out of range");
     if(crypto&&!has_confidential_key(crypto))throw Error("Fast waveform time anchor requires an authenticated key");
     if(signer&&!signer->can_sign())throw Error("Fast waveform time anchor requires a private signing keyfile");
-    (void)profile;
     const auto digest=waveform_time_commitment(std::span<const std::uint8_t>(salt).first(16),
         anchor->epoch,anchor->nonce,anchor->milliseconds);
     std::copy(digest.begin(),digest.end(),salt.begin()+16);
@@ -699,20 +711,8 @@ bool ReceivedFile::is_attachment()const{return !impl_->filename.empty();}
 bool ReceivedFile::authenticated()const{return impl_->authenticated;}
 std::optional<std::int64_t> ReceivedFile::waveform_start_microseconds(
     std::uint64_t epoch,const std::array<std::uint8_t,16>& nonce)const {
-    if(!impl_->authenticated||!impl_->authenticated_transfer_salt||
-       impl_->authenticated_transfer_salt->size()!=transfer_salt_bytes||epoch>maximum_time_anchor_epoch)
-        return std::nullopt;
-    const auto& salt=*impl_->authenticated_transfer_salt;
-    std::optional<std::int64_t> match;
-    for(std::uint16_t milliseconds=0;milliseconds<1000;++milliseconds) {
-        const auto expected=waveform_time_commitment(std::span<const std::uint8_t>(salt).first(16),
-            epoch,nonce,milliseconds);
-        if(same(expected,std::span<const std::uint8_t>(salt).subspan(16,16))&&!match &&
-           static_cast<std::uint64_t>(milliseconds)<=
-               (static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())-epoch*1'000'000)/1000)
-            match=static_cast<std::int64_t>(epoch*1'000'000+static_cast<std::uint64_t>(milliseconds)*1000);
-    }
-    return match;
+    if(!impl_->authenticated||!impl_->authenticated_transfer_salt)return std::nullopt;
+    return match_waveform_start_microseconds(*impl_->authenticated_transfer_salt,epoch,nonce);
 }
 bool ReceivedFile::clipboard_allowed(bool shellcode_mode)const{
     return !is_attachment()&&size()<=(save_allowed(shellcode_mode)?text_byte_limit:unauthenticated_export_limit);
@@ -916,7 +916,7 @@ struct StreamEncoder::Impl {
          SourceEncoding encoding,const std::optional<AmateurKey>& signer,
          const std::optional<WaveformTimeAnchor>& waveform_time_anchor={}):
         profile(p),crypto(c),signing_key(signer),reader(std::move(r)),random(std::move(entropy)),
-        salt(transfer_salt(random,p,c,signer,waveform_time_anchor)),
+        salt(transfer_salt(random,c,signer,waveform_time_anchor)),
         bootstrap_cipher(p,c,!c&&signer.has_value()),transfer_cipher(p,c,!c&&signer.has_value(),salt),
         source_encoding(encoding) {
         validate_codec_profile(p);
@@ -1150,8 +1150,10 @@ struct StreamDecoder::Impl {
     std::array<unsigned,detail::max_burst_data_cycles+detail::dense_apsk_burst_parity_cycles> burst_roles{};
     std::uint64_t burst_wire_ordinal=0;
     const bool public_attachments;
+    const bool permit_public_timing;
     const std::optional<unsigned> decode_threads;
     bool bootstrap_received=false;SourceEncoding source_encoding;
+    bool public_timing_ready=false;
     std::optional<FailedFinalCandidate> failed_final;
     std::shared_ptr<const ReceivedFile> received;
     Impl(Profile p,const std::optional<Crypto>& c,std::uint64_t q,SourceEncoding encoding,
@@ -1160,6 +1162,7 @@ struct StreamDecoder::Impl {
         bootstrap_cipher(p,c,!c&&verifier.has_value()),logical_width(detail::line_input_bits(p)),
         logical_cycle(cycle_intervals(p)*logical_width),
         public_attachments(shellcode_mode&&public_audio_transfer_profile(p.channel)),
+        permit_public_timing(shellcode_mode&&!c&&!verifier),
         decode_threads(workers),source_encoding(encoding) {
         validate_codec_profile(p);
         if(decode_threads&&!*decode_threads)throw Error("Fast decode thread limit must be positive");
@@ -1588,6 +1591,9 @@ void StreamDecoder::finish(bool physical_end) {
             if(impl_->stats.failed)return;
         }
         auto output=impl_->interpret();
+        // The wire source is complete. Local decompression and file admission
+        // can still refuse its content without discarding this timing reference.
+        impl_->public_timing_ready=impl_->permit_public_timing;
         std::optional<SourceDescription> signed_source;
         if(impl_->crypto) {
             constexpr auto trailer_size=private_source_mac_bytes;
@@ -1639,6 +1645,11 @@ void StreamDecoder::finish(bool physical_end) {
 }
 DecodeSnapshot StreamDecoder::snapshot()const{return impl_->stats;}
 std::shared_ptr<const ReceivedFile> StreamDecoder::result()const{return impl_->received;}
+std::optional<std::int64_t> StreamDecoder::public_waveform_start_microseconds(
+    std::uint64_t epoch,const std::array<std::uint8_t,16>& nonce)const {
+    if(!impl_->public_timing_ready)return std::nullopt;
+    return match_waveform_start_microseconds(impl_->salt,epoch,nonce);
+}
 
 namespace testing {
 std::optional<Bytes> retained_source_area(const StreamDecoder& decoder,std::uint64_t ordinal) {

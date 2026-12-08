@@ -97,20 +97,20 @@ void set_windows_time(std::int64_t target_us,
     constexpr std::int64_t windows_epoch_offset_us = 11'644'473'600LL * 1'000'000LL;
     const auto age = std::chrono::steady_clock::now() - target_at;
     if (age < std::chrono::steady_clock::duration::zero() || age > std::chrono::hours(1))
-        throw Error("authenticated clock time is stale or has an invalid monotonic reference");
+        throw Error("Fast clock time is stale or has an invalid monotonic reference");
     const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
         age).count();
     if (target_us > std::numeric_limits<std::int64_t>::max() - windows_epoch_offset_us - elapsed)
-        throw Error("authenticated clock time is outside the supported range");
+        throw Error("Fast clock time is outside the supported range");
     const auto windows_us = target_us + windows_epoch_offset_us + elapsed;
     if (windows_us < windows_epoch_offset_us)
-        throw Error("authenticated clock time is before the Windows clock epoch");
+        throw Error("Fast clock time is before the Windows clock epoch");
     const auto seconds = windows_us / 1'000'000LL;
     const auto micros = windows_us % 1'000'000LL;
     const std::time_t unix_seconds = static_cast<std::time_t>(seconds - 11'644'473'600LL);
     std::tm utc{};
     if (gmtime_s(&utc, &unix_seconds) != 0)
-        throw Error("authenticated clock time cannot be represented by Windows");
+        throw Error("Fast clock time cannot be represented by Windows");
     SYSTEMTIME value{};
     value.wYear = static_cast<WORD>(utc.tm_year + 1900);
     value.wMonth = static_cast<WORD>(utc.tm_mon + 1);
@@ -254,7 +254,7 @@ void set_linux_time(std::int64_t target_us,
     check_stop(stop);
     const auto age = std::chrono::steady_clock::now() - target_at;
     if (age < std::chrono::steady_clock::duration::zero() || age > max_clock_request_age)
-        throw Error("authenticated clock time is stale or has an invalid monotonic reference");
+        throw Error("Fast clock time is stale or has an invalid monotonic reference");
     const auto ref_us = monotonic_microseconds(target_at);
     run_clock_command({clock_set_argument, std::to_string(target_us), std::to_string(ref_us)}, stop);
     verify_clock(target_us,target_at);

@@ -149,6 +149,17 @@ write permission (0775 to 0755) and surfaced the sudo denial in 0.01 seconds.
 The GUI permission fixture cleared Receive time and displayed the error.
 Native Windows WASAPI and clock-setting qualification remain open.
 
+Shellcode-mode clock recovery completed the same 44.1 kHz marked cable dry run
+using AMATEUR zeros at both ends. The proposed correction was −0.01943 seconds
+with modeled uncertainty of 0.3167 seconds. The stationary Short marked fixture
+recovered a simulated 48-hour clock difference with +0.04267 seconds of error.
+This exceeded the fixture's initial 30 ms threshold. It met the 0.3-second
+preferred target and the 0.75-second acceptance limit. The same fixture with
+Shellcode off produced no correction. Short's unauthenticated attachment
+remained unavailable in both cases. GUI checks applied one injected correction
+after audio closed and separately cancelled a pending correction by turning
+Shellcode mode off.
+
 ## Fast signing suites and Expected profiles
 
 The signing migration replaces DPAMKEY1 Ed25519 files with DPAMKEY2 private
