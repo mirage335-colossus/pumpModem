@@ -45,7 +45,7 @@ enum class Command {
     planner_power_100w, planner_power_4w, planner_power_1w, planner_power_100mw,
     planner_power_2mw, planner_power_1mw, planner_power_30uw, planner_power_1uw,
     fast_open_key, fast_generate_key, fast_choose_file, fast_transmit, fast_listen, fast_cancel, fast_save, fast_use_text, fast_clear_received, fast_copy_signal, fast_paste_signal, fast_toggle_qr_expanded,
-    fast_suite_spreads, fast_suite_expected, fast_suite_channels,
+    fast_suite_spreads, fast_suite_expected, fast_suite_channels, fast_source_action,
     legacy_transmit,
     fhss_apply,
     toggle_waterfall_expanded, toggle_helper_waterfall_expanded, load_amateur, replay_simulation,

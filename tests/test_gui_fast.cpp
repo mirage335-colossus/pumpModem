@@ -2722,13 +2722,30 @@ void presentation_and_retention() {
     app.select(F::fast_constellation,"256");
     check(app.field(F::fast_mono).checked,"Radio output routing default changed");
     app.toggle(F::fast_mono,false);check(!app.field(F::fast_mono).checked,"Explicit radio stereo override ignored");
-    app.select(F::fast_source,"file");
+    const auto& source_action=action(C::fast_source_action);
+    check(app.control(source_action).visible&&app.control(source_action).enabled&&
+          app.control(source_action).label=="Attach file…","Text source lost its attachment action");
+    app.activate(source_action);
+    auto picker=app.take_services();
+    check(picker.size()==1&&picker.front().kind==ui::ServiceKind::open_file,
+          "Fast source action did not open the file chooser");
+    app.complete_service({picker.front().id,true,{},{}});
+    check(app.control(control(F::fast_text)).visible&&app.field(F::fast_text).text==fast_text&&
+          app.control(source_action).label=="Attach file…","Cancelling the file chooser changed the text draft or source action");
+    app.activate(source_action);
+    picker=app.take_services();
+    check(picker.size()==1,"Fast source action did not reopen the file chooser after cancellation");
+    app.complete_service({picker.front().id,false,"/tmp/attached-source.bin",{}});
+    check(app.field(F::fast_file).text=="/tmp/attached-source.bin","File picker did not set the Fast source path");
     app.edit(control(F::fast_file),"/tmp/independent-source.bin");
-    check(!app.control(control(F::fast_text)).visible&&app.control(action(C::fast_choose_file)).visible&&app.command_label(C::fast_transmit)=="Transmit file",
-          "File source did not replace the composer and transmit label");
+    check(!app.control(control(F::fast_text)).visible&&app.control(source_action).visible&&
+          app.control(source_action).label=="Use text"&&app.command_label(C::fast_transmit)=="Transmit file",
+          "File source did not replace the composer and update the action labels");
     app.edit(F::fast_text,"stale hidden source edit");
-    app.select(F::fast_source,"text");
-    check(app.field(F::fast_text).text==fast_text&&app.field(F::fast_file).text=="/tmp/independent-source.bin","Source switching changed independent drafts");
+    app.activate(source_action);
+    check(app.control(control(F::fast_text)).visible&&app.control(source_action).label=="Attach file…"&&
+          app.field(F::fast_text).text==fast_text&&app.field(F::fast_file).text=="/tmp/independent-source.bin"&&app.take_services().empty(),
+          "Use text did not restore the composer and retain both drafts");
     app.edit(F::fast_text,std::string(fast::text_byte_limit,'x'));
     check(app.field(F::fast_text).text.size()==fast::text_byte_limit,"Fast text rejected its inclusive byte limit");
     app.edit(F::fast_text,std::string(fast::text_byte_limit+1,'x'));
@@ -2770,7 +2787,7 @@ void presentation_and_retention() {
     check(app.page()==ui::Page::compression&&app.field(F::binary).text==bits&&app.field(F::fec).selected==fec,
           "Returning to regular mode changed its selected page or exact draft");
     const auto retained_snr=app.field(F::fast_expected_snr).selected,retained_rate=app.field(F::fast_symbol_rate).selected;
-    app.edit(control(F::fast_file),"/tmp/stale.bin");app.select(control(F::fast_profile),"wire");app.activate(action(C::fast_choose_file));
+    app.edit(control(F::fast_file),"/tmp/stale.bin");app.select(control(F::fast_profile),"wire");app.activate(source_action);
     app.select(F::fast_expected_snr,"62");app.select(F::fast_symbol_rate,"auto");
     check(app.field(F::fast_file).text=="/tmp/independent-source.bin"&&app.field(F::fast_profile).selected=="ssb"&&app.take_services().empty(),
           "Hidden fast callbacks changed state or opened native services");

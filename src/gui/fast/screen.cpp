@@ -18,7 +18,7 @@ Control placed(Kind kind,Field field,Command command,const char* label,Slot slot
     case Slot::fast_pure_ciphertext:case Slot::fast_line_code:case Slot::fast_differential:
     case Slot::fast_timing_marker:case Slot::fast_terminator_marker:case Slot::fast_preamble_marker:
         c.purpose=ControlPurpose::setup;break;
-    case Slot::fast_text:case Slot::fast_file:case Slot::fast_choose_file:case Slot::fast_use_text:
+    case Slot::fast_text:case Slot::fast_file:case Slot::fast_source_action:
     case Slot::fast_save:case Slot::fast_copy_signal:case Slot::fast_paste_signal:
         c.purpose=ControlPurpose::content;break;
     default:break;
@@ -56,7 +56,7 @@ Control suite(Kind kind,Field field,Command command,const char* label,Slot slot,
 }
 }
 bool owns(Field field) {return field>=Field::fast_profile&&field<=Field::fast_suite_log;}
-bool owns(Command command) {return command>=Command::fast_open_key&&command<=Command::fast_suite_channels;}
+bool owns(Command command) {return command>=Command::fast_open_key&&command<=Command::fast_source_action;}
 const std::vector<Control>& screen() {
     static const std::vector<Control> controls{
         placed(Kind::action,Field::count,Command::fast_clear_received,"Clear received",Slot::clear),
@@ -90,8 +90,7 @@ const std::vector<Control>& screen() {
         placed(Kind::choice,Field::fast_preamble_marker,Command::none,"Preamble marker",Slot::fast_preamble_marker),
         [] {auto c=placed(Kind::text,Field::fast_text,Command::none,"Message",Slot::fast_text,"Exact UTF-8 bytes, up to 32,768 bytes. Ctrl+Enter transmits; Enter inserts a newline.");c.multiline=true;c.tab_navigation=true;c.submit=Command::fast_transmit;return c;}(),
         placed(Kind::text,Field::fast_file,Command::none,"Source file",Slot::fast_file),
-        placed(Kind::action,Field::count,Command::fast_choose_file,"Attach file",Slot::fast_choose_file),
-        placed(Kind::action,Field::count,Command::fast_use_text,"Use text",Slot::fast_use_text),
+        placed(Kind::action,Field::count,Command::fast_source_action,"Attach file…",Slot::fast_source_action),
         placed(Kind::action,Field::count,Command::fast_transmit,"Transmit text",Slot::fast_transmit),
         placed(Kind::action,Field::count,Command::fast_cancel,"Cancel",Slot::fast_cancel),
         [] {auto c=placed(Kind::text,Field::fast_epoch,Command::none,"Tape time (UTC)",Slot::fast_epoch,

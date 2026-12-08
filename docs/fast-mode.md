@@ -412,8 +412,9 @@ operation and suite enumeration. IC-7100 SSB shows all Fast spread choices,
 including **Acoustic worst 0.5Hz 35ms**. The Expected menu disables a choice
 where the selected spread and margins leave no admitted waveform.
 
-In ordinary **Live audio**, enter a Message or Attach file, then transmit. Use
-text restores the retained draft. Sending pauses listening and resumes it
+In ordinary **Live audio**, enter a Message or select **Attach file…** to choose
+an attachment. The same button becomes **Use text** while the file is selected,
+restoring the retained message draft. Sending pauses listening and resumes it
 afterward, including after
 cancelling transmission. Cancel applies to transmission; listening needs no
 separate control. Fast offers private keyfile encryption, AMATEUR zeros, and

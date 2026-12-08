@@ -489,7 +489,7 @@ void fast_mode_visibility() {
     };
     require(!(Fl_Preferences::file_access()&Fl_Preferences::ALL_WRITE_OK),"File chooser preferences may write implicitly");
     auto* selector=mode_choice(*window);
-    auto* choose=find_button(*window,"Attach file");auto* transmit=find_button(*window,"Transmit text");
+    auto* choose=find_button(*window,"Attach file…");auto* transmit=find_button(*window,"Transmit text");
     auto* regular=find_button(*window,"Transmit");
     require(!find_button(*window,"Listen")&&!find_button(*window,"Pause listening"),"Fast retained listening controls");
     const auto field_widget=[&]<class Widget>(const char* label,bool visible_only=false) -> Widget* {
@@ -499,7 +499,7 @@ void fast_mode_visibility() {
     };
     Fl_Button* fast_attach=nullptr;
     const std::function<void(Fl_Group&)> find_attach=[&](Fl_Group& group) {
-        const auto expected=ui::DesktopLayout(window->w(),window->h())[ui::Slot::fast_choose_file];
+        const auto expected=ui::DesktopLayout(window->w(),window->h())[ui::Slot::fast_source_action];
         for(int i=0;i<group.children();++i) {
             auto* child=group.child(i);
             if(auto* button=dynamic_cast<Fl_Button*>(child);button&&button->x()==expected.x&&button->y()==expected.y)fast_attach=button;
@@ -1040,12 +1040,13 @@ void fast_mode_visibility() {
         require(!app.application.enabled(ui::Command::fast_listen)&&!transmit->active_r(),"Fast encrypted native actions accepted a missing key");
         select_security("amateur_zeros");
         app.application.select(ui::Field::fast_source,"file");refresh();
-        require(!text->visible_r()&&choose->visible_r()&&file->visible_r()&&std::string(transmit->label())=="Transmit file",
+        require(!text->visible_r()&&choose->visible_r()&&std::string(choose->label())=="Use text"&&file->visible_r()&&std::string(transmit->label())=="Transmit file",
             "Fast native source choice did not replace the text composer");
         for(const auto* plot:plots)require(plot->visible_r(),"Fast File view hid a live signal plot");
         file->value("/tmp/native-fast-source.bin");file->do_callback();refresh();
-        app.application.activate(ui::Command::fast_use_text);refresh();
-        require(text->visible_r()&&choose->visible_r()&&buffer_text(*text->buffer())=="Native fast café\nSecond line"&&
+        choose->do_callback();refresh();
+        require(text->visible_r()&&choose->visible_r()&&std::string(choose->label())=="Attach file…"&&
+            buffer_text(*text->buffer())=="Native fast café\nSecond line"&&
             app.application.field(ui::Field::fast_file).text=="/tmp/native-fast-source.bin"&&std::string(transmit->label())=="Transmit text",
             "Fast native source switching changed independent drafts");
         for(const auto& page:ui::pages())require(find_button(*window,page.title)->visible_r()==

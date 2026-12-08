@@ -140,7 +140,7 @@ void fast_responsive_geometry() {
               generate.y+generate.h+3<=history_label.y,
             "Fast security and key actions must fit above Signals and Files without clipping");
         if(height<920) {
-            const auto text=layout[Slot::fast_text],choose=layout[Slot::fast_choose_file];
+            const auto text=layout[Slot::fast_text],choose=layout[Slot::fast_source_action];
             const auto copy=layout[Slot::fast_copy_signal],plot_label=plot.label_above();
             check(text.h>=64&&choose.y>=text.y+text.h+8&&
                   choose.y+choose.h+5<=security.y-label_height&&

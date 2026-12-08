@@ -931,7 +931,7 @@ struct Controller::Impl {
         }
         case C::fast_clear_received:return !suite;
         case C::fast_toggle_qr_expanded:return true;
-        case C::fast_use_text:case C::fast_choose_file:return edit;
+        case C::fast_source_action:case C::fast_use_text:case C::fast_choose_file:return edit;
         case C::fast_transmit:return edit&&source_ready()&&receiver_ready()&&simulation_validation_error.empty()&&
             (f(F::fast_source).selected=="text"||f(F::fast_encryption).selected!="amateur_zeros"||
                 (shellcode_mode&&fast::public_audio_transfer_profile(settings.profile.channel)));
@@ -2789,7 +2789,10 @@ void Controller::toggle(F field,bool value) {
     if(field==F::fast_encryption)select(field,value?"private":"amateur_zeros");
 }
 void Controller::activate(C command) {
-    auto& p=*impl_;if(!p.enabled(command))return;
+    auto& p=*impl_;
+    if(command==C::fast_source_action)
+        command=p.f(F::fast_source).selected=="text"?C::fast_choose_file:C::fast_use_text;
+    if(!p.enabled(command))return;
     try {
         switch(command) {
         case C::fast_open_key:p.request(command,ui::ServiceKind::open_file,
@@ -2882,6 +2885,8 @@ std::string Controller::command_label(C command,bool include_suite_estimate) con
         const auto action=impl_->f(F::fast_simulation).selected=="simulation"?"Simulate ":"Transmit ";
         return std::string(action)+(impl_->f(F::fast_source).selected=="text"?"text":"file");
     }
+    if(command==C::fast_source_action)
+        return impl_->f(F::fast_source).selected=="text"?"Attach file…":"Use text";
     if(command==C::fast_cancel)return "Cancel";
     return {};
 }
