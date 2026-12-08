@@ -488,8 +488,10 @@ continuous seconds of servo lock. Stop the noise normally to end the transfer.
 For keyless clock recovery, select **AMATEUR zeros** at both ends and enable
 **Shellcode mode** at the receiver before checking **Receive time**. A
 checksum-verified public transfer can provide unauthenticated time after
-physical completion. The usual profile and quota rules still govern access to
-the received content. Turning Shellcode mode off disarms public clock recovery.
+physical completion. On **Speakers / mic · short**, **Transmit noise** can
+qualify for Receive time while the receiver refuses the unauthenticated
+`message.bin` attachment. File admission follows the selected profile and
+receive quota. Turning Shellcode mode off disarms public clock recovery.
 
 The committed UTC reference must match the epoch and nonce recovered from the
 primary waveform. **Mark tape** supplies a coarse search hint when enabled.

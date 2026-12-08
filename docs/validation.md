@@ -165,7 +165,20 @@ microphone, with desktop output at 95% and capture at 32%. Short Tested 22 dB
 with no added spread used shared PipeWire playback and capture at 48 kHz.
 The unmarked authenticated noise transfer recovered the exact bytes and
 proposed a correction of +0.03417 seconds with 0.3325 seconds of modeled
-uncertainty. A first full-profile 44.1 kHz noise run acquired and received
+uncertainty.
+
+Short Tested 22 dB also completed keyless **Transmit noise** with Shellcode
+mode enabled. An unmarked run with 48 kHz shared playback and capture proposed
++0.03186 seconds with 0.2977 seconds of modeled uncertainty. A marked run
+with 44.1 kHz exclusive playback and capture proposed +0.04092 seconds with
+0.3027 seconds of modeled uncertainty. Both dry runs received 48 intervals
+with no failed coding cycles, completed physically, and withheld `message.bin`
+under Short's attachment policy. The public GUI regression confirmed the
+unauthenticated clock success message and the absence of a received download.
+Its cancellation case revoked a pending correction when Shellcode mode was
+turned off.
+
+A first full-profile 44.1 kHz noise run acquired and received
 1,158 intervals with zero failed coding cycles. The dry-run fixture timed out
 during graceful finish before physical completion, so it offered no correction.
 At the stop boundary, the playback producer can already have prepared the next
