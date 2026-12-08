@@ -25,7 +25,7 @@ struct Volume final:IAudioEndpointVolume {
     UINT channel_count=2;
     float master=10.15f;
     std::array<float,2> channels{10.15f,7.25f};
-    float increment=.5f;
+    float minimum=-40.f,maximum=20.f,increment=.5f;
     bool hardware=true,muted=false,invalid_read=false,fail_read_after_write=false;
     bool preserve_balance=true,fail_read_after_channel_write=false;
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID,void**) override{return E_NOINTERFACE;}
@@ -35,11 +35,11 @@ struct Volume final:IAudioEndpointVolume {
     HRESULT STDMETHODCALLTYPE UnregisterControlChangeNotify(IAudioEndpointVolumeCallback*) override{return E_NOTIMPL;}
     HRESULT STDMETHODCALLTYPE GetChannelCount(UINT* n) override{*n=channel_count;return S_OK;}
     HRESULT STDMETHODCALLTYPE SetMasterVolumeLevel(float level,LPCGUID) override{
-        if(level<-40.f||level>20.f)return E_INVALIDARG;
+        if(level<minimum||level>maximum)return E_INVALIDARG;
         ++writes;
         for(UINT i=0;i<channel_count;++i) {
             auto& channel=channels[i];
-            channel=preserve_balance&&channel!=master?std::clamp(level+(channel-master),-40.f,20.f):level;
+            channel=preserve_balance&&channel!=master?std::clamp(level+(channel-master),minimum,maximum):level;
         }
         master=level;
         invalid_read=fail_read_after_write;
@@ -49,7 +49,7 @@ struct Volume final:IAudioEndpointVolume {
     HRESULT STDMETHODCALLTYPE GetMasterVolumeLevel(float* level) override{if(invalid_read)return E_FAIL;*level=master;return S_OK;}
     HRESULT STDMETHODCALLTYPE GetMasterVolumeLevelScalar(float*) override{return E_NOTIMPL;}
     HRESULT STDMETHODCALLTYPE SetChannelVolumeLevel(UINT n,float level,LPCGUID) override{
-        if(n>=channel_count||level<-40.f||level>20.f)return E_INVALIDARG;
+        if(n>=channel_count||level<minimum||level>maximum)return E_INVALIDARG;
         if(static_cast<int>(n)==failed_channel) {failed_channel=-1;return E_FAIL;}
         channels[n]=level;
         master=*std::max_element(channels.begin(),channels.begin()+channel_count);
@@ -71,8 +71,8 @@ struct Volume final:IAudioEndpointVolume {
     HRESULT STDMETHODCALLTYPE QueryHardwareSupport(DWORD* out) override{
         *out=hardware?ENDPOINT_HARDWARE_SUPPORT_VOLUME:0;return S_OK;
     }
-    HRESULT STDMETHODCALLTYPE GetVolumeRange(float* minimum,float* maximum,float* step) override{
-        *minimum=-40.f;*maximum=20.f;*step=increment;return S_OK;
+    HRESULT STDMETHODCALLTYPE GetVolumeRange(float* low,float* high,float* step) override{
+        *low=minimum;*high=maximum;*step=increment;return S_OK;
     }
 } volume;
 struct Endpoint final:IMMDevice {
@@ -302,12 +302,92 @@ void check_maximum_capture_gain() {
     check(volume.channels==std::array{20.f,8.f},"close keeps the external gain");
 }
 
+void check_interrupted_fine_capture_gain() {
+    using datapump::audio::detail::WasapiCaptureGain;
+    const datapump::audio::detail::wasapi::ComApartment capture_apartment;
+    volume=Volume{};
+    volume.master=7.f;
+    volume.channels={7.f,7.f};
+    auto gain=WasapiCaptureGain::acquire(&endpoint);
+    volume.fail_read_after_channel_write=true;
+    check(gain&&!gain->step_fine_gain_db(1,.5)&&volume.master==7.5f&&volume.channels==std::array{7.5f,7.f},
+        "a lost readback interrupts the paired fine adjustment after the first channel");
+    volume.invalid_read=volume.fail_read_after_channel_write=false;
+    gain->close();
+    check(volume.master==7.f&&volume.channels==std::array{7.f,7.f},
+        "close restores the interrupted fine write when the hardware recalculates its master");
+
+    gain=WasapiCaptureGain::acquire(&endpoint);
+    volume.fail_read_after_channel_write=true;
+    check(gain&&!gain->step_fine_gain_db(1,.5),"a second interrupted fine trial loses control");
+    volume.invalid_read=volume.fail_read_after_channel_write=false;
+    volume.master=8.f;
+    volume.channels[1]=8.f;
+    const auto writes=volume.writes;
+    gain->close();
+    check(volume.writes==writes&&volume.master==8.f&&volume.channels==std::array{7.5f,8.f},
+        "close preserves an unrelated channel edit after an interrupted fine write");
+}
+
+void check_interrupted_master_capture_gain() {
+    using datapump::audio::detail::WasapiCaptureGain;
+    const datapump::audio::detail::wasapi::ComApartment capture_apartment;
+    volume=Volume{};
+    volume.master=10.f;
+    volume.channels={10.f,7.f};
+    auto gain=WasapiCaptureGain::acquire(&endpoint);
+    volume.fail_read_after_write=true;
+    check(gain&&!gain->set_gain_db(8.)&&volume.master==8.f&&volume.channels==std::array{8.f,5.f},
+        "a lost readback interrupts a balance-preserving master adjustment");
+    volume.invalid_read=volume.fail_read_after_write=false;
+    gain->close();
+    check(volume.master==10.f&&volume.channels==std::array{10.f,7.f},
+        "close restores both gains after an interrupted balance-preserving master write");
+}
+
+void check_capture_acquisition_limit() {
+    using datapump::audio::detail::WasapiCaptureGain;
+    const datapump::audio::detail::wasapi::ComApartment capture_apartment;
+    volume=Volume{};
+    volume.master=0.f;
+    volume.channels={0.f,0.f};
+    volume.increment=2.5f;
+    auto gain=WasapiCaptureGain::acquire(&endpoint);
+    check(gain&&gain->raise_acquisition_gain_db(12.,12.)==10.&&volume.channels==std::array{10.f,10.f},
+        "acquisition selects the available input step below its hard headroom limit");
+    gain->close();
+    check(volume.master==0.f&&volume.channels==std::array{0.f,0.f},
+        "close restores gain after capped acquisition");
+}
+
+void check_coarse_capture_overload() {
+    using datapump::audio::detail::WasapiCaptureGain;
+    const datapump::audio::detail::wasapi::ComApartment capture_apartment;
+    volume=Volume{};
+    volume.maximum=16.f;
+    volume.increment=8.f;
+    volume.master=8.f;
+    volume.channels={8.f,8.f};
+    auto gain=WasapiCaptureGain::acquire(&endpoint);
+    check(gain&&gain->set_gain_db(5.)==8.&&gain->step_fine_gain_db(-1,.75)==8.&&volume.writes==0,
+        "ordinary and fine gain hold at the coarse hardware step");
+    check(gain->reduce_overload_db(5.)==0.&&volume.master==0.f&&volume.channels==std::array{0.f,0.f},
+        "clipping protection can use the next lower coarse hardware step on both channels");
+    gain->close();
+    check(volume.master==8.f&&volume.channels==std::array{8.f,8.f},
+        "close restores the original coarse setting");
+}
+
 int main() {
     try {
         check_pcm_and_clock();
         check_capture_gain();
         check_fine_capture_gain();
         check_maximum_capture_gain();
+        check_interrupted_fine_capture_gain();
+        check_interrupted_master_capture_gain();
+        check_capture_acquisition_limit();
+        check_coarse_capture_overload();
         std::puts("Windows WASAPI format, clock and gain contracts passed");
         return 0;
     } catch(const std::exception& e) {

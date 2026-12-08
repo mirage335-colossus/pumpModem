@@ -3234,6 +3234,39 @@ All tested waveform identities and audio durations matched their previous
 run. These checks cover waveform, payload and completion in the channel model.
 [Modeled Expected results and scope](../local-evidence/fast-exclusive-gain-finesse/model/README.md).
 
+## Fast Windows Exclusive gain adjustment and restoration
+
+Windows live reception and live loopback use the common Fast capture-gain
+controller. The WASAPI adapter binds the gain lease to the opened System
+default capture endpoint and requires the hardware volume capability.
+Startup, idle trimming and fine tuning therefore use the same PCM and
+receiver evidence as on Linux. The adapter writes both available hardware
+input controls for mono reception. A separately controllable pre-ADC boost
+requires a device-specific mapping, such as the supported ALSA controls.
+[Microsoft endpoint volume](https://learn.microsoft.com/en-us/windows/win32/coreaudio/endpoint-volume-controls).
+
+Four scripted Windows endpoint cases reproduced gaps with the original
+adapter. A 2.5 dB step exceeded a 12 dB weak-input headroom limit, and an
+8 dB control stayed at the same gain for a 3 dB overload correction. A
+temporary readback failure prevented restoration after a master write
+that preserved balance or a fine channel write that recalculated the
+master. The adapter now bounds the calibrated acquisition step and can
+take the next lower coarse step for clipping. Cleanup checks the full
+readback against the pending write before restoring either channel. A
+channel-only lease restores through channel setters. The fixture also
+checks that a different mixer edit survives closure.
+
+All four cases failed their intended assertions against the original
+adapter. The complete WASAPI contract passed with the corrected adapter
+as an x86-64 MinGW executable under Wine 10 with scripted COM endpoints
+and host audio disabled. The native application and entropy helper audio
+translations also compiled to Windows COFF. Physical Windows microphone
+behavior remains unverified. Eleven focused Linux tests passed, covering
+gain policy, live-session fixtures, preamble tuning, WASAPI timing,
+ALSA and GUI audio reconfiguration.
+[Windows build and test evidence](../local-evidence/windows-gain-build/README.md) ·
+[Linux regression results](../local-evidence/windows-gain-checks/ctest.log).
+
 ## Fast Exclusive fixed-gain symbol error
 
 The ALC257 cable sweeps that lowered or raised gain before lock made no

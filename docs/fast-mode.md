@@ -1041,6 +1041,17 @@ observed gain and the number of adjustments. When the listener resumes
 after a loopback, it measures the current input again under a new gain lease.
 The fixed-gain loopback SNR estimate requires stable input controls,
 including when startup aligns a split stereo pair.
+
+WASAPI uses the hardware dB range of the opened System default capture
+endpoint. If rounding would exceed the weak-signal headroom limit, Fast
+selects a lower safe step. When coarse rounding would leave an overloaded
+input unchanged, Fast tries the next lower hardware step. Fine error
+trials still use their stricter step limits. If a write succeeds and its
+readback temporarily fails, cleanup restores the original levels when the
+full endpoint readback matches the attempted write. This includes a
+master write that preserves balance and a channel write that updates the
+reported master. [WASAPI hardware steps](https://learn.microsoft.com/en-us/windows/win32/api/endpointvolume/nf-endpointvolume-iaudioendpointvolume-getvolumerange).
+
 [Live loopback validation](validation.md#fast-exclusive-live-loopback-gain) ·
 [Paired gain validation](validation.md#fast-exclusive-paired-microphone-gain) ·
 [Audio cable overload validation](validation.md#fast-exclusive-cable-upstream-overload) ·

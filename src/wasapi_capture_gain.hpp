@@ -36,14 +36,19 @@ class WasapiCaptureGain final : public CaptureGain {
         bool muted=false;
         bool operator==(const Levels&) const = default;
     };
+    struct PendingWrite {
+        Levels expected;
+        std::array<float,2> alternate_channels;
+        bool master_follows_channels=false;
+    };
 
     std::unique_ptr<wchar_t,FreeId> endpoint_id_;
     std::mutex mutex_;
     UINT channels_=0;
     float minimum_=0.f,maximum_=0.f,increment_=0.f;
     Levels original_{},latest_{};
-    std::optional<Levels> pending_;
-    bool tuning_=false,changed_=false;
+    std::optional<PendingWrite> pending_;
+    bool tuning_=false,changed_=false,master_written_=false;
 
     static ComPtr<IAudioEndpointVolume> activate(IMMDevice& endpoint) {
         IAudioEndpointVolume* volume=nullptr;
@@ -84,13 +89,21 @@ class WasapiCaptureGain final : public CaptureGain {
         return static_cast<float>(std::clamp(quantized,static_cast<double>(minimum_),static_cast<double>(maximum_)));
     }
 
+    bool matches_pending(const Levels& actual) const {
+        if(!pending_||actual.muted)return false;
+        const auto& [expected,alternate,master_follows_channels]=*pending_;
+        if(actual.channel!=expected.channel&&actual.channel!=alternate)return false;
+        return actual.master==expected.master||(master_follows_channels&&
+            actual.master==*std::max_element(actual.channel.begin(),actual.channel.begin()+channels_));
+    }
+
     bool owns_current(IAudioEndpointVolume& volume) {
         const auto actual=read(volume);
         if(!actual){tuning_=false;return false;}
         if(*actual!=latest_) {
             // After a successful write with no readback, restore only when
             // the complete endpoint matches the expected result of our write.
-            if(pending_&&*actual==*pending_)latest_=*actual;
+            if(matches_pending(*actual))latest_=*actual;
             else {tuning_=changed_=false;return false;}
         }
         pending_.reset();
@@ -104,19 +117,57 @@ class WasapiCaptureGain final : public CaptureGain {
         return volume;
     }
 
+    bool write_master(IAudioEndpointVolume& volume,float level) {
+        auto expected=latest_;
+        expected.master=level;
+        std::fill_n(expected.channel.begin(),channels_,level);
+        auto balanced=latest_.channel;
+        for(UINT i=0;i<channels_;++i)
+            balanced[i]=std::clamp(level+(balanced[i]-latest_.master),minimum_,maximum_);
+        if(FAILED(volume.SetMasterVolumeLevel(level,nullptr)))return false;
+        changed_=true;
+        master_written_=true;
+        pending_=PendingWrite{expected,balanced};
+        const auto actual=read(volume);
+        if(!actual)return false;
+        pending_.reset();
+        if(actual->muted||actual->master!=level) {
+            changed_=*actual==latest_&&latest_!=original_;
+            return false;
+        }
+        latest_=*actual;
+        changed_=latest_!=original_;
+        return true;
+    }
+
+    bool write_channel(IAudioEndpointVolume& volume,UINT channel,float level) {
+        if(!owns_current(volume))return false;
+        auto expected=latest_;
+        expected.channel[channel]=level;
+        auto joined=expected.channel;
+        std::fill_n(joined.begin(),channels_,level);
+        if(FAILED(volume.SetChannelVolumeLevel(channel,level,nullptr)))return false;
+        changed_=true;
+        pending_=PendingWrite{expected,joined,true};
+        const auto actual=read(volume);
+        if(!actual)return false;
+        pending_.reset();
+        // A channel setter can also recompute the endpoint master.
+        if(actual->muted||(actual->channel!=expected.channel&&actual->channel!=joined)) {
+            if(*actual!=latest_)changed_=false;
+            return false;
+        }
+        latest_=*actual;
+        changed_=latest_!=original_;
+        return true;
+    }
+
     void restore(IAudioEndpointVolume& volume,const Levels& target,bool adjust_master=true) {
         if(!owns_current(volume)||latest_==target)return;
-        if(adjust_master&&latest_.master!=target.master&&FAILED(volume.SetMasterVolumeLevel(target.master,nullptr)))return;
         // A master write can move the endpoint's individual levels as well.
-        const auto levels=read(volume);
-        if(!levels||levels->muted||(adjust_master&&levels->master!=target.master))return;
+        if(adjust_master&&latest_.master!=target.master&&!write_master(volume,target.master))return;
         for(UINT i=0;i<channels_;++i)
-            if(levels->channel[i]!=target.channel[i])
-                (void)volume.SetChannelVolumeLevel(i,target.channel[i],nullptr);
-        if(const auto actual=read(volume);actual&&!actual->muted&&actual->channel==target.channel) {
-            latest_=*actual;
-            changed_=latest_.channel!=original_.channel;
-        }
+            if(latest_.channel[i]!=target.channel[i]&&!write_channel(volume,i,target.channel[i]))return;
     }
 
     bool open(IMMDevice& endpoint) {
@@ -162,17 +213,14 @@ public:
     }
 
     std::optional<double> set_gain_db(double target) override {
-        const std::lock_guard lock(mutex_);
-        if(!tuning_||!std::isfinite(target))return {};
-        const Apartment apartment;
-        const auto volume=activate_owned(apartment);
-        if(!volume)return {};
-        const auto current=step(latest_.channel[0]);
-        const auto clamped=std::clamp(target,static_cast<double>(minimum_),static_cast<double>(maximum_));
-        const auto requested=step(clamped);
-        if(requested>clamped+1.5||
-           (clamped>=current&&requested<current)||(clamped<=current&&requested>current))return current;
-        return write_linked(volume.get(),requested,true);
+        return set_gain(target);
+    }
+    std::optional<double> reduce_overload_db(double target) override {
+        return set_gain(target,true);
+    }
+    std::optional<double> raise_acquisition_gain_db(double target,double limit) override {
+        if(!std::isfinite(target)||!std::isfinite(limit))return {};
+        return set_gain(std::min(target,limit),false,limit);
     }
 
     std::optional<double> capture_unity_gain_db() override {
@@ -214,6 +262,25 @@ public:
     }
 
 private:
+    std::optional<double> set_gain(double target,bool overload=false,std::optional<double> limit={}) {
+        const std::lock_guard lock(mutex_);
+        if(!tuning_||!std::isfinite(target))return {};
+        const Apartment apartment;
+        const auto volume=activate_owned(apartment);
+        if(!volume)return {};
+        const auto current=step(latest_.channel[0]);
+        const auto clamped=std::clamp(target,static_cast<double>(minimum_),static_cast<double>(maximum_));
+        auto requested=step(clamped);
+        // A coarse control can round an overload correction back to the
+        // current level or a weak-input adjustment above its headroom cap.
+        if((limit&&(requested>*limit||requested>clamped+1.5))||
+           (overload&&clamped<current&&(requested==current||requested>clamped+1.5)))
+            requested=step(static_cast<double>(requested)-increment_);
+        if(requested>clamped+1.5||(limit&&requested>*limit)||
+           (clamped>=current&&requested<current)||(clamped<=current&&requested>current))return current;
+        return write_linked(volume.get(),requested,true);
+    }
+
     std::optional<double> write_linked(IAudioEndpointVolume* volume,float requested,bool adjust_master) {
         const auto previous=latest_;
         const auto synchronized=std::all_of(previous.channel.begin(),previous.channel.begin()+channels_,
@@ -222,53 +289,21 @@ private:
         // Windows can echo the request instead of the actual hardware step.
         // Submit a calibrated step explicitly and preserve the initial raw
         // setting for restoration.
-        if(adjust_master&&(previous.master!=requested||channels_==1)) {
-            if(FAILED(volume->SetMasterVolumeLevel(requested,nullptr))){tuning_=false;return {};}
-            changed_=true;
-            pending_=previous;
-            pending_->master=requested;
-            std::fill_n(pending_->channel.begin(),channels_,requested);
-            const auto actual=read(*volume);
-            if(!actual){tuning_=false;return {};}
-            if(actual->muted||actual->master!=requested) {
-                tuning_=changed_=false;
-                pending_.reset();
-                return {};
-            }
-            latest_=*actual;
-            pending_.reset();
+        if(adjust_master&&(previous.master!=requested||channels_==1)&&!write_master(*volume,requested)) {
+            tuning_=false;
+            return {};
         }
 
         // A master write is sufficient for joined inputs. Some endpoints
         // preserve balance, so verify and align the hardware channels too.
         for(UINT i=0;i<channels_;++i) {
             if(latest_.channel[i]==requested)continue;
-            if(!owns_current(*volume))return {};
-            auto expected=latest_;
-            expected.channel[i]=requested;
-            if(FAILED(volume->SetChannelVolumeLevel(i,requested,nullptr))) {
+            if(!write_channel(*volume,i,requested)) {
                 restore(*volume,previous,adjust_master);
                 tuning_=false;
                 return {};
             }
-            changed_=true;
-            pending_=expected;
-            const auto actual=read(*volume);
-            if(!actual){tuning_=false;return {};}
-            pending_.reset();
-            auto linked=expected.channel;
-            std::fill_n(linked.begin(),channels_,requested);
-            // Individual writes can recalculate the reported master. Own
-            // the new reading only when the channel response fits our write.
-            if(actual->muted||(actual->channel!=expected.channel&&actual->channel!=linked)) {
-                if(*actual==latest_)restore(*volume,previous,adjust_master);
-                else changed_=false;
-                tuning_=false;
-                return {};
-            }
-            latest_=*actual;
         }
-        changed_=latest_!=original_;
         return step(latest_.channel[0]);
     }
 
@@ -278,9 +313,11 @@ public:
         if(changed_) {
             const Apartment apartment;
             auto volume=apartment?activate():nullptr;
-            if(volume)restore(*volume,original_);
+            // A channel-only trial can update the driver's derived master.
+            // Restore the channels without introducing a master write.
+            if(volume)restore(*volume,original_,master_written_);
         }
-        tuning_=changed_=false;
+        tuning_=changed_=master_written_=false;
         endpoint_id_.reset();
         pending_.reset();
     }
