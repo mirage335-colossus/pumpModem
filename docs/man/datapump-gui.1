@@ -309,8 +309,9 @@ The native keyed permutation has equal counts in each 252-slot cycle.
 .TP
 .BI \-\-dsss\-factor " 1|10|100|1000"
 Added-symbol factor for the native three-carrier waveform; 1 disables added
-symbols. Selecting a larger factor in the GUI enables Interleave and adjusts
-Rate to preserve the initial occupied bandwidth. Explicit command values retain
+symbols. The startup GUI profile uses factor 10 with Interleave selected.
+Changing the spreading factor in the GUI enables Interleave and sets Rate to
+3600 Hz divided by the factor. Explicit command values retain
 their supplied Rate and Carrier. The selected Robust key supplies the waveform
 key material. The built-in Amateur key makes that material publicly reproducible.
 .TP
@@ -353,10 +354,15 @@ Set the single Robust target carrier-to-noise-density ratio, from \-200 to
 native per-bit duration planning. It drives a provisional model, not a
 sensitivity guarantee, measured in-band SNR or native CPU-capacity forecast.
 .TP
+.BI \-\-minimum\-carrier\-spacing " HZ"
+Set the minimum spacing between adjacent Robust DATA carrier centers.
+The GUI offers 0, 3.5, 6.25, 18.75, 31.25, 62.50, 125 and 265 Hz, with
+31.25 Hz as the GUI startup default. Both peers must use matching spacing.
+.TP
 .BI \-\-rate " FREQUENCY"
 Set the native inner rate, parsed from 0.001 Hz to 30 MHz.
 The selected waveform and fixed Helper placement must fit the actual audio rate.
-Default: 2.4 kHz.
+GUI startup default: 10 Hz. Explicit launch values are retained.
 This is not the payload bit rate.
 .B \-\-bw
 is an alias.

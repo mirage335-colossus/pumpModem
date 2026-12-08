@@ -418,11 +418,21 @@ with tempfile.TemporaryDirectory(prefix="datapump-file-contract-") as directory:
                              for item in snapshot["controls"]))
         assert not control("Attach file")["enabled"], "Robust text profile accepted attachments"
         assert not control("Transmit")["enabled"], "empty Robust draft enabled transmission"
+        assert control("Rate")["text"] == "10 Hz"
+        assert control("Added Symbols")["selected"] == "interleave"
+        assert control("Spreading")["selected"] == "10"
         setup = next(tab for tab in snapshot["tabs"] if tab["label"] == "Robust setup")
         event(11, setup["id"])
         assert control("Audio sample rate · 6 kHz")["text"] == "auto"
+        spacing = control("Minimum carrier spacing")
+        assert spacing["selected"] == "31.25"
+        assert [(option["id"], option["label"]) for option in spacing["options"]] == [
+            ("0", "0 Hz"), ("3.5", "3.5 Hz"), ("6.25", "6.25 Hz"), ("18.75", "18.75 Hz"),
+            ("31.25", "31.25 Hz"), ("62.5", "62.50 Hz"), ("125", "125 Hz"), ("265", "265 Hz"),
+        ]
         console = next(tab for tab in snapshot["tabs"] if tab["label"] == "Console")
         event(11, console["id"])
+        event(2, control("Added Symbols")["id"], "off")
         event(1, control("Rate")["id"], "3.6 kHz")
         event(11, setup["id"])
         assert control("Audio sample rate · 8 kHz")["text"] == "auto"
@@ -515,7 +525,7 @@ with tempfile.TemporaryDirectory(prefix="datapump-file-contract-") as directory:
                      if any(option["label"] == "Fast Modem" for option in item.get("options", [])))
         fast = next(option for option in modem["options"] if option["label"] == "Fast Modem")
         event(2, modem["id"], fast["id"])
-        event(4, control("Attach file")["id"])
+        event(4, control("Attach file…")["id"])
         wait_for(lambda: snapshot.get("service", {}).get("kind") == "open_file" if snapshot.get("service") else False)
         event(13, snapshot["service"]["id"], str(source), trusted=True)
         wait_for(lambda: control("Source file") is not None and control("Source file")["text"].endswith("a.bin"))

@@ -449,7 +449,7 @@ struct Controller::Impl {
         f(UiField::mono).checked=true;
         f(UiField::mono).options={{"left","Left mono"},{"right","Right mono"},{"stereo","Stereo"}};
         f(UiField::mono).selected="left";
-        f(UiField::bandwidth).text="2.4 kHz";
+        f(UiField::bandwidth).text="10 Hz";
         for(const auto* s:{"0.001 Hz","0.01 Hz","0.1 Hz","1 Hz","3.6 Hz","10 Hz","36 Hz","100 Hz","360 Hz","1.2 kHz","2.4 kHz","3.6 kHz","12 kHz","18 kHz","24 kHz","1 MHz","30 MHz"}) f(UiField::bandwidth).options.push_back({s,s});
         f(UiField::audio_sample_rate).text="auto";
         f(UiField::audio_sample_rate).options={{"auto","Auto"}};
@@ -488,10 +488,12 @@ struct Controller::Impl {
             f(UiField::audio_error).options.push_back({value,value});
         f(UiField::dsss_factor).options={{"10","10x"},{"100","100x"},{"1000","1000x"}};
         f(UiField::dsss_factor).selected="10";
-        f(UiField::minimum_carrier_spacing).options={{"0","0 Hz"},{"3.5","3.5 Hz"},{"125","125 Hz"},{"265","265 Hz"}};
-        f(UiField::minimum_carrier_spacing).selected="265";
+        f(UiField::minimum_carrier_spacing).options={{"0","0 Hz"},{"3.5","3.5 Hz"},
+            {"6.25","6.25 Hz"},{"18.75","18.75 Hz"},{"31.25","31.25 Hz"},{"62.5","62.50 Hz"},
+            {"125","125 Hz"},{"265","265 Hz"}};
+        f(UiField::minimum_carrier_spacing).selected="31.25";
         f(UiField::dsss_version).options={{"off","Off"},{"interleave","Interleave"}};
-        f(UiField::dsss_version).selected="off";
+        f(UiField::dsss_version).selected="interleave";
         f(UiField::search_arithmetic).options={{"default","Default (fastest)"},
             {"fp32-min","FP32 minimum"},{"fp64-force","FP64 force"}};
         f(UiField::search_arithmetic).selected="default";
@@ -823,11 +825,12 @@ struct Controller::Impl {
             }
             if(load->doppler)f(UiField::doppler).text=*load->doppler;
             if(load->dsss_mode)f(UiField::dsss_version).selected=*load->dsss_mode;
-            if(load->dsss_factor)f(UiField::dsss_factor).selected=std::to_string(*load->dsss_factor);
+            if(load->dsss_factor==1)f(UiField::dsss_version).selected="off";
+            else if(load->dsss_factor)f(UiField::dsss_factor).selected=std::to_string(*load->dsss_factor);
             if(load->minimum_carrier_spacing_hz) {
                 const auto spacing=*load->minimum_carrier_spacing_hz;
                 if(!tuning::valid_robust_minimum_carrier_spacing(spacing))
-                    throw Error("Minimum carrier spacing must be 0, 3.5, 125, or 265 Hz");
+                    throw Error("Minimum carrier spacing must be 0, 3.5, 6.25, 18.75, 31.25, 62.50, 125, or 265 Hz");
                 f(UiField::minimum_carrier_spacing).selected=planner_number(std::abs(spacing));
             }
             if(load->symbol_burst)f(UiField::symbol_burst).selected=*load->symbol_burst?std::to_string(*load->symbol_burst):"off";

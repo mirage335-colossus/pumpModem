@@ -61,25 +61,30 @@ the local audio noise value. There is no universal dBFS/Hz value for live use.
 The first automatic live transmission of a message leaves two upcoming slots
 idle for the listening peer to score before DATA. A peer joining during DATA
 waits for a scored quiet boundary. Both peers advance their calendar through
-DATA and quiet slots. The startup profile uses 24-second slots for its 8.8-second
-DATA bit. The modeled first Send starts DATA in about 61–85 seconds, depending
-on UTC alignment and with the receiver listening through startup. The second
-trailing quiet observation ends about 55 seconds after final DATA support.
-Audio device preparation and receiver processing can add time. Native waveform
-duration, Helper timing, cadence and burst waits determine slot spacing. Leave
-Symbol Burst Off and Random extra at 0 for short messages. The Console's
-calendar estimate includes the DATA slots and two scored quiet slots used to
-confirm physical completion. With one-hour slot spacing, one raw bit takes
-about three hours from its first slot and the text `e` with FEC Off takes
-about five hours. First-send startup on Auto can add two quiet slots plus
-alignment. Receiver processing can add time. Physical reliability and real-time capacity require separate
-qualification.
+DATA and quiet slots. Native waveform duration, Helper timing, cadence and
+burst waits determine slot spacing. Leave Symbol Burst Off and Random extra
+at 0 for short messages. The Console's calendar estimate includes the DATA
+slots and two scored quiet slots used to confirm physical completion. With
+one-hour slot spacing, one raw bit takes about three hours from its first slot
+and the text `e` with FEC Off takes about five hours. First-send startup on Auto
+can add two quiet slots plus alignment. Audio device preparation and receiver
+processing can add time. Physical reliability and real-time capacity require
+separate qualification.
 
-The initial inner **Rate** is 2.4 kHz. With **Audio sample rate** on **Auto**,
-that profile uses 6 kHz. Auto chooses the smallest standard logical rate at
-or above 6 kHz whose converter passband fits the guarded waveform. For example,
-the usual 3.6 kHz inner Rate at 1725 Hz audio Carrier uses 8 kHz. A numeric
-sample rate remains available for experiments. The negotiated device passband
+The former 2.4 kHz startup profile with Added Symbols Off and a 265 Hz spacing
+floor used 24-second slots for its 8.8-second DATA bit. Its modeled first Send
+started DATA in about 61–85 seconds, depending on UTC alignment and with the
+receiver listening through startup. Its second trailing quiet observation
+ended about 55 seconds after final DATA support.
+
+With no explicit saved or launch override, the Robust waveform defaults to
+**Rate 10 Hz**, **Added Symbols Interleave**, **Spreading 10×**, and a
+**31.25 Hz minimum carrier spacing**. Explicit saved or launch choices remain
+in effect. **Audio sample rate** on **Auto** chooses the smallest
+standard logical rate at or above 6 kHz whose converter passband fits the
+guarded waveform. Rate 3.6 kHz with Added Symbols Off at a 1725 Hz audio
+Carrier uses 8 kHz. A numeric sample rate remains available for experiments.
+The negotiated device passband
 limits live operation. The GUI reports both the required and available upper
 edges before receiving or transmitting with an incompatible device. A public
 observation that exceeds the local input cap reports its sample count, duration
@@ -408,10 +413,10 @@ transmission. These options only change the diagnostic display.
 | Clock sync, region, offset, audio error | Public arrival bounds and sampled timing model. Audio error starts at **Default** and saved settings preserve that choice. Live capture also needs actual provider timestamps and uncertainty. |
 | Base/Shift oscillator, Margin | Declared oscillator bounds and public receiver search multiplier. Simulation draws synthetic oscillator errors from the selected model. |
 | Doppler, Doppler/delay spread, selective amplitude | Declared receiver search allowances in every mode. Simulation applies the selected effects to the sampled channel. Live playback uses the clean emitted waveform. |
-| Rate, Carrier, Shift | Rate is the native inner rate. Carrier accepts a custom absolute frequency or a computed preset. Bare numbers are Hz. The baseband frequency is Carrier minus Shift. Configuration edits preserve a valid baseband frequency, including custom values, and translate it back to an absolute Carrier. Runtime FHSS hops keep the same baseband plan. |
+| Rate, Carrier, Shift | Rate is the native inner rate and defaults to 10 Hz. Robust starts with Interleave and 10× spreading. Carrier accepts a custom absolute frequency or a computed preset. Bare numbers are Hz. The baseband frequency is Carrier minus Shift. Configuration edits preserve a valid baseband frequency, including custom values, and translate it back to an absolute Carrier. Runtime FHSS hops keep the same baseband plan. |
 | Audio sample rate | Shared logical PCM rate for live and Simulation. Auto follows the guarded DATA and Helper band and displays the resolved rate. Higher settings increase input samples per second and require enough device passband for live audio. `--audio-sample-rate` accepts `auto` or an explicit rate in Hz. |
-| Additional Symbols, Spreading | Off uses a factor of 1. Interleave uses the selected `N×` factor. The nominal bandwidth of each DATA carrier is `1.25 × Rate × N / 6`. |
-| Minimum carrier spacing | Robust setup offers 0, 3.5, 125, and 265 Hz, with 265 Hz as the startup default. Adjacent centers use the greater of the selected minimum and the nominal single-carrier bandwidth. The triplet spans twice the center spacing plus one carrier bandwidth before shaping allowances. Select 0 Hz to use the original rate-derived spacing. Both peers must use matching spacing. The launch option accepts `--minimum-carrier-spacing 3.5` and the other listed values. |
+| Added Symbols, Spreading | Off uses a factor of 1. Interleave uses the selected `N×` factor. The nominal bandwidth of each DATA carrier is `1.25 × Rate × N / 6`. |
+| Minimum carrier spacing | Robust setup offers 0, 3.5, 6.25, 18.75, 31.25, 62.50, 125, and 265 Hz, with 31.25 Hz as the startup default. Adjacent centers use the greater of the selected minimum and the nominal single-carrier bandwidth. The triplet spans twice the center spacing plus one carrier bandwidth before shaping allowances. Select 0 Hz to use the original rate-derived spacing. Both peers must use matching spacing. The launch option accepts each listed value. |
 | DATA cadence | Scheduled + short transitions is selected at startup and stays selected with Helper or FHSS. It fills the DATA gaps at the DATA gain and follows the original FHSS envelope. Scheduled + gap fill protects eligible same-band fill with a guard and requires Helper and FHSS Off. Both filled cadences keep the temporary key at the transmitter. Continuous DATA places successive gates on adjacent samples and requires Helper, FHSS and both Symbol Burst waits Off. Match cadence and settings at both endpoints. Explicit saved or launch choices are preserved. `--data-cadence` accepts `scheduled`, `scheduled-fill`, `scheduled-bridge`, or `continuous`. Older commands using `default` load `scheduled-bridge`. [Burst scheduling](symbol-burst.md) |
 | Calendar anchor, Initial ordinal | Auto derives the public calendar and waveform ordinal from UTC. `--calendar-epoch auto` saves that choice. A manual anchor and ordinal can be shared for a planned session. Slot spacing follows the planned waveform, Helper timing, cadence and waits. |
 | Symbol burst, Random extra | Optional shared whole-bit waits. Leave Symbol Burst Off and Random extra at 0 for short messages to avoid adding idle time. See [burst scheduling](symbol-burst.md). |

@@ -250,8 +250,9 @@ when its Auto waveform and timing settings match live.
 Auto chooses compact whole-second spacing for eligible short, unshifted
 Scheduled profiles with Helper, FHSS, time-varying search and waits off. It
 checks the full receive observation against the adjacent signal bounds with
-filter support and a ten-minute affine-clock guard. At the GUI defaults that
-gives a 24-second stride and 3,601 public slot opportunities per day. Compact
+filter support and a ten-minute affine-clock guard. The former 2.4 kHz
+startup profile used a 24-second stride and 3,601 public slot opportunities
+per day. Compact
 capture maps its physical endpoint through the declared capture lead and
 keeps the full affine search, every public epoch alternative and two scored
 quiet slots at each message boundary. The receiver continues to widen for
@@ -710,12 +711,13 @@ transmit power, path loss, clock policy, oscillator models, spreading, burst
 waits, FHSS and channel controls to the native components. Ordinary Robust GUI
 DATA and reception use the selected key. The built-in public Amateur key is selected
 at ordinary startup and provides no confidentiality or sender authentication.
-Rate is the native inner rate. Added Symbols and Interleave select native
-lanes and spreading. Robust Setup
-applies the selected minimum of 0, 3.5, 125, or 265 Hz to adjacent DATA carrier
-centers, defaulting to 265 Hz. The nominal span includes the two center gaps
-and one pulse bandwidth. Both peers need the same effective spacing. Invalid audio
-bandwidth or fixed Helper placement fails configuration explicitly. None/Off
+Rate is the native inner rate. The startup waveform uses Rate 10 Hz,
+Added Symbols Interleave and 10× Spreading. Robust Setup
+applies the selected minimum of 0, 3.5, 6.25, 18.75, 31.25, 62.50, 125, or
+265 Hz to adjacent DATA carrier centers, defaulting to 31.25 Hz. The nominal
+span includes the two center gaps and one pulse bandwidth. Both peers need the
+same effective spacing. Invalid audio bandwidth or fixed Helper placement fails
+configuration explicitly. None/Off
 channel choices preserve an explicit unperturbed baseline.
 
 Robust Setup offers **Scheduled**, **Scheduled + gap fill**,

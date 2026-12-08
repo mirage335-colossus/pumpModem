@@ -42,7 +42,7 @@ bool in_range(double value, double low, double high) {
 
 void validate_minimum_spacing(double hz) {
     check(tuning::valid_robust_minimum_carrier_spacing(hz),
-          "Robust Minimum carrier spacing must be 0, 3.5, 125, or 265 Hz");
+          "Robust Minimum carrier spacing must be 0, 3.5, 6.25, 18.75, 31.25, 62.50, 125, or 265 Hz");
 }
 
 std::array<double, 2> selective_depths(std::string_view value) {

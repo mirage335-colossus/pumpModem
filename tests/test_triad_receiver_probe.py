@@ -170,11 +170,11 @@ def main(executable):
         spacing_base["coarse_full_prior"]["projected_sample_rate_hz"]
     assert spacing_wide["coarse_full_prior"]["arrival_points"] > \
         spacing_base["coarse_full_prior"]["arrival_points"]
-    for spacing in ("0", "3.5", "125", "265"):
+    for spacing in ("0", "3.5", "6.25", "18.75", "31.25", "62.50", "125", "265"):
         assert run("plan", *low_rate_options, "--minimum-carrier-spacing", spacing)["configuration"][
             "minimum_carrier_spacing_hz"] == float(spacing)
     run("plan", *low_rate_options, "--minimum-carrier-spacing", "12", code=1,
-        parse_error="--minimum-carrier-spacing expects 0, 3.5, 125 or 265 Hz")
+        parse_error="--minimum-carrier-spacing expects 0, 3.5, 6.25, 18.75, 31.25, 62.50, 125 or 265 Hz")
 
     contrast_options = ("--spread-preset", "hf-worst", "--selective-perturbation", "each-65",
                         "--data-if", "497", "--target-cn0", "16", "--cn0", "16", "--seconds", "8")

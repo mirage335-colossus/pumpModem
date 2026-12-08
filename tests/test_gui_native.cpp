@@ -1064,6 +1064,8 @@ void robust_setup_calendar_timing() {
     check(new_anchor!=declarations.end()&&!app.control(*new_anchor).enabled);
     check(app.field(F::calendar_timing).text.find("Simulation uses modeled channel noise")!=std::string::npos);
     check(app.field(F::symbol_burst).selected=="off"&&app.field(F::symbol_burst_random).selected=="0");
+    app.select(F::dsss_version,"off");
+    app.select(F::minimum_carrier_spacing,"265");
     app.edit(F::bandwidth,"0.1 Hz");
     app.edit(F::short_bits,"1");
     app.start();
@@ -1097,6 +1099,7 @@ void robust_audio_sample_rate_policy() {
     });
     check(sample_rate!=controls.end()&&app.control(*sample_rate).visible&&app.control(*sample_rate).enabled&&
           app.field(F::audio_sample_rate).text=="auto"&&app.control(*sample_rate).label=="Audio sample rate · 6 kHz");
+    app.select(F::dsss_version,"off");
     app.edit(F::bandwidth,"3.6 kHz");
     check(app.control(*sample_rate).label=="Audio sample rate · 8 kHz");
     const auto auto_settings=gui::launch_command::parse(app.field(F::planner_command).text);
@@ -1130,6 +1133,7 @@ void robust_audio_sample_rate_policy() {
     check(reloaded.settings().transfer.modem.sample_rate==8000&&reloaded.settings().transfer.modem.carrier_hz==2500);
 
     gui::Controller wide({.simulation=true});
+    wide.select(F::dsss_version,"off");
     wide.edit(F::bandwidth,"12 kHz");
     check(wide.settings().transfer.modem.bandwidth_hz==12000&&wide.settings().transfer.modem.sample_rate==24000);
     const auto wide_command=gui::launch_command::parse(wide.field(F::planner_command).text);
@@ -1138,6 +1142,7 @@ void robust_audio_sample_rate_policy() {
           wide_peer.settings().transfer.modem.carrier_hz==wide.settings().transfer.modem.carrier_hz);
 
     gui::Controller spread({.simulation=true});
+    spread.select(F::dsss_version,"off");
     spread.select(F::dsss_version,"interleave");
     spread.edit(F::bandwidth,"1.2 kHz");
     check(spread.settings().added_interleave&&spread.settings().added_symbols==10&&
@@ -1199,6 +1204,8 @@ void data_cadence_policy() {
 void fhss_rate_compatibility() {
     using F = gui::ui::Field;
     gui::Controller defaults({.simulation=true});
+    defaults.select(F::dsss_version, "off");
+    defaults.edit(F::bandwidth, "2.4 kHz");
     check(defaults.field(F::bandwidth).text == "2.4 kHz" &&
           defaults.field(F::fhss).selected == "off");
     defaults.select(F::fhss, "fake-fcc");
@@ -1206,6 +1213,7 @@ void fhss_rate_compatibility() {
           defaults.field(F::fhss).selected == "fake-fcc");
 
     gui::Controller low_rate({.simulation=true});
+    low_rate.select(F::dsss_version, "off");
     low_rate.edit(F::bandwidth, "36 Hz");
     check(low_rate.settings().transfer.modem.bandwidth_hz == 36 &&
           low_rate.field(F::fhss).selected == "off");
@@ -1236,7 +1244,17 @@ void simulation_launch_defaults() {
     app.select(F::fast_mode,"robust");check(mode.selected=="robust");
     gui::Controller simulation({.simulation_only=true});
     check(simulation.settings().simulation && !simulation.field(F::simulation).enabled &&
-          simulation.field(F::audio_error).text=="Default");
+          simulation.field(F::audio_error).text=="Default"&&
+          simulation.field(F::bandwidth).text=="10 Hz"&&
+          simulation.field(F::dsss_version).selected=="interleave"&&
+          simulation.field(F::dsss_factor).selected=="10"&&
+          simulation.field(F::minimum_carrier_spacing).selected=="31.25"&&
+          simulation.settings().minimum_carrier_spacing_hz==31.25);
+    gui::Controller unspread({.simulation=true,.launch_settings=gui::launch_command::parse("--dsss-factor 1")});
+    const auto unspread_saved=gui::launch_command::parse(unspread.field(F::planner_command).text);
+    check(!unspread.settings().added_interleave&&unspread.settings().added_symbols==1&&
+          unspread.field(F::dsss_version).selected=="off"&&unspread.field(F::dsss_factor).selected=="10"&&
+          unspread_saved.dsss_mode=="off");
     simulation.edit(F::clock_accuracy,"1ms");
     check(simulation.field(F::audio_error).text=="Default");
     simulation.select(F::simulation,"no");
@@ -1255,7 +1273,8 @@ void simulation_launch_defaults() {
           simulation.field(F::planner_command).text.find("--audio-error 70ms")!=std::string::npos);
     simulation.edit(F::audio_error,"Default");
     check(simulation.field(F::planner_command).text.find("--audio-error default")!=std::string::npos);
-    check(simulation.settings().minimum_carrier_spacing_hz==265);
+    check(simulation.settings().minimum_carrier_spacing_hz==31.25);
+    simulation.select(F::minimum_carrier_spacing,"265");
     simulation.edit(F::helper_power,"4 W");
     check(simulation.field(F::status).text.find("Minimum carrier spacing")!=std::string::npos);
     simulation.select(F::minimum_carrier_spacing,"0");

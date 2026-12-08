@@ -86,7 +86,7 @@ void parsing_and_formatting() {
     check(!noise_manual_wins.auto_live_noise&&!noise_manual_wins.clear_live_noise&&noise_manual_wins.live_noise_dbfs_hz==-101.5&&
           noise_auto_wins.auto_live_noise&&!noise_auto_wins.clear_live_noise&&!noise_auto_wins.live_noise_dbfs_hz,
           "Repeated live noise flags must reset prior modes and retain the last occurrence");
-    for(const auto spacing:{0.0,3.5,125.0,265.0}) {
+    for(const auto spacing:{0.0,3.5,6.25,18.75,31.25,62.5,125.0,265.0}) {
         const auto patch=launch_command::parse("--minimum-carrier-spacing "+std::to_string(spacing));
         check(patch.minimum_carrier_spacing_hz==spacing&&
               launch_command::parse(launch_command::format(patch))==patch,
@@ -121,6 +121,7 @@ void parsing_and_formatting() {
         "--calendar-ordinal -1","--calendar-ordinal 18446744073709551616",
         "--live-noise-dbfs-hz nan","--live-noise-dbfs-hz -251","--live-noise-dbfs-hz 1",
         "--minimum-carrier-spacing -1","--minimum-carrier-spacing 1","--minimum-carrier-spacing 3.4",
+        "--minimum-carrier-spacing 6.3","--minimum-carrier-spacing 18.7","--minimum-carrier-spacing 31.3",
         "--minimum-carrier-spacing 3.6","--minimum-carrier-spacing 124","--minimum-carrier-spacing 125.5",
         "--minimum-carrier-spacing 266","--minimum-carrier-spacing nan","--minimum-carrier-spacing inf","--fec rs40"})
         rejects([&]{launch_command::parse(bad);},"Invalid native receiver profile accepted");

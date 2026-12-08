@@ -265,7 +265,7 @@ Patch parse_arguments(std::span<const std::string> arguments) {
         else if(flag=="--minimum-carrier-spacing") {
             const auto spacing=number(value,flag,0,265);
             if(!tuning::valid_robust_minimum_carrier_spacing(spacing))
-                invalid("--minimum-carrier-spacing must be 0, 3.5, 125, or 265 Hz.");
+                invalid("--minimum-carrier-spacing must be 0, 3.5, 6.25, 18.75, 31.25, 62.50, 125, or 265 Hz.");
             result.minimum_carrier_spacing_hz=spacing;
         }
         else if(flag=="--fec") {
@@ -443,7 +443,7 @@ std::string format(const Patch& settings) {
     if(settings.dsss_factor)add("--dsss-factor",std::to_string(*settings.dsss_factor));
     if(settings.minimum_carrier_spacing_hz) {
         if(!tuning::valid_robust_minimum_carrier_spacing(*settings.minimum_carrier_spacing_hz))
-            invalid("Minimum carrier spacing must be 0, 3.5, 125, or 265 Hz.");
+            invalid("Minimum carrier spacing must be 0, 3.5, 6.25, 18.75, 31.25, 62.50, 125, or 265 Hz.");
         add("--minimum-carrier-spacing",numeric(*settings.minimum_carrier_spacing_hz));
     }
     if(settings.dsss_version)add("--dsss-version",std::string(tuning::outer_dsss_version_id(tuning::parse_outer_dsss_version(*settings.dsss_version))));

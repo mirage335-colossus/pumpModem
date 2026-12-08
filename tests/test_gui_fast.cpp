@@ -3554,13 +3554,27 @@ void robust_native_settings() {
     using F=ui::Field;
     Controller controller({.simulation=true});
     const auto& spacing_options=controller.field(F::minimum_carrier_spacing).options;
-    const std::vector<ui::Option> expected_spacing{{"0","0 Hz"},{"3.5","3.5 Hz"},{"125","125 Hz"},{"265","265 Hz"}};
-    check(controller.field(F::minimum_carrier_spacing).selected=="265"&&
+    const std::vector<ui::Option> expected_spacing{{"0","0 Hz"},{"3.5","3.5 Hz"},
+        {"6.25","6.25 Hz"},{"18.75","18.75 Hz"},{"31.25","31.25 Hz"},
+        {"62.5","62.50 Hz"},{"125","125 Hz"},{"265","265 Hz"}};
+    check(controller.field(F::bandwidth).text=="10 Hz"&&
+          controller.field(F::dsss_version).selected=="interleave"&&
+          controller.field(F::dsss_factor).selected=="10"&&
+          controller.settings().added_interleave&&controller.settings().added_symbols==10&&
+          controller.field(F::minimum_carrier_spacing).selected=="31.25"&&
+          controller.settings().minimum_carrier_spacing_hz==31.25&&
           std::equal(spacing_options.begin(),spacing_options.end(),expected_spacing.begin(),expected_spacing.end(),
                      [](const auto& a,const auto& b){return a.id==b.id&&a.label==b.label&&a.enabled==b.enabled;})&&
           control(F::minimum_carrier_spacing).page==ui::Page::robust_setup&&
           std::string_view(control(F::minimum_carrier_spacing).label)=="Minimum carrier spacing",
-          "Robust setup must expose the three spacing floors with 265 Hz as default");
+          "Robust setup must expose the startup waveform and all carrier spacing choices");
+    const auto partial_settings=launch_command::parse("--rate 20");
+    Controller partial_controller({.simulation=true,.launch_settings=partial_settings});
+    check(partial_controller.field(F::bandwidth).text=="20 Hz"&&
+          partial_controller.field(F::dsss_version).selected=="interleave"&&
+          partial_controller.field(F::dsss_factor).selected=="10"&&
+          partial_controller.field(F::minimum_carrier_spacing).selected=="31.25",
+          "Partial saved settings must retain newly selected Robust startup defaults");
     check(controller.settings().transfer.fec==FecMode::off&&!controller.settings().receiver_memory_limit&&
           controller.settings().transfer.content_limit==1024*1024,
           "Robust must preserve FEC Off, automatic receiver headroom, and the local decoded-byte quota");
@@ -3602,6 +3616,18 @@ void robust_native_settings() {
           reloaded_spacing.field(F::minimum_carrier_spacing).selected=="3.5"&&
           reloaded_spacing.settings().minimum_carrier_spacing_hz==3.5,
           "3.5 Hz carrier spacing must reach native settings and survive canonical launch reload");
+    for(const auto* value:{"6.25","18.75","31.25","62.5"}) {
+        controller.select(F::minimum_carrier_spacing,value);
+        const auto command=controller.field(F::planner_command).text;
+        const auto patch=launch_command::parse(command);
+        Controller reloaded({.simulation=true,.launch_settings=patch});
+        const auto spacing=std::stod(value);
+        check(controller.settings().minimum_carrier_spacing_hz==spacing&&
+              patch.minimum_carrier_spacing_hz==spacing&&
+              reloaded.field(F::minimum_carrier_spacing).selected==value&&
+              reloaded.settings().minimum_carrier_spacing_hz==spacing,
+              "Fractional carrier spacing must reach native settings and survive canonical launch reload");
+    }
     launch_command::Patch explicit_zero;explicit_zero.minimum_carrier_spacing_hz=0;
     Controller zero({.simulation=true,.launch_settings=explicit_zero});
     check(zero.field(F::minimum_carrier_spacing).selected=="0"&&

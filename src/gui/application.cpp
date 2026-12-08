@@ -725,7 +725,7 @@ int gui_main(int argc,char** argv,const char* backend,const std::function<int(La
                     <<"--audio-sample-rate auto|HZ sets the shared logical Robust audio sample rate (default auto).\n"
                     <<"--calendar-epoch auto|UTC selects the shared or a custom calendar. --calendar-ordinal N applies to a custom calendar.\n"
                     <<"--live-noise-dbfs-hz auto|DBFS/Hz|unspecified selects automatic, fixed, or transmit-only live noise handling. --gpu yes|no overrides automatic GPU selection.\n"
-                    <<"--minimum-carrier-spacing 0|3.5|125|265 sets the adjacent Robust carrier spacing floor in Hz (default 265).\n"
+                    <<"--minimum-carrier-spacing 0|3.5|6.25|18.75|31.25|62.50|125|265 sets the adjacent Robust carrier spacing floor in Hz (default 31.25).\n"
                     <<"--data-cadence scheduled|scheduled-fill|scheduled-bridge|continuous selects the shared Robust cadence.\n"
                     <<"  The startup selection is scheduled-bridge. The legacy default value is an alias for scheduled-bridge.\n"
                     <<"--wrong-key-admission current|guarded|strict|very-strict|extreme|maximum\n"

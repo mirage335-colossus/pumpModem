@@ -33,13 +33,11 @@ For live reception, leave **Robust Setup → Calendar anchor** on **Auto**.
 Peers derive the same calendar from UTC and need synchronized clocks and
 matching waveform settings, encryption/key, FEC, compression and DATA cadence.
 Start the receiving peer before submitting the first message so it can score
-the two startup quiet slots. The default has an 8.8-second DATA bit and 24-second
-slot spacing. First Send takes about 61–85 seconds to reach DATA in the native
-timing model. Confirmation needs about 55 seconds of capture after the final
-DATA support, plus receiver processing. An explicitly planned shared calendar is also
-available in Robust Setup. The native waveform, Helper timing, cadence and waits
-determine slot spacing. Start with Symbol Burst
-Off and Random extra 0 for short messages. The initial Target C/N₀ is 32 dB-Hz
+the two startup quiet slots. The console shows the modeled DATA bit duration
+and slot spacing for the selected waveform, Helper timing, cadence and waits.
+An explicitly planned shared calendar is also available in Robust Setup.
+Start with Symbol Burst Off and Random extra 0 for short messages.
+The initial Target C/N₀ is 32 dB-Hz
 for provisional planning. With one-hour slot spacing, one raw bit takes about
 three hours from its first slot and the text `e` with FEC Off takes about five
 hours, including the two quiet slots needed for physical completion. Allow time
@@ -55,10 +53,11 @@ configured link and noise model. See the
 [calibration limits](../robust-current.md#configured-calendar-reception) and
 [GUI control meanings](../gui-contract.md#modems-and-current-availability).
 
-Leave **Audio sample rate** on **Auto**. It resolves to 6 kHz at startup
-with the 2.4 kHz inner Rate and to 8 kHz with 3.6 kHz at the standard audio
-carrier. Use explicit logical rates when comparing simulation setups. Both
-live peers need the same resolved logical rate and enough device passband.
+Leave **Audio sample rate** on **Auto**. It resolves to 6 kHz for the
+startup profile and to 8 kHz with Rate 3.6 kHz and Added Symbols Off at the
+standard audio carrier. Use explicit logical rates when comparing simulation
+setups. Both live peers need the same resolved logical rate and enough device
+passband.
 At a fixed observation duration, 8 kHz increases raw sample storage by one
 third over 6 kHz. The actual converter and device clock determine live timing.
 
@@ -95,8 +94,9 @@ FHSS Off for this cadence. Broad timing can still exclude interior energy
 when adjacent DATA is ambiguous, and the weak colored live likelihood needs
 field qualification. [Cadence and validation](../symbol-burst.md#native-packed-data-checks)
 Both peers also need the same effective DATA carrier spacing. Robust Setup
-defaults to a 265 Hz minimum. Select 0 Hz for a peer using the original
-rate-derived spacing. The 3.5 and 125 Hz options provide smaller shared floors.
+defaults to a 31.25 Hz minimum, with 0, 3.5, 6.25, 18.75, 31.25, 62.50,
+125, and 265 Hz available. Select 0 Hz for a peer using the original
+rate-derived spacing.
 A floor changes the full DATA passband only when it exceeds the nominal
 single-carrier width.
 Wider spacing may change Helper placement and the cost of the receiver's
@@ -104,9 +104,9 @@ contiguous DATA projection. When replaying earlier low-rate GUI launch commands,
 include `--minimum-carrier-spacing 0` to reproduce their geometry, especially
 with a custom Carrier or a closely spaced Helper. On the local Ryzen 5650U and
 Radeon, that setting finished a five-slot 3.6 Hz simulation in 44.2 s, with
-a decoded mismatch. The same launcher at the fresh 265 Hz default reached
-a 70 s deadline before the GUI published a slot decision. It used a wider public
-arrival grid and an unaccelerated 179-mode fine shape. The older 47-mode
+a decoded mismatch. With the 265 Hz startup default in use at the time, the
+same launcher reached a 70 s deadline before the GUI published a slot decision.
+It used a wider public arrival grid and an unaccelerated 179-mode fine shape. The older 47-mode
 Blackwell result applies to natural spacing. See the
 [measured throughput and limits](../validation.md#follow-through-at-the-265-hz-startup-spacing).
 Severe-channel reliability gains and sustained receiver cost at the new

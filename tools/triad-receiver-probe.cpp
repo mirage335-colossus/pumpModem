@@ -565,7 +565,7 @@ Options parse(int argc, char** argv) {
     require(o.native_coarse_precision == "automatic" || o.backend == "cpu",
             "Native coarse precision overrides require --backend cpu");
     require(tuning::valid_robust_minimum_carrier_spacing(o.minimum_carrier_spacing_hz),
-            "--minimum-carrier-spacing expects 0, 3.5, 125 or 265 Hz");
+            "--minimum-carrier-spacing expects 0, 3.5, 6.25, 18.75, 31.25, 62.50, 125 or 265 Hz");
     return o;
 }
 
@@ -3760,7 +3760,7 @@ void help() {
         "    --interferer-seed N --interferer-bit 0|1 [--interferer-rate HZ --interferer-frequency-offset-hz HZ]\n"
         "    [--interferer-offset-seconds SECONDS | --interferer-uniform-window on]\n"
         "  --slots N --units 1|2|4 --bit 0|1 --sample-rate HZ --data-if HZ\n"
-        "  --minimum-carrier-spacing 0|3.5|125|265 (Hz, default 0)\n"
+        "  --minimum-carrier-spacing 0|3.5|6.25|18.75|31.25|62.50|125|265 (Hz, default 0)\n"
         "  --doppler-hz HZ (bounded common wander; selected spread adds atmospheric support)\n"
         "  --target-cn0 DB_HZ --cn0 DB_HZ --seconds FIXED_ACTIVE_SECONDS --fec off|rs20|rs60\n"
         "  --signal-gain-db DB shifts actual C/N0 relative to --cn0 with fixed receiver gain and noise\n"
