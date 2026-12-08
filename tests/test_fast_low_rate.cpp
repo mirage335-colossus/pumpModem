@@ -483,9 +483,7 @@ void check_cable_slowest_sensitivity() {
     cabled_qam_foreign_data(-20.,baud);
 }
 
-void ssb_marker_time_step(bool drop_samples) {
-    const auto p=resolve_snr_preset(Channel::ssb,default_expected_snr(Channel::ssb),
-        ChannelAssumptions{},OfdmPolicy::disabled).profile;
+void ssb_marker_time_step(const Profile& p,bool drop_samples) {
     constexpr std::size_t intervals=12;
     using Interval=std::array<std::uint8_t,physical_interval_bits>;
     std::array<Interval,intervals> sent;
@@ -528,6 +526,20 @@ void ssb_marker_time_step(bool drop_samples) {
     rx.push(pcm);
     require(rx.progress().physical_complete&&received==intervals,
         "SSB time step lost its exact coding cadence or verified terminal");
+}
+
+void check_ssb_marker_time_steps() {
+    const auto snr=default_expected_snr(Channel::ssb);
+    const auto dense=resolve_snr_preset(Channel::ssb,snr,{},OfdmPolicy::disabled).profile;
+    ChannelAssumptions diffuse;
+    diffuse.delay_ms=.5;
+    diffuse.doppler_hz=6.;
+    const auto tracked=resolve_snr_preset(Channel::ssb,snr,diffuse,OfdmPolicy::disabled).profile;
+    require(detail::uses_fast_radio_qam_tracking(tracked),"Missing tracked QAM time-step fixture");
+    for(const auto& p:{dense,tracked}) {
+        ssb_marker_time_step(p,false);
+        ssb_marker_time_step(p,true);
+    }
 }
 
 void minimum_baud_bounds() {
@@ -576,14 +588,12 @@ int main(int argc,char** argv) {try {
         return 0;
     }
     if(argc==2&&std::string_view(argv[1])=="--ssb-time-step") {
-        ssb_marker_time_step(false);
-        ssb_marker_time_step(true);
+        check_ssb_marker_time_steps();
         return 0;
     }
     require(argc==1,"Unknown low-rate Fast fixture");
     minimum_baud_bounds();
-    ssb_marker_time_step(false);
-    ssb_marker_time_step(true);
+    check_ssb_marker_time_steps();
     Profile p;
     // Both the historical 100-baud boundary and manually selected 500
     // baud must remain practical to stream with sparse pilots.

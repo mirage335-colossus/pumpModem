@@ -3920,6 +3920,111 @@ physical acquisition problem. Keep it until a comparable physical witness
 replaces it. The matrix and focused receipts support the current validation
 record. Scratch implementations and duplicate outputs were retired.
 
+## Fast simulation suite opening timing
+
+A GUI simulation suite used the measured Headphones 95% / Mic 19% cable
+model, all channel profiles, all spreads, AMATEUR zeros, and `fox`.
+The separate Expected SNR noise option was off. It completed 290 of 291
+admitted cases with exact text and physical completion. The 146 skipped
+combinations matched the established admission matrix. The only failure was
+the 900-baud IC-7100 SSB EME Focused Manual case. The neighboring Auto
+Tested case used the same waveform and passed on a different channel seed.
+
+A native replay used the logged channel seed 979971313349685493 and epoch
+17581534747139845785, with independently generated ambient noise.
+Manual and Auto Tested both found the carrier and a tentative marker at the
+same timing. The first two forward pilots failed, so the early verification
+gate rejected the opening before any LDPC processing. A direct-path timing
+calculation put the marker 0.30 symbol later than the original estimate.
+On the replay, sampling 0.30 symbol later raised the first three pilot
+fidelities from 0.26, 0.28 and 0.43 to 0.78, 0.71 and 0.88.
+
+The shared local QAM receiver can refine the fractional timing of an
+opening whose marker cannot verify at its proposed phase. It fits six alternating addressed preamble words within
+0.48 symbol of the proposed timing. The other six words must improve their
+aggregate score and provide two strong independent checks. It then applies
+the result to the original marker and forward pilot schedule. In the
+matched trace, the held preamble selected a correction of 0.32 symbol,
+with seven verified pilots out of eleven and a verified protected nonce.
+The phase check uses the existing marker, pilot and nonce qualification
+thresholds and operates on the existing on-wire schedule.
+
+The rebuilt receiver recovered exact `fox` for both Manual and Auto Tested
+on the matched measured-cable replay. Each verified physical completion at
+sample 5,814,513, delivered 40 intervals, and converged all four LDPC
+frames. The bounded native regression uses the same seed, epoch and Auto
+Tested waveform with receiver noise disabled. A mismatched receive epoch
+and a muted nonce after the correct marker each withheld acquisition,
+DATA and physical completion. [Matched receive evidence](../local-evidence/fast-suite169/repro/README.md).
+
+The first full suite after the phase change passed the original Manual
+case and found a different 900-baud EME Focused miss in Auto Tested.
+The new draw used epoch 10926610347796313421 and seed
+13335610608375933864. Its carrier estimate was within 1 Hz of the
+injected offset. At the fitted phase, the 480-bit nonce exceeded its
+40-byte RS budget even when independently fitted pilots supplied nine
+valid groups. The observed word had 23 erased bytes and 16 erroneous
+non-erased bytes, costing 55 parity bytes. The bounded generalized
+minimum-distance decoder also rejected it. A 750-baud trial with the
+same 40-second preamble missed as well. The 750-baud Generous waveform
+with its existing longer preamble recovered the transfer.
+
+The automatic 900-baud SSB waveform now selects the existing 640-bit
+RS(80,20) nonce format. That keeps the 40-second minimum preamble and
+900-baud DATA schedule. The extra twenty parity bytes are masked under the
+extended wire-profile identity. The opening receiver can refine an
+unusable tentative nonce pilot using its even symbols and then verify it
+with the held odd symbols. The same early two-of-three and final seven
+pilot requirements apply to the weaker provisional opening. In the
+matched measured-cable development trial, twelve of fourteen pilots
+verified and all four LDPC frames converged after acquisition. The
+extended waveforms require matching endpoint versions.
+[Opening replay and controls](../local-evidence/fast-suite169/repro/README.md).
+
+A separate retained physical EME Focused capture revealed a persistent
+1,000-sample step at DATA ordinal 11. Five independently addressed markers
+verified at the delayed timing and usable signal power continued. The
+Fast tracked radio receiver can now refine a failed current DATA marker
+within 45 ms. The prefix fits the displacement and both held words must
+verify. The correction leaves the ordinal and the sample-rate estimate
+intact. The integrated 480-bit waveform replay recovered exact `fox`,
+40 intervals and all four LDPC frames. It verified the terminal at
+capture tick 5,847,404. [Physical capture and discriminator](../local-evidence/fast-suite169/cfo/README.md).
+
+The refreshed GUI evidence covers 291 exact and physically complete
+admitted rows. The full suite supplies 257 rows outside the affected
+receiver geometries. The next run supplies the 32 additional rows
+whose receiver and waveform remained applicable after the nonce format
+change. The final build completed two independent GUI simulations each
+for the revised Manual and Auto Tested rows. A final selection check
+reconfirmed the same 146 exclusions, the same displayed configurations
+and the same steady rates across all 437 menu entries. The measured
+cable noise model was enabled with the separate Expected SNR noise
+option off. [Menu-order coverage](../local-evidence/fast-suite169/audit/layered-coverage.tsv).
+
+The final Fast archive replayed both reported 900-baud channel draws
+with the extended nonce and recovered exact `fox` with physical
+completion and four converged LDPC frames each. A fresh encrypted
+transfer also authenticated its exact source. In that run, outer
+repair recovered a failed inner LDPC frame. The wrong-epoch and
+muted-nonce tests again withheld DATA and physical completion.
+[Final native checks](../local-evidence/fast-suite169/repro/README.md).
+
+The final Linux GUI completed a fresh System default, Left mono,
+shared-mode cable loopback of the EME Focused Manual profile in 122.27 s.
+The non-short Acoustic Worst Generous 10 dB physical cable control
+passed in 87.43 s on the preceding receiver build. The analog path
+used 95% playback and 19% capture on both channels. The cable tests
+applied the declared spread in software. [Live receipts](../local-evidence/fast-suite169/live/README.md).
+
+On the final build, the 22 native checks passed, including both seeded
+EME regressions. The GUI isolation test reached the cable simulation
+wait limit while other checks ran and passed on a focused rerun.
+The tracked and dense SSB fixtures also verified DATA cadence and
+termination after inserted and dropped samples.
+[Named checks](../local-evidence/fast-suite169/ctest-v3.log) ·
+[GUI rerun](../local-evidence/fast-suite169/gui-v3-recheck.log).
+
 ## Fast parallel simulation suites
 
 The native GUI controller ran the FM all-spreads, all-Expected suite

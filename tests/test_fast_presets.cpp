@@ -414,6 +414,7 @@ void check_ssb_expected_geometry() {
     const auto eme_g20=resolve_generous_snr_preset(eme_reference,20.,0,eme).profile;
     const auto padded_delay_seconds=1.2*eme.delay_ms*.001;
     require(eme_reference.profile.symbol_rate*padded_delay_seconds>.5&&
+        eme_reference.profile.extended_single_carrier_nonce&&!eme_g20.extended_single_carrier_nonce&&
         !eme_g20.acoustic_ofdm&&eme_g20.constellation==4&&eme_g20.symbol_rate*padded_delay_seconds<=.5&&
         eme_g20.symbol_rate==750.&&eme_g20.pilot_spacing_symbols==16&&
         eme_g20.burst_data_cycles&&eme_g20.burst_parity_cycles==2&&

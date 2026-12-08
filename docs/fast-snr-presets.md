@@ -797,6 +797,10 @@ unit-energy constellation point. These higher orders use two interleaved
 half-rate LDPC frames per row. Shallow paths with faster Doppler can
 favor 500-, 750-, or 900-baud single-carrier 4-QAM when the pilot
 interpolation, delay and symbol-energy bounds also pass.
+The automatic 900-baud SSB waveform uses a masked RS(80,20) opening
+nonce for added protection against short fades. It adds 128 opening
+symbols, with the same DATA rate and preamble minimum. Both endpoints
+need a release that uses this wire-profile identity.
 [Diffuse SSB validation](validation.md#fast-ssb-higher-throughput-under-spread).
 
 With **Acoustic worst**, the 16,384-point transform gives 2.93 Hz tone

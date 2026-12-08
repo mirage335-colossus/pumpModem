@@ -2020,7 +2020,7 @@ struct Receiver::Impl {
         }
     }
     void accept_marker_impl(double end,bool initial,std::optional<double> reanchor) {
-        if(local_tracking){accept_local_marker(end,initial);return;}
+        if(local_tracking){accept_local_marker(end,initial,reanchor);return;}
         if(wire_feedback){accept_wire_marker(end);return;}
         if(compact_acoustic_framing(config)){accept_compact_marker(end,initial);return;}
         // A missed marker widens only the next scheduled marker's local
@@ -2265,9 +2265,15 @@ struct Receiver::Impl {
         }
         return strongest;
     }
+    static constexpr std::size_t local_opening_preamble_words=12;
+    PilotChannel local_opening_preamble_channel(double end,std::size_t word) const {
+        const auto symbols=word*capacity_pilot_symbols;
+        const auto first=end-(sync_symbols+symbols-1)*clock_period;
+        const auto start=schedule.training_count-symbols;
+        return local_channel(first,[&](auto k){return training_word[start+k];});
+    }
     std::optional<NoncePilotEvidence> provisional_opening_evidence(double end,double quality,unsigned held_support) const {
-        if(quality<=.85||(!detail::uses_narrow_acoustic_tracking(config)&&
-                         !detail::uses_fast_radio_qam_tracking(config)))return {};
+        if(quality<=.85)return {};
         // Reuse the already fitted opening time and the two disjoint
         // holdouts. Even one faded fitting word can leave three useful
         // observations. The weaker holdouts authorize a proposal only.
@@ -2283,26 +2289,52 @@ struct Receiver::Impl {
             return NoncePilotEvidence{ProvisionalOpening::single_prefix_with_holdouts};
         // One faded marker word can hide the opening even at a good mean
         // SNR. Verify the same timing against disjoint keyed preamble words.
-        // These samples do not fit timing or advance the calendar.
-        // Check a fixed number of recent addressed preamble words at the
-        // fitted timing to corroborate an opening caught in a fade.
-        constexpr std::size_t preamble_words=12;
+        // Check a fixed number of recent words to corroborate this proposal.
         constexpr unsigned required_words=2;
-        if(!held_support||schedule.training_count<preamble_words*capacity_pilot_symbols||
+        if(!held_support||schedule.training_count<local_opening_preamble_words*capacity_pilot_symbols||
            coherent_stop.stop_requested())return {};
         unsigned verified=0;
-        for(std::size_t word=1;word<=preamble_words;++word) {
-            const auto symbols=word*capacity_pilot_symbols;
-            const auto first=end-(sync_symbols+symbols-1)*clock_period;
-            const auto start=schedule.training_count-symbols;
-            const auto fit=local_channel(first,[&](auto k){return training_word[start+k];});
+        for(std::size_t word=1;word<=local_opening_preamble_words;++word) {
+            const auto fit=local_opening_preamble_channel(end,word);
             if(fit.usable()&&fit.quality>.75)++verified;
             if(verified==required_words)
                 return NoncePilotEvidence{ProvisionalOpening::single_prefix_with_holdouts};
         }
         return {};
     }
-    void accept_local_marker(double end,bool initial) {
+    double refine_local_opening_time(double end) const {
+        if(schedule.training_count<local_opening_preamble_words*capacity_pilot_symbols)return end;
+        // A single strong marker word can select a poor fractional sampling
+        // phase in a selective fade. Fit across alternating addressed words
+        // immediately before this marker, then check the remaining words.
+        // Limit the correction to less than half of the addressed symbol.
+        const auto measure=[&](double time,std::size_t first_word) {
+            double score=0.;
+            unsigned verified=0;
+            for(auto word=first_word;word<=local_opening_preamble_words;word+=2) {
+                const auto fit=local_opening_preamble_channel(time,word);
+                const auto quality=std::clamp(fit.quality,0.,1.);
+                score+=quality*quality;
+                verified+=fit.usable()&&quality>.75;
+            }
+            return std::pair{score,verified};
+        };
+        auto best=end;
+        auto best_score=measure(end,2).first;
+        for(int offset=-6;offset<=6;++offset) {
+            if(coherent_stop.stop_requested())return end;
+            const auto trial=end+offset*.08*clock_period;
+            const auto score=measure(trial,2).first;
+            if(score>best_score) {
+                best=trial;
+                best_score=score;
+            }
+        }
+        if(best==end)return end;
+        const auto [score,verified]=measure(best,1);
+        return verified>=2&&score>measure(end,1).first?best:end;
+    }
+    std::pair<double,double> fit_local_marker(double end,bool initial) const {
         double best=end,quality=local_marker_quality(end,false);
         const auto radius=(initial?.7:.48)*clock_period;
         for(int i=-4;i<=4;++i) {
@@ -2310,21 +2342,46 @@ struct Receiver::Impl {
             const auto candidate=local_marker_quality(time,false);
             if(candidate>quality){quality=candidate;best=time;}
         }
+        return {best,quality};
+    }
+    struct LocalMarkerHoldouts {
         PilotChannel edge;
-        unsigned verified=0,held_support=0;
+        unsigned verified=0,support=0;
+        bool present() const {return verified==sync_symbols/2/capacity_pilot_symbols;}
+    };
+    LocalMarkerHoldouts check_local_marker(double boundary,bool initial) const {
+        // Verify the portion excluded from the timing fit. Separate short
+        // pieces keep a localized fade from cancelling the whole marker.
+        LocalMarkerHoldouts result;
+        for(std::size_t start=sync_symbols/2;start<sync_symbols;start+=capacity_pilot_symbols) {
+            const auto first=boundary-(sync_symbols-1-start)*clock_period;
+            const auto scored=local_channel(first,[&](auto k){return marker_point(start+k);});
+            result.verified+=scored.usable();
+            result.support+=initial&&scored.quality>.45&&std::norm(scored.gain)>1e-12;
+            result.edge=scored;
+        }
+        return result;
+    }
+    std::optional<double> propose_local_frame_reanchor(double end,double aperture) const {
+        const auto step=.25*clock_period;
+        const auto steps=static_cast<int>(std::floor(aperture/step));
+        double best=end,quality=.6;
+        for(int offset=-steps;offset<=steps;++offset) {
+            if(coherent_stop.stop_requested())return {};
+            const auto candidate=end+offset*step;
+            const auto score=local_marker_quality(candidate,false);
+            if(score>quality){quality=score;best=candidate;}
+        }
+        if(best!=end&&check_local_marker(best,false).present())return best;
+        return {};
+    }
+    void accept_local_marker(double end,bool initial,std::optional<double> reanchor) {
+        auto [best,quality]=reanchor?std::pair{*reanchor,local_marker_quality(*reanchor,false)}:
+            fit_local_marker(end,initial);
         constexpr auto count=capacity_pilot_symbols;
         constexpr auto first_held=sync_symbols/2;
-        constexpr unsigned required_verified=(sync_symbols-first_held)/count;
-        // Verify only on the portion of the marker excluded from timing.
-        // Separate short pieces keep a localized fade from cancelling it.
-        for(std::size_t start=first_held;start+count<=sync_symbols;start+=count) {
-            const auto first=best-(sync_symbols-1-start)*clock_period;
-            const auto scored=local_channel(first,[&](auto k){return marker_point(start+k);});
-            if(scored.usable())++verified;
-            held_support+=initial&&scored.quality>.45&&std::norm(scored.gain)>1e-12;
-            edge=scored;
-        }
-        if(interval_index==0&&verified<required_verified&&
+        auto held=check_local_marker(best,initial);
+        if(interval_index==0&&!held.present()&&
            config.channel==Channel::ssb&&config.symbol_rate==175.&&config.constellation==4) {
             // A scalar fit can fail under resolvable adjacent-symbol leakage.
             // Check the clock-addressed opening and the first nonce-bound
@@ -2334,17 +2391,40 @@ struct Receiver::Impl {
                 const auto first=best-(sync_symbols-1-start)*clock_period;
                 if(marker_prediction_quality(first,start)>.55)++predicted;
             }
-            verified=std::max(verified,predicted);
+            held.verified=std::max(held.verified,predicted);
         }
-        const bool present=quality>.6 && verified>=required_verified;
+        bool present=quality>.6&&held.present();
         if(!present&&initial) {
-            provisional_nonce_pilots=provisional_opening_evidence(best,quality,held_support);
-            if(!provisional_nonce_pilots)return;
+            if(!detail::uses_narrow_acoustic_tracking(config)&&
+               !detail::uses_fast_radio_qam_tracking(config))return;
+            provisional_nonce_pilots=provisional_opening_evidence(best,quality,held.support);
+            const auto refined=refine_local_opening_time(best);
+            if(refined!=best) {
+                const auto refined_held=check_local_marker(refined,true);
+                // A preamble fit can rescue the sampling phase of a marker
+                // that failed both held words. Apply the ordinary marker
+                // checks at that phase before starting to decode the nonce.
+                present=!provisional_nonce_pilots&&refined_held.present()&&
+                    local_marker_quality(refined,false)>.6;
+                if(!present&&!provisional_nonce_pilots&&config.extended_single_carrier_nonce&&
+                   detail::supports_extended_radio_nonce(config)) {
+                    // The original prefix proposed this ordinal. A disjoint
+                    // preamble fit now supplies the sampling phase, where
+                    // the marker tail and upcoming pilots must corroborate it.
+                    provisional_nonce_pilots=provisional_opening_evidence(refined,quality,refined_held.support);
+                }
+                if(present||provisional_nonce_pilots) {
+                    best=refined;
+                    held=refined_held;
+                }
+            }
+            if(!present&&!provisional_nonce_pilots)return;
         }
         if(present||provisional_nonce_pilots) {
-            if(!initial)clock_period=std::clamp(clock_period+.03*(best-end)/interval_symbols(config,interval_index),
+            // A discrete change in PCM time is independent of the sample rate.
+            if(!initial&&!reanchor)clock_period=std::clamp(clock_period+.03*(best-end)/interval_symbols(config,interval_index),
                 sps*.9997,sps*1.0003);
-            previous_channel=edge;
+            previous_channel=held.edge;
         } else previous_channel={};
         marker_present=capacity_interval_present=present;
         marker_good=present;
@@ -2355,6 +2435,27 @@ struct Receiver::Impl {
         position=sync_symbols;
         soft.fill(0);
     }
+    template<class Known>
+    double fit_nonce_pilot_timing(double first,Known known) const {
+        // The even symbols choose the phase. The odd symbols are held
+        // for the existing pilot qualification at that phase.
+        auto best=0.,best_score=0.;
+        for(int step=-6;step<=6;++step) {
+            const auto offset=step*.1*clock_period;
+            Complex cross{};
+            double observed=0.,reference=0.;
+            for(std::size_t k=2;k<capacity_pilot_symbols-2;k+=2) {
+                const auto value=at(first+k*clock_period+offset);
+                const auto expected=known(k);
+                cross+=value*std::conj(expected);
+                observed+=std::norm(value);
+                reference+=std::norm(expected);
+            }
+            const auto score=std::norm(cross)/(observed*reference+1.e-30);
+            if(score>best_score){best=offset;best_score=score;}
+        }
+        return best;
+    }
     bool complete_local_group(std::size_t start,std::size_t available) {
         constexpr auto count=capacity_pilot_symbols;
         const auto first=next_time-(count-1)*clock_period;
@@ -2363,6 +2464,16 @@ struct Receiver::Impl {
         // time between pilot centers can span more than half a carrier turn.
         const auto phase_slope=detail::uses_slowest_compact_qam(config)?frequency:0.;
         auto current=local_channel(first,known_pilot,false,phase_slope);
+        double adjustment=0.;
+        if(provisional_nonce_pilots&&!current.usable()&&config.extended_single_carrier_nonce&&
+           detail::supports_extended_radio_nonce(config)) {
+            const auto offset=fit_nonce_pilot_timing(first,known_pilot);
+            const auto qualified=local_channel(first+offset,known_pilot);
+            if(qualified.usable()) {
+                current=qualified;
+                adjustment=offset;
+            }
+        }
         // Verify the next known pilot before it can influence timing. This
         // forward evidence and the nonce credential must both agree before
         // a tentative clock is reported as an acquired signal.
@@ -2371,14 +2482,16 @@ struct Receiver::Impl {
             return false;
         }
         const bool acquiring_nonce=!transfer_waveform;
-        double adjustment=0.,quality=current.quality;
-        for(const auto step:{-.28,-.14,.14,.28}) {
-            if(!acquiring_nonce&&std::abs(step)>.14)continue;
-            const auto trial=local_channel(first+step*clock_period,known_pilot,false,phase_slope);
-            if(trial.quality<=quality)continue;
-            quality=trial.quality;
-            adjustment=step*clock_period;
-            if(acquiring_nonce)current=trial;
+        if(adjustment==0.) {
+            auto quality=current.quality;
+            for(const auto step:{-.28,-.14,.14,.28}) {
+                if(!acquiring_nonce&&std::abs(step)>.14)continue;
+                const auto trial=local_channel(first+step*clock_period,known_pilot,false,phase_slope);
+                if(trial.quality<=quality)continue;
+                quality=trial.quality;
+                adjustment=step*clock_period;
+                if(acquiring_nonce)current=trial;
+            }
         }
         if(current.usable()) {
             if(!provisional_nonce_pilots)observe_present_group(available+count);
@@ -3158,7 +3271,24 @@ struct Receiver::Impl {
                 std::optional<double> reanchor;
                 const bool dense_cable=detail::uses_dense_cable_qam(config);
                 const bool dense_ssb=config.channel==Channel::ssb&&config.constellation>=16;
-                if((dense_ssb||dense_cable)&&!local_tracking&&!wire_feedback&&transfer_waveform&&
+                if(local_tracking&&detail::uses_fast_radio_qam_tracking(config)&&
+                   transfer_waveform&&data_anchor_initialized) {
+                    // Only the current addressed frame may correct a PCM
+                    // time step. Observe both sides of its existing boundary
+                    // before qualifying a new phase against held symbols.
+                    const auto distance=schedule.interval_symbols(interval_index);
+                    const auto aperture=std::min(.5*distance*clock_period,.045*processing_rate);
+                    if(!frame_reanchor_ready) {
+                        const auto [fitted,quality]=fit_local_marker(end,false);
+                        if(quality<=.6||!check_local_marker(fitted,false).present())
+                            frame_reanchor_ready=end+aperture+equalizer_lookahead();
+                    }
+                    if(frame_reanchor_ready) {
+                        if(static_cast<double>(sample)<=*frame_reanchor_ready)break;
+                        frame_reanchor_ready.reset();
+                        reanchor=propose_local_frame_reanchor(end,aperture);
+                    }
+                } else if((dense_ssb||dense_cable)&&!local_tracking&&!wire_feedback&&transfer_waveform&&
                    data_anchor_initialized) {
                     // Hold just this marker until its bounded late aperture
                     // is observable. The filtered ring already retains the

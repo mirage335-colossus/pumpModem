@@ -503,6 +503,7 @@ Profile fast_radio_tracked_profile(double baud,Channel channel=Channel::ssb) {
     p.marker_spacing_intervals=1;
     p.symbol_rate=baud;
     p.pilot_spacing_symbols=baud==900.?23:baud==750.?16:32;
+    p.extended_single_carrier_nonce=detail::supports_extended_radio_nonce(p);
     return p;
 }
 
@@ -2361,8 +2362,8 @@ SnrPreset resolve_generous_snr_preset(const SnrPreset& tested,double declared_sn
     // Apply this after choosing the waveform and any Short-to-Bulk reuse.
     auto& p=preset.profile;
     p.generous_preamble=true;
-    p.extended_single_carrier_nonce=false;
-    if(detail::supports_extended_single_carrier_nonce(p)) {
+    p.extended_single_carrier_nonce=detail::supports_extended_radio_nonce(p);
+    if(!p.extended_single_carrier_nonce&&detail::supports_extended_single_carrier_nonce(p)) {
         // Coherent Gray QPSK averaged over Rayleigh fading. Charge the
         // standard 60-byte word with the union bound of eight bit errors
         // per byte, and two parity bytes per error.
