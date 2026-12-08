@@ -4468,6 +4468,37 @@ The compact receipts support the timing comparison and can be retired
 when replaced by a comparable run. The scratch driver and binaries
 were removed after recording the results.
 
+### Suite estimate responsiveness
+
+On a Linux host with a Ryzen 5 PRO 5650U, a short text draft and the default
+**Speakers / mic · short** settings reproduced a pause in **Sim / live**.
+The probe used `Application::navigate` and the actual suite button control
+presentation in Simulation mode. Opening the tab took 1.64–2.00 seconds on
+`0b0c6279`. Changing the simulated noise to Off took 1.61–1.98 seconds
+including the updated button label. Switching to Audio cable took 2.66–2.97
+seconds including that label.
+
+With airtime estimates on a background task, the same callbacks took
+0.03 ms, 0.19 ms and 84 ms respectively. The estimate labels matched the
+baseline and arrived after 1.6–2.6 seconds. While waiting for them, the
+longest sample of the application tick and label read took 4.5 ms.
+The rebuilt `test_gui_fast --suite-controls`, `--parallel-suite` and
+`test_fltk_adapter --fast-mode` passed. They cover source changes,
+superseded estimates, controller close, running suites and visible labels
+across Simulation, Live loopback and Live audio. The FLTK check used
+Xvfb. These timings cover GUI responsiveness on the measured draft,
+with physical audio latency outside the measurement.
+
+The changed GUI controller compiled for Wasm. The full Wasm build stopped
+at an existing `std::min` type mismatch in the parallel FSK receiver.
+The inherited-pipe web worker and preview tests also encountered an existing
+button-label mismatch. The same assertions failed with the baseline Fast
+controller linked into the worker. A paired 48 kHz live fixture stopped at
+its default-profile assertion (`NaN !== 22`) before capturing samples on
+either build. The broader web run was interrupted after the paired fixture
+identified that failure. The host preview, renderer and preview client
+checks passed separately.
+
 ## Audio cable Generous 60 dB
 
 Audio cable now offers **Auto: Generous -00%bw 60dB SNR 17.45kHz bw**.

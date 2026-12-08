@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <stop_token>
 namespace datapump::gui::fast_ui {
 // Owns fast settings, key loading, file selections and the independent session.
 // The mode host supplies exclusive audio acquisition; no toolkit enters here.
@@ -45,7 +46,8 @@ private:
     explicit Controller(const Impl& draft);
     void advance_suite();
     void advance_simulation_suite();
-    void calculate_suite_estimates() const;
+    void calculate_suite_estimates(std::stop_token);
+    void poll_suite_estimates();
     std::unique_ptr<Impl> impl_;
 };
 }

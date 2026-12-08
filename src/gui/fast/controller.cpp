@@ -377,8 +377,12 @@ struct Controller::Impl {
     std::string estimate_key;
     std::optional<fast::TransmitEstimate> source_estimate;
     struct SuiteWaveform {fast::Profile profile;fast::SimulationSettings effects;};
-    std::map<C,std::vector<SuiteWaveform>> suite_waveforms;
-    std::map<C,std::string> suite_estimates;
+    using SuiteWaveforms=std::map<C,std::vector<SuiteWaveform>>;
+    using SuiteEstimates=std::map<C,std::string>;
+    SuiteWaveforms suite_waveforms;
+    SuiteEstimates suite_estimates;
+    std::uint64_t suite_estimate_generation=0;
+    bool suite_estimate_requested=false;
     std::function<bool()> acquire_audio;
     struct PendingLoopback {
         fast::Settings settings;
@@ -395,8 +399,15 @@ struct Controller::Impl {
         std::chrono::steady_clock::time_point completed_at;
     };
     std::optional<PendingLoopback> pending_loopback;
-    // The mutex outlives both worker Tasks that publish into these slots.
+    // The mutex and result slots outlive the tasks that publish into them.
     execution::Mutex mutex;
+    struct SuiteEstimateResult {
+        std::uint64_t generation;
+        SuiteWaveforms waveforms;
+        SuiteEstimates estimates;
+    };
+    std::optional<SuiteEstimateResult> suite_estimate_result;
+    execution::Task suite_estimate_worker;
     std::optional<LoopbackPreflightResult> loopback_result;
     execution::Task loopback_worker;
     bool loopback_preflighting=false,loopback_deadline_expired=false;
@@ -520,7 +531,8 @@ struct Controller::Impl {
          simulation_validation_error(draft.simulation_validation_error),declarations(draft.declarations),
          profile_audio(draft.profile_audio),selecting_suite_case(true),expected_budget(draft.expected_budget),
          selected_channel(draft.selected_channel),manual_ofdm_profile(draft.manual_ofdm_profile),
-         manual_waveform(draft.manual_waveform),developer_mode(draft.developer_mode),shellcode_mode(draft.shellcode_mode),
+         manual_waveform(draft.manual_waveform),file_size(draft.file_size),
+         developer_mode(draft.developer_mode),shellcode_mode(draft.shellcode_mode),
          simulation_only(draft.simulation_only),suite_preview(true) {
         for(auto field:suite_draft_fields)f(field)=draft.f(field);
         for(auto field:waveform_fields)f(field)=draft.f(field);
@@ -1456,17 +1468,23 @@ struct Controller::Impl {
         if(ownership_changed||receiver_ready())settings_changed();
         else invalidate_estimates();
     }
+    void invalidate_suite_estimates() {
+        ++suite_estimate_generation;
+        suite_estimate_requested=false;
+        suite_estimates.clear();
+    }
     void invalidate_source_estimates() {
         estimate_key.clear();
-        if(!suite)suite_estimates.clear();
+        if(!suite)invalidate_suite_estimates();
     }
     void invalidate_suite_waveforms() {
         if(suite)return;
         suite_waveforms.clear();
-        suite_estimates.clear();
+        invalidate_suite_estimates();
+        suite_estimate_worker.request_stop();
     }
     void invalidate_estimates() {
-        invalidate_source_estimates();
+        estimate_key.clear();
         invalidate_suite_waveforms();
     }
     void settings_changed() {
@@ -1715,6 +1733,8 @@ struct Controller::Impl {
     }
     void begin_suite(C command) {
         revoke_clock_sync();
+        suite_estimate_requested=false;
+        suite_estimate_worker.request_stop();
         auto& run=suite.emplace(command,suite_plan(command));
         if(!live_audio_mode())run.simulations.emplace();
         run.settings=settings;
@@ -2344,7 +2364,7 @@ Controller::Controller(std::function<bool()> acquire,bool simulation_only,std::o
         clock_control?std::move(*clock_control):system_clock_control())) {}
 Controller::Controller(const Impl& draft):impl_(std::make_unique<Impl>(draft)) {}
 Controller::~Controller() {close();}
-void Controller::calculate_suite_estimates() const {
+void Controller::calculate_suite_estimates(std::stop_token stop) {
     auto& p=*impl_;
     const auto security=p.f(F::fast_encryption).selected;
     const bool is_text=p.f(F::fast_source).selected=="text";
@@ -2358,7 +2378,7 @@ void Controller::calculate_suite_estimates() const {
     fast::SourceDescription source{};
     try {
         if(is_text) {
-            const auto input=fast::prepare_xz_text(text,p.settings.quota_bytes);
+            const auto input=fast::prepare_xz_text(text,p.settings.quota_bytes,stop);
             encoded_size=input.encoded.size();source=input.source_description();
         } else {
             encoded_size=p.attachment_encoded_upper_bound();source={*p.file_size,true};
@@ -2370,6 +2390,7 @@ void Controller::calculate_suite_estimates() const {
     const bool public_attachment_text=is_text&&security=="amateur_zeros"&&source.attachment;
     const bool encrypted=security=="private",signed_mode=security=="amateur_auth";
     for(auto scope:suite_scopes) {
+        if(stop.stop_requested())return;
         auto [found,inserted]=p.suite_waveforms.try_emplace(scope);
         auto& waveforms=found->second;
         if(inserted) {
@@ -2379,6 +2400,8 @@ void Controller::calculate_suite_estimates() const {
             auto plan=candidate.suite_plan(scope);
             const auto choose=[&](F field,const std::string& id){draft.select(field,id);};
             while(const auto test=candidate.next_suite_case(scope,plan,choose)) {
+                execution::checkpoint();
+                if(stop.stop_requested())return;
                 if(candidate.configure_suite_case(scope,*test,choose).empty())
                     waveforms.push_back({candidate.settings.profile,candidate.simulation_settings});
             }
@@ -2386,6 +2409,8 @@ void Controller::calculate_suite_estimates() const {
         double seconds=0.;
         bool estimate_failed=false;
         for(const auto& [profile,effects]:waveforms) {
+            execution::checkpoint();
+            if(stop.stop_requested())return;
             if(public_attachment_text&&(!p.shellcode_mode||!fast::public_audio_transfer_profile(profile.channel)))continue;
             try {
                 const auto estimate=is_text?
@@ -2405,6 +2430,51 @@ void Controller::calculate_suite_estimates() const {
         }
         p.suite_estimates[scope]=estimate_failed?"time unavailable":seconds>0.?
             std::string(is_text?"≈ ":"≤ ")+suite_duration(seconds)+" audio":"no runnable cases";
+    }
+}
+void Controller::poll_suite_estimates() {
+    auto& p=*impl_;
+    if(p.suite_estimate_worker.joinable()) {
+        std::optional<Impl::SuiteEstimateResult> result;
+        {std::lock_guard lock(p.mutex);result.swap(p.suite_estimate_result);}
+        if(!result)return;
+        const bool cancelled=p.suite_estimate_worker.get_stop_token().stop_requested();
+        p.suite_estimate_worker.join();
+        if(!cancelled) {
+            // Source edits leave the admitted waveforms reusable, but only
+            // the current source may supply the estimates shown by the GUI.
+            if(!result->waveforms.empty())p.suite_waveforms=std::move(result->waveforms);
+            if(result->generation==p.suite_estimate_generation) {
+                p.suite_estimates=std::move(result->estimates);
+                for(auto scope:suite_scopes)p.suite_estimates.try_emplace(scope,"time unavailable");
+                ++p.revision;
+            }
+        }
+    }
+    if(!std::exchange(p.suite_estimate_requested,false)||p.closing||p.suite||
+       !p.suite_estimates.empty()||!p.source_ready())return;
+
+    try {
+        auto draft=std::unique_ptr<Controller>(new Controller(p));
+        draft->impl_->suite_waveforms=p.suite_waveforms;
+        const auto generation=p.suite_estimate_generation;
+        p.suite_estimate_worker=execution::Task([&p,generation,draft=std::move(draft)](std::stop_token stop) mutable {
+            Impl::SuiteEstimateResult result{generation,{},{}};
+            try {
+                if(!stop.stop_requested())draft->calculate_suite_estimates(stop);
+                result.waveforms=std::move(draft->impl_->suite_waveforms);
+                result.estimates=std::move(draft->impl_->suite_estimates);
+            } catch(const std::exception&) {
+                // A failed estimate must leave the suite and the current
+                // modem draft usable. The polling owner supplies the label.
+            }
+            draft.reset();
+            std::lock_guard lock(p.mutex);
+            p.suite_estimate_result.emplace(std::move(result));
+        });
+    } catch(const std::exception&) {
+        for(auto scope:suite_scopes)p.suite_estimates[scope]="time unavailable";
+        ++p.revision;
     }
 }
 void Controller::advance_suite() {
@@ -2663,6 +2733,7 @@ void Controller::poll() {
         }
     }
     advance_suite();
+    poll_suite_estimates();
     if(p.selected&&std::chrono::steady_clock::now()>=p.retry_after&&p.enabled(C::fast_listen)) {
         activate(C::fast_listen);
     }
@@ -2742,6 +2813,7 @@ void Controller::close() {
     p.discard_pending_start();
     p.worker.request_stop();
     p.loopback_worker.request_stop();
+    p.suite_estimate_worker.request_stop();
     p.session.close();
     p.pending_generated.reset();
     p.pending.clear();
@@ -2750,7 +2822,8 @@ void Controller::close() {
 }
 bool Controller::ready_to_close() const {
     const auto& p=*impl_;
-    return p.closing&&!p.key_loading&&!p.loopback_preflighting&&!p.clock_worker.joinable()&&p.session.ready_to_close()&&
+    return p.closing&&!p.key_loading&&!p.loopback_preflighting&&!p.clock_worker.joinable()&&
+        !p.suite_estimate_worker.joinable()&&p.session.ready_to_close()&&
         (!p.suite||!p.suite->simulations||p.suite->simulations->ready_to_close());
 }
 bool Controller::active() const {
@@ -3171,9 +3244,11 @@ std::string Controller::command_label(C command,bool include_suite_estimate) con
         label+=" · ";
         if(p.f(p.f(F::fast_source).selected=="text"?F::fast_text:F::fast_file).text.empty())return label+"select source";
         if(!p.source_ready())return label+"time unavailable";
-        if(p.suite_estimates.empty()&&!p.suite)calculate_suite_estimates();
         const auto estimate=p.suite_estimates.find(command);
-        return label+(estimate==p.suite_estimates.end()?"time unavailable":estimate->second);
+        if(estimate!=p.suite_estimates.end())return label+estimate->second;
+        if(p.suite||p.closing)return label+"time unavailable";
+        p.suite_estimate_requested=true;
+        return label+"Estimating…";
     }
     if(command==C::fast_transmit) {
         if(impl_->f(F::fast_simulation).selected=="loopback")return "Run loopback test";

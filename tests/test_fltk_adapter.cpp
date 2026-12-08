@@ -925,8 +925,24 @@ void fast_mode_visibility() {
         require(suite_log&&suite_log->visible_r()&&suite_log->active_r(),
             "Fast Sim / live did not expose the editable suite log");
         for(const auto mode:{"simulation","loopback","live"}) {
+            const bool mode_changed=app.application.field(ui::Field::fast_simulation).selected!=mode;
             app.application.select(ui::Field::fast_simulation,mode);
-            refresh();
+            if(mode_changed)
+                require(app.application.command_label(ui::Command::fast_suite_spreads).ends_with(" · Estimating…"),
+                    "Fast Sim / live did not return an immediate pending suite estimate");
+            const auto estimates_ready=[&] {
+                for(const auto command:{ui::Command::fast_suite_spreads,ui::Command::fast_suite_expected,
+                                        ui::Command::fast_suite_channels}) {
+                    const auto label=app.application.command_label(command);
+                    if(label.find(" · ≈ ")==std::string::npos||!label.ends_with(" audio"))return false;
+                    const auto* action=find_button(*window,label);
+                    if(!action||!action->visible_r())return false;
+                }
+                return true;
+            };
+            const auto deadline=Clock::now()+std::chrono::seconds(10);
+            while(!estimates_ready()&&Clock::now()<deadline)Fl::wait(.01);
+            require(estimates_ready(),"Fast Sim / live did not finish its asynchronous suite estimates");
             for(const auto command:{ui::Command::fast_suite_spreads,ui::Command::fast_suite_expected,
                                     ui::Command::fast_suite_channels}) {
                 const auto label=app.application.command_label(command);
