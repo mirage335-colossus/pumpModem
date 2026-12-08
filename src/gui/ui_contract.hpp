@@ -44,7 +44,8 @@ enum class Field {
     matrix_status, matrix_results, matrix_processing,
     search_arithmetic, doppler, fhss_list, fhss_list_status, receiver_strategy, receiver_cpu_budget,
     symbol_burst, symbol_burst_random, calendar_epoch, calendar_ordinal, live_noise_dbfs_hz,
-    wrong_key_admission, minimum_carrier_spacing, data_cadence, calendar_timing, audio_sample_rate, count
+    wrong_key_admission, minimum_carrier_spacing, data_cadence, calendar_timing, audio_sample_rate,
+    matrix_decision, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -69,7 +70,7 @@ enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,
     pattern_evidence, payload_alphabet, reference_alphabet, fast_waveform, fast_waterfall, fast_constellation, fast_qr,
     legacy_waterfall, matrix_scope, matrix_search_observation, matrix_waterfall, matrix_tx_preview, waterfall_detail, waterfall_helper_detail,
-    cpu_utilization, ram_usage, gpu_utilization, vram_usage
+    cpu_utilization, ram_usage, gpu_utilization, vram_usage, matrix_detector_phase
 };
 enum class ScreenScope { regular, fast, matrix, legacy, shared };
 enum class Kind { label, action, toggle, choice, text, list, bitmap };

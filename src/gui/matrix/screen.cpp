@@ -20,13 +20,6 @@ Control matrix_page(Kind kind, Field field, Command command, Page page,
                     unsigned row, const char* label, const char* help = "") {
     return control(kind, field, command, Bitmap::none, page, row, label, help);
 }
-Control scope_control(Page page,unsigned row) {
-    auto result=control(Kind::bitmap,Field::count,Command::none,Bitmap::matrix_scope,page,row,
-                        "Observed IQ trace",
-                        "Full-width I/Q samples captured by the receiver for the selected history receipt.");
-    result.unslotted_height=128;
-    return result;
-}
 Control search_observation_control(Page page,unsigned row) {
     auto result=control(Kind::bitmap,Field::count,Command::none,Bitmap::matrix_search_observation,page,row,
                         "Raw acquisition aperture",
@@ -47,14 +40,60 @@ Control radio_readout(Page page,unsigned row) {
     value.unslotted_height=184;
     return value;
 }
+Control console_control(Kind kind,Field field,Command command,unsigned row,const char* label,
+                        unsigned stretch=1,const char* help="") {
+    auto value=matrix_page(kind,field,command,Page::console,row,label,help);
+    value.stretch=stretch;
+    return value;
 }
-bool owns(Field field) { return field >= Field::matrix_source && field <= Field::matrix_processing; }
+Control console_plot(Bitmap bitmap,Slot slot,const char* label,const char* help) {
+    auto value=control(Kind::bitmap,Field::count,Command::none,bitmap,Page::console,3,label,help);
+    value.slot=slot;
+    return value;
+}
+Control console_readout(Field field,Slot slot,const char* label) {
+    auto value=readout(field,label,Page::console,3);
+    value.slot=slot;
+    value.scrollable=true;
+    return value;
+}
+}
+bool owns(Field field) {
+    return (field>=Field::matrix_source&&field<=Field::matrix_processing)||field==Field::matrix_decision;
+}
 bool owns(Command command) {
     return command >= Command::matrix_start && command <= Command::matrix_next;
 }
 
 const std::vector<Control>& screen() {
     static const std::vector<Control> controls{
+        console_control(Kind::choice,Field::matrix_source,Command::none,0,"Operation",2,
+                        "Receive from the configured audio device or run the configured simulation."),
+        console_control(Kind::text,Field::matrix_payload,Command::none,0,"Ten-bit word",1,
+                        "Live transmit word, from 0 through 1023."),
+        console_control(Kind::action,Field::count,Command::matrix_start,0,"Start",2),
+        console_control(Kind::action,Field::count,Command::matrix_transmit,0,"Transmit word",2),
+        console_control(Kind::action,Field::count,Command::matrix_cancel,0,"Cancel",1),
+        console_control(Kind::choice,Field::matrix_view,Command::none,1,"Waterfall plane",5),
+        console_control(Kind::choice,Field::matrix_track,Command::none,1,"Track",5),
+        console_control(Kind::choice,Field::matrix_phase,Command::none,1,"Phase reference",4),
+        console_control(Kind::choice,Field::matrix_history,Command::none,1,"History row",4),
+        console_control(Kind::action,Field::count,Command::matrix_follow,1,"Follow",2),
+        console_control(Kind::action,Field::count,Command::matrix_previous,1,"Previous row",3),
+        console_control(Kind::action,Field::count,Command::matrix_next,1,"Next row",3),
+        console_control(Kind::choice,Field::matrix_playback,Command::none,2,"Replay speed",2),
+        console_control(Kind::action,Field::count,Command::matrix_play,2,"Play"),
+        console_control(Kind::action,Field::count,Command::matrix_pause,2,"Pause"),
+        console_control(Kind::action,Field::count,Command::matrix_replay,2,"Replay"),
+        console_control(Kind::label,Field::matrix_status,Command::none,2,"",10),
+        console_plot(Bitmap::matrix_scope,Slot::matrix_scope,"Observed IQ trace",
+                     "Full-width I/Q samples captured by the receiver for the selected history receipt."),
+        console_plot(Bitmap::matrix_waterfall,Slot::matrix_waterfall,"Detector waterfall",
+                     "Received FFT or detector evidence. The display does not narrow receiver hypotheses."),
+        console_readout(Field::matrix_decision,Slot::matrix_decision,"Receiver decision"),
+        console_plot(Bitmap::matrix_detector_phase,Slot::matrix_phase,"Phase by tone",
+                     "Raw or corrected detector phase for the selected receipt and track."),
+        console_readout(Field::matrix_results,Slot::matrix_results,"Received words and closure"),
         matrix_page(Kind::choice, Field::matrix_source, Command::none, Page::matrix_setup, 0,
                     "Operation", "Live uses the configured audio device. Simulation renders a continuous noisy receiver input."),
         matrix_page(Kind::choice, Field::matrix_profile, Command::none, Page::matrix_setup, 0,
@@ -125,73 +164,37 @@ const std::vector<Control>& screen() {
                     "Receiver-side wider per-tone energy aperture in 6.25 Hz bins; independent of injected Doppler width."),
         matrix_page(Kind::text, Field::matrix_delay, Command::none, Page::matrix_simulation, 3,
                     "Excess delay (ms)"),
-        matrix_page(Kind::action, Field::count, Command::matrix_start, Page::matrix_setup, 5, "Start receiving"),
-        matrix_page(Kind::action, Field::count, Command::matrix_transmit, Page::matrix_setup, 5, "Transmit word"),
-        matrix_page(Kind::action, Field::count, Command::matrix_cancel, Page::matrix_setup, 5, "Cancel"),
-        matrix_page(Kind::choice, Field::matrix_view, Command::none, Page::matrix_setup, 6,
-                    "Waterfall plane"),
-        matrix_page(Kind::choice, Field::matrix_track, Command::none, Page::matrix_setup, 6,
-                    "Track"),
-        matrix_page(Kind::choice, Field::matrix_phase, Command::none, Page::matrix_setup, 6,
-                    "Phase reference"),
-        scope_control(Page::matrix_setup,7),
-        control(Kind::bitmap, Field::count, Command::none, Bitmap::matrix_waterfall,
-                Page::matrix_setup, 8, "Matrix waterfall",
-                "Received FFT or detector evidence. The display does not narrow receiver hypotheses."),
-        search_observation_control(Page::matrix_setup,9),
-        matrix_page(Kind::choice, Field::matrix_history, Command::none, Page::matrix_setup, 10,
-                    "History row"),
-        matrix_page(Kind::action, Field::count, Command::matrix_follow, Page::matrix_setup, 10, "Follow"),
-        matrix_page(Kind::action, Field::count, Command::matrix_previous, Page::matrix_setup, 10, "Previous row"),
-        matrix_page(Kind::action, Field::count, Command::matrix_next, Page::matrix_setup, 10, "Next row"),
-        readout(Field::matrix_results, "Received words and closure", Page::matrix_setup, 11),
-        matrix_page(Kind::label, Field::matrix_status, Command::none, Page::matrix_setup, 12, ""),
-        matrix_page(Kind::choice,Field::matrix_helper_live_assist,Command::none,Page::matrix_setup,13,
+        matrix_page(Kind::choice,Field::matrix_helper_live_assist,Command::none,Page::matrix_setup,5,
                     "Live receiver Helper assistance",
                     "Off by default. On adds a measured Helper carrier hypothesis to live receive processing; it does not supply timing, ordinal, payload, or authentication. Requires HF guarded pool and zero nominal shift."),
+        matrix_page(Kind::label,Field::matrix_status,Command::none,Page::matrix_setup,6,""),
         readout(Field::matrix_processing, "Receiver processing", Page::matrix_processing, 0),
-        {.kind=Kind::bitmap,.bitmap=Bitmap::cpu_utilization,.page=Page::matrix_processing,.row=1,
+        {.kind=Kind::bitmap,.bitmap=Bitmap::cpu_utilization,.page=Page::matrix_processing,.row=3,
             .label="Current CPU utilization",.stretch=5,.scope=ScreenScope::matrix,.unslotted_height=86},
-        {.kind=Kind::bitmap,.bitmap=Bitmap::ram_usage,.page=Page::matrix_processing,.row=1,
+        {.kind=Kind::bitmap,.bitmap=Bitmap::ram_usage,.page=Page::matrix_processing,.row=3,
             .label="Current RAM usage",.stretch=3,.scope=ScreenScope::matrix,.unslotted_height=86},
-        {.kind=Kind::bitmap,.bitmap=Bitmap::gpu_utilization,.page=Page::matrix_processing,.row=1,
+        {.kind=Kind::bitmap,.bitmap=Bitmap::gpu_utilization,.page=Page::matrix_processing,.row=3,
             .label="Current GPU utilization",.stretch=4,.scope=ScreenScope::matrix,.unslotted_height=86},
-        {.kind=Kind::bitmap,.bitmap=Bitmap::vram_usage,.page=Page::matrix_processing,.row=1,
+        {.kind=Kind::bitmap,.bitmap=Bitmap::vram_usage,.page=Page::matrix_processing,.row=3,
             .label="Current VRAM usage",.stretch=4,.scope=ScreenScope::matrix,.unslotted_height=86},
-        matrix_page(Kind::action, Field::count, Command::matrix_start, Page::matrix_simulation, 4, "Run simulation"),
-        matrix_page(Kind::action, Field::count, Command::matrix_play, Page::matrix_simulation, 4, "Play"),
-        matrix_page(Kind::action, Field::count, Command::matrix_pause, Page::matrix_simulation, 4, "Pause"),
-        matrix_page(Kind::action, Field::count, Command::matrix_replay, Page::matrix_simulation, 4, "Replay"),
-        matrix_page(Kind::action, Field::count, Command::matrix_cancel, Page::matrix_simulation, 4, "Cancel"),
-        matrix_page(Kind::choice, Field::matrix_playback, Command::none, Page::matrix_simulation, 5,
-                    "Replay speed"),
-        matrix_page(Kind::choice, Field::matrix_view, Command::none, Page::matrix_simulation, 5, "Waterfall plane"),
-        matrix_page(Kind::choice, Field::matrix_track, Command::none, Page::matrix_simulation, 5, "Track"),
-        matrix_page(Kind::choice, Field::matrix_phase, Command::none, Page::matrix_simulation, 6, "Phase reference"),
-        matrix_page(Kind::choice, Field::matrix_history, Command::none, Page::matrix_simulation, 6, "History row"),
-        matrix_page(Kind::action, Field::count, Command::matrix_follow, Page::matrix_simulation, 6, "Follow"),
-        scope_control(Page::matrix_simulation,7),
-        control(Kind::bitmap, Field::count, Command::none, Bitmap::matrix_waterfall,
-                Page::matrix_simulation, 8, "Matrix simulation",
-                "The replay displays detector observations published by the Matrix receiver."),
-        search_observation_control(Page::matrix_simulation,9),
-        matrix_page(Kind::action,Field::count,Command::matrix_preview,Page::matrix_simulation,12,
+        search_observation_control(Page::matrix_processing,5),
+        matrix_page(Kind::action,Field::count,Command::matrix_preview,Page::matrix_simulation,8,
                     "Generate emitted TX waterfall preview",
                     "Renders expected transmitter composite with its stated AWGN reference. This is not a receiver receipt and contains no propagation channel effects."),
-        control(Kind::bitmap,Field::count,Command::none,Bitmap::matrix_tx_preview,
-                Page::matrix_simulation,13,"Expected emitted composite · TX preview only",
-                "A source-side preview with explicit noise reference; it is separate from modeled receiver observations and never enters message history."),
-        readout(Field::matrix_results, "Received words and closure", Page::matrix_simulation, 10),
-        matrix_page(Kind::label, Field::matrix_status, Command::none, Page::matrix_simulation, 11, ""),
-        matrix_page(Kind::choice,Field::matrix_helper_tx,Command::none,Page::matrix_simulation,12,
+        {.kind=Kind::bitmap,.bitmap=Bitmap::matrix_tx_preview,.page=Page::matrix_simulation,.row=9,
+         .label="Expected emitted composite · TX preview only",.slot=Slot::matrix_tx_preview,
+         .help="A source-side preview with explicit noise reference; it never enters receiver history.",
+         .scope=ScreenScope::matrix,.purpose=ControlPurpose::presentation},
+        matrix_page(Kind::label, Field::matrix_status, Command::none, Page::matrix_simulation, 8, ""),
+        matrix_page(Kind::choice,Field::matrix_helper_tx,Command::none,Page::matrix_simulation,6,
                     "Transmit experimental Helper", "Off by default. Adds the explicitly configured Helper waveform in the simulated source only; no source truth is passed to the receiver. Requires HF guarded pool, zero nominal shift, and hopping Off."),
-        matrix_page(Kind::choice,Field::matrix_helper_sim_assist,Command::none,Page::matrix_simulation,12,
+        matrix_page(Kind::choice,Field::matrix_helper_sim_assist,Command::none,Page::matrix_simulation,6,
                     "Receiver Helper assistance", "Independent of simulated Helper transmission. Adds only a measured carrier hypothesis and Helper processing work. Requires HF guarded pool and zero nominal shift."),
-        matrix_page(Kind::text,Field::matrix_helper_lead,Command::none,Page::matrix_simulation,13,"Helper lead (s)"),
-        matrix_page(Kind::text,Field::matrix_helper_tail,Command::none,Page::matrix_simulation,13,"Helper tail (s)"),
-        matrix_page(Kind::text,Field::matrix_helper_high_db,Command::none,Page::matrix_simulation,14,"High pilot / DATA (dB)"),
-        matrix_page(Kind::choice,Field::matrix_helper_aux_mode,Command::none,Page::matrix_simulation,14,"Auxiliary tone"),
-        matrix_page(Kind::text,Field::matrix_helper_aux_db,Command::none,Page::matrix_simulation,15,"Auxiliary / DATA (dB)"),
+        matrix_page(Kind::text,Field::matrix_helper_lead,Command::none,Page::matrix_simulation,6,"Helper lead (s)"),
+        matrix_page(Kind::text,Field::matrix_helper_tail,Command::none,Page::matrix_simulation,6,"Helper tail (s)"),
+        matrix_page(Kind::text,Field::matrix_helper_high_db,Command::none,Page::matrix_simulation,7,"High pilot / DATA (dB)"),
+        matrix_page(Kind::choice,Field::matrix_helper_aux_mode,Command::none,Page::matrix_simulation,7,"Auxiliary tone"),
+        matrix_page(Kind::text,Field::matrix_helper_aux_db,Command::none,Page::matrix_simulation,7,"Auxiliary / DATA (dB)"),
         matrix_page(Kind::choice,Field::matrix_radio_mode,Command::none,Page::matrix_transmission,0,
                      "Radio calibration","Off retains the previous 0.7 normalized amplitude transmit path. Calibrated mode is live-only and estimates output PEP/drive; it does not set hardware gain. Live Helper requires Calibrated mode."),
         matrix_page(Kind::choice,Field::matrix_helper_live_tx,Command::none,Page::matrix_transmission,0,

@@ -408,20 +408,23 @@ ui::ControlLayout Application::control_layout(const ui::Control& declaration,int
 }
 ui::Rect Application::page_bounds(int width,int height) const {
     if(impl_->fast_selected())return ui::fast_page_rect(width,height);
+    if(impl_->matrix_selected())return ui::matrix_page_rect(width,height);
     return ui::page_rect(width,height);
 }
 ui::Rect Application::tabs_bounds(int width,int height) const {
-    if(impl_->fast_selected())return {ui::margin,58,width-2*ui::margin,28};
+    if(impl_->fast_selected()||impl_->matrix_selected())
+        return {ui::margin,ui::fast_page_top-28,width-2*ui::margin,28};
     return ui::tabs_rect(width,height);
 }
 std::vector<ui::TabLayout> Application::tab_layout(int width,int height) const {
     auto result=ui::tab_layout(width,height,ui::pages());
-    int x=tabs_bounds(width,height).x;
+    const auto bounds=tabs_bounds(width,height);
+    int x=bounds.x;
     for(auto& tab:result) {
         tab.visible=page_visible(tab.page);
         if(impl_->fast_selected()||impl_->matrix_selected()) {
             tab.frame.x=x;
-            if(impl_->fast_selected())tab.frame.y=58;
+            tab.frame.y=bounds.y;
             if(tab.visible)x+=tab.frame.w;
         }
     }

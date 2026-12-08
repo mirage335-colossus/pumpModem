@@ -35,8 +35,11 @@ public:
     std::size_t selected_row() const { return selected_row_; }
     void select_row(std::size_t newest_index);
     std::string inspector_text() const;
+    std::string decision_text() const;
     std::string scope_caption() const;
     BitmapSource scope_source(unsigned width = 640, unsigned height = 112) const;
+    std::string phase_caption() const;
+    BitmapSource phase_source(unsigned width = 640, unsigned height = 112) const;
     std::string search_observation_caption() const;
     BitmapSource search_observation_source(unsigned width = 640, unsigned height = 112) const;
     BitmapSource source(unsigned frequency_width = 640) const;

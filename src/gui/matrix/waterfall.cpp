@@ -80,6 +80,16 @@ std::string number(double value, int decimals = 2) {
     output << std::fixed << std::setprecision(decimals) << value;
     return output.str();
 }
+
+const char* decision_name(matrix::Decision decision) {
+    switch (decision) {
+    case matrix::Decision::data: return "DATA accepted";
+    case matrix::Decision::quiet: return "Scored absence";
+    case matrix::Decision::uncertain: return "Uncertain";
+    case matrix::Decision::complete: return "Message complete";
+    }
+    return "Unavailable";
+}
 }
 
 void Waterfall::push(std::shared_ptr<const matrix::Receipt> receipt) {
@@ -184,6 +194,165 @@ std::string Waterfall::inspector_text() const {
     if (clock != 0) output << " · clock " << number(clock, 1) << " ppm";
     if (drift != 0) output << " · drift " << number(drift, 4) << " Hz/s";
     return output.str();
+}
+
+std::string Waterfall::decision_text() const {
+    const auto* reference = selected_ref();
+    if (!reference) return "Waiting for a scored Matrix receipt";
+
+    const auto& receipt = *reference->receipt;
+    std::ostringstream output;
+    output << decision_name(receipt.decision);
+    if (receipt.payload) output << " · word " << *receipt.payload;
+    output << "\nOrdinal " << receipt.ordinal << " · block score " << number(receipt.score, 2)
+           << " / " << number(receipt.cutoff, 2);
+
+    if (track_ == WaterfallTrack::automatic) {
+        if (receipt.decision == matrix::Decision::data) {
+            const auto coherent = receipt.coherent_window != 0 || receipt.statistical;
+            output << "\nAutomatic " << (coherent ? "coherent" : "per-tone") << " decision branch";
+            if (const auto* row = selected(); row && row->position >= 0)
+                output << " · tone row " << reference->index + 1 << " of " << receipt.detector.size();
+        } else {
+            output << "\nNo admitted DATA candidate";
+        }
+        return output.str();
+    }
+
+    const auto* row = selected();
+    const auto branch_rows = rows_for_track(receipt, track_);
+    if (branch_rows.empty()) {
+        output << "\nExploratory "
+               << (track_ == WaterfallTrack::per_tone_maximum ? "per-tone" : "coherent")
+               << " branch unavailable · no candidate score";
+        return output.str();
+    }
+    const auto* branch = branch_for_track(receipt, track_);
+    const auto score = branch ? branch->score : receipt.score;
+    const auto cutoff = branch ? branch->cutoff : receipt.cutoff;
+    output << "\nExploratory " << (track_ == WaterfallTrack::per_tone_maximum ? "per-tone" : "coherent")
+           << " branch · " << number(score, 2) << " / " << number(cutoff, 2);
+    if (receipt.decision != matrix::Decision::data)
+        output << " · not a DATA receipt";
+    if (row && row->position >= 0)
+        output << "\nTone row " << reference->index + 1 << " · position " << row->position;
+    else
+        output << "\nNo tone candidate in this branch";
+    return output.str();
+}
+
+std::string Waterfall::phase_caption() const {
+    const auto* reference = selected_ref();
+    if (!reference) return "Waiting for receipt";
+    const auto& receipt = *reference->receipt;
+    const auto rows = rows_for_track(receipt, track_);
+    if (track_ == WaterfallTrack::automatic && !receipt_is_data(receipt))
+        return receipt.decision == matrix::Decision::uncertain ? "No admitted DATA" : "Scored absence";
+    if (reference->index >= rows.size()) return "Branch unavailable";
+    const auto& selected_row = rows[reference->index];
+    const auto selected_phase = phase_ == WaterfallPhase::corrected ?
+        selected_row.corrected_phase : selected_row.raw_phase;
+    if (selected_row.position < 0 || !std::isfinite(selected_phase))
+        return "No tone phase";
+    return std::string(track_ == WaterfallTrack::automatic ? "Phase" : "Exploratory phase") +
+        " ±180° · tone " + std::to_string(reference->index + 1) + "/" + std::to_string(rows.size());
+}
+
+BitmapSource Waterfall::phase_source(unsigned requested_width, unsigned requested_height) const {
+    const auto* reference = selected_ref();
+    std::vector<float> phase;
+    std::vector<bool> has_phase;
+    std::size_t selected_index = 0;
+    bool available = false;
+    if (reference) {
+        const auto& receipt = *reference->receipt;
+        const auto rows = rows_for_track(receipt, track_);
+        if (!(track_ == WaterfallTrack::automatic && !receipt_is_data(receipt)) &&
+            reference->index < rows.size()) {
+            phase.reserve(rows.size());
+            has_phase.reserve(rows.size());
+            for (const auto& row : rows) {
+                const auto value = phase_ == WaterfallPhase::corrected ? row.corrected_phase : row.raw_phase;
+                has_phase.push_back(row.position >= 0 && std::isfinite(value));
+                phase.push_back(value);
+            }
+            selected_index = reference->index;
+            available = true;
+        }
+    }
+
+    return BitmapSource([phase = std::move(phase), has_phase = std::move(has_phase), selected_index, available]
+        (const BitmapRequest& request, const BitmapSink& sink, bool color_enabled) {
+        if (!request.width || !request.height || !request.damage.width || !request.damage.height) return;
+        if (request.width > maximum_dimension || request.height > maximum_dimension)
+            throw std::invalid_argument("Matrix phase dimensions exceed the display bound");
+        if (request.damage.x >= request.width || request.damage.y >= request.height) return;
+
+        const auto width = std::min(request.damage.width, request.width - request.damage.x);
+        const auto height = std::min(request.damage.height, request.height - request.damage.y);
+        const auto format = request.monochrome ? PixelFormat::mono1 :
+            color_enabled && request.supports_rgb24 ? PixelFormat::rgb24 : PixelFormat::gray8;
+        const Color background{12, 16, 22}, grid{45, 54, 64}, trace{122, 207, 227};
+        const Color selected{241, 187, 94};
+        std::vector<unsigned char> output(pixel_row_bytes(width, format));
+        const auto center = static_cast<int>(request.height / 2);
+        std::vector<int> phase_y(request.width, center);
+        std::vector<bool> phase_point(request.width, false);
+        std::vector<int> sample_x(phase.size());
+        std::vector<int> sample_y(phase.size(), center);
+        const auto map_phase = [&](float value) {
+            const auto degrees = std::clamp(static_cast<double>(value) *
+                180. / 3.14159265358979323846, -180., 180.);
+            return static_cast<int>(std::lround((180. - degrees) *
+                std::max(0, static_cast<int>(request.height) - 1) / 360.));
+        };
+        if (available && !phase.empty()) {
+            for (std::size_t index = 0; index < phase.size(); ++index) {
+                sample_x[index] = request.width > 1 && phase.size() > 1 ?
+                    static_cast<int>(std::lround(static_cast<double>(index) * (request.width - 1) /
+                        (phase.size() - 1))) : 0;
+                if (has_phase[index]) sample_y[index] = map_phase(phase[index]);
+                if (has_phase[index] && request.width)
+                    phase_point[static_cast<unsigned>(sample_x[index])] = true;
+                if (has_phase[index] && request.width)
+                    phase_y[static_cast<unsigned>(sample_x[index])] = sample_y[index];
+            }
+        }
+        const auto selected_x = available && selected_index < sample_x.size() ?
+            sample_x[selected_index] : -1;
+        const auto selected_y = available && selected_index < sample_y.size() ?
+            sample_y[selected_index] : center;
+
+        for (unsigned y = request.damage.y; y < request.damage.y + height; ++y) {
+            std::fill(output.begin(), output.end(), 0);
+            for (unsigned local_x = 0; local_x < width; ++local_x) {
+                const auto x = request.damage.x + local_x;
+                Color color = background;
+                const bool axis = y == 0 || y == static_cast<unsigned>(center) || y + 1 == request.height;
+                if (axis) color = grid;
+                if (available && selected_x >= 0 && static_cast<int>(x) == selected_x && y % 2 == 0)
+                    color = {91, 70, 42};
+                if (available && selected_index < has_phase.size() && has_phase[selected_index] &&
+                    static_cast<int>(x) == selected_x && std::abs(static_cast<int>(y) - selected_y) <= 1)
+                    color = selected;
+                else if (phase_point[x] && std::abs(static_cast<int>(y) - phase_y[x]) <= 1)
+                    color = trace;
+                if (format == PixelFormat::rgb24) {
+                    output[3 * local_x] = color.red;
+                    output[3 * local_x + 1] = color.green;
+                    output[3 * local_x + 2] = color.blue;
+                } else if (format == PixelFormat::gray8) {
+                    output[local_x] = static_cast<unsigned char>(
+                        (77U * color.red + 150U * color.green + 29U * color.blue) / 256U);
+                } else {
+                    const unsigned luminance = (77U * color.red + 150U * color.green + 29U * color.blue) / 256U;
+                    if (luminance >= ((y % 4) * 4 + (x % 4)) * 16 + 8)
+                        output[local_x / 8] |= static_cast<unsigned char>(0x80U >> (local_x % 8));
+                }
+            }
+            sink(request.damage.x, y, {width, 1, output.size(), format, output.data()});
+        }
+    }, BitmapSampling::continuous, {requested_width, requested_height, 0, 0});
 }
 
 std::string Waterfall::scope_caption() const {
@@ -374,7 +543,8 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
                 const bool explicit_outline = view == WaterfallView::detector &&
                     track != WaterfallTrack::automatic &&
                     data && data->position >= 0;
-                if (data && data->position >= 0 && data->position < static_cast<int>(columns) &&
+                if (data && data->position >= static_cast<int>(position_begin) &&
+                    data->position < static_cast<int>(position_begin + columns) &&
                     (automatic_outline || explicit_outline)) {
                     const auto difference = std::abs(static_cast<int>(position) - data->position);
                     const auto y_in_row = y - row_top;

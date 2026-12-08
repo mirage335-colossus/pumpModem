@@ -41,7 +41,8 @@ enum class Slot {
     fast_baseband_oscillator, fast_shift_oscillator, fast_spread, fast_selective, fast_margin, fast_shift_hz,
     fast_suite_frame, fast_suite_title, fast_suite_status, fast_suite_noise, fast_suite_spreads, fast_suite_expected, fast_suite_channels, fast_suite_log,
     legacy_profile, legacy_carrier, legacy_squelch, legacy_transcript, legacy_text, legacy_transmit, legacy_waterfall, legacy_status, legacy_device, legacy_volume, legacy_exclusive, legacy_mono,
-    symbol_burst, symbol_burst_random, wrong_key_admission, count
+    symbol_burst, symbol_burst_random, wrong_key_admission,
+    matrix_scope, matrix_waterfall, matrix_decision, matrix_phase, matrix_results, matrix_tx_preview, count
 };
 inline constexpr bool persistent_slot(Slot slot) {
     switch (slot) {
@@ -88,6 +89,30 @@ struct DesktopLayout {
         out[Slot::developer_mode] = {width - 463, 12, 150, 28};
         out[Slot::shellcode_mode] = {width - 313, 12, 150, 28};
         out[Slot::clear] = {width - 153, 12, 137, 28};
+        // Matrix's Console gives the receiver plots the full tab body.
+        constexpr int matrix_inset=margin+8,matrix_gap=12,matrix_label_gap=26;
+        constexpr int matrix_scope_y=fast_page_top+unslotted_top+3*unslotted_row_spacing;
+        constexpr int matrix_scope_height=100;
+        const int matrix_width=std::max(0,width-2*matrix_inset);
+        const int matrix_columns=std::max(0,matrix_width-matrix_gap);
+        const int matrix_waterfall_width=matrix_columns*7/10;
+        const int matrix_detail_x=matrix_inset+matrix_waterfall_width+matrix_gap;
+        const int matrix_detail_width=matrix_columns-matrix_waterfall_width;
+        const int matrix_waterfall_y=matrix_scope_y+matrix_scope_height+matrix_label_gap;
+        const int matrix_waterfall_height=std::max(0,height-margin-matrix_waterfall_y);
+        const int matrix_decision_height=std::min(108,matrix_waterfall_height/3);
+        const int matrix_phase_height=std::min(188,matrix_waterfall_height*2/5);
+        const int matrix_phase_y=matrix_waterfall_y+matrix_decision_height+matrix_label_gap;
+        const int matrix_results_y=matrix_phase_y+matrix_phase_height+matrix_label_gap;
+        out[Slot::matrix_scope]={matrix_inset,matrix_scope_y,matrix_width,matrix_scope_height};
+        out[Slot::matrix_waterfall]={matrix_inset,matrix_waterfall_y,matrix_waterfall_width,matrix_waterfall_height};
+        out[Slot::matrix_decision]={matrix_detail_x,matrix_waterfall_y,matrix_detail_width,matrix_decision_height};
+        out[Slot::matrix_phase]={matrix_detail_x,matrix_phase_y,matrix_detail_width,matrix_phase_height};
+        out[Slot::matrix_results]={matrix_detail_x,matrix_results_y,matrix_detail_width,
+            std::max(0,height-margin-matrix_results_y)};
+        constexpr int matrix_tx_preview_y=fast_page_top+unslotted_top+9*unslotted_row_spacing;
+        out[Slot::matrix_tx_preview]={matrix_inset,matrix_tx_preview_y,matrix_width,
+            std::max(0,height-margin-matrix_tx_preview_y)};
         // Fast owns an independent console and developer modem page. These
         // absolute slots are shared by both native adapters.
         const int fast_gap=18,fast_width=width-2*margin;
@@ -458,5 +483,8 @@ inline Rect fast_page_rect(int width,int height) {
     // receiver-assumption row, without covering the persistent audio labels.
     const int bottom=DesktopLayout(width,height)[Slot::fast_device].label_above().y-4;
     return {margin,fast_page_top,width-2*margin,std::max(0,bottom-fast_page_top)};
+}
+inline Rect matrix_page_rect(int width,int height) {
+    return {margin,fast_page_top,width-2*margin,std::max(0,height-fast_page_top-margin)};
 }
 }

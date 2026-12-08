@@ -187,24 +187,63 @@ assert(received.some(message=>message.type===107&&message.bytes.readBigUInt64LE(
 
 const matrixOption=modem.options.find(option=>option.label==='Matrix Modem');
 assert(matrixOption?.enabled,'Matrix is unavailable in the browser runtime');
+const matrixConsoleTab=snapshot.tabs.find(tab=>tab.label==='Console');
+assert(matrixConsoleTab,'Matrix Console tab missing');
+assert(!snapshot.controls.some(item=>item.label==='Receiver decision'),
+    'Matrix receiver display leaked into Console before selecting Matrix');
 await act(2,modem.id,matrixOption.id);
+await act(11,matrixConsoleTab.id);
+assert(snapshot.controls.some(item=>item.kind==='bitmap'&&item.label==='Observed IQ trace'),
+    'Matrix receiver scope is missing from Console');
+assert(snapshot.controls.some(item=>item.kind==='bitmap'&&item.label==='Detector waterfall'),
+    'Matrix detector waterfall is missing from Console');
+assert(snapshot.controls.some(item=>item.kind==='bitmap'&&item.label==='Phase by tone'),
+    'Matrix phase inspector is missing from Console');
+assert(snapshot.controls.some(item=>item.kind==='text'&&item.label==='Receiver decision'&&item.readOnly),
+    'Matrix decision readout is missing or editable on Console');
+assert(snapshot.controls.some(item=>item.kind==='action'&&item.label==='Run simulation'),
+    'Matrix receiver action is missing from Console');
+const matrixScope=()=>snapshot.controls.find(item=>item.kind==='bitmap'&&item.label==='Observed IQ trace');
+const matrixWaterfall=()=>snapshot.controls.find(item=>item.kind==='bitmap'&&item.label==='Detector waterfall');
+const matrixPhase=()=>snapshot.controls.find(item=>item.kind==='bitmap'&&item.label==='Phase by tone');
+const matrixDecision=()=>snapshot.controls.find(item=>item.kind==='text'&&item.label==='Receiver decision');
+const matrixLayout=()=>{
+    const scope=matrixScope().geometry.frame,waterfall=matrixWaterfall().geometry.frame;
+    const phase=matrixPhase().geometry.frame,decision=matrixDecision().geometry.frame;
+    assert(scope.w>=snapshot.layout.width-2*16-32,'Matrix scope is not full width on Console');
+    assert(scope.y+scope.h<=waterfall.y,'Matrix scope is not above its waterfall');
+    assert(waterfall.x+waterfall.w<=phase.x,'Matrix phase inspector is not beside the waterfall');
+    assert(decision.x>=phase.x&&decision.y===waterfall.y&&phase.y>=decision.y+decision.h,
+        'Matrix decision and phase inspector are out of order');
+};
+matrixLayout();
 await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Modem').id);
 assert.equal(control('Operation').selected,'simulation');
 await act(2,control('Copies per word').id,'1');
 await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Simulation').id);
 await act(2,control('Channel profile').id,'flat');
 await act(2,control('Search mode').id,'blind');
-await act(2,control('Replay speed').id,'fit3');
 await act(1,control('Simulation words').id,'173');
 await act(1,control('Block E/N0 (dB)').id,'50');
 await act(1,control('Arrival offset (s)').id,'0.037');
 for(const label of ['Carrier error (Hz)','Drift (Hz/s)','Clock error (ppm)','Carrier radius (Hz)'])
     await act(1,control(label).id,'0');
+await act(11,matrixConsoleTab.id);
+await act(2,control('Replay speed').id,'fit3');
 await act(4,control('Run simulation').id);
+await wait(()=>matrixDecision()?.text.includes('DATA accepted · word 173'),15000);
+assert.match(matrixDecision().text,/ordinal\s*0/i,'Matrix decision panel omitted the scored ordinal');
+assert(matrixWaterfall().caption.includes('Position '),'Matrix Console waterfall has no received tone evidence');
+assert(matrixScope().caption.includes('Observed IQ · sample '),'Matrix Console scope has no receiver samples');
+assert(matrixPhase().caption.toLowerCase().includes('phase'),'Matrix Console phase plot has no selected receipt');
 await wait(()=>control('Received words and closure')?.text.includes('MESSAGE COMPLETE'),15000);
 assert.match(control('Received words and closure').text,/DATA ordinal 0 · word 173/);
 assert.match(control('Received words and closure').text,/MESSAGE COMPLETE.*2 scored quiet blocks/);
-assert(snapshot.controls.some(item=>item.kind==='bitmap'&&item.label==='Matrix simulation'));
+await wait(()=>matrixDecision()?.text.startsWith('Message complete\nOrdinal '));
+assert(control('Received words and closure'),'Matrix received words are missing from Console');
+await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Simulation').id);
+assert(snapshot.controls.some(item=>item.kind==='bitmap'&&item.label==='Expected emitted composite · TX preview only'),
+    'Standalone TX preview is missing from Matrix Simulation');
 await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Processing').id);
 assert.match(control('Receiver processing').text,/CPU · 2 workers/);
 assert.match(control('Receiver processing').text,/without Vulkan scoring/);

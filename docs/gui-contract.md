@@ -20,8 +20,13 @@ without starting a session with a different key.
 zLab Simulation uses the shared modem selector in the native package worker.
 Fast and Robust expose their simulated channels there. Legacy requires live
 audio. Matrix offers an experimental ten-bit HF simulation, detector replay
-and a processing view. Use its setup page for the waveform key, calendar,
-live audio and compute policy. [Matrix operation](matrix-modem.md#operation)
+and a processing view. Selecting Matrix opens Console, which presents the
+receiver scope, detector waterfall, decision and phase plot, received-word
+history, and live or replay controls. Use Matrix Setup for the waveform key,
+calendar, live audio and compute policy, Matrix Simulation for channel and
+receiver settings plus the emitted-composite preview, and Matrix Processing
+for processing details and the raw acquisition aperture diagnostic.
+[Matrix operation](matrix-modem.md#operation)
 
 A new modem declares its simulation capability and startup state in
 the shared C++ application alongside its normal controller. The desktop and

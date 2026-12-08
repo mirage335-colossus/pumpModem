@@ -237,9 +237,9 @@ const std::vector<PageDefinition>& pages() {
         {Page::fast_modem,"fast-modem","Modem details",false,142,true},
         {Page::fast_simulation,"fast-simulation","Sim / live",false,108,true},
         {Page::matrix_setup,"matrix-setup","Matrix Modem",false,138},
-        {Page::matrix_simulation,"matrix-simulation","Matrix Simulation",false,152},
-        {Page::matrix_processing,"matrix-processing","Matrix Processing",false,150},
-        {Page::matrix_transmission,"matrix-transmission","Matrix Transmission",false,138}
+        {Page::matrix_simulation,"matrix-simulation","Matrix Simulation",false,156},
+        {Page::matrix_processing,"matrix-processing","Matrix Processing",false,164},
+        {Page::matrix_transmission,"matrix-transmission","Matrix Transmission",false,178}
     };
     return definitions;
 }

@@ -179,7 +179,8 @@ struct Controller::Impl {
             Field::matrix_start_mode,Field::matrix_hopping,Field::matrix_search_kind,Field::matrix_covariance_mode,
             Field::matrix_copies,Field::matrix_hold,Field::matrix_key,Field::matrix_view,Field::matrix_track,
             Field::matrix_phase}) fields[index(field)].enabled=true;
-        fields[index(Field::matrix_status)].text="Experimental HF profile · configured calendar · shared loaded-key selection";
+        fields[index(Field::matrix_status)].text="Ready";
+        fields[index(Field::matrix_decision)].text="Waiting for a scored Matrix receipt";
         fields[index(Field::matrix_processing)].text="No Matrix assignments yet";
         fields[index(Field::matrix_results)].text="No recovered words or completion receipts";
         fields[index(Field::matrix_radio_readout)].text="Radio calibration Off · live transmit uses the existing 0.7 amplitude path";
@@ -197,6 +198,7 @@ struct Controller::Impl {
     std::atomic_bool running=false;
     std::string error;
     std::uint64_t revision=0, bitmap_revision=0;
+    std::uint64_t decision_bitmap_revision=std::numeric_limits<std::uint64_t>::max();
     Waterfall waterfall;
     std::shared_ptr<const datapump::matrix::Receipt> computed_search_observation;
     std::vector<std::shared_ptr<const datapump::matrix::Receipt>> computed_receipts;
@@ -219,6 +221,16 @@ struct Controller::Impl {
     bool simulation_ready=false,replay_playing=false;
     bool simulation_run=false,preview_run=false;
     std::string nonflat_delay="1",nonflat_spread="0.5";
+
+    bool refresh_decision() {
+        if(decision_bitmap_revision==bitmap_revision)return false;
+        decision_bitmap_revision=bitmap_revision;
+        auto& text=fields[index(Field::matrix_decision)].text;
+        const auto current=waterfall.decision_text();
+        if(text==current)return false;
+        text=current;
+        return true;
+    }
 
     void update_radio_fields() {
         const bool enabled=!simulation_only&&fields[index(Field::matrix_radio_mode)].selected=="calibrated";
@@ -362,8 +374,11 @@ struct Controller::Impl {
             completed_messages=0;
             fields[index(Field::matrix_results)].text="No recovered words or completion receipts";
             ++bitmap_revision;
+            refresh_decision();
         }
         replay_playing=true;
+        fields[index(Field::matrix_status)].text=restart?
+            "Simulation replay restarted":"Simulation replay playing";
         replay_tick=ReplayClock::now();
     }
 };
@@ -460,6 +475,7 @@ void Controller::poll() {
             impl_->replay_duration_seconds=std::max(0.,impl_->computed_receipts.back()->scored_through/
                 static_cast<double>(datapump::matrix::sample_rate)-impl_->replay_start_seconds);
             impl_->start_playback(true);
+            impl_->fields[index(Field::matrix_status)].text="Simulation replay playing";
         }
         if(impl_->simulation_run&&impl_->computed_receipts.empty()) {
             impl_->waterfall.set_search_observation(impl_->computed_search_observation);
@@ -487,6 +503,7 @@ void Controller::poll() {
         }
     }
     impl_->refresh_processing();
+    if(impl_->refresh_decision())++impl_->revision;
 }
 void Controller::close() {
     if(!impl_||impl_->closing)return;
@@ -550,11 +567,16 @@ void Controller::select(Field field,std::string value) {
     }
     if(field==Field::matrix_view||field==Field::matrix_track||field==Field::matrix_phase||field==Field::matrix_history)
         ++impl_->bitmap_revision;
+    if(field==Field::matrix_track||field==Field::matrix_phase||field==Field::matrix_history)
+        impl_->refresh_decision();
     ++impl_->revision;
 }
 void Controller::toggle(Field field,bool value) {
     if(field!=Field::matrix_history)return;
-    impl_->waterfall.set_follow(value);++impl_->revision;
+    impl_->waterfall.set_follow(value);
+    ++impl_->bitmap_revision;
+    impl_->refresh_decision();
+    ++impl_->revision;
 }
 void Controller::activate(Command command) {
     if(command==Command::matrix_cancel) { impl_->stop();++impl_->revision;return; }
@@ -564,16 +586,23 @@ void Controller::activate(Command command) {
             const auto now=Impl::ReplayClock::now();
             impl_->replay_position_seconds+=std::chrono::duration<double>(now-impl_->replay_tick).count()*impl_->playback_rate();
             impl_->replay_playing=false;
+            impl_->fields[index(Field::matrix_status)].text="Simulation replay paused";
         }
         ++impl_->revision;return;
     }
     if(command==Command::matrix_replay) {impl_->start_playback(true);++impl_->revision;return;}
-    if(command==Command::matrix_follow) {impl_->waterfall.set_follow(true);++impl_->bitmap_revision;++impl_->revision;return;}
+    if(command==Command::matrix_follow) {
+        impl_->waterfall.set_follow(true);
+        ++impl_->bitmap_revision;
+        impl_->refresh_decision();
+        ++impl_->revision;return;
+    }
     if(command==Command::matrix_previous||command==Command::matrix_next) {
         const auto current=impl_->waterfall.selected_row();
         impl_->waterfall.set_follow(false);
         impl_->waterfall.select_row(command==Command::matrix_previous?current+1:(current?current-1:0));
         ++impl_->bitmap_revision;
+        impl_->refresh_decision();
         ++impl_->revision;return;
     }
     if(command!=Command::matrix_start&&command!=Command::matrix_transmit&&command!=Command::matrix_preview)return;
@@ -878,10 +907,12 @@ void Controller::activate(Command command) {
         impl_->fields[index(Field::matrix_results)].text="No recovered words or completion receipts";
         impl_->waterfall.clear();
         ++impl_->bitmap_revision;
+        impl_->refresh_decision();
     }
     impl_->fields[index(Field::matrix_status)].text=command==Command::matrix_transmit?
         "Transmitting configured ten-bit word":command==Command::matrix_preview?
-        "Generating expected emitted TX composite preview":"Matrix receiver running";
+        "Generating expected emitted TX composite preview":source=="simulation"?
+        "Matrix simulation running":"Matrix receiver listening";
     if(command==Command::matrix_transmit&&radio_power)
         impl_->fields[index(Field::matrix_radio_readout)].text="Generating Helper-off calibrated composite and transmitting…";
     impl_->worker=datapump::execution::Task([state=impl_.get(),profile,search,source,simulation,words,payload,device,command,
@@ -938,7 +969,9 @@ void Controller::activate(Command command) {
 bool Controller::enabled(Command command) const {
     if(command==Command::matrix_cancel)return impl_->running;
     if(command==Command::matrix_start)return !impl_->running;
-    if(command==Command::matrix_transmit)return !impl_->running&&!impl_->simulation_only;
+    if(command==Command::matrix_transmit)
+        return !impl_->running&&!impl_->simulation_only&&
+            impl_->fields[index(Field::matrix_source)].selected=="live";
     if(command==Command::matrix_preview)return !impl_->running;
     if(command==Command::matrix_play)return impl_->simulation_ready&&!impl_->replay_playing;
     if(command==Command::matrix_pause)return impl_->replay_playing;
@@ -946,9 +979,8 @@ bool Controller::enabled(Command command) const {
     return command==Command::matrix_follow||command==Command::matrix_previous||command==Command::matrix_next;
 }
 std::string Controller::command_label(Command command) const {
-    if(command==Command::matrix_start&&impl_->running)return "Listening…";
-    if(command==Command::matrix_transmit&&impl_->running)return "Transmitting…";
-    if(command==Command::matrix_preview&&impl_->running)return "Generating preview…";
+    if(command==Command::matrix_start)
+        return impl_->fields[index(Field::matrix_source)].selected=="simulation"?"Run simulation":"Start receiving";
     if(command==Command::matrix_cancel&&!impl_->running)return {};
     if(command==Command::matrix_play)return impl_->replay_playing?"Playing…":"Play";
     if(command==Command::matrix_pause)return impl_->replay_playing?"Pause":"Paused";
@@ -965,6 +997,7 @@ void Controller::report_error(std::string error) {
 std::uint64_t Controller::revision() const {return impl_->revision;}
 BitmapSource Controller::bitmap(Bitmap bitmap) const {
     if(bitmap==Bitmap::matrix_waterfall)return impl_->waterfall.source();
+    if(bitmap==Bitmap::matrix_detector_phase)return impl_->waterfall.phase_source();
     if(bitmap==Bitmap::matrix_tx_preview)return impl_->waterfall.transmit_preview_source();
     if(bitmap==Bitmap::matrix_scope)return impl_->waterfall.scope_source();
     if(bitmap==Bitmap::matrix_search_observation)return impl_->waterfall.search_observation_source();
@@ -972,19 +1005,23 @@ BitmapSource Controller::bitmap(Bitmap bitmap) const {
 }
 std::uint64_t Controller::bitmap_revision(Bitmap bitmap) const {
     return bitmap==Bitmap::matrix_waterfall||bitmap==Bitmap::matrix_scope||
-        bitmap==Bitmap::matrix_search_observation||bitmap==Bitmap::matrix_tx_preview?impl_->bitmap_revision:0;
+        bitmap==Bitmap::matrix_search_observation||bitmap==Bitmap::matrix_tx_preview||
+        bitmap==Bitmap::matrix_detector_phase?impl_->bitmap_revision:0;
 }
 std::string Controller::bitmap_caption(Bitmap bitmap,unsigned) const {
     if(bitmap==Bitmap::matrix_waterfall)return impl_->waterfall.inspector_text();
+    if(bitmap==Bitmap::matrix_detector_phase)return impl_->waterfall.phase_caption();
     if(bitmap==Bitmap::matrix_tx_preview)return impl_->waterfall.transmit_preview_caption();
     if(bitmap==Bitmap::matrix_scope)return impl_->waterfall.scope_caption();
     if(bitmap==Bitmap::matrix_search_observation)return impl_->waterfall.search_observation_caption();
     return {};
 }
 std::string Controller::bitmap_title(Bitmap bitmap) const {
-    if(bitmap==Bitmap::matrix_waterfall)return "Matrix FSK receiver";
+    if(bitmap==Bitmap::matrix_waterfall)return "Detector waterfall";
+    if(bitmap==Bitmap::matrix_detector_phase)
+        return impl_->fields[index(Field::matrix_phase)].selected=="raw"?"Raw tone phase":"Corrected tone phase";
     if(bitmap==Bitmap::matrix_tx_preview)return "Expected emitted composite · TX preview only";
-    if(bitmap==Bitmap::matrix_scope)return "Observed IQ oscilloscope";
+    if(bitmap==Bitmap::matrix_scope)return "Observed IQ trace";
     if(bitmap==Bitmap::matrix_search_observation)return "Raw acquisition observation";
     return {};
 }

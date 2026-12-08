@@ -7,11 +7,20 @@ simulation use those same waveform and receiver paths.
 
 ## Operation
 
-In **Matrix Setup**, choose live audio or simulation, a loaded waveform key
-and the profile. Agree on epoch, starting ordinal, nominal shift, copies and
-tone hold at both ends. Reuse a key and address only for the same test fixture.
-Use a fresh ordinal for a new live transmission. The built-in Amateur key is
-public. Each admitted ten-bit word is an inert numeric value.
+Selecting Matrix Modem opens **Console**. The Console holds the Operation
+choice, start and cancel actions, and simulation playback controls. It displays
+the observed I/Q scope across the full width above the detector waterfall. The
+waterfall sits beside the receiver decision and raw or corrected phase plot.
+Received-word history appears there with the selected receipt. Plane, track,
+phase, history and Follow controls inspect receiver observations without
+changing detection. These views use the same layout and observations in the
+supported GUI frontends.
+
+Use **Matrix Setup** to choose Live audio or Simulation, waveform key, profile,
+address and compute policy. Agree on epoch, starting ordinal, nominal shift,
+copies and tone hold at both ends. Reuse a key and address only for the same
+test fixture. Use a fresh ordinal for a new live transmission. The built-in
+Amateur key is public. Each admitted ten-bit word is an inert numeric value.
 
 The unshifted grid has 352 positions from 450 through 2,643.75 Hz, 6.25 Hz
 apart. A cell lasts 160 ms. The profile sends one keyed, constant-amplitude
@@ -31,27 +40,27 @@ episode open. After closure, the blind receiver searches for a fresh DATA
 start beginning with the next unused ordinal.
 
 In **Matrix Simulation**, enter one or more ten-bit words and set the modeled
-channel. Simulation starts with seeded channel noise and an independent DATA
-search. The simulated transmitter's actual arrival and address are kept out of
-the receiver. Optional, independently keyed cover adds shaped Gaussian IQ across the
-selected position pool and its skirts before the composite enters the channel.
-Its linear power setting is referenced to unit mean-square DATA IQ. The cover
-stops with the last DATA block and the receiver searches the resulting signal
-directly. Replay has its own clock. Select a waterfall plane, branch maximum,
-or phase reference to inspect the observations used by the detector. Changing
-these controls leaves the detection process unchanged. A full-width native
-oscilloscope row shows up to 1,024 contiguous I/Q samples from the selected
-receipt. Live input updates the same view, while simulation shows each receipt
-when replay reaches its scored source time. **Matrix Processing**
-shows executed assignment counts, stage wall times, input and scored
-frontiers, device route and fallback. CPU and GPU assignment times may
-overlap.
+channel and receiver settings. Simulation starts with seeded channel noise
+and an independent DATA search. The simulated transmitter's actual arrival
+and address are kept out of the receiver. Optional, independently keyed cover
+adds shaped Gaussian IQ across the selected position pool and its skirts
+before the composite enters the channel. Its linear power setting is
+referenced to unit mean-square DATA IQ. The cover stops with the last DATA
+block and the receiver searches the resulting signal directly. Replay has its
+own clock and its controls are on Console. Changing the detector
+plane, track, phase reference or selected history row leaves detection
+unchanged. The full-width Console scope shows up to 1,024 contiguous I/Q
+samples from the selected receipt. Live input updates it directly, while
+simulation shows each receipt when replay reaches its scored source time.
+**Matrix Processing** shows executed assignment counts, stage wall times,
+input and scored frontiers, device route and fallback. CPU and GPU assignment
+times may overlap.
 
-The separate **Raw acquisition aperture** view may show one bounded
-below-cutoff candidate from live acquisition. It is not added to the received
-word history and cannot indicate DATA or message completion. A completed
-simulation with no public receiver receipts can retain its final raw candidate
-for inspection.
+The **Raw acquisition aperture** diagnostic is on Matrix Processing. It may
+show one bounded below-cutoff candidate from live acquisition. It is not added
+to the received-word history and cannot indicate DATA or message completion.
+A completed simulation with no public receiver receipts can retain its final
+raw candidate for inspection.
 
 The separate emitted-composite preview shows the expected TX spectrum with the
 configured DATA noise reference and source time. It uses the native waveform,
