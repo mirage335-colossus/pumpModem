@@ -147,7 +147,35 @@ environment prevented sudo from gaining privilege. The built-in read-only
 check on a temporary executable with a space in its path removed group
 write permission (0775 to 0755) and surfaced the sudo denial in 0.01 seconds.
 The GUI permission fixture cleared Receive time and displayed the error.
-Native Windows WASAPI and clock-setting qualification remain open.
+An approved escalation run of the Data Pump binary's read-only permission
+check also exited before starting Data Pump. The runner's Linux
+`no_new_privs` flag prevented `sudo -n` from becoming root. A user-run
+[clock-setting test](../tools/test_fast_receive_time_clock.py) on the Linux
+host passed the permission probe and applied the current clock trajectory
+through the Data Pump binary. The readback error was −0.002 ms, with a
+0.003 ms absolute bound.
+
+Windows Fast now dates the first active WASAPI playback frame through the
+device clock and checks the first-frame UTC bound after playback starts.
+Checking Receive time enables Exclusive and moves capture to System default.
+The injected Windows-route fixture exercised the handoff from an active
+shared listener, permission denial, cancellation, and restoration of the
+shared device when Exclusive was turned off. Capture can bind a startup
+timestamp after undated packets only when the device frame number matches
+the PCM already delivered. The elevated Windows clock test uses Data Pump's
+`SetSystemTime` path with a 50 ms readback limit.
+
+The MinGW 14 x64 CPU-only cross-build linked the GUI, its entropy companion,
+and the WASAPI timing, endpoint and GUI permission tests. The temporary
+toolchain declaration used Microsoft's documented `MinRate`/`MaxRate`
+layout, and the MinGW entropy link selected its Unicode entry point. Nine
+focused tests passed on Linux, covering both WASAPI timing rates, the Windows
+WinMM contract fixtures, GUI authenticated and Shellcode paths, and marked
+clock recovery. A Windows API stub exercised privilege acquisition,
+restoration, permission denial, and clock application with elapsed startup
+time. Native Windows clock setting and physical WASAPI accuracy remain
+unverified. Keep the local cross-built test binaries and focused CTest report
+until a native Windows run supersedes them.
 
 Shellcode-mode clock recovery completed the same 44.1 kHz marked cable dry run
 using AMATEUR zeros at both ends. The proposed correction was −0.01943 seconds

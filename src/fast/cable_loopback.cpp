@@ -307,8 +307,9 @@ CableResult run_cable_loopback(const CableOptions& options,const CableCallbacks&
                 audio_options.transmit_gain=options.gain;
                 audio_options.exclusive=options.exclusive;
                 if(options.date_audio) {
-                    audio_options.follow_system_clock=audio::utc_follow_supported();
+                    audio_options.follow_system_clock=audio::utc_playback_start_supported(options.exclusive);
                     audio_options.allow_timed_44100_playback=audio_options.follow_system_clock;
+                    audio_options.allow_start_only_timing=audio_options.follow_system_clock;
                     audio_options.maximum_utc_error_seconds=.12;
                     audio_options.allow_timing_fallback=true;
                     // playback_ready runs after the provider's UTC preflight;

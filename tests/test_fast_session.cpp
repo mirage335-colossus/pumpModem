@@ -804,6 +804,9 @@ void marked_public_clock_recovery() {
     fast::Settings settings;
     settings.device="fixture";
     settings.profile=fast::resolve_snr_preset(fast::Channel::acoustic_short,22.).profile;
+#ifdef _WIN32
+    settings.exclusive=true;
+#endif
     settings.receive_time=true;
     settings.mark_tape=true;
     const auto rate=settings.profile.sample_rate;

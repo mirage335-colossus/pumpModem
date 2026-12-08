@@ -80,7 +80,11 @@ void playback(std::uint32_t rate,const std::string&,const PlaybackCallback& sour
     const bool loopback=fixture::loopback_audio;
     const bool clocked=fixture::clocked_playback;
     std::optional<detail::UtcPlaybackScope> utc_scope;
-    if(clocked)utc_scope.emplace(true);
+    if(clocked) {
+        if(!options.follow_system_clock||!options.allow_start_only_timing)
+            throw Error("Fast dated playback did not request scheduled waveform-origin timing");
+        utc_scope.emplace(true);
+    }
     fixture::playback_gain=options.transmit_gain;
     {
         std::lock_guard lock(fixture::mutex);
@@ -1617,6 +1621,9 @@ void authenticated_receive_time_live_noise(bool short_profile=false) {
     if(short_profile)select_clean_tested(controller,"22");
     else controller.select(F::fast_expected_snr,"generous:50");
     controller.edit(F::fast_device,"fixture");
+#ifdef _WIN32
+    controller.toggle(F::fast_exclusive,true);
+#endif
     controller.select(F::fast_simulation,"loopback");
     controller.select(F::fast_encryption,"amateur_auth");
     controller.activate(C::fast_open_key);
@@ -1713,6 +1720,9 @@ void public_receive_time_live_noise(bool revoke_at_setter=false) {
     controller.select(F::fast_profile,"acoustic-short");
     select_clean_tested(controller,"22");
     controller.edit(F::fast_device,"fixture");
+#ifdef _WIN32
+    controller.toggle(F::fast_exclusive,true);
+#endif
     controller.select(F::fast_simulation,"loopback");
     controller.select(F::fast_encryption,"amateur_zeros");
     controller.set_selected(true);
@@ -1800,7 +1810,9 @@ void receive_time_permission_and_developer_cancel() {
     std::atomic<bool> second_check_entered=false,second_check_cancelled=false;
     fast_ui::ClockControl clock_control;
     clock_control.check=[&](std::stop_token stop) {
-        if(++checks==1)throw Error("fixture denied passwordless clock permission");
+        const auto attempt=++checks;
+        if(attempt==1)throw Error("fixture denied clock permission");
+        if(attempt>2)return;
         second_check_entered=true;
         while(!stop.stop_requested())std::this_thread::sleep_for(1ms);
         second_check_cancelled=true;
@@ -1810,6 +1822,9 @@ void receive_time_permission_and_developer_cancel() {
     fast_ui::Controller controller([] {return true;},false,clock_control);
     controller.select(F::fast_profile,"wire");
     controller.select(F::fast_expected_snr,"generous:50");
+#ifdef _WIN32
+    controller.toggle(F::fast_exclusive,false);
+#endif
     controller.edit(F::fast_device,"fixture");
     controller.select(F::fast_simulation,"live");
     controller.select(F::fast_encryption,"amateur_auth");
@@ -1824,20 +1839,6 @@ void receive_time_permission_and_developer_cancel() {
             throw Error("Receive-time permission signing key did not load: "+controller.field(F::fast_status).text);
         std::this_thread::sleep_for(2ms);
     }
-    controller.set_selected(true);
-    check(!controller.field(F::fast_receive_time).visible,
-          "Receive time was visible while Developer mode was disabled");
-    controller.toggle(F::fast_receive_time,true);
-    check(checks==0&&!controller.field(F::fast_receive_time).checked&&sets==0,
-          "Hidden Receive time attempted permission or clock operations");
-    controller.set_developer_mode(true);
-    if(!controller.field(F::fast_receive_time).enabled)
-        throw Error("Authenticated Developer-mode Receive time was not enabled before audio started: "+
-            controller.field(F::fast_status).text+"; security="+controller.field(F::fast_encryption).selected+
-            "; key rows="+std::to_string(controller.field(F::fast_key).options.size())+
-            "; profile="+controller.field(F::fast_profile).selected+
-            "; expected="+controller.field(F::fast_expected_snr).selected);
-    controller.toggle(F::fast_receive_time,true);
     const auto wait=[&](auto predicate,const char* message,std::chrono::seconds timeout=5s) {
         const auto deadline=std::chrono::steady_clock::now()+timeout;
         while(!predicate()) {
@@ -1847,10 +1848,46 @@ void receive_time_permission_and_developer_cancel() {
             std::this_thread::sleep_for(2ms);
         }
     };
+    controller.set_selected(true);
+    check(!controller.field(F::fast_receive_time).visible,
+          "Receive time was visible while Developer mode was disabled");
+    controller.toggle(F::fast_receive_time,true);
+    check(checks==0&&!controller.field(F::fast_receive_time).checked&&sets==0,
+          "Hidden Receive time attempted permission or clock operations");
+#ifdef _WIN32
+    check(!controller.field(F::fast_exclusive).checked&&controller.field(F::fast_device).selected=="fixture",
+          "Hidden Receive time changed the shared Windows audio route");
+#endif
+    controller.set_developer_mode(true);
+    if(!controller.field(F::fast_receive_time).enabled)
+        throw Error("Authenticated Developer-mode Receive time was not enabled before audio started: "+
+            controller.field(F::fast_status).text+"; security="+controller.field(F::fast_encryption).selected+
+            "; key rows="+std::to_string(controller.field(F::fast_key).options.size())+
+            "; profile="+controller.field(F::fast_profile).selected+
+            "; expected="+controller.field(F::fast_expected_snr).selected);
+#ifdef _WIN32
+    wait([&] {
+        std::lock_guard lock(fixture::mutex);
+        return fixture::capture_active.load()>0&&fixture::last_device=="fixture"&&
+            !fixture::last_options.exclusive&&!fixture::last_options.request_capture_timing;
+    },"Windows shared capture did not start before checking Receive time");
+#endif
+    controller.toggle(F::fast_receive_time,true);
+#ifdef _WIN32
+    check(controller.field(F::fast_receive_time).checked&&controller.field(F::fast_exclusive).checked&&
+          controller.field(F::fast_device).selected=="default",
+          "Checking Windows Receive time did not immediately choose Exclusive and System default");
+#endif
     wait([&]{return controller.field(F::fast_status).text.starts_with("Receive time unavailable:");},
-         "Receive time did not reject missing passwordless clock permission");
+         "Receive time did not reject missing clock permission");
     check(checks==1&&!controller.field(F::fast_receive_time).checked&&sets==0,
           "Denied clock permission left Receive time armed or attempted to set the clock");
+#ifdef _WIN32
+    check(controller.field(F::fast_status).text.find("fixture denied clock permission")!=std::string::npos,
+          "Windows audio reconfiguration obscured the clock permission error");
+    check(controller.field(F::fast_exclusive).checked&&controller.field(F::fast_device).selected=="default",
+          "Denied clock permission changed the automatically selected Windows Exclusive route");
+#endif
     controller.toggle(F::fast_receive_time,true);
     wait([&]{return second_check_entered.load();},"Second permission check did not enter its cancellable wait");
     controller.set_developer_mode(false);
@@ -1859,8 +1896,31 @@ void receive_time_permission_and_developer_cancel() {
     controller.poll();
     check(!controller.field(F::fast_receive_time).visible&&!controller.field(F::fast_receive_time).checked&&
           checks==2&&sets==0,"Developer-mode cancellation left Receive time armed or invoked the setter");
+#ifdef _WIN32
+    controller.set_developer_mode(true);
+    wait([&]{return controller.field(F::fast_receive_time).enabled;},
+         "Windows Receive time did not recover from the cancelled permission check");
+    controller.toggle(F::fast_exclusive,false);
+    check(!controller.field(F::fast_exclusive).checked&&controller.field(F::fast_device).selected=="fixture",
+          "Leaving Windows Exclusive audio did not restore the original shared device");
+    controller.toggle(F::fast_receive_time,true);
+    wait([&]{return controller.field(F::fast_status).text.starts_with("Receive time armed");},
+         "Windows Exclusive Receive time did not arm");
+    wait([&] {
+        std::lock_guard lock(fixture::mutex);
+        return fixture::last_device=="default"&&fixture::last_options.exclusive&&
+            fixture::last_options.request_capture_timing;
+    },"Armed Windows Receive time did not start timed capture on the Exclusive system default");
+    controller.toggle(F::fast_exclusive,false);
+    check(checks==3&&!controller.field(F::fast_receive_time).checked&&sets==0&&
+          !controller.field(F::fast_exclusive).checked&&controller.field(F::fast_device).selected=="fixture",
+          "Leaving Windows Exclusive audio did not revoke Receive time and restore the shared device");
+#endif
     controller.close();
     wait([&]{return controller.ready_to_close();},"Permission fixture Controller did not close",5s);
+#ifdef _WIN32
+    check(!fixture::capture_overlap.load(),"Changing Windows Receive time routes opened overlapping capture sessions");
+#endif
     std::cout<<"Fast Receive time denied unprivileged use and cancelled its pending permission check when Developer mode turned off\n";
 }
 

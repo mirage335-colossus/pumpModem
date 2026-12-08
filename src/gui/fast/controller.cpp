@@ -929,10 +929,20 @@ struct Controller::Impl {
     bool unauthenticated_receive_time_ready() const {
         return shellcode_mode&&f(F::fast_encryption).selected=="amateur_zeros";
     }
-    bool receive_time_eligible() const {
+    bool receive_time_request_allowed() const {
         return developer_mode&&selected&&!closing&&!suite&&!simulation_only&&live_audio_mode()&&
             receiver_ready()&&(authenticated_receiver_ready()||unauthenticated_receive_time_ready())&&
             tape_time_valid&&!settings.receive_epoch;
+    }
+    bool receive_time_route_ready() const {
+#ifdef _WIN32
+        return settings.exclusive&&audio::exclusive_supported();
+#else
+        return true;
+#endif
+    }
+    bool receive_time_eligible() const {
+        return receive_time_request_allowed()&&receive_time_route_ready();
     }
     bool signing_ready() const {
         return key_ready()&&(f(F::fast_encryption).selected!="amateur_auth"||
@@ -1490,9 +1500,14 @@ struct Controller::Impl {
         if(clear_status)clock_status_message.clear();
     }
     void start_clock_probe() {
-        if(!receive_time_eligible())
+        if(!receive_time_request_allowed())
             throw Error("Receive time requires Developer mode, Fast live reception, and an authentication key or AMATEUR zeros with Shellcode mode");
         if(!clock_control.check||!clock_control.set)throw Error("system clock synchronization is unavailable on this platform");
+#ifdef _WIN32
+        if(!audio::exclusive_supported())
+            throw Error("This Windows build does not offer WASAPI Exclusive audio");
+        if(set_exclusive(true))settings_changed();
+#endif
         if(clock_worker.joinable())clock_worker.join();
         const auto generation=++clock_generation;
         clock_operation_authorized=std::make_shared<std::atomic_bool>(true);
@@ -2044,7 +2059,7 @@ struct Controller::Impl {
         f(F::fast_mark_tape).enabled=edit&&!suite&&developer_mode;
         f(F::fast_receive_time).visible=developer_mode;
         f(F::fast_receive_time).checked=clock_probe_running||clock_armed||clock_set_running;
-        f(F::fast_receive_time).enabled=receive_time_eligible()&&clock_control.check&&clock_control.set&&
+        f(F::fast_receive_time).enabled=receive_time_request_allowed()&&clock_control.check&&clock_control.set&&
             (f(F::fast_receive_time).checked||(edit&&!clock_worker.joinable()));
         if(expected_budget)for(const auto field:waveform_fields)f(field).enabled=false;
         if(fast::uses_cable_apsk(settings.profile))

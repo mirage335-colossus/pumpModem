@@ -22,7 +22,9 @@
 #include <iomanip>
 #include <sstream>
 #ifdef _WIN32
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
 #include <mmsystem.h>
 #ifdef DATAPUMP_WINDOWS_WASAPI
@@ -1749,22 +1751,148 @@ void require_wasapi_default(const std::string& device) {
 void wasapi_playback(std::uint32_t rate,const PlaybackCallback& next,std::stop_token stop,
     const StreamFormatCallback& on_format,ChannelMode routing,const Options& options) {
     detail::WasapiExclusiveStream stream(false,rate,options.minimum_hardware_rate,options.maximum_hardware_rate,stop);
+    const bool timed=options.follow_system_clock;
+    detail::UtcPlaybackScope timing_scope(timed);
+    const auto limit=options.maximum_utc_error_seconds;
+    double endpoint_allowance=0,qualified_uncertainty=0;
     PlaybackSource source(rate,stream.hardware_rate,next,stop,false,options.resampling_band,
         options.playback_output_gain,options.playback_output_transform);
     PlaybackOutput output(stream.hardware_rate,options.background_noise,options.transmit_gain);
     std::vector<float> mono(stream.frames);
     std::vector<std::int16_t> pcm(stream.frames*stream.channels);
-    report_format(rate,stream.hardware_rate,source.converter().passband_hz(),
-        source.workspace_bytes()+sizeof(stream)+mono.capacity()*sizeof(float)+pcm.capacity()*sizeof(std::int16_t),
-        on_format,false,0,TimingQuality::unavailable,{},stream.channels);
-    bool started=false;
-    while(const auto count=source.read(mono)) {
-        output.pack_s16(std::span<const float>(mono).first(count),pcm,stream.channels,routing);
-        // An exclusive event services the complete endpoint period. Only
-        // the unwritten portion of the final period is padded with silence.
-        std::fill(pcm.begin()+static_cast<std::ptrdiff_t>(count*stream.channels),pcm.end(),0);
+    const auto render=[&](std::span<const float> samples,std::size_t leading=0) {
+        std::fill(pcm.begin(),pcm.end(),0);
+        if(!samples.empty())output.pack_s16(samples,std::span(pcm).subspan(leading*stream.channels),
+            stream.channels,routing);
         stream.render(pcm,stop);
+    };
+    const auto project=[&](std::uint64_t frame) -> std::optional<TimePrediction> {
+        const auto stamp=stream.render_timestamp(.001);
+        if(!stamp)return {};
+        return detail::wasapi::predict_render_frame(*stamp,stream.hardware_rate,frame,endpoint_allowance);
+    };
+    if(timed) {
+        if(!on_format||options.maximum_timing_rate_correction>0||options.estimated_timing||
+           options.clock_timing||options.frame_timestamp)
+            throw TimingPreflightUnavailable(std::numeric_limits<double>::infinity(),
+                "Windows exclusive playback supports only a PCM start timestamp");
+        const bool timed_44100=options.allow_timed_44100_playback&&rate==48000&&stream.hardware_rate==44100;
+        if(rate>stream.hardware_rate&&!timed_44100)
+            throw TimingPreflightUnavailable(std::numeric_limits<double>::infinity(),
+                "Windows UTC playback requires the logical hardware rate or the Fast 44.1 kHz conversion");
+        qualified_uncertainty=std::numeric_limits<double>::infinity();
+        try {
+            endpoint_allowance=stream.render_timing_allowance();
+            qualified_uncertainty=endpoint_allowance+1./stream.hardware_rate;
+            if(!detail::wasapi::precise_system_time())throw Error("precise Windows UTC is unavailable");
+            if(qualified_uncertainty>=limit)
+                throw Error(timing_allowance_reason("Windows exclusive playback",qualified_uncertainty,limit));
+            // Qualify on silence, before the format callback chooses an
+            // authenticated epoch or a private sample enters either buffer.
+            render({});
+            stream.start();
+            const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
+            for(;;) {
+                stream.wait_render(stop);
+                const auto predicted=project(stream.rendered_frames());
+                if(predicted&&predicted->uncertainty_seconds+1./stream.hardware_rate<=limit) {
+                    qualified_uncertainty=predicted->uncertainty_seconds+1./stream.hardware_rate;
+                    break;
+                }
+                if(std::chrono::steady_clock::now()>=deadline)
+                    throw Error("Windows exclusive playback has no usable DAC timestamp");
+                render({});
+            }
+            // Source/encoder setup can take longer than a WASAPI period.
+            // Reset physical position, then obtain a new clock observation
+            // after that work and after the actual stream starts.
+            stream.reset_render();
+        } catch(const Error& error) {
+            check_cancelled(stop);
+            throw TimingPreflightUnavailable(qualified_uncertainty,error.what());
+        }
+        if(options.timing_status)options.timing_status({true,limit,qualified_uncertainty,
+            "Windows exclusive WASAPI playback start timestamp available"});
+    }
+    std::vector<float> prefetched(timed?stream.frames:0);
+    report_format(rate,stream.hardware_rate,source.converter().passband_hz(),
+        source.workspace_bytes()+sizeof(stream)+(mono.capacity()+prefetched.capacity())*sizeof(float)+
+        pcm.capacity()*sizeof(std::int16_t),on_format,timed,qualified_uncertainty,
+        timed?TimingQuality::bounded:TimingQuality::unavailable,{},stream.channels);
+
+    bool started=false;
+    std::size_t prefetched_count=0,prefetched_used=0;
+    std::uint64_t first_frame=0;
+    long double epoch=0;
+    std::optional<std::chrono::steady_clock::time_point> verify_deadline;
+    const auto verify_start=[&] {
+        const auto stamp=stream.render_timestamp(.001);
+        if(!stamp||stamp->frame<first_frame)return false;
+        const auto actual=detail::wasapi::predict_render_frame(*stamp,stream.hardware_rate,first_frame,endpoint_allowance);
+        if(!actual||std::abs(actual->utc_seconds-epoch)+actual->uncertainty_seconds>limit)
+            throw Error("Windows exclusive audio missed the scheduled UTC presentation bound");
+        return true;
+    };
+    if(timed) {
+        if(!detail::utc_playback_epoch)throw Error("Windows UTC playback requires a scheduled source epoch");
+        epoch=*detail::utc_playback_epoch+options.presentation_lag_seconds;
+        prefetched_count=source.read(prefetched);
+        if(!prefetched_count) {
+            if(options.background_noise_report)options.background_noise_report(output.report());
+            return;
+        }
+        const auto remaining=epoch-std::chrono::duration<long double>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        if(!std::isfinite(remaining)||remaining<-limit)
+            throw Error("Windows audio preroll missed the scheduled epoch");
+        const auto deadline=std::chrono::steady_clock::now()+
+            std::chrono::duration<long double>(std::max(0.L,remaining)+3.L);
+        render({});
+        stream.start();
+        started=true;
+        for(;;) {
+            if(std::chrono::steady_clock::now()>=deadline)
+                throw Error("Windows exclusive playback lost the scheduled DAC start");
+            stream.wait_render(stop);
+            const auto predicted=project(stream.rendered_frames());
+            if(predicted) {
+                const auto leading=detail::wasapi::scheduled_render_offset(*predicted,epoch,
+                    stream.hardware_rate,stream.frames,limit);
+                if(!leading)throw Error("Windows exclusive playback cannot meet the UTC start bound");
+                if(*leading<stream.frames) {
+                    first_frame=stream.rendered_frames()+*leading;
+                    prefetched_used=std::min(prefetched_count,stream.frames-*leading);
+                    render(std::span<const float>(prefetched).first(prefetched_used),*leading);
+                    verify_deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
+                    break;
+                }
+            }
+            render({});
+        }
+    }
+    for(;;) {
+        const auto carry=prefetched_count-prefetched_used;
+        if(carry)std::copy_n(prefetched.begin()+static_cast<std::ptrdiff_t>(prefetched_used),carry,mono.begin());
+        prefetched_used=prefetched_count;
+        const auto count=carry+source.read(std::span(mono).subspan(carry));
+        if(!count)break;
+        if(verify_deadline) {
+            stream.wait_render(stop);
+            if(verify_start())verify_deadline.reset();
+            else if(std::chrono::steady_clock::now()>=*verify_deadline)
+                throw Error("Windows exclusive playback could not verify the DAC start");
+        }
+        render(std::span<const float>(mono).first(count));
         if(!started) {stream.start();started=true;}
+    }
+    // A short final PCM period can end source production before a subsequent
+    // render event. Let the device reach the first sample before certifying it.
+    while(verify_deadline) {
+        check_cancelled(stop);
+        if(verify_start())break;
+        if(std::chrono::steady_clock::now()>=*verify_deadline)
+            throw Error("Windows exclusive playback could not verify the DAC start");
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     if(started)stream.drain(stop);
     if(options.background_noise_report)options.background_noise_report(output.report());
@@ -1778,9 +1906,12 @@ void wasapi_capture(std::uint32_t rate,const CaptureCallback& next,std::stop_tok
     CaptureSink sink(operating_rate,stream.hardware_rate,next,stop,options.resampling_band,&options);
     std::optional<UtcTimeline> timeline;
     std::optional<long double> timeline_frame_origin;
-    if(options.request_capture_timing)
+    std::uint64_t undated_startup_frames=0;
+    if(options.request_capture_timing) {
         timeline.emplace(stream.hardware_rate,.001,UtcTimeline::Prediction::timestamp_intersection,
             1.1e-6,true,options.clock_timing);
+        sink.disable_timing();
+    }
     struct GainOwner {
         std::shared_ptr<detail::WasapiCaptureGain> gain;
         ~GainOwner(){if(gain)gain->close();}
@@ -1814,14 +1945,31 @@ void wasapi_capture(std::uint32_t rate,const CaptureCallback& next,std::stop_tok
         if(monitor)monitor(samples,stream.hardware_rate);
         if(timeline) {
             if(!packet.timestamp) {
-                lose_timing("WASAPI packet has no valid physical timestamp");
+                if(timeline_frame_origin)
+                    lose_timing("WASAPI packet has no valid physical timestamp");
+                else {
+                    undated_startup_frames+=packet.frames;
+                    if(undated_startup_frames>=stream.hardware_rate)
+                        lose_timing("WASAPI startup supplied no valid physical timestamp");
+                }
             } else {
                 auto timestamp=*packet.timestamp;
-                if(!timeline_frame_origin)timeline_frame_origin=timestamp.frame;
-                timestamp.frame-=*timeline_frame_origin;
-                try {timeline->observe(timestamp);}
-                catch(const Error& error) {
-                    lose_timing(std::string("WASAPI UTC timeline invalid: ")+error.what());
+                if(!timeline_frame_origin) {
+                    // A startup timestamp can bind already delivered PCM
+                    // only if the device's frame offset proves continuity.
+                    if(undated_startup_frames&&timestamp.frame!=undated_startup_frames)
+                        lose_timing("WASAPI startup timestamp does not match delivered PCM");
+                    else {
+                        timeline_frame_origin=timestamp.frame-undated_startup_frames;
+                        sink.enable_timing_observation();
+                    }
+                }
+                if(timeline) {
+                    timestamp.frame-=*timeline_frame_origin;
+                    try {timeline->observe(timestamp);}
+                    catch(const Error& error) {
+                        lose_timing(std::string("WASAPI UTC timeline invalid: ")+error.what());
+                    }
                 }
             }
         }
@@ -1944,7 +2092,14 @@ std::vector<Device> devices() {
 }
 static void playback_device(std::uint32_t rate,const std::string& device,const PlaybackCallback& next_samples,std::stop_token stop,StreamFormatCallback on_format,ChannelMode channels,double gain,const Options* options=nullptr) {
     check_cancelled(stop);
-    if(options && options->follow_system_clock)throw TimingPreflightUnavailable(std::numeric_limits<double>::infinity(),"Windows audio provider has no UTC presentation timestamps");
+    if(options&&options->follow_system_clock&&
+#ifdef DATAPUMP_WINDOWS_WASAPI
+       !(options->exclusive&&options->allow_start_only_timing)
+#else
+       true
+#endif
+    )throw TimingPreflightUnavailable(std::numeric_limits<double>::infinity(),
+        "Windows UTC playback starts require an exclusive WASAPI PCM provider");
     if(!next_samples)throw Error("playback callback is required");
 #ifdef DATAPUMP_WINDOWS_WASAPI
     if(options&&options->exclusive) {

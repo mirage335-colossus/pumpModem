@@ -519,9 +519,25 @@ On Linux, the Console uses `sudo -n` to run the running Data Pump binary's
 built-in clock command. It checks permission when you arm the operation and
 clears the checkbox with an error if the check fails. Data Pump can remove
 group and other write permissions from its executable when you own it.
-Windows clock setting requires an elevated process with the system-time
-privilege and exclusive WASAPI capture. Windows playback currently sends
-content without a dated time reference.
+On Windows, run Data Pump as administrator to set the clock. Checking
+**Receive time** automatically enables **Exclusive** on the receiver and
+selects **System default**. Exclusive stays selected after Receive time
+disarms. A Windows sender should select **Exclusive** before transmitting.
+Set the intended system-default input and output in Windows Sound settings.
+Fast schedules the waveform origin against the WASAPI playback clock and
+dates the captured first frame using the WASAPI capture clock. Exclusive
+devices can negotiate 44.1 or 48 kHz where the Fast profile permits that rate.
+A Windows shared-audio route can carry ordinary Fast traffic.
+[WASAPI playback clock](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclock-getposition) ·
+[WASAPI capture timestamps](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudiocaptureclient-getbuffer).
+
+The clock-setting test exercises the receiving computer's actual setter
+against the current clock trajectory and verifies readback within 50 ms.
+Run it from the repository in an administrator PowerShell on Windows.
+
+```powershell
+py -3 tools\test_fast_receive_time_clock.py --binary .\build\Release\datapump-gui.exe
+```
 
 Fast settings, key selection, text/file drafts and history remain independent
 of other modem settings and drafts. Robust uses its own native session and

@@ -284,10 +284,20 @@ struct Options {
     // Fast's dated playback permits 48 kHz source PCM on a 44.1 kHz device.
     // A sub-frame start adjustment still counts against the UTC error budget.
     bool allow_timed_44100_playback=false;
+    // Fast commits UTC for the waveform origin. A provider may qualify that
+    // scheduled start without offering subsequent UTC steering.
+    bool allow_start_only_timing=false;
 };
 // Capabilities belong to the selected audio provider, not the UI or target OS.
 bool exclusive_supported();
 bool utc_follow_supported();
+inline bool utc_playback_start_supported([[maybe_unused]] bool exclusive) {
+#ifdef _WIN32
+    return exclusive&&exclusive_supported();
+#else
+    return utc_follow_supported();
+#endif
+}
 std::string default_device_description();
 // Delivery time required before a scheduled first output sample. Native output
 // waits locally; a buffered provider can schedule early and enforce that exact

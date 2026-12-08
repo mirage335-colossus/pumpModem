@@ -12,8 +12,8 @@
 #include <utility>
 
 #ifdef _WIN32
-#include <sddl.h>
 #include <windows.h>
+#include <sddl.h>
 #else
 #include <fcntl.h>
 #include <sys/stat.h>

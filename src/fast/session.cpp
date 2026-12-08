@@ -235,6 +235,10 @@ void check_settings(const Settings& s) {
     if(s.receive_epoch&&!*s.receive_epoch)throw Error("Fast replay epoch must be nonzero");
     if(s.receive_time&&(s.receive_epoch||s.simulation))
         throw Error("Receive time requires live audio with automatic waveform acquisition");
+#ifdef _WIN32
+    if(s.receive_time&&(!s.exclusive||!audio::exclusive_supported()))
+        throw Error("Receive time on Windows requires WASAPI Exclusive audio on the system default input");
+#endif
     if(s.simulation_decode_threads&&(!s.simulation||!*s.simulation_decode_threads))
         throw Error("Fast simulation decode thread limit requires simulation and a positive value");
     if(s.simulation_file_max_bytes&&(!s.simulation||*s.simulation_file_max_bytes>s.quota_bytes))
@@ -851,7 +855,8 @@ struct Session::Impl {
         if(token.stop_requested()||Clock::now()>=deadline)
             throw Error("Fast loopback ended during source preparation");
         const bool public_time=s.shellcode_mode&&!authenticated_transmission(s);
-        const bool date_audio=s.receive_time&&(authenticated_transmission(s)||public_time);
+        const bool date_audio=s.receive_time&&(authenticated_transmission(s)||public_time)&&
+            audio::utc_playback_start_supported(s.exclusive);
         std::uint64_t epoch=0;
         std::optional<WaveformTimeAnchor> transmitted_anchor;
         std::optional<StreamEncoder> encoder;
@@ -1171,7 +1176,7 @@ struct Session::Impl {
                 return available;
             },[&](std::complex<float> symbol) noexcept {if(!s.simulation)telemetry.record_symbol(symbol);},std::move(waveform));
         };
-        const bool date_audio=!s.simulation&&audio::utc_follow_supported();
+        const bool date_audio=!s.simulation&&audio::utc_playback_start_supported(s.exclusive);
         if(!date_audio)prepare_source({});
         if(s.simulation) {
             simulate(stop,s,*transmitter,telemetry,estimate);
@@ -1211,6 +1216,7 @@ struct Session::Impl {
         if(date_audio) {
             audio_options.follow_system_clock=true;
             audio_options.allow_timed_44100_playback=true;
+            audio_options.allow_start_only_timing=true;
             audio_options.maximum_utc_error_seconds=detail::time_playback_allowance;
             audio_options.allow_timing_fallback=true;
             audio_options.timing_status=[](const audio::TimingStatus&) {};

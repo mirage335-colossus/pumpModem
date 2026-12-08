@@ -1,6 +1,6 @@
 #pragma once
 
-#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
 #include <optional>
 
 namespace datapump::gui::fast_ui {

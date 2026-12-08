@@ -1,7 +1,7 @@
 #pragma once
 
 #include "audio_rates.hpp"
-#include "datapump/utc_timing.hpp"
+#include "wasapi_timing.hpp"
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -29,6 +29,31 @@ inline PreciseSystemTime precise_system_time() noexcept {
     static const auto function=reinterpret_cast<PreciseSystemTime>(
         GetProcAddress(GetModuleHandleW(L"kernel32.dll"),"GetSystemTimePreciseAsFileTime"));
     return function;
+}
+
+struct QpcUtcAnchor {
+    std::uint64_t wall;
+    std::int64_t before,after,frequency;
+    std::optional<FrameTimestamp> timestamp(long double frame,std::uint64_t observation,double slew) const {
+        return qpc_frame_timestamp(frame,wall,before,after,frequency,observation,slew);
+    }
+};
+
+inline std::optional<QpcUtcAnchor> qpc_utc_anchor() noexcept {
+    const auto precise=precise_system_time();
+    if(!precise)return {};
+    static const auto frequency=[] {
+        LARGE_INTEGER value{};
+        return QueryPerformanceFrequency(&value)?value.QuadPart:0;
+    }();
+    if(frequency<=0)return {};
+    LARGE_INTEGER before{},after{};
+    FILETIME wall{};
+    if(!QueryPerformanceCounter(&before))return {};
+    precise(&wall);
+    if(!QueryPerformanceCounter(&after))return {};
+    return QpcUtcAnchor{(static_cast<std::uint64_t>(wall.dwHighDateTime)<<32)|wall.dwLowDateTime,
+        before.QuadPart,after.QuadPart,frequency};
 }
 
 constexpr std::size_t capture_gain_buffer_frames(std::size_t packet_frames) noexcept {
@@ -156,7 +181,7 @@ class WasapiExclusiveStream {
     wasapi::ComPtr<IAudioClock> clock_;
     wasapi::PcmFormat format_;
     std::optional<UINT64> next_capture_position_;
-    bool started_=false,primed_=false,captured_=false;
+    bool started_=false,primed_=false,captured_=false,render_ready_=false;
     UINT64 clock_frequency_=0,rendered_frames_=0,last_playback_position_=0;
 
     void activate() {
@@ -236,10 +261,10 @@ class WasapiExclusiveStream {
         throw Error("Windows default device has no supported mono or stereo exclusive PCM format");
     }
 
-    std::optional<UINT64> playback_position() {
+    std::optional<UINT64> playback_position(UINT64* qpc=nullptr) {
         for(unsigned attempt=0;attempt<3;++attempt) {
             UINT64 position=0;
-            const auto result=clock_->GetPosition(&position,nullptr);
+            const auto result=clock_->GetPosition(&position,qpc);
             wasapi::check(result,"cannot read the Windows exclusive playback position");
             // S_FALSE reports an imprecise snapshot. It cannot prove that
             // playback reached a boundary or stayed within the queued PCM.
@@ -310,6 +335,46 @@ public:
         started_=true;
     }
 
+    void reset_render() {
+        wasapi::check(client_->Stop(),"cannot stop Windows exclusive playback preparation");
+        started_=false;
+        wasapi::check(client_->Reset(),"cannot reset Windows exclusive playback position");
+        if(!ResetEvent(event_.get()))throw Error("cannot reset the Windows exclusive playback event");
+        rendered_frames_=last_playback_position_=0;
+        primed_=render_ready_=false;
+    }
+
+    void wait_render(std::stop_token stop) {
+        if(started_&&!render_ready_) {
+            wait(Clock::now()+std::chrono::seconds(3),stop);
+            render_ready_=true;
+        }
+    }
+
+    std::uint64_t rendered_frames() const noexcept { return rendered_frames_; }
+
+    double render_timing_allowance() const {
+        REFERENCE_TIME latency=0;
+        wasapi::check(client_->GetStreamLatency(&latency),"cannot query the Windows exclusive playback latency");
+        if(latency<0)throw Error("invalid Windows exclusive playback latency");
+        // IAudioClock dates the sample playing now. Retain the larger of
+        // one complete period and the provider's maximum stream latency as
+        // an allowance for endpoint timing. Neither is a phase correction.
+        return std::max(static_cast<double>(frames)/hardware_rate,
+            static_cast<double>(latency)/wasapi::ticks_per_second);
+    }
+
+    std::optional<FrameTimestamp> render_timestamp(double system_clock_slew) {
+        const auto anchor=wasapi::qpc_utc_anchor();
+        if(!anchor)return {};
+        UINT64 qpc=0;
+        const auto position=playback_position(&qpc);
+        // The initial zero can mean the DAC has not started playing yet.
+        if(!position||!*position)return {};
+        return anchor->timestamp(wasapi::playback_frames(*position,clock_frequency_,hardware_rate),
+            qpc,system_clock_slew);
+    }
+
     struct Packet {
         std::size_t frames;
         bool discontinuity;
@@ -325,24 +390,9 @@ public:
             UINT32 count=0;
             DWORD flags=0;
             UINT64 position=0,qpc_position=0;
-            LARGE_INTEGER qpc_before{},qpc_after{};
-            FILETIME wall{};
-            const auto precise_time=timestamp_requested?wasapi::precise_system_time():nullptr;
-            if(timestamp_requested) {
-                if(!precise_time) {
-                    // Keep ordinary PCM available on systems without the UTC
-                    // clock API; do not silently substitute a lower precision
-                    // wall-clock read for the requested physical timestamp.
-                    timestamp_requested=false;
-                }
-            }
-            if(timestamp_requested) {
-                if(!QueryPerformanceCounter(&qpc_before))throw Error("cannot query Windows performance counter");
-                precise_time(&wall);
-                if(!QueryPerformanceCounter(&qpc_after))throw Error("cannot query Windows performance counter");
-            }
+            const auto anchor=timestamp_requested?wasapi::qpc_utc_anchor():std::nullopt;
             const auto result=capture_->GetBuffer(&data,&count,&flags,&position,
-                timestamp_requested?&qpc_position:nullptr);
+                anchor?&qpc_position:nullptr);
             if(result==AUDCLNT_S_BUFFER_EMPTY||result==AUDCLNT_E_BUFFER_ERROR) {wait(deadline,stop);continue;}
             wasapi::check(result,"cannot read Windows exclusive audio input");
             if(!count) {wait(deadline,stop);continue;}
@@ -351,7 +401,7 @@ public:
                 throw Error("Windows exclusive capture returned an invalid packet");
             }
             const bool position_valid=!(flags&AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR);
-            const bool qpc_valid=timestamp_requested&&position_valid&&position<=UINT64_MAX-count;
+            const bool qpc_valid=anchor&&position_valid&&position<=UINT64_MAX-count;
             const bool gap=captured_&&((flags&AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY)||
                 (position_valid&&next_capture_position_&&*next_capture_position_!=position));
             if(flags&AUDCLNT_BUFFERFLAGS_SILENT)std::fill_n(mono.begin(),count,0.F);
@@ -366,31 +416,8 @@ public:
             if(position_valid&&position<=UINT64_MAX-count)next_capture_position_=position+count;
             else next_capture_position_.reset();
             wasapi::check_cancel(stop);
-            std::optional<FrameTimestamp> timestamp;
-            if(qpc_valid&&qpc_after.QuadPart>=qpc_before.QuadPart) {
-                LARGE_INTEGER frequency{};
-                if(!QueryPerformanceFrequency(&frequency)||frequency.QuadPart<=0)
-                    throw Error("cannot query Windows performance counter frequency");
-                constexpr long double filetime_epoch=11644473600.L;
-                constexpr long double qpc_100ns_per_second=10000000.L;
-                const auto before=static_cast<long double>(qpc_before.QuadPart)/frequency.QuadPart;
-                const auto after=static_cast<long double>(qpc_after.QuadPart)/frequency.QuadPart;
-                const auto anchor=(before+after)/2;
-                const auto packet_time=static_cast<long double>(qpc_position)/qpc_100ns_per_second;
-                const auto filetime_ticks=(static_cast<std::uint64_t>(wall.dwHighDateTime)<<32)|wall.dwLowDateTime;
-                const auto utc=static_cast<long double>(filetime_ticks)/qpc_100ns_per_second-
-                    filetime_epoch+(packet_time-anchor);
-                const auto bracket=static_cast<double>(after-before);
-                const auto clock_slew=system_clock_slew;
-                // GetBuffer's QPC value dates the first frame. The UTC read is
-                // bracketed by QPC samples; retain that full query radius and
-                // the documented sub-microsecond UTC-read precision.
-                const auto error=bracket/2+1e-6+1e-7+
-                    clock_slew*static_cast<double>(std::abs(packet_time-anchor));
-                timestamp=FrameTimestamp{static_cast<long double>(position),utc,packet_time,
-                    error,error+bracket/2+2e-6,TimingQuality::bounded,0};
-            }
-            return {count,gap,std::move(timestamp)};
+            return {count,gap,qpc_valid?anchor->timestamp(static_cast<long double>(position),
+                qpc_position,system_clock_slew):std::nullopt};
         }
     }
 
@@ -400,7 +427,7 @@ public:
         wasapi::check_cancel(stop);
         if(frames>UINT64_MAX-rendered_frames_)throw Error("Windows exclusive playback position overflow");
         if(started_) {
-            wait(Clock::now()+std::chrono::seconds(3),stop);
+            wait_render(stop);
             const auto position=playback_position();
             if(!position)throw Error("cannot verify Windows exclusive playback continuity");
             if(wasapi::render_underrun(*position,clock_frequency_,hardware_rate,rendered_frames_))
@@ -416,6 +443,7 @@ public:
         wasapi::check(render_->ReleaseBuffer(static_cast<UINT32>(frames),0),"cannot queue Windows exclusive audio playback");
         rendered_frames_+=frames;
         primed_=true;
+        render_ready_=false;
     }
 
     void drain(std::stop_token stop) {
