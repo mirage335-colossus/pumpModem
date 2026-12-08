@@ -7,20 +7,76 @@ simulation use those same waveform and receiver paths.
 
 ## Operation
 
-Selecting Matrix Modem opens **Console**. The Console holds the Operation
-choice, start and cancel actions, and simulation playback controls. It displays
-the observed I/Q scope across the full width above the detector waterfall. The
-waterfall sits beside the receiver decision and raw or corrected phase plot.
-Received-word history appears there with the selected receipt. Plane, track,
-phase, history and Follow controls inspect receiver observations without
-changing detection. These views use the same layout and observations in the
-supported GUI frontends.
+Selecting Matrix Modem opens **Console** in native Live receive mode. Listening
+starts automatically when the audio device is available and resumes after
+transmission. Console shows captured I/Q and its FFT before detector scoring,
+with 160 ms rows. It retains
+512 rows and displays the newest 128 rows during live follow, about 82 seconds
+of history and 20.48 seconds in the live viewport. Frequency is translated by
+the configured tune offset. Captured rows and scored receiver decisions are
+identified separately.
 
-Use **Matrix Setup** to choose Live audio or Simulation, waveform key, profile,
-address and compute policy. Agree on epoch, starting ordinal, nominal shift,
-copies and tone hold at both ends. Reuse a key and address only for the same
-test fixture. Use a fresh ordinal for a new live transmission. The built-in
-Amateur key is public. Each admitted ten-bit word is an inert numeric value.
+The Console puts the received-message browser and draft editors above the I/Q
+scope and detector waterfall. The waterfall sits beside the selected receiver
+decision and the per-tone phase plot. Select a received message to inspect its
+exact bits. The editor label ending in `→` marks the draft selected for
+transmission. Editing text shows its encoded words in Transmit bits. Editing
+the bits selects Raw. **Use text** or **Use bits** restores the other saved
+draft when available.
+Text uses the existing prefix table and is limited to 64 bytes
+by default. Its CRC-16/CCITT-FALSE covers ASCII `DPM1` followed by the exact
+compressed bits. The compressed bits and checksum are followed by a one-bit
+marker and zero padding to a ten-bit word boundary. The checksum detects
+accidental corruption and does not authenticate the sender. Raw mode accepts
+1 to 890 bits and sends consecutive ten-bit words without framing. If the
+last word is incomplete, the editor reports its zero padding and the receiver
+shows the complete words, including those zeros. The receive browser keeps
+exact bits and displays decoded text when the text framing and checksum pass.
+
+Choose one or two scored quiet slots on Console. One is the default, and both
+peers must use the same count. A valid text message is previewed after its
+first scored quiet slot when the selected count is two. **Delete message** and
+**Clear received** are in the browser header. Both hide a removed incoming
+entry through its scored closure while reception continues. Use the
+scrollbar, wheel, Previous row or Next row to inspect
+waterfall history. Follow resumes at the bottom or after three seconds of
+scroll inactivity. The scrollbar's down arrow returns to Live immediately.
+An active drag keeps the selected time in view while capture and scoring
+continue. Both I/Q views use a fixed window of one configured word plus 20%.
+Captured I/Q fills that window as samples arrive and uses bounded min/max
+summaries for longer profiles. The compact **Scope view** selector is above
+its upper-left corner. During transmission, the scope shows decoded tones
+from the generated signal for the submitted draft. The TX waterfall shows
+that signal over the displayed Matrix frequency grid. TX observations use
+source time before device buffering. At the end of transmission, both plots
+return to receive follow and the previous receive scope view. Select
+**Transmit output** to inspect the retained TX tones or the simulated signal
+before the channel.
+
+Select **Decoded tones** under **Scope view** to inspect a word after the
+receiver accepts it. The trace mixes each detected tone to baseband using
+the fitted timing and carrier. It retains the observed phase, including
+the keyed phase transitions. Each bracket marks an observed flat tone interval.
+On TX, the observer uses the submitted waveform's known tone schedule and
+measures the generated samples in each full flat interval.
+The trace uses up to 160 ms of in-tone integration per point, with a nominal
+6.25 Hz first null. Shorter windows near tone edges have a wider response.
+The number in each bracket is measured coherence as a percentage. It compares
+coherently combined power with the mean power of independent in-tone
+projections to measure phase consistency.
+The caption shows the latest tone within the selected scope window when
+the brackets are too narrow for text.
+
+Use **Matrix Setup** for the waveform profile, audio device, waveform key,
+calendar and compute policy. GPU is enabled by default. Automatic scoring
+starts on CPU and uses the existing measured scheduler unless CPU only or
+GPU only is selected. Turning GPU off forces CPU-only scoring.
+Matrix Processing identifies the executed route and any fallback. Headless and
+device-specific operation retain their existing compute controls and scope.
+Agree on epoch, starting ordinal, nominal shift, copies and tone hold at both
+ends. Reuse a key and address only for the same test fixture. Use a fresh
+ordinal for a new live transmission. The built-in Amateur key is public. Each
+admitted ten-bit word is an inert numeric value.
 
 The unshifted grid has 352 positions from 450 through 2,643.75 Hz, 6.25 Hz
 apart. A cell lasts 160 ms. The profile sends one keyed, constant-amplitude
@@ -34,10 +90,10 @@ same word. Each hop has 20 ms quiet and 20 ms of raised-cosine ramp at each
 edge. The guarded HF pool uses 128 positions from 1,475 to 2,268.75 Hz before
 nominal shift. It uses a separately addressed codebook with two labels per
 position and needs at least two independently mapped copies with hopping off.
-All configurations need two fully scored quiet blocks for completion.
-Capture interruptions break a pending quiet count and EOF leaves an incomplete
-episode open. After closure, the blind receiver searches for a fresh DATA
-start beginning with the next unused ordinal.
+Each endpoint uses the selected one or two fully scored quiet blocks for
+completion. Capture interruptions break a pending quiet count and EOF leaves
+an incomplete episode open. After closure, the blind receiver searches for a
+fresh DATA start beginning with the next unused ordinal.
 
 In **Matrix Simulation**, enter one or more ten-bit words and set the modeled
 channel and receiver settings. Simulation starts with seeded channel noise
@@ -49,9 +105,8 @@ referenced to unit mean-square DATA IQ. The cover stops with the last DATA
 block and the receiver searches the resulting signal directly. Replay has its
 own clock and its controls are on Console. Changing the detector
 plane, track, phase reference or selected history row leaves detection
-unchanged. The full-width Console scope shows up to 1,024 contiguous I/Q
-samples from the selected receipt. Live input updates it directly, while
-simulation shows each receipt when replay reaches its scored source time.
+unchanged. The full-width Console scope shows I/Q extrema from the selected
+simulated receipt once replay reaches its scored source time.
 **Matrix Processing** shows executed assignment counts, stage wall times,
 input and scored frontiers, device route and fallback. CPU and GPU assignment
 times may overlap.

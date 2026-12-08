@@ -126,6 +126,8 @@ struct Session::Impl {
     std::map<Identity,ui::RecordScroll> list_scroll;
     std::map<Identity,ui::RecordInteractions> list_events;
     std::optional<Identity> focus,saved_focus,popup,drag;
+    struct ScrollbarDrag {Identity id;ui::Control control;int grab_offset;};
+    std::optional<ScrollbarDrag> scrollbar_drag;
     std::optional<ui::TextSelection> saved_selection;
     std::uint64_t saved_history_revision=0,saved_cursor_revision=0;
     bool restore_selection=false;
@@ -379,6 +381,20 @@ struct Session::Impl {
             if(geometry.has_caption) {
                 if(geometry.caption_overlay)text(geometry.caption,plot->caption,tone(plot->caption_tone),item.enabled);
                 else line_text(geometry.caption,plot->caption,tone(plot->caption_tone),item.enabled);
+            }
+            break;
+        }
+        case ui::Kind::scrollbar: {
+            const auto rect=geometry.widget;
+            const auto arrow=ui::scrollbar_end_arrow(rect,c.click!=ui::Command::none);
+            const auto thumb=ui::scrollbar_layout(rect.h-arrow.h,12,state.scroll);
+            fill(rect,false,focused,true,item.enabled,Fill::canvas);
+            fill({rect.x+2,rect.y+thumb.offset,std::max(1,rect.w-4),thumb.length},true,focused,true,item.enabled);
+            if(arrow.h) {
+                fill(arrow,false,focused,true,item.enabled);
+                const int width=std::min(10,std::max(0,arrow.w-6));
+                const int height=std::min(6,std::max(0,arrow.h-6));
+                icon({arrow.x+(arrow.w-width)/2,arrow.y+(arrow.h-height)/2,width,height},Icon::chevron_down,item.enabled);
             }
             break;
         }
@@ -732,6 +748,10 @@ struct Session::Impl {
         for(auto it=editors.begin();it!=editors.end();)if(!current.contains(it->first))it=editors.erase(it);else ++it;
         if(focus&&find(focus)<0)focus.reset();
         if(popup&&find(popup)<0)popup.reset();
+        if(scrollbar_drag) {
+            const int n=find(scrollbar_drag->id);
+            if(n<0||!items[n].enabled)finish_scrollbar_drag();
+        }
         presented_revision=app.revision();
         compose_mfd();
     }
@@ -836,6 +856,42 @@ struct Session::Impl {
         if(!extend)e.selection.anchor=target;
         e.selection.cursor=e.selection.end=target;e.manually_scrolled=false;dirty=true;
     }
+    void finish_scrollbar_drag() {
+        if(!scrollbar_drag)return;
+        const auto control=scrollbar_drag->control;
+        scrollbar_drag.reset();
+        app.scroll(control,app.control(control).state.scroll.position,false);
+        dirty=true;
+    }
+    void begin_scrollbar_drag(const Item& item,int y) {
+        const auto& control=item.control;
+        const auto state=app.control(control).state.scroll;
+        const auto rect=item.geometry.widget;
+        const auto arrow=ui::scrollbar_end_arrow(rect,control.click!=ui::Command::none);
+        if(arrow.h&&y>=arrow.y) {
+            scrollbar_drag.reset();
+            app.gesture(control,control.click);
+            return;
+        }
+        const auto thumb=ui::scrollbar_layout(rect.h-arrow.h,12,state);
+        const int from_thumb=y-rect.y-thumb.offset;
+        const bool on_thumb=from_thumb>=0&&from_thumb<thumb.length;
+        const int grab_offset=on_thumb?from_thumb:thumb.length/2;
+        scrollbar_drag=ScrollbarDrag{identity(item),control,grab_offset};
+        const int position=on_thumb?state.position:thumb.position_at(y-rect.y-grab_offset,state.maximum);
+        app.scroll(control,position,true);
+    }
+    void move_scrollbar_drag(int y) {
+        const int n=find(scrollbar_drag->id);
+        if(n<0||!items[n].enabled){finish_scrollbar_drag();return;}
+        const auto& item=items[n];
+        const auto state=app.control(item.control).state.scroll;
+        const auto rect=item.geometry.widget;
+        const auto arrow=ui::scrollbar_end_arrow(rect,item.control.click!=ui::Command::none);
+        const auto thumb=ui::scrollbar_layout(rect.h-arrow.h,12,state);
+        app.scroll(item.control,thumb.position_at(y-rect.y-scrollbar_drag->grab_offset,state.maximum),true);
+        dirty=true;
+    }
     void record_event(int index,const Event& event) {
         auto& item=items[index];const auto& state=app.control(item.control).state;auto record_identity=identity(item);
         auto [entry,inserted]=list_events.try_emplace(record_identity,item.control.activate_on_select);(void)inserted;
@@ -888,7 +944,11 @@ struct Session::Impl {
             for(const auto& key:mfd_keys)if(contains(key.bounds,event.x,event.y)){mfd_dispatch(key.number);return;}
         app.tick();services();rebuild();
         if(event.type==Event::Type::input_rejected){notice=event.text;dirty=true;return;}
-        if(event.type==Event::Type::pointer_up){drag.reset();return;}
+        if(event.type==Event::Type::pointer_up){drag.reset();finish_scrollbar_drag();return;}
+        if(event.type==Event::Type::pointer_move&&scrollbar_drag) {
+            move_scrollbar_drag(event.y-interior.y);
+            return;
+        }
         if(mfd&&(event.type==Event::Type::pointer||event.type==Event::Type::pointer_move||event.type==Event::Type::wheel)) {
             if(!contains(interior,event.x,event.y)) {
                 return; // Inactive bezel/labels never fall through to the GUI.
@@ -952,6 +1012,7 @@ struct Session::Impl {
                 if(h->kind==Hit::Kind::suggestion){open_popup(n);return;}
                 if(item.control.kind==ui::Kind::text) {editor_pointer(editor(item),item.geometry.widget,event,item.control.multiline,event.shift);drag=focus;}
                 else if(item.control.kind==ui::Kind::list)record_event(n,event);
+                else if(item.control.kind==ui::Kind::scrollbar)begin_scrollbar_drag(item,event.y);
                 else activate(n,event.double_click);
                 dirty=true;return;
             }
@@ -965,6 +1026,10 @@ struct Session::Impl {
                     const int maximum=std::max(0,static_cast<int>(state.records.size())*row-item.geometry.widget.h);scroll.capture(scroll.position()-event.wheel*3.0*row,maximum);dirty=true;return;
                 }
                 if(c.kind==ui::Kind::text&&c.scrollable){scroll_editor(item,-event.wheel*3);return;}
+                if(c.kind==ui::Kind::scrollbar) {
+                    const auto position=app.control(c).state.scroll.position;
+                    app.scroll(c,position-event.wheel,false);dirty=true;return;
+                }
                 const auto commands=ui::ControlInteractions::wheel(c,event.wheel);
                 if(commands.dispatch([&](auto command){app.gesture(c,command);})){dirty=true;return;}
             }
@@ -975,6 +1040,11 @@ struct Session::Impl {
         }
         if(event.type==Event::Type::key&&(event.key==Key::page_up||event.key==Key::page_down)) {
             const int i=find(focus);
+            if(i>=0&&items[i].enabled&&items[i].control.kind==ui::Kind::scrollbar) {
+                const auto& c=items[i].control;
+                const auto state=app.control(c).state.scroll;
+                app.scroll(c,state.position+(event.key==Key::page_up?-state.page:state.page),false);dirty=true;return;
+            }
             if(i>=0&&items[i].enabled&&items[i].control.kind==ui::Kind::text&&items[i].control.scrollable) {
                 const auto& item=items[i];
                 const int rows=std::max(1,editor_content(item.geometry.widget).h/lh()-1);
@@ -990,6 +1060,18 @@ struct Session::Impl {
         if(event.type==Event::Type::key&&event.alt&&(event.key==Key::down||event.key==Key::up)){open_popup(n);return;}
         if(c.kind==ui::Kind::text)edit_key(editor(item),event,std::max(1,editor_content(item.geometry.widget).w/cw()),c.multiline,c.byte_limit,&c,c.read_only);
         else if(c.kind==ui::Kind::list&&event.type==Event::Type::key)record_event(n,event);
+        else if(c.kind==ui::Kind::scrollbar&&event.type==Event::Type::key) {
+            const auto state=app.control(c).state.scroll;
+            int position;
+            switch(event.key) {
+            case Key::up:case Key::left:position=state.position-1;break;
+            case Key::down:case Key::right:position=state.position+1;break;
+            case Key::home:position=0;break;
+            case Key::end:position=state.maximum;break;
+            default:return;
+            }
+            app.scroll(c,position,false);dirty=true;
+        }
         else if(event.type==Event::Type::key&&(event.key==Key::enter||event.key==Key::space))activate(n);
         else if(c.kind==ui::Kind::choice&&event.type==Event::Type::key&&(event.key==Key::up||event.key==Key::down))open_popup(n);
     }

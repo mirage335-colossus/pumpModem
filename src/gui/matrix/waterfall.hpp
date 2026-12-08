@@ -3,9 +3,14 @@
 #include "../bitmap.hpp"
 #include "datapump/matrix/receiver.hpp"
 #include "datapump/matrix/preview.hpp"
+#include "datapump/matrix/observation.hpp"
+#include "datapump/matrix/modem.hpp"
 
 #include <cstddef>
+#include <cstdint>
+#include <deque>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -15,13 +20,25 @@ enum class WaterfallView { detector, fft_power, evidence };
 enum class WaterfallTrack { automatic, per_tone_maximum, coherent_maximum };
 enum class WaterfallPhase { corrected, raw };
 
+struct IQSummaryBucket {
+    std::uint64_t first_sample = 0, sample_count = 0;
+    datapump::matrix::Receipt::ScopeBin envelope;
+    bool gap_before = false;
+};
+
 // Presentation-only, bounded Matrix observations. A row belongs to the
 // immutable public receive receipt and never contains transmitter expectations.
 class Waterfall {
 public:
     static constexpr std::size_t history_capacity = 512;
+    static constexpr std::size_t live_viewport_rows = 128;
 
     void push(std::shared_ptr<const datapump::matrix::Receipt>);
+    // Raw input observations advance the live waterfall before the receiver
+    // has completed a scored block. The ring is bounded independently of
+    // receipt ownership.
+    void push_live(datapump::matrix::CaptureRow);
+    void configure_profile(const datapump::matrix::Profile&);
     void clear();
     void set_view(WaterfallView);
     void set_track(WaterfallTrack);
@@ -31,13 +48,19 @@ public:
     void set_transmit_preview(std::shared_ptr<const datapump::matrix::TransmitPreview>);
     void set_follow(bool);
     bool follow() const { return follow_; }
-    std::size_t history_size() const { return rows_.size(); }
+    std::size_t history_size() const { return live_rows_.empty() ? rows_.size() : live_rows_.size(); }
     std::size_t selected_row() const { return selected_row_; }
+    std::uint64_t selected_capture_end() const;
+    std::size_t scope_window_samples() const;
     void select_row(std::size_t newest_index);
     std::string inspector_text() const;
     std::string decision_text() const;
+    std::string band_caption() const;
+    std::string live_caption() const;
     std::string scope_caption() const;
     BitmapSource scope_source(unsigned width = 640, unsigned height = 112) const;
+    std::string tone_caption() const;
+    BitmapSource tone_source(unsigned width = 640, unsigned height = 112) const;
     std::string phase_caption() const;
     BitmapSource phase_source(unsigned width = 640, unsigned height = 112) const;
     std::string search_observation_caption() const;
@@ -51,14 +74,38 @@ private:
         std::shared_ptr<const datapump::matrix::Receipt> receipt;
         std::size_t index = 0;
     };
+    struct LiveRow {
+        std::shared_ptr<const datapump::matrix::CaptureRow> capture;
+        std::shared_ptr<const datapump::matrix::Receipt> receipt;
+        std::size_t detector_index = 0;
+    };
+    struct ToneTimeline {
+        std::uint64_t end = 0, duration = 0;
+        std::vector<std::shared_ptr<const datapump::matrix::Receipt>> receipts;
+    };
+    void reset_iq_summary();
+    void append_iq_summary(const datapump::matrix::CaptureRow&);
+    ToneTimeline tone_timeline() const;
 
     const datapump::matrix::DetectorRow* selected() const;
     const RowRef* selected_ref() const;
 
     std::vector<RowRef> rows_;
+    std::vector<LiveRow> live_rows_;
+    std::deque<IQSummaryBucket> live_iq_summary_;
+    std::deque<IQSummaryBucket> live_iq_cell_summary_;
+    std::uint64_t live_iq_summary_origin_ = 0;
+    std::uint64_t live_iq_summary_bucket_samples_ = 0;
+    std::size_t live_iq_summary_capacity_ = 0;
+    std::uint64_t live_iq_summary_last_end_ = 0;
+    bool live_iq_summary_enabled_ = false;
+    bool live_iq_summary_has_origin_ = false;
+    std::optional<datapump::matrix::Profile> profile_;
+    mutable RowRef selected_cache_;
     std::shared_ptr<const datapump::matrix::Receipt> search_observation_;
     std::shared_ptr<const datapump::matrix::TransmitPreview> transmit_preview_;
     std::size_t selected_row_ = 0;
+    std::uint64_t selected_sample_ = 0;
     WaterfallView view_ = WaterfallView::detector;
     WaterfallTrack track_ = WaterfallTrack::automatic;
     WaterfallPhase phase_ = WaterfallPhase::corrected;

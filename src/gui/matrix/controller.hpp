@@ -17,6 +17,8 @@ public:
                bool simulation_only = false);
     ~Controller();
     void selected(bool);
+    void restart_live();
+    bool listening() const;
     ui::SimulationStartup simulation_startup() const;
     void set_devices(const std::vector<audio::Device>&);
     void poll();
@@ -26,6 +28,8 @@ public:
     void edit(ui::Field, std::string);
     void select(ui::Field, std::string);
     void toggle(ui::Field, bool);
+    void scroll_history(int position, bool dragging);
+    void end_history_drag();
     void activate(ui::Command);
     bool enabled(ui::Command) const;
     std::string command_label(ui::Command) const;

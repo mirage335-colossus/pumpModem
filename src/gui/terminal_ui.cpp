@@ -1,6 +1,7 @@
 #include "terminal_ui.hpp"
 #include "control_binding.hpp"
 #include "cell_layout.hpp"
+#include "chrome_layout.hpp"
 #include "terminal_record_layout.hpp"
 #include "document_presentation.hpp"
 #include "service_queue.hpp"
@@ -161,7 +162,7 @@ struct Session::Impl {
     int append_control(const ui::Control& control,ui::Rect bounds,std::vector<const ui::Control*> menu={}) {
         const auto presentation=app.control(control);
         if(!presentation.visible)return 0;
-        std::string label=presentation.label;bool enabled=presentation.enabled;
+        std::string label=control.kind==ui::Kind::scrollbar?std::string{}:presentation.label;bool enabled=presentation.enabled;
         if(!menu.empty()) {const auto value=app.menu(menu);if(!value.visible)return 0;label=control.menu_label;enabled=value.enabled;}
         items.push_back({control,bounds,std::move(menu),enabled,std::move(label),{}});
         if(control.kind==ui::Kind::text)editor(items.back());
@@ -196,7 +197,7 @@ struct Session::Impl {
                         (void)inserted;control.instance=entry->second;
                     }
                 }
-                const bool has_label=control.kind!=ui::Kind::label&&control.kind!=ui::Kind::action&&control.kind!=ui::Kind::toggle&&control.label[0];
+                const bool has_label=!control.hide_label&&control.kind!=ui::Kind::label&&control.kind!=ui::Kind::action&&control.kind!=ui::Kind::toggle&&control.label[0];
                 const int label_lines=has_label?static_cast<int>(lines(app.control(control).label,content.w).size()):0;
                 const int top=std::max(content.y+label_lines,clip.y),bottom=std::min(content.y+content.h,clip.y+clip.h);
                 const bool usable=content.w>0&&content.h>0&&top<bottom&&std::max(content.x,clip.x)<std::min(content.x+content.w,clip.x+clip.w);
@@ -233,15 +234,17 @@ struct Session::Impl {
             if(group.menu_items.empty()?!state.visible:!app.menu(group.menu_items).visible)continue;
             const auto geometry=app.control_layout(c,logical_width,logical_height,controls);
             auto rect=geometry.frame;
-            if(geometry.has_label) {
+            const bool has_label=geometry.has_label;
+            if(has_label) {
                 rect.h+=std::max(0,rect.y-geometry.label.y);
             }
             rect.x=std::max(0,rect.x-ui::margin);
             if(rect.w<=0||rect.h<=0)continue;
             const int label_width=glyphs(group.menu_items.empty()?state.label:c.menu_label);
-            const int minimum_width=std::max(8,std::min(24,label_width+4));
-            const int minimum_height=(geometry.has_label?1:0)+(c.kind==ui::Kind::bitmap||c.kind==ui::Kind::list?3:1);
-            const auto label=group.menu_items.empty()?state.label:std::string(c.menu_label);
+            const int minimum_width=c.kind==ui::Kind::scrollbar?1:std::max(8,std::min(24,label_width+4));
+            const int minimum_height=(has_label?1:0)+(c.kind==ui::Kind::bitmap||c.kind==ui::Kind::list?3:1);
+            const auto label=c.kind==ui::Kind::scrollbar||c.hide_label?std::string{}:
+                group.menu_items.empty()?state.label:std::string(c.menu_label);
             const auto kind=c.kind;const int base=(rect.h+17)/18;
             const bool above=kind!=ui::Kind::label&&kind!=ui::Kind::action&&kind!=ui::Kind::toggle&&!label.empty();
             visible.push_back(group);projected.push_back({rect,minimum_width,minimum_height,[label,kind,base,above](int width) {
@@ -308,7 +311,7 @@ struct Session::Impl {
         std::optional<BitmapPresentation> bitmap;
         if(c.kind==ui::Kind::bitmap)bitmap=app.bitmap(c,static_cast<unsigned>(std::max(1,r.w*viewport.metrics.cell_width)));
         const auto& label_text=bitmap?bitmap->title:item.label;
-        const bool label=c.kind!=ui::Kind::label&&c.kind!=ui::Kind::toggle&&c.kind!=ui::Kind::action&&!label_text.empty();
+        const bool label=!c.hide_label&&c.kind!=ui::Kind::label&&c.kind!=ui::Kind::toggle&&c.kind!=ui::Kind::action&&!label_text.empty();
         if(label){const int height=std::min(std::max(0,r.h-1),static_cast<int>(lines(label_text,r.w).size()));
             text({r.x,r.y,r.w,height},label_text,Tone::muted,selected,false,item.enabled);r.y+=height;r.h-=height;}
         if(!item.menu.empty()) {text(r,"[ "+item.label+" v ]",Tone::accent,selected,false,item.enabled);return;}
@@ -372,6 +375,14 @@ struct Session::Impl {
             const auto& plot=*bitmap;
             primitive(Primitive::Kind::bitmap,{r.x,r.y,r.w,std::max(1,r.h-1)},{},Tone::normal,selected,false,item.enabled,false,plot.source);
             text({r.x,r.y+r.h-1,r.w,1},plot.caption,tone(plot.caption_tone),selected);break;
+        }
+        case ui::Kind::scrollbar: {
+            const int arrow_rows=c.click!=ui::Command::none&&r.h>=3?1:0;
+            const auto thumb=ui::scrollbar_layout(r.h-arrow_rows,1,state.scroll);
+            for(int y=0;y<r.h-arrow_rows;++y)text({r.x,r.y+y,r.w,1},"|",Tone::muted,selected);
+            fill({r.x,r.y+thumb.offset,r.w,thumb.length},Tone::accent,true,selected);
+            if(arrow_rows)text({r.x,r.y+r.h-1,r.w,1},"v",Tone::normal,selected);
+            break;
         }
         }
     }
@@ -728,6 +739,11 @@ struct Session::Impl {
             if(event.key==Key::tab){move_focus(event.shift?-1:1);return;}
             if(event.key==Key::page_up||event.key==Key::page_down) {
                 const int active=focused();
+                if(active>=0&&items[active].enabled&&items[active].control.kind==ui::Kind::scrollbar) {
+                    const auto& c=items[active].control;
+                    const auto state=app.control(c).state.scroll;
+                    app.scroll(c,state.position+(event.key==Key::page_up?-state.page:state.page),false);dirty=true;return;
+                }
                 if(active>=0&&items[active].control.kind==ui::Kind::list) {
                     scroll_list(items[active],(event.key==Key::page_up?-1:1)*std::max(1,content_bounds(items[active]).h-1));return;
                 }
@@ -756,6 +772,11 @@ struct Session::Impl {
                 if(hit->kind==Hit::Kind::item&&y>=header_height&&y<rows()-1){index=hit->index;break;}
             }
             if(event.type==Event::Type::wheel) {
+                if(index>=0&&items[index].control.kind==ui::Kind::scrollbar&&items[index].enabled) {
+                    const auto& c=items[index].control;
+                    const auto position=app.control(c).state.scroll.position;
+                    app.scroll(c,position-event.wheel,false);dirty=true;return;
+                }
                 if(index>=0&&items[index].control.kind==ui::Kind::list&&contains(content_bounds(items[index]),x,y)) {
                     scroll_list(items[index],-event.wheel*3);return;
                 }
@@ -785,6 +806,13 @@ struct Session::Impl {
                 if(row>=0&&row<static_cast<int>(state.records.size())&&state.records[row].enabled) {
                     const auto id=state.records[row].id;app.select(c,id);if(c.activate_on_select||event.double_click)app.activate_record(c,id);
                 }
+            }else if(c.kind==ui::Kind::scrollbar) {
+                const auto track=content_bounds(item);
+                const int arrow_rows=c.click!=ui::Command::none&&track.h>=3?1:0;
+                const auto thumb=ui::scrollbar_layout(track.h-arrow_rows,1,state.scroll);
+                if(arrow_rows&&y==track.y+track.h-1)app.gesture(c,c.click);
+                else if(y<track.y+thumb.offset||y>=track.y+thumb.offset+thumb.length)
+                    app.scroll(c,thumb.position_at(y-track.y-thumb.length/2,state.scroll.maximum),false);
             }else activate(index,event.double_click);
             dirty=true;return;
         }
@@ -797,6 +825,18 @@ struct Session::Impl {
         }
         if(event.type==Event::Type::text&&!event.paste&&event.text==" "&&!event.ctrl&&!event.alt){activate(index);return;}
         if(event.type!=Event::Type::key)return;
+        if(c.kind==ui::Kind::scrollbar) {
+            const auto current=state.scroll;
+            int position;
+            switch(event.key) {
+            case Key::up:case Key::left:position=current.position-1;break;
+            case Key::down:case Key::right:position=current.position+1;break;
+            case Key::home:position=0;break;
+            case Key::end:position=current.maximum;break;
+            default:return;
+            }
+            app.scroll(c,position,false);dirty=true;return;
+        }
         if(c.kind==ui::Kind::list&&(event.key==Key::left||event.key==Key::right)) {
             auto& offset=list_positions[ui::document_control_identity(c)].horizontal;offset=std::clamp(offset+(event.key==Key::left?-8:8),0,std::max(0,record_columns(state.records,item.bounds.w)-item.bounds.w));dirty=true;return;
         }

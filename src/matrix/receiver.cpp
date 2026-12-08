@@ -7,6 +7,7 @@
 #include "matrix/energy_search.hpp"
 #include "matrix/fractional.hpp"
 #include "matrix/statistical.hpp"
+#include "matrix/tone_observation.hpp"
 #include "search_fft.hpp"
 
 #include <algorithm>
@@ -111,11 +112,11 @@ float ratio(const Peak& peak) { return peak.score / peak.cutoff; }
 } // namespace
 
 void Search::validate() const {
-    if (!ordinal_count || ordinal_count > 16 ||
+    if (!ordinal_count || ordinal_count > 16 || (quiet_slots != 1 && quiet_slots != 2) ||
         (compute != Compute::automatic && compute != Compute::cpu && compute != Compute::gpu) || first_ordinal >
             std::numeric_limits<std::uint64_t>::max() - ordinal_count ||
         !(carrier_radius_hz >= 0 && carrier_radius_hz <= 31.25f) || workers > 1024)
-        throw Error("Matrix search requires 1–16 consecutive ordinals, 0–31.25 Hz carrier radius and at most 1024 workers.");
+        throw Error("Matrix search requires 1–16 consecutive ordinals, 1 or 2 quiet slots, 0–31.25 Hz carrier radius and at most 1024 workers.");
     if (fine_phase_search && !configured_start && !acquisition_window_samples)
         throw Error("Matrix fine phase acquisition requires an explicit local start window.");
     if (acquisition_window_samples && *acquisition_window_samples > 20u * sample_rate)
@@ -658,13 +659,67 @@ struct Receiver::Impl {
         origin += remove;
     }
 
+    void capture_tone_scope(Receipt& receipt, const Peak& peak, std::stop_token stop) {
+        const auto& schedule = schedules[peak.schedule];
+        const auto clock_scale = 1. + peak.affine.clock_ppm * 1.e-6;
+        const auto available_end = std::min(receipt.scored_through, origin + input.size());
+        receipt.scope_carrier_hz = peak.frequency;
+        receipt.scope_tones.resize(schedule.tones.size());
+        energy_search.parallel(schedule.tones.size(), stop, [&](std::size_t slot) {
+            const auto nominal_onset = profile.tone_offset(slot) + peak.fractional_arrival;
+            const auto onset = nominal_onset / clock_scale;
+            const auto end = (nominal_onset + profile.tone_samples()) / clock_scale;
+            // An input sample belongs to this half-open aperture when its
+            // actual integer sample coordinate lies inside the fitted tone.
+            const auto offset = static_cast<std::uint64_t>(std::ceil(onset));
+            auto& tone = receipt.scope_tones[slot];
+            tone.first_sample = peak.start + offset;
+            tone.end_sample = peak.start + static_cast<std::uint64_t>(std::ceil(end));
+            if (tone.first_sample < origin || tone.end_sample > available_end) return;
+
+            tone.slot = static_cast<unsigned>(slot);
+            tone.position = schedule.tones[slot].position[peak.word];
+            const auto data = aperture(tone.first_sample, tone.end_sample - tone.first_sample);
+            detail::project_scope_tone(tone, data, {.samples_after_onset = offset - onset,
+                .samples_since_word = static_cast<double>(offset), .clock_scale = clock_scale,
+                .carrier_hz = peak.frequency, .drift_hz_per_second = peak.affine.drift});
+        });
+        std::erase_if(receipt.scope_tones, [](const ScopeTone& tone) { return tone.position < 0; });
+    }
+
     void capture_detector(Receipt& receipt, const Peak& winner, const Peak& alternate,
                           std::uint64_t start, unsigned count, std::stop_token stop) {
-        const auto scope_start = std::clamp(receipt.first_sample, origin, receipt.scored_through);
-        const auto scope_size = std::min<std::uint64_t>(2 * cell_samples, receipt.scored_through - scope_start);
-        const auto* scope = input.data() + (scope_start - origin);
+        // Four float extrema per bin keep the optional per-receipt payload at
+        // or below the former 1,024 complex-sample excerpt (8 KiB).
+        constexpr std::size_t max_scope_bins = 512;
+        const auto available_end=origin+input.size();
+        const auto scope_start=std::max(receipt.first_sample,origin);
+        const auto requested_end=receipt.first_sample+block;
+        const auto scope_end=std::min({requested_end,receipt.scored_through,available_end});
         receipt.scope_first_sample = scope_start;
-        receipt.scope_iq.assign(scope, scope + scope_size);
+        receipt.scope_sample_count=scope_end>scope_start?scope_end-scope_start:0;
+        receipt.scope_iq.clear();
+        if(receipt.scope_sample_count) {
+            const auto bin_count=static_cast<std::size_t>(std::min<std::uint64_t>(max_scope_bins,receipt.scope_sample_count));
+            receipt.scope_iq.resize(bin_count);
+            const auto* scope=input.data()+(scope_start-origin);
+            for(std::size_t bin=0;bin<bin_count;++bin) {
+                const auto first=bin*receipt.scope_sample_count/bin_count;
+                const auto last=(bin+1)*receipt.scope_sample_count/bin_count;
+                auto& envelope=receipt.scope_iq[bin];
+                for(auto i=first;i<last;++i) {
+                    const auto& sample=scope[i];
+                    if(std::isfinite(sample.real())) {
+                        envelope.i_min=std::min(envelope.i_min,sample.real());
+                        envelope.i_max=std::max(envelope.i_max,sample.real());
+                    }
+                    if(std::isfinite(sample.imag())) {
+                        envelope.q_min=std::min(envelope.q_min,sample.imag());
+                        envelope.q_max=std::max(envelope.q_max,sample.imag());
+                    }
+                }
+            }
+        }
         if (tile_affine != winner.affine) project(start, count, stop, winner.affine);
         receipt.detector = detector(start, winner, stop);
         if (std::isfinite(alternate.score)) {
@@ -741,7 +796,7 @@ struct Receiver::Impl {
             } else if (!scored) {
                 receipt.decision = Decision::uncertain;
                 quiet = 0;
-            } else if (open && ++quiet == 2) {
+            } else if (open && ++quiet == search.quiet_slots) {
                 receipt.decision = Decision::complete;
                 open = false;
                 quiet = 0;
@@ -750,6 +805,8 @@ struct Receiver::Impl {
                 if (!fixed_timing) aligned = false;
             }
             if (search.keep_detector) capture_detector(receipt, winner, alternate, start, count, stop);
+            if (admitted && search.keep_detector && search.keep_tone_scope)
+                capture_tone_scope(receipt, peak, stop);
             if (stop.stop_requested()) throw Error("Matrix reception stopped.");
             if (schedule.ordinal == std::numeric_limits<std::uint64_t>::max())
                 throw Error("Matrix ordinal limit reached.");

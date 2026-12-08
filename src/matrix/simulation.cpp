@@ -1,4 +1,5 @@
 #include "datapump/matrix/session.hpp"
+#include "datapump/matrix/message.hpp"
 #include "datapump/crypto.hpp"
 #include "datapump/execution.hpp"
 
@@ -6,12 +7,15 @@
 #include "channel_spread.hpp"
 #include "matrix/cover.hpp"
 #include "matrix/fractional.hpp"
+#include "matrix/observation.hpp"
+#include "matrix/tone_observation.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <numbers>
+#include <optional>
 #include <random>
 #include <stdexcept>
 
@@ -39,10 +43,42 @@ void add_cover(std::vector<Sample>& source, std::size_t data_start, std::size_t 
                        settings.cover_power_ratio, settings.cover_fixture_seed);
 }
 
+void observe_transmitted_tail(std::span<const Sample> source, const Profile& profile, const Crypto& key,
+                              std::uint64_t first_ordinal, std::span<const std::uint16_t> payloads,
+                              std::uint64_t data_start, const Observe& observe,
+                              const ObserveTone& observe_tone, std::stop_token stop) {
+    if ((!observe && !observe_tone) || source.empty() || stop.stop_requested()) return;
+    constexpr std::size_t max_rows = 512;
+    const auto cells = 1 + (source.size() - 1) / cell_samples;
+    try {
+        std::optional<modem::detail::search_fft::FloatPlan> plan;
+        if (observe) plan.emplace(cell_samples);
+        detail::TransmitToneObserver tones(profile, key, first_ordinal, payloads, data_start, observe_tone);
+        for (auto cell = cells - std::min(cells, max_rows); cell < cells; ++cell) {
+            if (cell % 32 == 0) execution::checkpoint();
+            if (stop.stop_requested()) return;
+            CaptureRow row;
+            row.first_sample = cell * cell_samples;
+            row.sample_count = std::min<std::size_t>(cell_samples, source.size() - row.first_sample);
+            std::ranges::copy(source.subspan(row.first_sample, row.sample_count), row.iq.begin());
+            if (stop.stop_requested()) return;
+            tones.append(row);
+            if (observe && !stop.stop_requested()) {
+                detail::measure_capture_row(row, *plan);
+                observe(std::move(row));
+            }
+        }
+    } catch (...) {
+        // An optional display observer cannot fail the receiver simulation.
+    }
+}
+
 RenderedSource render_source(const Profile& profile, const Crypto& key,
                              std::uint64_t first_ordinal,
                              std::span<const std::uint16_t> payloads,
-                             const Simulation& settings, std::stop_token stop) {
+                             unsigned quiet_slots,
+                             const Simulation& settings, std::stop_token stop,
+                             const Observe& observe, const ObserveTone& observe_tone) {
     RenderedSource rendered;
     auto& source = rendered.samples;
     const auto block = profile.block_samples();
@@ -63,7 +99,7 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
     const auto data_samples = payloads.size() * block;
     if (data_samples > std::numeric_limits<std::size_t>::max() - lead)
         throw std::length_error("Matrix simulation source horizon overflows");
-    const auto trailing = std::max(2 * block, tail);
+    const auto trailing = std::max(std::size_t(quiet_slots) * block, tail);
     const auto data_start = lead;
     const auto data_end = data_start + data_samples;
     if (trailing > std::numeric_limits<std::size_t>::max() - data_end)
@@ -88,6 +124,7 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
     source.resize(physical_end);
     if (settings.helper)
         mix_helper(source, profile, data_start, data_end, *settings.helper, stop);
+    observe_transmitted_tail(source, profile, key, first_ordinal, payloads, data_start, observe, observe_tone, stop);
     source.resize(physical_end + sinc_padding);
     rendered.horizon = data_end + trailing;
     return rendered;
@@ -97,7 +134,8 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
 
 Processing simulate(const Profile& profile, const Crypto& key, const Search& requested,
                     std::span<const std::uint16_t> payloads, const Simulation& settings,
-                    const Update& update, std::stop_token stop) {
+                    const Update& update, std::stop_token stop, const Observe& observe,
+                    const ObserveTone& observe_tone) {
     profile.validate();
     requested.validate();
     if (payloads.empty()) throw std::invalid_argument("Matrix simulation requires at least one word");
@@ -122,22 +160,23 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
          settings.drift_hz_per_second != 0 || settings.clock_ppm != 0 ||
          (settings.helper && settings.helper->lead_seconds != 0)))
         throw std::invalid_argument("Configured-start Matrix comparison requires aligned channel settings");
-    if (payloads.size() > 64)
-        throw std::invalid_argument("Matrix simulation supports up to 64 consecutive DATA words per episode");
+    if (payloads.size() > message_word_limit())
+        throw std::invalid_argument("Matrix simulation exceeds the bounded DATA words per episode");
     if (settings.source_ordinal_offset >= requested.ordinal_count)
         throw std::invalid_argument("Matrix source opening ordinal must be inside the configured acquisition menu");
     if (requested.configured_start && settings.source_ordinal_offset != 0)
         throw std::invalid_argument("Configured-start Matrix comparison requires the selected ordinal");
     const auto remaining_ordinals = std::numeric_limits<std::uint64_t>::max() - requested.first_ordinal;
     if (settings.source_ordinal_offset > remaining_ordinals ||
-        payloads.size() + 2 > remaining_ordinals - settings.source_ordinal_offset)
+        payloads.size() + requested.quiet_slots > remaining_ordinals - settings.source_ordinal_offset)
         throw std::invalid_argument("Matrix simulation source ordinal range overflows");
 
     const auto source_ordinal = requested.first_ordinal + settings.source_ordinal_offset;
     std::optional<Crypto> wrong_sender;
     if (settings.wrong_key_control) wrong_sender.emplace(wrong_key_fixture());
     const auto& tx_key = wrong_sender ? *wrong_sender : key;
-    auto source = render_source(profile, tx_key, source_ordinal, payloads, settings, stop);
+    auto source = render_source(profile, tx_key, source_ordinal, payloads, requested.quiet_slots, settings, stop,
+                                observe, observe_tone);
     const auto delay_samples = settings.delay_ms * sample_rate / 1000.0;
     const double clock_scale = 1.0 + settings.clock_ppm * 1e-6;
     // Cover the final aperture, tracking/acquisition steps, delayed echo and

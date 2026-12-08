@@ -27,6 +27,7 @@
 #include <FL/Fl_Menu_Button.H>
 #include <FL/Fl_Return_Button.H>
 #include <FL/Fl_Scroll.H>
+#include <FL/Fl_Scrollbar.H>
 #include <FL/Fl_Text_Editor.H>
 #include <FL/filename.H>
 #include <FL/fl_draw.H>
@@ -218,6 +219,7 @@ public:
             if(event==FL_PUSH&&Fl::event_button()==FL_RIGHT_MOUSE&&Fl::event_inside(this)&&
                interactions_.right_pointer(control_).dispatch(dispatch))return 1;
             if(event==FL_PUSH&&Fl::event_button()==FL_LEFT_MOUSE&&Fl::event_inside(this)&&
+               control_.kind!=ui::Kind::scrollbar&&
                (control_.click!=ui::Command::none||control_.double_click!=ui::Command::none)) {
                 if(interactions_.pointer(control_,static_cast<float>(Fl::event_x()),static_cast<float>(Fl::event_y())).dispatch(dispatch))return 1;
             }
@@ -374,6 +376,58 @@ public:
 private:
     BitmapSource source_;
     void draw() override {widgets::draw_bitmap(source_,x(),y(),w(),h());}
+};
+
+class NativeScrollbar : public theme::Widget<Fl_Scrollbar> {
+public:
+    NativeScrollbar():theme::Widget<Fl_Scrollbar>(0,0,1,1) {
+        color(theme::fltk_color(theme::WidgetRole::canvas));
+        linesize(1);
+        when(FL_WHEN_CHANGED);
+    }
+    std::function<void(int,bool)> changed;
+    std::function<void()> end_clicked;
+    void apply(const ui::ScrollPosition& scroll) {
+        value(scroll.position,scroll.page,0,scroll.maximum+scroll.page);
+    }
+    bool dragging() const {return dragging_;}
+    int handle(int event) override {
+        if(event==FL_SHORTCUT)return 0; // Arrow keys belong to the focused editor or scrollbar.
+        if(event==FL_FOCUS||event==FL_UNFOCUS) {
+            redraw();
+            return 1;
+        }
+        if(event==FL_PUSH) {
+            if(Fl::event_button()!=FL_LEFT_MOUSE)return 0;
+            take_focus();
+            end_pressed_=false;
+            const auto arrow=ui::scrollbar_end_arrow({x(),y(),w(),h()},bool(end_clicked));
+            if(arrow.h&&Fl::event_inside(arrow.x,arrow.y,arrow.w,arrow.h)) {
+                dragging_=false;
+                end_pressed_=true;
+                end_clicked();
+                value(static_cast<int>(maximum()));
+                return 1;
+            }
+            dragging_=true;
+            if(changed)changed(value(),true);
+        }
+        if(end_pressed_&&(event==FL_DRAG||event==FL_RELEASE)) {
+            if(event==FL_RELEASE)end_pressed_=false;
+            return 1;
+        }
+        const int previous=value();
+        const int handled=theme::Widget<Fl_Scrollbar>::handle(event);
+        if(event==FL_RELEASE&&dragging_) {
+            dragging_=false;
+            if(changed)changed(value(),false);
+        } else if(handled&&(event==FL_KEYBOARD||event==FL_MOUSEWHEEL)&&value()==previous) {
+            if(changed)changed(value(),false);
+        }
+        return handled;
+    }
+private:
+    bool dragging_=false,end_pressed_=false;
 };
 
 ui::KeyStroke native_key_stroke() {
@@ -693,6 +747,7 @@ struct Binding {
     NativeMenuButton *suggestions=nullptr,*menu=nullptr;
     NativeRecords* records=nullptr;
     NativeBitmap* bitmap=nullptr;
+    NativeScrollbar* scrollbar=nullptr;
     std::vector<const ui::Control*> menu_items;
     BindingState presentation;
     std::vector<std::unique_ptr<std::function<void()>>> callbacks;
@@ -865,6 +920,15 @@ private:
             case ui::Kind::bitmap:
                 b.bitmap=new NativeBitmap;b.caption=new NativeLiteralText;b.caption->labelsize(ui::bitmap_caption_font_size);b.caption->align(FL_ALIGN_LEFT|FL_ALIGN_INSIDE|FL_ALIGN_CLIP);
                 break;
+            case ui::Kind::scrollbar:
+                b.scrollbar=new NativeScrollbar;
+                if(control.click!=ui::Command::none)
+                    b.scrollbar->end_clicked=[this,c=&control]{application.gesture(*c,c->click);};
+                b.scrollbar->changed=[this,c=&control,widget=b.scrollbar](int position,bool dragging) {
+                    if(widget->visible_r()&&widget->active_r())application.scroll(*c,position,dragging);
+                };
+                bind_control(b,*b.scrollbar,[widget=b.scrollbar]{widget->changed(widget->value(),widget->dragging());});
+                break;
             }
             for(int i=0;i<b.group->children();++i) {
                 auto* child=b.group->child(i);child->copy_tooltip(control.help);
@@ -943,7 +1007,7 @@ private:
         for(auto* menu:std::initializer_list<Fl_Menu_*>{b.choice,b.menu,b.suggestions})
             if(menu&&menu->textsize()!=c.font_size)menu->textsize(c.font_size);
         place(b.group,geometry.frame);place(b.label,geometry.label);
-        for(auto* widget:std::initializer_list<Fl_Widget*>{b.input,b.editor,b.choice,b.toggle,b.button,b.menu,b.records,b.bitmap}) {
+        for(auto* widget:std::initializer_list<Fl_Widget*>{b.input,b.editor,b.choice,b.toggle,b.button,b.menu,b.records,b.bitmap,b.scrollbar}) {
             place(widget,geometry.widget);visible(widget,view.widget_visible);
         }
         visible(b.label,view.label_visible);
@@ -982,6 +1046,7 @@ private:
             label(b.toggle,view.control.label);
         }
         if(b.records){b.records->configure(c);b.records->apply(state);}
+        if(b.scrollbar)b.scrollbar->apply(state.scroll);
         if(b.button) {enabled(b.button,view.enabled);label(b.button,view.control.label);}
         if(b.menu)label(b.menu,view.control.label);
     }

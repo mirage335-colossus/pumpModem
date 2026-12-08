@@ -42,7 +42,9 @@ enum class Slot {
     fast_suite_frame, fast_suite_title, fast_suite_status, fast_suite_noise, fast_suite_spreads, fast_suite_expected, fast_suite_channels, fast_suite_log,
     legacy_profile, legacy_carrier, legacy_squelch, legacy_transcript, legacy_text, legacy_transmit, legacy_waterfall, legacy_status, legacy_device, legacy_volume, legacy_exclusive, legacy_mono,
     symbol_burst, symbol_burst_random, wrong_key_admission,
-    matrix_scope, matrix_waterfall, matrix_decision, matrix_phase, matrix_results, matrix_tx_preview, count
+    matrix_scope, matrix_waterfall, matrix_decision, matrix_phase, matrix_results, matrix_tx_preview,
+    matrix_signals, matrix_message_editor, matrix_signal_detail, matrix_message_bits, matrix_history_scroll,
+    matrix_delete_signal, matrix_clear_received, matrix_use_text_draft, matrix_use_bits_draft, matrix_scope_view, count
 };
 inline constexpr bool persistent_slot(Slot slot) {
     switch (slot) {
@@ -91,13 +93,21 @@ struct DesktopLayout {
         out[Slot::clear] = {width - 153, 12, 137, 28};
         // Matrix's Console gives the receiver plots the full tab body.
         constexpr int matrix_inset=margin+8,matrix_gap=12,matrix_label_gap=26;
-        constexpr int matrix_scope_y=fast_page_top+unslotted_top+3*unslotted_row_spacing;
-        constexpr int matrix_scope_height=100;
         const int matrix_width=std::max(0,width-2*matrix_inset);
         const int matrix_columns=std::max(0,matrix_width-matrix_gap);
         const int matrix_waterfall_width=matrix_columns*7/10;
         const int matrix_detail_x=matrix_inset+matrix_waterfall_width+matrix_gap;
         const int matrix_detail_width=matrix_columns-matrix_waterfall_width;
+        constexpr int matrix_browser_header_y=fast_page_top+unslotted_top+2*unslotted_row_spacing+unslotted_height+6;
+        constexpr int matrix_signals_y=matrix_browser_header_y+23;
+        const int matrix_signals_height=std::clamp(68+(height-fast_min_height)/10,68,82);
+        const int matrix_browser_action_width=std::min(112,matrix_width/4);
+        const int matrix_clear_received_x=matrix_inset+matrix_width-matrix_browser_action_width;
+        const int matrix_delete_signal_x=matrix_clear_received_x-matrix_browser_action_width-std::min(6,matrix_width/8);
+        const int matrix_message_y=matrix_signals_y+matrix_signals_height+12+label_height;
+        constexpr int matrix_message_height=54;
+        const int matrix_scope_y=matrix_message_y+matrix_message_height+matrix_label_gap;
+        constexpr int matrix_scope_height=84;
         const int matrix_waterfall_y=matrix_scope_y+matrix_scope_height+matrix_label_gap;
         const int matrix_waterfall_height=std::max(0,height-margin-matrix_waterfall_y);
         const int matrix_decision_height=std::min(108,matrix_waterfall_height/3);
@@ -105,7 +115,29 @@ struct DesktopLayout {
         const int matrix_phase_y=matrix_waterfall_y+matrix_decision_height+matrix_label_gap;
         const int matrix_results_y=matrix_phase_y+matrix_phase_height+matrix_label_gap;
         out[Slot::matrix_scope]={matrix_inset,matrix_scope_y,matrix_width,matrix_scope_height};
-        out[Slot::matrix_waterfall]={matrix_inset,matrix_waterfall_y,matrix_waterfall_width,matrix_waterfall_height};
+        out[Slot::matrix_scope_view]={matrix_inset,matrix_scope_y-24,std::min(154,matrix_width),22};
+        out[Slot::matrix_signals]={matrix_inset,matrix_signals_y,matrix_width,matrix_signals_height};
+        out[Slot::matrix_delete_signal]={matrix_delete_signal_x,matrix_browser_header_y+1,
+            matrix_browser_action_width,compact_action_height};
+        out[Slot::matrix_clear_received]={matrix_clear_received_x,matrix_browser_header_y+1,
+            matrix_browser_action_width,compact_action_height};
+        const int matrix_text_width=std::max(0,(matrix_waterfall_width-matrix_gap)/2);
+        const int matrix_bits_width=std::max(0,matrix_waterfall_width-matrix_text_width-matrix_gap);
+        const int matrix_bits_x=matrix_inset+matrix_text_width+matrix_gap;
+        const int matrix_draft_action_width=std::min(72,matrix_text_width/3);
+        const int matrix_draft_action_y=matrix_message_y-compact_action_height-2;
+        out[Slot::matrix_message_editor]={matrix_inset,matrix_message_y,matrix_text_width,matrix_message_height};
+        out[Slot::matrix_message_bits]={matrix_bits_x,matrix_message_y,matrix_bits_width,matrix_message_height};
+        out[Slot::matrix_use_text_draft]={matrix_inset+matrix_text_width-matrix_draft_action_width,
+            matrix_draft_action_y,matrix_draft_action_width,compact_action_height};
+        out[Slot::matrix_use_bits_draft]={matrix_bits_x+matrix_bits_width-matrix_draft_action_width,
+            matrix_draft_action_y,matrix_draft_action_width,compact_action_height};
+        out[Slot::matrix_signal_detail]={matrix_detail_x,matrix_message_y,matrix_detail_width,matrix_message_height};
+        constexpr int matrix_scroll_width=16,matrix_scroll_gap=4;
+        out[Slot::matrix_waterfall]={matrix_inset,matrix_waterfall_y,
+            std::max(0,matrix_waterfall_width-matrix_scroll_width-matrix_scroll_gap),matrix_waterfall_height};
+        out[Slot::matrix_history_scroll]={matrix_inset+matrix_waterfall_width-matrix_scroll_width,
+            matrix_waterfall_y+4,matrix_scroll_width,std::max(0,matrix_waterfall_height-30)};
         out[Slot::matrix_decision]={matrix_detail_x,matrix_waterfall_y,matrix_detail_width,matrix_decision_height};
         out[Slot::matrix_phase]={matrix_detail_x,matrix_phase_y,matrix_detail_width,matrix_phase_height};
         out[Slot::matrix_results]={matrix_detail_x,matrix_results_y,matrix_detail_width,

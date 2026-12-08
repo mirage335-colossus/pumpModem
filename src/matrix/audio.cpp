@@ -7,7 +7,9 @@
 #include "datapump/matrix/helper.hpp"
 #include "datapump/resampler.hpp"
 #include "datapump/types.hpp"
+#include "observation.hpp"
 #include "search_fft.hpp"
+#include "tone_observation.hpp"
 
 #include <algorithm>
 #include <array>
@@ -17,6 +19,7 @@
 #include <complex>
 #include <deque>
 #include <exception>
+#include <functional>
 #include <limits>
 #include <mutex>
 #include <numbers>
@@ -33,6 +36,32 @@ constexpr std::size_t queue_sample_limit = audio_sample_rate * 12 / 10;
 constexpr double guarded_cover_transition_hz = 50;
 constexpr double helper_output_guard_hz = 250;
 constexpr std::size_t helper_live_sample_limit = std::size_t{1} << 20;
+constexpr std::size_t max_transmit_words = 512;
+// Calibrated DATA workspace is bounded independently of the stricter legacy
+// Helper tape budget. At the default profile this admits all 512 TX words.
+constexpr std::size_t calibrated_iq_sample_limit = std::size_t{1} << 23;
+
+void validate_transmit_words(const Profile& profile, std::uint64_t ordinal,
+                             std::span<const std::uint16_t> payloads) {
+    if (payloads.empty() || payloads.size() > max_transmit_words)
+        throw Error("Matrix transmission must contain between 1 and 512 words.");
+    if (payloads.size() - 1 > std::numeric_limits<std::uint64_t>::max() - ordinal)
+        throw Error("Matrix transmission ordinal range overflows.");
+    for (const auto payload : payloads)
+        if (payload > 0x03ffU) throw Error("Matrix payload words must be 10-bit values.");
+    const auto block = profile.block_samples();
+    if (!block || payloads.size() > std::numeric_limits<std::size_t>::max() / block)
+        throw Error("Matrix transmission sample count overflows.");
+    constexpr auto audio_samples_per_iq_sample = audio_rate / sample_rate;
+    if (block > std::numeric_limits<std::size_t>::max() / audio_samples_per_iq_sample)
+        throw Error("Matrix audio transmission sample count overflows.");
+    const auto audio_block = block * audio_samples_per_iq_sample;
+    if (payloads.size() > std::numeric_limits<std::size_t>::max() / audio_block)
+        throw Error("Matrix audio transmission sample count overflows.");
+}
+constexpr std::size_t observation_queue_limit = 8; // 1.28 s of 160 ms rows (~45 KiB).
+constexpr std::size_t iq_queue_sample_limit = std::size_t(sample_rate) * 30;
+constexpr std::size_t iq_queue_packet_limit = 768;
 
 std::pair<double, double> audio_band_edges(const Profile& profile, double extra_hz = 0) {
     const double base = grid_center_hz + profile.nominal_shift_hz;
@@ -156,11 +185,127 @@ private:
     bool overflow_ = false;
 };
 
+class ObservationQueue {
+public:
+    bool put(CaptureRow row) {
+        std::lock_guard lock(mutex_);
+        if (closed_) return false;
+        if (rows_.size() == observation_queue_limit) {
+            rows_.pop_front();
+            rows_.front().gap_before = true;
+        }
+        rows_.push_back(std::move(row));
+        ready_.notify_one();
+        return true;
+    }
+    std::optional<CaptureRow> take() {
+        std::unique_lock lock(mutex_);
+        ready_.wait(lock, [&] { return closed_ || !rows_.empty(); });
+        if (rows_.empty()) return {};
+        auto row = std::move(rows_.front());
+        rows_.pop_front();
+        return row;
+    }
+    void close() {
+        std::lock_guard lock(mutex_);
+        closed_ = true;
+        ready_.notify_all();
+    }
+private:
+    execution::Mutex mutex_;
+    execution::Condition ready_;
+    std::deque<CaptureRow> rows_;
+    bool closed_ = false;
+};
+
+class IqQueue {
+public:
+    struct Item { std::vector<Sample> iq; bool discontinuity = false; };
+    bool put(std::vector<Sample> iq, bool discontinuity = false) {
+        std::lock_guard lock(mutex_);
+        if (closed_ || items_.size() == iq_queue_packet_limit ||
+            iq.size() > iq_queue_sample_limit - queued_samples_) {
+            overflow_ = !closed_;
+            closed_ = true;
+            ready_.notify_all();
+            return false;
+        }
+        queued_samples_ += iq.size();
+        items_.push_back({std::move(iq), discontinuity});
+        ready_.notify_one();
+        return true;
+    }
+    std::optional<Item> take() {
+        std::unique_lock lock(mutex_);
+        ready_.wait(lock, [&] { return closed_ || !items_.empty(); });
+        if (items_.empty()) return {};
+        auto item = std::move(items_.front());
+        queued_samples_ -= item.iq.size();
+        items_.pop_front();
+        return item;
+    }
+    void close() {
+        std::lock_guard lock(mutex_);
+        closed_ = true;
+        ready_.notify_all();
+    }
+    bool overflowed() const {
+        std::lock_guard lock(mutex_);
+        return overflow_;
+    }
+private:
+    mutable execution::Mutex mutex_;
+    execution::Condition ready_;
+    std::deque<Item> items_;
+    std::size_t queued_samples_ = 0;
+    bool closed_ = false, overflow_ = false;
+};
+
+class CaptureAssembler {
+public:
+    using Publish = std::function<bool(CaptureRow)>;
+    explicit CaptureAssembler(Publish publish, bool measure_power = true) : publish_(std::move(publish)) {
+        if (measure_power) plan_.emplace(cell_samples);
+    }
+    void gap() { row_ = {}; used_ = 0; gap_before_ = true; }
+    void gap(std::uint64_t first_sample) { gap(); next_sample_ = first_sample; }
+    void append(std::span<const Sample> iq) {
+        if (disabled_) return;
+        for (const auto sample : iq) {
+            if (used_ == 0) row_.first_sample = next_sample_;
+            row_.iq[used_++] = sample;
+            ++next_sample_;
+            if (used_ == cell_samples && !publish_row()) return;
+        }
+    }
+    void finish() {
+        if (!disabled_ && used_) publish_row();
+    }
+    bool disabled() const {return disabled_;}
+private:
+    bool publish_row() {
+        row_.sample_count = used_;
+        row_.gap_before = gap_before_;
+        if (plan_) detail::measure_capture_row(row_, *plan_);
+        disabled_ = !publish_(std::move(row_));
+        gap_before_ = false;
+        row_ = {};
+        used_ = 0;
+        return !disabled_;
+    }
+    Publish publish_;
+    std::optional<modem::detail::search_fft::FloatPlan> plan_;
+    CaptureRow row_{};
+    std::size_t used_ = 0;
+    std::uint64_t next_sample_ = 0;
+    bool gap_before_ = false, disabled_ = false;
+};
+
+template<class Consume>
 void mix_and_resample(std::span<const float> input, std::uint64_t& input_frame,
                       double center_hz, audio::Resampler& real_resampler,
-                      audio::Resampler& imag_resampler, Receiver& receiver,
-                      const Update& update, std::uint64_t& samples_since_update,
-                      std::stop_token stop) {
+                      audio::Resampler& imag_resampler, const Consume& consume,
+                      std::stop_token stop, bool end = false) {
     std::vector<float> real(input.size()), imag(input.size());
     double phase = 2 * std::numbers::pi * center_hz * (input_frame % audio_sample_rate) / audio_sample_rate;
     const double phase_step = 2 * std::numbers::pi * center_hz / audio_sample_rate;
@@ -173,39 +318,177 @@ void mix_and_resample(std::span<const float> input, std::uint64_t& input_frame,
     input_frame += input.size();
 
     std::size_t consumed = 0;
-    while (consumed < input.size() && !stop.stop_requested()) {
+    while ((consumed < input.size() || (end && !real_resampler.finished())) && !stop.stop_requested()) {
         std::array<float, 2048> out_real{}, out_imag{};
-        const auto real_progress = real_resampler.process(std::span(real).subspan(consumed), out_real);
-        const auto imag_progress = imag_resampler.process(std::span(imag).subspan(consumed), out_imag);
+        const auto real_progress = real_resampler.process(std::span(real).subspan(consumed), out_real, end);
+        const auto imag_progress = imag_resampler.process(std::span(imag).subspan(consumed), out_imag, end);
         if (real_progress.consumed != imag_progress.consumed ||
             real_progress.produced != imag_progress.produced)
             throw Error("Matrix audio converters lost I/Q alignment");
         consumed += real_progress.consumed;
         std::vector<Sample> iq(real_progress.produced);
         for (std::size_t i = 0; i < iq.size(); ++i) iq[i] = {out_real[i], out_imag[i]};
-        if (!iq.empty()) {
-            auto receipts = receiver.push(iq, stop);
-            samples_since_update += iq.size();
-            if (update && (!receipts.empty() || samples_since_update >= sample_rate / 4)) {
-                update({std::move(receipts), receiver.processing()});
-                samples_since_update = 0;
-            }
-        }
+        if (!iq.empty()) consume(std::move(iq));
         if (real_progress.consumed == 0 && real_progress.produced == 0) break;
     }
     if (consumed != input.size() && !stop.stop_requested())
         throw Error("Matrix audio converter did not consume a complete capture chunk");
 }
+
+// Optional scope input at the logical PCM producer. Queue storage is allocated
+// once and the producer never executes the signal processing or observer.
+class PlaybackMonitor {
+    struct Packet {
+        std::array<float, max_packet_samples> pcm;
+        std::uint64_t first_frame = 0;
+        std::size_t count = 0;
+    };
+    struct Queue {
+        execution::Mutex mutex;
+        execution::Condition ready;
+        std::array<Packet, queue_limit> packets;
+        std::size_t head = 0, size = 0;
+        bool closed = false, complete = false;
+
+        bool put(std::span<const float> pcm, std::uint64_t first_frame) {
+            std::lock_guard lock(mutex);
+            if (closed) return false;
+            if (size == packets.size()) {
+                head = (head + 1) % packets.size();
+                --size;
+            }
+            auto& tail = packets[(head + size) % packets.size()];
+            std::copy(pcm.begin(), pcm.end(), tail.pcm.begin());
+            tail.first_frame = first_frame;
+            tail.count = pcm.size();
+            ++size;
+            ready.notify_one();
+            return true;
+        }
+
+        bool take(Packet& packet) {
+            std::unique_lock lock(mutex);
+            ready.wait(lock, [&] {return closed || size;});
+            if (!size) return false;
+            const auto& front = packets[head];
+            std::copy_n(front.pcm.begin(), front.count, packet.pcm.begin());
+            packet.first_frame = front.first_frame;
+            packet.count = front.count;
+            head = (head + 1) % packets.size();
+            --size;
+            return true;
+        }
+
+        void close(bool finished) {
+            std::lock_guard lock(mutex);
+            if (!closed) {
+                complete = finished;
+                closed = true;
+            }
+            ready.notify_all();
+        }
+
+        bool finished() {
+            std::lock_guard lock(mutex);
+            return complete;
+        }
+    };
+
+public:
+    PlaybackMonitor(const Profile& profile, const Crypto& key, std::uint64_t first_ordinal,
+                    std::span<const std::uint16_t> payloads, std::uint64_t data_start,
+                    std::stop_token stop, const Observe& observe, const ObserveTone& observe_tone) : stop_(stop) {
+        if (!observe && !observe_tone) return;
+        try {
+            queue_ = std::make_unique<Queue>();
+            worker_ = execution::Thread([this, &profile, &key, first_ordinal, payloads, data_start,
+                                        &observe, &observe_tone] {
+                try { consume(profile, key, first_ordinal, payloads, data_start, observe, observe_tone); }
+                catch (...) { queue_->close(false); }
+            });
+        } catch (...) {
+            queue_.reset();
+        }
+    }
+
+    ~PlaybackMonitor() {
+        if (queue_) queue_->close(false);
+        if (worker_.joinable()) worker_.join();
+    }
+
+    void append(std::span<const float> pcm) {
+        if (!queue_ || stop_.stop_requested()) return;
+        while (!pcm.empty()) {
+            const auto size = std::min(pcm.size(), max_packet_samples);
+            if (!queue_->put(pcm.first(size), next_frame_)) return;
+            next_frame_ += size;
+            pcm = pcm.subspan(size);
+        }
+    }
+
+    void finish() {
+        if (queue_) queue_->close(!stop_.stop_requested());
+    }
+
+private:
+    void consume(const Profile& profile, const Crypto& key, std::uint64_t first_ordinal,
+                 std::span<const std::uint16_t> payloads, std::uint64_t data_start,
+                 const Observe& observe, const ObserveTone& observe_tone) {
+        constexpr auto pcm_per_iq = audio_sample_rate / sample_rate;
+        constexpr auto pcm_per_cell = pcm_per_iq * cell_samples;
+        const double center = grid_center_hz + profile.nominal_shift_hz;
+        detail::TransmitToneObserver tones(profile, key, first_ordinal, payloads, data_start, observe_tone);
+        CaptureAssembler assembler([&](CaptureRow row) {
+            if (stop_.stop_requested()) return false;
+            tones.append(row);
+            if (observe && !stop_.stop_requested()) observe(std::move(row));
+            return true;
+        }, bool(observe));
+        const auto append_iq = [&](std::vector<Sample> iq) { assembler.append(iq); };
+        audio::Resampler real(audio_sample_rate, sample_rate), imag(audio_sample_rate, sample_rate);
+        std::uint64_t frame = 0;
+        bool continuous_end = false;
+        Packet packet;
+        while (!stop_.stop_requested() && !assembler.disabled() && queue_->take(packet)) {
+            auto pcm = std::span<const float>(packet.pcm).first(packet.count);
+            if (packet.first_frame != frame) {
+                // Dropping a packet skips its interval rather than compressing
+                // the timeline. Resume on an actual IQ FFT cell boundary.
+                continuous_end = false;
+                const auto skip = (pcm_per_cell - packet.first_frame % pcm_per_cell) % pcm_per_cell;
+                if (skip >= pcm.size()) continue;
+                pcm = pcm.subspan(skip);
+                frame = packet.first_frame + skip;
+                assembler.gap(frame / pcm_per_iq);
+                real = audio::Resampler(audio_sample_rate, sample_rate);
+                imag = audio::Resampler(audio_sample_rate, sample_rate);
+            }
+            mix_and_resample(pcm, frame, center, real, imag, append_iq, stop_);
+            continuous_end = true;
+        }
+        if (continuous_end && queue_->finished() && !stop_.stop_requested() && !assembler.disabled()) {
+            mix_and_resample({}, frame, center, real, imag, append_iq, stop_, true);
+            assembler.finish();
+        }
+    }
+
+    const std::stop_token stop_;
+    std::unique_ptr<Queue> queue_;
+    execution::Thread worker_;
+    std::uint64_t next_frame_ = 0;
+};
 }
 
 void listen(const Profile& profile, const Crypto& key, const Search& search,
             std::string_view device, const Update& update, const AudioReady& ready,
-            std::stop_token stop) {
+            std::stop_token stop, const Observe& observe) {
     profile.validate();
     search.validate();
     Receiver receiver(profile, key, search);
     AudioQueue queue;
-    std::exception_ptr worker_failure;
+    IqQueue iq_queue;
+    ObservationQueue observation_queue;
+    std::exception_ptr converter_failure, scorer_failure;
     std::atomic<bool> configured{false};
     std::atomic<bool> ended{false};
     double center_frequency = 0;
@@ -214,31 +497,72 @@ void listen(const Profile& profile, const Crypto& key, const Search& search,
     std::uint64_t input_frame = 0;
     std::uint64_t samples_since_update = 0;
 
-    execution::Thread worker([&] {
+    std::unique_ptr<CaptureAssembler> capture_assembler;
+    execution::Thread observation_worker;
+    if (observe) {
+        capture_assembler = std::make_unique<CaptureAssembler>([&](CaptureRow row) {
+            return observation_queue.put(std::move(row));
+        });
+        observation_worker = execution::Thread([&] {
+            try {
+                while (auto row = observation_queue.take()) observe(std::move(*row));
+            } catch (...) { observation_queue.close(); }
+        });
+    }
+
+    execution::Thread scorer_worker([&] {
         try {
-            while (!stop.stop_requested()) {
-                auto item = queue.take();
-                if (!item) break;
+            while (auto item = iq_queue.take()) {
+                if (stop.stop_requested()) break;
                 if (item->discontinuity) {
                     receiver.discontinuity();
-                    real_resampler = std::make_unique<audio::Resampler>(audio_sample_rate, sample_rate);
-                    imag_resampler = std::make_unique<audio::Resampler>(audio_sample_rate, sample_rate);
-                    input_frame = 0;
                     samples_since_update = 0;
                     if (update) update({{}, receiver.processing()});
                     continue;
                 }
-                mix_and_resample(item->samples, input_frame, center_frequency,
-                                 *real_resampler, *imag_resampler, receiver, update,
-                                 samples_since_update, stop);
+                auto receipts = receiver.push(item->iq, stop);
+                samples_since_update += item->iq.size();
+                if (update && (!receipts.empty() || samples_since_update >= sample_rate / 4)) {
+                    update({std::move(receipts), receiver.processing()});
+                    samples_since_update = 0;
+                }
             }
         } catch (...) {
-            worker_failure = std::current_exception();
-            queue.close();
+            scorer_failure = std::current_exception();
+            iq_queue.close();
         }
     });
-    // The callback copies only bounded PCM chunks. All translation, filtering,
-    // projection and scoring happen on the worker thread.
+
+    execution::Thread converter_worker([&] {
+        try {
+            const auto deliver_iq = [&](std::vector<Sample> iq) {
+                if (capture_assembler) capture_assembler->append(iq);
+                if (!iq_queue.put(std::move(iq)))
+                    throw Error("Matrix converted-IQ queue overflowed; receiver input was not silently dropped");
+            };
+            while (!stop.stop_requested()) {
+                auto item = queue.take();
+                if (!item) break;
+                if (item->discontinuity) {
+                    if (capture_assembler) capture_assembler->gap();
+                    if (!iq_queue.put({}, true)) throw Error("Matrix converted-IQ queue overflowed at capture discontinuity");
+                    real_resampler = std::make_unique<audio::Resampler>(audio_sample_rate, sample_rate);
+                    imag_resampler = std::make_unique<audio::Resampler>(audio_sample_rate, sample_rate);
+                    input_frame = 0;
+                    continue;
+                }
+                mix_and_resample(item->samples, input_frame, center_frequency,
+                                 *real_resampler, *imag_resampler, deliver_iq, stop);
+            }
+        } catch (...) {
+            converter_failure = std::current_exception();
+            queue.close();
+            iq_queue.close();
+        }
+        iq_queue.close();
+    });
+    // The OS callback copies only bounded PCM chunks. Translation/resampling,
+    // live observation and receiver scoring run on separate native workers.
     try {
         audio::Options capture_options;
         capture_options.capture_discontinuity = [&] { queue.discontinuity(); };
@@ -264,18 +588,31 @@ void listen(const Profile& profile, const Crypto& key, const Search& search,
         ended.store(true, std::memory_order_release);
         queue.close();
     } catch (...) {
+        const auto capture_failure = std::current_exception();
         queue.close();
-        if (worker.joinable()) worker.join();
-        throw;
+        if (converter_worker.joinable()) converter_worker.join();
+        iq_queue.close();
+        if (scorer_worker.joinable()) scorer_worker.join();
+        observation_queue.close();
+        if (observation_worker.joinable()) observation_worker.join();
+        if (scorer_failure) std::rethrow_exception(scorer_failure);
+        if (converter_failure) std::rethrow_exception(converter_failure);
+        std::rethrow_exception(capture_failure);
     }
-    if (worker.joinable()) worker.join();
-    if (worker_failure) std::rethrow_exception(worker_failure);
+    if (converter_worker.joinable()) converter_worker.join();
+    iq_queue.close();
+    if (scorer_worker.joinable()) scorer_worker.join();
+    observation_queue.close();
+    if (observation_worker.joinable()) observation_worker.join();
+    if (scorer_failure) std::rethrow_exception(scorer_failure);
+    if (converter_failure) std::rethrow_exception(converter_failure);
     if (!configured.load(std::memory_order_acquire))
         throw Error("Matrix audio capture did not report its negotiated format");
     if (queue.overflowed()) {
-        receiver.discontinuity();
         throw Error("Matrix capture queue overflowed; input continuity was lost");
     }
+    if (iq_queue.overflowed())
+        throw Error("Matrix converted-IQ queue overflowed; receiver input was not silently dropped");
     if (stop.stop_requested() || !ended.load(std::memory_order_acquire))
         throw Error("Matrix capture stopped before completion");
     if (update) update({{}, receiver.processing()});
@@ -283,19 +620,45 @@ void listen(const Profile& profile, const Crypto& key, const Search& search,
 
 void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
               std::uint16_t payload, std::string_view device, float amplitude,
-              std::stop_token stop) {
+              std::stop_token stop, const Observe& observe, const ObserveTone& observe_tone) {
+    const std::array payloads{payload};
+    transmit(profile, key, ordinal, payloads, device, amplitude, stop, observe, observe_tone);
+}
+
+void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
+              std::span<const std::uint16_t> payloads, std::string_view device,
+              float amplitude, std::stop_token stop, const Observe& observe, const ObserveTone& observe_tone) {
     profile.validate();
+    validate_transmit_words(profile, ordinal, payloads);
     if (!std::isfinite(amplitude) || amplitude <= 0 || amplitude > 1)
         throw Error("Matrix transmit amplitude must be in (0, 1]");
-    const auto schedule = make_schedule(profile, key, ordinal);
-    const AudioWaveform waveform(profile, schedule, payload, amplitude);
-    std::size_t cursor = 0;
+    std::vector<AudioWaveform> waveforms;
+    waveforms.reserve(payloads.size());
+    for (std::size_t i = 0; i < payloads.size(); ++i) {
+        if (stop.stop_requested()) throw Error("Matrix transmission stopped");
+        const auto schedule = make_schedule(profile, key, ordinal + i);
+        waveforms.emplace_back(profile, schedule, payloads[i], amplitude);
+    }
+    std::size_t word_index = 0;
+    std::size_t word_cursor = 0;
+    PlaybackMonitor monitor(profile, key, ordinal, payloads, 0, stop, observe, observe_tone);
     audio::playback(audio_sample_rate, std::string(device),
         [&](std::span<float> output) {
             if (stop.stop_requested()) return std::size_t{0};
-            const auto count = waveform.render(output, cursor);
-            cursor += count;
-            return count;
+            std::size_t produced = 0;
+            while (produced < output.size() && word_index < waveforms.size()) {
+                const auto count = waveforms[word_index].render(output.subspan(produced), word_cursor);
+                produced += count;
+                word_cursor += count;
+                if (word_cursor == waveforms[word_index].size_samples()) {
+                    ++word_index;
+                    word_cursor = 0;
+                } else if (!count) {
+                    throw Error("Matrix audio waveform made no progress.");
+                }
+            }
+            monitor.append(output.first(produced));
+            return produced;
         }, stop,
         [&](const audio::StreamFormat& format) {
             const auto [low_edge, high_edge] = audio_band_edges(profile);
@@ -303,6 +666,7 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
                 low_edge < 175 || format.usable_passband_hz < high_edge)
                 throw Error("Selected audio device cannot pass the configured Matrix transmit band");
         }, audio::ChannelMode::left_mono);
+    monitor.finish();
 }
 
 namespace {
@@ -375,10 +739,23 @@ RadioMeasures measure_radio_waveform(std::span<const Sample> source, std::stop_t
 
 void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
               std::uint16_t payload, std::string_view device, const RadioPower& power,
-              RadioDriveReport& report, std::stop_token stop) {
+              RadioDriveReport& report, std::stop_token stop, const Observe& observe, const ObserveTone& observe_tone) {
+    const std::array payloads{payload};
+    transmit(profile, key, ordinal, payloads, device, power, report, stop, observe, observe_tone);
+}
+
+void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
+              std::span<const std::uint16_t> payloads, std::string_view device,
+              const RadioPower& power, RadioDriveReport& report, std::stop_token stop,
+              const Observe& observe, const ObserveTone& observe_tone) {
     profile.validate();
     report = {};
     report.calibrated_pep_watts = power.calibrated_pep_watts;
+    validate_transmit_words(profile, ordinal, payloads);
+    const auto data_sample_count = payloads.size() * profile.block_samples();
+    const auto calibrated_bound = std::max(calibrated_iq_sample_limit, profile.block_samples());
+    if (data_sample_count > calibrated_bound)
+        throw Error("Calibrated Matrix transmission exceeds its 8388608-sample DATA workspace bound.");
     if (!std::isfinite(power.fsk_watts) || power.fsk_watts <= 0 ||
         !std::isfinite(power.cover_watts) || power.cover_watts < 0 ||
         !std::isfinite(power.calibrated_pep_watts) || power.calibrated_pep_watts <= 0)
@@ -405,7 +782,12 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
             throw Error("The declared Matrix Helper stray-power limit must be finite.");
         power.helper->validate();
         helper_lead = power.helper->lead_samples();
-        const auto data_end = helper_lead + profile.block_samples();
+        if (helper_lead > helper_live_sample_limit ||
+            data_sample_count > helper_live_sample_limit - helper_lead)
+            throw Error("Calibrated Matrix Helper transmission exceeds its 1048576-sample aggregate tape budget.");
+        const auto data_end = helper_lead + data_sample_count;
+        if (power.helper->tail_samples() > helper_live_sample_limit - data_end)
+            throw Error("Calibrated Matrix Helper transmission exceeds its 1048576-sample aggregate tape budget.");
         const auto total = data_end + power.helper->tail_samples();
         // At most one 8 MiB IQ tape, one 16 MiB FFT and one 16 MiB plan.
         // The DATA waveform is allocated after these spectral arrays expire.
@@ -413,7 +795,7 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
             throw Error("Calibrated Matrix Helper transmission is limited to 327.68 seconds including lead and tail.");
         helper_iq.resize(total);
         mix_helper(helper_iq, profile, helper_lead, data_end, *power.helper, stop);
-        const auto measured_helper = measure_helper(helper_iq, profile, profile.block_samples(), stop);
+        const auto measured_helper = measure_helper(helper_iq, profile, data_sample_count, stop);
         report.helper_stray_db = measured_helper.stray_db;
         report.helper_mean_watts = measured_helper.mean_power_ratio * power.fsk_watts;
         if (measured_helper.stray_db > power.helper_stray_limit_db) {
@@ -424,15 +806,25 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
         }
     }
 
-    const auto schedule = make_schedule(profile, key, ordinal);
-    auto iq = modulate(profile, schedule, payload, 1.f);
+    std::vector<Sample> iq(data_sample_count);
+    std::size_t data_offset = 0;
+    for (std::size_t i = 0; i < payloads.size(); ++i) {
+        if (stop.stop_requested()) throw Error("Matrix calibrated transmission stopped");
+        const auto schedule = make_schedule(profile, key, ordinal + i);
+        modulate_into(profile, schedule, payloads[i],
+                      std::span(iq).subspan(data_offset, profile.block_samples()), 1.f);
+        data_offset += profile.block_samples();
+    }
     long double data_power = 0;
     std::uint64_t data_samples = 0;
-    for (std::size_t tone = 0; tone < profile.tone_count(); ++tone) {
-        const auto offset = profile.tone_offset(tone);
-        const auto flat = std::span(iq).subspan(offset, profile.tone_samples());
-        for (const auto sample : flat) data_power += std::norm(std::complex<double>(sample));
-        data_samples += flat.size();
+    for (std::size_t word = 0; word < payloads.size(); ++word) {
+        const auto word_offset = word * profile.block_samples();
+        for (std::size_t tone = 0; tone < profile.tone_count(); ++tone) {
+            const auto offset = word_offset + profile.tone_offset(tone);
+            const auto flat = std::span(iq).subspan(offset, profile.tone_samples());
+            for (const auto sample : flat) data_power += std::norm(std::complex<double>(sample));
+            data_samples += flat.size();
+        }
     }
     if (!data_samples || !(data_power > 0))
         throw Error("Matrix waveform has no active DATA samples.");
@@ -468,6 +860,7 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
     const double phase_step = 2 * std::numbers::pi *
         (grid_center_hz + profile.nominal_shift_hz) / audio_sample_rate;
     const double drive = std::sqrt(.5) / std::sqrt(power.calibrated_pep_watts);
+    PlaybackMonitor monitor(profile, key, ordinal, payloads, helper_lead, stop, observe, observe_tone);
     audio::playback(audio_sample_rate, std::string(device),
         [&](std::span<float> output) {
             std::size_t produced = 0;
@@ -496,6 +889,7 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
                     throw Error("Matrix transmit interpolator made no progress");
             }
             if (stop.stop_requested()) return std::size_t{0};
+            monitor.append(output.first(produced));
             return produced;
         }, stop,
         [&](const audio::StreamFormat& format) {
@@ -507,6 +901,7 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
             }
             report.supported = true;
         }, audio::ChannelMode::left_mono);
+    monitor.finish();
 }
 
 } // namespace datapump::matrix

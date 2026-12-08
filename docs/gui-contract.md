@@ -21,12 +21,27 @@ zLab Simulation uses the shared modem selector in the native package worker.
 Fast and Robust expose their simulated channels there. Legacy requires live
 audio. Matrix offers an experimental ten-bit HF simulation, detector replay
 and a processing view. Selecting Matrix opens Console, which presents the
-receiver scope, detector waterfall, decision and phase plot, received-word
-history, and live or replay controls. Use Matrix Setup for the waveform key,
-calendar, live audio and compute policy, Matrix Simulation for channel and
-receiver settings plus the emitted-composite preview, and Matrix Processing
-for processing details and the raw acquisition aperture diagnostic.
-[Matrix operation](matrix-modem.md#operation)
+native Live receiver, which starts automatically when its audio device is
+available and resumes after transmission. Console shows captured I/Q and FFT
+rows before scoring, the detector waterfall beside its decision and phase
+plot, a received-message browser, and adjacent text and transmit-bit drafts.
+The I/Q scope sits below the drafts and above the waterfall. The draft selected
+for transmission has a trailing arrow. The browser's top-right actions delete
+one message or clear the list, including any incoming entry through closure.
+History keeps 512 rows, with the newest 128 shown during live follow. The
+waterfall scrollbar returns to live via its down arrow, at the bottom or
+after three seconds of inactivity. The I/Q scope fills a fixed time window.
+Its upper-left selector offers Decoded tones with bracketed baseband and
+measured coherence after DATA is accepted. During transmission the scope
+uses that format and the waterfall shows generated output. At playback end,
+the plots return to receive follow and restore the prior receive scope view.
+Transmit output remains available for inspection.
+The receiver retains exact bits and displays valid decoded text. Both peers
+use the same quiet-slot count, defaulting to one.
+Matrix Setup holds the waveform key, calendar, audio and compute settings.
+Matrix Simulation holds channel and receiver settings plus the emitted
+composite preview. Matrix Processing holds processing details and the raw
+acquisition aperture diagnostic. [Matrix operation](matrix-modem.md#operation)
 
 A new modem declares its simulation capability and startup state in
 the shared C++ application alongside its normal controller. The desktop and
@@ -74,10 +89,10 @@ waits for a scored quiet boundary. Both peers advance their calendar through
 DATA and quiet slots. Native waveform duration, Helper timing, cadence and
 burst waits determine slot spacing. Leave Symbol Burst Off and Random extra
 at 0 for short messages. The Console's calendar estimate includes the DATA
-slots and two scored quiet slots used to confirm physical completion. With
+slots and the selected one or two scored quiet slots used to confirm physical completion. With
 one-hour slot spacing, one raw bit takes about three hours from its first slot
 and the text `e` with FEC Off takes about five hours. First-send startup on Auto
-can add two quiet slots plus alignment. Audio device preparation and receiver
+can add the selected quiet-slot count plus alignment. Audio device preparation and receiver
 processing can add time. Physical reliability and real-time capacity require
 separate qualification.
 
@@ -434,7 +449,7 @@ transmission. These options only change the diagnostic display.
 | FHSS | Canonical envelope and illustrative frequency schedule. Short transitions applies the original FHSS envelope to filler and preserves the guards and ramps. The illustration leaves external radio tuning fixed. |
 | Target SNR | Shared C/N₀ design point, initially 32 dB-Hz. It drives provisional duration planning and the live reference DATA amplitude. The adjacent Budget target is a starting value from the nominal DATA link budget, rounded down to a whole dB-Hz within the supported range before fades. It leaves the selected target in place. |
 | Live noise calibration (dBFS/Hz) | Auto measures a startup baseline on the local audio input. A manual numeric value also sets the receiver noise reference. At fixed Target C/N₀, changing the baseline scales receiver variance and reference DATA amplitude together. See the [calibration scope](robust-current.md#configured-calendar-reception). |
-| DATA duration, slot spacing | Native modeled values for the selected waveform and cadence. DATA duration sets each bit's integration time. Slot spacing also accounts for Helper timing and configured waits. The airtime estimate includes two scored quiet slots after DATA for physical completion; receiver processing can add time beyond the audio schedule. |
+| DATA duration, slot spacing | Native modeled values for the selected waveform and cadence. DATA duration sets each bit's integration time. Slot spacing also accounts for Helper timing and configured waits. The airtime estimate includes the selected one or two scored quiet slots after DATA for physical completion; receiver processing can add time beyond the audio schedule. |
 | Error correction | Configured Off, RS20 or RS60 native short/long text profiles. Raw bits bypass text coding and FEC exactly. |
 | Search arithmetic | Default (fastest) selects the fastest supported complete receiver route for the hardware and workload. FP32 minimum selects FP32 products/FFT with higher-precision guards. FP64 force selects its native CPU reference policy. Sensitive stages retain higher precision. |
 | GPU | Runtime choice for native CUDA or Vulkan DATA processing, shared by live reception and simulation. The selector prefers usable CUDA when included, then a compatible physical Vulkan device. The checkbox is off and disabled during discovery, and defaults to checked when a compatible physical GPU initializes on the receiver machine. Without a usable device, it stays off and disabled and diagnostics explain CPU use. Desktop and zLab workers share this default. |
@@ -678,7 +693,7 @@ belong in the application layer, not separate toolkit-specific modem logic.
 
 An abandoned pending Robust episode is marked rejected before its display
 identity is released. While boundary recovery is active, its status explains
-that the receiver is waiting for two scored quiet slots. Raw Pattern steps
+that the receiver is waiting for its configured count of scored quiet slots. Raw Pattern steps
 continue during recovery, and a later episode gets a fresh identity. Rejection
 does not grant completed-message actions or transfer a later episode's evidence
 to the old row.

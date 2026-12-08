@@ -3,7 +3,7 @@
 export const protocolVersion = 1;
 export const eventKinds = Object.freeze({edit:1, select:2, toggle:3, activate:4,
     preset:5, submit:6, record:7, click:8, double_click:9, wheel:10,
-    navigate:11, key:12, service:13, close:14, measure:15});
+    navigate:11, key:12, service:13, close:14, measure:15, scroll:16});
 const decimal = value => typeof value === 'string' && /^(0|[1-9][0-9]{0,19})$/.test(value);
 const utf8 = new TextEncoder();
 const documentExtent=16*1024*1024;
@@ -161,7 +161,7 @@ export class Renderer {
         view.node.style.fontSize=`${c.fontSize||13}px`;text(view.label,c.label);view.node.title=c.help||'';
         if(c.geometry) {
             const g=c.geometry,limit=inDocument?documentExtent:16384;place(view.node,g.frame,undefined,limit);
-            if(view.input)place(view.input,g.widget,g.frame,limit);
+            if(view.input&&c.kind!=='scrollbar')place(view.input,g.widget,g.frame,limit);
             if(view.value)place(view.value,g.widget,g.frame,limit);
             place(view.label,g.label,g.frame,limit);view.label.hidden=!g.hasLabel||c.kind==='label'||c.kind==='menu';
             if(c.kind==='toggle'){view.label.hidden=false;place(view.label,{...g.widget,x:g.widget.x+24,w:g.widget.w-24},g.frame,limit);}
@@ -198,10 +198,36 @@ export class Renderer {
         } else if(c.kind==='choice'||c.kind==='menu') {
             this.options(view.input,c.options||[],c.kind==='menu'?c.label:null);view.input.value=c.kind==='menu'?'':c.selected;
             view.input.style.color=c.foreground||'';
+            if(c.kind==='choice'&&c.geometry&&!c.geometry.hasLabel&&c.label)view.input.setAttribute('aria-label',c.label);
         } else if(c.kind==='toggle')view.input.checked=Boolean(c.checked);
         else if(c.kind==='action')text(view.input,c.label);
         else if(c.kind==='label')text(view.value,c.displayText||c.text||c.label);
-        else if(c.kind==='bitmap') {this.paint(view.input,c.bitmap);view.caption.textContent=c.caption||'';}
+        else if(c.kind==='bitmap') {
+            view.input.setAttribute('aria-label',c.label||'Application plot');
+            this.paint(view.input,c.bitmap);view.caption.textContent=c.caption||'';
+        }
+        else if(c.kind==='scrollbar') {
+            const {maximum,page,position}=c.scroll??{};
+            if(![maximum,page,position].every(Number.isSafeInteger)||maximum<0||page<1||position<0||position>maximum)
+                throw new RangeError('Invalid scrollbar range');
+            if(!enabled||BigInt(view.pending)<=BigInt(this.lastSnapshot.ack))view.scrollPosition=position;
+            view.scrollPosition=Math.min(view.scrollPosition,maximum);
+            const widget=c.geometry?.widget;
+            const arrowSize=c.click&&widget&&widget.w>0&&widget.h>=3*widget.w?widget.w:0;
+            const trackHeight=widget?widget.h-arrowSize:0;
+            if(widget) {
+                place(view.input,{...widget,h:trackHeight},c.geometry.frame);
+                place(view.scrollEnd,{...widget,y:widget.y+trackHeight,h:arrowSize},c.geometry.frame);
+            }
+            view.scrollEnd.hidden=!arrowSize;
+            view.scrollEnd.disabled=!enabled;
+            view.thumbFraction=Math.min(1,Math.max(page/(maximum+page),14/(trackHeight||1)));
+            view.input.setAttribute('aria-label',c.label||'Scroll position');
+            view.input.setAttribute('aria-valuemax',String(maximum));
+            view.input.setAttribute('aria-disabled',String(!enabled||maximum===0));
+            view.input.tabIndex=enabled&&maximum>0?0:-1;
+            this.paintScrollbar(view);
+        }
         else if(c.kind==='list') {
             if(view.input.isConnected&&view.input.scrollWidth>0) {
                 const before=view.input.scrollTop;
@@ -299,14 +325,97 @@ export class Renderer {
         else if(c.kind==='action')input('button','button').addEventListener('click',()=>this.controlEvent(view,'activate',view.data.id));
         else if(c.kind==='label') {view.value=element(this.doc,'pre');view.node.append(view.value);}
         else if(c.kind==='list') {input('div').setAttribute('role','listbox');view.rows=new Map();}
+        else if(c.kind==='scrollbar')this.makeScrollbar(view,input('div'));
         else if(c.kind==='bitmap') {
-            const canvas=input('canvas');canvas.setAttribute('role','img');canvas.setAttribute('aria-label',c.label||'Application plot');
+            const canvas=input('canvas');canvas.setAttribute('role','img');
             view.caption=element(this.doc,'p');view.node.append(view.caption);
             canvas.addEventListener('click',event=>{if(view.data.click&&event.detail===1)this.controlEvent(view,'click',view.data.id);});
             canvas.addEventListener('dblclick',()=>{if(view.data.doubleClick)this.controlEvent(view,'double_click',view.data.id);});
             canvas.addEventListener('wheel',event=>{if(view.data.wheel){event.preventDefault();this.controlEvent(view,'wheel',view.data.id,{amount:event.deltaY<0?1:-1});}},{passive:false});
         } else throw new TypeError('Unknown presentation primitive');
         return view;
+    }
+    paintScrollbar(view) {
+        const {maximum}=view.data.scroll;
+        const fraction=maximum>0?view.scrollPosition/maximum:0;
+        view.thumb.style.top=`${100*fraction*(1-view.thumbFraction)}%`;
+        view.thumb.style.height=`${100*view.thumbFraction}%`;
+        view.input.setAttribute('aria-valuenow',String(view.scrollPosition));
+    }
+    makeScrollbar(view,track) {
+        track.className='dp-scroll-track';
+        track.setAttribute('role','slider');
+        track.setAttribute('aria-orientation','vertical');
+        track.setAttribute('aria-valuemin','0');
+        view.thumb=element(this.doc,'div');
+        view.thumb.className='dp-scroll-thumb';
+        track.append(view.thumb);
+        view.scrollEnd=element(this.doc,'button','▼');
+        view.scrollEnd.type='button';
+        view.scrollEnd.className='dp-scroll-end';
+        view.scrollEnd.setAttribute('aria-label','Follow newest observation');
+        view.node.append(view.scrollEnd);
+        const available=()=>view.enabled&&view.data.scroll.maximum>0;
+        const showPosition=(pending,position)=>{
+            if(pending==='0')return;
+            view.pending=pending;
+            view.scrollPosition=position;
+            this.paintScrollbar(view);
+        };
+        const sendPosition=(value,dragging)=>{
+            const position=Math.min(view.data.scroll.maximum,Math.max(0,value));
+            showPosition(this.controlEvent(view,'scroll',view.data.id,{amount:position,checked:dragging}),position);
+        };
+        view.scrollEnd.addEventListener('click',()=>{
+            if(view.scrollEnd.hidden||!view.data.click)return;
+            view.drag=null;
+            showPosition(this.controlEvent(view,'click',view.data.id),view.data.scroll.maximum);
+        });
+        const pointerFraction=event=>{
+            const {top,height}=track.getBoundingClientRect();
+            return height>0?(event.clientY-top)/height:0;
+        };
+        const dragPosition=fraction=>{
+            const travel=1-view.thumbFraction;
+            return travel>0?Math.round((fraction-view.drag.offset)/travel*view.data.scroll.maximum):view.scrollPosition;
+        };
+        track.addEventListener('pointerdown',event=>{
+            if(!available()||view.drag||event.button!==0||event.isPrimary===false)return;
+            event.preventDefault();
+            track.focus({preventScroll:true});
+            track.setPointerCapture(event.pointerId);
+            const fraction=pointerFraction(event);
+            const thumbStart=view.scrollPosition/view.data.scroll.maximum*(1-view.thumbFraction);
+            const onThumb=fraction>=thumbStart&&fraction<=thumbStart+view.thumbFraction;
+            view.drag={pointer:event.pointerId,offset:onThumb?fraction-thumbStart:view.thumbFraction/2};
+            sendPosition(dragPosition(fraction),true);
+        });
+        track.addEventListener('pointermove',event=>{
+            if(!view.drag||event.pointerId!==view.drag.pointer)return;
+            const position=Math.min(view.data.scroll.maximum,Math.max(0,dragPosition(pointerFraction(event))));
+            if(position!==view.scrollPosition)sendPosition(position,true);
+        });
+        const release=event=>{
+            if(!view.drag||event.pointerId!==view.drag.pointer)return;
+            view.drag=null;
+            sendPosition(view.scrollPosition,false);
+        };
+        for(const type of ['pointerup','pointercancel','lostpointercapture'])track.addEventListener(type,release);
+        track.addEventListener('wheel',event=>{
+            if(!available()||view.drag||event.deltaY===0)return;
+            event.preventDefault();
+            sendPosition(view.scrollPosition+Math.sign(event.deltaY),false);
+        },{passive:false});
+        track.addEventListener('keydown',event=>{
+            if(!available()||view.drag)return;
+            const {maximum,page}=view.data.scroll;
+            const current=view.scrollPosition;
+            const positions={ArrowUp:current-1,ArrowLeft:current-1,ArrowDown:current+1,ArrowRight:current+1,
+                PageUp:current-page,PageDown:current+page,Home:0,End:maximum};
+            if(!Object.hasOwn(positions,event.key))return;
+            event.preventDefault();
+            sendPosition(positions[event.key],false);
+        });
     }
     paint(canvas,picture) {
         if(!picture)return;

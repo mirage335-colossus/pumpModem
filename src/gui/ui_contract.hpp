@@ -40,12 +40,14 @@ enum class Field {
     matrix_helper_tx, matrix_helper_lead, matrix_helper_tail, matrix_helper_high_db,
     matrix_helper_aux_mode, matrix_helper_aux_db, matrix_helper_live_assist, matrix_helper_sim_assist,
     matrix_helper_live_tx, matrix_helper_stray_limit,
-    matrix_start, matrix_cancel, matrix_playback, matrix_view, matrix_track, matrix_phase, matrix_history,
+    matrix_start, matrix_cancel, matrix_playback, matrix_view, matrix_track, matrix_phase, matrix_history_scroll,
     matrix_status, matrix_results, matrix_processing,
     search_arithmetic, doppler, fhss_list, fhss_list_status, receiver_strategy, receiver_cpu_budget,
     symbol_burst, symbol_burst_random, calendar_epoch, calendar_ordinal, live_noise_dbfs_hz,
     wrong_key_admission, minimum_carrier_spacing, data_cadence, calendar_timing, audio_sample_rate,
-    matrix_decision, count
+    matrix_decision,
+    matrix_editor_mode, matrix_message_text, matrix_message_bits,
+    matrix_signals, matrix_signal_detail, matrix_gpu, matrix_quiet_slots, matrix_scope_view, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -64,7 +66,8 @@ enum class Command {
     legacy_transmit, matrix_start, matrix_cancel, matrix_transmit, matrix_preview, matrix_play, matrix_pause, matrix_replay, matrix_follow, matrix_previous, matrix_next,
     fhss_apply,
     toggle_waterfall_expanded, toggle_helper_waterfall_expanded, load_amateur, replay_simulation,
-    new_calendar_anchor, recalibrate_live_noise, planner_sample
+    new_calendar_anchor, recalibrate_live_noise, planner_sample, matrix_delete_signal, matrix_clear_received,
+    matrix_use_text_draft, matrix_use_bits_draft
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,
@@ -73,7 +76,7 @@ enum class Bitmap {
     cpu_utilization, ram_usage, gpu_utilization, vram_usage, matrix_detector_phase
 };
 enum class ScreenScope { regular, fast, matrix, legacy, shared };
-enum class Kind { label, action, toggle, choice, text, list, bitmap };
+enum class Kind { label, action, toggle, choice, text, list, bitmap, scrollbar };
 // Device-independent semantics, separate from placement and binding identity.
 // Renderers may offer subsets without recognizing application fields or labels.
 enum class ControlPurpose { auxiliary, operating_parameter, operation, setup, content, planning, presentation };
@@ -160,6 +163,7 @@ struct Control {
     Slot panel = Slot::none; // Controls share the frame whose slot matches this value.
     bool scrollable = false; // Multiline editors can scroll independently of the page.
     bool appends_text = false; // The model can append while the editor has pending input.
+    bool hide_label = false; // Retain the control's name without drawing a separate label.
 };
 inline bool panel_frame(const Control& c) {return c.panel!=Slot::none&&c.panel==c.slot;}
 const std::vector<Control>& console_screen();
@@ -185,6 +189,10 @@ struct SimulationStartup {
     bool ready=false;
     std::string error;
 };
+struct ScrollPosition {
+    int position = 0, maximum = 0, page = 1;
+    bool operator==(const ScrollPosition&) const = default;
+};
 struct FieldState {
     std::string text;
     std::string display_text; // Optional effective-value label; does not replace the saved selection.
@@ -204,6 +212,7 @@ struct FieldState {
     // Presentation only: a disabled editor may show a current effective value
     // without changing the configured text or the choice/label display_text.
     std::string disabled_text;
+    ScrollPosition scroll;
 };
 inline TextTone choice_text_tone(const FieldState& state) {
     if(state.display_text.empty())

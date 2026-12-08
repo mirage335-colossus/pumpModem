@@ -3,9 +3,11 @@
 #include "datapump/matrix/receiver.hpp"
 #include "datapump/matrix/radio.hpp"
 #include "datapump/matrix/helper.hpp"
+#include "datapump/matrix/observation.hpp"
 
 #include <functional>
 #include <optional>
+#include <span>
 #include <string_view>
 
 namespace datapump::matrix {
@@ -43,19 +45,34 @@ struct SessionUpdate {
 
 using Update = std::function<void(SessionUpdate)>;
 using AudioReady = std::function<void()>;
+using Observe = std::function<void(CaptureRow)>;
+using ObserveTone = std::function<void(ScopeTone)>;
 
-// No source truth is passed into the receiver in an ordinary simulation.
+// The optional observer sees the bounded pre-channel transmit display, separate from the receiver.
 Processing simulate(const Profile&, const Crypto&, const Search&, std::span<const std::uint16_t>,
-                    const Simulation&, const Update&, std::stop_token = {});
+                    const Simulation&, const Update&, std::stop_token = {}, const Observe& = {},
+                    const ObserveTone& = {});
 // Blocking session calls, intended for a native background worker.
 void listen(const Profile&, const Crypto&, const Search&, std::string_view device,
-            const Update&, const AudioReady& = {}, std::stop_token = {});
+            const Update&, const AudioReady& = {}, std::stop_token = {}, const Observe& = {});
+// Consecutive Matrix words form one uninterrupted audio transmission. Payloads
+// are 10-bit values and their ordinals advance once per word. The optional
+// observers measure the generated logical playback stream before device buffering.
+// The tone observer uses scheduled flat intervals and needs no receiver search.
+void transmit(const Profile&, const Crypto&, std::uint64_t ordinal,
+              std::span<const std::uint16_t> payloads, std::string_view device,
+              float amplitude, std::stop_token = {}, const Observe& = {}, const ObserveTone& = {});
 void transmit(const Profile&, const Crypto&, std::uint64_t ordinal, std::uint16_t payload,
-              std::string_view device, float amplitude, std::stop_token = {});
+              std::string_view device, float amplitude, std::stop_token = {}, const Observe& = {},
+              const ObserveTone& = {});
 // Calibrated Helper-off transmission. The report describes the requested
 // component powers and the generated finite waveform before audio playback.
+void transmit(const Profile&, const Crypto&, std::uint64_t ordinal,
+              std::span<const std::uint16_t> payloads, std::string_view device,
+              const RadioPower&, RadioDriveReport&, std::stop_token = {}, const Observe& = {},
+              const ObserveTone& = {});
 void transmit(const Profile&, const Crypto&, std::uint64_t ordinal, std::uint16_t payload,
               std::string_view device, const RadioPower&, RadioDriveReport&,
-              std::stop_token = {});
+              std::stop_token = {}, const Observe& = {}, const ObserveTone& = {});
 
 } // namespace datapump::matrix

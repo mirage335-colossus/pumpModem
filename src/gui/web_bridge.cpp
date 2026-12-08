@@ -61,6 +61,7 @@ const char* kind_name(ui::Kind kind) {
     case ui::Kind::label:return "label";case ui::Kind::action:return "action";
     case ui::Kind::toggle:return "toggle";case ui::Kind::choice:return "choice";
     case ui::Kind::text:return "text";case ui::Kind::list:return "list";case ui::Kind::bitmap:return "bitmap";
+    case ui::Kind::scrollbar:return "scrollbar";
     }
     throw std::invalid_argument("unsupported presentation primitive");
 }
@@ -231,6 +232,10 @@ struct Bridge::Impl {
            <<",\"emptyText\":"<<json_string(c.empty_text)<<",\"geometry\":";
         geometry(out,layout);
         if(c.appends_text)out<<",\"appendOnlyText\":true";
+        if(c.kind==ui::Kind::scrollbar)
+            out<<",\"scroll\":{\"position\":"<<s.scroll.position<<",\"maximum\":"<<s.scroll.maximum
+               <<",\"page\":"<<s.scroll.page<<'}'
+               <<",\"click\":"<<(c.click!=ui::Command::none?"true":"false");
         out<<",\"options\":";
         if(menu) {
             out<<'[';bool first=true;
@@ -589,8 +594,13 @@ Result Bridge::accept(const Event& e) {
         if(record==state.records.end()||!record->enabled||!record->activatable)return reject("Record is unavailable");
         s.app.select(c,e.value);s.app.activate_record(c,e.value);break;
     }
+    case EventKind::scroll:
+        if(c.kind!=ui::Kind::scrollbar)return reject("Control is not a scrollbar");
+        if(e.amount<0||e.amount>state.scroll.maximum)return reject("Invalid scrollbar position");
+        s.app.scroll(c,e.amount,e.checked);break;
     case EventKind::click:case EventKind::double_click:case EventKind::wheel: {
-        if(c.kind!=ui::Kind::bitmap)return reject("Control does not accept bitmap gestures");
+        if(c.kind!=ui::Kind::bitmap&&!(c.kind==ui::Kind::scrollbar&&e.kind==EventKind::click))
+            return reject("Control does not accept this gesture");
         if(e.kind==EventKind::wheel) {
             if(e.amount==0||e.amount < -4||e.amount>4)return reject("Invalid wheel amount");
             const auto commands=ui::ControlInteractions::wheel(c,e.amount);

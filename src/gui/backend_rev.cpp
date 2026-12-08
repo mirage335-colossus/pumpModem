@@ -623,6 +623,129 @@ struct ListView : theme::RevBox {
     }
 };
 
+class ScrollbarView : public theme::RevBox {
+public:
+    ScrollbarView(re::Element* parent,bool has_end_arrow):theme::RevBox(parent,{&column}) {
+        using Role=theme::WidgetRole;
+        style->background.color=theme::rev_color(Role::canvas);
+        style->border.color=theme::rev_color(Role::border);
+        style->border.width=1_px;
+        thumb_=new theme::RevBox(this,{&column});
+        thumb_->style->background.color=theme::rev_color(Role::secondary_text);
+        if(has_end_arrow) {
+            arrow_=new theme::RevButton(this,re::Button::Params::Secondary("▼"));
+            arrow_->style->padding={0_px,0_px,0_px,0_px};
+            arrow_->tabStop=false;
+            arrow_->onClick([this](re::Event& event) {
+                if(!input_allowed()||!end_clicked)return;
+                grab_offset_.reset();
+                end_clicked();
+                state_.position=state_.maximum;
+                update_thumb();
+                event.propagate=false;
+                refresh(event);
+            });
+        }
+        tabStop=true;
+        onGainFocus([this](re::Event&){dirty.style=true;});
+        onLoseFocus([this](re::Event&){dirty.style=true;});
+        onMouseDown([this](re::Event& event) {
+            if(!event.mouse.lb||!input_allowed())return;
+            const double y=static_cast<double>(event.mouse.pos.y)-rect.y;
+            if(arrow_rect_.h&&y>=arrow_rect_.y)return;
+            grab_offset_=y>=thumb_rect_.y&&y<thumb_rect_.y+thumb_rect_.h?
+                y-thumb_rect_.y:thumb_rect_.h/2.0;
+            send(event,pointer_position(y),true);
+        });
+        onDrag([this](re::Event& event) {
+            if(grab_offset_&&event.mouse.lb&&input_allowed())
+                send(event,pointer_position(static_cast<double>(event.mouse.pos.y)-rect.y),true);
+        });
+        onMouseUp([this](re::Event& event) {
+            if(grab_offset_&&!event.mouse.lb) {
+                grab_offset_.reset();
+                send(event,state_.position,false);
+            }
+        });
+    }
+    std::function<void(int,bool)> changed;
+    std::function<bool()> input_allowed;
+    std::function<void()> end_clicked;
+    void resize_track(int width,int height) {
+        width_=width;height_=height;
+        update_thumb();
+    }
+    void apply(const ui::ScrollPosition& state) {
+        state_=state;
+        update_thumb();
+    }
+    void resolveStyle(re::Event& event) override {
+        theme::RevBox::resolveStyle(event);
+        if(targetFlags.focus&&!resolved.disabled)resolved.style.border.color=theme::rev_color(theme::WidgetRole::focus);
+    }
+    void mouseWheel(re::Event& event) override {
+        const float detents=event.mouse.wheel.y/120.0f;
+        if(input_allowed()&&detents!=0) {
+            const int rows=std::max(1,static_cast<int>(std::lround(std::abs(detents))));
+            send(event,state_.position+(detents<0?rows:-rows),false);
+        }
+    }
+    void keyDown(re::Event& event) override {
+        if(!targetFlags.focus||!input_allowed())return;
+        int position=state_.position;
+        if(event.keyboard.arrows.up)--position;
+        else if(event.keyboard.arrows.down)++position;
+        else if(event.keyboard.key=="pageup")position-=state_.page;
+        else if(event.keyboard.key=="pagedown")position+=state_.page;
+        else if(event.keyboard.key=="home")position=0;
+        else if(event.keyboard.key=="end")position=state_.maximum;
+        else return;
+        send(event,position,false);
+    }
+private:
+    re::Box* thumb_=nullptr;
+    theme::RevButton* arrow_=nullptr;
+    ui::Rect thumb_rect_{},arrow_rect_{};
+    ui::ScrollPosition state_{};
+    std::optional<double> grab_offset_;
+    int width_=0,height_=0;
+    static constexpr int inset=2;
+
+    int track_height() const {return std::max(0,height_-arrow_rect_.h-2*inset);}
+    int travel() const {return std::max(0,track_height()-thumb_rect_.h);}
+    int pointer_position(double y) const {
+        const auto span=travel();
+        if(!span)return state_.position;
+        const auto ratio=std::clamp((y-*grab_offset_-inset)/span,0.0,1.0);
+        return static_cast<int>(std::lround(ratio*state_.maximum));
+    }
+    void update_thumb() {
+        const auto arrow_bounds=ui::scrollbar_end_arrow({0,0,width_,height_},arrow_!=nullptr);
+        if(arrow_&&arrow_bounds!=arrow_rect_) {
+            arrow_rect_=arrow_bounds;
+            place(arrow_,arrow_rect_);
+            if(shared)shared->layoutDirty=true;
+        }
+        const int length=track_height();
+        const auto page_fraction=static_cast<double>(state_.page)/(state_.page+state_.maximum);
+        const int height=std::clamp(static_cast<int>(std::lround(length*page_fraction)),std::min(10,length),length);
+        const int y=inset+(state_.maximum?static_cast<int>(std::lround(
+            static_cast<double>(state_.position)*(length-height)/state_.maximum)):0);
+        const ui::Rect thumb{inset,y,std::max(0,width_-2*inset),height};
+        if(thumb==thumb_rect_)return;
+        thumb_rect_=thumb;
+        place(thumb_,thumb);
+        if(shared)shared->layoutDirty=true;
+    }
+    void send(re::Event& event,int position,bool dragging) {
+        state_.position=std::clamp(position,0,state_.maximum);
+        update_thumb();
+        if(changed)changed(state_.position,dragging);
+        event.propagate=false;
+        refresh(event);
+    }
+};
+
 struct Binding {
     const ui::Control& control;
     re::Element* element=nullptr;
@@ -635,6 +758,7 @@ struct Binding {
     re::Button* button=nullptr;
     ListView* list=nullptr;
     BitmapView* bitmap=nullptr;
+    ScrollbarView* scrollbar=nullptr;
     ChoiceView* menu=nullptr;
     std::vector<const ui::Control*> menu_items;
     BindingState presentation;
@@ -1120,6 +1244,13 @@ public:
                 case ui::Kind::bitmap:
                     b.bitmap=new BitmapView(container,launch.color,callback(lifetime,alive,[this]{return details.scale;}));
                     if(geometry.has_caption)b.caption=new theme::RevText(container,"",{&smallText});break;
+                case ui::Kind::scrollbar:
+                    b.scrollbar=new ScrollbarView(container,c.click!=ui::Command::none);
+                    b.scrollbar->input_allowed=callback(lifetime,alive,[this,scrollbar=b.scrollbar]{return allows_input(scrollbar);});
+                    b.scrollbar->changed=callback(lifetime,alive,[this,control=&c](int position,bool dragging){application.scroll(*control,position,dragging);});
+                    if(c.click!=ui::Command::none)
+                        b.scrollbar->end_clicked=callback(lifetime,alive,[this,control=&c]{application.gesture(*control,control->click);});
+                    break;
                 }
             }
             {
@@ -1130,7 +1261,8 @@ public:
                         if(interactions->right_pointer(*control).dispatch([this,control](ui::Command command){application.gesture(*control,command);if(command_observer)command_observer(command);}))event.propagate=false;
                         return;
                     }
-                    if(!event.mouse.lb||(control->click==ui::Command::none&&control->double_click==ui::Command::none))return;
+                    if(!event.mouse.lb||control->kind==ui::Kind::scrollbar||
+                       (control->click==ui::Command::none&&control->double_click==ui::Command::none))return;
                     if(interactions->pointer(*control,event.mouse.pos.x,event.mouse.pos.y).dispatch([this,control](ui::Command command){application.gesture(*control,command);if(command_observer)command_observer(command);}))event.propagate=false;
                 }));
             }
@@ -1181,7 +1313,7 @@ public:
             binding.presentation.applied_layout(geometry,c.font_size);
             auto frame=geometry.frame;if(!document_geometry&&!c.surface&&!c.persistent){frame.x-=viewport.x;frame.y-=viewport.y;}place(binding.element,frame);
             binding.element->style->visibility=view.visible?Visibility::Visible:Visibility::Hidden;
-            for(auto* widget:std::initializer_list<re::Element*>{binding.editor,binding.choice,binding.toggle,binding.button,binding.list,binding.bitmap,binding.menu})
+            for(auto* widget:std::initializer_list<re::Element*>{binding.editor,binding.choice,binding.toggle,binding.button,binding.list,binding.bitmap,binding.scrollbar,binding.menu})
                 if(widget)widget->style->visibility=view.widget_visible?Visibility::Visible:Visibility::Hidden;
             if(binding.suggestions)binding.suggestions->style->visibility=view.suggestions_visible?Visibility::Visible:Visibility::Hidden;
             const auto local=[&](ui::Rect rect){rect.x-=geometry.frame.x;rect.y-=geometry.frame.y;return rect;};
@@ -1210,6 +1342,7 @@ public:
             if(binding.button) {place(binding.button,local(geometry.widget));binding.button->labelText->style->text.size=Px(c.font_size);}
             if(binding.list) {place(binding.list,local(geometry.widget));binding.list->resize_content(geometry.widget.w,geometry.widget.h);}
             if(binding.bitmap)place(binding.bitmap,local(geometry.widget));
+            if(binding.scrollbar) {place(binding.scrollbar,local(geometry.widget));binding.scrollbar->resize_track(geometry.widget.w,geometry.widget.h);}
             if(binding.caption) {place(binding.caption,local(geometry.caption));binding.caption->style->overflow=Overflow::Hide;binding.caption->style->zIndex=geometry.caption_overlay?1:0;}
             binding.element->style->border={.color=theme::rev_color(theme::WidgetRole::border),.radius=0_px,.width=geometry.border?1_px:0_px};
         }
@@ -1344,6 +1477,7 @@ public:
             }
             if(b.toggle)b.toggle->value=value.checked;
             if(b.list){b.list->configure(b.control);b.list->apply(value);}
+            if(b.scrollbar)b.scrollbar->apply(value.scroll);
             if(b.button) {b.button->setDisabled(!view.enabled);b.button->labelText->content=view.control.label;}
             if(b.menu) {
                 b.menu->params.placeholder=view.control.label;

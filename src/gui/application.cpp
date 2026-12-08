@@ -50,7 +50,9 @@ struct Application::Impl {
         }),matrix_controller([this] {
             if(fast_controller.active()||legacy_controller.active())return false;
             audio_suspended=true;return controller.try_suspend_capture();
-        },[this] {return controller.selected_matrix_key();},launch.simulation_only) {}
+        },[this] {return controller.selected_matrix_key();},launch.simulation_only) {
+        if(launch.simulation)matrix_controller.select(ui::Field::matrix_source,"simulation");
+    }
     // Outlives every controller/audio worker, so its footer follows their joins.
     std::unique_ptr<audio::trace::Scope> trace;
     Controller controller;
@@ -100,6 +102,7 @@ struct Application::Impl {
     };
     static const Modem modems[];
     bool auxiliary_active() const {return fast_controller.active()||legacy_controller.active()||matrix_controller.active();}
+    std::pair<std::string,std::string> matrix_key_selection;
     ui::Page regular_page=ui::Page::console;
     std::uint64_t mode_generation=0,next_service=0;
     struct ServiceRoute {std::uint64_t original,generation;bool fast,matrix;std::shared_ptr<bool> valid;ui::ServiceKind kind;};
@@ -202,6 +205,15 @@ bool Application::tick() {
             impl_->fast_controller.set_devices(devices);impl_->legacy_controller.set_devices(devices);
             impl_->matrix_controller.set_devices(devices);
             impl_->device_count=devices.size();
+        }
+        if(impl_->matrix_selected()) {
+            const auto key_selection=impl_->controller.selected_matrix_key()?
+                std::pair{impl_->controller.field(ui::Field::key).selected,impl_->controller.field(ui::Field::key_path).text}:
+                std::pair<std::string,std::string>{};
+            if(impl_->matrix_key_selection!=key_selection) {
+                impl_->matrix_key_selection=key_selection;
+                impl_->matrix_controller.restart_live();
+            }
         }
         impl_->fast_controller.poll();impl_->legacy_controller.poll();impl_->matrix_controller.poll();impl_->bitmaps.update(impl_->controller);
         if(impl_->audio_suspended&&!impl_->auxiliary_active()&&impl_->regular_selected()) {
@@ -314,6 +326,10 @@ void Application::toggle(ui::Field field,bool value) {
 void Application::toggle(const ui::Control& declaration,bool value) {
     if(declaration.kind==ui::Kind::toggle&&accepts_input(declaration))toggle(declaration.field,value);
 }
+void Application::scroll(const ui::Control& declaration,int position,bool dragging) {
+    if(declaration.kind==ui::Kind::scrollbar&&declaration.field==ui::Field::matrix_history_scroll&&
+       accepts_input(declaration))impl_->matrix_controller.scroll_history(position,dragging);
+}
 void Application::activate(ui::Command command) {
     if(closing())return;
     if(legacy_ui::owns(command)) {
@@ -371,6 +387,7 @@ void Application::gesture(const ui::Control& declaration,ui::Command command) {
 std::shared_ptr<const ui::OverlayDefinition> Application::overlay() const {return impl_->overlay;}
 void Application::show_overlay(ui::OverlayDefinition definition) {
     if(closing()||impl_->legacy_selected())return;
+    if(impl_->matrix_selected())impl_->matrix_controller.end_history_drag();
     for(const auto& binding:definition.policy.keys)
         if(binding.stroke.key==ui::Key::other)throw std::invalid_argument("Overlay key bindings require a named key");
     definition.generation=++impl_->overlay_generation;
@@ -466,8 +483,12 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
         view.visible=view.visible&&impl_->regular_selected();
         view.enabled=view.enabled&&impl_->regular_selected();
     }
-    if(declaration.field==ui::Field::gpu&&impl_->auxiliary_active())
-        view.enabled=false;
+    if(declaration.field==ui::Field::gpu) {
+        if(impl_->auxiliary_active())view.enabled=false;
+        if(impl_->matrix_selected())view.visible=false;
+    }
+    if(declaration.command==ui::Command::matrix_start&&impl_->matrix_selected()&&
+       field(ui::Field::matrix_source).selected!="simulation")view.visible=false;
     if(declaration.field==ui::Field::live_noise_dbfs_hz&&field(ui::Field::simulation).selected=="yes")
         view.enabled=false;
     if(declaration.kind==ui::Kind::label&&declaration.field!=ui::Field::count) {
@@ -485,8 +506,17 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
         else if(declaration.field==ui::Field::helper_power)view.label="Helper Carrier Power · "+state.display_text;
         else if(declaration.field==ui::Field::snr||declaration.field==ui::Field::planner_target)
             view.label+=" · Budget target "+state.display_text;
-        else if(declaration.field==ui::Field::audio_sample_rate)view.label+=" · "+state.display_text;
+        else if(declaration.field==ui::Field::audio_sample_rate||declaration.field==ui::Field::matrix_message_bits)
+            view.label+=" · "+state.display_text;
     }
+    if(declaration.kind==ui::Kind::text&&
+       (declaration.field==ui::Field::matrix_message_text||declaration.field==ui::Field::matrix_message_bits)) {
+        const bool sending_bits=field(ui::Field::matrix_editor_mode).selected=="bits";
+        if((declaration.field==ui::Field::matrix_message_bits)==sending_bits)view.label+=" →";
+    }
+    if(declaration.scope==ui::ScreenScope::matrix&&
+       (declaration.bitmap==ui::Bitmap::matrix_scope||declaration.bitmap==ui::Bitmap::matrix_waterfall))
+        view.label=impl_->matrix_controller.bitmap_title(declaration.bitmap);
     if(declaration.kind==ui::Kind::action) {
         const auto current=matrix_ui::owns(declaration.command)?
             impl_->matrix_controller.command_label(declaration.command):
@@ -496,7 +526,8 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
         if(!current.empty())view.label=current;
         const bool available=enabled(declaration.command);
         view.enabled=view.enabled&&available;
-        if(declaration.command==ui::Command::acknowledge_key_failure)
+        if(declaration.command==ui::Command::acknowledge_key_failure||
+           declaration.command==ui::Command::matrix_use_text_draft||declaration.command==ui::Command::matrix_use_bits_draft)
             view.visible=view.visible&&available;
     }
     if(declaration.scope==ui::ScreenScope::regular) {
@@ -543,7 +574,7 @@ bool Application::enabled(ui::Command command) const {
     if(impl_->matrix_selected()&&(command==ui::Command::open_keyfile||command==ui::Command::generate_keyfile||
        command==ui::Command::load_amateur||command==ui::Command::show_key_folder||
        command==ui::Command::acknowledge_key_failure))
-        return !impl_->matrix_controller.active()&&impl_->controller.enabled(command);
+        return (!impl_->matrix_controller.active()||impl_->matrix_controller.listening())&&impl_->controller.enabled(command);
     if(legacy_ui::owns(command))return impl_->legacy_selected()&&impl_->legacy_controller.enabled(command);
     if(fast_ui::owns(command))return impl_->fast_selected()&&!impl_->legacy_controller.active()&&impl_->fast_controller.enabled(command);
     if(matrix_ui::owns(command))return impl_->matrix_selected()&&impl_->matrix_controller.enabled(command);
@@ -622,6 +653,7 @@ std::uint64_t Application::revision() const { return impl_->controller.revision(
 std::uint64_t Application::poll_count() const { return impl_->poll_count; }
 void Application::select_page(ui::Page page) {
     if(page_visible(page)) {
+        if(impl_->matrix_selected()&&page!=impl_->page)impl_->matrix_controller.end_history_drag();
         if(impl_->page!=page&&impl_->overlay&&impl_->overlay->policy.dismiss_on_page_change)dismiss_overlay();
         impl_->page=page;
         if(page==ui::Page::planner&&!closing())impl_->controller.request_link_plan();

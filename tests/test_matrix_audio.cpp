@@ -4,6 +4,7 @@
 #include "datapump/matrix/radio.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -11,6 +12,7 @@
 #include <cstdint>
 #include <exception>
 #include <iostream>
+#include <numbers>
 #include <random>
 #include <span>
 #include <stop_token>
@@ -27,6 +29,9 @@ std::atomic<unsigned> captures_started{0};
 std::atomic<unsigned> playback_calls{0};
 float playback_peak = 0;
 std::atomic<std::uint64_t> processed_iq_samples{0};
+std::atomic<std::uint64_t> monitored_iq_samples{0};
+std::atomic<bool> held_tx_observer_entered{false};
+std::atomic<bool> held_tx_rendered{false};
 constexpr std::uint32_t rate = 48000;
 
 void append_quiet(std::vector<float>& pcm, std::size_t samples) {
@@ -52,10 +57,26 @@ std::vector<float> make_capture() {
     for (auto& sample : result) sample += noise(generator);
     return result;
 }
+
+void require_full_tx_monitor(std::span<const datapump::matrix::CaptureRow> rows,
+                             std::size_t produced_pcm) {
+    using namespace datapump::matrix;
+    constexpr std::size_t pcm_per_iq = audio_rate / sample_rate;
+    const auto expected = (produced_pcm + pcm_per_iq - 1) / pcm_per_iq;
+    std::size_t observed = 0;
+    for (const auto& row : rows) {
+        if (row.gap_before || row.first_sample != observed || observed >= expected ||
+            row.sample_count != std::min<std::size_t>(cell_samples, expected - observed))
+            throw std::runtime_error("Matrix TX observation lost its logical PCM coordinates");
+        observed += row.sample_count;
+    }
+    if (observed != expected)
+        throw std::runtime_error("Matrix TX observation did not finish at the produced PCM endpoint");
+}
 }
 
 namespace datapump::audio {
-void playback(std::uint32_t logical_rate, const std::string&,
+void playback(std::uint32_t logical_rate, const std::string& device,
               const PlaybackCallback& next, std::stop_token stop,
               StreamFormatCallback on_format, ChannelMode) {
     if (logical_rate != rate) throw datapump::Error("unexpected Matrix playback rate");
@@ -72,7 +93,26 @@ void playback(std::uint32_t logical_rate, const std::string&,
         const auto count = next(samples);
         if (!count) break;
         rendered.insert(rendered.end(), samples.begin(), samples.begin() + count);
+        constexpr std::size_t pcm_per_iq = datapump::matrix::audio_rate / datapump::matrix::sample_rate;
+        constexpr std::size_t ahead = 4 * datapump::matrix::cell_samples;
+        if (device == "monitored-fixture") {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+            while (rendered.size() / pcm_per_iq > monitored_iq_samples.load() + ahead) {
+                if (std::chrono::steady_clock::now() >= deadline)
+                    throw datapump::Error("Matrix TX scope did not keep up with the paced fixture");
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }
+        if (device == "held-monitor-fixture" && rendered.size() / pcm_per_iq >= ahead) {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+            while (!held_tx_observer_entered.load()) {
+                if (std::chrono::steady_clock::now() >= deadline)
+                    throw datapump::Error("Matrix TX did not publish an observation before playback ended");
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }
     }
+    if (device == "held-monitor-fixture") held_tx_rendered.store(true);
     for (const auto sample : rendered) playback_peak = std::max(playback_peak, std::abs(sample));
     transmitted.push_back(std::move(rendered));
 }
@@ -123,6 +163,8 @@ int main() {
         captured = make_capture();
 
         Search search;
+        if (search.quiet_slots != default_quiet_slots || default_quiet_slots != 1)
+            throw std::runtime_error("Matrix audio receiver did not use the one-slot default");
         search.first_ordinal = 0;
         search.ordinal_count = 4;
         search.carrier_radius_hz = 1.5625f;
@@ -132,8 +174,22 @@ int main() {
         std::vector<std::uint16_t> words;
         std::vector<std::uint64_t> ordinals;
         unsigned closures = 0;
+        bool checked_independent_observation = false;
+        std::atomic<std::uint64_t> observed_samples{0};
+        std::atomic<bool> observation_ordered{true};
         Update update = [&](SessionUpdate result) {
             processed_iq_samples.store(result.processing.received, std::memory_order_relaxed);
+            if (!checked_independent_observation && result.processing.received >= sample_rate / 4) {
+                // Hold the scorer on its first progress report. Capture must
+                // keep publishing full cells while this receiver is held.
+                const auto target = result.processing.received + 2 * cell_samples;
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+                while (observed_samples.load() < target && std::chrono::steady_clock::now() < deadline)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                if (observed_samples.load() < target)
+                    throw std::runtime_error("Matrix capture observations stalled behind the receiver");
+                checked_independent_observation = true;
+            }
             for (const auto& receipt : result.receipts) {
                 if (receipt.decision == Decision::data && receipt.payload) {
                     words.push_back(*receipt.payload);
@@ -142,13 +198,109 @@ int main() {
                 if (receipt.decision == Decision::complete) ++closures;
             }
         };
-        listen(profile, key, search, "fixture", update);
+        listen(profile, key, search, "fixture", update, {}, {}, [&](CaptureRow row) {
+            if (row.gap_before || row.first_sample != observed_samples.load())
+                observation_ordered.store(false);
+            observed_samples.store(row.first_sample + row.iq.size());
+        });
+        if (!checked_independent_observation || !observation_ordered.load())
+            throw std::runtime_error("Matrix capture observations did not preserve the receiver sample timeline");
         if (words != std::vector<std::uint16_t>{first_word, second_word})
             throw std::runtime_error("audio round-trip did not recover the two expected words");
         if (ordinals != std::vector<std::uint64_t>{0, 3})
             throw std::runtime_error("receiver did not resume at the next unspent public ordinal");
         if (closures != 2)
             throw std::runtime_error("receiver did not close both episodes after scored quiet blocks");
+
+        const std::array message_words{first_word, second_word};
+        const auto before_message_tx = playback_calls.load();
+        std::vector<CaptureRow> tx_rows;
+        std::vector<ScopeTone> tx_tones;
+        const Observe observe_tx = [&](CaptureRow row) {
+            monitored_iq_samples.store(row.first_sample + row.sample_count);
+            tx_rows.push_back(std::move(row));
+        };
+        const ObserveTone observe_tone = [&](ScopeTone tone) { tx_tones.push_back(std::move(tone)); };
+        monitored_iq_samples.store(0);
+        transmit(profile, key, 0, message_words, "monitored-fixture", 0.22f, {}, observe_tx, observe_tone);
+        const auto first_pcm = modulate_audio(profile, make_schedule(profile, key, 0), first_word, 0.22f);
+        const auto second_pcm = modulate_audio(profile, make_schedule(profile, key, 1), second_word, 0.22f);
+        const auto& episode = transmitted.back();
+        const auto same_waveform = [](float reference,float actual) {return std::abs(reference-actual)<1e-6f;};
+        if (playback_calls.load() != before_message_tx + 1 || episode.size() != first_pcm.size() + second_pcm.size() ||
+            !std::equal(first_pcm.begin(), first_pcm.end(), episode.begin(),same_waveform) ||
+            !std::equal(second_pcm.begin(), second_pcm.end(), episode.begin() + first_pcm.size(),same_waveform))
+            throw std::runtime_error("Matrix message TX did not play consecutive ordinal waveforms in one uninterrupted session");
+        require_full_tx_monitor(tx_rows, episode.size());
+        const auto require_tone = [&](std::size_t word, std::size_t tone) {
+            const auto schedule = make_schedule(profile, key, word);
+            const auto expected = schedule.tones[tone].position[message_words[word] ^ schedule.word_mask];
+            const auto& spectrum = tx_rows[word * profile.tone_count() + tone].power_db;
+            if (std::size_t(std::max_element(spectrum.begin(), spectrum.end()) - spectrum.begin()) != expected)
+                throw std::runtime_error("Matrix TX scope did not show the emitted word and ordinal tone");
+        };
+        require_tone(0, profile.tone_count() - 1);
+        require_tone(1, 0);
+        require_tone(1, profile.tone_count() - 1);
+        if (tx_tones.size() != message_words.size() * profile.tone_count())
+            throw std::runtime_error("Matrix TX tone projection lost an emitted word or tone");
+        constexpr std::array<Sample, 4> phase{{{1, 0}, {0, 1}, {-1, 0}, {0, -1}}};
+        for (std::size_t word = 0; word < message_words.size(); ++word) {
+            const auto schedule = make_schedule(profile, key, word);
+            const auto word_start = word * profile.block_samples();
+            // AudioWaveform starts each word at its local carrier origin.
+            // The playback monitor translates against a continuous oscillator.
+            const double center = grid_center_hz + profile.nominal_shift_hz;
+            const auto carrier = Sample(std::polar(.22, -2 * std::numbers::pi * center * word_start / sample_rate));
+            for (std::size_t slot = 0; slot < profile.tone_count(); ++slot) {
+                const auto& tone = tx_tones[word * profile.tone_count() + slot];
+                const auto& scheduled = schedule.tones[slot];
+                const auto start = word_start + profile.tone_offset(slot);
+                if (tone.slot != slot || tone.position != scheduled.position[message_words[word] ^ schedule.word_mask] ||
+                    tone.first_sample != start || tone.end_sample != start + profile.tone_samples() ||
+                    !(tone.coherence > .97f) || std::abs(tone.iq[3] - carrier * phase[scheduled.phase_quarters]) > .035f)
+                    throw std::runtime_error("Matrix TX tone projection changed the emitted timing, phase or payload");
+            }
+        }
+
+        bool observer_failed = false;
+        transmit(profile, key, 0, first_word, "fixture", 0.22f, {}, [&](CaptureRow) {
+            observer_failed = true;
+            throw std::runtime_error("fixture observer failure");
+        });
+        if (!observer_failed || transmitted.back().size() != first_pcm.size() ||
+            !std::equal(first_pcm.begin(), first_pcm.end(), transmitted.back().begin(), same_waveform))
+            throw std::runtime_error("Matrix TX observation failure changed playback");
+
+        tx_rows.clear();
+        tx_tones.clear();
+        bool observer_stalled_playback = false;
+        transmit(profile, key, 0, first_word, "held-monitor-fixture", 0.22f, {}, [&](CaptureRow row) {
+            if (!held_tx_observer_entered.exchange(true)) {
+                // Leave the observer blocked until the producer has supplied
+                // a complete word, forcing the bounded diagnostic queue to drop old PCM.
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+                while (!held_tx_rendered.load() && std::chrono::steady_clock::now() < deadline)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                observer_stalled_playback = !held_tx_rendered.load();
+            }
+            tx_rows.push_back(std::move(row));
+        }, observe_tone);
+        if (observer_stalled_playback || transmitted.back().size() != first_pcm.size() ||
+            !std::equal(first_pcm.begin(), first_pcm.end(), transmitted.back().begin(), same_waveform))
+            throw std::runtime_error("Matrix TX scope backpressure stalled or changed playback");
+        const auto gap = std::find_if(tx_rows.begin(), tx_rows.end(), [](const auto& row) {return row.gap_before;});
+        if (gap == tx_rows.end() || gap == tx_rows.begin() || gap->first_sample % cell_samples ||
+            gap->first_sample <= (gap - 1)->first_sample + (gap - 1)->sample_count ||
+            tx_rows.back().first_sample + tx_rows.back().sample_count != profile.block_samples())
+            throw std::runtime_error("Matrix TX scope failed to report its dropped PCM interval on the original timeline");
+        const auto gap_begin = (gap - 1)->first_sample + (gap - 1)->sample_count;
+        if (tx_tones.empty() || tx_tones.front().first_sample != 0 ||
+            tx_tones.back().end_sample != profile.block_samples() ||
+            std::ranges::any_of(tx_tones, [&](const auto& tone) {
+                return tone.end_sample > gap_begin && tone.first_sample < gap->first_sample;
+            }))
+            throw std::runtime_error("Matrix TX tone projection crossed a dropped PCM interval");
 
         const auto previous_captures = captures_started.load();
         capture_passband = 2000;
@@ -209,7 +361,18 @@ int main() {
         guarded_power.helper.emplace();
         guarded_power.helper->tail_seconds = .4;
         RadioDriveReport guarded_report;
-        transmit(guarded, key, 0, first_word, "fixture", guarded_power, guarded_report);
+        tx_rows.clear();
+        tx_tones.clear();
+        monitored_iq_samples.store(0);
+        transmit(guarded, key, 0, first_word, "monitored-fixture", guarded_power, guarded_report, {},
+                 observe_tx, observe_tone);
+        require_full_tx_monitor(tx_rows, transmitted.back().size());
+        if (tx_rows.back().sample_count == cell_samples)
+            throw std::runtime_error("Matrix TX scope did not exercise its final partial Helper cell");
+        const auto helper_lead = guarded_power.helper->lead_samples();
+        if (tx_tones.size() != guarded.tone_count() || tx_tones.front().first_sample != helper_lead ||
+            tx_tones.back().end_sample != helper_lead + guarded.block_samples())
+            throw std::runtime_error("Matrix calibrated TX tone intervals include Helper lead or tail outside DATA");
         if (!guarded_report.supported || !guarded_report.helper_mean_watts ||
             *guarded_report.helper_mean_watts <= guarded_power.fsk_watts || !guarded_report.helper_stray_db ||
             *guarded_report.helper_stray_db > guarded_power.helper_stray_limit_db)

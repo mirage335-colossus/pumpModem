@@ -1,4 +1,5 @@
 #include "waterfall.hpp"
+#include "tone_scope.hpp"
 
 #include "../theme.hpp"
 
@@ -50,6 +51,14 @@ double normalized_value(float value, WaterfallView view) {
     return std::clamp((static_cast<double>(value) + 12.) / 30., 0., 1.);
 }
 
+double normalized_live_power(float value) {
+    // Raw audio FFT levels are dBFS (usually well below the detector's
+    // normalized scoring range), so keep a fixed readable -100 to -20 dBFS
+    // scale instead of stretching each row independently.
+    if (!std::isfinite(value)) return 0.;
+    return std::clamp((static_cast<double>(value) + 100.) / 80., 0., 1.);
+}
+
 const matrix::DetectorTrack* branch_for_track(const matrix::Receipt& receipt, WaterfallTrack track) {
     if (track == WaterfallTrack::automatic) return nullptr;
     const auto wants_coherent = track == WaterfallTrack::coherent_maximum;
@@ -90,10 +99,144 @@ const char* decision_name(matrix::Decision decision) {
     }
     return "Unavailable";
 }
+
+struct IQChunk {
+    std::shared_ptr<const void> owner;
+    const matrix::Sample* samples = nullptr;
+    std::size_t count = 0;
+    std::uint64_t first_sample = 0;
+    bool gap_before = false;
+};
+
+BitmapSource iq_overview_source(std::vector<IQChunk> chunks, std::uint64_t first_sample,
+                                std::uint64_t end_sample, std::uint64_t window_samples, unsigned requested_width,
+                                unsigned requested_height,
+                                std::shared_ptr<const matrix::Receipt> recorded = {},
+                                std::vector<IQSummaryBucket> summaries = {}) {
+    return BitmapSource([chunks=std::move(chunks),first_sample,end_sample,window_samples,recorded=std::move(recorded),
+                         summaries=std::move(summaries)]
+        (const BitmapRequest& request,const BitmapSink& sink,bool color_enabled) {
+        if(!request.width||!request.height||!request.damage.width||!request.damage.height||!window_samples)return;
+        if(request.width>maximum_dimension||request.height>maximum_dimension)
+            throw std::invalid_argument("Matrix IQ overview dimensions exceed the display bound");
+        if(request.damage.x>=request.width||request.damage.y>=request.height)return;
+        const auto width=std::min(request.damage.width,request.width-request.damage.x);
+        const auto height=std::min(request.damage.height,request.height-request.damage.y);
+        const auto format=request.monochrome?PixelFormat::mono1:
+            color_enabled&&request.supports_rgb24?PixelFormat::rgb24:PixelFormat::gray8;
+        std::vector<matrix::Receipt::ScopeBin> envelope(request.width);
+        std::vector<bool> gaps(request.width);
+        float peak=0;
+        // Work backward from the right edge. Early captures leave unused space
+        // on the left even when a full window would begin before sample zero.
+        const auto pixel_numerator=[&](std::uint64_t sample) {
+            return (window_samples-(end_sample-sample))*request.width;
+        };
+        const auto add_summary=[&](const IQSummaryBucket& bucket) {
+            const auto clipped_first=std::max(first_sample,bucket.first_sample);
+            const auto clipped_end=std::min(end_sample,bucket.first_sample+bucket.sample_count);
+            if(clipped_end<=clipped_first)return;
+            const auto x0=pixel_numerator(clipped_first)/window_samples;
+            const auto x1=(pixel_numerator(clipped_end)+window_samples-1)/window_samples;
+            const auto& bin=bucket.envelope;
+            for(auto x=x0;x<x1;++x) {
+                auto& e=envelope[x];
+                e.i_min=std::min(e.i_min,bin.i_min);e.i_max=std::max(e.i_max,bin.i_max);
+                e.q_min=std::min(e.q_min,bin.q_min);e.q_max=std::max(e.q_max,bin.q_max);
+            }
+            if(bucket.gap_before&&bucket.first_sample>=first_sample)gaps[x0]=true;
+            if(std::isfinite(bin.i_min))peak=std::max(peak,std::abs(bin.i_min));
+            if(std::isfinite(bin.i_max))peak=std::max(peak,std::abs(bin.i_max));
+            if(std::isfinite(bin.q_min))peak=std::max(peak,std::abs(bin.q_min));
+            if(std::isfinite(bin.q_max))peak=std::max(peak,std::abs(bin.q_max));
+        };
+        if(recorded&&!recorded->scope_iq.empty()) {
+            const auto bin_count=recorded->scope_iq.size();
+            for(std::size_t index=0;index<bin_count;++index) {
+                const auto first=recorded->scope_sample_count*index/bin_count;
+                const auto end=recorded->scope_sample_count*(index+1)/bin_count;
+                add_summary({recorded->scope_first_sample+first,end-first,recorded->scope_iq[index]});
+            }
+        } else {
+            for(const auto& bucket:summaries)add_summary(bucket);
+            for(const auto& chunk:chunks) {
+                if(chunk.gap_before&&chunk.first_sample>=first_sample&&chunk.first_sample<end_sample)
+                    gaps[pixel_numerator(chunk.first_sample)/window_samples]=true;
+                for(std::size_t i=0;i<chunk.count;++i) {
+                    const auto sample_index=chunk.first_sample+i;
+                    if(sample_index<first_sample||sample_index>=end_sample)continue;
+                    const auto& sample=chunk.samples[i];
+                    auto& e=envelope[pixel_numerator(sample_index)/window_samples];
+                    if(std::isfinite(sample.real())) {
+                        peak=std::max(peak,std::abs(sample.real()));
+                        e.i_min=std::min(e.i_min,sample.real());e.i_max=std::max(e.i_max,sample.real());
+                    }
+                    if(std::isfinite(sample.imag())) {
+                        peak=std::max(peak,std::abs(sample.imag()));
+                        e.q_min=std::min(e.q_min,sample.imag());e.q_max=std::max(e.q_max,sample.imag());
+                    }
+                }
+            }
+        }
+        const auto scale=std::max(peak,1e-6f);
+        const auto center=static_cast<int>(request.height/2);
+        const auto amplitude=std::max(1,static_cast<int>(request.height*.42));
+        const auto map_y=[&](float v){return center-static_cast<int>(std::lround(v/scale*amplitude));};
+        struct C { unsigned char r,g,b; };
+        const C bg{12,16,22},grid{45,54,64},ic{144,200,152},qc{224,196,128},gap{180,105,83};
+        std::vector<unsigned char> output(pixel_row_bytes(width,format));
+        for(unsigned y=request.damage.y;y<request.damage.y+height;++y) {
+            std::fill(output.begin(),output.end(),0);
+            for(unsigned lx=0;lx<width;++lx) {
+                const auto x=request.damage.x+lx;
+                C c=(y==static_cast<unsigned>(center)||x%std::max(1U,request.width/8)==0)?grid:bg;
+                const auto& e=envelope[x];
+                if(std::isfinite(e.i_min)) {
+                    const auto i0=map_y(e.i_max),i1=map_y(e.i_min);
+                    if(static_cast<int>(y)>=std::min(i0,i1)&&static_cast<int>(y)<=std::max(i0,i1))c=ic;
+                }
+                if(std::isfinite(e.q_min)) {
+                    const auto q0=map_y(e.q_max),q1=map_y(e.q_min);
+                    if(static_cast<int>(y)>=std::min(q0,q1)&&static_cast<int>(y)<=std::max(q0,q1))c=qc;
+                }
+                if(gaps[x]&&y%4<2)c=gap;
+                if(format==PixelFormat::rgb24){output[3*lx]=c.r;output[3*lx+1]=c.g;output[3*lx+2]=c.b;}
+                else if(format==PixelFormat::gray8)output[lx]=static_cast<unsigned char>((77U*c.r+150U*c.g+29U*c.b)/256U);
+                else {const unsigned lum=(77U*c.r+150U*c.g+29U*c.b)/256U;if(lum>=((y%4)*4+(x%4))*16+8)output[lx/8]|=static_cast<unsigned char>(0x80U>>(lx%8));}
+            }
+            sink(request.damage.x,y,{width,1,output.size(),format,output.data()});
+        }
+    },BitmapSampling::continuous,{requested_width,requested_height,0,0});
+}
+std::pair<std::uint64_t,std::uint64_t> tone_interval(const matrix::Receipt& receipt,
+        std::size_t index,const std::optional<matrix::Profile>& profile) {
+    if(!profile||receipt.detector.size()>profile->tone_count()) {
+        const auto start=receipt.score_first_sample+index*matrix::cell_samples;
+        return {start,start+matrix::cell_samples};
+    }
+    const auto first_retained=profile->tone_count()-receipt.detector.size();
+    const auto start=receipt.score_first_sample+profile->tone_offset(first_retained+index);
+    return {start,start+profile->tone_samples()};
+}
 }
 
 void Waterfall::push(std::shared_ptr<const matrix::Receipt> receipt) {
     if (!receipt || receipt->detector.empty()) return;
+    // Scored detector rows annotate the already visible capture timeline at
+    // their original sample positions; the raw spectrum remains untouched.
+    if (!live_rows_.empty()) {
+        for (std::size_t index = 0; index < receipt->detector.size(); ++index) {
+            const auto [first,last]=tone_interval(*receipt,index,profile_);
+            auto found=std::lower_bound(live_rows_.begin(),live_rows_.end(),first,
+                [](const LiveRow& row,std::uint64_t sample) {
+                    return row.capture->first_sample+row.capture->sample_count<=sample;
+                });
+            for(;found!=live_rows_.end()&&found->capture->first_sample<last;++found) {
+                found->receipt = receipt;
+                found->detector_index = index;
+            }
+        }
+    }
     const auto append_start = receipt->detector.size() > history_capacity ?
         receipt->detector.size() - history_capacity : 0;
     const auto appended = receipt->detector.size() - append_start;
@@ -103,17 +246,148 @@ void Waterfall::push(std::shared_ptr<const matrix::Receipt> receipt) {
         rows_.push_back({primary, index});
     const auto excess = rows_.size() > history_capacity ? rows_.size() - history_capacity : 0;
     if (excess) rows_.erase(rows_.begin(), rows_.begin() + static_cast<std::ptrdiff_t>(excess));
-    if (follow_) selected_row_ = 0;
+    if (!live_rows_.empty()) {
+        // The live capture timeline owns selection while present.
+    } else if (follow_) selected_row_ = 0;
     else {
         const auto selected_after_append = selected_row_ + appended;
         selected_row_ = rows_.empty() ? 0 : std::min(selected_after_append, rows_.size() - 1);
     }
 }
 
+void Waterfall::configure_profile(const matrix::Profile& profile) {
+    profile_ = profile;
+    position_begin_ = profile.position_begin();
+    position_count_ = profile.position_count();
+    reset_iq_summary();
+    const auto word=profile.block_samples();
+    const auto target=std::uint64_t(word)+word/5;
+    live_iq_summary_enabled_=target>std::uint64_t(history_capacity)*matrix::cell_samples;
+    if(!live_iq_summary_enabled_)return;
+    constexpr std::uint64_t target_bins=1536;
+    live_iq_summary_bucket_samples_=std::max<std::uint64_t>(matrix::cell_samples,
+        ((target+target_bins*matrix::cell_samples-1)/(target_bins*matrix::cell_samples))*matrix::cell_samples);
+    const auto retained=target+std::uint64_t(history_capacity)*matrix::cell_samples+
+        live_iq_summary_bucket_samples_;
+    live_iq_summary_capacity_=static_cast<std::size_t>((retained+live_iq_summary_bucket_samples_-1)/
+        live_iq_summary_bucket_samples_)+2;
+    for(const auto& row:live_rows_)append_iq_summary(*row.capture);
+}
+
+void Waterfall::reset_iq_summary() {
+    live_iq_summary_.clear();
+    live_iq_cell_summary_.clear();
+    live_iq_summary_origin_=0;
+    live_iq_summary_last_end_=0;
+    live_iq_summary_has_origin_=false;
+}
+
+void Waterfall::append_iq_summary(const matrix::CaptureRow& capture) {
+    if(!live_iq_summary_enabled_||!live_iq_summary_bucket_samples_)return;
+    if(!live_iq_summary_has_origin_) {
+        live_iq_summary_origin_=capture.first_sample;
+        live_iq_summary_last_end_=capture.first_sample;
+        live_iq_summary_has_origin_=true;
+    } else if(capture.first_sample<live_iq_summary_origin_||
+              (live_iq_summary_last_end_&&capture.first_sample<live_iq_summary_last_end_)) {
+        reset_iq_summary();
+        live_iq_summary_origin_=capture.first_sample;
+        live_iq_summary_last_end_=capture.first_sample;
+        live_iq_summary_has_origin_=true;
+    }
+    const bool row_gap=capture.gap_before||capture.first_sample>live_iq_summary_last_end_;
+    IQSummaryBucket cell{capture.first_sample,capture.sample_count,{},row_gap};
+    for(std::size_t i=0;i<capture.sample_count;++i) {
+        const auto sample_index=capture.first_sample+i;
+        const auto bucket_index=(sample_index-live_iq_summary_origin_)/live_iq_summary_bucket_samples_;
+        const auto bucket_first=live_iq_summary_origin_+bucket_index*live_iq_summary_bucket_samples_;
+        if(live_iq_summary_.empty()||live_iq_summary_.back().first_sample!=bucket_first) {
+            live_iq_summary_.push_back({bucket_first,live_iq_summary_bucket_samples_,{},false});
+            while(live_iq_summary_.size()>live_iq_summary_capacity_)live_iq_summary_.pop_front();
+        }
+        auto& bucket=live_iq_summary_.back();
+        if(i==0&&row_gap)bucket.gap_before=true;
+        const auto& sample=capture.iq[i];
+        if(std::isfinite(sample.real())) {
+            bucket.envelope.i_min=std::min(bucket.envelope.i_min,sample.real());
+            bucket.envelope.i_max=std::max(bucket.envelope.i_max,sample.real());
+            cell.envelope.i_min=std::min(cell.envelope.i_min,sample.real());
+            cell.envelope.i_max=std::max(cell.envelope.i_max,sample.real());
+        }
+        if(std::isfinite(sample.imag())) {
+            bucket.envelope.q_min=std::min(bucket.envelope.q_min,sample.imag());
+            bucket.envelope.q_max=std::max(bucket.envelope.q_max,sample.imag());
+            cell.envelope.q_min=std::min(cell.envelope.q_min,sample.imag());
+            cell.envelope.q_max=std::max(cell.envelope.q_max,sample.imag());
+        }
+    }
+    live_iq_cell_summary_.push_back(std::move(cell));
+    // The partial coarse bucket is at the oldest raw row, not at the live edge.
+    const auto seam_cells=history_capacity+
+        static_cast<std::size_t>(live_iq_summary_bucket_samples_/matrix::cell_samples)+1;
+    while(live_iq_cell_summary_.size()>seam_cells)live_iq_cell_summary_.pop_front();
+    live_iq_summary_last_end_=std::max(live_iq_summary_last_end_,capture.first_sample+capture.sample_count);
+}
+
+void Waterfall::push_live(matrix::CaptureRow capture) {
+    capture.sample_count=std::min(capture.sample_count,capture.iq.size());
+    if(!capture.sample_count)return;
+    bool appended = false;
+    const auto capture_sample = capture.first_sample;
+    if (!live_rows_.empty() && capture_sample <= live_rows_.back().capture->first_sample) {
+        const auto duplicate = std::lower_bound(live_rows_.begin(), live_rows_.end(), capture_sample,
+            [](const LiveRow& row, std::uint64_t sample) { return row.capture->first_sample < sample; });
+        if (duplicate != live_rows_.end() && duplicate->capture->first_sample == capture_sample) {
+            duplicate->capture = std::make_shared<const matrix::CaptureRow>(std::move(capture));
+            reset_iq_summary();
+            for(const auto& row:live_rows_)append_iq_summary(*row.capture);
+        } else {
+            live_rows_.clear();
+            rows_.clear();
+            selected_row_ = 0;
+            reset_iq_summary();
+        }
+    }
+    if (live_rows_.empty() || capture_sample > live_rows_.back().capture->first_sample) {
+        live_rows_.push_back({std::make_shared<const matrix::CaptureRow>(std::move(capture)), {}, 0});
+        appended = true;
+        append_iq_summary(*live_rows_.back().capture);
+    }
+    if (live_rows_.size() > history_capacity)
+        live_rows_.erase(live_rows_.begin(), live_rows_.begin() +
+            static_cast<std::ptrdiff_t>(live_rows_.size() - history_capacity));
+    if (appended) {
+        const auto& newest = *live_rows_.back().capture;
+        for (const auto& reference : rows_) {
+            if (!reference.receipt || reference.index >= reference.receipt->detector.size()) continue;
+            const auto [first,last]=tone_interval(*reference.receipt,reference.index,profile_);
+            if (first<newest.first_sample+newest.sample_count&&newest.first_sample<last) {
+                live_rows_.back().receipt = reference.receipt;
+                live_rows_.back().detector_index = reference.index;
+            }
+        }
+    }
+    if (follow_) {
+        selected_row_ = 0;
+        selected_sample_ = live_rows_.back().capture->first_sample;
+    } else {
+        auto anchor = std::lower_bound(live_rows_.begin(), live_rows_.end(), selected_sample_,
+            [](const LiveRow& row, std::uint64_t sample) { return row.capture->first_sample < sample; });
+        if (anchor == live_rows_.end() || anchor->capture->first_sample != selected_sample_) {
+            anchor = live_rows_.begin();
+            selected_sample_ = anchor->capture->first_sample;
+        }
+        selected_row_ = static_cast<std::size_t>(live_rows_.end() - anchor - 1);
+    }
+}
+
 void Waterfall::clear() {
     rows_.clear();
+    live_rows_.clear();
     search_observation_.reset();
     selected_row_ = 0;
+    selected_sample_ = 0;
+    reset_iq_summary();
 }
 
 void Waterfall::set_view(WaterfallView view) { view_ = view; }
@@ -135,15 +409,28 @@ void Waterfall::set_transmit_preview(std::shared_ptr<const matrix::TransmitPrevi
 
 void Waterfall::set_follow(bool follow) {
     follow_ = follow;
-    if (follow_ && !rows_.empty()) selected_row_ = 0;
+    if (follow_ && (!live_rows_.empty() || !rows_.empty())) {
+        selected_row_ = 0;
+        if (!live_rows_.empty()) selected_sample_ = live_rows_.back().capture->first_sample;
+    }
 }
 
 void Waterfall::select_row(std::size_t newest_index) {
     follow_ = false;
-    selected_row_ = rows_.empty() ? 0 : std::min(newest_index, rows_.size() - 1);
+    const auto count = live_rows_.empty() ? rows_.size() : live_rows_.size();
+    selected_row_ = count == 0 ? 0 : std::min(newest_index, count - 1);
+    if (!live_rows_.empty())
+        selected_sample_ = live_rows_[live_rows_.size() - 1 - selected_row_].capture->first_sample;
 }
 
 const Waterfall::RowRef* Waterfall::selected_ref() const {
+    if (!live_rows_.empty()) {
+        const auto newest = std::min(selected_row_, live_rows_.size() - 1);
+        const auto& live = live_rows_[live_rows_.size() - 1 - newest];
+        if (!live.receipt || live.detector_index >= live.receipt->detector.size()) return nullptr;
+        selected_cache_ = {live.receipt, live.detector_index};
+        return &selected_cache_;
+    }
     if (rows_.empty()) return nullptr;
     const auto newest = std::min(selected_row_, rows_.size() - 1);
     return &rows_[rows_.size() - 1 - newest];
@@ -157,6 +444,22 @@ const matrix::DetectorRow* Waterfall::selected() const {
 }
 
 std::string Waterfall::inspector_text() const {
+    if (!live_rows_.empty()) {
+        const auto& live = live_rows_[live_rows_.size() - 1 - std::min(selected_row_, live_rows_.size() - 1)];
+        if (!live.receipt) {
+            const auto low = matrix::grid_center_hz + (profile_ ? profile_->nominal_shift_hz : 0) +
+                matrix::first_bin * matrix::spacing_hz;
+            float peak = 0; for (float value : live.capture->power_db) if (std::isfinite(value)) peak = std::max(peak, value);
+            return std::string("Live capture · detector pending · sample ") +
+                std::to_string(live.capture->first_sample) + " · peak " + number(peak, 1) +
+                " dBFS · audio grid begins " + number(low, 1) + " Hz" +
+                (live.capture->gap_before ? " · input gap before row" : "");
+        }
+        if (live.receipt->decision == matrix::Decision::uncertain)
+            return "Live capture scored · receiver evidence uncertain";
+        if (live.receipt->decision != matrix::Decision::data)
+            return "Live capture scored · no DATA at this scheduled opportunity";
+    }
     const auto* reference = selected_ref();
     const auto* row = selected();
     if (!reference) return "Waiting for Matrix receiver observations";
@@ -197,6 +500,10 @@ std::string Waterfall::inspector_text() const {
 }
 
 std::string Waterfall::decision_text() const {
+    if (!live_rows_.empty()) {
+        const auto& live = live_rows_[live_rows_.size() - 1 - std::min(selected_row_, live_rows_.size() - 1)];
+        if (!live.receipt) return "Live capture pending detector scoring\nRaw FFT and IQ are observations only";
+    }
     const auto* reference = selected_ref();
     if (!reference) return "Waiting for a scored Matrix receipt";
 
@@ -239,6 +546,34 @@ std::string Waterfall::decision_text() const {
     else
         output << "\nNo tone candidate in this branch";
     return output.str();
+}
+
+std::string Waterfall::band_caption() const {
+    const auto shift = profile_ ? profile_->nominal_shift_hz : 0;
+    const auto low = matrix::grid_center_hz + shift + matrix::first_bin * matrix::spacing_hz +
+        position_begin_ * matrix::spacing_hz;
+    const auto high = low + (position_count_ - 1) * matrix::spacing_hz;
+    std::ostringstream text;
+    text << number(low, 1) << "–" << number(high, 1)
+         << " Hz audio · tune " << matrix::grid_center_hz + shift << " Hz";
+    return text.str();
+}
+
+std::string Waterfall::live_caption() const {
+    std::ostringstream text;
+    if (live_rows_.empty()) return "Waiting for live IQ capture";
+    text << "Live capture · 3200 IQ samples/s";
+    if (!live_rows_.empty()) {
+        const auto first = live_rows_.front().capture->first_sample;
+        const auto last = live_rows_.back().capture->first_sample;
+        const auto gap_count = std::count_if(live_rows_.begin(), live_rows_.end(),
+            [](const LiveRow& row) { return row.capture->gap_before; });
+        text << " · samples " << first << "–" << last
+             << " · " << number((last - first + matrix::cell_samples) / static_cast<double>(matrix::sample_rate), 1)
+             << " s scrollback · " << live_rows_.size() << "/" << history_capacity << " rows"
+             << " · " << gap_count << " input gaps";
+    }
+    return text.str();
 }
 
 std::string Waterfall::phase_caption() const {
@@ -356,76 +691,177 @@ BitmapSource Waterfall::phase_source(unsigned requested_width, unsigned requeste
 }
 
 std::string Waterfall::scope_caption() const {
+    const auto center_hz=matrix::grid_center_hz+(profile_?profile_->nominal_shift_hz:0);
+    const auto iq_span = "I/Q baseband ±" + number(matrix::sample_rate / 2., 0) +
+        " Hz · audio tune " + number(center_hz,0) + " Hz";
+    const auto word_samples=profile_?profile_->block_samples():matrix::Profile{}.block_samples();
+    const auto desired=word_samples+word_samples/5;
+    const auto window_label=number(static_cast<double>(desired)/matrix::sample_rate,2)+" s window";
+    if (!live_rows_.empty()) {
+        const auto anchor=live_rows_.size()-1-std::min(selected_row_,live_rows_.size()-1);
+        const auto& row=live_rows_[anchor];
+        const auto end=row.capture->first_sample+row.capture->sample_count;
+        const auto requested_first=end>desired?end-desired:0;
+        const auto available_first=live_iq_summary_enabled_&&!live_iq_summary_.empty() ?
+            live_iq_summary_.front().first_sample : live_rows_.front().capture->first_sample;
+        const auto first=std::max(available_first,requested_first);
+        const auto actual=std::min<std::uint64_t>(end-first,desired);
+        std::size_t gaps=0;
+        const auto raw_first=live_rows_.front().capture->first_sample;
+        auto summary_end=first;
+        if(live_iq_summary_enabled_) {
+            for(const auto& bucket:live_iq_summary_) {
+                const auto bucket_end=bucket.first_sample+bucket.sample_count;
+                if(bucket.first_sample>=first&&bucket_end<=raw_first&&bucket_end<=end) {
+                    if(bucket.gap_before)++gaps;
+                    summary_end=std::max(summary_end,bucket_end);
+                }
+            }
+            const auto seam_first=std::max(first,summary_end);
+            for(const auto& cell:live_iq_cell_summary_)
+                if(cell.gap_before&&cell.first_sample>=seam_first&&
+                   cell.first_sample+cell.sample_count<=raw_first&&
+                   cell.first_sample+cell.sample_count<=end)++gaps;
+        }
+        for(std::size_t i=0;i<=anchor;++i) {
+            const auto& capture=*live_rows_[i].capture;
+            if(capture.first_sample+capture.sample_count>first&&capture.first_sample<end&&capture.gap_before)++gaps;
+        }
+        const auto word_seconds=static_cast<double>(word_samples)/matrix::sample_rate;
+        return std::string(row.receipt ? "Captured IQ · detector scored · " : "Captured IQ · waiting for detector · ") +
+            "ending at sample " + std::to_string(end) + " · " + window_label + " · configured word " +
+            number(word_seconds,2) + " s · " + number(actual/static_cast<double>(matrix::sample_rate),2) + " s history" +
+            (live_iq_summary_enabled_ ? " · buffered overview" : "") +
+            (gaps ? " · " + std::to_string(gaps) + " input gaps marked" : "") + " · " + iq_span;
+    }
     const auto* reference=selected_ref();
     const auto receipt=reference?reference->receipt:search_observation_;
-    if(!receipt)return "Waiting for received IQ samples";
+    if(!receipt)return "Waiting for received IQ samples · " + window_label + " · " + iq_span;
     const auto& observed=*receipt;
-    if(observed.scope_iq.empty())return "No observed IQ scope samples in this receipt";
-    if(!reference)return "Raw acquisition observation · below cutoff · not DATA or closure";
-    float peak=0;
-    for(const auto& sample:observed.scope_iq)peak=std::max(peak,std::abs(sample));
-    const auto duration=observed.scope_iq.size()/static_cast<double>(matrix::sample_rate);
+    if(observed.scope_iq.empty()||!observed.scope_sample_count)return "No observed IQ scope samples in this receipt · " + iq_span;
+    if(!reference)return "Raw acquisition observation · below cutoff · not DATA or closure · " + iq_span;
+    const auto duration=observed.scope_sample_count/static_cast<double>(matrix::sample_rate);
+    const auto expected=profile_?profile_->block_samples():0;
     std::ostringstream text;
-    text<<"Observed IQ · sample "<<observed.scope_first_sample<<" · "<<observed.scope_iq.size()
-        <<" samples / "<<number(duration*1000,2)<<" ms · peak "<<number(peak,3)<<" · I / Q";
+    text<<"Recorded IQ · "<<window_label<<" · "<<number(duration,2)<<" s recorded"
+        <<(expected&&observed.scope_sample_count>=expected?" · full configured word":" · partial word")
+        <<" · "<<iq_span<<" · samples "<<observed.scope_first_sample<<"–"
+        <<observed.scope_first_sample+observed.scope_sample_count;
     return text.str();
 }
 
+std::uint64_t Waterfall::selected_capture_end() const {
+    if(live_rows_.empty())return 0;
+    const auto& capture=*live_rows_[live_rows_.size()-1-selected_row_].capture;
+    return capture.first_sample+capture.sample_count;
+}
+
+std::size_t Waterfall::scope_window_samples() const {
+    const auto word=profile_.value_or(matrix::Profile{}).block_samples();
+    return word+word/5;
+}
+
 BitmapSource Waterfall::scope_source(unsigned requested_width,unsigned requested_height) const {
-    const auto* reference=selected_ref();
-    const auto receipt=reference?reference->receipt:search_observation_;
-    return BitmapSource([receipt](const BitmapRequest& request,const BitmapSink& sink,bool color_enabled) {
-        if(!receipt)return;
-        const auto& samples=receipt->scope_iq;
-        if(!request.width||!request.height||!request.damage.width||!request.damage.height||samples.empty())return;
-        if(request.width>maximum_dimension||request.height>maximum_dimension)
-            throw std::invalid_argument("Matrix scope dimensions exceed the display bound");
-        if(request.damage.x>=request.width||request.damage.y>=request.height)return;
-        const auto width=std::min(request.damage.width,request.width-request.damage.x);
-        const auto height=std::min(request.damage.height,request.height-request.damage.y);
-        const auto format=request.monochrome?PixelFormat::mono1:
-            color_enabled&&request.supports_rgb24?PixelFormat::rgb24:PixelFormat::gray8;
-        const auto center=static_cast<int>(request.height/2);
-        float peak=0;
-        for(const auto& sample:samples)peak=std::max(peak,std::max(std::abs(sample.real()),std::abs(sample.imag())));
-        const auto scale=std::max(peak,1e-6f);
-        std::vector<int> i_trace(request.width),q_trace(request.width);
-        for(unsigned x=0;x<request.width;++x) {
-            const auto coordinate=request.width>1?static_cast<double>(x)*(samples.size()-1)/(request.width-1):0.;
-            const auto left=static_cast<std::size_t>(coordinate);
-            const auto right=std::min(left+1,samples.size()-1);
-            const auto fraction=static_cast<float>(coordinate-left);
-            const auto i=samples[left].real()*(1-fraction)+samples[right].real()*fraction;
-            const auto q=samples[left].imag()*(1-fraction)+samples[right].imag()*fraction;
-            const auto amplitude=std::max(1,static_cast<int>(request.height*0.42));
-            i_trace[x]=center-static_cast<int>(std::lround(i/scale*amplitude));
-            q_trace[x]=center-static_cast<int>(std::lround(q/scale*amplitude));
-        }
-        struct Color {unsigned char r,g,b;};
-        const Color background{12,16,22},grid{45,54,64},in_phase{144,200,152},quadrature{224,196,128};
-        constexpr unsigned bayer[4][4]={{0,8,2,10},{12,4,14,6},{3,11,1,9},{15,7,13,5}};
-        std::vector<unsigned char> output(pixel_row_bytes(width,format));
-        for(unsigned y=request.damage.y;y<request.damage.y+height;++y) {
-            std::fill(output.begin(),output.end(),0);
-            for(unsigned local_x=0;local_x<width;++local_x) {
-                const auto x=request.damage.x+local_x;
-                Color color=background;
-                if(x%std::max(1U,request.width/8)==0||y==static_cast<unsigned>(center)||
-                   y==request.height/4||y==3*request.height/4)color=grid;
-                if(std::abs(static_cast<int>(y)-i_trace[x])<=1)color=in_phase;
-                if(std::abs(static_cast<int>(y)-q_trace[x])<=1)color=quadrature;
-                if(format==PixelFormat::rgb24) {
-                    output[3*local_x]=color.r;output[3*local_x+1]=color.g;output[3*local_x+2]=color.b;
-                } else if(format==PixelFormat::gray8) {
-                    output[local_x]=static_cast<unsigned char>((77U*color.r+150U*color.g+29U*color.b)/256U);
-                } else {
-                    const unsigned luminance=(77U*color.r+150U*color.g+29U*color.b)/256U;
-                    if(luminance>=bayer[y%4][x%4]*16+8)output[local_x/8]|=static_cast<unsigned char>(0x80U>>(local_x%8));
+    const auto desired=scope_window_samples();
+    if (!live_rows_.empty()) {
+        const auto anchor=live_rows_.size()-1-std::min(selected_row_,live_rows_.size()-1);
+        const auto end=live_rows_[anchor].capture->first_sample+live_rows_[anchor].capture->sample_count;
+        const auto requested_first=end>desired?end-desired:0;
+        const auto available_first=live_iq_summary_enabled_&&!live_iq_summary_.empty() ?
+            live_iq_summary_.front().first_sample : live_rows_.front().capture->first_sample;
+        const auto first=std::max(available_first,requested_first);
+        const auto raw_first=live_rows_.front().capture->first_sample;
+        std::vector<IQSummaryBucket> summaries;
+        auto summary_end=first;
+        if(live_iq_summary_enabled_) {
+            for(const auto& bucket:live_iq_summary_) {
+                const auto bucket_end=bucket.first_sample+bucket.sample_count;
+                if(bucket.first_sample>=first&&bucket_end<=end&&bucket_end<=raw_first) {
+                    summaries.push_back(bucket);
+                    summary_end=std::max(summary_end,bucket_end);
                 }
             }
-            sink(request.damage.x,y,{width,1,output.size(),format,output.data()});
+            const auto seam_first=std::max(first,summary_end);
+            for(const auto& cell:live_iq_cell_summary_) {
+                const auto cell_end=cell.first_sample+cell.sample_count;
+                if(cell.first_sample>=seam_first&&cell_end<=raw_first&&cell_end<=end)
+                    summaries.push_back(cell);
+            }
         }
-    },BitmapSampling::continuous,{requested_width,requested_height,0,0});
+        std::vector<IQChunk> chunks;
+        for(std::size_t i=0;i<=anchor;++i) {
+            const auto capture=live_rows_[i].capture;
+            if(capture->first_sample+capture->sample_count<=first||capture->first_sample>=end)continue;
+            chunks.push_back({capture,capture->iq.data(),capture->sample_count,capture->first_sample,capture->gap_before});
+        }
+        return iq_overview_source(std::move(chunks),first,end,desired,requested_width,requested_height,{},std::move(summaries));
+    }
+    const auto* reference=selected_ref();
+    const auto receipt=reference?reference->receipt:search_observation_;
+    if(!receipt||receipt->scope_iq.empty()||!receipt->scope_sample_count)
+        return iq_overview_source({},0,0,desired,requested_width,requested_height);
+    const auto end=receipt->scope_first_sample+receipt->scope_sample_count;
+    const auto first=std::max(receipt->scope_first_sample,end>desired?end-desired:0);
+    return iq_overview_source({},first,end,desired,requested_width,requested_height,receipt);
+}
+
+Waterfall::ToneTimeline Waterfall::tone_timeline() const {
+    ToneTimeline timeline;
+    timeline.duration=scope_window_samples();
+    if(!live_rows_.empty()) {
+        timeline.end=selected_capture_end();
+    } else if(const auto* selected=selected_ref()) {
+        const auto& receipt=*selected->receipt;
+        if(follow_&&receipt.scope_sample_count) {
+            timeline.end=receipt.scope_first_sample+receipt.scope_sample_count;
+        } else {
+            timeline.end=tone_interval(receipt,selected->index,profile_).second;
+            if(profile_&&receipt.detector.size()<=profile_->tone_count()) {
+                const auto slot=profile_->tone_count()-receipt.detector.size()+selected->index;
+                const auto tone=std::ranges::lower_bound(receipt.scope_tones,slot,{},&matrix::ScopeTone::slot);
+                if(tone!=receipt.scope_tones.end()&&tone->slot==slot)timeline.end=tone->end_sample;
+            }
+        }
+    }
+    const auto first=timeline.end>timeline.duration?timeline.end-timeline.duration:0;
+    const matrix::Receipt* previous=nullptr;
+    for(const auto& row:rows_) {
+        if(!row.receipt||row.receipt.get()==previous)continue;
+        previous=row.receipt.get();
+        const auto& tones=row.receipt->scope_tones;
+        if(!tones.empty()&&tones.back().end_sample>first&&tones.front().end_sample<=timeline.end)
+            timeline.receipts.push_back(row.receipt);
+    }
+    return timeline;
+}
+
+BitmapSource Waterfall::tone_source(unsigned width,unsigned height) const {
+    auto timeline=tone_timeline();
+    return tone_scope_source(std::move(timeline.receipts),timeline.end,timeline.duration,width,height);
+}
+
+std::string Waterfall::tone_caption() const {
+    const auto timeline=tone_timeline();
+    const auto span=number(timeline.duration/static_cast<double>(matrix::sample_rate),2)+" s window";
+    const auto first=timeline.end>timeline.duration?timeline.end-timeline.duration:0;
+    for(auto row=timeline.receipts.rbegin();row!=timeline.receipts.rend();++row) {
+        const auto& tones=(*row)->scope_tones;
+        const auto upper=std::ranges::upper_bound(tones,timeline.end,{},&matrix::ScopeTone::end_sample);
+        if(upper==tones.begin())continue;
+        const auto& tone=*(upper-1);
+        if(tone.end_sample<=first)continue;
+        const auto& receipt=**row;
+        const auto elapsed=(tone.first_sample-receipt.first_sample+(tone.end_sample-tone.first_sample)/2.)/
+            matrix::sample_rate;
+        const auto tone_offset=(matrix::first_bin+tone.position)*matrix::spacing_hz;
+        const auto fitted_audio=matrix::grid_center_hz+receipt.nominal_shift_hz+
+            (tone_offset+receipt.scope_carrier_hz)*(1.+receipt.clock_ppm*1.e-6)+
+            receipt.drift_hz_per_second*elapsed;
+        const auto coherence=std::isfinite(tone.coherence)?number(tone.coherence*100,0)+"%":"unavailable";
+        return "Tone "+std::to_string(tone.slot+1)+" · coherence "+coherence+" · "+
+            number(fitted_audio,2)+" Hz fitted audio · "+span+" · I/Q around fitted tones";
+    }
+    return "Detected-tone I/Q · "+span+" · waiting for scored DATA in view";
 }
 
 std::string Waterfall::search_observation_caption() const {
@@ -483,6 +919,77 @@ BitmapSource Waterfall::search_observation_source(unsigned requested_width,unsig
 }
 
 BitmapSource Waterfall::source(unsigned frequency_width) const {
+    if (!live_rows_.empty()) {
+        const auto live = live_rows_;
+        const auto begin = position_begin_, count = position_count_;
+        const auto selected_age = selected_row_;
+        const auto follow = follow_;
+        const auto view = view_;
+        const auto track = track_;
+        return BitmapSource([live, begin, count, selected_age, follow, view, track, frequency_width]
+            (const BitmapRequest& request,const BitmapSink& sink,bool color_enabled) {
+            if(!request.width||!request.height||!request.damage.width||!request.damage.height)return;
+            if(request.width>maximum_dimension||request.height>maximum_dimension)
+                throw std::invalid_argument("Matrix live waterfall dimensions exceed the display bound");
+            if(request.damage.x>=request.width||request.damage.y>=request.height)return;
+            const auto width=std::min(request.damage.width,request.width-request.damage.x);
+            const auto height=std::min(request.damage.height,request.height-request.damage.y);
+            const auto format=request.monochrome?PixelFormat::mono1:
+                color_enabled&&request.supports_rgb24?PixelFormat::rgb24:PixelFormat::gray8;
+            const Color bg{12,16,22},grid{31,39,48},selection{175,150,85},scored{217,190,111};
+            const Color gap{95,75,52};
+            constexpr unsigned bayer[4][4]={{0,8,2,10},{12,4,14,6},{3,11,1,9},{15,7,13,5}};
+            std::vector<unsigned char> output(pixel_row_bytes(width,format));
+            for(unsigned y=request.damage.y;y<request.damage.y+height;++y) {
+                std::fill(output.begin(),output.end(),0);
+                const auto visual=std::min(live_viewport_rows-1,static_cast<std::size_t>(std::uint64_t(y)*live_viewport_rows/request.height));
+                const auto age=selected_age+(live_viewport_rows-1-visual);
+                const bool has_row=age<live.size();
+                const LiveRow* row=has_row?&live[live.size()-1-age]:nullptr;
+                const matrix::DetectorRow* scored_row=nullptr;
+                const matrix::Receipt* receipt=nullptr;
+                const matrix::DetectorTrack* branch=nullptr;
+                if(row&&row->receipt) {
+                    receipt=row->receipt.get();
+                    branch=branch_for_track(*receipt,track);
+                    const auto branch_rows=rows_for_track(*receipt,track);
+                    if(row->detector_index<branch_rows.size())scored_row=&branch_rows[row->detector_index];
+                }
+                const bool automatic_admitted=receipt&&receipt_is_data(*receipt)&&track==WaterfallTrack::automatic;
+                const bool explicit_marker=track!=WaterfallTrack::automatic&&receipt&&scored_row&&scored_row->position>=0;
+                const auto branch_score=branch?branch->score:(receipt?receipt->score:0.f);
+                const auto branch_cutoff=branch?branch->cutoff:(receipt?receipt->cutoff:0.f);
+                for(unsigned lx=0;lx<width;++lx) {
+                    const auto x=request.damage.x+lx;
+                    const auto pos=begin+std::min(count-1,static_cast<std::size_t>(std::uint64_t(x)*count/request.width));
+                    Color c=bg;
+                    if(view==WaterfallView::fft_power) {
+                        if(row)c=level_color(normalized_live_power(row->capture->power_db[pos]));
+                    } else if(scored_row) {
+                        c=level_color(normalized_value(row_value(*scored_row,view,static_cast<unsigned>(pos)),view));
+                    } else if(view==WaterfallView::detector&&row&&!row->receipt) {
+                        c=level_color(normalized_live_power(row->capture->power_db[pos]));
+                    }
+                    if((pos-begin)%64==0)c=grid;
+                    const bool marker=automatic_admitted||explicit_marker;
+                    if(marker&&scored_row&&scored_row->position>=static_cast<int>(pos)-1&&
+                       scored_row->position<=static_cast<int>(pos)+1&&((x+y)&1U)==0) {
+                        const bool rejected=explicit_marker&&branch_score<=branch_cutoff;
+                        c=rejected?Color{123,111,87}:scored;
+                    }
+                    if(row&&row->capture->gap_before) {
+                        if(x-request.damage.x<2)c=gap;
+                        else c=Color{static_cast<unsigned char>(c.red/2),static_cast<unsigned char>(c.green/2),static_cast<unsigned char>(c.blue/2)};
+                    }
+                    if(!follow&&age==selected_age)c=selection;
+                    if(format==PixelFormat::rgb24){output[3*lx]=c.red;output[3*lx+1]=c.green;output[3*lx+2]=c.blue;}
+                    else if(format==PixelFormat::gray8)output[lx]=static_cast<unsigned char>((77U*c.red+150U*c.green+29U*c.blue)/256U);
+                    else {const unsigned lum=(77U*c.red+150U*c.green+29U*c.blue)/256U;if(lum>=bayer[y%4][x%4]*16+8)output[lx/8]|=static_cast<unsigned char>(0x80U>>(lx%8));}
+                }
+                sink(request.damage.x,y,{width,1,output.size(),format,output.data()});
+            }
+        },BitmapSampling::continuous,{frequency_width,1,0,0});
+    }
     const auto rows = rows_;
     const auto view = view_;
     const auto track = track_;
@@ -506,14 +1013,14 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
         const Color background{12, 16, 22};
         const Color grid{31, 39, 48};
         const Color selection{175, 150, 85};
+        const auto viewport_rows=std::max<std::size_t>(1,std::min(rows.size(),live_viewport_rows));
 
         for (unsigned y = request.damage.y; y < request.damage.y + height; ++y) {
             std::fill(output.begin(), output.end(), 0);
             const auto visual_row = static_cast<std::size_t>(
-                (static_cast<std::uint64_t>(y) * rows.size()) / std::max(1U, request.height));
-            const auto chronological_row = rows.empty() ? rows.size() :
-                rows.size() - 1 - std::min(visual_row, rows.size() - 1);
-            const auto* reference = rows.empty() ? nullptr : &rows[chronological_row];
+                (static_cast<std::uint64_t>(y) * viewport_rows) / request.height);
+            const auto age=selected+viewport_rows-1-visual_row;
+            const auto* reference=age<rows.size()?&rows[rows.size()-1-age]:nullptr;
             const matrix::DetectorRow* data = nullptr;
             const matrix::DetectorTrack* branch = nullptr;
             const matrix::Receipt* receipt = nullptr;
@@ -524,10 +1031,9 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
                 if (reference->index < branch_rows.size()) data = &branch_rows[reference->index];
             }
             const auto row_top = static_cast<unsigned>(
-                static_cast<std::uint64_t>(visual_row) * request.height / std::max<std::size_t>(1, rows.size()));
+                static_cast<std::uint64_t>(visual_row) * request.height / viewport_rows);
             const auto row_bottom = static_cast<unsigned>(
-                static_cast<std::uint64_t>(visual_row + 1) * request.height / std::max<std::size_t>(1, rows.size()));
-            const auto newest_index = rows.empty() ? 0 : rows.size() - 1 - chronological_row;
+                static_cast<std::uint64_t>(visual_row + 1) * request.height / viewport_rows);
             for (unsigned local_x = 0; local_x < width; ++local_x) {
                 const auto x = request.damage.x + local_x;
                 const auto position = position_begin+std::min(columns - 1,
@@ -536,7 +1042,7 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
                 if (data) color = level_color(normalized_value(row_value(*data, view,
                     static_cast<unsigned>(position)), view));
                 if ((position-position_begin) % 64 == 0) color = grid;
-                if (!rows.empty() && newest_index == selected && !follow) color = selection;
+                if (reference && age == selected && !follow) color = selection;
                 const bool automatic_outline = view == WaterfallView::detector &&
                     track == WaterfallTrack::automatic &&
                     receipt && receipt_is_data(*receipt);

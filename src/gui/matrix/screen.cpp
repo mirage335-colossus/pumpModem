@@ -1,4 +1,5 @@
 #include "screen.hpp"
+#include "datapump/matrix/message.hpp"
 
 namespace datapump::gui::matrix_ui {
 using namespace ui;
@@ -57,27 +58,54 @@ Control console_readout(Field field,Slot slot,const char* label) {
     value.scrollable=true;
     return value;
 }
+Control console_message_editor(Field field,const char* label) {
+    auto value=matrix_page(Kind::text,field,Command::none,Page::console,3,label);
+    value.slot=field==Field::matrix_message_text?Slot::matrix_message_editor:Slot::matrix_message_bits;
+    value.multiline=true;
+    value.scrollable=true;
+    value.tab_navigation=true;
+    value.purpose=ControlPurpose::content;
+    value.byte_limit=field==Field::matrix_message_text?datapump::matrix::message_text_limit:2048;
+    return value;
+}
+Control console_signals() {
+    auto value=matrix_page(Kind::list,Field::matrix_signals,Command::none,Page::console,3,"Received messages");
+    value.slot=Slot::matrix_signals;
+    value.scrollable=true;
+    value.follow_tail=true;
+    value.list_row_height=32;
+    value.empty_text="No received messages yet";
+    return value;
+}
+Control console_header_action(Command command,Slot slot,const char* label,const char* help) {
+    auto value=matrix_page(Kind::action,Field::count,command,Page::console,3,label,help);
+    value.slot=slot;
+    value.font_size=12;
+    return value;
+}
 }
 bool owns(Field field) {
-    return (field>=Field::matrix_source&&field<=Field::matrix_processing)||field==Field::matrix_decision;
+    return (field>=Field::matrix_source&&field<=Field::matrix_processing)||
+           (field>=Field::matrix_decision&&field<=Field::matrix_scope_view);
 }
 bool owns(Command command) {
-    return command >= Command::matrix_start && command <= Command::matrix_next;
+    return (command >= Command::matrix_start && command <= Command::matrix_next)||
+           (command >= Command::matrix_delete_signal && command <= Command::matrix_use_bits_draft);
 }
 
 const std::vector<Control>& screen() {
     static const std::vector<Control> controls{
         console_control(Kind::choice,Field::matrix_source,Command::none,0,"Operation",2,
                         "Receive from the configured audio device or run the configured simulation."),
-        console_control(Kind::text,Field::matrix_payload,Command::none,0,"Ten-bit word",1,
-                        "Live transmit word, from 0 through 1023."),
         console_control(Kind::action,Field::count,Command::matrix_start,0,"Start",2),
-        console_control(Kind::action,Field::count,Command::matrix_transmit,0,"Transmit word",2),
+        console_control(Kind::action,Field::count,Command::matrix_transmit,0,"Transmit message",2),
         console_control(Kind::action,Field::count,Command::matrix_cancel,0,"Cancel",1),
+        [] {auto value=matrix_page(Kind::toggle,Field::matrix_gpu,Command::none,Page::console,0,"GPU",
+                    "Off assigns Matrix processing to CPU only. On enables continuously rebalanced CPU and GPU assignments, subject to the Compute choice.");
+            value.slot=Slot::gpu;value.persistent=true;return value;}(),
         console_control(Kind::choice,Field::matrix_view,Command::none,1,"Waterfall plane",5),
         console_control(Kind::choice,Field::matrix_track,Command::none,1,"Track",5),
         console_control(Kind::choice,Field::matrix_phase,Command::none,1,"Phase reference",4),
-        console_control(Kind::choice,Field::matrix_history,Command::none,1,"History row",4),
         console_control(Kind::action,Field::count,Command::matrix_follow,1,"Follow",2),
         console_control(Kind::action,Field::count,Command::matrix_previous,1,"Previous row",3),
         console_control(Kind::action,Field::count,Command::matrix_next,1,"Next row",3),
@@ -85,11 +113,37 @@ const std::vector<Control>& screen() {
         console_control(Kind::action,Field::count,Command::matrix_play,2,"Play"),
         console_control(Kind::action,Field::count,Command::matrix_pause,2,"Pause"),
         console_control(Kind::action,Field::count,Command::matrix_replay,2,"Replay"),
+        console_control(Kind::choice,Field::matrix_quiet_slots,Command::none,2,"Quiet slots",2,
+                        "Choose one or two scored quiet slots before a message is finalized. The first quiet slot is shown as a preview."),
         console_control(Kind::label,Field::matrix_status,Command::none,2,"",10),
-        console_plot(Bitmap::matrix_scope,Slot::matrix_scope,"Observed IQ trace",
-                     "Full-width I/Q samples captured by the receiver for the selected history receipt."),
-        console_plot(Bitmap::matrix_waterfall,Slot::matrix_waterfall,"Detector waterfall",
-                     "Received FFT or detector evidence. The display does not narrow receiver hypotheses."),
+        console_signals(),
+        console_header_action(Command::matrix_delete_signal,Slot::matrix_delete_signal,"Delete message",
+                              "Delete the selected received message, including a provisional message."),
+        console_header_action(Command::matrix_clear_received,Slot::matrix_clear_received,"Clear received",
+                              "Clear the received message list, including the message being received."),
+        console_message_editor(Field::matrix_message_text,"Message text"),
+        console_header_action(Command::matrix_use_text_draft,Slot::matrix_use_text_draft,"Use text",
+                              "Send the saved text draft."),
+        [] {auto value=console_message_editor(Field::matrix_message_bits,"Transmit bits");
+            value.help="Edit these bits to send them directly in 10-bit words. An incomplete last word is padded with zeros. Spaces and line breaks can group bits.";
+            return value;}(),
+        console_header_action(Command::matrix_use_bits_draft,Slot::matrix_use_bits_draft,"Use bits",
+                              "Send the saved raw bits draft."),
+        console_readout(Field::matrix_signal_detail,Slot::matrix_signal_detail,"Selected message · exact bits"),
+        [] {auto value=matrix_page(Kind::choice,Field::matrix_scope_view,Command::none,Page::console,3,
+                    "Scope view","Captured I/Q shows incoming samples. Decoded tones shows the narrowband trace and measured coherence for each accepted tone. The scope shows tones automatically during transmission.");
+            value.slot=Slot::matrix_scope_view;value.font_size=12;value.hide_label=true;return value;}(),
+        [] {auto value=console_plot(Bitmap::matrix_scope,Slot::matrix_scope,"Observed IQ trace",
+                    "Fixed time scale for captured I/Q or narrowband tone measurements. Unobserved time remains blank.");
+            value.hide_label=true;return value;}(),
+        [] {auto value=console_plot(Bitmap::matrix_waterfall,Slot::matrix_waterfall,"Detector waterfall",
+                     "Received FFT or detector evidence. The display does not narrow receiver hypotheses.");
+            value.wheel_up=Command::matrix_previous;value.wheel_down=Command::matrix_next;return value;}(),
+        [] {auto value=matrix_page(Kind::scrollbar,Field::matrix_history_scroll,Command::none,Page::console,3,
+                    "Waterfall history","Click the down arrow to follow now. Scrolling to the bottom or leaving the scrollbar idle for three seconds also resumes follow.");
+            value.slot=Slot::matrix_history_scroll;value.purpose=ControlPurpose::presentation;
+            value.click=Command::matrix_follow;
+            value.wheel_up=Command::matrix_previous;value.wheel_down=Command::matrix_next;return value;}(),
         console_readout(Field::matrix_decision,Slot::matrix_decision,"Receiver decision"),
         console_plot(Bitmap::matrix_detector_phase,Slot::matrix_phase,"Phase by tone",
                      "Raw or corrected detector phase for the selected receipt and track."),

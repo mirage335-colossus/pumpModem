@@ -2648,6 +2648,7 @@ std::chrono::steady_clock::time_point Controller::presentation_time() const {
 }
 const live::Settings& Controller::settings() const { return impl_->settings; }
 std::optional<Crypto> Controller::selected_matrix_key() const {
+    if(!impl_->key_ready())return {};
     const auto* key=impl_->selected_key();
     if(!key)return {};
     return key->key;

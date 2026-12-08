@@ -2,7 +2,9 @@
 
 #include "datapump/matrix/modem.hpp"
 
+#include <array>
 #include <memory>
+#include <limits>
 #include <optional>
 #include <stop_token>
 #include <string>
@@ -12,9 +14,14 @@ namespace datapump::matrix {
 enum class Compute { automatic, cpu, gpu };
 enum class Decision { data, quiet, uncertain, complete };
 
+inline constexpr unsigned default_quiet_slots = 1;
+
 struct Search {
     std::uint64_t first_ordinal = 0;
     unsigned ordinal_count = 8;
+    // Number of consecutively scored physical quiet opportunities that close
+    // an open message. Two is more resistant to a single faded quiet slot.
+    unsigned quiet_slots = default_quiet_slots;
     // Acquisition examines overlapping possible starts on consecutive input.
     // This bounds the initial menu of keyed addresses, including quiet blocks
     // before the next menu. Set to one for a scheduled comparison.
@@ -42,6 +49,8 @@ struct Search {
     // receiver's per-tone and coherent searches.
     std::optional<float> diffuse_covariance_hz;
     float covariance_delay_ms = 0;
+    // Retain the optional narrowband DATA diagnostic with the detector.
+    bool keep_tone_scope = false;
     void validate() const;
 };
 
@@ -64,6 +73,18 @@ struct DetectorTrack {
     bool helper_aided = false;
 };
 
+struct ScopeTone {
+    // Actual receiver samples in the observed flat part of the fitted tone.
+    std::uint64_t first_sample = 0, end_sample = 0;
+    unsigned slot = 0;
+    int position = -1;
+    // Fraction of projected short-aperture power in their coherent mean.
+    float coherence = std::numeric_limits<float>::quiet_NaN();
+    // Eight points centered on equal subdivisions of the observed interval.
+    // Remove the tone frequency and fitted carrier, preserving keyed phase.
+    std::array<Sample, 8> iq{};
+};
+
 struct Receipt {
     Decision decision = Decision::quiet;
     std::optional<std::uint16_t> payload;
@@ -82,9 +103,19 @@ struct Receipt {
     int nominal_shift_hz = 0;
     std::vector<DetectorRow> detector;
     std::optional<DetectorTrack> alternate;
-    // A bounded contiguous excerpt of observed IQ at the native sample rate.
+    // Bounded min/max I/Q overview of the actually captured scored-word span.
+    struct ScopeBin {
+        float i_min = std::numeric_limits<float>::infinity(), i_max = -std::numeric_limits<float>::infinity();
+        float q_min = std::numeric_limits<float>::infinity(), q_max = -std::numeric_limits<float>::infinity();
+        bool operator==(const ScopeBin&) const = default;
+    };
     std::uint64_t scope_first_sample = 0;
-    std::vector<Sample> scope_iq;
+    std::uint64_t scope_sample_count = 0;
+    std::vector<ScopeBin> scope_iq;
+    std::vector<ScopeTone> scope_tones;
+    // Refined carrier reference used by the tone scope, separate from the
+    // detector tile's carrier_hz. In nominal sample-grid units under clock fit.
+    double scope_carrier_hz = 0;
 };
 
 struct Work {

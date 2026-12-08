@@ -185,6 +185,61 @@ assert.equal(layoutDoc.created,created,'Idle polling allocated new DOM nodes');a
 assert.equal(documentEditor.parentNode.parentNode,documentParent);assert.equal(documentEditor.parentNode.detachments||0,detachments,'Document input was detached during polling');assert.equal(layoutDoc.activeElement,documentEditor);assert.equal(documentEditor.value,'継続');
 layoutRenderer.apply({...layoutSnapshot,controls:[laidOut,choice,{...plotted,bitmap:{...plotted.bitmap,revision:'8',rgb:'/wAA'}},menu]});assert.equal(canvas.paints,2,'Changed bitmap revision was suppressed');
 const menuInput=layoutRenderer.views.get('5').input;menuInput.value='50';menuInput.dispatch('change');assert.equal(layoutEvents.at(-1).target,'50');assert.equal(layoutEvents.at(-1).kind,eventKinds.activate);
+{
+    const root=new Node(layoutDoc,'root');
+    const originalRoot=layoutDoc.root;
+    layoutDoc.root=root;
+    const events=[],r=new Renderer(root,event=>events.push(event));
+    const trackBox={x:612,y:20,w:16,h:160};
+    const scroll={id:'6',kind:'scrollbar',label:'Waterfall history',enabled:true,click:true,
+        geometry:{frame:trackBox,widget:trackBox},scroll:{position:0,maximum:0,page:20}};
+    const state={...layoutSnapshot,ack:'0',controls:[scroll],document:null};
+    r.apply(state);const view=r.views.get('6'),track=view.input;
+    assert.equal(view.thumb.style.height,'100%','empty history did not show the scrollbar thumb');
+    assert.equal(track.tabIndex,-1);
+    assert.equal(track.style.height,'144px');
+    assert.equal(view.scrollEnd.style.top,'144px','down arrow overlaps the usable track');
+    const full={...scroll,scroll:{position:60,maximum:60,page:20}};
+    r.apply({...state,controls:[full]});
+    assert.equal(view.thumb.style.top,'75%','newest position is not at the bottom');
+    assert.equal(track.attributes['aria-valuenow'],'60');
+    assert.equal(track.tabIndex,0);
+    track.getBoundingClientRect=()=>({top:20,height:144});
+    track.setPointerCapture=id=>{track.captured=id;};
+    track.dispatch('pointerdown',{button:0,pointerId:7,clientY:145});
+    assert.equal(track.captured,7);
+    assert.equal(events.at(-1).kind,eventKinds.scroll);
+    assert.deepEqual([events.at(-1).amount,events.at(-1).checked],[60,true]);
+    track.dispatch('pointermove',{pointerId:7,clientY:91});
+    assert.deepEqual([events.at(-1).amount,events.at(-1).checked],[30,true]);
+    r.apply({...state,ack:'1',controls:[full]});
+    assert.equal(track.attributes['aria-valuenow'],'30','unacknowledged drag was overwritten');
+    track.dispatch('pointerup',{pointerId:7});
+    assert.deepEqual([events.at(-1).amount,events.at(-1).checked],[30,false]);
+    const released=events.length;
+    track.dispatch('lostpointercapture',{pointerId:7});
+    assert.equal(events.length,released,'pointer capture loss sent a second release');
+    assert.equal(track.dispatch('keydown',{key:'PageUp'}).prevented,true);
+    assert.deepEqual([events.at(-1).amount,events.at(-1).checked],[10,false]);
+    track.dispatch('keydown',{key:'End'});
+    assert.deepEqual([events.at(-1).amount,events.at(-1).checked],[60,false]);
+    track.dispatch('wheel',{deltaY:-2});
+    assert.deepEqual([events.at(-1).amount,events.at(-1).checked],[59,false]);
+    track.dispatch('keydown',{key:'Home'});
+    const tap={button:0,pointerId:8,clientY:132};
+    track.dispatch('pointerdown',tap);
+    track.dispatch('pointerup',tap);
+    assert.equal(events.at(-1).kind,eventKinds.scroll,'trough press should only reposition the thumb');
+    assert.ok(events.at(-1).amount>0&&events.at(-1).amount<60);
+    view.scrollEnd.dispatch('click');
+    assert.equal(events.at(-1).kind,eventKinds.click,'down arrow should follow the moving live edge');
+    assert.equal(track.attributes['aria-valuenow'],'60');
+    const followed=events.length;
+    track.dispatch('pointermove',{...tap,clientY:80});
+    track.dispatch('pointerup',tap);
+    assert.equal(events.length,followed,'an arrow click reopened historical dragging');
+    layoutDoc.root=originalRoot;
+}
 layoutRenderer.destroy();
 // C++ owns document flow; browser text metrics must never replace its margins,
 // equal-height allocation or inherited clipping with CSS flex calculations.

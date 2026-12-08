@@ -24,7 +24,10 @@ void receive_partition_invariance() {
     Profile profile;
     profile.copies = 1;
     Search search;
+    require(Search{}.quiet_slots == default_quiet_slots && default_quiet_slots == 1,
+            "Matrix default quiet-slot count is not one");
     search.ordinal_count = 1;
+    search.quiet_slots = 2;
     search.carrier_radius_hz = 0;
     search.workers = 1;
     search.compute = Compute::cpu;
@@ -59,6 +62,14 @@ void receive_partition_invariance() {
 
     const auto strong = capture(.125f);
     check_complete(run(strong, strong.size()));
+    auto one_quiet_search = search;
+    one_quiet_search.quiet_slots = default_quiet_slots;
+    Receiver one_quiet_receiver(profile, key, one_quiet_search);
+    const auto one_quiet_receipts = one_quiet_receiver.push(strong);
+    require(one_quiet_receipts.size() >= 2 &&
+            one_quiet_receipts[0].decision == Decision::data &&
+            one_quiet_receipts[1].decision == Decision::complete,
+            "Matrix one-slot completion did not report immediately after the first scored quiet block");
     auto noisy = capture(3.f);
     const auto unified = run(noisy, noisy.size());
     const auto divided = run(noisy, boundary);
@@ -70,9 +81,23 @@ void receive_partition_invariance() {
                 unified[i].scope_iq == divided[i].scope_iq,
                 "Matrix changed a scored aperture when input chunking changed");
     const auto& scope = unified[0];
-    require(scope.scope_iq.size() == 2 * cell_samples && scope.scope_first_sample == scope.first_sample &&
-            std::ranges::equal(scope.scope_iq, std::span(noisy).subspan(scope.scope_first_sample, scope.scope_iq.size())),
-            "Matrix scope did not retain the original observed IQ at the DATA decision");
+    require(scope.scope_iq.size() == std::min<std::size_t>(512, profile.block_samples()) &&
+            scope.scope_sample_count == profile.block_samples() && scope.scope_first_sample == scope.first_sample,
+            "Matrix scope did not retain a bounded overview of the scored DATA word");
+    const auto captured_word=std::span(noisy).subspan(scope.scope_first_sample,scope.scope_sample_count);
+    for(std::size_t bin=0;bin<scope.scope_iq.size();++bin) {
+        const auto first=bin*captured_word.size()/scope.scope_iq.size();
+        const auto last=(bin+1)*captured_word.size()/scope.scope_iq.size();
+        float imin=std::numeric_limits<float>::infinity(),imax=-imin;
+        float qmin=std::numeric_limits<float>::infinity(),qmax=-qmin;
+        for(const auto& sample:captured_word.subspan(first,last-first)) {
+            imin=std::min(imin,sample.real());imax=std::max(imax,sample.real());
+            qmin=std::min(qmin,sample.imag());qmax=std::max(qmax,sample.imag());
+        }
+        const auto& actual=scope.scope_iq[bin];
+        require(actual.i_min==imin&&actual.i_max==imax&&actual.q_min==qmin&&actual.q_max==qmax,
+                "Matrix scope overview lost an observed within-bin I/Q extremum");
+    }
 
     std::array<std::uint8_t, 64> serpent{}, aes{};
     serpent.fill(0x5a);
@@ -99,6 +124,118 @@ void receive_partition_invariance() {
             "Matrix lost an earlier decision when later input was invalid");
     for (const auto& receipt : broken)
         require(receipt.decision != Decision::complete, "Matrix counted across an unobserved interval");
+}
+
+void narrow_tone_scope() {
+    using namespace datapump::matrix;
+    const auto key = datapump::Crypto::amateur();
+    Search search;
+    search.configured_start = true;
+    search.ordinal_count = 1;
+    search.carrier_radius_hz = 0;
+    search.workers = 1;
+    search.compute = Compute::cpu;
+    search.spread = false;
+    search.keep_tone_scope = true;
+    constexpr std::uint16_t payload = 173;
+    constexpr unsigned disturbed_slot = 3;
+    constexpr unsigned blank_slot = 7;
+    constexpr std::array<Sample, 4> keyed_phases{{{1, 0}, {0, 1}, {-1, 0}, {0, -1}}};
+    Profile single;
+    single.copies = 1;
+    auto held = single;
+    held.cells_per_tone = 2;
+    auto hopped = single;
+    hopped.hopping = true;
+
+    for (const auto& profile : {single, held, hopped}) {
+        const auto schedule = make_schedule(profile, key, 0);
+        auto samples = modulate(profile, schedule, payload);
+        const auto half = profile.tone_samples() / 2;
+        for (auto& sample : std::span(samples).subspan(profile.tone_offset(disturbed_slot) + half, half))
+            sample = -sample;
+        for (auto& sample : std::span(samples).subspan(profile.tone_offset(blank_slot), profile.tone_samples()))
+            sample = {};
+        samples.resize(2 * profile.block_samples());
+        // Zeros leave the coherent branch without a score. Exercise actual
+        // scored quiet with a finite noise reference, as reception does.
+        std::mt19937 random(173);
+        std::normal_distribution<float> noise(0.f, .02f);
+        for (auto& sample : std::span(samples).subspan(profile.block_samples()))
+            sample = {noise(random), noise(random)};
+        Receiver receiver(profile, key, search);
+        const auto receipts = receiver.push(samples);
+        if (receipts.size() != 2 || receipts[0].payload != payload ||
+            receipts[1].decision != Decision::complete || !receipts[1].scope_tones.empty()) {
+            std::string actual;
+            for (const auto& receipt : receipts)
+                actual += " " + std::to_string(int(receipt.decision)) + "/" +
+                    (receipt.payload ? std::to_string(*receipt.payload) : "-") + "@" +
+                    std::to_string(receipt.first_sample) + " (" + std::to_string(receipt.scope_tones.size()) +
+                    " tones; " + std::to_string(receipt.score) + ")";
+            throw std::runtime_error("Matrix tone scope changed DATA or quiet closure (hold " +
+                std::to_string(profile.cells_per_tone) + ", hop " + std::to_string(profile.hopping) + "):" + actual);
+        }
+        const auto& receipt = receipts.front();
+        const auto word = payload ^ schedule.word_mask;
+        require(receipt.scope_tones.size() == profile.tone_count() && receipt.scope_carrier_hz == 0,
+                "Matrix did not keep the complete requested admitted tone scope");
+        for (const auto& tone : receipt.scope_tones) {
+            require(tone.slot < schedule.tones.size() && tone.position == schedule.tones[tone.slot].position[word] &&
+                    tone.first_sample == profile.tone_offset(tone.slot) &&
+                    tone.end_sample == tone.first_sample + profile.tone_samples(),
+                    "Matrix tone scope does not match the selected flat tone geometry");
+            const auto phase = keyed_phases[schedule.tones[tone.slot].phase_quarters];
+            if (tone.slot == blank_slot) {
+                require(std::isnan(tone.coherence) && std::ranges::all_of(tone.iq, [](Sample z) { return z == Sample{}; }),
+                        "Matrix tone scope invented evidence in a vanished tone");
+            } else if (tone.slot == disturbed_slot) {
+                require(tone.coherence < .001f && (tone.iq.front() * std::conj(phase)).real() > .55f &&
+                        (tone.iq.back() * std::conj(phase)).real() < -.55f,
+                        "Matrix tone scope hid a real phase reversal within one tone");
+            } else {
+                require(tone.coherence > .999f && std::ranges::all_of(tone.iq, [&](Sample measured) {
+                            return std::abs(measured - phase) < .0005f;
+                        }), "Matrix tone scope removed keyed phase or lost coherent tone power");
+            }
+        }
+    }
+
+    // The data diagnostic is opt-in and still subordinate to detector capture.
+    const auto signal = modulate(single, make_schedule(single, key, 0), payload);
+    for (const auto keep_detector : {false, true}) {
+        auto without_scope = search;
+        without_scope.keep_detector = keep_detector;
+        without_scope.keep_tone_scope = !keep_detector;
+        Receiver receiver(single, key, without_scope);
+        const auto receipts = receiver.push(signal);
+        require(receipts.size() == 1 && receipts.front().payload == payload && receipts.front().scope_tones.empty(),
+                "Matrix retained tone scope without the requested detector diagnostic");
+    }
+
+    // A half-cell carrier cycle changes phase by pi between adjacent tones.
+    // A scope carrier oscillator restarted at every onset would leave this
+    // artificial phase alternation in the observed keyed phase transitions.
+    auto carrier_search = search;
+    carrier_search.carrier_radius_hz = 3.125f;
+    const auto schedule = make_schedule(single, key, 0);
+    for (const auto carrier_hz : {-3.125, 3.125}) {
+        auto shifted = signal;
+        for (std::size_t i = 0; i < shifted.size(); ++i)
+            shifted[i] *= Sample(std::polar(1., 2 * std::numbers::pi * carrier_hz * i / sample_rate));
+        Receiver receiver(single, key, carrier_search);
+        const auto receipts = receiver.push(shifted);
+        require(receipts.size() == 1 && receipts.front().payload == payload &&
+                receipts.front().scope_carrier_hz == carrier_hz &&
+                receipts.front().scope_tones.size() == single.tone_count(),
+                "Matrix tone scope did not use the measured signed carrier");
+        for (const auto& tone : receipts.front().scope_tones) {
+            const auto phase = keyed_phases[schedule.tones[tone.slot].phase_quarters];
+            require(tone.coherence > .999f && std::ranges::all_of(tone.iq, [&](Sample measured) {
+                        return std::abs(measured - phase) < .0005f;
+                    }), "Matrix tone scope restarted its carrier phase at a tone boundary");
+        }
+    }
 }
 
 template <class Action>
@@ -154,6 +291,7 @@ void helper_is_independent() {
 
     Search search;
     search.ordinal_count = 1;
+    search.quiet_slots = 2;
     search.carrier_radius_hz = 6.25f;
     search.workers = 2;
     search.compute = Compute::cpu;
@@ -222,6 +360,61 @@ void helper_is_independent() {
             "Matrix TX preview did not show the simulated Helper and fixed DATA noise reference");
 }
 
+void simulated_tx_scope_bound() {
+    using namespace datapump::matrix;
+    const auto key = datapump::Crypto::amateur();
+    constexpr std::array<std::uint16_t, 1> payloads{173};
+    Profile profile;
+    profile.position_pool = PositionPool::hf_guarded_128;
+    profile.cells_per_tone = 9;
+    Search search;
+    search.ordinal_count = 1;
+    search.compute = Compute::cpu;
+    Simulation channel;
+    channel.helper = HelperTransmit{.lead_seconds = .2135, .tail_seconds = .3713};
+    const auto lead = channel.helper->lead_samples();
+    const auto data_end = lead + profile.block_samples();
+    std::vector<Sample> expected(data_end + channel.helper->tail_samples());
+    modulate_into(profile, make_schedule(profile, key, search.first_ordinal), payloads.front(),
+                  std::span(expected).subspan(lead, profile.block_samples()));
+    mix_helper(expected, profile, lead, data_end, *channel.helper);
+
+    constexpr std::size_t retained_rows = 512;
+    const auto cell_count = (expected.size() - 1) / cell_samples + 1;
+    const auto retained_start = (cell_count - retained_rows) * cell_samples;
+    std::size_t observations = 0, receiver_updates = 0;
+    std::vector<ScopeTone> tx_tones;
+    std::stop_source stop;
+    bool exact = true;
+    bool cancelled = false;
+    try {
+        (void)simulate(profile, key, search, payloads, channel,
+            [&](SessionUpdate) { ++receiver_updates; }, stop.get_token(),
+            [&](CaptureRow row) {
+                const auto first = retained_start + observations++ * cell_samples;
+                if (first >= expected.size()) {
+                    exact = false;
+                    stop.request_stop();
+                    return;
+                }
+                const auto count = std::min<std::size_t>(cell_samples, expected.size() - first);
+                exact &= row.first_sample == first && row.sample_count == count &&
+                    std::ranges::equal(std::span(row.iq).first(count), std::span(expected).subspan(first, count));
+                if (observations == retained_rows) stop.request_stop();
+            }, [&](ScopeTone tone) { tx_tones.push_back(std::move(tone)); });
+    } catch (const std::runtime_error& error) {
+        cancelled = std::string_view(error.what()) == "Matrix simulation cancelled";
+    }
+    require(exact && observations == retained_rows && retained_start > 0 && expected.size() % cell_samples != 0 &&
+            receiver_updates == 0 && cancelled,
+            "Matrix simulated TX scope lost its bounded source coordinates, composite samples or cancellation");
+    const auto first_complete_tone = (retained_start - lead + profile.tone_samples() - 1) / profile.tone_samples();
+    require(tx_tones.size() == profile.tone_count() - first_complete_tone &&
+            tx_tones.front().first_sample == lead + profile.tone_offset(first_complete_tone) &&
+            tx_tones.back().end_sample == data_end,
+            "Matrix simulated TX tone scope included a truncated tone or Helper outside DATA");
+}
+
 void fine_phase_acquisition() {
     using namespace datapump::matrix;
     const Profile profile;
@@ -261,6 +454,7 @@ void fine_phase_acquisition() {
             "Matrix coarse control did not exhaust the declared acquisition window");
 
     search.fine_phase_search = true;
+    search.quiet_slots = 2;
     (void)simulate(profile, key, search, payloads, channel, record);
     require(decisions == std::vector{Decision::data, Decision::quiet, Decision::complete},
             "Matrix fine phase failed to recover DATA and score two quiet blocks");
@@ -328,6 +522,7 @@ void run() {
     known_calendar.workers = 2;
     known_calendar.compute = Compute::cpu;
     known_calendar.configured_start = true;
+    known_calendar.quiet_slots = 2;
     known_calendar.spread = false;
     const std::array<std::uint16_t, 2> payloads{173, 991};
     std::vector<std::uint16_t> recovered;
@@ -335,6 +530,8 @@ void run() {
     bool complete_after_last_word = false;
     unsigned completion_count = 0;
     std::size_t observed_samples = 0;
+    std::vector<CaptureRow> tx_rows;
+    std::vector<ScopeTone> tx_tones;
     const auto result = simulate(short_word, key, known_calendar, payloads, configured,
         [&](SessionUpdate update) {
             observed_samples = static_cast<std::size_t>(update.processing.received);
@@ -348,7 +545,8 @@ void run() {
                     ++completion_count;
                 }
             }
-        });
+        }, {}, [&](CaptureRow row) { tx_rows.push_back(std::move(row)); },
+        [&](ScopeTone tone) { tx_tones.push_back(std::move(tone)); });
     require(recovered == std::vector<std::uint16_t>(payloads.begin(), payloads.end()),
             "known-calendar Matrix simulation did not recover consecutive words");
     require(physical_completion, "Matrix simulation did not score two quiet blocks to completion");
@@ -357,6 +555,31 @@ void run() {
     require(observed_samples >= short_word.block_samples() * 4,
             "Matrix simulation omitted the active word or physical quiet observations");
     require(result.received == observed_samples, "Matrix simulation processing report has stale sample count");
+    require(tx_rows.size() == payloads.size() * short_word.block_samples() / cell_samples,
+            "Matrix simulated TX scope omitted DATA or included virtual receiver quiet or sinc padding");
+    require(tx_tones.size() == payloads.size() * short_word.tone_count(),
+            "Matrix simulated TX tone scope omitted the scheduled tones");
+    constexpr std::array<Sample, 4> phase{{{1, 0}, {0, 1}, {-1, 0}, {0, -1}}};
+    for (std::size_t i = 0; i < payloads.size(); ++i) {
+        const auto schedule = make_schedule(short_word, key, known_calendar.first_ordinal + i);
+        const auto expected = modulate(short_word, schedule, payloads[i]);
+        for (std::size_t offset = 0; offset < expected.size(); offset += cell_samples) {
+            const auto absolute = i * expected.size() + offset;
+            const auto& row = tx_rows[absolute / cell_samples];
+            require(row.first_sample == absolute && row.sample_count == cell_samples &&
+                    std::ranges::equal(row.iq, std::span(expected).subspan(offset, cell_samples)),
+                    "Matrix simulated TX scope did not observe the consecutive pre-channel words");
+        }
+        for (std::size_t slot = 0; slot < short_word.tone_count(); ++slot) {
+            const auto& tone = tx_tones[i * short_word.tone_count() + slot];
+            const auto& scheduled = schedule.tones[slot];
+            const auto start = i * short_word.block_samples() + short_word.tone_offset(slot);
+            require(tone.slot == slot && tone.position == scheduled.position[payloads[i] ^ schedule.word_mask] &&
+                    tone.first_sample == start && tone.end_sample == start + short_word.tone_samples() &&
+                    tone.coherence > .999f && std::abs(tone.iq[3] - phase[scheduled.phase_quarters]) < .001f,
+                    "Matrix simulated TX tone projection changed the scheduled timing, phase or payload");
+        }
+    }
 
     // Blind acquisition also exercises the fractional sample-time interpolator
     // and off-bin carrier search. The source address is deliberately hidden
@@ -381,6 +604,7 @@ void run() {
     impaired.spread_hz = 0;
     std::vector<std::uint16_t> blind_recovered;
     bool blind_complete = false;
+    unsigned tx_observer_attempts = 0;
     (void)simulate(short_word, key, blind, std::span(payloads).first(1), impaired,
         [&](SessionUpdate update) {
             for (const auto& receipt : update.receipts) {
@@ -388,14 +612,19 @@ void run() {
                     blind_recovered.push_back(*receipt.payload);
                 if (receipt.decision == Decision::complete) blind_complete = true;
             }
+        }, {}, [&](CaptureRow) {
+            ++tx_observer_attempts;
+            throw std::runtime_error("Simulated scope observer closed");
         });
     require(blind_recovered == std::vector<std::uint16_t>{payloads.front()},
             "blind Matrix simulation missed a fractional-start, off-bin DATA word");
     require(blind_complete, "blind Matrix simulation did not finish after physical quiet scoring");
+    require(tx_observer_attempts == 1, "Matrix simulation kept publishing to a failing TX scope observer");
 
     short_word.hopping = true;
     blind_recovered.clear();
     blind_complete = false;
+    tx_tones.clear();
     (void)simulate(short_word, key, blind, std::span(payloads).first(1), impaired,
         [&](SessionUpdate update) {
             for (const auto& receipt : update.receipts) {
@@ -403,9 +632,14 @@ void run() {
                     blind_recovered.push_back(*receipt.payload);
                 if (receipt.decision == Decision::complete) blind_complete = true;
             }
-        });
+        }, {}, {}, [&](ScopeTone tone) { tx_tones.push_back(std::move(tone)); });
     require(blind_recovered == std::vector<std::uint16_t>{payloads.front()} && blind_complete,
             "hopped Matrix simulation did not recover DATA and finish on scored quiet");
+    require(tx_tones.size() == short_word.tone_count() &&
+            tx_tones.front().first_sample == short_word.tone_offset(0) &&
+            tx_tones.back().end_sample == short_word.tone_offset(short_word.tone_count() - 1) + short_word.tone_samples() &&
+            tx_tones[2].first_sample > tx_tones[1].end_sample,
+            "Matrix simulated TX tone scope included a hopping guard interval");
 
     Profile guarded;
     guarded.position_pool = PositionPool::hf_guarded_128;
@@ -431,9 +665,11 @@ int main() {
     try {
         cover_geometry();
         helper_is_independent();
+        simulated_tx_scope_bound();
         run();
         fine_phase_acquisition();
         receive_partition_invariance();
+        narrow_tone_scope();
         std::cout << "Matrix simulation validation tests passed\n";
         return 0;
     } catch (const std::exception& error) {

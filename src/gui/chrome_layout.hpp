@@ -100,6 +100,29 @@ inline CheckboxLayout checkbox_layout(int width,int height) {
     const int text_height=std::min(20,std::max(0,height));
     return {{0,std::max(0,(height-box)/2),box,box},{left,std::max(0,(height-text_height)/2),std::max(0,width-left),text_height}};
 }
+struct ScrollbarLayout {
+    int offset=0,length=0,travel=0;
+    int position_at(int offset_from_start,int maximum) const {
+        if(!travel)return maximum;
+        const auto clamped=std::clamp(offset_from_start,0,travel);
+        return static_cast<int>((static_cast<long long>(clamped)*maximum+travel/2)/travel);
+    }
+};
+inline Rect scrollbar_end_arrow(Rect bounds,bool has_arrow) {
+    const int height=has_arrow&&bounds.w>0&&bounds.h/bounds.w>=3?bounds.w:0;
+    return {bounds.x,bounds.y+bounds.h-height,bounds.w,height};
+}
+inline ScrollbarLayout scrollbar_layout(int extent,int minimum_thumb,const ScrollPosition& scroll) {
+    if(extent<=0)return {};
+    if(scroll.maximum<=0||extent==1)return {0,extent,0};
+    const int page=std::max(1,scroll.page);
+    const auto total=static_cast<long long>(scroll.maximum)+page;
+    const int proportional=static_cast<int>(static_cast<long long>(extent)*page/total);
+    const int length=std::clamp(proportional,std::clamp(minimum_thumb,1,extent-1),extent-1);
+    const int travel=extent-length;
+    const auto pos=static_cast<long long>(std::clamp(scroll.position,0,scroll.maximum));
+    return {static_cast<int>((pos*travel+scroll.maximum/2)/scroll.maximum),length,travel};
+}
 inline Rect empty_record_rect(int width,int height) {
     const int left=std::min(12,std::max(0,width)/2),top=std::min(8,std::max(0,height)/2);
     return {left,top,std::max(0,width-2*left),std::max(0,height-2*top)};

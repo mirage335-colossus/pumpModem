@@ -68,6 +68,7 @@ public:
     void select(const ui::Control& control,std::string option_id);
     void toggle(ui::Field field,bool value);
     void toggle(const ui::Control& control,bool value);
+    void scroll(const ui::Control& control,int position,bool dragging);
     void activate(ui::Command command);
     void activate(const ui::Control& control);
     void gesture(const ui::Control& control,ui::Command command);

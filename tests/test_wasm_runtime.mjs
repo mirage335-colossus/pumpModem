@@ -58,7 +58,7 @@ const wait=async (predicate,timeout=10000)=>{
     const deadline=performance.now()+timeout;
     while(!predicate()) {assert(performance.now()<deadline,`C++ application progress deadline: ${errors.join('\n')} ${JSON.stringify(received.filter(m=>m.type===103).map(m=>m.bytes.toString()))} ${JSON.stringify(snapshot?.controls.filter(c=>c.text&&c.kind!=='bitmap').map(c=>({label:c.label,text:c.text,enabled:c.enabled})))}`);await tick();await new Promise(resolve=>setTimeout(resolve,5));}
 };
-const event=(kind,target,value='',flags=0)=>Buffer.concat([u32(1),u64(snapshot.generation),u64(BigInt(snapshot.ack)+1n),u64(target),u32(kind),u32(flags),u32(0),text(value),text('')]);
+const event=(kind,target,value='',flags=0,amount=0)=>Buffer.concat([u32(1),u64(snapshot.generation),u64(BigInt(snapshot.ack)+1n),u64(target),u32(kind),u32(flags),u32(amount),text(value),text('')]);
 await invoke('create');await wait(()=>snapshot!==null);
 assert.equal(snapshot.version,1);assert(snapshot.controls.length>0&&snapshot.tabs.length>0);
 // A real shared declaration carries editing behavior; the JS test never maps
@@ -77,7 +77,7 @@ const reply=received.find(message=>message.type===108);assert(reply);assert.equa
 // Opaque file import uses Fast, which supports attachments. UI test selection
 // follows published labels and IDs; production renderer has no feature mapping.
 const control=label=>snapshot.controls.find(item=>item.label===label);
-const act=async(kind,id,value='')=>{const sequence=BigInt(snapshot.ack)+1n,start=received.length;await send(frame(2,event(kind,id,value)));await tick();assert.equal(BigInt(snapshot.ack),sequence,'application rejected UI fixture event');assert(!received.slice(start).some(m=>m.type===103),'application reported UI fixture error');};
+const act=async(kind,id,value='',flags=0,amount=0)=>{const sequence=BigInt(snapshot.ack)+1n,start=received.length;await send(frame(2,event(kind,id,value,flags,amount)));await tick();assert.equal(BigInt(snapshot.ack),sequence,'application rejected UI fixture event');assert(!received.slice(start).some(m=>m.type===103),'application reported UI fixture error');};
 const modem=snapshot.controls.find(item=>item.options?.some(option=>option.label==='Robust Modem'));
 assert(modem,'modem selector missing');
 await act(2,modem.id,modem.options.find(option=>option.label==='Robust Modem').id);
@@ -193,6 +193,7 @@ assert(!snapshot.controls.some(item=>item.label==='Receiver decision'),
     'Matrix receiver display leaked into Console before selecting Matrix');
 await act(2,modem.id,matrixOption.id);
 await act(11,matrixConsoleTab.id);
+await act(2,control('Operation').id,'simulation');
 assert(snapshot.controls.some(item=>item.kind==='bitmap'&&item.label==='Observed IQ trace'),
     'Matrix receiver scope is missing from Console');
 assert(snapshot.controls.some(item=>item.kind==='bitmap'&&item.label==='Detector waterfall'),
@@ -203,16 +204,30 @@ assert(snapshot.controls.some(item=>item.kind==='text'&&item.label==='Receiver d
     'Matrix decision readout is missing or editable on Console');
 assert(snapshot.controls.some(item=>item.kind==='action'&&item.label==='Run simulation'),
     'Matrix receiver action is missing from Console');
-const matrixScope=()=>snapshot.controls.find(item=>item.kind==='bitmap'&&item.label==='Observed IQ trace');
-const matrixWaterfall=()=>snapshot.controls.find(item=>item.kind==='bitmap'&&item.label==='Detector waterfall');
+const matrixScope=()=>snapshot.controls.find(item=>item.kind==='bitmap'&&['Observed IQ trace','TX tone trace'].includes(item.label));
+const matrixWaterfall=()=>snapshot.controls.find(item=>item.kind==='bitmap'&&['Detector waterfall','TX waterfall'].includes(item.label));
 const matrixPhase=()=>snapshot.controls.find(item=>item.kind==='bitmap'&&item.label==='Phase by tone');
 const matrixDecision=()=>snapshot.controls.find(item=>item.kind==='text'&&item.label==='Receiver decision');
+const matrixScroll=()=>snapshot.controls.find(item=>item.kind==='scrollbar'&&item.label==='Waterfall history');
+const matrixTransmitBits=()=>snapshot.controls.find(item=>item.kind==='text'&&item.label.startsWith('Transmit bits'));
+const matrixMessageText=()=>snapshot.controls.find(item=>item.kind==='text'&&item.label.startsWith('Message text'));
 const matrixLayout=()=>{
     const scope=matrixScope().geometry.frame,waterfall=matrixWaterfall().geometry.frame;
     const phase=matrixPhase().geometry.frame,decision=matrixDecision().geometry.frame;
+    const scroll=matrixScroll().geometry.frame;
+    const scopeChoice=control('Scope view').geometry.frame;
+    const text=matrixMessageText().geometry.frame,history=control('Received messages').geometry.frame;
+    const remove=control('Delete message').geometry.frame,clear=control('Clear received').geometry.frame;
     assert(scope.w>=snapshot.layout.width-2*16-32,'Matrix scope is not full width on Console');
     assert(scope.y+scope.h<=waterfall.y,'Matrix scope is not above its waterfall');
+    assert(scopeChoice.x===scope.x&&scopeChoice.w<=160&&scope.y-scopeChoice.y-scopeChoice.h<=3&&
+        scopeChoice.y+scopeChoice.h<=scope.y,'Matrix scope selector is not at the upper left of the plot');
+    assert(history.y+history.h<=text.y&&text.y+text.h<=scope.y,'Matrix scope is not below the message editors');
+    assert(remove.x+remove.w<=clear.x&&clear.x+clear.w===history.x+history.w&&clear.y+clear.h<=history.y,
+        'Matrix message actions are not in the browser’s upper-right header');
     assert(waterfall.x+waterfall.w<=phase.x,'Matrix phase inspector is not beside the waterfall');
+    assert(scroll.w>0&&scroll.h>0&&waterfall.x+waterfall.w<=scroll.x&&scroll.x+scroll.w<=phase.x,
+        'Matrix scrollbar is missing or overlaps another control');
     assert(decision.x>=phase.x&&decision.y===waterfall.y&&phase.y>=decision.y+decision.h,
         'Matrix decision and phase inspector are out of order');
 };
@@ -229,18 +244,60 @@ await act(1,control('Arrival offset (s)').id,'0.037');
 for(const label of ['Carrier error (Hz)','Drift (Hz/s)','Clock error (ppm)','Carrier radius (Hz)'])
     await act(1,control(label).id,'0');
 await act(11,matrixConsoleTab.id);
+assert.equal(control('Quiet slots').selected,'1');
+assert.equal(control('Message format'),undefined);
+await act(1,matrixMessageText().id,'A');
+assert.match(matrixTransmitBits().text,/^1111101000 /);
+assert.match(matrixMessageText().label,/ →$/);
+await act(1,matrixTransmitBits().id,'0010101101');
+assert.match(matrixTransmitBits().label,/ →$/);
+await act(4,control('Use text').id);
+assert.match(matrixMessageText().label,/ →$/);
+await act(4,control('Use bits').id);
+assert.equal(matrixTransmitBits().text,'0010101101');
 await act(2,control('Replay speed').id,'fit3');
+await act(2,control('Scope view').id,'transmit');
 await act(4,control('Run simulation').id);
 await wait(()=>matrixDecision()?.text.includes('DATA accepted · word 173'),15000);
+assert.equal(control('Scope view').selected,'input','Matrix did not restore the saved receive scope when TX finished');
 assert.match(matrixDecision().text,/ordinal\s*0/i,'Matrix decision panel omitted the scored ordinal');
 assert(matrixWaterfall().caption.includes('Position '),'Matrix Console waterfall has no received tone evidence');
-assert(matrixScope().caption.includes('Observed IQ · sample '),'Matrix Console scope has no receiver samples');
+assert.match(matrixScope().caption,/6\.14 s window · 5\.12 s recorded/,'Matrix Console scope does not show a fixed window around a complete word');
 assert(matrixPhase().caption.toLowerCase().includes('phase'),'Matrix Console phase plot has no selected receipt');
+await act(2,control('Scope view').id,'tones');
+assert.match(matrixScope().caption,/coherence \d+%.*I\/Q around fitted tones/,'Matrix browser scope did not show measured tone coherence');
+await act(2,control('Scope view').id,'input');
 await wait(()=>control('Received words and closure')?.text.includes('MESSAGE COMPLETE'),15000);
 assert.match(control('Received words and closure').text,/DATA ordinal 0 · word 173/);
-assert.match(control('Received words and closure').text,/MESSAGE COMPLETE.*2 scored quiet blocks/);
+assert.match(control('Received words and closure').text,/MESSAGE COMPLETE.*1 scored quiet slot/);
+assert.match(control('Selected message · exact bits').text,/0010101101/,'Matrix raw message detail lost exact bits');
 await wait(()=>matrixDecision()?.text.startsWith('Message complete\nOrdinal '));
 assert(control('Received words and closure'),'Matrix received words are missing from Console');
+assert(matrixScroll().scroll.maximum>0);
+assert.equal(matrixScroll().scroll.position,matrixScroll().scroll.maximum);
+await act(16,matrixScroll().id,'',1,0);
+assert.equal(matrixScroll().scroll.position,0);
+await new Promise(resolve=>setTimeout(resolve,3100));
+await tick();
+assert.equal(matrixScroll().scroll.position,0,'Matrix snapped to live while holding the scrollbar');
+await act(16,matrixScroll().id,'',0,matrixScroll().scroll.maximum);
+assert.equal(matrixScroll().scroll.position,matrixScroll().scroll.maximum,'Matrix did not follow at the bottom');
+await act(16,matrixScroll().id,'',0,0);
+assert.equal(matrixScroll().scroll.position,0);
+await act(8,matrixScroll().id);
+assert.equal(matrixScroll().scroll.position,matrixScroll().scroll.maximum,'Matrix down arrow did not return to newest immediately');
+await act(16,matrixScroll().id,'',0,0);
+await wait(()=>matrixScroll().scroll.position===matrixScroll().scroll.maximum,6000);
+await act(2,control('Scope view').id,'transmit');
+assert.equal(matrixScope().label,'TX tone trace');
+assert.match(matrixScope().caption,/Simulated TX source.*coherence 100%.*ending at sample 16384/);
+assert.equal(matrixWaterfall().label,'TX waterfall');
+assert.match(matrixWaterfall().caption,/Simulated TX source.*FFT bin power/);
+assert.equal(control('Received messages').records.length,1);
+await act(2,control('Scope view').id,'input');
+await act(4,control('Clear received').id);
+assert.equal(control('Received messages').records.length,0);
+assert.equal(control('Selected message · exact bits').text,'');
 await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Simulation').id);
 assert(snapshot.controls.some(item=>item.kind==='bitmap'&&item.label==='Expected emitted composite · TX preview only'),
     'Standalone TX preview is missing from Matrix Simulation');

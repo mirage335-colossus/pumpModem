@@ -249,7 +249,7 @@ include(cmake/TriadVulkan.cmake)
 add_library(datapump_matrix STATIC EXCLUDE_FROM_ALL
   src/matrix/modem.cpp src/matrix/receiver.cpp src/matrix/coherent.cpp src/matrix/statistical.cpp src/matrix/helper.cpp
   src/matrix/energy_search.cpp src/matrix/scoring_vulkan.cpp src/matrix/preview.cpp
-  src/matrix/simulation.cpp src/matrix/audio.cpp)
+  src/matrix/simulation.cpp src/matrix/audio.cpp src/matrix/message.cpp)
 target_include_directories(datapump_matrix PUBLIC include PRIVATE src)
 target_link_libraries(datapump_matrix PUBLIC datapump PRIVATE datapump_fft datapump_helper)
 if(DATAPUMP_TRIAD_VULKAN_ENABLED)

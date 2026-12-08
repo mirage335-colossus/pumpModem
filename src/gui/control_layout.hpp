@@ -37,7 +37,7 @@ inline void layout_bitmap_content(const Control& c,ControlLayout& out) {
 inline ControlLayout control_content_layout(const Control& c,const FieldState& state,Rect frame) {
     ControlLayout out;out.frame=frame;out.popup_upward=c.open_upward;
     out.widget=out.frame;
-    out.has_label=c.kind==Kind::label || (c.kind!=Kind::action&&c.kind!=Kind::toggle&&c.label[0]);
+    out.has_label=c.kind==Kind::label || (!c.hide_label&&c.kind!=Kind::action&&c.kind!=Kind::toggle&&c.kind!=Kind::scrollbar&&c.label[0]);
     if(panel_frame(c)) {
         out.has_label=false;
         out.border=true;
@@ -57,7 +57,7 @@ inline ControlLayout control_content_layout(const Control& c,const FieldState& s
 // Document bounds include the label, unlike desktop widget slots.
 inline ControlLayout document_control_layout(const Control& c,const FieldState& state,Rect outer) {
     auto widget=outer;
-    const bool label=c.kind!=Kind::label&&c.kind!=Kind::action&&c.kind!=Kind::toggle&&c.label[0];
+    const bool label=!c.hide_label&&c.kind!=Kind::label&&c.kind!=Kind::action&&c.kind!=Kind::toggle&&c.kind!=Kind::scrollbar&&c.label[0];
     const int inset=label?std::min(label_height,outer.h):0;
     widget.y+=inset;widget.h-=inset;
     auto result=control_content_layout(c,state,widget);result.frame=outer;

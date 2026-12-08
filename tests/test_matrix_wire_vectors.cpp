@@ -1,13 +1,17 @@
 #include "datapump/crypto.hpp"
+#include "datapump/compression.hpp"
+#include "datapump/matrix/message.hpp"
 #include "datapump/matrix/modem.hpp"
 
 #include <array>
+#include <algorithm>
 #include <cstdint>
 #include <iostream>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
 
@@ -15,6 +19,90 @@ using namespace datapump::matrix;
 
 void require(bool condition, std::string_view message) {
     if (!condition) throw std::runtime_error(std::string(message));
+}
+
+template<class F>
+void require_error(F&& operation, std::string_view message) {
+    bool threw = false;
+    try { operation(); } catch (const datapump::Error&) { threw = true; }
+    require(threw, message);
+}
+
+void check_message_codec() {
+    using namespace datapump::matrix;
+    const std::array<std::uint8_t, 5> common{{' ', 'e', 't', 'a', 'o'}};
+    const auto common_words = encode_message(MessageKind::text, common);
+    const auto common_decoded = decode_message(MessageKind::text, common_words);
+    require(common_decoded.kind == MessageKind::text &&
+            std::equal(common.begin(), common.end(), common_decoded.text.begin(), common_decoded.text.end()),
+            "fixed short table text round trip failed");
+    require(common_decoded.bits == datapump::compression::encode_short_bits(common),
+            "text does not reuse the fixed short prefix table");
+
+    const std::array<std::uint8_t, 8> escaped{{'A', 'I', '7', '!', 0, 'z', 0xff, ' '}};
+    const auto escaped_decoded = decode_message(MessageKind::text, encode_message(MessageKind::text, escaped));
+    require(escaped_decoded.text == datapump::Bytes(escaped.begin(), escaped.end()),
+            "escaped text bytes were not preserved exactly");
+
+    for (const std::size_t count : {std::size_t{10}, std::size_t{20}, message_raw_bit_limit()}) {
+        datapump::Bytes raw(count);
+        for (std::size_t i = 0; i < count; ++i) raw[i] = static_cast<std::uint8_t>((i * 7 + count) & 1U);
+        raw.back() = 0;
+        const auto words = encode_message(MessageKind::raw_bits, raw);
+        require(words.size() == count / 10, "raw mode added framing symbols");
+        require(words.front() == static_cast<std::uint16_t>((raw[0] << 9) | (raw[1] << 8) |
+                (raw[2] << 7) | (raw[3] << 6) | (raw[4] << 5) | (raw[5] << 4) |
+                (raw[6] << 3) | (raw[7] << 2) | (raw[8] << 1) | raw[9]),
+                "raw mode did not transmit the first exact 10-bit word");
+        const auto decoded = decode_message(MessageKind::raw_bits, words);
+        require(decoded.kind == MessageKind::raw_bits && decoded.bits == raw,
+                "raw bits changed or trailing zero bits were lost");
+        require(decoded.text.empty(), "raw bit message unexpectedly returned text");
+    }
+
+    const datapump::Bytes one_bit{1};
+    require(encode_message(MessageKind::raw_bits, one_bit) == std::vector<std::uint16_t>{0x200},
+            "one-bit payload did not occupy exactly one word with zero padding");
+    const datapump::Bytes eleven_bits{0, 0, 1, 0, 1, 0, 1, 1, 0, 1, 1};
+    const auto partial_words = encode_message(MessageKind::raw_bits, eleven_bits);
+    require(partial_words == std::vector<std::uint16_t>{0x0ad, 0x200},
+            "raw partial word did not preserve the bit order across a word boundary");
+    auto padded_bits = eleven_bits;
+    padded_bits.resize(20, 0);
+    require(decode_message(MessageKind::raw_bits, partial_words).bits == padded_bits,
+            "raw decoder did not return all the received bits including padding");
+    require_error([&] { (void)encode_message(MessageKind::raw_bits, eleven_bits, 1); },
+                  "raw encoder allocated beyond the configured one-word bound");
+
+    auto corrupt = common_words;
+    corrupt[0] ^= 0x200U;
+    require_error([&] { (void)decode_message(MessageKind::text, corrupt); }, "corrupt checksum was accepted");
+    auto bad_padding = common_words;
+    bad_padding.back() |= 1U;
+    require_error([&] { (void)decode_message(MessageKind::text, bad_padding); }, "nonzero text padding was accepted");
+    auto extra_word = common_words;
+    extra_word.push_back(0);
+    require_error([&] { (void)decode_message(MessageKind::text, extra_word); }, "extra zero word was mistaken for text padding");
+    auto oversized_word = common_words;
+    oversized_word[0] |= 0x400U;
+    require_error([&] { (void)decode_message(MessageKind::text, oversized_word); }, "non-10-bit word was accepted");
+    auto truncated = common_words;
+    truncated.pop_back();
+    require_error([&] { (void)decode_message(MessageKind::text, truncated); }, "truncated frame was accepted");
+    require_error([&] { (void)decode_message(MessageKind::text, common_words, 4); }, "decoded text above configured bound was accepted");
+    require_error([&] { (void)encode_message(MessageKind::text, escaped, 1); }, "text encoder ignored configured byte limit");
+    require_error([&] { (void)encode_message(MessageKind::text, std::span<const std::uint8_t>{}); },
+                  "empty text message was accepted");
+    const std::array<std::uint8_t, 2> invalid_raw{{0, 2}};
+    require_error([&] { (void)encode_message(MessageKind::raw_bits, invalid_raw); },
+                  "non-bit raw payload was accepted");
+    const datapump::Bytes over_raw_limit(message_raw_bit_limit() + 1, 0);
+    require_error([&] { (void)encode_message(MessageKind::raw_bits, over_raw_limit); },
+                  "raw encoder ignored configured bit limit");
+    require_error([&] { (void)encode_message(MessageKind::raw_bits, std::span<const std::uint8_t>{}); },
+                  "empty raw message was accepted");
+    require_error([&] { (void)encode_message(MessageKind::raw_bits, common, 257); },
+                  "caller limit above hard cap was accepted");
 }
 
 struct Fingerprints {
@@ -129,6 +217,7 @@ void check_vector(const VectorCase& test, const datapump::Crypto& key) {
 } // namespace
 
 int main() {
+    check_message_codec();
     using datapump::matrix::PositionPool;
     auto wide_positive = Profile{};
     wide_positive.nominal_shift_hz = 20;

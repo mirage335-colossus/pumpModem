@@ -1,0 +1,19 @@
+#pragma once
+
+#include "../bitmap.hpp"
+#include "datapump/matrix/receiver.hpp"
+
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+namespace datapump::gui::matrix_ui {
+
+BitmapSource tone_scope_source(std::vector<std::shared_ptr<const matrix::Receipt>> receipts,
+                               std::uint64_t end_sample, std::uint64_t window_samples,
+                               unsigned requested_width = 640, unsigned requested_height = 112);
+BitmapSource transmit_tone_scope_source(std::vector<matrix::ScopeTone> tones,
+                                       std::uint64_t end_sample, std::uint64_t window_samples,
+                                       unsigned requested_width = 640, unsigned requested_height = 112);
+
+} // namespace datapump::gui::matrix_ui
