@@ -72,6 +72,9 @@ class TriadGpuBundleTests(unittest.TestCase):
             "third_party/qrcodegen/LICENSE": "Fixture license\n",
             "third_party/qrcodegen/qrcodegen.cpp": "// vendored\n",
             "third_party/qrcodegen/qrcodegen.hpp": "#pragma once\n",
+            **{name: "Fixture license\n" for name in bundle._SIGNATURE_METADATA},
+            "third_party/sqisign/src/sqisign.c": "int fixture(void) { return 0; }\n",
+            "third_party/fast-signatures/ml-dsa/mldsa/mldsa_native.c": "int fixture(void) { return 0; }\n",
         }.items():
             path = self.root / rel
             path.parent.mkdir(parents=True, exist_ok=True)

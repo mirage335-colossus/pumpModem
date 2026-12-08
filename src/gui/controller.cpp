@@ -2647,6 +2647,11 @@ std::chrono::steady_clock::time_point Controller::presentation_time() const {
     return Clock::now();
 }
 const live::Settings& Controller::settings() const { return impl_->settings; }
+std::optional<Crypto> Controller::selected_matrix_key() const {
+    const auto* key=impl_->selected_key();
+    if(!key)return {};
+    return key->key;
+}
 std::optional<std::pair<double,double>> Controller::spectrum_search_band() const {
     const auto& view=impl_->snapshot;
     if(view.replay_waterfall)return view.replay_waterfall->search_band_hz;

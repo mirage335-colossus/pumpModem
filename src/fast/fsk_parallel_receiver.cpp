@@ -670,8 +670,9 @@ struct Receiver::Impl {
         }
         const auto at=*preview_tick+preview_fill;
         if(at<first||at-first>=samples.size())return;
-        const auto count=std::min(preview_pcm.size()-preview_fill,samples.size()-(at-first));
-        std::copy_n(samples.begin()+(at-first),count,preview_pcm.begin()+preview_fill);
+        const auto offset=static_cast<std::size_t>(at-first);
+        const auto count=std::min(preview_pcm.size()-preview_fill,samples.size()-offset);
+        std::copy_n(samples.begin()+offset,count,preview_pcm.begin()+preview_fill);
         preview_fill+=count;
         if(preview_fill==preview_pcm.size()) {
             (void)score_bins(powers(preview_pcm),true,Aperture::narrow,preamble_observer);

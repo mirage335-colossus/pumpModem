@@ -2,8 +2,9 @@
 """Create a deterministic source archive for the compiled Robust GPU probe.
 
 The input set is intentionally allowlisted: native project sources and headers,
-the CMake build description, the native probe and its orchestration scripts,
-and the pinned XZ, VkFFT and qrcodegen sources. LibTorch, CUDA and system build
+the CMake build description, the native probes and orchestration scripts,
+and the vendored libraries required by native CMake configuration.
+LibTorch, CUDA and system build
 dependencies come from the remote build environment.
 """
 from __future__ import annotations
@@ -27,6 +28,12 @@ _NATIVE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx",
                     ".inc", ".inl", ".s", ".cu", ".cuh"}
 _XZ_INVENTORY = "third_party/xz/UPSTREAM.sha256"
 _VKFFT_INVENTORY = "third_party/vkfft/UPSTREAM.sha256"
+_SIGNATURE_SOURCES = ("third_party/sqisign", "third_party/fast-signatures")
+_SIGNATURE_METADATA = (
+    "third_party/sqisign/LICENSE", "third_party/sqisign/NOTICE",
+    "third_party/fast-signatures/README.datapump.md",
+    "third_party/fast-signatures/falcon1024/LICENSE", "third_party/fast-signatures/ml-dsa/LICENSE",
+)
 _XZ_BUILD_METADATA = {
     "AUTHORS", "CMakeLists.txt", "COPYING", "COPYING.0BSD", "COPYING.LGPLv2.1", "INSTALL", "README",
     "src/common/common_w32res.rc", "src/common/w32_application.manifest",
@@ -39,7 +46,7 @@ _PROBE_TOOLS = (
     "triad-helper-export.cpp", "triad_fixture_key.hpp", "triad-audio-stream.cpp",
     "triad_native.py", "triad_cases.py", "triad_abbreviated.py", "triad_gpu_workload.py", "triad_gpu_bundle.py",
     "triad_gpu_cpu_forecast.py", "triad_case_metrics.py", "triad_case_capacity.py",
-    "triad_opencl_embed_ptx.py",
+    "triad_opencl_embed_ptx.py", "matrix-simulation.cpp",
 )
 # The other sources of test_triad_vulkan (cmake/TriadVulkan.cmake).
 _VULKAN_TEST_SOURCES = (
@@ -47,7 +54,7 @@ _VULKAN_TEST_SOURCES = (
     "tests/triad_signed_gain_fixture.hpp", "tests/triad_vulkan_drift_checks.cpp",
     "tests/triad_vulkan_varying_checks.cpp",
 )
-_EXACT_FILES = (*_TOP_FILES, "src/pump.manifest", "tools/build_capacity.py",
+_EXACT_FILES = (*_TOP_FILES, *_SIGNATURE_METADATA, "src/pump.manifest", "tools/build_capacity.py",
                 *("tools/" + name for name in _PROBE_TOOLS),
                 "tools/diagnostic_iq_noise_options.hpp", "tests/test_triad_tensor.cpp",
                 "tests/test_triad_tensor_fft.cpp", "tests/test_triad_nvfp4_projection.cpp",
@@ -162,7 +169,10 @@ def _walk_sources(directory: int, prefix: str, suffixes: set[str]):
 
 def _collect(root_fd: int) -> list[tuple[str, os.stat_result, str | None]]:
     selected = {rel: (_inventory_file(root_fd, rel), None) for rel in _EXACT_FILES}
-    for rel_dir, suffixes in (("src", _NATIVE_SUFFIXES), ("include", _NATIVE_SUFFIXES), ("cmake", {".cmake"})):
+    for rel_dir, suffixes in (
+        ("src", _NATIVE_SUFFIXES), ("include", _NATIVE_SUFFIXES), ("cmake", {".cmake"}),
+        *((directory, _NATIVE_SUFFIXES) for directory in _SIGNATURE_SOURCES),
+    ):
         with _open_directory(PurePosixPath(rel_dir), dir_fd=root_fd) as directory:
             selected.update((rel, (info, None)) for rel, info in _walk_sources(directory, rel_dir, suffixes))
 

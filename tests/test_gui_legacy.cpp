@@ -24,7 +24,7 @@ void presentation_and_isolation() {
     app.select(F::fast_expected_snr,"70");
     app.select(F::fast_constellation,"256");app.select(F::fast_encryption,"private");
     app.select(F::fast_mode,"legacy");
-    check(app.field(F::fast_mode).options.size()==3&&app.field(F::fast_mode).options.back().label=="Legacy Modem","Legacy dropdown choice missing");
+    check(app.field(F::fast_mode).options.size()==4&&app.field(F::fast_mode).options[2].label=="Legacy Modem","Legacy dropdown choice missing");
     const auto legacy_sizing=app.window_sizing();
     check(legacy_sizing.width==ui::legacy_default_width&&legacy_sizing.height==ui::legacy_default_height&&
           legacy_sizing.min_width==ui::legacy_min_width&&legacy_sizing.min_height==ui::legacy_min_height,

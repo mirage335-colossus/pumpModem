@@ -10,7 +10,7 @@ Usage: ./build.sh [configure|build|test GROUP|sanitize [GROUP]|package] [OPTIONS
 
   configure            Configure the selected profile without building targets.
   build                Build pump and the FLTK GUI (default).
-  test GROUP           Build then run contract, regular, fast, legacy, gui,
+  test GROUP           Build then run contract, regular, fast, legacy, matrix, gui,
                        frontends, web, native, packaging, build,
                        triad, or all tests.
   sanitize [GROUP]     Run instrumented headless tests (default: contract).
@@ -161,7 +161,7 @@ case "$command_name" in
     sanitize) group=${group:-contract} ;;
 esac
 if [ -n "$group" ]; then
-    case "$group" in contract|regular|fast|legacy|gui|frontends|web|native|packaging|build|triad|all) ;;
+    case "$group" in contract|regular|fast|legacy|matrix|gui|frontends|web|native|packaging|build|triad|all) ;;
         *) die "unknown test group: $group" ;;
     esac
 fi

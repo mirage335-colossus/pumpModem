@@ -2578,8 +2578,10 @@ void presentation_and_retention() {
     const auto& mode=control(F::fast_mode);
     check(mode.kind==ui::Kind::choice&&mode.persistent&&mode.scope==ui::ScreenScope::shared&&app.field(F::fast_mode).selected=="robust",
           "Simulation launch must retain the Robust Modem facilities");
-    check(app.field(F::fast_mode).options.size()==3&&app.field(F::fast_mode).options[0].label=="Fast Modem"&&
-        app.field(F::fast_mode).options[1].label=="Robust Modem","Modem selector labels changed");
+    check(app.field(F::fast_mode).options.size()==4&&app.field(F::fast_mode).options[0].label=="Fast Modem"&&
+        app.field(F::fast_mode).options[1].label=="Robust Modem"&&
+        app.field(F::fast_mode).options[2].label=="Legacy Modem"&&
+        app.field(F::fast_mode).options[3].label=="Matrix Modem","Modem selector labels changed");
     const auto& wrong_key=control(F::wrong_key_admission);
     check(wrong_key.kind==ui::Kind::choice&&wrong_key.label==std::string("Wrong Key Admission")&&wrong_key.persistent&&
           wrong_key.font_size==11&&control(F::symbol_burst_random).font_size==11&&

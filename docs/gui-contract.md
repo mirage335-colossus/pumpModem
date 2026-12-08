@@ -9,8 +9,9 @@ See [GUI architecture](gui-architecture.md) for shared-code structure.
 
 ## Modems and current availability
 
-The Modem dropdown retains **Fast Modem**, **Robust Modem**, and **Legacy Modem**;
-ordinary launches default to Fast. Each modem retains its own controller and
+The Modem dropdown offers **Fast Modem**, **Robust Modem**, **Legacy Modem** and
+**Matrix Modem**.
+Ordinary launches default to Fast. Each modem retains its own controller and
 settings. Robust connects the shared controls to the native C++ session linked
 into the application. Starting Fast does not start a Robust receiver or acquire
 its audio device. Mode changes and pending key loads preserve active intent
@@ -18,7 +19,11 @@ without starting a session with a different key.
 
 zLab Simulation uses the shared modem selector in the native package worker.
 Fast and Robust expose their simulated channels there. Legacy requires live
-audio. A new modem declares its simulation capability and startup state in
+audio. Matrix offers an experimental ten-bit HF simulation, detector replay
+and a processing view. Use its setup page for the waveform key, calendar,
+live audio and compute policy. [Matrix operation](matrix-modem.md#operation)
+
+A new modem declares its simulation capability and startup state in
 the shared C++ application alongside its normal controller. The desktop and
 browser consume the same declarations. [zLab application selection](../_zLab/README.md#choose-the-application-to-simulate)
 

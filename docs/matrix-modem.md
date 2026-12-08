@@ -1,0 +1,345 @@
+# Matrix Modem
+
+Matrix Modem is available in the Data Pump modem selector. The native
+implementation in `src/matrix/` and `include/datapump/matrix/` provides the
+experimental ten-bit HF profile. The shared GUI, live audio and headless
+simulation use those same waveform and receiver paths.
+
+## Operation
+
+In **Matrix Setup**, choose live audio or simulation, a loaded waveform key
+and the profile. Agree on epoch, starting ordinal, nominal shift, copies and
+tone hold at both ends. Reuse a key and address only for the same test fixture.
+Use a fresh ordinal for a new live transmission. The built-in Amateur key is
+public. Each admitted ten-bit word is an inert numeric value.
+
+The unshifted grid has 352 positions from 450 through 2,643.75 Hz, 6.25 Hz
+apart. A cell lasts 160 ms. The profile sends one keyed, constant-amplitude
+tone at a time with one phase assignment throughout each held tone. Label
+copies change the number of tone slots and hold changes their duration. With
+two copies and single-cell tones the DATA block lasts 10.24 s. Hold supports
+1 through 32 cells. Standard live output renders audio in chunks, so longer
+durations do not require a full PCM tape in memory. The optional
+0.4 s hopping schedule uses two one-cell tones per hop and takes 12.8 s for the
+same word. Each hop has 20 ms quiet and 20 ms of raised-cosine ramp at each
+edge. The guarded HF pool uses 128 positions from 1,475 to 2,268.75 Hz before
+nominal shift. It uses a separately addressed codebook with two labels per
+position and needs at least two independently mapped copies with hopping off.
+All configurations need two fully scored quiet blocks for completion.
+Capture interruptions break a pending quiet count and EOF leaves an incomplete
+episode open. After closure, the blind receiver searches for a fresh DATA
+start beginning with the next unused ordinal.
+
+In **Matrix Simulation**, enter one or more ten-bit words and set the modeled
+channel. Simulation starts with seeded channel noise and an independent DATA
+search. The simulated transmitter's actual arrival and address are kept out of
+the receiver. Optional, independently keyed cover adds shaped Gaussian IQ across the
+selected position pool and its skirts before the composite enters the channel.
+Its linear power setting is referenced to unit mean-square DATA IQ. The cover
+stops with the last DATA block and the receiver searches the resulting signal
+directly. Replay has its own clock. Select a waterfall plane, branch maximum,
+or phase reference to inspect the observations used by the detector. Changing
+these controls leaves the detection process unchanged. A full-width native
+oscilloscope row shows up to 1,024 contiguous I/Q samples from the selected
+receipt. Live input updates the same view, while simulation shows each receipt
+when replay reaches its scored source time. **Matrix Processing**
+shows executed assignment counts, stage wall times, input and scored
+frontiers, device route and fallback. CPU and GPU assignment times may
+overlap.
+
+The separate **Raw acquisition aperture** view may show one bounded
+below-cutoff candidate from live acquisition. It is not added to the received
+word history and cannot indicate DATA or message completion. A completed
+simulation with no public receiver receipts can retain its final raw candidate
+for inspection.
+
+The separate emitted-composite preview shows the expected TX spectrum with the
+configured DATA noise reference and source time. It uses the native waveform,
+including the selected cover and Helper, before the propagation channel.
+
+The guarded profile supports an experimental Helper pair and canonical
+Auxiliary waveform. Helper lead and tail are independent of DATA timing.
+The optional receiver aid measures the common carrier from observed IQ and
+can add a coherent frequency trial after independent DATA search misses.
+DATA establishes the start, address and message completion. A passing
+independent DATA decision retains priority. Pilot phase is used only to
+estimate the carrier.
+
+In **Matrix Transmission**, calibrated live TX accepts independent FSK and
+cover powers and a full-scale radio PEP reference in W, mW or dBm. With live
+Helper enabled, the guarded, unshifted profile also checks modeled leakage
+into the protected DATA band. The PEP estimate includes the generated
+composite and its 48 kHz envelope reconstruction. The transmitter rejects
+an over-limit estimate before playback and preserves the requested
+component powers. Physical filters, emission masks and radio gain require
+separate measurements.
+
+## Experimental address and receiver
+
+Keys use the existing independent AES and Serpent roots. Each context starts
+with the ASCII string `datapump/matrix-fsk/address/v1`, a zero separator, a
+purpose string and a second zero separator. The guarded profile appends
+`/hf128-experimental-v1` to the purpose before the second separator. The fields are epoch and ordinal
+as separate unsigned 64-bit big-endian values, nominal shift divided by 10 as
+a signed value encoded modulo 2³², and an unsigned 32-bit item index. The last
+two fields are also big-endian. Distinct contexts derive the whitening, label
+matrix, mask, slot order, placement, phase and hop streams. Purpose strings
+use the prefix `datapump/matrix-fsk/` and suffix `/v1` for `payload-whitening`,
+`matrices`, `symbol-masks`, `symbol-order`, `placement`, `phase` and
+`hop-shift`. The item is the zero-based tone for placement and phase, the
+zero-based hop for hop-shift, and zero for the other streams.
+
+The mask uses the low ten bits of two little-endian bytes from the
+AES-256-CTR and Serpent-256-CTR confidentiality cascade at byte offset zero.
+The payload is XORed with that mask. Schedule random numbers use the AES
+DATA stream at byte offset zero in each child. A 32-bit draw reads four
+consecutive bytes in big-endian order. For a bound `N`, reject values below
+`(2^32 − N) mod N` before taking the result modulo `N`. The same draw rule
+drives backwards Fisher–Yates permutations.
+
+Each of the 32 label matrices draws eight low-ten-bit rows. The guarded
+profile resamples a row until it adds an independent equation. The XOR of
+the row parity and the corresponding mask bit sets each label bit. Nonhopped
+order shuffles the complete repeated symbol sequence. Hopped order shuffles
+each copy independently and adds a separately drawn shift in −6 through +6
+bins to its two marks. Draw the per-tone placement map in increasing
+position order before shuffling. Its pool covers all 352 positions for
+ordinary HF, indices 6 through 345 for hopping, or indices 164 through 291
+for guarded HF. The byte label selects a position modulo the pool size.
+The low two bits of the first per-tone phase byte give the keyed quarter-turn.
+The six [native and Wasm vectors](../tests/test_matrix_wire_vectors.cpp)
+cover each geometry with positive and negative nominal shifts and fixed keys,
+epochs, ordinals and words. They check the word mask, selected tone positions,
+symbols and phases, and fingerprint the complete keyed schedule and geometry.
+The appraisal waveform uses research schedules with a different address.
+
+The receiver evaluates all 1,024 candidate words for each admitted timing,
+ordinal and carrier hypothesis. The initial lattice uses 20 ms timing steps
+and 3.125 Hz carrier steps. Data-supported refinement adjusts the next
+calendar prediction using a fixed lookahead. Per-tone energy and a dyadic
+coherent-window ladder score independently. The energy branch includes a
+three-bin spread alternative and has priority when it passes. It requires both
+energy support above the noise reference and contrast against all 1,024 word
+scores in the same hypothesis. The contrast check rejects the reproduced
+unrelated-key signal that otherwise crossed the absolute energy cutoff through
+leakage. Per-row noise normalization is reused only for identical sample apertures. Coherent sums
+remove the keyed phase and the trial carrier progression. Hopped coherent
+windows stay inside one hop. Long coherent windows on the coarse lattice
+can lose weak signals even when a finer coherent search can recover them.
+
+The optional simulation and command-line **Fine phase acquire** searches
+integer sample apertures, sub-sample signed phase slopes, and residual carrier
+at half a cycle across the block or finer. It covers every word in the local
+start and carrier bank. It requires
+one-cell tones and an explicit blind start window. It uses the nearest FFT
+bin across the configured carrier radius and bounds retained score tiles.
+The sub-sample phase correction leaves the integer window edges in place.
+At half-bin residual, the reused single-cell bin projection can
+lose up to about 0.92 dB from rectangular-aperture mismatch.
+
+Optional clock and drift settings test zero and the two declared signed
+values for each dimension. The clock trial resamples observed IQ with the
+shared bandlimited interpolator. The drift trial removes a quadratic phase
+term. These settings are discrete hypotheses. A declared diffuse covariance
+adds an independent bounded eight-lag score for two equal-power Gaussian
+rays. The covariance branch's per-mark cap and full-codebook contrast guard
+reject the reproduced unrelated-key input in the uncapped covariance model.
+An optional wider triangular energy aperture runs alongside single-bin and
+coherent scoring. These branches use provisional cutoffs for the selected
+search geometry.
+
+The CPU scores tone gathers in FP32 with an AVX2 route and scalar fallback.
+Vulkan scores disjoint coarse energy batches on a physical device. Shared
+strided input rows and maps are uploaded in tiles. Each hypothesis returns
+a 20-byte maximum, moments and conservative candidate summary. The host
+recomputes the sole candidate or resolves ambiguous candidates on CPU
+using the same FP32 sum and tie rule. Projection, coherent
+scoring, calendar tracking and ordered completion run on the host. Default
+worker capacity is twice the effective logical CPU count. CPU-only and
+required GPU settings allow matched comparison. A required GPU failure
+reports unavailable execution. Automatic mode starts with CPU work. It
+probes the GPU after repeated same-shape scoring can plausibly amortize
+initialization, then uses comparable assignment timings to choose CPU,
+GPU or a disjoint split.
+
+The late-start regression covers broadband score saturation, capture
+partitioning and a later sample gap. The simulator uses a bounded
+bandlimited fractional-delay kernel. At a half-sample delay, linear
+interpolation would have lost approximately 6.5 dB at the grid edge,
+confounding any weak-link comparison. A two-ray diffuse simulation uses two
+independent gain processes scaled to preserve mean link power. These
+corrections apply to the simulation and do not establish physical channel
+representativeness.
+
+## Evidence and limits
+
+Joint timing and carrier error can harm step-phase FSK, even when each
+offset alone looks benign. Recent work on noncoherent Doppler-uncertain FSK
+also supports soft evidence, under a space-channel model without diffuse HF
+fading. The prototype's implications for fine timing, phase-sensitive
+combining and severe spread remain relevant to this profile.
+[Hinedi, Simon and Raphaeli](https://doi.org/10.1109/26.380125) ·
+[Gómez-Vilardebó et al.](https://doi.org/10.1109/JSAC.2024.3365881) ·
+[Matrix timing coverage](../_ref/algorithms-matrixModem/fsk-timing-coverage.md) ·
+[Soft combining](../_ref/algorithms-matrixModem/fsk-soft-combining.md)
+
+The high-fidelity Robust studies separate carrier-phase motion, group delay
+and disappearance of propagation modes. The Alaska HF beacon data report
+Doppler and group delay at one-minute cadence, so they motivate testing
+nonstationary paths while leaving subsecond Matrix phase behavior unresolved.
+In particular, two extinguished active words and two transmitted quiet slots
+can be observationally indistinguishable. An outage trial must evaluate
+truncation and reacquisition, including when a real path resumes.
+[Aricoche et al.](https://doi.org/10.3389/fspas.2026.1848834) ·
+[High-fidelity skywave research](../_ref/highFidelity-triple_Robust_Modem/Astra-6/30-skywave-1-to-30mhz.md) ·
+[Bounded phase refinement](../_appraisal/highFidelity-triple_Robust_Modem/hf-phase-refinement.md)
+
+The nominal input power from 2 mW through 180 dB of net path loss is
+`2 × 10⁻²¹ W`. With ideal 290 K thermal noise alone, approximately 317 s
+of DATA exposure is needed to accumulate 22 dB block E/N₀. This is an
+energy accounting example at the chosen E/N₀. Each additional 10 dB in
+input-referred noise or net path loss multiplies the time by ten. Actual
+decoding also depends on timing, fading, spread and missed coverage.
+[Weak-link calculations](../_ref/algorithms-matrixModem/fsk-weak-link-sensitivity.md) ·
+[ITU-R P.372-18 radio noise](https://www.itu.int/rec/R-REC-P.372-18-202609-I/en)
+
+A bounded flat-channel comparison at 11 dB-Hz fixed received C/N₀ used two
+seeded captures per duration with fractional arrival, 1.45 Hz offset and the
+same local acquisition bounds. It recovered and closed 1/2 one-copy words
+and 2/2 words at each of two and four copies. For a diffuse 22 dB block E/N₀
+case with hidden ordinal and fractional timing, it closed 1/2 at 0.5 Hz and
+0/2 at 20 Hz. Widening the declared energy aperture from ±1 to ±3 bins
+recovered neither of the same scoped 20 Hz cases. At fixed 11.897 dB-Hz and
+±3 bins, two, four and eight copies closed 0/2, 1/2 and 2/2 respectively
+in those 20 Hz fixtures. A flat off-grid comparison
+with 173 ppm and 0.087 Hz/s injected, against 0 and ±300 ppm and 0 and
+±0.2 Hz/s trials, closed both 26 dB words. The broad and fine white-noise
+holdouts admitted 0/8 and 0/4. The corresponding one-sided 95% upper bounds
+are about 31% and 53% per capture under those fixtures.
+
+At 18 dB in a flat guarded fixture, with +14.0625 Hz carrier offset and
+an 18 dB high-pilot-to-DATA ratio, the same IQ missed without assistance
+and completed through the measured carrier aid. Both settings completed at
+20 and 22 dB on that seed. The native regression also verifies that a separately
+offset pair preserves wanted DATA and physical closure with assistance enabled,
+that disagreeing pilots yield no carrier estimate, and that a standalone pair
+produces no DATA or completion. A separate 18 dB flat fixture at +4.6875 Hz
+and a 4 ms declared arrival window missed in coarse acquisition in 0.019 s.
+Fine acquisition recovered and closed after scoring 50,757,632 coherent word
+hypotheses. This receiver result is scoped to a narrow arrival window.
+
+Qualification still needs rare false-admission calibration over the supported
+whole searches, low-power first-word trials, broader spread handling, and live
+latency and backlog measurements.
+The standard experimental profile leaves FHSS, Helper and cover off. Auxiliary
+metadata receive, sub-9 kHz profiles, wider words and wire interoperability
+with other implementations remain open. The
+[FSK specification](../_appraisal/matrixModem-FSK.md) and the
+[detector prototype](../_appraisal/algorithms-matrixModem/detector-ui/README.md)
+retain their wider scope.
+
+Run an unpaced native trial from a configured Release build.
+
+```sh
+./build.sh test matrix
+cmake --build build/dev --target matrix_simulation
+build/dev/matrix_simulation --compute cpu --channel diffuse \
+  --search-radius 18.75 --ordinals 8 --seed 12031 --en0 36 \
+  --ordinal-offset 5 --arrival 0.37109375 --carrier 14.2
+build/dev/matrix_simulation --compute gpu --quiet --quiet-advance 32 \
+  --search-radius 31.25 --ordinals 16 --seed 81093 --no-detector
+build/dev/matrix_simulation --compute cpu --channel diffuse --spread 20 \
+  --cn0 11.897 --copies 8 --spread-bins 3 --seed 15137 \
+  --ordinals 8 --ordinal-offset 3 --arrival .379 --arrival-window .42 --carrier 7.8
+```
+
+Compare `cpu`, `gpu` and `automatic` on the same inputs. Test unsuccessful
+acquisition as well as DATA and quiet completion. Parallel trial jobs
+measure independent throughput. Keep one job for a continuous-stream capacity
+comparison. Record CPU affinity and cgroup quota, device, driver, complete
+wall time and the actual route counts. Use bounded representative workloads
+and the [native cloud workflow](triad-performance.md#run-a-native-simulation-on-runpod).
+
+### Bounded admission calibration
+
+`python3 tools/matrix-admission-calibration.py --workers 10` checks native
+search counts, measures complete opening maxima and freezes each cutoff above
+its maximum from 39 independent quiet captures before testing the holdouts.
+This is a two-copy, one-ordinal, flat AWGN CPU search over a 40 ms arrival
+window and ±3.125 Hz. Single-bin and spread energy share one family maximum.
+The coherent ladder provides the other. The relaxed rank bound is 5% over
+exchangeable quiet draws marginally over the training experiment. The separate
+holdout confidence bounds condition on the frozen rule and this input model.
+
+| Holdout | Relaxed energy 3.60204, coherent 10.67597 | Shipped energy 6.7, coherent 20 |
+| --- | --- | --- |
+| Quiet noise, 24 captures | 4 false DATA, 0 false completions | 0 false DATA, 0 false completions |
+| Unrelated waveform key, 16 captures at 36 dB | 11 false DATA, 3 false completions | 0 false DATA, 0 false completions |
+| Wanted word, 8 captures at 22 dB | 7 correct completions, 1 capture with a wrong word | 8 correct completions |
+
+The unrelated-key holdouts used the same alternate schedule across independent
+noise seeds. The shipped quiet and wrong-key results leave one-sided 95% upper
+bounds of 11.7% and 17.1% per capture in their respective fixtures. The wanted
+result gives a 68.8% lower bound. The relaxed settings worsened rejection and
+also lost a correct completion, so the shipped cutoffs remain in use. These
+counts leave the rare false-admission target open. The native Release executable
+SHA-256 was `bfa3948316484dc1129bc6a669256f9992107e27e760823f03c9367dedc06749`.
+[Presence calibration research](../_ref/algorithms-matrixModem/fsk-presence-calibration.md)
+
+### Reusing fine-phase tone gathers
+
+Fine search with up to 128 tones reuses keyed projections and clip gains within
+the same timing, ordinal and nearest FFT bin. Jobs group up to 16 consecutive
+residuals. Each residual still evaluates all eight fractional phase trials, all
+words and each coherent window at its actual exposure. The shared gather adds
+up to 1.5 MiB per active worker at the 128-tone limit. Longer schedules use the
+direct scorer. This follows the [existing reuse analysis](../_ref/algorithms-matrixModem/fsk-design-study.md#13-computation-and-simulation).
+
+Two ten-worker Release pairs per case, in alternating order on a Ryzen 5 PRO
+5650U, measured complete native simulation wall time and process peak RSS.
+Both cases used a 4 ms start window, two copies, one ordinal, and the flat
+channel model. The wanted case used +4.6875 Hz offset at 18 dB with seed 1.
+The quiet case used seed 951031 and no transmitted signal.
+
+| Case | Direct tone gathers | Shared tone gathers | Coherent word hypotheses |
+| --- | ---: | ---: | ---: |
+| Wanted, ±4.6875 Hz | 2.226–2.261 s | 1.306–1.366 s | 50,757,632 |
+| Quiet, ±9.375 Hz | 2.161–2.327 s | 1.304–1.314 s | 44,255,232 |
+
+The routes reported identical maxima and word and completion counts. Peak RSS
+increased by 8.2–8.6 MiB across the pairs. This small comparison supports reuse
+at these geometries. Broader fine-phase service remains unqualified. A batched
+DFT across tone sums is another candidate where residual banks are much wider.
+Its comparison needs to include short and partial coherent windows, each bin's
+separate projections, endpoint handling and all-word score normalization.
+[Johnson and Frigo's FFT implementation chapter from 2008, reposted in 2026](https://arxiv.org/abs/2602.23525)
+
+### Bounded Blackwell comparison
+
+A RunPod allocation had 32 logical CPUs in simulator affinity, a 27.2-CPU
+cgroup quota on an AMD EPYC 9555 host, and a full RTX PRO 6000 Blackwell
+Server Edition (97,887 MiB, driver 595.112.07). The GCC 13.3 Release build
+used FP32 GPU energy scoring and 54 software workers. Times include startup
+and the complete simulator and receiver work, with one trial per route.
+
+| Case | CPU | Required Vulkan | Automatic |
+| --- | ---: | ---: | ---: |
+| Two-copy, 36 dB diffuse DATA, fractional arrival, 14.2 Hz offset, two scored quiet blocks | 0.091 s | 0.493 s | 0.090 s |
+| White-noise acquisition over 16 ordinals and ±31.25 Hz, 101 groups | 6.226 s | 6.519 s | 6.096 s |
+
+Every route recovered the expected DATA and physically completed it in the
+first case. Every route searched 1,085,952 energy hypotheses without an
+admission in the second. Automatic ran 124,251 energy hypotheses on Vulkan
+and the rest on CPU in that wider case. Its short-case route stayed on CPU.
+Coherent and projection work remained on the CPU. These are bounded cases
+on archive SHA-256 `72739b05b1f30dba5b8d32725c60960562fd7cb75075dca60a05d3aaf0d8e0ed`.
+
+Earlier runs with full candidate masks and comparisons against GPU-mapped
+position maps hit a 55 s limit on the same wide quiet work. Ordinary host
+map comparison let it finish in 19.64 s on an EPYC 9554 host with the same
+reported cgroup quota. Reducing result bytes from 140 to 20 per hypothesis
+addressed the observed readback cost. The sessions used different hosts,
+so their timings do not isolate the effect of each change. The bounded
+comparisons leave sustained throughput, other GPU sizes and the actual
+256-vCPU target open. The temporary pods were terminated without persistent
+volumes.

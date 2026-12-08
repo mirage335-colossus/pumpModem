@@ -1,0 +1,480 @@
+#include "datapump/matrix/modem.hpp"
+
+#include "datapump/crypto.hpp"
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <numbers>
+#include <stdexcept>
+#include <string_view>
+#include <vector>
+
+namespace datapump::matrix {
+namespace {
+
+constexpr std::string_view address_version = "datapump/matrix-fsk/address/v1";
+constexpr std::string_view whitening_domain = "datapump/matrix-fsk/payload-whitening/v1";
+constexpr std::string_view order_domain = "datapump/matrix-fsk/symbol-order/v1";
+constexpr std::string_view matrix_domain = "datapump/matrix-fsk/matrices/v1";
+constexpr std::string_view mask_domain = "datapump/matrix-fsk/symbol-masks/v1";
+constexpr std::string_view placement_domain = "datapump/matrix-fsk/placement/v1";
+constexpr std::string_view phase_domain = "datapump/matrix-fsk/phase/v1";
+constexpr std::string_view hop_domain = "datapump/matrix-fsk/hop-shift/v1";
+constexpr std::string_view narrow_profile_suffix = "/hf128-experimental-v1";
+constexpr double tau = 2.0 * std::numbers::pi_v<double>;
+
+std::complex<float> tone_step(float cycles_per_sample) {
+    const float angle = static_cast<float>(tau) * cycles_per_sample;
+    return {std::cos(angle), std::sin(angle)};
+}
+
+void append_u32(std::vector<std::uint8_t>& bytes, std::uint32_t value) {
+    for (int i = 3; i >= 0; --i) bytes.push_back(static_cast<std::uint8_t>(value >> (i * 8)));
+}
+
+void append_u64(std::vector<std::uint8_t>& bytes, std::uint64_t value) {
+    for (int i = 7; i >= 0; --i) bytes.push_back(static_cast<std::uint8_t>(value >> (i * 8)));
+}
+
+std::vector<std::uint8_t> address_context(const Profile& profile, std::uint64_t ordinal,
+                                         std::string_view domain, std::uint32_t item = 0) {
+    std::vector<std::uint8_t> context;
+    context.reserve(address_version.size() + domain.size() + 24);
+    context.insert(context.end(), address_version.begin(), address_version.end());
+    context.push_back(0);
+    context.insert(context.end(), domain.begin(), domain.end());
+    if (profile.position_pool == PositionPool::hf_guarded_128) {
+        context.insert(context.end(), narrow_profile_suffix.begin(), narrow_profile_suffix.end());
+    }
+    context.push_back(0);
+    append_u64(context, profile.epoch);
+    append_u64(context, ordinal);
+    append_u32(context, static_cast<std::uint32_t>(profile.nominal_shift_hz / 10));
+    append_u32(context, item);
+    return context;
+}
+
+// Counter-mode bytes are addressed independently for each purpose and public
+// coordinate. Refill at exact byte offsets so no schedule domain shares a key.
+class RandomStream {
+public:
+    RandomStream(const Crypto& parent, const Profile& profile, std::uint64_t ordinal,
+                 std::string_view domain, std::uint32_t item = 0)
+        : key_(parent.confidentiality_child(address_context(profile, ordinal, domain, item))),
+          epoch_(profile.epoch) {}
+
+    std::uint8_t byte() {
+        if (buffer_.empty() || cursor_ == buffer_.size()) refill();
+        return buffer_[cursor_++];
+    }
+
+    std::uint32_t u32() {
+        std::uint32_t value = 0;
+        for (int i = 0; i < 4; ++i) value = (value << 8) | byte();
+        return value;
+    }
+
+    std::uint32_t uniform(std::uint32_t bound) {
+        const auto threshold = static_cast<std::uint32_t>(-bound) % bound;
+        while (true) {
+            const auto value = u32();
+            if (value >= threshold) return value % bound;
+        }
+    }
+
+private:
+    void refill() {
+        buffer_ = key_.stream(StreamPurpose::Data, epoch_, offset_, 4096);
+        if (offset_ > std::numeric_limits<std::uint64_t>::max() - buffer_.size()) {
+            throw std::overflow_error("Matrix schedule stream offset overflow");
+        }
+        offset_ += buffer_.size();
+        cursor_ = 0;
+    }
+
+    Crypto key_;
+    std::uint64_t epoch_{};
+    std::uint64_t offset_{};
+    Bytes buffer_;
+    std::size_t cursor_ = 0;
+};
+
+std::uint16_t whiten_word(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
+                          std::uint16_t payload) {
+    auto whitening_key = key.confidentiality_child(address_context(profile, ordinal, whitening_domain));
+    const auto mask = whitening_key.confidentiality_stream(profile.epoch, 0, 2);
+    const auto payload_bytes = static_cast<std::uint16_t>(payload & 0x03ffU);
+    const auto mask_bits = static_cast<std::uint16_t>((mask[0] | (std::uint16_t(mask[1]) << 8)) & 0x03ffU);
+    return static_cast<std::uint16_t>(payload_bytes ^ mask_bits);
+}
+
+void shuffle(std::span<int> values, RandomStream& random) {
+    for (std::size_t remaining = values.size(); remaining > 1; --remaining) {
+        const auto selected = random.uniform(static_cast<std::uint32_t>(remaining));
+        std::swap(values[remaining - 1], values[selected]);
+    }
+}
+
+bool add_independent_row(std::array<std::uint16_t, 10>& basis, std::uint16_t row) {
+    for (int bit = 9; bit >= 0; --bit) {
+        const auto mask = static_cast<std::uint16_t>(1U << bit);
+        if ((row & mask) == 0) continue;
+        if (basis[bit] != 0) {
+            row ^= basis[bit];
+        } else {
+            basis[bit] = row;
+            return true;
+        }
+    }
+    return false;
+}
+
+void validate_message(const Profile& profile, const Schedule& schedule, std::uint16_t payload) {
+    if (payload >= words) throw std::invalid_argument("Matrix payload must fit the configured 10-bit word");
+    if (schedule.tones.size() != profile.tone_count()) throw std::invalid_argument("Matrix schedule does not match its profile");
+    if (schedule.word_mask >= words) throw std::invalid_argument("Matrix schedule has an invalid word mask");
+    const auto position_begin = profile.position_begin();
+    const auto position_end = position_begin + profile.position_count();
+    for (const auto& tone : schedule.tones) {
+        if (tone.phase_quarters >= 4) throw std::invalid_argument("Matrix schedule has an invalid keyed phase");
+        if (tone.symbol >= symbols) throw std::invalid_argument("Matrix schedule has an invalid symbol");
+        if (std::ranges::any_of(tone.position, [&](std::uint16_t position) {
+                return position < position_begin || position >= position_end;
+            })) {
+            throw std::invalid_argument("Matrix schedule contains a tone outside its configured grid");
+        }
+    }
+    const auto expected_hops = profile.hopping ? profile.tone_count() / 2 : 0;
+    if (schedule.hop_shift_bins.size() != expected_hops) {
+        throw std::invalid_argument("Matrix schedule does not match its configured hopping profile");
+    }
+    if (std::ranges::any_of(schedule.hop_shift_bins, [](std::int8_t shift) { return shift < -6 || shift > 6; })) {
+        throw std::invalid_argument("Matrix schedule contains a hop shift outside its configured range");
+    }
+}
+
+void render_iq_tone(std::span<Sample> destination, int bin, std::uint8_t phase_quarters, float amplitude) {
+    const float cycles_per_sample = static_cast<float>(bin) / cell_samples;
+    const auto step = tone_step(cycles_per_sample);
+    const float phase = static_cast<float>(phase_quarters) * static_cast<float>(std::numbers::pi_v<double> / 2.0);
+    Sample value{std::cos(phase), std::sin(phase)};
+    for (std::size_t sample = 0; sample < destination.size(); ++sample) {
+        destination[sample] = value * amplitude;
+        value *= step;
+        if ((sample & 255U) == 255U) {
+            const auto magnitude = std::abs(value);
+            if (magnitude > 0.0f) value /= magnitude;
+        }
+    }
+}
+
+void render_iq_ramp(std::span<Sample> destination, int bin, std::uint8_t phase_quarters,
+                    float amplitude, bool ramp_up) {
+    const float cycles_per_sample = static_cast<float>(bin) / cell_samples;
+    const auto step = tone_step(cycles_per_sample);
+    const float keyed_phase = static_cast<float>(phase_quarters) * static_cast<float>(std::numbers::pi_v<double> / 2.0);
+    const float phase = ramp_up ? keyed_phase - static_cast<float>(tau) * cycles_per_sample * static_cast<float>(hop_ramp_samples) : keyed_phase;
+    Sample value{std::cos(phase), std::sin(phase)};
+    for (std::size_t sample = 0; sample < destination.size(); ++sample) {
+        const double fraction = static_cast<double>(sample) / (destination.size() - 1);
+        const float envelope = static_cast<float>(0.5 - 0.5 * std::cos(std::numbers::pi_v<double> * fraction));
+        destination[sample] = value * (amplitude * (ramp_up ? envelope : 1.0f - envelope));
+        value *= step;
+        if ((sample & 255U) == 255U) {
+            const auto magnitude = std::abs(value);
+            if (magnitude > 0.0f) value /= magnitude;
+        }
+    }
+}
+
+double audio_phase(std::int64_t center_quarter_hz, int baseband_bin, std::uint8_t phase_quarters,
+                   std::int64_t sample_coordinate, std::int64_t tone_start_coordinate) {
+    const auto numerator = center_quarter_hz * sample_coordinate +
+                           static_cast<std::int64_t>(baseband_bin) * 25 * (sample_coordinate - tone_start_coordinate);
+    const auto phase_modulus = static_cast<std::int64_t>(4 * audio_rate);
+    const auto remainder = numerator % phase_modulus;
+    return tau * static_cast<double>(remainder) / phase_modulus +
+           static_cast<double>(phase_quarters) * (std::numbers::pi_v<double> / 2.0);
+}
+
+void render_audio_segment(std::span<float> output, std::size_t request_first,
+                          std::size_t segment_first, std::size_t segment_size,
+                          std::int64_t center_quarter_hz, int baseband_bin,
+                          std::uint8_t phase_quarters, float amplitude,
+                          std::size_t tone_start, bool ramp_up = false, bool ramp_down = false) {
+    const auto overlap_first = std::max(request_first, segment_first);
+    const auto request_end = request_first + output.size();
+    const auto segment_end = segment_first + segment_size;
+    const auto overlap_end = std::min(request_end, segment_end);
+    if (overlap_first >= overlap_end) return;
+
+    const auto local_first = overlap_first - segment_first;
+    const auto overlap_count = overlap_end - overlap_first;
+    const double frequency = static_cast<double>(center_quarter_hz) / 4.0 + baseband_bin * spacing_hz;
+    const double increment = tau * frequency / audio_rate;
+    double phase = audio_phase(center_quarter_hz, baseband_bin, phase_quarters,
+                               static_cast<std::int64_t>(overlap_first), static_cast<std::int64_t>(tone_start));
+    double real = std::cos(phase), imag = std::sin(phase);
+    const double step_real = std::cos(increment), step_imag = std::sin(increment);
+    auto* destination = output.data() + (overlap_first - request_first);
+    for (std::size_t sample = 0; sample < overlap_count; ++sample) {
+        const auto local_sample = local_first + sample;
+        double envelope = 1.0;
+        if (ramp_up) {
+            const double fraction = static_cast<double>(local_sample) / (segment_size - 1);
+            envelope = 0.5 - 0.5 * std::cos(std::numbers::pi_v<double> * fraction);
+        } else if (ramp_down) {
+            const double fraction = static_cast<double>(local_sample) / (segment_size - 1);
+            envelope = 0.5 + 0.5 * std::cos(std::numbers::pi_v<double> * fraction);
+        }
+        destination[sample] = amplitude * static_cast<float>(envelope * real);
+        const double next_real = real * step_real - imag * step_imag;
+        imag = real * step_imag + imag * step_real;
+        real = next_real;
+        if ((local_sample & 255U) == 255U) {
+            const double magnitude = std::hypot(real, imag);
+            if (magnitude > 0.0) { real /= magnitude; imag /= magnitude; }
+        }
+    }
+}
+
+} // namespace
+
+void Profile::validate() const {
+    if (copies == 0 || copies > 64) throw std::invalid_argument("Matrix copies must be from 1 through 64");
+    if (cells_per_tone == 0 || cells_per_tone > 32) throw std::invalid_argument("Matrix tone hold must be from 1 through 32 cells");
+    if (hopping && cells_per_tone != 1) throw std::invalid_argument("The 0.4-second Matrix hop profile requires one-cell tones");
+    if (hopping && position_pool == PositionPool::hf_guarded_128) {
+        throw std::invalid_argument("The guarded 128-position Matrix profile requires FHSS off");
+    }
+    if (position_pool == PositionPool::hf_guarded_128 && copies < 2) {
+        throw std::invalid_argument("The guarded 128-position Matrix profile requires at least two copies per symbol");
+    }
+    if (position_pool != PositionPool::hf_wide_352 && position_pool != PositionPool::hf_guarded_128) {
+        throw std::invalid_argument("Matrix position pool is unsupported");
+    }
+    if (nominal_shift_hz % 10 != 0) throw std::invalid_argument("Matrix nominal shift must be a multiple of 10 Hz");
+    const double shifted_center = static_cast<double>(grid_center_hz) + static_cast<double>(nominal_shift_hz);
+    const auto first = first_bin + static_cast<int>(position_begin());
+    const auto last = first + static_cast<int>(position_count()) - 1;
+    const double low = shifted_center + first * spacing_hz;
+    const double high = shifted_center + last * spacing_hz;
+    const double hop_extent = hopping ? 6.0 * spacing_hz : 0.0;
+    if (low - hop_extent <= 0.0 || high + hop_extent >= static_cast<double>(audio_rate) / 2.0) {
+        throw std::invalid_argument("Matrix FSK allocation exceeds the non-aliased audio band");
+    }
+    if (block_samples() > std::size_t(symbols) * 64 * cell_samples * 32) {
+        throw std::invalid_argument("Matrix block exceeds the configured waveform bound");
+    }
+}
+
+Schedule make_schedule(const Profile& profile, const Crypto& key, std::uint64_t ordinal) {
+    profile.validate();
+    Schedule schedule;
+    schedule.ordinal = ordinal;
+    schedule.word_mask = whiten_word(profile, key, ordinal, 0);
+    const auto active_tones = profile.tone_count();
+    schedule.tones.resize(active_tones);
+    if (profile.hopping) schedule.hop_shift_bins.resize(active_tones / 2);
+
+    std::array<std::array<std::uint16_t, 8>, symbols> equations{};
+    std::array<std::uint8_t, symbols> symbol_masks{};
+    RandomStream matrices(key, profile, ordinal, matrix_domain);
+    RandomStream masks(key, profile, ordinal, mask_domain);
+    for (std::size_t symbol = 0; symbol < symbols; ++symbol) {
+        std::array<std::uint16_t, 10> basis{};
+        for (auto& row : equations[symbol]) {
+            if (profile.position_pool == PositionPool::hf_guarded_128) {
+                do {
+                    row = static_cast<std::uint16_t>(matrices.u32() & 0x03ffU);
+                } while (!add_independent_row(basis, row));
+            } else {
+                row = static_cast<std::uint16_t>(matrices.u32() & 0x03ffU);
+            }
+        }
+        symbol_masks[symbol] = masks.byte();
+    }
+
+    std::array<std::array<std::uint8_t, words>, symbols> labels{};
+    for (std::size_t symbol = 0; symbol < symbols; ++symbol) {
+        for (std::uint16_t word = 0; word < words; ++word) {
+            std::uint8_t label = symbol_masks[symbol];
+            for (std::size_t bit = 0; bit < 8; ++bit) {
+                label ^= static_cast<std::uint8_t>((std::popcount(static_cast<unsigned>(equations[symbol][bit] & word)) & 1U) << bit);
+            }
+            labels[symbol][word] = label;
+        }
+    }
+
+    std::vector<int> order(active_tones);
+    RandomStream ordering(key, profile, ordinal, order_domain);
+    if (profile.hopping) {
+        for (unsigned copy = 0; copy < profile.copies; ++copy) {
+            std::array<int, symbols> round{};
+            for (std::size_t symbol = 0; symbol < symbols; ++symbol) round[symbol] = static_cast<int>(symbol);
+            shuffle(round, ordering);
+            std::copy(round.begin(), round.end(), order.begin() + static_cast<std::ptrdiff_t>(copy * symbols));
+        }
+        for (std::size_t hop = 0; hop < schedule.hop_shift_bins.size(); ++hop) {
+            RandomStream shift(key, profile, ordinal, hop_domain, static_cast<std::uint32_t>(hop));
+            schedule.hop_shift_bins[hop] = static_cast<std::int8_t>(static_cast<int>(shift.uniform(13)) - 6);
+        }
+    } else {
+        for (std::size_t i = 0; i < active_tones; ++i) order[i] = static_cast<int>(i % symbols);
+        shuffle(order, ordering);
+    }
+
+    for (std::size_t tone_index = 0; tone_index < active_tones; ++tone_index) {
+        auto& tone = schedule.tones[tone_index];
+        const auto symbol = static_cast<std::size_t>(order[tone_index]);
+        tone.symbol = static_cast<std::uint8_t>(symbol);
+        RandomStream phase(key, profile, ordinal, phase_domain, static_cast<std::uint32_t>(tone_index));
+        tone.phase_quarters = static_cast<std::uint8_t>(phase.byte() & 3U);
+
+        std::array<std::uint16_t, grid_positions> position_map{};
+        const std::size_t map_size = profile.hopping ? 340 : profile.position_count();
+        const std::size_t map_begin = profile.hopping ? 6 : profile.position_begin();
+        for (std::size_t i = 0; i < map_size; ++i) {
+            position_map[i] = static_cast<std::uint16_t>(i + map_begin);
+        }
+        RandomStream placement(key, profile, ordinal, placement_domain, static_cast<std::uint32_t>(tone_index));
+        // Fisher-Yates directly over the uint16 map, retaining unbiased selection.
+        for (std::size_t remaining = map_size; remaining > 1; --remaining) {
+            const auto selected = placement.uniform(static_cast<std::uint32_t>(remaining));
+            std::swap(position_map[remaining - 1], position_map[selected]);
+        }
+
+        const int hop_shift = profile.hopping ? schedule.hop_shift_bins[tone_index / 2] : 0;
+        for (std::uint16_t word = 0; word < words; ++word) {
+            const auto map_index = labels[symbol][word] % map_size;
+            tone.position[word] = static_cast<std::uint16_t>(position_map[map_index] + hop_shift);
+        }
+    }
+    return schedule;
+}
+
+void modulate_into(const Profile& profile, const Schedule& schedule, std::uint16_t payload,
+                   std::span<Sample> output, float amplitude) {
+    profile.validate();
+    validate_message(profile, schedule, payload);
+    if (!std::isfinite(amplitude) || amplitude < 0.0f || amplitude > 1.0f) throw std::invalid_argument("Matrix amplitude must be finite and between zero and one");
+    if (output.size() != profile.block_samples())
+        throw std::invalid_argument("Matrix output span must match the configured DATA block");
+    const auto word = static_cast<std::uint16_t>((payload & 0x03ffU) ^ schedule.word_mask);
+    const auto tone_samples = profile.tone_samples();
+    if (profile.hopping) {
+        std::fill(output.begin(), output.end(), Sample{});
+        for (std::size_t hop = 0; hop < schedule.hop_shift_bins.size(); ++hop) {
+            const auto first_tone = hop * 2;
+            const auto first_tone_bin = static_cast<int>(schedule.tones[first_tone].position[word]) + first_bin;
+            const auto second_tone_bin = static_cast<int>(schedule.tones[first_tone + 1].position[word]) + first_bin;
+            const auto hop_offset = hop * hop_samples;
+            render_iq_ramp(output.subspan(hop_offset + hop_quiet_samples, hop_ramp_samples), first_tone_bin,
+                           schedule.tones[first_tone].phase_quarters, amplitude, true);
+            for (std::size_t in_hop = 0; in_hop < 2; ++in_hop) {
+                const auto tone_index = first_tone + in_hop;
+                const auto offset = profile.tone_offset(tone_index);
+                const auto bin = static_cast<int>(schedule.tones[tone_index].position[word]) + first_bin;
+                render_iq_tone(output.subspan(offset, tone_samples), bin,
+                               schedule.tones[tone_index].phase_quarters, amplitude);
+            }
+            const auto ramp_offset = hop_offset + hop_quiet_samples + hop_ramp_samples + 2 * cell_samples;
+            render_iq_ramp(output.subspan(ramp_offset, hop_ramp_samples), second_tone_bin,
+                           schedule.tones[first_tone + 1].phase_quarters, amplitude, false);
+        }
+        return;
+    }
+    for (std::size_t tone_index = 0; tone_index < schedule.tones.size(); ++tone_index) {
+        const auto& tone = schedule.tones[tone_index];
+        const auto bin = static_cast<int>(tone.position[word]) + first_bin;
+        render_iq_tone(output.subspan(tone_index * tone_samples, tone_samples), bin, tone.phase_quarters, amplitude);
+    }
+}
+
+std::vector<Sample> modulate(const Profile& profile, const Schedule& schedule,
+                             std::uint16_t payload, float amplitude) {
+    profile.validate();
+    std::vector<Sample> output(profile.block_samples());
+    modulate_into(profile, schedule, payload, output, amplitude);
+    return output;
+}
+
+AudioWaveform::AudioWaveform(const Profile& profile, const Schedule& schedule,
+                             std::uint16_t payload, float amplitude)
+    : profile_(profile), amplitude_(amplitude) {
+    profile_.validate();
+    validate_message(profile_, schedule, payload);
+    if (!std::isfinite(amplitude_) || amplitude_ < 0.0f || amplitude_ > 1.0f) {
+        throw std::invalid_argument("Matrix amplitude must be finite and between zero and one");
+    }
+    const auto word = static_cast<std::uint16_t>((payload & 0x03ffU) ^ schedule.word_mask);
+    tones_.reserve(schedule.tones.size());
+    for (const auto& tone : schedule.tones) {
+        tones_.push_back({tone.position[word], tone.phase_quarters});
+    }
+    sample_count_ = profile_.block_samples() * (audio_rate / sample_rate);
+}
+
+std::size_t AudioWaveform::render(std::span<float> output, std::size_t first_frame) const {
+    if (output.empty() || first_frame >= sample_count_) return 0;
+    const auto count = std::min(output.size(), sample_count_ - first_frame);
+    auto destination = output.first(count);
+    const auto last_frame = first_frame + count - 1;
+
+    const auto center_quarter_hz = (static_cast<std::int64_t>(grid_center_hz) + profile_.nominal_shift_hz) * 4;
+    const auto samples_per_iq_sample = audio_rate / sample_rate;
+    const auto tone_audio_samples = profile_.tone_samples() * samples_per_iq_sample;
+    if (!profile_.hopping) {
+        const auto last_tone = last_frame / tone_audio_samples;
+        for (auto tone_index = first_frame / tone_audio_samples; tone_index <= last_tone; ++tone_index) {
+            const auto& tone = tones_[tone_index];
+            const auto tone_start = profile_.tone_offset(tone_index) * samples_per_iq_sample;
+            const auto bin = static_cast<int>(tone.position) + first_bin;
+            render_audio_segment(destination, first_frame, tone_start, tone_audio_samples,
+                                 center_quarter_hz, bin, tone.phase_quarters, amplitude_, tone_start);
+        }
+        return count;
+    }
+
+    std::fill(destination.begin(), destination.end(), 0.0f);
+    const auto audio_hop_samples = std::size_t(hop_samples) * samples_per_iq_sample;
+    const auto audio_ramp_samples = std::size_t(hop_ramp_samples) * samples_per_iq_sample;
+    const auto audio_flat_samples = std::size_t(cell_samples) * samples_per_iq_sample;
+    const auto last_hop = last_frame / audio_hop_samples;
+    for (auto hop = first_frame / audio_hop_samples; hop <= last_hop; ++hop) {
+        const auto first_tone = hop * 2;
+        const auto hop_start = hop * audio_hop_samples;
+        const auto& first = tones_[first_tone];
+        const auto& second = tones_[first_tone + 1];
+        const int first_tone_bin = static_cast<int>(first.position) + first_bin;
+        const int second_tone_bin = static_cast<int>(second.position) + first_bin;
+        const auto first_start = profile_.tone_offset(first_tone) * samples_per_iq_sample;
+        const auto second_start = profile_.tone_offset(first_tone + 1) * samples_per_iq_sample;
+        const auto ramp_up_start = hop_start + hop_quiet_samples * samples_per_iq_sample;
+        const auto ramp_down_start = hop_start + (hop_quiet_samples + hop_ramp_samples + 2 * cell_samples) *
+                                     samples_per_iq_sample;
+        render_audio_segment(destination, first_frame, ramp_up_start, audio_ramp_samples,
+                             center_quarter_hz, first_tone_bin, first.phase_quarters, amplitude_, first_start, true, false);
+        render_audio_segment(destination, first_frame, first_start, audio_flat_samples,
+                             center_quarter_hz, first_tone_bin, first.phase_quarters, amplitude_, first_start);
+        render_audio_segment(destination, first_frame, second_start, audio_flat_samples,
+                             center_quarter_hz, second_tone_bin, second.phase_quarters, amplitude_, second_start);
+        render_audio_segment(destination, first_frame, ramp_down_start, audio_ramp_samples,
+                             center_quarter_hz, second_tone_bin, second.phase_quarters, amplitude_, second_start, false, true);
+    }
+    return count;
+}
+
+std::vector<float> modulate_audio(const Profile& profile, const Schedule& schedule,
+                                 std::uint16_t payload, float amplitude) {
+    AudioWaveform waveform(profile, schedule, payload, amplitude);
+    std::vector<float> output(waveform.size_samples());
+    waveform.render(output, 0);
+    return output;
+}
+
+} // namespace datapump::matrix

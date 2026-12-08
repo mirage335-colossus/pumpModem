@@ -13,7 +13,11 @@ citations, conclusions and significant
 [theoretical calculations](development.md#theoretical-calculations); remove it
 only at the user's explicit request.
 
-## Matrix Modem research
+## Matrix Modem
+
+The [Matrix Modem guide](matrix-modem.md) describes the experimental native
+HF profile, GUI and simulator, and distinguishes implemented behavior from
+open qualification.
 
 The [Matrix FSK specification](../_appraisal/matrixModem-FSK.md) is the current
 design contract where later decisions refine the original brief. It distinguishes

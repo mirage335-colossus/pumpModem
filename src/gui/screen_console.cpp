@@ -1,6 +1,7 @@
 #include "ui_contract.hpp"
 #include "fast/screen.hpp"
 #include "legacy/screen.hpp"
+#include "matrix/screen.hpp"
 namespace datapump::gui::ui {
 namespace {
 Control placed(Control control, Slot slot, Menu menu=Menu::none) {
@@ -234,7 +235,11 @@ const std::vector<PageDefinition>& pages() {
         {Page::flow,"flow","Modem flow",true,114,true},
         {Page::transmission,"transmission","Transmission layout",true,204,true},
         {Page::fast_modem,"fast-modem","Modem details",false,142,true},
-        {Page::fast_simulation,"fast-simulation","Sim / live",false,108,true}
+        {Page::fast_simulation,"fast-simulation","Sim / live",false,108,true},
+        {Page::matrix_setup,"matrix-setup","Matrix Modem",false,138},
+        {Page::matrix_simulation,"matrix-simulation","Matrix Simulation",false,152},
+        {Page::matrix_processing,"matrix-processing","Matrix Processing",false,150},
+        {Page::matrix_transmission,"matrix-transmission","Matrix Transmission",false,138}
     };
     return definitions;
 }
@@ -377,6 +382,7 @@ const std::vector<Control>& console_screen() {
       };
       const auto& fast=fast_ui::screen();result.insert(result.end(),fast.begin(),fast.end());
       const auto& legacy=legacy_ui::screen();result.insert(result.end(),legacy.begin(),legacy.end());
+      const auto& matrix=matrix_ui::screen();result.insert(result.end(),matrix.begin(),matrix.end());
       return result;
     }();
     return controls;

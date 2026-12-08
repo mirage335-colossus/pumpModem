@@ -12,12 +12,13 @@ if(NOT TARGET datapump_gui_application)
     src/gui/fast/controller.cpp src/gui/fast/screen.cpp src/gui/fast/plots.cpp
     src/gui/fast/clock_control.cpp src/gui/fast/clock_command.cpp
     src/gui/legacy/controller.cpp src/gui/legacy/screen.cpp src/gui/legacy/plots.cpp
+    src/gui/matrix/controller.cpp src/gui/matrix/screen.cpp src/gui/matrix/waterfall.cpp
     src/gui/inspection_model.cpp src/gui/link_planner_model.cpp src/gui/link_planner_sample.cpp src/gui/link_planner_page.cpp)
   add_dependencies(datapump_gui_application datapump_gui_boundary)
   target_include_directories(datapump_gui_application PUBLIC src/gui)
   # Static-library link dependencies still reach the executable, but modem
   # headers and other domain compile requirements stop at this implementation.
-  target_link_libraries(datapump_gui_application PRIVATE datapump datapump_fast datapump_legacy datapump_robust_session ${CMAKE_DL_LIBS})
+  target_link_libraries(datapump_gui_application PRIVATE datapump datapump_fast datapump_legacy datapump_matrix datapump_robust_session ${CMAKE_DL_LIBS})
   if(DATAPUMP_SANITIZERS AND NOT MSVC)
     # Keep native adapters instrumented without exporting domain include paths.
     target_compile_options(datapump_gui_application INTERFACE

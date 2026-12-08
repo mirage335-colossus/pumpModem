@@ -1,0 +1,221 @@
+#include "datapump/matrix/session.hpp"
+#include "datapump/crypto.hpp"
+#include "datapump/execution.hpp"
+
+#include "channel_random_process.hpp"
+#include "channel_spread.hpp"
+#include "matrix/cover.hpp"
+#include "matrix/fractional.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <numbers>
+#include <random>
+#include <stdexcept>
+
+namespace datapump::matrix {
+namespace {
+
+constexpr std::size_t input_chunk = 4096;
+constexpr double tau = 2 * std::numbers::pi;
+
+Crypto wrong_key_fixture() {
+    std::array<std::uint8_t, 64> serpent{}, aes{};
+    serpent.fill(0x5a);
+    aes.fill(0x93);
+    return Crypto::from_independent_roots(serpent, aes);
+}
+
+struct RenderedSource {
+    std::vector<Sample> samples;
+    std::size_t horizon = 0; // Includes logical DATA quiet slots, not stored zeros.
+};
+
+void add_cover(std::vector<Sample>& source, std::size_t data_start, std::size_t active_samples,
+               const Profile& profile, const Simulation& settings) {
+    detail::cover::add(std::span(source).subspan(data_start, active_samples), profile,
+                       settings.cover_power_ratio, settings.cover_fixture_seed);
+}
+
+RenderedSource render_source(const Profile& profile, const Crypto& key,
+                             std::uint64_t first_ordinal,
+                             std::span<const std::uint16_t> payloads,
+                             const Simulation& settings, std::stop_token stop) {
+    RenderedSource rendered;
+    auto& source = rendered.samples;
+    const auto block = profile.block_samples();
+    constexpr std::size_t maximum_source_bytes = 512ULL * 1024 * 1024;
+    const auto maximum_samples = maximum_source_bytes / sizeof(Sample);
+    if (block > std::numeric_limits<std::size_t>::max() / 2 ||
+        payloads.size() > std::numeric_limits<std::size_t>::max() / block)
+        throw std::length_error("Matrix simulation source horizon overflows");
+    std::size_t lead = 0, tail = 0;
+    if (settings.helper) {
+        settings.helper->validate();
+        if (profile.position_pool != PositionPool::hf_guarded_128 ||
+            profile.nominal_shift_hz != 0 || profile.hopping)
+            throw std::invalid_argument("Experimental Helper requires the unshifted, non-hopping guarded pool");
+        lead = settings.helper->lead_samples();
+        tail = settings.helper->tail_samples();
+    }
+    const auto data_samples = payloads.size() * block;
+    if (data_samples > std::numeric_limits<std::size_t>::max() - lead)
+        throw std::length_error("Matrix simulation source horizon overflows");
+    const auto trailing = std::max(2 * block, tail);
+    const auto data_start = lead;
+    const auto data_end = data_start + data_samples;
+    if (trailing > std::numeric_limits<std::size_t>::max() - data_end)
+        throw std::length_error("Matrix simulation source horizon overflows");
+    const auto physical_end = data_end + tail;
+    constexpr auto sinc_padding = detail::fractional_support_samples;
+    if (physical_end > maximum_samples || sinc_padding > maximum_samples - physical_end)
+        throw std::length_error("Matrix simulation source samples exceed their 512 MiB bound");
+    source.reserve(physical_end + sinc_padding);
+    source.resize(data_start);
+    for (std::size_t message = 0; message < payloads.size(); ++message) {
+        if (stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");
+        execution::checkpoint();
+        const auto ordinal = first_ordinal + message;
+        const auto schedule = make_schedule(profile, key, ordinal);
+        const auto first = source.size();
+        source.resize(first + block);
+        modulate_into(profile, schedule, payloads[message], std::span(source).subspan(first, block));
+    }
+    if (stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");
+    add_cover(source, data_start, data_samples, profile, settings);
+    source.resize(physical_end);
+    if (settings.helper)
+        mix_helper(source, profile, data_start, data_end, *settings.helper, stop);
+    source.resize(physical_end + sinc_padding);
+    rendered.horizon = data_end + trailing;
+    return rendered;
+}
+
+} // namespace
+
+Processing simulate(const Profile& profile, const Crypto& key, const Search& requested,
+                    std::span<const std::uint16_t> payloads, const Simulation& settings,
+                    const Update& update, std::stop_token stop) {
+    profile.validate();
+    requested.validate();
+    if (payloads.empty()) throw std::invalid_argument("Matrix simulation requires at least one word");
+    if (settings.channel != Channel::flat && settings.channel != Channel::two_ray &&
+        settings.channel != Channel::diffuse)
+        throw std::invalid_argument("Unknown Matrix simulation channel");
+    if (!std::isfinite(settings.block_en0_db) || settings.block_en0_db < -40 || settings.block_en0_db > 100 ||
+        !std::isfinite(settings.carrier_hz) || std::abs(settings.carrier_hz) > requested.carrier_radius_hz ||
+        !std::isfinite(settings.drift_hz_per_second) || !std::isfinite(settings.clock_ppm) ||
+        std::abs(settings.clock_ppm) > 1000 || !std::isfinite(settings.arrival_seconds) ||
+        settings.arrival_seconds < 0 || settings.arrival_seconds > 20 ||
+        !std::isfinite(settings.delay_ms) || settings.delay_ms < 0 || settings.delay_ms > 500 ||
+        !std::isfinite(settings.spread_hz) || settings.spread_hz < 0 || settings.spread_hz > 100)
+        throw std::invalid_argument("Invalid Matrix simulation channel settings");
+    if (!std::isfinite(settings.cover_power_ratio) || settings.cover_power_ratio < 0 || settings.cover_power_ratio > 16)
+        throw std::invalid_argument("Matrix cover power ratio must be finite and between 0 and 16");
+    if (settings.channel == Channel::flat && (settings.delay_ms != 0 || settings.spread_hz != 0))
+        throw std::invalid_argument("Flat Matrix simulation cannot add delay or Doppler spread");
+    if (!update) throw std::invalid_argument("Matrix simulation needs a result observer");
+    if (requested.configured_start &&
+        (settings.arrival_seconds != 0 || settings.carrier_hz != 0 ||
+         settings.drift_hz_per_second != 0 || settings.clock_ppm != 0 ||
+         (settings.helper && settings.helper->lead_seconds != 0)))
+        throw std::invalid_argument("Configured-start Matrix comparison requires aligned channel settings");
+    if (payloads.size() > 64)
+        throw std::invalid_argument("Matrix simulation supports up to 64 consecutive DATA words per episode");
+    if (settings.source_ordinal_offset >= requested.ordinal_count)
+        throw std::invalid_argument("Matrix source opening ordinal must be inside the configured acquisition menu");
+    if (requested.configured_start && settings.source_ordinal_offset != 0)
+        throw std::invalid_argument("Configured-start Matrix comparison requires the selected ordinal");
+    const auto remaining_ordinals = std::numeric_limits<std::uint64_t>::max() - requested.first_ordinal;
+    if (settings.source_ordinal_offset > remaining_ordinals ||
+        payloads.size() + 2 > remaining_ordinals - settings.source_ordinal_offset)
+        throw std::invalid_argument("Matrix simulation source ordinal range overflows");
+
+    const auto source_ordinal = requested.first_ordinal + settings.source_ordinal_offset;
+    std::optional<Crypto> wrong_sender;
+    if (settings.wrong_key_control) wrong_sender.emplace(wrong_key_fixture());
+    const auto& tx_key = wrong_sender ? *wrong_sender : key;
+    auto source = render_source(profile, tx_key, source_ordinal, payloads, settings, stop);
+    const auto delay_samples = settings.delay_ms * sample_rate / 1000.0;
+    const double clock_scale = 1.0 + settings.clock_ppm * 1e-6;
+    // Cover the final aperture, tracking/acquisition steps, delayed echo and
+    // finite sinc support. This guard grows with held tones.
+    const auto clock_margin_ppm = std::abs(settings.clock_ppm) + requested.clock_trial_ppm;
+    const auto clock_margin = static_cast<std::size_t>(
+        std::ceil(4 * profile.block_samples() * clock_margin_ppm * 1.001e-6));
+    const auto tail_samples = profile.tone_samples() + 4 * 64 + clock_margin +
+        static_cast<std::size_t>(std::ceil(delay_samples)) + 2 * detail::fractional_support_samples;
+    const double output_samples = std::ceil(
+        settings.arrival_seconds * sample_rate +
+        (source.horizon + tail_samples) / clock_scale);
+    if (!std::isfinite(output_samples) || output_samples > std::numeric_limits<std::size_t>::max())
+        throw std::length_error("Matrix simulation exceeds sample index range");
+    const auto output_count = static_cast<std::size_t>(output_samples);
+
+    auto search = requested;
+    Receiver receiver(profile, key, search);
+    std::optional<channel_model::detail::FixedGaussianRay> direct, delayed;
+    std::optional<modem::detail::SpreadRay> two_ray;
+    if (settings.channel == Channel::diffuse && settings.spread_hz > 0) {
+        direct.emplace(settings.spread_hz, settings.seed ^ 0x4d41545249584431ULL);
+        delayed.emplace(settings.spread_hz, settings.seed ^ 0x4d41545249584432ULL);
+    } else if (settings.channel == Channel::two_ray) {
+        two_ray.emplace(sample_rate, settings.spread_hz, settings.seed ^ 0x4d41545249585452ULL);
+    }
+
+    std::mt19937_64 random(settings.seed);
+    std::complex<double> static_direct{}, static_delayed{};
+    if (settings.channel == Channel::diffuse && settings.spread_hz == 0) {
+        std::normal_distribution<double> ray(0, .7071067811865475244);
+        static_direct = {ray(random), ray(random)};
+        static_delayed = {ray(random), ray(random)};
+    }
+    const auto noise_variance = static_cast<double>(profile.block_samples()) /
+                                std::pow(10.0, settings.block_en0_db / 10.0);
+    std::normal_distribution<double> channel_noise(0.0, std::sqrt(noise_variance / 2.0));
+    const double arrival = settings.arrival_seconds * sample_rate;
+    double phase = 0;
+    double previous_frequency = 0;
+    for (std::size_t offset = 0; offset < output_count; offset += input_chunk) {
+        if (stop.stop_requested()) break;
+        const auto count = std::min(input_chunk, output_count - offset);
+        std::vector<Sample> chunk(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto absolute = offset + i;
+            const double tx_index = (static_cast<double>(absolute) * clock_scale) - arrival;
+            const double tx_seconds = tx_index / sample_rate;
+            auto value = detail::sample_bandlimited(source.samples, tx_index);
+            if (tx_index >= 0 &&
+                tx_index < source.horizon + delay_samples + detail::fractional_support_samples) {
+                if (direct && delayed) {
+                    const auto d = direct->value(tx_seconds);
+                    const auto r = delayed->value(tx_seconds);
+                    const auto echo = detail::sample_bandlimited(source.samples, tx_index - delay_samples);
+                    value = (value * d + echo * r) * .7071067811865475244;
+                } else if (settings.channel == Channel::diffuse) {
+                    const auto echo = detail::sample_bandlimited(source.samples, tx_index - delay_samples);
+                    value = (value * static_direct + echo * static_delayed) * .7071067811865475244;
+                } else if (two_ray) {
+                    const auto delayed_sample = detail::sample_bandlimited(source.samples, tx_index - delay_samples);
+                    value = two_ray->process(value, delayed_sample);
+                }
+                const double frequency = settings.carrier_hz + settings.drift_hz_per_second * tx_seconds;
+                phase += tau * (previous_frequency + frequency) * .5 / sample_rate;
+                previous_frequency = frequency;
+                value *= std::polar(1.0, phase);
+            }
+            value += std::complex<double>{channel_noise(random), channel_noise(random)};
+            chunk[i] = {static_cast<float>(value.real()), static_cast<float>(value.imag())};
+        }
+        auto receipts = receiver.push(chunk, stop);
+        if (!receipts.empty()) update({std::move(receipts), receiver.processing()});
+    }
+    if (stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");
+    auto result = receiver.processing();
+    update({{}, result});
+    return result;
+}
+
+} // namespace datapump::matrix

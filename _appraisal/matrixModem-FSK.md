@@ -4,6 +4,8 @@ Current draft design contract for a standalone modem, reconciled through Novembe
 
 The native ten-bit HF experiments include configured-calendar comparisons and a bounded receiver that acquires DATA timing and ordinal from noisy IQ with Helper off or on. Hopping is off in these experiments. Wire interoperability, field sensitivity and sustained service for the full search remain open. [Native reference](algorithms-matrixModem/block-reception/README.md#implementation-status) · [Blind acquisition and current limits](algorithms-matrixModem/detector-ui/README.md#blind-fsk-acquisition) · [Research and measured limits](../_ref/algorithms-matrixModem/fsk-reconciliation.md)
 
+The Data Pump GUI also has an [experimental native Matrix Modem profile](../docs/matrix-modem.md). Its supported waveform, receiver paths and open qualification are described in that guide. The wider requirements below remain the design contract.
+
 ## Operating priorities and weak links
 
 **Prioritize successful communication at low DATA power and the complete receiver's computational ceiling.** The intended HF envelope includes 2–100 mW through 150 dB or greater net path loss, with delay and Doppler spread. Include 2 mW through 180 dB as a theoretical design case. Hours, a day or multiple days of transmission are acceptable where the channel and available energy require them. Support sustained high mean loss without assuming that a briefly stronger path will make reception possible. Other paths with limited transmit power and significant spread should be addressable through waveform, search and channel configuration.

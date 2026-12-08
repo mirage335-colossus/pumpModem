@@ -8,7 +8,7 @@
 #include <vector>
 
 namespace datapump::gui::ui {
-enum class Page { console, compression, flow, transmission, planner, fast_modem, fast_simulation, fhss, robust_setup, count };
+enum class Page { console, compression, flow, transmission, planner, fast_modem, fast_simulation, matrix_setup, matrix_simulation, matrix_processing, matrix_transmission, fhss, robust_setup, count };
 enum class Field {
     callsign, grid, repeatable, helper_power, helper_ratio_limit, helper_callsign, simulation, link_power, link_loss, link_noise,
     simulation_oscillator, simulation_oscillator_detail, rf_oscillator, rf_shift, spread_preset, selective_perturbation, search_margin, oscillator_reference, oscillator_sideband,
@@ -28,6 +28,20 @@ enum class Field {
     fast_sim_baseband_oscillator, fast_sim_shift_oscillator,
     fast_sim_spread, fast_sim_selective, fast_sim_margin, fast_sim_shift_hz, fast_sim_status, fast_suite_status, fast_suite_noise, fast_suite_log,
     legacy_profile, legacy_carrier, legacy_squelch, legacy_transcript, legacy_text, legacy_status, legacy_device, legacy_volume, legacy_exclusive, legacy_mono,
+    matrix_source, matrix_profile, matrix_compute, matrix_channel, matrix_device, matrix_shift, matrix_copies, matrix_hold,
+    matrix_payload, matrix_key, matrix_epoch, matrix_ordinal, matrix_words, matrix_arrival, matrix_carrier, matrix_drift, matrix_spread,
+    matrix_start_mode, matrix_en0, matrix_delay, matrix_clock, matrix_seed,
+    matrix_hopping, matrix_search_kind, matrix_carrier_radius, matrix_start_window,
+    matrix_clock_trial, matrix_drift_trial, matrix_covariance_mode, matrix_covariance_width, matrix_covariance_delay,
+    matrix_cover_ratio, matrix_energy_aperture,
+    matrix_position_pool,
+    matrix_radio_mode, matrix_radio_fsk, matrix_radio_fsk_unit, matrix_radio_cover, matrix_radio_cover_unit,
+    matrix_radio_reference, matrix_radio_reference_unit, matrix_radio_readout,
+    matrix_helper_tx, matrix_helper_lead, matrix_helper_tail, matrix_helper_high_db,
+    matrix_helper_aux_mode, matrix_helper_aux_db, matrix_helper_live_assist, matrix_helper_sim_assist,
+    matrix_helper_live_tx, matrix_helper_stray_limit,
+    matrix_start, matrix_cancel, matrix_playback, matrix_view, matrix_track, matrix_phase, matrix_history,
+    matrix_status, matrix_results, matrix_processing,
     search_arithmetic, doppler, fhss_list, fhss_list_status, receiver_strategy, receiver_cpu_budget,
     symbol_burst, symbol_burst_random, calendar_epoch, calendar_ordinal, live_noise_dbfs_hz,
     wrong_key_admission, minimum_carrier_spacing, data_cadence, calendar_timing, audio_sample_rate, count
@@ -46,7 +60,7 @@ enum class Command {
     planner_power_2mw, planner_power_1mw, planner_power_30uw, planner_power_1uw,
     fast_open_key, fast_generate_key, fast_choose_file, fast_transmit, fast_listen, fast_cancel, fast_transmit_noise, fast_save, fast_use_text, fast_clear_received, fast_copy_signal, fast_paste_signal, fast_toggle_qr_expanded,
     fast_suite_spreads, fast_suite_expected, fast_suite_channels, fast_source_action,
-    legacy_transmit,
+    legacy_transmit, matrix_start, matrix_cancel, matrix_transmit, matrix_preview, matrix_play, matrix_pause, matrix_replay, matrix_follow, matrix_previous, matrix_next,
     fhss_apply,
     toggle_waterfall_expanded, toggle_helper_waterfall_expanded, load_amateur, replay_simulation,
     new_calendar_anchor, recalibrate_live_noise, planner_sample
@@ -54,10 +68,10 @@ enum class Command {
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,
     pattern_evidence, payload_alphabet, reference_alphabet, fast_waveform, fast_waterfall, fast_constellation, fast_qr,
-    legacy_waterfall, waterfall_detail, waterfall_helper_detail,
+    legacy_waterfall, matrix_scope, matrix_search_observation, matrix_waterfall, matrix_tx_preview, waterfall_detail, waterfall_helper_detail,
     cpu_utilization, ram_usage, gpu_utilization, vram_usage
 };
-enum class ScreenScope { regular, fast, legacy, shared };
+enum class ScreenScope { regular, fast, matrix, legacy, shared };
 enum class Kind { label, action, toggle, choice, text, list, bitmap };
 // Device-independent semantics, separate from placement and binding identity.
 // Renderers may offer subsets without recognizing application fields or labels.
@@ -148,6 +162,7 @@ struct Control {
 };
 inline bool panel_frame(const Control& c) {return c.panel!=Slot::none&&c.panel==c.slot;}
 const std::vector<Control>& console_screen();
+const std::vector<Control>& matrix_screen();
 struct PageDefinition {
     Page id;
     const char* name;

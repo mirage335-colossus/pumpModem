@@ -1,0 +1,44 @@
+#pragma once
+
+#include "../ui_contract.hpp"
+#include "datapump/matrix/receiver.hpp"
+#include "../bitmap.hpp"
+#include "datapump/audio.hpp"
+#include "datapump/crypto.hpp"
+
+#include <functional>
+#include <memory>
+
+namespace datapump::gui::matrix_ui {
+class Controller {
+public:
+    Controller(std::function<bool()> acquire_audio,
+               std::function<std::optional<datapump::Crypto>()> selected_key = {},
+               bool simulation_only = false);
+    ~Controller();
+    void selected(bool);
+    ui::SimulationStartup simulation_startup() const;
+    void set_devices(const std::vector<audio::Device>&);
+    void poll();
+    void close();
+    bool ready_to_close() const;
+    bool active() const;
+    void edit(ui::Field, std::string);
+    void select(ui::Field, std::string);
+    void toggle(ui::Field, bool);
+    void activate(ui::Command);
+    bool enabled(ui::Command) const;
+    std::string command_label(ui::Command) const;
+    const ui::FieldState& field(ui::Field) const;
+    void report_error(std::string);
+    std::uint64_t revision() const;
+    BitmapSource bitmap(ui::Bitmap) const;
+    std::uint64_t bitmap_revision(ui::Bitmap) const;
+    std::string bitmap_caption(ui::Bitmap, unsigned width = 640) const;
+    std::string bitmap_title(ui::Bitmap) const;
+    const datapump::matrix::Processing& processing() const;
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+}

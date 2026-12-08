@@ -1,0 +1,512 @@
+#include "datapump/matrix/session.hpp"
+
+#include "matrix/cover.hpp"
+#include "datapump/audio.hpp"
+#include "datapump/execution.hpp"
+#include "datapump/helper_carrier.hpp"
+#include "datapump/matrix/helper.hpp"
+#include "datapump/resampler.hpp"
+#include "datapump/types.hpp"
+#include "search_fft.hpp"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <bit>
+#include <cmath>
+#include <complex>
+#include <deque>
+#include <exception>
+#include <limits>
+#include <mutex>
+#include <numbers>
+#include <optional>
+#include <utility>
+#include <vector>
+
+namespace datapump::matrix {
+namespace {
+constexpr std::size_t queue_limit = 48;
+constexpr std::uint32_t audio_sample_rate = 48000;
+constexpr std::size_t max_packet_samples = audio_sample_rate / 20;
+constexpr std::size_t queue_sample_limit = audio_sample_rate * 12 / 10;
+constexpr double guarded_cover_transition_hz = 50;
+constexpr double helper_output_guard_hz = 250;
+constexpr std::size_t helper_live_sample_limit = std::size_t{1} << 20;
+
+std::pair<double, double> audio_band_edges(const Profile& profile, double extra_hz = 0) {
+    const double base = grid_center_hz + profile.nominal_shift_hz;
+    if (profile.hopping) extra_hz += 6 * spacing_hz;
+    const double low = base + (first_bin + double(profile.position_begin())) * spacing_hz;
+    const double high = low + double(profile.position_count() - 1) * spacing_hz;
+    return {low - extra_hz, high + extra_hz};
+}
+
+std::pair<double, double> transmit_audio_band(const Profile& profile, bool cover, bool with_helper) {
+    auto [low, high] = audio_band_edges(profile);
+    if (cover) {
+        if (profile.position_pool == PositionPool::hf_guarded_128) {
+            low -= guarded_cover_transition_hz;
+            high += guarded_cover_transition_hz;
+        } else {
+            const double base = grid_center_hz + profile.nominal_shift_hz;
+            low = std::min(low, base - 1300);
+            high = std::max(high, base + 1300);
+        }
+    }
+    if (with_helper) {
+        low = std::min(low, helper::low_pilot_frequency_hz - helper_output_guard_hz);
+        high = std::max(high, helper_high_audio_hz + helper_output_guard_hz);
+    }
+    return {low, high};
+}
+
+struct HelperMeasures {
+    double stray_db = 0;
+    double mean_power_ratio = 0;
+};
+
+HelperMeasures measure_helper(std::span<const Sample> waveform, const Profile& profile,
+                              std::size_t data_samples, std::stop_token stop) {
+    namespace fft = modem::detail::search_fft;
+    const auto size = std::bit_ceil(waveform.size());
+    std::vector<std::complex<double>> spectrum(size);
+    double power_sum = 0;
+    for (std::size_t i = 0; i < waveform.size(); ++i) {
+        spectrum[i] = std::complex<double>(waveform[i]);
+        power_sum += std::norm(spectrum[i]);
+    }
+    const fft::DoublePlan plan(size, stop);
+    fft::fft(spectrum, false, plan, stop);
+    const auto [low, high] = audio_band_edges(profile, guarded_cover_transition_hz);
+    const double base = grid_center_hz + profile.nominal_shift_hz;
+    const double bins_per_hz = double(size) / sample_rate;
+    // Include the two partially intersecting edge bins. With no added taper,
+    // this Parseval measurement includes the Helper's actual ramps and full
+    // Auxiliary program. Counting all energy against DATA duration prevents
+    // extending the lead or tail from diluting the modeled interference.
+    const auto first = static_cast<std::ptrdiff_t>(std::floor((low - base) * bins_per_hz));
+    const auto last = static_cast<std::ptrdiff_t>(std::ceil((high - base) * bins_per_hz));
+    double protected_energy = 0;
+    for (auto bin = first; bin <= last; ++bin)
+        protected_energy += std::norm(spectrum[std::size_t(bin) & (size - 1)]);
+    const double ratio = protected_energy / (double(size) * double(data_samples));
+    const double db = ratio > 0 ? 10 * std::log10(ratio) : -std::numeric_limits<double>::infinity();
+    return {db, power_sum / double(waveform.size())};
+}
+
+class AudioQueue {
+public:
+    bool put(std::span<const float> samples) {
+        std::lock_guard lock(mutex_);
+        if (closed_ || samples.empty() || samples.size() > max_packet_samples ||
+            queue_.size() == queue_limit || samples.size() > queue_sample_limit - queued_samples_) {
+            overflow_ = true;
+            closed_ = true;
+            ready_.notify_all();
+            return false;
+        }
+        queue_.push_back({std::vector<float>(samples.begin(), samples.end()), false});
+        queued_samples_ += samples.size();
+        ready_.notify_one();
+        return true;
+    }
+
+    bool discontinuity() {
+        std::lock_guard lock(mutex_);
+        if (closed_ || queue_.size() == queue_limit) {
+            overflow_ = true;
+            closed_ = true;
+            ready_.notify_all();
+            return false;
+        }
+        queue_.push_back({{}, true});
+        ready_.notify_one();
+        return true;
+    }
+
+    struct Item { std::vector<float> samples; bool discontinuity = false; };
+    std::optional<Item> take() {
+        std::unique_lock lock(mutex_);
+        ready_.wait(lock, [&] { return closed_ || !queue_.empty(); });
+        if (queue_.empty()) return {};
+        auto result = std::move(queue_.front());
+        queued_samples_ -= result.samples.size();
+        queue_.pop_front();
+        return result;
+    }
+
+    void close() {
+        std::lock_guard lock(mutex_);
+        closed_ = true;
+        ready_.notify_all();
+    }
+
+    bool overflowed() const {
+        std::lock_guard lock(mutex_);
+        return overflow_;
+    }
+
+private:
+    mutable execution::Mutex mutex_;
+    execution::Condition ready_;
+    std::deque<Item> queue_;
+    std::size_t queued_samples_ = 0;
+    bool closed_ = false;
+    bool overflow_ = false;
+};
+
+void mix_and_resample(std::span<const float> input, std::uint64_t& input_frame,
+                      double center_hz, audio::Resampler& real_resampler,
+                      audio::Resampler& imag_resampler, Receiver& receiver,
+                      const Update& update, std::uint64_t& samples_since_update,
+                      std::stop_token stop) {
+    std::vector<float> real(input.size()), imag(input.size());
+    double phase = 2 * std::numbers::pi * center_hz * (input_frame % audio_sample_rate) / audio_sample_rate;
+    const double phase_step = 2 * std::numbers::pi * center_hz / audio_sample_rate;
+    for (std::size_t i = 0; i < input.size(); ++i) {
+        real[i] = 2 * input[i] * static_cast<float>(std::cos(phase));
+        imag[i] = -2 * input[i] * static_cast<float>(std::sin(phase));
+        phase += phase_step;
+        if (phase > std::numbers::pi) phase -= 2 * std::numbers::pi;
+    }
+    input_frame += input.size();
+
+    std::size_t consumed = 0;
+    while (consumed < input.size() && !stop.stop_requested()) {
+        std::array<float, 2048> out_real{}, out_imag{};
+        const auto real_progress = real_resampler.process(std::span(real).subspan(consumed), out_real);
+        const auto imag_progress = imag_resampler.process(std::span(imag).subspan(consumed), out_imag);
+        if (real_progress.consumed != imag_progress.consumed ||
+            real_progress.produced != imag_progress.produced)
+            throw Error("Matrix audio converters lost I/Q alignment");
+        consumed += real_progress.consumed;
+        std::vector<Sample> iq(real_progress.produced);
+        for (std::size_t i = 0; i < iq.size(); ++i) iq[i] = {out_real[i], out_imag[i]};
+        if (!iq.empty()) {
+            auto receipts = receiver.push(iq, stop);
+            samples_since_update += iq.size();
+            if (update && (!receipts.empty() || samples_since_update >= sample_rate / 4)) {
+                update({std::move(receipts), receiver.processing()});
+                samples_since_update = 0;
+            }
+        }
+        if (real_progress.consumed == 0 && real_progress.produced == 0) break;
+    }
+    if (consumed != input.size() && !stop.stop_requested())
+        throw Error("Matrix audio converter did not consume a complete capture chunk");
+}
+}
+
+void listen(const Profile& profile, const Crypto& key, const Search& search,
+            std::string_view device, const Update& update, const AudioReady& ready,
+            std::stop_token stop) {
+    profile.validate();
+    search.validate();
+    Receiver receiver(profile, key, search);
+    AudioQueue queue;
+    std::exception_ptr worker_failure;
+    std::atomic<bool> configured{false};
+    std::atomic<bool> ended{false};
+    double center_frequency = 0;
+    auto real_resampler = std::make_unique<audio::Resampler>(audio_sample_rate, sample_rate);
+    auto imag_resampler = std::make_unique<audio::Resampler>(audio_sample_rate, sample_rate);
+    std::uint64_t input_frame = 0;
+    std::uint64_t samples_since_update = 0;
+
+    execution::Thread worker([&] {
+        try {
+            while (!stop.stop_requested()) {
+                auto item = queue.take();
+                if (!item) break;
+                if (item->discontinuity) {
+                    receiver.discontinuity();
+                    real_resampler = std::make_unique<audio::Resampler>(audio_sample_rate, sample_rate);
+                    imag_resampler = std::make_unique<audio::Resampler>(audio_sample_rate, sample_rate);
+                    input_frame = 0;
+                    samples_since_update = 0;
+                    if (update) update({{}, receiver.processing()});
+                    continue;
+                }
+                mix_and_resample(item->samples, input_frame, center_frequency,
+                                 *real_resampler, *imag_resampler, receiver, update,
+                                 samples_since_update, stop);
+            }
+        } catch (...) {
+            worker_failure = std::current_exception();
+            queue.close();
+        }
+    });
+    // The callback copies only bounded PCM chunks. All translation, filtering,
+    // projection and scoring happen on the worker thread.
+    try {
+        audio::Options capture_options;
+        capture_options.capture_discontinuity = [&] { queue.discontinuity(); };
+        audio::capture(audio_sample_rate, std::string(device),
+            [&](std::span<const float> samples) {
+                if (stop.stop_requested()) return false;
+                return queue.put(samples);
+            }, stop,
+            [&](const audio::StreamFormat& format) {
+                center_frequency = grid_center_hz + profile.nominal_shift_hz;
+                if (format.logical_rate != audio_sample_rate)
+                    throw Error("Matrix requires 48 kHz logical audio capture");
+                const auto [low_edge, high_edge] = audio_band_edges(profile, search.carrier_radius_hz);
+                const auto required_low = search.helper_assistance
+                    ? std::min(low_edge, helper::low_pilot_frequency_hz - search.carrier_radius_hz) : low_edge;
+                const auto required_high = search.helper_assistance
+                    ? std::max(high_edge, helper_high_audio_hz + search.carrier_radius_hz) : high_edge;
+                if (required_low < 175 || format.usable_passband_hz < required_high)
+                    throw Error("Selected audio device cannot pass both Matrix band edges and the configured search guard");
+                configured.store(true, std::memory_order_release);
+                if (ready) ready();
+            }, capture_options);
+        ended.store(true, std::memory_order_release);
+        queue.close();
+    } catch (...) {
+        queue.close();
+        if (worker.joinable()) worker.join();
+        throw;
+    }
+    if (worker.joinable()) worker.join();
+    if (worker_failure) std::rethrow_exception(worker_failure);
+    if (!configured.load(std::memory_order_acquire))
+        throw Error("Matrix audio capture did not report its negotiated format");
+    if (queue.overflowed()) {
+        receiver.discontinuity();
+        throw Error("Matrix capture queue overflowed; input continuity was lost");
+    }
+    if (stop.stop_requested() || !ended.load(std::memory_order_acquire))
+        throw Error("Matrix capture stopped before completion");
+    if (update) update({{}, receiver.processing()});
+}
+
+void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
+              std::uint16_t payload, std::string_view device, float amplitude,
+              std::stop_token stop) {
+    profile.validate();
+    if (!std::isfinite(amplitude) || amplitude <= 0 || amplitude > 1)
+        throw Error("Matrix transmit amplitude must be in (0, 1]");
+    const auto schedule = make_schedule(profile, key, ordinal);
+    const AudioWaveform waveform(profile, schedule, payload, amplitude);
+    std::size_t cursor = 0;
+    audio::playback(audio_sample_rate, std::string(device),
+        [&](std::span<float> output) {
+            if (stop.stop_requested()) return std::size_t{0};
+            const auto count = waveform.render(output, cursor);
+            cursor += count;
+            return count;
+        }, stop,
+        [&](const audio::StreamFormat& format) {
+            const auto [low_edge, high_edge] = audio_band_edges(profile);
+            if (format.logical_rate != audio_sample_rate ||
+                low_edge < 175 || format.usable_passband_hz < high_edge)
+                throw Error("Selected audio device cannot pass the configured Matrix transmit band");
+        }, audio::ChannelMode::left_mono);
+}
+
+namespace {
+struct RadioMeasures {
+    double mean_watts = 0;
+    double sampled_peak_watts = 0;
+    double reconstructed_pep_watts = 0;
+};
+
+template<class F>
+void for_each_upsampled(std::span<const Sample> source, std::stop_token stop, F&& visit) {
+    audio::Resampler real(sample_rate, audio_sample_rate);
+    audio::Resampler imag(sample_rate, audio_sample_rate);
+    std::size_t consumed_real = 0, consumed_imag = 0;
+    std::uint64_t output_index = 0;
+    std::array<float, 4096> real_output{}, imag_output{};
+    bool real_finished = false, imag_finished = false;
+    while (!real_finished || !imag_finished) {
+        if (stop.stop_requested()) throw Error("Matrix calibrated measurement stopped");
+        execution::checkpoint();
+        // Complex interpolation is performed by the shared streaming audio
+        // converter, separately on I and Q, with identical finite boundaries.
+        std::vector<float> real_input, imag_input;
+        if (consumed_real < source.size()) {
+            const auto count = std::min<std::size_t>(4096, source.size() - consumed_real);
+            real_input.resize(count);
+            for (std::size_t i = 0; i < count; ++i) real_input[i] = source[consumed_real + i].real();
+        }
+        if (consumed_imag < source.size()) {
+            const auto count = std::min<std::size_t>(4096, source.size() - consumed_imag);
+            imag_input.resize(count);
+            for (std::size_t i = 0; i < count; ++i) imag_input[i] = source[consumed_imag + i].imag();
+        }
+        const bool real_end = consumed_real + real_input.size() == source.size();
+        const bool imag_end = consumed_imag + imag_input.size() == source.size();
+        const auto rp = real.process(real_input, real_output, real_end);
+        const auto ip = imag.process(imag_input, imag_output, imag_end);
+        if (rp.consumed != ip.consumed || rp.produced != ip.produced)
+            throw Error("Matrix radio interpolation lost I/Q alignment");
+        consumed_real += rp.consumed;
+        consumed_imag += ip.consumed;
+        real_finished = real.finished();
+        imag_finished = imag.finished();
+        for (std::size_t i = 0; i < rp.produced; ++i)
+            visit(Sample{real_output[i], imag_output[i]}, output_index++);
+        if (!rp.consumed && !rp.produced && !real_finished)
+            throw Error("Matrix radio interpolation made no progress");
+    }
+}
+
+RadioMeasures measure_radio_waveform(std::span<const Sample> source, std::stop_token stop) {
+    if (source.empty()) throw Error("Matrix radio waveform is empty");
+    RadioMeasures measures;
+    long double power_sum = 0;
+    for (const auto sample : source) {
+        const auto power = std::norm(std::complex<double>(sample)) / 2;
+        if (!std::isfinite(power)) throw Error("Matrix radio waveform contains a nonfinite sample");
+        measures.sampled_peak_watts = std::max(measures.sampled_peak_watts, power);
+    }
+    for_each_upsampled(source, stop, [&](Sample sample, std::uint64_t) {
+        const auto power = std::norm(std::complex<double>(sample)) / 2;
+        if (!std::isfinite(power)) throw Error("Matrix reconstructed radio waveform is nonfinite");
+        power_sum += power;
+        measures.reconstructed_pep_watts = std::max(measures.reconstructed_pep_watts, power);
+    });
+    measures.mean_watts = static_cast<double>(power_sum / (source.size() * (audio_rate / sample_rate)));
+    return measures;
+}
+}
+
+void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
+              std::uint16_t payload, std::string_view device, const RadioPower& power,
+              RadioDriveReport& report, std::stop_token stop) {
+    profile.validate();
+    report = {};
+    report.calibrated_pep_watts = power.calibrated_pep_watts;
+    if (!std::isfinite(power.fsk_watts) || power.fsk_watts <= 0 ||
+        !std::isfinite(power.cover_watts) || power.cover_watts < 0 ||
+        !std::isfinite(power.calibrated_pep_watts) || power.calibrated_pep_watts <= 0)
+        throw Error("Matrix FSK and calibrated PEP powers must be finite and positive, with nonnegative cover power.");
+    const double cover_ratio = power.cover_watts / power.fsk_watts;
+    if (power.cover_watts > 0 && cover_ratio == 0)
+        throw Error("The requested Matrix cover-to-FSK ratio is below the supported numeric range.");
+    if (cover_ratio > 16) {
+        report.status = "Requested Matrix cover-to-FSK ratio " +
+            std::to_string(cover_ratio) + " exceeds the supported maximum of 16.";
+        throw Error("Requested Matrix cover-to-FSK ratio exceeds the supported shaped-cover range of 16.");
+    }
+    if (profile.hopping && cover_ratio > 0)
+        throw Error("Matrix radio cover with FHSS requires a separately qualified retune and ramp spectrum.");
+
+    const auto physical_scale = static_cast<float>(std::sqrt(2.) * std::sqrt(power.fsk_watts));
+    if (!std::isfinite(physical_scale) || physical_scale < std::numeric_limits<float>::min())
+        throw Error("The requested Matrix FSK power exceeds the supported numeric range.");
+
+    std::vector<Sample> helper_iq;
+    std::size_t helper_lead = 0;
+    if (power.helper) {
+        if (!std::isfinite(power.helper_stray_limit_db))
+            throw Error("The declared Matrix Helper stray-power limit must be finite.");
+        power.helper->validate();
+        helper_lead = power.helper->lead_samples();
+        const auto data_end = helper_lead + profile.block_samples();
+        const auto total = data_end + power.helper->tail_samples();
+        // At most one 8 MiB IQ tape, one 16 MiB FFT and one 16 MiB plan.
+        // The DATA waveform is allocated after these spectral arrays expire.
+        if (total > helper_live_sample_limit)
+            throw Error("Calibrated Matrix Helper transmission is limited to 327.68 seconds including lead and tail.");
+        helper_iq.resize(total);
+        mix_helper(helper_iq, profile, helper_lead, data_end, *power.helper, stop);
+        const auto measured_helper = measure_helper(helper_iq, profile, profile.block_samples(), stop);
+        report.helper_stray_db = measured_helper.stray_db;
+        report.helper_mean_watts = measured_helper.mean_power_ratio * power.fsk_watts;
+        if (measured_helper.stray_db > power.helper_stray_limit_db) {
+            report.status = "Modeled Helper power in the guarded DATA band is " +
+                std::to_string(measured_helper.stray_db) + " dB relative to DATA, above the declared " +
+                std::to_string(power.helper_stray_limit_db) + " dB limit.";
+            throw Error(report.status);
+        }
+    }
+
+    const auto schedule = make_schedule(profile, key, ordinal);
+    auto iq = modulate(profile, schedule, payload, 1.f);
+    long double data_power = 0;
+    std::uint64_t data_samples = 0;
+    for (std::size_t tone = 0; tone < profile.tone_count(); ++tone) {
+        const auto offset = profile.tone_offset(tone);
+        const auto flat = std::span(iq).subspan(offset, profile.tone_samples());
+        for (const auto sample : flat) data_power += std::norm(std::complex<double>(sample));
+        data_samples += flat.size();
+    }
+    if (!data_samples || !(data_power > 0))
+        throw Error("Matrix waveform has no active DATA samples.");
+    const double data_scale = std::sqrt(static_cast<double>(data_samples / data_power));
+    for (auto& sample : iq) sample *= static_cast<float>(data_scale);
+    if (cover_ratio > 0) detail::cover::add(iq, profile, cover_ratio);
+    if (power.helper) {
+        for (std::size_t i = 0; i < iq.size(); ++i) helper_iq[helper_lead + i] += iq[i];
+        iq = std::move(helper_iq);
+    }
+    for (auto& sample : iq) sample *= physical_scale;
+
+    const auto measured = measure_radio_waveform(iq, stop);
+    report.composite_mean_watts = measured.mean_watts;
+    report.sampled_peak_watts = measured.sampled_peak_watts;
+    report.reconstructed_pep_watts = measured.reconstructed_pep_watts;
+    report.full_scale_peak_fraction =
+        std::sqrt(measured.reconstructed_pep_watts / power.calibrated_pep_watts);
+    if (!std::isfinite(report.full_scale_peak_fraction) || report.full_scale_peak_fraction > 1) {
+        report.status = "The requested Matrix waveform needs " +
+            std::to_string(measured.reconstructed_pep_watts) +
+            " W reconstructed PEP, above the calibrated " +
+            std::to_string(power.calibrated_pep_watts) + " W reference.";
+        throw Error(report.status);
+    }
+
+    report.status = power.helper ? "Matrix FSK, cover and Helper fit the modeled stray-power and calibrated PEP limits." :
+                                   "Matrix FSK and cover fit the calibrated PEP reference.";
+    std::uint64_t source_index = 0;
+    std::uint64_t output_frame = 0;
+    audio::Resampler real(sample_rate, audio_sample_rate);
+    audio::Resampler imag(sample_rate, audio_sample_rate);
+    const double phase_step = 2 * std::numbers::pi *
+        (grid_center_hz + profile.nominal_shift_hz) / audio_sample_rate;
+    const double drive = std::sqrt(.5) / std::sqrt(power.calibrated_pep_watts);
+    audio::playback(audio_sample_rate, std::string(device),
+        [&](std::span<float> output) {
+            std::size_t produced = 0;
+            std::array<float, 4096> real_input{}, imag_input{};
+            std::array<float, 4096> real_output{}, imag_output{};
+            while (produced < output.size() && !real.finished()) {
+                const auto count = std::min<std::size_t>(4096, iq.size() - source_index);
+                for (std::size_t i = 0; i < count; ++i) {
+                    real_input[i] = iq[source_index + i].real();
+                    imag_input[i] = iq[source_index + i].imag();
+                }
+                const bool end = source_index + count == iq.size();
+                const auto rp = real.process(std::span(real_input).first(count), std::span(real_output).first(
+                    std::min(real_output.size(), output.size() - produced)), end);
+                const auto ip = imag.process(std::span(imag_input).first(count), std::span(imag_output).first(
+                    std::min(imag_output.size(), output.size() - produced)), end);
+                if (rp.consumed != ip.consumed || rp.produced != ip.produced)
+                    throw Error("Matrix transmit interpolator lost I/Q alignment");
+                source_index += rp.consumed;
+                for (std::size_t i = 0; i < rp.produced; ++i) {
+                    const auto phase = phase_step * output_frame++;
+                    output[produced++] = static_cast<float>(
+                        (real_output[i] * std::cos(phase) - imag_output[i] * std::sin(phase)) * drive);
+                }
+                if (!rp.consumed && !rp.produced && !real.finished())
+                    throw Error("Matrix transmit interpolator made no progress");
+            }
+            if (stop.stop_requested()) return std::size_t{0};
+            return produced;
+        }, stop,
+        [&](const audio::StreamFormat& format) {
+            const auto [low_edge, high_edge] = transmit_audio_band(profile, cover_ratio > 0, bool(power.helper));
+            if (format.logical_rate != audio_sample_rate || low_edge < 175 ||
+                format.usable_passband_hz < high_edge) {
+                report.status = "Selected audio output cannot pass the configured Matrix transmit band.";
+                throw Error(report.status);
+            }
+            report.supported = true;
+        }, audio::ChannelMode::left_mono);
+}
+
+} // namespace datapump::matrix

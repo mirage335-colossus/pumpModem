@@ -1,0 +1,55 @@
+#pragma once
+
+#include "datapump/matrix/modem.hpp"
+
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+
+namespace datapump::matrix::detail {
+
+// 1024 normalized nonnegative powers per shared FFT aperture. At a nominal
+// position p the oversampled FFT index is (2*(first_bin+p)+shift) modulo 1024.
+inline constexpr unsigned projection_bins = 1024;
+struct Hypothesis {
+    std::uint32_t first_row;
+    std::uint32_t first_tone;  // Consecutive tone_count maps, 1024 words each.
+    std::int32_t shift;
+    std::uint32_t row_stride = 1; // First row plus slot times this stride.
+};
+
+struct ScoreBatch {
+    std::span<const float> rows;
+    std::span<const std::uint32_t> positions;
+    std::span<const Hypothesis> hypotheses;
+    unsigned tone_count;
+};
+
+struct Maximum {
+    float score = 0;
+    std::uint32_t word = 0;
+    float mean = 0;
+    float deviation = 0; // Population standard deviation across all 1024 word scores.
+};
+
+// Ascending slot order for each FP32 sum; use ascending word to break ties.
+Maximum score_cpu(const ScoreBatch&, const Hypothesis&);
+
+struct DeviceScore {
+    std::uint64_t row_bytes{}, map_bytes{}, result_bytes{};
+    double upload_seconds{}, command_seconds{}, readback_seconds{}, refine_seconds{};
+};
+
+class DeviceScorer {
+public:
+    virtual ~DeviceScorer() = default;
+    virtual bool score(const ScoreBatch&, std::span<Maximum>, DeviceScore&, std::string& error) = 0;
+    virtual std::string name() const = 0;
+    virtual std::optional<std::array<std::uint8_t, 16>> uuid() const { return {}; }
+};
+
+// An absent physical device or unavailable build yields a reason and no scorer.
+std::unique_ptr<DeviceScorer> make_device_scorer(std::string& error);
+
+} // namespace datapump::matrix::detail

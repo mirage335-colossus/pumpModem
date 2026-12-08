@@ -129,7 +129,7 @@ const consoleTab=snapshot.tabs.find(tab=>tab.label==='Console');assert(consoleTa
 await act(11,consoleTab.id);assert.equal(snapshot.document,null);
 const fastOption=modem.options.find(option=>option.label==='Fast Modem');assert(fastOption);
 await act(2,modem.id,fastOption.id);
-await act(4,control('Attach file').id);
+await act(4,control('Attach file…').id);
 await wait(()=>snapshot.service?.kind==='open_file');
 const incoming=snapshot.service.id,fixture=Buffer.from([0,1,2,3,255,192,128,68,97,116,97,80,117,109,112,10]);
 await send(frame(10,Buffer.concat([event(13,incoming,'a.bin'),u64(fixture.length)])));
@@ -184,9 +184,34 @@ await reloadKey(keys[0],()=>control('Transmit text')?.enabled&&control('Security
 // waiting for an explicit save cannot hang or receive unrelated output bytes.
 await send(frame(13,event(13,'999999','received.bin')));flush();
 assert(received.some(message=>message.type===107&&message.bytes.readBigUInt64LE()===999999n),'rejected file export omitted completion');
+
+const matrixOption=modem.options.find(option=>option.label==='Matrix Modem');
+assert(matrixOption?.enabled,'Matrix is unavailable in the browser runtime');
+await act(2,modem.id,matrixOption.id);
+await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Modem').id);
+assert.equal(control('Operation').selected,'simulation');
+await act(2,control('Copies per word').id,'1');
+await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Simulation').id);
+await act(2,control('Channel profile').id,'flat');
+await act(2,control('Search mode').id,'blind');
+await act(2,control('Replay speed').id,'fit3');
+await act(1,control('Simulation words').id,'173');
+await act(1,control('Block E/N0 (dB)').id,'50');
+await act(1,control('Arrival offset (s)').id,'0.037');
+for(const label of ['Carrier error (Hz)','Drift (Hz/s)','Clock error (ppm)','Carrier radius (Hz)'])
+    await act(1,control(label).id,'0');
+await act(4,control('Run simulation').id);
+await wait(()=>control('Received words and closure')?.text.includes('MESSAGE COMPLETE'),15000);
+assert.match(control('Received words and closure').text,/DATA ordinal 0 · word 173/);
+assert.match(control('Received words and closure').text,/MESSAGE COMPLETE.*2 scored quiet blocks/);
+assert(snapshot.controls.some(item=>item.kind==='bitmap'&&item.label==='Matrix simulation'));
+await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Processing').id);
+assert.match(control('Receiver processing').text,/CPU · 2 workers/);
+assert.match(control('Receiver processing').text,/without Vulkan scoring/);
+
 // Pump repeatedly across separate JS calls to exercise actual fiber root
 // switching, not just a main() that never returns to the embedding host.
 for(let i=0;i<50;i++){await tick();await new Promise(resolve=>setTimeout(resolve,2));}
 await module.ccall('datapump_web_destroy',null,[],[],{async:true});
 assert(!errors.some(error=>/Aborted|out of bounds|unreachable/i.test(error)),errors.join('\n'));
-console.log('Actual Wasm initialization, task polling, literal edits, framed clock, Fast file import and key pair export and reload, native Robust worker requirement, and revoked file capability passed; no network APIs available');
+console.log('Actual Wasm initialization, Fast file and key operations, native Robust worker requirement, and Matrix DATA and quiet completion passed');
