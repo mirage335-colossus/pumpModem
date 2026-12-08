@@ -112,7 +112,6 @@ struct DesktopLayout {
         out[Slot::fast_transmit_noise]={margin+432,compact_source_y,206,action_height};
         out[Slot::fast_epoch]={margin+648,compact_source_y+9,192,24};
         out[Slot::fast_mark_tape]={margin+850,compact_source_y+9,112,24};
-        out[Slot::fast_receive_time]={margin+1002,compact_source_y+9,fast_width-1002,24};
         // Keep the whole security row clear of the received-list headings.
         constexpr int fast_security_width=274,fast_key_action_width=140,fast_key_gap=12;
         const int fast_key_x=margin+fast_security_width+fast_key_gap;
@@ -134,6 +133,8 @@ struct DesktopLayout {
         out[Slot::fast_files]={margin+signals_width+fast_gap,compact_history_y,fast_width-signals_width-fast_gap,fast_history_height};
         out[Slot::fast_copy_signal]={margin,fast_result_actions_y,124,action_height};
         out[Slot::fast_paste_signal]={margin+134,fast_result_actions_y,140,action_height};
+        const auto& paste_signal=out[Slot::fast_paste_signal];
+        out[Slot::fast_receive_time]={paste_signal.x+paste_signal.w+12,fast_result_actions_y,144,action_height};
         out[Slot::fast_save]={margin+signals_width+fast_gap,fast_result_actions_y,160,action_height};
         const int plot_width=(fast_width-2*fast_gap)/3;
         out[Slot::fast_waveform]={margin,fast_plot_y,plot_width,fast_plot_height};

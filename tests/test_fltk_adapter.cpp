@@ -68,10 +68,10 @@ NativeWindow* application_window() {
     }
     return result;
 }
-void capture_fast_layout(Fl_Window& window,std::string_view name) {
+void capture_fast_layout(Fl_Window& window,std::string_view name,bool high_resolution=false) {
     const auto* directory=std::getenv("DATAPUMP_FAST_LAYOUT_CAPTURE_DIR");
     if(!directory||!*directory)return;
-    Fl_Image_Surface surface(window.w(),window.h());Fl_Surface_Device::push_current(&surface);
+    Fl_Image_Surface surface(window.w(),window.h(),high_resolution);Fl_Surface_Device::push_current(&surface);
     surface.draw(&window);Fl_Surface_Device::pop_current();std::unique_ptr<Fl_RGB_Image> image(surface.image());
     require(image&&image->array&&image->d()>=3,"Fast layout capture has no RGB image");
     const auto path=std::filesystem::u8path(directory);
@@ -427,6 +427,16 @@ Fl_Button* find_button(Fl_Group& parent,const std::string& text) {
     }
     return nullptr;
 }
+NativeBitmap* visible_bitmap_at(Fl_Group& parent,ui::Rect bounds) {
+    for(int i=0;i<parent.children();++i) {
+        auto* child=parent.child(i);
+        if(!child->visible_r())continue;
+        if(auto* bitmap=dynamic_cast<NativeBitmap*>(child);bitmap&&
+            ui::Rect{bitmap->x(),bitmap->y(),bitmap->w(),bitmap->h()}==bounds)return bitmap;
+        if(auto* group=dynamic_cast<Fl_Group*>(child))if(auto* found=visible_bitmap_at(*group,bounds))return found;
+    }
+    return nullptr;
+}
 void prompts() {
     Fl_Double_Window host(400,160,"Native prompt regression");auto* previous=new Fl_Input(15,15,300,30);host.end();host.show();previous->take_focus();Fl::check();
     NativeServices services;std::optional<ui::ServiceResult> result;
@@ -478,6 +488,62 @@ void prompts() {
     require(find_button(*file_dialog,ui::service_cancel_label)&&find_button(*file_dialog,ui::service_dialog({93,ui::ServiceKind::open_file}).accept_label),
         "Native chooser buttons did not consume shared service wording");
     file_services.cancel();Fl::check();require(!Fl::modal(),"Cancelling the title lifetime fixture retained its chooser");
+}
+void fast_receive_time_layout() {
+    Launch launch;launch.simulation=true;launch.simulation_only=true;
+    NativeApp app(launch);Fl::check();
+    auto* window=application_window();require(window,"Receive time layout fixture has no native window");
+#ifdef __linux__
+    // Keep the requested client viewport independent of the window manager's work area.
+    window->hide();window->set_override();window->show();Fl::check();
+#endif
+    const auto refresh=[] {
+        const auto until=Clock::now()+std::chrono::milliseconds(130);
+        while(Clock::now()<until)Fl::wait(.005);
+        Fl::flush();
+    };
+    app.application.select(ui::Field::fast_mode,"fast");
+    require(app.application.field(ui::Field::fast_mode).selected=="fast"&&
+        app.application.field(ui::Field::fast_simulation).selected=="simulation",
+        "Receive time layout fixture did not start in Fast simulation mode");
+    app.application.select(ui::Field::fast_source,"text");
+    app.application.select(ui::Field::fast_qr_brightness,"normal");
+    app.application.edit(ui::Field::fast_text,"Receive time layout check");refresh();
+    auto* receive_time=dynamic_cast<NativeCheckbox*>(find_button(*window,"Receive time"));
+    require(receive_time&&!receive_time->visible_r(),"Ordinary Fast Console exposed Receive time");
+    app.application.toggle(ui::Field::developer_mode,true);refresh();
+    const auto& declarations=ui::console_screen();
+    const auto qr_declaration=std::ranges::find(declarations,ui::Bitmap::fast_qr,&ui::Control::bitmap);
+    auto* copy_signal=find_label(*window,"Copy selected",true);
+    auto* paste_signal=find_label(*window,"Paste as message",true);
+    auto* save_file=find_label(*window,"Save selected…",true);
+    require(qr_declaration!=declarations.end()&&copy_signal&&paste_signal&&save_file,
+        "Native Fast Console lacks the QR or result actions for the Receive time layout check");
+    for(const auto dimensions:{std::array{ui::min_width,ui::fast_min_height},
+            std::array{ui::default_width,ui::fast_default_height},std::array{1600,1000}}) {
+        window->size(dimensions[0],dimensions[1]);refresh();
+        require(window->w()==dimensions[0]&&window->h()==dimensions[1],
+            "Native Fast Console did not reach the requested Receive time test size");
+        const auto qr_bounds=app.application.control_layout(*qr_declaration,window->w(),window->h()).widget;
+        const auto* qr=visible_bitmap_at(*window,qr_bounds);
+        require(qr,"Fast Developer simulation lacks the visible QR");
+        require(receive_time->visible_r()&&!receive_time->active_r(),
+            "Fast Developer simulation must show Receive time disabled");
+        require(qr->y()+qr->h()<=receive_time->y()&&
+            copy_signal->x()+copy_signal->w()<=paste_signal->x()&&
+            paste_signal->x()+paste_signal->w()+12<=receive_time->x()&&
+            receive_time->x()+receive_time->w()<=save_file->x()&&
+            receive_time->y()==paste_signal->y()&&receive_time->h()==paste_signal->h(),
+            "Native Receive time does not fit alongside the signal actions below the QR");
+        const auto geometry=ui::checkbox_layout(receive_time->w(),receive_time->h());
+        fl_font(receive_time->labelfont(),receive_time->labelsize());
+        require(ui::drawable(geometry.box)&&fl_width(receive_time->label())+8<=geometry.label.w&&
+            fl_height()<=geometry.label.h,"Native Receive time checkbox clips its indicator or label");
+        capture_fast_layout(*window,"console-receive-time",true);
+    }
+    app.application.toggle(ui::Field::developer_mode,false);refresh();
+    require(!receive_time->visible_r(),"Leaving Developer mode retained the native Receive time checkbox");
+    app.application.close();while(!app.application.finished())Fl::wait(.005);
 }
 void fast_mode_visibility() {
     Launch launch;launch.simulation=true;NativeApp app(launch);Fl::check();
@@ -1013,18 +1079,9 @@ void fast_mode_visibility() {
         require(app.application.field(ui::Field::fast_mode).selected=="fast","Obsolete toggle changed the selected Fast Modem");
         std::vector<NativeBitmap*> plots;
         for(const auto& declaration:ui::console_screen())if(declaration.scope==ui::ScreenScope::fast&&declaration.kind==ui::Kind::bitmap&&declaration.bitmap!=ui::Bitmap::fast_qr) {
-            const auto geometry=app.application.control_layout(declaration,window->w(),window->h());
-            const auto expected=geometry.widget;
-            NativeBitmap* plot=nullptr;
-            const std::function<void(Fl_Group&)> locate=[&](Fl_Group& group) {
-                for(int i=0;i<group.children();++i) {
-                    auto* child=group.child(i);
-                    if(auto* bitmap=dynamic_cast<NativeBitmap*>(child);bitmap&&bitmap->visible_r()&&
-                        ui::Rect{bitmap->x(),bitmap->y(),bitmap->w(),bitmap->h()}==expected)plot=bitmap;
-                    if(auto* nested=dynamic_cast<Fl_Group*>(child))locate(*nested);
-                }
-            };
-            locate(*window);require(plot,"Fast bitmap did not materialize at its shared native geometry");plots.push_back(plot);
+            const auto bounds=app.application.control_layout(declaration,window->w(),window->h()).widget;
+            auto* plot=visible_bitmap_at(*window,bounds);
+            require(plot,"Fast bitmap did not materialize at its shared native geometry");plots.push_back(plot);
             require(plot->w()>0&&plot->h()>0&&plot->x()>=0&&plot->y()>=0&&plot->x()+plot->w()<=window->w()&&
                 plot->y()+plot->h()<=window->h(),"Fast native bitmap escaped the viewport");
             const auto presentation=app.application.bitmap(declaration,static_cast<unsigned>(plot->w()));
@@ -3407,6 +3464,9 @@ int main(int argc,char** argv) {
         if(argc==2&&std::string_view(argv[1])=="--fast-mode") {
             theme::apply_palette();fast_mode_visibility();return 0;
         }
+        if(argc==2&&std::string_view(argv[1])=="--fast-receive-time-layout") {
+            theme::apply_palette();fast_receive_time_layout();return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--choice-presentation") {
             theme::apply_palette();menus();developer_mode_visibility();return 0;
         }
@@ -3441,7 +3501,8 @@ int main(int argc,char** argv) {
             Probe{"disabled_editor_presentation",disabled_editor_presentation},
             Probe{"editors_and_records",editors_and_records},Probe{"clipboard",clipboard},
             Probe{"clipboard_shortcuts",clipboard_shortcuts},Probe{"prompts",prompts},
-            Probe{"fast_mode_visibility",fast_mode_visibility},Probe{"developer_mode_visibility",developer_mode_visibility},
+            Probe{"fast_mode_visibility",fast_mode_visibility},Probe{"fast_receive_time_layout",fast_receive_time_layout},
+            Probe{"developer_mode_visibility",developer_mode_visibility},
             Probe{"tab_clicks",tab_clicks},Probe{"repeatable_clicks",repeatable_clicks},
             Probe{"expanded_bitmap_clicks",expanded_bitmap_clicks},Probe{"expanded_bitmap_hover_repaint",expanded_bitmap_hover_repaint},
             Probe{"shared_overlay_controls",shared_overlay_controls},Probe{"extension_controls",extension_controls},

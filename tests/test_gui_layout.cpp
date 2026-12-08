@@ -111,7 +111,7 @@ void fast_responsive_geometry() {
     const auto fallback=control_layout(controls.front(),{},default_width,fast_min_height,controls).frame;
     check(actual.y==110&&fallback.y==283,
         "Fast row controls must use the actual page viewport while legacy callers retain regular geometry");
-    for(const int width:{min_width,default_width})
+    for(const int width:{min_width,default_width,1600})
     for(const int height:{fast_min_height,760,fast_default_height,839,840,878,879,919,920,default_height}) {
         const DesktopLayout layout(width,height);
         const auto history=layout[Slot::fast_history];
@@ -130,6 +130,11 @@ void fast_responsive_geometry() {
               mark_tape.y==tape_time.y&&mark_tape.h==tape_time.h&&tape_time.label_above().y>=composer.y+composer.h&&
               tape_time.y+tape_time.h<security.label_above().y,
             "Fast Console tape time and mark must fit among the composer, source actions, QR and security row");
+        const auto receive_time=layout[Slot::fast_receive_time],paste=layout[Slot::fast_paste_signal];
+        check(receive_time.w>=140&&receive_time.h==action_height&&receive_time.y==paste.y&&
+              receive_time.x>=paste.x+paste.w+12&&receive_time.x+receive_time.w<=history.x+history.w&&
+              receive_time.y>=qr.y+qr.h&&receive_time.y+receive_time.h<plot.label_above().y,
+            "Fast Receive time must fit beside the Signals actions clear of the QR and plots");
         const Control list{Kind::list,Field::fast_history,Command::none,Bitmap::none,Page::console,0,"Signals"};
         const auto history_label=control_content_layout(list,{},history).label;
         check(security.x==margin&&security.w>=270&&key.w>=500&&open.w>=140&&generate.w>=140&&
