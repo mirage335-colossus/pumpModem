@@ -30,6 +30,19 @@ Please carefully ensure this does not otherwise more seriously, unnecessarily, i
 
 
 
+MSWindows
+=======================================
+
+Please ensure the volume control corrections are all appropriately applied for MSWindows as well.
+
+Please ensure the Fast Modem Receive time system clock synchronization is usable for MSWindows as well.
+
+
+
+
+
+
+
 Receive Time through Fast Modem
 =======================================
 
