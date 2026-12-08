@@ -462,7 +462,8 @@ void shared_gpu_toggle() {
     check(!app.field(F::developer_mode).checked&&app.control(*gpu).visible);
     check(!app.field(F::gpu).checked&&!app.control(*gpu).enabled);
     app.select(F::fast_mode,"fast");
-    check(app.control(*gpu).visible&&!app.control(*gpu).enabled);
+    const auto fast_gpu=app.control(*gpu);
+    check(fast_gpu.visible&&!fast_gpu.enabled&&!fast_gpu.state.checked);
     app.select(F::fast_mode,"robust");
     check(!app.control(*gpu).enabled);
     app.toggle(F::gpu,true);
@@ -489,6 +490,30 @@ void shared_gpu_toggle() {
     check(!from_command.field(F::gpu).checked&&!from_command.field(F::gpu).enabled);
     check(from_command.settings().gpu==compiled&&
           from_command.field(F::planner_command).text.find(explicit_command)!=std::string::npos);
+
+    gui::Launch desktop{.simulation=true,.settings=gui::launch_command::Patch{}};
+    for(const bool preference:{false,true}) {
+        desktop.settings->gpu=preference;
+        gui::Application switching(desktop);
+        check(switching.field(F::fast_mode).selected=="robust");
+        const auto command=switching.field(F::planner_command).text;
+        check(command.find(preference?explicit_command:"--gpu no")!=std::string::npos);
+        // Seed the Robust presentation after GPU discovery without requiring hardware.
+        auto& robust_gpu=const_cast<gui::ui::FieldState&>(switching.field(F::gpu));
+        robust_gpu.checked=preference;
+        robust_gpu.enabled=true;
+        for(const auto* mode:{"fast","legacy"}) {
+            switching.select(F::fast_mode,mode);
+            check(switching.field(F::fast_mode).selected==mode);
+            const auto control=switching.control(*gpu);
+            check(control.visible&&!control.enabled&&!control.state.checked);
+            switching.toggle(*gpu,!preference);
+            switching.select(F::fast_mode,"robust");
+            const auto restored=switching.control(*gpu);
+            check(restored.enabled&&restored.state.checked==preference);
+            check(switching.field(F::planner_command).text==command);
+        }
+    }
 
     gui::launch_command::Patch fp64;
     fp64.search_arithmetic="fp64-force";

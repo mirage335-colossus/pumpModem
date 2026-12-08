@@ -420,7 +420,7 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
         view.visible=view.visible&&impl_->regular_selected();
         view.enabled=view.enabled&&impl_->regular_selected();
     }
-    if(declaration.field==ui::Field::gpu&&(!impl_->regular_selected()||impl_->auxiliary_active()))
+    if(declaration.field==ui::Field::gpu&&impl_->auxiliary_active())
         view.enabled=false;
     if(declaration.field==ui::Field::live_noise_dbfs_hz&&field(ui::Field::simulation).selected=="yes")
         view.enabled=false;
@@ -476,6 +476,10 @@ void Application::select_menu(std::span<const ui::Control* const> items,const st
 const ui::FieldState& Application::field(ui::Field field) const {
     if(field==ui::Field::fast_mode)return impl_->fast_mode;
     if(field==ui::Field::shellcode_mode)return impl_->shellcode_mode;
+    if(field==ui::Field::gpu&&!impl_->regular_selected()) {
+        static const ui::FieldState unavailable{.enabled=false};
+        return unavailable;
+    }
     if(legacy_ui::owns(field))return impl_->legacy_controller.field(field);
     if(fast_ui::owns(field))return impl_->fast_controller.field(field);
     return field==ui::Field::developer_mode?impl_->developer_mode:impl_->controller.field(field);

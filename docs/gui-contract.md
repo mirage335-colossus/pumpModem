@@ -492,10 +492,12 @@ When the current baseband frequency becomes invalid, the higher recommendation
 is used if it fits. The half-rate preset is the fallback when it is the only
 recommendation that fits.
 
-The shared **GPU** checkbox sits immediately left of **Developer**. It remains
-off and disabled during startup discovery. When no explicit `--gpu` preference
-is loaded, it defaults on if a compatible physical GPU initializes on the
-machine running that receiver. Without one, it stays off and disabled, the
+The shared **GPU** checkbox sits immediately left of **Developer**. Fast Modem
+and Legacy Modem use the CPU and show **GPU** unchecked and disabled. Returning
+to Robust Modem applies its existing GPU preference and device availability.
+The checkbox remains off and disabled during startup discovery. When no explicit
+`--gpu` preference is loaded, it defaults on if a compatible physical GPU initializes
+on the machine running that receiver. Without one, it stays off and disabled, the
 receiver uses CPU processing, and diagnostics show the discovery reason. The
 same rule applies to desktop and zLab workers using the devices they can
 initialize. Explicit launch settings `--gpu yes|no` and manual changes remain
