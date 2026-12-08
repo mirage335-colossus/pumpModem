@@ -564,6 +564,7 @@ struct Receiver::Impl {
     std::size_t block_in_cycle=0,soft_count=0;
     std::array<float,detail::extended_waveform_nonce_bits> nonce_soft{};
     std::optional<std::uint64_t> last_timing_verified_block;
+    std::uint64_t timing_lock_run_samples=0;
     std::unique_ptr<MovingReceive> moving;
     std::stop_token stop_token;
 
@@ -571,23 +572,28 @@ struct Receiver::Impl {
                                  const detail::WireNonce& nonce,double input_origin,double origin_uncertainty=0.) {
         state.waveform_timing=WaveformTiming{waveform.epoch(),nonce,input_origin,0,origin_uncertainty};
         last_timing_verified_block.reset();
+        timing_lock_run_samples=0;
     }
 
     void observe_timing_lock(std::uint64_t ordinal,bool verified,double sample_period=1.) {
         if(!state.waveform_timing)return;
         if(!verified) {
-            state.waveform_timing->locked_samples=0;
             last_timing_verified_block.reset();
+            timing_lock_run_samples=0;
             return;
         }
         const auto tile_samples=static_cast<std::uint64_t>(std::max(0.,std::floor(g.n*sample_period)));
-        auto& count=state.waveform_timing->locked_samples;
+        auto& count=timing_lock_run_samples;
         if(!last_timing_verified_block||*last_timing_verified_block==std::numeric_limits<std::uint64_t>::max()||
            ordinal!=*last_timing_verified_block+1)count=tile_samples;
         else if(tile_samples>std::numeric_limits<std::uint64_t>::max()-count)
             count=std::numeric_limits<std::uint64_t>::max();
         else count+=tile_samples;
         last_timing_verified_block=ordinal;
+        // Keep evidence from one uninterrupted run of the same waveform,
+        // even when a later fade interrupts timing before the terminal.
+        auto& longest=state.waveform_timing->locked_samples;
+        longest=std::max(longest,count);
     }
     Impl(Profile config,IntervalSink target,SymbolObserver cb,SymbolObserver input,
          DiagnosticObserver diag,WaveformSettings waveform,bool tracking,std::stop_token stop,SymbolObserver preamble)
@@ -2555,13 +2561,20 @@ struct Receiver::Impl {
         // are independent of that fit and supply physical presence evidence.
         if(g.moving->training(cycle_tile)) {
             const bool present=rx.verified_frames[ordinal%rx.verified_frames.size()]==ordinal;
-            observe_timing_lock(ordinal,present,rx.lock->clock.period);
+            // The following DATA tile decides whether the held timing tones
+            // can bracket this scheduled training aperture on the same clock.
+            if(present)observe_timing_lock(ordinal,true,rx.lock->clock.period);
             moving_observe_completion(ordinal,present);
             return;
         }
         const auto domain=WaveformDomain::timing;
         const auto variance=fitted?moving_presence(values,ordinal,domain,g.verify):std::numeric_limits<double>::infinity();
         const bool present=std::isfinite(variance);
+        // DATA tiles arrive in ordinal order. Credit one missed training
+        // observation only after both adjoining DATA timing checks pass.
+        if(present&&cycle_tile%MovingOfdmSchedule::cadence==1&&last_timing_verified_block&&
+           *last_timing_verified_block==ordinal-2)
+            observe_timing_lock(ordinal-1,true,rx.lock->clock.period);
         observe_timing_lock(ordinal,present,rx.lock->clock.period);
         if(moving_observe_completion(ordinal,present))return;
         if(present) {

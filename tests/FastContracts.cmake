@@ -12,7 +12,7 @@ add_executable(test_fast_acoustic_moving_ofdm tests/test_fast_acoustic_moving_of
 target_include_directories(test_fast_acoustic_moving_ofdm PRIVATE src)
 target_link_libraries(test_fast_acoustic_moving_ofdm PRIVATE datapump_fast datapump)
 add_test(NAME fast_acoustic_moving_ofdm COMMAND test_fast_acoustic_moving_ofdm)
-add_test(NAME fast_acoustic_moving_ofdm_bulk COMMAND test_fast_acoustic_moving_ofdm --bulk --seed 1781)
+add_test(NAME fast_acoustic_moving_ofdm_bulk COMMAND test_fast_acoustic_moving_ofdm --bulk --seed 1781 --receive-time)
 add_test(NAME fast_acoustic_moving_ofdm_bulk_reserve
   COMMAND test_fast_acoustic_moving_ofdm --bulk --seed 1781 --preamble-reserve)
 add_test(NAME fast_acoustic_moving_ofdm_guards

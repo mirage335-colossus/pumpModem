@@ -1436,6 +1436,43 @@ void receive_time_reference() {
         capture.pcm(rate);
         check(!capture.correction(waveform,start,now(),0),"Fast time estimate exceeded its accuracy limit");
     }
+
+    // Simulate a long transfer without waiting for hundreds of seconds of PCM.
+    // A late timing observation alone cannot back-project this far at 2000 ppm.
+    for(bool invalid_timestamp:{false,true}) {
+        fast::detail::ReceiveTimeCapture long_capture;
+        const auto first_utc=std::chrono::duration<long double>(
+            std::chrono::system_clock::now().time_since_epoch()).count()-500.L;
+        const auto deliver=[&](std::uint64_t first_frame,std::size_t count,
+                               audio::TimingQuality quality=audio::TimingQuality::estimated) {
+            long_capture.stamp({first_utc+static_cast<long double>(first_frame)/rate,.01,1./rate,quality,.002});
+            long_capture.pcm(count);
+        };
+        const auto start=static_cast<std::int64_t>(std::llround((first_utc+.75L)*1000000.L));
+        deliver(0,rate);
+        long_capture.retain_origin(waveform);
+        deliver(rate,399*rate);
+        deliver(400*rate,rate);
+        auto other_waveform=waveform;
+        other_waveform.nonce[0]=1;
+        const auto now=std::chrono::steady_clock::now();
+        check(!long_capture.correction(other_waveform,start,now,0),
+            "Fast time accepted an over-age estimate without a witness for this waveform");
+        const auto correction=long_capture.correction(waveform,start,now,0);
+        check(correction&&correction->uncertainty_seconds<.25,
+            "Fast time lost the dated opening of a long transfer");
+        const std::chrono::duration<long double> elapsed=std::chrono::steady_clock::now()-correction->reference;
+        const std::chrono::duration<long double> wall=std::chrono::system_clock::now().time_since_epoch();
+        check(std::abs(correction->utc_microseconds*.000001L+elapsed.count()-wall.count()-.25L)<.03L,
+            "Fast time did not preserve the expected long-transfer offset");
+        if(invalid_timestamp)deliver(401*rate,rate,audio::TimingQuality::unavailable);
+        else long_capture.pcm(rate);
+        check(!long_capture.correction(waveform,start,std::chrono::steady_clock::now(),0),
+            "PCM without a usable timestamp did not revoke Fast's retained opening witness");
+        deliver(402*rate,rate);
+        check(!long_capture.correction(waveform,start,std::chrono::steady_clock::now(),0),
+            "A new timestamp revived an invalidated Fast opening witness");
+    }
 }
 int main(int argc,char** argv) try {
     if(argc==1) {

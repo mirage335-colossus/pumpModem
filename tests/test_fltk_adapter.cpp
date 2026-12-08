@@ -7,6 +7,8 @@
 #include "fast/clock_control.hpp"
 #include "fast/screen.hpp"
 #include "datapump/fast/amateur_key.hpp"
+#include "datapump/fast/codec.hpp"
+#include "datapump/fast/modem.hpp"
 #include "datapump/fast/session.hpp"
 #include "datapump/fast/preset.hpp"
 #include "datapump/fast/simulation.hpp"
@@ -3169,14 +3171,16 @@ void fast_live_acoustic_peer() {
     wait([&]{return application.finished();},Clock::now()+std::chrono::seconds(4),
         "Ordinary Live Fast receiver did not close within four seconds");
 }
-void fast_live_receive_time(bool mark_tape,std::uint32_t hardware_rate,std::string_view device,bool keyless) {
+void fast_live_receive_time(bool mark_tape,std::uint32_t hardware_rate,std::string_view device,bool keyless,
+                            fast::Channel channel=fast::Channel::wire,bool exclusive=true,bool full_noise=false) {
     fast::Settings settings;
-    const auto channel=fast::Channel::wire;
     const auto tested=fast::resolve_snr_preset(channel,fast::default_expected_snr(channel));
-    settings.profile=fast::resolve_generous_snr_preset(tested,50.,
+    const bool acoustic=channel!=fast::Channel::wire;
+    const bool finite_source=channel==fast::Channel::acoustic&&!full_noise;
+    settings.profile=acoustic?tested.profile:fast::resolve_generous_snr_preset(tested,50.,
         fast::generous_additional_loss(channel,50.),{},fast::OfdmPolicy::automatic).profile;
-    settings.expected_snr_db=50.;
-    settings.exclusive=true;
+    settings.expected_snr_db=acoustic?fast::default_expected_snr(channel):50.;
+    settings.exclusive=exclusive;
     settings.device=device;
     settings.maximum_hardware_rate=hardware_rate;
     settings.shellcode_mode=keyless;
@@ -3185,30 +3189,88 @@ void fast_live_receive_time(bool mark_tape,std::uint32_t hardware_rate,std::stri
     settings.mark_tape=mark_tape;
     fast::Session session;
     session.configure(settings);
+    const auto cycle=fast::cycle_intervals(settings.profile);
+    auto intervals=4*cycle;
+    if(acoustic&&!finite_source) {
+        require(settings.profile.acoustic_ofdm,"The acoustic timing fixture requires the Tested OFDM profile");
+        const auto preamble=fast::preamble_symbols(settings.profile)*settings.profile.ofdm_fft_size;
+        const auto target=preamble+9ULL*settings.profile.sample_rate;
+        intervals=cycle;
+        while(fast::simulation_source_data_end_sample(settings.profile,intervals)<target)
+            intervals+=cycle;
+    }
+    const auto data_end=fast::simulation_source_data_end_sample(settings.profile,intervals)+
+        (mark_tape?fast::tape_mark_samples(settings.profile):0);
+    const auto airtime=[&](std::uint64_t samples) {
+        const auto rate=settings.profile.sample_rate;
+        return std::chrono::seconds((samples+rate-1)/rate);
+    };
+    const auto source_cycle=fast::simulation_source_data_end_sample(settings.profile,2*cycle)-
+        fast::simulation_source_data_end_sample(settings.profile,cycle);
+    const auto transmit_timeout=acoustic?airtime(data_end)+std::chrono::seconds(45):std::chrono::seconds(100);
+    // The waveform producer can already have one nonfinal cycle ready when
+    // Stop is requested. Leave time to send it and the complete final cycle.
+    const auto finish_timeout=acoustic?airtime((full_noise?2:1)*source_cycle)+std::chrono::seconds(60):
+        std::chrono::seconds(45);
+    std::cout<<"Fast Receive time "<<fast::channel_name(channel)<<" Expected "
+             <<*settings.expected_snr_db<<" dB "<<(keyless?"AMATEUR zeros":"AMATEUR authentication")
+             <<" "<<(mark_tape?"marked":"unmarked")<<" "<<(exclusive?"exclusive":"shared")
+             <<" waveform "<<settings.profile.sample_rate<<" Hz";
+    if(finite_source)std::cout<<" with a finite text source";
+    else std::cout<<" with "<<intervals<<" intervals planned";
+    std::cout<<std::endl;
     fast::SimulationSettings effects;
     effects.noise_dbm_hz.reset();
-    session.test_loopback_noise(effects);
+    if(finite_source)session.test_loopback_text(effects,"Fast acoustic Receive time");
+    else session.test_loopback_noise(effects);
+    const auto report=[](const fast::Snapshot& snapshot,std::ostream& stream) {
+        stream<<"playback="<<snapshot.playback_hardware_sample_rate<<" Hz capture="
+              <<snapshot.capture_hardware_sample_rate<<" Hz receiver="<<snapshot.capture_sample_rate
+              <<" Hz backend="<<snapshot.receiver_backend<<" stage="<<snapshot.loopback_stage
+              <<" acquired="<<snapshot.receiver_acquired<<" physical="<<snapshot.physical_complete
+              <<" complete="<<snapshot.complete<<" authenticated="<<snapshot.authenticated
+              <<" finishing_noise="<<snapshot.finishing_noise<<" capture_samples="<<snapshot.captured_samples
+              <<" intervals="<<snapshot.intervals<<" failed_cycles="<<snapshot.failed_cycles
+              <<" EVM="<<snapshot.evm<<" clock_error_ppm="<<snapshot.clock_error_ppm
+              <<" status="<<snapshot.status;
+        if(!snapshot.receive_time_status.empty())stream<<" timing="<<snapshot.receive_time_status;
+        stream<<std::endl;
+    };
     const auto wait=[&](auto predicate,std::chrono::seconds timeout,const char* failure) {
         const auto deadline=Clock::now()+timeout;
-        while(!predicate()) {
+        auto next_report=Clock::now()+std::chrono::seconds(20);
+        for(;;) {
             const auto snapshot=session.poll();
-            if(Clock::now()>=deadline||!snapshot.active)
+            if(predicate(snapshot))return;
+            const auto now=Clock::now();
+            if(now>=deadline||!snapshot.active) {
+                report(snapshot,std::cerr);
                 throw std::runtime_error(std::string(failure)+" · "+snapshot.status);
+            }
+            if(channel==fast::Channel::acoustic&&now>=next_report) {
+                std::cout<<"Fast full progress "<<snapshot.loopback_stage<<" transmitted="
+                         <<snapshot.transmitted_samples<<" samples received="<<snapshot.intervals
+                         <<" intervals"<<std::endl;
+                next_report=now+std::chrono::seconds(20);
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
     };
-    const auto data_end=fast::simulation_source_data_end_sample(settings.profile,4*fast::cycle_intervals(settings.profile))+
-        (mark_tape?fast::tape_mark_samples(settings.profile):0);
-    wait([&]{return session.poll().transmitted_samples>=data_end;},std::chrono::seconds(100),
-        "Fast time loopback did not send enough DATA");
-    session.cancel();
-    wait([&]{return !session.active();},std::chrono::seconds(45),"Fast time loopback did not complete");
+    if(!finite_source) {
+        wait([&](const auto& snapshot){return snapshot.transmitted_samples>=data_end;},transmit_timeout,
+            "Fast time loopback did not send enough DATA");
+        session.cancel();
+    }
+    wait([](const auto& snapshot){return !snapshot.active;},finite_source?std::chrono::seconds(250):finish_timeout,
+        "Fast time loopback did not complete");
     const auto result=session.poll();
-    std::cout<<"Fast cable playback "<<result.playback_hardware_sample_rate
-             <<" Hz and capture "<<result.capture_hardware_sample_rate
-             <<" Hz, waveform "<<settings.profile.sample_rate
-             <<" Hz, receiver "<<result.capture_sample_rate<<" Hz\n";
-    require(result.physical_complete&&result.complete&&result.authenticated==!keyless,result.status.c_str());
+    report(result,std::cout);
+    const bool refused_attachment=keyless&&channel==fast::Channel::acoustic_short;
+    require(result.physical_complete&&result.authenticated==!keyless,result.status.c_str());
+    if(refused_attachment)
+        require(!result.complete&&!result.file&&result.status.find("Fast refuses unauthenticated file transfers on this profile")!=std::string::npos,
+            "Acoustic Short changed its unauthenticated attachment policy");
+    else require(result.complete,result.status.c_str());
     if(hardware_rate) {
         require(result.playback_hardware_sample_rate==hardware_rate&&result.capture_hardware_sample_rate==hardware_rate,
             "Fast time loopback did not negotiate the requested hardware rate on both endpoints");
@@ -3221,7 +3283,7 @@ void fast_live_receive_time(bool mark_tape,std::uint32_t hardware_rate,std::stri
     const auto wall=std::chrono::duration<long double>(std::chrono::system_clock::now().time_since_epoch()).count();
     const auto elapsed=std::chrono::duration<long double>(Clock::now()-correction.reference).count();
     const auto error=correction.utc_microseconds*.000001L+elapsed-wall;
-    std::cout<<"Fast same-clock cable correction "<<error<<" s, timing radius "
+    std::cout<<"Fast same-clock correction "<<error<<" s, timing radius "
              <<correction.uncertainty_seconds<<" s\n";
     require(std::abs(error)<=.75L,"Fast time loopback error exceeded 0.75 s");
 }
@@ -3242,6 +3304,21 @@ int main(int argc,char** argv) {
                 "Specify 44100 before an optional device name. The keyless case requires 44100.");
             fast_live_receive_time(command!="--fast-receive-time-live",argc>=3?44100U:0U,
                 argc==4?argv[3]:"default",keyless_time);
+            return 0;
+        }
+        if(command=="--fast-receive-time-acoustic") {
+            require(argc>=6&&argc<=8,
+                "Specify profile, security, tape mark and rate, with optional audio mode and full-profile noise");
+            const std::string_view profile=argv[2],security=argv[3],mark=argv[4],rate=argv[5];
+            const std::string_view mode=argc>=7?argv[6]:"exclusive";
+            const bool full_noise=argc==8;
+            require((profile=="short"||profile=="full")&&(security=="authenticated"||security=="keyless")&&
+                    (mark=="marked"||mark=="unmarked")&&(rate=="44100"||rate=="48000")&&
+                    (mode=="shared"||mode=="exclusive")&&
+                    (!full_noise||(profile=="full"&&std::string_view(argv[7])=="noise")),
+                "Invalid Fast acoustic Receive time configuration");
+            fast_live_receive_time(mark=="marked",rate=="44100"?44100U:48000U,"default",security=="keyless",
+                profile=="short"?fast::Channel::acoustic_short:fast::Channel::acoustic,mode=="exclusive",full_noise);
             return 0;
         }
         if((argc==2||argc==3)&&command=="--fast-bulk-tape-time-first-suite") {

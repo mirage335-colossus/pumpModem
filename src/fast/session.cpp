@@ -667,6 +667,8 @@ struct Session::Impl {
             capture_clock->store(capture_origin.load(std::memory_order_acquire)+
                 static_cast<double>(received_samples)/capture_rate,std::memory_order_relaxed);
             const auto consumed=receiver->consume(samples);
+            if(const auto& timing=receiver->progress().waveform_timing;s.receive_time&&timing)
+                capture_time.retain_origin(*timing);
             observe_receive(s,samples.first(consumed),*receiver,decoder,*telemetry,nullptr,0,
                 capture_display.get(),capture_gain.get());
             if(receiver->progress().physical_complete||!receiver->progress().failure.empty())break;
@@ -1012,6 +1014,8 @@ struct Session::Impl {
                     static_cast<double>(receiver_samples)/receiver->input_sample_rate(),std::memory_order_relaxed);
             }
             const auto consumed=receiver->consume(pcm);
+            if(const auto& timing=receiver->progress().waveform_timing;date_audio&&timing)
+                capture_time.retain_origin(*timing);
             SimulationReport report;
             {
                 const std::lock_guard lock(report_mutex);

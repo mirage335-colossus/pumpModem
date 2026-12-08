@@ -69,6 +69,7 @@ struct Options {
     bool example_message = false;
     bool preamble_reserve = false;
     bool late_nonce_gap = false;
+    bool receive_time = false;
 };
 
 void require(bool condition, std::string_view message) {
@@ -100,6 +101,7 @@ Options options(int argc, char** argv) {
         else if (argument == "--example-message") result.example_message = true;
         else if (argument == "--preamble-reserve") result.preamble_reserve = true;
         else if (argument == "--late-nonce-gap") result.late_nonce_gap = true;
+        else if (argument == "--receive-time") result.receive_time = true;
         else {
             require(i + 1 < argc, "missing test option value");
             const std::string_view value = argv[++i];
@@ -141,6 +143,8 @@ Options options(int argc, char** argv) {
     }
     require(!result.example_message || (result.acoustic_worst && !result.bytes),
         "the latency fixture uses Acoustic worst and the fixed example message");
+    require(!result.receive_time || (!result.acoustic_worst && !result.random_nonce &&
+        result.reception == Reception::complete), "Receive time evidence needs a complete moving waveform with a known nonce");
     return result;
 }
 
@@ -766,6 +770,21 @@ void transfer(const Options& option, Reception test, Security security = Securit
         require(result->is_attachment() == !option.short_profile &&
             (option.short_profile || result->filename() == filename),
             "moving OFDM changed the decoded attachment metadata");
+        if (option.receive_time) {
+            const auto& timing = progress.waveform_timing;
+            require(timing && timing->epoch == epoch && timing->nonce == *sending.nonce,
+                "moving OFDM did not retain the recovered waveform identity through its terminal");
+            const auto expected_origin = lead_samples / (1. + channel.sample_clock_error_ppm * 1e-6);
+            const auto origin_error = (timing->input_origin - expected_origin) / rate;
+            const auto origin_allowance = declaration.delay_ms * declaration.margin * .001 +
+                std::max(2., timing->origin_uncertainty_samples) / rate;
+            std::cout << "waveform_origin_error_s=" << origin_error << " origin_allowance_s=" << origin_allowance
+                << " verified_lock_s=" << static_cast<double>(timing->locked_samples) / rate << std::endl;
+            require(std::abs(origin_error) <= origin_allowance,
+                "moving OFDM clock origin fell outside its modeled capture allowance");
+            require(timing->locked_samples >= 5 * rate,
+                "moving OFDM did not retain five seconds of continuous verified lock through its terminal");
+        }
     } else {
         require(!progress.physical_complete && !completion && !result && !status.authenticated,
             "moving OFDM accepted incomplete or incorrectly addressed input");
