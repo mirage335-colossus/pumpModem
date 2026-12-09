@@ -217,9 +217,9 @@ Maximum score_cpu(const ScoreBatch& batch, const Hypothesis& hypothesis) {
 }
 
 struct EnergySearch::Impl {
-    explicit Impl(Compute requested, unsigned count) : compute(requested), lanes(count) {
+    explicit Impl(Compute requested, unsigned count, bool require_coherent) : compute(requested), lanes(count) {
         if (lanes == 0 || lanes > 4096) throw Error("Matrix worker budget is outside the supported range.");
-        if (requested == Compute::gpu) {
+        if (requested == Compute::gpu || require_coherent) {
             auto created = make_device_scorer(device_status);
             if (!created)
                 throw Error("Matrix GPU scoring was required but is unavailable: " + device_status);
@@ -320,13 +320,13 @@ struct EnergySearch::Impl {
     }
 
     void score(const ScoreBatch& batch, std::span<Maximum> output,
-               Processing& processing, std::stop_token stop) {
+               Processing& processing, std::stop_token stop, bool under_pressure) {
         validate_batch(batch);
         if (output.size() != batch.hypotheses.size())
             throw Error("Matrix output count must match the public hypothesis batch.");
         if (stop.stop_requested()) throw Error("Matrix scoring was cancelled.");
         if (output.empty()) return;
-        if (compute == Compute::automatic) {
+        if (compute == Compute::automatic && !device) {
             const auto snapshot = device_snapshot();
             if (snapshot.finished) {
                 device = snapshot.device;
@@ -346,7 +346,7 @@ struct EnergySearch::Impl {
                 selected = Route::cpu;
             } else if (rates.gpu_observations == 0) {
                 selected = Route::gpu;
-            } else if (rates.calls % 16 == 15) {
+            } else if (!under_pressure && rates.calls % 16 == 15) {
                 selected = rates.cpu_seconds_per_hypothesis <= rates.gpu_seconds_per_hypothesis
                     ? Route::gpu : Route::cpu;
             } else {
@@ -357,8 +357,8 @@ struct EnergySearch::Impl {
                 const bool close_routes = slower <= faster * 1.5;
                 const bool measured_mixed_winner = rates.mixed_observations > 0 &&
                     rates.mixed_seconds_per_hypothesis < faster * .98;
-                const bool probe_mixed = rates.mixed_observations == 0 &&
-                    close_routes && output.size() > 1;
+                const bool probe_mixed = close_routes && output.size() > 1 &&
+                    (rates.mixed_observations == 0 || (!under_pressure && rates.calls - rates.last_mixed >= 32));
                 selected = measured_mixed_winner || probe_mixed ? Route::mixed :
                     (rates.cpu_seconds_per_hypothesis <= rates.gpu_seconds_per_hypothesis
                          ? Route::cpu : Route::gpu);
@@ -436,13 +436,15 @@ struct EnergySearch::Impl {
             return;
         }
 
-        const double device_rate = rates.mixed_gpu_seconds_per_hypothesis;
-        const double cpu_rate = rates.mixed_cpu_seconds_per_hypothesis;
+        const double device_rate = rates.mixed_gpu_seconds_per_hypothesis > 0.
+            ? rates.mixed_gpu_seconds_per_hypothesis : rates.gpu_seconds_per_hypothesis;
+        const double cpu_rate = rates.mixed_cpu_seconds_per_hypothesis > 0.
+            ? rates.mixed_cpu_seconds_per_hypothesis : rates.cpu_seconds_per_hypothesis;
         std::size_t gpu_count = (device_rate > 0. && cpu_rate > 0.)
             ? static_cast<std::size_t>(std::llround(output.size() * cpu_rate /
                                                     (cpu_rate + device_rate)))
             : (output.size() + 1) / 2;
-        gpu_count = std::clamp<std::size_t>(gpu_count, 1, output.size());
+        gpu_count = std::clamp<std::size_t>(gpu_count, 1, output.size() - 1);
         std::vector<Hypothesis> cpu_hypotheses;
         std::vector<Hypothesis> gpu_hypotheses;
         std::vector<Maximum> cpu_output;
@@ -512,8 +514,42 @@ struct EnergySearch::Impl {
         rates.mixed_seconds_per_hypothesis = update_rate(
             rates.mixed_seconds_per_hypothesis, mixed_elapsed / output.size());
         ++rates.mixed_observations;
-        ++rates.calls;
+        rates.last_mixed = ++rates.calls;
         processing.route = cpu_hypotheses.empty() ? "GPU" : "CPU + GPU";
+    }
+
+    bool coherent_ready() {
+        if (compute == Compute::cpu) return false;
+        if (!device) {
+            auto snapshot = device_snapshot();
+            if (snapshot.finished) {
+                device = std::move(snapshot.device);
+                if (!device) device_status = std::move(snapshot.error);
+            }
+        }
+        return bool(device);
+    }
+
+    bool score_coherent(const CoherentScoreBatch& batch, std::span<CoherentMaximum> output,
+                        Processing& processing, std::stop_token stop, std::string& error) {
+        if (stop.stop_requested()) throw Error("Matrix scoring was cancelled.");
+        if (!coherent_ready()) {
+            error = device_status.empty() ? "The Matrix Vulkan device is unavailable." : device_status;
+            return false;
+        }
+        DeviceScore cost;
+        const auto start = Clock::now();
+        bool success;
+        {
+            std::lock_guard device_lock(shared_device_state().score_mutex);
+            success = device->score_coherent(batch, output, cost, error);
+        }
+        if (stop.stop_requested()) throw Error("Matrix scoring was cancelled.");
+        if (success) {
+            update_device_identity(processing);
+            add_work(processing.coherent_vulkan, output.size() * words, seconds(start));
+        }
+        return success;
     }
 
     struct Rates {
@@ -523,7 +559,7 @@ struct EnergySearch::Impl {
         double mixed_cpu_seconds_per_hypothesis = 0.;
         double mixed_gpu_seconds_per_hypothesis = 0.;
         double cpu_total_seconds = 0.;
-        unsigned cpu_observations = 0, gpu_observations = 0, mixed_observations = 0, calls = 0;
+        unsigned cpu_observations = 0, gpu_observations = 0, mixed_observations = 0, calls = 0, last_mixed = 0;
     };
 
     using ShapeKey = std::tuple<unsigned, std::uint32_t, std::size_t, std::size_t, std::size_t>;
@@ -579,16 +615,49 @@ struct EnergySearch::Impl {
     bool stopping = false;
 };
 
-EnergySearch::EnergySearch(Compute compute, unsigned workers)
-    : impl_(std::make_unique<Impl>(compute, workers)) {}
+EnergySearch::EnergySearch(Compute compute, unsigned workers, bool require_coherent)
+    : impl_(std::make_unique<Impl>(compute, workers, require_coherent)) {}
 EnergySearch::~EnergySearch() = default;
 void EnergySearch::score(const ScoreBatch& batch, std::span<Maximum> output,
-                         Processing& processing, std::stop_token stop) {
-    impl_->score(batch, output, processing, stop);
+                         Processing& processing, std::stop_token stop, bool under_pressure) {
+    impl_->score(batch, output, processing, stop, under_pressure);
 }
 void EnergySearch::parallel(std::size_t count, std::stop_token stop,
                             const std::function<void(std::size_t)>& action) {
-    impl_->parallel(count, stop, action);
+    const bool reserve_initializer = impl_->compute == Compute::automatic &&
+                                     impl_->lanes > 1 && device_snapshot().pending;
+    impl_->parallel(count, stop, action, impl_->lanes - 1 - reserve_initializer);
+}
+void EnergySearch::parallel_during(std::size_t count, std::stop_token stop,
+                                  const std::function<void(std::size_t)>& cpu,
+                                  const std::function<void()>& device) {
+    const bool reserve_initializer = impl_->compute == Compute::automatic &&
+                                     impl_->lanes > 1 && device_snapshot().pending;
+    if (count == 0 || impl_->lanes <= 1u + reserve_initializer) {
+        device();
+        parallel(count, stop, cpu);
+        return;
+    }
+    std::exception_ptr cpu_failure;
+    execution::Task cpu_thread([&] {
+        try {
+            impl_->parallel(count, stop, cpu, impl_->lanes - 2 - reserve_initializer);
+        } catch (...) {
+            cpu_failure = std::current_exception();
+        }
+    });
+    device();
+    cpu_thread.join();
+    if (cpu_failure) std::rethrow_exception(cpu_failure);
+}
+void EnergySearch::request_accelerator() {
+    if (impl_->compute == Compute::automatic && impl_->lanes > 1 && !impl_->device)
+        request_device_initialization();
+}
+bool EnergySearch::coherent_ready() { return impl_->coherent_ready(); }
+bool EnergySearch::score_coherent(const CoherentScoreBatch& batch, std::span<CoherentMaximum> output,
+                                  Processing& processing, std::stop_token stop, std::string& error) {
+    return impl_->score_coherent(batch, output, processing, stop, error);
 }
 
 } // namespace datapump::matrix::detail

@@ -11,10 +11,16 @@ namespace datapump::matrix::detail {
 // session. All passed tiles remain borrowed until a call returns.
 class EnergySearch {
 public:
-    EnergySearch(Compute, unsigned workers);
+    EnergySearch(Compute, unsigned workers, bool require_coherent = false);
     ~EnergySearch();
-    void score(const ScoreBatch&, std::span<Maximum>, Processing&, std::stop_token);
+    void score(const ScoreBatch&, std::span<Maximum>, Processing&, std::stop_token, bool under_pressure = false);
     void parallel(std::size_t count, std::stop_token, const std::function<void(std::size_t)>&);
+    void parallel_during(std::size_t count, std::stop_token,
+                         const std::function<void(std::size_t)>& cpu, const std::function<void()>& device);
+    void request_accelerator();
+    bool coherent_ready();
+    bool score_coherent(const CoherentScoreBatch&, std::span<CoherentMaximum>,
+                        Processing&, std::stop_token, std::string& error);
 
 private:
     struct Impl;

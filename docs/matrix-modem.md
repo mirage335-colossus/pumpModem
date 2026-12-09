@@ -76,8 +76,8 @@ CPU/GPU activity. **TX Volume** at the far right adjusts playback gain for the
 next live transmission. The default **100%** preserves the original sound-card
 output level. This setting leaves the system mixer, received audio, simulated
 levels and link-planner power unchanged. Higher values can clip ordinary output.
-The embedded counts report Matrix scoring assignments over
-the last ten seconds. The traces show Data Pump's process CPU utilization
+The embedded counts report Matrix projection and scoring assignments over
+the last ten seconds, including the Vulkan and CUDA stages. The traces show Data Pump's process CPU utilization
 relative to available CPU capacity and the monitored GPU's device-wide
 utilization. Matrix matches the scoring adapter to driver telemetry using
 its device UUID or unique PCI address. Missing samples leave gaps. The display shows **N/A** when
@@ -131,11 +131,12 @@ the brackets are too narrow for text.
 
 Use **Console** to declare the link and see its application state.
 **Matrix Setup** contains the detailed estimate, manual geometry,
-audio device, calendar and compute policy. GPU is enabled by default. Automatic scoring
-starts on CPU and uses the existing measured scheduler unless CPU only or
-GPU only is selected. Turning GPU off forces CPU-only scoring.
-Matrix Processing identifies the executed route and any fallback. Headless and
-device-specific operation retain their existing compute controls and scope.
+audio device, calendar and compute policy. GPU is enabled by default.
+**Default (fastest)** compares the eligible CPU and accelerator strategies as
+work repeats. **CPU only** or turning GPU off uses host processing. **GPU only**
+requires Vulkan for coarse energy scoring. CPU preparation, confirmation and
+stages without a device implementation can still run on the host.
+Matrix Processing identifies the executed routes and any fallback.
 Agree on epoch, starting ordinal, nominal shift, copies and tone hold at both
 ends. Reuse a key and address only for the same test fixture. Use a fresh
 ordinal for a new live transmission. The built-in Amateur key is public. Each
@@ -242,8 +243,10 @@ work. Active live capture reopens with a fresh receiver on the same calendar.
 Changing the detector plane, track, phase reference or selected history row
 leaves detection unchanged.
 **Matrix Processing** shows executed assignment counts, stage wall times,
-input and scored frontiers, device route and fallback. CPU and GPU assignment
-times may overlap.
+input and scored frontiers, and the input backlog. It shows the actual routes
+for projection, coarse coherent scoring and fine search, including device work
+and fallback. CPU and GPU assignment times may overlap. A device activity
+sample and a completed receiver assignment measure different things.
 
 The **Raw acquisition aperture** diagnostic is on Matrix Processing. It may
 show one bounded below-cutoff candidate from live acquisition. It is not added
@@ -347,19 +350,48 @@ An optional wider triangular energy aperture runs alongside single-bin and
 coherent scoring. These branches use provisional cutoffs for the selected
 search geometry.
 
-The CPU scores tone gathers in FP32 with an AVX2 route and scalar fallback.
-Vulkan scores disjoint coarse energy batches on a physical device. Shared
-strided input rows and maps are uploaded in tiles. Each hypothesis returns
-a 20-byte maximum, moments and conservative candidate summary. The host
-recomputes the sole candidate or resolves ambiguous candidates on CPU
-using the same FP32 sum and tie rule. Projection, coherent
-scoring, calendar tracking and ordered completion run on the host. Default
-worker capacity is twice the effective logical CPU count. CPU-only and
-required GPU settings allow matched comparison. A required GPU failure
-reports unavailable execution. Automatic mode starts with CPU work. It
-probes the GPU after repeated same-shape scoring can plausibly amortize
-initialization, then uses comparable assignment timings to choose CPU,
-GPU or a disjoint split.
+### Native search strategies and dispatch
+
+The receiver starts with CPU work and learns from bounded timing history for
+comparable work shapes. Timings include host preparation and finishing work,
+transfers and device completion. Coarse energy and coherent scoring can split
+disjoint hypotheses between the CPU and Vulkan. Eligible fine-phase batches
+can split disjoint trials between the CPU and CUDA. The scheduler chooses the
+fraction from observed rates and times complete split batches. A first
+comparison may repeat work to verify the result.
+With a growing input backlog, the receiver favors measured routes over
+periodically retrying slower alternatives. Calendar tracking and receipt
+commit stay ordered on the host. Default software worker capacity remains
+twice the effective logical CPU count.
+
+| Stage | Native strategies | Scope |
+| --- | --- | --- |
+| Aperture projection | CPU FFT, CPU sliding recurrence, batched Vulkan FFT | Sliding is for adjoining one-sample starts in eligible one-cell fine-phase tiles. It reseeds from a full FFT on each such tile. Vulkan transforms zero-affine apertures. The host retains aperture preparation and per-cell normalization. |
+| Coarse energy | CPU FP32 gather with AVX2 and scalar routes, Vulkan FP32 gather, or a disjoint split | Vulkan shares strided projection rows and keyed maps across hypotheses. Each hypothesis returns a 20-byte maximum, moments and candidate summary. The host resolves candidates in the original FP32 addition and tie order. |
+| Coarse coherent search | CPU direct dyadic sums, Vulkan FP32 direct dyadic sums, or a disjoint split | Vulkan covers nonhopping schedules of up to 2,048 tones by retaining one partial sum per rung and word. The CPU covers hopping. Both evaluate partial windows at their actual exposure. |
+| Fine-phase coherent search | CPU direct and shared keyed gathers, optional CUDA FP16 operands with FP32 matrix accumulation | CUDA batches compatible residuals within the same timing, ordinal and nearest FFT bin. It requires a nonhopping schedule of up to 128 tones and at least eight residual trials per arrival. CPU scoring covers other trials, including short residual groups. |
+
+Coherent acceleration retains all 1,024 word scores within a trial and the
+dyadic window normalization. A CUDA build with a CUDA C++ compiler builds the
+stacked FP16 matrices on the device and reduces the FP32 products to normalized
+maxima before readback. Near the
+coherent admission cutoff and above it, the CPU checks the trial with the
+reference scorer. Automatic comparisons check agreement before preferring a
+device route. The current guard is a dispatch check. Rare false-admission and
+near-threshold recovery still require matched capture trials across the
+supported profiles.
+
+Live audio uses the automatic projection, energy and coarse coherent routes.
+Fine-phase search retains its explicit one-cell and bounded arrival-window
+configuration. The Console's ordinary live link plan uses coarse acquisition.
+Fine search changes the number and spacing of searched timing hypotheses, so
+deployment there requires its own sensitivity and backlog measurements.
+
+Automatic mode completes a failed device assignment through the CPU and
+reports the fallback. A required accelerator failure is reported instead.
+The configured calendar, word space, physical quiet observations and ordered
+completion rules apply to every route. The thread budget and device workspace
+limits also apply during exploration.
 
 The late-start regression covers broadband score saturation, capture
 partitioning and a later sample gap. The simulator uses a bounded
@@ -460,6 +492,13 @@ comparison. Record CPU affinity and cgroup quota, device, driver, complete
 wall time and the actual route counts. Use bounded representative workloads
 and the [native cloud workflow](triad-performance.md#run-a-native-simulation-on-runpod).
 
+For stage comparisons, use `--projection cpu|vulkan`, `--coherent cpu|vulkan`
+and `--fine-search cpu|tensor` under `--compute automatic`. Pin the other
+stages to CPU to isolate the route. `--fine-search tensor` needs `--fine-phase`
+and enough residual trials in one nearest-bin group. Check the stage's device
+assignment count alongside the decisions, elapsed time and full search work.
+See the [Matrix accelerator build options](building.md#matrix-modem-accelerators).
+
 ### Checks of calculated link settings
 
 A bounded Release CPU simulation used the same one-cell geometry and affine
@@ -532,7 +571,8 @@ the same timing, ordinal and nearest FFT bin. Jobs group up to 16 consecutive
 residuals. Each residual still evaluates all eight fractional phase trials, all
 words and each coherent window at its actual exposure. The shared gather adds
 up to 1.5 MiB per active worker at the 128-tone limit. Longer schedules use the
-direct scorer. This follows the [existing reuse analysis](../_ref/algorithms-matrixModem/fsk-design-study.md#13-computation-and-simulation).
+direct CPU scorer. The CUDA residual route uses the same gather boundaries and
+trial bank for eligible groups. [Reuse analysis](../_ref/algorithms-matrixModem/fsk-design-study.md#13-computation-and-simulation)
 
 Two ten-worker Release pairs per case, in alternating order on a Ryzen 5 PRO
 5650U, measured complete native simulation wall time and process peak RSS.
@@ -547,11 +587,20 @@ The quiet case used seed 951031 and no transmitted signal.
 
 The routes reported identical maxima and word and completion counts. Peak RSS
 increased by 8.2–8.6 MiB across the pairs. This small comparison supports reuse
-at these geometries. Broader fine-phase service remains unqualified. A batched
-DFT across tone sums is another candidate where residual banks are much wider.
-Its comparison needs to include short and partial coherent windows, each bin's
-separate projections, endpoint handling and all-word score normalization.
+at these geometries. Broader fine-phase service remains unqualified. A transform
+across tone sums may be useful where residual banks are much wider. Compare
+short and partial coherent windows, each nearest bin's projections, frequency
+endpoints and full-word score normalization when evaluating that route.
 [Johnson and Frigo's FFT implementation chapter from 2008, reposted in 2026](https://arxiv.org/abs/2602.23525)
+
+### Scope of the prototype alternatives
+
+| Technique | Finding and applicability |
+| --- | --- |
+| Walsh–Hadamard additive word search | Direct lookup won at 10 bits in the matched synthetic CPU comparison. The transform won at 16 bits, where full codebook size and concurrent repetitions change the trade-off. [Measured word searches](../_ref/algorithms-matrixModem/fsk-design-study.md#132-measured) |
+| Matrix DFT projection | Resident Blackwell batches with 32,768 apertures favored FP16 matrix DFT for the selected tone grid. Smaller 4,096-aperture batches favored the FFT. Concurrent word scoring made the two similar for the larger fixture. The native receiver's smaller aperture tiles and host normalization have a different transfer budget. [Prototype transform batches and scheduling](../_appraisal/algorithms-matrixModem/detector-ui/README.md#reference-strategy-timings) |
+| INT8, FP8 and NVFP4 | The corrected 24-bit smoke check recovered the same planted result with INT8 operands and INT32 accumulation. The measured INT8 prototype throughput was below FP16 on its Blackwell workload. A separate NVFP4 projection probe spent more time than FFT plus gather on its padded input, and measured higher noise-only mean power. These results keep lower-precision alternatives candidates for qualified post-isolation work with suitable batch geometry. [Corrected search](../_appraisal/algorithms-matrixModem/search-validity/device-validation.md) · [Precision and throughput comparison](../_ref/algorithms-matrixModem/Fable-5.2/computation-and-simulation-speed.md#exhaustive-block-decode) · [NVFP4 probe](../_appraisal/algorithms-matrixModem/projection-probe/README.md) |
+| Raw-history drift and cross-block device queues | Prototype history and queue experiments use different inputs and dependencies. Qualify either with the actual produced projections, all configured trials, bounded buffers and ordered quiet completion before comparing clearance of a live backlog. [History drift fixture](../_ref/algorithms-matrixModem/Sol-6.2/received-history-drift.md#measured-oscillator-drift-fixture) · [Queue transfer and dependency findings](../_ref/algorithms-matrixModem/fsk-reconciliation.md) |
 
 ### Bounded Blackwell comparison
 
@@ -559,9 +608,10 @@ The earlier 24-bit research search reached about 60% Tensor Core activity
 over its sustained FP16 gather, matrix product and epilogue on a full RTX PRO
 6000 Blackwell Server Edition. The product alone delivered 404 nominal TFLOP/s
 for that workload. The original search used a smaller physical drift range
-than intended. The corrected appraisal checked recovery on the physical grid
-without measuring Tensor Core activity. The current native 10-bit receiver
-uses the distinct FP32 Vulkan energy scoring path described above.
+than intended. The first correction checked recovery on the physical grid
+without measuring Tensor Core activity. A later run measured activity on the
+corrected grid, as recorded below. The 24-bit workload and measurements have
+a different geometry and timing boundary from the native 10-bit receiver.
 [Original benchmark](../_appraisal/algorithms-matrixModem/sub9-fsk-rate/README.md#search_benchcpp-and-search_gpucu) ·
 [Corrected CUDA check](../_appraisal/algorithms-matrixModem/search-validity/device-validation.md)
 
@@ -615,3 +665,41 @@ where the Vulkan route took about 1.2 s against about 0.25–0.30 s on CPU.
 This is one host and one matched trial per broad route. The native source
 archive SHA-256 started `d69a8c1f739021c3`. The selected source upload was
 3.3 MiB. Both task pods were removed and no persistent volume was allocated.
+
+### Native strategy comparisons on Blackwell
+
+The December 9 comparison used a full RTX PRO 6000 Blackwell Server Edition
+(97,887 MiB, driver 595.112.07), with GCC 13.3, CUDA 13.2 and 54 native workers
+in the effective 27.2-CPU allocation. Each matched comparison replayed the
+same sample stream, generated with a fresh cryptographic background draw.
+
+| Case | Complete CPU time | Complete accelerator or automatic time | Observed work |
+| --- | ---: | ---: | --- |
+| Quiet acquisition, 32 seconds, 16 ordinals, ±31.25 Hz, 101 groups | 4.938 s | 3.522 s automatic | 1,085,952 energy families and 556,007,424 coherent word scores in each route. Automatic ran 662,586 energy families and 481,105,920 coherent word scores on Vulkan. Neither route admitted DATA. |
+| Quiet acquisition, 256 tones, 16 ordinals, ±31.25 Hz, 1-second start window | 0.862 s | 0.865 s required Vulkan coherent | All 17,547,264 coherent word scores and the same coherent maximum. The coherent stage took 0.486 s on CPU and 0.147 s on Vulkan. Startup and the other stages narrowed the whole-run difference. |
+| Configured DATA and two scored quiet slots, 64 tones, fine phase | 0.150 s | 0.558 s required CUDA fine search | The same DATA, quiet and completion receipts. CUDA scored 9,412,608 of 9,483,264 coherent word trials. |
+
+The threshold deck disabled energy admission. Both the CPU and the forced
+Vulkan and CUDA routes rejected captures adjusted just below the shipped
+coherent score of 20 and admitted the expected word just above it. Matching
+checks also covered a wrong waveform key with an impulse and a 96-tone
+partial-window case. Two additional local CPU pairs exercised sliding
+projection on wanted and quiet inputs. They returned the same receipts with
+equal work. The quiet projection stage improved slightly, and the complete
+pair timings did not establish a speedup.
+
+Nsight identified `nvjet_sm120_hss_mma` in the native CUDA route. The first
+device epilogue accounted for 96.9% of GPU kernel time on the 64-tone fixture.
+Device matrix preparation and contiguous FP32 rung reductions improved a
+128-tone quiet fine search with a 4 ms start window and ±9.375 Hz bank from
+19.73 s to 1.92 s. A separate CPU run took 1.11 s. These three runs used
+independent fresh noise and scored 88,295,424 coherent word trials each. The
+native runs did not reproduce the prototype's sustained Tensor Core
+utilization. Native automatic dispatch compares service time before
+preferring the CUDA route.
+
+These tests cover one device and short captures. They leave sustained live
+capacity and rare false admissions open. The RunPod allocation was removed
+without a persistent volume. The initial source archive
+SHA-256 started `efd29cec86273ce9` and the final paired update SHA-256
+started `6912c77fc1f9c4d3`.

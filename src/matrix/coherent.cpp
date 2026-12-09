@@ -178,6 +178,33 @@ bool cpu_has_avx2() {
     }();
     return supported;
 }
+
+// Reduce four independent complex-word lanes at once. The dyadic tree still
+// visits groups and rungs in the caller's original order; only the word axis
+// is vectorized. Keep the final double accumulation scalar and ordered so
+// each word receives exactly the same exposure sequence as the fallback.
+__attribute__((target("avx2")))
+void reduce_dyadic_group_avx2(const Sample* left, const Sample* right, Sample* output,
+                              double* power, unsigned word_tile, bool paired, double weight) {
+    const auto even = _mm256_setr_epi32(0, 2, 4, 6, 0, 2, 4, 6);
+    const auto odd = _mm256_setr_epi32(1, 3, 5, 7, 1, 3, 5, 7);
+    alignas(32) float norms[8];
+    for (unsigned word = 0; word < word_tile; word += 4) {
+        const auto* left_components = reinterpret_cast<const float*>(left + word);
+        auto sum = _mm256_loadu_ps(left_components);
+        if (paired) {
+            const auto* right_components = reinterpret_cast<const float*>(right + word);
+            sum = _mm256_add_ps(sum, _mm256_loadu_ps(right_components));
+        }
+        _mm256_storeu_ps(reinterpret_cast<float*>(output + word), sum);
+        const auto real = _mm256_permutevar8x32_ps(sum, even);
+        const auto imag = _mm256_permutevar8x32_ps(sum, odd);
+        const auto norm = _mm256_add_ps(_mm256_mul_ps(real, real), _mm256_mul_ps(imag, imag));
+        _mm256_store_ps(norms, norm);
+        for (unsigned lane = 0; lane < 4; ++lane)
+            power[word + lane] += double(norms[lane]) * weight;
+    }
+}
 #endif
 
 } // namespace
@@ -384,6 +411,13 @@ CoherentMaximum score_coherent(std::span<const Sample> spectra, const Hypothesis
                 const auto* right = left + word_tile;
                 auto* output = sums.data() + group * word_tile;
                 const bool paired = exposure > window / 2;
+#if defined(DATAPUMP_MATRIX_COHERENT_AVX2)
+                if (use_avx2) {
+                    reduce_dyadic_group_avx2(left, right, output,
+                        scores[rung].power.data() + first_word, word_tile, paired, weight);
+                    continue;
+                }
+#endif
                 for (unsigned word = 0; word < word_tile; ++word) {
                     const auto sum = paired ? left[word] + right[word] : left[word];
                     output[word] = sum;

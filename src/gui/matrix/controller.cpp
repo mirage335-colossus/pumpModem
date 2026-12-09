@@ -883,9 +883,11 @@ struct Controller::Impl {
     void refresh_processing() {
         std::ostringstream text;
         text<<processing.route<<" · "<<processing.workers<<" workers · "<<processing.received<<" samples · "
-            <<processing.gpu.assignments<<" GPU / "<<processing.cpu.assignments<<" CPU assignments · "
+            <<processing.gpu_assignments()<<" GPU / "<<processing.cpu_assignments()<<" CPU assignments · "
             <<std::fixed<<std::setprecision(3)<<processing.elapsed_seconds<<" s";
-        text<<" · CPU "<<processing.cpu.total_seconds<<" s · GPU "<<processing.gpu.total_seconds<<" s";
+        text<<"\nEnergy scoring: "<<processing.cpu.assignments<<" CPU / "
+            <<processing.gpu.assignments<<" GPU assignments · CPU "<<processing.cpu.total_seconds
+            <<" s · GPU "<<processing.gpu.total_seconds<<" s";
         text<<" · coherent "<<processing.coherent.assignments<<" assignments / "
             <<processing.coherent.units<<" units / "<<processing.coherent.total_seconds<<" s";
         if(processing.timing.assignments)
@@ -899,6 +901,27 @@ struct Controller::Impl {
                 <<processing.helper.units<<" observations / "<<processing.helper.total_seconds<<" s";
         text<<"\nSchedule "<<processing.schedule.total_seconds<<" s · projection "
             <<processing.projection.total_seconds<<" s · arrival fit "<<processing.timing.total_seconds<<" s";
+        text<<"\nProjection: "<<(processing.projection_route.empty()?"unreported":processing.projection_route)
+            <<" · "<<processing.projection.assignments<<" assignments / "<<processing.projection.units<<" units";
+        if(processing.projection_vulkan.assignments)
+            text<<" · Vulkan "<<processing.projection_vulkan.assignments<<" assignments / "
+                <<processing.projection_vulkan.units<<" units";
+        if(!processing.projection_device.empty())text<<" · "<<processing.projection_device;
+        if(!processing.projection_status.empty())text<<" · "<<processing.projection_status;
+        text<<"\nCoherent: "<<(processing.coherent_route.empty()?"unreported":processing.coherent_route)
+            <<" · "<<processing.coherent.assignments<<" assignments / "<<processing.coherent.units<<" units";
+        if(processing.coherent_vulkan.assignments)
+            text<<" · Vulkan "<<processing.coherent_vulkan.assignments<<" assignments / "
+                <<processing.coherent_vulkan.units<<" units";
+        if(!processing.coherent_status.empty())text<<" · "<<processing.coherent_status;
+        text<<"\nFine search: "<<(processing.tensor_route.empty()?"unreported":processing.tensor_route);
+        if(processing.coherent_tensor.assignments)
+            text<<" · Tensor Core "<<processing.coherent_tensor.assignments<<" assignments / "
+                <<processing.coherent_tensor.units<<" units";
+        if(!processing.tensor_device.empty())text<<" · "<<processing.tensor_device;
+        if(!processing.tensor_status.empty())text<<" · "<<processing.tensor_status;
+        text<<" · backlog "<<processing.backlog_samples<<" samples (peak "
+            <<processing.peak_backlog_samples<<")";
         text<<"\nScored "<<static_cast<double>(processing.scored_through)/datapump::matrix::sample_rate
             <<" s · "<<processing.input_gaps<<" input gaps";
         if(captured_through)
@@ -1272,7 +1295,7 @@ void Controller::poll() {
     }
     impl_->pending.clear();
     const auto activity_revision=impl_->assignment_activity.revision();
-    impl_->assignment_activity.update({impl_->processing.cpu.assignments,impl_->processing.gpu.assignments},
+    impl_->assignment_activity.update({impl_->processing.cpu_assignments(),impl_->processing.gpu_assignments()},
         Impl::ReplayClock::now());
     if(impl_->assignment_activity.revision()!=activity_revision)++impl_->revision;
     bool terminal_was_transmit=false;

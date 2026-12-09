@@ -3,6 +3,7 @@
 #if defined(DATAPUMP_MATRIX_VULKAN)
 #include "triad_vulkan_core.hpp"
 #include "score_words_shader.hpp"
+#include "score_coherent_shader.hpp"
 
 #include <glslang_c_interface.h>
 #include <glslang/build_info.h>
@@ -58,6 +59,14 @@ static_assert(sizeof(CandidateSummary) == 20);
 struct PushConstants {
     std::uint32_t tone_count;
 };
+struct CoherentPushConstants { std::uint32_t tone_count, cells_per_tone; };
+struct CoherentDescriptor {
+    std::uint32_t row_offset, map_offset;
+    std::int32_t shift;
+    std::uint32_t row_stride;
+};
+struct CoherentResult { float score; std::uint32_t word, window; };
+static_assert(sizeof(CoherentDescriptor) == 16 && sizeof(CoherentResult) == 12);
 static_assert(sizeof(PushConstants) == 4);
 
 vk::Spirv compile_shader(std::string_view source_view) {
@@ -129,6 +138,7 @@ struct VulkanScorer final : DeviceScorer {
     const std::optional<execution::PciAddress> physical_address;
     vk::Context context;
     vk::Pipeline pipeline;
+    vk::Pipeline coherent_pipeline;
     std::array<std::unique_ptr<vk::Buffer>, 4> buffers;
     // Compare against ordinary host memory: mapped Vulkan host-visible memory
     // may be write-combined or BAR-backed and expensive to read sequentially.
@@ -140,8 +150,9 @@ struct VulkanScorer final : DeviceScorer {
               triad::VulkanReceiverOptions{.workspace_bytes = workspace_limit,
                                            .coarse_precision = triad::VulkanCoarsePrecision::fp32}, true)),
           physical_address(physical_pci_address(shared->physical)),
-          context(shared, vk::DescriptorPoolShape{1, 4}),
-          pipeline(context, compile_shader(score_words_shader), 4, sizeof(PushConstants)) {}
+          context(shared, vk::DescriptorPoolShape{2, 8}),
+          pipeline(context, compile_shader(score_words_shader), 4, sizeof(PushConstants)),
+          coherent_pipeline(context, compile_shader(score_coherent_shader), 4, sizeof(CoherentPushConstants)) {}
 
     std::string name() const override { return shared->properties.deviceName; }
     std::optional<std::array<std::uint8_t, 16>> uuid() const override { return shared->total.device_uuid; }
@@ -170,7 +181,7 @@ struct VulkanScorer final : DeviceScorer {
         return total;
     }
 
-    void ensure_buffers(const std::array<std::size_t, 4>& required) {
+    void ensure_buffers(const std::array<std::size_t, 4>& required, vk::Pipeline& target) {
         auto capacities = capacities_for(required);
         bool fits = true;
         for (std::size_t i = 0; i < buffers.size(); ++i)
@@ -196,7 +207,7 @@ struct VulkanScorer final : DeviceScorer {
             }
         }
         const std::array bindings{buffers[0].get(), buffers[1].get(), buffers[2].get(), buffers[3].get()};
-        context.bind(pipeline, bindings);
+        context.bind(target, bindings);
     }
 
     bool score(const ScoreBatch& batch, std::span<Maximum> output, DeviceScore& receipt,
@@ -248,7 +259,7 @@ struct VulkanScorer final : DeviceScorer {
                 vk::mul(vk::mul(tile_capacity, batch.tone_count), one_row_bytes);
             const auto maps_bytes = share_full_inputs ? full_map_bytes :
                 vk::mul(vk::mul(tile_capacity, batch.tone_count), one_map_bytes);
-            ensure_buffers(required_sizes(rows_bytes, maps_bytes, tile_capacity));
+            ensure_buffers(required_sizes(rows_bytes, maps_bytes, tile_capacity), pipeline);
             std::vector<CandidateSummary> host_results(tile_capacity);
             std::size_t first = 0;
             while (first < batch.hypotheses.size()) {
@@ -375,6 +386,193 @@ struct VulkanScorer final : DeviceScorer {
             context.release_admission();
             error = failure.what();
             return false;
+        }
+    }
+
+    bool score_coherent(const CoherentScoreBatch& batch, std::span<CoherentMaximum> output,
+                        DeviceScore& receipt, std::string& error) override {
+        receipt = {};
+        error.clear();
+        try {
+            // This entry point deliberately covers only the ordinary, bounded
+            // coarse geometry. Unsupported requests remain a clean CPU fallback.
+            if (batch.tone_count < 2 || batch.tone_count > coherent_device_tone_limit || !batch.cells_per_tone ||
+                output.size() != batch.hypotheses.size() || batch.rows.size() % projection_bins ||
+                batch.positions.size() % words_per_hypothesis ||
+                batch.phases.size() * words_per_hypothesis != batch.positions.size())
+                throw Error("Matrix Vulkan coherent request has unsupported geometry");
+            for (const auto position : batch.positions)
+                if (position >= 352) throw Error("Matrix coherent position exceeds the public tone grid");
+            for (const auto phase : batch.phases)
+                if (phase > 3) throw Error("Matrix coherent phase is outside the quarter-turn table");
+            if (batch.hypotheses.empty()) return true;
+            // Finish public-geometry validation before the first output write.
+            for (const auto& hyp : batch.hypotheses) {
+                if (!hyp.row_stride || hyp.shift < -512 || hyp.shift > 512)
+                    throw Error("Matrix coherent Vulkan accepts only ordinary coarse hypotheses");
+                const auto row = vk::mul(hyp.first_row, projection_bins);
+                const auto row_span = vk::mul(vk::add(vk::mul(batch.tone_count - 1, hyp.row_stride), 1),
+                                              projection_bins);
+                const auto map = vk::mul(hyp.first_tone, words_per_hypothesis);
+                if (vk::add(row, row_span) > batch.rows.size() ||
+                    vk::add(map, vk::mul(batch.tone_count, words_per_hypothesis)) > batch.positions.size() ||
+                    std::size_t(hyp.first_tone) + batch.tone_count > batch.phases.size())
+                    throw Error("Matrix coherent Vulkan hypothesis exceeds its input span");
+            }
+            const std::size_t row_h = vk::mul(batch.tone_count, projection_bins);
+            const std::size_t map_h = vk::mul(batch.tone_count, words_per_hypothesis);
+            const std::array<std::size_t, 4> each{
+                vk::mul(row_h, sizeof(Sample)), vk::mul(map_h, sizeof(std::uint32_t)),
+                sizeof(CoherentDescriptor), sizeof(CoherentResult)};
+            const auto tile_budget = workspace_limit - workspace_headroom;
+            std::array<std::size_t, 4> required{};
+            std::array<std::size_t, 4> capacities{};
+            std::size_t reserved = 0;
+            const auto quote_capacities = [&](std::array<std::size_t, 4>& needed,
+                                               std::array<std::size_t, 4>& capacity,
+                                               std::size_t& total) {
+                for (unsigned attempt = 0; attempt < 2; ++attempt) {
+                    total = context.allocated;
+                    bool fits = true;
+                    for (std::size_t i = 0; i < capacity.size(); ++i) {
+                        capacity[i] = buffers[i] ? std::max(needed[i], buffers[i]->bytes) : needed[i];
+                        // Existing capacity is already included in context.allocated;
+                        // only a replacement/growth allocation needs extra lease.
+                        if (!buffers[i] || buffers[i]->bytes < needed[i]) {
+                            const auto q = shared->quote_buffer(needed[i], i == 3);
+                            if (!q) return false;
+                            total = vk::add(total, *q);
+                        }
+                    }
+                    if (total <= tile_budget) return true;
+                    if (attempt || context.allocated == 0) break;
+                    // The energy scorer can retain most of the per-owner
+                    // workspace. When coherent geometry cannot coexist, use
+                    // the same one-set lifecycle as ensure_buffers: recycle
+                    // those capacities before admitting this route.
+                    for (auto& buffer : buffers) buffer.reset();
+                    resident_full_map_shadow.clear();
+                }
+                return false;
+            };
+            const auto group_limit = static_cast<std::size_t>(shared->properties.limits.maxComputeWorkGroupCount[1]);
+            const std::array<std::size_t, 2> full_inputs{
+                batch.rows.size_bytes(), batch.positions.size_bytes()};
+            bool shared_inputs = false;
+            std::size_t tile = 0;
+            // Prefer one upload of the complete receiver spectra and keyed
+            // maps when those shared inputs fit with the bounded result tile.
+            // This avoids multiplying identical rows/maps by the number of
+            // overlapping hypotheses in ordinary broad coarse calls.
+            const auto shared_bytes = vk::add(full_inputs[0], full_inputs[1]);
+            if (shared_bytes < tile_budget) {
+                const auto max_shared_tile = std::min<std::size_t>({4096, group_limit,
+                    batch.hypotheses.size(), (tile_budget - shared_bytes) /
+                        (sizeof(CoherentDescriptor) + sizeof(CoherentResult))});
+                for (std::size_t candidate = max_shared_tile; candidate != 0; --candidate) {
+                    required = {full_inputs[0], full_inputs[1],
+                                vk::mul(candidate, sizeof(CoherentDescriptor)),
+                                vk::mul(candidate, sizeof(CoherentResult))};
+                    if (quote_capacities(required, capacities, reserved)) {
+                        tile = candidate;
+                        shared_inputs = true;
+                        break;
+                    }
+                }
+            }
+            if (!shared_inputs) {
+                std::size_t packed_per = 0;
+                for (auto bytes : each) packed_per = vk::add(packed_per, bytes);
+                if (packed_per > tile_budget)
+                    throw triad::ReceiverWorkspaceError("Matrix coherent hypothesis exceeds Vulkan workspace");
+                tile = std::min<std::size_t>({32, tile_budget / packed_per, group_limit});
+                for (;;) {
+                    for (std::size_t i = 0; i < required.size(); ++i)
+                        required[i] = vk::mul(each[i], tile);
+                    if (quote_capacities(required, capacities, reserved)) break;
+                    if (tile == 1)
+                        throw triad::ReceiverWorkspaceError("Matrix coherent Vulkan buffers exceed the shared workspace bound");
+                    tile = std::max<std::size_t>(1, tile / 2);
+                }
+            }
+            if (!context.try_admit(reserved))
+                throw triad::ReceiverWorkspaceError("Matrix coherent Vulkan workspace is busy");
+            try {
+                for (std::size_t i = 0; i < buffers.size(); ++i)
+                    if (!buffers[i] || buffers[i]->bytes < required[i])
+                        buffers[i] = std::make_unique<vk::Buffer>(context, required[i], i == 3);
+            } catch (...) { context.release_admission(); throw; }
+            std::array<vk::Buffer*, 4> bindings{};
+            for (std::size_t i = 0; i < bindings.size(); ++i) bindings[i] = buffers[i].get();
+            context.bind(coherent_pipeline, bindings);
+            resident_full_map_shadow.clear();
+            for (std::size_t first = 0; first < batch.hypotheses.size(); first += tile) {
+                const auto count = std::min(tile, batch.hypotheses.size() - first);
+                auto* rows = static_cast<Sample*>(buffers[0]->mapped);
+                auto* maps = static_cast<std::uint32_t*>(buffers[1]->mapped);
+                auto* descriptors = static_cast<CoherentDescriptor*>(buffers[2]->mapped);
+                auto* results = static_cast<CoherentResult*>(buffers[3]->mapped);
+                auto started = vk::Clock::now();
+                if (shared_inputs && first == 0) {
+                    if (full_inputs[0]) std::memcpy(rows, batch.rows.data(), full_inputs[0]);
+                    for (std::size_t entry = 0; entry < batch.positions.size(); ++entry) {
+                        const auto phase = batch.phases[entry / words_per_hypothesis];
+                        maps[entry] = batch.positions[entry] | (phase << 9u);
+                    }
+                    receipt.row_bytes += full_inputs[0];
+                    receipt.map_bytes += full_inputs[1];
+                }
+                for (std::size_t i = 0; i < count; ++i) {
+                    const auto& hyp = batch.hypotheses[first + i];
+                    const auto row = vk::mul(hyp.first_row, projection_bins);
+                    const auto map = vk::mul(hyp.first_tone, words_per_hypothesis);
+                    const auto row_end = vk::add(row, vk::mul(vk::add(
+                        vk::mul(batch.tone_count - 1, hyp.row_stride), 1), projection_bins));
+                    const auto map_end = vk::add(map, map_h);
+                    if (row_end > batch.rows.size() || map_end > batch.positions.size() ||
+                        std::size_t(hyp.first_tone) + batch.tone_count > batch.phases.size())
+                        throw Error("Matrix coherent Vulkan hypothesis exceeds its input span");
+                    if (shared_inputs) {
+                        descriptors[i] = {vk::narrow(row), vk::narrow(map), hyp.shift, hyp.row_stride};
+                    } else {
+                        for (unsigned tone = 0; tone < batch.tone_count; ++tone)
+                            std::copy_n(batch.rows.data() + row + std::size_t(tone) * hyp.row_stride * projection_bins,
+                                        projection_bins, rows + i * row_h + std::size_t(tone) * projection_bins);
+                        for (unsigned tone = 0; tone < batch.tone_count; ++tone) {
+                            const auto phase = batch.phases[hyp.first_tone + tone] << 9u;
+                            const auto source = batch.positions.data() + map + tone * words_per_hypothesis;
+                            auto* destination = maps + i * map_h + tone * words_per_hypothesis;
+                            for (unsigned word = 0; word < words_per_hypothesis; ++word)
+                                destination[word] = source[word] | phase;
+                        }
+                        descriptors[i] = {vk::narrow(i * row_h), vk::narrow(i * map_h), hyp.shift, 1};
+                    }
+                }
+                receipt.upload_seconds += std::chrono::duration<double>(vk::Clock::now() - started).count();
+                if (!shared_inputs) {
+                    receipt.row_bytes += count * each[0]; receipt.map_bytes += count * each[1];
+                }
+                const CoherentPushConstants push{batch.tone_count, batch.cells_per_tone};
+                started = vk::Clock::now();
+                context.run({}, [&](auto& delta) { context.dispatch_rows(coherent_pipeline, push, 1, count, delta); });
+                const auto submission_wall = std::chrono::duration<double>(vk::Clock::now() - started).count();
+                receipt.command_seconds += submission_wall;
+                started = vk::Clock::now();
+                std::vector<CoherentResult> host(count);
+                std::memcpy(host.data(), results, count * sizeof(CoherentResult));
+                receipt.readback_seconds += std::chrono::duration<double>(vk::Clock::now() - started).count();
+                for (std::size_t i = 0; i < count; ++i) {
+                    if (!std::isfinite(host[i].score) || host[i].word >= words_per_hypothesis ||
+                        host[i].window > batch.tone_count)
+                        throw Error("Matrix coherent Vulkan returned an invalid result");
+                    output[first + i] = {host[i].score, host[i].word, host[i].window};
+                }
+                receipt.result_bytes += count * sizeof(CoherentResult);
+            }
+            context.release_admission();
+            return true;
+        } catch (const std::exception& failure) {
+            context.release_admission(); error = failure.what(); return false;
         }
     }
 };

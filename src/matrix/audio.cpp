@@ -281,6 +281,10 @@ public:
         std::lock_guard lock(mutex_);
         return overflow_;
     }
+    std::size_t pending_samples() const {
+        std::lock_guard lock(mutex_);
+        return queued_samples_;
+    }
 private:
     mutable execution::Mutex mutex_;
     execution::Condition ready_;
@@ -550,7 +554,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& search,
                     if (update) update({{}, receiver.processing()});
                     continue;
                 }
-                auto receipts = receiver.push(item->iq, stop);
+                auto receipts = receiver.push(item->iq, stop, iq_queue.pending_samples());
                 samples_since_update += item->iq.size();
                 if (update && (!receipts.empty() || samples_since_update >= sample_rate / 4)) {
                     update({std::move(receipts), receiver.processing()});

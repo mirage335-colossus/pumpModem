@@ -14,6 +14,7 @@
 namespace datapump::matrix {
 
 enum class Compute { automatic, cpu, gpu };
+enum class StageCompute { automatic, cpu, accelerator };
 enum class Decision { data, quiet, uncertain, complete };
 
 inline constexpr unsigned default_quiet_slots = 1;
@@ -53,6 +54,10 @@ struct Search {
     float covariance_delay_ms = 0;
     // Retain the optional narrowband DATA diagnostic with the detector.
     bool keep_tone_scope = false;
+    // Explicit comparison controls for available production stage strategies.
+    StageCompute projection_compute = StageCompute::automatic;
+    StageCompute coherent_compute = StageCompute::automatic;
+    StageCompute tensor_compute = StageCompute::automatic;
     void validate() const;
 };
 
@@ -174,9 +179,15 @@ struct Work {
 
 struct Processing {
     Work schedule, projection, cpu, gpu, coherent, statistical, timing, helper;
+    // Accelerator work overlaps these stage totals, rather than adding to them.
+    Work projection_vulkan, coherent_vulkan, coherent_tensor;
+    std::uint64_t host_projection_assignments = 0, host_coherent_assignments = 0;
     unsigned workers = 1;
     std::string route = "CPU";
     std::string device, device_status;
+    std::string projection_route, projection_device, projection_status;
+    std::string coherent_route, coherent_status, tensor_route, tensor_device, tensor_status;
+    std::uint64_t backlog_samples = 0, peak_backlog_samples = 0;
     std::optional<std::array<std::uint8_t, 16>> device_uuid;
     std::optional<execution::PciAddress> device_pci_address;
     std::uint64_t row_bytes = 0, map_bytes = 0, result_bytes = 0;
@@ -192,6 +203,14 @@ struct Processing {
     // Latest bounded search snapshot for inspection only. It is never
     // returned as a public slot receipt or consumed by the decision rule.
     std::shared_ptr<const Receipt> acquisition_observation;
+
+    std::uint64_t cpu_assignments() const {
+        return cpu.assignments + host_projection_assignments + host_coherent_assignments;
+    }
+    std::uint64_t gpu_assignments() const {
+        return gpu.assignments + projection_vulkan.assignments + coherent_vulkan.assignments +
+               coherent_tensor.assignments;
+    }
 };
 
 class Receiver {
@@ -203,7 +222,8 @@ public:
 
     // Ingest contiguous IQ with the Matrix grid translated around zero. Calls
     // release scored receipts in order. EOF never acts as quiet.
-    std::vector<Receipt> push(std::span<const Sample>, std::stop_token = {});
+    std::vector<Receipt> push(std::span<const Sample>, std::stop_token = {},
+                              std::size_t pending_capture_samples = 0);
     // A physical input discontinuity drops uncommitted support and any
     // pending quiet count. A subsequent complete DATA block can reacquire.
     void discontinuity();

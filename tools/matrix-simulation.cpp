@@ -57,6 +57,9 @@ struct Options {
     double quiet_advance = 0;
     bool detector = true;
     bool fine_phase = false;
+    StageCompute projection = StageCompute::automatic;
+    StageCompute coherent = StageCompute::automatic;
+    StageCompute fine_search = StageCompute::automatic;
     bool hopping = false;
     std::optional<double> arrival_window;
     unsigned ordinal_offset = 0;
@@ -96,6 +99,8 @@ Options parse(int argc, char** argv) {
                          "[--arrival SECONDS] [--carrier HZ] "
                          "[--ordinal-offset N] [--search-radius HZ] [--ordinals N] "
                          "[--configured-start] [--fine-phase] [--arrival-window SECONDS] [--hopping] "
+                         "[--projection automatic|cpu|vulkan] [--coherent automatic|cpu|vulkan] "
+                         "[--fine-search automatic|cpu|tensor] "
                          "[--clock-ppm PPM] [--clock-trial PPM] [--drift HZ_PER_S] [--drift-trial HZ_PER_S] "
                          "[--covariance-width HZ] [--covariance-delay MS] "
                          "[--quiet] [--quiet-advance SECONDS] [--no-detector]\n"
@@ -183,6 +188,21 @@ Options parse(int argc, char** argv) {
             else if (value == "cpu") options.compute = Compute::cpu;
             else if (value == "gpu") options.compute = Compute::gpu;
             else throw std::invalid_argument("Compute must be automatic, cpu or gpu");
+        } else if (flag == "--projection") {
+            if (value == "automatic") options.projection = StageCompute::automatic;
+            else if (value == "cpu") options.projection = StageCompute::cpu;
+            else if (value == "vulkan") options.projection = StageCompute::accelerator;
+            else throw std::invalid_argument("Projection route must be automatic, cpu or vulkan");
+        } else if (flag == "--coherent") {
+            if (value == "automatic") options.coherent = StageCompute::automatic;
+            else if (value == "cpu") options.coherent = StageCompute::cpu;
+            else if (value == "vulkan") options.coherent = StageCompute::accelerator;
+            else throw std::invalid_argument("Coherent route must be automatic, cpu or vulkan");
+        } else if (flag == "--fine-search") {
+            if (value == "automatic") options.fine_search = StageCompute::automatic;
+            else if (value == "cpu") options.fine_search = StageCompute::cpu;
+            else if (value == "tensor") options.fine_search = StageCompute::accelerator;
+            else throw std::invalid_argument("Fine-search route must be automatic, cpu or tensor");
         } else if (flag == "--channel") {
             if (value == "flat") options.channel = Channel::flat;
             else if (value == "two-ray") options.channel = Channel::two_ray;
@@ -290,6 +310,9 @@ Trial run_trial(const Options& options, unsigned trial, unsigned workers) {
         search.configured_start = options.configured_start;
         search.keep_detector = options.detector;
         search.fine_phase_search = options.fine_phase;
+        search.projection_compute = options.projection;
+        search.coherent_compute = options.coherent;
+        search.tensor_compute = options.fine_search;
         search.helper_assistance = options.helper_assist;
         if (options.energy_cutoff) search.energy_cutoff = *options.energy_cutoff;
         if (options.coherent_cutoff) search.coherent_cutoff = *options.coherent_cutoff;
@@ -454,6 +477,16 @@ int main(int argc, char** argv) {
                       << " coherent_cutoff=" << options.coherent_cutoff.value_or(20.0f)
                       << " block_en0_db=" << result.block_en0_db
                       << " acquisition_exhausted=" << result.processing.acquisition_exhausted
+                      << " projection_route=" << (result.processing.projection_route.empty() ? "unreported" : result.processing.projection_route)
+                      << " projection_device=" << (result.processing.projection_device.empty() ? "none" : result.processing.projection_device)
+                      << " projection_status=" << (result.processing.projection_status.empty() ? "none" : result.processing.projection_status)
+                      << " coherent_route=" << (result.processing.coherent_route.empty() ? "unreported" : result.processing.coherent_route)
+                      << " coherent_status=" << (result.processing.coherent_status.empty() ? "none" : result.processing.coherent_status)
+                      << " tensor_route=" << (result.processing.tensor_route.empty() ? "unreported" : result.processing.tensor_route)
+                      << " tensor_device=" << (result.processing.tensor_device.empty() ? "none" : result.processing.tensor_device)
+                      << " tensor_status=" << (result.processing.tensor_status.empty() ? "none" : result.processing.tensor_status)
+                      << " backlog_samples=" << result.processing.backlog_samples
+                      << " peak_backlog_samples=" << result.processing.peak_backlog_samples
                       << " samples=" << result.samples << " route=" << result.processing.route
                       << " device=" << (result.processing.device.empty() ? "unavailable" : result.processing.device)
                       << " device_status=" << (result.processing.device_status.empty() ? "none" : result.processing.device_status);
@@ -462,6 +495,9 @@ int main(int argc, char** argv) {
             print_work("coherent", result.processing.coherent);
             print_work("statistical", result.processing.statistical);
             print_work("projection", result.processing.projection);
+            print_work("projection_vulkan", result.processing.projection_vulkan);
+            print_work("coherent_vulkan", result.processing.coherent_vulkan);
+            print_work("coherent_tensor", result.processing.coherent_tensor);
             print_work("schedule", result.processing.schedule);
             print_work("timing", result.processing.timing);
             print_work("helper", result.processing.helper);
@@ -493,6 +529,10 @@ int main(int argc, char** argv) {
                   << " helper_lead_seconds=" << options.helper_lead
                   << " helper_tail_seconds=" << options.helper_tail
                   << " helper_assist=" << options.helper_assist
+                  << " projection_request=" << (options.projection == StageCompute::cpu ? "cpu" : options.projection == StageCompute::accelerator ? "vulkan" : "automatic")
+                  << " coherent_request=" << (options.coherent == StageCompute::cpu ? "cpu" : options.coherent == StageCompute::accelerator ? "vulkan" : "automatic")
+                  << " fine_search_request=" << (options.fine_search == StageCompute::cpu ? "cpu" : options.fine_search == StageCompute::accelerator ? "tensor" : "automatic")
+                  << " fine_phase=" << options.fine_phase
                   << " energy_cutoff=" << options.energy_cutoff.value_or(6.7f)
                   << " coherent_cutoff=" << options.coherent_cutoff.value_or(20.0f)
                   << " workers_per_job=" << per_trial_workers << " samples=" << samples

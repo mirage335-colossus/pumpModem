@@ -1,0 +1,157 @@
+#pragma once
+
+#include <string_view>
+
+namespace datapump::matrix::detail {
+// One workgroup owns one public hypothesis. Every word and every rung is
+// evaluated; the shader only returns the final per-hypothesis maximum.
+inline constexpr std::string_view score_coherent_shader = R"glsl(#version 450
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer ComplexRows { vec2 samples[]; };
+layout(std430, binding = 1) readonly buffer TonePositions { uint positions[]; };
+struct Hypothesis { uint row_offset; uint map_offset; int shift; uint row_stride; };
+layout(std430, binding = 2) readonly buffer Hypotheses { Hypothesis hypotheses[]; };
+struct Result { float score; uint word; uint window; };
+layout(std430, binding = 3) writeonly buffer Results { Result results[]; };
+layout(push_constant) uniform Batch { uint tone_count; uint cells_per_tone; } batch;
+shared float means[11][64];
+shared float moments[11][64];
+shared float maxima[11][64];
+shared uint counts[11][64];
+shared uint max_words[11][64];
+void main() {
+    const uint h = gl_WorkGroupID.y;
+    const uint lane = gl_LocalInvocationID.x;
+    const Hypothesis hyp = hypotheses[h];
+    const uint flip = (batch.cells_per_tone & uint(hyp.shift) & 1u);
+    float best_score = 0.0;
+    uint best_word = 0u;
+    uint best_window = 0u;
+    bool found = false;
+    uint rung_count = uint(findMSB(batch.tone_count - 1u) + 1);
+    precise float lane_mean[11];
+    precise float lane_m2[11];
+    precise float lane_max[11];
+    uint lane_count[11];
+    uint lane_max_word[11];
+    for (uint rung = 0u; rung < rung_count; ++rung) {
+        lane_mean[rung] = 0.0;
+        lane_m2[rung] = 0.0;
+        lane_max[rung] = -3.402823466e+38;
+        lane_count[rung] = 0u;
+        lane_max_word[rung] = 0xffffffffu;
+    }
+    // Each word streams through a binary-carry tree. A pending left sum is
+    // retained at each level; completed dyadic windows are scored as soon as
+    // their right child arrives. This keeps private storage O(log tones).
+    for (uint block = 0u; block < 16u; ++block) {
+        uint word = block * 64u + lane;
+        vec2 pending[11];
+        precise float word_scores[11];
+        for (uint rung = 0u; rung < rung_count; ++rung) word_scores[rung] = 0.0;
+        for (uint slot = 0u; slot < batch.tone_count; ++slot) {
+            uint mapped = positions[hyp.map_offset + slot * 1024u + word];
+            uint pos = mapped & 511u;
+            uint bin = uint(2 * (int(pos) - 176) + hyp.shift) & 1023u;
+            vec2 v = samples[hyp.row_offset + slot * hyp.row_stride * 1024u + bin];
+            uint turn = ((mapped >> 9u) + ((slot & flip) << 1u)) & 3u;
+            if (turn == 1u) v = vec2(v.y, -v.x);
+            else if (turn == 2u) v = -v;
+            else if (turn == 3u) v = vec2(-v.y, v.x);
+            precise float power = v.x * v.x + v.y * v.y;
+            if (power > 8.0) v *= inversesqrt(power / 8.0);
+            vec2 carried = v;
+            for (uint level = 0u; level < rung_count; ++level) {
+                uint child = 1u << level;
+                uint parent = child << 1u;
+                uint within = (slot + 1u) & (parent - 1u);
+                if (within == child) {
+                    pending[level] = carried;
+                    break;
+                }
+                if (within == 0u) {
+                    carried = pending[level] + carried;
+                    word_scores[level] += dot(carried, carried) / float(parent);
+                } else {
+                    break;
+                }
+            }
+        }
+        // Close each rung's final short window from the binary decomposition
+        // of tone_count. Build the right tail low-to-high, prepending each
+        // larger pending left child to preserve the balanced tree ordering.
+        for (uint rung = 0u; rung < rung_count; ++rung) {
+            uint window = 1u << (rung + 1u);
+            uint tail = batch.tone_count & (window - 1u);
+            if (tail != 0u) {
+                vec2 sum = vec2(0.0);
+                bool have_sum = false;
+                for (uint level = 0u; level <= rung; ++level) {
+                    if ((tail & (1u << uint(level))) != 0u) {
+                        if (have_sum) sum = pending[level] + sum;
+                        else { sum = pending[level]; have_sum = true; }
+                    }
+                }
+                word_scores[rung] += dot(sum, sum) / float(tail);
+            }
+            uint n = ++lane_count[rung];
+            precise float delta = word_scores[rung] - lane_mean[rung];
+            lane_mean[rung] += delta / float(n);
+            precise float delta_after = word_scores[rung] - lane_mean[rung];
+            lane_m2[rung] += delta * delta_after;
+            if (word_scores[rung] > lane_max[rung] ||
+                (word_scores[rung] == lane_max[rung] && word < lane_max_word[rung])) {
+                lane_max[rung] = word_scores[rung];
+                lane_max_word[rung] = word;
+            }
+        }
+    }
+    for (uint rung = 0u; rung < rung_count; ++rung) {
+        means[rung][lane] = lane_mean[rung];
+        moments[rung][lane] = lane_m2[rung];
+        maxima[rung][lane] = lane_max[rung];
+        counts[rung][lane] = lane_count[rung];
+        max_words[rung][lane] = lane_max_word[rung];
+    }
+    barrier();
+    uint window = 2u;
+    for (uint rung = 0u; rung < rung_count; ++rung, window <<= 1u) {
+        for (uint stride = 32u; stride > 0u; stride >>= 1u) {
+            if (lane < stride) {
+                uint right = lane + stride;
+                uint combined = counts[rung][lane] + counts[rung][right];
+                precise float delta = means[rung][right] - means[rung][lane];
+                precise float weight = float(counts[rung][right]) / float(combined);
+                moments[rung][lane] += moments[rung][right] + delta * delta *
+                    (float(counts[rung][lane]) * weight);
+                means[rung][lane] += delta * weight;
+                counts[rung][lane] = combined;
+                if (maxima[rung][right] > maxima[rung][lane] ||
+                    (maxima[rung][right] == maxima[rung][lane] && max_words[rung][right] < max_words[rung][lane])) {
+                    maxima[rung][lane] = maxima[rung][right];
+                    max_words[rung][lane] = max_words[rung][right];
+                }
+            }
+            barrier();
+        }
+        if (lane == 0u) {
+            precise float deviation = sqrt(moments[rung][0] / float(counts[rung][0]));
+            if (deviation > 0.0) {
+                precise float z = (maxima[rung][0] - means[rung][0]) / deviation;
+                uint groups = (batch.tone_count + window - 1u) / window;
+                precise float support = (maxima[rung][0] - float(groups)) / sqrt(float(groups));
+                precise float value = min(z, 2.25 * support);
+                if (!found || value > best_score) {
+                    best_score = value;
+                    best_word = max_words[rung][0];
+                    best_window = min(window, batch.tone_count);
+                    found = true;
+                }
+            }
+        }
+        barrier();
+    }
+    if (lane == 0u) results[h] = Result(best_score, best_word, best_window);
+}
+)glsl";
+} // namespace datapump::matrix::detail

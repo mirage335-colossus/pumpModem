@@ -6,12 +6,6 @@ namespace datapump::matrix::detail {
 
 inline constexpr unsigned coherent_gather_tone_limit = 128;
 
-struct CoherentMaximum {
-    float score = 0;   // Largest standardized word energy of the ladder.
-    std::uint32_t word = 0;
-    unsigned window = 0;
-};
-
 struct PhaseTrial {
     double residual_hz = 0;
     double arrival_samples = 0;

@@ -704,6 +704,18 @@ modem benchmarks. Keep maintained outcomes concise in
 current work or a specific raw record is required to interpret it; record its
 provenance, limitations and cleanup reason. Do not accumulate historical runs.
 
+### Matrix Modem accelerators
+
+Matrix uses the native Vulkan/VkFFT build dependencies below. The independent
+`DATAPUMP_MATRIX_CUDA` CMake setting defaults to `AUTO`, which enables Matrix
+fine-search matrix operations when CUDA Toolkit 12 or newer is available. Use
+`ON` to require the toolkit at configuration or `OFF` to omit CUDA. A CUDA C++20
+compiler enables the device reduction kernel. Toolkit-only builds with cuBLAS
+use host reduction. Set `CMAKE_CUDA_ARCHITECTURES` for the desired device when
+building that kernel. No LibTorch is required for Matrix. The running
+application needs a compatible driver for the CUDA or Vulkan route it uses.
+Check actual routing with the [native Matrix simulator](matrix-modem.md#evidence-and-limits).
+
 ### Vulkan and OpenCL GPU builds
 
 Native Linux and Windows builds include the Vulkan/VkFFT receiver backend
