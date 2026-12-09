@@ -6,9 +6,11 @@
 #include "tone_scope.hpp"
 #include "datapump/crypto.hpp"
 #include "datapump/execution.hpp"
+#include "datapump/matrix/link_plan.hpp"
 #include "datapump/matrix/radio.hpp"
 #include "datapump/matrix/preview.hpp"
 #include "datapump/matrix/session.hpp"
+#include "datapump/tuning.hpp"
 
 #include <algorithm>
 #include <array>
@@ -33,6 +35,13 @@ std::size_t index(Field field) { return static_cast<std::size_t>(field); }
 void choice(FieldState& state,std::string selected,std::initializer_list<std::pair<const char*,const char*>> options) {
     state.selected=std::move(selected);
     for(const auto& [id,label]:options)state.options.push_back({id,label,true});
+}
+bool link_declaration(Field field) {
+    return field>=Field::matrix_link_loss&&field<=Field::matrix_link_drift;
+}
+bool manual_link_geometry(Field field) {
+    return field==Field::matrix_copies||field==Field::matrix_hold||field==Field::matrix_hopping||
+        field==Field::matrix_position_pool||field==Field::matrix_shift;
 }
 void enqueue_update(std::vector<datapump::matrix::SessionUpdate>& pending,
                     datapump::matrix::SessionUpdate update) {
@@ -175,6 +184,31 @@ struct Controller::Impl {
         fields[index(Field::matrix_radio_fsk)].text="1";
         fields[index(Field::matrix_radio_cover)].text="0";
         fields[index(Field::matrix_radio_reference)].text="100";
+        fields[index(Field::matrix_link_loss)].text="154";
+        fields[index(Field::matrix_link_noise)].text="-174";
+        fields[index(Field::matrix_link_reserve)].text="3";
+        fields[index(Field::matrix_link_rf_shift)].text="0";
+        fields[index(Field::matrix_link_drift)].text="0";
+        auto& baseband=fields[index(Field::matrix_link_baseband)];
+        auto& shift=fields[index(Field::matrix_link_shift_oscillator)];
+        auto& spread=fields[index(Field::matrix_link_spread)];
+        choice(baseband,"crystal",{{"off","Off · no oscillator error"}});
+        choice(shift,"baseband-clock",{{"baseband-clock","Same Baseband reference"},
+            {"off","Off · no oscillator error"}});
+        for(const auto& preset:tuning::oscillator_presets()) {
+            const Option option{std::string(preset.id),std::string(preset.name)};
+            if(preset.baseband_supported)baseband.options.push_back(option);
+            shift.options.push_back(option);
+        }
+        spread.selected="hf-midlatitude-moderate";
+        const auto add_spread=[&](const tuning::SpreadPreset& preset) {
+            spread.options.push_back({std::string(preset.id),std::string(preset.name)});
+        };
+        for(const auto& preset:tuning::spread_presets()) {
+            add_spread(preset);
+            if(preset.id=="none")add_spread(tuning::fast_acoustic_worst_spread);
+            if(preset.id=="hf-midlatitude-moderate")add_spread(tuning::fast_hf_common_spread);
+        }
         fields[index(Field::matrix_helper_lead)].text="0.64";
         fields[index(Field::matrix_helper_tail)].text="0";
         fields[index(Field::matrix_helper_high_db)].text="20";
@@ -196,11 +230,15 @@ struct Controller::Impl {
         fields[index(Field::matrix_radio_readout)].text="Radio calibration Off · live transmit uses the existing 0.7 amplitude path";
         update_radio_fields();
         update_helper_fields();
+        refresh_link_plan();
     }
     std::function<bool()> acquire_audio;
     std::function<std::optional<datapump::Crypto>()> selected_key;
     bool simulation_only=false;
     std::array<FieldState,field_count> fields{};
+    std::optional<datapump::matrix::LinkPlan> draft_link, applied_link;
+    std::optional<double> applied_fsk_watts;
+    bool link_draft_changed=true;
     std::vector<audio::Device> devices;
     mutable datapump::execution::Mutex mutex;
     datapump::execution::Task worker;
@@ -483,8 +521,7 @@ struct Controller::Impl {
 
     void update_radio_fields() {
         const bool enabled=!simulation_only&&fields[index(Field::matrix_radio_mode)].selected=="calibrated";
-        for(const auto field:{Field::matrix_radio_fsk,Field::matrix_radio_fsk_unit,
-            Field::matrix_radio_cover,Field::matrix_radio_cover_unit,
+        for(const auto field:{Field::matrix_radio_cover,Field::matrix_radio_cover_unit,
             Field::matrix_radio_reference,Field::matrix_radio_reference_unit})
             fields[index(field)].enabled=enabled;
         fields[index(Field::matrix_radio_mode)].enabled=!simulation_only;
@@ -524,13 +561,110 @@ struct Controller::Impl {
             datapump::matrix::PositionPool::hf_guarded_128:datapump::matrix::PositionPool::hf_wide_352;
         result.nominal_shift_hz=std::stoi(fields[index(Field::matrix_shift)].text);
         result.hopping=fields[index(Field::matrix_hopping)].selected=="hop04";
-        if(result.hopping&&result.cells_per_tone!=1)
-            throw std::invalid_argument("0.4 s two-tone hopping supports one-cell tone geometry only");
         const auto& epoch_text=fields[index(Field::matrix_epoch)].text;
         const auto epoch_parse=std::from_chars(epoch_text.data(),epoch_text.data()+epoch_text.size(),result.epoch);
         if(epoch_parse.ec!=std::errc{}||epoch_parse.ptr!=epoch_text.data()+epoch_text.size())
             throw std::invalid_argument("Address epoch must be a nonnegative integer");
         return result;
+    }
+    std::optional<double> declared_fsk_watts() const {
+        return unit_value_to_watts(fields[index(Field::matrix_radio_fsk)].text,
+            fields[index(Field::matrix_radio_fsk_unit)].selected,false);
+    }
+    datapump::matrix::LinkInputs link_inputs() const {
+        const auto watts=declared_fsk_watts();
+        if(!watts||!std::isfinite(*watts)||*watts<=0)
+            throw std::invalid_argument("Enter positive FSK transmit power in W, mW or dBm");
+        const auto number=[&](Field field,const char* label) {
+            const auto& text=fields[index(field)].text;
+            double value=0;
+            const auto parsed=std::from_chars(text.data(),text.data()+text.size(),value);
+            if(parsed.ec!=std::errc{}||parsed.ptr!=text.data()+text.size()||!std::isfinite(value))
+                throw std::invalid_argument(std::string(label)+" must be finite and numeric");
+            return value;
+        };
+        return {.transmit_dbm=10.*std::log10(*watts)+30.,
+            .path_loss_db=number(Field::matrix_link_loss,"Path loss"),
+            .noise_dbm_hz=number(Field::matrix_link_noise,"Receiver noise density"),
+            .reserve_db=number(Field::matrix_link_reserve,"Extra margin"),
+            .shift_hz=number(Field::matrix_link_rf_shift,"RF shift"),
+            .drift_hz_per_second=number(Field::matrix_link_drift,"Carrier drift"),
+            .baseband_oscillator=fields[index(Field::matrix_link_baseband)].selected,
+            .shift_oscillator=fields[index(Field::matrix_link_shift_oscillator)].selected,
+            .spread=fields[index(Field::matrix_link_spread)].selected};
+    }
+    void refresh_link_plan() {
+        std::ostringstream display;
+        display<<std::fixed<<std::setprecision(2);
+        if(applied_link)
+            display<<(link_draft_changed?"Draft · previous link settings still applied\n":"Link settings applied\n");
+        else display<<"Calculated link settings · Apply to use\n";
+        draft_link.reset();
+        try {
+            const auto input=link_inputs();
+            draft_link=datapump::matrix::plan_link(input,profile());
+            const auto& plan=*draft_link;
+            display<<"Received "<<plan.received_dbm<<" dBm · C/N₀ "<<plan.cn0_db_hz<<" dB-Hz\n";
+            if(!plan.fits)display<<plan.limit<<'\n';
+            if(plan.carrier_error_hz>31.25)
+                display<<"Declared oscillator allowance ±"<<plan.carrier_error_hz
+                    <<" Hz · receiver limit ±31.25 Hz\n";
+            if(plan.word_seconds>0) {
+                display<<plan.profile.copies<<" copies · "<<plan.word_seconds<<" s per 10-bit word · "
+                    <<plan.word_seconds/10.<<" s per bit · "<<std::scientific<<plan.tx_joules_per_bit
+                    <<" J/bit at transmitter\n"<<std::fixed
+                    <<"Block E/N₀ "<<plan.block_en0_db<<" dB · provisional target "<<plan.required_en0_db
+                    <<" dB · estimated margin "<<plan.margin_db<<" dB · requested "<<input.reserve_db<<" dB\n"
+                    <<"Search ±"<<plan.search.carrier_radius_hz<<" Hz · ±"<<plan.search.clock_trial_ppm
+                    <<" ppm · ±"<<plan.search.drift_trial_hz_per_second<<" Hz/s · ±"<<plan.search.spread_bins
+                    <<" spread bins\n";
+                if(plan.block_en0_db>100)display<<"Simulated block E/N₀ caps at 100 dB.\n";
+            }
+            display<<"Planning estimate · oscillator and drift trials are discrete\n";
+            if(fields[index(Field::matrix_radio_mode)].selected!="calibrated")
+                display<<"TX power is a link declaration. Audio drive uses the current radio settings.";
+        } catch(const std::exception& error) {display<<error.what();}
+        fields[index(Field::matrix_link_plan)].text=display.str();
+    }
+    void apply_link_plan() {
+        const auto& plan=*draft_link;
+        fields[index(Field::matrix_copies)].selected=std::to_string(plan.profile.copies);
+        fields[index(Field::matrix_hold)].selected=std::to_string(plan.profile.cells_per_tone);
+        fields[index(Field::matrix_hopping)].selected="off";
+        fields[index(Field::matrix_start_mode)].selected="blind";
+        fields[index(Field::matrix_search_kind)].selected="coarse";
+        fields[index(Field::matrix_covariance_mode)].selected="off";
+        fields[index(Field::matrix_carrier_radius)].text=std::to_string(plan.search.carrier_radius_hz);
+        fields[index(Field::matrix_clock_trial)].text=std::to_string(plan.search.clock_trial_ppm);
+        fields[index(Field::matrix_drift_trial)].text=std::to_string(plan.search.drift_trial_hz_per_second);
+        fields[index(Field::matrix_energy_aperture)].text=std::to_string(plan.search.spread_bins);
+        fields[index(Field::matrix_en0)].text=std::to_string(std::min(plan.block_en0_db,100.));
+        const bool flat=plan.delay_ms==0&&plan.doppler_hz==0;
+        fields[index(Field::matrix_channel)].selected=flat?"flat":"diffuse";
+        fields[index(Field::matrix_delay)].text=std::to_string(plan.delay_ms);
+        fields[index(Field::matrix_spread)].text=std::to_string(plan.doppler_hz);
+        if(!flat) {
+            nonflat_delay=fields[index(Field::matrix_delay)].text;
+            nonflat_spread=fields[index(Field::matrix_spread)].text;
+        }
+        applied_link=plan;
+        applied_fsk_watts=declared_fsk_watts();
+        link_draft_changed=false;
+        update_helper_fields();
+        refresh_link_plan();
+    }
+    void refresh_link_draft(Field field) {
+        if(manual_link_geometry(field)) {
+            applied_link.reset();
+            applied_fsk_watts.reset();
+        }
+        if(link_declaration(field)||manual_link_geometry(field)||field==Field::matrix_radio_fsk||
+           field==Field::matrix_radio_fsk_unit) {
+            link_draft_changed=true;
+            refresh_link_plan();
+        } else if(field==Field::matrix_radio_mode||field==Field::matrix_epoch) {
+            refresh_link_plan();
+        }
     }
     void stop() {
         if(worker.joinable()) {
@@ -911,6 +1045,7 @@ void Controller::edit(Field field,std::string value) {
         impl_->next_live_ordinal.reset();
         impl_->next_transmit_ordinal.reset();
     }
+    impl_->refresh_link_draft(field);
     if(field==Field::matrix_shift)impl_->update_helper_fields();
     if(field==Field::matrix_shift||field==Field::matrix_epoch||field==Field::matrix_ordinal)restart_live();
 }
@@ -946,6 +1081,7 @@ void Controller::select(Field field,std::string value) {
     convert_radio_unit(Field::matrix_radio_fsk_unit,Field::matrix_radio_fsk,false);
     convert_radio_unit(Field::matrix_radio_cover_unit,Field::matrix_radio_cover,true);
     convert_radio_unit(Field::matrix_radio_reference_unit,Field::matrix_radio_reference,false);
+    impl_->refresh_link_draft(field);
     if(field==Field::matrix_channel) {
         auto& delay=impl_->fields[index(Field::matrix_delay)].text;
         auto& spread=impl_->fields[index(Field::matrix_spread)].text;
@@ -1062,6 +1198,13 @@ void Controller::activate(Command command) {
         impl_->move_history(command==Command::matrix_previous?current+1:(current?current-1:0));
         return;
     }
+    if(command==Command::matrix_apply_link) {
+        if(!enabled(command))return;
+        impl_->apply_link_plan();
+        restart_live();
+        ++impl_->revision;
+        return;
+    }
     if(command!=Command::matrix_start&&command!=Command::matrix_transmit&&command!=Command::matrix_preview)return;
     if(command==Command::matrix_transmit&&Impl::ReplayClock::now()<impl_->transmit_after)return;
     if(command==Command::matrix_transmit&&impl_->running&&impl_->live_listener) {
@@ -1083,7 +1226,9 @@ void Controller::activate(Command command) {
     } catch(const std::exception& error) {
         impl_->fields[index(Field::matrix_status)].text=error.what();++impl_->revision;return;
     }
-    datapump::matrix::Search search;
+    const auto source=impl_->fields[index(Field::matrix_source)].selected;
+    datapump::matrix::Search search=source=="live"&&impl_->applied_link?
+        impl_->applied_link->search:datapump::matrix::Search{};
     search.keep_tone_scope=true;
     const auto& ordinal_text=impl_->fields[index(Field::matrix_ordinal)].text;
     const auto ordinal_parse=std::from_chars(ordinal_text.data(),ordinal_text.data()+ordinal_text.size(),search.first_ordinal);
@@ -1096,7 +1241,6 @@ void Controller::activate(Command command) {
     search.compute=route=="gpu"?datapump::matrix::Compute::gpu:
         route=="cpu"?datapump::matrix::Compute::cpu:datapump::matrix::Compute::automatic;
     search.quiet_slots=impl_->fields[index(Field::matrix_quiet_slots)].selected=="1"?1:2;
-    const auto source=impl_->fields[index(Field::matrix_source)].selected;
     const bool preview=command==Command::matrix_preview;
     if(source=="live"&&!preview) {
         search.first_ordinal=std::max({search.first_ordinal,impl_->next_live_ordinal.value_or(0),
@@ -1287,8 +1431,7 @@ void Controller::activate(Command command) {
     }
     if(command==Command::matrix_transmit&&source=="live"&&
        impl_->fields[index(Field::matrix_radio_mode)].selected=="calibrated") {
-        const auto fsk=unit_value_to_watts(impl_->fields[index(Field::matrix_radio_fsk)].text,
-            impl_->fields[index(Field::matrix_radio_fsk_unit)].selected,false);
+        const auto fsk=impl_->applied_fsk_watts?impl_->applied_fsk_watts:impl_->declared_fsk_watts();
         const auto cover=unit_value_to_watts(impl_->fields[index(Field::matrix_radio_cover)].text,
             impl_->fields[index(Field::matrix_radio_cover_unit)].selected,true);
         const auto reference=unit_value_to_watts(impl_->fields[index(Field::matrix_radio_reference)].text,
@@ -1526,6 +1669,10 @@ void Controller::activate(Command command) {
     ++impl_->revision;
 }
 bool Controller::enabled(Command command) const {
+    if(command==Command::matrix_apply_link)
+        return impl_->selected&&impl_->draft_link&&impl_->draft_link->fits&&impl_->link_draft_changed&&
+            (!impl_->running||impl_->live_listener)&&!impl_->queued_transmit&&
+            Impl::ReplayClock::now()>=impl_->transmit_after;
     if(command==Command::matrix_delete_signal)return !impl_->fields[index(Field::matrix_signals)].selected.empty();
     if(command==Command::matrix_clear_received)return !impl_->fields[index(Field::matrix_signals)].records.empty();
     if(command==Command::matrix_use_text_draft)return impl_->message_kind()==datapump::matrix::MessageKind::raw_bits&&

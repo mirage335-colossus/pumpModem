@@ -1,4 +1,5 @@
 #include "datapump/crypto.hpp"
+#include "datapump/matrix/link_plan.hpp"
 #include "datapump/matrix/preview.hpp"
 #include "datapump/matrix/session.hpp"
 #include "../src/matrix/cover.hpp"
@@ -6,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <iostream>
 #include <limits>
 #include <numbers>
@@ -18,6 +20,99 @@ namespace {
 
 void require(bool condition, std::string_view message) {
     if (!condition) throw std::runtime_error(std::string(message));
+}
+
+void automatic_link_plan() {
+    using namespace datapump::matrix;
+    LinkInputs link;
+    link.transmit_dbm = 10;
+    link.path_loss_db = 150;
+    link.noise_dbm_hz = -174;
+    link.reserve_db = 0;
+    auto plan = plan_link(link);
+    require(plan.fits, "Matrix link estimate rejected a strong flat-link plan");
+    require(std::abs(plan.received_dbm - (-140.)) < 1.e-9 &&
+            std::abs(plan.cn0_db_hz - 34.) < 1.e-9,
+            "Matrix link estimate did not convert transmit power, path loss, and noise density");
+    require(plan.profile.cells_per_tone == 1 && plan.profile.copies == 1 &&
+            std::abs(plan.word_seconds - 5.12) < 1.e-6,
+            "Matrix link estimate did not choose the shortest supported profile");
+    require(std::abs(plan.block_en0_db - (plan.cn0_db_hz + 10. * std::log10(plan.word_seconds))) < 1.e-6 &&
+            std::abs(plan.margin_db - (plan.block_en0_db - plan.required_en0_db)) < 1.e-6,
+            "Matrix link estimate did not report the time-integrated energy and margin consistently");
+    const double transmit_watts = std::pow(10., (link.transmit_dbm - 30.) / 10.);
+    require(std::abs(plan.tx_joules_per_bit - transmit_watts * plan.word_seconds / 10.) < 1.e-9,
+            "Matrix link estimate did not calculate energy per ten-bit payload word");
+
+    auto more_margin = link;
+    more_margin.reserve_db = plan.margin_db + 1.;
+    const auto longer = plan_link(more_margin);
+    require(longer.fits && longer.profile.copies > plan.profile.copies &&
+            longer.word_seconds > plan.word_seconds,
+            "Matrix link estimate did not spend additional airtime to meet a larger requested reserve");
+
+    Profile guarded;
+    guarded.position_pool = PositionPool::hf_guarded_128;
+    guarded.epoch = 12345;
+    link.reserve_db = 0;
+    const auto guarded_plan = plan_link(link, guarded);
+    require(guarded_plan.fits && guarded_plan.profile.position_pool == PositionPool::hf_guarded_128 &&
+            guarded_plan.profile.epoch == guarded.epoch && guarded_plan.profile.copies >= 2,
+            "Matrix guarded link planning lost its address epoch or one of the required copies");
+
+    auto declared = link;
+    declared.shift_hz = -1000.;
+    declared.shift_oscillator = "crystal";
+    declared.baseband_oscillator = "off";
+    declared.spread = "hf-worst";
+    declared.drift_hz_per_second = .35;
+    Profile shifted_audio;
+    shifted_audio.nominal_shift_hz = 20;
+    shifted_audio.epoch = 12345;
+    const auto declared_plan = plan_link(declared, shifted_audio);
+    auto positive_rf_shift = declared;
+    positive_rf_shift.shift_hz = 1000.;
+    const auto positive_plan = plan_link(positive_rf_shift, shifted_audio);
+    require(declared_plan.profile.nominal_shift_hz == shifted_audio.nominal_shift_hz &&
+            declared_plan.profile.epoch == shifted_audio.epoch &&
+            std::abs(declared_plan.carrier_error_hz - positive_plan.carrier_error_hz) < 1.e-9 &&
+            std::abs(declared_plan.carrier_error_hz - .1) < 1.e-9 &&
+            declared_plan.search.drift_trial_hz_per_second == .35f &&
+            declared_plan.doppler_hz == 30. && declared_plan.delay_ms == 7. &&
+            declared_plan.search.spread_bins == 5 &&
+            !declared_plan.search.diffuse_covariance_hz &&
+            declared_plan.search.covariance_delay_ms == 0.f,
+            "Matrix link planning did not preserve shared oscillator, spread, shift, and independent drift declarations");
+
+    auto unqualified = link;
+    unqualified.reserve_db = 100.;
+    const auto below_reserve = plan_link(unqualified);
+    require(!below_reserve.fits && below_reserve.profile.copies == 64 &&
+            below_reserve.margin_db < unqualified.reserve_db && !below_reserve.limit.empty(),
+            "Matrix link planning claimed an unsupported reserve or omitted its strongest supported profile");
+
+    auto drifting = link;
+    drifting.path_loss_db = 167.;
+    drifting.reserve_db = 3.;
+    drifting.spread = "none";
+    const auto stationary_plan = plan_link(drifting);
+    drifting.drift_hz_per_second = 1.;
+    const auto drift_limited = plan_link(drifting);
+    require(stationary_plan.fits && stationary_plan.profile.copies == 8 &&
+            !drift_limited.fits && drift_limited.profile.copies == 2 &&
+            drift_limited.required_en0_db > 26. && drift_limited.limit.find("drift") != std::string::npos,
+            "Matrix link plan counted energy from tones outside its provisional drift coverage");
+
+    bool rejected_rf_oscillator_for_audio = false;
+    try {
+        auto invalid = link;
+        invalid.baseband_oscillator = "ic-7100";
+        (void)plan_link(invalid);
+    } catch (const std::invalid_argument&) {
+        rejected_rf_oscillator_for_audio = true;
+    }
+    require(rejected_rf_oscillator_for_audio,
+            "Matrix link planning accepted an RF-only radio oscillator as an audio clock declaration");
 }
 
 void receive_partition_invariance() {
@@ -817,6 +912,7 @@ void run() {
 
 int main() {
     try {
+        automatic_link_plan();
         cover_geometry();
         helper_is_independent();
         simulated_tx_scope_bound();

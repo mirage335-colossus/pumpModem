@@ -103,8 +103,9 @@ projections to measure phase consistency.
 The caption shows the latest tone within the selected scope window when
 the brackets are too narrow for text.
 
-Use **Matrix Setup** for the waveform profile, audio device, waveform key,
-calendar and compute policy. GPU is enabled by default. Automatic scoring
+Use **Matrix Setup** to declare the link and apply calculated waveform and
+receive settings. The same page contains manual geometry, the audio device,
+waveform key, calendar and compute policy. GPU is enabled by default. Automatic scoring
 starts on CPU and uses the existing measured scheduler unless CPU only or
 GPU only is selected. Turning GPU off forces CPU-only scoring.
 Matrix Processing identifies the executed route and any fallback. Headless and
@@ -113,6 +114,55 @@ Agree on epoch, starting ordinal, nominal shift, copies and tone hold at both
 ends. Reuse a key and address only for the same test fixture. Use a fresh
 ordinal for a new live transmission. The built-in Amateur key is public. Each
 admitted ten-bit word is an inert numeric value.
+
+### Configure from the link budget
+
+Enter DATA transmit power in W, mW or dBm, net path loss, input-referred
+receiver noise density and the extra margin to budget. The default −174 dBm/Hz
+is an ideal thermal reference near 290 K. Enter a higher noise density for
+receiver noise figure and site noise as appropriate. Spread, baseband oscillator
+and shift oscillator use the same declarations as Fast. RF shift is the
+physical translation frequency used to calculate oscillator error. The smaller
+nominal audio shift still addresses and places the keyed Matrix tones. Set a
+separate absolute carrier drift bound when one is known. The planner uses the
+oscillator presets' relative static ppm figures. It leaves their illustrative
+phase diffusion outside the energy model.
+
+The plan computes received dBm by subtracting loss from transmitted dBm. It
+subtracts the noise density from received dBm to obtain C/N₀ in dB-Hz. Word
+energy over noise density adds `10 log10(word seconds)` to C/N₀. The displayed
+seconds and transmitter joules per bit divide the DATA duration and energy by
+ten. Message completion adds the configured number of full quiet slots.
+
+The provisional noncoherent model starts at 26 dB block E/N₀ for 64 flat
+cells, near the existing scoped flat off-grid checks. An independent energy
+sum's noise standard deviation scales with the square root of its cell count,
+so the target changes by `5 log10(cells/64)`. A bandwidth allowance models
+increased noise in the occupied Doppler width and a timing allowance accounts
+for the fraction of a 160 ms tone overlapping the declared excess delay. A
+rectangular-cell projection estimate accounts for residual drift between the
+available signed trials.
+The displayed margin is available energy minus this provisional target. It
+is a planning estimate for the configured HF waveform. Receiver admission,
+channel fades and search trials still need statistical qualification.
+
+The planner chooses the shortest usable one-cell profile from 1 through 64
+copies in powers of two, preserving the declared position pool. It sets
+carrier search from oscillator error and residual drift, clock and drift
+trials at zero and their signed endpoints, and the spread energy aperture
+from the declared Doppler width. With three drift trials, the largest
+centered residual is a quarter of the drift bound times the word duration.
+The automatic model admits durations with a residual of at most half the
+tone spacing. A link that
+exceeds the available energy or receiver search limits is reported as outside
+the plan. **Apply link settings** commits a fitting draft to transmit and live
+receive and populates the simulation's block E/N₀, spread and search setup.
+Simulation's actual arrival, frequency, drift and clock offsets remain
+independent inputs. Adjusting the declarations leaves the applied settings
+in use until the new draft is applied. A manual geometry change resumes
+manual settings. Set matching waveform geometry at both peers. The declared
+power sets the drive when radio calibration is enabled. The radio or its
+operator controls physical output power otherwise.
 
 The unshifted grid has 352 positions from 450 through 2,643.75 Hz, 6.25 Hz
 apart. A cell lasts 160 ms. The profile sends one keyed, constant-amplitude
@@ -360,6 +410,43 @@ comparison. Record CPU affinity and cgroup quota, device, driver, complete
 wall time and the actual route counts. Use bounded representative workloads
 and the [native cloud workflow](triad-performance.md#run-a-native-simulation-on-runpod).
 
+### Checks of calculated link settings
+
+A bounded Release CPU simulation used the same one-cell geometry and affine
+trials as the link planner. Each wanted capture hid its actual ordinal in an
+eight-ordinal menu and started at 0.371 s inside a 0.42 s acquisition window.
+Each delivered word also had to close on a scored quiet opportunity.
+
+| Channel | Received C/N₀ | Copies and block E/N₀ | Closed correctly | Base seed |
+| --- | ---: | ---: | ---: | ---: |
+| Flat | 20.5 dB-Hz | 1, 27.59 dB | 4/4 | 307064 |
+| Diffuse, 0.5 Hz / 1 ms | 20.5 dB-Hz | 1, 27.59 dB | 4/4 | 307077 |
+| Flat | 20 dB-Hz | 2, 30.10 dB | 8/8 | 306218 |
+| Diffuse, 0.5 Hz / 1 ms | 20 dB-Hz | 2, 30.10 dB | 8/8 | 306231 |
+| Diffuse, 10 Hz / 6 ms | 19.2 dB-Hz | 8, 35.32 dB | 8/8 | 306252 |
+| Same spread, 3 dB more energy | 22.2 dB-Hz | 8, 38.32 dB | 8/8 | 306277 |
+
+The first four rows used ±3.125 Hz carrier search, 0.15 Hz actual carrier,
+±100 ppm clock trials, 30 ppm actual clock offset and zero drift. The last
+two used ±12.5 Hz carrier search, 9.8 Hz actual carrier, ±100 ppm clock trials,
+50 ppm actual clock offset, ±0.08 Hz/s drift trials, 0.04 Hz/s actual drift
+and a two-bin spread aperture on each side. The same 19.2 dB-Hz geometry
+produced no false DATA or completion in four quiet and four alternate-key
+captures (base seeds 306299 and 306312 respectively). The quiet control
+also advanced eight seconds. The native executable SHA-256 was
+`763f554f47e1235dddd04b6ded4db30794de8f4caae149ebefc5d0b4657646e9`.
+Eight of eight across one fixture leaves a one-sided 95% lower bound of
+68.8% on that fixture's completion probability. These cases establish a
+local simulation check of the planning model and leave rare failures,
+unrestricted acquisition and physical channels unqualified.
+
+An additional flat 17 dB-Hz fixture used eight copies and ±1 Hz/s drift
+trials. It delivered and closed 4/4 at zero drift and 4/4 at the 0.5 Hz/s
+midpoint (seed 307005). That forced setup falls outside the planner's
+conservative residual-drift domain. A longer forced 64-copy pair at 14.2
+dB-Hz and ±0.18 Hz/s had no trial reports before its 65-second command
+limits. These checks do not establish a physical drift cutoff.
+
 ### Bounded admission calibration
 
 `python3 tools/matrix-admission-calibration.py --workers 10` checks native
@@ -416,6 +503,16 @@ separate projections, endpoint handling and all-word score normalization.
 
 ### Bounded Blackwell comparison
 
+The earlier 24-bit research search reached about 60% Tensor Core activity
+over its sustained FP16 gather, matrix product and epilogue on a full RTX PRO
+6000 Blackwell Server Edition. The product alone delivered 404 nominal TFLOP/s
+for that workload. The original search used a smaller physical drift range
+than intended. The corrected appraisal checked recovery on the physical grid
+without measuring Tensor Core activity. The current native 10-bit receiver
+uses the distinct FP32 Vulkan energy scoring path described above.
+[Original benchmark](../_appraisal/algorithms-matrixModem/sub9-fsk-rate/README.md#search_benchcpp-and-search_gpucu) ·
+[Corrected CUDA check](../_appraisal/algorithms-matrixModem/search-validity/device-validation.md)
+
 A RunPod allocation had 32 logical CPUs in simulator affinity, a 27.2-CPU
 cgroup quota on an AMD EPYC 9555 host, and a full RTX PRO 6000 Blackwell
 Server Edition (97,887 MiB, driver 595.112.07). The GCC 13.3 Release build
@@ -443,3 +540,26 @@ so their timings do not isolate the effect of each change. The bounded
 comparisons leave sustained throughput, other GPU sizes and the actual
 256-vCPU target open. The temporary pods were terminated without persistent
 volumes.
+
+On December 8, 2026 US Central time, a second full Server Edition device
+with driver 595.112.07, CUDA 12.8.93 and a 27.2-CPU quota ran the corrected
+appraisal. `search_gpu smoke 512 174 1` recovered the planted word,
+frequency and drift with FP16 and FP32 GEMM output, INT32 output from INT8
+operands, and cuFFT. `search_gpu sustain gemm 12 512 174 32` processed
+2,708 batches of 131,072 candidates in 12 seconds. Eight steady one-second
+NVML samples showed 59–60% Tensor Core activity and 99% graphics activity at
+526–533 W. This reproduces the pipeline activity with corrected curvature
+for the supplied timing offset. It does not measure complete Matrix receive
+service. The corrected search source SHA-256 started `5c8e87422f55d2ef`.
+
+The same device also ran the native Release simulator. Each forced and
+automatic route scored 1,085,952 energy hypotheses with no DATA or completion
+on the documented broad quiet case at seed 81093. Complete times were
+6.799 s CPU, 5.733 s required Vulkan and 6.613 s automatic. Automatic sent
+365,621 hypotheses to Vulkan. Coherent work remained on the CPU. Four
+flat and four 0.5 Hz diffuse captures at 20 dB-Hz and two copies delivered
+and closed on every route. Automatic stayed on CPU for these short cases,
+where the Vulkan route took about 1.2 s against about 0.25–0.30 s on CPU.
+This is one host and one matched trial per broad route. The native source
+archive SHA-256 started `d69a8c1f739021c3`. The selected source upload was
+3.3 MiB. Both task pods were removed and no persistent volume was allocated.

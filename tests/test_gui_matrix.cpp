@@ -1487,6 +1487,91 @@ void simulation_through_application() {
           "Switching away from Matrix did not hide its surface or retain its draft");
     app.close();
 }
+
+void matrix_link_setup_applies_only_supported_plans() {
+    using F = ui::Field;
+    using C = ui::Command;
+    Application app({.simulation_only = true});
+    app.select(F::fast_mode, "matrix");
+    app.start();
+    app.select_page(ui::Page::matrix_setup);
+
+    const auto has_option = [&](F field, const char* id) {
+        const auto& options = app.field(field).options;
+        return std::ranges::any_of(options, [&](const auto& option) { return option.id == id; });
+    };
+    check(has_option(F::matrix_link_shift_oscillator, "ic-7100") &&
+          has_option(F::matrix_link_baseband, "gpsdo-ocxo") &&
+          has_option(F::matrix_link_spread, "ft8-disturbed"),
+          "Matrix link setup does not expose the shared Fast oscillator and spread presets");
+
+    const auto& apply_control = matrix_page_action(C::matrix_apply_link, ui::Page::matrix_setup);
+    const auto& estimate_control = matrix_page_control(F::matrix_link_plan, ui::Page::matrix_setup);
+    check(app.control(apply_control).visible && app.control(estimate_control).visible &&
+          app.field(F::matrix_link_plan).text.starts_with("Calculated link settings · Apply to use") &&
+          app.enabled(C::matrix_apply_link),
+          "Matrix Setup did not present an initial calculated plan and enabled Apply action");
+
+    const auto before_copies = app.field(F::matrix_copies).selected;
+    const auto before_hold = app.field(F::matrix_hold).selected;
+    const auto before_en0 = app.field(F::matrix_en0).text;
+    const auto before_radius = app.field(F::matrix_carrier_radius).text;
+    const auto before_simulation_spread = app.field(F::matrix_spread).text;
+    const auto before_simulation_delay = app.field(F::matrix_delay).text;
+    app.select(F::matrix_radio_fsk_unit, "w");
+    app.edit(F::matrix_radio_fsk, "40");
+    app.edit(F::matrix_link_loss, "154");
+    app.edit(F::matrix_link_noise, "-174");
+    app.edit(F::matrix_link_reserve, "3");
+    app.select(F::matrix_link_baseband, "crystal");
+    app.select(F::matrix_link_shift_oscillator, "ic-7100");
+    app.select(F::matrix_link_spread, "hf-best");
+    app.edit(F::matrix_link_rf_shift, "0");
+    app.edit(F::matrix_link_drift, "0.01");
+    check(app.enabled(C::matrix_apply_link) && app.field(F::matrix_copies).selected == before_copies &&
+          app.field(F::matrix_hold).selected == before_hold && app.field(F::matrix_en0).text == before_en0 &&
+          app.field(F::matrix_carrier_radius).text == before_radius &&
+          app.field(F::matrix_spread).text == before_simulation_spread &&
+          app.field(F::matrix_delay).text == before_simulation_delay,
+          "Editing a valid Matrix link draft changed active receiver settings before Apply");
+
+    app.activate(C::matrix_apply_link);
+    const auto applied_plan = app.field(F::matrix_link_plan).text;
+    check(applied_plan.starts_with("Link settings applied") &&
+          applied_plan.find(app.field(F::matrix_copies).selected + " copies") != std::string::npos &&
+          app.field(F::matrix_hold).selected == "1" &&
+          app.field(F::matrix_carrier_radius).text != before_radius &&
+          applied_plan.find("Search ±") != std::string::npos &&
+          applied_plan.find("±0.01 Hz/s") != std::string::npos &&
+          app.field(F::matrix_drift_trial).text == "0.010000" &&
+          std::stod(app.field(F::matrix_en0).text) > 0 && app.field(F::matrix_en0).text != before_en0 &&
+          (app.field(F::matrix_spread).text != before_simulation_spread ||
+           app.field(F::matrix_delay).text != before_simulation_delay) &&
+          !app.enabled(C::matrix_apply_link),
+          "Applying the calculated Matrix link did not publish its selected waveform and search settings");
+
+    const auto applied_copies = app.field(F::matrix_copies).selected;
+    const auto applied_hold = app.field(F::matrix_hold).selected;
+    const auto applied_en0 = app.field(F::matrix_en0).text;
+    const auto applied_radius = app.field(F::matrix_carrier_radius).text;
+    app.edit(F::matrix_link_rf_shift, "54000000");
+    check(!app.enabled(C::matrix_apply_link) &&
+          app.field(F::matrix_link_plan).text.starts_with("Draft · previous link settings still applied") &&
+          app.field(F::matrix_link_plan).text.find("31.25") != std::string::npos &&
+          app.field(F::matrix_copies).selected == applied_copies &&
+          app.field(F::matrix_hold).selected == applied_hold &&
+          app.field(F::matrix_en0).text == applied_en0 &&
+          app.field(F::matrix_carrier_radius).text == applied_radius,
+          "An unsupported IC-7100 carrier draft replaced the last applied Matrix link settings");
+
+    app.edit(F::matrix_link_rf_shift, "0");
+    check(app.field(F::matrix_link_plan).text.starts_with("Draft · previous link settings still applied"),
+          "Restoring a valid Matrix link draft lost the last-applied indicator");
+    app.select(F::matrix_position_pool, "guarded");
+    check(app.field(F::matrix_link_plan).text.starts_with("Calculated link settings · Apply to use"),
+          "A manual Matrix waveform edit left link settings marked as applied");
+    app.close();
+}
 }
 
 int main() {
@@ -1503,6 +1588,7 @@ int main() {
         tone_scope_displays_the_measured_fixed_if();
         automatic_scope_tracks_visible_tones();
         live_is_the_default();
+        matrix_link_setup_applies_only_supported_plans();
         simulation_through_application();
         std::cout << "Matrix GUI Application checks passed\n";
     } catch (const std::exception& error) {
