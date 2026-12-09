@@ -60,6 +60,7 @@ struct Options {
     bool fine_phase = false;
     StageCompute projection = StageCompute::automatic;
     bool serial_projection = false;
+    bool serial_groups = false;
     StageCompute coherent = StageCompute::automatic;
     StageCompute fine_search = StageCompute::automatic;
     bool hopping = false;
@@ -102,7 +103,8 @@ Options parse(int argc, char** argv) {
                          "[--ordinal-offset N] [--search-radius HZ] [--ordinals N] "
                          "[--configured-start] [--fine-phase] [--arrival-window SECONDS] [--hopping] "
                          "[--projection automatic|cpu|vulkan|cuda-fft|matrix-dft|bounded-dft] [--serial-projection] "
-                         "[--vulkan-adapters 1|2] "
+                         "[--serial-groups] "
+                         "[--vulkan-adapters 1|2|3|4] "
                          "[--coherent automatic|cpu|vulkan] "
                          "[--fine-search automatic|cpu|tensor] "
                          "[--clock-ppm PPM] [--clock-trial PPM] [--drift HZ_PER_S] [--drift-trial HZ_PER_S] "
@@ -134,6 +136,10 @@ Options parse(int argc, char** argv) {
         }
         if (flag == "--serial-projection") {
             options.serial_projection = true;
+            continue;
+        }
+        if (flag == "--serial-groups") {
+            options.serial_groups = true;
             continue;
         }
         if (flag == "--hopping") {
@@ -197,8 +203,9 @@ Options parse(int argc, char** argv) {
             else if (value == "gpu") options.compute = Compute::gpu;
             else throw std::invalid_argument("Compute must be automatic, cpu or gpu");
         } else if (flag == "--vulkan-adapters") {
-            if (value != "1" && value != "2") throw std::invalid_argument("Vulkan adapter limit must be one or two");
-            options.vulkan_adapters = value == "1" ? 1 : 2;
+            if (value != "1" && value != "2" && value != "3" && value != "4")
+                throw std::invalid_argument("Vulkan adapter limit must be between one and four");
+            options.vulkan_adapters = static_cast<unsigned>(value[0] - '0');
         } else if (flag == "--projection") {
             if (value == "automatic") options.projection = StageCompute::automatic;
             else if (value == "cpu") options.projection = StageCompute::cpu;
@@ -327,6 +334,7 @@ Trial run_trial(const Options& options, unsigned trial, unsigned workers) {
         search.fine_phase_search = options.fine_phase;
         search.projection_compute = options.projection;
         search.projection_lookahead = !options.serial_projection;
+        search.coarse_group_batching = !options.serial_groups;
         search.coherent_compute = options.coherent;
         search.tensor_compute = options.fine_search;
         search.helper_assistance = options.helper_assist;
@@ -521,7 +529,9 @@ int main(int argc, char** argv) {
             print_work("projection_bounded_matrix", result.processing.projection_bounded_matrix);
             print_work("projection_clock", result.processing.projection_clock);
             print_work("scoring_overlap", result.processing.scoring_overlap);
-            std::cout << " projection_matrix_confirmations=" << result.processing.projection_matrix_confirmations
+            std::cout << " coarse_groups_batched=" << result.processing.coarse_groups_batched
+                      << " coarse_groups_discarded=" << result.processing.coarse_groups_discarded
+                      << " projection_matrix_confirmations=" << result.processing.projection_matrix_confirmations
                       << " projection_matrix_fft_fallbacks=" << result.processing.projection_matrix_fft_fallbacks
                       << " projection_bounded_quiet_tiles=" << result.processing.projection_bounded_quiet_tiles
                       << " projection_prefetch_hits=" << result.processing.projection_prefetch_hits
@@ -548,6 +558,7 @@ int main(int argc, char** argv) {
                 print_work("adapter_energy", adapter.energy);
                 print_work("adapter_coherent", adapter.coherent);
                 print_work("adapter_projection", adapter.projection);
+                print_work("adapter_tensor", adapter.tensor);
             }
             if (result.processing.gpu.assignments)
                 std::cout << " gpu_last_upload_seconds=" << result.processing.upload_seconds
@@ -583,6 +594,7 @@ int main(int argc, char** argv) {
                         options.projection == StageCompute::matrix_dft ? "matrix-dft" :
                         options.projection == StageCompute::bounded_matrix_dft ? "bounded-dft" : "automatic")
                   << " serial_projection=" << options.serial_projection
+                  << " serial_groups=" << options.serial_groups
                   << " coherent_request=" << (options.coherent == StageCompute::cpu ? "cpu" : options.coherent == StageCompute::accelerator ? "vulkan" : "automatic")
                   << " fine_search_request=" << (options.fine_search == StageCompute::cpu ? "cpu" : options.fine_search == StageCompute::accelerator ? "tensor" : "automatic")
                   << " fine_phase=" << options.fine_phase

@@ -114,7 +114,9 @@ public:
         record(shape, projection_split_strategy(accelerator), seconds);
     }
 
-    Strategy choose_held_projection(const Shape& shape, bool under_pressure) {
+    Strategy choose_held_projection(const Shape& shape, bool under_pressure, bool prefer_reuse = false) {
+        if (prefer_reuse && !measured(shape, Strategy::cpu))
+            return measured(shape, Strategy::projection_cpu_shared) ? Strategy::cpu : Strategy::projection_cpu_shared;
         std::array<bool, route_count> available{};
         available[static_cast<std::size_t>(Strategy::cpu)] = true;
         available[static_cast<std::size_t>(Strategy::projection_cpu_shared)] = true;
@@ -122,16 +124,24 @@ public:
     }
 
     Strategy choose_scoring(const Shape& shape, bool device_coherent, bool device_energy,
-                            bool under_pressure) {
+                            bool under_pressure, double cpu_coherent_seconds) {
         auto& entry = find(shape);
         const auto& serial = entry.routes[static_cast<std::size_t>(Strategy::cpu)];
+        const auto& device_serial = entry.routes[static_cast<std::size_t>(Strategy::scoring_device_serial)];
+        const bool device_qualified = device_coherent && device_energy;
+        if (under_pressure && serial.seconds && device_qualified && !device_serial.seconds)
+            return Strategy::scoring_device_serial;
+        // The CPU coherent portion already costs more than a complete device
+        // assignment even with all workers. Revisit this overlap off backlog.
+        const bool try_cpu_coherent = device_energy && (!under_pressure || !device_serial.seconds ||
+            cpu_coherent_seconds <= 2. * device_serial.seconds);
         // The sequential route also tunes its energy and coherent placement.
         // Refresh it even under backlog so early CPU-only measurements cannot
         // permanently favor overlap after fast GPU scoring becomes ready.
         if (entry.visits - serial.last_sample >= 8) return Strategy::cpu;
         std::array<bool, route_count> available{true, device_coherent};
-        available[static_cast<std::size_t>(Strategy::scoring_device_energy)] = device_energy;
-        available[static_cast<std::size_t>(Strategy::scoring_device_serial)] = device_energy && device_coherent;
+        available[static_cast<std::size_t>(Strategy::scoring_device_energy)] = try_cpu_coherent;
+        available[static_cast<std::size_t>(Strategy::scoring_device_serial)] = device_qualified;
         return select(entry, available, under_pressure).strategy;
     }
 

@@ -363,26 +363,37 @@ can split disjoint trials between the CPU and CUDA. A processor that takes
 longer alone can still finish a useful shard while the other processor works.
 The scheduler compares the completion time of the whole ready assignment.
 It refreshes the sequential scoring comparison periodically under backlog so
-initial CPU or device setup timings cannot lock in an old placement.
+initial CPU or device setup timings cannot lock in an old placement. A broad
+ready coarse search can start Vulkan setup alongside schedule generation and
+projection. When a measured fully device-based assignment is keeping up under
+backlog, Automatic can defer a complementary route whose CPU step alone takes
+more than twice as long. It revisits that route when caught up.
 
-Vulkan scoring can open two physical adapters with distinct UUIDs. The initial
-candidate order favors discrete adapters, then local memory capacity. For
-each recurring shape, Matrix times both solo adapters and eligible splits,
-including staging and output merge. The split shifts toward the earlier
-finisher on repeat assignments. A failed shard is retried on a surviving
-adapter, followed by CPU fallback in Automatic if required. Results are
-consumed in public hypothesis order. `--vulkan-adapters 1|2` sets the size of
-the native simulator's scoring pool. Per-UUID receipts attribute completed
-work, while the Console utilization indicator follows one active device.
+Vulkan scoring can open up to four physical adapters with distinct UUIDs.
+The initial candidate order favors discrete adapters and then local memory
+capacity. For each recurring shape, Matrix times solo routes and progressively
+wider combinations ranked by measured service. It refreshes the ranking after
+another round of solo measurements. Timings include staging and output merge.
+Repeat assignments shift work toward the earlier finishers.
+A failed scoring shard is retried on a surviving adapter, followed by CPU
+fallback in Automatic if required. Results are consumed in public hypothesis
+order. `--vulkan-adapters N` limits the native simulator's Vulkan pools to one
+through four adapters per stage. Per-UUID receipts attribute completed work,
+while the Console utilization indicator follows one active device.
 
 Cold Vulkan and CUDA FFT setup wait until recurring CPU projection has spent
 0.35 s or 0.10 s respectively and at least 128 apertures are ready. The
 setup budget accrues during backlog as well as ordinary reception. These
 are scheduling heuristics based on the observed startup costs. Forced device
 routes initialize immediately. A measured split can run disjoint CPU and
-GPU FFT rows within one staging-fit assignment. Its measured cost covers the
+GPU FFT rows within one staging-fit assignment. Vulkan compares solo adapters
+and splits of whole VkFFT row batches across physical adapters, within the
+current coordinator and workspace budgets. It takes more measurements before
+opening another adapter for a shape that can use only one queue. A split
+preserves the number of padded device batches. The measured cost covers the
 ready CPU rows, accelerator staging and the join before scoring. Separate
-receipts record the combined assignment and each device's portion.
+receipts record the combined assignment and each device's portion. Automatic
+can rebuild a failed projection from the original input.
 Solo measurements can refresh a previously winning split when the receiver
 catches up. On CPU held tones, a bounded worker-local ring can reuse
 normalized apertures among starts spaced one cell apart. The scheduler
@@ -403,17 +414,25 @@ packets up to one 16,384-sample push chunk, while preserving a discontinuity at
 the front of the next chunk. Default software worker capacity remains twice
 the effective logical CPU count.
 
-Independent early preparation covers aperture projection. Coarse scoring
-assigns ready hypotheses within the current receive group. Projection and
-CUDA fine search still use a single device per stage, and device choice and
-contention across stages on systems with more than two GPUs remain open.
+Coarse search can submit two adjacent ready groups together. In configured
+timing each group uses its own public ordinal. In blind acquisition the
+groups share the stable address menu. If the first acquires DATA, the
+receiver discards the second group's search result and follows the acquired
+calendar. The receiver commits in chronological order and waits for both
+groups to pass the bounded DFT certificate before using approximate quiet
+results. A second group runs ahead only when its samples are already
+present. `--serial-groups` compares service against the single-group route.
+Helper, affine, covariance and fine-phase search continue to prepare and
+score one group at a time. CUDA FFT and matrix DFT retain one device per
+receiver. Device contention and ordering are still managed at stage and
+group boundaries.
 
 | Stage | Native strategies | Scope |
 | --- | --- | --- |
 | Aperture projection | CPU FFT, CPU sliding recurrence, batched Vulkan FFT, CUDA cuFFT, disjoint CPU and device FFT, compensated and bounded CUDA matrix DFT | Sliding reseeds from a full FFT on each eligible one-sample fine-phase tile. Exact held-cell projections on the same grid can share normalized CPU FFTs. Automatic keeps affine interpolation and FFTs together on the CPU where device staging slowed service. The compensated FP16 route remains explicit. The bounded INT8 route can compare against exact routes for eligible warm one-cell groups. It accepts certified negative results and replays other results using the reference FFT and complete scoring pipeline. See the [conditioning and decision bounds](../_ref/algorithms-matrixModem/fsk-gpu-routing.md#conditioning-a-tensor-core-projection). |
 | Coarse energy | CPU FP32 gather with AVX2 and scalar routes, Vulkan FP32 gather, or a disjoint split | Vulkan shares strided projection rows and keyed maps across hypotheses. Position and quarter-turn phase are packed into one resident map bank, reused only while its map-bank identity and spans match. Each hypothesis returns a 20-byte maximum, moments and candidate summary. The host resolves candidates in the original FP32 addition and tie order. |
-| Coarse coherent search | CPU direct dyadic sums, Vulkan FP32 direct dyadic sums, disjoint splits and complementary energy/coherent assignments | Vulkan covers nonhopping schedules of up to 2,048 tones by retaining one partial sum per rung and word. Energy and coherent Vulkan scoring share packed position-and-phase maps. Large ordinal menus are split into banks of complete schedules that share the projection grid. The CPU covers hopping and can overlap Vulkan energy scoring. Both evaluate partial windows at their actual exposure. |
-| Fine-phase coherent search | CPU direct and shared keyed gathers, optional CUDA FP16 operands with FP32 matrix accumulation | CUDA batches compatible residuals within the same timing, ordinal and nearest FFT bin. Pair-only GEMM forms adjacent-tone sums, then a bounded device epilogue reconstructs the dyadic windows, including the final partial exposure. It requires a nonhopping schedule of up to 128 tones and at least eight residual trials per arrival. CPU scoring covers other trials, including short residual groups. |
+| Coarse coherent search | CPU and Vulkan direct sums, disjoint splits and complementary energy/coherent assignments | Nonhopping schedules of up to 2,048 tones use dyadic sums. With two tones per hop each scorer sums coherent pairs, then adds power across hops, including any final singleton at its actual exposure. Energy and coherent Vulkan scoring share packed position-and-phase maps. Large ordinal menus are split into banks of complete schedules that share the projection grid. |
+| Fine-phase coherent search | CPU direct and shared keyed gathers, optional CUDA FP16 operands with FP32 matrix accumulation | CUDA batches compatible residuals within the same timing, ordinal and nearest FFT bin. Pair-only GEMM forms adjacent-tone sums, then a bounded device epilogue reconstructs the dyadic windows, including the final partial exposure. It requires a nonhopping schedule of up to 128 tones and at least eight residual trials per arrival. The CUDA pool can split complete arrival groups across devices when a batch has enough groups. CPU scoring covers other trials, including short residual groups. |
 
 The affine clock interpolator keeps a double-precision resampled bank capped at
 16 MiB for matching source and calendar geometry. Opposite drift trials can
@@ -423,7 +442,8 @@ normalization. A CUDA build with a CUDA C++ compiler builds the stacked FP16
 matrices on the device and reduces the FP32 products to normalized maxima
 before readback. Near the coherent admission cutoff and above it, the CPU
 checks the trial with the reference scorer. Automatic comparisons check
-agreement before preferring a device route. These guards do not establish
+agreement before preferring a device route. The first successful batch on
+each CUDA adapter also receives a CPU comparison. These guards do not establish
 rare-event false-admission or near-threshold recovery rates; matched capture
 trials across the supported profiles are still required.
 
@@ -931,14 +951,86 @@ with a measured service cost on this capture. The warm forced comparisons
 remain the direct measurement of the projection alternatives.
 [Numerical analysis](../_ref/algorithms-matrixModem/fsk-gpu-routing.md#bounded-integer-leaves-in-production)
 
-The current representative verification also covers the Ryzen 5 PRO 5650U
+The representative verification for that run also covered the Ryzen 5 PRO 5650U
 CPU with 24 software workers. A configured flat-path capture delivered DATA
 and physical quiet completion. A 10-second, eight-ordinal unsuccessful
 acquisition took 4.34 s complete at the stated wide thresholds (80 for both
 scores). Local Vulkan enumeration exposed only software rendering. RunPod
 offered the RTX 4090 through a future-availability subscription during
-this run. Current CUDA performance on RTX 4090, laptop GPUs and integrated
-GPUs remains unmeasured. The dual-device test pod used disposable storage
+that run. The dual-device test pod used disposable storage
 and was removed. The reciprocal scheduling path that prepares later FFTs
 on Vulkan while CPU coherent scoring runs did not report work on these
 captures. Its performance remains unqualified.
+
+### Hopping and paired ready groups on desktop Ada
+
+A December 9 native Release build from `6cd4f22e` plus the paired-group
+and adapter overlay ran on a full RTX 4090 desktop (24,564 MiB, driver
+595.112.07, CUDA 12.8.93). Both Vulkan and CUDA executed on the physical GPU.
+The host reported an AMD EPYC 75F3, a 13.6-CPU cgroup quota and a 62 GB
+memory limit. The GCC 13.3 receiver used four software workers pinned to two
+logical CPUs for the matched timings. Two acquisitions used independent
+cryptographic noise captures and all routing arms in each acquisition
+shared its samples.
+Both searches covered 16 ordinals over ±31.25 Hz in 49,504 samples. All
+arms executed 150,700,032 coherent word scores, reached sample 48,960, and
+produced no false DATA. Values are `Receiver::push` wall times in seconds.
+
+| Routing | First capture | Second capture |
+| --- | ---: | ---: |
+| CPU, one group at a time | 7.39 | 6.92 |
+| CPU, paired groups | 6.74 | 6.85 |
+| Automatic, paired groups | 2.72 | 2.71 |
+| Vulkan, one group at a time | 0.331 | 0.315 |
+| Vulkan, paired groups | 0.272 | 0.268 |
+
+Including receiver construction, the second capture took 6.94 s, 6.87 s,
+2.73 s, 0.432 s and 0.398 s for the corresponding arms. Automatic scored
+109,930,496 coherent word trials on Vulkan. An earlier routing configuration
+took 3.23 s with 98,793,472 such trials on the device. Short-run timing
+variation and a different noise draw limit that comparison. On a paired
+configured test with an elevated energy cutoff, Vulkan and CPU recovered
+the same two hopping DATA words and completed on the same scored quiet slot.
+Direct Vulkan tests also matched CPU on changing hop phase, a final
+singleton, a tie and a flat input.
+
+An independent continuation kept the same receiver open after a 49,504-sample
+calibration prefix, then pushed another 28,000 samples. The prefix took
+2.70 s in Automatic and 0.292 s with forced Vulkan. The suffix took 0.276 s
+and 0.298 s respectively. Both arms scored all 154,140,672 suffix coherent
+word trials on Vulkan, reached sample 77,248, and published no DATA. This
+separates the substantial first-push comparison cost from warm backlog
+service on that geometry.
+
+The CUDA bounded DFT now admits 128 apertures per chunk when the 24 MiB
+workspace fits the measured cuFFT plan, with 64 as its smaller staging
+shape. It queues each upload and its dependent kernels on the same stream
+without a redundant wait. The Ada regression passed the clean and strong
+blocker weak-word fixtures. A separate impulse fixture remained negative and
+all six quiet tiles in the quiet check were certified. In a warmed two-ordinal hopping
+replay, cuFFT took 0.065 s and bounded DFT 0.071 s. The latter processed
+6,016 rows and certified all 12 ready tiles without exact replay. An
+independent draw had the same ordering (0.075 s and 0.079 s). The route
+remains eligible for Automatic's measured comparison with exact projection.
+On a separate eight-ordinal hopping fixture, Automatic projected 3,072
+rows through cuFFT and 2,048 through bounded DFT. Both bounded tiles
+certified quiet and neither needed exact replay. The receiver reached the
+requested acquisition bound without admitting DATA.
+Nsight Compute identified the integer GEMM kernel but the host denied
+performance counter access. These Ada runs do not measure utilization
+comparable to the sustained 24-bit Blackwell appraisal.
+
+Single-device forced Vulkan projection attributed 16,064 rows to the RTX
+4090 UUID. Cold plan creation dominated that short run. A separate explicit
+CUDA FP16 fine-search capture attributed 5,529,600 of 5,606,400 fine
+coherent word trials to the RTX 4090 and reached DATA and quiet completion.
+Native CPU-only checks covered group ordering, stale blind results, partition
+boundaries and gaps. Temporary host stubs exercised four-device coarse and
+fine dispatch, ordered output and failure recovery. Projection selection tests
+exercised distinct solo routes and ranked combinations. These control checks
+do not qualify physical multi-device throughput. This run could obtain one
+RTX 4090. The previous two-Blackwell result applies to the previous coarse
+implementation. Three or four physical GPUs, cross-stage contention, laptop
+RTX 4090, RTX 4060 Ti 16 GB and integrated GPU service remain unqualified.
+RunPod confirmed removal of the disposable RTX 4090 instance. It had no
+persistent volume.

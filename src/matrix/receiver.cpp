@@ -125,6 +125,12 @@ struct Peak {
 
 struct SearchPeaks { Peak energy, coherent, statistical; };
 
+struct CoarseGroups {
+    std::span<SearchPeaks> results;
+    unsigned starts_per_group = 0;
+    std::size_t calendar_step = 0;
+};
+
 float ratio(const Peak& peak) { return peak.score / peak.cutoff; }
 
 } // namespace
@@ -135,8 +141,8 @@ void Search::validate() const {
             std::numeric_limits<std::uint64_t>::max() - ordinal_count ||
         !(carrier_radius_hz >= 0 && carrier_radius_hz <= 31.25f) || workers > 1024)
         throw Error("Matrix search requires 1–16 consecutive ordinals, 1 or 2 quiet slots, 0–31.25 Hz carrier radius and at most 1024 workers.");
-    if (vulkan_adapter_limit < 1 || vulkan_adapter_limit > 2)
-        throw Error("Matrix Vulkan adapter limit must be one or two.");
+    if (vulkan_adapter_limit < 1 || vulkan_adapter_limit > 4)
+        throw Error("Matrix Vulkan adapter limit must be between one and four.");
     if (projection_compute != StageCompute::automatic && projection_compute != StageCompute::cpu &&
         projection_compute != StageCompute::accelerator && projection_compute != StageCompute::cuda_fft &&
         projection_compute != StageCompute::matrix_dft &&
@@ -193,7 +199,7 @@ struct Receiver::Impl {
     FloatPlan fft_plan{projection_bins};
     detail::StrategyCosts projection_costs, held_projection_costs;
     double cpu_projection_seconds = 0.;
-    std::shared_ptr<detail::ProjectionDevice> projection_device;
+    detail::ProjectionPool projection_device;
 #if defined(DATAPUMP_MATRIX_CUDA_PROJECTION)
     detail::CudaProjectionDevice cuda_projection;
     bool cuda_fft_usable = true, cuda_projection_warm = false, bounded_device_usable = true;
@@ -201,16 +207,14 @@ struct Receiver::Impl {
     bool projected_matrix = false;
     bool bounded_matrix = false, bounded_matrix_ready = false;
     detail::StrategyCosts::Shape bounded_matrix_shape{};
-    bool projection_device_attempted = false;
     bool projection_device_usable = true;
-    std::string projection_device_error;
     std::optional<detail::StatisticalModel> covariance;
     std::vector<Schedule> schedules;
     std::vector<std::uint32_t> maps;
     std::vector<std::uint32_t> phase_map;
     std::shared_ptr<const detail::MapBankStamp> map_bank;
     detail::StrategyCosts coarse_coherent_costs, fine_coherent_costs, scoring_overlap_costs;
-    detail::TensorCoherentDevice tensor_workspace;
+    detail::TensorCoherentPool tensor_workspace;
     bool coherent_device_usable = true, tensor_device_usable = true;
     double coherent_cpu_time = 0;
     std::vector<Sample> input;
@@ -229,6 +233,7 @@ struct Receiver::Impl {
     std::optional<std::uint64_t> projection_start;
     std::uint64_t projected_group_start = 0;
     unsigned projected_group_count = 0;
+    std::size_t projected_start_step = 0;
     bool accelerator_prefetch_measured = false;
     unsigned accelerator_prefetch_skips = 0;
     double accelerator_prefetch_penalty = 0.;
@@ -259,6 +264,7 @@ struct Receiver::Impl {
               return 1.4f * std::sqrt(3.f / 8 * (3 * n * n * n) / (2 * n * n + 1));
           }()),
           energy_search(s.compute, workers, s.coherent_compute == StageCompute::accelerator, s.vulkan_adapter_limit),
+          projection_device(s.vulkan_adapter_limit),
           next(left_support), ordinal(s.first_ordinal),
           aligned(s.configured_start), fixed_timing(s.configured_start) {
         stats.workers = workers;
@@ -345,6 +351,7 @@ struct Receiver::Impl {
     std::vector<std::uint64_t> plan_prefetch(std::uint64_t start, unsigned count, Affine affine) const {
         std::vector<std::uint64_t> plan;
         if (!search.projection_lookahead || search.projection_compute != StageCompute::automatic ||
+            projected_start_step != aperture_step ||
             workers < 2 || !count || affine != Affine{} || received - origin < cell_samples)
             return plan;
 
@@ -419,6 +426,26 @@ struct Receiver::Impl {
             prefetched_spectra.size() * projection_bins * sizeof(Sample));
     }
 
+    void record_adapter(const std::array<std::uint8_t, 16>& uuid, const std::string& name,
+                        Work AdapterWork::* stage, std::size_t units, double elapsed) {
+        auto found = std::ranges::find(stats.adapters, uuid, &AdapterWork::uuid);
+        if (found == stats.adapters.end()) {
+            stats.adapters.push_back({uuid, name, {}, {}, {}, {}});
+            found = stats.adapters.end() - 1;
+        }
+        auto& work = (*found).*stage;
+        ++work.assignments;
+        work.units += units;
+        work.last_seconds = elapsed;
+        work.total_seconds += elapsed;
+    }
+
+    void record_projection_adapters(std::span<const detail::ProjectionAssignment> assignments) {
+        for (const auto& assignment : assignments)
+            record_adapter(assignment.uuid, assignment.name, &AdapterWork::projection,
+                           assignment.rows, assignment.seconds);
+    }
+
     void coherent_with_prefetch(std::size_t current_jobs, std::stop_token stop,
                                 const std::function<void(std::size_t)>& cpu,
                                 const std::function<void()>& gpu, unsigned device_lanes) {
@@ -478,26 +505,22 @@ struct Receiver::Impl {
             return false;
         accelerator_prefetch_skips = 0;
 
-        const bool warm = bool(projection_device);
+        const bool warm = projection_device.ready();
         const auto started = Clock::now();
         auto device_start = started;
         bool complete = false;
         std::string device, error;
+        std::vector<detail::ProjectionAssignment> assignments;
         std::vector<Sample> generated(coordinates.size() * projection_bins);
         energy_search.parallel_during(jobs, stop, cpu, [&] {
-            if (!projection_device && !projection_device_attempted) {
-                projection_device_attempted = true;
-                projection_device = detail::make_projection_device(error);
-            }
-            if (!projection_device) return;
             device_start = Clock::now();
             for (std::size_t row = 0; row < coordinates.size(); ++row)
                 prepare_cell(coordinates[row], 0, std::span<Sample, projection_bins>(
                     generated.data() + row * projection_bins, projection_bins), {});
-            complete = projection_device->project(generated, device, error);
+            complete = projection_device.project(generated, device, error, assignments, 1);
         });
         if (!complete) {
-            projection_device_usable = false;
+            projection_device_usable = projection_device.ready();
             stats.projection_status = "Lookahead FFT unavailable: " + error;
             return true; // The required CPU score already completed.
         }
@@ -511,15 +534,7 @@ struct Receiver::Impl {
                 generated.data() + row * projection_bins, projection_bins), false);
         record(stats.projection_prefetch, device_start, coordinates.size());
         record(stats.projection_prefetch_gpu, device_start, coordinates.size());
-        if (const auto uuid = projection_device->device_uuid()) {
-            auto found = std::ranges::find(stats.adapters, *uuid, &AdapterWork::uuid);
-            if (found == stats.adapters.end()) {
-                stats.adapters.push_back({.uuid = *uuid, .name = std::move(device),
-                                          .energy = {}, .coherent = {}, .projection = {}});
-                found = stats.adapters.end() - 1;
-            }
-            record(found->projection, device_start, coordinates.size());
-        }
+        record_projection_adapters(assignments);
         return true;
 #else
         (void)jobs;
@@ -535,17 +550,18 @@ struct Receiver::Impl {
     // Held tones keep every cell: average energies independently of phase and
     // retain an exposure-normalized coherent sum at each trial frequency.
     void project(std::uint64_t start, unsigned start_count, std::stop_token stop, Affine affine = {},
-                 bool require_exact = false) {
+                 bool require_exact = false, std::size_t calendar_step = 0) {
         const auto started_projection = Clock::now();
         const unsigned cells = profile.cells_per_tone;
         const unsigned grid_stride = cells * (cell_samples / aperture_step);
-        const unsigned stride = profile.hopping || affine != Affine{} ? start_count :
+        const auto sample_step = calendar_step ? calendar_step : aperture_step;
+        const unsigned stride = calendar_step || profile.hopping || affine != Affine{} ? start_count :
             std::min(start_count, grid_stride);
         const std::size_t row_count = start_count + (tones - 1) * stride;
         // Reuse the overlap between consecutive acquisition groups when each
         // row still names exactly the same aperture and independent noise
         // normalization. A tracked fit, gap or different row lattice misses.
-        const bool continuous_grid = affine == Affine{} && !profile.hopping && stride == grid_stride;
+        const bool continuous_grid = !calendar_step && affine == Affine{} && !profile.hopping && stride == grid_stride;
         const auto old_rows = tile.energy.size() / projection_bins;
         const auto overlap_offset = projection_start && continuous_grid && !(require_exact && projected_matrix) &&
                                     start >= *projection_start && (start - *projection_start) % aperture_step == 0 ?
@@ -570,7 +586,7 @@ struct Receiver::Impl {
         if (search.fine_phase_search) retain_rows(tile.coherent_gain);
         projection_start.reset();
         const auto row_location = [&](std::size_t row) {
-            const auto first = start + (start_count <= stride ? row % stride : row) * aperture_step;
+            const auto first = start + (start_count <= stride ? row % stride : row) * sample_step;
             const auto offset = start_count <= stride ? profile.tone_offset(row / stride) : 0;
             return std::pair{first, offset};
         };
@@ -700,7 +716,7 @@ struct Receiver::Impl {
                 });
             };
             const auto steps_per_cell = std::size_t(cell_samples / aperture_step);
-            if (cells == 1 || rows <= steps_per_cell || stride <= steps_per_cell ||
+            if (calendar_step || cells == 1 || rows <= steps_per_cell || stride <= steps_per_cell ||
                 affine != Affine{} || profile.hopping) {
                 independent_rows();
                 return;
@@ -723,7 +739,8 @@ struct Receiver::Impl {
 
             const detail::StrategyCosts::Shape held_shape{
                 cells, group_width, rows, first_row % group_width};
-            const auto route = held_projection_costs.choose_held_projection(held_shape, routing_pressure());
+            const auto route = held_projection_costs.choose_held_projection(held_shape, routing_pressure(),
+                                                                           !aligned && start_count > group_starts);
             const auto started = Clock::now();
             if (route == detail::Strategy::cpu) {
                 independent_rows();
@@ -836,7 +853,8 @@ struct Receiver::Impl {
 #endif
         const std::size_t cost_flags = std::size_t(profile.hopping) | (std::size_t(search.spread) << 1) |
             (std::size_t(search.keep_detector) << 2) | (std::size_t(search.fine_phase_search) << 3) |
-            (std::size_t(affine.clock_ppm != 0) << 4) | (std::size_t(affine.drift != 0) << 5);
+            (std::size_t(affine.clock_ppm != 0) << 4) | (std::size_t(affine.drift != 0) << 5) |
+            (std::size_t(calendar_step != 0) << 6);
         const detail::StrategyCosts::Shape shape{cells, stride, row_count - reused, cost_flags};
 
         const bool bounded_geometry = cells == 1 && !search.helper_assistance && !search.fine_phase_search &&
@@ -874,7 +892,7 @@ struct Receiver::Impl {
             // and FFT remain together on the CPU in the automatic route.
             const auto apertures = remaining * cells;
             const bool vulkan_candidate = vulkan_available && detail::projection_can_probe(
-                detail::Strategy::vulkan, bool(projection_device), apertures, cpu_projection_seconds);
+                detail::Strategy::vulkan, projection_device.ready(), apertures, cpu_projection_seconds);
             bool cuda_warm = false;
 #ifdef DATAPUMP_MATRIX_CUDA_PROJECTION
             cuda_warm = cuda_projection_warm;
@@ -916,13 +934,6 @@ struct Receiver::Impl {
             const auto started_gpu = Clock::now();
             try {
 #ifdef DATAPUMP_MATRIX_VULKAN
-                if (accelerator_strategy == detail::Strategy::vulkan && !projection_device_attempted) {
-                    projection_device_attempted = true;
-                    projection_device = detail::make_projection_device(projection_device_error);
-                    if (!projection_device)
-                        throw Error(projection_device_error.empty() ? "Matrix Vulkan projection could not initialize." :
-                                                                     projection_device_error);
-                }
 #endif
                 const bool matrix = accelerator_strategy == detail::Strategy::matrix_dft || bounded_matrix;
                 bool matrix_approximated = false;
@@ -948,8 +959,11 @@ struct Receiver::Impl {
                     bool complete_spectrum = !matrix;
                     if (accelerator_strategy == detail::Strategy::vulkan) {
 #ifdef DATAPUMP_MATRIX_VULKAN
-                        if (!projection_device->project(apertures, stats.projection_device, failure))
+                        std::vector<detail::ProjectionAssignment> assignments;
+                        if (!projection_device.project(apertures, stats.projection_device, failure, assignments,
+                                                       use_workers ? energy_search.available_coordinators() : 1))
                             throw Error(failure.empty() ? "Matrix Vulkan projection failed." : failure);
+                        record_projection_adapters(assignments);
 #endif
                     } else {
 #ifdef DATAPUMP_MATRIX_CUDA_PROJECTION
@@ -1055,7 +1069,8 @@ struct Receiver::Impl {
                 failure = error.what();
                 if (stop.stop_requested() || forced) throw;
 #ifdef DATAPUMP_MATRIX_VULKAN
-                if (accelerator_strategy == detail::Strategy::vulkan) projection_device_usable = false;
+                if (accelerator_strategy == detail::Strategy::vulkan)
+                    projection_device_usable = projection_device.ready();
 #endif
 #ifdef DATAPUMP_MATRIX_CUDA_PROJECTION
                 if (accelerator_strategy == detail::Strategy::cuda_fft) cuda_fft_usable = false;
@@ -1098,6 +1113,7 @@ struct Receiver::Impl {
         if (continuous_grid && !bounded_matrix) projection_start = start;
         projected_group_start = start;
         projected_group_count = start_count;
+        projected_start_step = sample_step;
         record(stats.projection, started_projection, (row_count - reused) * cells);
     }
 
@@ -1192,9 +1208,10 @@ struct Receiver::Impl {
             ++stats.host_coherent_assignments;
         };
         const bool forced = search.coherent_compute == StageCompute::accelerator;
-        const bool eligible = !tones_per_hop && tones <= detail::coherent_device_tone_limit;
+        const bool eligible = tones <= detail::coherent_device_tone_limit &&
+            (!tones_per_hop || tones_per_hop == 2);
         if (forced && !eligible)
-            throw Error("Matrix Vulkan coherent scoring needs a non-hopping schedule within its tone limit.");
+            throw Error("Matrix Vulkan coherent scoring needs a supported schedule within its tone limit.");
         const bool automatic = search.compute != Compute::cpu && search.coherent_compute == StageCompute::automatic;
         const detail::StrategyCosts::Shape shape{hypotheses.size(), tones, profile.cells_per_tone, tile.stride};
         if (eligible && automatic && coherent_device_usable && coherent_cpu_time >= .15)
@@ -1220,7 +1237,7 @@ struct Receiver::Impl {
             }, [&] {
                 success = energy_search.score_coherent({tile.complex, maps, phase_map,
                     hypotheses.first(device_count), tones, profile.cells_per_tone, map_bank,
-                    bounded_matrix_ready ? bounded_matrix_norm : 0.f},
+                    bounded_matrix_ready ? bounded_matrix_norm : 0.f, tones_per_hop},
                     results.first(device_count), stats, stop, error, gpu_lanes, routing_pressure());
             }, gpu_lanes);
             if (device_count < hypotheses.size()) ++stats.host_coherent_assignments;
@@ -1246,9 +1263,9 @@ struct Receiver::Impl {
     }
 
     SearchPeaks score_tile(std::uint64_t start, unsigned count, std::stop_token stop, Affine affine,
-                           bool require_exact_projection = false) {
+                           bool require_exact_projection = false, CoarseGroups groups = {}) {
         const auto started_tile = Clock::now();
-        project(start, count, stop, affine, require_exact_projection);
+        project(start, count, stop, affine, require_exact_projection, groups.calendar_step);
         const auto projection_elapsed = seconds(started_tile);
         const bool matrix_projection = projected_matrix;
         const bool certify = bounded_matrix;
@@ -1257,20 +1274,32 @@ struct Receiver::Impl {
             const auto approximate_time = seconds(started_tile);
             const auto before_projection = stats.projection.total_seconds;
             ++stats.projection_matrix_confirmations;
-            const auto result = score_tile(start, count, stop, affine, true);
+            const auto result = score_tile(start, count, stop, affine, true, groups);
             if (certify)
                 projection_costs.record(measured_shape, detail::Strategy::matrix_bounded,
                     approximate_time + stats.projection.total_seconds - before_projection);
             return result;
         };
         if (certify && !bounded_matrix_ready) return score_exact();
+        SearchPeaks single;
+        const auto output = groups.results.empty() ? std::span(&single, 1) : groups.results;
+        const auto starts_per_group = groups.starts_per_group ? groups.starts_per_group : count;
+        const auto sample_step = groups.calendar_step ? groups.calendar_step : aperture_step;
+        std::ranges::fill(output, SearchPeaks{});
+        for (std::size_t i = 0; i < output.size(); ++i) {
+            output[i].energy.start = start + i * starts_per_group * sample_step;
+            if (groups.calendar_step) output[i].energy.schedule = unsigned(i);
+        }
         std::vector<Hypothesis> hypotheses;
         const unsigned shifts = 1 + 2 * shift_count;
-        hypotheses.reserve(std::size_t(count) * schedules.size() * shifts);
-        for (unsigned t = 0; t < count; ++t)
-            for (unsigned address = 0; address < schedules.size(); ++address)
+        const auto addresses = groups.calendar_step ? 1u : unsigned(schedules.size());
+        hypotheses.reserve(std::size_t(count) * addresses * shifts);
+        for (unsigned t = 0; t < count; ++t) {
+            const unsigned first_address = groups.calendar_step ? t : 0;
+            for (unsigned address = first_address; address < first_address + addresses; ++address)
                 for (int shift = -shift_count; shift <= shift_count; ++shift)
                     hypotheses.push_back({t, address * tones, shift, tile.stride});
+        }
         const auto families = hypotheses.size();
         const auto energy_jobs = families * (search.spread ? 2 : 1);
         std::vector<detail::Maximum> results(energy_jobs);
@@ -1278,8 +1307,6 @@ struct Receiver::Impl {
         const unsigned tones_per_hop = profile.hopping ? 2u : 0u;
         const detail::ScoreBatch narrow{tile.energy, maps, hypotheses, tones, phase_map, map_bank};
         const detail::ScoreBatch wide{tile.spread, maps, hypotheses, tones, phase_map, map_bank};
-        Peak best;
-        best.start = start;
         double upper_energy = -std::numeric_limits<double>::infinity();
         // Each energy word is the squared norm of the clipped tone vector.
         // The three-bin branch likewise stacks square-root weighted tones,
@@ -1305,8 +1332,9 @@ struct Receiver::Impl {
                 // hypothesis through leakage. Require keyed contrast as well
                 // as observed energy above the nominal noise reference.
                 const float z = std::min(relative, support * energy_reference / energy_support_cutoff);
-                const Peak peak{start + hypothesis.first_row * aperture_step, hypothesis.first_tone / tones,
+                const Peak peak{start + hypothesis.first_row * sample_step, hypothesis.first_tone / tones,
                     result.word, 0, hypothesis.shift * double(bin_hz), z, search.energy_cutoff, spread, 0, affine};
+                auto& best = output[hypothesis.first_row / starts_per_group].energy;
                 if (ratio(peak) > ratio(best)) best = peak;
             }
         };
@@ -1318,12 +1346,12 @@ struct Receiver::Impl {
         if (overlap_allowed && coherent_cpu_time >= .15) energy_search.request_accelerator();
         const bool serial_calibrated = overlap_allowed && energy_search.coherent_ready() &&
             energy_search.energy_comparison_ready(narrow);
-        const bool device_coherent = serial_calibrated && !tones_per_hop &&
+        const bool device_coherent = serial_calibrated && (!tones_per_hop || tones_per_hop == 2) &&
             search.coherent_compute == StageCompute::automatic && coherent_device_usable &&
             coarse_coherent_costs.measured(score_shape, detail::Strategy::vulkan);
         const bool pressure = routing_pressure();
         const auto scoring_route = scoring_overlap_costs.choose_scoring(overlap_shape, device_coherent,
-            serial_calibrated, pressure);
+            serial_calibrated, pressure, coarse_coherent_costs.measured_seconds(score_shape, detail::Strategy::cpu));
         const auto scoring_started = Clock::now();
         const auto narrow_results = std::span(results).first(families);
         const auto wide_results = std::span(results).subspan(families);
@@ -1398,16 +1426,17 @@ struct Receiver::Impl {
         scoring_overlap_costs.record(overlap_shape, scoring_route, seconds(scoring_started));
         consume_energy(narrow_results, false);
         if (search.spread) consume_energy(wide_results, true);
-        Peak independent;
-        Peak statistical;
+        auto& independent = output.front().coherent;
+        auto& statistical = output.front().statistical;
         for (std::size_t index = 0; index < hypotheses.size(); ++index) {
             const auto& hypothesis = hypotheses[index];
             const auto& result = coherent[index];
             if (!result.window) continue;
-            const Peak peak{start + hypothesis.first_row * aperture_step, hypothesis.first_tone / tones,
+            const Peak peak{start + hypothesis.first_row * sample_step, hypothesis.first_tone / tones,
                             result.word, result.window, hypothesis.shift * double(bin_hz),
                             result.score, search.coherent_cutoff, false, 0, affine};
-            if (ratio(peak) > ratio(independent)) independent = peak;
+            auto& best = output[hypothesis.first_row / starts_per_group].coherent;
+            if (ratio(peak) > ratio(best)) best = peak;
         }
         if (covariance) {
             const auto started_statistical = Clock::now();
@@ -1492,6 +1521,7 @@ struct Receiver::Impl {
                     fine_coherent_costs.choose(shape, false, tensor_available && tensor_device_usable,
                                                routing_pressure(), false, workers > 1 && tile_jobs >= 8);
                 const bool tensor_probe = choice.strategy == detail::Strategy::tensor && choice.probe;
+                unsigned tensor_coordinators = 1;
                 double tensor_seconds = 0;
                 const auto run_job = [&](std::size_t i, bool use_tensor, bool verify) {
                     const auto index = first + i;
@@ -1535,16 +1565,22 @@ struct Receiver::Impl {
                                 for (double sample : arrival)
                                     bank.push_back({frequency_at(frequency) - hypothesis.shift * double(bin_hz), sample});
                             std::vector<detail::CoherentMaximum> device_results(bank.size());
+                            std::vector<detail::TensorCoherentAssignment> assignments;
                             const auto tensor_started = Clock::now();
-                            if (!detail::score_coherent_tensor(tensor_workspace, gathered, schedules[address].tones,
+                            if (!tensor_workspace.score(gathered, schedules[address].tones,
                                 profile.tone_samples(), bank, device_results, stats.tensor_device,
-                                stats.tensor_status, stop)) {
+                                stats.tensor_status, stop, tensor_coordinators, assignments, routing_pressure())) {
                                 if (tensor_required) throw Error("Matrix Tensor scoring failed: " + stats.tensor_status);
                                 tensor_device_usable = false;
                                 return false;
                             }
                             record(stats.coherent_tensor, tensor_started, bank.size() * words);
+                            for (const auto& assignment : assignments)
+                                record_adapter(assignment.uuid, assignment.name, &AdapterWork::tensor,
+                                               assignment.trials * words, assignment.seconds);
                             const auto scored_seconds = seconds(job_started);
+                            const bool compare = verify || std::ranges::any_of(assignments,
+                                [](const auto& assignment) { return assignment.first_use; });
                             double confirmation_seconds = 0.;
                             bool equivalent = true;
                             for (std::size_t trial = 0; trial < bank.size(); ++trial) {
@@ -1552,16 +1588,16 @@ struct Receiver::Impl {
                                 const auto a = trial % arrival.size();
                                 auto value = device_results[trial];
                                 const bool confirm = coherent_cpu_confirmation(value);
-                                if (verify || confirm) {
+                                if (compare || confirm) {
                                     const auto confirmation_started = Clock::now();
                                     const auto cpu = cpu_result(hypothesis, frequency, a, &gathered);
                                     if (confirm) confirmation_seconds += seconds(confirmation_started);
-                                    if (verify && !coherent_comparison_matches(cpu, value)) equivalent = false;
+                                    if (compare && !coherent_comparison_matches(cpu, value)) equivalent = false;
                                     value = cpu;
                                 }
                                 consider(frequency, a, value);
                             }
-                            if (verify || confirmation_seconds > 0.) ++stats.host_coherent_assignments;
+                            if (compare || confirmation_seconds > 0.) ++stats.host_coherent_assignments;
                             tensor_seconds += verify ? scored_seconds + confirmation_seconds : seconds(job_started);
                             if (!equivalent) {
                                 stats.tensor_status = "Tensor coherent comparison exceeded its dispatch guard";
@@ -1593,6 +1629,9 @@ struct Receiver::Impl {
                         const auto [begin, end] = frequency_jobs[(first + i) % jobs_per_start];
                         (end - begin >= 8 && tensor_jobs.size() < tensor_limit ? tensor_jobs : cpu_jobs).push_back(i);
                     }
+                    const auto coordinators = energy_search.available_coordinators();
+                    const auto reserve_cpu = !tensor_probe && !cpu_jobs.empty() && coordinators > 1;
+                    tensor_coordinators = std::max(1u, tensor_workspace.coordinator_limit(coordinators - reserve_cpu));
                     const auto score_device_jobs = [&] {
                         for (auto i : tensor_jobs) {
                             if (!tensor_device_usable || stop.stop_requested()) break;
@@ -1612,7 +1651,7 @@ struct Receiver::Impl {
                             const auto i = cpu_jobs[j];
                             run_job(i, false, false);
                             done[i] = 1;
-                        }, score_device_jobs);
+                        }, score_device_jobs, tensor_coordinators);
                     if (!tensor_probe && !cpu_jobs.empty()) ++stats.host_coherent_assignments;
                     if (device_jobs && tensor_probe) {
                         const auto cpu_started = Clock::now();
@@ -1656,21 +1695,30 @@ struct Receiver::Impl {
             const bool coherent_quiet = std::ranges::all_of(coherent, [&](const auto& result) {
                 return result.matrix_support_upper < search.coherent_cutoff;
             });
-            const bool stable_observation = independent.window &&
-                std::ranges::any_of(coherent, [](const auto& result) { return result.matrix_scored; });
-            if (!stable_observation || !coherent_quiet || !(upper_energy < search.energy_cutoff) ||
-                ratio(best) > 1.f || ratio(independent) > 1.f)
+            bool stable_observations = true;
+            const auto families_per_group = std::size_t(starts_per_group) * addresses * shifts;
+            for (std::size_t i = 0; i < output.size(); ++i) {
+                const auto group_results = std::span(coherent).subspan(i * families_per_group, families_per_group);
+                stable_observations &= output[i].coherent.window &&
+                    std::ranges::any_of(group_results, [](const auto& result) { return result.matrix_scored; });
+            }
+            if (!stable_observations || !coherent_quiet || !(upper_energy < search.energy_cutoff) ||
+                std::ranges::any_of(output, [](const auto& peaks) {
+                    return ratio(peaks.energy) > 1.f || ratio(peaks.coherent) > 1.f;
+                }))
                 return score_exact();
-            ++stats.projection_bounded_quiet_tiles;
+            stats.projection_bounded_quiet_tiles += output.size();
             projection_costs.record(measured_shape, detail::Strategy::matrix_bounded, projection_elapsed);
-            return {best, independent, statistical};
+            return output.front();
         }
         constexpr float matrix_confirmation_ratio = .90f;
-        if (matrix_projection && std::max({ratio(best), ratio(independent), ratio(statistical)}) >=
-                matrix_confirmation_ratio) {
+        if (matrix_projection && std::ranges::any_of(output, [&](const auto& peaks) {
+                return std::max({ratio(peaks.energy), ratio(peaks.coherent), ratio(peaks.statistical)}) >=
+                    matrix_confirmation_ratio;
+            })) {
             return score_exact();
         }
-        return {best, independent, statistical};
+        return output.front();
     }
 
     SearchPeaks score(std::uint64_t start, unsigned count, std::stop_token stop) {
@@ -1773,10 +1821,10 @@ struct Receiver::Impl {
         return peak;
     }
 
-    std::vector<DetectorRow> detector(std::uint64_t tile_start, const Peak& peak, std::stop_token stop) {
+    std::vector<DetectorRow> detector(const Peak& peak, std::stop_token stop) {
         std::vector<DetectorRow> rows(std::min(tones, 512u));
         const auto& schedule = schedules[peak.schedule];
-        const auto start_row = (peak.start - tile_start) / aperture_step;
+        const auto start_row = (peak.start - projected_group_start) / projected_start_step;
         const int shift = static_cast<int>(std::lround(peak.frequency / bin_hz));
         energy_search.parallel(rows.size(), stop, [&](std::size_t index) {
             const auto slot = index + tones - rows.size();
@@ -1929,13 +1977,112 @@ struct Receiver::Impl {
         const bool admitted = receipt.decision == Decision::data;
         if (tile_affine != winner.affine || (admitted && projected_matrix))
             project(start, count, stop, winner.affine, admitted);
-        receipt.detector = detector(start, winner, stop);
+        receipt.detector = detector(winner, stop);
         if (std::isfinite(alternate.score)) {
             if (tile_affine != alternate.affine) project(start, count, stop, alternate.affine);
-            receipt.alternate = DetectorTrack{detector(start, alternate, stop), alternate.start,
+            receipt.alternate = DetectorTrack{detector(alternate, stop), alternate.start,
                 alternate.frequency, alternate.affine.clock_ppm, alternate.affine.drift,
                 alternate.score, alternate.cutoff, alternate.window, alternate.statistical, alternate.helper_aided};
         }
+    }
+
+    void commit_group(std::uint64_t start, unsigned count, const SearchPeaks& peaks,
+                      std::vector<Receipt>& receipts, std::stop_token stop) {
+        if (stop.stop_requested()) throw Error("Matrix reception stopped.");
+        const auto support_end = start + block + std::uint64_t(count - 1) * aperture_step +
+                                 (fixed_timing ? 0 : fit_radius + clock_support);
+        const auto retain_maximum = [](std::optional<float>& maximum, float score) {
+            if (std::isfinite(score) && (!maximum || score > *maximum)) maximum = score;
+        };
+        retain_maximum(stats.energy_maximum, peaks.energy.score);
+        retain_maximum(stats.coherent_maximum, peaks.coherent.score);
+        retain_maximum(stats.statistical_maximum, peaks.statistical.score);
+        const auto& phase_best = ratio(peaks.statistical) > ratio(peaks.coherent) ? peaks.statistical : peaks.coherent;
+        const bool phase_admission = ratio(peaks.energy) <= 1 && ratio(phase_best) > 1;
+        const auto& winner = phase_admission ? phase_best : peaks.energy;
+        const auto& alternate = phase_admission ? peaks.energy : phase_best;
+        // Complete all configured branches before assigning either absence or DATA.
+        const bool scored = peaks.coherent.window && std::isfinite(peaks.energy.score);
+        const bool admitted = scored && ratio(winner) > 1.f;
+        const auto peak = admitted ? refine(winner, stop) : winner;
+        const auto& schedule = schedules[peak.schedule];
+        Receipt receipt;
+        receipt.ordinal = schedule.ordinal;
+        // Quiet commits against the prediction. In acquisition, the
+        // observed candidate is for inspection without a public slot.
+        receipt.first_sample = admitted || !aligned ? peak.start : next;
+        receipt.score_first_sample = winner.start;
+        receipt.scored_through = support_end;
+        receipt.carrier_hz = winner.frequency;
+        receipt.clock_ppm = winner.affine.clock_ppm;
+        receipt.drift_hz_per_second = winner.affine.drift;
+        receipt.score = peak.score;
+        receipt.cutoff = peak.cutoff;
+        receipt.spread = peak.spread;
+        receipt.coherent_window = peak.window;
+        receipt.statistical = peak.statistical;
+        receipt.helper_aided = peak.helper_aided;
+        receipt.nominal_shift_hz = profile.nominal_shift_hz;
+        if (!aligned && !admitted) {
+            const auto& previous = stats.acquisition_observation;
+            if (search.keep_detector && scored &&
+                (!previous || support_end >= previous->scored_through + sample_rate / 4)) {
+                receipt.decision = Decision::uncertain;
+                capture_detector(receipt, winner, alternate, start, count, stop);
+                stats.acquisition_observation = std::make_shared<Receipt>(std::move(receipt));
+            }
+            next += std::uint64_t(count) * aperture_step;
+            stats.scored_through = support_end;
+            trim();
+            return;
+        }
+        stats.acquisition_observation.reset();
+        if (admitted) {
+            if (!fixed_timing) retire_prefetch();
+            receipt.decision = Decision::data;
+            receipt.payload = static_cast<std::uint16_t>(peak.word ^ schedule.word_mask);
+            aligned = open = true;
+            tracked_clock_ppm = peak.affine.clock_ppm;
+            quiet = 0;
+        } else if (!scored) {
+            receipt.decision = Decision::uncertain;
+            quiet = 0;
+        } else if (open && ++quiet == search.quiet_slots) {
+            receipt.decision = Decision::complete;
+            open = false;
+            quiet = 0;
+            if (!fixed_timing) retire_prefetch();
+            // A fresh transmission may arrive out of phase with the old
+            // episode. Keep the next public ordinal and reacquire DATA.
+            if (!fixed_timing) aligned = false;
+        }
+        if (search.keep_detector) capture_detector(receipt, winner, alternate, start, count, stop);
+        if (admitted && search.keep_detector && search.keep_tone_scope)
+            capture_tone_scope(receipt, peak, stop);
+        if (stop.stop_requested()) throw Error("Matrix reception stopped.");
+        if (schedule.ordinal == std::numeric_limits<std::uint64_t>::max())
+            throw Error("Matrix ordinal limit reached.");
+        ordinal = schedule.ordinal + 1;
+        next = receipt.first_sample + std::uint64_t(std::llround(block / (1. + tracked_clock_ppm * 1.e-6)));
+        if (receipt.decision == Decision::complete && !fixed_timing) acquisition_origin = next;
+        stats.scored_through = receipt.scored_through;
+        receipts.push_back(std::move(receipt));
+        trim();
+    }
+
+    bool coarse_group_geometry() const {
+        return search.coarse_group_batching && !search.helper_assistance && !search.fine_phase_search &&
+            !search.clock_trial_ppm && !search.drift_trial_hz_per_second && !covariance;
+    }
+
+    bool second_group_ready(unsigned count) const {
+        if (!coarse_group_geometry()) return false;
+        if (fixed_timing)
+            return received - next >= 2 * block && ordinal < std::numeric_limits<std::uint64_t>::max() - 1;
+        if (aligned || count != group_starts) return false;
+        const auto latest_start = next + (2 * count - 1) * aperture_step;
+        return received >= latest_start + block + fit_radius + clock_support &&
+            (!search.acquisition_window_samples || latest_start - acquisition_origin <= *search.acquisition_window_samples);
     }
 
     void run(std::vector<Receipt>& receipts, std::stop_token stop) {
@@ -1945,88 +2092,37 @@ struct Receiver::Impl {
                 std::min<std::uint64_t>((next - origin - left_support) / aperture_step, track_steps) : 0;
             const auto start = next - left * aperture_step;
             const auto count = aligned ? (fixed_timing ? 1 : unsigned(left + track_steps + 1)) : acquisition_starts();
-            const auto support_end = start + block + std::uint64_t(count - 1) * aperture_step +
-                                     (fixed_timing ? 0 : fit_radius + clock_support);
-            prepare(ordinal, aligned ? 1 : search.ordinal_count);
             update_backlog();
-            const auto peaks = score(start, count, stop);
-            const auto retain_maximum = [](std::optional<float>& maximum, float score) {
-                if (std::isfinite(score) && (!maximum || score > *maximum)) maximum = score;
-            };
-            retain_maximum(stats.energy_maximum, peaks.energy.score);
-            retain_maximum(stats.coherent_maximum, peaks.coherent.score);
-            retain_maximum(stats.statistical_maximum, peaks.statistical.score);
-            const auto& phase_best = ratio(peaks.statistical) > ratio(peaks.coherent) ? peaks.statistical : peaks.coherent;
-            const bool phase_admission = ratio(peaks.energy) <= 1 && ratio(phase_best) > 1;
-            const auto& winner = phase_admission ? phase_best : peaks.energy;
-            const auto& alternate = phase_admission ? peaks.energy : phase_best;
-            // Complete all configured branches before assigning either absence or DATA.
-            const bool scored = peaks.coherent.window && std::isfinite(peaks.energy.score);
-            const bool admitted = scored && ratio(winner) > 1.f;
-            const auto peak = admitted ? refine(winner, stop) : winner;
-            const auto& schedule = schedules[peak.schedule];
-            Receipt receipt;
-            receipt.ordinal = schedule.ordinal;
-            // Quiet commits against the prediction. In acquisition, the
-            // observed candidate is for inspection without a public slot.
-            receipt.first_sample = admitted || !aligned ? peak.start : next;
-            receipt.score_first_sample = winner.start;
-            receipt.scored_through = support_end;
-            receipt.carrier_hz = winner.frequency;
-            receipt.clock_ppm = winner.affine.clock_ppm;
-            receipt.drift_hz_per_second = winner.affine.drift;
-            receipt.score = peak.score;
-            receipt.cutoff = peak.cutoff;
-            receipt.spread = peak.spread;
-            receipt.coherent_window = peak.window;
-            receipt.statistical = peak.statistical;
-            receipt.helper_aided = peak.helper_aided;
-            receipt.nominal_shift_hz = profile.nominal_shift_hz;
-            if (!aligned && !admitted) {
-                const auto& previous = stats.acquisition_observation;
-                if (search.keep_detector && scored &&
-                    (!previous || support_end >= previous->scored_through + sample_rate / 4)) {
-                    receipt.decision = Decision::uncertain;
-                    capture_detector(receipt, winner, alternate, start, count, stop);
-                    stats.acquisition_observation = std::make_shared<Receipt>(std::move(receipt));
-                }
-                next += std::uint64_t(count) * aperture_step;
-                stats.scored_through = support_end;
-                trim();
+            const bool batch_groups = second_group_ready(count);
+            // Start device setup alongside schedule generation and projection on
+            // a broad ready search. Small or narrow work uses the measured CPU gate.
+            constexpr std::size_t startup_tones_per_worker = 32768;
+            const auto addresses = aligned ? 1u : search.ordinal_count;
+            const auto coarse_tones = std::size_t(batch_groups ? 2 * count : count) * addresses *
+                (1 + 2 * shift_count) * tones;
+            if (search.coherent_compute == StageCompute::automatic && coherent_device_usable &&
+                tones <= detail::coherent_device_tone_limit && routing_pressure() &&
+                coarse_tones / workers >= startup_tones_per_worker)
+                energy_search.request_accelerator();
+            if (!batch_groups) {
+                prepare(ordinal, aligned ? 1 : search.ordinal_count);
+                const auto peaks = score(start, count, stop);
+                commit_group(start, count, peaks, receipts, stop);
                 continue;
             }
-            stats.acquisition_observation.reset();
-            if (admitted) {
-                if (!fixed_timing) retire_prefetch();
-                receipt.decision = Decision::data;
-                receipt.payload = static_cast<std::uint16_t>(peak.word ^ schedule.word_mask);
-                aligned = open = true;
-                tracked_clock_ppm = peak.affine.clock_ppm;
-                quiet = 0;
-            } else if (!scored) {
-                receipt.decision = Decision::uncertain;
-                quiet = 0;
-            } else if (open && ++quiet == search.quiet_slots) {
-                receipt.decision = Decision::complete;
-                open = false;
-                quiet = 0;
-                if (!fixed_timing) retire_prefetch();
-                // A fresh transmission may arrive out of phase with the old
-                // episode. Keep the next public ordinal and reacquire DATA.
-                if (!fixed_timing) aligned = false;
+            const auto calendar_step = fixed_timing ? block : 0;
+            prepare(ordinal, fixed_timing ? 2 : search.ordinal_count);
+            std::array<SearchPeaks, 2> groups;
+            score_tile(start, 2 * count, stop, {}, false, {groups, count, calendar_step});
+            stats.coarse_groups_batched += groups.size();
+            commit_group(start, count, groups[0], receipts, stop);
+            // The next blind group was scored against the old address menu.
+            // Only a miss leaves that menu and its arrival grid applicable.
+            if (!calendar_step && aligned) {
+                ++stats.coarse_groups_discarded;
+            } else {
+                commit_group(next, count, groups[1], receipts, stop);
             }
-            if (search.keep_detector) capture_detector(receipt, winner, alternate, start, count, stop);
-            if (admitted && search.keep_detector && search.keep_tone_scope)
-                capture_tone_scope(receipt, peak, stop);
-            if (stop.stop_requested()) throw Error("Matrix reception stopped.");
-            if (schedule.ordinal == std::numeric_limits<std::uint64_t>::max())
-                throw Error("Matrix ordinal limit reached.");
-            ordinal = schedule.ordinal + 1;
-            next = receipt.first_sample + std::uint64_t(std::llround(block / (1. + tracked_clock_ppm * 1.e-6)));
-            if (receipt.decision == Decision::complete && !fixed_timing) acquisition_origin = next;
-            stats.scored_through = receipt.scored_through;
-            receipts.push_back(std::move(receipt));
-            trim();
         }
         stats.acquisition_exhausted = !aligned && !acquisition_starts();
         if (stats.acquisition_exhausted) {
@@ -2075,12 +2171,14 @@ std::vector<Receipt> Receiver::push(std::span<const Sample> samples, std::stop_t
     std::vector<Receipt> receipts;
     impl_->pending_capture_samples = pending_capture_samples;
     while (!samples.empty()) {
-        constexpr std::size_t chunk_size = 16384;
+        constexpr std::size_t normal_chunk = 16384, fixed_calendar_chunk_limit = 131072;
+        const auto chunk_size = impl_->fixed_timing && impl_->coarse_group_geometry()
+            ? std::clamp(2 * impl_->block, normal_chunk, fixed_calendar_chunk_limit) : normal_chunk;
         const auto part = samples.first(std::min(samples.size(), chunk_size));
         samples = samples.subspan(part.size());
         if (stop.stop_requested()) throw Error("Matrix reception stopped.");
         if (impl_->received > std::numeric_limits<std::uint64_t>::max() - part.size() -
-                impl_->block - impl_->fit_radius - impl_->clock_support - max_starts * timing_step)
+                impl_->block - impl_->fit_radius - impl_->clock_support - 2 * max_starts * timing_step)
             throw Error("Matrix input sample counter exhausted.");
         auto first = part.begin();
         while (first != part.end()) {

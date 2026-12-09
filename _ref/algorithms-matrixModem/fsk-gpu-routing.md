@@ -154,6 +154,17 @@ costs in integer-slice GEMM on consumer GPUs. The production evidence
 supports measuring those costs before pursuing faster matrix instructions
 alone. [Uchino et al., integer-slice performance](https://doi.org/10.1177/10943420241313064)
 
+Li, Cheng and Lin's tcFFT transforms mixed arithmetic through a radix FFT
+and reports gains for some GPU-resident V100 and A100 batches. Wu et al.'s
+TurboFFT study attributes gains on A100 and T4 to kernel fusion and memory
+traffic. Matrix's bounded INT8 DFT has a different workload. Its complete
+route includes compensated prefix reconstruction, selected-bin normalization
+and exact fallback for ambiguous decisions. The literature supports reducing
+round trips around a contraction and comparing those costs with cuFFT on
+the actual receiver. It does not establish a production threshold for
+replacing cuFFT. [Li et al., tcFFT](https://arxiv.org/abs/2104.11471) ·
+[Wu et al., TurboFFT](https://arxiv.org/abs/2405.02520)
+
 ## When overlap helps
 
 For one ready group, let `T_CPU` and `T_GPU` be the elapsed costs for their
@@ -176,6 +187,16 @@ when it would be slower executing the whole task alone. Shared memory
 traffic and the cost of duplicating a resident map limit that benefit.
 [Bleuse et al., affinity-based dataflow scheduling](https://arxiv.org/abs/1402.6601) ·
 [Wang et al., INSPIRIT](https://arxiv.org/abs/2404.03226)
+
+With two tones per hop, removing the keyed carrier phase still leaves a
+different channel phasor on each hop. Summing all tones as one complex
+sequence could cancel a valid word when the channel phases alternate. The
+coarse scorers accumulate `|z1 + z2|² / 2` within each hop and add powers
+across hops. A final unpaired tone contributes its own squared magnitude.
+This is the same unknown-phase distinction discussed for frequency-hopped
+BPSK by Block. That paper's modulation model and capacity bounds do not
+give Matrix's thresholds or sensitivity. [Block, *Capacity bounds in
+frequency-hopped binary phase shift keying*](https://www.ll.mit.edu/r-d/publications/capacity-bounds-frequency-hopped-bpsk)
 
 On the first full RTX PRO 6000 Blackwell Server Edition prototype, repeated
 device and pipeline construction took 0.226–0.233 s and destruction took

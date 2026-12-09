@@ -60,7 +60,8 @@ struct Search {
     StageCompute coherent_compute = StageCompute::automatic;
     StageCompute tensor_compute = StageCompute::automatic;
     bool projection_lookahead = true;
-    unsigned vulkan_adapter_limit = 2;
+    unsigned vulkan_adapter_limit = 4;
+    bool coarse_group_batching = true;
     void validate() const;
 };
 
@@ -183,7 +184,7 @@ struct Work {
 struct AdapterWork {
     std::array<std::uint8_t, 16> uuid{};
     std::string name;
-    Work energy, coherent, projection;
+    Work energy, coherent, projection, tensor;
 };
 
 struct Processing {
@@ -197,6 +198,7 @@ struct Processing {
     Work projection_prefetch, projection_prefetch_gpu;
     Work projection_clock;
     Work scoring_overlap; // Concurrent energy and coherent batches on different processors.
+    std::uint64_t coarse_groups_batched = 0, coarse_groups_discarded = 0;
     std::uint64_t projection_clock_reused_cells = 0;
     std::uint64_t projection_shared_cells = 0;
     std::uint64_t projection_prefetch_hits = 0, projection_prefetch_unused = 0;

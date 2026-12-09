@@ -389,6 +389,19 @@ CoherentMaximum score_coherent(std::span<const Sample> spectra, const Hypothesis
                     for (unsigned begin = hop; begin < hop_end; begin += window) {
                         const auto exposure = std::min(window, hop_end - begin);
                         const auto weight = 1. / exposure;
+#if defined(DATAPUMP_MATRIX_COHERENT_AVX2)
+                        if (use_avx2 && hop_tones == 2) {
+                            auto* pair = sums.data() + begin * word_tile;
+                            // A one/two-tone hopping window is the common
+                            // case. Reuse the word-lane AVX2 reduction used
+                            // by the nonhopping tree while retaining this
+                            // hop's independent power accumulation.
+                            reduce_dyadic_group_avx2(pair, pair + word_tile, pair,
+                                scores[rung].power.data() + first_word,
+                                word_tile, exposure == 2, weight);
+                            continue;
+                        }
+#endif
                         for (unsigned word = 0; word < word_tile; ++word) {
                             std::complex<float> sum{};
                             for (unsigned slot = begin; slot < begin + exposure; ++slot)

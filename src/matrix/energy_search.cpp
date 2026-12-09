@@ -128,7 +128,7 @@ struct SharedDeviceState {
 SharedDeviceState& shared_device_state(unsigned adapter_limit) {
     // The asynchronous initializer may outlive a short receiver session.
     // Keep the device lease and its completion state until process exit.
-    static auto* states = new std::array<SharedDeviceState, 2>;
+    static auto* states = new std::array<SharedDeviceState, 4>;
     return (*states)[adapter_limit - 1];
 }
 
@@ -220,7 +220,7 @@ struct EnergySearch::Impl {
     explicit Impl(Compute requested, unsigned count, bool require_coherent, unsigned limit)
         : compute(requested), lanes(count), adapter_limit(limit) {
         if (lanes == 0 || lanes > 4096) throw Error("Matrix worker budget is outside the supported range.");
-        if (adapter_limit == 0 || adapter_limit > 2) throw Error("Matrix Vulkan scoring supports one or two adapters.");
+        if (adapter_limit == 0 || adapter_limit > 4) throw Error("Matrix Vulkan scoring supports one to four adapters.");
         if (requested == Compute::gpu || require_coherent) {
             auto created = make_adapter_scorer(device_status, adapter_limit);
             if (!created)
@@ -615,7 +615,7 @@ struct EnergySearch::Impl {
             auto found = std::ranges::find(processing.adapters, done.uuid, &AdapterWork::uuid);
             if (found == processing.adapters.end()) {
                 processing.adapters.push_back({.uuid = done.uuid, .name = done.name,
-                                                .energy = {}, .coherent = {}, .projection = {}});
+                                                .energy = {}, .coherent = {}, .projection = {}, .tensor = {}});
                 found = processing.adapters.end() - 1;
             }
             add_work(coherent ? found->coherent : found->energy,
@@ -710,6 +710,11 @@ bool EnergySearch::score_energy_device(const ScoreBatch& batch, std::span<Maximu
 }
 unsigned EnergySearch::device_lanes(bool cpu_concurrent) const noexcept {
     return impl_->device_lanes(cpu_concurrent);
+}
+unsigned EnergySearch::available_coordinators() const {
+    const bool initializing = impl_->compute == Compute::automatic && impl_->lanes > 1 &&
+                              device_snapshot(impl_->adapter_limit).pending;
+    return impl_->lanes - initializing;
 }
 bool EnergySearch::score_coherent(const CoherentScoreBatch& batch, std::span<CoherentMaximum> output,
                                   Processing& processing, std::stop_token stop, std::string& error,

@@ -738,6 +738,15 @@ The test requires Tensor Core CUDA hardware and checks selected-bin output
 directly as well as the receiver through quiet-slot completion and blocker
 fallback. The normal Matrix test group also runs on hosts without CUDA.
 
+On a Vulkan build with a physical GPU, the explicit coarse scorer check
+compares hop-local phase, the final partial exposure, tie order and a flat
+fixture against the CPU scorer.
+
+```sh
+cmake --build build/dev --target test_matrix_vulkan_coherent
+./build/dev/test_matrix_vulkan_coherent
+```
+
 ### Vulkan and OpenCL GPU builds
 
 Native Linux and Windows builds include the Vulkan/VkFFT receiver backend

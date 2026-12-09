@@ -1,9 +1,12 @@
 #include "coherent_tensor.hpp"
 
+#include "datapump/execution.hpp"
+
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
+#include <exception>
 #include <limits>
 #include <numbers>
 #include <stdexcept>
@@ -101,6 +104,25 @@ void cublas_check(cublasStatus_t status, const char* operation) {
                                  std::to_string(static_cast<int>(status)) + ")");
 }
 
+class ScopedCudaDevice {
+public:
+    explicit ScopedCudaDevice(int device) {
+        if (device < 0) return;
+        int current = -1;
+        cuda_check(cudaGetDevice(&current), "get current Matrix Tensor device");
+        if (current == device) return;
+        cuda_check(cudaSetDevice(device), "select Matrix Tensor device");
+        previous_ = current;
+    }
+
+    ~ScopedCudaDevice() { if (previous_ >= 0) (void)cudaSetDevice(previous_); }
+    ScopedCudaDevice(const ScopedCudaDevice&) = delete;
+    ScopedCudaDevice& operator=(const ScopedCudaDevice&) = delete;
+
+private:
+    int previous_ = -1;
+};
+
 template<class T> class DeviceBuffer {
 public:
     DeviceBuffer() = default;
@@ -182,9 +204,24 @@ struct TensorCoherentDevice::Impl {
 };
 
 TensorCoherentDevice::TensorCoherentDevice() = default;
+TensorCoherentDevice::TensorCoherentDevice(int device_index) : device_index_(device_index) {}
 TensorCoherentDevice::~TensorCoherentDevice() = default;
 TensorCoherentDevice::TensorCoherentDevice(TensorCoherentDevice&&) noexcept = default;
 TensorCoherentDevice& TensorCoherentDevice::operator=(TensorCoherentDevice&&) noexcept = default;
+
+void TensorCoherentDevice::Deleter::operator()(Impl* workspace) const noexcept {
+#if defined(DATAPUMP_MATRIX_CUDA)
+    if (!workspace) return;
+    const auto device = workspace->device_id;
+    int previous = -1;
+    const bool known = cudaGetDevice(&previous) == cudaSuccess;
+    const bool restore = device >= 0 && device != previous && cudaSetDevice(device) == cudaSuccess && known;
+#endif
+    delete workspace;
+#if defined(DATAPUMP_MATRIX_CUDA)
+    if (restore) (void)cudaSetDevice(previous);
+#endif
+}
 
 bool score_coherent_tensor(TensorCoherentDevice& workspace, const CoherentGather& gathered,
                            std::span<const Tone> tones,
@@ -237,6 +274,7 @@ bool score_coherent_tensor(TensorCoherentDevice& workspace, const CoherentGather
     return false;
 #else
     try {
+        const ScopedCudaDevice selected(workspace.device_index_);
         if (!workspace.impl_) workspace.impl_.reset(new TensorCoherentDevice::Impl);
         auto& gpu = *workspace.impl_;
         gpu.initialize();
@@ -421,6 +459,289 @@ bool score_coherent_tensor(TensorCoherentDevice& workspace, const CoherentGather
         error = exception.what();
         return false;
     }
+#endif
+}
+
+struct TensorCoherentPool::Impl {
+#if defined(DATAPUMP_MATRIX_CUDA)
+    static constexpr unsigned device_limit = 4;
+    static constexpr unsigned route_count = 1u << device_limit;
+    static constexpr std::size_t maximum_arrivals = maximum_tensor_trials / minimum_tensor_batch;
+
+    struct Adapter {
+        TensorCoherentDevice workspace;
+        std::array<std::uint8_t, 16> uuid{};
+        std::array<int, 3> pci{};
+        bool available = false;
+        bool reported = false;
+    };
+    struct Shape {
+        std::size_t tones{}, tone_samples{};
+        std::array<std::uint8_t, maximum_arrivals> group_sizes{};
+        bool operator==(const Shape&) const = default;
+    };
+    struct Estimate {
+        Shape shape;
+        std::array<double, route_count> seconds{};
+        std::array<std::size_t, route_count> measured_at{};
+        std::size_t touched{}, visits{};
+    };
+
+    void discover() {
+        if (enumerated) return;
+        enumerated = true;
+        int count = 0, preferred = -1;
+        cuda_check(cudaGetDeviceCount(&count), "enumerate Matrix Tensor devices");
+        if (!count) return;
+        cuda_check(cudaGetDevice(&preferred), "get preferred Matrix Tensor device");
+        const auto add = [&](int index) {
+            cudaDeviceProp props{};
+            if (cudaGetDeviceProperties(&props, index) != cudaSuccess || props.major < 7) return;
+            std::array<std::uint8_t, 16> uuid{};
+            std::copy_n(props.uuid.bytes, uuid.size(), uuid.begin());
+            if (std::ranges::all_of(uuid, [](auto byte) { return byte == 0; })) return;
+            const std::array pci{props.pciDomainID, props.pciBusID, props.pciDeviceID};
+            // CUDA instances on one physical GPU can expose different UUIDs.
+            // An available PCI address also prevents double-counting them.
+            constexpr std::array<int, 3> unknown_pci{};
+            if (std::ranges::any_of(std::span(adapters).first(size), [&](const auto& adapter) {
+                    return adapter.uuid == uuid || (pci != unknown_pci && adapter.pci == pci);
+                })) return;
+            adapters[size++] = {TensorCoherentDevice(index), uuid, pci, true};
+        };
+        if (preferred >= 0 && preferred < count) add(preferred);
+        for (int index = 0; index < count && size < device_limit; ++index)
+            if (index != preferred) add(index);
+    }
+
+    Estimate& estimate(const Shape& shape) {
+        auto found = std::ranges::find(estimates, shape, &Estimate::shape);
+        if (found == estimates.end()) {
+            found = std::ranges::min_element(estimates, {}, &Estimate::touched);
+            *found = Estimate{.shape = shape};
+        }
+        found->touched = ++clock;
+        return *found;
+    }
+
+    unsigned selection(const Estimate& profile, std::span<unsigned> devices, unsigned max_active,
+                       bool under_pressure) const {
+        std::array<unsigned, device_limit * 2 - 1> routes{};
+        for (std::size_t i = 0; i < devices.size(); ++i) routes[i] = 1u << devices[i];
+        std::size_t route_size = devices.size();
+        if (max_active > 1) {
+            // Only consider prefixes of the measured solo ranking. This keeps
+            // exploration bounded as the number of devices grows.
+            std::ranges::stable_sort(devices, [&](unsigned a, unsigned b) {
+                return profile.seconds[1u << a] < profile.seconds[1u << b];
+            });
+            auto mask = 1u << devices.front();
+            for (unsigned i = 1; i < max_active; ++i) {
+                mask |= 1u << devices[i];
+                routes[route_size++] = mask;
+            }
+        }
+        const auto refresh = under_pressure ? 64u : 32u;
+        unsigned best = routes.front();
+        for (const auto route : std::span(routes).first(route_size)) {
+            if (!profile.seconds[route] || profile.visits - profile.measured_at[route] >= refresh) return route;
+            if (profile.seconds[route] < profile.seconds[best]) best = route;
+        }
+        return best;
+    }
+
+    bool enumerated = false;
+    std::string discovery_error;
+    unsigned size = 0;
+    std::size_t clock = 0;
+    std::array<Adapter, device_limit> adapters;
+    std::array<Estimate, 16> estimates{};
+#endif
+};
+
+TensorCoherentPool::TensorCoherentPool() = default;
+TensorCoherentPool::~TensorCoherentPool() = default;
+
+unsigned TensorCoherentPool::coordinator_limit(unsigned budget) {
+#if defined(DATAPUMP_MATRIX_CUDA)
+    if (!budget) return 0;
+    try {
+        if (!impl_) impl_ = std::make_unique<Impl>();
+        impl_->discover();
+        return std::min(budget, unsigned(std::ranges::count(impl_->adapters, true, &Impl::Adapter::available)));
+    } catch (const std::exception& exception) {
+        if (impl_) impl_->discovery_error = exception.what();
+        return 0;
+    }
+#else
+    (void)budget;
+    return 0;
+#endif
+}
+
+bool TensorCoherentPool::score(const CoherentGather& gathered, std::span<const Tone> tones,
+                               std::size_t tone_samples, std::span<const PhaseTrial> trials,
+                               std::span<CoherentMaximum> output, std::string& device,
+                               std::string& error, std::stop_token stop, unsigned coordinators,
+                               std::vector<TensorCoherentAssignment>& assignments, bool under_pressure) {
+    assignments.clear();
+    device.clear();
+    error.clear();
+#if defined(DATAPUMP_MATRIX_CUDA)
+    if (trials.size() < minimum_tensor_batch || trials.size() > maximum_tensor_trials ||
+        trials.size() != output.size()) {
+        error = "Matrix Tensor coherent trial batch is outside its bounded geometry.";
+        return false;
+    }
+    try {
+        const auto started = execution::Clock::now();
+        if (!impl_) impl_ = std::make_unique<Impl>();
+        auto& state = *impl_;
+        if (coordinators) state.discover();
+        std::array<unsigned, Impl::device_limit> eligible{};
+        std::size_t device_count = 0;
+        for (unsigned i = 0; i < state.size; ++i)
+            if (state.adapters[i].available) eligible[device_count++] = i;
+        if (!device_count || !coordinators) {
+            error = state.discovery_error.empty() ? "Matrix Tensor coherent CUDA has no admitted device coordinator." :
+                                                    state.discovery_error;
+            return false;
+        }
+
+        struct Arrival {
+            double samples;
+            std::vector<std::size_t> indices;
+        };
+        std::vector<Arrival> arrivals;
+        for (std::size_t i = 0; i < trials.size(); ++i) {
+            auto group = std::ranges::find(arrivals, trials[i].arrival_samples, &Arrival::samples);
+            if (group == arrivals.end()) arrivals.push_back({trials[i].arrival_samples, {i}});
+            else group->indices.push_back(i);
+        }
+        if (std::ranges::any_of(arrivals, [](const auto& group) { return group.indices.size() < minimum_tensor_batch; })) {
+            error = "Matrix Tensor coherent arrival group is below the eight-trial dispatch minimum.";
+            return false;
+        }
+        std::ranges::stable_sort(arrivals, std::greater{}, [](const auto& group) { return group.indices.size(); });
+        Impl::Shape shape{.tones = tones.size(), .tone_samples = tone_samples};
+        for (std::size_t i = 0; i < arrivals.size(); ++i)
+            shape.group_sizes[i] = static_cast<std::uint8_t>(arrivals[i].indices.size());
+        auto& profile = state.estimate(shape);
+        const auto maximum = unsigned(std::min({std::size_t(coordinators), device_count, arrivals.size()}));
+        const auto devices = std::span(eligible).first(device_count);
+        const auto route = state.selection(profile, devices, maximum, under_pressure);
+
+        struct Shard {
+            unsigned device = 0;
+            std::vector<std::size_t> indices;
+            std::vector<PhaseTrial> trials;
+            std::vector<CoherentMaximum> maxima;
+            std::string name, error;
+            double seconds = 0.;
+            bool complete = false;
+        };
+        std::array<Shard, Impl::device_limit> shards;
+        auto active = std::span(shards).first(std::popcount(route));
+        std::size_t lane = 0;
+        for (const auto index : devices)
+            if (route & (1u << index)) active[lane++].device = index;
+        const auto predicted_seconds = [&](const Shard& shard, std::size_t extra) {
+            const auto measured = profile.seconds[1u << shard.device];
+            return (measured > 0. ? measured : 1.) * double(shard.indices.size() + extra);
+        };
+        if (active.size() > 1) {
+            for (std::size_t i = 0; i < arrivals.size(); ++i) {
+                const auto& group = arrivals[i].indices;
+                auto& shard = i < active.size() ? active[i] : *std::ranges::min_element(active, {},
+                    [&](const auto& candidate) { return predicted_seconds(candidate, group.size()); });
+                shard.indices.insert(shard.indices.end(), group.begin(), group.end());
+                for (const auto index : group) shard.trials.push_back(trials[index]);
+            }
+        }
+
+        const auto execute = [&](Shard& shard) {
+            const auto begin = execution::Clock::now();
+            shard.error.clear();
+            shard.name.clear();
+            const auto slice = active.size() == 1 ? trials : std::span<const PhaseTrial>(shard.trials);
+            try {
+                shard.maxima.resize(slice.size());
+                shard.complete = score_coherent_tensor(state.adapters[shard.device].workspace, gathered, tones,
+                    tone_samples, slice, shard.maxima, shard.name, shard.error, stop);
+            } catch (...) {
+                shard.complete = false;
+            }
+            shard.seconds = std::chrono::duration<double>(execution::Clock::now() - begin).count();
+        };
+        std::array<execution::Task, Impl::device_limit - 1> helpers;
+        for (std::size_t i = 1; i < active.size(); ++i)
+            helpers[i - 1] = execution::Task([&, i] { execute(active[i]); });
+        execute(active.front());
+        for (std::size_t i = 1; i < active.size(); ++i) helpers[i - 1].join();
+        if (stop.stop_requested()) {
+            error = "Matrix Tensor coherent batch cancelled.";
+            return false;
+        }
+
+        const bool comparable = std::ranges::all_of(active, &Shard::complete);
+        for (const auto& shard : active)
+            if (!shard.complete) state.adapters[shard.device].available = false;
+        for (auto& shard : active) {
+            if (shard.complete) continue;
+            for (const auto candidate : devices) {
+                if (!state.adapters[candidate].available || stop.stop_requested()) continue;
+                shard.device = candidate;
+                execute(shard);
+                if (shard.complete) break;
+                if (!stop.stop_requested()) state.adapters[candidate].available = false;
+            }
+            if (!shard.complete) {
+                error = shard.error.empty() ? "Matrix Tensor coherent score could not complete every arrival group." :
+                                             std::move(shard.error);
+                return false;
+            }
+        }
+
+        if (stop.stop_requested()) {
+            error = "Matrix Tensor coherent batch cancelled.";
+            return false;
+        }
+        std::vector<TensorCoherentAssignment> receipt;
+        for (const auto& shard : active) {
+            const auto& adapter = state.adapters[shard.device];
+            receipt.push_back({adapter.uuid, shard.name, shard.maxima.size(), shard.seconds, !adapter.reported});
+        }
+        device = receipt.front().name;
+        assignments = std::move(receipt);
+        for (const auto& shard : active) state.adapters[shard.device].reported = true;
+        if (active.size() == 1) {
+            std::ranges::copy(active.front().maxima, output.begin());
+        } else {
+            for (const auto& shard : active)
+                for (std::size_t i = 0; i < shard.indices.size(); ++i) output[shard.indices[i]] = shard.maxima[i];
+        }
+        if (comparable) {
+            const auto elapsed = std::chrono::duration<double>(execution::Clock::now() - started).count();
+            auto& prior = profile.seconds[route];
+            prior = prior > 0. ? .75 * prior + .25 * elapsed : elapsed;
+            profile.measured_at[route] = ++profile.visits;
+        }
+        return true;
+    } catch (const std::exception& exception) {
+        error = exception.what();
+        return false;
+    }
+#else
+    (void)gathered;
+    (void)tones;
+    (void)tone_samples;
+    (void)trials;
+    (void)output;
+    (void)stop;
+    (void)coordinators;
+    (void)under_pressure;
+    error = "Matrix Tensor coherent CUDA backend was not built.";
+    return false;
 #endif
 }
 

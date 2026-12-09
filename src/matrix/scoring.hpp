@@ -71,6 +71,9 @@ struct CoherentScoreBatch {
     // Maximum normalized complex-amplitude perturbation for the matrix path.
     // Zero leaves the optional score metadata disabled.
     float matrix_error_norm = 0;
+    // A nonzero value selects hop-local coherent windows. The production
+    // Vulkan path currently specializes the supported two-tone hop.
+    unsigned tones_per_hop = 0;
 };
 
 // Ascending slot order for each FP32 sum; use ascending word to break ties.

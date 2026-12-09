@@ -28,17 +28,32 @@ constexpr unsigned leaf_bins = 16;
 constexpr unsigned families = row_bins / leaf_bins;
 constexpr unsigned leaf_components = 2 * leaf_bins;
 constexpr unsigned aperture_components = families * leaf_components;
-// The exact integer path uses three base-128 limbs per operand. Keeping its
-// batch at 64 apertures bounds its extra INT32 product surface to 4.5 MiB.
-constexpr unsigned bounded_chunk_rows = 64;
+// The exact integer path uses three base-128 limbs per operand. Prefer 128
+// apertures, but retain the previous 64-row shape if cuFFT's actual work area
+// leaves insufficient room under the per-receiver workspace limit.
+constexpr unsigned bounded_chunk_rows = 128;
+constexpr unsigned bounded_legacy_chunk_rows = 64;
 constexpr unsigned bounded_limb_count = 3;
 constexpr unsigned bounded_gemm_rows = leaf_components * bounded_limb_count;
-constexpr unsigned bounded_gemm_columns = bounded_chunk_rows * families * bounded_limb_count;
 constexpr int bounded_q_bits = 20;
 constexpr int bounded_q = 1 << bounded_q_bits;
 constexpr float correction_scale = 2048.f;
 constexpr float correction_inverse = 1.f / correction_scale;
 using Clock = std::chrono::steady_clock;
+
+constexpr std::size_t bounded_workspace_bytes(unsigned rows) {
+    const std::size_t columns = std::size_t(rows) * families * bounded_limb_count;
+    return chunk_rows * (raw_samples + row_bins) * sizeof(cufftComplex) +
+        chunk_rows * row_bins * sizeof(cufftComplex) +
+        raw_samples * (sizeof(cufftComplex) + sizeof(cuDoubleComplex)) +
+        2 * chunk_rows * aperture_components * (sizeof(__half) + sizeof(float)) +
+        bounded_gemm_rows * leaf_components * sizeof(signed char) +
+        leaf_components * columns * sizeof(signed char) +
+        bounded_gemm_rows * columns * sizeof(int) + rows * sizeof(int) +
+        2 * (leaf_components * leaf_components * sizeof(__half)) +
+        chunk_rows * (2 * sizeof(int) + 2 * sizeof(float) + 2 * sizeof(unsigned)) + sizeof(unsigned);
+}
+static_assert(bounded_workspace_bytes(bounded_chunk_rows) < workspace_limit);
 
 void check_cuda(cudaError_t status, const char* operation) {
     if (status != cudaSuccess)
@@ -421,9 +436,12 @@ struct CudaProjectionDevice::Impl {
     float* d_correction = nullptr;
     void* d_fft_work = nullptr;
     cudaStream_t stream = nullptr;
+    cudaEvent_t upload_start_event = nullptr;
+    cudaEvent_t upload_end_event = nullptr;
     cufftHandle plan = 0;
     cublasHandle_t blas = nullptr;
     std::size_t fft_work_bytes = 0;
+    unsigned bounded_processing_rows = bounded_legacy_chunk_rows;
     int device_id = -1;
     bool initialization_started = false;
     bool initialized = false;
@@ -439,6 +457,8 @@ struct CudaProjectionDevice::Impl {
         if (blas) (void)cublasDestroy(blas);
         if (plan) (void)cufftDestroy(plan);
         if (stream) (void)cudaStreamDestroy(stream);
+        if (upload_end_event) (void)cudaEventDestroy(upload_end_event);
+        if (upload_start_event) (void)cudaEventDestroy(upload_start_event);
         if (d_fft_work) (void)cudaFree(d_fft_work);
         if (d_correction) (void)cudaFree(d_correction);
         if (d_product) (void)cudaFree(d_product);
@@ -491,6 +511,8 @@ struct CudaProjectionDevice::Impl {
                                     nullptr, 1, row_bins, CUFFT_C2C, chunk_rows,
                                     &fft_work_bytes), "cufftMakePlanMany");
         check_cuda(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking), "create projection stream");
+        check_cuda(cudaEventCreate(&upload_start_event), "create projection upload start event");
+        check_cuda(cudaEventCreate(&upload_end_event), "create projection upload end event");
         check_fft(cufftSetStream(plan, stream), "cufftSetStream");
         constexpr std::size_t fft_bytes = chunk_rows * (raw_samples + row_bins) * sizeof(cufftComplex);
         if (fft_work_bytes > workspace_limit - fft_bytes)
@@ -579,18 +601,9 @@ struct CudaProjectionDevice::Impl {
         if (bounded_initialization_started)
             throw std::runtime_error("CUDA bounded matrix workspace initialization previously failed");
         bounded_initialization_started = true;
-        constexpr std::size_t coefficient_bytes = bounded_gemm_rows * leaf_components * sizeof(signed char);
-        constexpr std::size_t input_bytes = leaf_components * bounded_gemm_columns * sizeof(signed char);
-        constexpr std::size_t product_bytes = bounded_gemm_rows * bounded_gemm_columns * sizeof(int);
-        constexpr std::size_t fixed_bytes = chunk_rows * (raw_samples + row_bins) * sizeof(cufftComplex) +
-            chunk_rows * row_bins * sizeof(cufftComplex) +
-            raw_samples * (sizeof(cufftComplex) + sizeof(cuDoubleComplex)) +
-            2 * chunk_rows * aperture_components * (sizeof(__half) + sizeof(float)) +
-            coefficient_bytes +
-            input_bytes + product_bytes + bounded_chunk_rows * sizeof(int) +
-            2 * (leaf_components * leaf_components * sizeof(__half)) +
-            chunk_rows * (2 * sizeof(int) + 2 * sizeof(float) + 2 * sizeof(unsigned)) + sizeof(unsigned);
-        if (fft_work_bytes > workspace_limit - fixed_bytes)
+        bounded_processing_rows = fft_work_bytes <= workspace_limit - bounded_workspace_bytes(bounded_chunk_rows)
+            ? bounded_chunk_rows : bounded_legacy_chunk_rows;
+        if (fft_work_bytes > workspace_limit - bounded_workspace_bytes(bounded_processing_rows))
             throw std::runtime_error("CUDA bounded matrix projection exceeds the 24 MiB per-receiver limit");
 
         if (!d_output) allocate(d_output, chunk_rows * row_bins, "allocate bounded matrix output");
@@ -599,9 +612,10 @@ struct CudaProjectionDevice::Impl {
         if (!d_fallback_count) allocate(d_fallback_count, 1, "allocate bounded matrix fallback count");
         allocate(d_bounded_roots, raw_samples, "allocate FP64 bounded DFT roots");
         allocate(d_bounded_coeff, bounded_gemm_rows * leaf_components, "allocate bounded INT8 coefficients");
-        allocate(d_bounded_input, leaf_components * bounded_gemm_columns, "allocate bounded INT8 inputs");
-        allocate(d_bounded_product, bounded_gemm_rows * bounded_gemm_columns, "allocate bounded INT32 products");
-        allocate(d_bounded_exponents, bounded_chunk_rows, "allocate bounded DFT exponents");
+        const auto admitted_columns = std::size_t(bounded_processing_rows) * families * bounded_limb_count;
+        allocate(d_bounded_input, leaf_components * admitted_columns, "allocate bounded INT8 inputs");
+        allocate(d_bounded_product, bounded_gemm_rows * admitted_columns, "allocate bounded INT32 products");
+        allocate(d_bounded_exponents, bounded_processing_rows, "allocate bounded DFT exponents");
         if (!blas) {
             check_blas(cublasCreate(&blas), "cublasCreate bounded matrix");
             check_blas(cublasSetStream(blas, stream), "cublasSetStream bounded matrix");
@@ -739,17 +753,16 @@ bool CudaProjectionDevice::project(std::span<Sample> apertures, CudaProjectionKi
         // tighter legacy projection-only criterion.
         const float inverse_relative_budget = matrix ? (bounded ? 16.f : 64.f) *
             std::sqrt(float(guard.exposure)) : 0.f;
-        const unsigned processing_chunk = bounded ? bounded_chunk_rows : chunk_rows;
+        const unsigned processing_chunk = bounded ? impl_->bounded_processing_rows : chunk_rows;
         receipt.bounded_matrix_eligible = bounded;
         for (std::size_t offset = 0; offset < rows; offset += processing_chunk) {
             const unsigned active = static_cast<unsigned>(std::min<std::size_t>(processing_chunk, rows - offset));
-            const auto upload_start = Clock::now();
+            check_cuda(cudaEventRecord(impl_->upload_start_event, stream), "record projection upload start");
             check_cuda(cudaMemcpy2DAsync(impl_->d_raw, raw_samples * sizeof(cufftComplex),
                                         apertures.data() + offset * row_bins, row_bins * sizeof(Sample),
                                         raw_samples * sizeof(Sample), active, cudaMemcpyHostToDevice, stream),
                        "upload projection input");
-            check_cuda(cudaStreamSynchronize(stream), "synchronize projection upload");
-            receipt.upload_seconds += seconds(upload_start);
+            check_cuda(cudaEventRecord(impl_->upload_end_event, stream), "record projection upload end");
             receipt.input_bytes += std::size_t(active) * raw_samples * sizeof(Sample);
 
             const auto command_start = Clock::now();
@@ -834,7 +847,17 @@ bool CudaProjectionDevice::project(std::span<Sample> apertures, CudaProjectionKi
                     check_cuda(cudaGetLastError(), "launch DFT FFT fallback");
                 }
             }
-            check_cuda(cudaStreamSynchronize(stream), "synchronize projection command");
+            // The conditioning readback above already waits for the command
+            // when matrix projection has no replacement work. Only FFT paths
+            // and chunks that launched replacement kernels need this wait.
+            if (!matrix || fallbacks)
+                check_cuda(cudaStreamSynchronize(stream), "synchronize projection command");
+            float upload_milliseconds = 0.f;
+            check_cuda(cudaEventElapsedTime(&upload_milliseconds, impl_->upload_start_event,
+                                            impl_->upload_end_event), "measure projection upload");
+            // Upload is the CUDA-event copy duration; command_seconds remains
+            // host elapsed time and can overlap this asynchronous transfer.
+            receipt.upload_seconds += upload_milliseconds * 1.0e-3;
             receipt.command_seconds += seconds(command_start);
 
             const auto read_start = Clock::now();

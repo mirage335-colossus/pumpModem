@@ -13,17 +13,24 @@ struct Hypothesis { uint row_offset; uint map_offset; int shift; uint row_stride
 layout(std430, binding = 2) readonly buffer Hypotheses { Hypothesis hypotheses[]; };
 struct Result { float score; uint word; uint window; float matrix_support_upper; uint matrix_scored; };
 layout(std430, binding = 3) writeonly buffer Results { Result results[]; };
-layout(push_constant) uniform Batch { uint tone_count; uint cells_per_tone; float matrix_error_norm; } batch;
+layout(push_constant) uniform Batch {
+    uint tone_count; uint cells_per_tone; float matrix_error_norm; uint tones_per_hop;
+} batch;
+#ifdef MATRIX_HOPPING
+#define MAX_RUNGS 1
+#else
+#define MAX_RUNGS 11
+#endif
 uint map_entry(uint logical_index) {
     uint packed = positions[logical_index >> 1u];
     uint shift = (logical_index & 1u) * 11u;
     return (packed >> shift) & 2047u;
 }
-shared float means[11][64];
-shared float moments[11][64];
-shared float maxima[11][64];
-shared uint counts[11][64];
-shared uint max_words[11][64];
+shared float means[MAX_RUNGS][64];
+shared float moments[MAX_RUNGS][64];
+shared float maxima[MAX_RUNGS][64];
+shared uint counts[MAX_RUNGS][64];
+shared uint max_words[MAX_RUNGS][64];
 void main() {
     const uint h = gl_WorkGroupID.y;
     const uint lane = gl_LocalInvocationID.x;
@@ -36,12 +43,17 @@ void main() {
     float matrix_support_upper = batch.matrix_error_norm > 0.0
         ? -3.402823466e+38 : uintBitsToFloat(0x7f800000u);
     uint matrix_scored = 0u;
-    uint rung_count = uint(findMSB(batch.tone_count - 1u) + 1);
-    precise float lane_mean[11];
-    precise float lane_m2[11];
-    precise float lane_max[11];
-    uint lane_count[11];
-    uint lane_max_word[11];
+    uint rung_count =
+#ifdef MATRIX_HOPPING
+        1u;
+#else
+        uint(findMSB(batch.tone_count - 1u) + 1);
+#endif
+    precise float lane_mean[MAX_RUNGS];
+    precise float lane_m2[MAX_RUNGS];
+    precise float lane_max[MAX_RUNGS];
+    uint lane_count[MAX_RUNGS];
+    uint lane_max_word[MAX_RUNGS];
     for (uint rung = 0u; rung < rung_count; ++rung) {
         lane_mean[rung] = 0.0;
         lane_m2[rung] = 0.0;
@@ -54,8 +66,8 @@ void main() {
     // their right child arrives. This keeps private storage O(log tones).
     for (uint block = 0u; block < 16u; ++block) {
         uint word = block * 64u + lane;
-        vec2 pending[11];
-        precise float word_scores[11];
+        vec2 pending[MAX_RUNGS];
+        precise float word_scores[MAX_RUNGS];
         for (uint rung = 0u; rung < rung_count; ++rung) word_scores[rung] = 0.0;
         for (uint slot = 0u; slot < batch.tone_count; ++slot) {
             uint mapped = map_entry(hyp.map_offset + slot * 1024u + word);
@@ -68,6 +80,15 @@ void main() {
             else if (turn == 3u) v = vec2(-v.y, v.x);
             precise float power = v.x * v.x + v.y * v.y;
             if (power > 8.0) v *= inversesqrt(power / 8.0);
+#ifdef MATRIX_HOPPING
+            if ((slot & 1u) == 0u) pending[0] = v;
+            else {
+                vec2 pair_sum = pending[0] + v;
+                word_scores[0] += dot(pair_sum, pair_sum) * 0.5;
+            }
+            if (slot + 1u == batch.tone_count && (batch.tone_count & 1u) != 0u)
+                word_scores[0] += dot(v, v);
+#else
             vec2 carried = v;
             for (uint level = 0u; level < rung_count; ++level) {
                 uint child = 1u << level;
@@ -84,7 +105,9 @@ void main() {
                     break;
                 }
             }
+#endif
         }
+#ifndef MATRIX_HOPPING
         // Close each rung's final short window from the binary decomposition
         // of tone_count. Build the right tail low-to-high, prepending each
         // larger pending left child to preserve the balanced tree ordering.
@@ -102,6 +125,9 @@ void main() {
                 }
                 word_scores[rung] += dot(sum, sum) / float(tail);
             }
+        }
+#endif
+        for (uint rung = 0u; rung < rung_count; ++rung) {
             uint n = ++lane_count[rung];
             precise float delta = word_scores[rung] - lane_mean[rung];
             lane_mean[rung] += delta / float(n);

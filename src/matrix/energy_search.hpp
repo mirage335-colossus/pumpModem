@@ -24,6 +24,7 @@ public:
     bool score_energy_device(const ScoreBatch&, std::span<Maximum>, Processing&, std::stop_token,
                              unsigned device_lanes, bool under_pressure);
     unsigned device_lanes(bool cpu_concurrent) const noexcept;
+    unsigned available_coordinators() const;
     bool score_coherent(const CoherentScoreBatch&, std::span<CoherentMaximum>,
                         Processing&, std::stop_token, std::string& error, unsigned device_lanes = 1,
                         bool under_pressure = false);

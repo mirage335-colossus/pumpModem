@@ -8,13 +8,17 @@
 #include <cmath>
 #include <limits>
 #include <mutex>
+#include <numeric>
+#include <vector>
 
 namespace datapump::matrix::detail {
 namespace {
 
 using Clock = std::chrono::steady_clock;
-constexpr unsigned adapter_limit = 2;
-constexpr std::size_t minimum_dual_batch = 64;
+constexpr unsigned adapter_limit = 4;
+constexpr std::size_t minimum_pool_batch = 64;
+constexpr std::size_t minimum_shard = 8;
+constexpr unsigned route_count = 1u << adapter_limit;
 
 struct Adapter {
     std::unique_ptr<DeviceScorer> scorer;
@@ -25,16 +29,24 @@ struct Shape {
     std::size_t hypotheses, rows, maps;
     unsigned tones;
     bool coherent;
+    unsigned coherent_hop_width;
     bool operator==(const Shape&) const = default;
 };
 
 struct Estimate {
     Shape shape{};
-    // Complete wall time for each adapter alone, then for the pair.
-    std::array<double, adapter_limit + 1> seconds{};
-    std::array<std::size_t, adapter_limit + 1> measured_at{};
+    // Timings are indexed by a physical-adapter bit mask. Only singleton
+    // routes and selected greedy pools are ever sampled; this is not a 2^N
+    // route search.
+    std::array<double, route_count> seconds{};
+    std::array<std::size_t, route_count> measured_at{};
+    std::array<double, adapter_limit> seconds_per_hypothesis{};
+    std::array<std::array<float, adapter_limit>, route_count> shares{};
     std::array<bool, adapter_limit> declined{};
-    double primary_share{};
+    std::array<unsigned, adapter_limit> greedy_order{};
+    std::array<std::size_t, adapter_limit> greedy_singleton_baseline{};
+    unsigned greedy_count{};
+    bool greedy_initialized{};
     std::size_t visits{}, touched{};
 };
 
@@ -61,12 +73,10 @@ public:
     bool score(const ScoreBatch& batch, std::span<Maximum> out, DeviceScore& receipt, std::string& error) override {
         return score_assigned(batch, out, receipt, error, 1, false);
     }
-
     bool score_coherent(const CoherentScoreBatch& batch, std::span<CoherentMaximum> out,
                         DeviceScore& receipt, std::string& error) override {
         return score_coherent_assigned(batch, out, receipt, error, 1, false);
     }
-
     bool score_assigned(const ScoreBatch& batch, std::span<Maximum> out,
                         DeviceScore& receipt, std::string& error, unsigned coordinators,
                         bool pressure) override {
@@ -75,7 +85,6 @@ public:
                 return scorer.score(portion, result, work, why);
             });
     }
-
     bool score_coherent_assigned(const CoherentScoreBatch& batch, std::span<CoherentMaximum> out,
                                  DeviceScore& receipt, std::string& error, unsigned coordinators,
                                  bool pressure) override {
@@ -86,34 +95,81 @@ public:
     }
 
 private:
-    static constexpr unsigned pair = adapter_limit;
-
     Estimate& find(const Shape& shape) {
-        auto& entry = estimates_;
-        for (auto& estimate : entry) {
+        for (auto& estimate : estimates_) {
             if (estimate.touched && estimate.shape == shape) {
                 estimate.touched = ++clock_;
                 return estimate;
             }
         }
-        auto& oldest = *std::ranges::min_element(entry, {}, &Estimate::touched);
+        auto& oldest = *std::ranges::min_element(estimates_, {}, &Estimate::touched);
         oldest = Estimate{.shape = shape, .touched = ++clock_};
         return oldest;
     }
 
-    unsigned select(const Estimate& estimate, bool can_pair, bool pressure) const {
-        if (size_ == 1 || estimate.declined[1]) return 0;
-        if (estimate.declined[0]) return 1;
-        const unsigned routes = can_pair ? adapter_limit + 1 : adapter_limit;
-        auto best = 0u;
-        for (unsigned route = 0; route < routes; ++route) {
-            if (!estimate.seconds[route]) return route;
-            if (estimate.seconds[route] < estimate.seconds[best]) best = route;
+    std::vector<unsigned> ranked(const Estimate& estimate, unsigned count) const {
+        std::vector<unsigned> order;
+        for (unsigned i = 0; i < size_; ++i)
+            if (!estimate.declined[i]) order.push_back(i);
+        std::stable_sort(order.begin(), order.end(), [&](unsigned a, unsigned b) {
+            const auto ra = estimate.seconds_per_hypothesis[a];
+            const auto rb = estimate.seconds_per_hypothesis[b];
+            if ((ra > 0.) != (rb > 0.)) return ra > 0.;
+            return ra > 0. ? ra < rb : a < b;
+        });
+        if (order.size() > count) order.resize(count);
+        return order;
+    }
+
+    unsigned choose_route(Estimate& estimate, unsigned max_active,
+                          std::size_t batch_size, bool pressure) const {
+        bool all_singletons_measured = true;
+        bool all_singletons_refreshed = true;
+        for (unsigned i = 0; i < size_; ++i) {
+            all_singletons_measured &= estimate.declined[i] || estimate.seconds[1u << i] > 0.;
+            all_singletons_refreshed &= estimate.declined[i] ||
+                estimate.measured_at[1u << i] > estimate.greedy_singleton_baseline[i];
         }
+        // Keep each greedy ranking stable until every eligible singleton has
+        // received a newer solo measurement. This bounds subset exploration
+        // while still admitting changed device rankings under changing load.
+        if (all_singletons_measured && (!estimate.greedy_initialized || all_singletons_refreshed)) {
+            const auto order = ranked(estimate, size_);
+            estimate.greedy_count = static_cast<unsigned>(order.size());
+            std::ranges::copy(order, estimate.greedy_order.begin());
+            for (unsigned i = 0; i < size_; ++i)
+                estimate.greedy_singleton_baseline[i] = estimate.measured_at[1u << i];
+            estimate.greedy_initialized = true;
+        }
+        std::vector<unsigned> candidates;
+        for (unsigned i = 0; i < size_; ++i)
+            if (!estimate.declined[i]) candidates.push_back(1u << i);
+
+        // Hold each greedy order stable for an epoch. Timing noise may rebalance
+        // shares, but cannot churn through alternate subsets; after all solo
+        // routes refresh, the next epoch may rank a changed pool. Failed
+        // adapters are skipped immediately.
+        if (batch_size >= minimum_pool_batch && max_active >= 2 && estimate.greedy_count) {
+            std::vector<unsigned> order;
+            for (unsigned i = 0; i < estimate.greedy_count; ++i) {
+                const auto adapter = estimate.greedy_order[i];
+                if (!estimate.declined[adapter]) order.push_back(adapter);
+            }
+            unsigned mask = 0;
+            for (unsigned i = 0; i < std::min<std::size_t>(max_active, order.size()); ++i) {
+                mask |= 1u << order[i];
+                if (i && batch_size >= (i + 1) * minimum_shard) candidates.push_back(mask);
+            }
+        }
+        if (candidates.empty()) return 1;
+        for (auto route : candidates)
+            if (!estimate.seconds[route]) return route;
         const auto refresh = pressure ? 64u : 32u;
-        for (unsigned route = 0; route < routes; ++route)
+        for (auto route : candidates)
             if (estimate.visits - estimate.measured_at[route] >= refresh) return route;
-        return best;
+        return *std::ranges::min_element(candidates, [&](unsigned a, unsigned b) {
+            return estimate.seconds[a] < estimate.seconds[b];
+        });
     }
 
     template <class Batch, class Result, class Score>
@@ -122,21 +178,57 @@ private:
         receipt = {};
         error.clear();
         if (out.empty()) return true;
-        const Shape shape{out.size(), batch.rows.size(), batch.positions.size(), batch.tone_count, coherent};
-        const bool comparably_large = out.size() >= minimum_dual_batch && coordinators >= 2;
+        const auto hop_width = [&] {
+            if constexpr (requires { batch.tones_per_hop; }) return batch.tones_per_hop;
+            else return 0u;
+        }();
+        const Shape shape{out.size(), batch.rows.size(), batch.positions.size(), batch.tone_count, coherent, hop_width};
+        const auto max_active = std::min({size_, std::max(1u, coordinators),
+            std::max(1u, static_cast<unsigned>(out.size() / minimum_shard))});
         unsigned route = 0;
-        double primary_share = .5;
+        std::array<double, adapter_limit> rates{};
+        std::array<float, adapter_limit> shares{};
+        std::array<bool, adapter_limit> failed{};
         {
             std::lock_guard lock(estimates_mutex_);
-            const auto& estimate = find(shape);
-            // One device slot per adapter prevents pretending that two queues
-            // on one physical GPU offer twice the available compute.
-            route = select(estimate, comparably_large, pressure);
-            if (route == pair) {
-                const auto a = estimate.seconds[0], b = estimate.seconds[1];
-                if (estimate.primary_share > 0.) primary_share = estimate.primary_share;
-                else if (a > 0. && b > 0.) primary_share = b / (a + b);
+            auto& estimate = find(shape);
+            route = choose_route(estimate, max_active, out.size(), pressure);
+            rates = estimate.seconds_per_hypothesis;
+            shares = estimate.shares[route];
+            failed = estimate.declined;
+        }
+        if (!route) return false;
+
+        std::vector<Shard> shards;
+        for (unsigned i = 0; i < size_; ++i)
+            if (route & (1u << i)) {
+                Shard shard;
+                shard.adapter = i;
+                shards.push_back(std::move(shard));
             }
+        // Allocate proportional to measured useful rates. Unmeasured devices
+        // receive equal provisional weight; each admitted shard has a viable
+        // minimum and the final sizes cover the public span exactly.
+        std::array<double, adapter_limit> weights{};
+        double total_weight = 0.;
+        for (auto& shard : shards) {
+            const auto rate = rates[shard.adapter];
+            weights[shard.adapter] = shares[shard.adapter] > 0.f ? shares[shard.adapter] : rate > 0. ? 1. / rate : 1.;
+            total_weight += weights[shard.adapter];
+        }
+        std::size_t remaining = out.size();
+        std::size_t begin = 0;
+        for (std::size_t i = 0; i < shards.size(); ++i) {
+            auto& shard = shards[i];
+            shard.begin = begin;
+            if (i + 1 == shards.size()) shard.size = remaining;
+            else {
+                const auto desired = std::size_t(std::llround(out.size() * weights[shard.adapter] / total_weight));
+                const auto reserve = (shards.size() - i - 1) * minimum_shard;
+                shard.size = std::clamp(desired, minimum_shard, remaining - reserve);
+            }
+            begin += shard.size;
+            remaining -= shard.size;
         }
 
         const auto start = Clock::now();
@@ -151,52 +243,53 @@ private:
                                        shard.receipt, shard.error);
             } catch (const std::exception& failure) {
                 shard.error = failure.what();
+            } catch (...) {
+                shard.error = "Unknown failure in a Matrix Vulkan scorer.";
             }
             shard.seconds = std::chrono::duration<double>(Clock::now() - queued).count();
         };
-        const auto primary = route == pair ? std::clamp<std::size_t>(
-            std::size_t(std::llround(primary_share * out.size())), 8, out.size() - 8) : out.size();
-        Shard first;
-        first.adapter = route == pair ? 0 : route;
-        first.size = primary;
-        Shard second;
-        second.adapter = 1;
-        second.begin = primary;
-        second.size = out.size() - primary;
-        if (second.size) {
-            execution::Task worker([&] { execute(second); });
-            execute(first);
-            worker.join();
-        } else {
-            execute(first);
+        std::vector<execution::Task> workers;
+        workers.reserve(shards.size() > 0 ? shards.size() - 1 : 0);
+        try {
+            for (std::size_t i = 1; i < shards.size(); ++i)
+                workers.emplace_back([&, i] { execute(shards[i]); });
+            execute(shards.front());
+        } catch (const std::exception& failure) {
+            for (auto& worker : workers) worker.join();
+            error = failure.what();
+            return false;
         }
+        for (auto& worker : workers) worker.join();
+        const bool comparable = std::ranges::all_of(shards, [](const Shard& shard) { return shard.complete; });
 
         const auto note_failure = [&](const Shard& shard) {
-            if (!shard.size || shard.complete) return;
+            if (shard.complete) return;
+            failed[shard.adapter] = true;
             std::lock_guard lock(estimates_mutex_);
             find(shape).declined[shard.adapter] = true;
         };
-        note_failure(first);
-        note_failure(second);
+        for (const auto& shard : shards) note_failure(shard);
 
-        // A failed result is never consumed. First retry its disjoint portion
-        // on the surviving physical adapter. The caller still owns exact CPU
-        // fallback if the available accelerator work cannot finish.
-        const bool comparable = first.complete && (!second.size || second.complete);
-        const auto recover = [&](Shard& shard) {
-            if (!shard.size || shard.complete || size_ < 2) return;
-            shard.adapter = 1u - shard.adapter;
-            shard.receipt = {};
-            shard.error.clear();
-            execute(shard);
-            note_failure(shard);
-        };
-        recover(first);
-        recover(second);
-        if (!first.complete || (second.size && !second.complete)) {
-            error = !first.complete ? first.error : second.error;
-            return false;
+        // Retry failed, disjoint slices on surviving adapters in index order.
+        // Unresolved work is returned to the caller for complete CPU fallback.
+        for (auto& shard : shards) {
+            if (shard.complete) continue;
+            bool recovered = false;
+            for (unsigned i = 0; i < size_; ++i) {
+                if (failed[i]) continue;
+                shard.adapter = i;
+                shard.receipt = {};
+                shard.error.clear();
+                execute(shard);
+                if (shard.complete) { recovered = true; break; }
+                note_failure(shard);
+            }
+            if (!recovered) {
+                error = shard.error.empty() ? "Matrix Vulkan shard could not be recovered." : shard.error;
+                return false;
+            }
         }
+
         if (comparable) {
             const auto elapsed = std::chrono::duration<double>(Clock::now() - start).count();
             std::lock_guard lock(estimates_mutex_);
@@ -204,18 +297,27 @@ private:
             auto& previous = estimate.seconds[route];
             previous = previous > 0. ? .75 * previous + .25 * elapsed : elapsed;
             estimate.measured_at[route] = ++estimate.visits;
-            if (route == pair && first.seconds + second.seconds > 0.) {
-                // Adjust the next split in the direction of the earlier
-                // finisher. Measure queueing and staging as well as kernels.
-                const auto assigned = double(first.size) / out.size();
-                const auto imbalance = (second.seconds - first.seconds) / (second.seconds + first.seconds);
-                estimate.primary_share = std::clamp(assigned + .20 * imbalance, .05, .95);
+            if (shards.size() == 1) {
+                const auto& shard = shards.front();
+                const auto sample = shard.seconds / shard.size;
+                auto& rate = estimate.seconds_per_hypothesis[shard.adapter];
+                rate = rate > 0. ? .75 * rate + .25 * sample : sample;
+            } else {
+                const auto sum = std::accumulate(shards.begin(), shards.end(), 0., [](double value, const Shard& shard) {
+                    return value + shard.seconds;
+                });
+                const auto target = sum / shards.size();
+                if (target > 0.) {
+                    for (const auto& shard : shards) {
+                        const auto correction = std::clamp((target - shard.seconds) / target, -1., 1.);
+                        estimate.shares[route][shard.adapter] = float(double(shard.size) / out.size() * (1. + .2 * correction));
+                    }
+                }
             }
         }
 
-        for (const auto* shard : {&first, &second}) {
-            if (!shard->size) continue;
-            const auto& work = shard->receipt;
+        for (const auto& shard : shards) {
+            const auto& work = shard.receipt;
             receipt.row_bytes += work.row_bytes;
             receipt.map_bytes += work.map_bytes;
             receipt.result_bytes += work.result_bytes;
@@ -223,10 +325,10 @@ private:
             receipt.command_seconds += work.command_seconds;
             receipt.readback_seconds += work.readback_seconds;
             receipt.refine_seconds += work.refine_seconds;
-            const auto& adapter = *adapters_[shard->adapter].scorer;
+            const auto& adapter = *adapters_[shard.adapter].scorer;
             if (const auto id = adapter.uuid())
                 receipt.assignments.push_back({*id, adapter.name(), adapter.pci_address(),
-                                               shard->size, shard->seconds});
+                                               shard.size, shard.seconds});
         }
         return true;
     }

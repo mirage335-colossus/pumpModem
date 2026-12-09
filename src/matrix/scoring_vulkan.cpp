@@ -85,7 +85,11 @@ static_assert(sizeof(CandidateSummary) == 20);
 struct PushConstants {
     std::uint32_t tone_count;
 };
-struct CoherentPushConstants { std::uint32_t tone_count, cells_per_tone; float matrix_error_norm; };
+struct CoherentPushConstants {
+    std::uint32_t tone_count, cells_per_tone;
+    float matrix_error_norm;
+    std::uint32_t tones_per_hop;
+};
 struct CoherentDescriptor {
     std::uint32_t row_offset, map_offset;
     std::int32_t shift;
@@ -98,10 +102,10 @@ struct CoherentResult {
     std::uint32_t matrix_scored;
 };
 static_assert(sizeof(CoherentDescriptor) == 16 && sizeof(CoherentResult) == sizeof(CoherentMaximum));
-static_assert(sizeof(CoherentPushConstants) == 12);
+static_assert(sizeof(CoherentPushConstants) == 16);
 static_assert(sizeof(PushConstants) == 4);
 
-vk::Spirv compile_shader(std::string_view source_view) {
+vk::Spirv compile_shader(std::string_view source_view, bool hopping = false) {
     static const bool initialized = glslang_initialize_process() != 0;
     if (!initialized) throw triad::VulkanBackendUnavailable("Matrix Vulkan shader compiler initialization failed");
     const auto messages = static_cast<glslang_messages_t>(GLSLANG_MSG_SPV_RULES_BIT | GLSLANG_MSG_VULKAN_RULES_BIT);
@@ -112,7 +116,8 @@ vk::Spirv compile_shader(std::string_view source_view) {
     input.client_version = GLSLANG_TARGET_VULKAN_1_2;
     input.target_language = GLSLANG_TARGET_SPV;
     input.target_language_version = GLSLANG_TARGET_SPV_1_5;
-    const std::string source(source_view);
+    const std::string source = hopping ? "#version 450\n#define MATRIX_HOPPING 1\n" +
+        std::string(source_view.substr(source_view.find('\n') + 1)) : std::string(source_view);
     input.code = source.c_str();
     input.default_version = 450;
     input.default_profile = GLSLANG_NO_PROFILE;
@@ -137,6 +142,20 @@ vk::Spirv compile_shader(std::string_view source_view) {
         throw triad::VulkanBackendUnavailable("Matrix Vulkan SPIR-V exceeds its bound");
     vk::Spirv binary(count);
     glslang_program_SPIRV_get(program.get(), binary.data());
+    return binary;
+}
+
+const vk::Spirv& energy_shader_binary() {
+    static const auto binary = compile_shader(score_words_shader);
+    return binary;
+}
+
+const vk::Spirv& coherent_shader_binary(bool hopping) {
+    if (hopping) {
+        static const auto binary = compile_shader(score_coherent_shader, true);
+        return binary;
+    }
+    static const auto binary = compile_shader(score_coherent_shader);
     return binary;
 }
 
@@ -242,6 +261,7 @@ struct VulkanScorer final : DeviceScorer {
     vk::Context context;
     vk::Pipeline pipeline;
     vk::Pipeline coherent_pipeline;
+    std::optional<vk::Pipeline> coherent_hop_pipeline;
     std::array<std::unique_ptr<vk::Buffer>, 4> buffers;
     // Compare against ordinary host memory: mapped Vulkan host-visible memory
     // may be write-combined or BAR-backed and expensive to read sequentially.
@@ -298,9 +318,9 @@ struct VulkanScorer final : DeviceScorer {
                                            .workspace_bytes = workspace_limit,
                                            .coarse_precision = triad::VulkanCoarsePrecision::fp32}, !physical_index)),
           physical_address(physical_pci_address(shared->physical)),
-          context(shared, vk::DescriptorPoolShape{2, 8}),
-          pipeline(context, compile_shader(score_words_shader), 4, sizeof(PushConstants)),
-          coherent_pipeline(context, compile_shader(score_coherent_shader), 4, sizeof(CoherentPushConstants)) {}
+          context(shared, vk::DescriptorPoolShape{3, 12}),
+          pipeline(context, energy_shader_binary(), 4, sizeof(PushConstants)),
+          coherent_pipeline(context, coherent_shader_binary(false), 4, sizeof(CoherentPushConstants)) {}
 
     std::string name() const override { return shared->properties.deviceName; }
     std::optional<std::array<std::uint8_t, 16>> uuid() const override { return shared->total.device_uuid; }
@@ -636,6 +656,8 @@ struct VulkanScorer final : DeviceScorer {
             // This entry point deliberately covers only the ordinary, bounded
             // coarse geometry. Unsupported requests remain a clean CPU fallback.
             if (batch.tone_count < 2 || batch.tone_count > coherent_device_tone_limit || !batch.cells_per_tone ||
+                (batch.tones_per_hop != 0 && batch.tones_per_hop != 2) ||
+                batch.tones_per_hop > batch.tone_count ||
                 !std::isfinite(batch.matrix_error_norm) || batch.matrix_error_norm < 0 ||
                 output.size() != batch.hypotheses.size() || batch.rows.size() % projection_bins ||
                 batch.positions.size() % words_per_hypothesis ||
@@ -757,7 +779,10 @@ struct VulkanScorer final : DeviceScorer {
             } catch (...) { context.release_admission(); throw; }
             std::array<vk::Buffer*, 4> bindings{};
             for (std::size_t i = 0; i < bindings.size(); ++i) bindings[i] = buffers[i].get();
-            context.bind(coherent_pipeline, bindings);
+            if (batch.tones_per_hop && !coherent_hop_pipeline)
+                coherent_hop_pipeline.emplace(context, coherent_shader_binary(true), 4, sizeof(CoherentPushConstants));
+            auto& selected_pipeline = batch.tones_per_hop ? *coherent_hop_pipeline : coherent_pipeline;
+            context.bind(selected_pipeline, bindings);
             for (std::size_t first = 0; first < batch.hypotheses.size(); first += tile) {
                 const auto count = std::min(tile, batch.hypotheses.size() - first);
                 auto* rows = static_cast<Sample*>(buffers[0]->mapped);
@@ -804,9 +829,9 @@ struct VulkanScorer final : DeviceScorer {
                     receipt.row_bytes += count * each[0]; receipt.map_bytes += count * each[1];
                 }
                 const CoherentPushConstants push{batch.tone_count, batch.cells_per_tone,
-                                                 batch.matrix_error_norm};
+                                                 batch.matrix_error_norm, batch.tones_per_hop};
                 started = vk::Clock::now();
-                context.run({}, [&](auto& delta) { context.dispatch_rows(coherent_pipeline, push, 1, count, delta); });
+                context.run({}, [&](auto& delta) { context.dispatch_rows(selected_pipeline, push, 1, count, delta); });
                 const auto submission_wall = std::chrono::duration<double>(vk::Clock::now() - started).count();
                 receipt.command_seconds += submission_wall;
                 started = vk::Clock::now();

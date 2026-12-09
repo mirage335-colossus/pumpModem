@@ -1,3 +1,4 @@
+#include "datapump/background_noise.hpp"
 #include "datapump/crypto.hpp"
 #include "datapump/matrix/link_plan.hpp"
 #include "datapump/matrix/preview.hpp"
@@ -16,6 +17,7 @@
 #include <random>
 #include <stdexcept>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 namespace {
@@ -115,6 +117,157 @@ void automatic_link_plan() {
     }
     require(rejected_rf_oscillator_for_audio,
             "Matrix link planning accepted an RF-only radio oscillator as an audio clock declaration");
+}
+
+void coarse_group_ordering() {
+    using namespace datapump::matrix;
+    namespace noise = datapump::background_noise;
+    const auto key = datapump::Crypto::amateur();
+    const auto make_capture = [](std::size_t samples) {
+        std::vector<Sample> input(samples);
+        noise::Generator background({.mode = noise::Mode::RelativeWatts, .value = .02,
+            .reference_mean_square = 1., .reference_watts = 1.});
+        for (auto& sample : input) {
+            const auto value = background.gaussian_complex();
+            sample = {float(value.real()), float(value.imag())};
+        }
+        return input;
+    };
+    const auto place_word = [&](const Profile& profile, std::span<Sample> input, std::size_t start,
+                                std::uint64_t ordinal, std::uint16_t payload) {
+        const auto signal = modulate(profile, make_schedule(profile, key, ordinal), payload);
+        for (std::size_t i = 0; i < signal.size(); ++i) input[start + i] += signal[i];
+    };
+    struct Run {
+        std::vector<Receipt> receipts;
+        Processing stats;
+    };
+    const auto receive = [&](const Profile& profile, Search search, std::span<const Sample> input,
+                             bool batching, std::size_t split = 0) {
+        search.coarse_group_batching = batching;
+        Receiver receiver(profile, key, search);
+        auto receipts = receiver.push(input.first(split));
+        for (auto& receipt : receiver.push(input.subspan(split))) receipts.push_back(std::move(receipt));
+        return Run{std::move(receipts), receiver.processing()};
+    };
+    const auto same_row = [](const DetectorRow& a, const DetectorRow& b) {
+        return std::tie(a.power_db, a.evidence, a.position, a.raw_phase, a.corrected_phase) ==
+               std::tie(b.power_db, b.evidence, b.position, b.raw_phase, b.corrected_phase);
+    };
+    const auto same_receipt = [&](const Receipt& a, const Receipt& b) {
+        const auto metadata = [](const Receipt& r) {
+            return std::tie(r.decision, r.payload, r.ordinal, r.first_sample, r.score_first_sample,
+                r.scored_through, r.carrier_hz, r.clock_ppm, r.drift_hz_per_second, r.score, r.cutoff,
+                r.spread, r.coherent_window, r.statistical, r.helper_aided, r.nominal_shift_hz,
+                r.scope_first_sample, r.scope_sample_count, r.scope_iq, r.scope_carrier_hz);
+        };
+        require(metadata(a) == metadata(b), "Matrix grouping changed a public receipt");
+        require(std::ranges::equal(a.detector, b.detector, same_row) &&
+                a.alternate.has_value() == b.alternate.has_value(),
+                "Matrix grouping changed the scored detector grid");
+        if (a.alternate) {
+            const auto track = [](const DetectorTrack& r) {
+                return std::tie(r.first_sample, r.carrier_hz, r.clock_ppm, r.drift_hz_per_second,
+                    r.score, r.cutoff, r.coherent_window, r.statistical, r.helper_aided);
+            };
+            require(track(*a.alternate) == track(*b.alternate) &&
+                    std::ranges::equal(a.alternate->rows, b.alternate->rows, same_row),
+                    "Matrix grouping changed the independent detector track");
+        }
+        const auto same_tone = [](const ScopeTone& x, const ScopeTone& y) {
+            const auto presentation = [](const ScopeTone& tone) {
+                return std::tie(tone.first_sample, tone.end_sample, tone.slot, tone.position,
+                    tone.iq, tone.phase_correction, tone.phase_alignment_verified,
+                    tone.if_timebase.spacing_samples, tone.if_sample_stride, tone.if_samples);
+            };
+            const auto same_optional_float = [](float m, float n) { return m == n || (std::isnan(m) && std::isnan(n)); };
+            return presentation(x) == presentation(y) && same_optional_float(x.coherence, y.coherence) &&
+                same_optional_float(x.expected_phase, y.expected_phase) &&
+                std::ranges::equal(x.impulses, y.impulses, [](const auto& m, const auto& n) {
+                    return m.sample_offset == n.sample_offset && m.crest == n.crest;
+                });
+        };
+        require(std::ranges::equal(a.scope_tones, b.scope_tones, same_tone),
+                "Matrix grouping shifted or changed the decoded tone scope");
+    };
+    const auto same_run = [&](const Run& a, const Run& b) {
+        require(a.receipts.size() == b.receipts.size(), "Matrix grouping changed the public receipt count");
+        for (std::size_t i = 0; i < a.receipts.size(); ++i) same_receipt(a.receipts[i], b.receipts[i]);
+        require(a.stats.scored_through == b.stats.scored_through &&
+                a.stats.energy_maximum == b.stats.energy_maximum &&
+                a.stats.coherent_maximum == b.stats.coherent_maximum &&
+                a.stats.input_gaps == b.stats.input_gaps,
+                "Matrix grouping changed committed receive coverage or evidence");
+    };
+    Search search;
+    search.compute = Compute::cpu;
+    search.workers = 2;
+    search.first_ordinal = 23;
+    search.ordinal_count = 1;
+    search.carrier_radius_hz = 0;
+    search.keep_tone_scope = true;
+    search.energy_cutoff = 10;
+    search.coherent_cutoff = 25;
+    search.configured_start = true;
+    Profile profile;
+    profile.copies = 1;
+    for (const unsigned quiet_slots : {1u, 2u}) {
+        // The longer held profile exercises configured batching beyond two
+        // shortest-profile blocks in one input chunk.
+        profile.cells_per_tone = quiet_slots;
+        const auto block = profile.block_samples();
+        search.quiet_slots = quiet_slots;
+        auto input = make_capture((2 + quiet_slots) * block);
+        place_word(profile, input, 0, search.first_ordinal, 173);
+        place_word(profile, input, block, search.first_ordinal + 1, 991);
+        const auto serial = receive(profile, search, input, false);
+        const auto pooled = receive(profile, search, input, true);
+        const auto partitioned = receive(profile, search, input, true, block + cell_samples);
+        require(pooled.stats.coarse_groups_batched >= 2 && pooled.stats.coarse_groups_discarded == 0 &&
+                serial.stats.coarse_groups_batched == 0,
+                "Matrix configured fixture did not score two distinct ordinals in a batch");
+        require(pooled.receipts.size() == 2 + quiet_slots &&
+                pooled.receipts[0].decision == Decision::data && pooled.receipts[0].payload == 173 &&
+                pooled.receipts[1].decision == Decision::data && pooled.receipts[1].payload == 991 &&
+                pooled.receipts.back().decision == Decision::complete &&
+                pooled.receipts.back().ordinal == search.first_ordinal + 1 + quiet_slots &&
+                pooled.receipts.back().scored_through == input.size(),
+                "Matrix configured batch did not preserve ordered DATA and physical completion");
+        if (quiet_slots == 2)
+            require(pooled.receipts[2].decision == Decision::quiet,
+                    "Matrix configured batch completed before the second quiet slot");
+        require(!pooled.receipts[1].scope_tones.empty(), "Matrix configured fixture skipped tone diagnostics");
+        same_run(serial, pooled);
+        same_run(serial, partitioned);
+
+        if (quiet_slots == 1) {
+            input.resize(block + cell_samples + 1);
+            input[block] = {std::numeric_limits<float>::quiet_NaN(), 0};
+            const auto broken = receive(profile, search, input, true);
+            same_run(receive(profile, search, input, false), broken);
+            require(broken.stats.input_gaps == 1 && broken.stats.coarse_groups_batched == 0 &&
+                    broken.receipts.size() == 2 && broken.receipts.back().decision == Decision::uncertain &&
+                    broken.receipts.back().first_sample == block &&
+                    broken.stats.scored_through == block,
+                    "Matrix scored a configured group across a physical gap");
+        }
+    }
+
+    profile.cells_per_tone = 1;
+    search.configured_start = false;
+    search.quiet_slots = 1;
+    search.acquisition_window_samples = 4 * cell_samples;
+    const auto block = profile.block_samples();
+    constexpr auto onset = cell_samples;
+    auto input = make_capture(onset + 2 * block + 2 * cell_samples);
+    place_word(profile, input, onset, search.first_ordinal, 42);
+    const auto serial = receive(profile, search, input, false);
+    const auto pooled = receive(profile, search, input, true);
+    require(pooled.stats.coarse_groups_batched == 2 && pooled.stats.coarse_groups_discarded == 1 &&
+            pooled.receipts.size() == 2 && pooled.receipts.front().decision == Decision::data &&
+            pooled.receipts.front().payload == 42 && pooled.receipts.back().decision == Decision::complete,
+            "Matrix did not discard later blind scoring after earlier DATA changed the calendar");
+    same_run(serial, pooled);
 }
 
 void receive_partition_invariance() {
@@ -1160,15 +1313,19 @@ void scoring_overlap_refresh_under_backlog() {
     using datapump::matrix::detail::StrategyCosts;
     StrategyCosts costs;
     const StrategyCosts::Shape shape{128, 64, 64, 2};
-    const auto choose = [&] { return costs.choose_scoring(shape, true, true, true); };
+    const auto choose = [&] { return costs.choose_scoring(shape, true, true, true, .02); };
     require(choose() == Strategy::cpu, "Matrix scoring skipped its sequential baseline");
     costs.record(shape, Strategy::cpu, .04);
+    require(choose() == Strategy::scoring_device_serial, "Matrix scoring delayed a ready serial Vulkan comparison under backlog");
+    costs.record(shape, Strategy::scoring_device_serial, .025);
     require(choose() == Strategy::vulkan, "Matrix scoring skipped CPU energy with Vulkan coherent");
     costs.record(shape, Strategy::vulkan, .03);
+    require(costs.choose_scoring(shape, true, true, true, .12) == Strategy::scoring_device_serial,
+            "Matrix scoring attempted an overlap that cannot currently keep up");
+    require(costs.choose_scoring(shape, true, true, false, .12) == Strategy::scoring_device_energy,
+            "Matrix scoring failed to revisit a deferred overlap when caught up");
     require(choose() == Strategy::scoring_device_energy, "Matrix scoring skipped Vulkan energy with CPU coherent");
     costs.record(shape, Strategy::scoring_device_energy, .02);
-    require(choose() == Strategy::scoring_device_serial, "Matrix scoring skipped serial Vulkan assignment");
-    costs.record(shape, Strategy::scoring_device_serial, .025);
     for (unsigned batch = 0; batch < 5; ++batch) {
         require(choose() == Strategy::scoring_device_energy, "Matrix scoring lost the faster measured overlap");
         costs.record(shape, Strategy::scoring_device_energy, .02);
@@ -1187,6 +1344,7 @@ int main() {
         simulation_uses_fresh_gaussian_background();
         run();
         fine_phase_acquisition();
+        coarse_group_ordering();
         receive_partition_invariance();
         affine_projection_reuse();
         shared_held_cell_projection();
