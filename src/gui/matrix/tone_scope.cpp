@@ -28,14 +28,19 @@ struct Stroke {
 struct Color { unsigned char r, g, b; };
 
 struct Excursion {
-    Stroke band;
-    float difference = 0;
-    Color edge{}, fill{};
+    int ideal = -1, measured = -1;
+
+    int distance_from_ideal(int row) const {
+        if (row >= std::min(ideal, measured) && row <= std::max(ideal, measured))
+            return std::abs(row - ideal);
+        return std::numeric_limits<int>::max();
+    }
 };
 
 struct Column {
     Stroke reference, measured, envelope, impulse;
     Excursion above, below;
+    const matrix::ScopeTone* tone = nullptr;
     int reference_center = -1;
     unsigned labels = 0;
     bool bracket = false, tip = false;
@@ -45,6 +50,7 @@ constexpr int minimum_columns_per_cycle = 6;
 constexpr float reference_level = .78f;
 constexpr Color background{12, 16, 22}, grid{45, 54, 64};
 constexpr Color coherent_blue{108, 174, 255}, unreferenced_gray{177, 191, 207}, impulse_red{255, 107, 91};
+constexpr Color measured_red{255, 78, 82};
 constexpr Color measured_envelope{108, 122, 139};
 
 // Digit columns are three pixels wide, with one pixel between digits.
@@ -112,20 +118,31 @@ Color blend(Color a, Color b, float fraction) {
     return {channel(a.r, b.r), channel(a.g, b.g), channel(a.b, b.b)};
 }
 
+std::vector<Color> excursion_palette(int radius) {
+    constexpr Color amber{145, 101, 38}, red{189, 42, 52};
+    const auto reference_amplitude = std::max(1.f, reference_level * radius);
+    std::vector<Color> colors(2 * radius + 1);
+    for (std::size_t row = 0; row < colors.size(); ++row) {
+        // One amplitude scale for every band. Narrow bands stay amber,
+        // while pixels farther from their ideal can reach red.
+        const auto fraction = std::clamp((row / reference_amplitude - .12f) / .68f, 0.f, 1.f);
+        colors[row] = blend(amber, red, fraction);
+    }
+    return colors;
+}
+
 void plot_excursion(Column& column, const Layout& bounds, float ideal, float measured) {
     const int expected_y = signal_row(reference_level * ideal, bounds);
     const int measured_y = signal_row(reference_level * measured, bounds);
     // Hide subpixel differences so a coherent symbol reads as one thin sine.
     if (std::abs(measured_y - expected_y) <= 1) return;
-    auto& excursion = measured_y < expected_y ? column.above : column.below;
-    excursion.band.add(expected_y, measured_y);
-    const auto difference = std::abs(measured - ideal);
-    if (difference <= excursion.difference) return;
-    excursion.difference = difference;
-    constexpr Color amber{247, 170, 75}, red{252, 85, 74};
-    const auto severity = std::clamp((difference - .1f) / .9f, 0.f, 1.f);
-    excursion.edge = blend(amber, red, severity);
-    excursion.fill = blend(background, excursion.edge, std::lerp(.30f, .68f, severity));
+    const bool above = measured_y < expected_y;
+    auto& excursion = above ? column.above : column.below;
+    const bool extends = above ? measured_y < excursion.measured : measured_y > excursion.measured;
+    if (excursion.measured < 0 || extends ||
+        (measured_y == excursion.measured &&
+         std::abs(measured_y - expected_y) > std::abs(excursion.measured - excursion.ideal)))
+        excursion = {expected_y, measured_y};
 }
 
 void plot_impulses(std::span<Column> columns, const matrix::ScopeTone& tone, long double left,
@@ -174,6 +191,16 @@ void plot_signal(std::span<Column> columns, const matrix::ScopeTone& tone,
         const auto pixel_right = interval.position(std::min(x + 1.L, interval.visible_right)) * duration;
         const auto offset = interval.position(center) * duration;
         auto& column = columns[x];
+        // The tone covering the pixel center owns its trace. A measured
+        // sample from the other side of a keyed phase change cannot join it.
+        if (column.tone != &tone) {
+            column.tone = &tone;
+            column.reference = {};
+            column.measured = {};
+            column.above = {};
+            column.below = {};
+            column.reference_center = -1;
+        }
         float ideal = 0;
         if (has_reference) {
             ideal = ideal_at(offset);
@@ -211,6 +238,8 @@ void plot_signal(std::span<Column> columns, const matrix::ScopeTone& tone,
         const auto measured = measured_at(i);
         if (!std::isfinite(measured)) continue;
         auto& column = columns[static_cast<std::size_t>(x)];
+        if (!column.tone) column.tone = &tone;
+        if (column.tone != &tone) continue;
         if (has_reference) {
             plot_excursion(column, bounds, ideal_at(offset), measured);
         } else {
@@ -263,17 +292,16 @@ void plot_tone(std::vector<Column>& columns, const matrix::ScopeTone& tone, cons
     plot_impulses(columns, tone, left, interval.right, interval.visible_right, bounds);
 }
 
-Color color_at(const Column& column, int y, const Layout& bounds) {
+Color color_at(const Column& column, int y, const Layout& bounds, std::span<const Color> gradient) {
     constexpr Color bracket{135, 152, 167}, label{218, 226, 234};
     if (y < 10 * bounds.label_lanes && (column.labels & (1U << y))) return label;
     if (bounds.bracket_y >= 0 && column.bracket &&
         (y == bounds.bracket_y || (column.tip && y > bounds.bracket_y && y < bounds.bracket_y + 4))) return bracket;
     if (column.impulse.covers(y)) return impulse_red;
     if (column.reference_center == y) return coherent_blue;
-    if (y == column.above.band.first) return column.above.edge;
-    if (y == column.below.band.last) return column.below.edge;
-    if (column.above.band.covers(y)) return column.above.fill;
-    if (column.below.band.covers(y)) return column.below.fill;
+    if (y == column.above.measured || y == column.below.measured) return measured_red;
+    const auto distance = std::min(column.above.distance_from_ideal(y), column.below.distance_from_ideal(y));
+    if (distance != std::numeric_limits<int>::max()) return gradient[distance];
     if (column.reference.covers(y)) return coherent_blue;
     if (column.measured.covers(y)) return unreferenced_gray;
     if (column.envelope.covers(y)) return measured_envelope;
@@ -289,10 +317,10 @@ struct ToneDetail {
         return x >= left && x - left < static_cast<int>(columns.size()) && y < bottom;
     }
 
-    Color color(int x, int y) const {
+    Color color(int x, int y, std::span<const Color> gradient) const {
         if (x == left || y == 0 || y == bottom - 1 || x - left == static_cast<int>(columns.size()) - 1)
             return {84, 96, 108};
-        return color_at(columns[x - left], y, bounds);
+        return color_at(columns[x - left], y, bounds, gradient);
     }
 };
 
@@ -302,14 +330,17 @@ void paint_rows(const BitmapRequest& request, const BitmapSink& sink, bool color
     const auto height = std::min(request.damage.height, request.height - request.damage.y);
     const auto format = request.monochrome ? PixelFormat::mono1 :
         color_enabled && request.supports_rgb24 ? PixelFormat::rgb24 : PixelFormat::gray8;
+    const auto gradient = excursion_palette(bounds.radius);
+    const auto detail_gradient = excursion_palette(detail.bounds.radius);
     std::vector<unsigned char> output(pixel_row_bytes(width, format));
     for (unsigned y = request.damage.y; y < request.damage.y + height; ++y) {
         std::fill(output.begin(), output.end(), 0);
         for (unsigned x = 0; x < width; ++x) {
             const auto absolute_x = static_cast<int>(request.damage.x + x);
             const auto absolute_y = static_cast<int>(y);
-            const auto color = detail.contains(absolute_x, absolute_y) ? detail.color(absolute_x, absolute_y) :
-                color_at(columns[absolute_x], absolute_y, bounds);
+            const auto color = detail.contains(absolute_x, absolute_y) ?
+                detail.color(absolute_x, absolute_y, detail_gradient) :
+                color_at(columns[absolute_x], absolute_y, bounds, gradient);
             if (format == PixelFormat::rgb24) {
                 output[3 * x] = color.r;
                 output[3 * x + 1] = color.g;

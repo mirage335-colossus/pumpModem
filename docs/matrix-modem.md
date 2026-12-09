@@ -73,8 +73,9 @@ common receive phase correction per word. With insufficient agreement, the
 keyed sine remains visible and the caption flags unverified alignment. A
 receive phase offset can then contribute to the excursions.
 When the measured trace follows the reference closely, the two read as one
-thin blue line. The amber-to-red band spans the difference between the ideal
-and measured signed amplitudes at each time. Bright red
+thin blue line. Where the traces separate, the red outline marks the measured
+amplitude and the fill progresses from amber beside the blue ideal to red
+farther away. Bright red
 spikes mark brief high-crest samples within the observed tone intervals. Each
 bracket marks an observed flat tone interval. When the brackets are too narrow
 to resolve the cycles, the overview shows a neutral amplitude envelope and

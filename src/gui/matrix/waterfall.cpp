@@ -981,8 +981,8 @@ std::string Waterfall::tone_caption(bool fallback_to_iq) const {
             (unverified_alignment?"Phase alignment unverified · ":"")+
             number(fitted_audio,2)+" Hz · "+number(timeline.end/static_cast<double>(matrix::sample_rate),2)+
             " s end · "+span+" · "+number(matrix::scope_if_hz,1)+" Hz downmix · "+
-            (std::isfinite(tone.expected_phase)?"Blue reference · amber/red excursion":
-                "Gray measured trace · reference unavailable")+" · bright spikes mark impulses";
+            (std::isfinite(tone.expected_phase)?"Blue reference · red measured":
+                "Gray measured trace · reference unavailable")+" · impulse spikes";
     }
     return "Decoded tones · "+span+" · waiting for scored DATA in view";
 }

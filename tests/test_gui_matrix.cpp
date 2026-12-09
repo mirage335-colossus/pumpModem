@@ -624,6 +624,8 @@ void tone_scope_displays_the_measured_fixed_if() {
         return false;
     };
     constexpr std::array<unsigned char,3> blue{108,174,255};
+    constexpr std::array<unsigned char,3> amber_fill{145,101,38}, red_fill{189,42,52};
+    constexpr std::array<unsigned char,3> measured_red{255,78,82}, impulse_red{255,107,91};
     constexpr unsigned upper=28, upper_end=32, lower=53, lower_end=57;
     constexpr unsigned center_crest=29;
     const auto pixel_at=[](const BitmapImage& image,unsigned x,unsigned y) {
@@ -657,9 +659,10 @@ void tone_scope_displays_the_measured_fixed_if() {
     auto quadrature_error=tone;
     quadrature_error.if_samples.front()+=Sample{-.25f,1.7f};
     const auto amplitude_error=render(quadrature_error);
-    const auto edge=pixel_at(amplitude_error,2,32);
-    check(has_warm(amplitude_error,2,30,32,false)&&edge[0]>220&&edge[1]>135,
-          "Matrix scope colored a modest displayed amplitude difference as a severe excursion");
+    check(pixel_at(amplitude_error,2,30)==amber_fill&&
+          has_warm(amplitude_error,2,31,32,false)&&pixel_at(amplitude_error,2,31)!=red_fill&&
+          pixel_at(amplitude_error,2,32)==measured_red,
+          "Matrix scope did not distinguish a modest amplitude band from its red measured edge");
 
     // Two opposed measured excursions fall in the same resolved display
     // column, where their contributions at its center almost cancel.
@@ -676,13 +679,15 @@ void tone_scope_displays_the_measured_fixed_if() {
         .paint(full_bitmap_request(width,height,false,true),
                [&](unsigned x,unsigned y,PixelBlock block){noisy_symbol.blit(x,y,block);});
     check(has_color(noisy_symbol,151,47,51,blue)&&
-          has_warm(noisy_symbol,151,30,42,true)&&has_warm(noisy_symbol,151,40,46,false)&&
-          has_warm(noisy_symbol,151,51,57,false)&&has_warm(noisy_symbol,151,55,height,true),
-          "A noisy decoded Matrix symbol lost measured excursions above or below its blue reference");
+          has_color(noisy_symbol,151,30,42,measured_red)&&has_color(noisy_symbol,151,55,height,measured_red)&&
+          has_warm(noisy_symbol,151,40,46,false)&&has_warm(noisy_symbol,151,51,57,false)&&
+          pixel_at(noisy_symbol,151,38)[1]<pixel_at(noisy_symbol,151,44)[1]&&
+          pixel_at(noisy_symbol,151,57)[1]<pixel_at(noisy_symbol,151,52)[1],
+          "Matrix scope lost the red edges or outward gradients of opposed measured samples in one column");
     auto peak=tone;
     peak.if_samples[9]*=9;
     const auto peaked=render(peak);
-    check(has_warm(peaked,46,45,height,true)&&
+    check(has_color(peaked,46,45,height,measured_red)&&
           pixel_at(peaked,82,center_crest)==pixel_at(coherent,82,center_crest)&&
           !has_warm(peaked,82,25,height,false),
           "A strong Matrix sample either clipped against the reference or changed the remote comparison");
@@ -714,19 +719,22 @@ void tone_scope_displays_the_measured_fixed_if() {
     fill_if(tone,{1,0},{.25f,0},12);
     const auto faded=render(tone);
     check(has_color(faded,82,upper,upper_end,blue)&&has_warm(faded,82,33,38,false)&&
-          has_warm(faded,82,38,41,true),
+          has_color(faded,82,38,41,measured_red),
           "Matrix tone scope did not preserve the coherent reference across a measured fade");
     constant_if(tone,std::polar(1.f,.45f));
     const auto mild=render(tone);
-    check(has_warm(mild,21,43,49,false)&&has_warm(mild,21,48,51,true)&&pixel_at(mild,21,49)[1]>120,
+    check(pixel_at(mild,21,45)==amber_fill&&has_warm(mild,21,46,49,false)&&
+          pixel_at(mild,21,48)!=red_fill&&pixel_at(mild,21,49)==measured_red,
           "Matrix small excursions did not shade toward amber and draw a measured edge");
     constant_if(tone,{0,1});
     tone.impulses[0]={cell_samples/2,16};
     const auto disturbed=render(tone);
-    check(has_color(disturbed,2,upper,upper_end,blue)&&has_warm(disturbed,2,34,43,false)&&
-          has_color(disturbed,2,43,47,{252,85,74})&&
-          has_color(disturbed,80,25,59,{255,107,91}),
-          "Matrix tone scope did not distinguish phase excursion and a time-aligned impulse");
+    const auto middle_fill=pixel_at(disturbed,2,36);
+    check(has_color(disturbed,2,upper,upper_end,blue)&&pixel_at(disturbed,2,30)==amber_fill&&
+          has_warm(disturbed,2,36,37,false)&&middle_fill[1]<amber_fill[1]&&middle_fill[1]>red_fill[1]&&
+          pixel_at(disturbed,2,42)==red_fill&&pixel_at(disturbed,2,45)==measured_red&&
+          has_color(disturbed,80,25,59,impulse_red),
+          "Matrix large excursion did not progress from amber to red within the band and keep separate red trace and impulse marks");
 
     const auto has_any_color=[&](const BitmapImage& image,unsigned first,unsigned last,
                                  std::array<unsigned char,3> color) {
@@ -770,7 +778,7 @@ void tone_scope_displays_the_measured_fixed_if() {
     tone.impulses[1]={7*cell_samples/8,16};
     const auto right_clipped=paint({tone},3*cell_samples/4,0,true);
     check(has_color(right_clipped,2,upper,upper_end,blue)&&has_color(right_clipped,157,lower,lower_end,blue)&&
-          has_color(right_clipped,53,30,56,{255,107,91})&&!has_color(right_clipped,139,30,56,{255,107,91}),
+          has_color(right_clipped,53,30,56,impulse_red)&&!has_color(right_clipped,139,30,56,impulse_red),
           "A clipped Matrix tone lost its original phase or showed an impulse past the cursor");
     tone.if_samples.back()=Sample{0,20};
     tone.if_samples[23]=Sample{0,20};

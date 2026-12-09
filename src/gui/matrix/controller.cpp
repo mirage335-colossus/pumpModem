@@ -362,7 +362,7 @@ struct Controller::Impl {
         text<<" · ending at sample "<<end<<" · "<<std::fixed<<std::setprecision(2)
             <<transmit_waterfall.scope_window_samples()/static_cast<double>(datapump::matrix::sample_rate)
             <<" s window · "<<std::setprecision(1)<<datapump::matrix::scope_if_hz<<" Hz downmix";
-        if(!tones.empty())text<<" · Blue reference · amber/red excursion · bright spikes mark impulses";
+        if(!tones.empty())text<<" · Blue reference · red measured · impulse spikes";
         return text.str();
     }
 

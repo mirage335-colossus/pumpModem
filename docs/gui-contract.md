@@ -43,8 +43,8 @@ and otherwise shows captured I/Q. The decoded-tone scope downmixes measured
 samples to a common 12.5 Hz while preserving each tone's duration. Where the
 cycles can be resolved, a thin blue sine follows the candidate's keyed phase
 on the same time axis. The caption flags unverified receive phase alignment.
-The measured trace and the space between the two amplitudes shade from amber
-to red as their separation grows.
+The measured trace is red. The fill between the traces starts amber at the
+blue reference and deepens toward red with amplitude distance.
 Bright red marks identify short capture peaks.
 Tone brackets show measured coherence. During transmission the scope
 uses that format and the waterfall shows generated output. At playback end,
