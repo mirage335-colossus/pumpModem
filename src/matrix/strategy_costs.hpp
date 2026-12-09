@@ -10,7 +10,8 @@ namespace datapump::matrix::detail {
 
 enum class Strategy {
     cpu, vulkan, tensor, sliding, mixed, cuda_fft, matrix_dft,
-    projection_split_vulkan, projection_split_cuda, projection_cpu_shared, count
+    projection_split_vulkan, projection_split_cuda, projection_cpu_shared, matrix_bounded,
+    scoring_device_energy, scoring_device_serial, count
 };
 
 // The first device projection can include loader, context, and plan setup.
@@ -45,15 +46,22 @@ public:
         const auto device = tensor ? Strategy::tensor : Strategy::vulkan;
         const auto device_seconds = entry.routes[static_cast<std::size_t>(device)].seconds;
         const bool split = allow_split && (vulkan || tensor) && cpu_seconds > 0. && device_seconds > 0. &&
-                           std::max(cpu_seconds, device_seconds) <= 10. * std::min(cpu_seconds, device_seconds);
+                           shape[0] * std::min(cpu_seconds, device_seconds) / (cpu_seconds + device_seconds) >= 8.;
         return select(entry, {true, vulkan, tensor, sliding, split, false, false}, under_pressure);
     }
 
     Selection choose_projection(const Shape& shape, bool vulkan, bool sliding,
-                                bool cuda_fft, bool under_pressure, bool allow_split = false) {
-        const auto solo = select(find(shape), {true, vulkan, false, sliding, false, cuda_fft}, under_pressure);
+                                bool cuda_fft, bool under_pressure, bool allow_split = false,
+                                bool bounded_matrix = false) {
+        std::array<bool, route_count> available{true, vulkan, false, sliding, false, cuda_fft};
+        available[static_cast<std::size_t>(Strategy::matrix_bounded)] = bounded_matrix;
+        const auto solo = select(find(shape), available, under_pressure);
         if (solo.probe || !allow_split) return solo;
         const auto split = choose_projection_split(shape, vulkan, cuda_fft, sliding, under_pressure);
+        if (solo.strategy == Strategy::matrix_bounded && !split.probe &&
+            measured_seconds(shape, projection_split_strategy(split.accelerator)) >=
+                measured_seconds(shape, Strategy::matrix_bounded))
+            return solo;
         return split.strategy == Strategy::mixed ? split : solo;
     }
 
@@ -113,6 +121,20 @@ public:
         return select(find(shape), available, under_pressure).strategy;
     }
 
+    Strategy choose_scoring(const Shape& shape, bool device_coherent, bool device_energy,
+                            bool under_pressure) {
+        auto& entry = find(shape);
+        const auto& serial = entry.routes[static_cast<std::size_t>(Strategy::cpu)];
+        // The sequential route also tunes its energy and coherent placement.
+        // Refresh it even under backlog so early CPU-only measurements cannot
+        // permanently favor overlap after fast GPU scoring becomes ready.
+        if (entry.visits - serial.last_sample >= 8) return Strategy::cpu;
+        std::array<bool, route_count> available{true, device_coherent};
+        available[static_cast<std::size_t>(Strategy::scoring_device_energy)] = device_energy;
+        available[static_cast<std::size_t>(Strategy::scoring_device_serial)] = device_energy && device_coherent;
+        return select(entry, available, under_pressure).strategy;
+    }
+
     double device_share(const Shape& shape, Strategy device) {
         const auto& routes = find(shape).routes;
         const auto cpu = routes[static_cast<std::size_t>(Strategy::cpu)].seconds;
@@ -121,7 +143,11 @@ public:
     }
 
     bool measured(const Shape& shape, Strategy strategy) {
-        return find(shape).routes[static_cast<std::size_t>(strategy)].seconds > 0.;
+        return measured_seconds(shape, strategy) > 0.;
+    }
+
+    double measured_seconds(const Shape& shape, Strategy strategy) {
+        return find(shape).routes[static_cast<std::size_t>(strategy)].seconds;
     }
 
     void record(const Shape& shape, Strategy strategy, double seconds) {

@@ -3,11 +3,18 @@
 #include <math_constants.h>
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 
 namespace datapump::matrix::detail {
 namespace {
+
+// This epilogue writes the shared host/device result records directly. Keep
+// the appended Matrix certificate fields in the same ABI as the host reader.
+static_assert(sizeof(CoherentMaximum) == 20);
+static_assert(offsetof(CoherentMaximum, matrix_support_upper) == 12);
+static_assert(offsetof(CoherentMaximum, matrix_scored) == 16);
 
 constexpr unsigned reduction_lanes = 128;
 constexpr unsigned component_stride = 1024;

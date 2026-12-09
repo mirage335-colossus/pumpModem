@@ -1155,6 +1155,27 @@ void automatic_projection_discovery() {
             "Matrix projection selected a split slower than the sliding solo route");
 }
 
+void scoring_overlap_refresh_under_backlog() {
+    using datapump::matrix::detail::Strategy;
+    using datapump::matrix::detail::StrategyCosts;
+    StrategyCosts costs;
+    const StrategyCosts::Shape shape{128, 64, 64, 2};
+    const auto choose = [&] { return costs.choose_scoring(shape, true, true, true); };
+    require(choose() == Strategy::cpu, "Matrix scoring skipped its sequential baseline");
+    costs.record(shape, Strategy::cpu, .04);
+    require(choose() == Strategy::vulkan, "Matrix scoring skipped CPU energy with Vulkan coherent");
+    costs.record(shape, Strategy::vulkan, .03);
+    require(choose() == Strategy::scoring_device_energy, "Matrix scoring skipped Vulkan energy with CPU coherent");
+    costs.record(shape, Strategy::scoring_device_energy, .02);
+    require(choose() == Strategy::scoring_device_serial, "Matrix scoring skipped serial Vulkan assignment");
+    costs.record(shape, Strategy::scoring_device_serial, .025);
+    for (unsigned batch = 0; batch < 5; ++batch) {
+        require(choose() == Strategy::scoring_device_energy, "Matrix scoring lost the faster measured overlap");
+        costs.record(shape, Strategy::scoring_device_energy, .02);
+    }
+    require(choose() == Strategy::cpu, "Matrix scoring starved its sequential comparison under backlog");
+}
+
 } // namespace
 
 int main() {
@@ -1170,6 +1191,7 @@ int main() {
         affine_projection_reuse();
         shared_held_cell_projection();
         automatic_projection_discovery();
+        scoring_overlap_refresh_under_backlog();
         scope_timebase_scales_with_frequency_spacing();
         narrow_tone_scope();
         std::cout << "Matrix simulation validation tests passed\n";

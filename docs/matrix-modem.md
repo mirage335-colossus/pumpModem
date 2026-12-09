@@ -355,14 +355,26 @@ search geometry.
 The receiver starts with CPU work and learns from bounded timing history for
 comparable work shapes. Timings include host preparation and finishing work,
 transfers and device completion. Coarse energy and coherent scoring can split
-disjoint hypotheses between the CPU and Vulkan. Another route runs complete
-CPU energy scoring and Vulkan coherent scoring concurrently on the same
-projection tile. Eligible fine-phase batches
-can split disjoint trials between the CPU and CUDA. The scheduler chooses the
-fraction from observed rates and times complete split batches. A first
-comparison may repeat work to verify the result.
-With a growing input backlog, the receiver samples eligible new routes once
-and uses measured routes without periodically retrying slower alternatives.
+disjoint hypotheses between the CPU and Vulkan. On the same projection tile,
+the receiver compares CPU energy with Vulkan coherent, Vulkan energy with
+CPU coherent, and sequential Vulkan scoring where both stages are supported.
+The second overlap direction also covers hopping. Eligible fine-phase batches
+can split disjoint trials between the CPU and CUDA. A processor that takes
+longer alone can still finish a useful shard while the other processor works.
+The scheduler compares the completion time of the whole ready assignment.
+It refreshes the sequential scoring comparison periodically under backlog so
+initial CPU or device setup timings cannot lock in an old placement.
+
+Vulkan scoring can open two physical adapters with distinct UUIDs. The initial
+candidate order favors discrete adapters, then local memory capacity. For
+each recurring shape, Matrix times both solo adapters and eligible splits,
+including staging and output merge. The split shifts toward the earlier
+finisher on repeat assignments. A failed shard is retried on a surviving
+adapter, followed by CPU fallback in Automatic if required. Results are
+consumed in public hypothesis order. `--vulkan-adapters 1|2` sets the size of
+the native simulator's scoring pool. Per-UUID receipts attribute completed
+work, while the Console utilization indicator follows one active device.
+
 Cold Vulkan and CUDA FFT setup wait until recurring CPU projection has spent
 0.35 s or 0.10 s respectively and at least 128 apertures are ready. The
 setup budget accrues during backlog as well as ordinary reception. These
@@ -377,23 +389,30 @@ normalized apertures among starts spaced one cell apart. The scheduler
 measures reuse against projecting each row independently. Aggregate ring
 workspace is capped at 8 MiB.
 
-Calendar tracking and receipt commit stay ordered on the host. During an
-eligible Vulkan coarse-coherent score, already received future apertures can
-be projected on the CPU from the oldest ready start while the Vulkan scorer
-is busy. The lookahead is restricted to the automatic, blind, one-cell,
-nonhopping timing grid, the current received prefix and acquisition window.
-It uses spare CPU lanes during a GPU-only coherent assignment and retains at
-most 128 raw apertures. It joins before the receiver mutates its input or
-calendar state. The live audio queue may coalesce already queued contiguous
+Calendar tracking and receipt commit stay ordered on the host. Idle CPU lanes
+can project already received apertures for later work during a Vulkan
+coherent assignment. During sustained CPU scoring, Automatic can measure
+whether a Vulkan FFT prepares those apertures in parallel. The planner covers
+acquisition and aligned windows, including held cells and hopping when a
+compatible processor assignment is available. It caches at most 128 raw FFT
+rows by absolute input sample coordinate, before normalization. Future work
+uses the received prefix and the current acquisition bound. It joins before
+input or calendar state changes. An input gap retires the cache. The live
+audio queue may coalesce already queued contiguous
 packets up to one 16,384-sample push chunk, while preserving a discontinuity at
 the front of the next chunk. Default software worker capacity remains twice
 the effective logical CPU count.
 
+Independent early preparation covers aperture projection. Coarse scoring
+assigns ready hypotheses within the current receive group. Projection and
+CUDA fine search still use a single device per stage, and device choice and
+contention across stages on systems with more than two GPUs remain open.
+
 | Stage | Native strategies | Scope |
 | --- | --- | --- |
-| Aperture projection | CPU FFT, CPU sliding recurrence, batched Vulkan FFT, CUDA cuFFT full-grid FFT, disjoint CPU and device FFT, explicit compensated CUDA matrix DFT | Sliding reseeds from a full FFT on each eligible one-sample fine-phase tile. Exact held-cell projections on the same grid can share normalized CPU FFTs. Automatic keeps affine interpolation and FFTs together on the CPU where device staging slowed service. For an explicit matrix assignment, the short compensated Tensor Core transforms follow an FP32 prefix. Ill-conditioned rows use the full cuFFT before scoring, and close or passing candidates using approximate projections are rechecked on CPU. See the [conditioning and decision bounds](../_ref/algorithms-matrixModem/fsk-gpu-routing.md#conditioning-a-tensor-core-projection). |
+| Aperture projection | CPU FFT, CPU sliding recurrence, batched Vulkan FFT, CUDA cuFFT, disjoint CPU and device FFT, compensated and bounded CUDA matrix DFT | Sliding reseeds from a full FFT on each eligible one-sample fine-phase tile. Exact held-cell projections on the same grid can share normalized CPU FFTs. Automatic keeps affine interpolation and FFTs together on the CPU where device staging slowed service. The compensated FP16 route remains explicit. The bounded INT8 route can compare against exact routes for eligible warm one-cell groups. It accepts certified negative results and replays other results using the reference FFT and complete scoring pipeline. See the [conditioning and decision bounds](../_ref/algorithms-matrixModem/fsk-gpu-routing.md#conditioning-a-tensor-core-projection). |
 | Coarse energy | CPU FP32 gather with AVX2 and scalar routes, Vulkan FP32 gather, or a disjoint split | Vulkan shares strided projection rows and keyed maps across hypotheses. Position and quarter-turn phase are packed into one resident map bank, reused only while its map-bank identity and spans match. Each hypothesis returns a 20-byte maximum, moments and candidate summary. The host resolves candidates in the original FP32 addition and tie order. |
-| Coarse coherent search | CPU direct dyadic sums, Vulkan FP32 direct dyadic sums, a disjoint split, or Vulkan coherent overlapping CPU energy | Vulkan covers nonhopping schedules of up to 2,048 tones by retaining one partial sum per rung and word. Energy and coherent Vulkan scoring share packed position-and-phase maps. Large ordinal menus are split into banks of complete schedules that share the projection grid. The CPU covers hopping. Both evaluate partial windows at their actual exposure. |
+| Coarse coherent search | CPU direct dyadic sums, Vulkan FP32 direct dyadic sums, disjoint splits and complementary energy/coherent assignments | Vulkan covers nonhopping schedules of up to 2,048 tones by retaining one partial sum per rung and word. Energy and coherent Vulkan scoring share packed position-and-phase maps. Large ordinal menus are split into banks of complete schedules that share the projection grid. The CPU covers hopping and can overlap Vulkan energy scoring. Both evaluate partial windows at their actual exposure. |
 | Fine-phase coherent search | CPU direct and shared keyed gathers, optional CUDA FP16 operands with FP32 matrix accumulation | CUDA batches compatible residuals within the same timing, ordinal and nearest FFT bin. Pair-only GEMM forms adjacent-tone sums, then a bounded device epilogue reconstructs the dyadic windows, including the final partial exposure. It requires a nonhopping schedule of up to 128 tones and at least eight residual trials per arrival. CPU scoring covers other trials, including short residual groups. |
 
 The affine clock interpolator keeps a double-precision resampled bank capped at
@@ -839,5 +858,87 @@ Matrix readback on the 1,080-aperture broad fixture fell from cuFFT's
 wide fixture took 0.814 s complete compared with 0.817 s for forced cuFFT
 and 0.811 s for Automatic. The hopping and held-tone runs likewise showed no
 consistent complete-service gain. Automatic keeps FFT and sliding routes
-until the compensated route has a qualified decision envelope and a useful
-complete-receiver workload. [Numerical analysis and primary sources](../_ref/algorithms-matrixModem/fsk-gpu-routing.md#conditioning-a-tensor-core-projection)
+while the compensated route remains an explicit comparison.
+[Numerical analysis and primary sources](../_ref/algorithms-matrixModem/fsk-gpu-routing.md#conditioning-a-tensor-core-projection)
+
+### Ready work on two Blackwell adapters and a restricted host
+
+A December 9 RunPod run used two full RTX PRO 6000 Blackwell Server Edition
+devices with 97,887 MiB each, driver 595.112.07 and CUDA 13.2. The native
+receiver source starts at `8eeae53e1b3f` plus the ready-work overlay. CPU
+affinity limited the timed receiver to two logical CPUs and four software
+workers. These are tests of an uneven CPU/GPU allocation on that server.
+Laptops and integrated GPUs have different cores, power and memory sharing.
+
+Each row compared the same fresh cryptographic-noise capture across routing
+arms. Times cover `Receiver::push` through the scored frontier, including
+in-push calibration and any setup triggered there. Eager Vulkan construction
+before `push` is excluded. With construction included, the one- and two-GPU
+arms of the nonhopping run took 1.61 s and 1.09 s, respectively.
+
+| 16-ordinal, ±31.25 Hz unsuccessful acquisition | CPU only | Automatic | One Vulkan adapter | Two Vulkan adapters |
+| --- | ---: | ---: | ---: | ---: |
+| Nonhopping, 72,408 samples | 13.89 s | 3.16 s | 0.349 s | 0.277 s |
+| Hopping, 49,504 samples | 7.27 s | 7.27 s | 6.82 s | 6.76 s |
+
+The nonhopping arms each finished 288,960 energy hypotheses and 295,895,040
+coherent word scores, with the same frontier and no DATA. Both GPU UUIDs
+completed distinct portions. Automatic assigned 243,105 energy hypotheses
+to Vulkan and used both GPUs for coherent work. Its CPU startup and
+comparison work still left a large gap to forced Vulkan. In the hopping
+capture, Automatic used the Vulkan-energy/CPU-coherent overlap for 19
+batches. CPU coherent scoring remained the limiting stage. A separate
+configured capture recovered the same DATA word and closed at the same
+scored quiet slot on CPU and Vulkan. An explicit Automatic one-adapter
+control reported assignments from exactly one UUID.
+
+Matched lookahead controls preserved receipts and the scored frontier in
+four-cell acquisition and a configured two-word episode. The four-cell
+fixture used 553 cached rows, including repeated use, from 336 prepared
+apertures. The two-word fixture prefetched 26 rows and used 24 of them,
+with a 128 KiB peak, before both arms closed on the same quiet slot. The
+cache peaked at 1 MiB on the larger fixture. Both short captures took
+roughly the same in-push time with and without lookahead. A push ending
+exactly at a block boundary exposed no future samples for lookahead.
+
+### Bounded Tensor Core DFT qualification
+
+The native INT8 route recovered the near-cutoff word and scored physical
+quiet in the clean, even-bin blocker and odd-bin blocker captures. It
+preserved the negative result with the off-bin blocker and impulse. The
+matched clean capture used 128 bounded apertures with no conditioning
+fallback. Each strong-blocker capture routed 64 apertures through cuFFT,
+and both DATA and uncertain bounds used exact receive scoring. A
+separate six-block noise-only check exercised certification with a raised
+coherent cutoff. The tested draw certified all six quiet blocks. An earlier
+draw with the ordinary cutoff required exact replay of both blocks and
+preserved the reference decisions. Kernel profiling identified
+`nvjet_sm120_bii_mma` for INT8 products. It did not measure Tensor Core
+utilization.
+
+In warm one-adapter replays with four logical CPUs and eight workers, the
+rolling nonhopping case took 0.037 s with cuFFT and 0.046 s with bounded
+DFT. The latter needed 12 exact confirmations. In the hopping geometry
+the two routes took 0.250 s and 0.253 s, and all 12 bounded tiles certified
+without exact confirmation. A cold cuFFT comparison had overstated the
+matrix advantage. Automatic can measure the bounded route for eligible
+warm groups, including its fallback cost. In an 8-ordinal, ±18.75 Hz hopping
+replay with four workers, Automatic tried 640 cuFFT rows and 512 bounded
+DFT rows. It certified one bounded tile, reached the same frontier as the
+CPU-only run, and preserved its negative decisions. It took 5.54 s of push
+time against the CPU's 4.74 s. The probe establishes automatic discovery,
+with a measured service cost on this capture. The warm forced comparisons
+remain the direct measurement of the projection alternatives.
+[Numerical analysis](../_ref/algorithms-matrixModem/fsk-gpu-routing.md#bounded-integer-leaves-in-production)
+
+The current representative verification also covers the Ryzen 5 PRO 5650U
+CPU with 24 software workers. A configured flat-path capture delivered DATA
+and physical quiet completion. A 10-second, eight-ordinal unsuccessful
+acquisition took 4.34 s complete at the stated wide thresholds (80 for both
+scores). Local Vulkan enumeration exposed only software rendering. RunPod
+offered the RTX 4090 through a future-availability subscription during
+this run. Current CUDA performance on RTX 4090, laptop GPUs and integrated
+GPUs remains unmeasured. The dual-device test pod used disposable storage
+and was removed. The reciprocal scheduling path that prepares later FFTs
+on Vulkan while CPU coherent scoring runs did not report work on these
+captures. Its performance remains unqualified.

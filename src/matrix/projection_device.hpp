@@ -3,7 +3,10 @@
 #include "datapump/matrix/modem.hpp"
 
 #include <span>
+#include <array>
+#include <optional>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace datapump::matrix::detail {
@@ -18,16 +21,19 @@ public:
     ProjectionDevice& operator=(const ProjectionDevice&) = delete;
 
     bool project(std::span<Sample> apertures, std::string& route_device, std::string& error);
+    std::optional<std::array<std::uint8_t, 16>> device_uuid() const;
 
 private:
     struct Impl;
     explicit ProjectionDevice(std::unique_ptr<Impl>);
     std::unique_ptr<Impl> impl_;
-    friend std::shared_ptr<ProjectionDevice> make_projection_device(std::string& error);
+    friend std::shared_ptr<ProjectionDevice> make_projection_device(
+        std::string& error, std::optional<unsigned> physical_index);
 };
 
 // Reuses a backend only while at least one receiver owns it. The returned
 // handle must be stored by the Receiver so Vulkan is torn down with it.
-std::shared_ptr<ProjectionDevice> make_projection_device(std::string& error);
+std::shared_ptr<ProjectionDevice> make_projection_device(
+    std::string& error, std::optional<unsigned> physical_index = {});
 
 } // namespace datapump::matrix::detail

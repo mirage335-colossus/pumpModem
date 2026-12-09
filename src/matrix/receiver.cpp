@@ -19,12 +19,12 @@
 
 #include <algorithm>
 #include <atomic>
-#include <bitset>
 #include <chrono>
 #include <cmath>
 #include <limits>
 #include <mutex>
 #include <numbers>
+#include <unordered_map>
 #include <utility>
 
 namespace datapump::matrix {
@@ -46,6 +46,10 @@ constexpr float energy_support_cutoff = 9.5f;
 constexpr float aided_coherent_cutoff = 22.f;
 constexpr float statistical_cutoff = 10.f;
 constexpr float power_cap = 8.f;
+// For K >= 32, a projection error E <= median / (16 sqrt(K)) gives
+// sqrt(K) * (sqrt(ln 2) + sqrt(8)) * E / (median - E) < 0.232
+// after median scaling and radial clipping. Leave room for FP32 arithmetic.
+constexpr float bounded_matrix_norm = .24f;
 constexpr double tau = 2 * std::numbers::pi;
 constexpr std::array<Sample, 4> undo_phase{{{1,0}, {0,-1}, {-1,0}, {0,1}}};
 
@@ -131,9 +135,12 @@ void Search::validate() const {
             std::numeric_limits<std::uint64_t>::max() - ordinal_count ||
         !(carrier_radius_hz >= 0 && carrier_radius_hz <= 31.25f) || workers > 1024)
         throw Error("Matrix search requires 1–16 consecutive ordinals, 1 or 2 quiet slots, 0–31.25 Hz carrier radius and at most 1024 workers.");
+    if (vulkan_adapter_limit < 1 || vulkan_adapter_limit > 2)
+        throw Error("Matrix Vulkan adapter limit must be one or two.");
     if (projection_compute != StageCompute::automatic && projection_compute != StageCompute::cpu &&
         projection_compute != StageCompute::accelerator && projection_compute != StageCompute::cuda_fft &&
-        projection_compute != StageCompute::matrix_dft)
+        projection_compute != StageCompute::matrix_dft &&
+        projection_compute != StageCompute::bounded_matrix_dft)
         throw Error("Unsupported Matrix projection strategy.");
     if (compute == Compute::cpu && projection_compute != StageCompute::automatic &&
         projection_compute != StageCompute::cpu)
@@ -189,9 +196,11 @@ struct Receiver::Impl {
     std::shared_ptr<detail::ProjectionDevice> projection_device;
 #if defined(DATAPUMP_MATRIX_CUDA_PROJECTION)
     detail::CudaProjectionDevice cuda_projection;
-    bool cuda_fft_usable = true, cuda_projection_warm = false;
+    bool cuda_fft_usable = true, cuda_projection_warm = false, bounded_device_usable = true;
 #endif
     bool projected_matrix = false;
+    bool bounded_matrix = false, bounded_matrix_ready = false;
+    detail::StrategyCosts::Shape bounded_matrix_shape{};
     bool projection_device_attempted = false;
     bool projection_device_usable = true;
     std::string projection_device_error;
@@ -210,11 +219,19 @@ struct Receiver::Impl {
     std::uint64_t clock_origin = 0, clock_received = 0, clock_first = 0;
     unsigned clock_starts = 0;
     float clock_ppm = 0;
-    std::vector<Sample> prefetched_spectra;
-    std::uint64_t prefetched_first = 0;
-    unsigned prefetched_rows = 0;
-    std::bitset<prefetch_row_limit> prefetched_consumed;
+    struct PrefetchedSpectrum {
+        std::vector<Sample> bins;
+        bool consumed = false;
+        bool host_reference = true;
+        std::uint8_t slot = 0;
+    };
+    std::unordered_map<std::uint64_t, PrefetchedSpectrum> prefetched_spectra;
     std::optional<std::uint64_t> projection_start;
+    std::uint64_t projected_group_start = 0;
+    unsigned projected_group_count = 0;
+    bool accelerator_prefetch_measured = false;
+    unsigned accelerator_prefetch_skips = 0;
+    double accelerator_prefetch_penalty = 0.;
     Affine tile_affine;
     Processing stats;
     std::size_t pending_capture_samples = 0;
@@ -241,7 +258,7 @@ struct Receiver::Impl {
               // for the variance of the different weighted bin sums.
               return 1.4f * std::sqrt(3.f / 8 * (3 * n * n * n) / (2 * n * n + 1));
           }()),
-          energy_search(s.compute, workers, s.coherent_compute == StageCompute::accelerator),
+          energy_search(s.compute, workers, s.coherent_compute == StageCompute::accelerator, s.vulkan_adapter_limit),
           next(left_support), ordinal(s.first_ordinal),
           aligned(s.configured_start), fixed_timing(s.configured_start) {
         stats.workers = workers;
@@ -320,76 +337,197 @@ struct Receiver::Impl {
     }
 
     void retire_prefetch() {
-        stats.projection_prefetch_unused += prefetched_rows - prefetched_consumed.count();
-        prefetched_rows = 0;
-        prefetched_consumed.reset();
+        for (const auto& [_, saved] : prefetched_spectra)
+            if (!saved.consumed) ++stats.projection_prefetch_unused;
+        prefetched_spectra.clear();
     }
 
-    unsigned prefetch_ready(std::uint64_t first, unsigned group) const {
-        if (!search.projection_lookahead || aligned || workers < 2 || profile.hopping ||
-            profile.cells_per_tone != 1 || aperture_step != timing_step || !projection_start ||
-            search.clock_trial_ppm != 0 || search.drift_trial_hz_per_second != 0 ||
-            search.projection_compute != StageCompute::automatic ||
-            first < origin || first > received || received - first < cell_samples)
-            return 0;
-        if (prefetched_rows && first >= prefetched_first &&
-            first - prefetched_first < std::uint64_t(prefetched_rows) * aperture_step)
-            return 0; // Older already prepared work is still available.
-        auto requested = std::min(2 * group, prefetch_row_limit);
-        if (search.acquisition_window_samples) {
-            const auto last_start = *projection_start + std::uint64_t(group) * aperture_step;
-            if (last_start < acquisition_origin || last_start - acquisition_origin > *search.acquisition_window_samples)
-                return 0;
-            requested = unsigned(std::min<std::uint64_t>(requested,
-                1 + (*search.acquisition_window_samples - (last_start - acquisition_origin)) / aperture_step));
+    std::vector<std::uint64_t> plan_prefetch(std::uint64_t start, unsigned count, Affine affine) const {
+        std::vector<std::uint64_t> plan;
+        if (!search.projection_lookahead || search.projection_compute != StageCompute::automatic ||
+            workers < 2 || !count || affine != Affine{} || received - origin < cell_samples)
+            return plan;
+
+        const auto stride_per_cell = unsigned(cell_samples / aperture_step);
+        const unsigned cells = profile.cells_per_tone;
+        const auto future = aligned
+            ? next + block - (fixed_timing ? 0 : track_steps * aperture_step)
+            : start + std::uint64_t(count) * aperture_step;
+        auto starts = count;
+        if (!aligned && search.acquisition_window_samples) {
+            if (future < acquisition_origin || future - acquisition_origin > *search.acquisition_window_samples)
+                return plan;
+            starts = unsigned(std::min<std::uint64_t>(starts, 1 +
+                (*search.acquisition_window_samples - (future - acquisition_origin)) / aperture_step));
         }
-        return unsigned(std::min<std::uint64_t>({requested, prefetch_row_limit,
-            1 + (received - first - cell_samples) / aperture_step}));
+        const unsigned stride = profile.hopping ? starts : std::min(starts, cells * stride_per_cell);
+        const auto rows = std::size_t(starts) + std::size_t(tones - 1) * stride;
+        const auto cache_rows = std::min(2u * count + 16u, prefetch_row_limit);
+        plan.reserve(cache_rows);
+        const auto retained_end = projection_start
+            ? *projection_start + (tile.complex.size() / projection_bins +
+                  std::size_t(cells - 1) * stride_per_cell) * aperture_step
+            : start;
+        // In a rolling grid, jump straight to the next unretained tail.
+        // Hopping and other shaped groups enumerate their actual row starts.
+        const std::size_t first_row = projection_start && starts > stride && retained_end > future
+            ? std::min<std::uint64_t>((retained_end - future) / aperture_step, rows) : 0;
+        const auto last_row = std::min(rows, first_row + prefetch_row_limit * 4);
+        for (auto row = first_row; row < last_row && plan.size() < cache_rows; ++row) {
+            const auto raw_start = future + (starts <= stride ? row % stride : row) * aperture_step;
+            const auto tone_offset = starts <= stride ? profile.tone_offset(unsigned(row / stride)) : 0;
+            for (unsigned cell = 0; cell < cells && plan.size() < cache_rows; ++cell) {
+                const auto coordinate = raw_start + tone_offset + std::uint64_t(cell) * cell_samples;
+                if (coordinate < origin || coordinate > received - cell_samples || prefetched_spectra.contains(coordinate))
+                    continue;
+                if (projection_start && coordinate >= *projection_start && coordinate < retained_end &&
+                    (coordinate - *projection_start) % aperture_step == 0)
+                    continue;
+                if (std::ranges::find(plan, coordinate) == plan.end()) plan.push_back(coordinate);
+            }
+        }
+        return plan;
+    }
+
+    void commit_prefetch(std::uint64_t coordinate, std::span<const Sample, projection_bins> spectrum,
+                         bool host_reference = true) {
+        if (prefetched_spectra.contains(coordinate)) return;
+        if (prefetched_spectra.size() == prefetch_row_limit) {
+            auto replace = std::ranges::find_if(prefetched_spectra, [](const auto& entry) {
+                return entry.second.consumed;
+            });
+            if (replace == prefetched_spectra.end()) {
+                replace = std::max_element(prefetched_spectra.begin(), prefetched_spectra.end(),
+                    [](const auto& a, const auto& b) { return a.first < b.first; });
+                if (replace->first <= coordinate) return;
+                ++stats.projection_prefetch_unused;
+            }
+            prefetched_spectra.erase(replace);
+        }
+        auto& saved = prefetched_spectra[coordinate];
+        saved.host_reference = host_reference;
+        for (unsigned slot = 0; slot < prefetch_row_limit; ++slot) {
+            const bool occupied = std::any_of(prefetched_spectra.begin(), prefetched_spectra.end(),
+                [&](const auto& entry) { return entry.first != coordinate && entry.second.slot == slot; });
+            if (!occupied) {
+                saved.slot = static_cast<std::uint8_t>(slot);
+                break;
+            }
+        }
+        saved.bins.assign(spectrum.begin(), spectrum.end());
+        stats.projection_prefetch_peak_bytes = std::max(stats.projection_prefetch_peak_bytes,
+            prefetched_spectra.size() * projection_bins * sizeof(Sample));
     }
 
     void coherent_with_prefetch(std::size_t current_jobs, std::stop_token stop,
                                 const std::function<void(std::size_t)>& cpu,
-                                const std::function<void()>& gpu) {
+                                const std::function<void()>& gpu, unsigned device_lanes) {
         if (current_jobs) {
             // The CPU already has required work. Increasing the tail of its
             // assignment here could defer the oldest public result.
-            energy_search.parallel_during(current_jobs, stop, cpu, gpu);
+            energy_search.parallel_during(current_jobs, stop, cpu, gpu, device_lanes);
             return;
         }
-        const auto row_count = tile.complex.size() / projection_bins;
-        const auto first = projection_start.value_or(0) + row_count * aperture_step;
-        const auto slots = row_count - std::size_t(tones - 1) * tile.stride;
-        const unsigned ready = prefetch_ready(first, unsigned(slots));
-        if (!ready) {
-            energy_search.parallel_during(current_jobs, stop, cpu, gpu);
+        const auto coordinates = plan_prefetch(projected_group_start, projected_group_count, tile_affine);
+        if (coordinates.empty()) {
+            energy_search.parallel_during(current_jobs, stop, cpu, gpu, device_lanes);
             return;
         }
 
-        retire_prefetch();
-        prefetched_spectra.resize(std::size_t(ready) * projection_bins);
-        stats.projection_prefetch_peak_bytes = std::max(stats.projection_prefetch_peak_bytes,
-            prefetched_spectra.capacity() * sizeof(Sample));
         const auto queued = Clock::now();
         Clock::time_point started, completed;
         std::once_flag first_job;
         std::atomic<unsigned> finished{};
-        energy_search.parallel_during(ready, stop, [&](std::size_t row) {
+        std::vector<Sample> generated(coordinates.size() * projection_bins);
+        energy_search.parallel_during(coordinates.size(), stop, [&](std::size_t row) {
             std::call_once(first_job, [&] { started = Clock::now(); });
-            project_cell_raw(first + row * aperture_step, 0,
-                std::span<Sample, projection_bins>(prefetched_spectra.data() + row * projection_bins,
-                                                   projection_bins), stop);
-            if (finished.fetch_add(1, std::memory_order_relaxed) + 1 == ready)
+            auto raw = std::span<Sample, projection_bins>(generated.data() + row * projection_bins,
+                                                          projection_bins);
+            project_cell_raw(coordinates[row], 0, raw, stop);
+            if (finished.fetch_add(1, std::memory_order_relaxed) + 1 == coordinates.size())
                 completed = Clock::now();
-        }, gpu);
-        prefetched_first = first;
-        prefetched_rows = ready;
+        }, gpu, device_lanes);
+        for (std::size_t row = 0; row < coordinates.size(); ++row)
+            commit_prefetch(coordinates[row], std::span<const Sample, projection_bins>(
+                generated.data() + row * projection_bins, projection_bins));
         const auto elapsed = std::chrono::duration<double>(completed - started).count();
         stats.projection_queue_wait_seconds += std::chrono::duration<double>(started - queued).count();
         stats.projection_prefetch.last_seconds = elapsed;
         stats.projection_prefetch.total_seconds += elapsed;
-        stats.projection_prefetch.units += ready;
+        stats.projection_prefetch.units += coordinates.size();
         ++stats.projection_prefetch.assignments;
         ++stats.host_projection_assignments;
+    }
+
+    bool score_with_device_prefetch(std::size_t jobs, std::stop_token stop,
+                                    const std::function<void(std::size_t)>& cpu,
+                                    double host_score_seconds) {
+#ifdef DATAPUMP_MATRIX_VULKAN
+        if (search.compute != Compute::automatic || !projection_device_usable || !routing_pressure() ||
+            coherent_cpu_time < .35 || host_score_seconds < .004)
+            return false;
+        const auto coordinates = plan_prefetch(projected_group_start, projected_group_count, tile_affine);
+        if (coordinates.size() < 8) return false;
+        // Use the measured time this score can hide and the host projection
+        // work saved when these apertures are consumed. Cold setup is
+        // charged once, and the warm assignment is measured separately.
+        const auto expected_host_saved = stats.projection.units
+            ? stats.projection.total_seconds * coordinates.size() / stats.projection.units : 0.;
+        if (accelerator_prefetch_measured && accelerator_prefetch_penalty > expected_host_saved &&
+            ++accelerator_prefetch_skips < 32)
+            return false;
+        accelerator_prefetch_skips = 0;
+
+        const bool warm = bool(projection_device);
+        const auto started = Clock::now();
+        auto device_start = started;
+        bool complete = false;
+        std::string device, error;
+        std::vector<Sample> generated(coordinates.size() * projection_bins);
+        energy_search.parallel_during(jobs, stop, cpu, [&] {
+            if (!projection_device && !projection_device_attempted) {
+                projection_device_attempted = true;
+                projection_device = detail::make_projection_device(error);
+            }
+            if (!projection_device) return;
+            device_start = Clock::now();
+            for (std::size_t row = 0; row < coordinates.size(); ++row)
+                prepare_cell(coordinates[row], 0, std::span<Sample, projection_bins>(
+                    generated.data() + row * projection_bins, projection_bins), {});
+            complete = projection_device->project(generated, device, error);
+        });
+        if (!complete) {
+            projection_device_usable = false;
+            stats.projection_status = "Lookahead FFT unavailable: " + error;
+            return true; // The required CPU score already completed.
+        }
+        const auto elapsed = seconds(started);
+        if (warm) {
+            accelerator_prefetch_measured = true;
+            accelerator_prefetch_penalty = std::max(0., elapsed - host_score_seconds);
+        }
+        for (std::size_t row = 0; row < coordinates.size(); ++row)
+            commit_prefetch(coordinates[row], std::span<const Sample, projection_bins>(
+                generated.data() + row * projection_bins, projection_bins), false);
+        record(stats.projection_prefetch, device_start, coordinates.size());
+        record(stats.projection_prefetch_gpu, device_start, coordinates.size());
+        if (const auto uuid = projection_device->device_uuid()) {
+            auto found = std::ranges::find(stats.adapters, *uuid, &AdapterWork::uuid);
+            if (found == stats.adapters.end()) {
+                stats.adapters.push_back({.uuid = *uuid, .name = std::move(device),
+                                          .energy = {}, .coherent = {}, .projection = {}});
+                found = stats.adapters.end() - 1;
+            }
+            record(found->projection, device_start, coordinates.size());
+        }
+        return true;
+#else
+        (void)jobs;
+        (void)stop;
+        (void)cpu;
+        (void)host_score_seconds;
+        return false;
+#endif
     }
 
     // A rectangular cell gives unbiased energies at the native (even) bin
@@ -414,17 +552,8 @@ struct Receiver::Impl {
                                     (start - *projection_start) / aperture_step : old_rows;
         const auto reused = overlap_offset < old_rows ?
             std::min(row_count, old_rows - static_cast<std::size_t>(overlap_offset)) : 0;
-        unsigned prefetched_prefix = 0;
-        const auto new_first = start + reused * aperture_step;
-        if (continuous_grid && cells == 1 && prefetched_rows && new_first >= prefetched_first &&
-            (new_first - prefetched_first) % aperture_step == 0) {
-            const auto offset = (new_first - prefetched_first) / aperture_step;
-            if (offset < prefetched_rows) {
-                prefetched_prefix = unsigned(std::min<std::uint64_t>(row_count - reused, prefetched_rows - offset));
-                for (unsigned i = 0; i < prefetched_prefix; ++i) prefetched_consumed.set(offset + i);
-                stats.projection_prefetch_hits += prefetched_prefix;
-            }
-        }
+        bounded_matrix = bounded_matrix_ready = false;
+        std::array<std::atomic_bool, prefetch_row_limit> prefetched_used{};
         const auto retain_rows = [&](auto& values) {
             if (reused && overlap_offset) {
                 const auto first = values.begin() + overlap_offset * projection_bins;
@@ -540,21 +669,25 @@ struct Receiver::Impl {
                 }
             }
         };
-        const auto process_cpu_row = [&](std::size_t row) {
+        const auto project_or_cached = [&](std::size_t row, unsigned cell, std::span<Sample, projection_bins> scratch) {
             const auto [first, tone_offset] = row_location(row);
+            const auto coordinate = first + tone_offset + std::uint64_t(cell) * cell_samples;
+            auto saved = affine == Affine{} ? prefetched_spectra.find(coordinate) : prefetched_spectra.end();
+            if (saved != prefetched_spectra.end() && (!require_exact || saved->second.host_reference)) {
+                std::copy(saved->second.bins.begin(), saved->second.bins.end(), scratch.begin());
+                prefetched_used[saved->second.slot].store(true, std::memory_order_relaxed);
+                normalize(scratch, profile);
+            } else {
+                project_cell(first, tone_offset + std::size_t(cell) * cell_samples, scratch, stop, affine,
+                             cached_clock_cell(row, cell));
+            }
+        };
+        const auto process_cpu_row = [&](std::size_t row) {
             auto complex = std::span(tile.complex).subspan(row * projection_bins, projection_bins);
             auto power = std::span(tile.energy).subspan(row * projection_bins, projection_bins);
             std::array<Sample, projection_bins> scratch{};
             for (unsigned cell = 0; cell < cells; ++cell) {
-                if (row < reused + prefetched_prefix) {
-                    const auto saved_row = (start + row * aperture_step - prefetched_first) / aperture_step;
-                    std::copy_n(prefetched_spectra.data() + saved_row * projection_bins,
-                                projection_bins, scratch.data());
-                    normalize(scratch, profile);
-                } else {
-                    project_cell(first, tone_offset + std::size_t(cell) * cell_samples, scratch, stop, affine,
-                                 cached_clock_cell(row, cell));
-                }
+                project_or_cached(row, cell, scratch);
                 accumulate(cell, scratch, complex, power);
             }
             finish_row(row);
@@ -614,7 +747,6 @@ struct Receiver::Impl {
                     unsigned ring_start = 0;
                     std::size_t saved = 0;
                     for (auto row = begin; row < end && !stop.stop_requested(); row += steps_per_cell) {
-                        const auto [first, tone_offset] = row_location(row);
                         auto complex = std::span(tile.complex).subspan(row * projection_bins, projection_bins);
                         auto power = std::span(tile.energy).subspan(row * projection_bins, projection_bins);
                         for (unsigned cell = 0; cell < cells; ++cell) {
@@ -622,7 +754,7 @@ struct Receiver::Impl {
                             auto spectrum = std::span<Sample, projection_bins>(
                                 ring.data() + std::size_t(index) * projection_bins, projection_bins);
                             if (row == begin || cell + 1 == cells)
-                                project_cell(first, tone_offset + std::size_t(cell) * cell_samples, spectrum, stop, {});
+                                project_or_cached(row, cell, spectrum);
                             else
                                 ++saved;
                             accumulate(cell, spectrum, complex, power);
@@ -681,7 +813,7 @@ struct Receiver::Impl {
         constexpr std::size_t host_budget = 8u * 1024u * 1024u;
         constexpr std::size_t aperture_bytes = projection_bins * sizeof(Sample);
         constexpr std::size_t max_apertures = host_budget / aperture_bytes;
-        const auto remaining = row_count - reused - prefetched_prefix;
+        const auto remaining = row_count - reused;
         [[maybe_unused]] const bool device_geometry = remaining && cells <= max_apertures &&
                                                         search.compute != Compute::cpu;
         const bool vulkan_available =
@@ -704,10 +836,12 @@ struct Receiver::Impl {
 #endif
         const std::size_t cost_flags = std::size_t(profile.hopping) | (std::size_t(search.spread) << 1) |
             (std::size_t(search.keep_detector) << 2) | (std::size_t(search.fine_phase_search) << 3) |
-            (std::size_t(affine.clock_ppm != 0) << 4) | (std::size_t(affine.drift != 0) << 5) |
-            (std::size_t(prefetched_prefix) << 6);
+            (std::size_t(affine.clock_ppm != 0) << 4) | (std::size_t(affine.drift != 0) << 5);
         const detail::StrategyCosts::Shape shape{cells, stride, row_count - reused, cost_flags};
 
+        const bool bounded_geometry = cells == 1 && !search.helper_assistance && !search.fine_phase_search &&
+            !search.diffuse_covariance_hz && !search.clock_trial_ppm && !search.drift_trial_hz_per_second &&
+            (!search.spread || search.spread_bins == 1);
         auto strategy = detail::Strategy::cpu;
         auto split_accelerator = detail::Strategy::cpu;
         [[maybe_unused]] double split_device_share = 0.;
@@ -722,6 +856,11 @@ struct Receiver::Impl {
             case StageCompute::cuda_fft:
                 if (!cuda_fft_available) throw Error("Matrix CUDA FFT projection is unavailable.");
                 strategy = detail::Strategy::cuda_fft;
+                break;
+            case StageCompute::bounded_matrix_dft:
+                if (!matrix_available || !bounded_geometry)
+                    throw Error("Bounded Matrix DFT requires native CUDA and one-cell coarse search without affine or Helper trials.");
+                strategy = detail::Strategy::matrix_bounded;
                 break;
             case StageCompute::matrix_dft:
                 if (!matrix_available) throw Error("Matrix CUDA matrix DFT projection is unavailable.");
@@ -745,10 +884,16 @@ struct Receiver::Impl {
             constexpr std::size_t split_minimum_apertures = 256;
             const bool allow_split = workers > 1 && remaining >= split_minimum_apertures &&
                                      apertures <= max_apertures;
-            // The conditioned matrix path needs its own detection and
-            // throughput qualification before joining automatic comparisons.
+            // Do not replace a reusable exact projection grid with a new
+            // bounded trial. Non-overlapping ready groups can compare it
+            // against the FFT routes on this processor.
+            const bool bounded_candidate = matrix_available && bounded_geometry && cuda_warm &&
+#ifdef DATAPUMP_MATRIX_CUDA_PROJECTION
+                                           bounded_device_usable &&
+#endif
+                                           !reused && apertures >= 128;
             const auto choice = projection_costs.choose_projection(shape, vulkan_candidate,
-                sliding_available, cuda_candidate, routing_pressure(), allow_split);
+                sliding_available, cuda_candidate, routing_pressure(), allow_split, bounded_candidate);
             strategy = choice.strategy;
             split_accelerator = choice.accelerator;
             split_device_share = choice.device_share;
@@ -758,12 +903,15 @@ struct Receiver::Impl {
         // of retained matrix rows so the admission check replaces the entire
         // projection with the reference when any of them can affect it.
         projected_matrix = projected_matrix && reused;
+        bounded_matrix = strategy == detail::Strategy::matrix_bounded;
+        bounded_matrix_ready = bounded_matrix && !reused;
+        bounded_matrix_shape = shape;
         std::string failure;
 #if defined(DATAPUMP_MATRIX_VULKAN) || defined(DATAPUMP_MATRIX_CUDA_PROJECTION)
         const bool mixed = strategy == detail::Strategy::mixed;
         const auto accelerator_strategy = mixed ? split_accelerator : strategy;
         const bool gpu = mixed || strategy == detail::Strategy::vulkan || strategy == detail::Strategy::cuda_fft ||
-                         strategy == detail::Strategy::matrix_dft;
+                         strategy == detail::Strategy::matrix_dft || bounded_matrix;
         if (gpu) {
             const auto started_gpu = Clock::now();
             try {
@@ -776,11 +924,7 @@ struct Receiver::Impl {
                                                                      projection_device_error);
                 }
 #endif
-                if (prefetched_prefix) {
-                    process_cpu(reused, reused + prefetched_prefix);
-                    ++stats.host_projection_assignments;
-                }
-                const bool matrix = accelerator_strategy == detail::Strategy::matrix_dft;
+                const bool matrix = accelerator_strategy == detail::Strategy::matrix_dft || bounded_matrix;
                 bool matrix_approximated = false;
                 const auto rows_per_chunk = max_apertures / cells;
                 const auto process_accelerator_rows = [&](std::size_t first_row, std::size_t active_rows,
@@ -816,8 +960,9 @@ struct Receiver::Impl {
                         const auto first_bin_needed = 2 * (first_bin + int(first_position)) - guard;
                         const auto needed_bins = unsigned(2 * (positions - 1) + 2 * guard + 1);
                         detail::CudaProjectionReceipt work;
-                        if (!cuda_projection.project(apertures, matrix ? detail::CudaProjectionKind::matrix :
-                            detail::CudaProjectionKind::fft, first_bin_needed, needed_bins, work, failure,
+                        const auto kind = bounded_matrix ? detail::CudaProjectionKind::bounded_matrix :
+                            matrix ? detail::CudaProjectionKind::matrix : detail::CudaProjectionKind::fft;
+                        if (!cuda_projection.project(apertures, kind, first_bin_needed, needed_bins, work, failure,
                             {fft_bin(profile.position_begin()), unsigned(profile.position_count()), tones * cells}))
                             throw Error(failure.empty() ? "Matrix CUDA projection failed." : failure);
                         cuda_projection_warm = true;
@@ -828,6 +973,8 @@ struct Receiver::Impl {
                         stats.projection_command_seconds += work.command_seconds;
                         stats.projection_readback_seconds += work.readback_seconds;
                         stats.projection_matrix_fft_fallbacks += work.matrix_fft_fallbacks;
+                        if (bounded_matrix)
+                            bounded_matrix_ready &= work.bounded_matrix_eligible && work.matrix_fft_fallbacks == 0;
                         complete_spectrum = !matrix || work.matrix_fft_fallbacks == active_rows * cells;
                         matrix_approximated |= !complete_spectrum;
 #endif
@@ -852,7 +999,7 @@ struct Receiver::Impl {
                     else for (std::size_t offset = 0; offset < active_rows; ++offset) finish(offset);
                 };
 
-                const auto first_new_row = reused + prefetched_prefix;
+                const auto first_new_row = reused;
                 if (mixed) {
                     const auto cpu_rows = std::clamp<std::size_t>(
                         std::size_t(std::llround(remaining * (1. - split_device_share))), 1, remaining - 128);
@@ -896,6 +1043,9 @@ struct Receiver::Impl {
                 if (accelerator_strategy == detail::Strategy::cuda_fft) {
                     work = &stats.projection_cuda_fft;
                     stats.projection_route = mixed ? "CPU + CUDA FFT" : "CUDA FFT";
+                } else if (bounded_matrix) {
+                    work = &stats.projection_bounded_matrix;
+                    stats.projection_route = "CUDA bounded INT8 matrix DFT";
                 } else if (matrix) {
                     work = &stats.projection_matrix_dft;
                     stats.projection_route = "CUDA compensated matrix DFT";
@@ -909,7 +1059,9 @@ struct Receiver::Impl {
 #endif
 #ifdef DATAPUMP_MATRIX_CUDA_PROJECTION
                 if (accelerator_strategy == detail::Strategy::cuda_fft) cuda_fft_usable = false;
+                if (bounded_matrix) bounded_device_usable = false;
 #endif
+                bounded_matrix = bounded_matrix_ready = false;
                 stats.projection_status = "Accelerator projection unavailable; CPU fallback: " + failure;
                 strategy = detail::Strategy::cpu;
             }
@@ -927,15 +1079,25 @@ struct Receiver::Impl {
             if (row_count > reused) ++stats.host_projection_assignments;
             if (requested == StageCompute::automatic && affine == Affine{} && remaining)
                 cpu_projection_seconds += seconds(started_cpu);
-            stats.projection_route = prefetched_prefix ? "CPU FFT prefetched" : "CPU FFT";
+            stats.projection_route = "CPU FFT";
             stats.projection_device.clear();
             if (failure.empty()) stats.projection_status = "CPU projection active";
         }
+        // Worker threads only record coordinates in their own row slots. Mark
+        // shared cache entries after all projection work has joined.
+        for (auto& [_, saved] : prefetched_spectra) {
+            if (prefetched_used[saved.slot].exchange(false, std::memory_order_relaxed)) {
+                saved.consumed = true;
+                ++stats.projection_prefetch_hits;
+            }
+        }
         if (strategy == detail::Strategy::mixed)
             projection_costs.record_projection_split(shape, split_accelerator, seconds(started_strategy));
-        else if (strategy != detail::Strategy::matrix_dft)
+        else if (strategy != detail::Strategy::matrix_dft && !bounded_matrix)
             projection_costs.record(shape, strategy, seconds(started_strategy));
-        if (continuous_grid) projection_start = start;
+        if (continuous_grid && !bounded_matrix) projection_start = start;
+        projected_group_start = start;
+        projected_group_count = start_count;
         record(stats.projection, started_projection, (row_count - reused) * cells);
     }
 
@@ -1008,16 +1170,21 @@ struct Receiver::Impl {
         record(stats.coherent, started, results.size() * words);
     }
 
+    detail::CoherentMaximum score_host_coherent(const Hypothesis& hypothesis, unsigned tones_per_hop) const {
+        return detail::score_coherent(tile.complex, hypothesis,
+            schedules[hypothesis.first_tone / tones].tones, profile.tone_samples(), {0, 0, tones_per_hop},
+            {}, {}, nullptr, bounded_matrix_ready ? bounded_matrix_norm : 0.f);
+    }
+
     void score_coarse_coherent(std::span<const Hypothesis> hypotheses,
                                std::span<detail::CoherentMaximum> results,
                                unsigned tones_per_hop, std::stop_token stop,
                                std::size_t independent_jobs = 0,
-                               const std::function<void(std::size_t)>& independent_score = {}) {
+                               const std::function<void(std::size_t)>& independent_score = {},
+                               bool prefer_device = false) {
         const auto started = Clock::now();
         const auto cpu_result = [&](std::size_t index) {
-            const auto& hypothesis = hypotheses[index];
-            return detail::score_coherent(tile.complex, hypothesis,
-                schedules[hypothesis.first_tone / tones].tones, profile.tone_samples(), {0, 0, tones_per_hop});
+            return score_host_coherent(hypotheses[index], tones_per_hop);
         };
         const auto cpu_all = [&] {
             energy_search.parallel(hypotheses.size(), stop,
@@ -1033,7 +1200,8 @@ struct Receiver::Impl {
         if (eligible && automatic && coherent_device_usable && coherent_cpu_time >= .15)
             energy_search.request_accelerator();
         const bool ready = automatic && eligible && coherent_device_usable && energy_search.coherent_ready();
-        const auto route = forced || independent_jobs ? detail::StrategyCosts::Selection{detail::Strategy::vulkan, false} :
+        const auto route = forced || independent_jobs || prefer_device ?
+            detail::StrategyCosts::Selection{detail::Strategy::vulkan, false} :
             coarse_coherent_costs.choose(shape, ready, false, routing_pressure(), false,
                                          workers > 1 && hypotheses.size() >= 32);
         stats.coherent_route = "CPU direct";
@@ -1045,14 +1213,16 @@ struct Receiver::Impl {
             bool success = false;
             std::string error;
             const auto cpu_count = hypotheses.size() - device_count;
+            const auto gpu_lanes = energy_search.device_lanes(true);
             coherent_with_prefetch(cpu_count + independent_jobs, stop, [&](std::size_t i) {
                 if (i < cpu_count) results[device_count + i] = cpu_result(device_count + i);
                 else independent_score(i - cpu_count);
             }, [&] {
                 success = energy_search.score_coherent({tile.complex, maps, phase_map,
-                    hypotheses.first(device_count), tones, profile.cells_per_tone, map_bank},
-                    results.first(device_count), stats, stop, error);
-            });
+                    hypotheses.first(device_count), tones, profile.cells_per_tone, map_bank,
+                    bounded_matrix_ready ? bounded_matrix_norm : 0.f},
+                    results.first(device_count), stats, stop, error, gpu_lanes, routing_pressure());
+            }, gpu_lanes);
             if (device_count < hypotheses.size()) ++stats.host_coherent_assignments;
             if (success) {
                 finish_device_coherent(shape, route, results, device_count, cpu_result, cpu_all, started, stop,
@@ -1064,17 +1234,36 @@ struct Receiver::Impl {
             stats.coherent_status = error;
         }
         const auto cpu_started = Clock::now();
-        cpu_all();
+        const bool overlapped = score_with_device_prefetch(hypotheses.size(), stop, [&](std::size_t i) {
+            results[i] = cpu_result(i);
+        }, coarse_coherent_costs.measured_seconds(shape, detail::Strategy::cpu));
+        if (overlapped) ++stats.host_coherent_assignments;
+        else cpu_all();
         const auto cpu_seconds = seconds(cpu_started);
         coherent_cpu_time += cpu_seconds;
-        coarse_coherent_costs.record(shape, detail::Strategy::cpu, cpu_seconds);
+        if (!overlapped) coarse_coherent_costs.record(shape, detail::Strategy::cpu, cpu_seconds);
         record(stats.coherent, started, hypotheses.size() * words);
     }
 
     SearchPeaks score_tile(std::uint64_t start, unsigned count, std::stop_token stop, Affine affine,
                            bool require_exact_projection = false) {
+        const auto started_tile = Clock::now();
         project(start, count, stop, affine, require_exact_projection);
+        const auto projection_elapsed = seconds(started_tile);
         const bool matrix_projection = projected_matrix;
+        const bool certify = bounded_matrix;
+        const auto measured_shape = bounded_matrix_shape;
+        const auto score_exact = [&] {
+            const auto approximate_time = seconds(started_tile);
+            const auto before_projection = stats.projection.total_seconds;
+            ++stats.projection_matrix_confirmations;
+            const auto result = score_tile(start, count, stop, affine, true);
+            if (certify)
+                projection_costs.record(measured_shape, detail::Strategy::matrix_bounded,
+                    approximate_time + stats.projection.total_seconds - before_projection);
+            return result;
+        };
+        if (certify && !bounded_matrix_ready) return score_exact();
         std::vector<Hypothesis> hypotheses;
         const unsigned shifts = 1 + 2 * shift_count;
         hypotheses.reserve(std::size_t(count) * schedules.size() * shifts);
@@ -1091,12 +1280,26 @@ struct Receiver::Impl {
         const detail::ScoreBatch wide{tile.spread, maps, hypotheses, tones, phase_map, map_bank};
         Peak best;
         best.start = start;
+        double upper_energy = -std::numeric_limits<double>::infinity();
+        // Each energy word is the squared norm of the clipped tone vector.
+        // The three-bin branch likewise stacks square-root weighted tones,
+        // since its positive weights sum to one at every tone.
+        const double additions = (tones + 16) * (std::numeric_limits<float>::epsilon() / 2.);
+        const double energy_roundoff = additions / (1. - additions);
         const auto consume_energy = [&](std::span<const detail::Maximum> energies, bool spread) {
             for (std::size_t index = 0; index < hypotheses.size(); ++index) {
                 const auto& hypothesis = hypotheses[index];
                 const auto& result = energies[index];
                 const float scale = std::sqrt(float(profile.cells_per_tone) / float(tones));
                 const float support = (result.score - float(tones)) * scale * (spread ? spread_support_gain : 1.f);
+                if (certify) {
+                    const double root = std::sqrt(std::max(0., double(result.score)) / (1. - energy_roundoff));
+                    const double amplitude_upper = root + bounded_matrix_norm;
+                    const double power_upper = amplitude_upper * amplitude_upper * (1. + energy_roundoff);
+                    const double upper_support = (power_upper - tones) * scale *
+                        (spread ? spread_support_gain : 1.f);
+                    upper_energy = std::max(upper_energy, upper_support * energy_reference / energy_support_cutoff);
+                }
                 const float relative = result.deviation > 0 ? (result.score - result.mean) / result.deviation : 0;
                 // Strong unrelated signals can raise scores over an entire
                 // hypothesis through leakage. Require keyed contrast as well
@@ -1108,15 +1311,32 @@ struct Receiver::Impl {
             }
         };
         const detail::StrategyCosts::Shape score_shape{families, tones, profile.cells_per_tone, tile.stride};
-        const detail::StrategyCosts::Shape overlap_shape{families, tones, tile.stride, std::size_t(search.spread)};
-        const bool overlap_available = workers > 1 && families >= 32 && !tones_per_hop &&
-            search.compute == Compute::automatic && search.coherent_compute == StageCompute::automatic &&
-            coherent_device_usable && energy_search.coherent_ready() &&
+        const detail::StrategyCosts::Shape overlap_shape{families, tones, tile.stride,
+            2u * profile.cells_per_tone + search.spread};
+        const bool overlap_allowed = workers > 1 && families >= 32 && search.compute == Compute::automatic &&
+            search.coherent_compute != StageCompute::accelerator;
+        if (overlap_allowed && coherent_cpu_time >= .15) energy_search.request_accelerator();
+        const bool serial_calibrated = overlap_allowed && energy_search.coherent_ready() &&
+            energy_search.energy_comparison_ready(narrow);
+        const bool device_coherent = serial_calibrated && !tones_per_hop &&
+            search.coherent_compute == StageCompute::automatic && coherent_device_usable &&
             coarse_coherent_costs.measured(score_shape, detail::Strategy::vulkan);
+        const bool pressure = routing_pressure();
+        const auto scoring_route = scoring_overlap_costs.choose_scoring(overlap_shape, device_coherent,
+            serial_calibrated, pressure);
         const auto scoring_started = Clock::now();
-        const bool overlap = scoring_overlap_costs.choose(overlap_shape, overlap_available, false,
-            routing_pressure()).strategy == detail::Strategy::vulkan;
-        if (overlap) {
+        const auto narrow_results = std::span(results).first(families);
+        const auto wide_results = std::span(results).subspan(families);
+        const auto score_device_energy = [&](unsigned lanes, bool& narrow_done, bool& wide_done) {
+            narrow_done = energy_search.score_energy_device(narrow, narrow_results, stats, stop, lanes, pressure);
+            if (narrow_done && search.spread)
+                wide_done = energy_search.score_energy_device(wide, wide_results, stats, stop, lanes, pressure);
+        };
+        const auto score_unfinished_energy = [&](bool narrow_done, bool wide_done) {
+            if (!narrow_done) energy_search.score(narrow, narrow_results, stats, stop, pressure);
+            if (!wide_done) energy_search.score(wide, wide_results, stats, stop, pressure);
+        };
+        if (scoring_route == detail::Strategy::vulkan) {
             Clock::time_point energy_started, energy_completed;
             std::once_flag first_energy_job;
             std::atomic<std::size_t> finished{};
@@ -1137,16 +1357,47 @@ struct Receiver::Impl {
                 stats.route = "CPU energy + Vulkan coherent";
                 record(stats.scoring_overlap, scoring_started, energy_jobs + families * words);
             }
+        } else if (scoring_route == detail::Strategy::scoring_device_energy) {
+            Clock::time_point coherent_started, coherent_completed;
+            std::once_flag first_coherent_job;
+            std::atomic<std::size_t> finished{};
+            const auto gpu_lanes = energy_search.device_lanes(true);
+            bool narrow_done = false, wide_done = !search.spread;
+            energy_search.parallel_during(families, stop, [&](std::size_t i) {
+                std::call_once(first_coherent_job, [&] { coherent_started = Clock::now(); });
+                coherent[i] = score_host_coherent(hypotheses[i], tones_per_hop);
+                if (finished.fetch_add(1, std::memory_order_relaxed) + 1 == families)
+                    coherent_completed = Clock::now();
+            }, [&] {
+                score_device_energy(gpu_lanes, narrow_done, wide_done);
+            }, gpu_lanes);
+            const double elapsed = std::chrono::duration<double>(coherent_completed - coherent_started).count();
+            ++stats.host_coherent_assignments;
+            ++stats.coherent.assignments;
+            stats.coherent.units += families * words;
+            stats.coherent.last_seconds = elapsed;
+            stats.coherent.total_seconds += elapsed;
+            stats.coherent_route = "CPU direct";
+            score_unfinished_energy(narrow_done, wide_done);
+            if (narrow_done && wide_done) {
+                stats.route = "Vulkan energy + CPU coherent";
+                record(stats.scoring_overlap, scoring_started, energy_jobs + families * words);
+            }
+        } else if (scoring_route == detail::Strategy::scoring_device_serial) {
+            bool narrow_done = false, wide_done = !search.spread;
+            score_device_energy(energy_search.device_lanes(false), narrow_done, wide_done);
+            score_unfinished_energy(narrow_done, wide_done);
+            const auto vulkan_before = stats.coherent_vulkan.assignments;
+            score_coarse_coherent(hypotheses, coherent, tones_per_hop, stop, 0, {}, true);
+            if (narrow_done && wide_done && stats.coherent_vulkan.assignments > vulkan_before)
+                stats.route = "Vulkan energy + Vulkan coherent";
         } else {
-            energy_search.score(narrow, std::span(results).first(families), stats, stop, routing_pressure());
-            if (search.spread)
-                energy_search.score(wide, std::span(results).subspan(families), stats, stop, routing_pressure());
+            score_unfinished_energy(false, !search.spread);
             score_coarse_coherent(hypotheses, coherent, tones_per_hop, stop);
         }
-        consume_energy(std::span(results).first(families), false);
-        if (search.spread) consume_energy(std::span(results).subspan(families), true);
-        scoring_overlap_costs.record(overlap_shape, overlap ? detail::Strategy::vulkan : detail::Strategy::cpu,
-                                     seconds(scoring_started));
+        scoring_overlap_costs.record(overlap_shape, scoring_route, seconds(scoring_started));
+        consume_energy(narrow_results, false);
+        if (search.spread) consume_energy(wide_results, true);
         Peak independent;
         Peak statistical;
         for (std::size_t index = 0; index < hypotheses.size(); ++index) {
@@ -1401,11 +1652,23 @@ struct Receiver::Impl {
         // Low-precision projection does not decide close or positive physical
         // observations. Repeat all configured scoring families on exact CPU
         // projections so both DATA and quiet use their original admission rule.
+        if (certify) {
+            const bool coherent_quiet = std::ranges::all_of(coherent, [&](const auto& result) {
+                return result.matrix_support_upper < search.coherent_cutoff;
+            });
+            const bool stable_observation = independent.window &&
+                std::ranges::any_of(coherent, [](const auto& result) { return result.matrix_scored; });
+            if (!stable_observation || !coherent_quiet || !(upper_energy < search.energy_cutoff) ||
+                ratio(best) > 1.f || ratio(independent) > 1.f)
+                return score_exact();
+            ++stats.projection_bounded_quiet_tiles;
+            projection_costs.record(measured_shape, detail::Strategy::matrix_bounded, projection_elapsed);
+            return {best, independent, statistical};
+        }
         constexpr float matrix_confirmation_ratio = .90f;
         if (matrix_projection && std::max({ratio(best), ratio(independent), ratio(statistical)}) >=
                 matrix_confirmation_ratio) {
-            ++stats.projection_matrix_confirmations;
-            return score_tile(start, count, stop, affine, true);
+            return score_exact();
         }
         return {best, independent, statistical};
     }
@@ -1561,6 +1824,11 @@ struct Receiver::Impl {
         const auto remove = static_cast<std::size_t>(next - origin - retain);
         input.erase(input.begin(), input.begin() + remove);
         origin += remove;
+        std::erase_if(prefetched_spectra, [&](const auto& entry) {
+            if (entry.first >= origin) return false;
+            if (!entry.second.consumed) ++stats.projection_prefetch_unused;
+            return true;
+        });
     }
 
     void capture_tone_scope(Receipt& receipt, const Peak& peak, std::stop_token stop) {
@@ -1729,7 +1997,7 @@ struct Receiver::Impl {
             }
             stats.acquisition_observation.reset();
             if (admitted) {
-                retire_prefetch();
+                if (!fixed_timing) retire_prefetch();
                 receipt.decision = Decision::data;
                 receipt.payload = static_cast<std::uint16_t>(peak.word ^ schedule.word_mask);
                 aligned = open = true;
@@ -1742,6 +2010,7 @@ struct Receiver::Impl {
                 receipt.decision = Decision::complete;
                 open = false;
                 quiet = 0;
+                if (!fixed_timing) retire_prefetch();
                 // A fresh transmission may arrive out of phase with the old
                 // episode. Keep the next public ordinal and reacquire DATA.
                 if (!fixed_timing) aligned = false;

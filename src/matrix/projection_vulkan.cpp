@@ -4,6 +4,7 @@
 #include "triad_vulkan_core.hpp"
 
 #include <algorithm>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -28,10 +29,11 @@ struct ProjectionSession {
     std::unique_ptr<vk::FftPlan> plan;
     std::size_t maximum_charged_bytes = 0;
 
-    ProjectionSession()
+    explicit ProjectionSession(std::optional<unsigned> physical_index)
         : shared(std::make_shared<vk::Shared>(triad::VulkanReceiverOptions{
+              .device_index = physical_index.value_or(0),
               .workspace_bytes = workspace_bytes,
-              .coarse_precision = triad::VulkanCoarsePrecision::fp32}, true)),
+              .coarse_precision = triad::VulkanCoarsePrecision::fp32}, !physical_index)),
           context(shared, {}, triad::receiver_detail::StageFamily::varying),
           input(), temporary() {
         if (!context.try_admit(workspace_bytes))
@@ -68,12 +70,17 @@ struct ProjectionSession {
 } // namespace
 
 struct ProjectionDevice::Impl {
+    explicit Impl(std::optional<unsigned> physical_index) : session(physical_index) {}
     ProjectionSession session;
     std::mutex project_mutex;
 };
 
 ProjectionDevice::ProjectionDevice(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 ProjectionDevice::~ProjectionDevice() = default;
+
+std::optional<std::array<std::uint8_t, 16>> ProjectionDevice::device_uuid() const {
+    return impl_->session.shared->total.device_uuid;
+}
 
 bool ProjectionDevice::project(std::span<Sample> apertures, std::string& route_device, std::string& error) {
     route_device.clear();
@@ -99,15 +106,21 @@ bool ProjectionDevice::project(std::span<Sample> apertures, std::string& route_d
     }
 }
 
-std::shared_ptr<ProjectionDevice> make_projection_device(std::string& error) {
+std::shared_ptr<ProjectionDevice> make_projection_device(std::string& error,
+                                                         std::optional<unsigned> physical_index) {
     error.clear();
     static std::mutex mutex;
-    static std::weak_ptr<ProjectionDevice> reusable;
+    static std::map<std::optional<unsigned>, std::weak_ptr<ProjectionDevice>> reusable;
     std::lock_guard lock(mutex);
-    if (auto active = reusable.lock()) return active;
+    std::erase_if(reusable, [](const auto& entry) { return entry.second.expired(); });
+    if (const auto found = reusable.find(physical_index); found != reusable.end())
+        if (auto active = found->second.lock()) return active;
     try {
-        auto device = std::shared_ptr<ProjectionDevice>(new ProjectionDevice(std::make_unique<ProjectionDevice::Impl>()));
-        reusable = device;
+        auto device = std::shared_ptr<ProjectionDevice>(new ProjectionDevice(
+            std::make_unique<ProjectionDevice::Impl>(physical_index)));
+        // Keep only live entries. A high adapter count must not make this
+        // process-wide weak cache grow without bound.
+        if (reusable.size() < 16 || reusable.contains(physical_index)) reusable[physical_index] = device;
         return device;
     } catch (const std::exception& failure) {
         error = failure.what();
@@ -129,6 +142,8 @@ struct ProjectionDevice::Impl {};
 ProjectionDevice::ProjectionDevice(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 ProjectionDevice::~ProjectionDevice() = default;
 
+std::optional<std::array<std::uint8_t, 16>> ProjectionDevice::device_uuid() const { return {}; }
+
 bool ProjectionDevice::project(std::span<Sample> apertures, std::string& route_device, std::string& error) {
     (void)apertures;
     route_device.clear();
@@ -136,7 +151,7 @@ bool ProjectionDevice::project(std::span<Sample> apertures, std::string& route_d
     return false;
 }
 
-std::shared_ptr<ProjectionDevice> make_projection_device(std::string& error) {
+std::shared_ptr<ProjectionDevice> make_projection_device(std::string& error, std::optional<unsigned>) {
     error = "Matrix Vulkan projection is unavailable in this CPU-only build";
     return {};
 }

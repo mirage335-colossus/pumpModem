@@ -3,10 +3,14 @@
 #include "datapump/execution_resources.hpp"
 #include "datapump/matrix/modem.hpp"
 
+#include <array>
+#include <cstdint>
 #include <memory>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
+#include <vector>
 
 namespace datapump::matrix::detail {
 
@@ -49,6 +53,11 @@ struct CoherentMaximum {
     float score = 0;
     std::uint32_t word = 0;
     unsigned window = 0;
+    // Optional perturbation certificate. Infinity/false means the caller did
+    // not provide an amplitude-error bound. When requested, this is an
+    // outward-rounded upper bound on the support term over every rung.
+    float matrix_support_upper = std::numeric_limits<float>::infinity();
+    std::uint32_t matrix_scored = 0;
 };
 
 struct CoherentScoreBatch {
@@ -59,14 +68,25 @@ struct CoherentScoreBatch {
     unsigned tone_count;
     unsigned cells_per_tone;
     std::shared_ptr<const MapBankStamp> map_bank;
+    // Maximum normalized complex-amplitude perturbation for the matrix path.
+    // Zero leaves the optional score metadata disabled.
+    float matrix_error_norm = 0;
 };
 
 // Ascending slot order for each FP32 sum; use ascending word to break ties.
 Maximum score_cpu(const ScoreBatch&, const Hypothesis&);
 
 struct DeviceScore {
+    struct Assignment {
+        std::array<std::uint8_t, 16> uuid{};
+        std::string name;
+        std::optional<execution::PciAddress> pci;
+        std::size_t hypotheses{};
+        double seconds{};
+    };
     std::uint64_t row_bytes{}, map_bytes{}, result_bytes{};
     double upload_seconds{}, command_seconds{}, readback_seconds{}, refine_seconds{};
+    std::vector<Assignment> assignments;
 };
 
 class DeviceScorer {
@@ -78,12 +98,37 @@ public:
         error = "Matrix device scorer does not implement coherent batches";
         return false;
     }
+    virtual bool score_assigned(const ScoreBatch& batch, std::span<Maximum> out,
+                                DeviceScore& work, std::string& error, unsigned, bool) {
+        return score(batch, out, work, error);
+    }
+    virtual bool score_coherent_assigned(const CoherentScoreBatch& batch, std::span<CoherentMaximum> out,
+                                         DeviceScore& work, std::string& error, unsigned, bool) {
+        return score_coherent(batch, out, work, error);
+    }
+    virtual unsigned adapter_count() const noexcept { return 1; }
     virtual std::string name() const = 0;
     virtual std::optional<std::array<std::uint8_t, 16>> uuid() const { return {}; }
     virtual std::optional<execution::PciAddress> pci_address() const { return {}; }
 };
 
+struct MatrixVulkanAdapter {
+    // Raw VkPhysicalDevice enumeration index accepted by Matrix-only factories.
+    unsigned index = 0;
+    std::array<std::uint8_t, 16> uuid{};
+    std::string name;
+    std::optional<execution::PciAddress> pci;
+    bool integrated = false;
+    std::uint64_t local_bytes = 0;
+};
+
+// Lists physically compatible Matrix Vulkan devices in preferred order.
+// Stable nonzero UUIDs identify adapters; software Vulkan devices are omitted.
+std::vector<MatrixVulkanAdapter> matrix_vulkan_adapters(std::string& error);
+std::unique_ptr<DeviceScorer> make_adapter_scorer(std::string& error, unsigned limit);
+
 // An absent physical device or unavailable build yields a reason and no scorer.
-std::unique_ptr<DeviceScorer> make_device_scorer(std::string& error);
+std::unique_ptr<DeviceScorer> make_device_scorer(std::string& error,
+                                                std::optional<unsigned> physical_index = {});
 
 } // namespace datapump::matrix::detail

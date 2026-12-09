@@ -10,11 +10,12 @@
 #include <optional>
 #include <stop_token>
 #include <string>
+#include <vector>
 
 namespace datapump::matrix {
 
 enum class Compute { automatic, cpu, gpu };
-enum class StageCompute { automatic, cpu, accelerator, cuda_fft, matrix_dft };
+enum class StageCompute { automatic, cpu, accelerator, cuda_fft, matrix_dft, bounded_matrix_dft };
 enum class Decision { data, quiet, uncertain, complete };
 
 inline constexpr unsigned default_quiet_slots = 1;
@@ -59,6 +60,7 @@ struct Search {
     StageCompute coherent_compute = StageCompute::automatic;
     StageCompute tensor_compute = StageCompute::automatic;
     bool projection_lookahead = true;
+    unsigned vulkan_adapter_limit = 2;
     void validate() const;
 };
 
@@ -178,16 +180,23 @@ struct Work {
     double last_seconds = 0, total_seconds = 0;
 };
 
+struct AdapterWork {
+    std::array<std::uint8_t, 16> uuid{};
+    std::string name;
+    Work energy, coherent, projection;
+};
+
 struct Processing {
     Work schedule, projection, cpu, gpu, coherent, statistical, timing, helper;
     // Accelerator work overlaps these stage totals, rather than adding to them.
     Work projection_vulkan, coherent_vulkan, coherent_tensor;
-    Work projection_cuda_fft, projection_matrix_dft, projection_split, projection_split_cpu;
+    Work projection_cuda_fft, projection_matrix_dft, projection_bounded_matrix, projection_split, projection_split_cpu;
     std::uint64_t projection_matrix_confirmations = 0;
     std::uint64_t projection_matrix_fft_fallbacks = 0;
-    Work projection_prefetch;
+    std::uint64_t projection_bounded_quiet_tiles = 0;
+    Work projection_prefetch, projection_prefetch_gpu;
     Work projection_clock;
-    Work scoring_overlap; // Concurrent CPU energy and Vulkan coherent batches.
+    Work scoring_overlap; // Concurrent energy and coherent batches on different processors.
     std::uint64_t projection_clock_reused_cells = 0;
     std::uint64_t projection_shared_cells = 0;
     std::uint64_t projection_prefetch_hits = 0, projection_prefetch_unused = 0;
@@ -200,6 +209,7 @@ struct Processing {
     unsigned workers = 1;
     std::string route = "CPU";
     std::string device, device_status;
+    std::vector<AdapterWork> adapters;
     std::string projection_route, projection_device, projection_status;
     std::string coherent_route, coherent_status, tensor_route, tensor_device, tensor_status;
     std::uint64_t backlog_samples = 0, peak_backlog_samples = 0;
@@ -225,7 +235,8 @@ struct Processing {
     }
     std::uint64_t gpu_assignments() const {
         return gpu.assignments + projection_vulkan.assignments + coherent_vulkan.assignments +
-               coherent_tensor.assignments + projection_cuda_fft.assignments + projection_matrix_dft.assignments;
+               coherent_tensor.assignments + projection_cuda_fft.assignments + projection_matrix_dft.assignments +
+               projection_bounded_matrix.assignments + projection_prefetch_gpu.assignments;
     }
 };
 

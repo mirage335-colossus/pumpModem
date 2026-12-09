@@ -98,8 +98,10 @@ bool recovered(const Run& run) {
 void print(const Case& test, std::string_view route, const Run& run, bool parity) {
     std::cout << "case=" << test.name << " route=" << route
               << " matrix_apertures=" << run.processing.projection_matrix_dft.units
+              << " bounded_matrix_apertures=" << run.processing.projection_bounded_matrix.units
               << " fft_fallback_apertures=" << run.processing.projection_matrix_fft_fallbacks
               << " confirmations=" << run.processing.projection_matrix_confirmations
+              << " bounded_quiet_tiles=" << run.processing.projection_bounded_quiet_tiles
               << " coherent_max=";
     if (run.processing.coherent_maximum) std::cout << *run.processing.coherent_maximum;
     else std::cout << "na";
@@ -159,6 +161,61 @@ void selected_bin_parity() {
     }
 }
 
+void bounded_selected_bin_bound() {
+    constexpr unsigned bins = 2 * cell_samples;
+    constexpr unsigned rows = 4;
+    background_noise::Generator noise({.mode = background_noise::Mode::RelativeWatts,
+        .value = 1., .reference_mean_square = 1., .reference_watts = 1.});
+    std::vector<Sample> input(rows * bins);
+    for (unsigned row = 0; row < rows; ++row) {
+        const float scale = std::ldexp(1.f, int(row) * 5 - 8);
+        for (unsigned i = 0; i < cell_samples; ++i) {
+            const auto x = noise.gaussian_complex();
+            input[std::size_t(row) * bins + i] = Sample(float(x.real()) * scale, float(x.imag()) * scale);
+        }
+    }
+
+    using namespace datapump::matrix::detail;
+    CudaProjectionDevice device;
+    auto exact = input;
+    auto bounded = input;
+    CudaProjectionReceipt receipt;
+    std::string error;
+    if (!device.project(exact, CudaProjectionKind::fft, 0, 0, receipt, error))
+        throw std::runtime_error(error);
+    constexpr unsigned first_reference = 64;
+    constexpr unsigned reference_bins = 64;
+    constexpr unsigned exposure = 8;
+    const int start = -26;
+    constexpr unsigned band = 258;
+    const auto first = unsigned(start + int(bins)) % bins;
+    if (!device.project(bounded, CudaProjectionKind::bounded_matrix, start, band, receipt, error,
+        {first_reference, reference_bins, exposure})) throw std::runtime_error(error);
+    require(receipt.bounded_matrix_eligible && receipt.matrix_fft_fallbacks == 0,
+            "Well-scaled bounded projection was not certified without cuFFT fallback");
+    require(receipt.bounded_matrix_error_radius > 0., "Bounded projection omitted its certified error radius");
+    const double radius = receipt.bounded_matrix_error_radius;
+    for (unsigned row = 0; row < rows; ++row)
+        for (unsigned bin = 0; bin < bins; ++bin) {
+            const auto index = std::size_t(row) * bins + bin;
+            if ((bin + bins - first) % bins < band) {
+                require(double(std::abs(Sample(bounded[index] - exact[index]))) <=
+                            receipt.bounded_matrix_error_radius,
+                        "Bounded DFT bin exceeded its reported per-aperture complex error radius");
+            } else {
+                require(bounded[index] == Sample{}, "Bounded matrix output retained an excluded wrapped bin");
+            }
+        }
+
+    auto zero = std::vector<Sample>(bins);
+    if (!device.project(zero, CudaProjectionKind::bounded_matrix, start, band, receipt, error,
+        {first_reference, reference_bins, exposure})) throw std::runtime_error(error);
+    require(!receipt.bounded_matrix_eligible && receipt.matrix_fft_fallbacks > 0,
+            "Exact-zero aperture did not conservatively use the cuFFT fallback");
+    std::cout << "bounded_selected_bins error_radius=" << radius
+              << " zero_fallbacks=" << receipt.matrix_fft_fallbacks << '\n';
+}
+
 void held_word_parity() {
     Profile profile;
     profile.copies = 1;
@@ -201,6 +258,7 @@ void held_word_parity() {
 
 int main() try {
     selected_bin_parity();
+    bounded_selected_bin_bound();
     held_word_parity();
     Profile profile;
     profile.copies = 2;
@@ -256,14 +314,20 @@ int main() try {
         add_blocker(capture, signal.size(), test);
         const auto reference = receive(profile, key, search, capture, StageCompute::cpu);
         const auto matrix = receive(profile, key, search, capture, StageCompute::matrix_dft);
+        const auto bounded = receive(profile, key, search, capture, StageCompute::bounded_matrix_dft);
         const bool parity = same_receipts(reference.receipts, matrix.receipts);
+        const bool bounded_parity = same_receipts(reference.receipts, bounded.receipts);
         print(test, "cpu", reference, parity);
         print(test, "matrix-dft", matrix, parity);
+        print(test, "bounded-matrix-dft", bounded, bounded_parity);
         require(matrix.processing.projection_matrix_dft.units > 0,
                 "Forced matrix DFT did not execute Tensor Core projection work");
         require(parity, "Matrix DFT changed public receive decisions or receipt boundaries");
+        require(bounded.processing.projection_bounded_matrix.units > 0,
+                "Forced bounded DFT did not execute integer matrix projection work");
+        require(bounded_parity, "Bounded matrix DFT changed public receive decisions or receipt boundaries");
         if (test.impulse_sample == 0)
-            require(recovered(reference) && recovered(matrix),
+            require(recovered(reference) && recovered(matrix) && recovered(bounded),
                     "An exact-bin interference stratum did not recover the near-threshold word");
         if (test.blocker_amplitude == 0.f)
             require(matrix.processing.projection_matrix_fft_fallbacks <= 2,
@@ -271,7 +335,27 @@ int main() try {
         else
             require(matrix.processing.projection_matrix_fft_fallbacks > 0,
                     "Conditioned matrix DFT did not route the strong-interference aperture through exact FFT");
+        if (test.blocker_amplitude > 0.f)
+            require(bounded.processing.projection_matrix_fft_fallbacks > 0 &&
+                    bounded.processing.projection_matrix_confirmations > 0,
+                    "Bounded strong-blocker route did not conservatively confirm/fallback");
+        else
+            require(bounded.processing.projection_matrix_confirmations > 0,
+                    "Near-threshold bounded word did not receive exact score confirmation");
     }
+    auto quiet_search = search;
+    quiet_search.coherent_cutoff = 80.f;
+    // Exercise the certificate with a generous admission margin. Exact
+    // replay remains valid on any individual fresh block that has weak
+    // score-variance evidence near the numerical bound.
+    const auto fresh_quiet = noisy_capture(profile, quiet_search, 5 * signal.size());
+    const auto quiet_cpu = receive(profile, key, quiet_search, fresh_quiet, StageCompute::cpu);
+    const auto quiet = receive(profile, key, quiet_search, fresh_quiet, StageCompute::bounded_matrix_dft);
+    const bool quiet_parity = same_receipts(quiet_cpu.receipts, quiet.receipts);
+    print({"quiet"}, "bounded-matrix-dft", quiet, quiet_parity);
+    require(quiet_parity, "Bounded DFT changed the fresh quiet receive decisions");
+    require(quiet.processing.projection_bounded_quiet_tiles > 0,
+            "Bounded DFT did not certify a stable quiet tile without exact score replay");
     return 0;
 } catch (const std::exception& error) {
     std::cerr << "matrix CUDA projection test failed: " << error.what() << '\n';

@@ -711,12 +711,13 @@ Matrix uses the native Vulkan/VkFFT build dependencies below. The independent
 fine-search matrix operations when CUDA Toolkit 12 or newer is available. Use
 `ON` to require the toolkit at configuration or `OFF` to omit CUDA. With a CUDA
 C++20 compiler, the Matrix target also builds its native coherent epilogue.
-When cuFFT is installed, that build also includes the full-grid cuFFT and
-explicit compensated matrix DFT projection routes. The DFT route uses an
-FP32 prefix, three short FP16/FP32 products, selected-bin readback, and a
-cuFFT fallback for ill-conditioned rows. The receiver bounds staging and
-device workspace and verifies near-cutoff results with its CPU reference
-projection. Toolkit-only builds without a CUDA compiler retain cuBLAS
+When cuFFT is installed, that build also includes full-grid cuFFT and two
+matrix DFT projection routes. `--projection matrix-dft` uses an FP32 prefix
+and compensated FP16/FP32 products. `--projection bounded-dft` uses an FP64
+prefix and INT8/INT32 Tensor Core leaves. The routes use selected-bin
+readback and a cuFFT fallback for ill-conditioned rows. Bounded DFT can
+certify negative observations. The receiver reruns other observations with
+reference projections and scores. Toolkit-only builds without a CUDA compiler retain cuBLAS
 fine search with host reduction. Set
 `CMAKE_CUDA_ARCHITECTURES` for the desired device when building CUDA kernels.
 No LibTorch is required for Matrix. The running application needs a compatible

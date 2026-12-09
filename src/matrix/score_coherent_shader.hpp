@@ -11,9 +11,9 @@ layout(std430, binding = 0) readonly buffer ComplexRows { vec2 samples[]; };
 layout(std430, binding = 1) readonly buffer TonePositions { uint positions[]; };
 struct Hypothesis { uint row_offset; uint map_offset; int shift; uint row_stride; };
 layout(std430, binding = 2) readonly buffer Hypotheses { Hypothesis hypotheses[]; };
-struct Result { float score; uint word; uint window; };
+struct Result { float score; uint word; uint window; float matrix_support_upper; uint matrix_scored; };
 layout(std430, binding = 3) writeonly buffer Results { Result results[]; };
-layout(push_constant) uniform Batch { uint tone_count; uint cells_per_tone; } batch;
+layout(push_constant) uniform Batch { uint tone_count; uint cells_per_tone; float matrix_error_norm; } batch;
 uint map_entry(uint logical_index) {
     uint packed = positions[logical_index >> 1u];
     uint shift = (logical_index & 1u) * 11u;
@@ -33,6 +33,9 @@ void main() {
     uint best_word = 0u;
     uint best_window = 0u;
     bool found = false;
+    float matrix_support_upper = batch.matrix_error_norm > 0.0
+        ? -3.402823466e+38 : uintBitsToFloat(0x7f800000u);
+    uint matrix_scored = 0u;
     uint rung_count = uint(findMSB(batch.tone_count - 1u) + 1);
     precise float lane_mean[11];
     precise float lane_m2[11];
@@ -141,9 +144,24 @@ void main() {
         }
         if (lane == 0u) {
             precise float deviation = sqrt(moments[rung][0] / float(counts[rung][0]));
+            uint groups = (batch.tone_count + window - 1u) / window;
+            if (batch.matrix_error_norm > 0.0 && groups != 0u) {
+                precise float raw_max = max(maxima[rung][0], 0.0);
+                precise float root = sqrt(raw_max);
+                precise float rho = batch.matrix_error_norm;
+                precise float amplitude_ceiling = root + rho;
+                precise float power_ceiling = amplitude_ceiling * amplitude_ceiling;
+                precise float support = 2.25 * (power_ceiling - float(groups)) / sqrt(float(groups));
+                matrix_support_upper = max(matrix_support_upper,
+                    support + 8.0e-6 * max(abs(support), 1.0));
+                precise float perturbation = 2.0 * rho * root + rho * rho;
+                precise float slack = 64.0 * 1.1920928955078125e-7 *
+                    max(max(raw_max, perturbation), max(deviation, 1.0));
+                if (deviation > perturbation + slack ||
+                    raw_max - means[rung][0] > 2.0 * perturbation + slack) matrix_scored = 1u;
+            }
             if (deviation > 0.0) {
                 precise float z = (maxima[rung][0] - means[rung][0]) / deviation;
-                uint groups = (batch.tone_count + window - 1u) / window;
                 precise float support = (maxima[rung][0] - float(groups)) / sqrt(float(groups));
                 precise float value = min(z, 2.25 * support);
                 if (!found || value > best_score) {
@@ -156,7 +174,8 @@ void main() {
         }
         barrier();
     }
-    if (lane == 0u) results[h] = Result(best_score, best_word, best_window);
+    if (lane == 0u) results[h] = Result(best_score, best_word, best_window,
+        matrix_support_upper, matrix_scored);
 }
 )glsl";
 } // namespace datapump::matrix::detail

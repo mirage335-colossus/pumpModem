@@ -99,6 +99,61 @@ or fine detector. This is an analytical direction for automatic certification,
 with separate work needed to establish the projection error radius and measure
 the complete cost of the resulting reruns.
 
+### Bounded integer leaves in production
+
+The second implementation uses six FP64 butterfly stages followed by the
+same 64 real representations of 16-point complex transforms. Each operand
+uses three signed radix-128 digits after scaling and rounding to Q20. An
+INT8 matrix multiplication returns the nine INT32 digit products. A
+32-term product fits INT32, and the weighted integer reconstructions fit
+the exact range of FP64. The aperture error envelope adds FP64 butterfly
+and root error, both operands' Q20 rounding, the final FP32 conversion,
+and error relative to the native reference FFT. An early try retained an
+extra binary range bit and the compensated route's `64 sqrt(K)` median
+multiplier. It rejected essentially every tested receiver aperture. The
+current scale uses an outward FP64 prefix bound, and the reference guard
+uses the error allowance required by the downstream score.
+[Ootomo, Ozaki and Yokota, INT8 Tensor Cores](https://doi.org/10.1177/10943420241239588) ·
+[Abdelfattah et al., integer-slice error analysis](https://doi.org/10.1137/25M1768539)
+
+Let `m` be the approximate median reference amplitude and `E` the complex
+projection radius. The exact median lies within `E` of `m`. The eligible
+geometry has one cell per tone and `K ≥ 32` tones. With clipping radius
+`R = sqrt(8)`, the error in one normalized and clipped amplitude is bounded
+by `(sqrt(ln(2)) + R) E / (m − E)` before arithmetic allowance. Require
+`m > 16 sqrt(K) E` and keep both medians above the special near-empty
+normalization branch. The resulting stacked amplitude error is bounded by
+`0.24` with rounding allowance. Each energy word is the squared norm of
+its clipped tone vector. The three-bin energy branch uses weighted tones
+whose weights sum to one. Each coherent rung projects onto disjoint,
+exposure-normalized groups, a nonexpansive operation. In both cases the
+triangle inequality gives the power bound `(sqrt(M) + rho)^2` from the
+observed maximum power `M` and amplitude radius `rho`. The implementation
+adds arithmetic allowance, checks the support upper bound over every rung,
+and requires nonconstant coherent word powers before treating the block
+as a valid negative observation.
+
+This certificate covers only the energy and independent coherent branches
+in the stated geometry. It accepts a quiet observation only when both
+admission cutoffs are out of reach. It runs the reference projection and
+all configured scores for ambiguous or positive observations. The
+relative-contrast bound above remains a candidate for reducing exact
+replays when the support term alone is inconclusive. Helper, affine,
+covariance and fine-phase geometries use exact routes. Keep clean,
+near-cutoff, strong off-band blocker, impulse and fresh-noise checks. A
+single fresh quiet capture may require exact replay and still give the
+correct decision. The hardware regression gives separate scope to quiet
+certificate execution and near-cutoff parity.
+
+Blackwell profiling of the mixed CUDA regression found about 414 μs in
+the bounded prefix/packing and reconstruction kernels and 76 μs in the
+integer matrix kernels. These are aggregate device times for the tested
+regression. They exclude host work and do not measure utilization. Uchino
+et al. similarly identify splitting and FP64 reconstruction as material
+costs in integer-slice GEMM on consumer GPUs. The production evidence
+supports measuring those costs before pursuing faster matrix instructions
+alone. [Uchino et al., integer-slice performance](https://doi.org/10.1177/10943420241313064)
+
 ## When overlap helps
 
 For one ready group, let `T_CPU` and `T_GPU` be the elapsed costs for their
@@ -110,6 +165,17 @@ they contend for shared memory bandwidth or either slice is too small to hide
 fixed costs. A dense candidate mask, such as a saturated plateau, also moves
 more exact work to the CPU. These are reasons to time actual assignments per
 search shape and revisit the choice as costs change.
+
+Bleuse et al. compare earliest-finish placement with locality-aware
+grouping on a CPU plus multiple GPUs. Wang et al. also use the state of
+ready queues to adapt task priority. Their results encourage measuring
+whole-work completion and preparing the oldest ready dependency while a
+device is occupied. Their task graphs and transfer patterns differ from
+Matrix. A CPU or GPU can reduce makespan through a parallel portion even
+when it would be slower executing the whole task alone. Shared memory
+traffic and the cost of duplicating a resident map limit that benefit.
+[Bleuse et al., affinity-based dataflow scheduling](https://arxiv.org/abs/1402.6601) ·
+[Wang et al., INSPIRIT](https://arxiv.org/abs/2404.03226)
 
 On the first full RTX PRO 6000 Blackwell Server Edition prototype, repeated
 device and pipeline construction took 0.226–0.233 s and destruction took

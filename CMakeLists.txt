@@ -248,7 +248,7 @@ include(cmake/TriadNvfp4.cmake)
 include(cmake/TriadVulkan.cmake)
 add_library(datapump_matrix STATIC EXCLUDE_FROM_ALL
   src/matrix/modem.cpp src/matrix/receiver.cpp src/matrix/link_plan.cpp src/matrix/coherent.cpp src/matrix/statistical.cpp src/matrix/helper.cpp
-  src/matrix/energy_search.cpp src/matrix/scoring_vulkan.cpp src/matrix/projection_vulkan.cpp
+  src/matrix/energy_search.cpp src/matrix/adapter_scorer.cpp src/matrix/scoring_vulkan.cpp src/matrix/projection_vulkan.cpp
   src/matrix/coherent_tensor.cpp src/matrix/preview.cpp
   src/matrix/simulation.cpp src/matrix/audio.cpp src/matrix/message.cpp)
 target_include_directories(datapump_matrix PUBLIC include PRIVATE src)

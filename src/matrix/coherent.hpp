@@ -33,6 +33,7 @@ CoherentMaximum score_coherent(std::span<const Sample> spectra, const Hypothesis
                                std::span<const Tone> tones, std::size_t tone_samples, PhaseTrial = {},
                                std::span<const float> clip_gains = {},
                                std::span<const Sample> arrival_phases = {},
-                               const CoherentGather* gathered = nullptr);
+                               const CoherentGather* gathered = nullptr,
+                               float matrix_error_norm = 0);
 
 } // namespace datapump::matrix::detail

@@ -22,6 +22,7 @@ extern "C" const glslang_resource_t* glslang_default_resource();
 #include <new>
 #include <string>
 #include <string_view>
+#include <set>
 #include <vector>
 
 namespace datapump::matrix::detail {
@@ -84,14 +85,20 @@ static_assert(sizeof(CandidateSummary) == 20);
 struct PushConstants {
     std::uint32_t tone_count;
 };
-struct CoherentPushConstants { std::uint32_t tone_count, cells_per_tone; };
+struct CoherentPushConstants { std::uint32_t tone_count, cells_per_tone; float matrix_error_norm; };
 struct CoherentDescriptor {
     std::uint32_t row_offset, map_offset;
     std::int32_t shift;
     std::uint32_t row_stride;
 };
-struct CoherentResult { float score; std::uint32_t word, window; };
-static_assert(sizeof(CoherentDescriptor) == 16 && sizeof(CoherentResult) == 12);
+struct CoherentResult {
+    float score;
+    std::uint32_t word, window;
+    float matrix_support_upper;
+    std::uint32_t matrix_scored;
+};
+static_assert(sizeof(CoherentDescriptor) == 16 && sizeof(CoherentResult) == sizeof(CoherentMaximum));
+static_assert(sizeof(CoherentPushConstants) == 12);
 static_assert(sizeof(PushConstants) == 4);
 
 vk::Spirv compile_shader(std::string_view source_view) {
@@ -158,6 +165,77 @@ std::optional<execution::PciAddress> physical_pci_address(VkPhysicalDevice physi
     }
 }
 
+std::vector<MatrixVulkanAdapter> enumerate_matrix_adapters(std::string& error) {
+    error.clear();
+    vk::loader::initialize();
+    VkApplicationInfo application{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+    application.pApplicationName = "datapump-matrix-modem";
+    application.apiVersion = VK_API_VERSION_1_2;
+    VkInstanceCreateInfo create{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+    create.pApplicationInfo = &application;
+    VkInstance instance = VK_NULL_HANDLE;
+    const auto status = vkCreateInstance(&create, nullptr, &instance);
+    if (status != VK_SUCCESS)
+        throw triad::VulkanBackendUnavailable("Matrix Vulkan enumeration instance failed (" + std::to_string(status) + ")");
+    struct InstanceGuard {
+        VkInstance value;
+        ~InstanceGuard() { if (value) vkDestroyInstance(value, nullptr); }
+    } guard{instance};
+    std::uint32_t count = 0;
+    auto result = vkEnumeratePhysicalDevices(instance, &count, nullptr);
+    if (result != VK_SUCCESS)
+        throw triad::VulkanBackendUnavailable("Matrix Vulkan physical-device enumeration failed (" + std::to_string(result) + ")");
+    std::vector<VkPhysicalDevice> physical(count);
+    if (count) {
+        result = vkEnumeratePhysicalDevices(instance, &count, physical.data());
+        if (result != VK_SUCCESS)
+            throw triad::VulkanBackendUnavailable("Matrix Vulkan physical-device enumeration failed (" + std::to_string(result) + ")");
+        physical.resize(count);
+    }
+    std::vector<MatrixVulkanAdapter> adapters;
+    for (std::uint32_t i = 0; i < physical.size(); ++i) {
+        VkPhysicalDeviceIDProperties identity{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
+        VkPhysicalDeviceProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+        properties.pNext = &identity;
+        vkGetPhysicalDeviceProperties2(physical[i], &properties);
+        const auto& p = properties.properties;
+        const bool integrated = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+        if ((!integrated && p.deviceType != VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) || p.apiVersion < VK_API_VERSION_1_2 ||
+            p.limits.maxComputeWorkGroupInvocations < 256 || p.limits.maxComputeWorkGroupSize[0] < 256)
+            continue;
+        if (std::ranges::all_of(identity.deviceUUID, [](std::uint8_t b) { return b == 0; })) continue;
+        std::uint32_t queue_count = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(physical[i], &queue_count, nullptr);
+        if (!queue_count) continue;
+        std::vector<VkQueueFamilyProperties> queues(queue_count);
+        vkGetPhysicalDeviceQueueFamilyProperties(physical[i], &queue_count, queues.data());
+        if (!std::ranges::any_of(std::span(queues).first(queue_count), [](const auto& q) {
+                return q.queueCount && (q.queueFlags & VK_QUEUE_COMPUTE_BIT);
+            })) continue;
+        VkPhysicalDeviceMemoryProperties memory{};
+        vkGetPhysicalDeviceMemoryProperties(physical[i], &memory);
+        MatrixVulkanAdapter adapter;
+        adapter.index = i;
+        std::copy_n(identity.deviceUUID, adapter.uuid.size(), adapter.uuid.begin());
+        adapter.name = p.deviceName;
+        adapter.pci = physical_pci_address(physical[i]);
+        adapter.integrated = integrated;
+        adapter.local_bytes = vk::device_local_bytes(memory);
+        adapters.push_back(std::move(adapter));
+    }
+    // Collapse aliases by stable device identity before ordering. Keep the
+    // first physical index supplied by the Vulkan implementation.
+    std::set<std::array<std::uint8_t, 16>> seen;
+    std::erase_if(adapters, [&](const auto& adapter) { return !seen.insert(adapter.uuid).second; });
+    std::stable_sort(adapters.begin(), adapters.end(), [](const auto& a, const auto& b) {
+        if (a.integrated != b.integrated) return !a.integrated;
+        if (a.local_bytes != b.local_bytes) return a.local_bytes > b.local_bytes;
+        return a.uuid < b.uuid;
+    });
+    if (adapters.empty()) error = "No compatible physical Matrix Vulkan adapter with a stable UUID is available";
+    return adapters;
+}
+
 struct VulkanScorer final : DeviceScorer {
     std::shared_ptr<vk::Shared> shared;
     const std::optional<execution::PciAddress> physical_address;
@@ -214,10 +292,11 @@ struct VulkanScorer final : DeviceScorer {
         return bytes;
     }
 
-    VulkanScorer()
+    explicit VulkanScorer(std::optional<unsigned> physical_index)
         : shared(std::make_shared<vk::Shared>(
-              triad::VulkanReceiverOptions{.workspace_bytes = workspace_limit,
-                                           .coarse_precision = triad::VulkanCoarsePrecision::fp32}, true)),
+              triad::VulkanReceiverOptions{.device_index = physical_index.value_or(0),
+                                           .workspace_bytes = workspace_limit,
+                                           .coarse_precision = triad::VulkanCoarsePrecision::fp32}, !physical_index)),
           physical_address(physical_pci_address(shared->physical)),
           context(shared, vk::DescriptorPoolShape{2, 8}),
           pipeline(context, compile_shader(score_words_shader), 4, sizeof(PushConstants)),
@@ -557,6 +636,7 @@ struct VulkanScorer final : DeviceScorer {
             // This entry point deliberately covers only the ordinary, bounded
             // coarse geometry. Unsupported requests remain a clean CPU fallback.
             if (batch.tone_count < 2 || batch.tone_count > coherent_device_tone_limit || !batch.cells_per_tone ||
+                !std::isfinite(batch.matrix_error_norm) || batch.matrix_error_norm < 0 ||
                 output.size() != batch.hypotheses.size() || batch.rows.size() % projection_bins ||
                 batch.positions.size() % words_per_hypothesis ||
                 batch.phases.size() * words_per_hypothesis != batch.positions.size())
@@ -723,7 +803,8 @@ struct VulkanScorer final : DeviceScorer {
                 if (!shared_inputs) {
                     receipt.row_bytes += count * each[0]; receipt.map_bytes += count * each[1];
                 }
-                const CoherentPushConstants push{batch.tone_count, batch.cells_per_tone};
+                const CoherentPushConstants push{batch.tone_count, batch.cells_per_tone,
+                                                 batch.matrix_error_norm};
                 started = vk::Clock::now();
                 context.run({}, [&](auto& delta) { context.dispatch_rows(coherent_pipeline, push, 1, count, delta); });
                 const auto submission_wall = std::chrono::duration<double>(vk::Clock::now() - started).count();
@@ -734,9 +815,11 @@ struct VulkanScorer final : DeviceScorer {
                 receipt.readback_seconds += std::chrono::duration<double>(vk::Clock::now() - started).count();
                 for (std::size_t i = 0; i < count; ++i) {
                     if (!std::isfinite(host[i].score) || host[i].word >= words_per_hypothesis ||
-                        host[i].window > batch.tone_count)
+                        host[i].window > batch.tone_count || host[i].matrix_scored > 1u ||
+                        std::isnan(host[i].matrix_support_upper))
                         throw Error("Matrix coherent Vulkan returned an invalid result");
-                    output[first + i] = {host[i].score, host[i].word, host[i].window};
+                    output[first + i] = {host[i].score, host[i].word, host[i].window,
+                                         host[i].matrix_support_upper, host[i].matrix_scored};
                 }
                 receipt.result_bytes += count * sizeof(CoherentResult);
             }
@@ -750,10 +833,16 @@ struct VulkanScorer final : DeviceScorer {
 };
 } // namespace
 
-std::unique_ptr<DeviceScorer> make_device_scorer(std::string& error) {
+std::vector<MatrixVulkanAdapter> matrix_vulkan_adapters(std::string& error) {
+    try { return enumerate_matrix_adapters(error); }
+    catch (const std::exception& failure) { error = failure.what(); return {}; }
+    catch (...) { error = "Matrix Vulkan adapter enumeration failed with an unknown backend error"; return {}; }
+}
+
+std::unique_ptr<DeviceScorer> make_device_scorer(std::string& error, std::optional<unsigned> physical_index) {
     error.clear();
     try {
-        return std::make_unique<VulkanScorer>();
+        return std::make_unique<VulkanScorer>(physical_index);
     } catch (const std::exception& failure) {
         error = failure.what();
         return {};
@@ -764,7 +853,11 @@ std::unique_ptr<DeviceScorer> make_device_scorer(std::string& error) {
 #else
 
 namespace datapump::matrix::detail {
-std::unique_ptr<DeviceScorer> make_device_scorer(std::string& error) {
+std::vector<MatrixVulkanAdapter> matrix_vulkan_adapters(std::string& error) {
+    error = "Matrix was built without Vulkan scoring";
+    return {};
+}
+std::unique_ptr<DeviceScorer> make_device_scorer(std::string& error, std::optional<unsigned>) {
     error = "Matrix was built without Vulkan scoring";
     return {};
 }

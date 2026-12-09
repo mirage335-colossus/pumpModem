@@ -8,7 +8,7 @@
 
 namespace datapump::matrix::detail {
 
-enum class CudaProjectionKind { fft, matrix };
+enum class CudaProjectionKind { fft, matrix, bounded_matrix };
 
 struct CudaProjectionGuard {
     unsigned first_reference_bin = 0;
@@ -23,6 +23,13 @@ struct CudaProjectionReceipt {
     double command_seconds = 0;
     double readback_seconds = 0;
     std::size_t matrix_fft_fallbacks = 0;
+    // True only when the whole call used bounded integer matrix contractions
+    // without a cuFFT row fallback and every row stayed in its certified
+    // finite/normal operating range. The radius is a uniform absolute complex
+    // error bound in the input's original scale, including FloatPlan reference
+    // roundoff; it is zero when the bounded path was not eligible.
+    bool bounded_matrix_eligible = false;
+    double bounded_matrix_error_radius = 0;
     std::string device;
 };
 

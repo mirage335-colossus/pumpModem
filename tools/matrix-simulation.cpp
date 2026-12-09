@@ -29,6 +29,7 @@ struct Options {
     Compute compute = Compute::automatic;
     Channel channel = Channel::diffuse;
     unsigned workers = 0;
+    unsigned vulkan_adapters = 2;
     unsigned jobs = 1;
     unsigned trials = 1;
     unsigned copies = 2;
@@ -100,7 +101,8 @@ Options parse(int argc, char** argv) {
                          "[--arrival SECONDS] [--carrier HZ] "
                          "[--ordinal-offset N] [--search-radius HZ] [--ordinals N] "
                          "[--configured-start] [--fine-phase] [--arrival-window SECONDS] [--hopping] "
-                         "[--projection automatic|cpu|vulkan|cuda-fft|matrix-dft] [--serial-projection] "
+                         "[--projection automatic|cpu|vulkan|cuda-fft|matrix-dft|bounded-dft] [--serial-projection] "
+                         "[--vulkan-adapters 1|2] "
                          "[--coherent automatic|cpu|vulkan] "
                          "[--fine-search automatic|cpu|tensor] "
                          "[--clock-ppm PPM] [--clock-trial PPM] [--drift HZ_PER_S] [--drift-trial HZ_PER_S] "
@@ -194,13 +196,17 @@ Options parse(int argc, char** argv) {
             else if (value == "cpu") options.compute = Compute::cpu;
             else if (value == "gpu") options.compute = Compute::gpu;
             else throw std::invalid_argument("Compute must be automatic, cpu or gpu");
+        } else if (flag == "--vulkan-adapters") {
+            if (value != "1" && value != "2") throw std::invalid_argument("Vulkan adapter limit must be one or two");
+            options.vulkan_adapters = value == "1" ? 1 : 2;
         } else if (flag == "--projection") {
             if (value == "automatic") options.projection = StageCompute::automatic;
             else if (value == "cpu") options.projection = StageCompute::cpu;
             else if (value == "vulkan") options.projection = StageCompute::accelerator;
             else if (value == "cuda-fft") options.projection = StageCompute::cuda_fft;
             else if (value == "matrix-dft") options.projection = StageCompute::matrix_dft;
-            else throw std::invalid_argument("Projection route must be automatic, cpu, vulkan, cuda-fft or matrix-dft");
+            else if (value == "bounded-dft") options.projection = StageCompute::bounded_matrix_dft;
+            else throw std::invalid_argument("Projection route must be automatic, cpu, vulkan, cuda-fft, matrix-dft or bounded-dft");
         } else if (flag == "--coherent") {
             if (value == "automatic") options.coherent = StageCompute::automatic;
             else if (value == "cpu") options.coherent = StageCompute::cpu;
@@ -314,6 +320,7 @@ Trial run_trial(const Options& options, unsigned trial, unsigned workers) {
         search.spread_bins = options.spread_bins;
         search.carrier_radius_hz = options.search_radius;
         search.workers = workers;
+        search.vulkan_adapter_limit = options.vulkan_adapters;
         search.compute = options.compute;
         search.configured_start = options.configured_start;
         search.keep_detector = options.detector;
@@ -510,10 +517,13 @@ int main(int argc, char** argv) {
             print_work("projection_split", result.processing.projection_split);
             print_work("projection_split_cpu", result.processing.projection_split_cpu);
             print_work("projection_prefetch", result.processing.projection_prefetch);
+            print_work("projection_prefetch_gpu", result.processing.projection_prefetch_gpu);
+            print_work("projection_bounded_matrix", result.processing.projection_bounded_matrix);
             print_work("projection_clock", result.processing.projection_clock);
             print_work("scoring_overlap", result.processing.scoring_overlap);
             std::cout << " projection_matrix_confirmations=" << result.processing.projection_matrix_confirmations
                       << " projection_matrix_fft_fallbacks=" << result.processing.projection_matrix_fft_fallbacks
+                      << " projection_bounded_quiet_tiles=" << result.processing.projection_bounded_quiet_tiles
                       << " projection_prefetch_hits=" << result.processing.projection_prefetch_hits
                       << " projection_prefetch_unused=" << result.processing.projection_prefetch_unused
                       << " projection_prefetch_peak_bytes=" << result.processing.projection_prefetch_peak_bytes
@@ -531,6 +541,14 @@ int main(int argc, char** argv) {
             print_work("schedule", result.processing.schedule);
             print_work("timing", result.processing.timing);
             print_work("helper", result.processing.helper);
+            for (const auto& adapter : result.processing.adapters) {
+                std::cout << " adapter_uuid=";
+                constexpr std::string_view hex = "0123456789abcdef";
+                for (const auto byte : adapter.uuid) std::cout << hex[byte >> 4] << hex[byte & 15];
+                print_work("adapter_energy", adapter.energy);
+                print_work("adapter_coherent", adapter.coherent);
+                print_work("adapter_projection", adapter.projection);
+            }
             if (result.processing.gpu.assignments)
                 std::cout << " gpu_last_upload_seconds=" << result.processing.upload_seconds
                           << " gpu_last_command_seconds=" << result.processing.command_seconds
@@ -562,7 +580,8 @@ int main(int argc, char** argv) {
                   << " projection_request=" << (options.projection == StageCompute::cpu ? "cpu" :
                         options.projection == StageCompute::accelerator ? "vulkan" :
                         options.projection == StageCompute::cuda_fft ? "cuda-fft" :
-                        options.projection == StageCompute::matrix_dft ? "matrix-dft" : "automatic")
+                        options.projection == StageCompute::matrix_dft ? "matrix-dft" :
+                        options.projection == StageCompute::bounded_matrix_dft ? "bounded-dft" : "automatic")
                   << " serial_projection=" << options.serial_projection
                   << " coherent_request=" << (options.coherent == StageCompute::cpu ? "cpu" : options.coherent == StageCompute::accelerator ? "vulkan" : "automatic")
                   << " fine_search_request=" << (options.fine_search == StageCompute::cpu ? "cpu" : options.fine_search == StageCompute::accelerator ? "tensor" : "automatic")

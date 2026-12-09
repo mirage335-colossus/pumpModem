@@ -251,7 +251,8 @@ CoherentMaximum score_coherent(std::span<const Sample> spectra, const Hypothesis
                                std::span<const Tone> tones, std::size_t tone_samples,
                                PhaseTrial phase_trial, std::span<const float> clip_gains,
                                std::span<const Sample> shared_arrival_phases,
-                               const CoherentGather* gathered) {
+                               const CoherentGather* gathered,
+                               float matrix_error_norm) {
     const auto count = unsigned(tones.size());
     const auto available_rows = spectra.size() / projection_bins;
     if (tones.size() < 2 || tones.size() > maximum_tones || !hypothesis.row_stride ||
@@ -264,6 +265,7 @@ CoherentMaximum score_coherent(std::span<const Sample> spectra, const Hypothesis
         (phase_trial.tones_per_hop == 1) ||
         (!clip_gains.empty() && clip_gains.size() != spectra.size()) ||
         (!shared_arrival_phases.empty() && shared_arrival_phases.size() != grid_positions) ||
+        !std::isfinite(matrix_error_norm) || matrix_error_norm < 0 ||
         (gathered && (gathered->real.size() != std::size_t(count) * words ||
                       gathered->imag.size() != std::size_t(count) * words ||
                       gathered->gains.size() != std::size_t(count) * words)))
@@ -429,6 +431,9 @@ CoherentMaximum score_coherent(std::span<const Sample> spectra, const Hypothesis
     }
 
     CoherentMaximum best;
+    const bool certify_matrix = matrix_error_norm > 0;
+    bool matrix_scored = false;
+    double support_upper = -std::numeric_limits<double>::infinity();
     double best_standardized = -std::numeric_limits<double>::infinity();
     for (unsigned rung = 0, window = 2; rung < rung_count; ++rung, window *= 2) {
         const auto& values = scores[rung].power;
@@ -439,12 +444,45 @@ CoherentMaximum score_coherent(std::span<const Sample> spectra, const Hypothesis
         double squared_deviation = 0;
         for (const auto score : values) squared_deviation += (score - mean) * (score - mean);
         const auto deviation = std::sqrt(squared_deviation / words);
+        const auto groups = group_counts[rung];
+        if (certify_matrix && groups != 0) {
+            // Keep this metadata independent of the score winner: a zero-
+            // variance rung still contributes a valid upper support bound.
+            const double raw_max = std::max(0.0, *maximum);
+            const double rho = matrix_error_norm;
+            const double root = std::nextafter(std::sqrt(std::nextafter(raw_max,
+                std::numeric_limits<double>::infinity())), std::numeric_limits<double>::infinity());
+            const double amplitude_ceiling = std::nextafter(root + rho,
+                std::numeric_limits<double>::infinity());
+            const double power_ceiling = std::nextafter(amplitude_ceiling * amplitude_ceiling,
+                std::numeric_limits<double>::infinity());
+            const double normalized_support = std::nextafter(
+                (power_ceiling - double(groups)) / std::sqrt(double(groups)),
+                std::numeric_limits<double>::infinity());
+            const double rung_support = std::nextafter(2.25 * normalized_support,
+                std::numeric_limits<double>::infinity());
+            support_upper = std::max(support_upper, rung_support);
+
+            const double perturbation = std::nextafter(
+                2.0 * rho * root + rho * rho,
+                std::numeric_limits<double>::infinity());
+            const double scale = std::max({1.0, raw_max, perturbation, deviation});
+            const double arithmetic_slack = std::nextafter(
+                64.0 * std::numeric_limits<float>::epsilon() * scale,
+                std::numeric_limits<double>::infinity());
+            // A separated maximum and mean also prove nonconstant exact
+            // word power, including when the standard deviation is small.
+            if (deviation > std::nextafter(perturbation + arithmetic_slack,
+                    std::numeric_limits<double>::infinity()) ||
+                raw_max - mean > std::nextafter(2.0 * perturbation + arithmetic_slack,
+                    std::numeric_limits<double>::infinity()))
+                matrix_scored = true;
+        }
         if (!(deviation > 0)) continue;
         const auto standardized = (*maximum - mean) / deviation;
         // For Gaussian noise the exposure-normalized expectation is one per
         // window. Guard against a large z score drawn from nearly zero or
         // sparse contaminated evidence. This guard needs full-search calibration.
-        const auto groups = group_counts[rung];
         const auto support = (*maximum - groups) / std::sqrt(double(groups));
         const auto score = std::min(standardized, 2.25 * support);
         if (score > best_standardized) {
@@ -453,6 +491,12 @@ CoherentMaximum score_coherent(std::span<const Sample> spectra, const Hypothesis
                 ? window_sizes[rung] : std::min(window_sizes[rung], count);
             best = {float(score), unsigned(maximum - values.begin()), reported_window};
         }
+    }
+    if (certify_matrix) {
+        const auto upper = static_cast<float>(support_upper);
+        best.matrix_support_upper = std::isfinite(upper) && double(upper) < support_upper
+            ? std::nextafter(upper, std::numeric_limits<float>::infinity()) : upper;
+        best.matrix_scored = matrix_scored ? 1u : 0u;
     }
     return best;
 }
