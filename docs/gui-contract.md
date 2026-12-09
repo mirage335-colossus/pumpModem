@@ -46,8 +46,9 @@ samples to twice the waveform profile's tone spacing while preserving each
 tone's duration. The filtered sampling cadence follows that frequency. Where
 the cycles can be resolved, a thin blue sine follows the candidate's keyed phase
 on the same time axis. The caption flags unverified receive phase alignment.
-The measured trace is red. The fill between the traces starts amber at the
-blue reference and deepens toward red with amplitude distance.
+The fill between the traces shifts from amber beside the blue reference to red
+farther away. Fill and tone-bracket brightness indicate measured tone strength.
+The measured red trace stays substantially brighter than the fill.
 Bright red marks identify short capture peaks.
 Tone brackets show measured coherence. During transmission the scope
 uses that format and the waterfall shows generated output. At playback end,

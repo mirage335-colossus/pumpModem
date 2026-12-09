@@ -729,7 +729,7 @@ void tone_scope_displays_the_measured_fixed_if() {
         return false;
     };
     constexpr std::array<unsigned char,3> blue{108,174,255};
-    constexpr std::array<unsigned char,3> amber_fill{145,101,38}, red_fill{189,42,52};
+    constexpr std::array<unsigned char,3> amber_fill{64,39,8}, red_fill{107,16,12};
     constexpr std::array<unsigned char,3> measured_red{255,78,82}, impulse_red{255,107,91};
     constexpr unsigned upper=28, upper_end=32, lower=53, lower_end=57;
     constexpr unsigned center_crest=29;
@@ -738,11 +738,17 @@ void tone_scope_displays_the_measured_fixed_if() {
         const auto& data=image.pixels();
         return std::array{data[offset],data[offset+1],data[offset+2]};
     };
+    const auto luminance=[](const std::array<unsigned char,3>& color) {
+        return 77u*color[0]+150u*color[1]+29u*color[2];
+    };
+    const auto red_ratio=[](const std::array<unsigned char,3>& color) {
+        return static_cast<float>(color[0])/std::max(1u,static_cast<unsigned>(color[1]));
+    };
     const auto has_warm=[&](const BitmapImage& image,unsigned x,unsigned first,unsigned last,
                             bool is_edge) {
         for(auto y=first;y<last;++y) {
             const auto color=pixel_at(image,x,y);
-            if(color[0]>color[1]+30&&color[0]>color[2]+30&&color[0]>70&&
+            if(color[0]>color[1]*1.15f&&color[0]>color[2]*1.15f&&color[0]>24&&
                (color[0]>220)==is_edge)return true;
         }
         return false;
@@ -786,8 +792,8 @@ void tone_scope_displays_the_measured_fixed_if() {
     check(has_color(noisy_symbol,151,47,51,blue)&&
           has_color(noisy_symbol,151,30,42,measured_red)&&has_color(noisy_symbol,151,55,height,measured_red)&&
           has_warm(noisy_symbol,151,40,46,false)&&has_warm(noisy_symbol,151,51,57,false)&&
-          pixel_at(noisy_symbol,151,38)[1]<pixel_at(noisy_symbol,151,44)[1]&&
-          pixel_at(noisy_symbol,151,57)[1]<pixel_at(noisy_symbol,151,52)[1],
+          red_ratio(pixel_at(noisy_symbol,151,38))>red_ratio(pixel_at(noisy_symbol,151,44))&&
+          red_ratio(pixel_at(noisy_symbol,151,57))>red_ratio(pixel_at(noisy_symbol,151,52)),
           "Matrix scope lost the red edges or outward gradients of opposed measured samples in one column");
     auto peak=tone;
     peak.if_samples[9]*=9;
@@ -881,11 +887,77 @@ void tone_scope_displays_the_measured_fixed_if() {
     tone.impulses[0]={cell_samples/2,16};
     const auto disturbed=render(tone);
     const auto middle_fill=pixel_at(disturbed,2,36);
-    check(has_color(disturbed,2,upper,upper_end,blue)&&pixel_at(disturbed,2,30)==amber_fill&&
-          has_warm(disturbed,2,36,37,false)&&middle_fill[1]<amber_fill[1]&&middle_fill[1]>red_fill[1]&&
-          pixel_at(disturbed,2,42)==red_fill&&pixel_at(disturbed,2,45)==measured_red&&
+    const auto outer_fill=pixel_at(disturbed,2,42);
+    const auto measured_edge=pixel_at(disturbed,2,45);
+    const auto near_fill=pixel_at(disturbed,2,30);
+    check(has_color(disturbed,2,upper,upper_end,blue)&&has_warm(disturbed,2,30,31,false)&&
+          red_ratio(near_fill)<red_ratio(middle_fill)&&red_ratio(middle_fill)<red_ratio(outer_fill)&&
+          95u*luminance(near_fill)<=105u*luminance(outer_fill)&&
+          95u*luminance(outer_fill)<=105u*luminance(near_fill)&&
+          has_warm(disturbed,2,36,37,false)&&measured_edge==measured_red&&
+          3u*luminance(outer_fill)<=luminance(measured_edge)&&
           has_color(disturbed,80,25,59,impulse_red),
-          "Matrix large excursion did not progress from amber to red within the band and keep separate red trace and impulse marks");
+          "Matrix large excursion did not shift hue outward, keep fill brightness tied to tone strength, or retain the distinct red edge and impulse marks");
+
+    std::vector<ScopeTone> differing_levels(3,tone);
+    constexpr std::array<float,3> amplitudes{.3f,.6f,1.f};
+    for(std::size_t i=0;i<differing_levels.size();++i) {
+        auto& sample=differing_levels[i];
+        sample.first_sample=i*cell_samples;
+        sample.end_sample=sample.first_sample+cell_samples;
+        sample.slot=static_cast<unsigned>(i);
+        sample.coherence=1;
+        constant_if(sample,{amplitudes[i],0});
+        sample.impulses={};
+    }
+    const auto strength_plot=paint(differing_levels,3*cell_samples);
+    const auto weak_bracket=pixel_at(strength_plot,26,21);
+    const auto middle_bracket=pixel_at(strength_plot,80,21);
+    const auto strong_bracket=pixel_at(strength_plot,133,21);
+    check(luminance(weak_bracket)<luminance(middle_bracket)&&
+          luminance(middle_bracket)<luminance(strong_bracket)&&
+          luminance(strong_bracket)<=luminance({135,152,167}),
+          "Matrix clean-tone brackets did not preserve weak-to-strong amplitude");
+
+    std::vector<ScopeTone> received_levels(3,tone);
+    constexpr std::array<float,3> received_amplitudes{.10f,.03f,.06f};
+    for(std::size_t i=0;i<received_levels.size();++i) {
+        auto& sample=received_levels[i];
+        sample.first_sample=i*cell_samples;
+        sample.end_sample=sample.first_sample+cell_samples;
+        sample.slot=static_cast<unsigned>(i);
+        sample.coherence=1;
+        constant_if(sample,{received_amplitudes[i],0});
+        sample.impulses={};
+    }
+    const auto paint_received=[&](std::uint64_t end,std::uint64_t span) {
+        auto receipt=std::make_shared<Receipt>();
+        receipt->decision=Decision::data;
+        receipt->payload=173;
+        receipt->scope_tones=received_levels;
+        BitmapImage image(width,height);
+        matrix_ui::tone_scope_source({receipt},end,span,width,height)
+            .paint(full_bitmap_request(width,height,false,true),
+                   [&](unsigned x,unsigned y,PixelBlock block){image.blit(x,y,block);});
+        return image;
+    };
+    const auto full_receipt=paint_received(3*cell_samples,3*cell_samples);
+    const auto scrolled_receipt=paint_received(3*cell_samples,2*cell_samples);
+    const auto received_weak=pixel_at(full_receipt,80,21);
+    const auto received_middle=pixel_at(full_receipt,133,21);
+    const auto received_strong=pixel_at(full_receipt,26,21);
+    check(luminance(received_weak)<luminance(received_middle)&&
+          luminance(received_middle)<luminance(received_strong)&&
+          received_weak==pixel_at(scrolled_receipt,40,21)&&
+          received_middle==pixel_at(scrolled_receipt,120,21),
+          "Matrix received-tone brightness changed when zoom hid the strongest tone");
+    check(has_warm(full_receipt,54,30,31,false)&&has_warm(full_receipt,108,31,32,false)&&
+          luminance(pixel_at(full_receipt,54,30))<luminance(pixel_at(full_receipt,108,31)),
+          "Matrix received-tone strength did not change the brightness of matching inner excursions");
+    received_levels[1].if_samples[17]*=20;
+    const auto pulse_receipt=paint_received(3*cell_samples,3*cell_samples);
+    check(pixel_at(pulse_receipt,80,21)==received_weak&&pixel_at(pulse_receipt,133,21)==received_middle,
+          "A single high Matrix sample changed the receipt's tone brightness levels");
 
     const auto has_any_color=[&](const BitmapImage& image,unsigned first,unsigned last,
                                  std::array<unsigned char,3> color) {

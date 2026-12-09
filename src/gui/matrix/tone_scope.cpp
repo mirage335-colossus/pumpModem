@@ -43,7 +43,8 @@ struct Column {
     const matrix::ScopeTone* tone = nullptr;
     int reference_center = -1;
     unsigned labels = 0;
-    bool bracket = false, tip = false;
+    float strength = 0, bracket_strength = -1;
+    bool tip = false;
 };
 
 constexpr int minimum_columns_per_cycle = 6;
@@ -119,12 +120,12 @@ Color blend(Color a, Color b, float fraction) {
 }
 
 std::vector<Color> excursion_palette(int radius) {
-    constexpr Color amber{145, 101, 38}, red{189, 42, 52};
+    // Match the endpoints in the scope's grayscale conversion. Tone level
+    // controls brightness separately and the measured edge stays prominent.
+    constexpr Color amber{64, 39, 8}, red{107, 16, 12};
     const auto reference_amplitude = std::max(1.f, reference_level * radius);
     std::vector<Color> colors(2 * radius + 1);
     for (std::size_t row = 0; row < colors.size(); ++row) {
-        // One amplitude scale for every band. Narrow bands stay amber,
-        // while pixels farther from their ideal can reach red.
         const auto fraction = std::clamp((row / reference_amplitude - .12f) / .68f, 0.f, 1.f);
         colors[row] = blend(amber, red, fraction);
     }
@@ -167,8 +168,43 @@ struct ToneInterval {
     }
 };
 
+struct VisibleTone {
+    const matrix::ScopeTone& tone;
+    ToneInterval interval;
+    float strength;
+};
+
+std::size_t measured_points_through(const matrix::ScopeTone& tone, std::uint64_t end_sample) {
+    if (!tone.if_sample_stride || tone.first_sample >= std::min(tone.end_sample, end_sample)) return 0;
+    // A bin contributes only when its entire average precedes the cursor.
+    const auto visible = std::min(tone.end_sample, end_sample) - tone.first_sample;
+    const auto bins = std::views::iota(std::size_t{0}, tone.if_samples.size());
+    const auto complete = std::ranges::partition_point(bins, [&](std::size_t i) {
+        return tone.if_bin_end(i) <= visible;
+    });
+    return static_cast<std::size_t>(complete - bins.begin());
+}
+
+float typical_tone_level(const matrix::ScopeTone& tone, std::uint64_t end_sample) {
+    std::array<float, 16> levels;
+    const auto points = measured_points_through(tone, end_sample);
+    const auto count = std::min(points, levels.size());
+    auto end = levels.begin();
+    // The complex magnitude avoids the real trace's zero crossings. A
+    // median of the in-tone samples keeps brief bursts from setting its level.
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto sample = (2 * i + 1) * points / (2 * count);
+        const auto level = std::abs(tone.if_samples[sample]);
+        if (std::isfinite(level)) *end++ = level;
+    }
+    if (end == levels.begin()) return 0;
+    const auto middle = levels.begin() + (end - levels.begin()) / 2;
+    std::nth_element(levels.begin(), middle, end);
+    return *middle;
+}
+
 void plot_signal(std::span<Column> columns, const matrix::ScopeTone& tone,
-                 const ToneInterval& interval, const Layout& bounds, float level) {
+                 const ToneInterval& interval, const Layout& bounds, float level, float strength) {
     const auto left = interval.left;
     const int first = static_cast<int>(std::floor(std::max(0.L, left)));
     const int end = std::min(static_cast<int>(columns.size()), static_cast<int>(std::ceil(interval.visible_right)));
@@ -196,6 +232,7 @@ void plot_signal(std::span<Column> columns, const matrix::ScopeTone& tone,
         // sample from the other side of a keyed phase change cannot join it.
         if (column.tone != &tone) {
             column.tone = &tone;
+            column.strength = strength;
             column.reference = {};
             column.measured = {};
             column.above = {};
@@ -270,7 +307,7 @@ void plot_envelope(std::span<Column> columns, const matrix::ScopeTone& tone, con
 }
 
 void plot_tone(std::vector<Column>& columns, const matrix::ScopeTone& tone, const ToneInterval& interval,
-               const Layout& bounds, float peak, bool resolve_waveform) {
+               const Layout& bounds, float peak, float strength, bool resolve_waveform) {
     const auto left = interval.left;
     const int first = static_cast<int>(std::floor(std::max(0.L, left)));
     const int end = std::min(static_cast<int>(columns.size()), static_cast<int>(std::ceil(interval.visible_right)));
@@ -281,28 +318,30 @@ void plot_tone(std::vector<Column>& columns, const matrix::ScopeTone& tone, cons
     }
     for (int x = first; x < end; ++x) {
         auto& column = columns[x];
-        column.bracket = true;
+        column.bracket_strength = strength;
         column.tip |= (x == first && left >= 0) || (x == end - 1 && interval.right <= interval.visible_right);
     }
     // When the IF cannot be resolved, aggregate observed magnitude rather
     // than drawing an aliased reference.
     if (resolve_waveform)
-        plot_signal(columns, tone, interval, bounds, peak);
+        plot_signal(columns, tone, interval, bounds, peak, strength);
     else
         plot_envelope(columns, tone, interval, bounds, peak);
     plot_impulses(columns, tone, left, interval.right, interval.visible_right, bounds);
 }
 
 Color color_at(const Column& column, int y, const Layout& bounds, std::span<const Color> gradient) {
-    constexpr Color bracket{135, 152, 167}, label{218, 226, 234};
+    constexpr Color dim_bracket{48, 57, 68}, bright_bracket{135, 152, 167}, label{218, 226, 234};
     if (y < 10 * bounds.label_lanes && (column.labels & (1U << y))) return label;
-    if (bounds.bracket_y >= 0 && column.bracket &&
-        (y == bounds.bracket_y || (column.tip && y > bounds.bracket_y && y < bounds.bracket_y + 4))) return bracket;
+    if (bounds.bracket_y >= 0 && column.bracket_strength >= 0 &&
+        (y == bounds.bracket_y || (column.tip && y > bounds.bracket_y && y < bounds.bracket_y + 4)))
+        return blend(dim_bracket, bright_bracket, column.bracket_strength);
     if (column.impulse.covers(y)) return impulse_red;
     if (column.reference_center == y) return coherent_blue;
     if (y == column.above.measured || y == column.below.measured) return measured_red;
     const auto distance = std::min(column.above.distance_from_ideal(y), column.below.distance_from_ideal(y));
-    if (distance != std::numeric_limits<int>::max()) return gradient[distance];
+    if (distance != std::numeric_limits<int>::max())
+        return blend(background, gradient[distance], .34f + .66f * column.strength);
     if (column.reference.covers(y)) return coherent_blue;
     if (column.measured.covers(y)) return unreferenced_gray;
     if (column.envelope.covers(y)) return measured_envelope;
@@ -376,14 +415,6 @@ BitmapSource raster_tone_scope(EachTone each_tone, std::uint64_t end_sample, std
                 return static_cast<long double>(window_samples) * minimum_columns_per_cycle <=
                     static_cast<long double>(request.width) * tone.if_timebase.period_samples();
             };
-            const auto each_visible_tone = [&](const auto& observe) {
-                each_tone([&](const matrix::ScopeTone& tone) {
-                    if (tone.if_timebase.spacing_samples &&
-                        tone.first_sample < std::min(tone.end_sample, end_sample) &&
-                        (allow_partial_end || tone.end_sample <= end_sample) && tone.end_sample > first_sample)
-                        observe(tone);
-                });
-            };
             const auto column = [](std::uint64_t sample, std::uint64_t end, std::uint64_t window,
                                    unsigned width) {
                 const auto delta = sample < end ? -static_cast<long double>(end - sample) :
@@ -395,20 +426,15 @@ BitmapSource raster_tone_scope(EachTone each_tone, std::uint64_t end_sample, std
                 const auto left = column(tone.first_sample,end,window,width);
                 const auto right = column(tone.end_sample,end,window,width);
                 const auto visible_right = std::min(right,static_cast<long double>(width));
-                // A bin contributes only when its entire average precedes
-                // the cursor. This keeps a later excursion out of a seek.
-                const auto visible = std::min(tone.end_sample,end) - tone.first_sample;
-                const auto bins = std::views::iota(std::size_t{0},tone.if_samples.size());
-                const auto complete = std::ranges::partition_point(bins,[&](std::size_t i) {
-                    return tone.if_bin_end(i) <= visible;
-                });
-                const auto points = tone.if_sample_stride ? static_cast<std::size_t>(complete - bins.begin()) : 0;
-                return ToneInterval{left,right,visible_right,points};
+                return ToneInterval{left,right,visible_right,measured_points_through(tone,end)};
             };
-            const matrix::ScopeTone* newest = nullptr;
+            std::vector<VisibleTone> visible_tones;
             std::vector<float> representative_levels;
-            each_visible_tone([&](const matrix::ScopeTone& tone) {
+            each_tone([&](const matrix::ScopeTone& tone, float strength) {
+                if (!tone.if_timebase.spacing_samples || tone.first_sample >= std::min(tone.end_sample, end_sample) ||
+                    (!allow_partial_end && tone.end_sample > end_sample) || tone.end_sample <= first_sample) return;
                 const auto visible = interval(tone,end_sample,window_samples,request.width);
+                visible_tones.push_back({tone, visible, strength});
                 const auto points = visible.measured_points;
                 const auto count = std::min<std::size_t>(points,16);
                 for (std::size_t i = 0; i < count; ++i) {
@@ -416,7 +442,6 @@ BitmapSource raster_tone_scope(EachTone each_tone, std::uint64_t end_sample, std
                     const auto magnitude = std::abs(tone.if_samples[sample]);
                     if (std::isfinite(magnitude)) representative_levels.push_back(magnitude);
                 }
-                if (!newest || tone.end_sample > newest->end_sample) newest = &tone;
             });
             // One level for the whole view. A short fade or impulse should
             // remain local in the comparison, without scaling every tone.
@@ -427,24 +452,27 @@ BitmapSource raster_tone_scope(EachTone each_tone, std::uint64_t end_sample, std
                 const auto level = *quartile > 0 ? *quartile : std::ranges::max(representative_levels);
                 scale = std::max(scale,level);
             }
-            each_visible_tone([&](const matrix::ScopeTone& tone) {
-                plot_tone(columns,tone,interval(tone,end_sample,window_samples,request.width),
-                          bounds,scale,resolve_waveform(tone));
-            });
+            const VisibleTone* newest = nullptr;
+            for (const auto& visible : visible_tones) {
+                plot_tone(columns,visible.tone,visible.interval,bounds,scale,
+                          visible.strength,resolve_waveform(visible.tone));
+                if (!newest || visible.tone.end_sample > newest->tone.end_sample) newest = &visible;
+            }
             const int width = static_cast<int>(request.width);
             const int detail_width = std::min(144, width / 3);
-            if (newest && !resolve_waveform(*newest) && bounds.label_lanes && detail_width >= 48) {
+            if (newest && !resolve_waveform(newest->tone) && bounds.label_lanes && detail_width >= 48) {
                 detail.left = width - detail_width;
                 detail.bottom = 10 * bounds.label_lanes;
                 detail.bounds = {detail.bottom / 2, detail.bottom / 2 - 2, -1, 0};
                 detail.columns.resize(detail_width);
                 auto inset = std::span(detail.columns).subspan(2, detail.columns.size() - 4);
                 // The detail spans two IF cycles, one nominal bin interval.
-                const auto inset_window = newest->if_timebase.spacing_samples;
-                const auto inset_end = std::min(newest->end_sample,end_sample);
-                const auto visible = interval(*newest,inset_end,inset_window,static_cast<unsigned>(inset.size()));
-                plot_signal(inset,*newest,visible,detail.bounds,scale);
-                plot_impulses(inset,*newest,visible.left,visible.right,visible.visible_right,detail.bounds);
+                const auto& tone = newest->tone;
+                const auto inset_window = tone.if_timebase.spacing_samples;
+                const auto inset_end = std::min(tone.end_sample,end_sample);
+                const auto visible = interval(tone,inset_end,inset_window,static_cast<unsigned>(inset.size()));
+                plot_signal(inset,tone,visible,detail.bounds,scale,newest->strength);
+                plot_impulses(inset,tone,visible.left,visible.right,visible.visible_right,detail.bounds);
             }
         }
         paint_rows(request, sink, color_enabled, columns, bounds, detail);
@@ -456,10 +484,22 @@ BitmapSource raster_tone_scope(EachTone each_tone, std::uint64_t end_sample, std
 BitmapSource tone_scope_source(std::vector<std::shared_ptr<const matrix::Receipt>> receipts,
                                std::uint64_t end_sample, std::uint64_t window_samples,
                                unsigned requested_width, unsigned requested_height, bool allow_partial_end) {
-    return raster_tone_scope([receipts = std::move(receipts)](const auto& observe) {
+    return raster_tone_scope([receipts = std::move(receipts), end_sample, allow_partial_end](const auto& observe) {
+        std::vector<float> levels;
         for (const auto& receipt : receipts) {
             if (!receipt || receipt->decision != matrix::Decision::data) continue;
-            for (const auto& tone : receipt->scope_tones) observe(tone);
+            levels.clear();
+            float strongest = 0;
+            for (const auto& tone : receipt->scope_tones) {
+                const auto level = tone.if_timebase.spacing_samples && (allow_partial_end || tone.end_sample <= end_sample) ?
+                    typical_tone_level(tone, end_sample) : 0.f;
+                levels.push_back(level);
+                strongest = std::max(strongest, level);
+            }
+            // Compare to the strongest typical level in the scored word
+            // through the cursor, including tones left of a zoomed view.
+            for (std::size_t i = 0; i < levels.size(); ++i)
+                observe(receipt->scope_tones[i], strongest > 0 ? levels[i] / strongest : 0.f);
         }
     }, end_sample, window_samples, requested_width, requested_height, allow_partial_end);
 }
@@ -467,9 +507,9 @@ BitmapSource tone_scope_source(std::vector<std::shared_ptr<const matrix::Receipt
 BitmapSource transmit_tone_scope_source(std::vector<std::shared_ptr<const matrix::ScopeTone>> tones,
                                        std::uint64_t end_sample, std::uint64_t window_samples,
                                        unsigned requested_width, unsigned requested_height, bool allow_partial_end) {
-    return raster_tone_scope([tones = std::move(tones)](const auto& observe) {
+    return raster_tone_scope([tones = std::move(tones), end_sample](const auto& observe) {
         for (const auto& tone : tones)
-            if (tone) observe(*tone);
+            if (tone) observe(*tone, std::min(1.f, typical_tone_level(*tone, end_sample)));
     }, end_sample, window_samples, requested_width, requested_height, allow_partial_end);
 }
 

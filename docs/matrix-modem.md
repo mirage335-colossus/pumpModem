@@ -77,11 +77,15 @@ common receive phase correction per word. With insufficient agreement, the
 keyed sine remains visible and the caption flags unverified alignment. A
 receive phase offset can then contribute to the excursions.
 When the measured trace follows the reference closely, the two read as one
-thin blue line. Where the traces separate, the red outline marks the measured
-amplitude and the fill progresses from amber beside the blue ideal to red
-farther away. Bright red
-spikes mark brief high-crest samples within the observed tone intervals. Each
-bracket marks an observed flat tone interval. When the brackets are too narrow
+thin blue line. Where the traces separate, the fill shifts from amber beside
+the reference to red farther away. The measured red outline stays substantially
+brighter than the fill. The fill and tone bracket brighten with the median
+magnitude of the filtered complex samples. Received tones are compared with
+the strongest typical level in the same scored word through the cursor,
+including tones outside the zoomed view. Transmit brightness uses the output
+sample scale. Bright red spikes mark brief high-crest samples within the
+observed tone intervals. Each bracket marks an observed flat tone interval.
+When the brackets are too narrow
 to resolve the cycles, the overview shows a neutral amplitude envelope and
 the detail trace shows the newest visible tone. Zooming preserves the sample
 times and phase of both traces.
