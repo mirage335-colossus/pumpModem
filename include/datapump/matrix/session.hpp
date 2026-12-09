@@ -17,7 +17,7 @@ enum class Channel { flat, two_ray, diffuse };
 struct Simulation {
     Channel channel = Channel::diffuse;
     double block_en0_db = 32;
-    std::uint64_t seed = 1;
+    std::uint64_t seed = 1; // Propagation realization only. Background noise is always freshly randomized.
     unsigned source_ordinal_offset = 0;
     double carrier_hz = 0.7;
     double drift_hz_per_second = 0.0002;

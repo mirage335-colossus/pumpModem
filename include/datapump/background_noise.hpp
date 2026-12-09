@@ -25,7 +25,7 @@ struct Level {
 
 Level resolve(const Config& config);
 
-// One instance is one transmission. Enabled instances obtain a new private
+// One instance is one transmission or simulation run. Enabled instances obtain a new private
 // AES-256-CTR key from OpenSSL's OS-seeded private RNG. The key never leaves
 // this object. Calls consume a continuous stream; keep the object across
 // blocks, bursts, and callbacks belonging to the same transmission.
@@ -42,6 +42,8 @@ public:
     // Energy-preserving analytic equivalent: E[|n|^2] equals the real-DAC
     // variance; real and imaginary components each carry half that variance.
     std::complex<double> complex();
+    // Circular white Gaussian noise with the same complex mean-square power.
+    std::complex<double> gaussian_complex();
     // Quantization-aware S16_LE additive noise. Its integer distribution is a
     // mixture of neighboring symmetric uniforms with exactly the requested
     // second moment, including floors smaller than one output code.

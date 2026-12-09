@@ -11,6 +11,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <numbers>
 #include <stdexcept>
 #include <vector>
 
@@ -215,6 +216,13 @@ std::complex<double> Generator::complex() {
     if (!impl_ || !impl_->level.enabled || impl_->level.variance == 0) return {};
     const double scale = std::sqrt(6 * impl_->level.variance);
     return {scale * (impl_->uniform01() - .5), scale * (impl_->uniform01() - .5)};
+}
+std::complex<double> Generator::gaussian_complex() {
+    if (!impl_ || !impl_->level.enabled || impl_->level.variance == 0) return {};
+    // The Box–Muller pair has independent components with variance E[|n|²]/2.
+    const double radius = std::sqrt(-impl_->level.variance * std::log1p(-impl_->uniform01()));
+    const double angle = 2 * std::numbers::pi * impl_->uniform01();
+    return std::polar(radius, angle);
 }
 std::int32_t Generator::s16_noise() {
     if (!impl_ || !impl_->level.enabled || impl_->level.variance == 0) return 0;

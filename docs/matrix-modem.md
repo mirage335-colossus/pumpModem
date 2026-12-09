@@ -172,9 +172,10 @@ The automatic model admits durations with a residual of at most half the
 tone spacing. A link that
 exceeds the available energy or receiver search limits is reported as outside
 the plan. A fitting declaration commits to transmit and live receive and
-populates the simulation's block E/N₀, spread and search setup. Text edits
-settle briefly before application, and active transmissions and simulations
-finish with the configuration they started with. Rejected edits leave the
+populates the simulation's block E/N₀, spread and search setup. Console shows
+**Applying…** briefly after an edit, including when it has already taken effect.
+Text edits settle briefly before application, and active transmissions and
+simulations finish with the configuration they started with. Rejected edits leave the
 last accepted link active. Accepted plans set default simulated carrier and clock offsets within the
 declared oscillator bounds and preserves explicitly edited test impairments.
 An injected carrier outside the receiver search is reported with both its
@@ -204,9 +205,11 @@ an incomplete episode open. After closure, the blind receiver searches for a
 fresh DATA start beginning with the next unused ordinal.
 
 In **Matrix Simulation**, enter one or more ten-bit words and set the modeled
-channel and receiver settings. Simulation starts with seeded channel noise
-and an independent DATA search. The simulated transmitter's actual arrival
-and address are kept out of the receiver. Optional, independently keyed cover
+channel and receiver settings. Each new simulation draws fresh Gaussian
+background noise from an OS-seeded cryptographic generator. The propagation
+seed repeats the fading parameters. Replay uses the original simulation's
+captured observations. The receiver runs an independent DATA search without
+the simulated transmitter's actual arrival or address. Optional, independently keyed cover
 adds shaped Gaussian IQ across the selected position pool and its skirts
 before the composite enters the channel. Its linear power setting is
 referenced to unit mean-square DATA IQ. The cover stops with the last DATA
@@ -426,14 +429,15 @@ build/dev/matrix_simulation --compute cpu --channel diffuse \
   --search-radius 18.75 --ordinals 8 --seed 12031 --en0 36 \
   --ordinal-offset 5 --arrival 0.37109375 --carrier 14.2
 build/dev/matrix_simulation --compute gpu --quiet --quiet-advance 32 \
-  --search-radius 31.25 --ordinals 16 --seed 81093 --no-detector
+  --search-radius 31.25 --ordinals 16 --no-detector
 build/dev/matrix_simulation --compute cpu --channel diffuse --spread 20 \
   --cn0 11.897 --copies 8 --spread-bins 3 --seed 15137 \
   --ordinals 8 --ordinal-offset 3 --arrival .379 --arrival-window .42 --carrier 7.8
 ```
 
-Compare `cpu`, `gpu` and `automatic` on the same inputs. Test unsuccessful
-acquisition as well as DATA and quiet completion. Parallel trial jobs
+Compare `cpu`, `gpu` and `automatic` using fixed search geometry and propagation
+settings with independent background noise draws. Test unsuccessful acquisition
+as well as DATA and quiet completion. Parallel trial jobs
 measure independent throughput. Keep one job for a continuous-stream capacity
 comparison. Record CPU affinity and cgroup quota, device, driver, complete
 wall time and the actual route counts. Use bounded representative workloads
@@ -493,8 +497,10 @@ holdout confidence bounds condition on the frozen rule and this input model.
 | Unrelated waveform key, 16 captures at 36 dB | 11 false DATA, 3 false completions | 0 false DATA, 0 false completions |
 | Wanted word, 8 captures at 22 dB | 7 correct completions, 1 capture with a wrong word | 8 correct completions |
 
-The unrelated-key holdouts used the same alternate schedule across independent
-noise seeds. The shipped quiet and wrong-key results leave one-sided 95% upper
+The recorded calibration used separately seeded noise captures and reused the
+same alternate schedule for its unrelated-key holdouts. Current invocations use
+fresh background draws at the same declared geometry. The recorded shipped
+quiet and wrong-key results leave one-sided 95% upper
 bounds of 11.7% and 17.1% per capture in their respective fixtures. The wanted
 result gives a 68.8% lower bound. The relaxed settings worsened rejection and
 also lost a correct completion, so the shipped cutoffs remain in use. These

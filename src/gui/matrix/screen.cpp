@@ -256,7 +256,7 @@ const std::vector<Control>& screen() {
         matrix_page(Kind::text, Field::matrix_en0, Command::none, Page::matrix_simulation, 1,
                     "Block E/N0 (dB)", "Received energy per ten-bit word divided by the receiver noise spectral density."),
         matrix_page(Kind::text, Field::matrix_seed, Command::none, Page::matrix_simulation, 1,
-                    "Channel seed", "Nonnegative integer for repeatable channel realizations."),
+                    "Propagation seed", "Nonnegative integer for repeatable fading. Every simulation draws fresh background noise."),
         matrix_page(Kind::text, Field::matrix_carrier_radius, Command::none, Page::matrix_simulation, 1,
                     "Carrier radius (Hz)", "Search radius is 0–31.25 Hz. Fine phase acquire covers the declared radius around coarse-bin residuals; larger radii cost more work."),
         matrix_page(Kind::text, Field::matrix_start_window, Command::none, Page::matrix_simulation, 1,

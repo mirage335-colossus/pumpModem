@@ -243,8 +243,11 @@ struct Controller::Impl {
     std::optional<double> applied_fsk_watts;
     launch_command::MatrixLinkPatch accepted_link_settings;
     std::optional<ReplayClock::time_point> link_apply_at;
+    std::optional<ReplayClock::time_point> link_feedback_until;
+    std::string link_feedback_result;
     std::string link_error;
     bool link_draft_changed=true, link_command_edited=false;
+    bool report_pending_link_result=true;
     bool manual_simulation_carrier=false, manual_simulation_clock=false;
     std::vector<audio::Device> devices;
     mutable datapump::execution::Mutex mutex;
@@ -638,8 +641,21 @@ struct Controller::Impl {
             .baseband_oscillator=*settings.baseband_oscillator,.shift_oscillator=*settings.shift_oscillator,
             .spread=*settings.spread};
     }
-    void set_link_status(std::string text) {
-        fields[index(Field::matrix_link_status)].text=std::move(text);
+    void begin_link_feedback() {
+        link_feedback_until=ReplayClock::now()+std::chrono::milliseconds(450);
+        link_feedback_result.clear();
+        fields[index(Field::matrix_link_status)].text="Applying…";
+    }
+    void finish_link_feedback(std::string result) {
+        if(link_feedback_until)link_feedback_result=std::move(result);
+        else fields[index(Field::matrix_link_status)].text=std::move(result);
+    }
+    void refresh_link_feedback() {
+        if(!link_feedback_until||ReplayClock::now()<*link_feedback_until)return;
+        link_feedback_until.reset();
+        if(link_feedback_result.empty())return;
+        fields[index(Field::matrix_link_status)].text=std::move(link_feedback_result);
+        ++revision;
     }
     void refresh_link_plan() {
         std::ostringstream display;
@@ -707,7 +723,7 @@ struct Controller::Impl {
         accepted_link_settings=link_settings();
         link_draft_changed=false;
         link_apply_at.reset();
-        set_link_status("Accepted");
+        if(report_pending_link_result)finish_link_feedback("Accepted");
         if(!link_command_edited)
             fields[index(Field::matrix_link_command)].text=launch_command::format_matrix_link(accepted_link_settings);
         update_helper_fields();
@@ -715,19 +731,21 @@ struct Controller::Impl {
     }
     void refresh_link_draft(Field field,bool typing) {
         if(manual_link_geometry(field)) {
+            begin_link_feedback();
             applied_link.reset();
             applied_fsk_watts.reset();
             link_apply_at.reset();
             link_draft_changed=false;
-            set_link_status("Manual waveform");
+            finish_link_feedback("Manual waveform");
             refresh_link_plan();
         }
         if(link_declaration(field)||field==Field::matrix_radio_fsk||
            field==Field::matrix_radio_fsk_unit) {
+            begin_link_feedback();
             link_draft_changed=true;
             refresh_link_plan();
+            report_pending_link_result=true;
             link_apply_at=ReplayClock::now()+std::chrono::milliseconds(typing?350:0);
-            set_link_status("Applying…");
         } else if(field==Field::matrix_radio_mode||field==Field::matrix_epoch) {
             refresh_link_plan();
         }
@@ -1053,7 +1071,7 @@ void Controller::apply_pending_link(bool immediate) {
     if(!impl_->link_apply_at||(!immediate&&Impl::ReplayClock::now()<*impl_->link_apply_at))return;
     if(!impl_->draft_link||!impl_->draft_link->fits) {
         impl_->link_apply_at.reset();
-        impl_->set_link_status("Rejected");
+        if(impl_->report_pending_link_result)impl_->finish_link_feedback("Rejected");
         ++impl_->revision;
         return;
     }
@@ -1257,6 +1275,7 @@ void Controller::poll() {
     const bool worker_finished=!impl_->running.load();
     lock.unlock();
     apply_pending_link();
+    impl_->refresh_link_feedback();
     if(worker_finished) {
         if(impl_->worker.joinable())impl_->worker.join();
         impl_->live_listener=false;
@@ -1439,6 +1458,7 @@ void Controller::activate(Command command) {
         impl_->processing={};
         impl_->assignment_activity.begin_session();
         impl_->captured_through=0;
+        impl_->refresh_processing();
         impl_->open_message_ordinal.reset();
         impl_->completed_messages=0;
         impl_->result_events.clear();
@@ -1504,10 +1524,14 @@ void Controller::activate(Command command) {
         return;
     }
     if(command==Command::matrix_load_link_command) {
+        impl_->begin_link_feedback();
         try {
             load_link_settings(launch_command::parse_matrix_link(impl_->fields[index(Field::matrix_link_command)].text));
         } catch(const std::exception& error) {
-            impl_->set_link_status("Rejected command");
+            // An earlier text edit can still settle, but its result belongs to
+            // that edit and must not replace the command's feedback.
+            impl_->report_pending_link_result=false;
+            impl_->finish_link_feedback("Rejected command");
             impl_->fields[index(Field::matrix_status)].text=std::string("Link command rejected: ")+error.what();
         }
         ++impl_->revision;
@@ -1673,7 +1697,7 @@ void Controller::activate(Command command) {
         const auto& seed_text=impl_->fields[index(Field::matrix_seed)].text;
         const auto seed_parse=std::from_chars(seed_text.data(),seed_text.data()+seed_text.size(),simulation.seed);
         if(!preview&&(seed_parse.ec!=std::errc{}||seed_parse.ptr!=seed_text.data()+seed_text.size())) {
-            impl_->fields[index(Field::matrix_status)].text="Simulation seed must be a nonnegative integer";
+            impl_->fields[index(Field::matrix_status)].text="Propagation seed must be a nonnegative integer";
             ++impl_->revision;return;
         }
         if(!preview&&channel=="flat"&&(simulation.delay_ms!=0||simulation.spread_hz!=0)) {

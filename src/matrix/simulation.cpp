@@ -1,5 +1,6 @@
 #include "datapump/matrix/session.hpp"
 #include "datapump/matrix/message.hpp"
+#include "datapump/background_noise.hpp"
 #include "datapump/crypto.hpp"
 #include "datapump/execution.hpp"
 
@@ -224,16 +225,17 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         two_ray.emplace(sample_rate, settings.spread_hz, settings.seed ^ 0x4d41545249585452ULL);
     }
 
-    std::mt19937_64 random(settings.seed);
     std::complex<double> static_direct{}, static_delayed{};
     if (settings.channel == Channel::diffuse && settings.spread_hz == 0) {
+        std::mt19937_64 propagation_random(settings.seed);
         std::normal_distribution<double> ray(0, .7071067811865475244);
-        static_direct = {ray(random), ray(random)};
-        static_delayed = {ray(random), ray(random)};
+        static_direct = {ray(propagation_random), ray(propagation_random)};
+        static_delayed = {ray(propagation_random), ray(propagation_random)};
     }
     const auto noise_variance = static_cast<double>(profile.block_samples()) /
                                 std::pow(10.0, settings.block_en0_db / 10.0);
-    std::normal_distribution<double> channel_noise(0.0, std::sqrt(noise_variance / 2.0));
+    background_noise::Generator channel_noise({.mode = background_noise::Mode::RelativeWatts,
+        .value = noise_variance, .reference_mean_square = 1., .reference_watts = 1.});
     const double arrival = settings.arrival_seconds * sample_rate;
     double phase = 0;
     double previous_frequency = 0;
@@ -268,7 +270,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                 previous_frequency = frequency;
                 value *= std::polar(1.0, phase);
             }
-            value += std::complex<double>{channel_noise(random), channel_noise(random)};
+            value += channel_noise.gaussian_complex();
             chunk[i] = {static_cast<float>(value.real()), static_cast<float>(value.imag())};
         }
         if (capture_plan && !stop.stop_requested()) {

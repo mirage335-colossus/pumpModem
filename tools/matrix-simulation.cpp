@@ -1,3 +1,4 @@
+#include "datapump/background_noise.hpp"
 #include "datapump/crypto.hpp"
 #include "datapump/execution_resources.hpp"
 #include "datapump/matrix/session.hpp"
@@ -16,7 +17,6 @@
 #include <limits>
 #include <mutex>
 #include <optional>
-#include <random>
 #include <stdexcept>
 #include <string_view>
 #include <thread>
@@ -99,7 +99,8 @@ Options parse(int argc, char** argv) {
                          "[--clock-ppm PPM] [--clock-trial PPM] [--drift HZ_PER_S] [--drift-trial HZ_PER_S] "
                          "[--covariance-width HZ] [--covariance-delay MS] "
                          "[--quiet] [--quiet-advance SECONDS] [--no-detector]\n"
-                         "--arrival is the first transmitted sample; with Helper enabled it is the Helper lead start.\n";
+                         "--arrival is the first transmitted sample; with Helper enabled it is the Helper lead start.\n"
+                         "--seed sets the propagation realization. Every trial uses fresh cryptographic background noise.\n";
             std::exit(0);
         }
         if (flag == "--configured-start") {
@@ -353,10 +354,10 @@ Trial run_trial(const Options& options, unsigned trial, unsigned workers) {
         };
         if (options.quiet) {
             Receiver receiver(profile, key, search);
-            std::mt19937_64 random(channel.seed);
             const auto variance = static_cast<double>(profile.block_samples()) /
                                  std::pow(10.0, block_en0 / 10.0);
-            std::normal_distribution<double> noise(0.0, std::sqrt(variance / 2));
+            datapump::background_noise::Generator noise({.mode = datapump::background_noise::Mode::RelativeWatts,
+                .value = variance, .reference_mean_square = 1., .reference_watts = 1.});
             const std::size_t samples = profile.block_samples() + 15 * 64 +
                 profile.tone_samples() + 4 * 64 + 1 +
                 std::size_t(std::ceil(options.quiet_advance * sample_rate));
@@ -365,7 +366,7 @@ Trial run_trial(const Options& options, unsigned trial, unsigned workers) {
                 const auto count = std::min(chunk_size, samples - offset);
                 std::vector<Sample> chunk(count);
                 for (auto& sample : chunk)
-                    sample = {static_cast<float>(noise(random)), static_cast<float>(noise(random))};
+                    sample = static_cast<Sample>(noise.gaussian_complex());
                 const auto receipts = receiver.push(chunk);
                 observe(receipts, receiver.processing());
             }
@@ -481,6 +482,7 @@ int main(int argc, char** argv) {
             std::cout << '\n';
         }
         std::cout << "trials=" << options.trials << " jobs=" << options.jobs
+                  << " background_noise=fresh_cryptographic"
                   << " cover_power_ratio=" << options.cover_ratio
                   << " cover_seed=" << (options.cover_fixture_seed ? "fixture" : "fresh")
                   << " cn0_db_hz=" << (options.cn0_db_hz ? std::to_string(*options.cn0_db_hz) : "not_set")

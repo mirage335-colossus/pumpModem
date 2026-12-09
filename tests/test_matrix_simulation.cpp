@@ -3,6 +3,7 @@
 #include "datapump/matrix/preview.hpp"
 #include "datapump/matrix/session.hpp"
 #include "../src/matrix/cover.hpp"
+#include "../src/matrix/fractional.hpp"
 #include "../src/matrix/tone_observation.hpp"
 
 #include <algorithm>
@@ -664,48 +665,107 @@ void simulated_tx_scope_bound() {
             "Matrix simulated TX tone scope included a truncated tone or Helper outside DATA");
 }
 
+void simulation_uses_fresh_gaussian_background() {
+    using namespace datapump::matrix;
+    const Profile profile{.copies = 1};
+    const auto key = datapump::Crypto::amateur();
+    constexpr std::array<std::uint16_t, 1> payloads{173};
+    constexpr std::size_t prefix_samples = 16 * cell_samples;
+    const Simulation channel{.channel = Channel::flat, .block_en0_db = 30, .seed = 391,
+        .carrier_hz = 0, .drift_hz_per_second = 0, .clock_ppm = 0, .arrival_seconds = 4,
+        .delay_ms = 0, .spread_hz = 0};
+    const Search search{.ordinal_count = 1, .carrier_radius_hz = 0, .workers = 1, .compute = Compute::cpu,
+        .keep_detector = false, .spread = false, .acquisition_window_samples = 0};
+
+    const auto capture_prefix = [&] {
+        std::vector<Sample> prefix;
+        prefix.reserve(prefix_samples);
+        (void)simulate(profile, key, search, payloads, channel, [](SessionUpdate) {}, {}, {}, {},
+            [&](CaptureRow row) {
+                if (row.first_sample == prefix.size() && row.first_sample < prefix_samples)
+                    prefix.insert(prefix.end(), row.iq.begin(), row.iq.begin() + row.sample_count);
+            });
+        require(prefix.size() == prefix_samples, "Matrix did not report the full noise-only capture prefix");
+        return prefix;
+    };
+    const auto first = capture_prefix();
+    const auto second = capture_prefix();
+    require(first != second, "Matrix reused background noise when the propagation seed was unchanged");
+
+    // Before the source arrives, I and Q should be independent N(0, 1) after
+    // rescaling by the programmed per-component variance. Tolerances are
+    // deliberately wider than six sampling standard deviations at this size.
+    const double sigma = std::sqrt(static_cast<double>(profile.block_samples()) /
+                                   (2 * std::pow(10., channel.block_en0_db / 10.)));
+    for (const auto* prefix : {&first, &second}) {
+        double sum_i = 0, sum_q = 0, power_i = 0, power_q = 0, cross = 0;
+        std::size_t tails_i = 0, tails_q = 0;
+        for (const auto sample : *prefix) {
+            const double i = sample.real() / sigma;
+            const double q = sample.imag() / sigma;
+            sum_i += i;
+            sum_q += q;
+            power_i += i * i;
+            power_q += q * q;
+            cross += i * q;
+            tails_i += std::abs(i) > 2;
+            tails_q += std::abs(q) > 2;
+        }
+        constexpr double count = prefix_samples;
+        require(std::abs(sum_i / count) < .075 && std::abs(sum_q / count) < .075 &&
+                std::abs(cross / count) < .075,
+                "Matrix background is biased or correlates its I and Q components");
+        require(std::abs(power_i / count - 1) < .12 && std::abs(power_q / count - 1) < .12,
+                "Matrix Gaussian background no longer matches the requested block E/N0");
+        require(tails_i / count > .03 && tails_i / count < .06 &&
+                tails_q / count > .03 && tails_q / count < .06,
+                "Matrix background lost the expected Gaussian tails");
+    }
+}
+
 void fine_phase_acquisition() {
     using namespace datapump::matrix;
     const Profile profile;
     const auto key = datapump::Crypto::amateur();
-    const std::array<std::uint16_t, 1> payloads{173};
+    constexpr std::uint16_t payload = 173;
+    constexpr double carrier_hz = 4.6875;
+    constexpr double arrival = 3.75; // Samples.
+    constexpr double block_en0_db = 18;
     Search search;
     search.first_ordinal = profile.epoch;
     search.ordinal_count = 1;
-    search.carrier_radius_hz = 4.6875f;
+    search.carrier_radius_hz = carrier_hz;
     search.acquisition_window_samples = 13;
     search.workers = 2;
     search.compute = Compute::cpu;
     search.keep_detector = false;
 
-    Simulation channel;
-    channel.channel = Channel::flat;
-    channel.block_en0_db = 18;
-    channel.carrier_hz = 4.6875;
-    channel.drift_hz_per_second = 0;
-    channel.clock_ppm = 0;
-    channel.arrival_seconds = 0.001171875;
-    channel.delay_ms = 0;
-    channel.spread_hz = 0;
+    // Isolate the search modes by giving them the same controlled capture.
+    // Ordinary simulations deliberately use fresh background noise.
+    const auto source = modulate(profile, make_schedule(profile, key, search.first_ordinal), payload);
+    std::vector<Sample> capture(3 * profile.block_samples() + profile.tone_samples() + 1024);
+    std::mt19937_64 fixture_random(1);
+    const double variance = static_cast<double>(profile.block_samples()) / std::pow(10., block_en0_db / 10);
+    std::normal_distribution<double> noise(0, std::sqrt(variance / 2));
+    const double phase_origin = std::ceil(arrival) - .5;
+    for (std::size_t i = 0; i < capture.size(); ++i) {
+        const auto signal = detail::sample_bandlimited(source, static_cast<double>(i) - arrival);
+        const double phase = 2 * std::numbers::pi * carrier_hz * (static_cast<double>(i) - phase_origin) / sample_rate;
+        capture[i] = Sample(signal * std::polar(1., phase) +
+                            std::complex<double>{noise(fixture_random), noise(fixture_random)});
+    }
 
-    std::vector<Decision> decisions;
-    const auto record = [&](SessionUpdate update) {
-        for (const auto& receipt : update.receipts) {
-            decisions.push_back(receipt.decision);
-            if (receipt.decision == Decision::data) {
-                require(receipt.payload == payloads.front(), "Matrix fine phase admitted the wrong word");
-                require(receipt.coherent_window > 0, "Matrix fine phase fixture lost coherent acquisition");
-            }
-        }
-    };
-    const auto coarse = simulate(profile, key, search, payloads, channel, record);
-    require(coarse.acquisition_exhausted && decisions.empty(),
+    Receiver coarse(profile, key, search);
+    require(coarse.push(capture).empty() && coarse.processing().acquisition_exhausted,
             "Matrix coarse control did not exhaust the declared acquisition window");
 
     search.fine_phase_search = true;
     search.quiet_slots = 2;
-    (void)simulate(profile, key, search, payloads, channel, record);
-    require(decisions == std::vector{Decision::data, Decision::quiet, Decision::complete},
+    Receiver fine(profile, key, search);
+    const auto receipts = fine.push(capture);
+    require(receipts.size() == 3 && receipts[0].decision == Decision::data &&
+            receipts[0].payload == payload && receipts[0].coherent_window > 0 &&
+            receipts[1].decision == Decision::quiet && receipts[2].decision == Decision::complete,
             "Matrix fine phase failed to recover DATA and score two quiet blocks");
 }
 
@@ -941,6 +1001,7 @@ int main() {
         cover_geometry();
         helper_is_independent();
         simulated_tx_scope_bound();
+        simulation_uses_fresh_gaussian_background();
         run();
         fine_phase_acquisition();
         receive_partition_invariance();

@@ -20,7 +20,6 @@ GEOMETRY = (
 OPENING_HYPOTHESES = 9  # Three starts, three carrier offsets, one ordinal.
 WORDS = 1024
 TRAIN_TRIALS = 39
-TRAIN_SEED = 72103
 CUTOFFS_OFF = (1_000_000.0, 1_000_000.0)
 
 
@@ -77,9 +76,8 @@ def parse_trial(row, index, case):
             "maxima": maxima}
 
 
-def run(binary, workers, case, trials, seed, en0, cutoffs=None):
-    command = [str(binary), *GEOMETRY, "--trials", str(trials), "--seed", str(seed),
-               "--en0", str(en0)]
+def run(binary, workers, case, trials, en0, cutoffs=None):
+    command = [str(binary), *GEOMETRY, "--trials", str(trials), "--en0", str(en0)]
     if cutoffs is not None:
         command.extend(("--energy-cutoff", str(cutoffs[0]), "--coherent-cutoff", str(cutoffs[1])))
     if workers is not None:
@@ -104,6 +102,8 @@ def run(binary, workers, case, trials, seed, en0, cutoffs=None):
     if len(rows) != trials or len(summaries) != 1:
         raise ValueError(f"{case}: expected {trials} trial rows and one native summary")
     summary = summaries[0]
+    if summary.get("background_noise") != "fresh_cryptographic":
+        raise ValueError(f"{case}: native simulator did not report fresh cryptographic noise")
     reported_cutoffs = tuple(float(summary[name]) for name in ("energy_cutoff", "coherent_cutoff"))
     matching_cutoffs = all(math.isfinite(cutoff) and cutoff > 0 for cutoff in reported_cutoffs)
     if cutoffs is not None:
@@ -121,7 +121,7 @@ def run(binary, workers, case, trials, seed, en0, cutoffs=None):
     if (actual_workers < 1 or (workers is not None and actual_workers != workers) or
             not math.isfinite(wall_seconds) or wall_seconds < 0):
         raise ValueError(f"{case}: invalid native allocation or timing report")
-    return rows, {"seed": seed, "block_en0_db": en0, "trials": trials,
+    return rows, {"block_en0_db": en0, "trials": trials,
                   "workers": actual_workers, "native_wall_seconds": wall_seconds,
                   "cutoffs": dict(zip(("energy", "coherent"), reported_cutoffs))}
 
@@ -150,7 +150,7 @@ def summarize(rows, run_info, wanted=False):
 
 def calibrate(binary, workers):
     before = binary.stat()
-    training_rows, training_info = run(binary, workers, "quiet", TRAIN_TRIALS, TRAIN_SEED, 32, CUTOFFS_OFF)
+    training_rows, training_info = run(binary, workers, "quiet", TRAIN_TRIALS, 32, CUTOFFS_OFF)
     if not all(row["passed"] for row in training_rows):
         raise ValueError("a training capture admitted under the diagnostic ceiling; no thresholds frozen")
     training = summarize(training_rows, training_info)
@@ -159,12 +159,10 @@ def calibrate(binary, workers):
                     for value in training["family_maxima"].values())
     holdouts = {}
     default_holdouts = {}
-    for case, trials, seed, en0 in (("quiet", 24, 430119, 32),
-                                    ("wrong_key", 16, 811409, 36),
-                                    ("wanted", 8, 510007, 22)):
-        rows, info = run(binary, workers, case, trials, seed, en0, cutoffs)
+    for case, trials, en0 in (("quiet", 24, 32), ("wrong_key", 16, 36), ("wanted", 8, 22)):
+        rows, info = run(binary, workers, case, trials, en0, cutoffs)
         holdouts[case] = summarize(rows, info, case == "wanted")
-        default_rows, default_info = run(binary, workers, case, trials, seed, en0)
+        default_rows, default_info = run(binary, workers, case, trials, en0)
         default_holdouts[case] = summarize(default_rows, default_info, case == "wanted")
     digest = hashlib.sha256()
     with binary.open("rb") as source:
@@ -176,9 +174,10 @@ def calibrate(binary, workers):
     return {"executable": str(binary), "executable_sha256": digest.hexdigest(),
             "geometry_arguments": GEOMETRY,
             "opening_hypotheses_per_family": OPENING_HYPOTHESES,
-            "comparison": "active fixtures arrive at 0.035 s with a +1.45 Hz carrier offset",
+            "comparison": "active fixtures arrive at 0.035 s with a +1.45 Hz carrier offset, "
+                          "with independent cryptographic noise draws for each capture",
             "training": training, "frozen_cutoffs": dict(zip(("energy", "coherent"), cutoffs)),
-            "holdouts": holdouts, "default_holdouts_on_same_inputs": default_holdouts,
+            "holdouts": holdouts, "default_holdouts": default_holdouts,
             "quiet_marginal_union_bound_over_training": 2 / (TRAIN_TRIALS + 1),
             "scope": "The rank bound assumes exchangeable quiet draws in this geometry. The separate "
                      "one-sided binomial limits condition on the frozen thresholds and the stated input model. "

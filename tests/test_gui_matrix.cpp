@@ -1230,7 +1230,7 @@ void simulation_through_application() {
           app.field(F::matrix_compute).selected == "automatic",
           "Matrix declared defaults changed unexpectedly");
 
-    // Keep the GUI regression small with one word, one copy and a flat channel.
+    // Keep the GUI replay fixture strong and flat, with one word and one copy.
     app.select_page(ui::Page::matrix_setup);
     app.select(F::matrix_compute, "cpu");
     app.select(F::matrix_copies, "1");
@@ -1238,9 +1238,13 @@ void simulation_through_application() {
     app.select_page(ui::Page::matrix_simulation);
     app.select(F::matrix_channel, "flat");
     app.edit(F::matrix_words, "173");
+    app.edit(F::matrix_en0, "50");
     app.edit(F::matrix_arrival, "0");
     app.edit(F::matrix_carrier, "0");
     app.edit(F::matrix_drift, "0");
+    app.edit(F::matrix_clock, "0");
+    app.edit(F::matrix_clock_trial, "0");
+    app.edit(F::matrix_carrier_radius, "0");
     app.edit(F::matrix_spread, "0");
     const auto& tx_preview_control = matrix_page_action(C::matrix_preview, ui::Page::matrix_simulation);
     check(app.control(tx_preview_control).visible,
@@ -1296,7 +1300,8 @@ void simulation_through_application() {
     bool observed_decision = false;
     std::string early_scope;
     bool observed_continuous_replay=false;
-    while (std::chrono::steady_clock::now() < deadline && app.field(F::matrix_status).text != completed) {
+    while (std::chrono::steady_clock::now() < deadline &&
+           !app.field(F::matrix_status).text.starts_with("Simulation replay ended")) {
         app.tick();
         if(app.field(F::matrix_status).text=="Simulation replay playing"&&app.field(F::matrix_signals).records.empty()) {
             const auto caption=app.bitmap(scope,256).caption;
@@ -1324,10 +1329,11 @@ void simulation_through_application() {
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    check(app.field(F::matrix_status).text == completed &&
-          app.field(F::matrix_results).text.find("word 172") != std::string::npos &&
-          app.field(F::matrix_results).text.find("1 scored quiet slot") != std::string::npos,
-          "Matrix simulation did not complete its receiver stream and quiet-slot closure");
+    if(app.field(F::matrix_status).text!=completed||
+       app.field(F::matrix_results).text.find("word 172")==std::string::npos||
+       app.field(F::matrix_results).text.find("1 scored quiet slot")==std::string::npos)
+        throw std::runtime_error("Matrix replay fixture did not score DATA and closure: "+
+            app.field(F::matrix_console_status).text+" · "+app.field(F::matrix_results).text);
     check(observed_continuous_replay,"Matrix replay did not advance measured capture before the first decoded word");
     check(app.field(F::matrix_signals).records.size()==1 &&
           app.field(F::matrix_signal_detail).text.find("0010101100")!=std::string::npos,
@@ -1458,6 +1464,7 @@ void simulation_through_application() {
     app.activate(clear);
     check(app.field(F::matrix_signals).records.empty()&&app.field(F::matrix_signal_detail).text.empty()&&
           app.field(F::matrix_history_scroll).scroll.maximum==0&&!app.enabled(C::matrix_replay)&&
+          app.field(F::matrix_processing).text.find("0 samples · 0 GPU / 0 CPU assignments")!=std::string::npos&&
           !app.control(clear).enabled,"Matrix Clear received left records, plot history or a replay");
 
     const auto received = app.field(F::matrix_results).text;
@@ -1545,6 +1552,16 @@ void matrix_console_applies_only_supported_plans() {
           "Matrix Setup lost its detailed estimate");
     app.select_page(ui::Page::console);
 
+    const auto dropdown_edit=std::chrono::steady_clock::now();
+    app.select(F::matrix_link_baseband,"off");
+    check(app.field(F::matrix_link_status).text=="Applying…"&&
+          std::stod(app.field(F::matrix_clock_trial).text)==0.,
+          "Matrix did not acknowledge an already-applied dropdown change");
+    settle();
+    check(app.field(F::matrix_link_status).text=="Accepted"&&
+          std::chrono::steady_clock::now()-dropdown_edit>=400ms,
+          "Matrix did not keep Applying visible briefly after dropdown changes");
+
     const auto first_en0=app.field(F::matrix_en0).text;
     app.edit(power,"");
     app.edit(power,"2");
@@ -1557,6 +1574,9 @@ void matrix_console_applies_only_supported_plans() {
 
     app.edit(command,"--tx-power 40W --path-loss-db 154 --oscillator off --rf-oscillator ic-7100 --spread-preset hf-best --shift 0");
     app.activate(load);
+    check(app.field(F::matrix_link_status).text=="Applying…"&&app.field(F::matrix_radio_fsk).text=="40",
+          "Matrix did not acknowledge an accepted command while showing its settings");
+    settle();
     check(app.field(F::matrix_link_status).text=="Accepted"&&app.field(F::matrix_radio_fsk).text=="40"&&
           app.field(F::matrix_radio_fsk_unit).selected=="w"&&app.field(F::matrix_copies).selected=="1"&&
           app.field(F::matrix_link_command).text.find("--tx-power 40W")!=std::string::npos,
@@ -1572,12 +1592,18 @@ void matrix_console_applies_only_supported_plans() {
           "An out-of-range link edit replaced the last accepted receiver settings");
     app.edit(F::matrix_link_rf_shift,"0");
     settle();
+    app.edit(F::matrix_link_loss,"153");
     app.edit(command,"--tx-power 2mW --shift 54000000");
     app.activate(load);
-    check(app.field(F::matrix_link_status).text=="Rejected command"&&app.field(F::matrix_radio_fsk).text=="40"&&
+    check(app.field(F::matrix_link_status).text=="Applying…","Matrix did not acknowledge a rejected command");
+    settle();
+    check(app.field(F::matrix_link_status).text=="Rejected command"&&
+          app.field(F::matrix_link_plan).text.starts_with("Link settings accepted")&&
+          app.field(F::matrix_link_loss).text=="153"&&app.field(F::matrix_radio_fsk).text=="40"&&
           app.field(F::matrix_link_rf_shift).text=="0",
-          "An invalid loaded command changed part of the accepted link");
+          "Matrix lost the command rejection or the earlier valid link edit");
     app.select(F::matrix_position_pool,"guarded");
+    settle();
     check(app.field(F::matrix_link_status).text=="Manual waveform",
           "A manual Matrix waveform change was still labeled as an automatic plan");
     app.close();
@@ -1613,6 +1639,10 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
     app.select(F::matrix_compute,"cpu");
     check(app.field(F::matrix_link_status).text=="Accepted",
           "Matrix did not apply the default link before the simulation fixture");
+    // Use a strong flat link for the GUI lifecycle checks with fresh noise.
+    app.select(F::matrix_link_spread,"none");
+    app.select(F::matrix_link_baseband,"off");
+    app.edit(F::matrix_radio_fsk,"10");
 
     const auto finish_computation=[&] {
         const auto deadline=std::chrono::steady_clock::now()+15s;
