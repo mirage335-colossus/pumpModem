@@ -52,6 +52,7 @@ enum class Slot {
     matrix_link_power, matrix_link_power_unit, matrix_link_loss, matrix_link_noise, matrix_link_margin,
     matrix_link_baseband, matrix_link_shift_oscillator, matrix_link_spread, matrix_link_rf_shift,
     matrix_link_status, matrix_link_command, matrix_load_link_command,
+    matrix_security, matrix_key_entry, matrix_open_keyfile, matrix_generate_keyfile, matrix_key_status, matrix_resume_key,
     matrix_operation, matrix_run_operation, matrix_cancel, matrix_operation_status,
     matrix_cpu_activity, matrix_gpu_activity, count
 };
@@ -107,21 +108,23 @@ struct DesktopLayout {
         const int matrix_waterfall_width=matrix_columns*7/10;
         const int matrix_detail_x=matrix_inset+matrix_waterfall_width+matrix_gap;
         const int matrix_detail_width=matrix_columns-matrix_waterfall_width;
-        constexpr int matrix_link_first_y=fast_page_top+unslotted_top;
-        constexpr int matrix_link_control_height=28,matrix_link_row_spacing=matrix_link_control_height+label_height+2;
-        constexpr int matrix_link_second_y=matrix_link_first_y+matrix_link_row_spacing;
-        constexpr int matrix_operation_y=matrix_link_second_y+matrix_link_row_spacing;
-        constexpr int matrix_draft_action_y=matrix_operation_y+32;
-        constexpr int matrix_message_y=matrix_draft_action_y+compact_action_height+2;
         const bool matrix_compact=height<820;
-        const int matrix_message_height=matrix_compact?36:54;
+        const int matrix_link_first_y=fast_page_top+unslotted_top-(matrix_compact?4:0);
+        const int matrix_link_control_height=matrix_compact?24:28;
+        const int matrix_link_row_spacing=matrix_link_control_height+label_height+2;
+        const int matrix_link_second_y=matrix_link_first_y+matrix_link_row_spacing;
+        const int matrix_key_y=matrix_link_second_y+matrix_link_row_spacing;
+        const int matrix_operation_y=matrix_key_y+matrix_link_row_spacing;
+        const int matrix_draft_action_y=matrix_operation_y+matrix_link_control_height+4;
+        const int matrix_message_y=matrix_draft_action_y+compact_action_height+2;
+        const int matrix_message_height=matrix_compact?32:54;
         const int matrix_browser_header_y=matrix_message_y+matrix_message_height+6;
         const int matrix_signals_y=matrix_browser_header_y+23;
-        const int matrix_signals_height=matrix_compact?44:std::clamp(68+(height-fast_min_height)/10,68,82);
+        const int matrix_signals_height=matrix_compact?36:std::clamp(68+(height-fast_min_height)/10,68,82);
         const int matrix_browser_action_width=std::min(112,matrix_waterfall_width/4);
         const int matrix_clear_received_x=matrix_inset+matrix_waterfall_width-matrix_browser_action_width;
         const int matrix_delete_signal_x=matrix_clear_received_x-matrix_browser_action_width-std::min(6,matrix_waterfall_width/8);
-        const int matrix_scope_frame_h=matrix_compact?55:84;
+        const int matrix_scope_frame_h=matrix_compact?45:84;
         constexpr int matrix_scope_selector_height=22,matrix_scope_selector_width=124;
         const int matrix_scope_y=matrix_signals_y+matrix_signals_height+6;
         const int matrix_waterfall_y=matrix_scope_y+matrix_scope_frame_h+matrix_label_gap;
@@ -170,6 +173,19 @@ struct DesktopLayout {
             matrix_link_row_spacing+matrix_link_control_height};
         out[Slot::matrix_load_link_command]={width-matrix_inset-matrix_load_width,matrix_link_second_y,
             matrix_load_width,matrix_link_control_height};
+        constexpr std::array matrix_key_controls{Slot::matrix_security,Slot::matrix_key_entry,
+            Slot::matrix_open_keyfile,Slot::matrix_generate_keyfile};
+        constexpr std::array matrix_key_widths{134,166,116,144};
+        int matrix_key_x=matrix_inset;
+        for(std::size_t i=0;i<matrix_key_controls.size();++i) {
+            out[matrix_key_controls[i]]={matrix_key_x,matrix_key_y,matrix_key_widths[i],matrix_link_control_height};
+            matrix_key_x+=matrix_key_widths[i]+matrix_control_gap;
+        }
+        constexpr int matrix_resume_width=100;
+        const int matrix_resume_x=width-matrix_inset-matrix_resume_width;
+        out[Slot::matrix_key_status]={matrix_key_x,matrix_key_y,
+            std::max(0,matrix_resume_x-matrix_control_gap-matrix_key_x),matrix_link_control_height};
+        out[Slot::matrix_resume_key]={matrix_resume_x,matrix_key_y,matrix_resume_width,matrix_link_control_height};
         const int matrix_operation_width=std::clamp(matrix_width/5,138,196);
         constexpr std::array matrix_operation_controls{Slot::matrix_operation,
             Slot::matrix_run_operation,Slot::matrix_cancel};

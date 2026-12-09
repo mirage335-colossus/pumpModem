@@ -41,7 +41,7 @@ public:
     static PlotSnapshot resource_history(ResourceMetric metric, std::shared_ptr<const ResourceHistory> history,
         std::optional<std::array<std::uint8_t,16>> active_gpu = {}, unsigned receiver_workers = 0);
     static PlotSnapshot resource_activity(ResourceMetric metric, std::shared_ptr<const ResourceHistory> history,
-        std::optional<std::array<std::uint8_t,16>> active_gpu, std::uint64_t recent_assignments);
+        std::optional<GpuIdentity> active_gpu, std::uint64_t recent_assignments);
     // color_enabled is user preference, independently gated by target support.
     void paint(const BitmapRequest& request, const BitmapSink& sink, bool color_enabled = true) const;
     // Erase application-specific factories and data at the backend boundary.

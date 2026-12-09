@@ -47,6 +47,7 @@ private:
         const auto count = symbol<Status(*)(unsigned*)>("nvmlDeviceGetCount_v2");
         const auto handle = symbol<Status(*)(unsigned, Device*)>("nvmlDeviceGetHandleByIndex_v2");
         const auto uuid = symbol<Status(*)(Device, char*, unsigned)>("nvmlDeviceGetUUID");
+        const auto pci_info = symbol<Status(*)(Device, PciInfo*)>("nvmlDeviceGetPciInfo_v3");
         utilization_ = symbol<Status(*)(Device, Utilization*)>("nvmlDeviceGetUtilizationRates");
         memory_ = symbol<Status(*)(Device, Memory*)>("nvmlDeviceGetMemoryInfo");
         if (!init || !shutdown_ || !count || !handle || init()!=success) return;
@@ -57,9 +58,15 @@ private:
             Device device{};
             if (handle(index,&device)!=success) continue;
             std::array<char, 80> text{};
-            const auto identity = uuid && uuid(device,text.data(),text.size())==success ?
+            const auto device_uuid = uuid && uuid(device,text.data(),text.size())==success ?
                 parse_uuid(text) : std::nullopt;
-            devices_[index] = {device, identity};
+            PciInfo pci{};
+            std::optional<execution::PciAddress> pci_address;
+            if (pci_info && pci_info(device,&pci)==success) {
+                const auto end=std::find(std::begin(pci.bus_id),std::end(pci.bus_id),'\0');
+                pci_address=parse_pci_address(std::string_view(pci.bus_id,end));
+            }
+            devices_[index] = {device,{device_uuid,pci_address}};
         }
     }
 #endif
@@ -68,9 +75,9 @@ public:
         std::vector<GpuUsage> result;
 #ifdef __linux__
         for (unsigned index = 0; index<devices_.size(); ++index) {
-            const auto& [device, uuid] = devices_[index];
+            const auto& [device, identity] = devices_[index];
             if (!device) continue;
-            GpuUsage usage{index,uuid,{},{}};
+            GpuUsage usage{index,identity.uuid,{},{},GpuVendor::nvidia,identity.pci_address};
             Utilization busy{};
             if (utilization_ && utilization_(device,&busy)==success && busy.gpu<=100)
                 usage.busy_percent = busy.gpu;
@@ -80,7 +87,7 @@ public:
             result.push_back(usage);
         }
         for (const auto& device : amd_devices_) {
-            GpuUsage usage{device.index,{},{},{},GpuVendor::amd};
+            GpuUsage usage{device.index,{},{},{},GpuVendor::amd,device.pci_address};
             // Older amdgpu versions may resume the device on a busy-counter read.
             std::ifstream power(device.path/"power/runtime_status");
             std::string status;
@@ -107,6 +114,15 @@ private:
     static constexpr Status success = 0;
     struct Utilization { unsigned gpu, memory; };
     struct Memory { unsigned long long total, free, used; };
+    struct PciInfo {
+        char legacy_bus_id[16];
+        unsigned domain, bus, device, pci_device_id, pci_subsystem_id;
+        char bus_id[32];
+    };
+    struct NvmlDevice {
+        Device device = nullptr;
+        GpuIdentity identity;
+    };
     using Uuid = std::array<std::uint8_t,16>;
     static std::optional<Uuid> parse_uuid(const std::array<char,80>& text) {
         if (std::string_view(text.data(),4)!="GPU-" || text[40]!='\0') return {};
@@ -124,6 +140,21 @@ private:
         }
         return uuid;
     }
+    static std::optional<execution::PciAddress> parse_pci_address(std::string_view text) {
+        // NVML and Linux sysfs use domain:bus:device.function with hexadecimal fields.
+        constexpr std::string_view separators="::.";
+        std::array<std::uint32_t,4> fields{};
+        for (std::size_t i=0; i<fields.size(); ++i) {
+            const auto length=i<separators.size()?text.find(separators[i]):text.size();
+            if (length==std::string_view::npos || !length) return {};
+            const auto* end=text.data()+length;
+            const auto [parsed,error]=std::from_chars(text.data(),end,fields[i],16);
+            if (error!=std::errc{} || parsed!=end) return {};
+            if (i<separators.size()) text.remove_prefix(length+1);
+        }
+        if (fields[1]>255 || fields[2]>31 || fields[3]>7) return {};
+        return execution::PciAddress{fields[0],fields[1],fields[2],fields[3]};
+    }
     template<class Function>
     Function symbol(const char* name) const {
         return reinterpret_cast<Function>(dlsym(library_,name));
@@ -131,6 +162,7 @@ private:
     struct AmdDevice {
         unsigned index;
         std::filesystem::path path;
+        std::optional<execution::PciAddress> pci_address;
     };
     static std::optional<std::uint64_t> read_integer(const std::filesystem::path& path) {
         std::ifstream input(path);
@@ -146,7 +178,7 @@ private:
     }
     void discover_amd() {
         const auto nvidia_count=std::count_if(devices_.begin(),devices_.end(),
-            [](const auto& device){return device.first!=nullptr;});
+            [](const auto& device){return device.device!=nullptr;});
         const auto available=devices_.size()-static_cast<std::size_t>(nvidia_count);
         if (!available) return;
         std::error_code error;
@@ -165,7 +197,8 @@ private:
             const auto driver=std::filesystem::canonical(device_path/"driver",error);
             if (error) {error.clear();continue;}
             if (driver.filename()!="amdgpu") continue;
-            discovered.push_back({index,std::move(device_path)});
+            const auto pci_address=parse_pci_address(device_path.filename().string());
+            discovered.push_back({index,std::move(device_path),pci_address});
         }
         std::sort(discovered.begin(),discovered.end(),[](const auto& left,const auto& right) {
             return left.index<right.index;
@@ -178,7 +211,7 @@ private:
     Status (*shutdown_)() = nullptr;
     Status (*utilization_)(Device,Utilization*) = nullptr;
     Status (*memory_)(Device,Memory*) = nullptr;
-    std::array<std::pair<Device,std::optional<Uuid>>,resource_gpu_limit> devices_{};
+    std::array<NvmlDevice,resource_gpu_limit> devices_{};
     std::vector<AmdDevice> amd_devices_;
 #endif
 };

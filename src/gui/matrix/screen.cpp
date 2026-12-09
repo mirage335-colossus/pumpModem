@@ -82,9 +82,10 @@ Control console_signals() {
     value.empty_text="No received messages yet";
     return value;
 }
-Control console_header_action(Command command,Slot slot,const char* label,const char* help) {
+Control console_header_action(Command command,Slot slot,const char* label,const char* help,unsigned instance=0) {
     auto value=matrix_page(Kind::action,Field::count,command,Page::console,3,label,help);
     value.slot=slot;
+    value.instance=instance;
     value.font_size=12;
     return value;
 }
@@ -144,6 +145,21 @@ const std::vector<Control>& screen() {
             c.byte_limit=8192;c.font_size=12;return c;}(),
         console_header_action(Command::matrix_load_link_command,Slot::matrix_load_link_command,"Load",
                               "Load a Matrix link configuration from the command box."),
+        [] {auto c=matrix_page(Kind::choice,Field::matrix_security,Command::none,Page::console,2,"Security",
+                    "Public Amateur uses a publicly known waveform key. Select Private keyfile to open a validated Data Pump keyfile.");
+            c.slot=Slot::matrix_security;return c;}(),
+        [] {auto c=matrix_page(Kind::choice,Field::matrix_key,Command::none,Page::console,2,"Encryption key entry",
+                    "Select the loaded key entry that addresses the Matrix waveform.");
+            c.slot=Slot::matrix_key_entry;return c;}(),
+        console_header_action(Command::open_keyfile,Slot::matrix_open_keyfile,"Open keyfile…",
+                              "Open and validate a Data Pump keyfile.",1),
+        console_header_action(Command::generate_keyfile,Slot::matrix_generate_keyfile,"Generate keyfile…",
+                              "Generate a Data Pump keyfile at a new path and load its entries.",1),
+        [] {auto c=matrix_page(Kind::label,Field::matrix_key_status,Command::none,Page::console,2,"",
+                    "Current keyfile, key generation status or keyfile error.");
+            c.slot=Slot::matrix_key_status;c.font_size=12;c.purpose=ControlPurpose::presentation;return c;}(),
+        console_header_action(Command::acknowledge_key_failure,Slot::matrix_resume_key,"Resume key",
+                              "Acknowledge the keyfile failure and resume using the previously loaded key.",1),
         [] {auto c=matrix_page(Kind::choice,Field::matrix_source,Command::none,Page::console,2,"Operation",
                         "Receive from the configured audio device or run the configured simulation.");
             c.slot=Slot::matrix_operation;return c;}(),
@@ -239,16 +255,10 @@ const std::vector<Control>& screen() {
                     "Cells per tone", "Held tones retain one keyed phase across every interior cell."),
         matrix_page(Kind::choice, Field::matrix_hopping, Command::none, Page::matrix_setup, 9,
                     "Tone hopping", "Experimental 0.4 s two-tone hopping. The current receiver supports it only with one-cell tones."),
-        matrix_page(Kind::choice, Field::matrix_key, Command::none, Page::matrix_setup, 10,
-                    "Waveform key", "Select a loaded key. The shared keyring interface validates the keyfile and entry."),
-        matrix_page(Kind::action, Field::count, Command::open_keyfile, Page::matrix_setup, 10, "Open keyfile…"),
-        matrix_page(Kind::action, Field::count, Command::load_amateur, Page::matrix_setup, 10, "Use public Amateur"),
         matrix_page(Kind::text, Field::matrix_epoch, Command::none, Page::matrix_setup, 11,
                     "Address epoch (seconds)"),
         matrix_page(Kind::text, Field::matrix_ordinal, Command::none, Page::matrix_setup, 11,
                     "First ordinal"),
-        matrix_page(Kind::text, Field::matrix_payload, Command::none, Page::matrix_setup, 11,
-                    "Ten-bit word", "Enter an integer from 0 through 1023 for the initial prototype word."),
         matrix_page(Kind::text, Field::matrix_words, Command::none, Page::matrix_simulation, 1,
                     "Simulation words", "Comma-separated ten-bit integers, transmitted at consecutive configured ordinals."),
         matrix_page(Kind::text, Field::matrix_en0, Command::none, Page::matrix_simulation, 1,
@@ -327,7 +337,7 @@ const std::vector<Control>& screen() {
         matrix_page(Kind::choice,Field::matrix_radio_cover_unit,Command::none,Page::matrix_transmission,2,"Cover unit"),
         matrix_page(Kind::text,Field::matrix_radio_reference,Command::none,Page::matrix_transmission,3,"Calibrated radio PEP reference"),
         matrix_page(Kind::choice,Field::matrix_radio_reference_unit,Command::none,Page::matrix_transmission,3,"Reference unit"),
-        matrix_page(Kind::action,Field::count,Command::matrix_transmit,Page::matrix_transmission,4,"Transmit configured word"),
+        matrix_page(Kind::action,Field::count,Command::matrix_transmit,Page::matrix_transmission,4,"Transmit message"),
         radio_readout(Page::matrix_transmission,5),
         matrix_page(Kind::text,Field::matrix_helper_stray_limit,Command::none,Page::matrix_transmission,6,
                     "Protected-band stray limit (dB relative to DATA)",

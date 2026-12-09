@@ -33,7 +33,7 @@ public:
     Controller& operator=(const Controller&) = delete;
     void start(bool active=true);
     ui::SimulationStartup simulation_startup() const;
-    void poll(bool expanded_spectrum = false, bool planner_visible = false);
+    void poll(bool expanded_spectrum = false, bool planner_visible = false, bool keyfile_audio_idle = true);
     void close();
     // TX-idle audio handoff cancels partial DSP capture and retains incomplete
     // rows. Capture restarts on the configured calendar with quiet-slot rearming.
@@ -60,6 +60,8 @@ public:
     std::chrono::steady_clock::time_point presentation_time() const;
     const live::Settings& settings() const;
     std::optional<Crypto> selected_matrix_key() const;
+    std::string_view matrix_key_security() const;
+    const std::string& matrix_key_status() const;
     // Configured receive-domain union in audio Hz; computed on settings changes.
     std::optional<std::pair<double,double>> spectrum_search_band() const;
     std::optional<std::pair<double,double>> spectrum_helper_band() const;

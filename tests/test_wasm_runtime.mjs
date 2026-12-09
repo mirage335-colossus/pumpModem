@@ -206,6 +206,10 @@ assert(snapshot.controls.some(item=>item.kind==='action'&&item.label==='Run simu
     'Matrix simulation action is missing from Console');
 assert(!snapshot.controls.some(item=>item.kind==='action'&&item.label==='Transmit message'),
     'Matrix Console still has a second action in Simulation');
+assert.equal(control('Security')?.kind,'choice','Matrix Console has no Security selector');
+assert.equal(control('Encryption key entry')?.kind,'choice','Matrix Console has no named key selector');
+assert.equal(control('Open keyfile…')?.kind,'action','Matrix Console has no Open keyfile action');
+assert.equal(control('Generate keyfile…')?.kind,'action','Matrix Console has no Generate keyfile action');
 const matrixScope=()=>snapshot.controls.find(item=>item.kind==='bitmap'&&['Observed IQ trace','TX tone trace'].includes(item.label));
 const matrixWaterfall=()=>snapshot.controls.find(item=>item.kind==='bitmap'&&['Detector waterfall','TX waterfall'].includes(item.label));
 const matrixPhase=()=>snapshot.controls.find(item=>item.kind==='bitmap'&&item.label==='Phase by tone');

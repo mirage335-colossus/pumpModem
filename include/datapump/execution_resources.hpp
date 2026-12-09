@@ -23,6 +23,12 @@ struct MemoryUsage {
     bool limited_group = false;
 };
 
+// Physical device identity shared across native compute and telemetry APIs.
+struct PciAddress {
+    std::uint32_t domain, bus, device, function;
+    bool operator==(const PciAddress&) const = default;
+};
+
 struct ResourceUsage {
     std::optional<double> cpu_capacity;
     std::optional<MemoryUsage> ram;

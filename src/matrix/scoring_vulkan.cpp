@@ -18,7 +18,9 @@ extern "C" const glslang_resource_t* glslang_default_resource();
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <new>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace datapump::matrix::detail {
@@ -97,8 +99,34 @@ vk::Spirv compile_shader(std::string_view source_view) {
     return binary;
 }
 
+std::optional<execution::PciAddress> physical_pci_address(VkPhysicalDevice physical) {
+    try {
+        std::uint32_t count = 0;
+        if (vkEnumerateDeviceExtensionProperties(physical, nullptr, &count, nullptr) != VK_SUCCESS || !count)
+            return {};
+        std::vector<VkExtensionProperties> extensions(count);
+        if (vkEnumerateDeviceExtensionProperties(physical, nullptr, &count, extensions.data()) != VK_SUCCESS)
+            return {};
+        if (!std::ranges::any_of(std::span(extensions).first(count), [](const auto& extension) {
+                return std::string_view(extension.extensionName) == VK_EXT_PCI_BUS_INFO_EXTENSION_NAME;
+            }))
+            return {};
+        VkPhysicalDevicePCIBusInfoPropertiesEXT pci{};
+        pci.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PCI_BUS_INFO_PROPERTIES_EXT;
+        VkPhysicalDeviceProperties2 properties{};
+        properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+        properties.pNext = &pci;
+        vkGetPhysicalDeviceProperties2(physical, &properties);
+        return execution::PciAddress{pci.pciDomain, pci.pciBus, pci.pciDevice, pci.pciFunction};
+    } catch (const std::bad_alloc&) {
+        // Optional diagnostic metadata must not prevent receiver work.
+        return {};
+    }
+}
+
 struct VulkanScorer final : DeviceScorer {
     std::shared_ptr<vk::Shared> shared;
+    const std::optional<execution::PciAddress> physical_address;
     vk::Context context;
     vk::Pipeline pipeline;
     std::array<std::unique_ptr<vk::Buffer>, 4> buffers;
@@ -111,11 +139,13 @@ struct VulkanScorer final : DeviceScorer {
         : shared(std::make_shared<vk::Shared>(
               triad::VulkanReceiverOptions{.workspace_bytes = workspace_limit,
                                            .coarse_precision = triad::VulkanCoarsePrecision::fp32}, true)),
+          physical_address(physical_pci_address(shared->physical)),
           context(shared, vk::DescriptorPoolShape{1, 4}),
           pipeline(context, compile_shader(score_words_shader), 4, sizeof(PushConstants)) {}
 
     std::string name() const override { return shared->properties.deviceName; }
     std::optional<std::array<std::uint8_t, 16>> uuid() const override { return shared->total.device_uuid; }
+    std::optional<execution::PciAddress> pci_address() const override { return physical_address; }
 
     std::array<std::size_t, 4> required_sizes(std::size_t row_bytes, std::size_t map_bytes,
                                               std::size_t count) const {

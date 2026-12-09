@@ -118,6 +118,63 @@ void resource_activity_timeline() {
     check(tiled.pixels()==frame.pixels(),"activity plot repainted a tile at a different time");
 }
 
+void gpu_activity_uses_selected_device() {
+    using namespace std::chrono_literals;
+    constexpr execution::PciAddress amd_address{0,7,0,0};
+    constexpr execution::PciAddress nvidia_address{0,8,0,0};
+    constexpr std::array<std::uint8_t,16> amd_vulkan_uuid{1};
+    constexpr std::array<std::uint8_t,16> nvidia_nvml_uuid{2};
+    constexpr std::array<std::uint8_t,16> nvidia_vulkan_uuid{3};
+    const GpuIdentity active_amd{amd_vulkan_uuid,amd_address};
+    const auto history=std::make_shared<ResourceHistory>();
+    ResourceSample sample;
+    sample.gpus.push_back({0,{},50,{},GpuVendor::amd,amd_address});
+    history->samples.push_back(sample);
+    sample.observed_at+=500ms;
+    history->samples.push_back(sample);
+
+    const auto request=full_bitmap_request(101,26);
+    const auto plot=[&](std::shared_ptr<const ResourceHistory> samples,
+                        std::optional<GpuIdentity> active = {}, unsigned count = 3) {
+        return render(PlotSnapshot::resource_activity(ResourceMetric::gpu,std::move(samples),active,count),request,false);
+    };
+    const auto idle=plot(history,{},0);
+    const auto selected=plot(history,active_amd);
+    const auto unavailable=plot({},active_amd);
+    const auto background=red(unavailable,100,17);
+    check(red(idle,100,17)>background && red(selected,100,17)==red(idle,100,17),
+          "The first AMD assignment lost the measured trace because sysfs provides no UUID");
+    check(plot(history,GpuIdentity{amd_vulkan_uuid,{}}).pixels()==unavailable.pixels(),
+          "An unmatched Vulkan UUID borrowed utilization from the only monitored GPU");
+    check(plot(history,GpuIdentity{}).pixels()==unavailable.pixels(),
+          "An assigned GPU with unknown identity borrowed another device's utilization");
+
+    auto mixed=std::make_shared<ResourceHistory>(*history);
+    for(auto& frame:mixed->samples)
+        frame.gpus.push_back({0,nvidia_nvml_uuid,80,{},GpuVendor::nvidia,nvidia_address});
+    const auto nvidia=plot(mixed,GpuIdentity{nvidia_vulkan_uuid,nvidia_address});
+    check(plot(mixed,active_amd).pixels()==selected.pixels() &&
+          nvidia.pixels()==plot(mixed,GpuIdentity{nvidia_nvml_uuid,{}}).pixels(),
+          "PCI fallback did not pick the same adapter as its exact UUID");
+    check(red(nvidia,100,11)>red(unavailable,100,11) && red(nvidia,100,17)==background,
+          "PCI fallback drew activity from the wrong vendor lane");
+    check(plot(mixed,GpuIdentity{nvidia_nvml_uuid,amd_address}).pixels()==unavailable.pixels(),
+          "Conflicting UUID and PCI identities produced a trace");
+
+    auto missing=std::make_shared<ResourceHistory>(*mixed);
+    sample.observed_at+=500ms;
+    sample.gpus.front().busy_percent.reset();
+    sample.gpus.push_back({0,nvidia_nvml_uuid,80,{},GpuVendor::nvidia,nvidia_address});
+    missing->samples.push_back(sample);
+    const auto gap=plot(missing,active_amd);
+    check(red(gap,95,17)>background && red(gap,100,17)==background &&
+          red(gap,100,11)==red(unavailable,100,11),
+          "Temporarily missing AMD telemetry erased history or filled the gap with NVIDIA activity");
+    for(auto& frame:mixed->samples)frame.gpus.back().pci_address=amd_address;
+    check(plot(mixed,active_amd).pixels()==unavailable.pixels(),
+          "Ambiguous PCI identity guessed between multiple monitored devices");
+}
+
 void transfer_contract() {
     std::array<unsigned char, 6> packed{0xa5, 0xff, 0x42, 0x5a, 0x7f, 0x24};
     BitmapImage image(14, 4, PixelFormat::gray8);
@@ -759,7 +816,7 @@ int main(int argc,char** argv) {
             waterfall_resize();modeled_waterfall_timebase();simulated_waterfall_reference();detailed_waterfall_phase();
             std::cout<<"Focused waterfall display contracts passed\n";return 0;
         }
-        transfer_contract(); producer_lifetime(); tiled_replay(); measured_plots(); environmental_oscilloscope(); pattern_evidence(); resource_charts(); resource_activity_timeline(); waterfall_resize(); modeled_waterfall_timebase(); simulated_waterfall_reference(); detailed_waterfall_phase(); fitted_history(); qr_rendering();
+        transfer_contract(); producer_lifetime(); tiled_replay(); measured_plots(); environmental_oscilloscope(); pattern_evidence(); resource_charts(); resource_activity_timeline(); gpu_activity_uses_selected_device(); waterfall_resize(); modeled_waterfall_timebase(); simulated_waterfall_reference(); detailed_waterfall_phase(); fitted_history(); qr_rendering();
         std::cout << "GUI bitmap contract and shared producer tests passed\n";
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

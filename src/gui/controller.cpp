@@ -354,6 +354,7 @@ struct Controller::Impl {
     std::vector<KeyEntry> keys;
     enum class KeyOrigin { none, amateur, file };
     KeyOrigin key_origin=KeyOrigin::none;
+    std::string key_error;
     std::shared_ptr<const Bytes> attachment;
     std::filesystem::path attachment_path,key_path;
     std::optional<std::string> attached_message_draft;
@@ -1814,13 +1815,13 @@ struct Controller::Impl {
             throw;
         }
     }
-    void dispatch() {
+    void dispatch(bool keyfile_audio_idle) {
         if(preparing||closing) return;
         Prepared result;
         if(pending_key) {
             // Never run keyfile audio capture beside a modem capture, or
             // temporarily start an explicit keyfile launch with an empty key.
-            if(session_started&&!session.try_suspend_capture())return;
+            if(!keyfile_audio_idle||(session_started&&!session.try_suspend_capture()))return;
             result.kind=PrepKind::keys; result.path=*pending_key; pending_key.reset(); result.names=std::move(pending_names); pending_names.clear(); result.generate=!result.names.empty();
             result.completion_id=std::exchange(pending_key_completion,0);
             result.key_settings=std::exchange(pending_key_settings,std::nullopt);
@@ -1865,7 +1866,7 @@ struct Controller::Impl {
         if(result.kind==PrepKind::file&&result.revision!=attachment_revision)return;
         if(result.cancelled&&result.error.empty())result.error="Operation cancelled";
         if(!result.error.empty()) {
-            if(result.kind==PrepKind::keys){key_failed=true;key_fields(f(UiField::key).selected);}
+            if(result.kind==PrepKind::keys){key_failed=true;key_error=result.error;key_fields(f(UiField::key).selected);}
             if(result.completion_id)service_completions.push_back({result.completion_id,result.error});
             notice(result.error,10);return;
         }
@@ -1873,13 +1874,14 @@ struct Controller::Impl {
             try {
                 launch_command::Patch patch=result.key_settings.value_or(launch_command::Patch{});
                 configure(false,&patch,result.key_simulation_off,&result.keys,&result.path);
-                key_failed=false;key_warning=std::move(result.key_warning);key_fields(f(UiField::key).selected);
+                key_failed=false;key_error.clear();key_warning=std::move(result.key_warning);key_fields(f(UiField::key).selected);
                 start_or_resume_session();
                 if(result.completion_id)service_completions.push_back({result.completion_id,{}});
                 notice(key_warning.empty()?"Keyfile loaded; one selected key is active.":"WARNING: "+key_warning,10);
             } catch(const std::exception& error) {
                 key_failed=true;key_fields(f(UiField::key).selected);
                 const auto failure=std::string(result.created?"Keyfile saved but not loaded: ":"Keyfile not loaded: ")+error.what();
+                key_error=failure;
                 if(result.completion_id)service_completions.push_back({result.completion_id,failure});
                 notice(failure,10);
             }
@@ -2073,6 +2075,7 @@ struct Controller::Impl {
     void begin_key(std::filesystem::path path,std::vector<std::string> names={},std::uint64_t completion_id=0) {
         if(key_loading) throw Error("Wait for the current keyfile operation");
         if(!names.empty()&&(std::filesystem::exists(path)||std::filesystem::is_symlink(path))) throw Error("Choose a new filename; existing keyfiles are never overwritten");
+        key_error.clear();
         pending_key=std::move(path); pending_names=std::move(names); key_loading=true; key_failed=false;
         pending_key_completion=completion_id;
         dirty(); notice(pending_names.empty()?"Loading key entries...":"Collecting microphone input and generating keyfile...",10);
@@ -2096,7 +2099,7 @@ struct Controller::Impl {
             const std::vector<KeyEntry> next_keys{amateur_key()};
             const std::filesystem::path empty_path;
             configure(false,&values,simulation_off,&next_keys,&empty_path,KeyOrigin::amateur);
-            key_failed=false;key_warning.clear();key_fields(f(UiField::key).selected);sync_launch_command(true);notice(settings.simulation?"Settings loaded · Simulation Yes":"Settings loaded · Simulation No");
+            key_failed=false;key_error.clear();key_warning.clear();key_fields(f(UiField::key).selected);sync_launch_command(true);notice(settings.simulation?"Settings loaded · Simulation Yes":"Settings loaded · Simulation No");
         } else {
             configure(false,&values,simulation_off);
             sync_launch_command(true);notice(settings.simulation?"Settings loaded · Simulation Yes":"Settings loaded · Simulation No");
@@ -2222,12 +2225,12 @@ struct Controller::Impl {
             // Validate the complete replacement before committing the bank,
             // its origin, and the corresponding live receiver settings.
             configure(false,&patch,false,&next_keys,&empty_path,KeyOrigin::amateur);
-            key_failed=false;key_warning.clear();key_fields(f(UiField::key).selected);
+            key_failed=false;key_error.clear();key_warning.clear();key_fields(f(UiField::key).selected);
             start_or_resume_session();
             notice("WARNING: Public amateur key loaded; it provides no confidentiality.",10);break;
         }
         case Command::show_key_folder: { const auto folder=std::filesystem::absolute(key_path).parent_path(); if(!std::filesystem::is_directory(folder)) throw Error("The keyfile folder is no longer available"); request(Purpose::folder,ui::ServiceKind::open_folder,"Show keyfile folder",folder_uri(folder)); break; }
-        case Command::acknowledge_key_failure: key_failed=false;key_fields(f(UiField::key).selected);
+        case Command::acknowledge_key_failure: key_failed=false;key_error.clear();key_fields(f(UiField::key).selected);
             start_or_resume_session();notice("Resuming with the current key.");break;
         case Command::save_file: { const auto* file=selected_file(); if(!file||!file->authenticated)throw Error("This received file needs verified cryptographic protection before saving");request(Purpose::save,ui::ServiceKind::save_file,"Save decoded source",file->message.filename.empty()?"received.bin":received_text(file->message.filename),std::make_shared<const Bytes>(file->message.data)); break; }
         case Command::copy_signal: {
@@ -2307,6 +2310,11 @@ struct Controller::Impl {
         case Purpose::folder: break;
         }
         }catch(const std::exception& error) {
+            if(pending.purpose==Purpose::open_key||pending.purpose==Purpose::generate_names||
+               pending.purpose==Purpose::generate_path) {
+                key_error=error.what();
+                ++revision;
+            }
             if(result.track_completion)service_completions.push_back({result.id,error.what()});
             throw;
         }
@@ -2345,7 +2353,7 @@ void Controller::start(bool active) { auto& p=*impl_; if(!p.started&&!p.closing)
     p.started=true;
     p.start_or_resume_session();
 } }
-void Controller::poll(bool expanded_spectrum,bool planner_visible) {
+void Controller::poll(bool expanded_spectrum,bool planner_visible,bool keyfile_audio_idle) {
     auto& p=*impl_; std::optional<Impl::Prepared> prepared,airtime;
     p.planner_requested=planner_visible;
     std::optional<std::string> key_progress;
@@ -2375,7 +2383,7 @@ void Controller::poll(bool expanded_spectrum,bool planner_visible) {
                 else if(p.can_start_planner_sample(*p.planner_model))p.request_planner_sample();
             }
             p.dispatch_planner();
-            p.dispatch();
+            p.dispatch(keyfile_audio_idle);
         }
     }
     catch(const std::exception& e) { p.notice(e.what(),10); }
@@ -2392,7 +2400,7 @@ bool Controller::try_suspend_capture() {
     p.cancel_planner_sample();
     p.active_requested=false;
     const bool idle=!p.session_started||p.session.try_suspend_capture();
-    return idle&&!p.planner_sample_active;
+    return idle&&!p.planner_sample_active&&!p.key_loading;
 }
 void Controller::resume_capture() {if(!impl_->closing) {
     impl_->active_requested=true;
@@ -2652,6 +2660,20 @@ std::optional<Crypto> Controller::selected_matrix_key() const {
     const auto* key=impl_->selected_key();
     if(!key)return {};
     return key->key;
+}
+std::string_view Controller::matrix_key_security() const {
+    switch(impl_->key_origin) {
+    case Impl::KeyOrigin::amateur: return "amateur";
+    case Impl::KeyOrigin::file: return "private";
+    case Impl::KeyOrigin::none: return {};
+    }
+    return {};
+}
+const std::string& Controller::matrix_key_status() const {
+    if(impl_->key_loading)return impl_->f(UiField::status).text;
+    if(!impl_->key_error.empty())return impl_->key_error;
+    if(impl_->key_failed)return impl_->f(UiField::status).text;
+    return impl_->f(UiField::key_path).text;
 }
 std::optional<std::pair<double,double>> Controller::spectrum_search_band() const {
     const auto& view=impl_->snapshot;

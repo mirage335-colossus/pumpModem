@@ -378,8 +378,7 @@ struct EnergySearch::Impl {
             const double elapsed = seconds(start);
             processing.route = compute == Compute::automatic && !device_usable
                 ? "CPU fallback" : "CPU";
-            processing.device = device ? device->name() : std::string{};
-            processing.device_uuid = device ? device->uuid() : std::nullopt;
+            update_device_identity(processing);
             if (!device_usable || !device) {
                 processing.device_status = device_status;
                 if (compute == Compute::automatic && !device && snapshot.started == false)
@@ -424,7 +423,7 @@ struct EnergySearch::Impl {
                 const double fallback = seconds(fallback_start);
                 add_work(processing.cpu, output.size(), fallback);
                 processing.route = "CPU fallback";
-                processing.device = device->name();
+                update_device_identity(processing);
                 processing.device_status = device_status;
                 return;
             }
@@ -495,7 +494,7 @@ struct EnergySearch::Impl {
             const double fallback = seconds(fallback_start);
             add_work(processing.cpu, output.size(), fallback);
             processing.route = "CPU fallback";
-            processing.device = device->name();
+            update_device_identity(processing);
             processing.device_status = device_status;
             return;
         }
@@ -541,10 +540,15 @@ struct EnergySearch::Impl {
         return previous == 0. ? current : .75 * previous + .25 * current;
     }
 
+    void update_device_identity(Processing& processing) const {
+        processing.device = device ? device->name() : std::string{};
+        processing.device_uuid = device ? device->uuid() : std::nullopt;
+        processing.device_pci_address = device ? device->pci_address() : std::nullopt;
+    }
+
     void update_device(Processing& processing, const DeviceScore& cost,
                        std::size_t count, double elapsed) {
-        processing.device = device->name();
-        processing.device_uuid = device->uuid();
+        update_device_identity(processing);
         processing.device_status.clear();
         processing.row_bytes = cost.row_bytes;
         processing.map_bytes = cost.map_bytes;

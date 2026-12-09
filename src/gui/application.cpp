@@ -103,6 +103,12 @@ struct Application::Impl {
     };
     static const Modem modems[];
     bool auxiliary_active() const {return fast_controller.active()||legacy_controller.active()||matrix_controller.active();}
+    bool matrix_key_controls_available() const {
+        return matrix_selected()&&!fast_controller.active()&&!legacy_controller.active()&&
+            (!matrix_controller.active()||matrix_controller.listening());
+    }
+    ui::FieldState matrix_security{.options={{"amateur","Public Amateur"},{"private","Private keyfile"}}};
+    ui::FieldState matrix_key_status;
     std::pair<std::string,std::string> matrix_key_selection;
     ui::Page regular_page=ui::Page::console;
     std::uint64_t mode_generation=0,next_service=0;
@@ -201,7 +207,10 @@ bool Application::tick() {
         const bool expanded_spectrum = impl_->overlay && std::ranges::any_of(impl_->overlay->controls, [](const auto& control) {
             return control.bitmap==ui::Bitmap::waterfall_detail || control.bitmap==ui::Bitmap::waterfall_helper_detail;
         });
-        impl_->controller.poll(expanded_spectrum,impl_->regular_selected()&&impl_->page==ui::Page::planner);
+        // A pending keyfile operation invalidates Matrix's key this poll.
+        // Wait for auxiliary workers to release audio before using the input.
+        impl_->controller.poll(expanded_spectrum,impl_->regular_selected()&&impl_->page==ui::Page::planner,
+            !impl_->auxiliary_active());
         const auto& devices=impl_->controller.audio_devices();
         if(impl_->device_count!=devices.size()) {
             impl_->fast_controller.set_devices(devices);impl_->legacy_controller.set_devices(devices);
@@ -292,8 +301,13 @@ void Application::select(ui::Field field,std::string id) {
             }
         }
         ++impl_->presentation_revision;
-    } else if(field==ui::Field::matrix_key&&impl_->matrix_selected())impl_->controller.select(ui::Field::key,std::move(id));
-    else if(legacy_ui::owns(field)) {if(impl_->legacy_selected())impl_->legacy_controller.select(field,std::move(id));}
+    } else if(field==ui::Field::matrix_key) {
+        if(impl_->matrix_key_controls_available())impl_->controller.select(ui::Field::key,std::move(id));
+    } else if(field==ui::Field::matrix_security) {
+        if(!impl_->matrix_key_controls_available()||id==impl_->controller.matrix_key_security())return;
+        if(id=="amateur")activate(ui::Command::load_amateur);
+        else if(id=="private")activate(ui::Command::open_keyfile);
+    } else if(legacy_ui::owns(field)) {if(impl_->legacy_selected())impl_->legacy_controller.select(field,std::move(id));}
     else if(fast_ui::owns(field)) {if(impl_->fast_selected()&&!impl_->legacy_controller.active())impl_->fast_controller.select(field,std::move(id));}
     else if(matrix_ui::owns(field)) {if(impl_->matrix_selected())impl_->matrix_controller.select(field,std::move(id));}
     else if(impl_->regular_selected()&&!impl_->auxiliary_active())impl_->controller.select(field,std::move(id));
@@ -541,6 +555,8 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
     } else if(declaration.scope==ui::ScreenScope::matrix) {
         view.visible=view.visible&&impl_->matrix_selected();
         view.enabled=view.enabled&&!impl_->fast_controller.active()&&!impl_->legacy_controller.active();
+        if(declaration.field==ui::Field::matrix_key)view.enabled=view.enabled&&impl_->matrix_key_controls_available();
+        if(declaration.command==ui::Command::acknowledge_key_failure)view.label=declaration.label;
     } else if(declaration.scope==ui::ScreenScope::legacy)view.visible=view.visible&&impl_->legacy_selected();
     return view;
 }
@@ -561,6 +577,18 @@ const ui::FieldState& Application::field(ui::Field field) const {
     if(field==ui::Field::fast_mode)return impl_->fast_mode;
     if(field==ui::Field::shellcode_mode)return impl_->shellcode_mode;
     if(field==ui::Field::matrix_key)return impl_->controller.field(ui::Field::key);
+    if(field==ui::Field::matrix_security) {
+        auto& state=impl_->matrix_security;
+        state.selected=impl_->controller.matrix_key_security();
+        state.options[0].enabled=enabled(ui::Command::load_amateur);
+        state.options[1].enabled=enabled(ui::Command::open_keyfile);
+        state.enabled=state.options[0].enabled||state.options[1].enabled;
+        return state;
+    }
+    if(field==ui::Field::matrix_key_status) {
+        impl_->matrix_key_status.text=impl_->controller.matrix_key_status();
+        return impl_->matrix_key_status;
+    }
     if(matrix_ui::owns(field))return impl_->matrix_controller.field(field);
     if(field==ui::Field::gpu&&!impl_->regular_selected()) {
         static const ui::FieldState unavailable{.enabled=false};
@@ -576,7 +604,7 @@ bool Application::enabled(ui::Command command) const {
     if(impl_->matrix_selected()&&(command==ui::Command::open_keyfile||command==ui::Command::generate_keyfile||
        command==ui::Command::load_amateur||command==ui::Command::show_key_folder||
        command==ui::Command::acknowledge_key_failure))
-        return (!impl_->matrix_controller.active()||impl_->matrix_controller.listening())&&impl_->controller.enabled(command);
+        return !closing()&&impl_->matrix_key_controls_available()&&impl_->controller.enabled(command);
     if(legacy_ui::owns(command))return impl_->legacy_selected()&&impl_->legacy_controller.enabled(command);
     if(fast_ui::owns(command))return impl_->fast_selected()&&!impl_->legacy_controller.active()&&impl_->fast_controller.enabled(command);
     if(matrix_ui::owns(command))return impl_->matrix_selected()&&impl_->matrix_controller.enabled(command);
@@ -699,8 +727,12 @@ BitmapPresentation Application::bitmap(const ui::Control& control,unsigned width
         const auto& processing=impl_->matrix_controller.processing();
         const auto& counts=impl_->matrix_controller.recent_assignments();
         const bool cpu=control.bitmap==ui::Bitmap::matrix_cpu_activity;
+        const bool known_device=!processing.device.empty()||processing.device_uuid||
+            processing.device_pci_address||processing.gpu.assignments;
+        std::optional<GpuIdentity> active_gpu;
+        if(!cpu&&known_device)active_gpu=GpuIdentity{processing.device_uuid,processing.device_pci_address};
         const auto plot=plots::PlotSnapshot::resource_activity(cpu?ResourceMetric::cpu:ResourceMetric::gpu,
-            history,processing.device_uuid,counts[cpu?0:1]);
+            history,active_gpu,counts[cpu?0:1]);
         BitmapPresentation view;view.source=plot;view.title=control.label;
         view.revision=(history?history->revision:0)+impl_->matrix_controller.activity_revision();
         return view;

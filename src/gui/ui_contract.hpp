@@ -29,7 +29,7 @@ enum class Field {
     fast_sim_spread, fast_sim_selective, fast_sim_margin, fast_sim_shift_hz, fast_sim_status, fast_suite_status, fast_suite_noise, fast_suite_log,
     legacy_profile, legacy_carrier, legacy_squelch, legacy_transcript, legacy_text, legacy_status, legacy_device, legacy_volume, legacy_exclusive, legacy_mono,
     matrix_source, matrix_profile, matrix_compute, matrix_channel, matrix_device, matrix_shift, matrix_copies, matrix_hold,
-    matrix_payload, matrix_key, matrix_epoch, matrix_ordinal, matrix_words, matrix_arrival, matrix_carrier, matrix_drift, matrix_spread,
+    matrix_key, matrix_epoch, matrix_ordinal, matrix_words, matrix_arrival, matrix_carrier, matrix_drift, matrix_spread,
     matrix_start_mode, matrix_en0, matrix_delay, matrix_clock, matrix_seed,
     matrix_hopping, matrix_search_kind, matrix_carrier_radius, matrix_start_window,
     matrix_clock_trial, matrix_drift_trial, matrix_covariance_mode, matrix_covariance_width, matrix_covariance_delay,
@@ -50,7 +50,8 @@ enum class Field {
     matrix_decision,
     matrix_editor_mode, matrix_message_text, matrix_message_bits,
     matrix_signals, matrix_signal_detail, matrix_gpu, matrix_quiet_slots, matrix_scope_view,
-    matrix_console_status, matrix_link_status, matrix_link_command, matrix_operation_status, count
+    matrix_console_status, matrix_link_status, matrix_link_command, matrix_operation_status,
+    matrix_security, matrix_key_status, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,

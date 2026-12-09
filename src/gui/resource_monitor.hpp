@@ -15,12 +15,18 @@ constexpr unsigned resource_gpu_limit = 8;
 
 enum class GpuVendor { nvidia, amd };
 
+struct GpuIdentity {
+    std::optional<std::array<std::uint8_t, 16>> uuid;
+    std::optional<execution::PciAddress> pci_address;
+};
+
 struct GpuUsage {
     unsigned index;
     std::optional<std::array<std::uint8_t, 16>> uuid;
     std::optional<unsigned> busy_percent;
     std::optional<execution::MemoryUsage> vram;
     GpuVendor vendor = GpuVendor::nvidia;
+    std::optional<execution::PciAddress> pci_address;
 };
 
 struct ResourceSample {

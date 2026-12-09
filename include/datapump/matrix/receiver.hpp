@@ -1,5 +1,6 @@
 #pragma once
 
+#include "datapump/execution_resources.hpp"
 #include "datapump/matrix/modem.hpp"
 
 #include <algorithm>
@@ -177,6 +178,7 @@ struct Processing {
     std::string route = "CPU";
     std::string device, device_status;
     std::optional<std::array<std::uint8_t, 16>> device_uuid;
+    std::optional<execution::PciAddress> device_pci_address;
     std::uint64_t row_bytes = 0, map_bytes = 0, result_bytes = 0;
     double upload_seconds = 0, command_seconds = 0, readback_seconds = 0;
     double refine_seconds = 0, elapsed_seconds = 0;

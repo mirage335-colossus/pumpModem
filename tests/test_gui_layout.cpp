@@ -664,6 +664,9 @@ void matrix_console_geometry() {
         const auto spread=layout[Slot::matrix_link_spread],rf_shift=layout[Slot::matrix_link_rf_shift];
         const auto link_status=layout[Slot::matrix_link_status],command=layout[Slot::matrix_link_command];
         const auto load=layout[Slot::matrix_load_link_command],operation=layout[Slot::matrix_operation];
+        const auto security=layout[Slot::matrix_security],key=layout[Slot::matrix_key_entry];
+        const auto open=layout[Slot::matrix_open_keyfile],generate=layout[Slot::matrix_generate_keyfile];
+        const auto key_status=layout[Slot::matrix_key_status],resume=layout[Slot::matrix_resume_key];
         const auto action=layout[Slot::matrix_run_operation];
         const auto cancel=layout[Slot::matrix_cancel],message=layout[Slot::matrix_message_editor];
         const auto operation_status=layout[Slot::matrix_operation_status];
@@ -676,13 +679,18 @@ void matrix_console_geometry() {
               link_status.y==power.y&&link_status.w>=100&&link_status.x+link_status.w<command.x,
               "Matrix link assumptions must share the first compact Console row");
         check(baseband.y==shift.y&&shift.y==spread.y&&spread.y==rf_shift.y&&
-              power.y+power.h<=baseband.y-label_height&&baseband.y+baseband.h<=operation.y-label_height&&
+              power.y+power.h<=baseband.y-label_height&&baseband.y+baseband.h<=security.y-label_height&&
               baseband.x+baseband.w<shift.x&&shift.x+shift.w<spread.x&&
               spread.x+spread.w<rf_shift.x&&rf_shift.x+rf_shift.w<command.x,
-              "Matrix oscillator and spread controls must share the second row above operations");
+              "Matrix oscillator and spread controls must share the second row above the key controls");
         check(command.y==power.y&&command.y+command.h==rf_shift.y+rf_shift.h&&command.w>=150&&
               command.x+command.w<load.x&&load.y==rf_shift.y&&load.x+load.w==size.w-24,
               "Matrix must fit a compact command editor and Load to the right of the link settings");
+        check(security.y==key.y&&key.y==open.y&&open.y==generate.y&&generate.y==key_status.y&&key_status.y==resume.y&&
+              security.x+security.w<key.x&&key.x+key.w<open.x&&open.x+open.w<generate.x&&
+              generate.x+generate.w<key_status.x&&key_status.x+key_status.w<resume.x&&key_status.w>=120&&
+              resume.x+resume.w==size.w-24&&resume.y+resume.h<=operation.y-label_height,
+              "Matrix Security and keyfile controls must share a full Console row above operations");
         check(operation.y==action.y&&action.y==cancel.y&&cancel.y==operation_status.y&&
               operation.x+operation.w<action.x&&action.x+action.w<cancel.x&&
               cancel.x+cancel.w<operation_status.x&&operation_status.w>=400&&

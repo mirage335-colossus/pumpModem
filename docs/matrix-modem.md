@@ -26,7 +26,12 @@ declarations together. Its options describe the link budget and oscillator
 and spread settings. Advanced waveform overrides and message drafts are
 configured separately.
 The Console action follows **Operation**. It shows **Transmit message** for
-Live audio and **Run simulation** for Simulation.
+Live audio and **Run simulation** for Simulation. Switching into Simulation
+clears the plots and their cursors. Completed entries stay in the received
+message browser until a new simulation runs or you clear the history.
+The Console **Security** and **Encryption key entry** controls select the
+public Amateur key or a named entry from a keyfile. Use **Open keyfile…**
+or **Generate keyfile…** to manage the file through the shared key service.
 The transmit editors sit above the received-message browser,
 followed by the I/Q scope and detector waterfall. The waterfall sits beside
 the selected receiver decision and per-tone phase plot. Select a received message
@@ -70,7 +75,8 @@ bottom row shows replay controls, live status, estimated link margin and
 CPU/GPU activity. The embedded counts report Matrix scoring assignments over
 the last ten seconds. The traces show Data Pump's process CPU utilization
 relative to available CPU capacity and the monitored GPU's device-wide
-utilization. Missing samples leave gaps. The display shows **N/A** when
+utilization. Matrix matches the scoring adapter to driver telemetry using
+its device UUID or unique PCI address. Missing samples leave gaps. The display shows **N/A** when
 the visible interval has no usable telemetry.
 **Auto** uses decoded tones when a measured tone is
 in the displayed time window and shows captured I/Q while waiting for tones.
@@ -121,7 +127,7 @@ the brackets are too narrow for text.
 
 Use **Console** to declare the link and see its application state.
 **Matrix Setup** contains the detailed estimate, manual geometry,
-audio device, waveform key, calendar and compute policy. GPU is enabled by default. Automatic scoring
+audio device, calendar and compute policy. GPU is enabled by default. Automatic scoring
 starts on CPU and uses the existing measured scheduler unless CPU only or
 GPU only is selected. Turning GPU off forces CPU-only scoring.
 Matrix Processing identifies the executed route and any fallback. Headless and
@@ -208,8 +214,10 @@ completion. Capture interruptions break a pending quiet count and EOF leaves
 an incomplete episode open. After closure, the blind receiver searches for a
 fresh DATA start beginning with the next unused ordinal.
 
-In **Matrix Simulation**, enter one or more ten-bit words and set the modeled
-channel and receiver settings. Each new simulation draws fresh Gaussian
+In **Matrix Simulation**, set the modeled channel and receiver settings.
+A run uses the active Console message or bits. With an empty draft, it uses
+the **Simulation words** field. The TX preview renders the first DATA word
+from the same source. Each new simulation draws fresh Gaussian
 background noise from an OS-seeded cryptographic generator. The propagation
 seed repeats the fading parameters. Replay uses the original simulation's
 captured observations. The receiver runs an independent DATA search without

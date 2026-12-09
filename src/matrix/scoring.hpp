@@ -1,5 +1,6 @@
 #pragma once
 
+#include "datapump/execution_resources.hpp"
 #include "datapump/matrix/modem.hpp"
 
 #include <memory>
@@ -47,6 +48,7 @@ public:
     virtual bool score(const ScoreBatch&, std::span<Maximum>, DeviceScore&, std::string& error) = 0;
     virtual std::string name() const = 0;
     virtual std::optional<std::array<std::uint8_t, 16>> uuid() const { return {}; }
+    virtual std::optional<execution::PciAddress> pci_address() const { return {}; }
 };
 
 // An absent physical device or unavailable build yields a reason and no scorer.

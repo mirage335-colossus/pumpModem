@@ -53,10 +53,12 @@ Bright red marks identify short capture peaks.
 Tone brackets show measured coherence. During transmission the scope
 uses that format and the waterfall shows generated output. At playback end,
 the plots return to receive follow and restore the prior receive scope view.
-Transmit output remains available for inspection.
-The receiver retains exact bits and displays valid decoded text. Both peers
-use the same quiet-slot count, defaulting to one.
-Matrix Setup holds the waveform key, calendar, audio and compute settings.
+Transmit output remains available for inspection until the operator switches
+to Simulation or clears the plots. The receiver retains exact bits and
+shows possible text interpretations. Both peers use the same quiet-slot
+count, defaulting to one.
+Console holds Security, the named key entry selector, and the keyfile open
+and generation actions. Matrix Setup holds calendar, audio and compute settings.
 Matrix Simulation holds channel and receiver settings plus the emitted
 composite preview. Matrix Processing holds processing details and the raw
 acquisition aperture diagnostic. [Matrix operation](matrix-modem.md#operation)

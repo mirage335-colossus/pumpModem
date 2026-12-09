@@ -4,10 +4,12 @@
 #include "../src/gui/matrix/message_history.hpp"
 #include "../src/gui/matrix/tone_scope.hpp"
 #include "../src/gui/matrix/waterfall.hpp"
+#include "fixture_keyfile.hpp"
 
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <numbers>
@@ -1108,6 +1110,79 @@ void live_is_the_default() {
     receiver.close();
 }
 
+void matrix_console_key_workflow() {
+    using F=ui::Field;
+    using C=ui::Command;
+    using S=ui::ServiceKind;
+    struct KeyFixture {
+        std::filesystem::path path;
+        ~KeyFixture() { std::error_code ignored; std::filesystem::remove(path,ignored); }
+    } fixture{std::filesystem::temp_directory_path()/
+        ("datapump-matrix-key-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".key")};
+    check(create_keyring(fixture.path,{"Matrix fixture"},std::nullopt,fixture_keyfile::generation()).audio_used,
+          "Matrix private key fixture did not use synthetic audio");
+
+    Application app({.simulation_only=true});
+    app.select(F::fast_mode,"matrix");
+    app.start();
+    const auto& security=matrix_console_field(F::matrix_security);
+    const auto& key=matrix_console_field(F::matrix_key);
+    const auto& open=matrix_console_command(C::open_keyfile);
+    const auto& generate=matrix_console_command(C::generate_keyfile);
+    const auto& resume=matrix_console_command(C::acknowledge_key_failure);
+    check(app.control(security).visible&&app.control(key).visible&&app.control(open).enabled&&app.control(generate).enabled&&
+          app.field(F::matrix_security).selected=="amateur"&&app.field(F::matrix_key_status).text.find("public")!=std::string::npos,
+          "Matrix Console key actions or public status were missing");
+    const auto service=[&](S kind) {
+        auto requests=app.take_services();
+        check(requests.size()==1&&requests.front().kind==kind,"Unexpected Matrix keyfile service");
+        return requests.front();
+    };
+    const auto wait_for=[&](const auto& predicate) {
+        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(8);
+        while(!predicate()&&std::chrono::steady_clock::now()<deadline) {
+            app.tick();
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        check(predicate(),"Matrix keyfile action did not settle");
+    };
+
+    app.select(security,"private");
+    auto request=service(S::open_file);
+    app.complete_service({request.id,true});
+    check(app.field(F::matrix_security).selected=="amateur","Cancelling a Matrix key selector changed Security");
+
+    app.activate(generate);
+    request=service(S::prompt);
+    check(request.title.find("Key entry names")!=std::string::npos,"Matrix Generate skipped the key entry name prompt");
+    app.complete_service({request.id,false,"Another key"});
+    request=service(S::save_file);
+    app.complete_service({request.id,false,fixture.path.string()});
+    check(app.field(F::matrix_key_status).text.find("never overwritten")!=std::string::npos&&
+          app.field(F::matrix_security).selected=="amateur","Matrix Generate did not enforce the new-keyfile destination");
+
+    app.activate(open);
+    request=service(S::open_file);
+    app.complete_service({request.id,false,fixture.path.string()});
+    wait_for([&]{return app.field(F::matrix_security).selected=="private";});
+    check(app.field(F::matrix_key).selected=="key:Matrix fixture"&&
+          app.field(F::matrix_key_status).text==fixture.path.filename().string(),
+          "Matrix did not publish the validated private keyfile and selected entry");
+
+    app.activate(open);
+    request=service(S::open_file);
+    app.complete_service({request.id,false,fixture.path.string()+".missing"});
+    wait_for([&]{return app.control(resume).visible;});
+    check(app.field(F::matrix_security).selected=="private"&&app.field(F::matrix_key).selected=="key:Matrix fixture",
+          "A failed Matrix keyfile load changed the installed key");
+    app.activate(resume);
+    check(!app.control(resume).visible,"Matrix did not dismiss the keyfile failure after acknowledgment");
+    app.select(security,"amateur");
+    check(app.field(F::matrix_security).selected=="amateur"&&app.field(F::matrix_key).selected=="key:WARNING-Amateur",
+          "Matrix did not restore the public Amateur key");
+    app.close();
+}
+
 void console_detector_layout(Application& app) {
     const auto controls = ui::console_screen();
     const auto& scope = matrix_bitmap(ui::Bitmap::matrix_scope);
@@ -1248,7 +1323,7 @@ void simulation_through_application() {
           "Matrix setup operation is not selected and visible");
     check(app.field(F::matrix_profile).selected == "hf" &&
           app.field(F::matrix_key).selected == "key:WARNING-Amateur" &&
-          app.field(F::matrix_payload).text == "173" &&
+          app.field(F::matrix_words).text == "173, 487" &&
           app.field(F::matrix_compute).selected == "automatic",
           "Matrix declared defaults changed unexpectedly");
 
@@ -1533,7 +1608,7 @@ void simulation_through_application() {
     app.select(F::fast_mode, "robust");
     check(app.field(F::fast_mode).selected == "robust" &&
           !app.control(waterfall).visible &&
-          app.field(F::matrix_payload).text == "173",
+          app.field(F::matrix_words).text == "173",
           "Switching away from Matrix did not hide its surface or retain its draft");
     app.close();
 }
@@ -1655,7 +1730,7 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
     using F=ui::Field;
     using C=ui::Command;
     using namespace std::chrono_literals;
-    Application app({.simulation_only=true});
+    Application app({.simulation=true});
     app.select(F::fast_mode,"matrix");
     app.start();
     app.select_page(ui::Page::console);
@@ -1681,7 +1756,13 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
           app.field(F::matrix_console_status).text.starts_with("Sim 2/2 words · closed"),
           "Matrix hid or missed the declared-link decode and its physical closure during paced replay");
     app.select_page(ui::Page::matrix_simulation);
-    app.activate(matrix_page_action(C::matrix_preview,ui::Page::matrix_simulation));
+    const auto& preview_action=matrix_page_action(C::matrix_preview,ui::Page::matrix_simulation);
+    app.edit(F::matrix_words,"");
+    app.activate(preview_action);
+    check(app.field(F::matrix_status).text=="Enter Simulation words or a Console message",
+          "Matrix preview substituted a hidden default word when both inputs were empty");
+    app.edit(F::matrix_message_text,"t");
+    app.activate(preview_action);
     check(!app.field(F::matrix_console_status).text.starts_with("Sim 2/2 words · closed"),
           "Matrix hid the transmit preview behind a previous simulation outcome");
     const auto preview_deadline=std::chrono::steady_clock::now()+5s;
@@ -1691,7 +1772,9 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
         std::this_thread::sleep_for(10ms);
     }
     check(app.field(F::matrix_status).text.starts_with("Expected TX preview generated"),
-          "Matrix transmit preview did not finish before the offset fixture");
+          "Matrix preview could not use the Console draft with empty Simulation words");
+    app.edit(F::matrix_message_text,"");
+    app.edit(F::matrix_words,"173, 487");
     app.edit(F::matrix_carrier,"9");
     app.select_page(ui::Page::console);
     app.edit(F::matrix_link_loss,"153.5");
@@ -1733,6 +1816,21 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
     }
     check(app.field(F::matrix_signal_detail).text.starts_with(text_detail),
           "Matrix replay did not present t with its exact one-word capture after scored quiet");
+    const auto signal_id=app.field(F::matrix_signals).records.back().id;
+    check(app.field(F::matrix_history_scroll).scroll.maximum>0,"Matrix mode-change fixture has no plot history");
+    app.select(F::matrix_scope_view,"transmit");
+    app.select(F::matrix_source,"live");
+    app.select(F::matrix_source,"simulation");
+    check(app.field(F::matrix_history_scroll).scroll.maximum==0&&!app.enabled(C::matrix_replay)&&
+          app.field(F::matrix_scope_view).selected=="auto"&&
+          app.bitmap(matrix_bitmap(ui::Bitmap::matrix_scope),256).caption.starts_with("Waiting for received IQ samples")&&
+          app.bitmap(matrix_bitmap(ui::Bitmap::matrix_detector_phase),256).caption=="Waiting for receipt"&&
+          app.field(F::matrix_signals).records.size()==1&&app.field(F::matrix_signals).records.back().id==signal_id,
+          "Switching to Matrix Simulation left stale plots or removed closed message history");
+    app.select(F::matrix_scope_view,"transmit");
+    check(app.field(F::matrix_history_scroll).scroll.maximum==0&&
+          app.bitmap(matrix_bitmap(ui::Bitmap::matrix_scope),256).caption.find("ending at sample 0")!=std::string::npos,
+          "Switching to Matrix Simulation retained stale transmit plots");
     app.close();
 }
 }
@@ -1751,6 +1849,7 @@ int main() {
         tone_scope_displays_the_measured_fixed_if();
         automatic_scope_tracks_visible_tones();
         live_is_the_default();
+        matrix_console_key_workflow();
         matrix_console_applies_only_supported_plans();
         matrix_scoring_assignments_expire_by_wall_time();
         matrix_applied_link_simulation_reports_scored_outcome();

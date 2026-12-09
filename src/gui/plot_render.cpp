@@ -56,7 +56,7 @@ struct ResourceChart {
 struct ResourceActivity {
     ResourceMetric metric;
     std::shared_ptr<const ResourceHistory> history;
-    std::optional<std::array<std::uint8_t,16>> active_gpu;
+    std::optional<GpuIdentity> active_gpu;
     std::uint64_t recent_assignments;
 };
 using Rgb = theme::Rgb;
@@ -183,13 +183,28 @@ std::string resource_caption(const ResourceChart& chart) {
 }
 
 const GpuUsage* activity_gpu_usage(const ResourceActivity& chart, const ResourceSample& sample) {
-    if(chart.active_gpu) {
-        const auto found=std::find_if(sample.gpus.begin(),sample.gpus.end(),[&](const auto& gpu) {
-            return gpu.uuid==chart.active_gpu;
-        });
-        return found==sample.gpus.end()?nullptr:&*found;
+    if(!chart.active_gpu)return sample.gpus.size()==1?&sample.gpus.front():nullptr;
+    const auto& active=*chart.active_gpu;
+    const auto unique_match=[&](auto matches) -> const GpuUsage* {
+        const GpuUsage* found=nullptr;
+        for(const auto& gpu:sample.gpus) {
+            if(!matches(gpu))continue;
+            if(found)return nullptr;
+            found=&gpu;
+        }
+        return found;
+    };
+    if(active.uuid) {
+        if(const auto* gpu=unique_match([&](const auto& entry){return entry.uuid==active.uuid;})) {
+            if(active.pci_address && gpu->pci_address && active.pci_address!=gpu->pci_address)return nullptr;
+            return gpu;
+        }
     }
-    return sample.gpus.size()==1?&sample.gpus.front():nullptr;
+    // Driver APIs can expose a different UUID or none at all. A unique
+    // physical PCI address still identifies the measured adapter.
+    if(active.pci_address)
+        return unique_match([&](const auto& entry){return entry.pci_address==active.pci_address;});
+    return nullptr;
 }
 
 // Compact 5x7 glyphs keep the activity identity and count inside the plot
@@ -304,7 +319,7 @@ PlotSnapshot PlotSnapshot::resource_history(ResourceMetric metric, std::shared_p
     return PlotSnapshot(std::make_shared<Data>(ResourceChart{metric,std::move(history),active_gpu,receiver_workers}));
 }
 PlotSnapshot PlotSnapshot::resource_activity(ResourceMetric metric,std::shared_ptr<const ResourceHistory> history,
-        std::optional<std::array<std::uint8_t,16>> active_gpu,std::uint64_t recent_assignments) {
+        std::optional<GpuIdentity> active_gpu,std::uint64_t recent_assignments) {
     return PlotSnapshot(std::make_shared<Data>(ResourceActivity{metric,std::move(history),active_gpu,recent_assignments}));
 }
 
