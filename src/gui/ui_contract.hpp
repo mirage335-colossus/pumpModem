@@ -51,7 +51,7 @@ enum class Field {
     matrix_editor_mode, matrix_message_text, matrix_message_bits,
     matrix_signals, matrix_signal_detail, matrix_gpu, matrix_quiet_slots, matrix_scope_view,
     matrix_console_status, matrix_link_status, matrix_link_command, matrix_operation_status,
-    matrix_security, matrix_key_status, count
+    matrix_security, matrix_key_status, matrix_volume, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,

@@ -1,4 +1,5 @@
 #include "datapump/audio.hpp"
+#include "datapump/audio_output.hpp"
 #include "datapump/crypto.hpp"
 #include "datapump/matrix/session.hpp"
 #include "datapump/matrix/radio.hpp"
@@ -84,12 +85,18 @@ void require_tx_progress(std::span<const std::pair<std::uint64_t, std::uint64_t>
             throw std::runtime_error("Matrix TX progress did not count monotonically against the actual PCM length");
     }
 }
+
+void require_playback_gain(float unity_peak, double gain) {
+    if (unity_peak <= 0 || std::abs(playback_peak - unity_peak * gain) > 2. / 32767 ||
+        transmitted.back() != transmitted[transmitted.size() - 2])
+        throw std::runtime_error("Matrix TX volume did not scale device PCM independently of logical PCM");
+}
 }
 
 namespace datapump::audio {
 void playback(std::uint32_t logical_rate, const std::string& device,
               const PlaybackCallback& next, std::stop_token stop,
-              StreamFormatCallback on_format, ChannelMode) {
+              StreamFormatCallback on_format, double gain, ChannelMode channels) {
     if (logical_rate != rate) throw datapump::Error("unexpected Matrix playback rate");
     StreamFormat format;
     format.logical_rate = logical_rate;
@@ -98,11 +105,16 @@ void playback(std::uint32_t logical_rate, const std::string& device,
     if (on_format) on_format(format);
     ++playback_calls;
     std::vector<float> samples(4096);
+    std::array<std::int16_t, 4096> pcm{};
+    PlaybackOutput output(rate, {}, gain);
     std::vector<float> rendered;
     for (;;) {
         if (stop.stop_requested()) throw datapump::Error("fixture playback cancelled");
         const auto count = next(samples);
         if (!count) break;
+        output.pack_s16(std::span(samples).first(count), pcm, 1, channels);
+        for (const auto sample : std::span(pcm).first(count))
+            playback_peak = std::max(playback_peak, std::abs(sample) / 32767.f);
         rendered.insert(rendered.end(), samples.begin(), samples.begin() + count);
         constexpr std::size_t pcm_per_iq = datapump::matrix::audio_rate / datapump::matrix::sample_rate;
         constexpr std::size_t ahead = 4 * datapump::matrix::cell_samples;
@@ -124,7 +136,6 @@ void playback(std::uint32_t logical_rate, const std::string& device,
         }
     }
     if (device == "held-monitor-fixture") held_tx_rendered.store(true);
-    for (const auto sample : rendered) playback_peak = std::max(playback_peak, std::abs(sample));
     transmitted.push_back(std::move(rendered));
 }
 
@@ -172,6 +183,12 @@ int main() {
         transmit(profile, key, 0, first_word, "fixture", 0.22f);
         transmit(profile, key, 3, second_word, "fixture", 0.22f);
         captured = make_capture();
+        playback_peak = 0;
+        transmit(profile, key, 0, first_word, "fixture", .7f);
+        const auto unity_peak = playback_peak;
+        playback_peak = 0;
+        transmit(profile, key, 0, first_word, "fixture", .7f, {}, {}, {}, {}, .3);
+        require_playback_gain(unity_peak, .3);
 
         Search search;
         if (search.quiet_slots != default_quiet_slots || default_quiet_slots != 1)
@@ -384,9 +401,31 @@ int main() {
         if (!calibrated.supported || calibrated.reconstructed_pep_watts <= 0 ||
             calibrated.sampled_peak_watts <= 0 || calibrated.composite_mean_watts <= 0 ||
             calibrated.full_scale_peak_fraction <= 0 ||
-            calibrated.full_scale_peak_fraction > 1 || playback_peak > 1.f ||
+            calibrated.full_scale_peak_fraction > 1 ||
+            std::ranges::any_of(transmitted.back(), [](float sample) { return std::abs(sample) > 1.f; }) ||
             playback_calls.load() != previous_playbacks + 1)
             throw std::runtime_error("calibrated Matrix radio transmit did not report or respect its drive");
+
+        const auto calibrated_peak = playback_peak;
+        playback_peak = 0;
+        RadioDriveReport attenuated;
+        transmit(profile, key, 0, first_word, "fixture", RadioPower{}, attenuated, {}, {}, {}, {}, .3);
+        require_playback_gain(calibrated_peak, .3);
+        if (!attenuated.supported || attenuated.reconstructed_pep_watts != calibrated.reconstructed_pep_watts)
+            throw std::runtime_error("Matrix TX volume changed the nominal radio estimate");
+
+        RadioPower near_limit;
+        near_limit.calibrated_pep_watts = 2 * calibrated.reconstructed_pep_watts;
+        RadioDriveReport boosted;
+        bool tx_volume_rejected = false;
+        const auto before_boost = playback_calls.load();
+        try {
+            transmit(profile, key, 0, first_word, "fixture", near_limit, boosted, {}, {}, {}, {}, 1.75);
+        } catch (const Error&) {
+            tx_volume_rejected = boosted.status.find("TX Volume") != std::string::npos;
+        }
+        if (!tx_volume_rejected || boosted.supported || playback_calls.load() != before_boost)
+            throw std::runtime_error("Matrix opened audio when the selected TX volume exceeded calibrated headroom");
 
         Profile guarded;
         guarded.position_pool = PositionPool::hf_guarded_128;

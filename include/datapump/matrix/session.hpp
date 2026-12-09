@@ -67,22 +67,23 @@ void listen(const Profile&, const Crypto&, const Search&, std::string_view devic
 // Progress counts logical PCM frames supplied to the playback provider. Its
 // callback runs in the playback loop and should return promptly. Completion
 // of playback, including provider drain, is indicated by the session return.
+// Playback gain adjusts device output after the logical PCM observations.
 void transmit(const Profile&, const Crypto&, std::uint64_t ordinal,
               std::span<const std::uint16_t> payloads, std::string_view device,
               float amplitude, std::stop_token = {}, const Observe& = {}, const ObserveTone& = {},
-              const PlaybackProgress& = {});
+              const PlaybackProgress& = {}, double playback_gain = 1.0);
 void transmit(const Profile&, const Crypto&, std::uint64_t ordinal, std::uint16_t payload,
               std::string_view device, float amplitude, std::stop_token = {}, const Observe& = {},
-              const ObserveTone& = {}, const PlaybackProgress& = {});
-// Calibrated Helper-off transmission. The report describes the requested
-// component powers and the generated finite waveform before audio playback.
+              const ObserveTone& = {}, const PlaybackProgress& = {}, double playback_gain = 1.0);
+// Calibrated transmission. The report describes the requested
+// component powers and the generated finite waveform at unity playback gain.
 void transmit(const Profile&, const Crypto&, std::uint64_t ordinal,
               std::span<const std::uint16_t> payloads, std::string_view device,
               const RadioPower&, RadioDriveReport&, std::stop_token = {}, const Observe& = {},
-              const ObserveTone& = {}, const PlaybackProgress& = {});
+              const ObserveTone& = {}, const PlaybackProgress& = {}, double playback_gain = 1.0);
 void transmit(const Profile&, const Crypto&, std::uint64_t ordinal, std::uint16_t payload,
               std::string_view device, const RadioPower&, RadioDriveReport&,
               std::stop_token = {}, const Observe& = {}, const ObserveTone& = {},
-              const PlaybackProgress& = {});
+              const PlaybackProgress& = {}, double playback_gain = 1.0);
 
 } // namespace datapump::matrix

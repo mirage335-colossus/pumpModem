@@ -426,6 +426,10 @@ void playback(std::uint32_t rate, const std::string& device,
               const PlaybackCallback& next_samples, std::stop_token stop = {}, StreamFormatCallback on_format = {}, bool mono = true);
 void playback(std::uint32_t rate, const std::string& device,
               const PlaybackCallback& next_samples, std::stop_token stop, StreamFormatCallback on_format, ChannelMode channels);
+// Apply fixed output gain while retaining the explicitly selected endpoint behavior.
+void playback(std::uint32_t rate, const std::string& device,
+              const PlaybackCallback& next_samples, std::stop_token stop, StreamFormatCallback on_format,
+              double transmit_gain, ChannelMode channels);
 // Options overloads prefer shared ALSA routes for explicit hardware/card IDs;
 // exclusive opts into the same card's raw hw endpoint. Named custom/default
 // routes use their system configuration. On Linux, only a failed default route

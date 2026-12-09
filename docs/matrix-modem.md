@@ -72,7 +72,11 @@ fills that window as samples arrive and uses bounded min/max summaries for
 longer profiles. The compact **Scope view** selector is at the top of the right
 sidebar, beside the plots. Visualization controls sit below the plots. The
 bottom row shows replay controls, live status, estimated link margin and
-CPU/GPU activity. The embedded counts report Matrix scoring assignments over
+CPU/GPU activity. **TX Volume** at the far right adjusts playback gain for the
+next live transmission. The default **100%** preserves the original sound-card
+output level. This setting leaves the system mixer, received audio, simulated
+levels and link-planner power unchanged. Higher values can clip ordinary output.
+The embedded counts report Matrix scoring assignments over
 the last ten seconds. The traces show Data Pump's process CPU utilization
 relative to available CPU capacity and the monitored GPU's device-wide
 utilization. Matrix matches the scoring adapter to driver telemetry using
@@ -263,10 +267,11 @@ In **Matrix Transmission**, calibrated live TX accepts independent FSK and
 cover powers and a full-scale radio PEP reference in W, mW or dBm. With live
 Helper enabled, the guarded, unshifted profile also checks modeled leakage
 into the protected DATA band. The PEP estimate includes the generated
-composite and its 48 kHz envelope reconstruction. The transmitter rejects
-an over-limit estimate before playback and preserves the requested
-component powers. Physical filters, emission masks and radio gain require
-separate measurements.
+composite and its 48 kHz envelope reconstruction. The report describes the
+modeled drive at **100% TX Volume**. A different TX Volume scales the delivered
+amplitude. The transmitter checks the requested waveform and the adjusted drive
+against the calibrated PEP limit before playback. Physical filters, emission
+masks and radio gain require separate measurements.
 
 ## Experimental address and receiver
 

@@ -54,7 +54,7 @@ enum class Slot {
     matrix_link_status, matrix_link_command, matrix_load_link_command,
     matrix_security, matrix_key_entry, matrix_open_keyfile, matrix_generate_keyfile, matrix_key_status, matrix_resume_key,
     matrix_operation, matrix_run_operation, matrix_cancel, matrix_operation_status,
-    matrix_cpu_activity, matrix_gpu_activity, count
+    matrix_cpu_activity, matrix_gpu_activity, matrix_volume, count
 };
 inline constexpr bool persistent_slot(Slot slot) {
     switch (slot) {
@@ -245,14 +245,16 @@ struct DesktopLayout {
             out[matrix_playback_controls[i]]={matrix_control_x,matrix_playback_y,control_width,matrix_control_height};
             matrix_control_x+=control_width+matrix_control_gap;
         }
-        constexpr int matrix_activity_width=72,matrix_activity_gap=6;
+        constexpr int matrix_activity_width=72,matrix_activity_gap=6,matrix_volume_width=96;
         const int matrix_activity_total=2*matrix_activity_width+matrix_activity_gap;
-        const int matrix_status_width=std::max(0,width-matrix_inset-matrix_control_x-matrix_activity_total-matrix_control_gap);
+        const int matrix_volume_x=width-matrix_inset-matrix_volume_width;
+        const int matrix_activity_x=matrix_volume_x-matrix_control_gap-matrix_activity_total;
+        const int matrix_status_width=std::max(0,matrix_activity_x-matrix_control_gap-matrix_control_x);
         out[Slot::matrix_status]={matrix_control_x,matrix_playback_y,matrix_status_width,matrix_control_height};
-        const int matrix_activity_x=matrix_control_x+matrix_status_width+matrix_control_gap;
         out[Slot::matrix_cpu_activity]={matrix_activity_x,matrix_playback_y,matrix_activity_width,matrix_control_height};
         out[Slot::matrix_gpu_activity]={matrix_activity_x+matrix_activity_width+matrix_activity_gap,matrix_playback_y,
             matrix_activity_width,matrix_control_height};
+        out[Slot::matrix_volume]={matrix_volume_x,matrix_playback_y,matrix_volume_width,matrix_control_height};
         constexpr int matrix_tx_preview_y=fast_page_top+unslotted_top+9*unslotted_row_spacing;
         out[Slot::matrix_tx_preview]={matrix_inset,matrix_tx_preview_y,matrix_width,
             std::max(0,height-margin-matrix_tx_preview_y)};

@@ -651,17 +651,20 @@ void listen(const Profile& profile, const Crypto& key, const Search& search,
 void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
               std::uint16_t payload, std::string_view device, float amplitude,
               std::stop_token stop, const Observe& observe, const ObserveTone& observe_tone,
-              const PlaybackProgress& observe_progress) {
+              const PlaybackProgress& observe_progress, double playback_gain) {
     const std::array payloads{payload};
-    transmit(profile, key, ordinal, payloads, device, amplitude, stop, observe, observe_tone, observe_progress);
+    transmit(profile, key, ordinal, payloads, device, amplitude, stop, observe, observe_tone, observe_progress, playback_gain);
 }
 
 void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
               std::span<const std::uint16_t> payloads, std::string_view device,
               float amplitude, std::stop_token stop, const Observe& observe, const ObserveTone& observe_tone,
-              const PlaybackProgress& observe_progress) {
+              const PlaybackProgress& observe_progress, double playback_gain) {
     profile.validate();
     validate_transmit_words(profile, ordinal, payloads);
+    audio::Options options;
+    options.transmit_gain = playback_gain;
+    audio::validate_option_values(options);
     if (!std::isfinite(amplitude) || amplitude <= 0 || amplitude > 1)
         throw Error("Matrix transmit amplitude must be in (0, 1]");
     std::vector<AudioWaveform> waveforms;
@@ -699,7 +702,7 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
             if (format.logical_rate != audio_sample_rate ||
                 low_edge < 175 || format.usable_passband_hz < high_edge)
                 throw Error("Selected audio device cannot pass the configured Matrix transmit band");
-        }, audio::ChannelMode::left_mono);
+        }, playback_gain, audio::ChannelMode::left_mono);
     monitor.finish();
 }
 
@@ -774,19 +777,23 @@ RadioMeasures measure_radio_waveform(std::span<const Sample> source, std::stop_t
 void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
               std::uint16_t payload, std::string_view device, const RadioPower& power,
               RadioDriveReport& report, std::stop_token stop, const Observe& observe, const ObserveTone& observe_tone,
-              const PlaybackProgress& observe_progress) {
+              const PlaybackProgress& observe_progress, double playback_gain) {
     const std::array payloads{payload};
-    transmit(profile, key, ordinal, payloads, device, power, report, stop, observe, observe_tone, observe_progress);
+    transmit(profile, key, ordinal, payloads, device, power, report, stop, observe, observe_tone, observe_progress, playback_gain);
 }
 
 void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
               std::span<const std::uint16_t> payloads, std::string_view device,
               const RadioPower& power, RadioDriveReport& report, std::stop_token stop,
-              const Observe& observe, const ObserveTone& observe_tone, const PlaybackProgress& observe_progress) {
+              const Observe& observe, const ObserveTone& observe_tone, const PlaybackProgress& observe_progress,
+              double playback_gain) {
     profile.validate();
     report = {};
     report.calibrated_pep_watts = power.calibrated_pep_watts;
     validate_transmit_words(profile, ordinal, payloads);
+    audio::Options options;
+    options.transmit_gain = playback_gain;
+    audio::validate_option_values(options);
     const auto data_sample_count = payloads.size() * profile.block_samples();
     const auto calibrated_bound = std::max(calibrated_iq_sample_limit, profile.block_samples());
     if (data_sample_count > calibrated_bound)
@@ -885,6 +892,10 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
             std::to_string(power.calibrated_pep_watts) + " W reference.";
         throw Error(report.status);
     }
+    if (report.full_scale_peak_fraction * playback_gain > 1) {
+        report.status = "Selected TX Volume exceeds the calibrated Matrix peak drive limit. Lower TX Volume.";
+        throw Error(report.status);
+    }
 
     report.status = power.helper ? "Matrix FSK, cover and Helper fit the modeled stray-power and calibrated PEP limits." :
                                    "Matrix FSK and cover fit the calibrated PEP reference.";
@@ -937,7 +948,7 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
                 throw Error(report.status);
             }
             report.supported = true;
-        }, audio::ChannelMode::left_mono);
+        }, playback_gain, audio::ChannelMode::left_mono);
     monitor.finish();
 }
 

@@ -99,7 +99,7 @@ Control console_bottom_control(Kind kind,Field field,Command command,Slot slot,c
 }
 bool owns(Field field) {
     return (field>=Field::matrix_source&&field<=Field::matrix_processing)||
-           (field>=Field::matrix_decision&&field<=Field::matrix_operation_status);
+           (field>=Field::matrix_decision&&field<=Field::matrix_operation_status)||field==Field::matrix_volume;
 }
 bool owns(Command command) {
     return (command >= Command::matrix_start && command <= Command::matrix_next)||
@@ -217,6 +217,8 @@ const std::vector<Control>& screen() {
         console_bottom_control(Kind::choice,Field::matrix_quiet_slots,Command::none,Slot::matrix_quiet_slots,"Quiet slots",
                                "Choose one or two scored quiet slots before a message is finalized. The first quiet slot is shown as a preview."),
         console_bottom_control(Kind::label,Field::matrix_console_status,Command::none,Slot::matrix_status,""),
+        console_bottom_control(Kind::choice,Field::matrix_volume,Command::none,Slot::matrix_volume,"TX Volume",
+            "Output gain for the next Live transmission. 100% preserves the existing Matrix audio level. Above 100% can clip. Independent of declared link power and Simulation."),
         [] {auto c=matrix_page(Kind::bitmap,Field::count,Command::none,Page::console,3,"CPU assignments",
                     "Scored CPU assignments over ten seconds. The trace shows Data Pump's CPU utilization relative to its available CPU capacity.");
             c.bitmap=Bitmap::matrix_cpu_activity;c.slot=Slot::matrix_cpu_activity;c.hide_label=true;

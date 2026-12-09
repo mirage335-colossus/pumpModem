@@ -1,5 +1,6 @@
 #include "controller.hpp"
 
+#include "../audio_controls.hpp"
 #include "../launch_command.hpp"
 #include "activity_window.hpp"
 #include "message_history.hpp"
@@ -118,7 +119,8 @@ std::string radio_report_text(const datapump::matrix::RadioPower& power,
         else text<<"Modeled protected-band stray: unavailable\n";
     }
     if(report.supported)
-        text<<"Required full-scale peak drive: "<<std::setprecision(4)<<100.*report.full_scale_peak_fraction<<"%\n";
+        text<<"Nominal full-scale peak drive at 100% TX Volume: "<<std::setprecision(4)
+            <<100.*report.full_scale_peak_fraction<<"%\n";
     else
         text<<"Required full-scale peak drive: unavailable\n";
     text<<(report.supported?"Supported": "Unsupported")<<" · "<<report.status;
@@ -156,6 +158,9 @@ struct Controller::Impl {
         choice(fields[index(Field::matrix_position_pool)],"wide",{{"wide","HF wide · 352 positions"},{"guarded","HF guarded · 128 positions"}});
         choice(fields[index(Field::matrix_compute)],"automatic",{{"automatic","Default (fastest)"},{"cpu","CPU only"},{"gpu","GPU only"}});
         choice(fields[index(Field::matrix_device)],"",{{"","System default"}});
+        auto& volume=fields[index(Field::matrix_volume)];
+        volume.options=audio_controls::volume_options();
+        volume.selected="100";
         choice(fields[index(Field::matrix_channel)],"diffuse",{{"flat","Flat"},{"two-ray","Two-ray moderate"},{"diffuse","Diffuse moderate"}});
         choice(fields[index(Field::matrix_copies)],"2",{{"1","1"},{"2","2"},{"4","4"},{"8","8"},{"16","16"},{"32","32"},{"64","64"}});
         choice(fields[index(Field::matrix_hold)],"1",{{"1","1 cell"},{"2","2 cells"},{"4","4 cells"},
@@ -1420,6 +1425,10 @@ void Controller::select(Field field,std::string value) {
     if(found==state.options.end()||state.selected==value)return;
     const auto previous=state.selected;
     state.selected=std::move(value);
+    if(field==Field::matrix_volume) {
+        ++impl_->revision;
+        return;
+    }
     if(field==Field::matrix_editor_mode) {
         auto& bits=impl_->fields[index(Field::matrix_message_bits)].text;
         if(state.selected=="bits"&&impl_->raw_draft)bits=*impl_->raw_draft;
@@ -1828,6 +1837,8 @@ void Controller::activate(Command command) {
         return;
     }
     const auto device=impl_->fields[index(Field::matrix_device)].selected;
+    const auto playback_gain=command==Command::matrix_transmit?
+        audio_controls::volume_gain(impl_->fields[index(Field::matrix_volume)].selected):1.0;
     std::optional<datapump::Crypto> key=impl_->selected_key?impl_->selected_key():std::nullopt;
     if(!key) {
         impl_->fields[index(Field::matrix_status)].text="Select a loaded waveform key before starting Matrix";
@@ -1930,7 +1941,7 @@ void Controller::activate(Command command) {
     if(command==Command::matrix_transmit&&radio_power)
         impl_->fields[index(Field::matrix_radio_readout)].text="Generating Helper-off calibrated composite and transmitting…";
     impl_->worker=datapump::execution::Task([state=impl_.get(),profile,search,source,simulation,words,device,command,
-        radio_power,key=std::move(*key)](std::stop_token stop) mutable {
+        radio_power,playback_gain,key=std::move(*key)](std::stop_token stop) mutable {
         datapump::matrix::RadioDriveReport radio_report;
         const auto observe_transmit=[state,limit=source=="simulation"?Waterfall::history_capacity:std::size_t{32}]
                 (datapump::matrix::CaptureRow row) {
@@ -1967,12 +1978,12 @@ void Controller::activate(Command command) {
             } else if(command==Command::matrix_transmit) {
                 if(radio_power) {
                     datapump::matrix::transmit(profile,key,search.first_ordinal,words,device,*radio_power,
-                        radio_report,stop,observe_transmit,observe_tones,observe_playback);
+                        radio_report,stop,observe_transmit,observe_tones,observe_playback,playback_gain);
                     std::lock_guard lock(state->mutex);
                     state->pending_radio_report=Impl::PendingRadioReport{*radio_power,radio_report};
                 } else {
                     datapump::matrix::transmit(profile,key,search.first_ordinal,words,device,.7f,stop,
-                        observe_transmit,observe_tones,observe_playback);
+                        observe_transmit,observe_tones,observe_playback,playback_gain);
                 }
             } else if(source=="simulation") {
                 datapump::matrix::simulate(profile,key,search,words,simulation,[state](datapump::matrix::SessionUpdate update) {

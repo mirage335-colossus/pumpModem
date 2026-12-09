@@ -2266,7 +2266,10 @@ void capture(std::uint32_t rate,const std::string& device,const CaptureCallback&
 #endif
 }
 void playback(std::uint32_t rate,const std::string& device,const PlaybackCallback& next_samples,std::stop_token stop,StreamFormatCallback on_format,ChannelMode channels) {
-    playback_device(rate,device,next_samples,stop,std::move(on_format),channels,1.0);
+    playback(rate,device,next_samples,stop,std::move(on_format),1.0,channels);
+}
+void playback(std::uint32_t rate,const std::string& device,const PlaybackCallback& next_samples,std::stop_token stop,StreamFormatCallback on_format,double transmit_gain,ChannelMode channels) {
+    playback_device(rate,device,next_samples,stop,std::move(on_format),channels,transmit_gain);
 }
 void playback(std::uint32_t rate,const std::string& device,const PlaybackCallback& next_samples,std::stop_token stop,StreamFormatCallback on_format,ChannelMode channels,Options options) {
     check_cancelled(stop);validate_options(options);

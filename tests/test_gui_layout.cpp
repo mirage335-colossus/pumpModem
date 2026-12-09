@@ -673,6 +673,7 @@ void matrix_console_geometry() {
         const auto signal_list=layout[Slot::matrix_signals],scope=layout[Slot::matrix_scope];
         const auto waterfall=layout[Slot::matrix_waterfall],status=layout[Slot::matrix_status];
         const auto cpu=layout[Slot::matrix_cpu_activity],gpu=layout[Slot::matrix_gpu_activity];
+        const auto volume=layout[Slot::matrix_volume];
         check(power.y==unit.y&&unit.y==loss.y&&loss.y==noise.y&&noise.y==margin_control.y&&
               power.x+power.w<unit.x&&unit.x+unit.w<loss.x&&loss.x+loss.w<noise.x&&
               noise.x+noise.w<margin_control.x&&margin_control.x+margin_control.w<link_status.x&&
@@ -697,8 +698,9 @@ void matrix_console_geometry() {
               operation_status.x+operation_status.w==size.w-24&&
               operation.y<message.y&&message.y<signal_list.y&&signal_list.y<scope.y&&scope.y<waterfall.y,
               "Matrix operations, editor, received history and plots must remain in order");
-        check(waterfall.h>=(size.h>=820?200:150)&&status.w>=400&&status.y==cpu.y&&cpu.y==gpu.y&&
-              status.x+status.w<cpu.x&&cpu.x+cpu.w<gpu.x&&gpu.x+gpu.w==size.w-24,
+        check(waterfall.h>=(size.h>=820?200:150)&&status.w>=300&&status.y==cpu.y&&cpu.y==gpu.y&&gpu.y==volume.y&&
+              status.x+status.w<cpu.x&&cpu.x+cpu.w<gpu.x&&gpu.x+gpu.w<volume.x&&
+              volume.w==96&&volume.x+volume.w==size.w-24&&volume.y+volume.h==size.h-16,
               "Matrix waterfall and bottom diagnostics must remain visible at supported sizes");
     }
 }

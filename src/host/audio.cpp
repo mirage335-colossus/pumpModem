@@ -319,8 +319,13 @@ void capture(std::uint32_t rate,const std::string& id,const CaptureCallback& cb,
     host::audio_endpoint().capture(rate,cb,stop,std::move(format),std::move(monitor),{},std::move(options));
 #endif
 }
-void playback(std::uint32_t rate,const std::string& id,const PlaybackCallback& cb,std::stop_token stop,StreamFormatCallback format,bool mono){playback(rate,id,cb,stop,std::move(format),output_channels(mono),{});}
-void playback(std::uint32_t rate,const std::string& id,const PlaybackCallback& cb,std::stop_token stop,StreamFormatCallback format,ChannelMode channels){playback(rate,id,cb,stop,std::move(format),channels,{});}
+void playback(std::uint32_t rate,const std::string& id,const PlaybackCallback& cb,std::stop_token stop,StreamFormatCallback format,bool mono){playback(rate,id,cb,stop,std::move(format),output_channels(mono));}
+void playback(std::uint32_t rate,const std::string& id,const PlaybackCallback& cb,std::stop_token stop,StreamFormatCallback format,ChannelMode channels){playback(rate,id,cb,stop,std::move(format),1.0,channels);}
+void playback(std::uint32_t rate,const std::string& id,const PlaybackCallback& cb,std::stop_token stop,StreamFormatCallback format,double transmit_gain,ChannelMode channels){
+    Options options;
+    options.transmit_gain=transmit_gain;
+    playback(rate,id,cb,stop,std::move(format),channels,std::move(options));
+}
 void playback(std::uint32_t rate,const std::string& id,const PlaybackCallback& cb,std::stop_token stop,StreamFormatCallback format,ChannelMode channels,Options options){device_check(id);host::audio_endpoint().playback(rate,cb,stop,std::move(format),channels,options);}
 void play(std::span<const float> samples,std::uint32_t rate,const std::string& id,std::stop_token stop,StreamFormatCallback format,bool mono){play(samples,rate,id,stop,std::move(format),output_channels(mono),{});}
 void play(std::span<const float> samples,std::uint32_t rate,const std::string& id,std::stop_token stop,StreamFormatCallback format,ChannelMode channels){play(samples,rate,id,stop,std::move(format),channels,{});}

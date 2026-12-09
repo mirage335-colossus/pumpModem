@@ -1196,6 +1196,7 @@ void console_detector_layout(Application& app) {
     const auto& waterfall_view=matrix_console_field(ui::Field::matrix_view);
     const auto& replay_speed=matrix_console_field(ui::Field::matrix_playback);
     const auto& status=matrix_console_field(ui::Field::matrix_console_status);
+    const auto& tx_volume=matrix_console_field(ui::Field::matrix_volume);
     const auto& cpu_activity=matrix_bitmap(ui::Bitmap::matrix_cpu_activity);
     const auto& gpu_activity=matrix_bitmap(ui::Bitmap::matrix_gpu_activity);
     const auto& results=matrix_console_field(ui::Field::matrix_results);
@@ -1225,6 +1226,12 @@ void console_detector_layout(Application& app) {
         const auto visualization = app.control_layout(waterfall_view,width,height,controls);
         const auto playback = app.control_layout(replay_speed,width,height,controls);
         const auto status_frame = app.control_layout(status,width,height,controls).frame;
+        const auto volume_layout=app.control_layout(tx_volume,width,height,controls);
+        check(volume_layout.has_label&&std::string_view(tx_volume.label)=="TX Volume"&&
+              volume_layout.frame.w==96&&volume_layout.frame.x+volume_layout.frame.w==width-24&&
+              volume_layout.frame.y==status_frame.y&&volume_layout.frame.h==status_frame.h&&
+              volume_layout.popup_upward,
+              "Matrix TX Volume is not a compact upward-opening control at the lower right of Console");
         for(const auto* activity:{&cpu_activity,&gpu_activity}) {
             const auto layout=app.control_layout(*activity,width,height,controls);
             check(layout.widget==layout.frame&&layout.widget.h==status_frame.h&&
@@ -1326,6 +1333,12 @@ void simulation_through_application() {
           app.field(F::matrix_words).text == "173, 487" &&
           app.field(F::matrix_compute).selected == "automatic",
           "Matrix declared defaults changed unexpectedly");
+    const auto& volume=matrix_console_field(F::matrix_volume);
+    const auto& volume_state=app.field(F::matrix_volume);
+    check(volume_state.selected=="100"&&!volume_state.options.empty()&&volume_state.options.front().id=="0.01"&&
+          volume_state.options.back().id=="175","Matrix TX Volume does not default to 100% with the shared gain range");
+    app.select(volume,"50");
+    check(app.field(F::matrix_volume).selected=="50","Matrix Console did not apply TX Volume");
 
     // Keep the GUI replay fixture strong and flat, with one word and one copy.
     app.select_page(ui::Page::matrix_setup);
@@ -1347,6 +1360,8 @@ void simulation_through_application() {
     check(app.control(tx_preview_control).visible,
           "Matrix emitted TX preview is not available on the simulation page");
     app.select_page(ui::Page::console);
+    check(app.field(F::matrix_volume).selected=="50","Matrix setup changed the Console's TX Volume");
+    app.select(volume,"100");
     const auto& text_editor=matrix_console_field(F::matrix_message_text);
     const auto& bits_editor=matrix_console_field(F::matrix_message_bits);
     check(app.control(bits_editor).visible && app.field(F::matrix_quiet_slots).selected=="1",

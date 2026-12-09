@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
 import {performance} from 'node:perf_hooks';
+import {decodeFrame, encodeAudio} from '../web/protocol.mjs';
 
 const [factoryPath,wasmPath]=process.argv.slice(2);
 assert(factoryPath&&wasmPath,'usage: node test_wasm_runtime.mjs factory.js module.wasm');
@@ -210,6 +211,10 @@ assert.equal(control('Security')?.kind,'choice','Matrix Console has no Security 
 assert.equal(control('Encryption key entry')?.kind,'choice','Matrix Console has no named key selector');
 assert.equal(control('Open keyfile…')?.kind,'action','Matrix Console has no Open keyfile action');
 assert.equal(control('Generate keyfile…')?.kind,'action','Matrix Console has no Generate keyfile action');
+assert.equal(control('TX Volume')?.kind,'choice','Matrix Console has no TX Volume selector');
+assert.equal(control('TX Volume').selected,'100','Matrix TX Volume did not default to unchanged output level');
+await act(2,control('TX Volume').id,'50');
+assert.equal(control('TX Volume').selected,'50','Matrix TX Volume selection did not reach its GUI state');
 const matrixScope=()=>snapshot.controls.find(item=>item.kind==='bitmap'&&['Observed IQ trace','TX tone trace'].includes(item.label));
 const matrixWaterfall=()=>snapshot.controls.find(item=>item.kind==='bitmap'&&['Detector waterfall','TX waterfall'].includes(item.label));
 const matrixPhase=()=>snapshot.controls.find(item=>item.kind==='bitmap'&&item.label==='Phase by tone');
@@ -225,6 +230,7 @@ const matrixLayout=()=>{
     const results=control('Received words and closure').geometry.frame;
     const visualization=control('Waterfall plane').geometry;
     const playback=control('Replay speed').geometry;
+    const volume=control('TX Volume').geometry;
     const text=matrixMessageText().geometry.frame,history=control('Received messages').geometry.frame;
     const remove=control('Delete message').geometry.frame,clear=control('Clear received').geometry.frame;
     assert(scope.w>=snapshot.layout.width-2*16-32,'Matrix scope is not full width on Console');
@@ -238,6 +244,9 @@ const matrixLayout=()=>{
         visualization.frame.y+visualization.frame.h<=playback.label.y&&
         playback.frame.y+playback.frame.h===snapshot.layout.height-16,
         'Matrix visualization and replay controls are not in separate rows below the plots');
+    assert(volume.hasLabel&&volume.frame.y===playback.frame.y&&
+        volume.frame.x+volume.frame.w===snapshot.layout.width-24&&volume.frame.y+volume.frame.h===snapshot.layout.height-16,
+        'Matrix TX Volume is not at the lower right of the Console footer');
     assert(text.y+text.h<=history.y&&history.y+history.h<=scope.y,'Matrix editors, received browser and scope are out of order');
     assert(remove.x+remove.w<=clear.x&&clear.x+clear.w===history.x+history.w&&clear.y+clear.h<=history.y,
         'Matrix message actions are not in the browser’s upper-right header');
@@ -372,6 +381,37 @@ assert(snapshot.controls.some(item=>item.kind==='bitmap'&&item.label==='Expected
 await act(11,matrixProcessingTab.id);
 assert.match(control('Receiver processing').text,/0 samples · 0 GPU \/ 0 CPU assignments/,
     'Matrix Clear left stale input or scoring assignments');
+
+// Send one live word through the actual hosted playback path, with the test
+// acknowledging the device's frames in place of a physical output device.
+await act(11,matrixConsoleTab.id);
+await send(encodeAudio({kind:'configure',generation:1,rate:48000}));
+await act(2,control('Operation').id,'live');
+assert.equal(control('TX Volume').selected,'50','Matrix TX Volume changed when returning to Live audio');
+const firstAudio=received.length;
+await act(4,control('Transmit message').id);
+let audioCursor=firstAudio,playbackFrames=0,playbackPeak=0,playbackDrained=false;
+const playbackDeadline=performance.now()+10000;
+while(!playbackDrained) {
+    assert(performance.now()<playbackDeadline,'Matrix live output did not drain');
+    await tick();
+    for(;audioCursor<received.length;audioCursor++) {
+        const message=received[audioCursor];
+        if(message.type!==102)continue;
+        const {kind,generation,stream,position,gain,samples}=decodeFrame(frame(102,message.bytes)).event;
+        if(kind<2||kind>4)continue;
+        assert.equal(gain,.5,'Matrix TX Volume did not reach the host playback stream');
+        if(kind===2)await send(encodeAudio({kind:'playback_ready',generation,stream}));
+        else {
+            assert.equal(position,playbackFrames,'Matrix playback lost its frame sequence');
+            for(const sample of samples)playbackPeak=Math.max(playbackPeak,Math.abs(sample));
+            playbackFrames+=samples.length;
+            playbackDrained=kind===4;
+            await send(encodeAudio({kind:'playback_progress',generation,stream,position:playbackFrames,drained:playbackDrained}));
+        }
+    }
+}
+assert(playbackFrames>0&&playbackPeak>.65&&playbackPeak<.75,'Matrix host PCM omitted the waveform or applied gain twice');
 
 // Pump repeatedly across separate JS calls to exercise actual fiber root
 // switching, not just a main() that never returns to the embedding host.
