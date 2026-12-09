@@ -77,23 +77,81 @@ __global__ void score_windows_kernel(const float* sums, const TensorWindow* wind
     for (unsigned remaining = tone_count - 1; remaining != 0; remaining >>= 1)
         ++rung_count;
 
-    unsigned group_start = 0;
-    for (unsigned rung = 0, width = 2; rung < rung_count; ++rung, width <<= 1) {
-        constexpr unsigned words_per_lane = component_stride / reduction_lanes;
-        float energies[words_per_lane]{};
-        const unsigned groups = (tone_count + width - 1) / width;
-        for (unsigned group = group_start; group < group_start + groups; ++group) {
-            const auto& window = windows[group];
-            const auto offset = (std::size_t(trial) * window_count + group) *
+    constexpr unsigned words_per_lane = component_stride / reduction_lanes;
+    float rung_energies[7][words_per_lane]{};
+    for (unsigned item = 0; item < words_per_lane; ++item) {
+        const unsigned word = lane + item * reduction_lanes;
+        float carry_real[7]{};
+        float carry_imag[7]{};
+        unsigned carry_exposure[7]{};
+        unsigned occupied = 0;
+
+        // Each GEMM column is one disjoint pair (or the final singleton).
+        // Carry completed nodes upward, scoring every complete dyadic window
+        // as it appears. This keeps only O(log tone_count) complex sums live.
+        for (unsigned leaf = 0; leaf < window_count; ++leaf) {
+            const auto offset = (std::size_t(trial) * window_count + leaf) *
                                 (2 * component_stride);
-            const float weight = window.inverse_exposure;
-            for (unsigned item = 0; item < words_per_lane; ++item) {
-                const unsigned word = lane + item * reduction_lanes;
-                const float real = sums[offset + word];
-                const float imag = sums[offset + component_stride + word];
-                energies[item] += (real * real + imag * imag) * weight;
+            float real = sums[offset + word];
+            float imag = sums[offset + component_stride + word];
+            unsigned exposure = windows[leaf].exposure;
+            rung_energies[0][item] += (real * real + imag * imag) *
+                                      windows[leaf].inverse_exposure;
+            unsigned level = 0;
+            while (occupied & (1u << level)) {
+                real = carry_real[level] + real;
+                imag = carry_imag[level] + imag;
+                exposure += carry_exposure[level];
+                occupied &= ~(1u << level);
+                // A completed carry at level L is the next dyadic rung
+                // (tone width 2^(L+2)); account for every intermediate node
+                // when one leaf carries through multiple occupied levels.
+                const unsigned rung = level + 1;
+                const float inverse = 1.f / float(exposure);
+                rung_energies[rung][item] += (real * real + imag * imag) * inverse;
+                ++level;
+            }
+            if (level < 7) {
+                carry_real[level] = real;
+                carry_imag[level] = imag;
+                carry_exposure[level] = exposure;
+                occupied |= 1u << level;
             }
         }
+
+        // Remaining stack entries are the trailing incomplete group. Fold
+        // its ordered binary decomposition for each rung, preserving the
+        // receiver's left-plus-right dyadic tree and actual tone exposure.
+        for (unsigned rung = 1, width = 4; rung < rung_count; ++rung, width <<= 1) {
+            const unsigned leaves_per_group = width / 2;
+            const unsigned remainder = window_count % leaves_per_group;
+            if (remainder == 0) continue;
+            float real = 0.f, imag = 0.f;
+            unsigned exposure = 0;
+            bool have_tail = false;
+            for (unsigned level = 0; level < rung; ++level) {
+                if (!(occupied & (1u << level))) continue;
+                if (have_tail) {
+                    real = carry_real[level] + real;
+                    imag = carry_imag[level] + imag;
+                    exposure += carry_exposure[level];
+                } else {
+                    real = carry_real[level];
+                    imag = carry_imag[level];
+                    exposure = carry_exposure[level];
+                    have_tail = true;
+                }
+            }
+            if (have_tail) {
+                const float inverse = 1.f / float(exposure);
+                rung_energies[rung][item] += (real * real + imag * imag) * inverse;
+            }
+        }
+    }
+
+    for (unsigned rung = 0, width = 2; rung < rung_count; ++rung, width <<= 1) {
+        const unsigned groups = (tone_count + width - 1) / width;
+        const auto* energies = rung_energies[rung];
         double local_sum = 0.0;
         double local_maximum = -CUDART_INF;
         unsigned local_maximum_word = 0;
@@ -154,7 +212,6 @@ __global__ void score_windows_kernel(const float* sums, const TensorWindow* wind
             }
         }
         __syncthreads();
-        group_start += groups;
     }
 
     if (lane == 0) {

@@ -14,6 +14,11 @@ layout(std430, binding = 2) readonly buffer Hypotheses { Hypothesis hypotheses[]
 struct Result { float score; uint word; uint window; };
 layout(std430, binding = 3) writeonly buffer Results { Result results[]; };
 layout(push_constant) uniform Batch { uint tone_count; uint cells_per_tone; } batch;
+uint map_entry(uint logical_index) {
+    uint packed = positions[logical_index >> 1u];
+    uint shift = (logical_index & 1u) * 11u;
+    return (packed >> shift) & 2047u;
+}
 shared float means[11][64];
 shared float moments[11][64];
 shared float maxima[11][64];
@@ -50,7 +55,7 @@ void main() {
         precise float word_scores[11];
         for (uint rung = 0u; rung < rung_count; ++rung) word_scores[rung] = 0.0;
         for (uint slot = 0u; slot < batch.tone_count; ++slot) {
-            uint mapped = positions[hyp.map_offset + slot * 1024u + word];
+            uint mapped = map_entry(hyp.map_offset + slot * 1024u + word);
             uint pos = mapped & 511u;
             uint bin = uint(2 * (int(pos) - 176) + hyp.shift) & 1023u;
             vec2 v = samples[hyp.row_offset + slot * hyp.row_stride * 1024u + bin];

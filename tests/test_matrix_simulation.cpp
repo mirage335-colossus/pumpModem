@@ -4,6 +4,7 @@
 #include "datapump/matrix/session.hpp"
 #include "../src/matrix/cover.hpp"
 #include "../src/matrix/fractional.hpp"
+#include "../src/matrix/strategy_costs.hpp"
 #include "../src/matrix/tone_observation.hpp"
 
 #include <algorithm>
@@ -993,6 +994,167 @@ void run() {
             "Matrix guarded cover simulation lost DATA or physical quiet completion");
 }
 
+void affine_projection_reuse() {
+    using namespace datapump::matrix;
+    Profile profile;
+    profile.copies = 1;
+    Search search;
+    search.compute = Compute::cpu;
+    search.workers = 2;
+    search.ordinal_count = 1;
+    search.carrier_radius_hz = 0;
+    search.keep_detector = false;
+    search.spread = false;
+    search.clock_trial_ppm = 50.f;
+    search.drift_trial_hz_per_second = .075f;
+    search.acquisition_window_samples = 160;
+    Receiver receiver(profile, datapump::Crypto::amateur(), search);
+    const std::vector<Sample> quiet(profile.block_samples() + 1024);
+    const auto check_capture = [&](unsigned captures) {
+        require(receiver.push(quiet).empty(), "Matrix affine quiet acquired a phantom DATA word");
+        const auto stats = receiver.processing();
+        const auto one_bank_cells = 3 * profile.tone_count();
+        require(stats.acquisition_exhausted &&
+                stats.projection_clock.units == captures * 2 * one_bank_cells &&
+                stats.projection_clock_reused_cells == captures * 4 * one_bank_cells,
+                "Matrix resampled a drift trial or retained a clock bank across a gap");
+        require(stats.coherent.units == captures * 9 * 3 * words,
+                "Matrix clock reuse changed the admitted affine trial bank");
+    };
+    check_capture(1);
+    receiver.discontinuity();
+    check_capture(2);
+}
+
+void shared_held_cell_projection() {
+    using namespace datapump::matrix;
+    for (const auto cells : {2u, 4u}) {
+        Profile profile;
+        profile.copies = 1;
+        profile.cells_per_tone = cells;
+
+        Search search;
+        search.compute = Compute::cpu;
+        search.workers = 2;
+        search.ordinal_count = 1;
+        search.quiet_slots = 1;
+        search.carrier_radius_hz = 0;
+        search.keep_detector = false;
+        search.spread = false;
+        search.acquisition_window_samples = cell_samples * 7;
+
+        Receiver receiver(profile, datapump::Crypto::amateur(), search);
+        const std::vector<Sample> quiet(profile.block_samples() + 4096);
+        require(receiver.push(quiet).empty(), "Matrix held-cell quiet acquired a phantom DATA word");
+        const auto stats = receiver.processing();
+        require(stats.projection.units > 0, "Matrix held-cell projection did not process a CPU projection");
+        require(stats.projection_shared_cells > 0,
+                "Matrix held-cell projection did not reuse identical normalized apertures");
+    }
+}
+
+void automatic_projection_discovery() {
+    using datapump::matrix::detail::Strategy;
+    using datapump::matrix::detail::StrategyCosts;
+    using datapump::matrix::detail::projection_can_probe;
+    require(!projection_can_probe(Strategy::cuda_fft, false, 1024, .01) &&
+            !projection_can_probe(Strategy::vulkan, false, 1024, .1),
+            "Matrix projection spent device setup on a short CPU workload");
+    require(projection_can_probe(Strategy::cuda_fft, false, 1024, .2) &&
+            projection_can_probe(Strategy::vulkan, false, 1024, .4) &&
+            projection_can_probe(Strategy::cuda_fft, true, 16, 0),
+            "Matrix projection let backlog or previous startup costs block a useful device comparison");
+    StrategyCosts costs;
+    const StrategyCosts::Shape shape{1, 64, 128, 0};
+    const auto choose = [&](const StrategyCosts::Shape& current_shape, bool under_pressure) {
+        return costs.choose_projection(current_shape, true, false, true, under_pressure);
+    };
+    require(choose(shape, true).strategy == Strategy::cpu,
+            "Matrix projection didn't establish a CPU baseline under backlog");
+    costs.record(shape, Strategy::cpu, .05);
+    auto selection = choose(shape, true);
+    require(selection.strategy == Strategy::vulkan && selection.probe,
+            "Matrix projection skipped cold Vulkan discovery under backlog");
+    costs.record(shape, Strategy::vulkan, .08);
+    selection = choose(shape, true);
+    require(selection.strategy == Strategy::cuda_fft && selection.probe,
+            "Matrix projection skipped cold CUDA FFT discovery under backlog");
+    costs.record(shape, Strategy::cuda_fft, .03);
+    for (unsigned batch = 0; batch < 32; ++batch) {
+        selection = choose(shape, true);
+        require(selection.strategy == Strategy::cuda_fft && !selection.probe,
+                "Matrix projection retried a slower known route under backlog");
+        costs.record(shape, Strategy::cuda_fft, .03);
+    }
+    require(choose(shape, false).probe,
+            "Matrix projection did not resume repeat probes once the receiver caught up");
+
+    const StrategyCosts::Shape next_shape{1, 64, 256, 0};
+    costs.record(next_shape, Strategy::cpu, .1);
+    selection = choose(next_shape, true);
+    require(selection.strategy == Strategy::vulkan && selection.probe,
+            "Matrix projection skipped first discovery for a new shape under backlog");
+
+    StrategyCosts split_costs;
+    split_costs.record(shape, Strategy::cpu, .10);
+    split_costs.record(shape, Strategy::vulkan, .04);
+    selection = split_costs.choose_projection_split(shape, true, true, false, true);
+    require(selection.strategy == Strategy::cpu,
+            "Matrix projection started splitting before it measured every eligible accelerator route");
+    split_costs.record(shape, Strategy::cuda_fft, .06);
+    selection = split_costs.choose_projection_split(shape, true, true, true, true);
+    require(selection.strategy == Strategy::cpu,
+            "Matrix projection started splitting before it measured eligible sliding FFT work");
+    split_costs.record(shape, Strategy::sliding, .20);
+    selection = split_costs.choose_projection_split(shape, true, true, false, true);
+    require(selection.strategy == Strategy::mixed && selection.probe &&
+            selection.accelerator == Strategy::vulkan && selection.device_share > .70 &&
+            selection.device_share < .72,
+            "Matrix projection did not probe a measured CPU/Vulkan split using throughput share");
+    split_costs.record_projection_split(shape, Strategy::vulkan, .03);
+    selection = split_costs.choose_projection_split(shape, true, true, false, true);
+    require(selection.strategy == Strategy::mixed && !selection.probe &&
+            selection.accelerator == Strategy::vulkan,
+            "Matrix projection did not keep the faster measured mixed assignment under backlog");
+    for (unsigned batch = 0; batch < 32; ++batch)
+        split_costs.record_projection_split(shape, Strategy::vulkan, .03);
+    selection = split_costs.choose_projection(shape, true, false, true, true, true);
+    require(selection.strategy == Strategy::mixed && !selection.probe,
+            "Matrix projection displaced its measured winner while backlogged");
+    selection = split_costs.choose_projection(shape, true, false, true, false, true);
+    require(selection.strategy != Strategy::mixed && selection.probe,
+            "Matrix projection displaced a needed solo probe with the old split winner");
+
+    StrategyCosts losing_split;
+    losing_split.record(shape, Strategy::cpu, .04);
+    losing_split.record(shape, Strategy::vulkan, .20);
+    losing_split.record(shape, Strategy::cuda_fft, .10);
+    (void)losing_split.choose_projection_split(shape, true, true, false, false);
+    losing_split.record_projection_split(shape, Strategy::cuda_fft, .08);
+    selection = losing_split.choose_projection_split(shape, true, true, false, true);
+    require(selection.strategy == Strategy::cpu && !selection.probe,
+            "Matrix projection kept a measured split slower than the best solo route");
+    for (unsigned batch = 0; batch < 32; ++batch)
+        losing_split.record(shape, Strategy::cpu, .04);
+    selection = losing_split.choose_projection_split(shape, true, true, false, true);
+    require(selection.strategy == Strategy::cpu && !selection.probe,
+            "Matrix projection retried a slower split while backlogged");
+    selection = losing_split.choose_projection_split(shape, true, true, false, false);
+    require(selection.strategy == Strategy::mixed && selection.probe &&
+            selection.accelerator == Strategy::cuda_fft,
+            "Matrix projection never rechecked a slower split after new solo measurements");
+
+    StrategyCosts sliding_wins;
+    sliding_wins.record(shape, Strategy::cpu, .10);
+    sliding_wins.record(shape, Strategy::vulkan, .04);
+    sliding_wins.record(shape, Strategy::cuda_fft, .06);
+    sliding_wins.record(shape, Strategy::sliding, .02);
+    sliding_wins.record_projection_split(shape, Strategy::vulkan, .03);
+    selection = sliding_wins.choose_projection_split(shape, true, true, true, true);
+    require(selection.strategy == Strategy::sliding && !selection.probe,
+            "Matrix projection selected a split slower than the sliding solo route");
+}
+
 } // namespace
 
 int main() {
@@ -1005,6 +1167,9 @@ int main() {
         run();
         fine_phase_acquisition();
         receive_partition_invariance();
+        affine_projection_reuse();
+        shared_held_cell_projection();
+        automatic_projection_discovery();
         scope_timebase_scales_with_frequency_spacing();
         narrow_tone_scope();
         std::cout << "Matrix simulation validation tests passed\n";

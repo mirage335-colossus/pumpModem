@@ -709,12 +709,33 @@ provenance, limitations and cleanup reason. Do not accumulate historical runs.
 Matrix uses the native Vulkan/VkFFT build dependencies below. The independent
 `DATAPUMP_MATRIX_CUDA` CMake setting defaults to `AUTO`, which enables Matrix
 fine-search matrix operations when CUDA Toolkit 12 or newer is available. Use
-`ON` to require the toolkit at configuration or `OFF` to omit CUDA. A CUDA C++20
-compiler enables the device reduction kernel. Toolkit-only builds with cuBLAS
-use host reduction. Set `CMAKE_CUDA_ARCHITECTURES` for the desired device when
-building that kernel. No LibTorch is required for Matrix. The running
-application needs a compatible driver for the CUDA or Vulkan route it uses.
-Check actual routing with the [native Matrix simulator](matrix-modem.md#evidence-and-limits).
+`ON` to require the toolkit at configuration or `OFF` to omit CUDA. With a CUDA
+C++20 compiler, the Matrix target also builds its native coherent epilogue.
+When cuFFT is installed, that build also includes the full-grid cuFFT and
+explicit compensated matrix DFT projection routes. The DFT route uses an
+FP32 prefix, three short FP16/FP32 products, selected-bin readback, and a
+cuFFT fallback for ill-conditioned rows. The receiver bounds staging and
+device workspace and verifies near-cutoff results with its CPU reference
+projection. Toolkit-only builds without a CUDA compiler retain cuBLAS
+fine search with host reduction. Set
+`CMAKE_CUDA_ARCHITECTURES` for the desired device when building CUDA kernels.
+No LibTorch is required for Matrix. The running application needs a compatible
+driver for the CUDA or Vulkan route it uses. Check actual routing with the
+[native Matrix simulator](matrix-modem.md#evidence-and-limits). These available
+routes are not throughput qualification; see the historic scope and current
+gates in [Matrix evidence and limits](matrix-modem.md#evidence-and-limits).
+
+For an actual-device comparison, build and run the explicit test target from
+a CUDA-enabled native build with `BUILD_TESTING=ON`.
+
+```sh
+cmake --build build/dev --target test_matrix_cuda_projection
+./build/dev/test_matrix_cuda_projection
+```
+
+The test requires Tensor Core CUDA hardware and checks selected-bin output
+directly as well as the receiver through quiet-slot completion and blocker
+fallback. The normal Matrix test group also runs on hosts without CUDA.
 
 ### Vulkan and OpenCL GPU builds
 

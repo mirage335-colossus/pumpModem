@@ -25,6 +25,7 @@
 #include <mutex>
 #include <numbers>
 #include <optional>
+#include <stop_token>
 #include <utility>
 #include <vector>
 
@@ -263,13 +264,37 @@ public:
         ready_.notify_one();
         return true;
     }
-    std::optional<Item> take() {
+    std::optional<Item> take(std::stop_token stop) {
         std::unique_lock lock(mutex_);
         ready_.wait(lock, [&] { return closed_ || !items_.empty(); });
         if (items_.empty()) return {};
         auto item = std::move(items_.front());
         queued_samples_ -= item.iq.size();
         items_.pop_front();
+
+        // Receiver::push already processes at most 16,384 samples per chunk.
+        // Expose a ready contiguous prefix to its lookahead without waiting for
+        // more input. Leave a discontinuity at the front for the next take so
+        // no batch can bridge a capture gap.
+        constexpr std::size_t push_chunk_samples = 16384;
+        if (!item.discontinuity && item.iq.size() < push_chunk_samples &&
+            !stop.stop_requested() && !items_.empty() && !items_.front().discontinuity &&
+            items_.front().iq.size() <= push_chunk_samples - item.iq.size()) {
+            lock.unlock();
+            item.iq.reserve(push_chunk_samples);
+            lock.lock();
+
+            std::size_t taken_packets = 1;
+            while (!stop.stop_requested() && taken_packets < iq_queue_packet_limit &&
+                   !items_.empty() && !items_.front().discontinuity) {
+                const auto next_size = items_.front().iq.size();
+                if (next_size > push_chunk_samples - item.iq.size()) break;
+                item.iq.insert(item.iq.end(), items_.front().iq.begin(), items_.front().iq.end());
+                queued_samples_ -= next_size;
+                items_.pop_front();
+                ++taken_packets;
+            }
+        }
         return item;
     }
     void close() {
@@ -546,7 +571,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& search,
 
     execution::Thread scorer_worker([&] {
         try {
-            while (auto item = iq_queue.take()) {
+            while (auto item = iq_queue.take(stop)) {
                 if (stop.stop_requested()) break;
                 if (item->discontinuity) {
                     receiver.discontinuity();

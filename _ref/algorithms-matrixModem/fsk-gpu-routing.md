@@ -37,6 +37,68 @@ sum and stable public order. The margin constrains device-to-host evidence
 selection. Detector thresholds and received powers continue to use their
 original units and values. [Shader and mask](../../_appraisal/algorithms-matrixModem/detector-ui/word-search.comp) · [Host scorer and exact refinement](../../_appraisal/algorithms-matrixModem/detector-ui/word-search.cpp)
 
+## Conditioning a Tensor Core projection
+
+The ranking bound above starts with the same normalized binary32 powers.
+It cannot be carried back through a low-precision projection. In the matched
+Blackwell counterexample, an out-of-search-band 1,400 Hz tone 2,769 times the
+noise RMS led to scores of 20.082 for the CPU FFT and 13.156 for the original
+raw FP16 matrix DFT. The results were on opposite sides of a cutoff of 20.
+Power-of-two scaling protected operand range while rounding both samples and
+coefficients before their contributions could cancel. A check triggered only
+by a high computed score cannot recover a suppressed candidate. A 1,406.25 Hz
+blocker exercises an odd bin with a 512-sample period, and 1,403.125 Hz also
+tests physical leakage into neighboring bins. Low precision after digital
+isolation and dynamic range already lost at the analog front end are different
+questions. [Native evidence](../../docs/matrix-modem.md#matched-workload-replay-with-concurrent-stages-and-packed-maps) ·
+[HF interference and its nonstationarity](../highFidelity-triple_Robust_Modem/Fable-5.2/50-noise-and-interference-mf-hf.md) ·
+[Receiver front-end and ADC reference planes](../highFidelity-triple_Robust_Modem/Fable-5.2/55-equipment-and-front-end-effects.md)
+
+The factored route puts the first six radix-two stages of the zero-padded
+1,024-point decimation-in-frequency transform in FP32. The 64 resulting
+16-point Fourier transforms share one real matrix representation of the
+complex basis. Each real coefficient and sample component is represented by a
+rounded FP16 high part and an FP16 residual scaled by `2^11`. Three short
+matrix products evaluate the high-high and the two cross terms. The epilogue
+adds the cross terms at scale `2^-11`; the omitted residual-residual product
+is second order in the operand rounding errors. The shorter contraction
+also limits error accumulation inside a single Tensor Core dot product.
+[Sorna et al., mixed-precision Tensor Core FFT](https://doi.org/10.1109/HiPCW.2018.8634417) ·
+[Ootomo and Yokota, scaled residuals and accumulation](https://arxiv.org/abs/2203.03341) ·
+[Fasi et al., multiword arithmetic and blocked accumulation](https://doi.org/10.1137/21M1465032)
+
+The conditioning check compares the aperture's scaled input L1 norm against
+the approximate median reference magnitude, with a tighter budget for larger
+coherent exposures. If the reference cannot support the roundoff envelope,
+the complete cuFFT row replaces the matrix output before normalization and
+scoring. The envelope budgets the intended arithmetic. Matched interference
+cases exercise the fallback and its ability to preserve weak-word decisions.
+The envelope does not certify every standardized score. Tensor accumulation details and ordering vary with the
+hardware and library. Correcting operand rounding can even worsen accuracy
+on some inputs when the correction changes the accumulation. The recent
+Ozaki study is precedent for accuracy-driven precision escalation with a
+fallback when a finite split budget cannot meet it; its GEMM and LU bounds do
+not apply to this detector. [Valpey et al., cross-generation formal models and counterexamples](https://arxiv.org/abs/2502.15999) ·
+[Carson and Ma, adaptive splitting and fallback](https://arxiv.org/abs/2611.03158)
+
+A decision certificate would start with a componentwise complex error radius
+`E` valid for both projection routes. The medians of the powers formed from
+`max(|z|−E,0)` and `|z|+E` enclose the reference median, and hence the noise
+normalization. After that normalization, let `δ_i` bound the complex error on
+the clipped input to a coherent sum. The radial amplitude cap at `sqrt(8)`
+is nonexpansive. A window of exposure `m` changes its contribution by at most
+`2 sqrt(8) Σ δ_i + (Σ δ_i)^2/m`. Sum these errors over groups for a bound `D`
+on each word power. For the approximate powers' maximum `M`, mean `μ`, and
+population deviation `σ`, the exact standardized maximum is bounded above by
+`(M−μ+2D)/(σ−D)` when `σ>D`, and the support term by
+`2.25 (M+D−G)/sqrt(G)` for `G` groups. The support bound remains useful when
+`σ≤D`. A candidate can be skipped only when the applicable upper score stays
+below admission, or after the original projection is used. Analogous bounds
+must cover capped per-tone energy, spread weights, and any enabled statistical
+or fine detector. This is an analytical direction for automatic certification,
+with separate work needed to establish the projection error radius and measure
+the complete cost of the resulting reruns.
+
 ## When overlap helps
 
 For one ready group, let `T_CPU` and `T_GPU` be the elapsed costs for their

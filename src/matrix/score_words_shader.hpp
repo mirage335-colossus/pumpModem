@@ -23,6 +23,11 @@ struct CandidateSummary {
 };
 layout(std430, binding = 3) writeonly buffer Results { CandidateSummary results[]; };
 layout(push_constant) uniform Batch { uint tone_count; } batch;
+uint map_entry(uint logical_index) {
+    uint packed = positions[logical_index >> 1u];
+    uint shift = (logical_index & 1u) * 11u;
+    return (packed >> shift) & 2047u;
+}
 shared float partial_max[128];
 shared float partial_mean[128];
 shared float partial_m2[128];
@@ -41,7 +46,7 @@ void main() {
     for (uint word = lane; word < 1024; word += 128) {
         precise float sum = 0.0;
         for (uint tone = 0; tone < batch.tone_count; ++tone) {
-            uint position = positions[hypothesis.map_offset + tone * 1024 + word];
+            uint position = map_entry(hypothesis.map_offset + tone * 1024 + word) & 511u;
             uint bin = uint(2 * (int(position) - 176) + hypothesis.shift) & 1023;
             sum = sum + power[hypothesis.row_offset + tone * hypothesis.row_stride * 1024 + bin];
         }

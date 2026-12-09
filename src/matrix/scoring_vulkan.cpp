@@ -38,6 +38,31 @@ constexpr std::size_t maximum_hypothesis_batch = 4096;
 // shorter schedules amortize command submission with batches up to 4096.
 constexpr std::size_t maximum_tone_hypothesis_work = 4 * 1024 * 1024;
 constexpr std::size_t words_per_hypothesis = words;
+static_assert(words_per_hypothesis % 2 == 0,
+              "Two-entry packed Matrix maps must align to each 1024-word codebook");
+
+constexpr std::size_t packed_map_bytes(std::size_t logical_entries) noexcept {
+    return (logical_entries / 2) * sizeof(std::uint32_t);
+}
+
+std::uint32_t packed_map_entry(std::uint32_t position, std::uint32_t phase) noexcept {
+    return position | (phase << 9u);
+}
+
+std::uint32_t phase_for(const std::span<const std::uint32_t> phases, std::size_t entry) noexcept {
+    return phases.empty() ? 0u : phases[entry / words_per_hypothesis];
+}
+
+std::uint32_t pack_map_pair(std::uint32_t position0, std::uint32_t phase0,
+                            std::uint32_t position1, std::uint32_t phase1) noexcept {
+    return packed_map_entry(position0, phase0) | (packed_map_entry(position1, phase1) << 11u);
+}
+
+template<class Batch>
+std::uint32_t pack_map_pair(const Batch& batch, std::size_t first_entry) noexcept {
+    return pack_map_pair(batch.positions[first_entry], phase_for(batch.phases, first_entry),
+                         batch.positions[first_entry + 1], phase_for(batch.phases, first_entry + 1));
+}
 
 struct HypothesisDescriptor {
     std::uint32_t row_offset;
@@ -144,6 +169,50 @@ struct VulkanScorer final : DeviceScorer {
     // may be write-combined or BAR-backed and expensive to read sequentially.
     // This shadow is capped independently of the device workspace.
     std::vector<std::uint32_t> resident_full_map_shadow;
+    std::weak_ptr<const MapBankStamp> resident_bank;
+    std::span<const std::uint32_t> resident_positions, resident_phases;
+
+    template<class Batch>
+    bool same_bank(const Batch& batch) const {
+        return batch.map_bank && resident_bank.lock() == batch.map_bank &&
+            resident_positions.data() == batch.positions.data() && resident_positions.size() == batch.positions.size() &&
+            resident_phases.data() == batch.phases.data() && resident_phases.size() == batch.phases.size();
+    }
+
+    void invalidate_map() {
+        resident_bank.reset();
+        resident_positions = {};
+        resident_phases = {};
+        resident_full_map_shadow.clear();
+    }
+
+    template<class Batch>
+    std::size_t upload_full_map(const Batch& batch, std::uint32_t* destination) {
+        if (same_bank(batch)) return 0;
+        const auto bytes = packed_map_bytes(batch.positions.size());
+        const bool shadowable = !batch.map_bank && batch.positions.size_bytes() <= resident_map_shadow_limit;
+        if (shadowable && resident_full_map_shadow.size() == batch.positions.size()) {
+            bool equal = true;
+            for (std::size_t i = 0; equal && i < batch.positions.size(); ++i)
+                equal = resident_full_map_shadow[i] == packed_map_entry(batch.positions[i], phase_for(batch.phases, i));
+            if (equal) return 0;
+        }
+        invalidate_map();
+        for (std::size_t i = 0; i < batch.positions.size(); i += 2)
+            destination[i / 2] = pack_map_pair(batch, i);
+        if (batch.map_bank) {
+            resident_bank = batch.map_bank;
+            resident_positions = batch.positions;
+            resident_phases = batch.phases;
+        } else if (shadowable) {
+            // Keep the exact comparison shadow in ordinary host memory. Never
+            // read the mapped device allocation, which may be write-combined.
+            resident_full_map_shadow.resize(batch.positions.size());
+            for (std::size_t i = 0; i < batch.positions.size(); ++i)
+                resident_full_map_shadow[i] = packed_map_entry(batch.positions[i], phase_for(batch.phases, i));
+        }
+        return bytes;
+    }
 
     VulkanScorer()
         : shared(std::make_shared<vk::Shared>(
@@ -192,7 +261,7 @@ struct VulkanScorer final : DeviceScorer {
                 throw triad::ReceiverWorkspaceError("Matrix Vulkan device workspace is busy");
         } else {
             for (auto& buffer : buffers) buffer.reset();
-            resident_full_map_shadow.clear();
+            invalidate_map();
             capacities = required;
             const auto reserved = quoted_total(capacities);
             if (!context.try_admit(reserved))
@@ -210,6 +279,88 @@ struct VulkanScorer final : DeviceScorer {
         context.bind(target, bindings);
     }
 
+    // If every source schedule cannot be resident beside the complete row
+    // table, score contiguous groups of whole schedules against that same row
+    // upload. Map spans stay views into the caller's prepared bank; only the
+    // bounded hypothesis/result lists are copied for each bank.
+    template<class Batch, class Maximum, class Score>
+    bool score_banked(const Batch& batch, std::span<Maximum> output,
+                      DeviceScore& receipt, std::string& error,
+                      std::size_t full_row_bytes, std::size_t tile_budget,
+                      std::size_t one_map_bytes, std::size_t per_hypothesis_result, Score score_bank) {
+        if (batch.hypotheses.empty() || batch.positions.empty() ||
+            batch.positions.size() % words_per_hypothesis ||
+            batch.positions.size() / words_per_hypothesis % batch.tone_count)
+            return false;
+
+        const auto schedule_count = batch.positions.size() /
+            (words_per_hypothesis * std::size_t(batch.tone_count));
+        const auto schedule_map_bytes = vk::mul(batch.tone_count, one_map_bytes);
+        if (full_row_bytes > tile_budget || schedule_map_bytes > tile_budget - full_row_bytes ||
+            per_hypothesis_result > tile_budget - full_row_bytes - schedule_map_bytes)
+            return false;
+        const auto bank_schedule_capacity = (tile_budget - full_row_bytes - per_hypothesis_result) /
+                                           schedule_map_bytes;
+        if (!bank_schedule_capacity || bank_schedule_capacity >= schedule_count) return false;
+
+        for (const auto& hypothesis : batch.hypotheses) {
+            const auto end = vk::add(hypothesis.first_tone, batch.tone_count);
+            if (hypothesis.first_tone % batch.tone_count || end > schedule_count * batch.tone_count)
+                return false;
+            const auto row = vk::mul(hypothesis.first_row, projection_bins);
+            const auto row_span = vk::mul(vk::add(vk::mul(batch.tone_count - 1,
+                hypothesis.row_stride), 1), projection_bins);
+            if (!hypothesis.row_stride || vk::add(row, row_span) > batch.rows.size()) return false;
+        }
+
+        for (std::size_t first_schedule = 0; first_schedule < schedule_count;
+             first_schedule += bank_schedule_capacity) {
+            const auto count_schedules = std::min(bank_schedule_capacity, schedule_count - first_schedule);
+            const auto first_tone = vk::mul(first_schedule, batch.tone_count);
+            const auto tone_count = vk::mul(count_schedules, batch.tone_count);
+            const auto first_map = vk::mul(first_tone, words_per_hypothesis);
+            const auto map_count = vk::mul(tone_count, words_per_hypothesis);
+
+            std::vector<Hypothesis> bank_hypotheses;
+            std::vector<std::size_t> output_indices;
+            bank_hypotheses.reserve(batch.hypotheses.size());
+            output_indices.reserve(batch.hypotheses.size());
+            for (std::size_t i = 0; i < batch.hypotheses.size(); ++i) {
+                const auto schedule = batch.hypotheses[i].first_tone / batch.tone_count;
+                if (schedule < first_schedule || schedule >= first_schedule + count_schedules) continue;
+                auto local = batch.hypotheses[i];
+                local.first_tone = vk::narrow(local.first_tone - first_tone);
+                bank_hypotheses.push_back(local);
+                output_indices.push_back(i);
+            }
+            if (bank_hypotheses.empty()) continue;
+
+            const auto positions = batch.positions.subspan(first_map, map_count);
+            const auto phases = batch.phases.empty() ? std::span<const std::uint32_t>{} :
+                batch.phases.subspan(first_tone, tone_count);
+            auto subbatch = batch;
+            subbatch.positions = positions;
+            subbatch.phases = phases;
+            subbatch.hypotheses = bank_hypotheses;
+            std::vector<Maximum> bank_output(bank_hypotheses.size());
+            DeviceScore bank_receipt{};
+            std::string bank_error;
+            if (!score_bank(subbatch, bank_output, bank_receipt, bank_error))
+                throw Error("Matrix Vulkan schedule-bank scoring failed: " + bank_error);
+            for (std::size_t i = 0; i < output_indices.size(); ++i)
+                output[output_indices[i]] = bank_output[i];
+            receipt.row_bytes += bank_receipt.row_bytes;
+            receipt.map_bytes += bank_receipt.map_bytes;
+            receipt.result_bytes += bank_receipt.result_bytes;
+            receipt.upload_seconds += bank_receipt.upload_seconds;
+            receipt.command_seconds += bank_receipt.command_seconds;
+            receipt.readback_seconds += bank_receipt.readback_seconds;
+            receipt.refine_seconds += bank_receipt.refine_seconds;
+        }
+        error.clear();
+        return true;
+    }
+
     bool score(const ScoreBatch& batch, std::span<Maximum> output, DeviceScore& receipt,
                std::string& error) override {
         receipt = {};
@@ -220,7 +371,7 @@ struct VulkanScorer final : DeviceScorer {
             if (output.size() != batch.hypotheses.size())
                 throw Error("Matrix Vulkan output count does not match the hypothesis count");
             const auto one_row_bytes = vk::mul(projection_bins, sizeof(float));
-            const auto one_map_bytes = vk::mul(words_per_hypothesis, sizeof(std::uint32_t));
+            const auto one_map_bytes = packed_map_bytes(words_per_hypothesis);
             const auto packed_per_hypothesis = vk::add(
                 vk::mul(batch.tone_count, vk::add(one_row_bytes, one_map_bytes)),
                 sizeof(HypothesisDescriptor) + sizeof(CandidateSummary));
@@ -233,15 +384,29 @@ struct VulkanScorer final : DeviceScorer {
             for (const auto value : batch.rows)
                 if (!std::isfinite(value) || value < 0)
                     throw Error("Matrix Vulkan power rows must be finite and nonnegative");
-            for (const auto position : batch.positions)
-                if (position >= 512)
-                    throw Error("Matrix tone map position exceeds the FFT grid");
+            if (!same_bank(batch))
+                for (const auto position : batch.positions)
+                    if (position >= 512)
+                        throw Error("Matrix tone map position exceeds the FFT grid");
+            if (batch.positions.size() % words_per_hypothesis ||
+                (!batch.phases.empty() && batch.phases.size() !=
+                    batch.positions.size() / words_per_hypothesis))
+                throw Error("Matrix tone map phase count does not match the position maps");
+            for (const auto phase : batch.phases)
+                if (phase > 3)
+                    throw Error("Matrix tone map phase is outside the quarter-turn table");
 
             const auto full_row_bytes = batch.rows.size_bytes();
-            const auto full_map_bytes = batch.positions.size_bytes();
+            const auto full_map_bytes = packed_map_bytes(batch.positions.size());
             const auto shared_bytes = vk::add(full_row_bytes, full_map_bytes);
             const bool share_full_inputs = vk::add(shared_bytes, sizeof(HypothesisDescriptor) +
                 sizeof(CandidateSummary)) <= tile_budget;
+            if (!share_full_inputs && score_banked(batch, output, receipt, error, full_row_bytes,
+                    tile_budget, one_map_bytes, sizeof(HypothesisDescriptor) + sizeof(CandidateSummary),
+                    [this](const auto& bank, auto& results, auto& work, auto& failure) {
+                        return score(bank, results, work, failure);
+                    }))
+                return true;
 
             const auto initial_device_seconds = context.local.vulkan_device_command_seconds;
             double submission_wall_seconds = 0;
@@ -272,20 +437,7 @@ struct VulkanScorer final : DeviceScorer {
                 const auto upload_started = vk::Clock::now();
                 if (share_full_inputs && first == 0) {
                     if (full_row_bytes) std::memcpy(device_rows, batch.rows.data(), full_row_bytes);
-                    const bool shadowable_map = full_map_bytes <= resident_map_shadow_limit;
-                    const bool map_matches = shadowable_map &&
-                        resident_full_map_shadow.size() == batch.positions.size() &&
-                        std::equal(resident_full_map_shadow.begin(), resident_full_map_shadow.end(),
-                                   batch.positions.begin());
-                    if (full_map_bytes && !map_matches) {
-                        std::memcpy(device_maps, batch.positions.data(), full_map_bytes);
-                        receipt.map_bytes += full_map_bytes;
-                    }
-                    if (shadowable_map) {
-                        resident_full_map_shadow.assign(batch.positions.begin(), batch.positions.end());
-                    } else {
-                        resident_full_map_shadow.clear();
-                    }
+                    receipt.map_bytes += upload_full_map(batch, device_maps);
                     receipt.row_bytes += full_row_bytes;
                 }
                 for (std::size_t index = 0; index < count; ++index) {
@@ -301,12 +453,19 @@ struct VulkanScorer final : DeviceScorer {
                         descriptors[index] = {vk::narrow(row_offset), vk::narrow(map_offset),
                                               hypothesis.shift, hypothesis.row_stride};
                     } else {
-                        auto* packed_maps = device_maps + index * batch.tone_count * words_per_hypothesis;
+                        invalidate_map();
+                        auto* packed_maps = device_maps + index * batch.tone_count *
+                            (words_per_hypothesis / 2);
                         auto* packed_rows = device_rows + index * batch.tone_count * projection_bins;
                         for (unsigned tone = 0; tone < batch.tone_count; ++tone) {
                             const auto source_map = tone * std::size_t(words_per_hypothesis);
                             const auto* maps = batch.positions.data() + map_offset + source_map;
-                            std::memcpy(packed_maps + source_map, maps, one_map_bytes);
+                            for (std::size_t word = 0; word < words_per_hypothesis; word += 2) {
+                                const auto entry = map_offset + source_map + word;
+                                packed_maps[(source_map + word) / 2] = pack_map_pair(
+                                    maps[word], phase_for(batch.phases, entry), maps[word + 1],
+                                    phase_for(batch.phases, entry + 1));
+                            }
                             const auto* row = batch.rows.data() + row_offset +
                                 vk::mul(vk::mul(tone, hypothesis.row_stride), projection_bins);
                             std::memcpy(packed_rows + tone * projection_bins, row, one_row_bytes);
@@ -319,9 +478,9 @@ struct VulkanScorer final : DeviceScorer {
                 }
                 receipt.upload_seconds += std::chrono::duration<double>(vk::Clock::now() - upload_started).count();
                 if (!share_full_inputs) {
-                    resident_full_map_shadow.clear();
-                    receipt.row_bytes += rows_bytes;
-                    receipt.map_bytes += maps_bytes;
+                    invalidate_map();
+                    receipt.row_bytes += count * batch.tone_count * one_row_bytes;
+                    receipt.map_bytes += count * batch.tone_count * one_map_bytes;
                 }
 
                 const auto push = PushConstants{batch.tone_count};
@@ -383,6 +542,7 @@ struct VulkanScorer final : DeviceScorer {
             context.release_admission();
             return true;
         } catch (const std::exception& failure) {
+            invalidate_map();
             context.release_admission();
             error = failure.what();
             return false;
@@ -401,10 +561,12 @@ struct VulkanScorer final : DeviceScorer {
                 batch.positions.size() % words_per_hypothesis ||
                 batch.phases.size() * words_per_hypothesis != batch.positions.size())
                 throw Error("Matrix Vulkan coherent request has unsupported geometry");
-            for (const auto position : batch.positions)
-                if (position >= 352) throw Error("Matrix coherent position exceeds the public tone grid");
-            for (const auto phase : batch.phases)
-                if (phase > 3) throw Error("Matrix coherent phase is outside the quarter-turn table");
+            if (!same_bank(batch)) {
+                for (const auto position : batch.positions)
+                    if (position >= 352) throw Error("Matrix coherent position exceeds the public tone grid");
+                for (const auto phase : batch.phases)
+                    if (phase > 3) throw Error("Matrix coherent phase is outside the quarter-turn table");
+            }
             if (batch.hypotheses.empty()) return true;
             // Finish public-geometry validation before the first output write.
             for (const auto& hyp : batch.hypotheses) {
@@ -422,7 +584,7 @@ struct VulkanScorer final : DeviceScorer {
             const std::size_t row_h = vk::mul(batch.tone_count, projection_bins);
             const std::size_t map_h = vk::mul(batch.tone_count, words_per_hypothesis);
             const std::array<std::size_t, 4> each{
-                vk::mul(row_h, sizeof(Sample)), vk::mul(map_h, sizeof(std::uint32_t)),
+                vk::mul(row_h, sizeof(Sample)), packed_map_bytes(map_h),
                 sizeof(CoherentDescriptor), sizeof(CoherentResult)};
             const auto tile_budget = workspace_limit - workspace_headroom;
             std::array<std::size_t, 4> required{};
@@ -451,13 +613,13 @@ struct VulkanScorer final : DeviceScorer {
                     // the same one-set lifecycle as ensure_buffers: recycle
                     // those capacities before admitting this route.
                     for (auto& buffer : buffers) buffer.reset();
-                    resident_full_map_shadow.clear();
+                    invalidate_map();
                 }
                 return false;
             };
             const auto group_limit = static_cast<std::size_t>(shared->properties.limits.maxComputeWorkGroupCount[1]);
             const std::array<std::size_t, 2> full_inputs{
-                batch.rows.size_bytes(), batch.positions.size_bytes()};
+                batch.rows.size_bytes(), packed_map_bytes(batch.positions.size())};
             bool shared_inputs = false;
             std::size_t tile = 0;
             // Prefer one upload of the complete receiver spectra and keyed
@@ -465,6 +627,14 @@ struct VulkanScorer final : DeviceScorer {
             // This avoids multiplying identical rows/maps by the number of
             // overlapping hypotheses in ordinary broad coarse calls.
             const auto shared_bytes = vk::add(full_inputs[0], full_inputs[1]);
+            constexpr auto per_result = sizeof(CoherentDescriptor) + sizeof(CoherentResult);
+            if (vk::add(shared_bytes, per_result) > tile_budget &&
+                score_banked(batch, output, receipt, error, full_inputs[0], tile_budget,
+                    packed_map_bytes(words_per_hypothesis), per_result,
+                    [this](const auto& bank, auto& results, auto& work, auto& failure) {
+                        return score_coherent(bank, results, work, failure);
+                    }))
+                return true;
             if (shared_bytes < tile_budget) {
                 const auto max_shared_tile = std::min<std::size_t>({4096, group_limit,
                     batch.hypotheses.size(), (tile_budget - shared_bytes) /
@@ -498,14 +668,16 @@ struct VulkanScorer final : DeviceScorer {
             if (!context.try_admit(reserved))
                 throw triad::ReceiverWorkspaceError("Matrix coherent Vulkan workspace is busy");
             try {
-                for (std::size_t i = 0; i < buffers.size(); ++i)
-                    if (!buffers[i] || buffers[i]->bytes < required[i])
+                for (std::size_t i = 0; i < buffers.size(); ++i) {
+                    if (!buffers[i] || buffers[i]->bytes < required[i]) {
+                        if (i == 1) invalidate_map();
                         buffers[i] = std::make_unique<vk::Buffer>(context, required[i], i == 3);
+                    }
+                }
             } catch (...) { context.release_admission(); throw; }
             std::array<vk::Buffer*, 4> bindings{};
             for (std::size_t i = 0; i < bindings.size(); ++i) bindings[i] = buffers[i].get();
             context.bind(coherent_pipeline, bindings);
-            resident_full_map_shadow.clear();
             for (std::size_t first = 0; first < batch.hypotheses.size(); first += tile) {
                 const auto count = std::min(tile, batch.hypotheses.size() - first);
                 auto* rows = static_cast<Sample*>(buffers[0]->mapped);
@@ -515,12 +687,8 @@ struct VulkanScorer final : DeviceScorer {
                 auto started = vk::Clock::now();
                 if (shared_inputs && first == 0) {
                     if (full_inputs[0]) std::memcpy(rows, batch.rows.data(), full_inputs[0]);
-                    for (std::size_t entry = 0; entry < batch.positions.size(); ++entry) {
-                        const auto phase = batch.phases[entry / words_per_hypothesis];
-                        maps[entry] = batch.positions[entry] | (phase << 9u);
-                    }
+                    receipt.map_bytes += upload_full_map(batch, maps);
                     receipt.row_bytes += full_inputs[0];
-                    receipt.map_bytes += full_inputs[1];
                 }
                 for (std::size_t i = 0; i < count; ++i) {
                     const auto& hyp = batch.hypotheses[first + i];
@@ -535,15 +703,18 @@ struct VulkanScorer final : DeviceScorer {
                     if (shared_inputs) {
                         descriptors[i] = {vk::narrow(row), vk::narrow(map), hyp.shift, hyp.row_stride};
                     } else {
+                        invalidate_map();
                         for (unsigned tone = 0; tone < batch.tone_count; ++tone)
                             std::copy_n(batch.rows.data() + row + std::size_t(tone) * hyp.row_stride * projection_bins,
                                         projection_bins, rows + i * row_h + std::size_t(tone) * projection_bins);
                         for (unsigned tone = 0; tone < batch.tone_count; ++tone) {
-                            const auto phase = batch.phases[hyp.first_tone + tone] << 9u;
+                            const auto phase = batch.phases[hyp.first_tone + tone];
                             const auto source = batch.positions.data() + map + tone * words_per_hypothesis;
-                            auto* destination = maps + i * map_h + tone * words_per_hypothesis;
-                            for (unsigned word = 0; word < words_per_hypothesis; ++word)
-                                destination[word] = source[word] | phase;
+                            auto* destination = maps + i * (map_h / 2) +
+                                tone * (words_per_hypothesis / 2);
+                            for (unsigned word = 0; word < words_per_hypothesis; word += 2)
+                                destination[word / 2] = pack_map_pair(
+                                    source[word], phase, source[word + 1], phase);
                         }
                         descriptors[i] = {vk::narrow(i * row_h), vk::narrow(i * map_h), hyp.shift, 1};
                     }
@@ -572,6 +743,7 @@ struct VulkanScorer final : DeviceScorer {
             context.release_admission();
             return true;
         } catch (const std::exception& failure) {
+            invalidate_map();
             context.release_admission(); error = failure.what(); return false;
         }
     }

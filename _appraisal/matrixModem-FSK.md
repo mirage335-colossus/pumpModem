@@ -389,4 +389,10 @@ flowchart TD
 
 On the recorded Blackwell transform benchmark, cuFFT beat the FP16 matrix DFT by **2.08×** for batches of 4,096 apertures. At 32,768 apertures the matrix DFT led by **1.21×**. Its lead at that size shrank to **1.02×** during concurrent direct search. Measure whole-stream service under load to decide which assignment of CPU and GPU work clears the backlog fastest. The benchmark used synthetic stage inputs. [Batch timings](algorithms-matrixModem/fsk-lattice/results/gpu/chunks.out) · [Concurrent timings](algorithms-matrixModem/fsk-lattice/results/gpu/contend.out) · [Assignment evidence and limits](../_ref/algorithms-matrixModem/fsk-reconciliation.md#assigning-work-across-cpu-and-gpu)
 
+On raw IQ, a reduced-precision route must also preserve weak searched bins
+when larger signals cancel in the projection. Bound errors before detection
+can discard those candidates. Conditioned projection and full-precision
+fallback remain part of the assignment cost, including on quiet and
+interference-heavy input. [Conditioning and score bounds](../_ref/algorithms-matrixModem/fsk-gpu-routing.md#conditioning-a-tensor-core-projection)
+
 Choose the fastest qualified **complete** search on active, quiet and unsuccessful blocks. Preserve all configured hypotheses across portions. Count preparation, transfers, live workspace and ordered decisions through closure. Eliminate redundant computation through reuse or equivalent algorithms. A mode that omits required hypotheses is a separately labelled reduced-search mode and cannot qualify as complete receiver capacity for the original configuration. Changes to arithmetic, conditioning or the decision rule require applicable calibration and reception/cost evidence. [Receiver qualification requirements](algorithms-matrixModem/block-reception/README.md#receiver-qualification-requirements)

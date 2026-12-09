@@ -25,7 +25,13 @@ constexpr std::size_t minimum_tensor_batch = 8;
 constexpr std::size_t maximum_tensor_trials = 128;
 
 #if defined(DATAPUMP_MATRIX_CUDA)
+#if defined(DATAPUMP_MATRIX_CUDA_EPILOGUE)
+// The pair-sum C matrix is half the width of the original all-window matrix,
+// so let the existing 8 MiB C budget admit the larger natural trial batch.
+constexpr std::size_t trial_batch_limit = 128;
+#else
 constexpr std::size_t trial_batch_limit = 32;
+#endif
 #if defined(DATAPUMP_MATRIX_CUDA_EPILOGUE)
 using WindowGroup = TensorWindow;
 #else
@@ -237,6 +243,15 @@ bool score_coherent_tensor(TensorCoherentDevice& workspace, const CoherentGather
         gpu.require_current_device();
 
         std::vector<WindowGroup> shape;
+#if defined(DATAPUMP_MATRIX_CUDA_EPILOGUE)
+        // GEMM forms only disjoint adjacent tone-pair sums. The CUDA epilogue
+        // streams these leaves through a binary-carry tree to recover every
+        // dyadic rung, including the short trailing exposure.
+        for (unsigned begin = 0; begin < count; begin += 2) {
+            const auto exposure = unsigned(std::min<std::size_t>(2, count - begin));
+            shape.push_back({0, begin, exposure, 2, 1.f / exposure});
+        }
+#else
         const auto rung_count = unsigned(std::bit_width(unsigned(count - 1)));
         for (unsigned rung = 0, window = 2; rung < rung_count; ++rung, window *= 2) {
             for (unsigned begin = 0; begin < count; begin += window) {
@@ -244,6 +259,7 @@ bool score_coherent_tensor(TensorCoherentDevice& workspace, const CoherentGather
                 shape.push_back({rung, begin, exposure, window, 1.f / exposure});
             }
         }
+#endif
         if (shape.empty()) {
             error = "Matrix Tensor coherent geometry has no scored windows.";
             return false;

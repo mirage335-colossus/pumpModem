@@ -71,6 +71,18 @@ inline std::complex<double> sample_bandlimited(std::span<const Sample> samples, 
     }
     const auto& weights = interpolation_table()[phase];
     std::complex<double> value{};
+    const auto center = static_cast<std::size_t>(first);
+    // Most clock-search apertures are wholly inside the supplied samples.
+    // Check that once so the 48-tap hot loop has no per-tap bounds branch.
+    // Keep the edge path below as zero extension, with the same tap order.
+    if (center >= static_cast<std::size_t>(interpolation_left) &&
+        samples.size() - center > interpolation_taps - interpolation_left - 1) {
+        for (std::size_t tap = 0; tap < interpolation_taps; ++tap) {
+            const auto sample_index = center + tap - interpolation_left;
+            value += std::complex<double>(samples[sample_index]) * weights[tap];
+        }
+        return value;
+    }
     for (std::size_t tap = 0; tap < interpolation_taps; ++tap) {
         const auto sample_index = first + static_cast<int>(tap) - interpolation_left;
         if (sample_index >= 0 && static_cast<std::size_t>(sample_index) < samples.size())

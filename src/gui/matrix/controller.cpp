@@ -906,6 +906,21 @@ struct Controller::Impl {
         if(processing.projection_vulkan.assignments)
             text<<" · Vulkan "<<processing.projection_vulkan.assignments<<" assignments / "
                 <<processing.projection_vulkan.units<<" units";
+        if(processing.projection_cuda_fft.assignments)
+            text<<" · CUDA FFT "<<processing.projection_cuda_fft.assignments<<" assignments / "
+                <<processing.projection_cuda_fft.units<<" units";
+        if(processing.projection_matrix_dft.assignments)
+            text<<" · Matrix DFT "<<processing.projection_matrix_dft.assignments<<" assignments / "
+                <<processing.projection_matrix_dft.units<<" units"
+                <<" ("<<processing.projection_matrix_fft_fallbacks<<" FFT fallback, "
+                <<processing.projection_matrix_confirmations<<" confirmed)";
+        if(processing.projection_prefetch.assignments||processing.projection_prefetch_hits||
+           processing.projection_prefetch_unused)
+            text<<" · queue "<<processing.projection_prefetch_hits<<" hits / "
+                <<processing.projection_prefetch_unused<<" unused · wait "
+                <<processing.projection_queue_wait_seconds<<" s";
+        if(processing.projection_clock.assignments||processing.projection_clock_reused_cells)
+            text<<" · clock cache "<<processing.projection_clock_reused_cells<<" reused cells";
         if(!processing.projection_device.empty())text<<" · "<<processing.projection_device;
         if(!processing.projection_status.empty())text<<" · "<<processing.projection_status;
         text<<"\nCoherent: "<<(processing.coherent_route.empty()?"unreported":processing.coherent_route)
@@ -914,6 +929,8 @@ struct Controller::Impl {
             text<<" · Vulkan "<<processing.coherent_vulkan.assignments<<" assignments / "
                 <<processing.coherent_vulkan.units<<" units";
         if(!processing.coherent_status.empty())text<<" · "<<processing.coherent_status;
+        if(processing.scoring_overlap.assignments)
+            text<<" · "<<processing.scoring_overlap.assignments<<" overlapping energy/coherent batches";
         text<<"\nFine search: "<<(processing.tensor_route.empty()?"unreported":processing.tensor_route);
         if(processing.coherent_tensor.assignments)
             text<<" · Tensor Core "<<processing.coherent_tensor.assignments<<" assignments / "

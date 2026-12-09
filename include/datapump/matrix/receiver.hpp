@@ -14,7 +14,7 @@
 namespace datapump::matrix {
 
 enum class Compute { automatic, cpu, gpu };
-enum class StageCompute { automatic, cpu, accelerator };
+enum class StageCompute { automatic, cpu, accelerator, cuda_fft, matrix_dft };
 enum class Decision { data, quiet, uncertain, complete };
 
 inline constexpr unsigned default_quiet_slots = 1;
@@ -58,6 +58,7 @@ struct Search {
     StageCompute projection_compute = StageCompute::automatic;
     StageCompute coherent_compute = StageCompute::automatic;
     StageCompute tensor_compute = StageCompute::automatic;
+    bool projection_lookahead = true;
     void validate() const;
 };
 
@@ -181,6 +182,20 @@ struct Processing {
     Work schedule, projection, cpu, gpu, coherent, statistical, timing, helper;
     // Accelerator work overlaps these stage totals, rather than adding to them.
     Work projection_vulkan, coherent_vulkan, coherent_tensor;
+    Work projection_cuda_fft, projection_matrix_dft, projection_split, projection_split_cpu;
+    std::uint64_t projection_matrix_confirmations = 0;
+    std::uint64_t projection_matrix_fft_fallbacks = 0;
+    Work projection_prefetch;
+    Work projection_clock;
+    Work scoring_overlap; // Concurrent CPU energy and Vulkan coherent batches.
+    std::uint64_t projection_clock_reused_cells = 0;
+    std::uint64_t projection_shared_cells = 0;
+    std::uint64_t projection_prefetch_hits = 0, projection_prefetch_unused = 0;
+    std::size_t projection_prefetch_peak_bytes = 0;
+    double projection_queue_wait_seconds = 0.;
+    std::uint64_t projection_input_bytes = 0, projection_output_bytes = 0;
+    double projection_upload_seconds = 0., projection_command_seconds = 0.,
+           projection_readback_seconds = 0.;
     std::uint64_t host_projection_assignments = 0, host_coherent_assignments = 0;
     unsigned workers = 1;
     std::string route = "CPU";
@@ -191,6 +206,7 @@ struct Processing {
     std::optional<std::array<std::uint8_t, 16>> device_uuid;
     std::optional<execution::PciAddress> device_pci_address;
     std::uint64_t row_bytes = 0, map_bytes = 0, result_bytes = 0;
+    std::uint64_t gpu_map_bytes_total = 0;
     double upload_seconds = 0, command_seconds = 0, readback_seconds = 0;
     double refine_seconds = 0, elapsed_seconds = 0;
     std::optional<double> process_cpu_percent;
@@ -209,7 +225,7 @@ struct Processing {
     }
     std::uint64_t gpu_assignments() const {
         return gpu.assignments + projection_vulkan.assignments + coherent_vulkan.assignments +
-               coherent_tensor.assignments;
+               coherent_tensor.assignments + projection_cuda_fft.assignments + projection_matrix_dft.assignments;
     }
 };
 

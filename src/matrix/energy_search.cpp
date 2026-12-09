@@ -461,7 +461,8 @@ struct EnergySearch::Impl {
             cpu_thread = execution::Task([&] {
                 const auto cpu_started = Clock::now();
                 try {
-                    ScoreBatch cpu_batch{batch.rows, batch.positions, cpu_hypotheses, batch.tone_count};
+                    ScoreBatch cpu_batch{batch.rows, batch.positions, cpu_hypotheses, batch.tone_count,
+                                         batch.phases, batch.map_bank};
                     parallel(cpu_hypotheses.size(), stop, [&](std::size_t i) {
                         cpu_output[i] = score_cpu(cpu_batch, cpu_batch.hypotheses[i]);
                     }, lanes - 2);
@@ -469,7 +470,8 @@ struct EnergySearch::Impl {
                 cpu_elapsed = seconds(cpu_started);
             });
         }
-        ScoreBatch gpu_batch{batch.rows, batch.positions, gpu_hypotheses, batch.tone_count};
+        ScoreBatch gpu_batch{batch.rows, batch.positions, gpu_hypotheses, batch.tone_count,
+                             batch.phases, batch.map_bank};
         bool gpu_success;
         {
             std::lock_guard device_lock(shared_device_state().score_mutex);
@@ -489,7 +491,8 @@ struct EnergySearch::Impl {
             // Default mode completes the same public hypotheses on CPU before
             // returning. It never commits a partial accelerator result.
             const auto fallback_start = Clock::now();
-            ScoreBatch full{batch.rows, batch.positions, batch.hypotheses, batch.tone_count};
+            ScoreBatch full{batch.rows, batch.positions, batch.hypotheses, batch.tone_count,
+                            batch.phases, batch.map_bank};
             parallel(output.size(), stop, [&](std::size_t i) {
                 output[i] = score_cpu(full, full.hypotheses[i]);
             });
@@ -547,6 +550,7 @@ struct EnergySearch::Impl {
         if (stop.stop_requested()) throw Error("Matrix scoring was cancelled.");
         if (success) {
             update_device_identity(processing);
+            processing.gpu_map_bytes_total += cost.map_bytes;
             add_work(processing.coherent_vulkan, output.size() * words, seconds(start));
         }
         return success;
@@ -588,6 +592,7 @@ struct EnergySearch::Impl {
         processing.device_status.clear();
         processing.row_bytes = cost.row_bytes;
         processing.map_bytes = cost.map_bytes;
+        processing.gpu_map_bytes_total += cost.map_bytes;
         processing.result_bytes = cost.result_bytes;
         processing.upload_seconds = cost.upload_seconds;
         processing.command_seconds = cost.command_seconds;

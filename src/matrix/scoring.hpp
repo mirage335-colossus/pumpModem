@@ -23,11 +23,19 @@ struct Hypothesis {
     std::uint32_t row_stride = 1; // First row plus slot times this stride.
 };
 
+// The receiver replaces this token before mutating its prepared position or
+// phase spans. Other callers leave it empty and use exact content comparison.
+struct MapBankStamp {};
+
 struct ScoreBatch {
     std::span<const float> rows;
     std::span<const std::uint32_t> positions;
     std::span<const Hypothesis> hypotheses;
     unsigned tone_count;
+    // Optional quarter-turn phase for each 1024-entry tone map. An absent
+    // span means every tone has phase zero.
+    std::span<const std::uint32_t> phases{};
+    std::shared_ptr<const MapBankStamp> map_bank;
 };
 
 struct Maximum {
@@ -50,6 +58,7 @@ struct CoherentScoreBatch {
     std::span<const Hypothesis> hypotheses;
     unsigned tone_count;
     unsigned cells_per_tone;
+    std::shared_ptr<const MapBankStamp> map_bank;
 };
 
 // Ascending slot order for each FP32 sum; use ascending word to break ties.
