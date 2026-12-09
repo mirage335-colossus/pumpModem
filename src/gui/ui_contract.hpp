@@ -164,6 +164,7 @@ struct Control {
     bool scrollable = false; // Multiline editors can scroll independently of the page.
     bool appends_text = false; // The model can append while the editor has pending input.
     bool hide_label = false; // Retain the control's name without drawing a separate label.
+    bool wide_bitmap = false; // Allow more raster columns within the presentation's existing pixel budget.
 };
 inline bool panel_frame(const Control& c) {return c.panel!=Slot::none&&c.panel==c.slot;}
 const std::vector<Control>& console_screen();

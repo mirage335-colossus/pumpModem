@@ -1,9 +1,14 @@
 #include "tone_scope.hpp"
 
+#include "../desktop_layout.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <complex>
 #include <limits>
+#include <numbers>
+#include <span>
 #include <stdexcept>
 #include <utility>
 
@@ -27,6 +32,8 @@ struct Column {
     bool bracket = false, tip = false;
 };
 
+constexpr int rotating_tone_columns = 10;
+
 // Digit columns are three pixels wide, with one pixel between digits.
 constexpr std::array<std::array<unsigned, 5>, 10> digits{{
     {{7, 5, 5, 5, 7}}, {{2, 6, 2, 2, 7}}, {{7, 1, 7, 4, 7}}, {{7, 1, 7, 1, 7}}, {{5, 5, 7, 1, 1}},
@@ -34,15 +41,22 @@ constexpr std::array<std::array<unsigned, 5>, 10> digits{{
 }};
 
 void label_coherence(std::vector<Column>& columns, int first, int end, float coherence,
-                     bool can_double, int lane) {
+                     bool can_double, int lane, int lanes, int overlay_width, int overlay_height) {
     if (!std::isfinite(coherence)) return;
     int value = static_cast<int>(std::lround(100.f * std::clamp(coherence, 0.f, 1.f)));
     const int characters = value >= 100 ? 3 : value >= 10 ? 2 : 1;
     const int width = characters * 4 - 1;
     if (end - first < width + 2) return;
-    const int zoom = can_double && end - first >= 2 * width + 2 ? 2 : 1;
-    const int left = first + (end - first - zoom * width) / 2;
-    const int top = 10 * lane + (10 - 5 * zoom) / 2;
+    int zoom = can_double && end - first >= 2 * width + 2 ? 2 : 1;
+    int left = first + (end - first - zoom * width) / 2;
+    int top = 10 * lane + (10 - 5 * zoom) / 2;
+    if (left < overlay_width && top < overlay_height) {
+        // Keep a label intact if the overlaid selector covers its upper lane.
+        zoom = 1;
+        left = first + (end - first - width) / 2;
+        top = 10 * (lanes - 1) + 2;
+        if (left < overlay_width && top < overlay_height) return;
+    }
     for (int digit = characters - 1; digit >= 0; --digit, value /= 10) {
         const auto& glyph = digits[static_cast<unsigned>(value % 10)];
         for (int column = 0; column < 3; ++column) {
@@ -86,38 +100,50 @@ float interpolate(float a, float b, float fraction) {
     return std::numeric_limits<float>::quiet_NaN();
 }
 
+void plot_signal(std::span<Column> columns, const matrix::ScopeTone& tone, long double left, long double right,
+                 const Layout& bounds, float peak, bool rotate) {
+    const int first = static_cast<int>(std::floor(std::max(0.L, left)));
+    const int end = std::min(static_cast<int>(columns.size()), static_cast<int>(std::ceil(right)));
+    const auto last = tone.iq.size() - 1;
+    int previous_i = -1, previous_q = -1;
+    for (int x = first; x < end; ++x) {
+        const auto position = (x + .5L - left) / (right - left);
+        if (position < 0 || position >= 1) continue;
+        // The measured points sit at subdivision centers. Keep the nearest
+        // value between an endpoint measurement and the physical tone edge.
+        const auto sample = std::clamp(position * tone.iq.size() - .5L, 0.L, static_cast<long double>(last));
+        const auto a = static_cast<std::size_t>(sample);
+        const auto b = std::min(a + 1, last);
+        const auto fraction = static_cast<float>(sample - a);
+        matrix::Sample value{interpolate(tone.iq[a].real(), tone.iq[b].real(), fraction),
+                             interpolate(tone.iq[a].imag(), tone.iq[b].imag(), fraction)};
+        // Put two display cycles in each physical interval, including held
+        // tones. A clipped interval keeps the same phase as the full tone.
+        if (rotate) value *= std::polar(1.f, static_cast<float>(4 * std::numbers::pi_v<long double> * position));
+        auto& column = columns[x];
+        record_sample(column.in_phase, previous_i, value.real(), bounds, peak);
+        record_sample(column.quadrature, previous_q, value.imag(), bounds, peak);
+    }
+}
+
 void plot_tone(std::vector<Column>& columns, const matrix::ScopeTone& tone, long double left, long double right,
-               const Layout& bounds, float peak) {
+               const Layout& bounds, float peak, int overlay_width, int overlay_height) {
     const int first = static_cast<int>(std::floor(std::max(0.L, left)));
     const int end = std::min(static_cast<int>(columns.size()), static_cast<int>(std::ceil(right)));
     if (first >= end) return;
     if (bounds.label_lanes) {
         const auto lane=static_cast<int>(tone.slot%static_cast<unsigned>(bounds.label_lanes));
-        label_coherence(columns,first,end,tone.coherence,bounds.radius>=12,lane);
+        label_coherence(columns, first, end, tone.coherence, bounds.radius >= 12, lane,
+                        bounds.label_lanes, overlay_width, overlay_height);
     }
     for (int x = first; x < end; ++x) {
         auto& column = columns[x];
         column.bracket = true;
         column.tip |= (x == first && left >= 0) || x == end - 1;
     }
-
-    // Measurements sit at the centers of equal subdivisions of this tone.
-    // In particular, a boundary column may bracket both neighboring tones,
-    // but must not join the last measurement of one with the first of the next.
-    const auto last = tone.iq.size() - 1;
-    int previous_i = -1, previous_q = -1;
-    for (int x = first; x < end; ++x) {
-        const auto sample = (x + .5L - left) / (right - left) * tone.iq.size() - .5L;
-        if (sample < 0 || sample > last) continue;
-        const auto a = static_cast<std::size_t>(sample);
-        const auto b = std::min(a + 1, last);
-        const auto fraction = static_cast<float>(sample - a);
-        const auto i = interpolate(tone.iq[a].real(), tone.iq[b].real(), fraction);
-        const auto q = interpolate(tone.iq[a].imag(), tone.iq[b].imag(), fraction);
-        auto& column = columns[x];
-        record_sample(column.in_phase, previous_i, i, bounds, peak);
-        record_sample(column.quadrature, previous_q, q, bounds, peak);
-    }
+    // Below ten sampled columns, show the observed envelope rather than
+    // undersample the display carrier. The newest such tone gets a detail.
+    plot_signal(columns, tone, left, right, bounds, peak, right - left >= rotating_tone_columns);
 }
 
 struct Color { unsigned char r, g, b; };
@@ -135,8 +161,24 @@ Color color_at(const Column& column, int y, const Layout& bounds) {
     return y == bounds.center ? grid : background;
 }
 
+struct ToneDetail {
+    int left = 0, bottom = 0;
+    Layout bounds{};
+    std::vector<Column> columns;
+
+    bool contains(int x, int y) const {
+        return x >= left && x - left < static_cast<int>(columns.size()) && y < bottom;
+    }
+
+    Color color(int x, int y) const {
+        if (x == left || y == 0 || y == bottom - 1 || x - left == static_cast<int>(columns.size()) - 1)
+            return {84, 96, 108};
+        return color_at(columns[x - left], y, bounds);
+    }
+};
+
 void paint_rows(const BitmapRequest& request, const BitmapSink& sink, bool color_enabled,
-                const std::vector<Column>& columns, const Layout& bounds) {
+                const std::vector<Column>& columns, const Layout& bounds, const ToneDetail& detail) {
     const auto width = std::min(request.damage.width, request.width - request.damage.x);
     const auto height = std::min(request.damage.height, request.height - request.damage.y);
     const auto format = request.monochrome ? PixelFormat::mono1 :
@@ -145,7 +187,10 @@ void paint_rows(const BitmapRequest& request, const BitmapSink& sink, bool color
     for (unsigned y = request.damage.y; y < request.damage.y + height; ++y) {
         std::fill(output.begin(), output.end(), 0);
         for (unsigned x = 0; x < width; ++x) {
-            const auto color = color_at(columns[request.damage.x + x], static_cast<int>(y), bounds);
+            const auto absolute_x = static_cast<int>(request.damage.x + x);
+            const auto absolute_y = static_cast<int>(y);
+            const auto color = detail.contains(absolute_x, absolute_y) ? detail.color(absolute_x, absolute_y) :
+                color_at(columns[absolute_x], absolute_y, bounds);
             if (format == PixelFormat::rgb24) {
                 output[3 * x] = color.r;
                 output[3 * x + 1] = color.g;
@@ -173,6 +218,7 @@ BitmapSource raster_tone_scope(EachTone each_tone, std::uint64_t end_sample, std
 
         const auto bounds = layout(request.height);
         std::vector<Column> columns(request.width);
+        ToneDetail detail;
         if (window_samples) {
             const auto first_sample = end_sample > window_samples ? end_sample - window_samples : 0;
             const auto each_visible_tone = [&](const auto& observe) {
@@ -181,22 +227,39 @@ BitmapSource raster_tone_scope(EachTone each_tone, std::uint64_t end_sample, std
                         tone.end_sample > first_sample) observe(tone);
                 });
             };
-            float peak = 1.e-20f;
-            each_visible_tone([&](const matrix::ScopeTone& tone) {
-                for (const auto value : tone.iq) {
-                    if (std::isfinite(value.real())) peak = std::max(peak, std::abs(value.real()));
-                    if (std::isfinite(value.imag())) peak = std::max(peak, std::abs(value.imag()));
-                }
-            });
             const auto column = [&](std::uint64_t sample) {
                 const auto age = static_cast<long double>(end_sample - sample);
                 return (1.L - age / window_samples) * request.width;
             };
+            const matrix::ScopeTone* newest = nullptr;
+            float peak = 1.e-20f;
             each_visible_tone([&](const matrix::ScopeTone& tone) {
-                plot_tone(columns, tone, column(tone.first_sample), column(tone.end_sample), bounds, peak);
+                for (const auto value : tone.iq) {
+                    const auto magnitude = std::abs(value);
+                    if (std::isfinite(magnitude)) peak = std::max(peak, magnitude);
+                }
+                if (!newest || tone.end_sample > newest->end_sample) newest = &tone;
             });
+            const auto scale = static_cast<double>(request.height) / ui::matrix_scope_plot_h;
+            const int overlay_width = static_cast<int>(std::ceil(ui::matrix_scope_overlay_w * scale));
+            const int overlay_height = static_cast<int>(std::ceil(ui::matrix_scope_overlay_h * scale));
+            each_visible_tone([&](const matrix::ScopeTone& tone) {
+                plot_tone(columns, tone, column(tone.first_sample), column(tone.end_sample), bounds, peak,
+                          overlay_width, overlay_height);
+            });
+            const int width = static_cast<int>(request.width);
+            const int detail_width = std::min({144, width / 3, width - overlay_width - 4});
+            if (newest && bounds.label_lanes && detail_width >= 48 &&
+                column(newest->end_sample) - column(newest->first_sample) < rotating_tone_columns) {
+                detail.left = width - detail_width;
+                detail.bottom = 10 * bounds.label_lanes;
+                detail.bounds = {detail.bottom / 2, detail.bottom / 2 - 2, -1, 0};
+                detail.columns.resize(detail_width);
+                auto inset = std::span(detail.columns).subspan(2, detail.columns.size() - 4);
+                plot_signal(inset, *newest, 0, inset.size(), detail.bounds, peak, true);
+            }
         }
-        paint_rows(request, sink, color_enabled, columns, bounds);
+        paint_rows(request, sink, color_enabled, columns, bounds, detail);
     }, BitmapSampling::continuous, {requested_width, requested_height, 0, 0});
 }
 

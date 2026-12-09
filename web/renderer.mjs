@@ -204,7 +204,7 @@ export class Renderer {
         else if(c.kind==='label')text(view.value,c.displayText||c.text||c.label);
         else if(c.kind==='bitmap') {
             view.input.setAttribute('aria-label',c.label||'Application plot');
-            this.paint(view.input,c.bitmap);view.caption.textContent=c.caption||'';
+            this.paint(view.input,c.bitmap,c.wideBitmap===true);view.caption.textContent=c.caption||'';
         }
         else if(c.kind==='scrollbar') {
             const {maximum,page,position}=c.scroll??{};
@@ -417,10 +417,12 @@ export class Renderer {
             sendPosition(positions[event.key],false);
         });
     }
-    paint(canvas,picture) {
+    paint(canvas,picture,wideBitmap=false) {
         if(!picture)return;
         const {width,height,rgb,rgbRuns}=picture,runs=rgbRuns!==undefined,data=runs?rgbRuns:rgb;
-        if(!Number.isInteger(width)||!Number.isInteger(height)||width<1||height<1||width>640||height>320||typeof data!=='string'||data.length>640*320*4||(runs&&rgb!==undefined))
+        const maxPixels=640*320,maxWidth=wideBitmap?1280:640;
+        if(!Number.isInteger(width)||!Number.isInteger(height)||width<1||height<1||width>maxWidth||height>320||
+            width*height>maxPixels||typeof data!=='string'||data.length>maxPixels*4||(runs&&rgb!==undefined))
             throw new RangeError('Invalid bounded bitmap');
         const previous=this.painted.get(canvas),revision=picture.revision??data;
         if(previous&&previous.revision===revision&&previous.width===width&&previous.height===height&&previous.sampling===picture.sampling)return;

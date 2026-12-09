@@ -95,8 +95,9 @@ void geometry(std::ostream& out,const ui::ControlLayout& layout) {
        <<",\"border\":"<<(layout.border?"true":"false")
        <<",\"captionOverlay\":"<<(layout.caption_overlay?"true":"false")<<'}';
 }
-void bitmap(std::ostream& out,const BitmapSource& source,int width,int height,std::uint64_t revision,bool use_color) {
-    const auto image=detail::render_bitmap(source,width,height,use_color);
+void bitmap(std::ostream& out,const BitmapSource& source,int width,int height,std::uint64_t revision,bool use_color,
+            bool wide_bitmap) {
+    const auto image=detail::render_bitmap(source,width,height,use_color,wide_bitmap);
     const auto runs=detail::rgb_runs(image.pixels());
     out<<"{\"revision\":"<<identifier(revision)<<",\"width\":"<<image.width()<<",\"height\":"<<image.height()<<",\"sampling\":"
        <<json_string(source.sampling()==BitmapSampling::discrete?"discrete":"continuous")
@@ -142,11 +143,12 @@ struct Bridge::Impl {
     int width=1000,height=760;
     bool initialized=false;
     void picture(std::ostream& out,const std::string& key,const BitmapSource& source,
-                 std::uint64_t revision,int w,int h) {
-        w=std::clamp(w,1,640);h=std::clamp(h,1,320);used_bitmaps[key]=true;
+                 std::uint64_t revision,int width,int height,bool wide_bitmap=false) {
+        const auto [w,h]=detail::bounded_bitmap_extent(width,height,wide_bitmap);
+        used_bitmaps[key]=true;
         auto& cached=bitmaps[key];
         if(cached.json.empty()||cached.revision!=revision||cached.width!=w||cached.height!=h||cached.color!=app.launch.color) {
-            std::ostringstream encoded;bitmap(encoded,source,w,h,++bitmap_serial,app.launch.color);
+            std::ostringstream encoded;bitmap(encoded,source,w,h,++bitmap_serial,app.launch.color,wide_bitmap);
             cached={revision,w,h,app.launch.color,encoded.str()};
         }
         // Every snapshot remains independently usable after queue coalescing.
@@ -271,8 +273,10 @@ struct Bridge::Impl {
         out<<']';
         if(c.kind==ui::Kind::bitmap) {
             const auto picture=app.bitmap(c,static_cast<unsigned>(std::clamp(layout.caption.w,1,640)));
+            if(c.wide_bitmap)out<<",\"wideBitmap\":true";
             out<<",\"caption\":"<<json_string(picture.caption)<<",\"bitmap\":";
-            this->picture(out,"control:"+std::to_string(id),picture.source,picture.revision,layout.widget.w,layout.widget.h);
+            this->picture(out,"control:"+std::to_string(id),picture.source,picture.revision,
+                layout.widget.w,layout.widget.h,c.wide_bitmap);
             out<<",\"click\":"<<(c.click!=ui::Command::none?"true":"false")
                <<",\"doubleClick\":"<<(c.double_click!=ui::Command::none?"true":"false")
                <<",\"wheel\":"<<((c.wheel_up!=ui::Command::none||c.wheel_down!=ui::Command::none)?"true":"false");

@@ -123,7 +123,7 @@ struct Controller::Impl {
         choice(fields[index(Field::matrix_source)],simulationOnly?"simulation":"live",{{"simulation","Simulation"},{"live","Live audio"}});
         if(simulation_only)fields[index(Field::matrix_source)].options[1].enabled=false;
         choice(fields[index(Field::matrix_editor_mode)],"text",{{"text","Text"},{"bits","Raw bits"}});
-        choice(fields[index(Field::matrix_scope_view)],"input",{{"input","Captured I/Q"},
+        choice(fields[index(Field::matrix_scope_view)],"auto",{{"auto","Auto"},{"input","Captured I/Q"},
                {"tones","Decoded tones"},{"transmit","Transmit output"}});
         transmit_waterfall.set_view(WaterfallView::fft_power);
         choice(fields[index(Field::matrix_quiet_slots)],std::to_string(datapump::matrix::default_quiet_slots),
@@ -228,7 +228,7 @@ struct Controller::Impl {
     std::deque<datapump::matrix::CaptureRow> pending_transmit;
     std::deque<datapump::matrix::ScopeTone> pending_transmit_tones, transmit_tones;
     std::size_t transmit_tone_limit=0;
-    std::string receive_scope_view="input";
+    std::string receive_scope_view="auto";
     bool transmit_is_simulated=false;
     bool simulation_output_active=false;
     std::uint64_t captured_through=0;
@@ -348,7 +348,7 @@ struct Controller::Impl {
         } else text<<"Waiting for a full output tone in view";
         text<<" · ending at sample "<<end<<" · "<<std::fixed<<std::setprecision(2)
             <<transmit_waterfall.scope_window_samples()/static_cast<double>(datapump::matrix::sample_rate)
-            <<" s window";
+            <<" s window · 2 display cycles per tone";
         return text.str();
     }
 
@@ -1464,8 +1464,8 @@ BitmapSource Controller::bitmap(Bitmap bitmap) const {
     if(bitmap==Bitmap::matrix_tx_preview)return impl_->waterfall.transmit_preview_source();
     if(bitmap==Bitmap::matrix_scope) {
         if(impl_->showing_transmit())return impl_->transmit_scope();
-        return impl_->fields[index(Field::matrix_scope_view)].selected=="tones"?
-            impl_->waterfall.tone_source():impl_->waterfall.scope_source();
+        const auto& mode=impl_->fields[index(Field::matrix_scope_view)].selected;
+        return mode=="input"?impl_->waterfall.scope_source():impl_->waterfall.tone_source(640,112,mode=="auto");
     }
     if(bitmap==Bitmap::matrix_search_observation)return impl_->waterfall.search_observation_source();
     return {};
@@ -1485,8 +1485,10 @@ std::string Controller::bitmap_caption(Bitmap bitmap,unsigned) const {
         (impl_->live_selected()?impl_->waterfall.live_caption():impl_->waterfall.inspector_text());
     if(bitmap==Bitmap::matrix_detector_phase)return impl_->waterfall.phase_caption();
     if(bitmap==Bitmap::matrix_tx_preview)return impl_->waterfall.transmit_preview_caption();
-    if(bitmap==Bitmap::matrix_scope)return impl_->fields[index(Field::matrix_scope_view)].selected=="tones"?
-        impl_->waterfall.tone_caption():impl_->waterfall.scope_caption();
+    if(bitmap==Bitmap::matrix_scope) {
+        const auto& mode=impl_->fields[index(Field::matrix_scope_view)].selected;
+        return mode=="input"?impl_->waterfall.scope_caption():impl_->waterfall.tone_caption(mode=="auto");
+    }
     if(bitmap==Bitmap::matrix_search_observation)return impl_->waterfall.search_observation_caption();
     return {};
 }

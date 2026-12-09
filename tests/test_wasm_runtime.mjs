@@ -220,9 +220,10 @@ const matrixLayout=()=>{
     const remove=control('Delete message').geometry.frame,clear=control('Clear received').geometry.frame;
     assert(scope.w>=snapshot.layout.width-2*16-32,'Matrix scope is not full width on Console');
     assert(scope.y+scope.h<=waterfall.y,'Matrix scope is not above its waterfall');
-    assert(scopeChoice.x===scope.x&&scopeChoice.w<=160&&scope.y-scopeChoice.y-scopeChoice.h<=3&&
-        scopeChoice.y+scopeChoice.h<=scope.y,'Matrix scope selector is not at the upper left of the plot');
-    assert(history.y+history.h<=text.y&&text.y+text.h<=scope.y,'Matrix scope is not below the message editors');
+    assert(scopeChoice.x===scope.x&&scopeChoice.w<=160&&scopeChoice.y<=scope.y&&
+        scopeChoice.y+scopeChoice.h>scope.y&&scopeChoice.y+scopeChoice.h<scope.y+scope.h/3,
+        'Matrix scope selector does not overlap the upper left of the plot');
+    assert(text.y+text.h<=history.y&&history.y+history.h<=scopeChoice.y,'Matrix editors, received browser and scope are out of order');
     assert(remove.x+remove.w<=clear.x&&clear.x+clear.w===history.x+history.w&&clear.y+clear.h<=history.y,
         'Matrix message actions are not in the browser’s upper-right header');
     assert(waterfall.x+waterfall.w<=phase.x,'Matrix phase inspector is not beside the waterfall');
@@ -256,17 +257,22 @@ assert.match(matrixMessageText().label,/ →$/);
 await act(4,control('Use bits').id);
 assert.equal(matrixTransmitBits().text,'0010101101');
 await act(2,control('Replay speed').id,'fit3');
+assert.equal(control('Scope view').selected,'auto');
 await act(2,control('Scope view').id,'transmit');
 await act(4,control('Run simulation').id);
 await wait(()=>matrixDecision()?.text.includes('DATA accepted · word 173'),15000);
-assert.equal(control('Scope view').selected,'input','Matrix did not restore the saved receive scope when TX finished');
+assert.equal(control('Scope view').selected,'auto','Matrix did not restore the saved receive scope when TX finished');
 assert.match(matrixDecision().text,/ordinal\s*0/i,'Matrix decision panel omitted the scored ordinal');
 assert(matrixWaterfall().caption.includes('Position '),'Matrix Console waterfall has no received tone evidence');
-assert.match(matrixScope().caption,/6\.14 s window · 5\.12 s recorded/,'Matrix Console scope does not show a fixed window around a complete word');
+assert.match(matrixScope().caption,/coherence \d+%.*2 display cycles per tone/,'Matrix Auto scope did not show the decoded tone cycles');
+assert.equal(matrixScope().wideBitmap,true);
+assert.equal(matrixScope().bitmap.width,Math.min(1280,matrixScope().geometry.widget.w));
+assert.notEqual(matrixWaterfall().wideBitmap,true);
 assert(matrixPhase().caption.toLowerCase().includes('phase'),'Matrix Console phase plot has no selected receipt');
 await act(2,control('Scope view').id,'tones');
 assert.match(matrixScope().caption,/coherence \d+%.*I\/Q around fitted tones/,'Matrix browser scope did not show measured tone coherence');
 await act(2,control('Scope view').id,'input');
+assert.match(matrixScope().caption,/6\.14 s window · 5\.12 s recorded/,'Matrix Console scope does not show a fixed window around a complete word');
 await wait(()=>control('Received words and closure')?.text.includes('MESSAGE COMPLETE'),15000);
 assert.match(control('Received words and closure').text,/DATA ordinal 0 · word 173/);
 assert.match(control('Received words and closure').text,/MESSAGE COMPLETE.*1 scored quiet slot/);

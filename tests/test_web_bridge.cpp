@@ -114,6 +114,10 @@ void bitmap_history() {
         "Web bitmap ignored the monochrome preference");
     const auto single=web::detail::render_bitmap({},-1,0,true);
     check(single.width()==1&&single.height()==1,"Web bitmap lower raster bound changed");
+    const auto wide_scope=web::detail::render_bitmap({},1100,54,true,true);
+    check(wide_scope.width()==1100&&wide_scope.height()==54,"Web Matrix scope lost logical raster columns");
+    const auto max_wide=web::detail::render_bitmap({},1300,320,true,true);
+    check(max_wide.width()==1280&&max_wide.height()==160,"Web wide raster exceeded the shared pixel budget");
 }
 void envelopes_and_edits() {
     Application app({});web::Bridge bridge(app);

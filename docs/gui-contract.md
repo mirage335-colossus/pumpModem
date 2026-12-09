@@ -25,14 +25,17 @@ native Live receiver, which starts automatically when its audio device is
 available and resumes after transmission. Console shows captured I/Q and FFT
 rows before scoring, the detector waterfall beside its decision and phase
 plot, a received-message browser, and adjacent text and transmit-bit drafts.
-The I/Q scope sits below the drafts and above the waterfall. The draft selected
-for transmission has a trailing arrow. The browser's top-right actions delete
+The draft editors sit above the received browser, which sits above the
+I/Q scope and waterfall. The draft selected for transmission has a trailing
+arrow. The browser's top-right actions delete
 one message or clear the list, including any incoming entry through closure.
 History keeps 512 rows, with the newest 128 shown during live follow. The
 waterfall scrollbar returns to live via its down arrow, at the bottom or
 after three seconds of inactivity. The I/Q scope fills a fixed time window.
-Its upper-left selector offers Decoded tones with bracketed baseband and
-measured coherence after DATA is accepted. During transmission the scope
+The scope selector overlaps the upper-left corner. Auto shows bracketed
+decoded tones where available in the visible interval and otherwise shows
+captured I/Q. Each decoded tone uses two display cycles shaped by the measured
+complex envelope, with its measured coherence. During transmission the scope
 uses that format and the waterfall shows generated output. At playback end,
 the plots return to receive follow and restore the prior receive scope view.
 Transmit output remains available for inspection.

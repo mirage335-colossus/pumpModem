@@ -1,12 +1,23 @@
 #pragma once
 #include "bitmap.hpp"
+#include <algorithm>
 #include <cstddef>
+#include <utility>
 #include <vector>
 
 namespace datapump::gui::web::detail {
-inline BitmapImage render_bitmap(const BitmapSource& source,int width,int height,bool use_color) {
-    const auto w=static_cast<unsigned>(std::clamp(width,1,640));
-    const auto h=static_cast<unsigned>(std::clamp(height,1,320));
+inline constexpr int bitmap_width_limit=640,bitmap_height_limit=320;
+inline constexpr int bitmap_pixel_limit=bitmap_width_limit*bitmap_height_limit;
+inline constexpr int matrix_scope_width_limit=1280;
+
+inline std::pair<int,int> bounded_bitmap_extent(int width,int height,bool wide_scope) {
+    const int w=std::clamp(width,1,wide_scope?matrix_scope_width_limit:bitmap_width_limit);
+    const int h=std::clamp(height,1,std::min(bitmap_height_limit,bitmap_pixel_limit/w));
+    return {w,h};
+}
+
+inline BitmapImage render_bitmap(const BitmapSource& source,int width,int height,bool use_color,bool wide_scope=false) {
+    const auto [w,h]=bounded_bitmap_extent(width,height,wide_scope);
     BitmapImage image(w,h,PixelFormat::rgb24);
     // Preserve the same startup blanks and time window as native adapters.
     const auto request=full_bitmap_request(w,h,false,true);

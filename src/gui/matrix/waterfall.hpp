@@ -59,8 +59,8 @@ public:
     std::string live_caption() const;
     std::string scope_caption() const;
     BitmapSource scope_source(unsigned width = 640, unsigned height = 112) const;
-    std::string tone_caption() const;
-    BitmapSource tone_source(unsigned width = 640, unsigned height = 112) const;
+    std::string tone_caption(bool fallback_to_iq = false) const;
+    BitmapSource tone_source(unsigned width = 640, unsigned height = 112, bool fallback_to_iq = false) const;
     std::string phase_caption() const;
     BitmapSource phase_source(unsigned width = 640, unsigned height = 112) const;
     std::string search_observation_caption() const;

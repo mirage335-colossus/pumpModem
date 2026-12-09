@@ -16,9 +16,9 @@ of history and 20.48 seconds in the live viewport. Frequency is translated by
 the configured tune offset. Captured rows and scored receiver decisions are
 identified separately.
 
-The Console puts the received-message browser and draft editors above the I/Q
-scope and detector waterfall. The waterfall sits beside the selected receiver
-decision and the per-tone phase plot. Select a received message to inspect its
+The Console puts the transmit editors above the received-message browser,
+followed by the I/Q scope and detector waterfall. The waterfall sits beside
+the selected receiver decision and per-tone phase plot. Select a received message to inspect its
 exact bits. The editor label ending in `→` marks the draft selected for
 transmission. Editing text shows its encoded words in Transmit bits. Editing
 the bits selects Raw. **Use text** or **Use bits** restores the other saved
@@ -44,8 +44,10 @@ scroll inactivity. The scrollbar's down arrow returns to Live immediately.
 An active drag keeps the selected time in view while capture and scoring
 continue. Both I/Q views use a fixed window of one configured word plus 20%.
 Captured I/Q fills that window as samples arrive and uses bounded min/max
-summaries for longer profiles. The compact **Scope view** selector is above
-its upper-left corner. During transmission, the scope shows decoded tones
+summaries for longer profiles. The compact **Scope view** selector overlaps
+the upper-left corner. **Auto** uses decoded tones when a measured tone is
+in the displayed time window and shows captured I/Q while waiting for tones.
+During transmission, the scope shows decoded tones
 from the generated signal for the submitted draft. The TX waterfall shows
 that signal over the displayed Matrix frequency grid. TX observations use
 source time before device buffering. At the end of transmission, both plots
@@ -55,12 +57,16 @@ before the channel.
 
 Select **Decoded tones** under **Scope view** to inspect a word after the
 receiver accepts it. The trace mixes each detected tone to baseband using
-the fitted timing and carrier. It retains the observed phase, including
-the keyed phase transitions. Each bracket marks an observed flat tone interval.
+the fitted timing and carrier. The display rotates the measured I/Q envelope
+through two cycles across each tone, with the observed amplitude and phase
+shaping the displayed sine waves. Each bracket marks an observed flat tone
+interval. A detail trace shows the newest visible tone when the brackets are
+too narrow to resolve the cycles together.
 On TX, the observer uses the submitted waveform's known tone schedule and
 measures the generated samples in each full flat interval.
-The trace uses up to 160 ms of in-tone integration per point, with a nominal
-6.25 Hz first null. Shorter windows near tone edges have a wider response.
+Eight complex measurements per tone drive the trace. Each uses up to 160 ms
+of in-tone integration, with a nominal 6.25 Hz first null. Shorter windows near
+tone edges have a wider response.
 The number in each bracket is measured coherence as a percentage. It compares
 coherently combined power with the mean power of independent in-tone
 projections to measure phase consistency.

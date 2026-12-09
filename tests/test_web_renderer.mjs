@@ -43,6 +43,14 @@ for(const count of [1,255,256,257,640*320]) {
         assert.throws(()=>r.paint(canvas,{width:1,height:1,rgbRuns}),RangeError);
     assert.throws(()=>r.paint(canvas,{width:1,height:1,rgb:'AAAA',rgbRuns:'AAECAw=='}),RangeError);
     assert.throws(()=>r.paint(canvas,{width:641,height:320,rgbRuns:'AAECAw=='}),RangeError);
+    const width=1280,height=54,rgb=btoa('\u0000\u007f\u00ff'.repeat(width*height));
+    const picture={width,height,rgb,sampling:'continuous'};
+    assert.throws(()=>r.paint(canvas,picture),RangeError);
+    r.paint(canvas,picture,true);
+    assert.equal(canvas.image.data.length,width*height*4);
+    assert.deepEqual(Array.from(canvas.image.data.slice(-4)),[0,127,255,255]);
+    assert.throws(()=>r.paint(canvas,{...picture,width:1281},true),RangeError);
+    assert.throws(()=>r.paint(canvas,{...picture,height:161},true),RangeError);
 }
 {
     const events=[],r=new Renderer(doc.root,e=>events.push(e));

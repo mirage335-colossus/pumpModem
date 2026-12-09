@@ -828,20 +828,24 @@ Waterfall::ToneTimeline Waterfall::tone_timeline() const {
     for(const auto& row:rows_) {
         if(!row.receipt||row.receipt.get()==previous)continue;
         previous=row.receipt.get();
+        if(previous->decision!=matrix::Decision::data)continue;
         const auto& tones=row.receipt->scope_tones;
-        if(!tones.empty()&&tones.back().end_sample>first&&tones.front().end_sample<=timeline.end)
+        const auto visible=std::ranges::upper_bound(tones,first,{},&matrix::ScopeTone::end_sample);
+        if(visible!=tones.end()&&visible->end_sample<=timeline.end)
             timeline.receipts.push_back(row.receipt);
     }
     return timeline;
 }
 
-BitmapSource Waterfall::tone_source(unsigned width,unsigned height) const {
+BitmapSource Waterfall::tone_source(unsigned width,unsigned height,bool fallback_to_iq) const {
     auto timeline=tone_timeline();
+    if(fallback_to_iq&&timeline.receipts.empty())return scope_source(width,height);
     return tone_scope_source(std::move(timeline.receipts),timeline.end,timeline.duration,width,height);
 }
 
-std::string Waterfall::tone_caption() const {
+std::string Waterfall::tone_caption(bool fallback_to_iq) const {
     const auto timeline=tone_timeline();
+    if(fallback_to_iq&&timeline.receipts.empty())return scope_caption();
     const auto span=number(timeline.duration/static_cast<double>(matrix::sample_rate),2)+" s window";
     const auto first=timeline.end>timeline.duration?timeline.end-timeline.duration:0;
     for(auto row=timeline.receipts.rbegin();row!=timeline.receipts.rend();++row) {
@@ -859,7 +863,7 @@ std::string Waterfall::tone_caption() const {
             receipt.drift_hz_per_second*elapsed;
         const auto coherence=std::isfinite(tone.coherence)?number(tone.coherence*100,0)+"%":"unavailable";
         return "Tone "+std::to_string(tone.slot+1)+" · coherence "+coherence+" · "+
-            number(fitted_audio,2)+" Hz fitted audio · "+span+" · I/Q around fitted tones";
+            number(fitted_audio,2)+" Hz fitted audio · "+span+" · I/Q around fitted tones · 2 display cycles per tone";
     }
     return "Detected-tone I/Q · "+span+" · waiting for scored DATA in view";
 }

@@ -1,6 +1,7 @@
 #include "../src/gui/application.hpp"
 #include "../src/gui/matrix/controller.hpp"
 #include "../src/gui/matrix/message_history.hpp"
+#include "../src/gui/matrix/tone_scope.hpp"
 #include "../src/gui/matrix/waterfall.hpp"
 
 #include <algorithm>
@@ -343,6 +344,76 @@ const ui::Control& matrix_console_command(ui::Command command) {
     return matrix_page_action(command, ui::Page::console);
 }
 
+void tone_scope_shows_two_display_cycles() {
+    using namespace datapump::matrix;
+    ScopeTone tone;
+    tone.end_sample=cell_samples;
+    tone.position=176;
+    tone.coherence=1;
+    tone.iq.fill(Sample{1,0});
+    constexpr unsigned width=160,height=60;
+    const auto render=[](const ScopeTone& observed) {
+        BitmapImage image(width,height);
+        matrix_ui::transmit_tone_scope_source({observed},cell_samples,cell_samples)
+            .paint(full_bitmap_request(width,height,false,true),
+                   [&](unsigned x,unsigned y,PixelBlock block){image.blit(x,y,block);});
+        return image;
+    };
+    const auto has_i=[](const BitmapImage& image,unsigned x,unsigned first,unsigned last) {
+        for(auto y=first;y<last;++y) {
+            const auto pixel=(y*width+x)*3;
+            const auto& data=image.pixels();
+            if(data[pixel]==144&&data[pixel+1]==200&&data[pixel+2]==152)return true;
+        }
+        return false;
+    };
+    const auto coherent=render(tone);
+    check(has_i(coherent,2,25,28)&&has_i(coherent,41,56,60)&&
+          has_i(coherent,82,25,28)&&has_i(coherent,121,56,60)&&!has_i(coherent,62,25,28),
+          "Matrix tone display did not draw two cycles from a constant measured complex envelope");
+    std::fill(tone.iq.begin()+3,tone.iq.end(),Sample{.25f,0});
+    const auto faded=render(tone);
+    check(has_i(faded,2,25,28)&&!has_i(faded,82,25,28)&&has_i(faded,82,35,42),
+          "Matrix display cycles hid a fade in the measured tone envelope");
+}
+
+void automatic_scope_tracks_visible_tones() {
+    using namespace datapump::matrix;
+    using datapump::gui::matrix_ui::Waterfall;
+    Waterfall waterfall;
+    Profile profile;
+    profile.copies=1;
+    waterfall.configure_profile(profile);
+    waterfall.push_live(CaptureRow{});
+    check(waterfall.tone_caption(true).starts_with("Captured IQ"),"Auto scope did not show early I/Q");
+
+    auto receipt=std::make_shared<Receipt>();
+    receipt->decision=Decision::data;
+    receipt->payload=173;
+    receipt->detector.resize(profile.tone_count());
+    auto& tone=receipt->scope_tones.emplace_back();
+    tone.first_sample=cell_samples;
+    tone.end_sample=2*cell_samples;
+    tone.position=176;
+    tone.coherence=1;
+    tone.iq.fill(Sample{.5f,.25f});
+    waterfall.push(std::move(receipt));
+    check(waterfall.tone_caption(true).starts_with("Captured IQ"),"Auto scope used a tone past the selected time");
+    CaptureRow later;
+    later.first_sample=cell_samples;
+    waterfall.push_live(later);
+    check(waterfall.tone_caption(true).starts_with("Tone 1 · coherence 100%"),
+          "Auto scope did not switch to a measured tone in view");
+
+    later.first_sample=2*cell_samples+waterfall.scope_window_samples();
+    later.gap_before=true;
+    waterfall.push_live(later);
+    check(waterfall.tone_caption(true).starts_with("Captured IQ"),"Auto scope held on to an expired tone");
+    waterfall.select_row(1);
+    check(waterfall.tone_caption(true).starts_with("Tone 1 · coherence 100%"),
+          "Auto scope did not restore tones when scrolling back to their interval");
+}
+
 void live_is_the_default() {
     using F=ui::Field;
     using C=ui::Command;
@@ -404,8 +475,8 @@ void console_detector_layout(Application& app) {
         check(scope_frame.y + scope_frame.h <= waterfall_frame.y,
               "Matrix Console scope is not above the waterfall");
         check(scope_choice.frame.x==scope_frame.x && scope_choice.frame.w<=160 && !scope_choice.has_label &&
-              scope_frame.y-(scope_choice.frame.y+scope_choice.frame.h)<=3 &&
-              scope_choice.frame.y+scope_choice.frame.h<=scope_frame.y,
+              scope_choice.frame.y<=scope_frame.y && scope_choice.frame.y+scope_choice.frame.h>scope_frame.y &&
+              scope_choice.frame.y+scope_choice.frame.h<scope_frame.y+scope_frame.h/3,
               "Matrix scope choice is not compact and aligned to the scope's upper-left edge");
         check(waterfall_frame.x + waterfall_frame.w <= phase_frame.x,
               "Matrix Console phase plot is not to the right of the waterfall");
@@ -420,9 +491,9 @@ void console_detector_layout(Application& app) {
         const auto browser_frame=app.control_layout(browser,width,height,controls).frame;
         const auto remove_frame=app.control_layout(remove,width,height,controls).frame;
         const auto clear_frame=app.control_layout(clear,width,height,controls).frame;
-        check(browser_frame.y+browser_frame.h<=text_frame.y &&
-              text_frame.y+text_frame.h<=scope_frame.y && bits_frame.y+bits_frame.h<=scope_frame.y,
-              "Matrix scope is not between the message editors and the waterfall");
+        check(text_frame.y+text_frame.h<=browser_frame.y && bits_frame.y+bits_frame.h<=browser_frame.y &&
+              browser_frame.y+browser_frame.h<=scope_choice.frame.y,
+              "Matrix transmit editors, received browser and scope are out of order");
         check(remove_frame.y==clear_frame.y && remove_frame.y+remove_frame.h<=browser_frame.y &&
               remove_frame.x+remove_frame.w<=clear_frame.x && clear_frame.x+clear_frame.w==browser_frame.x+browser_frame.w,
               "Matrix history actions are not in the upper-right browser header");
@@ -522,6 +593,7 @@ void simulation_through_application() {
     app.select(F::matrix_playback, "fit3");
     console_detector_layout(app);
     const auto& scope_view=matrix_console_field(F::matrix_scope_view);
+    check(app.field(F::matrix_scope_view).selected=="auto","Matrix scope does not default to Auto");
     app.select(scope_view,"transmit");
     app.activate(matrix_console_command(C::matrix_start));
     check(app.field(F::matrix_status).text == "Matrix simulation running",
@@ -554,9 +626,11 @@ void simulation_through_application() {
                 observed_data = std::move(current);
             const auto& phase = matrix_bitmap(ui::Bitmap::matrix_detector_phase);
             observed_phase = app.bitmap(phase, 256);
-            check(app.field(F::matrix_scope_view).selected=="input"&&app.control(scope_view).enabled&&
+            check(app.field(F::matrix_scope_view).selected=="auto"&&app.control(scope_view).enabled&&
                   app.control(scope).label=="Observed IQ trace"&&app.control(waterfall).label=="Detector waterfall",
                   "Matrix did not restore receive streaming after simulated transmission ended");
+            check(app.bitmap(scope,640).caption.find("coherence ")!=std::string::npos,
+                  "Matrix Auto scope did not show decoded tones from the received word");
             app.select(scope_view,"tones");
             observed_tones=app.bitmap(scope,640);
             app.select(scope_view,"input");
@@ -714,6 +788,8 @@ int main() {
         live_capture_timeline();
         long_live_iq_history();
         iq_scope_keeps_its_time_scale();
+        tone_scope_shows_two_display_cycles();
+        automatic_scope_tracks_visible_tones();
         live_is_the_default();
         simulation_through_application();
         std::cout << "Matrix GUI Application checks passed\n";
