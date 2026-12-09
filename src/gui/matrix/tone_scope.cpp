@@ -340,8 +340,10 @@ Color color_at(const Column& column, int y, const Layout& bounds, std::span<cons
     if (column.reference_center == y) return coherent_blue;
     if (y == column.above.measured || y == column.below.measured) return measured_red;
     const auto distance = std::min(column.above.distance_from_ideal(y), column.below.distance_from_ideal(y));
+    // Fade weak excursions toward the background while keeping the same
+    // brightest fill below the measured edge.
     if (distance != std::numeric_limits<int>::max())
-        return blend(background, gradient[distance], .34f + .66f * column.strength);
+        return blend(background, gradient[distance], column.strength * column.strength);
     if (column.reference.covers(y)) return coherent_blue;
     if (column.measured.covers(y)) return unreferenced_gray;
     if (column.envelope.covers(y)) return measured_envelope;

@@ -741,6 +741,7 @@ void tone_scope_displays_the_measured_fixed_if() {
     const auto luminance=[](const std::array<unsigned char,3>& color) {
         return 77u*color[0]+150u*color[1]+29u*color[2];
     };
+    const auto scope_background_luminance=luminance({12,16,22});
     const auto red_ratio=[](const std::array<unsigned char,3>& color) {
         return static_cast<float>(color[0])/std::max(1u,static_cast<unsigned>(color[1]));
     };
@@ -875,7 +876,9 @@ void tone_scope_displays_the_measured_fixed_if() {
           "Matrix scope joined different keyed tones within a shared boundary pixel");
     fill_if(tone,{1,0},{.25f,0},12);
     const auto faded=render(tone);
-    check(has_color(faded,82,upper,upper_end,blue)&&has_warm(faded,82,33,38,false)&&
+    const auto faded_fill=luminance(pixel_at(faded,82,35));
+    check(has_color(faded,82,upper,upper_end,blue)&&
+          faded_fill>scope_background_luminance&&faded_fill<luminance(amber_fill)&&
           has_color(faded,82,38,41,measured_red),
           "Matrix tone scope did not preserve the coherent reference across a measured fade");
     constant_if(tone,std::polar(1.f,.45f));
@@ -951,8 +954,10 @@ void tone_scope_displays_the_measured_fixed_if() {
           received_weak==pixel_at(scrolled_receipt,40,21)&&
           received_middle==pixel_at(scrolled_receipt,120,21),
           "Matrix received-tone brightness changed when zoom hid the strongest tone");
-    check(has_warm(full_receipt,54,30,31,false)&&has_warm(full_receipt,108,31,32,false)&&
-          luminance(pixel_at(full_receipt,54,30))<luminance(pixel_at(full_receipt,108,31)),
+    const auto weak_excursion=luminance(pixel_at(full_receipt,54,30));
+    const auto strong_excursion=luminance(pixel_at(full_receipt,108,31));
+    check(weak_excursion>scope_background_luminance&&strong_excursion>weak_excursion&&
+          3u*(weak_excursion-scope_background_luminance)<strong_excursion-scope_background_luminance,
           "Matrix received-tone strength did not change the brightness of matching inner excursions");
     received_levels[1].if_samples[17]*=20;
     const auto pulse_receipt=paint_received(3*cell_samples,3*cell_samples);

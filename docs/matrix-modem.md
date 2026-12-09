@@ -80,8 +80,9 @@ When the measured trace follows the reference closely, the two read as one
 thin blue line. Where the traces separate, the fill shifts from amber beside
 the reference to red farther away. The measured red outline stays substantially
 brighter than the fill. The fill and tone bracket brighten with the median
-magnitude of the filtered complex samples. Received tones are compared with
-the strongest typical level in the same scored word through the cursor,
+magnitude of the filtered complex samples. Fill contrast above the background
+follows the square of the relative tone amplitude. Received tones are compared
+with the strongest typical level in the same scored word through the cursor,
 including tones outside the zoomed view. Transmit brightness uses the output
 sample scale. Bright red spikes mark brief high-crest samples within the
 observed tone intervals. Each bracket marks an observed flat tone interval.
