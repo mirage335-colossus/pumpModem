@@ -15,6 +15,9 @@ with 160 ms rows. It retains
 of history and 20.48 seconds in the live viewport. Frequency is translated by
 the configured tune offset. Captured rows and scored receiver decisions are
 identified separately.
+The waterfall uses dim blue for lower levels and white for the top of the
+active plane's scale. Thin amber brackets sit outside the detected tone's
+frequency bin so its intensity remains visible.
 
 The Console puts the transmit editors above the received-message browser,
 followed by the I/Q scope and detector waterfall. The waterfall sits beside
@@ -64,11 +67,12 @@ return to receive follow and the previous receive scope view. Select
 before the channel.
 
 Select **Decoded tones** under **Scope view** to inspect a word after the
-receiver accepts it. The trace mixes measured samples from each detected tone
-to a common 12.5 Hz using the fitted timing and carrier. The displayed frequency
-gives two cycles in a standard 160 ms tone. Held tones keep their longer
-duration and the same frequency. The blue reference uses the keyed phase of
-the decoded candidate. When the observations agree, the display applies one
+receiver accepts it. The trace uses the fitted timing and carrier to mix each
+measured tone to twice the waveform profile's nominal frequency spacing.
+This gives two cycles in one reciprocal-spacing interval and four in a tone
+held for two such intervals. The current 6.25 Hz spacing gives a 12.5 Hz
+scope frequency, with two cycles in 160 ms. The blue reference uses the keyed
+phase of the decoded candidate. When the observations agree, the display applies one
 common receive phase correction per word. With insufficient agreement, the
 keyed sine remains visible and the caption flags unverified alignment. A
 receive phase offset can then contribute to the excursions.
@@ -83,10 +87,11 @@ the detail trace shows the newest visible tone. Zooming preserves the sample
 times and phase of both traces.
 On TX, the observer uses the submitted waveform's known tone schedule and
 measures the generated samples in each full flat interval.
-The native observer filters and downsamples the translated samples. Longer
-held tones can use a lower sample density to bound storage. The scope uses
-the physical time of each filtered point. Short impulse markers retain their
-sample offsets separately from the filtered trace.
+The native observer filters and downsamples the mixed waveform, targeting
+about 16 retained points per scope cycle. The per-tone storage bound can
+reduce that density on long holds. Each recorded tone retains its timebase,
+and the scope uses the physical time of each filtered point. Short impulse
+markers retain their sample offsets separately from the filtered trace.
 The number in each bracket is measured coherence as a percentage. It compares
 coherently combined power with the mean power of independent in-tone
 projections to measure phase consistency.

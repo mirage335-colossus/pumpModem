@@ -5,6 +5,7 @@
 #include "../src/gui/matrix/waterfall.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <iostream>
 #include <memory>
@@ -99,33 +100,135 @@ void provisional_message_history() {
           "Matrix history lost observed bits around a gap or reported the incomplete episode as decoded");
 }
 
-void guarded_waterfall_marks_received_tone() {
-    matrix::Profile profile;
-    profile.position_pool = matrix::PositionPool::hf_guarded_128;
-    const auto begin = profile.position_begin();
-    const auto width = static_cast<unsigned>(profile.position_count());
-    constexpr unsigned tone = 32;
-    auto receipt = std::make_shared<matrix::Receipt>();
-    receipt->decision = matrix::Decision::data;
-    receipt->detector.resize(1);
-    receipt->detector.front().position = static_cast<int>(begin + tone);
-    matrix_ui::Waterfall waterfall;
-    waterfall.set_position_range(begin, width);
-    waterfall.push(receipt);
+BitmapImage paint_waterfall(const matrix_ui::Waterfall& waterfall, unsigned width, unsigned height) {
+    BitmapImage image(width,height);
+    waterfall.source().paint(full_bitmap_request(width,height,false,true),
+        [&](unsigned x,unsigned y,PixelBlock block){image.blit(x,y,block);});
+    return image;
+}
 
-    BitmapImage detector(width, 3);
-    const auto paint = [&](BitmapImage& image) {
-        waterfall.source().paint(full_bitmap_request(width, 3, false, true),
-            [&](unsigned x, unsigned y, PixelBlock block) { image.blit(x, y, block); });
+std::array<unsigned char,3> waterfall_pixel(const BitmapImage& image, unsigned x, unsigned y) {
+    const auto offset=3*(y*image.width()+x);
+    const auto& pixels=image.pixels();
+    return {pixels[offset],pixels[offset+1],pixels[offset+2]};
+}
+
+void guarded_waterfall_marks_received_tone() {
+    using namespace matrix;
+    using namespace matrix_ui;
+    Profile profile;
+    profile.position_pool=PositionPool::hf_guarded_128;
+    const auto begin=profile.position_begin();
+    const auto width=static_cast<unsigned>(profile.position_count());
+    constexpr unsigned tone=32,height=6;
+    constexpr std::array<unsigned char,3> amber{216,191,112};
+    auto plain=std::make_shared<Receipt>();
+    plain->decision=Decision::data;
+    plain->detector.resize(1);
+    auto& power=plain->detector.front().power_db;
+    power.fill(-12.f);
+    power[begin+tone]=12.f;
+    power[begin]=18.f;
+    auto marked=std::make_shared<Receipt>(*plain);
+    marked->detector.front().position=static_cast<int>(begin+tone);
+
+    Waterfall unmarked, waterfall;
+    for(auto* view:{&unmarked,&waterfall}) view->set_position_range(begin,width);
+    unmarked.push(plain);
+    waterfall.push(marked);
+    const auto reference=paint_waterfall(unmarked,width,height);
+    const auto bracket=paint_waterfall(waterfall,width,height);
+    unsigned legs=0;
+    for(unsigned y=0;y<height;++y) {
+        for(unsigned x=0;x<width;++x) {
+            const auto pixel=waterfall_pixel(bracket,x,y);
+            if(pixel==waterfall_pixel(reference,x,y))continue;
+            check((x==tone-1||x==tone+1)&&pixel==amber,
+                  "Matrix waterfall marker filled a tone or painted beyond its adjacent pixels");
+            ++legs;
+        }
+    }
+    check(legs==6,"Matrix waterfall did not draw two short amber legs around the detected tone");
+
+    waterfall.select_row(0);
+    const auto selected=paint_waterfall(waterfall,width,height);
+    for(unsigned y=0;y<height;++y)
+        check(waterfall_pixel(selected,tone,y)==waterfall_pixel(reference,tone,y),
+              "Selecting a historical Matrix tone hid its amplitude");
+
+    auto skipped=std::make_shared<Receipt>(*marked);
+    ++skipped->detector.front().position;
+    Waterfall narrow;
+    narrow.set_position_range(begin,width);
+    narrow.push(skipped);
+    check(paint_waterfall(narrow,width/2,height).pixels()==paint_waterfall(unmarked,width/2,height).pixels(),
+          "Matrix waterfall marked a neighboring bin when the tone was not sampled");
+
+    auto edge_tone=std::make_shared<Receipt>(*marked);
+    edge_tone->detector.front().position=static_cast<int>(begin);
+    Waterfall edge;
+    edge.set_position_range(begin,width);
+    edge.push(edge_tone);
+    edge.select_row(0);
+    const auto at_edge=paint_waterfall(edge,width,height);
+    unsigned edge_leg=0;
+    for(unsigned y=0;y<height;++y) {
+        check(waterfall_pixel(at_edge,0,y)==std::array<unsigned char,3>{255,255,255},
+              "Matrix waterfall hid a tone at the edge of its frequency grid");
+        edge_leg+=waterfall_pixel(at_edge,1,y)==amber;
+    }
+    check(edge_leg==3,"Matrix waterfall did not preserve the visible bracket leg at the band edge");
+}
+
+void waterfall_palette_preserves_fixed_power_scales() {
+    using namespace matrix;
+    using namespace matrix_ui;
+    constexpr unsigned width=grid_positions, sample_bin=21, height=128;
+    const auto luminance=[](const auto& rgb) {return 77*rgb[0]+150*rgb[1]+29*rgb[2];};
+    const auto check_ramp=[&](const BitmapImage& image,unsigned y) {
+        const auto weak=waterfall_pixel(image,sample_bin,y);
+        const auto middle=waterfall_pixel(image,sample_bin+1,y);
+        const auto strong=waterfall_pixel(image,sample_bin+2,y);
+        const auto saturated=waterfall_pixel(image,sample_bin+3,y);
+        check(weak[2]>weak[0]&&luminance(weak)<luminance(middle)&&luminance(middle)<luminance(strong)&&
+              strong==saturated&&strong==std::array<unsigned char,3>{255,255,255},
+              "Matrix waterfall intensity did not progress from dim blue to saturated white");
     };
-    paint(detector);
-    waterfall.set_view(matrix_ui::WaterfallView::fft_power);
-    BitmapImage power(width, 3);
-    paint(power);
-    const auto marker = 3 * tone;
-    check(!std::equal(detector.pixels().begin() + marker, detector.pixels().begin() + marker + 3,
-                      power.pixels().begin() + marker),
-          "Matrix waterfall lost the received tone marker in the guarded frequency pool");
+
+    auto receipt=std::make_shared<Receipt>();
+    receipt->decision=Decision::data;
+    receipt->detector.resize(1);
+    auto& power=receipt->detector.front().power_db;
+    power.fill(-12.f);
+    power[sample_bin+1]=3.f;
+    power[sample_bin+2]=18.f;
+    power[sample_bin+3]=24.f;
+    Waterfall replay;
+    replay.push(receipt);
+    check_ramp(paint_waterfall(replay,width,height),height-1);
+
+    CaptureRow capture;
+    capture.power_db.fill(-100.f);
+    capture.power_db[sample_bin+1]=-60.f;
+    capture.power_db[sample_bin+2]=-20.f;
+    capture.power_db[sample_bin+3]=-14.f;
+    Waterfall capture_view;
+    capture_view.set_view(WaterfallView::fft_power);
+    capture_view.push_live(capture);
+    const auto fft=paint_waterfall(capture_view,width,height);
+    check_ramp(fft,height-1);
+    auto scored=std::make_shared<Receipt>(*receipt);
+    scored->detector.front().position=sample_bin+2;
+    capture_view.push(scored);
+    const auto with_marker=paint_waterfall(capture_view,width,height);
+    check(with_marker.pixels()!=fft.pixels()&&
+          waterfall_pixel(fft,sample_bin+2,height-1)==waterfall_pixel(with_marker,sample_bin+2,height-1),
+          "Matrix live scoring covered the captured FFT peak with its tone marker");
+    capture_view.set_zoom(capture_view.maximum_zoom());
+    capture_view.select_row(0);
+    const auto zoomed=paint_waterfall(capture_view,width,height);
+    check(waterfall_pixel(fft,sample_bin+2,height-1)==waterfall_pixel(zoomed,sample_bin+2,height-1),
+          "Matrix zoom or selection hid the saturated received tone");
 }
 
 void messages_and_waterfall_share_event_coordinates() {
@@ -588,18 +691,20 @@ void tone_scope_displays_the_measured_fixed_if() {
     tone.position=176;
     tone.coherence=1;
     tone.expected_phase=0;
-    const auto fill_if=[](ScopeTone& measured,Sample amplitude,Sample tail,std::size_t change) {
-        measured.if_sample_stride=16;
+    const auto fill_if=[](ScopeTone& measured,Sample amplitude,Sample tail,std::size_t change,
+                          std::uint32_t stride=16) {
+        measured.if_sample_stride=stride;
         const auto duration=measured.end_sample-measured.first_sample;
         measured.if_samples.resize((duration+measured.if_sample_stride-1)/measured.if_sample_stride);
         for(std::size_t i=0;i<measured.if_samples.size();++i) {
-            const auto offset=measured.first_sample%scope_if_period_samples+measured.if_sample_offset(i);
-            const auto angle=2*std::numbers::pi*offset/scope_if_period_samples;
+            const auto cycles=measured.if_timebase.cycles_at(measured.first_sample)+
+                measured.if_sample_offset(i)/measured.if_timebase.period_samples();
+            const auto angle=2*std::numbers::pi*cycles;
             measured.if_samples[i]=(i<change?amplitude:tail)*Sample(std::polar(1.,angle));
         }
     };
-    const auto constant_if=[&](ScopeTone& measured,Sample amplitude) {
-        fill_if(measured,amplitude,amplitude,0);
+    const auto constant_if=[&](ScopeTone& measured,Sample amplitude,std::uint32_t stride=16) {
+        fill_if(measured,amplitude,amplitude,0,stride);
     };
     constant_if(tone,{1,0});
     constexpr unsigned width=160,height=60;
@@ -702,6 +807,52 @@ void tone_scope_displays_the_measured_fixed_if() {
     check(has_color(held_inset,110,2,6,blue)&&has_color(held_inset,121,15,19,blue)&&
           has_color(held_inset,133,2,6,blue)&&!has_color(held_inset,133,24,height,blue),
           "Matrix held-tone detail did not show two resolved physical IF periods");
+    const auto count_troughs=[&](const BitmapImage& image) {
+        unsigned troughs=0;
+        bool inside=false;
+        for(unsigned x=0;x<width;++x) {
+            const bool near_trough=has_color(image,x,lower,lower_end,blue);
+            if(near_trough&&!inside)++troughs;
+            inside=near_trough;
+        }
+        return troughs;
+    };
+    auto retimed=tone;
+    constexpr std::uint32_t spacing_samples=255;
+    retimed.if_timebase=ScopeTimebase{spacing_samples};
+    // Use an exact capture-clock phase even where double precision cannot
+    // distinguish consecutive absolute sample indices.
+    retimed.first_sample=(std::numeric_limits<std::uint64_t>::max()/spacing_samples-2)*spacing_samples;
+    for(const auto intervals:{1u,2u}) {
+        const auto duration=intervals*spacing_samples;
+        retimed.end_sample=retimed.first_sample+duration;
+        constant_if(retimed,{1,0},8);
+        check(count_troughs(paint({retimed},retimed.end_sample,duration))==2*intervals,
+              "Matrix scope did not follow alternate recorded spacing and held duration on the capture clock");
+    }
+    const auto retimed_inset=paint({retimed},retimed.end_sample,32*cell_samples);
+    check(has_color(retimed_inset,110,2,6,blue)&&has_color(retimed_inset,121,15,19,blue)&&
+          has_color(retimed_inset,133,2,6,blue)&&!has_color(retimed_inset,133,24,height,blue),
+          "Matrix detail inset did not show two cycles at the recorded scope frequency");
+
+    // At the same screen resolution the shorter IF period needs an
+    // envelope, while the adjoining longer period remains resolvable.
+    retimed.first_sample=0;
+    retimed.end_sample=spacing_samples;
+    constant_if(retimed,{1,0},8);
+    auto slow=tone;
+    slow.if_timebase=ScopeTimebase{1024};
+    slow.first_sample=retimed.end_sample;
+    slow.end_sample=slow.first_sample+1024;
+    constant_if(slow,{1,0},32);
+    const auto mixed=paint({retimed,slow},slow.end_sample,4096);
+    for(unsigned x=111;x<119;++x)
+        check(!has_color(mixed,x,24,height,blue),
+              "Matrix used a neighboring tone's longer IF period to resolve a dense trace");
+    bool slow_resolved=false;
+    for(unsigned x=122;x<width;++x)
+        slow_resolved|=has_color(mixed,x,24,height,blue);
+    check(slow_resolved,"Matrix hid a resolvable tone with a longer recorded IF period");
     auto next=tone;
     next.first_sample=cell_samples;
     next.end_sample=2*cell_samples;
@@ -806,6 +957,7 @@ void automatic_scope_tracks_visible_tones() {
     tone.position=176;
     tone.coherence=1;
     tone.expected_phase=0;
+    tone.if_timebase.spacing_samples=320;
     tone.iq.fill(Sample{.5f,.25f});
     waterfall.push(std::move(receipt));
     check(waterfall.tone_caption(true).starts_with("Captured IQ"),"Auto scope used a tone past the selected time");
@@ -815,8 +967,9 @@ void automatic_scope_tracks_visible_tones() {
     const auto caption=waterfall.tone_caption(true);
     check(caption.starts_with("Tone 1 · coherence 100%")&&
           caption.find("Phase alignment unverified")!=std::string::npos&&
-          caption.find("Blue reference")!=std::string::npos,
-          "Auto scope did not identify the unverified keyed reference for a measured tone in view");
+          caption.find("Blue reference")!=std::string::npos&&
+          caption.find("20.0 Hz downmix")!=std::string::npos,
+          "Auto scope did not use the timing and keyed reference of the measured tone in view");
 
     later.first_sample=2*cell_samples+waterfall.scope_window_samples();
     later.gap_before=true;
@@ -1263,6 +1416,7 @@ int main() {
     try {
         provisional_message_history();
         guarded_waterfall_marks_received_tone();
+        waterfall_palette_preserves_fixed_power_scales();
         messages_and_waterfall_share_event_coordinates();
         message_seek_inside_live_capture_row();
         live_capture_timeline();

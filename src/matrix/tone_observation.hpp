@@ -50,14 +50,16 @@ inline std::complex<double> project_scope_tone(ScopeTone& tone, std::span<const 
     // Translate the observed tone to a common IF on the capture clock.
     // A triangular antialias filter (two cascaded stride-length boxcars)
     // reduces out-of-band energy before decimation.
-    constexpr std::size_t nominal_trace_stride = 16, maximum_trace_points = 512;
+    constexpr std::size_t samples_per_cycle = 16, maximum_trace_points = 512;
+    const auto nominal_trace_stride = std::max<std::size_t>(1,
+        static_cast<std::size_t>(tone.if_timebase.period_samples() / samples_per_cycle));
     const auto trace_stride = std::max(nominal_trace_stride, 1 + (data.size() - 1) / maximum_trace_points);
     const auto first_trace_center = std::min(trace_stride / 2, data.size() - 1);
     tone.if_sample_stride = static_cast<std::uint32_t>(trace_stride);
     tone.if_samples.resize(1 + (data.size() - 1 - first_trace_center) / trace_stride);
-    constexpr double if_phase_step = tau / scope_if_period_samples;
+    const auto if_phase_step = tau / tone.if_timebase.period_samples();
     const auto if_step = std::polar(1., if_phase_step);
-    const auto start_phase = if_phase_step * static_cast<double>(tone.first_sample % scope_if_period_samples);
+    const auto start_phase = tau * tone.if_timebase.cycles_at(tone.first_sample);
     auto if_rotation = std::polar(1., start_phase);
     std::complex<double> current_if_sum{}, next_if_sum{};
     double current_if_weight = 0, next_if_weight = 0;
@@ -237,7 +239,8 @@ private:
         const auto payload = static_cast<std::uint16_t>((payloads_[word] & 0x03ffU) ^ schedule_.word_mask);
         const auto& planned = schedule_.tones[slot];
         ScopeTone tone{.first_sample = first, .end_sample = first + samples_.size(),
-            .slot = static_cast<unsigned>(slot), .position = planned.position[payload]};
+            .slot = static_cast<unsigned>(slot), .position = planned.position[payload],
+            .if_timebase = ScopeTimebase::from_profile(profile_)};
         project_scope_tone(tone, samples_);
         tone.expected_phase = keyed_phase_radians(planned.phase_quarters);
         tone.phase_correction = phase_correction_;

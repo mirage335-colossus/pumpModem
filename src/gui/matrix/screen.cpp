@@ -134,10 +134,10 @@ const std::vector<Control>& screen() {
                     "Captured I/Q or narrowband tone measurements. Ctrl+wheel zooms in or out. Live follow and normal zoom resume after three seconds.");
             value.hide_label=true;value.wide_bitmap=true;return value;}(),
         [] {auto value=matrix_page(Kind::choice,Field::matrix_scope_view,Command::none,Page::console,3,
-                    "Scope view","Auto shows decoded tones within the current receive window and captured I/Q while waiting for tones. The tone scope mixes observed samples to 12.5 Hz and opens automatically during transmission.");
+                    "Scope view","Auto shows decoded tones within the receive window and captured I/Q while waiting for tones. The tone scope mixes observed samples to twice the profile's tone spacing and opens automatically during transmission.");
             value.slot=Slot::matrix_scope_view;value.font_size=12;return value;}(),
         console_plot(Bitmap::matrix_waterfall,Slot::matrix_waterfall,"Detector waterfall",
-                     "Received FFT or detector evidence. The display does not narrow receiver hypotheses."),
+                     "Blue-to-white intensity for received FFT or detector evidence. Amber brackets mark tones beside their power bins."),
         [] {auto value=matrix_page(Kind::scrollbar,Field::matrix_history_scroll,Command::none,Page::console,3,
                     "Waterfall history","Click the down arrow to follow now. Scrolling to the bottom or leaving the scrollbar idle for three seconds also resumes follow.");
             value.slot=Slot::matrix_history_scroll;value.purpose=ControlPurpose::presentation;

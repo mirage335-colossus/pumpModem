@@ -61,6 +61,7 @@ public:
     Cursor cursor() const;
     bool seek_data(std::uint64_t sample, std::uint64_t ordinal);
     std::uint64_t selected_capture_end() const;
+    datapump::matrix::ScopeTimebase scope_timebase() const;
     std::size_t scope_window_samples() const;
     void select_row(std::size_t newest_index);
     std::string inspector_text() const;

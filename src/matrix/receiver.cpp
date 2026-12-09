@@ -663,6 +663,7 @@ struct Receiver::Impl {
         const auto& schedule = schedules[peak.schedule];
         const auto clock_scale = 1. + peak.affine.clock_ppm * 1.e-6;
         const auto available_end = std::min(receipt.scored_through, origin + input.size());
+        const auto timebase = ScopeTimebase::from_profile(profile);
         receipt.scope_carrier_hz = peak.frequency;
         receipt.scope_tones.resize(schedule.tones.size());
         std::vector<std::complex<double>> projected(schedule.tones.size());
@@ -682,6 +683,7 @@ struct Receiver::Impl {
             tone.slot = static_cast<unsigned>(slot);
             tone.position = scheduled.position[peak.word];
             tone.expected_phase = detail::keyed_phase_radians(scheduled.phase_quarters);
+            tone.if_timebase = timebase;
             const auto data = aperture(tone.first_sample, tone.end_sample - tone.first_sample);
             projected[slot] = detail::project_scope_tone(tone, data, {.samples_after_onset = offset - onset,
                 .samples_since_word = static_cast<double>(offset), .clock_scale = clock_scale,

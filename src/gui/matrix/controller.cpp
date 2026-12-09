@@ -359,9 +359,10 @@ struct Controller::Impl {
             if(std::isfinite(tone.coherence))text<<std::fixed<<std::setprecision(0)<<tone.coherence*100<<'%';
             else text<<"unavailable";
         } else text<<"Waiting for a full output tone in view";
+        const auto timebase=tones.empty()?transmit_waterfall.scope_timebase():tones.back()->if_timebase;
         text<<" · ending at sample "<<end<<" · "<<std::fixed<<std::setprecision(2)
             <<transmit_waterfall.scope_window_samples()/static_cast<double>(datapump::matrix::sample_rate)
-            <<" s window · "<<std::setprecision(1)<<datapump::matrix::scope_if_hz<<" Hz downmix";
+            <<" s window · "<<std::setprecision(1)<<timebase.frequency_hz()<<" Hz downmix";
         if(!tones.empty())text<<" · Blue reference · red measured · impulse spikes";
         return text.str();
     }

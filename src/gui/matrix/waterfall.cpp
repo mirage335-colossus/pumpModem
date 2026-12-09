@@ -1,9 +1,8 @@
 #include "waterfall.hpp"
 #include "tone_scope.hpp"
 
-#include "../theme.hpp"
-
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <iomanip>
@@ -22,14 +21,72 @@ struct Color {
     unsigned char red, green, blue;
 };
 
+constexpr Color waterfall_background{12, 16, 22};
+constexpr Color waterfall_grid{31, 39, 48};
+constexpr Color waterfall_cursor{175, 150, 85};
+constexpr Color admitted_tone{216, 191, 112};
+constexpr Color rejected_tone{123, 111, 87};
+
+constexpr auto waterfall_palette = [] {
+    constexpr std::array<Color, 5> stops{{
+        {8, 17, 36}, {21, 48, 104}, {53, 99, 179}, {113, 165, 231}, {255, 255, 255}
+    }};
+    constexpr std::size_t last = 255;
+    std::array<Color, last + 1> colors{};
+    for (std::size_t i = 0; i < colors.size(); ++i) {
+        const auto scaled = i * (stops.size() - 1);
+        const auto segment = std::min(scaled / last, stops.size() - 2);
+        const auto offset = scaled - segment * last;
+        const auto channel = [offset](unsigned low, unsigned high) {
+            return static_cast<unsigned char>((low * (last - offset) + high * offset) / last);
+        };
+        const auto low = stops[segment], high = stops[segment + 1];
+        colors[i] = {channel(low.red, high.red), channel(low.green, high.green),
+                     channel(low.blue, high.blue)};
+    }
+    return colors;
+}();
+
 Color level_color(double level) {
-    const auto t = std::clamp(level, 0., 1.);
-    // A subdued blue-grey palette keeps faint noise and strong tones readable.
-    return {
-        static_cast<unsigned char>(18 + 77 * t),
-        static_cast<unsigned char>(25 + 105 * t),
-        static_cast<unsigned char>(35 + 150 * t)
-    };
+    const auto t = level > 0. ? std::min(level, 1.) : 0.;
+    return waterfall_palette[static_cast<std::size_t>(t * (waterfall_palette.size() - 1))];
+}
+
+Color empty_waterfall_color(std::size_t column) {
+    return column % 64 == 0 ? waterfall_grid : waterfall_background;
+}
+
+// The raster samples bins with floor(pixel * bins / pixels). Its exact
+// inverse edges use ceiling, so compressed or off-screen bins stay unmarked.
+unsigned bin_edge(std::size_t bin, std::size_t bins, unsigned pixels) {
+    return static_cast<unsigned>((std::uint64_t{bin} * pixels + bins - 1) / bins);
+}
+
+struct ToneFootprint {
+    unsigned first = 0, end = 0;
+
+    bool contains(unsigned x) const { return x >= first && x < end; }
+    bool beside(unsigned x) const { return first < end && (x + 1 == first || x == end); }
+};
+
+ToneFootprint tone_footprint(int position, std::size_t begin, std::size_t count, unsigned width) {
+    if (position < static_cast<int>(begin) || position >= static_cast<int>(begin + count))
+        return {};
+    const auto bin = static_cast<std::size_t>(position) - begin;
+    return {bin_edge(bin, count, width), bin_edge(bin + 1, count, width)};
+}
+
+bool on_tone_bracket(unsigned y, std::size_t row, std::size_t rows, unsigned height) {
+    const auto first = bin_edge(row, rows, height);
+    const auto end = bin_edge(row + 1, rows, height);
+    const auto length = std::min(3U, end - first);
+    const auto top = first + (end - first - length) / 2;
+    return y >= top && y < top + length;
+}
+
+bool on_waterfall_cursor(unsigned x, unsigned width, ToneFootprint tone) {
+    const auto length = std::min(3U, width / 12);
+    return (x < length || x >= width - length) && !tone.contains(x) && !tone.beside(x);
 }
 
 float row_value(const matrix::DetectorRow& row, WaterfallView view, unsigned position) {
@@ -435,9 +492,8 @@ void Waterfall::set_zoom(unsigned level) {
 }
 
 unsigned Waterfall::maximum_zoom() const {
-    // One 80 ms scope period remains visible even when the held tone lasts
-    // several seconds.
-    constexpr std::size_t minimum_window=matrix::cell_samples/2;
+    // Keep at least one period of the profile's decoded-tone scope visible.
+    const auto minimum_window=static_cast<std::size_t>(std::ceil(scope_timebase().period_samples()));
     const auto intervals = std::max<std::size_t>(1,normal_scope_window_samples()/minimum_window);
     return static_cast<unsigned>(std::bit_width(intervals)-1);
 }
@@ -861,6 +917,10 @@ std::uint64_t Waterfall::selected_capture_end() const {
     return cursor().end;
 }
 
+matrix::ScopeTimebase Waterfall::scope_timebase() const {
+    return matrix::ScopeTimebase::from_profile(profile_.value_or(matrix::Profile{}));
+}
+
 std::size_t Waterfall::normal_scope_window_samples() const {
     const auto word=profile_.value_or(matrix::Profile{}).block_samples();
     return word+word/5;
@@ -972,7 +1032,7 @@ std::string Waterfall::tone_caption(bool fallback_to_iq) const {
         const auto& receipt=**row;
         const auto elapsed=(tone.first_sample-receipt.first_sample+(tone.end_sample-tone.first_sample)/2.)/
             matrix::sample_rate;
-        const auto tone_offset=(matrix::first_bin+tone.position)*matrix::spacing_hz;
+        const auto tone_offset=(matrix::first_bin+tone.position)*tone.if_timebase.frequency_hz()/2.;
         const auto fitted_audio=matrix::grid_center_hz+receipt.nominal_shift_hz+
             (tone_offset+receipt.scope_carrier_hz)*(1.+receipt.clock_ppm*1.e-6)+
             receipt.drift_hz_per_second*elapsed;
@@ -980,7 +1040,7 @@ std::string Waterfall::tone_caption(bool fallback_to_iq) const {
         return "Tone "+std::to_string(tone.slot+1)+" · coherence "+coherence+" · "+
             (unverified_alignment?"Phase alignment unverified · ":"")+
             number(fitted_audio,2)+" Hz · "+number(timeline.end/static_cast<double>(matrix::sample_rate),2)+
-            " s end · "+span+" · "+number(matrix::scope_if_hz,1)+" Hz downmix · "+
+            " s end · "+span+" · "+number(tone.if_timebase.frequency_hz(),1)+" Hz downmix · "+
             (std::isfinite(tone.expected_phase)?"Blue reference · red measured":
                 "Gray measured trace · reference unavailable")+" · impulse spikes";
     }
@@ -1009,7 +1069,6 @@ BitmapSource Waterfall::search_observation_source(unsigned requested_width,unsig
         const auto height=std::min(request.damage.height,request.height-request.damage.y);
         const auto format=request.monochrome?PixelFormat::mono1:
             color_enabled&&request.supports_rgb24?PixelFormat::rgb24:PixelFormat::gray8;
-        const Color background{12,16,22},grid{31,39,48},below_cutoff{123,111,87};
         constexpr unsigned bayer[4][4]={{0,8,2,10},{12,4,14,6},{3,11,1,9},{15,7,13,5}};
         const auto rows=std::span<const matrix::DetectorRow>(receipt->detector);
         std::vector<unsigned char> output(pixel_row_bytes(width,format));
@@ -1018,15 +1077,16 @@ BitmapSource Waterfall::search_observation_source(unsigned requested_width,unsig
             const auto row_index=std::min(rows.size()-1,static_cast<std::size_t>(
                 static_cast<std::uint64_t>(y)*rows.size()/request.height));
             const auto& row=rows[row_index];
+            const auto tone=tone_footprint(row.position,position_begin,position_count,request.width);
+            const bool bracket=on_tone_bracket(y,row_index,rows.size(),request.height);
             for(unsigned local_x=0;local_x<width;++local_x) {
                 const auto x=request.damage.x+local_x;
                 const auto position=position_begin+std::min(position_count-1,static_cast<std::size_t>(
                     static_cast<std::uint64_t>(x)*position_count/request.width));
                 Color color=std::isfinite(row.power_db[position])?
-                    level_color(normalized_value(row.power_db[position],WaterfallView::detector)):background;
-                if((position-position_begin)%64==0)color=grid;
-                if(row.position>=0&&row.position<static_cast<int>(row_columns)&&
-                   std::abs(static_cast<int>(position)-row.position)<=1&&((x+y)&1U)==0)color=below_cutoff;
+                    level_color(normalized_value(row.power_db[position],WaterfallView::detector)):
+                    empty_waterfall_color(position-position_begin);
+                if(bracket&&tone.beside(x)&&((x+y)&1U)==0)color=rejected_tone;
                 if(format==PixelFormat::rgb24) {
                     output[3*local_x]=color.red;output[3*local_x+1]=color.green;output[3*local_x+2]=color.blue;
                 } else if(format==PixelFormat::gray8) {
@@ -1043,7 +1103,6 @@ BitmapSource Waterfall::search_observation_source(unsigned requested_width,unsig
 
 BitmapSource Waterfall::source(unsigned frequency_width) const {
     const auto viewport_rows=history_viewport_rows();
-    const bool zoomed=zoom_!=0;
     if (!live_rows_.empty()) {
         auto live = live_rows_;
         if(live_seek_) {
@@ -1056,7 +1115,7 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
         const auto follow = follow_;
         const auto view = view_;
         const auto track = track_;
-        return BitmapSource([live, begin, count, selected_age, follow, view, track, viewport_rows, zoomed]
+        return BitmapSource([live, begin, count, selected_age, follow, view, track, viewport_rows]
             (const BitmapRequest& request,const BitmapSink& sink,bool color_enabled) {
             if(!request.width||!request.height||!request.damage.width||!request.damage.height)return;
             if(request.width>maximum_dimension||request.height>maximum_dimension)
@@ -1066,7 +1125,6 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
             const auto height=std::min(request.damage.height,request.height-request.damage.y);
             const auto format=request.monochrome?PixelFormat::mono1:
                 color_enabled&&request.supports_rgb24?PixelFormat::rgb24:PixelFormat::gray8;
-            const Color bg{12,16,22},grid{31,39,48},selection{175,150,85},scored{217,190,111};
             const Color gap{95,75,52};
             constexpr unsigned bayer[4][4]={{0,8,2,10},{12,4,14,6},{3,11,1,9},{15,7,13,5}};
             std::vector<unsigned char> output(pixel_row_bytes(width,format));
@@ -1089,10 +1147,15 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
                 const bool explicit_marker=track!=WaterfallTrack::automatic&&receipt&&scored_row&&scored_row->position>=0;
                 const auto branch_score=branch?branch->score:(receipt?receipt->score:0.f);
                 const auto branch_cutoff=branch?branch->cutoff:(receipt?receipt->cutoff:0.f);
+                const auto tone=tone_footprint(scored_row?scored_row->position:-1,begin,count,request.width);
+                const bool bracket=(automatic_admitted||explicit_marker)&&
+                    on_tone_bracket(y,visual,viewport_rows,request.height);
+                const bool rejected=explicit_marker&&branch_score<=branch_cutoff;
+                const bool cursor=row&&!follow&&age==selected_age&&y+1==request.height;
                 for(unsigned lx=0;lx<width;++lx) {
                     const auto x=request.damage.x+lx;
                     const auto pos=begin+std::min(count-1,static_cast<std::size_t>(std::uint64_t(x)*count/request.width));
-                    Color c=bg;
+                    Color c=empty_waterfall_color(pos-begin);
                     if(view==WaterfallView::fft_power) {
                         if(row)c=level_color(normalized_live_power(row->capture->power_db[pos]));
                     } else if(scored_row) {
@@ -1100,18 +1163,13 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
                     } else if(view==WaterfallView::detector&&row&&!row->receipt) {
                         c=level_color(normalized_live_power(row->capture->power_db[pos]));
                     }
-                    if((pos-begin)%64==0)c=grid;
-                    const bool marker=automatic_admitted||explicit_marker;
-                    if(marker&&scored_row&&scored_row->position>=static_cast<int>(pos)-1&&
-                       scored_row->position<=static_cast<int>(pos)+1&&((x+y)&1U)==0) {
-                        const bool rejected=explicit_marker&&branch_score<=branch_cutoff;
-                        c=rejected?Color{123,111,87}:scored;
-                    }
                     if(row&&row->capture->gap_before) {
-                        if(x-request.damage.x<2)c=gap;
+                        if(x<2)c=gap;
                         else c=Color{static_cast<unsigned char>(c.red/2),static_cast<unsigned char>(c.green/2),static_cast<unsigned char>(c.blue/2)};
                     }
-                    if(!follow&&age==selected_age&&(!zoomed||y+1==request.height))c=selection;
+                    if(cursor&&on_waterfall_cursor(x,request.width,tone))c=waterfall_cursor;
+                    if(bracket&&tone.beside(x)&&(!rejected||((x+y)&1U)==0))
+                        c=rejected?rejected_tone:admitted_tone;
                     if(format==PixelFormat::rgb24){output[3*lx]=c.red;output[3*lx+1]=c.green;output[3*lx+2]=c.blue;}
                     else if(format==PixelFormat::gray8)output[lx]=static_cast<unsigned char>((77U*c.red+150U*c.green+29U*c.blue)/256U);
                     else {const unsigned lum=(77U*c.red+150U*c.green+29U*c.blue)/256U;if(lum>=bayer[y%4][x%4]*16+8)output[lx/8]|=static_cast<unsigned char>(0x80U>>(lx%8));}
@@ -1127,7 +1185,7 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
     const auto follow = follow_;
     const auto position_begin=position_begin_;
     const auto position_count=position_count_;
-    return BitmapSource([rows, view, track, selected, follow, position_begin, position_count, viewport_rows, zoomed]
+    return BitmapSource([rows, view, track, selected, follow, position_begin, position_count, viewport_rows]
         (const BitmapRequest& request, const BitmapSink& sink, bool color_enabled) {
         if (!request.width || !request.height || !request.damage.width || !request.damage.height) return;
         if (request.width > maximum_dimension || request.height > maximum_dimension)
@@ -1140,10 +1198,6 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
         const auto columns = position_count;
         std::vector<unsigned char> output(pixel_row_bytes(width, format));
         constexpr unsigned bayer[4][4] = {{0,8,2,10},{12,4,14,6},{3,11,1,9},{15,7,13,5}};
-        const Color background{12, 16, 22};
-        const Color grid{31, 39, 48};
-        const Color selection{175, 150, 85};
-
         for (unsigned y = request.damage.y; y < request.damage.y + height; ++y) {
             std::fill(output.begin(), output.end(), 0);
             const auto visual_row = static_cast<std::size_t>(
@@ -1159,38 +1213,24 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
                 const auto branch_rows = rows_for_track(*receipt, track);
                 if (reference->index < branch_rows.size()) data = &branch_rows[reference->index];
             }
-            const auto row_top = static_cast<unsigned>(
-                static_cast<std::uint64_t>(visual_row) * request.height / viewport_rows);
-            const auto row_bottom = static_cast<unsigned>(
-                static_cast<std::uint64_t>(visual_row + 1) * request.height / viewport_rows);
+            const auto tone=tone_footprint(data?data->position:-1,position_begin,columns,request.width);
+            const bool automatic_admitted=track==WaterfallTrack::automatic&&receipt&&receipt_is_data(*receipt);
+            const bool explicit_marker=track!=WaterfallTrack::automatic&&data&&data->position>=0;
+            const bool bracket=view==WaterfallView::detector&&(automatic_admitted||explicit_marker)&&
+                on_tone_bracket(y,visual_row,viewport_rows,request.height);
+            const bool rejected=explicit_marker&&
+                (branch?branch->score<=branch->cutoff:receipt&&receipt->score<=receipt->cutoff);
+            const bool cursor=reference&&!follow&&age==selected&&y+1==request.height;
             for (unsigned local_x = 0; local_x < width; ++local_x) {
                 const auto x = request.damage.x + local_x;
                 const auto position = position_begin+std::min(columns - 1,
                     static_cast<std::size_t>(static_cast<std::uint64_t>(x) * columns / request.width));
-                Color color = background;
+                Color color = empty_waterfall_color(position-position_begin);
                 if (data) color = level_color(normalized_value(row_value(*data, view,
                     static_cast<unsigned>(position)), view));
-                if ((position-position_begin) % 64 == 0) color = grid;
-                if (reference && age == selected && !follow && (!zoomed||y+1==request.height)) color = selection;
-                const bool automatic_outline = view == WaterfallView::detector &&
-                    track == WaterfallTrack::automatic &&
-                    receipt && receipt_is_data(*receipt);
-                const bool explicit_outline = view == WaterfallView::detector &&
-                    track != WaterfallTrack::automatic &&
-                    data && data->position >= 0;
-                if (data && data->position >= static_cast<int>(position_begin) &&
-                    data->position < static_cast<int>(position_begin + columns) &&
-                    (automatic_outline || explicit_outline)) {
-                    const auto difference = std::abs(static_cast<int>(position) - data->position);
-                    const auto y_in_row = y - row_top;
-                    const auto row_height = std::max(1U, row_bottom - row_top);
-                    const bool edge = difference == 1 || y_in_row == 0 || y_in_row + 1 == row_height;
-                    const bool dotted = track != WaterfallTrack::automatic &&
-                        (branch ? branch->score <= branch->cutoff :
-                         receipt && receipt->score <= receipt->cutoff);
-                    if (difference <= 1 && edge && (!dotted || ((x + y) % 2 == 0)))
-                        color = dotted ? Color{123, 111, 87} : Color{216, 191, 112};
-                }
+                if(cursor&&on_waterfall_cursor(x,request.width,tone))color=waterfall_cursor;
+                if(bracket&&tone.beside(x)&&(!rejected||((x+y)&1U)==0))
+                    color=rejected?rejected_tone:admitted_tone;
                 if (format == PixelFormat::rgb24) {
                     output[3 * local_x] = color.red;
                     output[3 * local_x + 1] = color.green;
@@ -1236,7 +1276,6 @@ BitmapSource Waterfall::transmit_preview_source(unsigned requested_width) const 
         const auto height=std::min(request.damage.height,request.height-request.damage.y);
         const auto format=request.monochrome?PixelFormat::mono1:
             color_enabled&&request.supports_rgb24?PixelFormat::rgb24:PixelFormat::gray8;
-        const Color background{12,16,22},grid{31,39,48};
         constexpr unsigned bayer[4][4]={{0,8,2,10},{12,4,14,6},{3,11,1,9},{15,7,13,5}};
         std::vector<unsigned char> output(pixel_row_bytes(width,format));
         for(unsigned y=request.damage.y;y<request.damage.y+height;++y) {
@@ -1249,8 +1288,8 @@ BitmapSource Waterfall::transmit_preview_source(unsigned requested_width) const 
                     static_cast<std::uint64_t>(x)*matrix::preview_columns/request.width);
                 const auto value=row.power_db[column];
                 const auto delta=value-preview->noise_reference_db;
-                Color color=std::isfinite(value)?level_color(std::clamp((delta+18.)/36.,0.,1.)):background;
-                if(column%64==0)color=grid;
+                Color color=std::isfinite(value)?level_color(std::clamp((delta+18.)/36.,0.,1.)):
+                    empty_waterfall_color(column);
                 if(format==PixelFormat::rgb24) {
                     output[3*local_x]=color.red;output[3*local_x+1]=color.green;output[3*local_x+2]=color.blue;
                 } else if(format==PixelFormat::gray8) {

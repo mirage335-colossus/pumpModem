@@ -25,6 +25,8 @@ native Live receiver, which starts automatically when its audio device is
 available and resumes after transmission. Console shows captured I/Q and FFT
 rows before scoring, the detector waterfall beside its decision and phase
 plot, a received-message browser, and adjacent text and transmit-bit drafts.
+Waterfall intensity rises from dim blue to white. Thin amber brackets sit
+beside detected tones, leaving the tone pixels visible.
 The draft editors sit above the received browser, which sits above the
 I/Q scope and waterfall. The draft selected for transmission has a trailing
 arrow. The browser's top-right actions delete
@@ -40,8 +42,9 @@ scale. The compact scope selector sits at the top of the right sidebar. Visualiz
 controls are below the plots, with replay and live status in the bottom row.
 Auto shows bracketed decoded tones where available in the visible interval
 and otherwise shows captured I/Q. The decoded-tone scope downmixes measured
-samples to a common 12.5 Hz while preserving each tone's duration. Where the
-cycles can be resolved, a thin blue sine follows the candidate's keyed phase
+samples to twice the waveform profile's tone spacing while preserving each
+tone's duration. The filtered sampling cadence follows that frequency. Where
+the cycles can be resolved, a thin blue sine follows the candidate's keyed phase
 on the same time axis. The caption flags unverified receive phase alignment.
 The measured trace is red. The fill between the traces starts amber at the
 blue reference and deepens toward red with amplitude distance.

@@ -2,6 +2,7 @@
 #include "datapump/matrix/preview.hpp"
 #include "datapump/matrix/session.hpp"
 #include "../src/matrix/cover.hpp"
+#include "../src/matrix/tone_observation.hpp"
 
 #include <algorithm>
 #include <array>
@@ -126,6 +127,52 @@ void receive_partition_invariance() {
         require(receipt.decision != Decision::complete, "Matrix counted across an unobserved interval");
 }
 
+void scope_timebase_scales_with_frequency_spacing() {
+    using namespace datapump::matrix;
+    // Exercise different display timebases with the native projector without
+    // creating new on-air profiles. The input is a flat tone at grid center.
+    constexpr std::uint32_t nominal_intervals[] = {1024, 511};
+    constexpr auto first_sample = std::numeric_limits<std::uint64_t>::max() - 65536;
+    for (const auto spacing_samples : nominal_intervals) {
+        const auto nominal_stride = spacing_samples == 1024 ? 32U : 15U;
+        for (const auto held : {1U, 2U, 32U}) {
+            const auto samples = spacing_samples * held;
+            const auto expected_stride = held == 32 ? (spacing_samples == 1024 ? 64U : 32U) : nominal_stride;
+            ScopeTone tone{.first_sample = first_sample, .end_sample = first_sample + samples,
+                           .position = -first_bin, .if_timebase = ScopeTimebase{spacing_samples}};
+            const std::vector<Sample> captured(samples, {1, 0});
+            detail::project_scope_tone(tone, captured);
+            const auto cycles = tone.if_timebase.frequency_hz() * samples / sample_rate;
+            require(std::abs(cycles - 2. * held) < 1e-12 && tone.if_sample_stride == expected_stride,
+                    "Matrix scope carrier or retained cadence did not scale with nominal tone spacing");
+            const auto first_center = expected_stride / 2;
+            require(tone.if_samples.size() == 1 + (samples - 1 - first_center) / expected_stride &&
+                    tone.if_samples.size() <= 512,
+                    "Matrix scope changed its retained point budget or capture timebase");
+
+            // Independently demodulate the triangular filter at the start,
+            // middle and end of this tone. Reduce the integer clock before
+            // converting to double, including for odd nominal intervals.
+            for (const auto bin : {std::size_t{0}, tone.if_samples.size() / 2, tone.if_samples.size() - 1}) {
+                const auto center = first_center + bin * expected_stride;
+                const auto begin = center - std::min(center, std::size_t(expected_stride - 1));
+                const auto end = std::min<std::size_t>(samples, center + expected_stride);
+                std::complex<double> expected{};
+                double weight_sum = 0;
+                for (auto offset = begin; offset < end; ++offset) {
+                    const auto cycles_at_sample = 2. * ((first_sample + offset) % spacing_samples) / spacing_samples;
+                    const auto weight = double(expected_stride - (offset < center ? center - offset : offset - center));
+                    expected += std::polar(weight, 2 * std::numbers::pi * cycles_at_sample);
+                    weight_sum += weight;
+                }
+                require(tone.if_sample_center(bin) == center && tone.if_bin_end(bin) == end &&
+                        std::abs(std::complex<double>(tone.if_samples[bin]) - expected / weight_sum) < .0005,
+                        "Matrix scope translation or filter support lost the capture-clock phase");
+            }
+        }
+    }
+}
+
 void narrow_tone_scope() {
     using namespace datapump::matrix;
     const auto key = datapump::Crypto::amateur();
@@ -244,9 +291,12 @@ void narrow_tone_scope() {
             // itself, including the phase reversal, level changes and peaks.
             // The independent reference keeps IF frequency and sample time
             // fixed when a tone spans two cells or is placed after a hop.
-            require(tone.if_sample_stride == 16 && tone.if_samples.size() == profile.tone_samples() / 16,
+            require(tone.if_timebase.spacing_samples == profile.spacing_interval_samples() &&
+                    tone.if_timebase.frequency_hz() == 12.5 && tone.if_sample_stride == 16 &&
+                    tone.if_samples.size() == profile.tone_samples() / 16,
                     "Matrix receive scope did not retain samples at the expected physical intervals");
             constexpr auto tau = 2 * std::numbers::pi;
+            constexpr auto period = cell_samples / 2;
             constexpr std::size_t stride = 16;
             for (std::size_t bin = 0; bin < tone.if_samples.size(); ++bin) {
                 const auto center = bin * stride + stride / 2;
@@ -256,8 +306,7 @@ void narrow_tone_scope() {
                 double weight_sum = 0;
                 for (auto offset = begin; offset < end; ++offset) {
                     const auto sample = tone.first_sample + offset;
-                    const auto if_cycles = static_cast<double>(sample % scope_if_period_samples) /
-                        scope_if_period_samples;
+                    const auto if_cycles = static_cast<double>(sample % period) / period;
                     const auto tone_cycles = (first_bin + tone.position) * static_cast<double>(offset) /
                         cell_samples;
                     const auto distance = (offset < center ? center - offset : offset - center);
@@ -774,6 +823,7 @@ int main() {
         run();
         fine_phase_acquisition();
         receive_partition_invariance();
+        scope_timebase_scales_with_frequency_spacing();
         narrow_tone_scope();
         std::cout << "Matrix simulation validation tests passed\n";
         return 0;

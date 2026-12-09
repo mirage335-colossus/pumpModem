@@ -175,9 +175,10 @@ void plot_signal(std::span<Column> columns, const matrix::ScopeTone& tone,
     const bool has_reference = std::isfinite(tone.expected_phase);
     const auto correction = std::polar(1.f, tone.phase_correction);
     const auto duration = tone.end_sample - tone.first_sample;
+    const auto start_cycles = tone.if_timebase.cycles_at(tone.first_sample);
+    const auto period = tone.if_timebase.period_samples();
     const auto ideal_at = [&](long double offset) {
-        const auto sample = tone.first_sample % matrix::scope_if_period_samples + offset;
-        const auto angle = 2 * std::numbers::pi_v<long double> * sample / matrix::scope_if_period_samples;
+        const auto angle = 2 * std::numbers::pi_v<long double> * (start_cycles + offset / period);
         return static_cast<float>(std::cos(angle + tone.expected_phase));
     };
     const auto measured_at = [&](std::size_t index) {
@@ -371,11 +372,14 @@ BitmapSource raster_tone_scope(EachTone each_tone, std::uint64_t end_sample, std
         ToneDetail detail;
         if (window_samples) {
             const auto first_sample = end_sample > window_samples ? end_sample - window_samples : 0;
-            const bool resolve_waveform = static_cast<long double>(window_samples) * minimum_columns_per_cycle <=
-                static_cast<long double>(request.width) * matrix::scope_if_period_samples;
+            const auto resolve_waveform = [&](const matrix::ScopeTone& tone) {
+                return static_cast<long double>(window_samples) * minimum_columns_per_cycle <=
+                    static_cast<long double>(request.width) * tone.if_timebase.period_samples();
+            };
             const auto each_visible_tone = [&](const auto& observe) {
                 each_tone([&](const matrix::ScopeTone& tone) {
-                    if (tone.first_sample < std::min(tone.end_sample, end_sample) &&
+                    if (tone.if_timebase.spacing_samples &&
+                        tone.first_sample < std::min(tone.end_sample, end_sample) &&
                         (allow_partial_end || tone.end_sample <= end_sample) && tone.end_sample > first_sample)
                         observe(tone);
                 });
@@ -425,17 +429,18 @@ BitmapSource raster_tone_scope(EachTone each_tone, std::uint64_t end_sample, std
             }
             each_visible_tone([&](const matrix::ScopeTone& tone) {
                 plot_tone(columns,tone,interval(tone,end_sample,window_samples,request.width),
-                          bounds,scale,resolve_waveform);
+                          bounds,scale,resolve_waveform(tone));
             });
             const int width = static_cast<int>(request.width);
             const int detail_width = std::min(144, width / 3);
-            if (!resolve_waveform && newest && bounds.label_lanes && detail_width >= 48) {
+            if (newest && !resolve_waveform(*newest) && bounds.label_lanes && detail_width >= 48) {
                 detail.left = width - detail_width;
                 detail.bottom = 10 * bounds.label_lanes;
                 detail.bounds = {detail.bottom / 2, detail.bottom / 2 - 2, -1, 0};
                 detail.columns.resize(detail_width);
                 auto inset = std::span(detail.columns).subspan(2, detail.columns.size() - 4);
-                constexpr auto inset_window = 2 * matrix::scope_if_period_samples;
+                // The detail spans two IF cycles, one nominal bin interval.
+                const auto inset_window = newest->if_timebase.spacing_samples;
                 const auto inset_end = std::min(newest->end_sample,end_sample);
                 const auto visible = interval(*newest,inset_end,inset_window,static_cast<unsigned>(inset.size()));
                 plot_signal(inset,*newest,visible,detail.bounds,scale);

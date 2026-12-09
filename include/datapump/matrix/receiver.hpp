@@ -74,8 +74,23 @@ struct DetectorTrack {
     bool helper_aided = false;
 };
 
-inline constexpr std::uint32_t scope_if_period_samples = 256;
-inline constexpr double scope_if_hz = static_cast<double>(sample_rate) / scope_if_period_samples;
+struct ScopeTimebase {
+    std::uint32_t spacing_samples = cell_samples;
+
+    static constexpr ScopeTimebase from_profile(const Profile& profile) {
+        return {profile.spacing_interval_samples()};
+    }
+
+    // Two scope cycles per nominal spacing interval, even for held tones.
+    constexpr double period_samples() const { return spacing_samples / 2.; }
+    constexpr double frequency_hz() const { return sample_rate / period_samples(); }
+    constexpr double cycles_at(std::uint64_t capture_sample) const {
+        // Reduce the integer timestamp before converting to floating point.
+        // An odd interval needs both cycles for an integer repeating period.
+        const auto repeat = spacing_samples % 2 == 0 ? spacing_samples / 2 : spacing_samples;
+        return static_cast<double>(capture_sample % repeat) / period_samples();
+    }
+};
 
 struct ScopeTone {
     // Actual receiver samples in the observed flat part of the fitted tone.
@@ -102,6 +117,7 @@ struct ScopeTone {
     std::array<Impulse, 8> impulses{};
     // Observed complex samples translated to the common IF, filtered and
     // decimated. Each sample is centered on its physical capture coordinate.
+    ScopeTimebase if_timebase{};
     std::uint32_t if_sample_stride = 0;
     std::vector<Sample> if_samples{};
     std::uint64_t if_sample_center(std::size_t index) const {

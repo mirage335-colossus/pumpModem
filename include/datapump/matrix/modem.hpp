@@ -19,6 +19,7 @@ inline constexpr int grid_positions = 352;
 inline constexpr int grid_center_hz = 1550;
 inline constexpr int first_bin = -176;
 inline constexpr float spacing_hz = 6.25f;
+static_assert(cell_samples * spacing_hz == sample_rate);
 inline constexpr int words = 1024;
 inline constexpr int symbols = 32;
 inline constexpr int hop_samples = 1280;
@@ -37,6 +38,8 @@ struct Profile {
     bool hopping = false;
     PositionPool position_pool = PositionPool::hf_wide_352;
 
+    // The reciprocal of the nominal frequency spacing on the capture clock.
+    constexpr std::uint32_t spacing_interval_samples() const { return cell_samples; }
     std::size_t position_begin() const { return position_pool == PositionPool::hf_guarded_128 ? 164 : 0; }
     std::size_t position_count() const { return position_pool == PositionPool::hf_guarded_128 ? 128 : grid_positions; }
     std::size_t tone_count() const { return symbols * std::size_t(copies); }
