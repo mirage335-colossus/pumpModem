@@ -262,7 +262,7 @@ int main() {
                     throw std::runtime_error("Matrix TX tone projection changed the emitted timing, phase or payload");
                 const auto expected = std::polar(1.f, tone.expected_phase);
                 const auto corrected = std::polar(1.f, tone.phase_correction) * tone.iq[3];
-                if (std::abs(expected - phase[scheduled.phase_quarters]) > .001f ||
+                if (!tone.phase_alignment_verified || std::abs(expected - phase[scheduled.phase_quarters]) > .001f ||
                     std::abs(corrected - .22f * expected) > .035f)
                     throw std::runtime_error("Matrix TX scope retained the word-local carrier in the keyed display frame");
                 if (tone.if_sample_stride != 16 || tone.if_samples.size() != profile.tone_samples() / 16)

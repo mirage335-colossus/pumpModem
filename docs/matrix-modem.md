@@ -66,13 +66,15 @@ before the channel.
 Select **Decoded tones** under **Scope view** to inspect a word after the
 receiver accepts it. The trace mixes measured samples from each detected tone
 to a common 12.5 Hz using the fitted timing and carrier. The displayed frequency
-stays the same through regular and held tones. The blue 12.5 Hz reference
-uses the keyed phase, so equal phases line up and phase changes remain visible.
-The display estimates one common phase per received word from the observed
-tones. With insufficient agreement, the measured trace is gray. When the
-measured trace follows the reference closely, the two read as one thin blue
-line. As the measured signal departs from the reference, its outline and the
-region between them shade from amber to red. Bright red
+gives two cycles in a standard 160 ms tone. Held tones keep their longer
+duration and the same frequency. The blue reference uses the keyed phase of
+the decoded candidate. When the observations agree, the display applies one
+common receive phase correction per word. With insufficient agreement, the
+keyed sine remains visible and the caption flags unverified alignment. A
+receive phase offset can then contribute to the excursions.
+When the measured trace follows the reference closely, the two read as one
+thin blue line. The amber-to-red band spans the difference between the ideal
+and measured signed amplitudes at each time. Bright red
 spikes mark brief high-crest samples within the observed tone intervals. Each
 bracket marks an observed flat tone interval. When the brackets are too narrow
 to resolve the cycles, the overview shows a neutral amplitude envelope and

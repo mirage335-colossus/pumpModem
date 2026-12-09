@@ -648,6 +648,37 @@ void tone_scope_displays_the_measured_fixed_if() {
     for(unsigned x=0;x<width;++x)
         check(!has_warm(coherent,x,25,height,false)&&!has_warm(coherent,x,25,height,true),
               "Close Matrix phase agreement produced a visible color excursion");
+    auto phase_at_edge=tone;
+    phase_at_edge.expected_phase=std::numbers::pi_v<float>/2;
+    constant_if(phase_at_edge,{0,1});
+    const auto clean_edges=render(phase_at_edge);
+    check(!has_warm(clean_edges,0,25,height,true)&&!has_warm(clean_edges,width-1,25,height,true),
+          "Matrix scope extrapolated a clean waveform into an excursion outside its measured points");
+    auto quadrature_error=tone;
+    quadrature_error.if_samples.front()+=Sample{-.25f,1.7f};
+    const auto amplitude_error=render(quadrature_error);
+    const auto edge=pixel_at(amplitude_error,2,32);
+    check(has_warm(amplitude_error,2,30,32,false)&&edge[0]>220&&edge[1]>135,
+          "Matrix scope colored a modest displayed amplitude difference as a severe excursion");
+
+    // Two opposed measured excursions fall in the same resolved display
+    // column, where their contributions at its center almost cancel.
+    auto noisy=tone;
+    noisy.coherence=.12f;
+    noisy.if_samples[10]+=Sample{1,0};
+    noisy.if_samples[11]-=Sample{3,0};
+    auto decoded=std::make_shared<Receipt>();
+    decoded->decision=Decision::data;
+    decoded->payload=173;
+    decoded->scope_tones.push_back(std::move(noisy));
+    BitmapImage noisy_symbol(width,height);
+    matrix_ui::tone_scope_source({decoded},cell_samples,6400,width,height)
+        .paint(full_bitmap_request(width,height,false,true),
+               [&](unsigned x,unsigned y,PixelBlock block){noisy_symbol.blit(x,y,block);});
+    check(has_color(noisy_symbol,151,47,51,blue)&&
+          has_warm(noisy_symbol,151,30,42,true)&&has_warm(noisy_symbol,151,40,46,false)&&
+          has_warm(noisy_symbol,151,51,57,false)&&has_warm(noisy_symbol,151,55,height,true),
+          "A noisy decoded Matrix symbol lost measured excursions above or below its blue reference");
     auto peak=tone;
     peak.if_samples[9]*=9;
     const auto peaked=render(peak);
@@ -677,6 +708,9 @@ void tone_scope_displays_the_measured_fixed_if() {
     const auto shifted=paint({tone,next},next.end_sample);
     check(has_color(shifted,80,lower,lower_end,blue)&&!has_color(shifted,80,upper,upper_end,blue),
           "Matrix blue reference did not show the intended keyed phase shift");
+    const auto subpixel_shift=paint({tone,next},next.end_sample,2*cell_samples+4);
+    check(has_color(subpixel_shift,80,lower,lower_end,blue)&&!has_color(subpixel_shift,80,upper,upper_end,blue),
+          "Matrix scope joined different keyed tones within a shared boundary pixel");
     fill_if(tone,{1,0},{.25f,0},12);
     const auto faded=render(tone);
     check(has_color(faded,82,upper,upper_end,blue)&&has_warm(faded,82,33,38,false)&&
@@ -715,7 +749,7 @@ void tone_scope_displays_the_measured_fixed_if() {
     for(auto& sample:dense)sample.expected_phase=std::numeric_limits<float>::quiet_NaN();
     const auto unreferenced=paint(dense,dense.back().end_sample);
     check(!has_any_color(unreferenced,0,height,blue)&&has_any_color(unreferenced,1,19,{177,191,207}),
-          "Matrix tone scope drew a coherent phase reference when the receiver could not establish one");
+          "Matrix tone scope drew a phase reference when no keyed phase was available");
 
     auto observed=tone;
     observed.expected_phase=std::numeric_limits<float>::quiet_NaN();
@@ -763,14 +797,18 @@ void automatic_scope_tracks_visible_tones() {
     tone.end_sample=2*cell_samples;
     tone.position=176;
     tone.coherence=1;
+    tone.expected_phase=0;
     tone.iq.fill(Sample{.5f,.25f});
     waterfall.push(std::move(receipt));
     check(waterfall.tone_caption(true).starts_with("Captured IQ"),"Auto scope used a tone past the selected time");
     CaptureRow later;
     later.first_sample=cell_samples;
     waterfall.push_live(later);
-    check(waterfall.tone_caption(true).starts_with("Tone 1 · coherence 100%"),
-          "Auto scope did not switch to a measured tone in view");
+    const auto caption=waterfall.tone_caption(true);
+    check(caption.starts_with("Tone 1 · coherence 100%")&&
+          caption.find("Phase alignment unverified")!=std::string::npos&&
+          caption.find("Blue reference")!=std::string::npos,
+          "Auto scope did not identify the unverified keyed reference for a measured tone in view");
 
     later.first_sample=2*cell_samples+waterfall.scope_window_samples();
     later.gap_before=true;

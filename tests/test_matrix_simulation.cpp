@@ -206,7 +206,8 @@ void narrow_tone_scope() {
             const auto phase = keyed_phases[schedule.tones[tone.slot].phase_quarters];
             const auto expected = std::polar(1.f, tone.expected_phase);
             const auto corrected = std::polar(1.f, tone.phase_correction) * channel_phase;
-            require(std::abs(expected - phase) < .001f && std::abs(corrected - Sample{1, 0}) < .001f,
+            require(tone.phase_alignment_verified && std::abs(expected - phase) < .001f &&
+                    std::abs(corrected - Sample{1, 0}) < .001f,
                     "Matrix scope fitted a per-tone phase or lost the keyed phase");
             unsigned impulsive_slices = 0;
             for (const auto& impulse : tone.impulses) {
@@ -273,7 +274,8 @@ void narrow_tone_scope() {
     }
 
     // The data diagnostic is opt-in and still subordinate to detector capture.
-    const auto signal = modulate(single, make_schedule(single, key, 0), payload);
+    const auto schedule = make_schedule(single, key, 0);
+    const auto signal = modulate(single, schedule, payload);
     for (const auto keep_detector : {false, true}) {
         auto without_scope = search;
         without_scope.keep_detector = keep_detector;
@@ -285,10 +287,12 @@ void narrow_tone_scope() {
     }
 
     // Strong energy at the keyed frequencies still admits this word even
-    // when most tones have weak or uncorrelated phase. A sparse collection
-    // of agreeing peaks cannot establish a display reference for the word.
+    // when most tones have weak or uncorrelated phase. Keep the ideal keyed
+    // phase without correcting the capture unless the word supports alignment.
+    constexpr float mixed_channel_angle = .47f;
     for (const auto coherent_tones : {6u, 8u}) {
         auto mixed = signal;
+        for (auto& sample : mixed) sample *= std::polar(1.f, mixed_channel_angle);
         for (std::size_t slot = coherent_tones; slot < single.tone_count(); ++slot) {
             auto tone = std::span(mixed).subspan(single.tone_offset(slot), single.tone_samples());
             const auto angle = static_cast<float>(slot % 16) * .33f;
@@ -301,11 +305,18 @@ void narrow_tone_scope() {
                 receipts.front().scope_tones.size() == single.tone_count(),
                 "Matrix phase reference qualification altered the public receipt");
         const auto& tones = receipts.front().scope_tones;
+        const bool aligned = coherent_tones >= 8;
         require(std::ranges::count_if(tones, [](const auto& tone) { return tone.coherence >= .5f; }) ==
-                coherent_tones &&
-                std::ranges::all_of(tones, [&](const auto& tone) {
-                    return std::isfinite(tone.expected_phase) == (coherent_tones >= 8);
-                }), "Matrix scope showed a word reference without representative coherent support");
+                coherent_tones, "Matrix phase alignment fixture lost its representative tone count");
+        for (const auto& tone : tones) {
+            const auto keyed_phase = keyed_phases[schedule.tones[tone.slot].phase_quarters];
+            require(std::abs(std::polar(1.f, tone.expected_phase) - keyed_phase) < .001f,
+                    "Matrix scope lost the ideal keyed phase on a noisy decoded word");
+            require(tone.phase_alignment_verified == aligned &&
+                    (aligned ? std::abs(tone.phase_correction + mixed_channel_angle) < .001f :
+                        tone.phase_correction == 0),
+                    "Matrix scope corrected the capture phase without representative coherent support");
+        }
     }
 
     // A half-cell carrier cycle changes phase by pi between adjacent tones.
@@ -313,7 +324,6 @@ void narrow_tone_scope() {
     // artificial phase alternation in the observed keyed phase transitions.
     auto carrier_search = search;
     carrier_search.carrier_radius_hz = 3.125f;
-    const auto schedule = make_schedule(single, key, 0);
     for (const auto carrier_hz : {-3.125, 3.125}) {
         auto shifted = signal;
         for (std::size_t i = 0; i < shifted.size(); ++i)

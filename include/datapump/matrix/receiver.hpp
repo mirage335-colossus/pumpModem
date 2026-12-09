@@ -87,10 +87,12 @@ struct ScopeTone {
     // Eight points centered on equal subdivisions of the observed interval.
     // Remove the tone frequency and fitted carrier, preserving keyed phase.
     std::array<Sample, 8> iq{};
-    // Apply this word's common correction to measured I/Q to compare it
-    // with the keyed phase. Without a reliable reference, the phase is NaN.
+    // The decoded schedule supplies the ideal keyed phase. Apply one common
+    // correction to measured I/Q when the word supports phase alignment.
+    // With no verified alignment, compare against the capture phase.
     float expected_phase = std::numeric_limits<float>::quiet_NaN();
     float phase_correction = 0;
+    bool phase_alignment_verified = false;
     struct Impulse {
         // Offset of the strongest sample from first_sample in capture units.
         std::uint32_t sample_offset = 0;

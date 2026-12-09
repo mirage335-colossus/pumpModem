@@ -41,9 +41,10 @@ controls are below the plots, with replay and live status in the bottom row.
 Auto shows bracketed decoded tones where available in the visible interval
 and otherwise shows captured I/Q. The decoded-tone scope downmixes measured
 samples to a common 12.5 Hz while preserving each tone's duration. Where the
-cycles can be resolved and the observations support a phase reference, a thin
-blue sine follows the intended phase on the same time axis. The measured trace
-and the space between the traces shade from amber to red as they diverge.
+cycles can be resolved, a thin blue sine follows the candidate's keyed phase
+on the same time axis. The caption flags unverified receive phase alignment.
+The measured trace and the space between the two amplitudes shade from amber
+to red as their separation grows.
 Bright red marks identify short capture peaks.
 Tone brackets show measured coherence. During transmission the scope
 uses that format and the waterfall shows generated output. At playback end,

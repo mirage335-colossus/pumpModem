@@ -678,8 +678,10 @@ struct Receiver::Impl {
             tone.end_sample = peak.start + static_cast<std::uint64_t>(std::ceil(end));
             if (tone.first_sample < origin || tone.end_sample > available_end) return;
 
+            const auto& scheduled = schedule.tones[slot];
             tone.slot = static_cast<unsigned>(slot);
-            tone.position = schedule.tones[slot].position[peak.word];
+            tone.position = scheduled.position[peak.word];
+            tone.expected_phase = detail::keyed_phase_radians(scheduled.phase_quarters);
             const auto data = aperture(tone.first_sample, tone.end_sample - tone.first_sample);
             projected[slot] = detail::project_scope_tone(tone, data, {.samples_after_onset = offset - onset,
                 .samples_since_word = static_cast<double>(offset), .clock_scale = clock_scale,
@@ -691,8 +693,8 @@ struct Receiver::Impl {
         // Use one phase reference for the word, giving each sufficiently
         // coherent tone one vote regardless of its amplitude. Require
         // evidence from at least a quarter of the scheduled tones before
-        // showing a reference for the entire word. A few agreeing peaks
-        // do not establish a useful visual reference for the others.
+        // applying a correction to the entire word. The keyed hypothesis
+        // stays available in the capture frame without that correction.
         constexpr float minimum_tone_coherence = .5f;
         const auto minimum_phase_tones = (schedule.tones.size() + 3) / 4;
         constexpr double minimum_phase_agreement = .65;
@@ -711,8 +713,8 @@ struct Receiver::Impl {
             std::abs(common_phase) >= minimum_phase_agreement * static_cast<double>(support)) {
             const auto correction = static_cast<float>(-std::arg(common_phase));
             for (auto& tone : receipt.scope_tones) {
-                tone.expected_phase = detail::keyed_phase_radians(schedule.tones[tone.slot].phase_quarters);
                 tone.phase_correction = correction;
+                tone.phase_alignment_verified = true;
             }
         }
     }

@@ -241,6 +241,7 @@ private:
         project_scope_tone(tone, samples_);
         tone.expected_phase = keyed_phase_radians(planned.phase_quarters);
         tone.phase_correction = phase_correction_;
+        tone.phase_alignment_verified = true;
         observe_(std::move(tone));
     }
 

@@ -27,10 +27,16 @@ struct Stroke {
 
 struct Color { unsigned char r, g, b; };
 
+struct Excursion {
+    Stroke band;
+    float difference = 0;
+    Color edge{}, fill{};
+};
+
 struct Column {
-    Stroke reference, measured, excursion, envelope, impulse;
-    Color excursion_edge{}, excursion_fill{};
-    int reference_center = -1, measured_center = -1;
+    Stroke reference, measured, envelope, impulse;
+    Excursion above, below;
+    int reference_center = -1;
     unsigned labels = 0;
     bool bracket = false, tip = false;
 };
@@ -106,12 +112,20 @@ Color blend(Color a, Color b, float fraction) {
     return {channel(a.r, b.r), channel(a.g, b.g), channel(a.b, b.b)};
 }
 
-void color_excursion(Column& column, matrix::Sample measured, matrix::Sample expected) {
+void plot_excursion(Column& column, const Layout& bounds, float ideal, float measured) {
+    const int expected_y = signal_row(reference_level * ideal, bounds);
+    const int measured_y = signal_row(reference_level * measured, bounds);
+    // Hide subpixel differences so a coherent symbol reads as one thin sine.
+    if (std::abs(measured_y - expected_y) <= 1) return;
+    auto& excursion = measured_y < expected_y ? column.above : column.below;
+    excursion.band.add(expected_y, measured_y);
+    const auto difference = std::abs(measured - ideal);
+    if (difference <= excursion.difference) return;
+    excursion.difference = difference;
     constexpr Color amber{247, 170, 75}, red{252, 85, 74};
-    const auto difference = std::abs(measured - expected);
     const auto severity = std::clamp((difference - .1f) / .9f, 0.f, 1.f);
-    column.excursion_edge = blend(amber, red, severity);
-    column.excursion_fill = blend(background, column.excursion_edge, std::lerp(.25f, .65f, severity));
+    excursion.edge = blend(amber, red, severity);
+    excursion.fill = blend(background, excursion.edge, std::lerp(.30f, .68f, severity));
 }
 
 void plot_impulses(std::span<Column> columns, const matrix::ScopeTone& tone, long double left,
@@ -142,58 +156,66 @@ void plot_signal(std::span<Column> columns, const matrix::ScopeTone& tone,
     const int first = static_cast<int>(std::floor(std::max(0.L, left)));
     const int end = std::min(static_cast<int>(columns.size()), static_cast<int>(std::ceil(interval.visible_right)));
     const bool has_reference = std::isfinite(tone.expected_phase);
-    const auto expected = has_reference ? std::polar(1.f, tone.expected_phase) : matrix::Sample{};
     const auto correction = std::polar(1.f, tone.phase_correction);
     const auto duration = tone.end_sample - tone.first_sample;
-    const auto carrier = [&](long double position) {
-        const auto offset = tone.first_sample % matrix::scope_if_period_samples + position * duration;
-        const auto angle = 2 * std::numbers::pi_v<long double> * offset / matrix::scope_if_period_samples;
-        return std::polar(1.f, static_cast<float>(angle));
+    const auto ideal_at = [&](long double offset) {
+        const auto sample = tone.first_sample % matrix::scope_if_period_samples + offset;
+        const auto angle = 2 * std::numbers::pi_v<long double> * sample / matrix::scope_if_period_samples;
+        return static_cast<float>(std::cos(angle + tone.expected_phase));
     };
-    const auto measured_end = std::min(duration,interval.measured_points * std::uint64_t(tone.if_sample_stride));
+    const auto measured_at = [&](std::size_t index) {
+        return (correction * tone.if_samples[index]).real() / level;
+    };
     int previous = -1;
     for (int x = first; x < end; ++x) {
-        const auto position = interval.position(x + .5L);
-        if (position < 0 || position >= 1 || x + .5L >= interval.visible_right) continue;
-        const auto reference = carrier(position);
+        const auto center = x + .5L;
+        if (center < left || center >= interval.visible_right) continue;
+        const auto pixel_left = interval.position(std::max(static_cast<long double>(x), left)) * duration;
+        const auto pixel_right = interval.position(std::min(x + 1.L, interval.visible_right)) * duration;
+        const auto offset = interval.position(center) * duration;
         auto& column = columns[x];
+        float ideal = 0;
         if (has_reference) {
-            const auto expected_at = [&](long double edge) {
-                return signal_row(reference_level * (expected * carrier(interval.position(edge))).real(), bounds);
-            };
-            column.reference_center = signal_row(reference_level * (expected * reference).real(), bounds);
-            column.reference.add(expected_at(std::max(static_cast<long double>(x), left)),
-                                 expected_at(std::min(x + 1.L, interval.visible_right)));
+            ideal = ideal_at(offset);
+            column.reference_center = signal_row(reference_level * ideal, bounds);
+            column.reference.add(signal_row(reference_level * ideal_at(pixel_left), bounds),
+                                 signal_row(reference_level * ideal_at(pixel_right), bounds));
             column.reference.add(column.reference_center, column.reference_center);
         }
-        const auto offset = position * duration;
-        if (offset >= measured_end) continue;
-        // These are already downmixed I/Q samples. Interpolate between their
-        // actual bin centers in capture time without imposing a display cycle.
+        // Do not hold amplitude beyond the first or last available center.
+        // A flat extrapolation against the sine looks like a false excursion.
+        if (!interval.measured_points) continue;
         const auto last = interval.measured_points - 1;
+        if (offset < tone.if_sample_offset(0) || offset > tone.if_sample_offset(last)) continue;
+        // Interpolate the already downmixed waveform at the pixel center.
         const auto nearest = std::min(static_cast<std::size_t>(offset / tone.if_sample_stride), last);
         const auto a = offset < tone.if_sample_offset(nearest) && nearest ? nearest - 1 : nearest;
         const auto b = std::min(a + 1, last);
         const auto center_a = tone.if_sample_offset(a), center_b = tone.if_sample_offset(b);
         const auto fraction = a == b ? 0.f : static_cast<float>(
             std::clamp((offset - center_a) / (center_b - center_a), 0.L, 1.L));
-        const auto measured = (correction * matrix::Sample{
-            interpolate(tone.if_samples[a].real(), tone.if_samples[b].real(), fraction),
-            interpolate(tone.if_samples[a].imag(), tone.if_samples[b].imag(), fraction)}) / level;
-        const auto observed = reference_level * measured.real();
-        const int measured_y = std::isfinite(observed) ? signal_row(observed, bounds) : -1;
-        const int expected_y = column.reference_center;
-        // Suppress a one-pixel discrepancy from interpolation or amplitude
-        // rounding, so a close match still reads as a single blue trace.
-        if (has_reference && measured_y >= 0 && std::abs(measured_y - expected_y) <= 1) {
-            previous = -1;
-            continue;
+        const auto measured = interpolate(measured_at(a), measured_at(b), fraction);
+        if (has_reference) {
+            if (std::isfinite(measured)) plot_excursion(column, bounds, ideal, measured);
+        } else {
+            const int row = std::isfinite(measured) ? signal_row(reference_level * measured, bounds) : -1;
+            connect(column.measured, previous, row);
         }
-        column.measured_center = measured_y;
-        connect(column.measured, previous, measured_y);
-        if (has_reference && measured_y >= 0 && measured_y != expected_y) {
-            column.excursion.add(expected_y, measured_y);
-            color_excursion(column, measured, expected * reference);
+    }
+    // More than one measured point can fall into the same resolved pixel.
+    // Include each one at its own timestamp so a narrow peak survives.
+    for (std::size_t i = 0; i < interval.measured_points; ++i) {
+        const auto offset = tone.if_sample_offset(i);
+        const auto x = std::lerp(left, interval.right, static_cast<long double>(offset) / duration);
+        if (x < 0 || x >= interval.visible_right) continue;
+        const auto measured = measured_at(i);
+        if (!std::isfinite(measured)) continue;
+        auto& column = columns[static_cast<std::size_t>(x)];
+        if (has_reference) {
+            plot_excursion(column, bounds, ideal_at(offset), measured);
+        } else {
+            const auto row = signal_row(reference_level * measured, bounds);
+            column.measured.add(row, row);
         }
     }
 }
@@ -248,11 +270,12 @@ Color color_at(const Column& column, int y, const Layout& bounds) {
         (y == bounds.bracket_y || (column.tip && y > bounds.bracket_y && y < bounds.bracket_y + 4))) return bracket;
     if (column.impulse.covers(y)) return impulse_red;
     if (column.reference_center == y) return coherent_blue;
-    if (column.measured_center == y)
-        return column.excursion.covers(y) ? column.excursion_edge : unreferenced_gray;
-    if (column.excursion.covers(y)) return column.excursion_fill;
+    if (y == column.above.band.first) return column.above.edge;
+    if (y == column.below.band.last) return column.below.edge;
+    if (column.above.band.covers(y)) return column.above.fill;
+    if (column.below.band.covers(y)) return column.below.fill;
     if (column.reference.covers(y)) return coherent_blue;
-    if (column.measured.covers(y)) return column.excursion.last >= 0 ? column.excursion_edge : unreferenced_gray;
+    if (column.measured.covers(y)) return unreferenced_gray;
     if (column.envelope.covers(y)) return measured_envelope;
     return y == bounds.center ? grid : background;
 }

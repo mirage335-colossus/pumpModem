@@ -956,6 +956,10 @@ BitmapSource Waterfall::tone_source(unsigned width,unsigned height,bool fallback
 std::string Waterfall::tone_caption(bool fallback_to_iq) const {
     const auto timeline=tone_timeline();
     if(fallback_to_iq&&timeline.receipts.empty())return scope_caption();
+    const bool unverified_alignment=std::ranges::any_of(timeline.receipts,[](const auto& receipt) {
+        const auto& tone=receipt->scope_tones.front();
+        return std::isfinite(tone.expected_phase)&&!tone.phase_alignment_verified;
+    });
     const auto span=number(timeline.duration/static_cast<double>(matrix::sample_rate),2)+" s window";
     const auto first=timeline.end>timeline.duration?timeline.end-timeline.duration:0;
     for(auto row=timeline.receipts.rbegin();row!=timeline.receipts.rend();++row) {
@@ -974,6 +978,7 @@ std::string Waterfall::tone_caption(bool fallback_to_iq) const {
             receipt.drift_hz_per_second*elapsed;
         const auto coherence=std::isfinite(tone.coherence)?number(tone.coherence*100,0)+"%":"unavailable";
         return "Tone "+std::to_string(tone.slot+1)+" · coherence "+coherence+" · "+
+            (unverified_alignment?"Phase alignment unverified · ":"")+
             number(fitted_audio,2)+" Hz · "+number(timeline.end/static_cast<double>(matrix::sample_rate),2)+
             " s end · "+span+" · "+number(matrix::scope_if_hz,1)+" Hz downmix · "+
             (std::isfinite(tone.expected_phase)?"Blue reference · amber/red excursion":
