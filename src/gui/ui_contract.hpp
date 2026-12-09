@@ -71,7 +71,7 @@ enum class Command {
     toggle_waterfall_expanded, toggle_helper_waterfall_expanded, load_amateur, replay_simulation,
     new_calendar_anchor, recalibrate_live_noise, planner_sample, matrix_delete_signal, matrix_clear_received,
     matrix_use_text_draft, matrix_use_bits_draft, matrix_zoom_in, matrix_zoom_out,
-    matrix_load_link_command
+    matrix_load_link_command, matrix_run_operation
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,

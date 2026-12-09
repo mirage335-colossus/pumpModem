@@ -52,7 +52,7 @@ enum class Slot {
     matrix_link_power, matrix_link_power_unit, matrix_link_loss, matrix_link_noise, matrix_link_margin,
     matrix_link_baseband, matrix_link_shift_oscillator, matrix_link_spread, matrix_link_rf_shift,
     matrix_link_status, matrix_link_command, matrix_load_link_command,
-    matrix_operation, matrix_start, matrix_transmit, matrix_cancel, matrix_operation_status,
+    matrix_operation, matrix_run_operation, matrix_cancel, matrix_operation_status,
     matrix_cpu_activity, matrix_gpu_activity, count
 };
 inline constexpr bool persistent_slot(Slot slot) {
@@ -171,9 +171,9 @@ struct DesktopLayout {
         out[Slot::matrix_load_link_command]={width-matrix_inset-matrix_load_width,matrix_link_second_y,
             matrix_load_width,matrix_link_control_height};
         const int matrix_operation_width=std::clamp(matrix_width/5,138,196);
-        constexpr std::array matrix_operation_controls{Slot::matrix_operation,Slot::matrix_start,
-            Slot::matrix_transmit,Slot::matrix_cancel};
-        const std::array matrix_operation_widths{matrix_operation_width,126,154,72};
+        constexpr std::array matrix_operation_controls{Slot::matrix_operation,
+            Slot::matrix_run_operation,Slot::matrix_cancel};
+        const std::array matrix_operation_widths{matrix_operation_width,154,72};
         int matrix_operation_x=matrix_inset;
         for(std::size_t i=0;i<matrix_operation_controls.size();++i) {
             out[matrix_operation_controls[i]]={matrix_operation_x,matrix_operation_y,

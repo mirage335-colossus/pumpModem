@@ -664,7 +664,7 @@ void matrix_console_geometry() {
         const auto spread=layout[Slot::matrix_link_spread],rf_shift=layout[Slot::matrix_link_rf_shift];
         const auto link_status=layout[Slot::matrix_link_status],command=layout[Slot::matrix_link_command];
         const auto load=layout[Slot::matrix_load_link_command],operation=layout[Slot::matrix_operation];
-        const auto start=layout[Slot::matrix_start],transmit=layout[Slot::matrix_transmit];
+        const auto action=layout[Slot::matrix_run_operation];
         const auto cancel=layout[Slot::matrix_cancel],message=layout[Slot::matrix_message_editor];
         const auto operation_status=layout[Slot::matrix_operation_status];
         const auto signal_list=layout[Slot::matrix_signals],scope=layout[Slot::matrix_scope];
@@ -683,9 +683,10 @@ void matrix_console_geometry() {
         check(command.y==power.y&&command.y+command.h==rf_shift.y+rf_shift.h&&command.w>=150&&
               command.x+command.w<load.x&&load.y==rf_shift.y&&load.x+load.w==size.w-24,
               "Matrix must fit a compact command editor and Load to the right of the link settings");
-        check(operation.y==start.y&&start.y==transmit.y&&transmit.y==cancel.y&&
-              cancel.y==operation_status.y&&cancel.x+cancel.w<operation_status.x&&
-              operation_status.w>=280&&operation_status.x+operation_status.w==size.w-24&&
+        check(operation.y==action.y&&action.y==cancel.y&&cancel.y==operation_status.y&&
+              operation.x+operation.w<action.x&&action.x+action.w<cancel.x&&
+              cancel.x+cancel.w<operation_status.x&&operation_status.w>=400&&
+              operation_status.x+operation_status.w==size.w-24&&
               operation.y<message.y&&message.y<signal_list.y&&signal_list.y<scope.y&&scope.y<waterfall.y,
               "Matrix operations, editor, received history and plots must remain in order");
         check(waterfall.h>=(size.h>=820?200:150)&&status.w>=400&&status.y==cpu.y&&cpu.y==gpu.y&&

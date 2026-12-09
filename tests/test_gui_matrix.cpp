@@ -1063,9 +1063,20 @@ void live_is_the_default() {
     using C=ui::Command;
     Application app({});
     app.select(F::fast_mode,"matrix");
-    check(app.field(F::matrix_source).selected=="live" &&
-          !app.control(matrix_console_command(C::matrix_start)).visible,
-          "Matrix live reception still depends on the Start button");
+    const auto& action=matrix_console_command(C::matrix_run_operation);
+    check(app.field(F::matrix_source).selected=="live"&&app.control(action).visible&&
+          app.control(action).label=="Transmit message"&&!app.control(action).enabled,
+          "Matrix did not default to one live action requiring a message");
+    check(std::ranges::none_of(ui::matrix_screen(),[](const auto& control) {
+        return control.page==ui::Page::console&&
+            (control.command==C::matrix_start||control.command==C::matrix_transmit);
+    }),"Matrix Console still declares a separate simulation or transmit action");
+    app.select(F::matrix_source,"simulation");
+    check(app.control(action).visible&&app.control(action).enabled&&app.control(action).label=="Run simulation",
+          "Changing Matrix Operation did not update the action for Simulation");
+    app.select(F::matrix_source,"live");
+    check(app.control(action).visible&&!app.control(action).enabled&&app.control(action).label=="Transmit message",
+          "Returning to live audio did not restore the transmit action");
     check(app.field(F::matrix_gpu).checked,"Matrix adaptive compute is disabled by default");
     app.toggle(F::matrix_gpu,false);
     check(!app.field(F::matrix_gpu).checked && !app.field(F::matrix_compute).enabled,
@@ -1080,9 +1091,15 @@ void live_is_the_default() {
     receiver.poll();
     check(acquire_attempts==1&&receiver.field(F::matrix_status).text.find("Waiting for the audio device")!=std::string::npos,
           "Selecting Matrix did not try to acquire live audio automatically");
+    receiver.activate(C::matrix_run_operation);
+    check(acquire_attempts==1,"Matrix attempted transmission without a message");
+    receiver.edit(F::matrix_message_text,"A");
+    check(receiver.enabled(C::matrix_run_operation),"Matrix disabled a valid live transmission");
+    receiver.activate(C::matrix_run_operation);
+    check(acquire_attempts==2,"Matrix Console action did not try to transmit the live message");
     receiver.selected(false);
     receiver.poll();
-    check(acquire_attempts==1,"A deselected Matrix receiver retried the audio device");
+    check(acquire_attempts==2,"A deselected Matrix receiver retried the audio device");
     receiver.close();
 }
 
@@ -1270,15 +1287,16 @@ void simulation_through_application() {
     app.activate(matrix_console_command(C::matrix_use_bits_draft));
     check(app.field(F::matrix_message_bits).text=="00101011 0"&&app.control(bits_editor).label.ends_with(" →"),
           "Matrix lost the raw draft when returning to it");
-    check(app.control(matrix_console_command(C::matrix_start)).visible,
-          "Matrix receiver action is not visible on Console");
+    const auto& action=matrix_console_command(C::matrix_run_operation);
+    check(app.control(action).visible&&app.control(action).label=="Run simulation"&&app.control(action).enabled,
+          "Matrix action is unavailable or mislabeled in Simulation");
     app.select(F::matrix_playback, "fit3");
     console_detector_layout(app);
     const auto& scope_view=matrix_console_field(F::matrix_scope_view);
     check(app.field(F::matrix_scope_view).selected=="auto","Matrix scope does not default to Auto");
     app.select(scope_view,"transmit");
-    app.activate(matrix_console_command(C::matrix_start));
-    check(app.field(F::matrix_status).text == "Matrix simulation running",
+    app.activate(action);
+    check(app.field(F::matrix_status).text == "Matrix simulation running"&&!app.control(action).enabled,
           "Matrix simulation did not start through Application");
 
     const auto& waterfall = matrix_bitmap(ui::Bitmap::matrix_waterfall);
@@ -1494,7 +1512,7 @@ void simulation_through_application() {
 
     app.select(scope_view,"tones");
     app.select(scope_view,"transmit");
-    const auto& start=matrix_console_command(C::matrix_start);
+    const auto& start=matrix_console_command(C::matrix_run_operation);
     app.activate(start);
     app.activate(matrix_console_command(C::matrix_cancel));
     const auto cancel_deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
@@ -1652,7 +1670,7 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
             std::this_thread::sleep_for(10ms);
         }
     };
-    app.activate(matrix_console_command(C::matrix_start));
+    app.activate(matrix_console_command(C::matrix_run_operation));
     finish_computation();
     check(app.field(F::matrix_status).text=="Simulation replay playing"&&
           app.field(F::matrix_console_status).text.starts_with("Sim 2/2 words · closed"),
@@ -1672,7 +1690,7 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
     app.edit(F::matrix_carrier,"9");
     app.select_page(ui::Page::console);
     app.edit(F::matrix_link_loss,"153.5");
-    app.activate(matrix_console_command(C::matrix_start));
+    app.activate(matrix_console_command(C::matrix_run_operation));
     check(app.field(F::matrix_carrier).text=="9","Automatic planning overwrote the explicit stress-test offset");
     finish_computation();
     const auto& rejected=app.field(F::matrix_console_status).text;
@@ -1681,7 +1699,7 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
     app.select_page(ui::Page::matrix_simulation);
     app.edit(F::matrix_carrier,"0.25");
     app.select_page(ui::Page::console);
-    const auto& run=matrix_console_command(C::matrix_start);
+    const auto& run=matrix_console_command(C::matrix_run_operation);
     const auto& clear=matrix_console_command(C::matrix_clear_received);
     app.activate(run);
     check(app.control(clear).enabled,"Matrix Clear was disabled while DSP work was pending");
@@ -1690,7 +1708,7 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
     do {
         app.tick();
         std::this_thread::sleep_for(10ms);
-    } while(!app.enabled(C::matrix_start)&&std::chrono::steady_clock::now()<clear_deadline);
+    } while(!app.enabled(C::matrix_run_operation)&&std::chrono::steady_clock::now()<clear_deadline);
     std::this_thread::sleep_for(50ms);
     app.tick();
     check(app.field(F::matrix_signals).records.empty()&&

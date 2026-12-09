@@ -203,7 +203,9 @@ assert(snapshot.controls.some(item=>item.kind==='bitmap'&&item.label==='Phase by
 assert(snapshot.controls.some(item=>item.kind==='text'&&item.label==='Receiver decision'&&item.readOnly),
     'Matrix decision readout is missing or editable on Console');
 assert(snapshot.controls.some(item=>item.kind==='action'&&item.label==='Run simulation'),
-    'Matrix receiver action is missing from Console');
+    'Matrix simulation action is missing from Console');
+assert(!snapshot.controls.some(item=>item.kind==='action'&&item.label==='Transmit message'),
+    'Matrix Console still has a second action in Simulation');
 const matrixScope=()=>snapshot.controls.find(item=>item.kind==='bitmap'&&['Observed IQ trace','TX tone trace'].includes(item.label));
 const matrixWaterfall=()=>snapshot.controls.find(item=>item.kind==='bitmap'&&['Detector waterfall','TX waterfall'].includes(item.label));
 const matrixPhase=()=>snapshot.controls.find(item=>item.kind==='bitmap'&&item.label==='Phase by tone');

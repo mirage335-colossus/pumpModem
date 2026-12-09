@@ -491,8 +491,6 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
         if(impl_->auxiliary_active())view.enabled=false;
         if(impl_->matrix_selected())view.visible=false;
     }
-    if(declaration.command==ui::Command::matrix_start&&impl_->matrix_selected()&&
-       field(ui::Field::matrix_source).selected!="simulation")view.visible=false;
     if(declaration.field==ui::Field::live_noise_dbfs_hz&&field(ui::Field::simulation).selected=="yes")
         view.enabled=false;
     if(declaration.kind==ui::Kind::label&&declaration.field!=ui::Field::count) {

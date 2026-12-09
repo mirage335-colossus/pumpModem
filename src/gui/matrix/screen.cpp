@@ -103,7 +103,7 @@ bool owns(Field field) {
 bool owns(Command command) {
     return (command >= Command::matrix_start && command <= Command::matrix_next)||
            (command >= Command::matrix_delete_signal && command <= Command::matrix_use_bits_draft)||
-           command==Command::matrix_load_link_command||
+           command==Command::matrix_load_link_command||command==Command::matrix_run_operation||
            command==Command::matrix_zoom_in||command==Command::matrix_zoom_out;
 }
 
@@ -147,10 +147,8 @@ const std::vector<Control>& screen() {
         [] {auto c=matrix_page(Kind::choice,Field::matrix_source,Command::none,Page::console,2,"Operation",
                         "Receive from the configured audio device or run the configured simulation.");
             c.slot=Slot::matrix_operation;return c;}(),
-        [] {auto c=matrix_page(Kind::action,Field::count,Command::matrix_start,Page::console,2,"Start");
-            c.slot=Slot::matrix_start;return c;}(),
-        [] {auto c=matrix_page(Kind::action,Field::count,Command::matrix_transmit,Page::console,2,"Transmit message");
-            c.slot=Slot::matrix_transmit;return c;}(),
+        [] {auto c=matrix_page(Kind::action,Field::count,Command::matrix_run_operation,Page::console,2,"Transmit message");
+            c.slot=Slot::matrix_run_operation;return c;}(),
         [] {auto c=matrix_page(Kind::action,Field::count,Command::matrix_cancel,Page::console,2,"Cancel");
             c.slot=Slot::matrix_cancel;return c;}(),
         [] {auto c=matrix_page(Kind::label,Field::matrix_operation_status,Command::none,Page::console,2,"",

@@ -25,6 +25,8 @@ Paste a Matrix link command and choose **Load** to validate and restore its
 declarations together. Its options describe the link budget and oscillator
 and spread settings. Advanced waveform overrides and message drafts are
 configured separately.
+The Console action follows **Operation**. It shows **Transmit message** for
+Live audio and **Run simulation** for Simulation.
 The transmit editors sit above the received-message browser,
 followed by the I/Q scope and detector waterfall. The waterfall sits beside
 the selected receiver decision and per-tone phase plot. Select a received message

@@ -869,6 +869,9 @@ struct Controller::Impl {
     bool live_selected() const {
         return !simulation_only&&fields[index(Field::matrix_source)].selected=="live";
     }
+    Command console_operation() const {
+        return live_selected()?Command::matrix_transmit:Command::matrix_start;
+    }
     void refresh_processing() {
         std::ostringstream text;
         text<<processing.route<<" · "<<processing.workers<<" workers · "<<processing.received<<" samples · "
@@ -1431,6 +1434,10 @@ void Controller::end_history_drag() {
     if(impl_->history_dragging)impl_->move_history(impl_->plot_history().selected_row());
 }
 void Controller::activate(Command command) {
+    if(command==Command::matrix_run_operation) {
+        command=impl_->console_operation();
+        if(!enabled(command))return;
+    }
     if(command==Command::matrix_use_text_draft||command==Command::matrix_use_bits_draft) {
         if(enabled(command))select(Field::matrix_editor_mode,command==Command::matrix_use_text_draft?"text":"bits");
         return;
@@ -2008,6 +2015,7 @@ void Controller::activate(Command command) {
     ++impl_->revision;
 }
 bool Controller::enabled(Command command) const {
+    if(command==Command::matrix_run_operation)return enabled(impl_->console_operation());
     if(command==Command::matrix_load_link_command)
         return !impl_->fields[index(Field::matrix_link_command)].text.empty();
     if(command==Command::matrix_delete_signal)return !impl_->fields[index(Field::matrix_signals)].selected.empty();
@@ -2032,8 +2040,8 @@ bool Controller::enabled(Command command) const {
     return command==Command::matrix_follow||command==Command::matrix_previous||command==Command::matrix_next;
 }
 std::string Controller::command_label(Command command) const {
-    if(command==Command::matrix_start)
-        return impl_->fields[index(Field::matrix_source)].selected=="simulation"?"Run simulation":"";
+    if(command==Command::matrix_run_operation)
+        return impl_->console_operation()==Command::matrix_transmit?"Transmit message":"Run simulation";
     if(command==Command::matrix_cancel&&!impl_->running)return {};
     return {};
 }
