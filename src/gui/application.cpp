@@ -52,6 +52,7 @@ struct Application::Impl {
             audio_suspended=true;return controller.try_suspend_capture();
         },[this] {return controller.selected_matrix_key();},launch.simulation_only) {
         if(launch.simulation)matrix_controller.select(ui::Field::matrix_source,"simulation");
+        if(launch.matrix_link)matrix_controller.load_link_settings(*launch.matrix_link);
     }
     // Outlives every controller/audio worker, so its footer follows their joins.
     std::unique_ptr<audio::trace::Scope> trace;
@@ -148,7 +149,7 @@ Application::Application(Launch options):launch(std::move(options)),impl_(std::m
             supports_mode&&(!robust_required||std::string_view(modem.id)=="robust")});
     }
     // Explicit Robust simulation/settings/page launches keep their requested work.
-    if(is_matrix_page(launch.page)&&!robust_required&&!launch.smoke)
+    if((launch.matrix_link||is_matrix_page(launch.page))&&!robust_required&&!launch.smoke)
         impl_->fast_mode.selected="matrix";
     else
         impl_->fast_mode.selected=robust_required||launch.simulation_only||launch.simulation||launch.smoke||
@@ -165,7 +166,8 @@ ui::SimulationStartup Application::simulation_startup() const {
     return mode->simulation_startup(*impl_);
 }
 WindowSizing initial_window_sizing(const Launch& options) {
-    const bool fast=!(options.require_gpu||options.finite_duplex||options.simulation_only||options.simulation||options.smoke||options.settings||options.page!=ui::Page::console);
+    const bool fast=!(options.require_gpu||options.finite_duplex||options.simulation_only||options.simulation||
+        options.smoke||options.settings||options.matrix_link||options.page!=ui::Page::console);
     return fast?WindowSizing{ui::default_width,ui::fast_default_height,ui::min_width,ui::fast_min_height}:WindowSizing{};
 }
 WindowSizing Application::window_sizing() const {
@@ -850,6 +852,9 @@ int gui_main(int argc,char** argv,const char* backend,const std::function<int(La
                     <<"  The startup selection is scheduled-bridge. The legacy default value is an alias for scheduled-bridge.\n"
                     <<"--wrong-key-admission current|guarded|strict|very-strict|extreme|maximum\n"
                     <<"selects a browser filter (default Unfiltered).\n"
+                    <<"Matrix Console: --modem matrix [--simulation] [--tx-power 1mW --path-loss-db 154\n"
+                    <<"--noise-dbm-hz -174 --extra-margin-db 3 --oscillator crystal\n"
+                    <<"--rf-oscillator baseband-clock --spread-preset hf-midlatitude-moderate --shift 0].\n"
                     <<"Developer trace: --verbose [--verbose-file NEW-PATH]\n"
                     <<"Physical audio instrument: --audio-timing-test 5..300 [--audio-test-device DEVICE]\n"
                     <<"Smoke controls: --smoke-hold SECONDS --smoke-view NAME --smoke-scroll 0..1\n";
@@ -860,6 +865,12 @@ int gui_main(int argc,char** argv,const char* backend,const std::function<int(La
             if(arg=="--color")launch.color=true;
             else if(arg=="--monochrome")launch.color=false;
             else if(arg=="--simulation")launch.simulation=true;
+            else if(arg=="--modem"||arg.starts_with("--modem=")) {
+                const std::string_view value=arg=="--modem"?
+                    (i+1<argc?std::string_view(argv[++i]):std::string_view{}):std::string_view(arg).substr(8);
+                if(value!="matrix")throw Error("--modem currently accepts matrix");
+                launch.matrix_link.emplace();
+            }
             else if(arg=="--smoke-test")launch.smoke=true;
             else if(arg=="--verbose")launch.verbose=true;
             else if(arg=="--verbose-file"&&i+1<argc){launch.verbose=true;launch.verbose_file=std::filesystem::u8path(argv[++i]);}
@@ -889,10 +900,13 @@ int gui_main(int argc,char** argv,const char* backend,const std::function<int(La
                     settings_arguments.emplace_back(argv[++i]);
             }
         }
-        if(!settings_arguments.empty())launch.settings=launch_command::parse_arguments(settings_arguments);
+        if(launch.matrix_link) {
+            if(launch.smoke)throw Error("--modem matrix cannot combine with --smoke-test");
+            if(!settings_arguments.empty())launch.matrix_link=launch_command::parse_matrix_link_arguments(settings_arguments);
+        } else if(!settings_arguments.empty())launch.settings=launch_command::parse_arguments(settings_arguments);
         if(audio_device_option&&!launch.audio_test_seconds)throw Error("--audio-test-device requires --audio-timing-test");
         if(launch.audio_test_seconds) {
-            if(launch.smoke||launch.simulation||self_check_requested||launch.settings)
+            if(launch.smoke||launch.simulation||self_check_requested||launch.settings||launch.matrix_link)
                 throw Error("Audio timing test cannot combine with modem settings, Simulation, smoke or self-check");
             std::unique_ptr<audio::trace::Scope> trace;
             if(launch.verbose) {trace=std::make_unique<audio::trace::Scope>(launch.verbose_file);std::cerr<<"Verbose timing trace: "<<trace->path()<<'\n';}

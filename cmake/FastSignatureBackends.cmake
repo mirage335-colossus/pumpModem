@@ -12,7 +12,6 @@ file(GLOB _fast_sqi_common LIST_DIRECTORIES FALSE
   "${_fast_sqi_dir}/src/mp/ref/lvlx/*.c"
   "${_fast_sqi_dir}/src/quaternion/ref/lvlx/*.c"
   "${_fast_sqi_dir}/src/quaternion/ref/lvlx/lll/*.c"
-  "${_fast_sqi_dir}/src/signature/ref/lvlx/*.c"
   "${_fast_sqi_dir}/src/verification/ref/lvlx/*.c")
 function(datapump_fast_sqisign level variant)
   set(target datapump_fast_sqisign_${level})
@@ -24,6 +23,9 @@ function(datapump_fast_sqisign level variant)
     "${_fast_sqi_dir}/src/common/generic/mem.c"
     "${_fast_sqi_dir}/src/common/generic/prng.c"
     "${_fast_sqi_dir}/src/gf/ref/${variant}/fp_${variant}.c"
+    "${_fast_sqi_dir}/src/signature/ref/lvlx/encode_secret.c"
+    "${_fast_sqi_dir}/src/signature/ref/lvlx/keygen.c"
+    "${_fast_sqi_dir}/src/signature/ref/lvlx/sign.c"
     ${_fast_sqi_common} ${precompiled})
   target_compile_features(${target} PRIVATE c_std_11)
   target_link_libraries(${target} PRIVATE OpenSSL::Crypto)

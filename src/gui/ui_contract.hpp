@@ -50,7 +50,7 @@ enum class Field {
     matrix_decision,
     matrix_editor_mode, matrix_message_text, matrix_message_bits,
     matrix_signals, matrix_signal_detail, matrix_gpu, matrix_quiet_slots, matrix_scope_view,
-    matrix_console_status, count
+    matrix_console_status, matrix_link_status, matrix_link_command, matrix_operation_status, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -66,12 +66,12 @@ enum class Command {
     planner_power_2mw, planner_power_1mw, planner_power_30uw, planner_power_1uw,
     fast_open_key, fast_generate_key, fast_choose_file, fast_transmit, fast_listen, fast_cancel, fast_transmit_noise, fast_save, fast_use_text, fast_clear_received, fast_copy_signal, fast_paste_signal, fast_toggle_qr_expanded,
     fast_suite_spreads, fast_suite_expected, fast_suite_channels, fast_source_action,
-    legacy_transmit, matrix_start, matrix_cancel, matrix_transmit, matrix_preview, matrix_play, matrix_pause, matrix_replay, matrix_follow, matrix_previous, matrix_next,
-    matrix_apply_link,
+    legacy_transmit, matrix_start, matrix_cancel, matrix_transmit, matrix_preview, matrix_replay, matrix_follow, matrix_previous, matrix_next,
     fhss_apply,
     toggle_waterfall_expanded, toggle_helper_waterfall_expanded, load_amateur, replay_simulation,
     new_calendar_anchor, recalibrate_live_noise, planner_sample, matrix_delete_signal, matrix_clear_received,
-    matrix_use_text_draft, matrix_use_bits_draft, matrix_zoom_in, matrix_zoom_out
+    matrix_use_text_draft, matrix_use_bits_draft, matrix_zoom_in, matrix_zoom_out,
+    matrix_load_link_command
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,

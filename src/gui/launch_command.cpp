@@ -147,7 +147,49 @@ std::string quoted_argument(std::string_view value) {
     }
     return result+"'";
 }
+void validate_arguments(std::span<const std::string> arguments) {
+    if(arguments.empty())invalid("Enter a launch command or settings flags.");
+    if(arguments.size()>maximum_arguments)invalid("Launch command has too many arguments.");
+    std::size_t total=0;
+    for(const auto& argument:arguments) {
+        if(argument.size()>maximum_command_size-total)invalid("Launch command is too long (maximum 8192 bytes).");
+        total+=argument.size();
+        if(argument.find('\0')!=std::string::npos)invalid("Launch command contains a null character.");
+    }
 }
+std::vector<std::string> setting_tokens(std::string_view command) {
+    auto arguments=tokenize(command);
+    // The executable token is optional and never executed or inspected.
+    if(!arguments.empty()&&arguments.front().empty())invalid("Launch command has an empty executable name.");
+    if(!arguments.empty()&&!std::string_view(arguments.front()).starts_with("--"))arguments.erase(arguments.begin());
+    return arguments;
+}
+std::string format_arguments(std::span<const std::string> arguments) {
+#ifdef _WIN32
+    std::string result=".\\datapump-gui.exe";
+#else
+    std::string result="./datapump-gui";
+#endif
+    for(const auto& argument:arguments){result+=' ';result+=quoted_argument(argument);}
+    return result;
+}
+constexpr std::array<std::pair<std::string_view,std::string_view>,3> matrix_power_units{{
+    {"dbm","dBm"},{"mw","mW"},{"w","W"}
+}};
+MatrixPower matrix_power(std::string_view value) {
+    constexpr auto largest=std::numeric_limits<double>::max();
+    for(const auto& [id,label]:matrix_power_units) {
+        if(!value.ends_with(label)&&!value.ends_with(id))continue;
+        value.remove_suffix(label.size());
+        while(!value.empty()&&space(value.back()))value.remove_suffix(1);
+        const auto dbm=id=="dbm";
+        return {number(value,"--tx-power",dbm?-largest:0,largest,!dbm),std::string(id)};
+    }
+    invalid("--tx-power requires a value ending in W, mW, or dBm.");
+}
+}
+
+std::string format_number(double value) { return numeric(value); }
 
 void validate_key_selection(const Patch& settings) {
     if(settings.keyset=="none"||settings.tx_key=="none")
@@ -203,14 +245,7 @@ std::uint64_t parse_calendar_epoch(std::string_view value) {
 }
 
 Patch parse_arguments(std::span<const std::string> arguments) {
-    if(arguments.empty())invalid("Enter a launch command or settings flags.");
-    if(arguments.size()>maximum_arguments)invalid("Launch command has too many arguments.");
-    std::size_t total=0;
-    for(const auto& argument:arguments) {
-        if(argument.size()>maximum_command_size-total)invalid("Launch command is too long (maximum 8192 bytes).");
-        total+=argument.size();
-        if(argument.find('\0')!=std::string::npos)invalid("Launch command contains a null character.");
-    }
+    validate_arguments(arguments);
     Patch result;
     bool lf_zero_reference=false;
     std::optional<std::string> explicit_reference;
@@ -394,12 +429,7 @@ Patch parse_arguments(std::span<const std::string> arguments) {
     return result;
 }
 Patch parse(std::string_view command) {
-    auto arguments=tokenize(command);
-    // An executable token identifies a launch command; it is never executed
-    // or inspected. Both slash styles and quoted paths remain ordinary text.
-    if(!arguments.empty()&&arguments.front().empty())invalid("Launch command has an empty executable name.");
-    if(!arguments.empty()&&!std::string_view(arguments.front()).starts_with("--"))arguments.erase(arguments.begin());
-    return parse_arguments(arguments);
+    return parse_arguments(setting_tokens(command));
 }
 std::string format(const Patch& settings) {
     std::vector<std::string> arguments;
@@ -470,12 +500,69 @@ std::string format(const Patch& settings) {
     // Validate programmatic exports as strictly as pasted text before returning
     // any command. File references are quoted for the host shell below.
     (void)parse_arguments(arguments);
-#ifdef _WIN32
-    std::string result=".\\datapump-gui.exe";
-#else
-    std::string result="./datapump-gui";
-#endif
-    for(const auto& argument:arguments){result+=' ';result+=quoted_argument(argument);}
+    return format_arguments(arguments);
+}
+
+MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> arguments) {
+    validate_arguments(arguments);
+    MatrixLinkPatch result;
+    constexpr auto largest=std::numeric_limits<double>::max();
+    for(std::size_t i=0;i<arguments.size();++i) {
+        const std::string_view argument=arguments[i];
+        const auto equal=argument.find('=');
+        const auto flag=argument.substr(0,equal);
+        const bool known=flag=="--modem"||flag=="--tx-power"||flag=="--path-loss-db"||
+            flag=="--noise-dbm-hz"||flag=="--extra-margin-db"||flag=="--oscillator"||
+            flag=="--rf-oscillator"||flag=="--spread-preset"||flag=="--shift";
+        if(!known)invalid("Unknown Matrix link option: "+std::string(flag));
+        std::string_view value;
+        if(equal!=std::string_view::npos)value=argument.substr(equal+1);
+        else if(i+1<arguments.size()&&!std::string_view(arguments[i+1]).starts_with("--"))value=arguments[++i];
+        if(value.empty())invalid("Missing value for "+std::string(flag)+".");
+        if(flag=="--modem") {
+            if(value!="matrix")invalid("Matrix link commands require --modem matrix.");
+        } else if(flag=="--tx-power")result.transmit_power=matrix_power(value);
+        else if(flag=="--path-loss-db")result.path_loss_db=number(value,flag,0,largest);
+        else if(flag=="--noise-dbm-hz")result.noise_dbm_hz=number(value,flag,-largest,largest);
+        else if(flag=="--extra-margin-db")result.reserve_db=number(value,flag,0,largest);
+        else if(flag=="--shift")result.shift_hz=frequency(value,flag,-largest,true,largest);
+        else if(flag=="--spread-preset")result.spread=value=="off"?"none":std::string(tuning::parse_fast_spread_preset(value).id);
+        else if(flag=="--oscillator") {
+            if(value=="off")result.baseband_oscillator="off";
+            else {
+                const auto preset=tuning::parse_oscillator_preset(value);
+                if(!preset.baseband_supported)invalid("This oscillator preset cannot declare the Matrix baseband clock.");
+                result.baseband_oscillator=preset.id;
+            }
+        } else if(value=="off"||value=="baseband-clock")result.shift_oscillator=value;
+        else result.shift_oscillator=tuning::parse_oscillator_preset(value).id;
+    }
     return result;
+}
+
+MatrixLinkPatch parse_matrix_link(std::string_view command) {
+    return parse_matrix_link_arguments(setting_tokens(command));
+}
+
+std::string format_matrix_link(const MatrixLinkPatch& settings) {
+    std::vector<std::string> arguments{"--modem","matrix"};
+    const auto add=[&](std::string flag,std::string value) {
+        arguments.push_back(std::move(flag));arguments.push_back(std::move(value));
+    };
+    if(settings.transmit_power) {
+        const auto& power=*settings.transmit_power;
+        const auto unit=std::ranges::find_if(matrix_power_units,[&](const auto& entry){return entry.first==power.unit;});
+        if(unit==matrix_power_units.end())invalid("Matrix power unit must be w, mw, or dbm.");
+        add("--tx-power",numeric(power.value)+std::string(unit->second));
+    }
+    if(settings.path_loss_db)add("--path-loss-db",numeric(*settings.path_loss_db));
+    if(settings.noise_dbm_hz)add("--noise-dbm-hz",numeric(*settings.noise_dbm_hz));
+    if(settings.reserve_db)add("--extra-margin-db",numeric(*settings.reserve_db));
+    if(settings.baseband_oscillator)add("--oscillator",*settings.baseband_oscillator);
+    if(settings.shift_oscillator)add("--rf-oscillator",*settings.shift_oscillator);
+    if(settings.spread)add("--spread-preset",*settings.spread);
+    if(settings.shift_hz)add("--shift",numeric(*settings.shift_hz));
+    (void)parse_matrix_link_arguments(arguments);
+    return format_arguments(arguments);
 }
 }

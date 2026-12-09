@@ -25,6 +25,7 @@ namespace datapump::matrix {
 namespace {
 
 constexpr std::size_t input_chunk = 4096;
+static_assert(input_chunk % cell_samples == 0);
 constexpr double tau = 2 * std::numbers::pi;
 
 Crypto wrong_key_fixture() {
@@ -137,7 +138,7 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
 Processing simulate(const Profile& profile, const Crypto& key, const Search& requested,
                     std::span<const std::uint16_t> payloads, const Simulation& settings,
                     const Update& update, std::stop_token stop, const Observe& observe,
-                    const ObserveTone& observe_tone) {
+                    const ObserveTone& observe_tone, const Observe& observe_received) {
     profile.validate();
     requested.validate();
     if (payloads.empty()) throw std::invalid_argument("Matrix simulation requires at least one word");
@@ -182,6 +183,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     const auto& tx_key = wrong_sender ? *wrong_sender : key;
     auto source = render_source(profile, tx_key, source_ordinal, payloads, requested.quiet_slots, settings, stop,
                                 observe, observe_tone);
+    if (stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");
     const auto delay_samples = settings.delay_ms * sample_rate / 1000.0;
     const double clock_scale = 1.0 + settings.clock_ppm * 1e-6;
     // Cover the final aperture, tracking/acquisition steps, delayed echo and
@@ -197,6 +199,19 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     if (!std::isfinite(output_samples) || output_samples > std::numeric_limits<std::size_t>::max())
         throw std::length_error("Matrix simulation exceeds sample index range");
     const auto output_count = static_cast<std::size_t>(output_samples);
+    update({{}, {}, 0, output_count});
+
+    // Keep measured rows throughout the receive timeline, including the first
+    // and last cell. Long profiles skip whole rows and preserve sample offsets.
+    constexpr std::size_t replay_row_limit = 2048;
+    const auto capture_cells = 1 + (output_count - 1) / cell_samples;
+    const auto capture_stride = std::max<std::size_t>(1, (capture_cells + replay_row_limit - 3) / (replay_row_limit - 1));
+    std::optional<modem::detail::search_fft::FloatPlan> capture_plan;
+    if (observe_received) {
+        try { capture_plan.emplace(cell_samples, stop); }
+        catch (...) { /* Display preparation is optional. */ }
+    }
+    std::size_t last_capture_end = 0;
 
     auto search = requested;
     Receiver receiver(profile, key, search);
@@ -256,16 +271,37 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             value += std::complex<double>{channel_noise(random), channel_noise(random)};
             chunk[i] = {static_cast<float>(value.real()), static_cast<float>(value.imag())};
         }
+        if (capture_plan && !stop.stop_requested()) {
+            try {
+                for (std::size_t first = 0; first < count; first += cell_samples) {
+                    const auto absolute = offset + first;
+                    const auto samples = std::min<std::size_t>(cell_samples, count - first);
+                    if ((absolute / cell_samples) % capture_stride != 0 && absolute + samples != output_count)
+                        continue;
+                    CaptureRow row;
+                    row.first_sample = absolute;
+                    row.sample_count = samples;
+                    row.gap_before = absolute != last_capture_end;
+                    std::copy_n(chunk.begin() + first, samples, row.iq.begin());
+                    detail::measure_capture_row(row, *capture_plan);
+                    observe_received(std::move(row));
+                    last_capture_end = absolute + samples;
+                }
+            } catch (...) {
+                // An optional observer must not stop post-channel scoring.
+                capture_plan.reset();
+            }
+        }
         auto receipts = receiver.push(chunk, stop);
         const auto now = Clock::now();
         if (!receipts.empty() || now >= next_progress) {
-            update({std::move(receipts), receiver.processing()});
+            update({std::move(receipts), receiver.processing(), offset + count, output_count});
             next_progress = now + progress_interval;
         }
     }
     if (stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");
     auto result = receiver.processing();
-    update({{}, result});
+    update({{}, result, output_count, output_count});
     return result;
 }
 

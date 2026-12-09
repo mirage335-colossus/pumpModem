@@ -246,6 +246,11 @@ const matrixLayout=()=>{
         'A Matrix timeline plot is missing scroll or Ctrl+scroll');
 };
 matrixLayout();
+assert.equal(control('Replay speed').selected,'fit3','Matrix did not default to fitting replay into 3 s');
+assert.match(control('Link command').text,/--modem matrix.*--tx-power/,'Matrix did not export its link declarations');
+assert.equal(control('Apply link settings'),undefined);
+assert.equal(control('Play'),undefined);
+assert.equal(control('Pause'),undefined);
 await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Modem').id);
 assert.equal(control('Operation').selected,'simulation');
 await act(2,control('Copies per word').id,'1');
@@ -255,7 +260,7 @@ await act(2,control('Search mode').id,'blind');
 await act(1,control('Simulation words').id,'173');
 await act(1,control('Block E/N0 (dB)').id,'50');
 await act(1,control('Arrival offset (s)').id,'0.037');
-for(const label of ['Carrier error (Hz)','Drift (Hz/s)','Clock error (ppm)','Carrier radius (Hz)'])
+for(const label of ['Carrier error (Hz)','Drift (Hz/s)','Clock error (ppm)','Carrier radius (Hz)','Receiver ±clock trial (ppm)'])
     await act(1,control(label).id,'0');
 await act(11,matrixConsoleTab.id);
 assert.equal(control('Quiet slots').selected,'1');
@@ -285,7 +290,7 @@ assert(matrixPhase().caption.toLowerCase().includes('phase'),'Matrix Console pha
 await act(2,control('Scope view').id,'tones');
 assert.match(matrixScope().caption,/coherence \d+%.*12\.5 Hz downmix/,'Matrix browser scope did not show measured tone coherence');
 await act(2,control('Scope view').id,'input');
-assert.match(matrixScope().caption,/6\.14 s window · 5\.12 s recorded/,'Matrix Console scope does not show a fixed window around a complete word');
+assert.match(matrixScope().caption,/6\.14 s window · configured word 5\.12 s/,'Matrix Console scope does not show a fixed window around a complete word');
 await wait(()=>control('Received words and closure')?.text.includes('MESSAGE COMPLETE'),15000);
 assert.match(control('Received words and closure').text,/DATA ordinal 0 · word 173/);
 assert.match(control('Received words and closure').text,/MESSAGE COMPLETE.*1 scored quiet slot/);
@@ -324,7 +329,7 @@ await act(2,control('Scope view').id,'input');
 await act(16,matrixScroll().id,'',1,0);
 assert.equal(matrixScroll().scroll.position,0);
 assert.equal(control('Received messages').selected,receivedMessage);
-assert.match(matrixScope().caption,/partial word/);
+assert.match(matrixScope().caption,/^Captured IQ .*ending at sample 512\b/);
 await new Promise(resolve=>setTimeout(resolve,3100));
 await tick();
 assert.equal(matrixScroll().scroll.position,0,'Matrix snapped to live while holding the scrollbar');
@@ -342,16 +347,23 @@ assert.match(matrixScope().caption,/Simulated TX source.*coherence 100%.*ending 
 assert.equal(matrixWaterfall().label,'TX waterfall');
 assert.match(matrixWaterfall().caption,/Simulated TX source.*FFT bin power/);
 assert.equal(control('Received messages').records.length,1);
+const matrixProcessingTab=snapshot.tabs.find(tab=>tab.label==='Matrix Processing');
+await act(11,matrixProcessingTab.id);
+assert.match(control('Receiver processing').text,/CPU · 2 workers/);
+assert.match(control('Receiver processing').text,/without Vulkan scoring/);
+await act(11,matrixConsoleTab.id);
 await act(2,control('Scope view').id,'input');
 await act(4,control('Clear received').id);
 assert.equal(control('Received messages').records.length,0);
 assert.equal(control('Selected message · exact bits').text,'');
+assert.equal(matrixScroll().scroll.maximum,0,'Matrix Clear left replay plot history');
+assert.equal(control('Replay').enabled,false,'Matrix Clear left the discarded replay available');
 await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Simulation').id);
 assert(snapshot.controls.some(item=>item.kind==='bitmap'&&item.label==='Expected emitted composite · TX preview only'),
     'Standalone TX preview is missing from Matrix Simulation');
-await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Processing').id);
-assert.match(control('Receiver processing').text,/CPU · 2 workers/);
-assert.match(control('Receiver processing').text,/without Vulkan scoring/);
+await act(11,matrixProcessingTab.id);
+assert.match(control('Receiver processing').text,/0 samples · 0 GPU \/ 0 CPU assignments/,
+    'Matrix Clear left stale input or scoring assignments');
 
 // Pump repeatedly across separate JS calls to exercise actual fiber root
 // switching, not just a main() that never returns to the embedding host.

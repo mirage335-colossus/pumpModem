@@ -1212,8 +1212,7 @@ void simulation_through_application() {
     check(app.control(matrix_console_field(F::matrix_results)).visible &&
           app.control(matrix_console_field(F::matrix_console_status)).visible,
           "Matrix receiver results and status are not visible on Console");
-    check(app.control(matrix_console_command(C::matrix_play)).visible &&
-          app.control(matrix_console_command(C::matrix_pause)).visible &&
+    check(app.field(F::matrix_playback).selected=="fit3"&&
           app.control(matrix_console_command(C::matrix_replay)).visible &&
           app.control(matrix_console_command(C::matrix_follow)).visible,
           "Matrix replay controls are not visible on Console");
@@ -1295,8 +1294,17 @@ void simulation_through_application() {
     std::optional<BitmapPresentation> observed_phase;
     std::optional<BitmapPresentation> observed_tones;
     bool observed_decision = false;
+    std::string early_scope;
+    bool observed_continuous_replay=false;
     while (std::chrono::steady_clock::now() < deadline && app.field(F::matrix_status).text != completed) {
         app.tick();
+        if(app.field(F::matrix_status).text=="Simulation replay playing"&&app.field(F::matrix_signals).records.empty()) {
+            const auto caption=app.bitmap(scope,256).caption;
+            if(caption.starts_with("Captured IQ")&&caption.find("ending at sample")!=std::string::npos) {
+                if(!early_scope.empty()&&caption!=early_scope)observed_continuous_replay=true;
+                early_scope=caption;
+            }
+        }
         if (!observed_decision &&
             app.field(F::matrix_decision).text.find("DATA accepted · word 172\nOrdinal 0") != std::string::npos) {
             observed_decision = true;
@@ -1320,6 +1328,7 @@ void simulation_through_application() {
           app.field(F::matrix_results).text.find("word 172") != std::string::npos &&
           app.field(F::matrix_results).text.find("1 scored quiet slot") != std::string::npos,
           "Matrix simulation did not complete its receiver stream and quiet-slot closure");
+    check(observed_continuous_replay,"Matrix replay did not advance measured capture before the first decoded word");
     check(app.field(F::matrix_signals).records.size()==1 &&
           app.field(F::matrix_signal_detail).text.find("0010101100")!=std::string::npos,
           "Matrix Console did not receive the edited raw message and its final zero padding");
@@ -1352,7 +1361,7 @@ void simulation_through_application() {
         return false;
     };
     check(has_label(0,10)&&has_label(10,20),"Matrix tone coherence labels did not populate both lanes");
-    check(app.bitmap(scope, 256).caption.find("6.14 s window · 5.12 s recorded · full configured word") != std::string::npos,
+    check(app.bitmap(scope, 256).caption.find("6.14 s window · configured word 5.12 s") != std::string::npos,
           "Matrix IQ scope did not retain a complete received word in replay");
     const auto& scrollbar=matrix_console_field(F::matrix_history_scroll);
     const auto newest=app.field(F::matrix_history_scroll).scroll.maximum;
@@ -1398,7 +1407,8 @@ void simulation_through_application() {
     check(app.field(F::matrix_history_scroll).scroll.position==0 &&
           app.field(F::matrix_decision).text.starts_with("DATA accepted · word 172")&&
           app.field(F::matrix_signals).selected==message&&
-          app.bitmap(scope,640).caption.find("partial word")!=std::string::npos,
+          app.bitmap(scope,640).caption.find("ending at sample 512")!=std::string::npos&&
+          app.bitmap(scope,640).caption.find("0.16 s history")!=std::string::npos,
           "Matrix scrollbar did not select the oldest observation");
     app.scroll(scrollbar,newest,false);
     check(app.field(F::matrix_history_scroll).scroll.position==newest &&
@@ -1447,7 +1457,8 @@ void simulation_through_application() {
     check(app.control(clear).visible&&app.control(clear).enabled,"Matrix Clear received was unavailable for a received message");
     app.activate(clear);
     check(app.field(F::matrix_signals).records.empty()&&app.field(F::matrix_signal_detail).text.empty()&&
-          !app.control(clear).enabled,"Matrix Clear received did not clear all records and detail");
+          app.field(F::matrix_history_scroll).scroll.maximum==0&&!app.enabled(C::matrix_replay)&&
+          !app.control(clear).enabled,"Matrix Clear received left records, plot history or a replay");
 
     const auto received = app.field(F::matrix_results).text;
     app.select_page(ui::Page::matrix_simulation);
@@ -1466,8 +1477,8 @@ void simulation_through_application() {
 
     app.select_page(ui::Page::console);
     app.select(scope_view,"transmit");
-    check(app.bitmap(scope,640).caption==tx_scope.caption,
-          "The standalone TX preview replaced the retained transmitted-message scope");
+    check(app.bitmap(scope,640).caption!=tx_scope.caption,
+          "Clear left the previous simulation output on the transmit scope");
     app.select(scope_view,"input");
     app.activate(matrix_console_command(C::matrix_replay));
     check(app.field(F::matrix_results).text.find("MESSAGE COMPLETE") == std::string::npos &&
@@ -1514,80 +1525,61 @@ void matrix_console_applies_only_supported_plans() {
           has_option(F::matrix_link_spread, "ft8-disturbed"),
           "Matrix link setup does not expose the shared Fast oscillator and spread presets");
 
-    const auto& apply_control = matrix_console_command(C::matrix_apply_link);
-    const auto& power_control = matrix_console_field(F::matrix_radio_fsk);
-    const auto& estimate_control = matrix_page_control(F::matrix_link_plan, ui::Page::matrix_setup);
-    check(app.control(apply_control).visible && app.control(power_control).visible &&
-          app.field(F::matrix_console_status).text.find("Draft +")!=std::string::npos &&
-          app.field(F::matrix_link_plan).text.starts_with("Calculated link settings · Apply to use") &&
-          app.enabled(C::matrix_apply_link),
-          "Matrix Console did not present the link settings, estimated margin and Apply action");
+    using namespace std::chrono_literals;
+    const auto& power = matrix_console_field(F::matrix_radio_fsk);
+    const auto& command = matrix_console_field(F::matrix_link_command);
+    const auto& load = matrix_console_command(C::matrix_load_link_command);
+    const auto settle=[&] {
+        const auto deadline=std::chrono::steady_clock::now()+2s;
+        while(app.field(F::matrix_link_status).text=="Applying…"&&std::chrono::steady_clock::now()<deadline) {
+            app.tick();
+            std::this_thread::sleep_for(10ms);
+        }
+    };
+    check(app.control(power).visible&&app.control(command).visible&&app.control(load).visible&&
+          app.field(F::matrix_link_status).text=="Accepted"&&
+          app.field(F::matrix_console_status).text.find("dB est")!=std::string::npos,
+          "Matrix Console did not accept the default link and export its command");
     app.select_page(ui::Page::matrix_setup);
-    app.activate(apply_control);
-    check(app.control(estimate_control).visible &&
-          app.field(F::matrix_link_plan).text.starts_with("Calculated link settings · Apply to use"),
-          "Matrix Setup lost its detailed estimate or accepted the Console Apply action");
+    check(app.control(matrix_page_control(F::matrix_link_plan,ui::Page::matrix_setup)).visible,
+          "Matrix Setup lost its detailed estimate");
     app.select_page(ui::Page::console);
 
-    const auto before_copies = app.field(F::matrix_copies).selected;
-    const auto before_hold = app.field(F::matrix_hold).selected;
-    const auto before_en0 = app.field(F::matrix_en0).text;
-    const auto before_radius = app.field(F::matrix_carrier_radius).text;
-    const auto before_simulation_spread = app.field(F::matrix_spread).text;
-    const auto before_simulation_delay = app.field(F::matrix_delay).text;
-    app.select(F::matrix_radio_fsk_unit, "w");
-    app.edit(F::matrix_radio_fsk, "40");
-    app.edit(F::matrix_link_loss, "154");
-    app.edit(F::matrix_link_noise, "-174");
-    app.edit(F::matrix_link_reserve, "3");
-    app.select(F::matrix_link_baseband, "off");
-    app.select(F::matrix_link_shift_oscillator, "ic-7100");
-    app.select(F::matrix_link_spread, "hf-best");
-    app.edit(F::matrix_link_rf_shift, "0");
-    check(app.enabled(C::matrix_apply_link) && app.field(F::matrix_copies).selected == before_copies &&
-          app.field(F::matrix_hold).selected == before_hold && app.field(F::matrix_en0).text == before_en0 &&
-          app.field(F::matrix_carrier_radius).text == before_radius &&
-          app.field(F::matrix_spread).text == before_simulation_spread &&
-          app.field(F::matrix_delay).text == before_simulation_delay,
-          "Editing a valid Matrix link draft changed active receiver settings before Apply");
+    const auto first_en0=app.field(F::matrix_en0).text;
+    app.edit(power,"");
+    app.edit(power,"2");
+    check(app.field(F::matrix_link_status).text=="Applying…"&&app.field(F::matrix_en0).text==first_en0,
+          "Matrix committed an incomplete numeric link edit");
+    settle();
+    check(app.field(F::matrix_link_status).text=="Accepted"&&
+          app.field(F::matrix_link_command).text.find("--tx-power 2mW")!=std::string::npos,
+          "Matrix did not automatically apply a complete numeric link edit");
 
-    app.activate(C::matrix_apply_link);
-    const auto applied_plan = app.field(F::matrix_link_plan).text;
-    check(applied_plan.starts_with("Link settings applied") &&
-          applied_plan.find(app.field(F::matrix_copies).selected + " copies") != std::string::npos &&
-          app.field(F::matrix_hold).selected == "1" &&
-          app.field(F::matrix_carrier_radius).text != before_radius &&
-          applied_plan.find("Search ±") != std::string::npos &&
-          std::stod(app.field(F::matrix_drift_trial).text)==0 &&
-          std::stod(app.field(F::matrix_carrier).text)==0 && std::stod(app.field(F::matrix_clock).text)==0 &&
-          app.field(F::matrix_console_status).text.find(" dB est")!=std::string::npos &&
-          app.field(F::matrix_console_status).text.find("Draft +")==std::string::npos &&
-          std::stod(app.field(F::matrix_en0).text) > 0 && app.field(F::matrix_en0).text != before_en0 &&
-          (app.field(F::matrix_spread).text != before_simulation_spread ||
-           app.field(F::matrix_delay).text != before_simulation_delay) &&
-          !app.enabled(C::matrix_apply_link),
-          "Applying the calculated Matrix link did not publish its selected waveform and search settings");
-
-    const auto applied_copies = app.field(F::matrix_copies).selected;
-    const auto applied_hold = app.field(F::matrix_hold).selected;
-    const auto applied_en0 = app.field(F::matrix_en0).text;
-    const auto applied_radius = app.field(F::matrix_carrier_radius).text;
-    app.edit(F::matrix_link_rf_shift, "54000000");
-    check(!app.enabled(C::matrix_apply_link) &&
-          app.field(F::matrix_link_plan).text.starts_with("Draft · previous link settings still applied") &&
-          app.field(F::matrix_link_plan).text.find("31.25") != std::string::npos &&
-          app.field(F::matrix_copies).selected == applied_copies &&
-          app.field(F::matrix_hold).selected == applied_hold &&
-          app.field(F::matrix_en0).text == applied_en0 &&
-          app.field(F::matrix_carrier_radius).text == applied_radius,
-          "An unsupported IC-7100 carrier draft replaced the last applied Matrix link settings");
-
-    app.edit(F::matrix_link_rf_shift, "0");
-    check(app.field(F::matrix_link_plan).text.starts_with("Draft · previous link settings still applied"),
-          "Restoring a valid Matrix link draft lost the last-applied indicator");
-    app.select(F::matrix_position_pool, "guarded");
-    check(app.field(F::matrix_link_plan).text.starts_with("Calculated link settings · Apply to use"),
-          "A manual Matrix waveform edit left link settings marked as applied");
+    app.edit(command,"--tx-power 40W --path-loss-db 154 --oscillator off --rf-oscillator ic-7100 --spread-preset hf-best --shift 0");
+    app.activate(load);
+    check(app.field(F::matrix_link_status).text=="Accepted"&&app.field(F::matrix_radio_fsk).text=="40"&&
+          app.field(F::matrix_radio_fsk_unit).selected=="w"&&app.field(F::matrix_copies).selected=="1"&&
+          app.field(F::matrix_link_command).text.find("--tx-power 40W")!=std::string::npos,
+          "Matrix failed to load and normalize a complete valid link command");
+    const auto accepted_radius=app.field(F::matrix_carrier_radius).text;
+    const auto accepted_command=app.field(F::matrix_link_command).text;
+    app.edit(F::matrix_link_rf_shift,"54000000");
+    settle();
+    check(app.field(F::matrix_link_status).text=="Rejected"&&
+          app.field(F::matrix_link_plan).text.find("31.25")!=std::string::npos&&
+          app.field(F::matrix_carrier_radius).text==accepted_radius&&
+          app.field(F::matrix_link_command).text==accepted_command,
+          "An out-of-range link edit replaced the last accepted receiver settings");
+    app.edit(F::matrix_link_rf_shift,"0");
+    settle();
+    app.edit(command,"--tx-power 2mW --shift 54000000");
+    app.activate(load);
+    check(app.field(F::matrix_link_status).text=="Rejected command"&&app.field(F::matrix_radio_fsk).text=="40"&&
+          app.field(F::matrix_link_rf_shift).text=="0",
+          "An invalid loaded command changed part of the accepted link");
+    app.select(F::matrix_position_pool,"guarded");
+    check(app.field(F::matrix_link_status).text=="Manual waveform",
+          "A manual Matrix waveform change was still labeled as an automatic plan");
     app.close();
 }
 
@@ -1619,8 +1611,7 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
     app.start();
     app.select_page(ui::Page::console);
     app.select(F::matrix_compute,"cpu");
-    app.activate(matrix_console_command(C::matrix_apply_link));
-    check(app.field(F::matrix_link_plan).text.starts_with("Link settings applied"),
+    check(app.field(F::matrix_link_status).text=="Accepted",
           "Matrix did not apply the default link before the simulation fixture");
 
     const auto finish_computation=[&] {
@@ -1651,13 +1642,34 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
     app.edit(F::matrix_carrier,"9");
     app.select_page(ui::Page::console);
     app.edit(F::matrix_link_loss,"153.5");
-    app.activate(matrix_console_command(C::matrix_apply_link));
-    check(app.field(F::matrix_carrier).text=="9","Matrix Apply overwrote the explicit stress-test offset");
     app.activate(matrix_console_command(C::matrix_start));
+    check(app.field(F::matrix_carrier).text=="9","Automatic planning overwrote the explicit stress-test offset");
     finish_computation();
     const auto& rejected=app.field(F::matrix_console_status).text;
     if(!rejected.starts_with("Simulation failed: Carrier offset outside receiver search"))
         throw std::runtime_error("Matrix did not diagnose the out-of-search offset: "+rejected);
+    app.select_page(ui::Page::matrix_simulation);
+    app.edit(F::matrix_carrier,"0.25");
+    app.select_page(ui::Page::console);
+    const auto& run=matrix_console_command(C::matrix_start);
+    const auto& clear=matrix_console_command(C::matrix_clear_received);
+    app.activate(run);
+    check(app.control(clear).enabled,"Matrix Clear was disabled while DSP work was pending");
+    app.activate(clear);
+    const auto clear_deadline=std::chrono::steady_clock::now()+5s;
+    do {
+        app.tick();
+        std::this_thread::sleep_for(10ms);
+    } while(!app.enabled(C::matrix_start)&&std::chrono::steady_clock::now()<clear_deadline);
+    std::this_thread::sleep_for(50ms);
+    app.tick();
+    check(app.field(F::matrix_signals).records.empty()&&
+          app.field(F::matrix_history_scroll).scroll.maximum==0&&!app.enabled(C::matrix_replay),
+          "Discarded Matrix simulation work repopulated Clear received");
+    app.activate(run);
+    finish_computation();
+    check(app.field(F::matrix_console_status).text.starts_with("Sim 2/2 words · closed"),
+          "Matrix did not accept fresh simulation work after Clear received");
     app.close();
 }
 }

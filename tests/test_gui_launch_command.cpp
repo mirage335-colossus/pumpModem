@@ -460,6 +460,30 @@ void invalid_commands() {
     auto invalid=launch_command::Patch{};invalid.tx_dbm=std::numeric_limits<double>::infinity();
     rejects([&]{(void)launch_command::format(invalid);},"invalid programmatic export was formatted");
 }
+void matrix_link_commands() {
+    using namespace launch_command;
+    const auto full=parse_matrix_link("'./GUI location/datapump-gui' --modem=matrix --tx-power '4.125 mW' "
+        "--path-loss-db=156.75 --noise-dbm-hz -174.25 --extra-margin-db 3.125 --oscillator crystal "
+        "--rf-oscillator baseband-clock --spread-preset acoustic-worst --shift='-0.125 kHz'");
+    check(full.transmit_power==MatrixPower{4.125,"mw"}&&full.path_loss_db==156.75&&
+          full.noise_dbm_hz==-174.25&&full.reserve_db==3.125&&full.shift_hz==-125&&
+          full.baseband_oscillator=="crystal"&&full.shift_oscillator=="baseband-clock"&&
+          full.spread=="acoustic-worst","Matrix launch values were not parsed with their declared units");
+    const auto command=format_matrix_link(full);
+    check(command.find("--modem matrix --tx-power 4.125mW")!=std::string::npos&&
+          command.find('\n')==std::string::npos&&parse_matrix_link(command)==full,
+          "Matrix launch settings did not round trip in one line");
+    const auto partial=parse_matrix_link("--tx-power -25.5dBm --spread-preset off");
+    check(partial.transmit_power==MatrixPower{-25.5,"dbm"}&&partial.spread=="none"&&
+          !partial.path_loss_db&&!partial.shift_oscillator&&parse_matrix_link(format_matrix_link(partial))==partial,
+          "A partial Matrix command replaced omitted fields or lost the dBm declaration");
+    for(const auto bad:{"--tx-power -1W","--tx-power 0mW","--tx-power 1","--noise-dbm-hz nan",
+                        "--modem robust --tx-power 1W","--shift --path-loss-db 5","--oscillator baseband-clock",
+                        "--spread-preset 'unknown'","--path-loss-db 150;echo","--rate 3600"})
+        rejects([&]{(void)parse_matrix_link(bad);},std::string("Malformed Matrix command accepted: ")+bad);
+    rejects([]{(void)format_matrix_link({.transmit_power=MatrixPower{1,"kW"}});},
+            "Unsupported Matrix programmatic power unit accepted");
+}
 void startup() {
     const auto invoke=[](std::vector<std::string> arguments,const std::function<int(Launch)>& run) {
         arguments.insert(arguments.begin(),"datapump-gui");std::vector<char*> argv;
@@ -496,6 +520,17 @@ void startup() {
     })==27&&called==1,"GUI startup callback must run once with the parsed settings");
     check(invoke({},[&](Launch launch){++called;check(!launch.settings&&!launch.simulation,
         "ordinary GUI startup defaults must remain unchanged");return 0;})==0,"empty startup failed");
+    check(invoke({"--modem=matrix","--simulation","--tx-power","2mW","--noise-dbm-hz","-175"},[](Launch launch) {
+        check(!launch.settings&&launch.simulation&&launch.matrix_link&&
+              launch.matrix_link->transmit_power==launch_command::MatrixPower{2,"mw"},
+              "Matrix startup did not reach its distinct launch route");
+        Application app(std::move(launch));
+        check(app.page()==ui::Page::console&&app.field(ui::Field::fast_mode).selected=="matrix"&&
+              app.field(ui::Field::matrix_source).selected=="simulation"&&
+              app.field(ui::Field::matrix_radio_fsk).text=="2"&&app.field(ui::Field::matrix_link_noise).text=="-175",
+              "Matrix startup did not apply its link settings on Console");
+        return 39;
+    })==39,"The Matrix command failed through the actual launcher");
     std::ostringstream errors;
     {
         struct Restore {std::streambuf* previous;~Restore(){std::cerr.rdbuf(previous);}} restore{std::cerr.rdbuf(errors.rdbuf())};
@@ -504,7 +539,8 @@ void startup() {
                 {"--short-target-snr","32"},{"--long-target-snr","55"},
                 {"--rate","nan"},{"--target-snr","201"},{"stray"},{"--rate","--simulation"},
                 {"--smoke-timeout","9"},{"--smoke-timeout","1200.000001"},{"--smoke-timeout","1201"},
-                {"--smoke-timeout","nan"},{"--smoke-timeout","inf"}})
+                {"--smoke-timeout","nan"},{"--smoke-timeout","inf"},
+                {"--modem"},{"--modem","unknown"},{"--modem=matrix","--rate","3600"}})
             check(invoke(arguments,[&](Launch){++called;return 0;})==1,"invalid startup must fail before launching a backend");
     }
     check(called==2&&!errors.str().empty(),"invalid startup invoked a backend or lacked an error");
@@ -528,6 +564,6 @@ void startup() {
 }
 }
 int main() {
-    try {parsing_and_formatting();helper_settings();invalid_commands();startup();std::cout<<"GUI launch command tests passed\n";return 0;}
+    try {parsing_and_formatting();helper_settings();invalid_commands();matrix_link_commands();startup();std::cout<<"GUI launch command tests passed\n";return 0;}
     catch(const std::exception& error){std::cerr<<"GUI launch command tests failed: "<<error.what()<<'\n';return 1;}
 }

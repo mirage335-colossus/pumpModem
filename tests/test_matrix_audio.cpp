@@ -18,6 +18,7 @@
 #include <stop_token>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -72,6 +73,16 @@ void require_full_tx_monitor(std::span<const datapump::matrix::CaptureRow> rows,
     }
     if (observed != expected)
         throw std::runtime_error("Matrix TX observation did not finish at the produced PCM endpoint");
+}
+
+void require_tx_progress(std::span<const std::pair<std::uint64_t, std::uint64_t>> progress,
+                         std::uint64_t produced_pcm) {
+    if (progress.size() < 2 || progress.front().first != 0 || progress.back().first != produced_pcm)
+        throw std::runtime_error("Matrix TX progress missed the actual playback endpoints");
+    for (std::size_t i = 0; i < progress.size(); ++i) {
+        if (progress[i].second != produced_pcm || (i && progress[i].first <= progress[i - 1].first))
+            throw std::runtime_error("Matrix TX progress did not count monotonically against the actual PCM length");
+    }
 }
 }
 
@@ -216,13 +227,17 @@ int main() {
         const auto before_message_tx = playback_calls.load();
         std::vector<CaptureRow> tx_rows;
         std::vector<ScopeTone> tx_tones;
+        std::vector<std::pair<std::uint64_t, std::uint64_t>> tx_progress;
+        const PlaybackProgress observe_progress = [&](std::uint64_t supplied, std::uint64_t total) {
+            tx_progress.emplace_back(supplied, total);
+        };
         const Observe observe_tx = [&](CaptureRow row) {
             monitored_iq_samples.store(row.first_sample + row.sample_count);
             tx_rows.push_back(std::move(row));
         };
         const ObserveTone observe_tone = [&](ScopeTone tone) { tx_tones.push_back(std::move(tone)); };
         monitored_iq_samples.store(0);
-        transmit(profile, key, 0, message_words, "monitored-fixture", 0.22f, {}, observe_tx, observe_tone);
+        transmit(profile, key, 0, message_words, "monitored-fixture", 0.22f, {}, observe_tx, observe_tone, observe_progress);
         const auto first_pcm = modulate_audio(profile, make_schedule(profile, key, 0), first_word, 0.22f);
         const auto second_pcm = modulate_audio(profile, make_schedule(profile, key, 1), second_word, 0.22f);
         const auto& episode = transmitted.back();
@@ -232,6 +247,7 @@ int main() {
             !std::equal(second_pcm.begin(), second_pcm.end(), episode.begin() + first_pcm.size(),same_waveform))
             throw std::runtime_error("Matrix message TX did not play consecutive ordinal waveforms in one uninterrupted session");
         require_full_tx_monitor(tx_rows, episode.size());
+        require_tx_progress(tx_progress, episode.size());
         const auto require_tone = [&](std::size_t word, std::size_t tone) {
             const auto schedule = make_schedule(profile, key, word);
             const auto expected = schedule.tones[tone].position[message_words[word] ^ schedule.word_mask];
@@ -381,10 +397,12 @@ int main() {
         RadioDriveReport guarded_report;
         tx_rows.clear();
         tx_tones.clear();
+        tx_progress.clear();
         monitored_iq_samples.store(0);
         transmit(guarded, key, 0, first_word, "monitored-fixture", guarded_power, guarded_report, {},
-                 observe_tx, observe_tone);
+                 observe_tx, observe_tone, observe_progress);
         require_full_tx_monitor(tx_rows, transmitted.back().size());
+        require_tx_progress(tx_progress, transmitted.back().size());
         if (tx_rows.back().sample_count == cell_samples)
             throw std::runtime_error("Matrix TX scope did not exercise its final partial Helper cell");
         const auto helper_lead = guarded_power.helper->lead_samples();

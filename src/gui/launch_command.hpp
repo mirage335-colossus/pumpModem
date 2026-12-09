@@ -61,4 +61,22 @@ void validate_key_selection(const Patch& settings);
 // Formats only populated fields, with a host-appropriate relative GUI command.
 // The single Robust target is exported as --target-snr.
 std::string format(const Patch& settings);
+
+struct MatrixPower {
+    double value;
+    std::string unit;
+    bool operator==(const MatrixPower&) const = default;
+};
+struct MatrixLinkPatch {
+    std::optional<MatrixPower> transmit_power;
+    std::optional<double> path_loss_db, noise_dbm_hz, reserve_db, shift_hz;
+    std::optional<std::string> baseband_oscillator, shift_oscillator, spread;
+    bool operator==(const MatrixLinkPatch&) const = default;
+};
+// Matrix accepts partial declarations. The Matrix controller validates the
+// resulting complete plan against the current waveform before committing it.
+MatrixLinkPatch parse_matrix_link(std::string_view command);
+MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> arguments);
+std::string format_matrix_link(const MatrixLinkPatch& settings);
+std::string format_number(double value);
 }

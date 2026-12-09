@@ -137,6 +137,55 @@ class DeployTests(unittest.TestCase):
         with self.assertRaises(subprocess.TimeoutExpired):
             deploy._bounded_process([sys.executable, '-c', 'import time; time.sleep(5)'], None, .1)
 
+    def test_build_failure_reports_early_diagnostic_before_recent_output(self):
+        source = """import sys, time
+sys.stdout.write('FAILED: ' + 'x' * 6000 + '\\n')
+sys.stdout.flush()
+time.sleep(.03)
+sys.stdout.write('src/foo.cpp.o: in function `key_export`:\\n')
+sys.stdout.flush()
+time.sleep(.03)
+sys.stdout.write(\"src/foo.cpp.o: undefined reference to `secret_key_to_bytes'\\n\")
+sys.stdout.write('warning: ' + 'x' * 6000 + '\\n')
+sys.stdout.write('late build output\\n')
+sys.stdout.flush()
+raise SystemExit(1)
+"""
+        with self.assertRaises(deploy.DeployError) as caught:
+            deploy._run([sys.executable, '-u', '-c', source], stage='Remote build',
+                        timeout=5, runner=None)
+        message = str(caught.exception)
+        self.assertLess(message.index('Build diagnostic:'), message.index('Recent output:'))
+        self.assertIn("src/foo.cpp.o: undefined reference to `secret_key_to_bytes'", message)
+        self.assertIn('late build output', message)
+        self.assertIn("src/foo.cpp.o: undefined reference to `secret_key_to_bytes'", message[:1000])
+        self.assertLess(len(message), 8000)
+
+    def test_build_diagnostics_handle_split_and_bound_long_lines(self):
+        diagnostics = deploy._BuildDiagnostics()
+        diagnostics.feed(b'progress warning: an error: wording\nCMake Err')
+        diagnostics.feed(b'or at CMakeLists.txt:17 (missing_dependency):\n')
+        diagnostics.feed(b'collect2: error: ld returned 1')
+        diagnostics.finish()
+        rendered = diagnostics.render()
+        self.assertNotIn('progress warning', rendered)
+        self.assertIn('CMake Error at CMakeLists.txt:17', rendered)
+        self.assertLessEqual(len(diagnostics._pending), diagnostics._MAX_LINE)
+
+        fallback = deploy._BuildDiagnostics()
+        fallback.feed(b'FAILED: ' + b'x' * 10000 + b'\n')
+        self.assertIn('[line truncated]', fallback.render())
+        self.assertLess(len(fallback.render()), 300)
+
+        nvcc = deploy._BuildDiagnostics()
+        nvcc.feed(b'kernel.cu(79): error: unsupported instruction\n')
+        self.assertIn('kernel.cu(79): error:', nvcc.render())
+
+        final_line = deploy._BuildDiagnostics()
+        final_line.feed(b'collect2: error: ld returned 1')
+        final_line.finish()
+        self.assertIn('collect2: error: ld returned 1', final_line.render())
+
     def test_progress_allowlist_rejects_partial_and_arbitrary_output(self):
         statuses = []
         read_progress = deploy._stage_reader(statuses.append)

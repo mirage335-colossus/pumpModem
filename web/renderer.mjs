@@ -450,7 +450,6 @@ export class Renderer {
         if(previous&&previous.revision===revision&&previous.width===width&&previous.height===height&&previous.sampling===picture.sampling)return;
         const raw=atob(data);
         if(runs?raw.length%4!==0:raw.length!==width*height*3)throw new RangeError('Bitmap byte count mismatch');
-        canvas.width=width;canvas.height=height;canvas.style.imageRendering=picture.sampling==='discrete'?'pixelated':'auto';
         const context=canvas.getContext('2d');if(!context)return;
         const image=context.createImageData(width,height);
         let dest=0;
@@ -461,6 +460,10 @@ export class Renderer {
             for(let i=0;i<count;++i){image.data[dest++]=red;image.data[dest++]=green;image.data[dest++]=blue;image.data[dest++]=255;}
         }
         if(dest!==image.data.length)throw new RangeError('Bitmap byte count mismatch');
+        // Updating the picture need not erase the existing backing canvas.
+        if(canvas.width!==width)canvas.width=width;
+        if(canvas.height!==height)canvas.height=height;
+        canvas.style.imageRendering=picture.sampling==='discrete'?'pixelated':'auto';
         context.putImageData(image,0,0);
         this.painted.set(canvas,{revision,width,height,sampling:picture.sampling});
     }

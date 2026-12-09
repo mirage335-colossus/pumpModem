@@ -779,10 +779,20 @@ void run() {
     bool complete_after_last_word = false;
     unsigned completion_count = 0;
     std::size_t observed_samples = 0;
-    std::vector<CaptureRow> tx_rows;
+    std::uint64_t progress_frames=0, progress_total=0;
+    std::vector<CaptureRow> tx_rows, rx_rows;
     std::vector<ScopeTone> tx_tones;
     const auto result = simulate(short_word, key, known_calendar, payloads, configured,
         [&](SessionUpdate update) {
+            if (!progress_total) {
+                require(update.input_frames_processed==0 && update.input_frames_total>0,
+                        "Matrix simulation progress did not declare its receive horizon");
+                progress_total=update.input_frames_total;
+            }
+            require(update.input_frames_total==progress_total && update.input_frames_processed>=progress_frames &&
+                    update.input_frames_processed<=progress_total,
+                    "Matrix simulation progress moved backward or changed its receive horizon");
+            progress_frames=update.input_frames_processed;
             observed_samples = static_cast<std::size_t>(update.processing.received);
             for (const auto& receipt : update.receipts) {
                 if (receipt.decision == Decision::data) {
@@ -795,7 +805,8 @@ void run() {
                 }
             }
         }, {}, [&](CaptureRow row) { tx_rows.push_back(std::move(row)); },
-        [&](ScopeTone tone) { tx_tones.push_back(std::move(tone)); });
+        [&](ScopeTone tone) { tx_tones.push_back(std::move(tone)); },
+        [&](CaptureRow row) { rx_rows.push_back(std::move(row)); });
     require(recovered == std::vector<std::uint16_t>(payloads.begin(), payloads.end()),
             "known-calendar Matrix simulation did not recover consecutive words");
     require(physical_completion, "Matrix simulation did not score two quiet blocks to completion");
@@ -804,6 +815,16 @@ void run() {
     require(observed_samples >= short_word.block_samples() * 4,
             "Matrix simulation omitted the active word or physical quiet observations");
     require(result.received == observed_samples, "Matrix simulation processing report has stale sample count");
+    std::uint64_t rx_end=0;
+    for (const auto& row:rx_rows) {
+        require(row.first_sample==rx_end && row.sample_count>0 && row.sample_count<=cell_samples && !row.gap_before,
+                "Short Matrix simulation lost or reordered a measured capture row");
+        rx_end+=row.sample_count;
+    }
+    require(rx_end==progress_total && progress_frames==progress_total && rx_rows.size()>tx_rows.size() &&
+            !tx_rows.empty() && rx_rows.front().iq!=tx_rows.front().iq &&
+            std::ranges::all_of(rx_rows.front().power_db,[](float value) { return std::isfinite(value); }),
+            "Matrix replay did not observe the post-channel spectrum throughout DATA and quiet");
     require(tx_rows.size() == payloads.size() * short_word.block_samples() / cell_samples,
             "Matrix simulated TX scope omitted DATA or included virtual receiver quiet or sinc padding");
     require(tx_tones.size() == payloads.size() * short_word.tone_count(),
@@ -853,7 +874,7 @@ void run() {
     impaired.spread_hz = 0;
     std::vector<std::uint16_t> blind_recovered;
     bool blind_complete = false;
-    unsigned tx_observer_attempts = 0;
+    unsigned tx_observer_attempts = 0, rx_observer_attempts = 0;
     (void)simulate(short_word, key, blind, std::span(payloads).first(1), impaired,
         [&](SessionUpdate update) {
             for (const auto& receipt : update.receipts) {
@@ -864,11 +885,15 @@ void run() {
         }, {}, [&](CaptureRow) {
             ++tx_observer_attempts;
             throw std::runtime_error("Simulated scope observer closed");
+        }, {}, [&](CaptureRow) {
+            ++rx_observer_attempts;
+            throw std::runtime_error("Simulated receive scope observer closed");
         });
     require(blind_recovered == std::vector<std::uint16_t>{payloads.front()},
             "blind Matrix simulation missed a fractional-start, off-bin DATA word");
     require(blind_complete, "blind Matrix simulation did not finish after physical quiet scoring");
     require(tx_observer_attempts == 1, "Matrix simulation kept publishing to a failing TX scope observer");
+    require(rx_observer_attempts == 1, "Matrix simulation kept publishing to a failing receive scope observer");
 
     short_word.hopping = true;
     blind_recovered.clear();

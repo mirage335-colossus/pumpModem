@@ -1,5 +1,6 @@
 #include "controller.hpp"
 
+#include "../launch_command.hpp"
 #include "activity_window.hpp"
 #include "message_history.hpp"
 #include "screen.hpp"
@@ -78,12 +79,11 @@ std::optional<double> unit_value_to_watts(std::string_view text,std::string_view
 std::string watts_to_unit(double watts,std::string_view unit) {
     if(unit=="dbm") {
         if(watts==0)return "-inf";
+        if(watts>0&&std::isfinite(watts))return launch_command::format_number(10.*std::log10(watts)+30.);
         return std::to_string(10.*std::log10(watts)+30.);
     }
     const auto value=unit=="mw"?watts*1000.:watts;
-    std::ostringstream text;
-    text<<std::setprecision(10)<<value;
-    return text.str();
+    return std::isfinite(value)?launch_command::format_number(value):std::to_string(value);
 }
 std::string power_triplet(double watts) {
     std::ostringstream text;
@@ -217,7 +217,7 @@ struct Controller::Impl {
         choice(fields[index(Field::matrix_view)],"detector",{{"detector","Receiver detector"},{"fft","FFT bin power"},{"evidence","Per-tone evidence"}});
         choice(fields[index(Field::matrix_track)],"automatic",{{"automatic","Automatic"},{"energy","Per-tone maximum"},{"coherent","Coherent maximum"}});
         choice(fields[index(Field::matrix_phase)],"corrected",{{"corrected","Corrected"},{"raw","Raw projection"}});
-        choice(fields[index(Field::matrix_playback)],"1",{{"0.2","0.20×"},{"1","1×"},{"5","5×"},{"fit3","3 s"},{"fit30","30 s"}});
+        choice(fields[index(Field::matrix_playback)],"fit3",{{"fit3","3 s"},{"fit30","30 s"},{"0.2","0.20×"},{"1","1×"},{"5","5×"}});
         fields[index(Field::matrix_history_scroll)].scroll.page=Waterfall::live_viewport_rows;
         for(const auto field:{Field::matrix_source,Field::matrix_profile,Field::matrix_position_pool,Field::matrix_compute,Field::matrix_channel,Field::matrix_device,
             Field::matrix_start_mode,Field::matrix_hopping,Field::matrix_search_kind,Field::matrix_covariance_mode,
@@ -230,7 +230,9 @@ struct Controller::Impl {
         fields[index(Field::matrix_radio_readout)].text="Radio calibration Off · live transmit uses the existing 0.7 amplitude path";
         update_radio_fields();
         update_helper_fields();
+        accepted_link_settings=link_settings();
         refresh_link_plan();
+        if(draft_link&&draft_link->fits)apply_link_plan();
     }
     std::function<bool()> acquire_audio;
     std::function<std::optional<datapump::Crypto>()> selected_key;
@@ -239,7 +241,10 @@ struct Controller::Impl {
     ActivityWindow assignment_activity;
     std::optional<datapump::matrix::LinkPlan> draft_link, applied_link;
     std::optional<double> applied_fsk_watts;
-    bool link_draft_changed=true;
+    launch_command::MatrixLinkPatch accepted_link_settings;
+    std::optional<ReplayClock::time_point> link_apply_at;
+    std::string link_error;
+    bool link_draft_changed=true, link_command_edited=false;
     bool manual_simulation_carrier=false, manual_simulation_clock=false;
     std::vector<audio::Device> devices;
     mutable datapump::execution::Mutex mutex;
@@ -249,6 +254,7 @@ struct Controller::Impl {
     bool live_listener=false, live_start_pending=false, live_ready=false;
     bool transmit_worker=false;
     bool live_ready_event=false;
+    bool discard_receive_output=false;
     bool preserve_history_next_start=false;
     bool queued_transmit=false, stop_for_restart=false;
     std::chrono::steady_clock::time_point retry_live_at{};
@@ -257,6 +263,10 @@ struct Controller::Impl {
     std::chrono::steady_clock::duration transmit_quiet_duration{};
     std::optional<std::uint64_t> next_transmit_ordinal;
     std::optional<std::uint64_t> next_live_ordinal;
+    std::atomic<std::uint64_t> transmit_frames=0, transmit_total_frames=0;
+    std::uint64_t simulated_frames=0, simulation_total_frames=0;
+    ReplayClock::time_point operation_started{};
+    std::optional<double> last_simulation_seconds;
     std::vector<std::uint16_t> queued_words;
     std::string error;
     std::uint64_t revision=0, bitmap_revision=0;
@@ -298,11 +308,12 @@ struct Controller::Impl {
     datapump::matrix::Processing processing;
     std::vector<datapump::matrix::SessionUpdate> pending;
     std::string terminal_status;
-    std::size_t replay_index=0;
+    std::deque<datapump::matrix::CaptureRow> replay_captures;
+    std::size_t replay_index=0,replay_capture_index=0;
+    std::uint64_t replay_end_sample=0;
     double replay_position_seconds=0;
     double replay_duration_seconds=0;
-    double replay_start_seconds=0;
-    ReplayClock::time_point replay_tick{};
+    ReplayClock::time_point replay_tick{},next_replay_frame{};
     bool simulation_ready=false,replay_playing=false;
     bool simulation_run=false,preview_run=false;
     std::string nonflat_delay="1",nonflat_spread="0.5";
@@ -361,6 +372,24 @@ struct Controller::Impl {
         return draft_words;
     }
     bool draft_empty() const {return draft_words.empty()&&draft_error.empty();}
+    std::vector<std::uint16_t> simulation_fixture_words(std::uint16_t fallback) const {
+        std::vector<std::uint16_t> words;
+        std::stringstream parse(fields[index(Field::matrix_words)].text);
+        std::string part;
+        while(std::getline(parse,part,',')) {
+            const auto first=part.find_first_not_of(" \t\r\n");
+            const auto last=part.find_last_not_of(" \t\r\n");
+            const auto value_text=first==std::string::npos?std::string_view(part).substr(0,0):
+                std::string_view(part).substr(first,last-first+1);
+            unsigned value=0;
+            const auto result=std::from_chars(value_text.data(),value_text.data()+value_text.size(),value);
+            if(value_text.empty()||result.ec!=std::errc{}||result.ptr!=value_text.data()+value_text.size()||value>1023)
+                throw std::invalid_argument("Simulation words must be comma-separated integers from 0 through 1023");
+            words.push_back(static_cast<std::uint16_t>(value));
+        }
+        if(words.empty())words.push_back(fallback);
+        return words;
+    }
     ui::FieldState& signals() {return fields[index(Field::matrix_signals)];}
     ui::FieldState& signal_detail() {return fields[index(Field::matrix_signal_detail)];}
 
@@ -577,10 +606,7 @@ struct Controller::Impl {
         return unit_value_to_watts(fields[index(Field::matrix_radio_fsk)].text,
             fields[index(Field::matrix_radio_fsk_unit)].selected,false);
     }
-    datapump::matrix::LinkInputs link_inputs() const {
-        const auto watts=declared_fsk_watts();
-        if(!watts||!std::isfinite(*watts)||*watts<=0)
-            throw std::invalid_argument("Enter positive FSK transmit power in W, mW or dBm");
+    launch_command::MatrixLinkPatch link_settings() const {
         const auto number=[&](Field field,const char* label) {
             const auto& text=fields[index(field)].text;
             double value=0;
@@ -589,7 +615,8 @@ struct Controller::Impl {
                 throw std::invalid_argument(std::string(label)+" must be finite and numeric");
             return value;
         };
-        return {.transmit_dbm=10.*std::log10(*watts)+30.,
+        return {.transmit_power=launch_command::MatrixPower{number(Field::matrix_radio_fsk,"TX power"),
+                fields[index(Field::matrix_radio_fsk_unit)].selected},
             .path_loss_db=number(Field::matrix_link_loss,"Path loss"),
             .noise_dbm_hz=number(Field::matrix_link_noise,"Receiver noise density"),
             .reserve_db=number(Field::matrix_link_reserve,"Extra margin"),
@@ -598,19 +625,36 @@ struct Controller::Impl {
             .shift_oscillator=fields[index(Field::matrix_link_shift_oscillator)].selected,
             .spread=fields[index(Field::matrix_link_spread)].selected};
     }
+    static datapump::matrix::LinkInputs link_inputs(const launch_command::MatrixLinkPatch& settings) {
+        if(!settings.transmit_power||!settings.path_loss_db||!settings.noise_dbm_hz||!settings.reserve_db||
+           !settings.shift_hz||!settings.baseband_oscillator||!settings.shift_oscillator||!settings.spread)
+            throw std::invalid_argument("Matrix link declaration is incomplete");
+        const auto& power=*settings.transmit_power;
+        const auto watts=unit_value_to_watts(launch_command::format_number(power.value),power.unit,false);
+        if(!watts||!std::isfinite(*watts)||*watts<=0)
+            throw std::invalid_argument("TX power must be positive in W, mW or dBm");
+        return {.transmit_dbm=10.*std::log10(*watts)+30.,.path_loss_db=*settings.path_loss_db,
+            .noise_dbm_hz=*settings.noise_dbm_hz,.reserve_db=*settings.reserve_db,.shift_hz=*settings.shift_hz,
+            .baseband_oscillator=*settings.baseband_oscillator,.shift_oscillator=*settings.shift_oscillator,
+            .spread=*settings.spread};
+    }
+    void set_link_status(std::string text) {
+        fields[index(Field::matrix_link_status)].text=std::move(text);
+    }
     void refresh_link_plan() {
         std::ostringstream display;
         display<<std::fixed<<std::setprecision(2);
-        if(applied_link)
-            display<<(link_draft_changed?"Draft · previous link settings still applied\n":"Link settings applied\n");
-        else display<<"Calculated link settings · Apply to use\n";
+        if(applied_link)display<<(link_draft_changed?"Previous link settings active\n":"Link settings accepted\n");
+        else display<<"Manual waveform settings\n";
         draft_link.reset();
+        link_error.clear();
         try {
-            const auto input=link_inputs();
+            const auto settings=link_settings();
+            const auto input=link_inputs(settings);
             draft_link=datapump::matrix::plan_link(input,profile());
             const auto& plan=*draft_link;
             display<<"Received "<<plan.received_dbm<<" dBm · C/N₀ "<<plan.cn0_db_hz<<" dB-Hz\n";
-            if(!plan.fits)display<<plan.limit<<'\n';
+            if(!plan.fits) {link_error=plan.limit;display<<link_error<<'\n';}
             if(plan.carrier_error_hz>31.25)
                 display<<"Declared oscillator allowance ±"<<plan.carrier_error_hz
                     <<" Hz · receiver limit ±31.25 Hz\n";
@@ -628,7 +672,7 @@ struct Controller::Impl {
             display<<"Planning estimate · clock trials are discrete\n";
             if(fields[index(Field::matrix_radio_mode)].selected!="calibrated")
                 display<<"TX power is a link declaration. Audio drive uses the current radio settings.";
-        } catch(const std::exception& error) {display<<error.what();}
+        } catch(const std::exception& error) {link_error=error.what();display<<link_error;}
         fields[index(Field::matrix_link_plan)].text=display.str();
     }
     void apply_link_plan() {
@@ -660,20 +704,30 @@ struct Controller::Impl {
         }
         applied_link=plan;
         applied_fsk_watts=declared_fsk_watts();
+        accepted_link_settings=link_settings();
         link_draft_changed=false;
-        simulation_outcome.clear();
+        link_apply_at.reset();
+        set_link_status("Accepted");
+        if(!link_command_edited)
+            fields[index(Field::matrix_link_command)].text=launch_command::format_matrix_link(accepted_link_settings);
         update_helper_fields();
         refresh_link_plan();
     }
-    void refresh_link_draft(Field field) {
+    void refresh_link_draft(Field field,bool typing) {
         if(manual_link_geometry(field)) {
             applied_link.reset();
             applied_fsk_watts.reset();
+            link_apply_at.reset();
+            link_draft_changed=false;
+            set_link_status("Manual waveform");
+            refresh_link_plan();
         }
-        if(link_declaration(field)||manual_link_geometry(field)||field==Field::matrix_radio_fsk||
+        if(link_declaration(field)||field==Field::matrix_radio_fsk||
            field==Field::matrix_radio_fsk_unit) {
             link_draft_changed=true;
             refresh_link_plan();
+            link_apply_at=ReplayClock::now()+std::chrono::milliseconds(typing?350:0);
+            set_link_status("Applying…");
         } else if(field==Field::matrix_radio_mode||field==Field::matrix_epoch) {
             refresh_link_plan();
         }
@@ -686,20 +740,71 @@ struct Controller::Impl {
             operation=="Simulation completed without scored receiver receipts";
         const auto& status=simulation&&replay_result&&!simulation_outcome.empty()?simulation_outcome:operation;
         auto& console=fields[index(Field::matrix_console_status)].text;
-        const auto* plan=applied_link?&*applied_link:draft_link?&*draft_link:nullptr;
-        if(!plan||!plan->fits) {
-            console=status+" · link draft outside limits";
+        if(!applied_link) {
+            console=status;
             return;
         }
         std::ostringstream margin;
-        if(!applied_link)margin<<"Draft ";
-        else if(simulation)margin<<"Link ";
-        margin<<std::fixed<<std::showpos<<std::setprecision(1)<<plan->margin_db<<" dB est";
-        if(applied_link&&link_draft_changed)margin<<" · draft pending";
+        if(simulation)margin<<"Link ";
+        margin<<std::fixed<<std::showpos<<std::setprecision(1)<<applied_link->margin_db<<" dB est";
+        if(link_apply_at)margin<<" · applying";
         constexpr std::string_view live_prefix="Live · ";
         if(status.starts_with(live_prefix))
             console=std::string(live_prefix)+margin.str()+" · "+status.substr(live_prefix.size());
         else console=status+" · "+margin.str();
+    }
+
+    void refresh_operation_status() {
+        std::ostringstream label;
+        label<<std::fixed<<std::setprecision(1);
+        if(transmit_worker) {
+            const auto total=transmit_total_frames.load(std::memory_order_acquire);
+            const auto supplied=transmit_frames.load(std::memory_order_relaxed);
+            if(!total)label<<"TX preparing…";
+            else label<<"TX "<<std::min<std::uint64_t>(99,supplied*100/total)<<"% · "
+                <<static_cast<double>(total)/datapump::matrix::audio_rate<<" s total";
+        } else if(running&&preview_run) {
+            label<<"Preparing TX preview…";
+        } else if(running&&simulation_run&&!discard_receive_output) {
+            if(!simulation_total_frames||!simulated_frames)label<<"Sim 0% · estimating…";
+            else {
+                const auto fraction=std::min(1.,static_cast<double>(simulated_frames)/simulation_total_frames);
+                label<<"Sim "<<std::min(99,static_cast<int>(fraction*100))<<"%";
+                if(fraction>=.05) {
+                    const auto elapsed=std::chrono::duration<double>(ReplayClock::now()-operation_started).count();
+                    label<<" · ~"<<elapsed*(1/fraction-1)<<" s left";
+                }
+            }
+        } else if(replay_playing&&replay_duration_seconds>0.) {
+            const auto fraction=std::clamp(replay_position_seconds/replay_duration_seconds,0.,1.);
+            label<<"Replay "<<static_cast<int>(fraction*100)<<"% · "
+                <<(1-fraction)*replay_duration_seconds/playback_rate()<<" s left";
+        } else if(simulation_ready) {
+            label<<"Sim 100%";
+            if(last_simulation_seconds)label<<" · "<<*last_simulation_seconds<<" s compute";
+        } else if(!live_selected()) {
+            try {
+                const auto words=draft_empty()?simulation_fixture_words(0).size():draft_words.size();
+                const auto quiet=fields[index(Field::matrix_quiet_slots)].selected=="2"?2U:1U;
+                const auto signal=static_cast<double>(profile().block_samples())*(words+quiet)/datapump::matrix::sample_rate;
+                if(words)label<<"Sim ~"<<signal<<" s signal";
+                if(last_simulation_seconds)label<<" · last "<<*last_simulation_seconds<<" s compute";
+            } catch(const std::exception&) {} // The operation reports invalid input when invoked.
+        } else if(!draft_words.empty()) {
+            try {
+                const auto signal=static_cast<double>(profile().block_samples())*draft_words.size()/datapump::matrix::sample_rate;
+                const bool helper=fields[index(Field::matrix_helper_live_tx)].selected=="on";
+                const auto lead=helper?std::stod(fields[index(Field::matrix_helper_lead)].text):0.;
+                const auto tail=helper?std::stod(fields[index(Field::matrix_helper_tail)].text):0.;
+                if(std::isfinite(lead)&&std::isfinite(tail)&&lead>=0&&tail>=0)
+                    label<<"TX ~"<<signal+lead+tail<<" s";
+            } catch(const std::exception&) {} // The operation reports invalid input when invoked.
+        }
+        if(!transmit_worker&&fields[index(Field::matrix_status)].text=="Transmission completed")
+            label<<" · TX 100%";
+        auto& status=fields[index(Field::matrix_operation_status)].text;
+        const auto updated=label.str();
+        if(status!=updated) {status=updated;++revision;}
     }
 
     void summarize_simulation() {
@@ -782,13 +887,16 @@ struct Controller::Impl {
         if(!processing.device_status.empty())text<<" · "<<processing.device_status;
         fields[index(Field::matrix_processing)].text=text.str();
     }
+    void advance_live_ordinal(const datapump::matrix::Receipt& receipt) {
+        if(receipt.decision!=datapump::matrix::Decision::uncertain&&
+           receipt.ordinal<std::numeric_limits<std::uint64_t>::max())
+            next_live_ordinal=std::max(next_live_ordinal.value_or(0),receipt.ordinal+1);
+    }
     void accept_receipt(const std::shared_ptr<const datapump::matrix::Receipt>& observed) {
         const auto& receipt=*observed;
         messages.accept(receipt,signals(),signal_detail(),receive_generation,receipt.detector.empty()?
             std::nullopt:std::optional{receipt.first_sample+receive_slot_samples});
-        if(live_listener&&receipt.decision!=datapump::matrix::Decision::uncertain&&
-           receipt.ordinal<std::numeric_limits<std::uint64_t>::max())
-            next_live_ordinal=receipt.ordinal+1;
+        if(live_listener)advance_live_ordinal(receipt);
         const auto scored=static_cast<double>(receipt.scored_through)/datapump::matrix::sample_rate;
         std::ostringstream line;
         line<<std::fixed<<std::setprecision(3)<<scored<<" s · ";
@@ -823,27 +931,84 @@ struct Controller::Impl {
         if(mode=="fit30")return replay_duration_seconds/30.;
         return 1.;
     }
-    void start_playback(bool restart) {
-        if(!simulation_ready)return;
-        if(restart) {
-            replay_position_seconds=0;
-            replay_index=0;
-            waterfall.clear();
-            waterfall.set_follow(true);
-            move_history(0);
-            result_events.clear();
-            ++receive_generation;
-            open_message_ordinal.reset();
-            completed_messages=0;
-            fields[index(Field::matrix_results)].text="No recovered words or completion receipts";
-            messages.reset_history(signals(),signal_detail());
-            ++bitmap_revision;
-            refresh_decision();
-        }
+    void clear_replay() {
+        computed_receipts.clear();
+        computed_search_observation.reset();
+        replay_captures.clear();
+        replay_index=replay_capture_index=0;
+        replay_end_sample=0;
+        replay_position_seconds=replay_duration_seconds=0;
+        simulation_ready=replay_playing=false;
+    }
+    void start_playback() {
+        if(!simulation_ready||running)return;
+        replay_position_seconds=0;
+        replay_index=replay_capture_index=0;
+        waterfall.clear();
+        waterfall.set_replay_position(0);
+        waterfall.set_follow(true);
+        auto& scope=fields[index(Field::matrix_scope_view)].selected;
+        if(scope=="transmit")scope=receive_scope_view;
+        move_history(0);
+        result_events.clear();
+        ++receive_generation;
+        open_message_ordinal.reset();
+        completed_messages=0;
+        fields[index(Field::matrix_results)].text="No recovered words or completion receipts";
+        messages.reset_history(signals(),signal_detail());
+        ++bitmap_revision;
+        refresh_decision();
         replay_playing=true;
-        fields[index(Field::matrix_status)].text=restart?
-            "Simulation replay restarted":"Simulation replay playing";
-        replay_tick=ReplayClock::now();
+        fields[index(Field::matrix_status)].text="Simulation replay playing";
+        next_replay_frame=replay_tick=ReplayClock::now();
+    }
+    void prepare_playback() {
+        replay_end_sample=computed_receipts.empty()?0:computed_receipts.back()->scored_through;
+        if(!replay_captures.empty()) {
+            const auto& row=replay_captures.back();
+            replay_end_sample=std::max(replay_end_sample,row.first_sample+row.sample_count);
+        }
+        replay_duration_seconds=static_cast<double>(replay_end_sample)/datapump::matrix::sample_rate;
+        simulation_ready=replay_end_sample!=0;
+        start_playback();
+    }
+    void advance_playback() {
+        const auto now=ReplayClock::now();
+        replay_position_seconds=std::min(replay_duration_seconds,replay_position_seconds+
+            std::chrono::duration<double>(now-replay_tick).count()*playback_rate());
+        replay_tick=now;
+        const bool ended=replay_position_seconds>=replay_duration_seconds;
+        if(now<next_replay_frame&&!ended)return;
+        next_replay_frame=now+std::chrono::milliseconds(33);
+        const auto through=ended?replay_end_sample:static_cast<std::uint64_t>(
+            replay_position_seconds*datapump::matrix::sample_rate);
+        bool updated=false;
+        while(replay_capture_index<replay_captures.size()) {
+            const auto& row=replay_captures[replay_capture_index];
+            if(row.first_sample+row.sample_count>through)break;
+            waterfall.push_live(row);
+            ++replay_capture_index;
+            updated=true;
+        }
+        while(replay_index<computed_receipts.size()&&computed_receipts[replay_index]->scored_through<=through) {
+            const auto& receipt=computed_receipts[replay_index++];
+            waterfall.push(receipt);
+            accept_receipt(receipt);
+            updated=true;
+        }
+        waterfall.set_replay_position(through);
+        if(ended) {
+            replay_playing=false;
+            if(fields[index(Field::matrix_status)].text.starts_with("Simulation replay "))
+                fields[index(Field::matrix_status)].text=completed_messages?
+                    "Simulation replay ended after scored Matrix message completion":
+                    "Simulation replay ended without Matrix message completion";
+            if(computed_receipts.empty())waterfall.set_search_observation(computed_search_observation);
+        }
+        if(updated||ended||(waterfall.follow()&&waterfall.history_size())) {
+            ++bitmap_revision;
+            ++revision;
+        }
     }
 };
 
@@ -882,6 +1047,52 @@ void Controller::restart_live() {
         impl_->live_ready=false;
         impl_->request_stop(true);
     }
+    ++impl_->revision;
+}
+void Controller::apply_pending_link(bool immediate) {
+    if(!impl_->link_apply_at||(!immediate&&Impl::ReplayClock::now()<*impl_->link_apply_at))return;
+    if(!impl_->draft_link||!impl_->draft_link->fits) {
+        impl_->link_apply_at.reset();
+        impl_->set_link_status("Rejected");
+        ++impl_->revision;
+        return;
+    }
+    if(impl_->queued_transmit||(impl_->running&&!impl_->live_listener))return;
+    impl_->apply_link_plan();
+    restart_live();
+    ++impl_->revision;
+}
+void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch) {
+    auto settings=impl_->accepted_link_settings;
+    const auto merge=[&](auto member) {
+        if(patch.*member)settings.*member=patch.*member;
+    };
+    using Patch=launch_command::MatrixLinkPatch;
+    merge(&Patch::transmit_power);
+    merge(&Patch::path_loss_db);
+    merge(&Patch::noise_dbm_hz);
+    merge(&Patch::reserve_db);
+    merge(&Patch::shift_hz);
+    merge(&Patch::baseband_oscillator);
+    merge(&Patch::shift_oscillator);
+    merge(&Patch::spread);
+    const auto plan=datapump::matrix::plan_link(Impl::link_inputs(settings),impl_->profile());
+    if(!plan.fits)throw std::invalid_argument(plan.limit);
+    const auto set_number=[&](Field field,double number) {
+        impl_->fields[index(field)].text=launch_command::format_number(number);
+    };
+    set_number(Field::matrix_radio_fsk,settings.transmit_power->value);
+    impl_->fields[index(Field::matrix_radio_fsk_unit)].selected=settings.transmit_power->unit;
+    set_number(Field::matrix_link_loss,*settings.path_loss_db);
+    set_number(Field::matrix_link_noise,*settings.noise_dbm_hz);
+    set_number(Field::matrix_link_reserve,*settings.reserve_db);
+    set_number(Field::matrix_link_rf_shift,*settings.shift_hz);
+    impl_->fields[index(Field::matrix_link_baseband)].selected=*settings.baseband_oscillator;
+    impl_->fields[index(Field::matrix_link_shift_oscillator)].selected=*settings.shift_oscillator;
+    impl_->fields[index(Field::matrix_link_spread)].selected=*settings.spread;
+    impl_->link_command_edited=false;
+    impl_->refresh_link_draft(Field::matrix_link_loss,false);
+    apply_pending_link();
     ++impl_->revision;
 }
 bool Controller::listening() const {return impl_->live_listener&&impl_->live_ready&&impl_->running;}
@@ -942,6 +1153,10 @@ void Controller::poll() {
         ++impl_->revision;
     }
     for(auto& update:impl_->pending) {
+        if(update.input_frames_total) {
+            impl_->simulated_frames=update.input_frames_processed;
+            impl_->simulation_total_frames=update.input_frames_total;
+        }
         if(!impl_->simulation_run&&update.processing.input_gaps>impl_->processing.input_gaps)
             impl_->messages.gap(impl_->signals(),impl_->signal_detail());
         impl_->processing=update.processing;
@@ -972,6 +1187,8 @@ void Controller::poll() {
     bool terminal_was_transmit=false;
     if(!impl_->terminal_status.empty()) {
         const auto terminal=std::move(impl_->terminal_status);
+        if(impl_->simulation_run&&!impl_->discard_receive_output&&terminal=="Matrix operation completed")
+            impl_->last_simulation_seconds=std::chrono::duration<double>(Impl::ReplayClock::now()-impl_->operation_started).count();
         terminal_was_transmit=std::exchange(impl_->transmit_worker,false);
         if(terminal_was_transmit||impl_->simulation_output_active) {
             impl_->simulation_output_active=false;
@@ -982,7 +1199,11 @@ void Controller::poll() {
             ++impl_->bitmap_revision;
         }
         if(terminal_was_transmit)impl_->transmit_after=Impl::ReplayClock::now()+impl_->transmit_quiet_duration;
-        if(impl_->preview_run&&terminal.starts_with("Expected TX preview generated")) {
+        if(impl_->discard_receive_output) {
+            impl_->fields[index(Field::matrix_status)].text="Received data cleared";
+            impl_->simulation_run=false;
+            impl_->preview_run=false;
+        } else if(impl_->preview_run&&terminal.starts_with("Expected TX preview generated")) {
             impl_->fields[index(Field::matrix_status)].text=terminal;
             impl_->preview_run=false;
         } else if(impl_->preview_run) {
@@ -990,10 +1211,8 @@ void Controller::poll() {
             impl_->preview_run=false;
         } else if(impl_->simulation_run&&terminal=="Matrix operation completed") {
             impl_->summarize_simulation();
-            if(!impl_->computed_receipts.empty())
-                impl_->fields[index(Field::matrix_status)].text="Simulation computation ended; paced replay pending";
-            else
-                impl_->fields[index(Field::matrix_status)].text="Simulation completed without scored receiver receipts";
+            impl_->fields[index(Field::matrix_status)].text="Simulation completed without scored receiver receipts";
+            impl_->prepare_playback();
         } else if(impl_->simulation_run&&terminal=="Cancelled")
             impl_->fields[index(Field::matrix_status)].text="Simulation cancelled; message completion not inferred";
         else if(impl_->simulation_run)
@@ -1011,16 +1230,7 @@ void Controller::poll() {
         else
             impl_->fields[index(Field::matrix_status)].text="Capture ended without completion: "+terminal;
         impl_->terminal_status.clear();
-        if(impl_->simulation_run&&terminal=="Matrix operation completed"&&!impl_->computed_receipts.empty()) {
-            impl_->simulation_ready=true;
-            impl_->replay_start_seconds=impl_->computed_receipts.front()->scored_through/
-                static_cast<double>(datapump::matrix::sample_rate);
-            impl_->replay_duration_seconds=std::max(0.,impl_->computed_receipts.back()->scored_through/
-                static_cast<double>(datapump::matrix::sample_rate)-impl_->replay_start_seconds);
-            impl_->start_playback(true);
-            impl_->fields[index(Field::matrix_status)].text="Simulation replay playing";
-        }
-        if(impl_->simulation_run&&impl_->computed_receipts.empty()) {
+        if(impl_->simulation_run&&impl_->computed_receipts.empty()&&!impl_->replay_playing) {
             impl_->waterfall.set_search_observation(impl_->computed_search_observation);
             ++impl_->bitmap_revision;
         }
@@ -1040,30 +1250,13 @@ void Controller::poll() {
         const auto text=progress.str();
         if(status!=text){status=text;++impl_->revision;}
     }
-    if(impl_->replay_playing) {
-        const auto now=Impl::ReplayClock::now();
-        impl_->replay_position_seconds+=std::chrono::duration<double>(now-impl_->replay_tick).count()*impl_->playback_rate();
-        impl_->replay_tick=now;
-        while(impl_->replay_index<impl_->computed_receipts.size()&&
-              impl_->computed_receipts[impl_->replay_index]->scored_through/
-                    static_cast<double>(datapump::matrix::sample_rate)<=impl_->replay_start_seconds+impl_->replay_position_seconds) {
-            const auto& receipt=impl_->computed_receipts[impl_->replay_index++];
-            impl_->waterfall.push(receipt);
-            impl_->accept_receipt(receipt);
-            ++impl_->bitmap_revision;
-            ++impl_->revision;
-        }
-        if(impl_->replay_position_seconds>=impl_->replay_duration_seconds) {
-            impl_->replay_playing=false;
-            if(impl_->simulation_run)
-                impl_->fields[index(Field::matrix_status)].text=impl_->completed_messages?
-                    "Simulation replay ended after scored Matrix message completion":"Simulation replay ended without Matrix message completion";
-        }
-    }
+    if(impl_->replay_playing)impl_->advance_playback();
     impl_->refresh_processing();
+    impl_->refresh_operation_status();
     if(impl_->refresh_decision())++impl_->revision;
     const bool worker_finished=!impl_->running.load();
     lock.unlock();
+    apply_pending_link();
     if(worker_finished) {
         if(impl_->worker.joinable())impl_->worker.join();
         impl_->live_listener=false;
@@ -1107,6 +1300,10 @@ void Controller::edit(Field field,std::string value) {
     auto& state=impl_->fields[index(field)];
     if(state.text==value)return;
     state.text=std::move(value);++impl_->revision;
+    if(field==Field::matrix_link_command) {
+        impl_->link_command_edited=true;
+        return;
+    }
     if(field==Field::matrix_carrier)impl_->manual_simulation_carrier=true;
     if(field==Field::matrix_clock)impl_->manual_simulation_clock=true;
     if(field==Field::matrix_message_text||field==Field::matrix_message_bits) {
@@ -1119,7 +1316,7 @@ void Controller::edit(Field field,std::string value) {
         impl_->next_live_ordinal.reset();
         impl_->next_transmit_ordinal.reset();
     }
-    impl_->refresh_link_draft(field);
+    impl_->refresh_link_draft(field,true);
     if(field==Field::matrix_shift)impl_->update_helper_fields();
     if(field==Field::matrix_shift||field==Field::matrix_epoch||field==Field::matrix_ordinal)restart_live();
 }
@@ -1155,7 +1352,8 @@ void Controller::select(Field field,std::string value) {
     convert_radio_unit(Field::matrix_radio_fsk_unit,Field::matrix_radio_fsk,false);
     convert_radio_unit(Field::matrix_radio_cover_unit,Field::matrix_radio_cover,true);
     convert_radio_unit(Field::matrix_radio_reference_unit,Field::matrix_radio_reference,false);
-    impl_->refresh_link_draft(field);
+    impl_->refresh_link_draft(field,false);
+    apply_pending_link();
     if(field==Field::matrix_channel) {
         auto& delay=impl_->fields[index(Field::matrix_delay)].text;
         auto& spread=impl_->fields[index(Field::matrix_spread)].text;
@@ -1219,9 +1417,49 @@ void Controller::activate(Command command) {
         return;
     }
     if(command==Command::matrix_clear_received) {
+        std::unique_lock lock(impl_->mutex);
+        impl_->discard_receive_output=(impl_->live_listener||impl_->simulation_run||impl_->preview_run)&&
+            impl_->worker.joinable();
+        for(const auto& update:impl_->pending) {
+            if(!impl_->live_listener)break;
+            for(const auto& receipt:update.receipts)impl_->advance_live_ordinal(receipt);
+        }
+        const bool stop_receive=impl_->discard_receive_output&&impl_->running;
+        if(stop_receive) {
+            impl_->live_ready=false;
+            impl_->live_ready_event=false;
+        }
+        impl_->preserve_history_next_start=false;
         impl_->unavailable_message.clear();
-        impl_->messages.clear(impl_->signals(),impl_->signal_detail());
+        impl_->messages.reset_history(impl_->signals(),impl_->signal_detail());
+        ++impl_->receive_generation;
+        impl_->pending.clear();
+        impl_->pending_capture.clear();
+        impl_->pending_preview.reset();
+        impl_->processing={};
+        impl_->assignment_activity.begin_session();
+        impl_->captured_through=0;
+        impl_->open_message_ordinal.reset();
+        impl_->completed_messages=0;
+        impl_->result_events.clear();
+        impl_->simulation_outcome.clear();
+        impl_->clear_replay();
+        impl_->waterfall.clear();
+        impl_->waterfall.set_transmit_preview({});
+        if(!impl_->transmit_worker) {
+            impl_->pending_transmit.clear();
+            impl_->pending_transmit_tones.clear();
+            impl_->transmit_tones.clear();
+            impl_->transmit_waterfall.clear();
+            impl_->fields[index(Field::matrix_status)].text="Received data cleared";
+        }
+        impl_->fields[index(Field::matrix_results)].text="No recovered words or completion receipts";
+        impl_->move_history(0);
+        ++impl_->bitmap_revision;
+        impl_->refresh_decision();
         ++impl_->revision;
+        lock.unlock();
+        if(stop_receive)impl_->request_stop(impl_->live_listener&&impl_->selected&&impl_->live_selected());
         return;
     }
     if(command==Command::matrix_delete_signal) {
@@ -1245,20 +1483,13 @@ void Controller::activate(Command command) {
                 impl_->stop_for_restart=false;
             }
             impl_->request_stop(false);
-        }
-        ++impl_->revision;return;
-    }
-    if(command==Command::matrix_play) {impl_->start_playback(false);++impl_->revision;return;}
-    if(command==Command::matrix_pause) {
-        if(impl_->replay_playing) {
-            const auto now=Impl::ReplayClock::now();
-            impl_->replay_position_seconds+=std::chrono::duration<double>(now-impl_->replay_tick).count()*impl_->playback_rate();
+        } else if(impl_->replay_playing) {
             impl_->replay_playing=false;
-            impl_->fields[index(Field::matrix_status)].text="Simulation replay paused";
+            impl_->fields[index(Field::matrix_status)].text="Simulation playback cancelled";
         }
         ++impl_->revision;return;
     }
-    if(command==Command::matrix_replay) {impl_->start_playback(true);++impl_->revision;return;}
+    if(command==Command::matrix_replay) {impl_->start_playback();++impl_->revision;return;}
     if(command==Command::matrix_follow) {
         impl_->move_history(0);
         return;
@@ -1272,14 +1503,19 @@ void Controller::activate(Command command) {
         impl_->move_history(command==Command::matrix_previous?current+1:(current?current-1:0));
         return;
     }
-    if(command==Command::matrix_apply_link) {
-        if(!enabled(command))return;
-        impl_->apply_link_plan();
-        restart_live();
+    if(command==Command::matrix_load_link_command) {
+        try {
+            load_link_settings(launch_command::parse_matrix_link(impl_->fields[index(Field::matrix_link_command)].text));
+        } catch(const std::exception& error) {
+            impl_->set_link_status("Rejected command");
+            impl_->fields[index(Field::matrix_status)].text=std::string("Link command rejected: ")+error.what();
+        }
         ++impl_->revision;
         return;
     }
     if(command!=Command::matrix_start&&command!=Command::matrix_transmit&&command!=Command::matrix_preview)return;
+    if(command!=Command::matrix_preview&&(!impl_->live_selected()||command==Command::matrix_transmit))
+        apply_pending_link(true);
     if(command==Command::matrix_transmit&&Impl::ReplayClock::now()<impl_->transmit_after)return;
     if(command==Command::matrix_transmit&&impl_->running&&impl_->live_listener) {
         if(impl_->queued_transmit)return;
@@ -1548,20 +1784,8 @@ void Controller::activate(Command command) {
                 std::exchange(impl_->queued_words,{}):impl_->compose_message();
         } catch(const std::exception& error) {report_error(error.what());return;}
     } else if(source=="simulation"&&!preview) {
-        std::stringstream parse(impl_->fields[index(Field::matrix_words)].text);
-        std::string part;
-        while(std::getline(parse,part,',')) {
-            while(!part.empty()&&std::isspace(static_cast<unsigned char>(part.front())))part.erase(part.begin());
-            while(!part.empty()&&std::isspace(static_cast<unsigned char>(part.back())))part.pop_back();
-            unsigned value=0;
-            const auto result=std::from_chars(part.data(),part.data()+part.size(),value);
-            if(result.ec!=std::errc{}||result.ptr!=part.data()+part.size()||value>1023) {
-                impl_->error="Simulation words must be comma-separated integers from 0 through 1023";
-                impl_->fields[index(Field::matrix_status)].text=impl_->error;++impl_->revision;return;
-            }
-            words.push_back(static_cast<std::uint16_t>(value));
-        }
-        if(words.empty())words.push_back(payload);
+        try {words=impl_->simulation_fixture_words(payload);}
+        catch(const std::exception& error) {report_error(error.what());return;}
     }
     if(command==Command::matrix_transmit&&
        words.size()+search.quiet_slots>std::numeric_limits<std::uint64_t>::max()-search.first_ordinal) {
@@ -1589,25 +1813,23 @@ void Controller::activate(Command command) {
         }
     }
     impl_->running=true;impl_->error.clear();
+    impl_->discard_receive_output=false;
+    impl_->operation_started=Impl::ReplayClock::now();
+    impl_->transmit_frames.store(0,std::memory_order_relaxed);
+    impl_->transmit_total_frames.store(0,std::memory_order_release);
+    impl_->simulated_frames=impl_->simulation_total_frames=0;
     impl_->transmit_worker=command==Command::matrix_transmit;
     impl_->preview_run=command==Command::matrix_preview;
     impl_->terminal_status.clear();
     if(command!=Command::matrix_preview) {
-        impl_->simulation_ready=false;
+        impl_->clear_replay();
         impl_->simulation_run=source=="simulation"&&command==Command::matrix_start;
         if(impl_->simulation_run) {
             impl_->simulation_words=words;
             impl_->simulation_ordinal=search.first_ordinal+simulation.source_ordinal_offset;
             impl_->simulation_quiet_slots=search.quiet_slots;
         }
-        impl_->replay_playing=false;
-        impl_->replay_index=0;
-        impl_->replay_position_seconds=0;
-        impl_->replay_duration_seconds=0;
-        impl_->replay_start_seconds=0;
         if(!impl_->preserve_history_next_start) {
-            impl_->computed_receipts.clear();
-            impl_->computed_search_observation.reset();
             impl_->result_events.clear();
             impl_->open_message_ordinal.reset();
             impl_->completed_messages=0;
@@ -1677,6 +1899,7 @@ void Controller::activate(Command command) {
         const auto observe_transmit=[state,limit=source=="simulation"?Waterfall::history_capacity:std::size_t{32}]
                 (datapump::matrix::CaptureRow row) {
             std::lock_guard lock(state->mutex);
+            if(state->discard_receive_output)return;
             if(state->pending_transmit.size()==limit) {
                 state->pending_transmit.pop_front();
                 state->pending_transmit.front().gap_before=true;
@@ -1685,9 +1908,14 @@ void Controller::activate(Command command) {
         };
         const auto observe_tones=[state](datapump::matrix::ScopeTone tone) {
             std::lock_guard lock(state->mutex);
+            if(state->discard_receive_output)return;
             if(state->pending_transmit_tones.size()==state->transmit_tone_limit)
                 state->pending_transmit_tones.pop_front();
             state->pending_transmit_tones.push_back(std::move(tone));
+        };
+        const auto observe_playback=[state](std::uint64_t supplied,std::uint64_t total) {
+            state->transmit_frames.store(supplied,std::memory_order_relaxed);
+            state->transmit_total_frames.store(total,std::memory_order_release);
         };
         if(radio_power)radio_report.calibrated_pep_watts=radio_power->calibrated_pep_watts;
         try {
@@ -1699,31 +1927,37 @@ void Controller::activate(Command command) {
                 auto preview=std::make_shared<const datapump::matrix::TransmitPreview>(
                     datapump::matrix::preview_transmission(profile,key,search.first_ordinal,payload,options,stop));
                 std::lock_guard lock(state->mutex);
-                state->pending_preview=std::move(preview);
+                if(!state->discard_receive_output)state->pending_preview=std::move(preview);
             } else if(command==Command::matrix_transmit) {
                 if(radio_power) {
                     datapump::matrix::transmit(profile,key,search.first_ordinal,words,device,*radio_power,
-                        radio_report,stop,observe_transmit,observe_tones);
+                        radio_report,stop,observe_transmit,observe_tones,observe_playback);
                     std::lock_guard lock(state->mutex);
                     state->pending_radio_report=Impl::PendingRadioReport{*radio_power,radio_report};
                 } else {
                     datapump::matrix::transmit(profile,key,search.first_ordinal,words,device,.7f,stop,
-                        observe_transmit,observe_tones);
+                        observe_transmit,observe_tones,observe_playback);
                 }
             } else if(source=="simulation") {
                 datapump::matrix::simulate(profile,key,search,words,simulation,[state](datapump::matrix::SessionUpdate update) {
                     std::lock_guard lock(state->mutex);
-                    enqueue_update(state->pending,std::move(update));
-                },stop,observe_transmit,observe_tones);
+                    if(!state->discard_receive_output)enqueue_update(state->pending,std::move(update));
+                },stop,observe_transmit,observe_tones,[state](datapump::matrix::CaptureRow row) {
+                    std::lock_guard lock(state->mutex);
+                    if(!state->discard_receive_output)state->replay_captures.push_back(std::move(row));
+                });
             } else {
                 datapump::matrix::listen(profile,key,search,device,[state](datapump::matrix::SessionUpdate update) {
                     std::lock_guard lock(state->mutex);
-                    enqueue_update(state->pending,std::move(update));
+                    if(state->discard_receive_output) {
+                        for(const auto& receipt:update.receipts)state->advance_live_ordinal(receipt);
+                    } else enqueue_update(state->pending,std::move(update));
                 },[state] {
                     std::lock_guard lock(state->mutex);
-                    state->live_ready_event=true;
+                    if(!state->discard_receive_output)state->live_ready_event=true;
                 },stop,[state](datapump::matrix::CaptureRow row) {
                     std::lock_guard lock(state->mutex);
+                    if(state->discard_receive_output)return;
                     constexpr std::size_t max_pending_rows=32;
                     if(state->pending_capture.size()==max_pending_rows) {
                         state->pending_capture.pop_front();
@@ -1743,33 +1977,32 @@ void Controller::activate(Command command) {
                 if(radio_report.status.empty())radio_report.status=error.what();
                 state->pending_radio_report=Impl::PendingRadioReport{*radio_power,std::move(radio_report)};
             }
-            state->terminal_status=error.what();
+            state->terminal_status=stop.stop_requested()?"Cancelled":error.what();
             state->running.store(false);
         }
     });
     ++impl_->revision;
 }
 bool Controller::enabled(Command command) const {
-    if(command==Command::matrix_apply_link)
-        return impl_->selected&&impl_->draft_link&&impl_->draft_link->fits&&impl_->link_draft_changed&&
-            (!impl_->running||impl_->live_listener)&&!impl_->queued_transmit&&
-            Impl::ReplayClock::now()>=impl_->transmit_after;
+    if(command==Command::matrix_load_link_command)
+        return !impl_->fields[index(Field::matrix_link_command)].text.empty();
     if(command==Command::matrix_delete_signal)return !impl_->fields[index(Field::matrix_signals)].selected.empty();
-    if(command==Command::matrix_clear_received)return !impl_->fields[index(Field::matrix_signals)].records.empty();
+    if(command==Command::matrix_clear_received)return !impl_->fields[index(Field::matrix_signals)].records.empty()||
+        impl_->waterfall.history_size()||impl_->simulation_ready||
+        (impl_->running&&(impl_->live_listener||impl_->simulation_run)&&!impl_->discard_receive_output);
     if(command==Command::matrix_use_text_draft)return impl_->message_kind()==datapump::matrix::MessageKind::raw_bits&&
         !impl_->fields[index(Field::matrix_message_text)].text.empty();
     if(command==Command::matrix_use_bits_draft)return impl_->message_kind()==datapump::matrix::MessageKind::text&&
         impl_->raw_draft&&!impl_->raw_draft->empty();
-    if(command==Command::matrix_cancel)return impl_->queued_transmit||(impl_->running&&!impl_->live_listener);
+    if(command==Command::matrix_cancel)return impl_->queued_transmit||impl_->replay_playing||
+        (impl_->running&&!impl_->live_listener);
     if(command==Command::matrix_start)return !impl_->running;
     if(command==Command::matrix_transmit)
         return (!impl_->running||impl_->live_listener)&&!impl_->simulation_only&&!impl_->queued_transmit&&
             !impl_->draft_words.empty()&&Impl::ReplayClock::now()>=impl_->transmit_after&&
             impl_->fields[index(Field::matrix_source)].selected=="live";
     if(command==Command::matrix_preview)return !impl_->running;
-    if(command==Command::matrix_play)return impl_->simulation_ready&&!impl_->replay_playing;
-    if(command==Command::matrix_pause)return impl_->replay_playing;
-    if(command==Command::matrix_replay)return impl_->simulation_ready;
+    if(command==Command::matrix_replay)return impl_->simulation_ready&&!impl_->running;
     if(command==Command::matrix_zoom_in||command==Command::matrix_zoom_out)
         return impl_->plot_history().history_size()>0;
     return command==Command::matrix_follow||command==Command::matrix_previous||command==Command::matrix_next;
@@ -1778,8 +2011,6 @@ std::string Controller::command_label(Command command) const {
     if(command==Command::matrix_start)
         return impl_->fields[index(Field::matrix_source)].selected=="simulation"?"Run simulation":"";
     if(command==Command::matrix_cancel&&!impl_->running)return {};
-    if(command==Command::matrix_play)return impl_->replay_playing?"Playing…":"Play";
-    if(command==Command::matrix_pause)return impl_->replay_playing?"Pause":"Paused";
     return {};
 }
 const FieldState& Controller::field(Field field) const {

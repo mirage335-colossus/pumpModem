@@ -74,6 +74,7 @@ class TriadGpuBundleTests(unittest.TestCase):
             "third_party/qrcodegen/qrcodegen.hpp": "#pragma once\n",
             **{name: "Fixture license\n" for name in bundle._SIGNATURE_METADATA},
             "third_party/sqisign/src/sqisign.c": "int fixture(void) { return 0; }\n",
+            "third_party/sqisign/src/signature/ref/lvlx/encode_secret.c": "/* vendored implementation */\n",
             "third_party/fast-signatures/ml-dsa/mldsa/mldsa_native.c": "int fixture(void) { return 0; }\n",
         }.items():
             path = self.root / rel
@@ -108,7 +109,8 @@ class TriadGpuBundleTests(unittest.TestCase):
         (self.root / "third_party" / "vkfft" / "unpinned.h").write_text("unrelated code")
         (self.root / "build").mkdir()
         (self.root / "build" / "secret.txt").write_text("do not ship")
-        for rel in ("src/build/cache.cpp", "include/env/leak.hpp", "cmake/customer-secret/config.cmake"):
+        for rel in ("src/build/cache.cpp", "include/env/leak.hpp", "cmake/customer-secret/config.cmake",
+                    "third_party/sqisign/src/encode_secret.c"):
             path = self.root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("do not ship")
@@ -120,6 +122,8 @@ class TriadGpuBundleTests(unittest.TestCase):
         self.assertNotIn("src/records.csv", names)
         self.assertNotIn("third_party/xz/unpinned.c", names)
         self.assertNotIn("third_party/vkfft/unpinned.h", names)
+        self.assertIn("third_party/sqisign/src/signature/ref/lvlx/encode_secret.c", names)
+        self.assertNotIn("third_party/sqisign/src/encode_secret.c", names)
         self.assertFalse(any(".env" in n or "private_key" in n or n.startswith("build/")
                              or "/build/" in n or "/env/" in n or "customer-secret" in n
                              for n in names))

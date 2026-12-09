@@ -10,6 +10,8 @@
 #include <functional>
 #include <memory>
 
+namespace datapump::gui::launch_command { struct MatrixLinkPatch; }
+
 namespace datapump::gui::matrix_ui {
 class Controller {
 public:
@@ -28,6 +30,7 @@ public:
     bool active() const;
     void edit(ui::Field, std::string);
     void select(ui::Field, std::string);
+    void load_link_settings(const launch_command::MatrixLinkPatch&);
     void toggle(ui::Field, bool);
     void scroll_history(int position, bool dragging);
     void end_history_drag();
@@ -45,6 +48,7 @@ public:
     const std::array<std::uint64_t, 2>& recent_assignments() const;
     std::uint64_t activity_revision() const;
 private:
+    void apply_pending_link(bool immediate = false);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

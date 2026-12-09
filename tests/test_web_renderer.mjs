@@ -49,6 +49,18 @@ for(const count of [1,255,256,257,640*320]) {
     r.paint(canvas,picture,true);
     assert.equal(canvas.image.data.length,width*height*4);
     assert.deepEqual(Array.from(canvas.image.data.slice(-4)),[0,127,255,255]);
+    for(const key of ['width','height']) {
+        let dimension=canvas[key];
+        Object.defineProperty(canvas,key,{get:()=>dimension,set:value=>{
+            dimension=value;canvas.dimensionWrites=(canvas.dimensionWrites||0)+1;
+        }});
+    }
+    r.paint(canvas,{...picture,revision:'next'},true);
+    assert.equal(canvas.dimensionWrites||0,0,'A same-size update cleared the existing canvas');
+    const lastImage=canvas.image;
+    assert.throws(()=>r.paint(canvas,{width:2,height:2,rgbRuns:'AAECAw=='},true),RangeError);
+    assert.equal(canvas.dimensionWrites||0,0,'An invalid update resized the canvas');
+    assert.equal(canvas.image,lastImage,'An invalid update replaced the previous image');
     assert.throws(()=>r.paint(canvas,{...picture,width:1281},true),RangeError);
     assert.throws(()=>r.paint(canvas,{...picture,height:161},true),RangeError);
 }

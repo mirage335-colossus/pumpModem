@@ -16,10 +16,12 @@ inline int bitmap_sample_extent(int origin, int extent, float scale) {
 inline void draw_bitmap(const BitmapSource& source, int left, int top, int width, int height) {
     if (width <= 0 || height <= 0) return;
     const auto scale = fl_graphics_driver->scale();
-    if (scale != 1) {
+    if (scale != 1 || (width <= 128 && height <= 32)) {
         // Image data dimensions are physical pixels, while FLTK's image size
         // remains in layout units. Matching the native destination dimensions
         // avoids the interpolation performed by scaled fl_draw_image calls.
+        // Small bitmaps also compose at scale 1, so every update is
+        // one opaque draw without a separate clear or visible tile transfers.
         const auto native_width = bitmap_sample_extent(left, width, scale);
         const auto native_height = bitmap_sample_extent(top, height, scale);
         if (native_width <= 0 || native_height <= 0) return;

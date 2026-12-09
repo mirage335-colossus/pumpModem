@@ -42,6 +42,9 @@ public:
     // has completed a scored block. The ring is bounded independently of
     // receipt ownership.
     void push_live(datapump::matrix::CaptureRow);
+    // Follow a paced capture using its sample clock. Manual inspection still
+    // follows the selected capture row and its original detector aperture.
+    void set_replay_position(std::uint64_t through) { replay_through_ = through; }
     void configure_profile(const datapump::matrix::Profile&);
     void clear();
     void set_view(WaterfallView);
@@ -89,6 +92,7 @@ private:
         std::shared_ptr<const datapump::matrix::CaptureRow> capture;
         std::shared_ptr<const datapump::matrix::Receipt> receipt;
         std::size_t detector_index = 0;
+        std::optional<float> replay_noise_db;
     };
     struct LiveSeek {
         std::uint64_t sample;
@@ -124,6 +128,7 @@ private:
     std::shared_ptr<const datapump::matrix::TransmitPreview> transmit_preview_;
     std::size_t selected_row_ = 0;
     std::uint64_t selected_sample_ = 0;
+    std::optional<std::uint64_t> replay_through_;
     WaterfallView view_ = WaterfallView::detector;
     WaterfallTrack track_ = WaterfallTrack::automatic;
     WaterfallPhase phase_ = WaterfallPhase::corrected;

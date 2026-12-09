@@ -814,8 +814,88 @@ def _stage_reader(callback):
     return read
 
 
-def _bounded_process(argv, input_data, timeout, *, on_progress=None, cancelled=None):
-    """Drain a child without retaining more than 4 KiB of untrusted output."""
+class _BuildDiagnostics:
+    """Keep the first useful failure line without retaining full build output."""
+
+    _MAX_LINE = 1024
+    _DISPLAY_LINE = 500
+    _CONCRETE_PATTERNS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
+        rb"^(?:error:|fatal error:)",
+        rb"^.+:\d+(?::\d+)*:\s*(?:fatal error|error):",
+        rb"^.+\(\d+\):\s*(?:fatal error|error):",
+        rb"\bnvcc fatal\s*:",
+        rb"\bundefined reference to\b",
+        rb"\bcollect2: error:",
+        rb"^CMake Error(?: at|:)",
+        rb"^ld(?:\.[^:]+)?: (?:cannot find|error:)",
+        rb"\bkilled signal terminated program\b",
+        rb"\bno space left on device\b",
+    ))
+    _FALLBACK_PATTERNS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
+        rb"^FAILED:",
+        rb"^ninja: build stopped",
+        rb"^make(?:\[[0-9]+\])?: \*\*\*",
+    ))
+
+    def __init__(self):
+        self._pending = bytearray()
+        self._oversized = False
+        self._diagnostic = None
+        self._fallback = None
+
+    def _record(self, raw_line, *, truncated=False):
+        line = bytes(raw_line).removesuffix(b'\r')
+        if not line or self._diagnostic is not None:
+            return
+        concrete = any(pattern.search(line) for pattern in self._CONCRETE_PATTERNS)
+        fallback = any(pattern.search(line) for pattern in self._FALLBACK_PATTERNS)
+        if not concrete and (not fallback or self._fallback is not None):
+            return
+        clipped = line[:self._DISPLAY_LINE if concrete else 240]
+        if truncated or len(clipped) < len(line):
+            clipped += b' ... [line truncated]'
+        decoded = clipped.decode('utf-8', 'replace')
+        decoded = ''.join(char if char in '\t' or ord(char) >= 32 and not 127 <= ord(char) < 160
+                          else '?' for char in decoded)
+        if concrete:
+            self._diagnostic = decoded
+        else:
+            self._fallback = decoded
+
+    def feed(self, chunk):
+        """Accept arbitrary chunk boundaries while bounding a partial line."""
+        start = 0
+        while start < len(chunk):
+            newline = chunk.find(b'\n', start)
+            end = len(chunk) if newline < 0 else newline
+            part = chunk[start:end]
+            if not self._oversized:
+                remaining = self._MAX_LINE - len(self._pending)
+                self._pending.extend(part[:remaining])
+                if len(part) > remaining:
+                    self._oversized = True
+            if newline < 0:
+                break
+            self._record(self._pending, truncated=self._oversized)
+            self._pending.clear()
+            self._oversized = False
+            start = newline + 1
+
+    def render(self):
+        line = self._diagnostic or self._fallback
+        if not line:
+            return ''
+        return 'Build diagnostic: ' + line
+
+    def finish(self):
+        if self._pending:
+            self._record(self._pending, truncated=self._oversized)
+            self._pending.clear()
+            self._oversized = False
+
+
+def _bounded_process(argv, input_data, timeout, *, on_progress=None, cancelled=None, diagnostics=None):
+    """Drain a child and return at most the last 4 KiB of output."""
     if cancelled is not None and cancelled.is_set():
         raise DeployError('Deployment cancelled before starting SSH.')
     child = subprocess.Popen(argv, stdin=subprocess.PIPE if input_data is not None else subprocess.DEVNULL,
@@ -856,6 +936,8 @@ def _bounded_process(argv, input_data, timeout, *, on_progress=None, cancelled=N
                         if chunk:
                             if read_progress is not None:
                                 read_progress(chunk)
+                            if diagnostics is not None:
+                                diagnostics.feed(chunk)
                             tail.extend(chunk)
                             if len(tail) > 4096:
                                 del tail[:-4096]
@@ -877,6 +959,8 @@ def _bounded_process(argv, input_data, timeout, *, on_progress=None, cancelled=N
                         if not pending:
                             selector.unregister(child.stdin)
                             child.stdin.close()
+            if diagnostics is not None:
+                diagnostics.finish()
             return child.returncode, bytes(tail)
     finally:
         if child.poll() is None:
@@ -890,7 +974,9 @@ def _bounded_process(argv, input_data, timeout, *, on_progress=None, cancelled=N
 def _run(argv, *, stage, timeout, runner, input_data=None, on_progress=None, cancelled=None):
     try:
         if runner is None:
-            code, raw_tail = _bounded_process(argv, input_data, timeout, on_progress=on_progress, cancelled=cancelled)
+            diagnostics = _BuildDiagnostics()
+            code, raw_tail = _bounded_process(argv, input_data, timeout, on_progress=on_progress,
+                                              cancelled=cancelled, diagnostics=diagnostics)
         else:
             # Injected runners are only used by local tests.
             with tempfile.TemporaryFile() as output:
@@ -899,10 +985,18 @@ def _run(argv, *, stage, timeout, runner, input_data=None, on_progress=None, can
                 output.seek(0, os.SEEK_END)
                 output.seek(max(0, output.tell() - 4096))
                 raw_tail, code = output.read(), result.returncode
+            diagnostics = _BuildDiagnostics()
+            diagnostics.feed(raw_tail)
+            diagnostics.finish()
         tail = raw_tail.decode('utf-8', 'replace')
         tail = ''.join(c if c in '\n\t' or ord(c) >= 32 and not 127 <= ord(c) < 160 else '?' for c in tail)
         if code:
-            raise DeployError(f'{stage} failed (exit {code}): {tail.strip()}', uncertain=code == 255)
+            diagnostic_text = diagnostics.render()
+            if diagnostic_text:
+                message = f'{stage} failed (exit {code}). {diagnostic_text}\nRecent output:\n{tail.strip()}'
+            else:
+                message = f'{stage} failed (exit {code}): {tail.strip()}'
+            raise DeployError(message, uncertain=code == 255)
         return tail.strip()
     except subprocess.TimeoutExpired as exc:
         raise DeployError(f'{stage} timed out; remote work or files may remain. Inspect the pod before retrying.', uncertain=True) from exc

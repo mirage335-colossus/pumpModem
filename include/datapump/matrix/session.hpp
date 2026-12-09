@@ -41,17 +41,22 @@ struct Simulation {
 struct SessionUpdate {
     std::vector<Receipt> receipts;
     Processing processing;
+    std::uint64_t input_frames_processed=0, input_frames_total=0;
 };
 
 using Update = std::function<void(SessionUpdate)>;
 using AudioReady = std::function<void()>;
 using Observe = std::function<void(CaptureRow)>;
 using ObserveTone = std::function<void(ScopeTone)>;
+using PlaybackProgress = std::function<void(std::uint64_t supplied_frames,
+                                           std::uint64_t total_frames)>;
 
-// The optional observer sees the bounded pre-channel transmit display, separate from the receiver.
+// Transmit observers see the bounded pre-channel display. The final observer
+// receives measured post-channel IQ and FFT rows for paced replay, sampled
+// across long simulations to bound display storage independently of the receiver.
 Processing simulate(const Profile&, const Crypto&, const Search&, std::span<const std::uint16_t>,
                     const Simulation&, const Update&, std::stop_token = {}, const Observe& = {},
-                    const ObserveTone& = {});
+                    const ObserveTone& = {}, const Observe& = {});
 // Blocking session calls, intended for a native background worker.
 void listen(const Profile&, const Crypto&, const Search&, std::string_view device,
             const Update&, const AudioReady& = {}, std::stop_token = {}, const Observe& = {});
@@ -59,20 +64,25 @@ void listen(const Profile&, const Crypto&, const Search&, std::string_view devic
 // are 10-bit values and their ordinals advance once per word. The optional
 // observers measure the generated logical playback stream before device buffering.
 // The tone observer uses scheduled flat intervals and needs no receiver search.
+// Progress counts logical PCM frames supplied to the playback provider. Its
+// callback runs in the playback loop and should return promptly. Completion
+// of playback, including provider drain, is indicated by the session return.
 void transmit(const Profile&, const Crypto&, std::uint64_t ordinal,
               std::span<const std::uint16_t> payloads, std::string_view device,
-              float amplitude, std::stop_token = {}, const Observe& = {}, const ObserveTone& = {});
+              float amplitude, std::stop_token = {}, const Observe& = {}, const ObserveTone& = {},
+              const PlaybackProgress& = {});
 void transmit(const Profile&, const Crypto&, std::uint64_t ordinal, std::uint16_t payload,
               std::string_view device, float amplitude, std::stop_token = {}, const Observe& = {},
-              const ObserveTone& = {});
+              const ObserveTone& = {}, const PlaybackProgress& = {});
 // Calibrated Helper-off transmission. The report describes the requested
 // component powers and the generated finite waveform before audio playback.
 void transmit(const Profile&, const Crypto&, std::uint64_t ordinal,
               std::span<const std::uint16_t> payloads, std::string_view device,
               const RadioPower&, RadioDriveReport&, std::stop_token = {}, const Observe& = {},
-              const ObserveTone& = {});
+              const ObserveTone& = {}, const PlaybackProgress& = {});
 void transmit(const Profile&, const Crypto&, std::uint64_t ordinal, std::uint16_t payload,
               std::string_view device, const RadioPower&, RadioDriveReport&,
-              std::stop_token = {}, const Observe& = {}, const ObserveTone& = {});
+              std::stop_token = {}, const Observe& = {}, const ObserveTone& = {},
+              const PlaybackProgress& = {});
 
 } // namespace datapump::matrix

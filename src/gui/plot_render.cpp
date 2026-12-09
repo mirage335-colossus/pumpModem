@@ -662,8 +662,6 @@ void PlotSnapshot::paint(const BitmapRequest& request, const BitmapSink& sink, b
                 return gray(0);
             });
         } else if constexpr (std::is_same_v<Type, ResourceActivity>) {
-            using Clock=std::chrono::steady_clock;
-            const auto now=Clock::now();
             const bool cpu=data.metric==ResourceMetric::cpu;
             std::string label=cpu?"CPU ":"GPU ";
             label+=std::to_string(data.recent_assignments);
@@ -674,18 +672,21 @@ void PlotSnapshot::paint(const BitmapRequest& request, const BitmapSink& sink, b
                 span.first=std::min(span.first,y);span.second=std::max(span.second,y);
             };
             std::optional<std::pair<int,int>> previous;
-            bool latest_available=false;
-            if(data.history) {
+            bool have_reading=false;
+            if(data.history&&!data.history->samples.empty()) {
                 const auto& samples=data.history->samples;
+                // The same telemetry snapshot must paint the same pixels on
+                // exposure, partial transfer and assignment-only refreshes.
+                const auto newest=samples.back().observed_at;
                 for(std::size_t i=0;i<samples.size();++i) {
                     const auto& sample=samples[i];
-                    const auto age=std::chrono::duration<double>(now-sample.observed_at).count();
+                    const auto age=std::chrono::duration<double>(newest-sample.observed_at).count();
                     if(age<0 || age>10.) {previous.reset();continue;}
                     std::optional<double> value;
                     if(cpu)value=sample.cpu_busy_percent;
                     else if(const auto* gpu=activity_gpu_usage(data,sample))value=gpu->busy_percent;
-                    if(i+1==samples.size())latest_available=value.has_value();
                     if(!value || !std::isfinite(*value)) {previous.reset();continue;}
+                    have_reading=true;
                     const auto x=static_cast<int>(std::lround((10.-age)*std::max(0,width-1)/10.));
                     const int top=std::min(8,height-1);
                     const int span=std::max(1,height-top-1);
@@ -711,14 +712,17 @@ void PlotSnapshot::paint(const BitmapRequest& request, const BitmapSink& sink, b
                     previous=std::pair{x,y};
                 }
             }
-            if(!latest_available) label+=" N/A";
-            const auto trace_color=color?(cpu?Rgb{112,190,255}:Rgb{255,190,96}):gray(255);
+            // A missing sample makes a gap. Keep the label steady until the
+            // entire displayed interval lacks usable telemetry.
+            if(!have_reading) label+=" N/A";
+            const auto trace_color=color?(cpu?Rgb{91,151,190}:Rgb{171,128,75}):gray(180);
+            const auto label_color=color?(cpu?Rgb{155,182,203}:Rgb{192,168,134}):gray(210);
             rows(request,sink,color,[&](unsigned x,unsigned y) {
-                if(activity_label_pixel(label,x,y))return color?(cpu?Rgb{144,205,255}:Rgb{255,204,128}):gray(255);
+                if(activity_label_pixel(label,x,y))return label_color;
                 const auto [first,last]=trace[x];
                 if(static_cast<int>(y)>=first && static_cast<int>(y)<=last)return trace_color;
                 if(y>=8 && y<height && ((y==8)||(y+1==height)))return gray(request.monochrome?0:theme::grid/2);
-                return gray(0);
+                return gray(request.monochrome?0:theme::surface);
             });
         } else if constexpr (std::is_same_v<Type, ResourceChart>) {
             if(!data.history || data.history->samples.empty()) {

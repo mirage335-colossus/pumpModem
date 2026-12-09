@@ -19,7 +19,12 @@ The waterfall uses dim blue for lower levels and white for the top of the
 active plane's scale. Thin amber brackets sit outside the detected tone's
 frequency bin so its intensity remains visible.
 
-Link declarations and **Apply link settings** are at the top of Console.
+The compact link declarations at the top of Console apply automatically.
+**Link command** exports the accepted declarations as a launch command.
+Paste a Matrix link command and choose **Load** to validate and restore its
+declarations together. Its options describe the link budget and oscillator
+and spread settings. Advanced waveform overrides and message drafts are
+configured separately.
 The transmit editors sit above the received-message browser,
 followed by the I/Q scope and detector waterfall. The waterfall sits beside
 the selected receiver decision and per-tone phase plot. Select a received message
@@ -61,7 +66,8 @@ bottom row shows replay controls, live status, estimated link margin and
 CPU/GPU activity. The embedded counts report Matrix scoring assignments over
 the last ten seconds. The traces show Data Pump's process CPU utilization
 relative to available CPU capacity and the monitored GPU's device-wide
-utilization. Unavailable telemetry is shown as **N/A**.
+utilization. Missing samples leave gaps. The display shows **N/A** when
+the visible interval has no usable telemetry.
 **Auto** uses decoded tones when a measured tone is
 in the displayed time window and shows captured I/Q while waiting for tones.
 During transmission, the scope shows decoded tones
@@ -109,8 +115,8 @@ projections to measure phase consistency.
 The caption shows the latest tone within the selected scope window when
 the brackets are too narrow for text.
 
-Use **Console** to declare the link and apply calculated waveform and receive
-settings. **Matrix Setup** contains the detailed estimate, manual geometry,
+Use **Console** to declare the link and see its application state.
+**Matrix Setup** contains the detailed estimate, manual geometry,
 audio device, waveform key, calendar and compute policy. GPU is enabled by default. Automatic scoring
 starts on CPU and uses the existing measured scheduler unless CPU only or
 GPU only is selected. Turning GPU off forces CPU-only scoring.
@@ -165,17 +171,18 @@ centered residual is a quarter of the drift bound times the word duration.
 The automatic model admits durations with a residual of at most half the
 tone spacing. A link that
 exceeds the available energy or receiver search limits is reported as outside
-the plan. **Apply link settings** commits a fitting draft to transmit and live
-receive and populates the simulation's block E/N₀, spread and search setup.
-Applying a plan sets default simulated carrier and clock offsets within the
+the plan. A fitting declaration commits to transmit and live receive and
+populates the simulation's block E/N₀, spread and search setup. Text edits
+settle briefly before application, and active transmissions and simulations
+finish with the configuration they started with. Rejected edits leave the
+last accepted link active. Accepted plans set default simulated carrier and clock offsets within the
 declared oscillator bounds and preserves explicitly edited test impairments.
 An injected carrier outside the receiver search is reported with both its
 offset and the search radius. Once scoring finishes, Console reports the
 number of intended words recovered and whether the expected quiet slot
 closed the message. Paced replay continues independently.
-Adjusting the declarations leaves the applied settings
-in use until the new draft is applied. A manual geometry change resumes
-manual settings. Set matching waveform geometry at both peers. The declared
+A manual geometry change resumes manual settings. Set matching waveform
+geometry at both peers. The declared
 power sets the drive when radio calibration is enabled. The radio or its
 operator controls physical output power otherwise.
 
@@ -203,11 +210,18 @@ and address are kept out of the receiver. Optional, independently keyed cover
 adds shaped Gaussian IQ across the selected position pool and its skirts
 before the composite enters the channel. Its linear power setting is
 referenced to unit mean-square DATA IQ. The cover stops with the last DATA
-block and the receiver searches the resulting signal directly. Replay has its
-own clock and its controls are on Console. Changing the detector
-plane, track, phase reference or selected history row leaves detection
-unchanged. The full-width Console scope shows I/Q extrema from the selected
-simulated receipt once replay reaches its scored source time.
+block and the receiver searches the resulting signal directly. The operation
+row reports estimated transmit airtime, supplied playback progress, and a
+simulation compute estimate once measured input progress is available.
+Replay defaults to fitting the full episode into **3 s**. It reveals measured
+post-channel I/Q and FFT rows along a shared sample timeline. Receiver decisions
+appear at their scored sample times. Long episodes sample the display rows
+across the episode and retain exact diagnostics for scored receipts. **Cancel**
+stops computation or replay, and **Replay** starts the retained episode again.
+**Clear received** discards received messages, plots, replay and queued DSP
+work. Active live capture reopens with a fresh receiver on the same calendar.
+Changing the detector plane, track, phase reference or selected history row
+leaves detection unchanged.
 **Matrix Processing** shows executed assignment counts, stage wall times,
 input and scored frontiers, device route and fallback. CPU and GPU assignment
 times may overlap.

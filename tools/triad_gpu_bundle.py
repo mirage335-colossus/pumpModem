@@ -63,6 +63,9 @@ _EXACT_FILES = (*_TOP_FILES, *_SIGNATURE_METADATA, "src/pump.manifest", "tools/b
                 "tests/fixture_crypto.hpp", "tests/test_gui_robust_live.cpp",
                 "third_party/xz/README.datapump.md",
                 "third_party/vkfft/README.datapump.md",
+                # Allowlist the SQIsign encoder source by exact path. The
+                # filename filter still excludes key material from source walks.
+                "third_party/sqisign/src/signature/ref/lvlx/encode_secret.c",
                 "third_party/qrcodegen/LICENSE", "third_party/qrcodegen/qrcodegen.cpp",
                 "third_party/qrcodegen/qrcodegen.hpp")
 _SECRET_NAME = re.compile(r"(?:secret|credential|password|token|private.?key|id_(?:rsa|ed25519))", re.I)

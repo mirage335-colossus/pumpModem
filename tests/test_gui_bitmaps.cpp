@@ -85,6 +85,39 @@ void resource_charts() {
           =="VRAM usage unavailable","VRAM chart used a vendor-specific empty caption");
 }
 
+void resource_activity_timeline() {
+    using namespace std::chrono_literals;
+    const auto start=std::chrono::steady_clock::time_point{};
+    auto history=std::make_shared<ResourceHistory>();
+    for(const auto [time,usage]:std::array<std::pair<std::chrono::milliseconds,std::optional<double>>,6>{{
+        {0ms,50.},{9s,50.},{9500ms,{}},{10s,50.},{10500ms,50.},{11s,{}}
+    }}) {
+        ResourceSample sample;
+        sample.observed_at=start+time;
+        sample.cpu_busy_percent=usage;
+        history->samples.push_back(std::move(sample));
+    }
+    const auto request=full_bitmap_request(101,26);
+    const auto activity=PlotSnapshot::resource_activity(ResourceMetric::cpu,history,{},10);
+    const auto frame=render(activity,request,false);
+    const auto background=red(frame,0,17);
+    check(red(frame,80,17)>background && red(frame,92,17)>background,
+          "activity plot moved samples away from their captured time anchor");
+    check(red(frame,85,17)==background && red(frame,100,17)==background,
+          "activity plot filled a missing sample with invented utilization");
+    check(red(frame,43,1)==red(frame,0,1),"activity label flashed N/A on a missed latest sample");
+    const auto missing=render(PlotSnapshot::resource_activity(ResourceMetric::cpu,{}, {},10),request,false);
+    check(red(missing,43,1)>red(missing,0,1),"activity label concealed missing telemetry");
+
+    BitmapImage tiled(request.width,request.height);
+    for(const unsigned x:{0,51}) {
+        auto part=request;
+        part.damage={x,0,x?50U:51U,request.height};
+        activity.paint(part,[&](unsigned left,unsigned top,PixelBlock row){tiled.blit(left,top,row);},false);
+    }
+    check(tiled.pixels()==frame.pixels(),"activity plot repainted a tile at a different time");
+}
+
 void transfer_contract() {
     std::array<unsigned char, 6> packed{0xa5, 0xff, 0x42, 0x5a, 0x7f, 0x24};
     BitmapImage image(14, 4, PixelFormat::gray8);
@@ -726,7 +759,7 @@ int main(int argc,char** argv) {
             waterfall_resize();modeled_waterfall_timebase();simulated_waterfall_reference();detailed_waterfall_phase();
             std::cout<<"Focused waterfall display contracts passed\n";return 0;
         }
-        transfer_contract(); producer_lifetime(); tiled_replay(); measured_plots(); environmental_oscilloscope(); pattern_evidence(); resource_charts(); waterfall_resize(); modeled_waterfall_timebase(); simulated_waterfall_reference(); detailed_waterfall_phase(); fitted_history(); qr_rendering();
+        transfer_contract(); producer_lifetime(); tiled_replay(); measured_plots(); environmental_oscilloscope(); pattern_evidence(); resource_charts(); resource_activity_timeline(); waterfall_resize(); modeled_waterfall_timebase(); simulated_waterfall_reference(); detailed_waterfall_phase(); fitted_history(); qr_rendering();
         std::cout << "GUI bitmap contract and shared producer tests passed\n";
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

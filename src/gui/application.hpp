@@ -19,6 +19,7 @@ struct Launch {
     ui::Page page=ui::Page::console;
     std::filesystem::path smoke_directory;
     std::optional<launch_command::Patch> settings;
+    std::optional<launch_command::MatrixLinkPatch> matrix_link;
     bool require_gpu=false; // Embedding policy, independent of user settings.
     bool finite_duplex=false; // Lab embedding: one physical-audio episode.
     bool simulation_only=false; // Lab embedding: no physical-audio mode.

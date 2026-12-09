@@ -15,6 +15,7 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <complex>
 #include <deque>
@@ -59,6 +60,33 @@ void validate_transmit_words(const Profile& profile, std::uint64_t ordinal,
     if (payloads.size() > std::numeric_limits<std::size_t>::max() / audio_block)
         throw Error("Matrix audio transmission sample count overflows.");
 }
+
+class PlaybackProgressReporter {
+    using Clock = std::chrono::steady_clock;
+    static constexpr auto interval = std::chrono::milliseconds(250);
+    const PlaybackProgress& observe_;
+    std::uint64_t total_, supplied_ = 0;
+    Clock::time_point next_{};
+
+public:
+    PlaybackProgressReporter(const PlaybackProgress& observe, std::uint64_t total)
+        : observe_(observe), total_(total) {
+        if (!observe_) return;
+        observe_(supplied_, total_);
+        next_ = Clock::now() + interval;
+    }
+
+    void append(std::size_t produced) {
+        if (!observe_ || !produced) return;
+        supplied_ += produced;
+        const auto now = Clock::now();
+        if (supplied_ == total_ || now >= next_) {
+            observe_(supplied_, total_);
+            next_ = now + interval;
+        }
+    }
+};
+
 constexpr std::size_t observation_queue_limit = 8; // 1.28 s of 160 ms rows (~45 KiB).
 constexpr std::size_t iq_queue_sample_limit = std::size_t(sample_rate) * 30;
 constexpr std::size_t iq_queue_packet_limit = 768;
@@ -622,14 +650,16 @@ void listen(const Profile& profile, const Crypto& key, const Search& search,
 
 void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
               std::uint16_t payload, std::string_view device, float amplitude,
-              std::stop_token stop, const Observe& observe, const ObserveTone& observe_tone) {
+              std::stop_token stop, const Observe& observe, const ObserveTone& observe_tone,
+              const PlaybackProgress& observe_progress) {
     const std::array payloads{payload};
-    transmit(profile, key, ordinal, payloads, device, amplitude, stop, observe, observe_tone);
+    transmit(profile, key, ordinal, payloads, device, amplitude, stop, observe, observe_tone, observe_progress);
 }
 
 void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
               std::span<const std::uint16_t> payloads, std::string_view device,
-              float amplitude, std::stop_token stop, const Observe& observe, const ObserveTone& observe_tone) {
+              float amplitude, std::stop_token stop, const Observe& observe, const ObserveTone& observe_tone,
+              const PlaybackProgress& observe_progress) {
     profile.validate();
     validate_transmit_words(profile, ordinal, payloads);
     if (!std::isfinite(amplitude) || amplitude <= 0 || amplitude > 1)
@@ -644,6 +674,7 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
     std::size_t word_index = 0;
     std::size_t word_cursor = 0;
     PlaybackMonitor monitor(profile, key, ordinal, payloads, 0, stop, observe, observe_tone, true);
+    PlaybackProgressReporter progress(observe_progress, waveforms.size() * waveforms.front().size_samples());
     audio::playback(audio_sample_rate, std::string(device),
         [&](std::span<float> output) {
             if (stop.stop_requested()) return std::size_t{0};
@@ -660,6 +691,7 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
                 }
             }
             monitor.append(output.first(produced));
+            progress.append(produced);
             return produced;
         }, stop,
         [&](const audio::StreamFormat& format) {
@@ -741,15 +773,16 @@ RadioMeasures measure_radio_waveform(std::span<const Sample> source, std::stop_t
 
 void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
               std::uint16_t payload, std::string_view device, const RadioPower& power,
-              RadioDriveReport& report, std::stop_token stop, const Observe& observe, const ObserveTone& observe_tone) {
+              RadioDriveReport& report, std::stop_token stop, const Observe& observe, const ObserveTone& observe_tone,
+              const PlaybackProgress& observe_progress) {
     const std::array payloads{payload};
-    transmit(profile, key, ordinal, payloads, device, power, report, stop, observe, observe_tone);
+    transmit(profile, key, ordinal, payloads, device, power, report, stop, observe, observe_tone, observe_progress);
 }
 
 void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
               std::span<const std::uint16_t> payloads, std::string_view device,
               const RadioPower& power, RadioDriveReport& report, std::stop_token stop,
-              const Observe& observe, const ObserveTone& observe_tone) {
+              const Observe& observe, const ObserveTone& observe_tone, const PlaybackProgress& observe_progress) {
     profile.validate();
     report = {};
     report.calibrated_pep_watts = power.calibrated_pep_watts;
@@ -863,6 +896,7 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
         (grid_center_hz + profile.nominal_shift_hz) / audio_sample_rate;
     const double drive = std::sqrt(.5) / std::sqrt(power.calibrated_pep_watts);
     PlaybackMonitor monitor(profile, key, ordinal, payloads, helper_lead, stop, observe, observe_tone);
+    PlaybackProgressReporter progress(observe_progress, iq.size() * (audio_sample_rate / sample_rate));
     audio::playback(audio_sample_rate, std::string(device),
         [&](std::span<float> output) {
             std::size_t produced = 0;
@@ -892,6 +926,7 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
             }
             if (stop.stop_requested()) return std::size_t{0};
             monitor.append(output.first(produced));
+            progress.append(produced);
             return produced;
         }, stop,
         [&](const audio::StreamFormat& format) {

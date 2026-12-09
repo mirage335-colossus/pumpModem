@@ -13263,6 +13263,29 @@ The 120 Hz Robust trial and isolated-display clipboard test also passed when
 enabled separately. The integrated run logged a nonfatal Tk variable cleanup
 warning during test teardown.
 
+### zLab checkout worker source bundle — 8 December 2026
+
+The deterministic Simulation bundle from `5493eeda3f1f` reproduced the failed
+RunPod deployment revision
+`ae7ca4bb66908784abadf28b97844877d36b5e115cccc9c3f0ed5421fb1cf446`.
+The local native worker build reproduced unresolved SQIsign-I and SQIsign-V
+encoder symbols at link time. The source walk excluded the vendored
+`encode_secret.c` implementation by filename. The exact-path allowance ships
+that source, and CMake now reports its absence at configuration. The bundle
+regression also checks that the same filename outside the allowed path is
+excluded. The original build output hid the linker error in the GUI's status
+excerpt. Replaying that output confirmed the corrected status leads with the
+linker diagnostic.
+
+The corrected bundle built the `datapump-worker` target with Vulkan using
+Debian GCC 14.2.0. It also built with the OpenCL NVFP4 module for SM120 using
+NVCC 12.8.93 and glibc 2.36 SDK headers for the PTX compilation. The Debian
+host's glibc 2.41 headers conflicted with that NVCC's math declarations.
+Both worker self-checks and the relay startup, clock and file-envelope checks
+passed. Four isolated GUI checks exercised setup, cancellation, retry and
+cleanup with a fake provider. A live RunPod launch and GPU execution remain
+unverified.
+
 ## Native Link Planner — 24 November 2026
 
 The GUI/receiver working tree based on `27950e9f` exercised the native planner

@@ -48,10 +48,12 @@ enum class Slot {
     matrix_signals, matrix_message_editor, matrix_signal_detail, matrix_message_bits, matrix_history_scroll,
     matrix_delete_signal, matrix_clear_received, matrix_use_text_draft, matrix_use_bits_draft, matrix_scope_view,
     matrix_view, matrix_track, matrix_phase_reference, matrix_follow, matrix_previous, matrix_next,
-    matrix_playback, matrix_play, matrix_pause, matrix_replay, matrix_quiet_slots, matrix_status,
+    matrix_playback, matrix_replay, matrix_quiet_slots, matrix_status,
     matrix_link_power, matrix_link_power_unit, matrix_link_loss, matrix_link_noise, matrix_link_margin,
-    matrix_link_baseband, matrix_link_shift_oscillator, matrix_link_spread, matrix_link_rf_shift, matrix_link_apply,
-    matrix_operation, matrix_start, matrix_transmit, matrix_cancel, matrix_cpu_activity, matrix_gpu_activity, count
+    matrix_link_baseband, matrix_link_shift_oscillator, matrix_link_spread, matrix_link_rf_shift,
+    matrix_link_status, matrix_link_command, matrix_load_link_command,
+    matrix_operation, matrix_start, matrix_transmit, matrix_cancel, matrix_operation_status,
+    matrix_cpu_activity, matrix_gpu_activity, count
 };
 inline constexpr bool persistent_slot(Slot slot) {
     switch (slot) {
@@ -139,11 +141,14 @@ struct DesktopLayout {
             std::max(0,matrix_sidebar_height-matrix_decision_height-matrix_min_results)});
         const int matrix_phase_y=matrix_decision_y+matrix_decision_height+matrix_phase_gap;
         const int matrix_results_y=matrix_phase_y+matrix_phase_height+matrix_results_gap;
-        constexpr int matrix_link_gap=6;
+        constexpr int matrix_link_gap=6,matrix_load_width=60;
+        const int matrix_command_width=std::min(matrix_width,std::clamp(matrix_width/4,230,330));
+        const int matrix_command_x=width-matrix_inset-matrix_command_width;
+        const int matrix_link_width=std::max(0,matrix_command_x-matrix_inset-matrix_gap);
         const auto place_row=[&](int y, std::initializer_list<std::pair<Slot,int>> controls) {
             int requested_total=0;
             for(const auto& entry:controls)requested_total+=entry.second;
-            const int available=std::clamp(matrix_width-matrix_link_gap*(static_cast<int>(controls.size())-1),
+            const int available=std::clamp(matrix_link_width-matrix_link_gap*(static_cast<int>(controls.size())-1),
                 0,requested_total);
             int x=matrix_inset;
             for(const auto& [slot,requested_width]:controls) {
@@ -152,15 +157,31 @@ struct DesktopLayout {
                 x+=control_width+matrix_link_gap;
             }
         };
-        place_row(matrix_link_first_y,{{Slot::matrix_link_power,176},{Slot::matrix_link_power_unit,104},
-            {Slot::matrix_link_loss,192},{Slot::matrix_link_noise,220},{Slot::matrix_link_margin,196}});
-        place_row(matrix_link_second_y,{{Slot::matrix_link_baseband,214},{Slot::matrix_link_shift_oscillator,214},
-            {Slot::matrix_link_spread,246},{Slot::matrix_link_rf_shift,176},{Slot::matrix_link_apply,172}});
-        const int matrix_operation_width=std::clamp(matrix_width/4,150,250);
-        out[Slot::matrix_operation]={matrix_inset,matrix_operation_y,matrix_operation_width,28};
-        out[Slot::matrix_start]={matrix_inset+matrix_operation_width+8,matrix_operation_y,128,28};
-        out[Slot::matrix_transmit]={matrix_inset+matrix_operation_width+144,matrix_operation_y,176,28};
-        out[Slot::matrix_cancel]={matrix_inset+matrix_operation_width+328,matrix_operation_y,90,28};
+        place_row(matrix_link_first_y,{{Slot::matrix_link_power,90},{Slot::matrix_link_power_unit,64},
+            {Slot::matrix_link_loss,92},{Slot::matrix_link_noise,112},{Slot::matrix_link_margin,96}});
+        place_row(matrix_link_second_y,{{Slot::matrix_link_baseband,194},{Slot::matrix_link_shift_oscillator,208},
+            {Slot::matrix_link_spread,202},{Slot::matrix_link_rf_shift,106}});
+        const auto& link_margin=out[Slot::matrix_link_margin];
+        const int matrix_link_status_x=link_margin.x+link_margin.w+matrix_gap;
+        out[Slot::matrix_link_status]={matrix_link_status_x,matrix_link_first_y,
+            std::max(0,matrix_command_x-matrix_gap-matrix_link_status_x),matrix_link_control_height};
+        out[Slot::matrix_link_command]={matrix_command_x,matrix_link_first_y,
+            std::max(0,matrix_command_width-matrix_load_width-matrix_link_gap),
+            matrix_link_row_spacing+matrix_link_control_height};
+        out[Slot::matrix_load_link_command]={width-matrix_inset-matrix_load_width,matrix_link_second_y,
+            matrix_load_width,matrix_link_control_height};
+        const int matrix_operation_width=std::clamp(matrix_width/5,138,196);
+        constexpr std::array matrix_operation_controls{Slot::matrix_operation,Slot::matrix_start,
+            Slot::matrix_transmit,Slot::matrix_cancel};
+        const std::array matrix_operation_widths{matrix_operation_width,126,154,72};
+        int matrix_operation_x=matrix_inset;
+        for(std::size_t i=0;i<matrix_operation_controls.size();++i) {
+            out[matrix_operation_controls[i]]={matrix_operation_x,matrix_operation_y,
+                matrix_operation_widths[i],matrix_link_control_height};
+            matrix_operation_x+=matrix_operation_widths[i]+matrix_control_gap;
+        }
+        out[Slot::matrix_operation_status]={matrix_operation_x,matrix_operation_y,
+            std::max(0,width-matrix_inset-matrix_operation_x),matrix_link_control_height};
         out[Slot::matrix_scope]={matrix_inset,matrix_scope_y,matrix_width,matrix_scope_frame_h};
         const int matrix_scope_view_width=std::min(matrix_scope_selector_width,matrix_detail_width);
         out[Slot::matrix_scope_view]={matrix_detail_x+matrix_detail_width-matrix_scope_view_width,matrix_scope_view_y,
@@ -200,21 +221,18 @@ struct DesktopLayout {
             out[matrix_visualization_controls[i]]={matrix_control_x,matrix_view_y,control_width,matrix_control_height};
             matrix_control_x+=control_width+matrix_control_gap;
         }
-        constexpr std::array matrix_playback_controls{Slot::matrix_playback,Slot::matrix_play,Slot::matrix_pause,
-            Slot::matrix_replay,Slot::matrix_quiet_slots};
-        constexpr std::array matrix_playback_widths{102,68,68,68,84};
+        constexpr std::array matrix_playback_controls{Slot::matrix_playback,Slot::matrix_replay,Slot::matrix_quiet_slots};
+        constexpr std::array matrix_playback_widths{102,68,84};
         matrix_control_x=matrix_inset;
         for(std::size_t i=0;i<matrix_playback_controls.size();++i) {
             const int control_width=matrix_playback_widths[i];
             out[matrix_playback_controls[i]]={matrix_control_x,matrix_playback_y,control_width,matrix_control_height};
             matrix_control_x+=control_width+matrix_control_gap;
         }
-        out[Slot::matrix_status]={matrix_control_x,matrix_playback_y,std::max(0,width-matrix_inset-matrix_control_x),
-            matrix_control_height};
         constexpr int matrix_activity_width=72,matrix_activity_gap=6;
         const int matrix_activity_total=2*matrix_activity_width+matrix_activity_gap;
         const int matrix_status_width=std::max(0,width-matrix_inset-matrix_control_x-matrix_activity_total-matrix_control_gap);
-        out[Slot::matrix_status].w=matrix_status_width;
+        out[Slot::matrix_status]={matrix_control_x,matrix_playback_y,matrix_status_width,matrix_control_height};
         const int matrix_activity_x=matrix_control_x+matrix_status_width+matrix_control_gap;
         out[Slot::matrix_cpu_activity]={matrix_activity_x,matrix_playback_y,matrix_activity_width,matrix_control_height};
         out[Slot::matrix_gpu_activity]={matrix_activity_x+matrix_activity_width+matrix_activity_gap,matrix_playback_y,
