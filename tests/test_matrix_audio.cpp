@@ -260,6 +260,22 @@ int main() {
                     tone.first_sample != start || tone.end_sample != start + profile.tone_samples() ||
                     !(tone.coherence > .97f) || std::abs(tone.iq[3] - carrier * phase[scheduled.phase_quarters]) > .035f)
                     throw std::runtime_error("Matrix TX tone projection changed the emitted timing, phase or payload");
+                const auto expected = std::polar(1.f, tone.expected_phase);
+                const auto corrected = std::polar(1.f, tone.phase_correction) * tone.iq[3];
+                if (std::abs(expected - phase[scheduled.phase_quarters]) > .001f ||
+                    std::abs(corrected - .22f * expected) > .035f)
+                    throw std::runtime_error("Matrix TX scope retained the word-local carrier in the keyed display frame");
+                if (tone.if_sample_stride != 16 || tone.if_samples.size() != profile.tone_samples() / 16)
+                    throw std::runtime_error("Matrix TX scope did not retain samples at the expected physical intervals");
+                for (auto bin = tone.if_samples.size() / 4; bin < 3 * tone.if_samples.size() / 4; ++bin) {
+                    const auto center = static_cast<double>(tone.first_sample % scope_if_period_samples) +
+                        tone.if_sample_offset(bin);
+                    const auto if_phase = static_cast<float>(2 * std::numbers::pi * center / scope_if_period_samples);
+                    const auto waveform = std::polar(.22f, if_phase) * expected;
+                    const auto measured = std::polar(1.f, tone.phase_correction) * tone.if_samples[bin];
+                    if (std::abs(measured - waveform) > .035f)
+                        throw std::runtime_error("Matrix TX scope did not preserve the waveform in the common-IF keyed frame");
+                }
             }
         }
 

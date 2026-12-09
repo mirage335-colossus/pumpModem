@@ -48,7 +48,7 @@ public:
             if(event.wheel.windowID!=window||event.wheel.which==SDL_TOUCH_MOUSEID||finger_)return {};
             last_tap_.reset();input.type=surface::Event::Type::wheel;
             input.wheel=event.wheel.direction==SDL_MOUSEWHEEL_FLIPPED?-event.wheel.y:event.wheel.y;
-            input.shift=(modifiers&KMOD_SHIFT)!=0;return input;
+            input.shift=(modifiers&KMOD_SHIFT)!=0;input.ctrl=(modifiers&KMOD_CTRL)!=0;return input;
         }
         if(event.type==SDL_MOUSEMOTION) {
             if(event.motion.windowID!=window||event.motion.which==SDL_TOUCH_MOUSEID||finger_)return {};

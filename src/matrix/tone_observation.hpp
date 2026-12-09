@@ -23,10 +23,15 @@ struct ToneReference {
     double drift_hz_per_second = 0;
 };
 
-inline void project_scope_tone(ScopeTone& tone, std::span<const Sample> data,
-                               const ToneReference& reference = {}) {
+constexpr float keyed_phase_radians(std::uint8_t quarters) {
+    return quarters * (std::numbers::pi_v<float> / 2);
+}
+
+inline std::complex<double> project_scope_tone(ScopeTone& tone, std::span<const Sample> data,
+                                               const ToneReference& reference = {}) {
     constexpr auto points = std::tuple_size_v<decltype(ScopeTone::iq)>;
-    if (data.size() < points) return;
+    static_assert(points == std::tuple_size_v<decltype(ScopeTone::impulses)>);
+    if (data.size() < points) return {};
 
     constexpr double tau = 2 * std::numbers::pi;
     constexpr double sample_seconds = 1. / sample_rate;
@@ -42,6 +47,22 @@ inline void project_scope_tone(ScopeTone& tone, std::span<const Sample> data,
         drift * (elapsed + .5 * sample_seconds)) * sample_seconds);
     const auto step_change = std::polar(1., -tau * drift * sample_seconds * sample_seconds);
 
+    // Translate the observed tone to a common IF on the capture clock.
+    // A triangular antialias filter (two cascaded stride-length boxcars)
+    // reduces out-of-band energy before decimation.
+    constexpr std::size_t nominal_trace_stride = 16, maximum_trace_points = 512;
+    const auto trace_stride = std::max(nominal_trace_stride, 1 + (data.size() - 1) / maximum_trace_points);
+    const auto first_trace_center = std::min(trace_stride / 2, data.size() - 1);
+    tone.if_sample_stride = static_cast<std::uint32_t>(trace_stride);
+    tone.if_samples.resize(1 + (data.size() - 1 - first_trace_center) / trace_stride);
+    constexpr double if_phase_step = tau / scope_if_period_samples;
+    const auto if_step = std::polar(1., if_phase_step);
+    const auto start_phase = if_phase_step * static_cast<double>(tone.first_sample % scope_if_period_samples);
+    auto if_rotation = std::polar(1., start_phase);
+    std::complex<double> current_if_sum{}, next_if_sum{};
+    double current_if_weight = 0, next_if_weight = 0;
+    std::size_t trace_index = 0, next_trace_center = first_trace_center;
+
     std::array<std::size_t, points> starts{}, stops{};
     std::array<std::complex<double>, points> window_start{};
     for (std::size_t i = 0; i < points; ++i) {
@@ -55,7 +76,10 @@ inline void project_scope_tone(ScopeTone& tone, std::span<const Sample> data,
     // windows stop at the tone edges even when the center aperture is wider.
     std::complex<double> prefix{}, slice_start{};
     std::size_t begun = 0, ended = 0, slice = 1, slice_offset = 0;
-    double slice_power = 0;
+    double slice_power = 0, raw_power = 0, peak_power = 0;
+    std::uint32_t peak_offset = 0;
+    std::array<double, points> mean_powers{}, peak_powers{};
+    std::array<std::uint32_t, points> peak_offsets{};
     for (std::size_t i = 0; i <= data.size(); ++i) {
         while (begun < points && starts[begun] == i) window_start[begun++] = prefix;
         while (ended < points && stops[ended] == i) {
@@ -63,20 +87,78 @@ inline void project_scope_tone(ScopeTone& tone, std::span<const Sample> data,
             ++ended;
         }
         if (i == slice * data.size() / points) {
-            slice_power += std::norm(prefix - slice_start) / double(i - slice_offset);
+            const auto count = double(i - slice_offset);
+            slice_power += std::norm(prefix - slice_start) / count;
+            mean_powers[slice - 1] = raw_power / count;
+            peak_powers[slice - 1] = peak_power;
+            peak_offsets[slice - 1] = peak_offset;
+            raw_power = peak_power = 0;
             slice_start = prefix;
             slice_offset = i;
             ++slice;
         }
         if (i == data.size()) break;
-        prefix += std::complex<double>(data[i]) * rotation;
+        const auto sample = std::complex<double>(data[i]);
+        const auto power = std::norm(sample);
+        raw_power += power;
+        if (power > peak_power) {
+            peak_power = power;
+            peak_offset = static_cast<std::uint32_t>(i);
+        }
+        const auto translated = sample * rotation;
+        prefix += translated;
+        if (i == next_trace_center) {
+            if (trace_index)
+                tone.if_samples[trace_index - 1] = Sample(current_if_sum / current_if_weight);
+            current_if_sum = std::exchange(next_if_sum, {});
+            current_if_weight = std::exchange(next_if_weight, 0);
+            next_trace_center += trace_stride;
+            ++trace_index;
+        }
+        // At most two adjacent output centers have nonzero weights here.
+        // Normalize the truncated support at both edges of the tone.
+        const auto current_weight = static_cast<double>(next_trace_center - i);
+        const auto next_weight = static_cast<double>(trace_stride) - current_weight;
+        const auto observed_if = translated * if_rotation;
+        current_if_sum += observed_if * current_weight;
+        next_if_sum += observed_if * next_weight;
+        current_if_weight += current_weight;
+        next_if_weight += next_weight;
+        if_rotation *= if_step;
         rotation *= step;
         step *= step_change;
     }
+    tone.if_samples.back() = Sample(current_if_sum / current_if_weight);
     // Length-weighted coherent power relative to the mean projected power
     // of the eight disjoint short subapertures.
     if (slice_power > 0)
         tone.coherence = static_cast<float>(std::clamp(std::norm(prefix) / (data.size() * slice_power), 0., 1.));
+
+    // Use a robust tone-wide level so a short burst cannot mask itself by
+    // raising its slice's RMS. Check occupancy around each peak, across slice
+    // boundaries, to exclude sustained changes in level.
+    auto ordered_powers = mean_powers;
+    const auto median = ordered_powers.begin() + points / 2;
+    std::nth_element(ordered_powers.begin(), median, ordered_powers.end());
+    constexpr double minimum_crest = 3.5;
+    constexpr double maximum_crest = 16;
+    constexpr std::size_t burst_samples = sample_rate * 8 / 1000;
+    for (std::size_t i = 0; i < points; ++i) {
+        const auto peak = peak_powers[i];
+        const auto reference_power = std::max(*median, peak / (maximum_crest * maximum_crest));
+        const auto elevated_power = peak / (minimum_crest * minimum_crest);
+        if (!(peak > 0 && elevated_power >= reference_power)) continue;
+        const std::size_t offset = peak_offsets[i];
+        const auto begin = offset - std::min(offset, burst_samples);
+        const auto end = std::min(data.size(), offset + burst_samples + 1);
+        const auto neighborhood = data.subspan(begin, end - begin);
+        const auto occupied = std::ranges::count_if(neighborhood, [elevated_power](Sample sample) {
+            return std::norm(std::complex<double>(sample)) >= elevated_power;
+        });
+        if (static_cast<std::size_t>(occupied) <= burst_samples)
+            tone.impulses[i] = {peak_offsets[i], static_cast<float>(std::sqrt(peak / reference_power))};
+    }
+    return prefix;
 }
 
 // Resolve only the keyed plan for the current word. Feed consecutive measured
@@ -85,9 +167,9 @@ class TransmitToneObserver {
 public:
     TransmitToneObserver(const Profile& profile, const Crypto& key, std::uint64_t first_ordinal,
                          std::span<const std::uint16_t> payloads, std::uint64_t data_start,
-                         const ObserveTone& observe)
+                         const ObserveTone& observe, bool word_local_carrier = false)
         : profile_(profile), key_(key), first_ordinal_(first_ordinal), payloads_(payloads),
-          data_start_(data_start), observe_(observe) {}
+          data_start_(data_start), observe_(observe), word_local_carrier_(word_local_carrier) {}
 
     void append(const CaptureRow& row) {
         if (!observe_) return;
@@ -142,11 +224,23 @@ private:
         if (schedule_word_ != word) {
             schedule_ = make_schedule(profile_, key_, first_ordinal_ + word);
             schedule_word_ = word;
+            if (word_local_carrier_) {
+                // Direct AudioWaveform playback starts the carrier anew each
+                // word. Undo its offset against the continuous monitor.
+                const auto start = data_start_ + word * profile_.block_samples();
+                const auto center = grid_center_hz + profile_.nominal_shift_hz;
+                constexpr double tau = 2 * std::numbers::pi;
+                const auto cycles = center * double(start % sample_rate) / sample_rate;
+                phase_correction_ = static_cast<float>(tau * std::remainder(cycles, 1.));
+            }
         }
         const auto payload = static_cast<std::uint16_t>((payloads_[word] & 0x03ffU) ^ schedule_.word_mask);
+        const auto& planned = schedule_.tones[slot];
         ScopeTone tone{.first_sample = first, .end_sample = first + samples_.size(),
-            .slot = static_cast<unsigned>(slot), .position = schedule_.tones[slot].position[payload]};
+            .slot = static_cast<unsigned>(slot), .position = planned.position[payload]};
         project_scope_tone(tone, samples_);
+        tone.expected_phase = keyed_phase_radians(planned.phase_quarters);
+        tone.phase_correction = phase_correction_;
         observe_(std::move(tone));
     }
 
@@ -156,10 +250,12 @@ private:
     std::span<const std::uint16_t> payloads_;
     std::uint64_t data_start_;
     const ObserveTone& observe_;
+    bool word_local_carrier_;
     std::vector<Sample> samples_;
     std::uint64_t tone_first_ = 0;
     Schedule schedule_;
     std::size_t schedule_word_ = std::numeric_limits<std::size_t>::max();
+    float phase_correction_ = 0;
 };
 
 } // namespace datapump::matrix::detail

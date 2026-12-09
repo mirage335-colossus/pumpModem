@@ -18,8 +18,12 @@ identified separately.
 
 The Console puts the transmit editors above the received-message browser,
 followed by the I/Q scope and detector waterfall. The waterfall sits beside
-the selected receiver decision and per-tone phase plot. Select a received message to inspect its
-exact bits. The editor label ending in `→` marks the draft selected for
+the selected receiver decision and per-tone phase plot. Select a received message
+to inspect its exact bits and seek to the latest observed DATA tone in the message.
+The plots resume live follow after three seconds without inspection gestures.
+If the plot history has expired, the message details show that the samples are
+unavailable.
+The editor label ending in `→` marks the draft selected for
 transmission. Editing text shows its encoded words in Transmit bits. Editing
 the bits selects Raw. **Use text** or **Use bits** restores the other saved
 draft when available.
@@ -38,14 +42,18 @@ peers must use the same count. A valid text message is previewed after its
 first scored quiet slot when the selected count is two. **Delete message** and
 **Clear received** are in the browser header. Both hide a removed incoming
 entry through its scored closure while reception continues. Use the
-scrollbar, wheel, Previous row or Next row to inspect
-waterfall history. Follow resumes at the bottom or after three seconds of
-scroll inactivity. The scrollbar's down arrow returns to Live immediately.
-An active drag keeps the selected time in view while capture and scoring
-continue. Both I/Q views use a fixed window of one configured word plus 20%.
-Captured I/Q fills that window as samples arrive and uses bounded min/max
-summaries for longer profiles. The compact **Scope view** selector overlaps
-the upper-left corner. **Auto** uses decoded tones when a measured tone is
+scrollbar, wheel on any plot, **Previous row** or **Next row** to inspect
+history. Moving through scored events updates the plots, receiver decisions
+and selected message together. **Ctrl+wheel** on the scope, waterfall or phase
+plot zooms all three in time around the current observation. Scroll out to
+return to the normal scale. **Follow**, the scrollbar's down arrow, or three
+seconds without inspection resumes live follow at normal scale. An active
+scrollbar drag keeps the selected time in view while capture and scoring continue.
+At normal scale the scope spans one configured word plus 20%. Captured I/Q
+fills that window as samples arrive and uses bounded min/max summaries for
+longer profiles. The compact **Scope view** selector is at the top of the right
+sidebar, beside the plots. Visualization controls sit below the plots, with
+replay controls and live status along the bottom. **Auto** uses decoded tones when a measured tone is
 in the displayed time window and shows captured I/Q while waiting for tones.
 During transmission, the scope shows decoded tones
 from the generated signal for the submitted draft. The TX waterfall shows
@@ -56,17 +64,26 @@ return to receive follow and the previous receive scope view. Select
 before the channel.
 
 Select **Decoded tones** under **Scope view** to inspect a word after the
-receiver accepts it. The trace mixes each detected tone to baseband using
-the fitted timing and carrier. The display rotates the measured I/Q envelope
-through two cycles across each tone, with the observed amplitude and phase
-shaping the displayed sine waves. Each bracket marks an observed flat tone
-interval. A detail trace shows the newest visible tone when the brackets are
-too narrow to resolve the cycles together.
+receiver accepts it. The trace mixes measured samples from each detected tone
+to a common 12.5 Hz using the fitted timing and carrier. The displayed frequency
+stays the same through regular and held tones. The blue 12.5 Hz reference
+uses the keyed phase, so equal phases line up and phase changes remain visible.
+The display estimates one common phase per received word from the observed
+tones. With insufficient agreement, the measured trace is gray. When the
+measured trace follows the reference closely, the two read as one thin blue
+line. As the measured signal departs from the reference, its outline and the
+region between them shade from amber to red. Bright red
+spikes mark brief high-crest samples within the observed tone intervals. Each
+bracket marks an observed flat tone interval. When the brackets are too narrow
+to resolve the cycles, the overview shows a neutral amplitude envelope and
+the detail trace shows the newest visible tone. Zooming preserves the sample
+times and phase of both traces.
 On TX, the observer uses the submitted waveform's known tone schedule and
 measures the generated samples in each full flat interval.
-Eight complex measurements per tone drive the trace. Each uses up to 160 ms
-of in-tone integration, with a nominal 6.25 Hz first null. Shorter windows near
-tone edges have a wider response.
+The native observer filters and downsamples the translated samples. Longer
+held tones can use a lower sample density to bound storage. The scope uses
+the physical time of each filtered point. Short impulse markers retain their
+sample offsets separately from the filtered trace.
 The number in each bracket is measured coherence as a percentage. It compares
 coherently combined power with the mean power of independent in-tone
 projections to measure phase consistency.

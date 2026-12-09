@@ -397,13 +397,14 @@ class PlaybackMonitor {
 public:
     PlaybackMonitor(const Profile& profile, const Crypto& key, std::uint64_t first_ordinal,
                     std::span<const std::uint16_t> payloads, std::uint64_t data_start,
-                    std::stop_token stop, const Observe& observe, const ObserveTone& observe_tone) : stop_(stop) {
+                    std::stop_token stop, const Observe& observe, const ObserveTone& observe_tone,
+                    bool word_local_carrier = false) : stop_(stop) {
         if (!observe && !observe_tone) return;
         try {
             queue_ = std::make_unique<Queue>();
-            worker_ = execution::Thread([this, &profile, &key, first_ordinal, payloads, data_start,
+            worker_ = execution::Thread([this, &profile, &key, first_ordinal, payloads, data_start, word_local_carrier,
                                         &observe, &observe_tone] {
-                try { consume(profile, key, first_ordinal, payloads, data_start, observe, observe_tone); }
+                try { consume(profile, key, first_ordinal, payloads, data_start, observe, observe_tone, word_local_carrier); }
                 catch (...) { queue_->close(false); }
             });
         } catch (...) {
@@ -433,11 +434,12 @@ public:
 private:
     void consume(const Profile& profile, const Crypto& key, std::uint64_t first_ordinal,
                  std::span<const std::uint16_t> payloads, std::uint64_t data_start,
-                 const Observe& observe, const ObserveTone& observe_tone) {
+                 const Observe& observe, const ObserveTone& observe_tone, bool word_local_carrier) {
         constexpr auto pcm_per_iq = audio_sample_rate / sample_rate;
         constexpr auto pcm_per_cell = pcm_per_iq * cell_samples;
         const double center = grid_center_hz + profile.nominal_shift_hz;
-        detail::TransmitToneObserver tones(profile, key, first_ordinal, payloads, data_start, observe_tone);
+        detail::TransmitToneObserver tones(profile, key, first_ordinal, payloads, data_start,
+                                           observe_tone, word_local_carrier);
         CaptureAssembler assembler([&](CaptureRow row) {
             if (stop_.stop_requested()) return false;
             tones.append(row);
@@ -641,7 +643,7 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
     }
     std::size_t word_index = 0;
     std::size_t word_cursor = 0;
-    PlaybackMonitor monitor(profile, key, ordinal, payloads, 0, stop, observe, observe_tone);
+    PlaybackMonitor monitor(profile, key, ordinal, payloads, 0, stop, observe, observe_tone, true);
     audio::playback(audio_sample_rate, std::string(device),
         [&](std::span<float> output) {
             if (stop.stop_requested()) return std::size_t{0};

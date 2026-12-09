@@ -2,6 +2,7 @@
 #include "control_binding.hpp"
 #include "cell_layout.hpp"
 #include "chrome_layout.hpp"
+#include "control_interactions.hpp"
 #include "terminal_record_layout.hpp"
 #include "document_presentation.hpp"
 #include "service_queue.hpp"
@@ -340,8 +341,9 @@ struct Session::Impl {
             position.horizontal=std::clamp(position.horizontal,0,std::max(0,width-r.w));
             int chosen=-1;for(int n=0;n<static_cast<int>(state.records.size());++n)if(state.records[n].id==state.selected)chosen=n;
             if(c.follow_tail&&position.tail&&!selected)position.offset=maximum;
-            if(selected&&chosen>=0&&(!position.focused||position.selected!=state.selected||position.reveal||
-                position.chosen_top!=chosen*height||position.row_height!=height||position.viewport_height!=r.h)) {
+            const bool reveal=selected&&(!position.focused||position.selected!=state.selected||position.reveal||
+                position.chosen_top!=chosen*height||position.row_height!=height||position.viewport_height!=r.h);
+            if(chosen>=0&&(reveal||(c.reveal_selection&&position.selected!=state.selected))) {
                 const int top=chosen*height;
                 // Oversized records reveal their beginning once; subsequent
                 // page/wheel scrolling must be able to reach the rest.
@@ -785,8 +787,9 @@ struct Session::Impl {
                     scroll_editor(items[index],-event.wheel*3);return;
                 }
                 if(index>=0&&items[index].control.kind==ui::Kind::bitmap) {
-                    const auto& c=items[index].control;const auto command=event.wheel>0?c.wheel_up:c.wheel_down;
-                    if(command!=ui::Command::none){app.gesture(c,command);dirty=true;return;}
+                    const auto& c=items[index].control;
+                    const auto commands=ui::ControlInteractions::wheel(c,event.wheel,event.ctrl);
+                    if(commands.dispatch([&](auto command){app.gesture(c,command);})){dirty=true;return;}
                 }
                 scroll=std::max(0,scroll-event.wheel*3);dirty=true;return;
             }

@@ -51,6 +51,9 @@ void pointer_contract() {
     require(!send(finger(SDL_FINGERDOWN,window,11,.5F,.5F)),"touch stole mouse gesture");
     send(mouse(SDL_MOUSEBUTTONUP,window,0,20,30));
     input=send(wheel);require(input&&input->type==surface::Event::Type::wheel&&input->wheel==-2&&input->shift,"mouse wheel semantics lost");
+    input=pointer.translate(wheel,window,900,600,KMOD_RCTRL);
+    require(input&&input->type==surface::Event::Type::wheel&&input->wheel==-2&&input->ctrl&&!input->shift,
+        "Ctrl wheel lost its SDL modifier or flipped direction");
     wheel.wheel.windowID=window+1;require(!send(wheel),"foreign window wheel accepted");
     wheel.wheel.windowID=window;wheel.wheel.which=SDL_TOUCH_MOUSEID;require(!send(wheel),"emulated touch wheel accepted");
     require(!send(mouse(SDL_MOUSEBUTTONDOWN,window+1,0,20,30)),"foreign window mouse accepted");

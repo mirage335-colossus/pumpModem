@@ -224,7 +224,7 @@ public:
                 if(interactions_.pointer(control_,static_cast<float>(Fl::event_x()),static_cast<float>(Fl::event_y())).dispatch(dispatch))return 1;
             }
             if(event==FL_MOUSEWHEEL&&Fl::event_inside(this)&&
-               ui::ControlInteractions::wheel(control_,-Fl::event_dy()).dispatch(dispatch))return 1;
+               ui::ControlInteractions::wheel(control_,-Fl::event_dy(),Fl::event_ctrl()).dispatch(dispatch))return 1;
         }
         return Fl_Group::handle(event);
     }
@@ -587,7 +587,9 @@ public:
         begin();for(const auto& id:changes.added)rows_.emplace(id,new Row(*this,id));end();
         layout_rows();
         const int maximum=maximum_scroll();
-        scroll_to(std::min(xposition(),std::max(0,content_width_-viewport_width())),static_cast<int>(scroll_.target(maximum,control_.follow_tail)));redraw();Fl_Group::current(previous_group);
+        double target=scroll_.target(maximum,control_.follow_tail);
+        if(control_.reveal_selection)target=scroll_.target_selection(state,target,control_.list_row_height,viewport_height(),maximum);
+        scroll_to(std::min(xposition(),std::max(0,content_width_-viewport_width())),static_cast<int>(target));redraw();Fl_Group::current(previous_group);
     }
     void resize(int x,int y,int width,int height) override {
         scroll_.capture(yposition(),maximum_scroll());

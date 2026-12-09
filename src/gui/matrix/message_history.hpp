@@ -25,8 +25,20 @@ class MessageHistory {
 public:
     static constexpr std::size_t maximum_records = 64;
 
+    struct Anchor {
+        // Index of the final received DATA sample used by the scope.
+        std::uint64_t generation, ordinal, sample;
+    };
+
     void accept(const datapump::matrix::Receipt& receipt,
-                ui::FieldState& signals, ui::FieldState& detail) {
+                ui::FieldState& signals, ui::FieldState& detail,
+                std::uint64_t generation = 0, std::optional<std::uint64_t> event_end = {}) {
+        if (generation_ != generation) {
+            if (active_) erase_id(active_id_);
+            reset_episode();
+            last_ordinal_.reset();
+            generation_ = generation;
+        }
         const bool ordinal_gap = last_ordinal_ &&
             (*last_ordinal_ == std::numeric_limits<std::uint64_t>::max() ||
              receipt.ordinal != *last_ordinal_ + 1);
@@ -39,6 +51,7 @@ public:
             quiet_seen_ = false;
             if (!active_) begin(receipt.ordinal, receipt.first_sample);
             if (suppressed_) break;
+            observe(receipt, event_end);
             if (!receipt.payload) {
                 invalidate("invalid · missing DATA word");
             } else if (*receipt.payload > 0x3ff) {
@@ -52,16 +65,23 @@ public:
             break;
         case datapump::matrix::Decision::quiet:
             if (active_) {
+                observe(receipt, event_end);
                 quiet_seen_ = true;
                 if (!suppressed_ && !invalid_) show_quiet_candidate();
             }
             break;
         case datapump::matrix::Decision::uncertain:
-            if (active_) invalidate("incomplete · uncertain observation");
+            if (active_) {
+                if (!receipt.detector.empty()) observe(receipt, event_end);
+                invalidate("incomplete · uncertain observation");
+            }
             quiet_seen_ = false;
             break;
         case datapump::matrix::Decision::complete:
-            if (active_) finish(receipt.ordinal);
+            if (active_) {
+                observe(receipt, event_end);
+                finish(receipt.ordinal);
+            }
             quiet_seen_ = false;
             break;
         }
@@ -78,10 +98,10 @@ public:
     // A live restart drops pending work and its provisional row; it does not
     // manufacture completion. Published history remains available.
     void reset_pending(ui::FieldState& signals, ui::FieldState& detail) {
+        last_ordinal_.reset();
         if (!active_) return;
         erase_id(active_id_);
         reset_episode();
-        last_ordinal_.reset();
         project(signals, detail);
     }
 
@@ -103,8 +123,40 @@ public:
                 ui::FieldState& detail) {
         const auto found = find(id);
         if (found == records_.end()) return;
+        timeline_selection_ = true;
         selected_id_ = found->id;
-        project(signals, detail);
+        project_selection(signals, detail);
+    }
+
+    std::optional<Anchor> latest_data(std::string_view id) const {
+        const auto found = find(id);
+        return found == records_.end() ? std::nullopt : found->latest_data;
+    }
+
+    void select_event(std::uint64_t generation, std::optional<std::uint64_t> ordinal,
+                      std::optional<std::uint64_t> sample, ui::FieldState& signals,
+                      ui::FieldState& detail) {
+        timeline_selection_ = true;
+        selected_id_.clear();
+        const auto matches = [ordinal, sample](const Event& event) {
+            if (ordinal && event.ordinal != *ordinal) return false;
+            if (sample && (*sample < event.first || *sample >= event.end)) return false;
+            return ordinal || sample;
+        };
+        for (auto row = records_.rbegin(); row != records_.rend(); ++row) {
+            if (row->generation != generation) continue;
+            if (std::any_of(row->events.begin(), row->events.end(), matches)) {
+                selected_id_ = row->id;
+                break;
+            }
+        }
+        project_selection(signals, detail);
+    }
+
+    void follow_latest(ui::FieldState& signals, ui::FieldState& detail) {
+        timeline_selection_ = false;
+        selected_id_ = records_.empty() ? std::string{} : records_.back().id;
+        project_selection(signals, detail);
     }
 
     void erase_selected(ui::FieldState& signals, ui::FieldState& detail) {
@@ -116,10 +168,17 @@ public:
     }
 
 private:
+    struct Event {
+        std::uint64_t ordinal, first, end;
+    };
+
     struct Published {
         std::string id;
+        std::uint64_t generation = 0;
         std::uint64_t first_ordinal = 0, last_ordinal = 0;
         std::uint64_t first_sample = 0;
+        std::optional<Anchor> latest_data;
+        std::deque<Event> events;
         std::string label, detail;
     };
 
@@ -127,12 +186,18 @@ private:
     std::vector<std::uint16_t> words_;
     std::optional<std::uint64_t> last_ordinal_;
     std::string selected_id_, active_id_, invalid_reason_;
-    std::uint64_t next_id_ = 1;
+    std::uint64_t next_id_ = 1, generation_ = 0;
     std::uint64_t first_ordinal_ = 0;
     bool active_ = false, suppressed_ = false, invalid_ = false, quiet_seen_ = false;
+    bool timeline_selection_ = false;
 
     std::deque<Published>::iterator find(std::string_view id) {
         return std::find_if(records_.begin(), records_.end(),
+                            [&](const auto& record) { return record.id == id; });
+    }
+
+    std::deque<Published>::const_iterator find(std::string_view id) const {
+        return std::find_if(records_.cbegin(), records_.cend(),
                             [&](const auto& record) { return record.id == id; });
     }
 
@@ -164,6 +229,7 @@ private:
         active_id_ = "matrix-message-" + std::to_string(next_id_++);
         Published row;
         row.id = active_id_;
+        row.generation = generation_;
         row.first_ordinal = row.last_ordinal = ordinal;
         row.first_sample = sample;
         row.label = "Incoming · 0 bits";
@@ -172,7 +238,31 @@ private:
             (!records_.empty() && selected_id_ == records_.back().id);
         records_.push_back(std::move(row));
         while (records_.size() > maximum_records) records_.pop_front();
-        if (follow_newest) selected_id_ = active_id_;
+        if (!timeline_selection_ && follow_newest) selected_id_ = active_id_;
+    }
+
+    void observe(const datapump::matrix::Receipt& receipt,
+                 std::optional<std::uint64_t> event_end) {
+        if (suppressed_) return;
+        auto row = find(active_id_);
+        if (row == records_.end()) return;
+        const auto first = receipt.detector.empty() ? receipt.first_sample :
+            std::min(receipt.first_sample, receipt.score_first_sample);
+        const auto capture_end = receipt.scope_sample_count ?
+            receipt.scope_first_sample + receipt.scope_sample_count : 0;
+        const auto tone_end = receipt.scope_tones.empty() ? 0 : receipt.scope_tones.back().end_sample;
+        const auto end = std::max({event_end.value_or(receipt.scored_through),
+                                   capture_end, tone_end, first});
+        row->events.push_back({receipt.ordinal, first, end});
+        // Retain recent event coordinates even if an invalid episode continues
+        // transmitting beyond the bounded word buffer.
+        if (row->events.size() > datapump::matrix::message_word_limit() + 2)
+            row->events.pop_front();
+        if (receipt.decision == datapump::matrix::Decision::data) {
+            const auto last_data_sample = tone_end ? tone_end - 1 :
+                capture_end ? capture_end - 1 : end > first ? end - 1 : receipt.first_sample;
+            row->latest_data = Anchor{generation_, receipt.ordinal, last_data_sample};
+        }
     }
 
     void invalidate(std::string reason) {
@@ -265,14 +355,19 @@ private:
                  {time.str(), 102, 1, 70, 26, 12},
                  {record.label, 180, 1, -8, 26, 12}}, true, false});
         }
-        if (find(selected_id_) != records_.end()) {
+        project_selection(signals, detail);
+    }
+
+    void project_selection(ui::FieldState& signals, ui::FieldState& detail) {
+        if (const auto found = find(selected_id_); found != records_.end()) {
             signals.selected = selected_id_;
-            detail.text = find(selected_id_)->detail;
-        } else if (!records_.empty()) {
+            detail.text = found->detail;
+        } else if (!timeline_selection_ && !records_.empty()) {
             selected_id_ = records_.back().id;
             signals.selected = selected_id_;
             detail.text = records_.back().detail;
         } else {
+            selected_id_.clear();
             signals.selected.clear();
             detail.text.clear();
         }

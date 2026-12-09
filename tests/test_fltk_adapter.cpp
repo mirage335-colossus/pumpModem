@@ -183,16 +183,22 @@ void menus() {
 void generic_gestures_and_bitmaps() {
     auto declaration=datapump::gui::test::extension_controls().front();
     declaration.right_click=ui::Command::toggle_helper_waterfall_expanded;
+    declaration.ctrl_wheel_up=ui::Command::toggle_waterfall_expanded;
+    declaration.ctrl_wheel_down=ui::Command::reset_zoom;
     NativeControlGroup control(declaration);control.resize(0,0,160,40);control.end();
     std::vector<ui::Command> commands;control.dispatch=[&](ui::Command command){commands.push_back(command);};
-    const auto button=Fl::e_keysym,x=Fl::e_x,y=Fl::e_y,dy=Fl::e_dy;
+    const auto button=Fl::e_keysym,x=Fl::e_x,y=Fl::e_y,dy=Fl::e_dy,state=Fl::e_state;
+    Fl::e_state&=~FL_CTRL;
     Fl::e_keysym=FL_Button+FL_LEFT_MOUSE;Fl::e_x=8;Fl::e_y=8;
     control.handle(FL_PUSH);control.handle(FL_PUSH);Fl::e_dy=-3;control.handle(FL_MOUSEWHEEL);Fl::e_dy=2;control.handle(FL_MOUSEWHEEL);
     Fl::e_keysym=FL_Button+FL_RIGHT_MOUSE;control.handle(FL_PUSH);
-    const std::vector<ui::Command> expected{declaration.click,declaration.double_click,declaration.wheel_up,declaration.wheel_up,declaration.wheel_up,declaration.wheel_down,declaration.wheel_down,declaration.right_click};
+    Fl::e_state|=FL_CTRL;Fl::e_dy=-1;control.handle(FL_MOUSEWHEEL);Fl::e_dy=1;control.handle(FL_MOUSEWHEEL);
+    const std::vector<ui::Command> expected{declaration.click,declaration.double_click,declaration.wheel_up,
+        declaration.wheel_up,declaration.wheel_up,declaration.wheel_down,declaration.wheel_down,
+        declaration.right_click,declaration.ctrl_wheel_up,declaration.ctrl_wheel_down};
     require(commands==expected,"Generic label gestures did not use the shared click/wheel commands and repetition");
     control.deactivate();control.handle(FL_PUSH);control.handle(FL_MOUSEWHEEL);require(commands==expected,"Disabled generic control still dispatched gestures");
-    Fl::e_keysym=button;Fl::e_x=x;Fl::e_y=y;Fl::e_dy=dy;
+    Fl::e_keysym=button;Fl::e_x=x;Fl::e_y=y;Fl::e_dy=dy;Fl::e_state=state;
     for(float scale:{1.0f,2.0f}) {
         Fl_Image_Surface surface(96,96);Fl_Surface_Device::push_current(&surface);
         const auto previous_scale=fl_graphics_driver->scale();fl_graphics_driver->scale(scale);

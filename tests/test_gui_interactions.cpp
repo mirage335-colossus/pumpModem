@@ -144,6 +144,16 @@ int main() {
         require(ui::ControlInteractions::wheel(control,.1).repeats==1,"Fractional wheel input was lost");
         require(!ui::ControlInteractions::wheel(control,0)&&!ui::ControlInteractions::wheel(control,std::numeric_limits<double>::infinity()),
             "Invalid or empty wheel input emitted commands");
+        require(ui::ControlInteractions::wheel(control,1,true).command==control.wheel_up,
+            "Ctrl wheel changed an ordinary wheel binding");
+        control.ctrl_wheel_up=ui::Command::toggle_waterfall_expanded;
+        require(ui::ControlInteractions::wheel(control,.5,true).command==control.ctrl_wheel_up&&
+            !ui::ControlInteractions::wheel(control,-1,true),
+            "Ctrl wheel ignored the direction of a declared modifier binding");
+        control.ctrl_wheel_down=ui::Command::reset_zoom;
+        require(ui::ControlInteractions::wheel(control,-4,true).command==control.ctrl_wheel_down&&
+            ui::ControlInteractions::wheel(control,-4).command==control.wheel_down,
+            "Ctrl wheel and ordinary wheel commands crossed");
         control.wheel_up=ui::Command::none;
         require(!ui::ControlInteractions::wheel(control,1),"Undeclared wheel action was consumed");
         ui::PointerClicks records;

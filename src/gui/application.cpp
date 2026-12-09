@@ -381,7 +381,9 @@ void Application::activate(const ui::Control& declaration) {
 }
 void Application::gesture(const ui::Control& declaration,ui::Command command) {
     if(command==ui::Command::none)return;
-    if(command!=declaration.click&&command!=declaration.right_click&&command!=declaration.double_click&&command!=declaration.wheel_up&&command!=declaration.wheel_down)return;
+    if(command!=declaration.click&&command!=declaration.right_click&&command!=declaration.double_click&&
+       command!=declaration.wheel_up&&command!=declaration.wheel_down&&
+       command!=declaration.ctrl_wheel_up&&command!=declaration.ctrl_wheel_down)return;
     if(accepts_input(declaration)&&enabled(command))activate(command);
 }
 std::shared_ptr<const ui::OverlayDefinition> Application::overlay() const {return impl_->overlay;}

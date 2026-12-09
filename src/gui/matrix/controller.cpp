@@ -226,7 +226,8 @@ struct Controller::Impl {
     MessageHistory messages;
     std::deque<datapump::matrix::CaptureRow> pending_capture;
     std::deque<datapump::matrix::CaptureRow> pending_transmit;
-    std::deque<datapump::matrix::ScopeTone> pending_transmit_tones, transmit_tones;
+    std::deque<datapump::matrix::ScopeTone> pending_transmit_tones;
+    std::deque<std::shared_ptr<const datapump::matrix::ScopeTone>> transmit_tones;
     std::size_t transmit_tone_limit=0;
     std::string receive_scope_view="auto";
     bool transmit_is_simulated=false;
@@ -235,7 +236,14 @@ struct Controller::Impl {
     std::shared_ptr<const datapump::matrix::TransmitPreview> pending_preview;
     std::shared_ptr<const datapump::matrix::Receipt> computed_search_observation;
     std::vector<std::shared_ptr<const datapump::matrix::Receipt>> computed_receipts;
-    std::vector<std::string> result_lines;
+    struct ResultEvent {
+        std::weak_ptr<const datapump::matrix::Receipt> receipt;
+        std::string text;
+    };
+    std::deque<ResultEvent> result_events;
+    std::string unavailable_message;
+    std::uint64_t receive_generation=0;
+    std::size_t receive_slot_samples=0;
     std::optional<std::uint64_t> open_message_ordinal;
     std::size_t completed_messages=0;
     struct PendingRadioReport {
@@ -259,6 +267,7 @@ struct Controller::Impl {
     std::string draft_error;
     bool history_dragging=false;
     std::optional<ReplayClock::time_point> follow_after;
+    static constexpr auto history_idle=std::chrono::seconds(3);
 
     datapump::matrix::MessageKind message_kind() const {
         return fields[index(Field::matrix_editor_mode)].selected=="bits"?
@@ -323,16 +332,20 @@ struct Controller::Impl {
         const auto end=transmit_waterfall.selected_capture_end();
         const auto duration=transmit_waterfall.scope_window_samples();
         const auto first=end>duration?end-duration:0;
-        const auto begin=std::ranges::upper_bound(transmit_tones,first,{},&datapump::matrix::ScopeTone::end_sample);
-        const auto last=std::ranges::upper_bound(begin,transmit_tones.end(),end,{},
-            &datapump::matrix::ScopeTone::end_sample);
+        const auto onset=[](const auto& tone){return tone->first_sample;};
+        const auto finish=[](const auto& tone){return tone->end_sample;};
+        const auto begin=std::ranges::upper_bound(transmit_tones,first,{},finish);
+        const auto last=transmit_waterfall.zoom()?
+            std::ranges::lower_bound(begin,transmit_tones.end(),end,{},onset):
+            std::ranges::upper_bound(begin,transmit_tones.end(),end,{},finish);
         return std::ranges::subrange(begin,last);
     }
 
     BitmapSource transmit_scope() const {
         const auto tones=visible_transmit_tones();
         return transmit_tone_scope_source(std::vector(tones.begin(),tones.end()),
-            transmit_waterfall.selected_capture_end(),transmit_waterfall.scope_window_samples());
+            transmit_waterfall.selected_capture_end(),transmit_waterfall.scope_window_samples(),
+            640,112,transmit_waterfall.zoom()!=0);
     }
 
     std::string transmit_scope_caption() const {
@@ -341,14 +354,15 @@ struct Controller::Impl {
         std::ostringstream text;
         text<<transmit_caption()<<" · ";
         if(!tones.empty()) {
-            const auto& tone=tones.back();
+            const auto& tone=*tones.back();
             text<<"Tone "<<tone.slot+1<<" · coherence ";
             if(std::isfinite(tone.coherence))text<<std::fixed<<std::setprecision(0)<<tone.coherence*100<<'%';
             else text<<"unavailable";
         } else text<<"Waiting for a full output tone in view";
         text<<" · ending at sample "<<end<<" · "<<std::fixed<<std::setprecision(2)
             <<transmit_waterfall.scope_window_samples()/static_cast<double>(datapump::matrix::sample_rate)
-            <<" s window · 2 display cycles per tone";
+            <<" s window · "<<std::setprecision(1)<<datapump::matrix::scope_if_hz<<" Hz downmix";
+        if(!tones.empty())text<<" · Blue reference · amber/red excursion · bright spikes mark impulses";
         return text.str();
     }
 
@@ -358,14 +372,57 @@ struct Controller::Impl {
         const auto count=plots.history_size();
         age=count?std::min(age,count-1):0;
         const bool follow=age==0;
-        follow_after=follow||dragging?std::nullopt:
-            std::optional{ReplayClock::now()+std::chrono::seconds(3)};
-        if(plots.follow()==follow&&plots.selected_row()==age)return;
-        if(follow)plots.set_follow(true);
-        else plots.select_row(age);
+        if(follow) {
+            waterfall.set_zoom(0);
+            transmit_waterfall.set_zoom(0);
+            plots.set_follow(true);
+        } else plots.select_row(age);
+        resume_history_after_idle(!follow);
+        publish_history_change();
+    }
+    void resume_history_after_idle(bool inspecting=true) {
+        follow_after=inspecting&&!history_dragging?std::optional{ReplayClock::now()+history_idle}:std::nullopt;
+    }
+    void zoom_history(bool zoom_in) {
+        auto& plots=plot_history();
+        const auto previous=plots.zoom();
+        if(!plots.history_size()||(!zoom_in&&!previous))return;
+        plots.set_zoom(zoom_in?previous+1:previous-1);
+        if(!previous&&!plots.zoom())return;
+        plots.set_follow(false);
+        resume_history_after_idle();
+        publish_history_change();
+    }
+    void publish_history_change() {
+        unavailable_message.clear();
         ++bitmap_revision;
         refresh_decision();
         ++revision;
+    }
+    void select_message(std::string_view id) {
+        const auto anchor=messages.latest_data(id);
+        if(!anchor)return;
+        if(!transmitting_plots()&&anchor->generation==receive_generation&&
+           waterfall.seek_data(anchor->sample,anchor->ordinal)) {
+            fields[index(Field::matrix_scope_view)].selected=receive_scope_view;
+            history_dragging=false;
+            resume_history_after_idle();
+            publish_history_change();
+        } else {
+            messages.select(id,signals(),signal_detail());
+            unavailable_message=id;
+            history_dragging=false;
+            resume_history_after_idle();
+            show_unavailable_message();
+            ++revision;
+        }
+    }
+    void show_unavailable_message() {
+        if(signals().selected!=unavailable_message||unavailable_message.empty())return;
+        const std::string_view notice=transmitting_plots()?"\nPlots are showing transmit output.":
+            "\nPlot samples for this message are outside the current receive history.";
+        auto& text=signal_detail().text;
+        if(!text.ends_with(notice))text+=notice;
     }
     bool refresh_decision() {
         if(decision_bitmap_revision==bitmap_revision)return false;
@@ -374,14 +431,53 @@ struct Controller::Impl {
         const auto& plots=plot_history();
         const auto count=plots.history_size();
         const auto max=count?static_cast<int>(count-1):0;
-        const ui::ScrollPosition current_scroll{max-static_cast<int>(plots.selected_row()),max,scroll.page};
-        const bool scrollbar_changed=scroll!=current_scroll;
+        const ui::ScrollPosition current_scroll{max-static_cast<int>(plots.selected_row()),max,
+            static_cast<int>(plots.history_viewport_rows())};
+        bool changed=scroll!=current_scroll;
         scroll=current_scroll;
-        auto& text=fields[index(Field::matrix_decision)].text;
-        const auto current=waterfall.decision_text();
-        if(text==current)return scrollbar_changed;
-        text=current;
-        return true;
+        const auto cursor=plots.cursor();
+        const auto update=[&](Field field,std::string current) {
+            auto& text=fields[index(field)].text;
+            if(text==current)return;
+            text=std::move(current);
+            changed=true;
+        };
+        if(showing_transmit()) {
+            update(Field::matrix_decision,std::string(transmit_caption())+
+                "\nEnding at sample "+std::to_string(cursor.end));
+            update(Field::matrix_results,"Viewing transmit output");
+            return changed;
+        }
+        const auto previous_selection=signals().selected;
+        if(unavailable_message.empty()) {
+            if(plots.follow())messages.follow_latest(signals(),signal_detail());
+            else if(cursor.receipt)messages.select_event(receive_generation,cursor.receipt->ordinal,
+                cursor.receipt->first_sample,signals(),signal_detail());
+            else messages.select_event(receive_generation,{},cursor.end?
+                std::optional{cursor.end-1}:std::nullopt,signals(),signal_detail());
+        } else show_unavailable_message();
+        changed|=previous_selection!=signals().selected;
+        update(Field::matrix_decision,waterfall.decision_text());
+        if(cursor.receipt) {
+            auto event=std::ranges::find_if(result_events,[&](const ResultEvent& item) {
+                return item.receipt.lock()==cursor.receipt;
+            });
+            if(event!=result_events.end()) {
+                std::ostringstream history;
+                history<<std::fixed<<std::setprecision(2)
+                    <<static_cast<double>(cursor.end)/datapump::matrix::sample_rate<<" s in view";
+                for(unsigned count=0;count<8;++count) {
+                    history<<'\n'<<event->text;
+                    if(event==result_events.begin())break;
+                    --event;
+                }
+                update(Field::matrix_results,history.str());
+                return changed;
+            }
+        }
+        update(Field::matrix_results,cursor.end?"Awaiting scored word at this time":
+            "No recovered words or completion receipts");
+        return changed;
     }
 
     void update_radio_fields() {
@@ -486,8 +582,10 @@ struct Controller::Impl {
         if(!processing.device_status.empty())text<<" · "<<processing.device_status;
         fields[index(Field::matrix_processing)].text=text.str();
     }
-    void accept_receipt(const datapump::matrix::Receipt& receipt) {
-        messages.accept(receipt,signals(),signal_detail());
+    void accept_receipt(const std::shared_ptr<const datapump::matrix::Receipt>& observed) {
+        const auto& receipt=*observed;
+        messages.accept(receipt,signals(),signal_detail(),receive_generation,receipt.detector.empty()?
+            std::nullopt:std::optional{receipt.first_sample+receive_slot_samples});
         if(live_listener&&receipt.decision!=datapump::matrix::Decision::uncertain&&
            receipt.ordinal<std::numeric_limits<std::uint64_t>::max())
             next_live_ordinal=receipt.ordinal+1;
@@ -514,14 +612,8 @@ struct Controller::Impl {
         } else {
             line<<"Quiet observation · ordinal "<<receipt.ordinal;
         }
-        result_lines.push_back(line.str());
-        if(result_lines.size()>32)result_lines.erase(result_lines.begin());
-        std::ostringstream history;
-        for(std::size_t i=0;i<result_lines.size();++i) {
-            if(i)history<<'\n';
-            history<<result_lines[i];
-        }
-        fields[index(Field::matrix_results)].text=history.str();
+        result_events.push_back({observed,line.str()});
+        if(result_events.size()>Waterfall::history_capacity)result_events.pop_front();
     }
     double playback_rate() const {
         const auto& mode=fields[index(Field::matrix_playback)].selected;
@@ -539,7 +631,8 @@ struct Controller::Impl {
             waterfall.clear();
             waterfall.set_follow(true);
             move_history(0);
-            result_lines.clear();
+            result_events.clear();
+            ++receive_generation;
             open_message_ordinal.reset();
             completed_messages=0;
             fields[index(Field::matrix_results)].text="No recovered words or completion receipts";
@@ -640,7 +733,7 @@ void Controller::poll() {
     if(!impl_->pending_transmit_tones.empty()) {
         for(auto& tone:impl_->pending_transmit_tones) {
             if(impl_->transmit_tones.size()==impl_->transmit_tone_limit)impl_->transmit_tones.pop_front();
-            impl_->transmit_tones.push_back(std::move(tone));
+            impl_->transmit_tones.push_back(std::make_shared<const datapump::matrix::ScopeTone>(std::move(tone)));
         }
         impl_->pending_transmit_tones.clear();
         ++impl_->bitmap_revision;
@@ -661,7 +754,7 @@ void Controller::poll() {
             if(impl_->simulation_run)impl_->computed_receipts.push_back(std::move(immutable));
             else {
                 impl_->waterfall.push(immutable);
-                impl_->accept_receipt(*immutable);
+                impl_->accept_receipt(immutable);
                 ++impl_->bitmap_revision;
             }
         }
@@ -749,8 +842,9 @@ void Controller::poll() {
                     static_cast<double>(datapump::matrix::sample_rate)<=impl_->replay_start_seconds+impl_->replay_position_seconds) {
             const auto& receipt=impl_->computed_receipts[impl_->replay_index++];
             impl_->waterfall.push(receipt);
-            impl_->accept_receipt(*receipt);
+            impl_->accept_receipt(receipt);
             ++impl_->bitmap_revision;
+            ++impl_->revision;
         }
         if(impl_->replay_position_seconds>=impl_->replay_duration_seconds) {
             impl_->replay_playing=false;
@@ -823,8 +917,7 @@ void Controller::select(Field field,std::string value) {
     if(!owns(field))return;
     if(field==Field::matrix_scope_view&&impl_->transmitting_plots())return;
     if(field==Field::matrix_signals) {
-        impl_->messages.select(value,impl_->signals(),impl_->signal_detail());
-        ++impl_->revision;
+        impl_->select_message(value);
         return;
     }
     auto& state=impl_->fields[index(field)];
@@ -839,7 +932,7 @@ void Controller::select(Field field,std::string value) {
     }
     if(field==Field::matrix_scope_view) {
         if(state.selected!="transmit")impl_->receive_scope_view=state.selected;
-        impl_->move_history(0);
+        if(previous=="transmit"||state.selected=="transmit")impl_->move_history(0);
     }
     if(field==Field::matrix_radio_mode)impl_->update_radio_fields();
     if(field==Field::matrix_helper_tx||field==Field::matrix_helper_live_tx||field==Field::matrix_helper_aux_mode||field==Field::matrix_source||
@@ -915,11 +1008,13 @@ void Controller::activate(Command command) {
         return;
     }
     if(command==Command::matrix_clear_received) {
+        impl_->unavailable_message.clear();
         impl_->messages.clear(impl_->signals(),impl_->signal_detail());
         ++impl_->revision;
         return;
     }
     if(command==Command::matrix_delete_signal) {
+        impl_->unavailable_message.clear();
         impl_->messages.erase_selected(impl_->signals(),impl_->signal_detail());
         ++impl_->revision;
         return;
@@ -955,6 +1050,10 @@ void Controller::activate(Command command) {
     if(command==Command::matrix_replay) {impl_->start_playback(true);++impl_->revision;return;}
     if(command==Command::matrix_follow) {
         impl_->move_history(0);
+        return;
+    }
+    if(command==Command::matrix_zoom_in||command==Command::matrix_zoom_out) {
+        impl_->zoom_history(command==Command::matrix_zoom_in);
         return;
     }
     if(command==Command::matrix_previous||command==Command::matrix_next) {
@@ -1285,7 +1384,7 @@ void Controller::activate(Command command) {
         if(!impl_->preserve_history_next_start) {
             impl_->computed_receipts.clear();
             impl_->computed_search_observation.reset();
-            impl_->result_lines.clear();
+            impl_->result_events.clear();
             impl_->open_message_ordinal.reset();
             impl_->completed_messages=0;
             impl_->pending.clear();
@@ -1298,6 +1397,10 @@ void Controller::activate(Command command) {
         // Each new capture has a fresh sample origin. Retain message records
         // across half-duplex pauses without reusing a stale diagnostic timeline.
         if(command==Command::matrix_start) {
+            ++impl_->receive_generation;
+            impl_->receive_slot_samples=profile.block_samples();
+            impl_->result_events.clear();
+            impl_->open_message_ordinal.reset();
             impl_->pending_capture.clear();
             impl_->captured_through=0;
             impl_->processing={};
@@ -1438,6 +1541,8 @@ bool Controller::enabled(Command command) const {
     if(command==Command::matrix_play)return impl_->simulation_ready&&!impl_->replay_playing;
     if(command==Command::matrix_pause)return impl_->replay_playing;
     if(command==Command::matrix_replay)return impl_->simulation_ready;
+    if(command==Command::matrix_zoom_in||command==Command::matrix_zoom_out)
+        return impl_->plot_history().history_size()>0;
     return command==Command::matrix_follow||command==Command::matrix_previous||command==Command::matrix_next;
 }
 std::string Controller::command_label(Command command) const {
@@ -1460,7 +1565,7 @@ void Controller::report_error(std::string error) {
 std::uint64_t Controller::revision() const {return impl_->revision;}
 BitmapSource Controller::bitmap(Bitmap bitmap) const {
     if(bitmap==Bitmap::matrix_waterfall)return impl_->plot_history().source();
-    if(bitmap==Bitmap::matrix_detector_phase)return impl_->waterfall.phase_source();
+    if(bitmap==Bitmap::matrix_detector_phase)return impl_->plot_history().phase_source();
     if(bitmap==Bitmap::matrix_tx_preview)return impl_->waterfall.transmit_preview_source();
     if(bitmap==Bitmap::matrix_scope) {
         if(impl_->showing_transmit())return impl_->transmit_scope();
@@ -1480,6 +1585,7 @@ std::string Controller::bitmap_caption(Bitmap bitmap,unsigned) const {
         const auto prefix=std::string(impl_->transmit_caption())+" · ";
         if(bitmap==Bitmap::matrix_scope)return impl_->transmit_scope_caption();
         if(bitmap==Bitmap::matrix_waterfall)return prefix+impl_->transmit_waterfall.band_caption()+" · FFT bin power";
+        if(bitmap==Bitmap::matrix_detector_phase)return "Receive phase available while viewing receive history";
     }
     if(bitmap==Bitmap::matrix_waterfall)return impl_->waterfall.band_caption()+" · "+
         (impl_->live_selected()?impl_->waterfall.live_caption():impl_->waterfall.inspector_text());

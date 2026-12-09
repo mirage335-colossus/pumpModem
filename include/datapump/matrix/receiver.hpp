@@ -2,6 +2,7 @@
 
 #include "datapump/matrix/modem.hpp"
 
+#include <algorithm>
 #include <array>
 #include <memory>
 #include <limits>
@@ -73,6 +74,9 @@ struct DetectorTrack {
     bool helper_aided = false;
 };
 
+inline constexpr std::uint32_t scope_if_period_samples = 256;
+inline constexpr double scope_if_hz = static_cast<double>(sample_rate) / scope_if_period_samples;
+
 struct ScopeTone {
     // Actual receiver samples in the observed flat part of the fitted tone.
     std::uint64_t first_sample = 0, end_sample = 0;
@@ -83,6 +87,32 @@ struct ScopeTone {
     // Eight points centered on equal subdivisions of the observed interval.
     // Remove the tone frequency and fitted carrier, preserving keyed phase.
     std::array<Sample, 8> iq{};
+    // Apply this word's common correction to measured I/Q to compare it
+    // with the keyed phase. Without a reliable reference, the phase is NaN.
+    float expected_phase = std::numeric_limits<float>::quiet_NaN();
+    float phase_correction = 0;
+    struct Impulse {
+        // Offset of the strongest sample from first_sample in capture units.
+        std::uint32_t sample_offset = 0;
+        // Peak/RMS amplitude ratio. Zero means no high crest in this bin.
+        float crest = 0;
+    };
+    std::array<Impulse, 8> impulses{};
+    // Observed complex samples translated to the common IF, filtered and
+    // decimated. Each sample is centered on its physical capture coordinate.
+    std::uint32_t if_sample_stride = 0;
+    std::vector<Sample> if_samples{};
+    std::uint64_t if_sample_center(std::size_t index) const {
+        const auto first = std::min<std::uint64_t>(end_sample - first_sample - 1, if_sample_stride / 2);
+        return first + index * std::uint64_t(if_sample_stride);
+    }
+    // Exclusive right filter support in capture units, used when scrubbing.
+    std::uint64_t if_bin_end(std::size_t index) const {
+        return std::min(end_sample - first_sample, if_sample_center(index) + if_sample_stride);
+    }
+    double if_sample_offset(std::size_t index) const {
+        return static_cast<double>(if_sample_center(index));
+    }
 };
 
 struct Receipt {

@@ -665,6 +665,7 @@ struct Receiver::Impl {
         const auto available_end = std::min(receipt.scored_through, origin + input.size());
         receipt.scope_carrier_hz = peak.frequency;
         receipt.scope_tones.resize(schedule.tones.size());
+        std::vector<std::complex<double>> projected(schedule.tones.size());
         energy_search.parallel(schedule.tones.size(), stop, [&](std::size_t slot) {
             const auto nominal_onset = profile.tone_offset(slot) + peak.fractional_arrival;
             const auto onset = nominal_onset / clock_scale;
@@ -680,11 +681,40 @@ struct Receiver::Impl {
             tone.slot = static_cast<unsigned>(slot);
             tone.position = schedule.tones[slot].position[peak.word];
             const auto data = aperture(tone.first_sample, tone.end_sample - tone.first_sample);
-            detail::project_scope_tone(tone, data, {.samples_after_onset = offset - onset,
+            projected[slot] = detail::project_scope_tone(tone, data, {.samples_after_onset = offset - onset,
                 .samples_since_word = static_cast<double>(offset), .clock_scale = clock_scale,
                 .carrier_hz = peak.frequency, .drift_hz_per_second = peak.affine.drift});
         });
         std::erase_if(receipt.scope_tones, [](const ScopeTone& tone) { return tone.position < 0; });
+
+        // RX has an unknown common angle even with carrier and drift removed.
+        // Use one phase reference for the word, giving each sufficiently
+        // coherent tone one vote regardless of its amplitude. Require
+        // evidence from at least a quarter of the scheduled tones before
+        // showing a reference for the entire word. A few agreeing peaks
+        // do not establish a useful visual reference for the others.
+        constexpr float minimum_tone_coherence = .5f;
+        const auto minimum_phase_tones = (schedule.tones.size() + 3) / 4;
+        constexpr double minimum_phase_agreement = .65;
+        std::complex<double> common_phase{};
+        std::size_t support = 0;
+        for (const auto& tone : receipt.scope_tones) {
+            if (!(tone.coherence >= minimum_tone_coherence)) continue;
+            const auto signal = projected[tone.slot];
+            const auto magnitude = std::abs(signal);
+            if (!(magnitude > 0)) continue;
+            const auto unkey = std::complex<double>(undo_phase[schedule.tones[tone.slot].phase_quarters]);
+            common_phase += (signal / magnitude) * unkey;
+            ++support;
+        }
+        if (support >= minimum_phase_tones &&
+            std::abs(common_phase) >= minimum_phase_agreement * static_cast<double>(support)) {
+            const auto correction = static_cast<float>(-std::arg(common_phase));
+            for (auto& tone : receipt.scope_tones) {
+                tone.expected_phase = detail::keyed_phase_radians(schedule.tones[tone.slot].phase_quarters);
+                tone.phase_correction = correction;
+            }
+        }
     }
 
     void capture_detector(Receipt& receipt, const Peak& winner, const Peak& alternate,

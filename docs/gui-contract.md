@@ -30,12 +30,22 @@ I/Q scope and waterfall. The draft selected for transmission has a trailing
 arrow. The browser's top-right actions delete
 one message or clear the list, including any incoming entry through closure.
 History keeps 512 rows, with the newest 128 shown during live follow. The
-waterfall scrollbar returns to live via its down arrow, at the bottom or
-after three seconds of inactivity. The I/Q scope fills a fixed time window.
-The scope selector overlaps the upper-left corner. Auto shows bracketed
-decoded tones where available in the visible interval and otherwise shows
-captured I/Q. Each decoded tone uses two display cycles shaped by the measured
-complex envelope, with its measured coherence. During transmission the scope
+waterfall scrollbar's down arrow returns to live. Selecting a received message
+seeks to its last observed DATA tone while those samples are retained. Plot
+navigation moves the scope, waterfall, phase plot, receiver decisions and
+message selection together. Ctrl+wheel on a plot zooms the time window at the
+selected observation. Zooming out stops at the normal scale. After three
+seconds without inspection gestures, the plots resume live follow at normal
+scale. The compact scope selector sits at the top of the right sidebar. Visualization
+controls are below the plots, with replay and live status in the bottom row.
+Auto shows bracketed decoded tones where available in the visible interval
+and otherwise shows captured I/Q. The decoded-tone scope downmixes measured
+samples to a common 12.5 Hz while preserving each tone's duration. Where the
+cycles can be resolved and the observations support a phase reference, a thin
+blue sine follows the intended phase on the same time axis. The measured trace
+and the space between the traces shade from amber to red as they diverge.
+Bright red marks identify short capture peaks.
+Tone brackets show measured coherence. During transmission the scope
 uses that format and the waterfall shows generated output. At playback end,
 the plots return to receive follow and restore the prior receive scope view.
 Transmit output remains available for inspection.

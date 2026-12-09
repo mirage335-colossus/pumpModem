@@ -213,24 +213,37 @@ const matrixTransmitBits=()=>snapshot.controls.find(item=>item.kind==='text'&&it
 const matrixMessageText=()=>snapshot.controls.find(item=>item.kind==='text'&&item.label.startsWith('Message text'));
 const matrixLayout=()=>{
     const scope=matrixScope().geometry.frame,waterfall=matrixWaterfall().geometry.frame;
-    const phase=matrixPhase().geometry.frame,decision=matrixDecision().geometry.frame;
+    const phase=matrixPhase().geometry.frame,decision=matrixDecision().geometry;
     const scroll=matrixScroll().geometry.frame;
-    const scopeChoice=control('Scope view').geometry.frame;
+    const scopeChoice=control('Scope view').geometry;
+    const results=control('Received words and closure').geometry.frame;
+    const visualization=control('Waterfall plane').geometry;
+    const playback=control('Replay speed').geometry;
     const text=matrixMessageText().geometry.frame,history=control('Received messages').geometry.frame;
     const remove=control('Delete message').geometry.frame,clear=control('Clear received').geometry.frame;
     assert(scope.w>=snapshot.layout.width-2*16-32,'Matrix scope is not full width on Console');
     assert(scope.y+scope.h<=waterfall.y,'Matrix scope is not above its waterfall');
-    assert(scopeChoice.x===scope.x&&scopeChoice.w<=160&&scopeChoice.y<=scope.y&&
-        scopeChoice.y+scopeChoice.h>scope.y&&scopeChoice.y+scopeChoice.h<scope.y+scope.h/3,
-        'Matrix scope selector does not overlap the upper left of the plot');
-    assert(text.y+text.h<=history.y&&history.y+history.h<=scopeChoice.y,'Matrix editors, received browser and scope are out of order');
+    assert(scopeChoice.frame.w<=124&&scopeChoice.frame.h<=22&&scopeChoice.hasLabel&&
+        scopeChoice.frame.x>=phase.x&&scopeChoice.frame.x+scopeChoice.frame.w===phase.x+phase.w&&
+        scopeChoice.label.y>=scope.y+scope.h&&scopeChoice.frame.y===waterfall.y&&
+        scopeChoice.frame.y+scopeChoice.frame.h<=decision.label.y,
+        'Matrix scope choice is not compact and at the top of the plot sidebar');
+    assert(waterfall.y+waterfall.h<=visualization.label.y&&
+        visualization.frame.y+visualization.frame.h<=playback.label.y&&
+        playback.frame.y+playback.frame.h===snapshot.layout.height-16,
+        'Matrix visualization and replay controls are not in separate rows below the plots');
+    assert(text.y+text.h<=history.y&&history.y+history.h<=scope.y,'Matrix editors, received browser and scope are out of order');
     assert(remove.x+remove.w<=clear.x&&clear.x+clear.w===history.x+history.w&&clear.y+clear.h<=history.y,
         'Matrix message actions are not in the browser’s upper-right header');
     assert(waterfall.x+waterfall.w<=phase.x,'Matrix phase inspector is not beside the waterfall');
     assert(scroll.w>0&&scroll.h>0&&waterfall.x+waterfall.w<=scroll.x&&scroll.x+scroll.w<=phase.x,
         'Matrix scrollbar is missing or overlaps another control');
-    assert(decision.x>=phase.x&&decision.y===waterfall.y&&phase.y>=decision.y+decision.h,
+    assert(decision.frame.x>=phase.x&&decision.frame.y>waterfall.y&&phase.y>=decision.frame.y+decision.frame.h,
         'Matrix decision and phase inspector are out of order');
+    assert(results.y>=phase.y+phase.h&&results.y+results.h<=waterfall.y+waterfall.h,
+        'Matrix received-word diagnostics exceed the plot sidebar');
+    assert([matrixScope(),matrixWaterfall(),matrixPhase()].every(plot=>plot.wheel&&plot.ctrlWheel),
+        'A Matrix timeline plot is missing scroll or Ctrl+scroll');
 };
 matrixLayout();
 await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Modem').id);
@@ -264,13 +277,13 @@ await wait(()=>matrixDecision()?.text.includes('DATA accepted · word 173'),1500
 assert.equal(control('Scope view').selected,'auto','Matrix did not restore the saved receive scope when TX finished');
 assert.match(matrixDecision().text,/ordinal\s*0/i,'Matrix decision panel omitted the scored ordinal');
 assert(matrixWaterfall().caption.includes('Position '),'Matrix Console waterfall has no received tone evidence');
-assert.match(matrixScope().caption,/coherence \d+%.*2 display cycles per tone/,'Matrix Auto scope did not show the decoded tone cycles');
+assert.match(matrixScope().caption,/coherence \d+%.*12\.5 Hz downmix/,'Matrix Auto scope did not show the common-frequency trace');
 assert.equal(matrixScope().wideBitmap,true);
 assert.equal(matrixScope().bitmap.width,Math.min(1280,matrixScope().geometry.widget.w));
 assert.notEqual(matrixWaterfall().wideBitmap,true);
 assert(matrixPhase().caption.toLowerCase().includes('phase'),'Matrix Console phase plot has no selected receipt');
 await act(2,control('Scope view').id,'tones');
-assert.match(matrixScope().caption,/coherence \d+%.*I\/Q around fitted tones/,'Matrix browser scope did not show measured tone coherence');
+assert.match(matrixScope().caption,/coherence \d+%.*12\.5 Hz downmix/,'Matrix browser scope did not show measured tone coherence');
 await act(2,control('Scope view').id,'input');
 assert.match(matrixScope().caption,/6\.14 s window · 5\.12 s recorded/,'Matrix Console scope does not show a fixed window around a complete word');
 await wait(()=>control('Received words and closure')?.text.includes('MESSAGE COMPLETE'),15000);
@@ -281,8 +294,37 @@ await wait(()=>matrixDecision()?.text.startsWith('Message complete\nOrdinal '));
 assert(control('Received words and closure'),'Matrix received words are missing from Console');
 assert(matrixScroll().scroll.maximum>0);
 assert.equal(matrixScroll().scroll.position,matrixScroll().scroll.maximum);
+const receivedMessage=control('Received messages').records[0].id;
+await act(2,control('Received messages').id,receivedMessage);
+const matrixMessagePosition=matrixScroll().scroll.position;
+assert(matrixMessagePosition>0&&matrixMessagePosition<matrixScroll().scroll.maximum);
+assert.match(matrixDecision().text,/^DATA accepted · word 173/);
+assert.doesNotMatch(control('Received words and closure').text,/MESSAGE COMPLETE/);
+await act(2,control('Scope view').id,'tones');
+assert.equal(matrixScroll().scroll.position,matrixMessagePosition);
+assert.match(matrixScope().caption,/^Tone 32/);
+const normalScrollPage=matrixScroll().scroll.page;
+const ctrlWheel=async(plot,steps)=>act(10,plot().id,'',4,steps);
+await ctrlWheel(matrixScope,1);
+assert.equal(matrixScroll().scroll.position,matrixMessagePosition);
+assert(matrixScroll().scroll.page<normalScrollPage);
+assert.match(matrixScope().caption,/3\.07 s window/);
+await ctrlWheel(matrixPhase,1);
+assert.equal(matrixScroll().scroll.position,matrixMessagePosition);
+assert.match(matrixScope().caption,/1\.54 s window/);
+await ctrlWheel(matrixWaterfall,-4);
+assert.equal(matrixScroll().scroll.page,normalScrollPage);
+assert.equal(matrixScroll().scroll.position,matrixMessagePosition);
+assert.match(matrixScope().caption,/6\.14 s window/);
+await ctrlWheel(matrixWaterfall,1);
+await wait(()=>matrixScroll().scroll.position===matrixScroll().scroll.maximum&&
+    matrixScroll().scroll.page===normalScrollPage,6000);
+assert.match(matrixDecision().text,/^Message complete/,'Matrix zoom idle did not resume live follow at normal scale');
+await act(2,control('Scope view').id,'input');
 await act(16,matrixScroll().id,'',1,0);
 assert.equal(matrixScroll().scroll.position,0);
+assert.equal(control('Received messages').selected,receivedMessage);
+assert.match(matrixScope().caption,/partial word/);
 await new Promise(resolve=>setTimeout(resolve,3100));
 await tick();
 assert.equal(matrixScroll().scroll.position,0,'Matrix snapped to live while holding the scrollbar');

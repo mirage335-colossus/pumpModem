@@ -16,13 +16,6 @@ inline constexpr int action_height = 29, compact_action_height = 20;
 inline constexpr int fast_page_top = 86, unslotted_top = 24, unslotted_row_spacing = 56, unslotted_height = 28;
 inline constexpr int fast_signal_row_height = 72;
 inline constexpr int transmit_scope_rows = 6, transmit_scope_row_height = 17;
-inline constexpr int matrix_scope_frame_h = 84, matrix_scope_selector_width = 154;
-// The selector straddles the frame's upper edge. The inner plot has the
-// shared bitmap's four-pixel inset and 30 pixels reserved for its frame and footer.
-inline constexpr int matrix_scope_selector_raise = 9, matrix_scope_selector_height = 25;
-inline constexpr int matrix_scope_overlay_w = matrix_scope_selector_width - 4;
-inline constexpr int matrix_scope_overlay_h = matrix_scope_selector_height - matrix_scope_selector_raise - 4;
-inline constexpr int matrix_scope_plot_h = matrix_scope_frame_h - 30;
 
 enum class Slot {
     none, header, fast_mode, mode, gpu, developer_mode, shellcode_mode, clear, callsign, grid, repeatable, simulation,
@@ -51,7 +44,9 @@ enum class Slot {
     symbol_burst, symbol_burst_random, wrong_key_admission,
     matrix_scope, matrix_waterfall, matrix_decision, matrix_phase, matrix_results, matrix_tx_preview,
     matrix_signals, matrix_message_editor, matrix_signal_detail, matrix_message_bits, matrix_history_scroll,
-    matrix_delete_signal, matrix_clear_received, matrix_use_text_draft, matrix_use_bits_draft, matrix_scope_view, count
+    matrix_delete_signal, matrix_clear_received, matrix_use_text_draft, matrix_use_bits_draft, matrix_scope_view,
+    matrix_view, matrix_track, matrix_phase_reference, matrix_follow, matrix_previous, matrix_next,
+    matrix_playback, matrix_play, matrix_pause, matrix_replay, matrix_quiet_slots, matrix_status, count
 };
 inline constexpr bool persistent_slot(Slot slot) {
     switch (slot) {
@@ -105,7 +100,7 @@ struct DesktopLayout {
         const int matrix_waterfall_width=matrix_columns*7/10;
         const int matrix_detail_x=matrix_inset+matrix_waterfall_width+matrix_gap;
         const int matrix_detail_width=matrix_columns-matrix_waterfall_width;
-        constexpr int matrix_draft_action_y=fast_page_top+unslotted_top+2*unslotted_row_spacing+unslotted_height+6;
+        constexpr int matrix_draft_action_y=fast_page_top+unslotted_top+unslotted_height+6;
         constexpr int matrix_message_y=matrix_draft_action_y+compact_action_height+2;
         constexpr int matrix_message_height=54;
         constexpr int matrix_browser_header_y=matrix_message_y+matrix_message_height+6;
@@ -114,16 +109,29 @@ struct DesktopLayout {
         const int matrix_browser_action_width=std::min(112,matrix_waterfall_width/4);
         const int matrix_clear_received_x=matrix_inset+matrix_waterfall_width-matrix_browser_action_width;
         const int matrix_delete_signal_x=matrix_clear_received_x-matrix_browser_action_width-std::min(6,matrix_waterfall_width/8);
-        const int matrix_scope_y=matrix_signals_y+matrix_signals_height+matrix_scope_selector_raise+2;
+        constexpr int matrix_scope_frame_h=84,matrix_scope_selector_height=22,matrix_scope_selector_width=124;
+        const int matrix_scope_y=matrix_signals_y+matrix_signals_height+6;
         const int matrix_waterfall_y=matrix_scope_y+matrix_scope_frame_h+matrix_label_gap;
-        const int matrix_waterfall_height=std::max(0,height-margin-matrix_waterfall_y);
-        const int matrix_decision_height=std::min(108,matrix_waterfall_height/3);
-        const int matrix_phase_height=std::min(188,matrix_waterfall_height*2/5);
-        const int matrix_phase_y=matrix_waterfall_y+matrix_decision_height+matrix_label_gap;
-        const int matrix_results_y=matrix_phase_y+matrix_phase_height+matrix_label_gap;
+        constexpr int matrix_control_height=26,matrix_control_gap=8;
+        const int matrix_playback_y=height-margin-matrix_control_height;
+        const int matrix_view_y=matrix_playback_y-label_height-6-matrix_control_height;
+        const int matrix_plot_bottom=matrix_view_y-label_height-8;
+        const int matrix_waterfall_height=std::max(0,matrix_plot_bottom-matrix_waterfall_y);
+        const int matrix_scope_view_y=matrix_waterfall_y;
+        const int matrix_decision_y=matrix_scope_view_y+matrix_scope_selector_height+label_height+4;
+        constexpr int matrix_phase_gap=24,matrix_results_gap=18;
+        constexpr int matrix_min_phase=42,matrix_min_results=22;
+        const int matrix_sidebar_height=std::max(0,matrix_plot_bottom-matrix_decision_y-matrix_phase_gap-matrix_results_gap);
+        const int matrix_decision_height=std::min({108,matrix_sidebar_height/3,
+            std::max(0,matrix_sidebar_height-matrix_min_phase-matrix_min_results)});
+        const int matrix_phase_height=std::min({188,std::max(matrix_min_phase,matrix_sidebar_height*2/5),
+            std::max(0,matrix_sidebar_height-matrix_decision_height-matrix_min_results)});
+        const int matrix_phase_y=matrix_decision_y+matrix_decision_height+matrix_phase_gap;
+        const int matrix_results_y=matrix_phase_y+matrix_phase_height+matrix_results_gap;
         out[Slot::matrix_scope]={matrix_inset,matrix_scope_y,matrix_width,matrix_scope_frame_h};
-        out[Slot::matrix_scope_view]={matrix_inset,matrix_scope_y-matrix_scope_selector_raise,
-            std::min(matrix_scope_selector_width,matrix_width),matrix_scope_selector_height};
+        const int matrix_scope_view_width=std::min(matrix_scope_selector_width,matrix_detail_width);
+        out[Slot::matrix_scope_view]={matrix_detail_x+matrix_detail_width-matrix_scope_view_width,matrix_scope_view_y,
+            matrix_scope_view_width,matrix_scope_selector_height};
         out[Slot::matrix_signals]={matrix_inset,matrix_signals_y,matrix_waterfall_width,matrix_signals_height};
         out[Slot::matrix_delete_signal]={matrix_delete_signal_x,matrix_browser_header_y+1,
             matrix_browser_action_width,compact_action_height};
@@ -145,10 +153,31 @@ struct DesktopLayout {
             std::max(0,matrix_waterfall_width-matrix_scroll_width-matrix_scroll_gap),matrix_waterfall_height};
         out[Slot::matrix_history_scroll]={matrix_inset+matrix_waterfall_width-matrix_scroll_width,
             matrix_waterfall_y+4,matrix_scroll_width,std::max(0,matrix_waterfall_height-30)};
-        out[Slot::matrix_decision]={matrix_detail_x,matrix_waterfall_y,matrix_detail_width,matrix_decision_height};
+        out[Slot::matrix_decision]={matrix_detail_x,matrix_decision_y,matrix_detail_width,matrix_decision_height};
         out[Slot::matrix_phase]={matrix_detail_x,matrix_phase_y,matrix_detail_width,matrix_phase_height};
         out[Slot::matrix_results]={matrix_detail_x,matrix_results_y,matrix_detail_width,
-            std::max(0,height-margin-matrix_results_y)};
+            std::max(0,matrix_plot_bottom-matrix_results_y)};
+        constexpr std::array matrix_visualization_controls{Slot::matrix_view,Slot::matrix_track,
+            Slot::matrix_phase_reference,Slot::matrix_follow,Slot::matrix_previous,Slot::matrix_next};
+        const int matrix_navigation_width=std::clamp(matrix_width/9,94,115);
+        const int matrix_choice_width=std::max(0,(matrix_width-3*matrix_navigation_width-5*matrix_control_gap)/3);
+        int matrix_control_x=matrix_inset;
+        for(std::size_t i=0;i<matrix_visualization_controls.size();++i) {
+            const int control_width=i<3?matrix_choice_width:matrix_navigation_width;
+            out[matrix_visualization_controls[i]]={matrix_control_x,matrix_view_y,control_width,matrix_control_height};
+            matrix_control_x+=control_width+matrix_control_gap;
+        }
+        constexpr std::array matrix_playback_controls{Slot::matrix_playback,Slot::matrix_play,Slot::matrix_pause,
+            Slot::matrix_replay,Slot::matrix_quiet_slots};
+        constexpr std::array matrix_playback_widths{102,68,68,68,84};
+        matrix_control_x=matrix_inset;
+        for(std::size_t i=0;i<matrix_playback_controls.size();++i) {
+            const int control_width=matrix_playback_widths[i];
+            out[matrix_playback_controls[i]]={matrix_control_x,matrix_playback_y,control_width,matrix_control_height};
+            matrix_control_x+=control_width+matrix_control_gap;
+        }
+        out[Slot::matrix_status]={matrix_control_x,matrix_playback_y,std::max(0,width-matrix_inset-matrix_control_x),
+            matrix_control_height};
         constexpr int matrix_tx_preview_y=fast_page_top+unslotted_top+9*unslotted_row_spacing;
         out[Slot::matrix_tx_preview]={matrix_inset,matrix_tx_preview_y,matrix_width,
             std::max(0,height-margin-matrix_tx_preview_y)};

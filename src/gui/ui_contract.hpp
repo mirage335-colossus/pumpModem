@@ -67,7 +67,7 @@ enum class Command {
     fhss_apply,
     toggle_waterfall_expanded, toggle_helper_waterfall_expanded, load_amateur, replay_simulation,
     new_calendar_anchor, recalibrate_live_noise, planner_sample, matrix_delete_signal, matrix_clear_received,
-    matrix_use_text_draft, matrix_use_bits_draft
+    matrix_use_text_draft, matrix_use_bits_draft, matrix_zoom_in, matrix_zoom_out
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,
@@ -137,6 +137,7 @@ struct Control {
     bool persistent = false;
     bool open_upward = false; // Placement preference; native popup fitting may override it.
     bool follow_tail = false;
+    bool reveal_selection = false; // Reveal a newly selected list record without moving focus.
     bool activate_on_select = false;
     int list_row_height = 28;
     int footer_height = 0;
@@ -147,6 +148,7 @@ struct Control {
     Command activate_record = Command::none;
     Command click = Command::none, double_click = Command::none;
     Command wheel_up = Command::none, wheel_down = Command::none;
+    Command ctrl_wheel_up = Command::none, ctrl_wheel_down = Command::none;
     unsigned instance=0; // Distinguishes intentional repeated bindings on a page.
     // Zero identifies the desktop; Application stamps an immutable overlay's
     // controls with its generation so delayed native callbacks remain scoped.

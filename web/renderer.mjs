@@ -131,9 +131,20 @@ export class Renderer {
             const width=view.input.scrollWidth;if(width<=0)continue;
             // Reconciliation and layer visibility must precede DOM measurement.
             // Hidden lists retain pending work until a visible snapshot arrives.
-            for(const row of view.rows.values())row.style.width=`${width}px`;
+            if(pending.measure)for(const row of view.rows.values())row.style.width=`${width}px`;
+            let position=pending.follow?view.input.scrollHeight:pending.before;
+            if(pending.reveal>=0) {
+                const viewport=view.input.clientHeight;
+                const maximum=Math.max(0,view.input.scrollHeight-viewport);
+                const top=pending.reveal*pending.rowHeight;
+                position=Math.min(position,maximum);
+                if(top<position||pending.rowHeight>viewport)position=top;
+                else if(top+pending.rowHeight>position+viewport)position=top+pending.rowHeight-viewport;
+                position=Math.min(position,maximum);
+            }
             view.recordsKey=pending.recordsKey;view.listLayout=null;
-            view.input.scrollTop=pending.follow?view.input.scrollHeight:pending.before;
+            view.listSelection=pending.selection;
+            view.input.scrollTop=position;
         }
     }
     renderControls(parent,controls,used,enabled) {
@@ -151,8 +162,10 @@ export class Renderer {
             const selection=focused&&typeof input.selectionStart==='number'?
                 [input.selectionStart,input.selectionEnd]:null;
             const restore=input?{focused,selection,scroll:input.scrollTop}:null;
+            const listSelection=view.listSelection;
             view.node.remove();
             view=this.makeControl(c);this.views.set(c.id,view);
+            if(c.kind==='list')view.listSelection=listSelection;
             if(restore)view.restore=restore;
         }
         if(!view){view=this.makeControl(c);this.views.set(c.id,view);}
@@ -235,14 +248,17 @@ export class Renderer {
             }
             const saved=view.listScroll??{before:0,follow:Boolean(c.followTail)};
             const before=saved.before,follow=Boolean(c.followTail&&saved.follow);
-            const recordsKey=JSON.stringify([c.records,c.rowHeight,c.geometry?.widget?.w,c.geometry?.widget?.h]);
+            const records=c.records||[],rowHeight=c.rowHeight||28;
+            const recordsKey=JSON.stringify([records,rowHeight,c.geometry?.widget?.w,c.geometry?.widget?.h]);
             const measure=recordsKey!==view.recordsKey,keep=new Set();
-            for(const record of c.records||[]) {
+            const selection=c.revealSelection?c.selected:'';
+            const reveal=selection&&selection!==view.listSelection?records.findIndex(record=>record.id===selection):-1;
+            for(const record of records) {
                 keep.add(record.id);let row=view.rows.get(record.id);
                 if(!row){row=element(this.doc,'button');row.type='button';row.setAttribute('role','option');view.rows.set(record.id,row);
                     row.addEventListener('click',()=>{const live=view.data.records.find(item=>item.id===record.id);if(live)this.controlEvent(view,view.data.activateOnSelect&&live.activatable?'record':'select',c.id,{value:live.id});});}
                 row.disabled=!enabled||!record.enabled;row.setAttribute('aria-selected',record.id===c.selected?'true':'false');
-                row.style.height=`${c.rowHeight||28}px`;if(measure)row.style.width='100%';const cells=[];
+                row.style.height=`${rowHeight}px`;if(measure)row.style.width='100%';const cells=[];
                 for(let index=0;index<record.cells.length;index++) {
                     const cell=record.cells[index];let node=row.children[index];if(!node)node=element(this.doc,'span');
                     text(node,cell.text);node.className=`dp-tone-${cell.tone}`;
@@ -254,12 +270,13 @@ export class Renderer {
                 children(row,cells);
             }
             for(const [id,row] of view.rows)if(!keep.has(id)){row.remove();view.rows.delete(id);}
-            children(view.input,(c.records||[]).map(record=>view.rows.get(record.id)));
+            children(view.input,records.map(record=>view.rows.get(record.id)));
             // Intrinsic text widths include the shared trailing margin. The
             // final attached/visible pass gives every row one scrollable extent.
-            if(measure)view.listLayout={recordsKey,follow,before};
+            view.listLayout=measure||reveal>=0?{recordsKey,follow,before,measure,reveal,rowHeight,selection}:null;
+            if(!view.listLayout)view.listSelection=selection;
         }
-        if(view.restore) {const state=view.restore;queueMicrotask(()=>{
+        if(view.restore) {const state=view.restore,reveal=(view.listLayout?.reveal??-1)>=0;queueMicrotask(()=>{
             if(!view.node.isConnected)return;
             if(state.focused) {
                 view.input.focus({preventScroll:true});
@@ -268,7 +285,7 @@ export class Renderer {
                     view.input.setSelectionRange(Math.min(state.selection[0],length),Math.min(state.selection[1],length));
                 }
             }
-            view.input.scrollTop=state.scroll;
+            if(!reveal)view.input.scrollTop=state.scroll;
         });delete view.restore;}
         return view.node;
     }
@@ -331,7 +348,12 @@ export class Renderer {
             view.caption=element(this.doc,'p');view.node.append(view.caption);
             canvas.addEventListener('click',event=>{if(view.data.click&&event.detail===1)this.controlEvent(view,'click',view.data.id);});
             canvas.addEventListener('dblclick',()=>{if(view.data.doubleClick)this.controlEvent(view,'double_click',view.data.id);});
-            canvas.addEventListener('wheel',event=>{if(view.data.wheel){event.preventDefault();this.controlEvent(view,'wheel',view.data.id,{amount:event.deltaY<0?1:-1});}},{passive:false});
+            canvas.addEventListener('wheel',event=>{
+                const ctrl=Boolean(event.ctrlKey),up=event.deltaY<0,d=view.data;
+                const available=ctrl&&d.ctrlWheel?(up?d.ctrlWheel.up:d.ctrlWheel.down):d.wheel;
+                if(!event.deltaY||!available)return;
+                if(this.controlEvent(view,'wheel',d.id,{amount:up?1:-1,ctrl})!=='0')event.preventDefault();
+            },{passive:false});
         } else throw new TypeError('Unknown presentation primitive');
         return view;
     }
@@ -402,7 +424,7 @@ export class Renderer {
         };
         for(const type of ['pointerup','pointercancel','lostpointercapture'])track.addEventListener(type,release);
         track.addEventListener('wheel',event=>{
-            if(!available()||view.drag||event.deltaY===0)return;
+            if(event.ctrlKey||!available()||view.drag||event.deltaY===0)return;
             event.preventDefault();
             sendPosition(view.scrollPosition+Math.sign(event.deltaY),false);
         },{passive:false});

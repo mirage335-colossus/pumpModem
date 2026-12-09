@@ -451,13 +451,13 @@ struct ListView : theme::RevBox {
     ui::RecordReconciliation records;
     std::function<void(std::string)> select,activate;
     re::Text* empty=nullptr;
-    bool color,follow_tail,restore_scroll=false,measure_pending=false;
+    bool color,follow_tail,reveal_selection,restore_scroll=false,measure_pending=false;
     ui::RecordScroll scroll,horizontal_scroll;
     ui::RecordInteractions interactions;
     int row_height,width=1,height=1,content_width=1;
     float measured_scale=0;
     ListView(re::Element* parent,const ui::Control& control,bool colored)
-        :theme::RevBox(parent,{&column}),color(colored),follow_tail(control.follow_tail),interactions(control.activate_on_select),row_height(control.list_row_height) {
+        :theme::RevBox(parent,{&column}),color(colored),follow_tail(control.follow_tail),reveal_selection(control.reveal_selection),interactions(control.activate_on_select),row_height(control.list_row_height) {
         style->overflow=Overflow::Hide;style->scroll=Scroll::Both;
         style->border={.color=theme::rev_color(theme::WidgetRole::border),.radius=0_px,.width=1_px};
         empty=new theme::RevText(this,control.empty_text,{&smallText});
@@ -466,7 +466,7 @@ struct ListView : theme::RevBox {
     void configure(const ui::Control& control) {
         const bool geometry=row_height!=control.list_row_height;
         if(geometry)capture_scroll();
-        row_height=control.list_row_height;follow_tail=control.follow_tail;
+        row_height=control.list_row_height;follow_tail=control.follow_tail;reveal_selection=control.reveal_selection;
         interactions.configure(control.activate_on_select);
         empty->content=control.empty_text;empty->style->text.size=Px(control.font_size);
         if(geometry) {
@@ -618,8 +618,12 @@ struct ListView : theme::RevBox {
         children=std::move(children_order);
         if(changes.content())layout_rows();
         empty->style->visibility=records.empty()?Visibility::Visible:Visibility::Hidden;
-        resolved.scroll.y=static_cast<float>(scroll.target(maximum_scroll(),follow_tail));
-        if(changes.content()||changes.order)shared->layoutDirty=true;
+        const auto maximum=maximum_scroll();
+        const auto target=scroll.target(maximum,follow_tail);
+        const auto selected_target=reveal_selection?scroll.target_selection(state,target,row_height,height,maximum):target;
+        if(selected_target!=target)scroll.capture(selected_target,maximum);
+        resolved.scroll.y=static_cast<float>(selected_target);
+        if(changes.content()||changes.order||selected_target!=target)shared->layoutDirty=true;
     }
 };
 
@@ -1274,7 +1278,10 @@ public:
             container->onMouseWheel(callback(lifetime,alive,[this,control=&c,container](re::Event& event){
                     if(!allows_input(container))return;
                     // Rev reports 120 native wheel units per detent.
-                    if(ui::ControlInteractions::wheel(*control,event.mouse.wheel.y/120.0).dispatch([this,control](ui::Command command){application.gesture(*control,command);if(command_observer)command_observer(command);}))event.propagate=false;
+                    if(ui::ControlInteractions::wheel(*control,event.mouse.wheel.y/120.0,event.keyboard.ctrl)
+                       .dispatch([this,control](ui::Command command){
+                           application.gesture(*control,command);if(command_observer)command_observer(command);
+                       }))event.propagate=false;
                 }));
             target.push_back(std::move(b));
         }

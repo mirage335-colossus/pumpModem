@@ -46,9 +46,12 @@ public:
         clicks_.reset();
         return {control.right_click,control.right_click==Command::none?0U:1U};
     }
-    static InteractionCommands wheel(const Control& control,double upward_detents) {
+    static InteractionCommands wheel(const Control& control,double upward_detents,bool ctrl=false) {
         if(!std::isfinite(upward_detents)||upward_detents==0)return {};
-        const auto command=upward_detents>0?control.wheel_up:control.wheel_down;
+        const bool modified=ctrl&&(control.ctrl_wheel_up!=Command::none||control.ctrl_wheel_down!=Command::none);
+        const auto up=modified?control.ctrl_wheel_up:control.wheel_up;
+        const auto down=modified?control.ctrl_wheel_down:control.wheel_down;
+        const auto command=upward_detents>0?up:down;
         const auto repeats=static_cast<unsigned>(std::clamp(std::round(std::abs(upward_detents)),1.0,4.0));
         return {command,command==Command::none?0U:repeats};
     }

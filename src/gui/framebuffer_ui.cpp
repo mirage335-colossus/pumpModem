@@ -367,7 +367,9 @@ struct Session::Impl {
             const auto rect=geometry.widget;fill(rect,false,focused,true,item.enabled,Fill::canvas);paint_clip=item.clip?intersection(rect,*item.clip):rect;
             auto& scrolling=list_scroll[identity(item)];const int row_height=std::max(1,c.list_row_height);
             const auto maximum=std::max(0,static_cast<int>(state.records.size())*row_height-rect.h);
-            const auto offset=static_cast<int>(scrolling.target(maximum,c.follow_tail));scrolling.capture(offset,maximum);
+            double target=scrolling.target(maximum,c.follow_tail);
+            if(c.reveal_selection)target=scrolling.target_selection(state,target,row_height,rect.h,maximum);
+            const auto offset=static_cast<int>(target);scrolling.capture(offset,maximum);
             for(int n=offset/row_height;n<static_cast<int>(state.records.size())&&n*row_height-offset<rect.h;++n) {
                 const auto& row=state.records[n];const int y=rect.y+n*row_height-offset;
                 if(row.id==state.selected)fill({rect.x,y,rect.w,row_height},true);
@@ -1030,7 +1032,7 @@ struct Session::Impl {
                     const auto position=app.control(c).state.scroll.position;
                     app.scroll(c,position-event.wheel,false);dirty=true;return;
                 }
-                const auto commands=ui::ControlInteractions::wheel(c,event.wheel);
+                const auto commands=ui::ControlInteractions::wheel(c,event.wheel,event.ctrl);
                 if(commands.dispatch([&](auto command){app.gesture(c,command);})){dirty=true;return;}
             }
             if(event.shift)pan_x-=event.wheel*36;

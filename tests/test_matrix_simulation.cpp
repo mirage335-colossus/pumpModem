@@ -140,6 +140,10 @@ void narrow_tone_scope() {
     constexpr std::uint16_t payload = 173;
     constexpr unsigned disturbed_slot = 3;
     constexpr unsigned blank_slot = 7;
+    constexpr unsigned impulse_slot = 11;
+    constexpr unsigned strong_slot = 13;
+    constexpr unsigned pulse_slot = 15;
+    constexpr unsigned pulse_samples = 8;
     constexpr std::array<Sample, 4> keyed_phases{{{1, 0}, {0, 1}, {-1, 0}, {0, -1}}};
     Profile single;
     single.copies = 1;
@@ -151,11 +155,25 @@ void narrow_tone_scope() {
     for (const auto& profile : {single, held, hopped}) {
         const auto schedule = make_schedule(profile, key, 0);
         auto samples = modulate(profile, schedule, payload);
+        const auto channel_phase = std::polar(1.f, .87f);
+        for (auto& sample : samples) sample *= channel_phase;
         const auto half = profile.tone_samples() / 2;
         for (auto& sample : std::span(samples).subspan(profile.tone_offset(disturbed_slot) + half, half))
             sample = -sample;
         for (auto& sample : std::span(samples).subspan(profile.tone_offset(blank_slot), profile.tone_samples()))
             sample = {};
+        const auto impulse_offset = profile.tone_samples() / 5;
+        samples[profile.tone_offset(impulse_slot) + impulse_offset] *= 9.f;
+        // Exercise the complete pulse in one short slice and across a slice
+        // boundary. The uncorrected in-slice RMS can hide the former.
+        const auto pulse_offset = profile.tone_samples() / 4 -
+            (profile.hopping ? pulse_samples / 2 : pulse_samples + 5);
+        for (auto& sample : std::span(samples).subspan(profile.tone_offset(pulse_slot) + pulse_offset, pulse_samples))
+            sample *= 9.f;
+        const auto step_offset = 3 * profile.tone_samples() / 4 - 2;
+        for (auto& sample : std::span(samples).subspan(profile.tone_offset(strong_slot) + step_offset,
+                                                     profile.tone_samples() - step_offset))
+            sample *= 8.f;
         samples.resize(2 * profile.block_samples());
         // Zeros leave the coherent branch without a score. Exercise actual
         // scored quiet with a finite noise reference, as reception does.
@@ -186,17 +204,70 @@ void narrow_tone_scope() {
                     tone.end_sample == tone.first_sample + profile.tone_samples(),
                     "Matrix tone scope does not match the selected flat tone geometry");
             const auto phase = keyed_phases[schedule.tones[tone.slot].phase_quarters];
+            const auto expected = std::polar(1.f, tone.expected_phase);
+            const auto corrected = std::polar(1.f, tone.phase_correction) * channel_phase;
+            require(std::abs(expected - phase) < .001f && std::abs(corrected - Sample{1, 0}) < .001f,
+                    "Matrix scope fitted a per-tone phase or lost the keyed phase");
+            unsigned impulsive_slices = 0;
+            for (const auto& impulse : tone.impulses) {
+                if (impulse.crest == 0) continue;
+                ++impulsive_slices;
+                const bool in_impulse = tone.slot == impulse_slot && impulse.sample_offset == impulse_offset;
+                const bool in_pulse = tone.slot == pulse_slot && impulse.sample_offset >= pulse_offset &&
+                    impulse.sample_offset < pulse_offset + pulse_samples;
+                require((in_impulse || in_pulse) && impulse.crest > 5,
+                        "Matrix tone scope moved or invented a sample peak");
+            }
+            const auto pulse_peaks = profile.hopping ? 2u : 1u;
+            const auto expected_peaks = tone.slot == impulse_slot ? 1u : tone.slot == pulse_slot ? pulse_peaks : 0u;
+            require(impulsive_slices == expected_peaks,
+                    "Matrix tone scope hid a short burst or flagged a sustained level");
+            const auto observed_phase = phase * channel_phase;
             if (tone.slot == blank_slot) {
                 require(std::isnan(tone.coherence) && std::ranges::all_of(tone.iq, [](Sample z) { return z == Sample{}; }),
                         "Matrix tone scope invented evidence in a vanished tone");
             } else if (tone.slot == disturbed_slot) {
-                require(tone.coherence < .001f && (tone.iq.front() * std::conj(phase)).real() > .55f &&
-                        (tone.iq.back() * std::conj(phase)).real() < -.55f,
+                require(tone.coherence < .001f && (tone.iq.front() * std::conj(observed_phase)).real() > .55f &&
+                        (tone.iq.back() * std::conj(observed_phase)).real() < -.55f,
                         "Matrix tone scope hid a real phase reversal within one tone");
-            } else {
+            } else if (tone.slot == strong_slot) {
+                require(std::abs(tone.iq.front() - observed_phase) < .0005f && std::abs(tone.iq.back()) > 4.f,
+                        "Matrix tone scope lost an observed sustained level change");
+            } else if (tone.slot != impulse_slot && tone.slot != pulse_slot) {
                 require(tone.coherence > .999f && std::ranges::all_of(tone.iq, [&](Sample measured) {
-                            return std::abs(measured - phase) < .0005f;
+                            return std::abs(measured - observed_phase) < .0005f;
                         }), "Matrix tone scope removed keyed phase or lost coherent tone power");
+            }
+
+            // Check the translated samples against the captured signal
+            // itself, including the phase reversal, level changes and peaks.
+            // The independent reference keeps IF frequency and sample time
+            // fixed when a tone spans two cells or is placed after a hop.
+            require(tone.if_sample_stride == 16 && tone.if_samples.size() == profile.tone_samples() / 16,
+                    "Matrix receive scope did not retain samples at the expected physical intervals");
+            constexpr auto tau = 2 * std::numbers::pi;
+            constexpr std::size_t stride = 16;
+            for (std::size_t bin = 0; bin < tone.if_samples.size(); ++bin) {
+                const auto center = bin * stride + stride / 2;
+                const auto begin = center - std::min(center, stride - 1);
+                const auto end = std::min(profile.tone_samples(), center + stride);
+                std::complex<double> translated{};
+                double weight_sum = 0;
+                for (auto offset = begin; offset < end; ++offset) {
+                    const auto sample = tone.first_sample + offset;
+                    const auto if_cycles = static_cast<double>(sample % scope_if_period_samples) /
+                        scope_if_period_samples;
+                    const auto tone_cycles = (first_bin + tone.position) * static_cast<double>(offset) /
+                        cell_samples;
+                    const auto distance = (offset < center ? center - offset : offset - center);
+                    const auto weight = static_cast<double>(stride - distance);
+                    translated += std::complex<double>(samples[sample]) * std::polar(weight, tau * (if_cycles - tone_cycles));
+                    weight_sum += weight;
+                }
+                require(tone.if_sample_offset(bin) == static_cast<double>(center) && tone.if_bin_end(bin) == end,
+                        "Matrix receive scope did not report the capture center and filter support");
+                require(std::abs(std::complex<double>(tone.if_samples[bin]) - translated / weight_sum) < .0005,
+                        "Matrix receive scope did not preserve the observed waveform at the common IF");
             }
         }
     }
@@ -211,6 +282,30 @@ void narrow_tone_scope() {
         const auto receipts = receiver.push(signal);
         require(receipts.size() == 1 && receipts.front().payload == payload && receipts.front().scope_tones.empty(),
                 "Matrix retained tone scope without the requested detector diagnostic");
+    }
+
+    // Strong energy at the keyed frequencies still admits this word even
+    // when most tones have weak or uncorrelated phase. A sparse collection
+    // of agreeing peaks cannot establish a display reference for the word.
+    for (const auto coherent_tones : {6u, 8u}) {
+        auto mixed = signal;
+        for (std::size_t slot = coherent_tones; slot < single.tone_count(); ++slot) {
+            auto tone = std::span(mixed).subspan(single.tone_offset(slot), single.tone_samples());
+            const auto angle = static_cast<float>(slot % 16) * .33f;
+            for (std::size_t i = 0; i < tone.size(); ++i)
+                tone[i] *= std::polar(1.f, angle + (i < tone.size() / 2 ? .95f : -.95f));
+        }
+        Receiver receiver(single, key, search);
+        const auto receipts = receiver.push(mixed);
+        require(receipts.size() == 1 && receipts.front().payload == payload &&
+                receipts.front().scope_tones.size() == single.tone_count(),
+                "Matrix phase reference qualification altered the public receipt");
+        const auto& tones = receipts.front().scope_tones;
+        require(std::ranges::count_if(tones, [](const auto& tone) { return tone.coherence >= .5f; }) ==
+                coherent_tones &&
+                std::ranges::all_of(tones, [&](const auto& tone) {
+                    return std::isfinite(tone.expected_phase) == (coherent_tones >= 8);
+                }), "Matrix scope showed a word reference without representative coherent support");
     }
 
     // A half-cell carrier cycle changes phase by pi between adjacent tones.

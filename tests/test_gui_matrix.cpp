@@ -8,6 +8,7 @@
 #include <chrono>
 #include <iostream>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <stdexcept>
 #include <thread>
@@ -125,6 +126,132 @@ void guarded_waterfall_marks_received_tone() {
     check(!std::equal(detector.pixels().begin() + marker, detector.pixels().begin() + marker + 3,
                       power.pixels().begin() + marker),
           "Matrix waterfall lost the received tone marker in the guarded frequency pool");
+}
+
+void messages_and_waterfall_share_event_coordinates() {
+    using namespace matrix;
+    matrix_ui::MessageHistory messages;
+    matrix_ui::Waterfall plots;
+    ui::FieldState signals,detail;
+    Profile profile;
+    profile.copies=1;
+    plots.configure_profile(profile);
+    const auto block=profile.block_samples();
+    const auto publish=[&](std::uint64_t ordinal,Decision decision,std::uint64_t generation=1) {
+        auto receipt=std::make_shared<Receipt>();
+        receipt->decision=decision;
+        receipt->ordinal=ordinal;
+        receipt->first_sample=receipt->score_first_sample=ordinal*block;
+        receipt->scored_through=receipt->first_sample+block;
+        receipt->detector.resize(profile.tone_count());
+        if(decision==Decision::data) {
+            receipt->payload=static_cast<std::uint16_t>(ordinal+20);
+            auto& tone=receipt->scope_tones.emplace_back();
+            tone.slot=static_cast<unsigned>(profile.tone_count()-1);
+            tone.first_sample=receipt->scored_through-cell_samples;
+            tone.end_sample=receipt->scored_through;
+        }
+        plots.push(receipt);
+        messages.accept(*receipt,signals,detail,generation);
+    };
+    publish(0,Decision::data);
+    publish(1,Decision::data);
+    publish(2,Decision::complete);
+    publish(3,Decision::quiet);
+    publish(4,Decision::data);
+    publish(5,Decision::complete);
+    check(signals.records.size()==2,"Matrix history did not retain two separately closed messages");
+    const auto first=signals.records.front().id;
+    const auto second=signals.records.back().id;
+    const auto seek=[&](const std::string& id) {
+        const auto anchor=messages.latest_data(id);
+        check(anchor.has_value(),"Matrix message lacked a final DATA coordinate");
+        check(plots.seek_data(anchor->sample,anchor->ordinal),
+              "Matrix final DATA coordinate was outside its retained plot");
+        return plots.cursor();
+    };
+    auto cursor=seek(first);
+    check(cursor.receipt&&cursor.receipt->ordinal==1&&cursor.end==2*block,
+          "Matrix first message did not seek its last DATA word");
+    cursor=seek(second);
+    check(cursor.receipt&&cursor.receipt->ordinal==4&&cursor.end==5*block,
+          "Matrix second message did not seek its last DATA word");
+    const auto scroll=[&](std::size_t ordinal) {
+        plots.select_row((5-ordinal)*profile.tone_count());
+        const auto selected=plots.cursor();
+        messages.select_event(1,selected.receipt->ordinal,selected.receipt->first_sample,signals,detail);
+    };
+    scroll(2);
+    check(signals.selected==first,"Matrix closure did not select the message it ended");
+    scroll(3);
+    check(signals.selected.empty(),"Matrix quiet between messages inherited a browser selection");
+    scroll(4);
+    check(signals.selected==second,"Matrix plotting the next message did not change the selection");
+    messages.follow_latest(signals,detail);
+    messages.select(second,signals,detail);
+    plots.clear();
+    publish(0,Decision::data,2);
+    check(signals.selected==second,"A new capture changed an explicitly selected archived message");
+    messages.follow_latest(signals,detail);
+    check(signals.selected==signals.records.back().id&&signals.selected!=second,
+          "Matrix Follow did not restore selection of the latest message");
+    messages.select_event(2,0,0,signals,detail);
+    check(!signals.selected.empty()&&signals.selected!=first&&messages.latest_data(first)->generation==1,
+          "A new Matrix capture reused an older message's plot coordinates");
+}
+
+void message_seek_inside_live_capture_row() {
+    using namespace matrix;
+    matrix_ui::Waterfall plots;
+    Profile profile;
+    profile.copies=1;
+    plots.configure_profile(profile);
+    const auto block=profile.block_samples();
+    const auto data_end=block+118;
+    for(auto first=std::uint64_t{0};first<=block+cell_samples;first+=cell_samples) {
+        CaptureRow capture;
+        capture.first_sample=first;
+        capture.iq.fill({1,0});
+        plots.push_live(std::move(capture));
+    }
+    auto data=std::make_shared<Receipt>();
+    data->decision=Decision::data;
+    data->payload=173;
+    data->first_sample=118;
+    data->score_first_sample=0;
+    data->detector.resize(profile.tone_count());
+    auto& final=data->scope_tones.emplace_back();
+    final.slot=static_cast<unsigned>(profile.tone_count()-1);
+    final.first_sample=data_end-cell_samples;
+    final.end_sample=data_end;
+    final.position=177;
+    final.coherence=1;
+    data->detector.back().position=final.position;
+    data->detector.back().corrected_phase=0;
+    plots.push(data);
+    auto quiet=std::make_shared<Receipt>();
+    quiet->decision=Decision::complete;
+    quiet->ordinal=1;
+    quiet->first_sample=quiet->score_first_sample=data_end;
+    quiet->detector.resize(profile.tone_count());
+    plots.push(quiet);
+    plots.select_row(1);
+    check(plots.cursor().receipt==quiet,"Matrix fixture did not create an overlapping DATA/quiet capture row");
+    check(plots.seek_data(data_end-1,0)&&plots.selected_row()==1&&plots.cursor().receipt==data&&
+          plots.cursor().end==data_end&&plots.tone_caption().starts_with("Tone 32")&&
+          plots.phase_caption().ends_with("32/32")&&
+          plots.scope_caption().find("ending at sample "+std::to_string(data_end))!=std::string::npos,
+          "Matrix message seek lost DATA or showed later samples when the capture row straddled quiet");
+    plots.select_row(1);
+    check(plots.cursor().receipt==quiet,"Matrix scrollbar did not release the exact message seek");
+    check(plots.seek_data(data_end-1,0),"Matrix could not revisit the still-buffered DATA");
+    for(std::size_t i=2;i<=matrix_ui::Waterfall::history_capacity;++i) {
+        CaptureRow capture;
+        capture.first_sample=block+i*cell_samples;
+        plots.push_live(std::move(capture));
+    }
+    check(plots.cursor().end>data_end&&!plots.seek_data(data_end-1,0),
+          "Matrix retained a pinned DATA cursor after the underlying capture row was evicted");
 }
 
 void live_capture_timeline() {
@@ -249,6 +376,116 @@ void long_live_iq_history() {
           "Matrix IQ snapshot lost a peak or used samples after the selected cell at the history boundary");
 }
 
+void plot_zoom_keeps_the_inspected_capture_time() {
+    using namespace matrix;
+    Profile profile;
+    profile.copies=1;
+    matrix_ui::Waterfall waterfall;
+    waterfall.configure_profile(profile);
+    const auto normal_window=waterfall.scope_window_samples();
+
+    CaptureRow capture;
+    capture.power_db.fill(-25.f);
+    capture.iq.fill(Sample{1,0});
+    waterfall.push_live(capture);
+    auto receipt=std::make_shared<Receipt>();
+    receipt->decision=Decision::data;
+    receipt->detector.resize(profile.tone_count());
+    receipt->detector.front().position=176;
+    receipt->detector.front().corrected_phase=.25f;
+    auto& tone=receipt->scope_tones.emplace_back();
+    tone.first_sample=cell_samples*3/4;
+    tone.end_sample=tone.first_sample+cell_samples;
+    tone.position=176;
+    tone.expected_phase=0;
+    tone.iq.fill(Sample{1,0});
+    waterfall.push(receipt);
+    waterfall.select_row(0);
+    const auto end=waterfall.selected_capture_end();
+    check(waterfall.tone_caption(true).starts_with("Captured IQ"),
+          "Normal Matrix Auto scope showed a tone that straddled the cursor");
+
+    waterfall.set_zoom(1);
+    check(waterfall.scope_window_samples()==normal_window/2&&
+          waterfall.history_viewport_rows()==64&&waterfall.selected_capture_end()==end&&
+          waterfall.tone_caption(true).starts_with("Tone 1"),
+          "Matrix zoom changed the selected time or skipped a visible part of the fitted tone");
+    capture.first_sample=cell_samples;
+    waterfall.push_live(capture);
+    check(waterfall.selected_capture_end()==end&&waterfall.selected_row()==1,
+          "New capture moved the zoomed Matrix inspection cursor");
+
+    waterfall.set_zoom(waterfall.maximum_zoom()+1);
+    check(waterfall.zoom()==waterfall.maximum_zoom()&&
+          waterfall.scope_window_samples()>=profile.tone_samples()/2&&
+          waterfall.scope_window_samples()<profile.tone_samples()&&
+          waterfall.phase_caption().ends_with("0.10 s window"),
+          "Matrix zoom did not limit the physical aperture to part of one original tone");
+    const auto paint=[](const BitmapSource& source) {
+        constexpr unsigned width=32,height=20;
+        BitmapImage image(width,height);
+        source.paint(full_bitmap_request(width,height,false,true),
+            [&](unsigned x,unsigned y,PixelBlock block){image.blit(x,y,block);});
+        return image;
+    };
+    const auto phase_image=paint(waterfall.phase_source());
+    bool selected_phase_at_cursor=false;
+    for(unsigned row=0;row<20;++row) {
+        const auto offset=3*(row*32+31);
+        const auto& rgb=phase_image.pixels();
+        selected_phase_at_cursor|=rgb[offset]==241&&rgb[offset+1]==187&&rgb[offset+2]==94;
+    }
+    check(selected_phase_at_cursor,"Matrix zoom phase plot did not mark its selected tone at the cursor");
+    waterfall.set_view(matrix_ui::WaterfallView::fft_power);
+    const auto waterfall_image=paint(waterfall.source());
+    const auto& fft=waterfall_image.pixels();
+    constexpr auto inspect=3*(14*32+8);
+    check(fft[inspect]>75&&fft[inspect+2]>130&&fft[inspect]!=175,
+          "Matrix zoom hid the FFT under the selected waterfall row outline");
+    constexpr unsigned iq_width=640,iq_height=20;
+    BitmapImage iq(iq_width,iq_height);
+    waterfall.scope_source(iq_width,iq_height).paint(full_bitmap_request(iq_width,iq_height,false,true),
+        [&](unsigned x,unsigned y,PixelBlock block){iq.blit(x,y,block);});
+    const auto& samples=iq.pixels();
+    for(unsigned column=0;column<iq_width;++column) {
+        const auto offset=3*(2*iq_width+column);
+        check(samples[offset]==144&&samples[offset+1]==200&&samples[offset+2]==152,
+              "Matrix IQ zoom left gaps inside a captured sample interval");
+    }
+
+    waterfall.set_zoom(0);
+    waterfall.set_follow(true);
+    check(waterfall.scope_window_samples()==normal_window&&
+          waterfall.history_viewport_rows()==matrix_ui::Waterfall::live_viewport_rows&&
+          waterfall.selected_capture_end()==2*cell_samples,
+          "Matrix zoom reset did not restore the normal moving viewport");
+
+    matrix_ui::Waterfall replay;
+    replay.configure_profile(profile);
+    auto recorded=std::make_shared<Receipt>();
+    recorded->detector.resize(profile.tone_count());
+    recorded->scope_sample_count=2*cell_samples;
+    recorded->scope_iq.push_back({-1.f,1.f,0.f,0.f});
+    replay.push(recorded);
+    replay.set_zoom(replay.maximum_zoom());
+    replay.select_row(replay.history_size()-1);
+    const auto before_bin_end=paint(replay.scope_source());
+    replay.select_row(replay.history_size()-2);
+    const auto after_bin_end=paint(replay.scope_source());
+    constexpr auto sample_pixel=3*(2*32+16);
+    check(before_bin_end.pixels()[sample_pixel]!=144&&after_bin_end.pixels()[sample_pixel]==144&&
+          after_bin_end.pixels()[sample_pixel+1]==200,
+          "Matrix replay zoom showed extrema from a bin that had not ended at the cursor");
+
+    profile.copies=64;
+    profile.cells_per_tone=32;
+    waterfall.configure_profile(profile);
+    waterfall.set_zoom(waterfall.maximum_zoom());
+    check(waterfall.zoom()>12&&waterfall.scope_window_samples()>=cell_samples/2&&
+          waterfall.scope_window_samples()<cell_samples,
+          "Matrix long-word zoom could not reach an 80 ms scope cycle within a held tone");
+}
+
 void iq_scope_keeps_its_time_scale() {
     using namespace matrix;
     constexpr unsigned width=576,height=64;
@@ -344,37 +581,167 @@ const ui::Control& matrix_console_command(ui::Command command) {
     return matrix_page_action(command, ui::Page::console);
 }
 
-void tone_scope_shows_two_display_cycles() {
+void tone_scope_displays_the_measured_fixed_if() {
     using namespace datapump::matrix;
     ScopeTone tone;
     tone.end_sample=cell_samples;
     tone.position=176;
     tone.coherence=1;
-    tone.iq.fill(Sample{1,0});
+    tone.expected_phase=0;
+    const auto fill_if=[](ScopeTone& measured,Sample amplitude,Sample tail,std::size_t change) {
+        measured.if_sample_stride=16;
+        const auto duration=measured.end_sample-measured.first_sample;
+        measured.if_samples.resize((duration+measured.if_sample_stride-1)/measured.if_sample_stride);
+        for(std::size_t i=0;i<measured.if_samples.size();++i) {
+            const auto offset=measured.first_sample%scope_if_period_samples+measured.if_sample_offset(i);
+            const auto angle=2*std::numbers::pi*offset/scope_if_period_samples;
+            measured.if_samples[i]=(i<change?amplitude:tail)*Sample(std::polar(1.,angle));
+        }
+    };
+    const auto constant_if=[&](ScopeTone& measured,Sample amplitude) {
+        fill_if(measured,amplitude,amplitude,0);
+    };
+    constant_if(tone,{1,0});
     constexpr unsigned width=160,height=60;
-    const auto render=[](const ScopeTone& observed) {
+    const auto paint=[](std::vector<ScopeTone> observed,std::uint64_t end,std::uint64_t span=0,
+                        bool allow_partial=false) {
         BitmapImage image(width,height);
-        matrix_ui::transmit_tone_scope_source({observed},cell_samples,cell_samples)
+        std::vector<std::shared_ptr<const ScopeTone>> captures;
+        for(auto& item:observed)captures.push_back(std::make_shared<const ScopeTone>(std::move(item)));
+        matrix_ui::transmit_tone_scope_source(std::move(captures),end,span?span:end,width,height,allow_partial)
             .paint(full_bitmap_request(width,height,false,true),
                    [&](unsigned x,unsigned y,PixelBlock block){image.blit(x,y,block);});
         return image;
     };
-    const auto has_i=[](const BitmapImage& image,unsigned x,unsigned first,unsigned last) {
+    const auto render=[&](const ScopeTone& observed) {return paint({observed},cell_samples);};
+    const auto has_color=[](const BitmapImage& image,unsigned x,unsigned first,unsigned last,
+                            std::array<unsigned char,3> color) {
         for(auto y=first;y<last;++y) {
             const auto pixel=(y*width+x)*3;
             const auto& data=image.pixels();
-            if(data[pixel]==144&&data[pixel+1]==200&&data[pixel+2]==152)return true;
+            if(data[pixel]==color[0]&&data[pixel+1]==color[1]&&data[pixel+2]==color[2])return true;
+        }
+        return false;
+    };
+    constexpr std::array<unsigned char,3> blue{108,174,255};
+    constexpr unsigned upper=28, upper_end=32, lower=53, lower_end=57;
+    constexpr unsigned center_crest=29;
+    const auto pixel_at=[](const BitmapImage& image,unsigned x,unsigned y) {
+        const auto offset=(y*width+x)*3;
+        const auto& data=image.pixels();
+        return std::array{data[offset],data[offset+1],data[offset+2]};
+    };
+    const auto has_warm=[&](const BitmapImage& image,unsigned x,unsigned first,unsigned last,
+                            bool is_edge) {
+        for(auto y=first;y<last;++y) {
+            const auto color=pixel_at(image,x,y);
+            if(color[0]>color[1]+30&&color[0]>color[2]+30&&color[0]>70&&
+               (color[0]>220)==is_edge)return true;
         }
         return false;
     };
     const auto coherent=render(tone);
-    check(has_i(coherent,2,25,28)&&has_i(coherent,41,56,60)&&
-          has_i(coherent,82,25,28)&&has_i(coherent,121,56,60)&&!has_i(coherent,62,25,28),
-          "Matrix tone display did not draw two cycles from a constant measured complex envelope");
-    std::fill(tone.iq.begin()+3,tone.iq.end(),Sample{.25f,0});
+    check(has_color(coherent,2,upper,upper_end,blue)&&has_color(coherent,41,lower,lower_end,blue)&&
+          has_color(coherent,82,upper,upper_end,blue)&&has_color(coherent,121,lower,lower_end,blue)&&
+          !has_color(coherent,62,upper,upper_end,blue),
+          "Matrix tone display did not draw 12.5 Hz at the captured time scale");
+    for(unsigned x=0;x<width;++x)
+        check(!has_warm(coherent,x,25,height,false)&&!has_warm(coherent,x,25,height,true),
+              "Close Matrix phase agreement produced a visible color excursion");
+    auto peak=tone;
+    peak.if_samples[9]*=9;
+    const auto peaked=render(peak);
+    check(has_warm(peaked,46,45,height,true)&&
+          pixel_at(peaked,82,center_crest)==pixel_at(coherent,82,center_crest)&&
+          !has_warm(peaked,82,25,height,false),
+          "A strong Matrix sample either clipped against the reference or changed the remote comparison");
+    auto held=tone;
+    held.end_sample=2*cell_samples;
+    constant_if(held,{1,0});
+    const auto held_plot=paint({held},held.end_sample);
+    check(has_color(held_plot,40,upper,upper_end,blue)&&has_color(held_plot,60,lower,lower_end,blue)&&
+          has_color(held_plot,80,upper,upper_end,blue),
+          "Matrix scope forced a fixed number of cycles into a longer held tone");
+    const auto held_inset=paint({held},held.end_sample,32*cell_samples);
+    check(has_color(held_inset,110,2,6,blue)&&has_color(held_inset,121,15,19,blue)&&
+          has_color(held_inset,133,2,6,blue)&&!has_color(held_inset,133,24,height,blue),
+          "Matrix held-tone detail did not show two resolved physical IF periods");
+    auto next=tone;
+    next.first_sample=cell_samples;
+    next.end_sample=2*cell_samples;
+    const auto same_phase=paint({tone,next},next.end_sample);
+    check(has_color(same_phase,79,upper,upper_end,blue)&&has_color(same_phase,80,upper,upper_end,blue),
+          "Matrix blue reference did not join tones with the same keyed phase");
+    next.expected_phase=std::numbers::pi_v<float>;
+    constant_if(next,{-1,0});
+    const auto shifted=paint({tone,next},next.end_sample);
+    check(has_color(shifted,80,lower,lower_end,blue)&&!has_color(shifted,80,upper,upper_end,blue),
+          "Matrix blue reference did not show the intended keyed phase shift");
+    fill_if(tone,{1,0},{.25f,0},12);
     const auto faded=render(tone);
-    check(has_i(faded,2,25,28)&&!has_i(faded,82,25,28)&&has_i(faded,82,35,42),
-          "Matrix display cycles hid a fade in the measured tone envelope");
+    check(has_color(faded,82,upper,upper_end,blue)&&has_warm(faded,82,33,38,false)&&
+          has_warm(faded,82,38,41,true),
+          "Matrix tone scope did not preserve the coherent reference across a measured fade");
+    constant_if(tone,std::polar(1.f,.45f));
+    const auto mild=render(tone);
+    check(has_warm(mild,21,43,49,false)&&has_warm(mild,21,48,51,true)&&pixel_at(mild,21,49)[1]>120,
+          "Matrix small excursions did not shade toward amber and draw a measured edge");
+    constant_if(tone,{0,1});
+    tone.impulses[0]={cell_samples/2,16};
+    const auto disturbed=render(tone);
+    check(has_color(disturbed,2,upper,upper_end,blue)&&has_warm(disturbed,2,34,43,false)&&
+          has_color(disturbed,2,43,47,{252,85,74})&&
+          has_color(disturbed,80,25,59,{255,107,91}),
+          "Matrix tone scope did not distinguish phase excursion and a time-aligned impulse");
+
+    const auto has_any_color=[&](const BitmapImage& image,unsigned first,unsigned last,
+                                 std::array<unsigned char,3> color) {
+        for(unsigned x=0;x<width;++x)
+            if(has_color(image,x,first,last,color))return true;
+        return false;
+    };
+    std::vector<ScopeTone> dense(16,tone);
+    for(std::size_t i=0;i<dense.size();++i) {
+        auto& sample=dense[i];
+        sample.first_sample=i*cell_samples;
+        sample.end_sample=sample.first_sample+cell_samples;
+        sample.slot=static_cast<unsigned>(i);
+        sample.expected_phase=(i%4)*std::numbers::pi_v<float>/2;
+    }
+    const auto overview=paint(dense,dense.back().end_sample);
+    check(!has_any_color(overview,24,height,blue)&&has_any_color(overview,1,19,blue)&&
+          has_any_color(overview,24,height,{108,122,139}),
+          "Under-resolved Matrix tones drew a fake blue reference in the overview");
+    for(auto& sample:dense)sample.expected_phase=std::numeric_limits<float>::quiet_NaN();
+    const auto unreferenced=paint(dense,dense.back().end_sample);
+    check(!has_any_color(unreferenced,0,height,blue)&&has_any_color(unreferenced,1,19,{177,191,207}),
+          "Matrix tone scope drew a coherent phase reference when the receiver could not establish one");
+
+    auto observed=tone;
+    observed.expected_phase=std::numeric_limits<float>::quiet_NaN();
+    observed.impulses={};
+    std::ranges::fill(observed.if_samples,Sample{1,0});
+    const auto measured=render(observed);
+    check(has_color(measured,41,upper,upper_end,{177,191,207})&&
+          !has_color(measured,41,lower,lower_end,{177,191,207}),
+          "Matrix raster regenerated a sine wave instead of showing the measured IF");
+
+    constant_if(tone,{1,0});
+    tone.impulses={};
+    const auto left_clipped=paint({tone},cell_samples,cell_samples/2);
+    check(has_color(left_clipped,2,upper,upper_end,blue)&&has_color(left_clipped,80,lower,lower_end,blue)&&
+          has_color(left_clipped,157,upper,upper_end,blue),
+          "Zooming into the latter half of a Matrix tone changed its keyed phase or cycle count");
+    tone.impulses[0]={cell_samples/4,16};
+    tone.impulses[1]={7*cell_samples/8,16};
+    const auto right_clipped=paint({tone},3*cell_samples/4,0,true);
+    check(has_color(right_clipped,2,upper,upper_end,blue)&&has_color(right_clipped,157,lower,lower_end,blue)&&
+          has_color(right_clipped,53,30,56,{255,107,91})&&!has_color(right_clipped,139,30,56,{255,107,91}),
+          "A clipped Matrix tone lost its original phase or showed an impulse past the cursor");
+    tone.if_samples.back()=Sample{0,20};
+    tone.if_samples[23]=Sample{0,20};
+    check(paint({tone},3*cell_samples/4,0,true).pixels()==right_clipped.pixels(),
+          "Matrix scope used the gain or trace of a later tone sample in a zoomed history view");
 }
 
 void automatic_scope_tracks_visible_tones() {
@@ -452,12 +819,20 @@ void console_detector_layout(Application& app) {
     const auto& text_editor=matrix_console_field(ui::Field::matrix_message_text);
     const auto& bits_editor=matrix_console_field(ui::Field::matrix_message_bits);
     const auto& scope_view=matrix_console_field(ui::Field::matrix_scope_view);
+    const auto& waterfall_view=matrix_console_field(ui::Field::matrix_view);
+    const auto& replay_speed=matrix_console_field(ui::Field::matrix_playback);
+    const auto& status=matrix_console_field(ui::Field::matrix_status);
+    const auto& results=matrix_console_field(ui::Field::matrix_results);
     const auto& browser=matrix_console_field(ui::Field::matrix_signals);
     const auto& remove=matrix_console_command(ui::Command::matrix_delete_signal);
     const auto& clear=matrix_console_command(ui::Command::matrix_clear_received);
     check(std::ranges::none_of(ui::matrix_screen(),[](const auto& control) {
         return control.field==ui::Field::matrix_editor_mode;
     }),"Matrix still declares a message format dropdown");
+    for(const auto* plot:{&scope,&waterfall,&phase})
+        check(plot->wheel_up==ui::Command::matrix_previous && plot->wheel_down==ui::Command::matrix_next &&
+              plot->ctrl_wheel_up==ui::Command::matrix_zoom_in && plot->ctrl_wheel_down==ui::Command::matrix_zoom_out,
+              "Matrix plot does not expose both scroll and Ctrl+scroll");
 
     for (const auto [width, height] : {
              std::pair{app.window_sizing().min_width, app.window_sizing().min_height},
@@ -468,16 +843,29 @@ void console_detector_layout(Application& app) {
         const auto waterfall_frame = app.control_layout(waterfall, width, height, controls).frame;
         const auto scroll_layout = app.control_layout(scrollbar,width,height,controls);
         const auto phase_frame = app.control_layout(phase, width, height, controls).frame;
-        const auto decision_frame = app.control_layout(decision, width, height, controls).frame;
+        const auto decision_layout = app.control_layout(decision,width,height,controls);
+        const auto decision_frame = decision_layout.frame;
+        const auto results_frame = app.control_layout(results,width,height,controls).frame;
+        const auto visualization = app.control_layout(waterfall_view,width,height,controls);
+        const auto playback = app.control_layout(replay_speed,width,height,controls);
+        const auto status_frame = app.control_layout(status,width,height,controls).frame;
 
         check(scope_frame.w >= width - 2 * ui::margin - 32,
               "Matrix Console scope is not full width");
         check(scope_frame.y + scope_frame.h <= waterfall_frame.y,
               "Matrix Console scope is not above the waterfall");
-        check(scope_choice.frame.x==scope_frame.x && scope_choice.frame.w<=160 && !scope_choice.has_label &&
-              scope_choice.frame.y<=scope_frame.y && scope_choice.frame.y+scope_choice.frame.h>scope_frame.y &&
-              scope_choice.frame.y+scope_choice.frame.h<scope_frame.y+scope_frame.h/3,
-              "Matrix scope choice is not compact and aligned to the scope's upper-left edge");
+        check(scope_choice.frame.w<=124 && scope_choice.frame.h<=22 && scope_choice.has_label &&
+              scope_choice.frame.x>=phase_frame.x &&
+              scope_choice.frame.x+scope_choice.frame.w==phase_frame.x+phase_frame.w &&
+              scope_choice.label.y>=scope_frame.y+scope_frame.h &&
+              scope_choice.frame.y==waterfall_frame.y &&
+              scope_choice.frame.y+scope_choice.frame.h<=decision_layout.label.y,
+              "Matrix scope choice is not compact and at the top of the plot sidebar");
+        check(waterfall_frame.y+waterfall_frame.h<=visualization.label.y &&
+              visualization.frame.y+visualization.frame.h<=playback.label.y &&
+              playback.frame.y==status_frame.y && status_frame.w>0 &&
+              status_frame.y+status_frame.h==height-ui::margin,
+              "Matrix visualization controls and replay diagnostics are not in separate rows below the plots");
         check(waterfall_frame.x + waterfall_frame.w <= phase_frame.x,
               "Matrix Console phase plot is not to the right of the waterfall");
         check(scroll_layout.widget.w>0 && scroll_layout.widget.h>0 && !scroll_layout.has_label &&
@@ -492,19 +880,25 @@ void console_detector_layout(Application& app) {
         const auto remove_frame=app.control_layout(remove,width,height,controls).frame;
         const auto clear_frame=app.control_layout(clear,width,height,controls).frame;
         check(text_frame.y+text_frame.h<=browser_frame.y && bits_frame.y+bits_frame.h<=browser_frame.y &&
-              browser_frame.y+browser_frame.h<=scope_choice.frame.y,
+              browser_frame.y+browser_frame.h<=scope_frame.y,
               "Matrix transmit editors, received browser and scope are out of order");
         check(remove_frame.y==clear_frame.y && remove_frame.y+remove_frame.h<=browser_frame.y &&
               remove_frame.x+remove_frame.w<=clear_frame.x && clear_frame.x+clear_frame.w==browser_frame.x+browser_frame.w,
               "Matrix history actions are not in the upper-right browser header");
-        check(decision_frame.x >= phase_frame.x &&
-              decision_frame.y == waterfall_frame.y &&
+        check(decision_frame.x >= phase_frame.x && decision_frame.h>0 && phase_frame.h>30 && results_frame.h>0 &&
+              decision_frame.y > waterfall_frame.y &&
               phase_frame.y >= decision_frame.y + decision_frame.h,
               "Matrix Console decision and phase inspector are out of order");
+        check(results_frame.y>=phase_frame.y+phase_frame.h &&
+              results_frame.y+results_frame.h<=waterfall_frame.y+waterfall_frame.h,
+              "Matrix received-word diagnostics exceed the plot sidebar");
         check(phase_frame.x + phase_frame.w <= width - ui::margin &&
               decision_frame.x + decision_frame.w <= width - ui::margin,
               "Matrix Console inspector extends beyond the application window");
     }
+    for (const auto* plot : {&scope,&waterfall,&phase})
+        check(plot->wheel_up==ui::Command::matrix_previous && plot->wheel_down==ui::Command::matrix_next,
+              "A Matrix timeline plot does not use the common scroll commands");
 }
 
 void simulation_through_application() {
@@ -657,7 +1051,7 @@ void simulation_through_application() {
           observed_phase->caption.find("Phase") != std::string::npos,
           "Matrix phase plot did not render the admitted DATA receipt during replay");
     check(observed_tones && observed_tones->caption.find("coherence ")!=std::string::npos &&
-          observed_tones->caption.find("I/Q around fitted tones")!=std::string::npos,
+          observed_tones->caption.find("12.5 Hz downmix")!=std::string::npos,
           "Matrix narrowband scope did not show the accepted tone's coherence");
     BitmapImage tone_image(640,50),pending_image(640,50);
     observed_tones->source.paint(full_bitmap_request(640,50,false,true),
@@ -679,9 +1073,47 @@ void simulation_through_application() {
     const auto newest=app.field(F::matrix_history_scroll).scroll.maximum;
     check(newest>0 && app.field(F::matrix_history_scroll).scroll.position==newest,
           "Matrix waterfall was not following the latest observation");
+    const auto& browser=matrix_console_field(F::matrix_signals);
+    const auto message=app.field(F::matrix_signals).records.front().id;
+    app.select(browser,message);
+    const auto message_position=app.field(F::matrix_history_scroll).scroll.position;
+    check(message_position>0&&message_position<newest&&app.field(F::matrix_signals).selected==message&&
+          app.field(F::matrix_decision).text.starts_with("DATA accepted · word 172")&&
+          app.field(F::matrix_results).text.find("MESSAGE COMPLETE")==std::string::npos&&
+          app.bitmap(matrix_bitmap(ui::Bitmap::matrix_detector_phase),256).caption.find("32/32")!=std::string::npos,
+          "Selecting a received Matrix message did not seek all diagnostics to its final DATA tone");
+    app.select(scope_view,"tones");
+    check(app.field(F::matrix_history_scroll).scroll.position==message_position&&
+          app.bitmap(scope,640).caption.starts_with("Tone 32"),
+          "Changing the scope view moved away from the selected Matrix message");
+    const auto normal_page=app.field(F::matrix_history_scroll).scroll.page;
+    app.gesture(scope,scope.ctrl_wheel_up);
+    check(app.field(F::matrix_history_scroll).scroll.position==message_position&&
+          app.field(F::matrix_history_scroll).scroll.page<normal_page&&
+          app.bitmap(scope,640).caption.find("3.07 s window")!=std::string::npos,
+          "Matrix zoom did not narrow the plots around the selected message");
+    app.gesture(waterfall,waterfall.ctrl_wheel_down);
+    app.gesture(waterfall,waterfall.ctrl_wheel_down);
+    check(app.field(F::matrix_history_scroll).scroll.position==message_position&&
+          app.field(F::matrix_history_scroll).scroll.page==normal_page&&
+          app.bitmap(scope,640).caption.find("6.14 s window")!=std::string::npos,
+          "Matrix zoom out scrolled the message away or went wider than normal");
+    app.select(browser,message);
+    const auto click_deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+    while(app.field(F::matrix_history_scroll).scroll.position!=newest&&
+          std::chrono::steady_clock::now()<click_deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        app.tick();
+    }
+    check(app.field(F::matrix_history_scroll).scroll.position==newest&&
+          app.field(F::matrix_decision).text.starts_with("Message complete"),
+          "Matrix plots held the selected message after the idle period");
+    app.select(scope_view,"input");
     app.scroll(scrollbar,0,true);
     check(app.field(F::matrix_history_scroll).scroll.position==0 &&
-          app.field(F::matrix_decision).text.starts_with("DATA accepted · word 172"),
+          app.field(F::matrix_decision).text.starts_with("DATA accepted · word 172")&&
+          app.field(F::matrix_signals).selected==message&&
+          app.bitmap(scope,640).caption.find("partial word")!=std::string::npos,
           "Matrix scrollbar did not select the oldest observation");
     app.scroll(scrollbar,newest,false);
     check(app.field(F::matrix_history_scroll).scroll.position==newest &&
@@ -785,10 +1217,13 @@ int main() {
     try {
         provisional_message_history();
         guarded_waterfall_marks_received_tone();
+        messages_and_waterfall_share_event_coordinates();
+        message_seek_inside_live_capture_row();
         live_capture_timeline();
         long_live_iq_history();
+        plot_zoom_keeps_the_inspected_capture_time();
         iq_scope_keeps_its_time_scale();
-        tone_scope_shows_two_display_cycles();
+        tone_scope_displays_the_measured_fixed_if();
         automatic_scope_tracks_visible_tones();
         live_is_the_default();
         simulation_through_application();

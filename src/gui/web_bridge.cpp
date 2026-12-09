@@ -234,6 +234,7 @@ struct Bridge::Impl {
            <<",\"emptyText\":"<<json_string(c.empty_text)<<",\"geometry\":";
         geometry(out,layout);
         if(c.appends_text)out<<",\"appendOnlyText\":true";
+        if(c.reveal_selection)out<<",\"revealSelection\":true";
         if(c.kind==ui::Kind::scrollbar)
             out<<",\"scroll\":{\"position\":"<<s.scroll.position<<",\"maximum\":"<<s.scroll.maximum
                <<",\"page\":"<<s.scroll.page<<'}'
@@ -280,6 +281,9 @@ struct Bridge::Impl {
             out<<",\"click\":"<<(c.click!=ui::Command::none?"true":"false")
                <<",\"doubleClick\":"<<(c.double_click!=ui::Command::none?"true":"false")
                <<",\"wheel\":"<<((c.wheel_up!=ui::Command::none||c.wheel_down!=ui::Command::none)?"true":"false");
+            if(c.ctrl_wheel_up!=ui::Command::none||c.ctrl_wheel_down!=ui::Command::none)
+                out<<",\"ctrlWheel\":{\"up\":"<<(c.ctrl_wheel_up!=ui::Command::none&&app.enabled(c.ctrl_wheel_up)?"true":"false")
+                   <<",\"down\":"<<(c.ctrl_wheel_down!=ui::Command::none&&app.enabled(c.ctrl_wheel_down)?"true":"false")<<'}';
         }
         out<<'}';
     }
@@ -607,7 +611,7 @@ Result Bridge::accept(const Event& e) {
             return reject("Control does not accept this gesture");
         if(e.kind==EventKind::wheel) {
             if(e.amount==0||e.amount < -4||e.amount>4)return reject("Invalid wheel amount");
-            const auto commands=ui::ControlInteractions::wheel(c,e.amount);
+            const auto commands=ui::ControlInteractions::wheel(c,e.amount,e.ctrl);
             if(!commands)return reject("Gesture is unavailable");
             commands.dispatch([&](auto command){s.app.gesture(c,command);});
         } else {

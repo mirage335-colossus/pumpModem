@@ -85,6 +85,26 @@ assert.equal(validText('\0',10),false);assert.equal(validText('é',1),false);ass
 assert.throws(()=>renderer.apply({...snapshot,version:2}));renderer.destroy();
 {
     const events=[],r=new Renderer(doc.root,e=>events.push(e));
+    const plot={id:'10',kind:'bitmap',label:'Zoomable plot',enabled:true,wheel:true,ctrlWheel:{up:true,down:true}};
+    const plain={id:'11',kind:'bitmap',label:'Display only',enabled:true,wheel:false};
+    r.apply({...snapshot,controls:[plot,plain]});
+    const zoomable=r.views.get(plot.id).input,display=r.views.get(plain.id).input;
+    assert.equal(zoomable.dispatch('wheel',{deltaY:-8,ctrlKey:true}).prevented,true);
+    assert.equal(zoomable.dispatch('wheel',{deltaY:4}).prevented,true);
+    assert.deepEqual(events.map(({kind,amount,ctrl})=>[kind,amount,ctrl]),[
+        [eventKinds.wheel,1,true],[eventKinds.wheel,-1,false]
+    ]);
+    assert.equal(display.dispatch('wheel',{deltaY:-8,ctrlKey:true}).prevented,undefined);
+    assert.equal(zoomable.dispatch('wheel',{deltaY:0,deltaX:8,ctrlKey:true}).prevented,undefined);
+    r.apply({...snapshot,controls:[{...plot,ctrlWheel:{up:true,down:false}}]});
+    assert.equal(zoomable.dispatch('wheel',{deltaY:4,ctrlKey:true}).prevented,undefined);
+    r.apply({...snapshot,controls:[{...plot,enabled:false}]});
+    assert.equal(zoomable.dispatch('wheel',{deltaY:-8,ctrlKey:true}).prevented,undefined);
+    assert.equal(events.length,2,'Unused or disabled plot wheel events were captured');
+    r.destroy();
+}
+{
+    const events=[],r=new Renderer(doc.root,e=>events.push(e));
     const log={...control,appendOnlyText:true,text:'é'};
     r.apply({...snapshot,revision:'1',controls:[log]});
     const edit=r.views.get('1').input;
@@ -233,6 +253,8 @@ const menuInput=layoutRenderer.views.get('5').input;menuInput.value='50';menuInp
     assert.deepEqual([events.at(-1).amount,events.at(-1).checked],[60,false]);
     track.dispatch('wheel',{deltaY:-2});
     assert.deepEqual([events.at(-1).amount,events.at(-1).checked],[59,false]);
+    assert.equal(track.dispatch('wheel',{deltaY:-2,ctrlKey:true}).prevented,undefined);
+    assert.equal(events.at(-1).amount,59,'Scrollbar captured browser zoom as ordinary scrolling');
     track.dispatch('keydown',{key:'Home'});
     const tap={button:0,pointerId:8,clientY:132};
     track.dispatch('pointerdown',tap);
@@ -331,7 +353,7 @@ const starved=new Processor({processorOptions:{generation:'3'}});starved.message
 console.log('Generic DOM/IME/withdrawal, binary framing and bounded PCM scheduling tests passed');
 // Stable record DOM identity exposes every prefix without waiting for a byte.
 const rowsDoc={...doc,root:null};rowsDoc.createElement=function(tag){return new Node(this,tag);};rowsDoc.root=new Node(rowsDoc,'root');
-const rowsRenderer=new Renderer(rowsDoc.root,()=>{});
+const recordEvents=[],rowsRenderer=new Renderer(rowsDoc.root,event=>recordEvents.push(event));
 const list={...control,id:'2',kind:'list',records:[{id:'pending-1',enabled:true,activatable:false,cells:[{text:'0',tone:0,bold:false}]}],selected:'pending-1'};
 rowsRenderer.apply({...snapshot,controls:[list]});const retainedRow=rowsRenderer.views.get('2').rows.get('pending-1');
 for(const prefix of ['00','001']){rowsRenderer.apply({...snapshot,controls:[{...list,records:[{...list.records[0],cells:[{text:prefix}]}]}]});assert.equal(rowsRenderer.views.get('2').rows.get('pending-1'),retainedRow);assert.equal(retainedRow.children[0].textContent,prefix);}
@@ -357,6 +379,26 @@ assert.equal(retainedRow.style.width,'100%','hidden rows must defer extent measu
 rowsRenderer.apply({...snapshot,controls:[hiddenWide],layers:{...snapshot.layers,showBackground:false}});
 rowsRenderer.apply({...snapshot,controls:[hiddenWide]});assert.equal(retainedRow.style.width,'1300px','showing unchanged hidden content must measure its real extent');
 assert.equal(listView.input.scrollTop,45,'hidden layout polls lost the saved scroll position');
+const synchronized={...wideList,rowHeight:20,followTail:true,revealSelection:true,selected:'record-2',
+    records:Array.from({length:10},(_,index)=>({id:`record-${index}`,enabled:true,cells:[{text:`round ${index}`}]}))};
+listView.input.clientHeight=50;listView.input.scrollHeight=200;listView.input.scrollTop=30;
+rowsRenderer.apply({...snapshot,controls:[synchronized]});
+const focusedRecord=listView.rows.get('record-2');focusedRecord.focus();
+assert.equal(listView.input.scrollTop,30,'An already visible selection moved the list');
+const laterSelection={...synchronized,selected:'record-8'};
+rowsRenderer.apply({...snapshot,controls:[laterSelection]});
+assert.equal(listView.input.scrollTop,130,'A selection-only snapshot did not reveal the selected record');
+assert.equal(listView.rows.get('record-8').attributes['aria-selected'],'true');
+assert.equal(rowsDoc.activeElement,focusedRecord,'Revealing a record stole focus');
+listView.input.scrollTop=140;
+rowsRenderer.apply({...snapshot,controls:[laterSelection]});
+assert.equal(listView.input.scrollTop,140,'A repeated selection interrupted operator scrolling');
+const earlierSelection={...synchronized,selected:'record-1'};
+rowsRenderer.apply({...snapshot,controls:[earlierSelection],layers:{...snapshot.layers,showBackground:false}});
+rowsRenderer.apply({...snapshot,controls:[earlierSelection],layers:{...snapshot.layers,showBackground:false}});
+rowsRenderer.apply({...snapshot,controls:[earlierSelection]});
+assert.equal(listView.input.scrollTop,20,'A hidden selection was lost before the list could reveal it');
+assert.deepEqual(recordEvents,[],'Programmatic reveal sent a record event');
 rowsRenderer.apply({...snapshot,generation:'2',controls:[{...list,records:[]}]});rowsRenderer.apply({...snapshot,generation:'1',controls:[list]});assert.equal(rowsRenderer.views.get('2').rows.size,0,'old snapshots must not restore withdrawn rows');rowsRenderer.destroy();
 // A suspended Wasm export must not be reentered by feed or timer callbacks.
 let activeExports=0,tickCallback,mutationResult=-1,skipCompletion=false;const calls=[],workerMessages=[];

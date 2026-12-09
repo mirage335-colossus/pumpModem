@@ -50,6 +50,10 @@ Control console_control(Kind kind,Field field,Command command,unsigned row,const
 Control console_plot(Bitmap bitmap,Slot slot,const char* label,const char* help) {
     auto value=control(Kind::bitmap,Field::count,Command::none,bitmap,Page::console,3,label,help);
     value.slot=slot;
+    value.wheel_up=Command::matrix_previous;
+    value.wheel_down=Command::matrix_next;
+    value.ctrl_wheel_up=Command::matrix_zoom_in;
+    value.ctrl_wheel_down=Command::matrix_zoom_out;
     return value;
 }
 Control console_readout(Field field,Slot slot,const char* label) {
@@ -73,6 +77,7 @@ Control console_signals() {
     value.slot=Slot::matrix_signals;
     value.scrollable=true;
     value.follow_tail=true;
+    value.reveal_selection=true;
     value.list_row_height=32;
     value.empty_text="No received messages yet";
     return value;
@@ -83,6 +88,13 @@ Control console_header_action(Command command,Slot slot,const char* label,const 
     value.font_size=12;
     return value;
 }
+Control console_bottom_control(Kind kind,Field field,Command command,Slot slot,const char* label,
+                               const char* help="") {
+    auto value=matrix_page(kind,field,command,Page::console,3,label,help);
+    value.slot=slot;
+    value.open_upward=kind==Kind::choice;
+    return value;
+}
 }
 bool owns(Field field) {
     return (field>=Field::matrix_source&&field<=Field::matrix_processing)||
@@ -90,7 +102,8 @@ bool owns(Field field) {
 }
 bool owns(Command command) {
     return (command >= Command::matrix_start && command <= Command::matrix_next)||
-           (command >= Command::matrix_delete_signal && command <= Command::matrix_use_bits_draft);
+           (command >= Command::matrix_delete_signal && command <= Command::matrix_use_bits_draft)||
+           command==Command::matrix_zoom_in||command==Command::matrix_zoom_out;
 }
 
 const std::vector<Control>& screen() {
@@ -103,19 +116,6 @@ const std::vector<Control>& screen() {
         [] {auto value=matrix_page(Kind::toggle,Field::matrix_gpu,Command::none,Page::console,0,"GPU",
                     "Off assigns Matrix processing to CPU only. On enables continuously rebalanced CPU and GPU assignments, subject to the Compute choice.");
             value.slot=Slot::gpu;value.persistent=true;return value;}(),
-        console_control(Kind::choice,Field::matrix_view,Command::none,1,"Waterfall plane",5),
-        console_control(Kind::choice,Field::matrix_track,Command::none,1,"Track",5),
-        console_control(Kind::choice,Field::matrix_phase,Command::none,1,"Phase reference",4),
-        console_control(Kind::action,Field::count,Command::matrix_follow,1,"Follow",2),
-        console_control(Kind::action,Field::count,Command::matrix_previous,1,"Previous row",3),
-        console_control(Kind::action,Field::count,Command::matrix_next,1,"Next row",3),
-        console_control(Kind::choice,Field::matrix_playback,Command::none,2,"Replay speed",2),
-        console_control(Kind::action,Field::count,Command::matrix_play,2,"Play"),
-        console_control(Kind::action,Field::count,Command::matrix_pause,2,"Pause"),
-        console_control(Kind::action,Field::count,Command::matrix_replay,2,"Replay"),
-        console_control(Kind::choice,Field::matrix_quiet_slots,Command::none,2,"Quiet slots",2,
-                        "Choose one or two scored quiet slots before a message is finalized. The first quiet slot is shown as a preview."),
-        console_control(Kind::label,Field::matrix_status,Command::none,2,"",10),
         console_message_editor(Field::matrix_message_text,"Message text"),
         console_header_action(Command::matrix_use_text_draft,Slot::matrix_use_text_draft,"Use text",
                               "Send the saved text draft."),
@@ -131,14 +131,13 @@ const std::vector<Control>& screen() {
                               "Clear the received message list, including the message being received."),
         console_readout(Field::matrix_signal_detail,Slot::matrix_signal_detail,"Selected message · exact bits"),
         [] {auto value=console_plot(Bitmap::matrix_scope,Slot::matrix_scope,"Observed IQ trace",
-                    "Fixed time scale for captured I/Q or narrowband tone measurements. Unobserved time remains blank.");
+                    "Captured I/Q or narrowband tone measurements. Ctrl+wheel zooms in or out. Live follow and normal zoom resume after three seconds.");
             value.hide_label=true;value.wide_bitmap=true;return value;}(),
         [] {auto value=matrix_page(Kind::choice,Field::matrix_scope_view,Command::none,Page::console,3,
-                    "Scope view","Auto shows decoded tones within the current receive window and captured I/Q while waiting for tones. Decoded tones use two display cycles per tone. The scope shows tones automatically during transmission.");
-            value.slot=Slot::matrix_scope_view;value.font_size=12;value.hide_label=true;return value;}(),
-        [] {auto value=console_plot(Bitmap::matrix_waterfall,Slot::matrix_waterfall,"Detector waterfall",
-                     "Received FFT or detector evidence. The display does not narrow receiver hypotheses.");
-            value.wheel_up=Command::matrix_previous;value.wheel_down=Command::matrix_next;return value;}(),
+                    "Scope view","Auto shows decoded tones within the current receive window and captured I/Q while waiting for tones. The tone scope mixes observed samples to 12.5 Hz and opens automatically during transmission.");
+            value.slot=Slot::matrix_scope_view;value.font_size=12;return value;}(),
+        console_plot(Bitmap::matrix_waterfall,Slot::matrix_waterfall,"Detector waterfall",
+                     "Received FFT or detector evidence. The display does not narrow receiver hypotheses."),
         [] {auto value=matrix_page(Kind::scrollbar,Field::matrix_history_scroll,Command::none,Page::console,3,
                     "Waterfall history","Click the down arrow to follow now. Scrolling to the bottom or leaving the scrollbar idle for three seconds also resumes follow.");
             value.slot=Slot::matrix_history_scroll;value.purpose=ControlPurpose::presentation;
@@ -148,6 +147,19 @@ const std::vector<Control>& screen() {
         console_plot(Bitmap::matrix_detector_phase,Slot::matrix_phase,"Phase by tone",
                      "Raw or corrected detector phase for the selected receipt and track."),
         console_readout(Field::matrix_results,Slot::matrix_results,"Received words and closure"),
+        console_bottom_control(Kind::choice,Field::matrix_view,Command::none,Slot::matrix_view,"Waterfall plane"),
+        console_bottom_control(Kind::choice,Field::matrix_track,Command::none,Slot::matrix_track,"Track"),
+        console_bottom_control(Kind::choice,Field::matrix_phase,Command::none,Slot::matrix_phase_reference,"Phase reference"),
+        console_bottom_control(Kind::action,Field::count,Command::matrix_follow,Slot::matrix_follow,"Follow"),
+        console_bottom_control(Kind::action,Field::count,Command::matrix_previous,Slot::matrix_previous,"Previous row"),
+        console_bottom_control(Kind::action,Field::count,Command::matrix_next,Slot::matrix_next,"Next row"),
+        console_bottom_control(Kind::choice,Field::matrix_playback,Command::none,Slot::matrix_playback,"Replay speed"),
+        console_bottom_control(Kind::action,Field::count,Command::matrix_play,Slot::matrix_play,"Play"),
+        console_bottom_control(Kind::action,Field::count,Command::matrix_pause,Slot::matrix_pause,"Pause"),
+        console_bottom_control(Kind::action,Field::count,Command::matrix_replay,Slot::matrix_replay,"Replay"),
+        console_bottom_control(Kind::choice,Field::matrix_quiet_slots,Command::none,Slot::matrix_quiet_slots,"Quiet slots",
+                               "Choose one or two scored quiet slots before a message is finalized. The first quiet slot is shown as a preview."),
+        console_bottom_control(Kind::label,Field::matrix_status,Command::none,Slot::matrix_status,""),
         matrix_page(Kind::choice, Field::matrix_source, Command::none, Page::matrix_setup, 0,
                     "Operation", "Live uses the configured audio device. Simulation renders a continuous noisy receiver input."),
         matrix_page(Kind::choice, Field::matrix_profile, Command::none, Page::matrix_setup, 0,

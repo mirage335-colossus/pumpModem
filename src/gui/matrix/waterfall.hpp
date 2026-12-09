@@ -32,6 +32,10 @@ class Waterfall {
 public:
     static constexpr std::size_t history_capacity = 512;
     static constexpr std::size_t live_viewport_rows = 128;
+    struct Cursor {
+        std::uint64_t first = 0, end = 0;
+        std::shared_ptr<const datapump::matrix::Receipt> receipt;
+    };
 
     void push(std::shared_ptr<const datapump::matrix::Receipt>);
     // Raw input observations advance the live waterfall before the receiver
@@ -47,9 +51,15 @@ public:
     void set_search_observation(std::shared_ptr<const datapump::matrix::Receipt>);
     void set_transmit_preview(std::shared_ptr<const datapump::matrix::TransmitPreview>);
     void set_follow(bool);
+    void set_zoom(unsigned level);
+    unsigned zoom() const { return zoom_; }
+    unsigned maximum_zoom() const;
     bool follow() const { return follow_; }
     std::size_t history_size() const { return live_rows_.empty() ? rows_.size() : live_rows_.size(); }
+    std::size_t history_viewport_rows() const;
     std::size_t selected_row() const { return selected_row_; }
+    Cursor cursor() const;
+    bool seek_data(std::uint64_t sample, std::uint64_t ordinal);
     std::uint64_t selected_capture_end() const;
     std::size_t scope_window_samples() const;
     void select_row(std::size_t newest_index);
@@ -79,12 +89,18 @@ private:
         std::shared_ptr<const datapump::matrix::Receipt> receipt;
         std::size_t detector_index = 0;
     };
+    struct LiveSeek {
+        std::uint64_t sample;
+        RowRef data;
+    };
     struct ToneTimeline {
         std::uint64_t end = 0, duration = 0;
         std::vector<std::shared_ptr<const datapump::matrix::Receipt>> receipts;
     };
     void reset_iq_summary();
     void append_iq_summary(const datapump::matrix::CaptureRow&);
+    std::size_t normal_scope_window_samples() const;
+    std::pair<std::uint64_t, std::uint64_t> row_interval(const RowRef&) const;
     ToneTimeline tone_timeline() const;
 
     const datapump::matrix::DetectorRow* selected() const;
@@ -101,6 +117,7 @@ private:
     bool live_iq_summary_enabled_ = false;
     bool live_iq_summary_has_origin_ = false;
     std::optional<datapump::matrix::Profile> profile_;
+    std::optional<LiveSeek> live_seek_;
     mutable RowRef selected_cache_;
     std::shared_ptr<const datapump::matrix::Receipt> search_observation_;
     std::shared_ptr<const datapump::matrix::TransmitPreview> transmit_preview_;
@@ -110,6 +127,7 @@ private:
     WaterfallTrack track_ = WaterfallTrack::automatic;
     WaterfallPhase phase_ = WaterfallPhase::corrected;
     bool follow_ = true;
+    unsigned zoom_ = 0;
     std::size_t position_begin_ = 0, position_count_ = datapump::matrix::grid_positions;
 };
 

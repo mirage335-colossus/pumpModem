@@ -4,6 +4,7 @@
 #include "../theme.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <iomanip>
 #include <limits>
@@ -111,7 +112,7 @@ struct IQChunk {
 BitmapSource iq_overview_source(std::vector<IQChunk> chunks, std::uint64_t first_sample,
                                 std::uint64_t end_sample, std::uint64_t window_samples, unsigned requested_width,
                                 unsigned requested_height,
-                                std::shared_ptr<const matrix::Receipt> recorded = {},
+                                std::vector<std::shared_ptr<const matrix::Receipt>> recorded = {},
                                 std::vector<IQSummaryBucket> summaries = {}) {
     return BitmapSource([chunks=std::move(chunks),first_sample,end_sample,window_samples,recorded=std::move(recorded),
                          summaries=std::move(summaries)]
@@ -150,14 +151,18 @@ BitmapSource iq_overview_source(std::vector<IQChunk> chunks, std::uint64_t first
             if(std::isfinite(bin.q_min))peak=std::max(peak,std::abs(bin.q_min));
             if(std::isfinite(bin.q_max))peak=std::max(peak,std::abs(bin.q_max));
         };
-        if(recorded&&!recorded->scope_iq.empty()) {
-            const auto bin_count=recorded->scope_iq.size();
+        for(const auto& receipt:recorded) {
+            const auto bin_count=receipt->scope_iq.size();
             for(std::size_t index=0;index<bin_count;++index) {
-                const auto first=recorded->scope_sample_count*index/bin_count;
-                const auto end=recorded->scope_sample_count*(index+1)/bin_count;
-                add_summary({recorded->scope_first_sample+first,end-first,recorded->scope_iq[index]});
+                const auto first=receipt->scope_sample_count*index/bin_count;
+                const auto end=receipt->scope_sample_count*(index+1)/bin_count;
+                // A recorded extrema bin cannot be split into observed and
+                // later samples when the inspection cursor falls inside it.
+                if(receipt->scope_first_sample+end>end_sample)break;
+                add_summary({receipt->scope_first_sample+first,end-first,receipt->scope_iq[index]});
             }
-        } else {
+        }
+        if(recorded.empty()) {
             for(const auto& bucket:summaries)add_summary(bucket);
             for(const auto& chunk:chunks) {
                 if(chunk.gap_before&&chunk.first_sample>=first_sample&&chunk.first_sample<end_sample)
@@ -166,14 +171,20 @@ BitmapSource iq_overview_source(std::vector<IQChunk> chunks, std::uint64_t first
                     const auto sample_index=chunk.first_sample+i;
                     if(sample_index<first_sample||sample_index>=end_sample)continue;
                     const auto& sample=chunk.samples[i];
-                    auto& e=envelope[pixel_numerator(sample_index)/window_samples];
-                    if(std::isfinite(sample.real())) {
-                        peak=std::max(peak,std::abs(sample.real()));
-                        e.i_min=std::min(e.i_min,sample.real());e.i_max=std::max(e.i_max,sample.real());
-                    }
-                    if(std::isfinite(sample.imag())) {
-                        peak=std::max(peak,std::abs(sample.imag()));
-                        e.q_min=std::min(e.q_min,sample.imag());e.q_max=std::max(e.q_max,sample.imag());
+                    const bool valid_i=std::isfinite(sample.real()), valid_q=std::isfinite(sample.imag());
+                    if(valid_i)peak=std::max(peak,std::abs(sample.real()));
+                    if(valid_q)peak=std::max(peak,std::abs(sample.imag()));
+                    const auto start=pixel_numerator(sample_index)/window_samples;
+                    const auto stop=window_samples<request.width?
+                        (pixel_numerator(sample_index+1)+window_samples-1)/window_samples:start+1;
+                    for(auto x=start;x<stop;++x) {
+                        auto& e=envelope[x];
+                        if(valid_i) {
+                            e.i_min=std::min(e.i_min,sample.real());e.i_max=std::max(e.i_max,sample.real());
+                        }
+                        if(valid_q) {
+                            e.q_min=std::min(e.q_min,sample.imag());e.q_max=std::max(e.q_max,sample.imag());
+                        }
                     }
                 }
             }
@@ -226,7 +237,7 @@ void Waterfall::push(std::shared_ptr<const matrix::Receipt> receipt) {
     // their original sample positions; the raw spectrum remains untouched.
     if (!live_rows_.empty()) {
         for (std::size_t index = 0; index < receipt->detector.size(); ++index) {
-            const auto [first,last]=tone_interval(*receipt,index,profile_);
+            const auto [first,last]=row_interval({receipt,index});
             auto found=std::lower_bound(live_rows_.begin(),live_rows_.end(),first,
                 [](const LiveRow& row,std::uint64_t sample) {
                     return row.capture->first_sample+row.capture->sample_count<=sample;
@@ -257,11 +268,11 @@ void Waterfall::push(std::shared_ptr<const matrix::Receipt> receipt) {
 
 void Waterfall::configure_profile(const matrix::Profile& profile) {
     profile_ = profile;
+    set_zoom(zoom_);
     position_begin_ = profile.position_begin();
     position_count_ = profile.position_count();
     reset_iq_summary();
-    const auto word=profile.block_samples();
-    const auto target=std::uint64_t(word)+word/5;
+    const auto target=static_cast<std::uint64_t>(normal_scope_window_samples());
     live_iq_summary_enabled_=target>std::uint64_t(history_capacity)*matrix::cell_samples;
     if(!live_iq_summary_enabled_)return;
     constexpr std::uint64_t target_bins=1536;
@@ -345,6 +356,7 @@ void Waterfall::push_live(matrix::CaptureRow capture) {
             live_rows_.clear();
             rows_.clear();
             selected_row_ = 0;
+            live_seek_.reset();
             reset_iq_summary();
         }
     }
@@ -360,7 +372,7 @@ void Waterfall::push_live(matrix::CaptureRow capture) {
         const auto& newest = *live_rows_.back().capture;
         for (const auto& reference : rows_) {
             if (!reference.receipt || reference.index >= reference.receipt->detector.size()) continue;
-            const auto [first,last]=tone_interval(*reference.receipt,reference.index,profile_);
+            const auto [first,last]=row_interval(reference);
             if (first<newest.first_sample+newest.sample_count&&newest.first_sample<last) {
                 live_rows_.back().receipt = reference.receipt;
                 live_rows_.back().detector_index = reference.index;
@@ -376,6 +388,7 @@ void Waterfall::push_live(matrix::CaptureRow capture) {
         if (anchor == live_rows_.end() || anchor->capture->first_sample != selected_sample_) {
             anchor = live_rows_.begin();
             selected_sample_ = anchor->capture->first_sample;
+            live_seek_.reset();
         }
         selected_row_ = static_cast<std::size_t>(live_rows_.end() - anchor - 1);
     }
@@ -387,6 +400,7 @@ void Waterfall::clear() {
     search_observation_.reset();
     selected_row_ = 0;
     selected_sample_ = 0;
+    live_seek_.reset();
     reset_iq_summary();
 }
 
@@ -409,21 +423,93 @@ void Waterfall::set_transmit_preview(std::shared_ptr<const matrix::TransmitPrevi
 
 void Waterfall::set_follow(bool follow) {
     follow_ = follow;
+    if(follow)live_seek_.reset();
     if (follow_ && (!live_rows_.empty() || !rows_.empty())) {
         selected_row_ = 0;
         if (!live_rows_.empty()) selected_sample_ = live_rows_.back().capture->first_sample;
     }
 }
 
+void Waterfall::set_zoom(unsigned level) {
+    zoom_ = std::min(level, maximum_zoom());
+}
+
+unsigned Waterfall::maximum_zoom() const {
+    // One 80 ms scope period remains visible even when the held tone lasts
+    // several seconds.
+    constexpr std::size_t minimum_window=matrix::cell_samples/2;
+    const auto intervals = std::max<std::size_t>(1,normal_scope_window_samples()/minimum_window);
+    return static_cast<unsigned>(std::bit_width(intervals)-1);
+}
+
+std::size_t Waterfall::history_viewport_rows() const {
+    const auto normal = live_rows_.empty() ? std::min(rows_.size(),live_viewport_rows) : live_viewport_rows;
+    return std::max<std::size_t>(1,normal>>zoom_);
+}
+
 void Waterfall::select_row(std::size_t newest_index) {
     follow_ = false;
+    live_seek_.reset();
     const auto count = live_rows_.empty() ? rows_.size() : live_rows_.size();
     selected_row_ = count == 0 ? 0 : std::min(newest_index, count - 1);
     if (!live_rows_.empty())
         selected_sample_ = live_rows_[live_rows_.size() - 1 - selected_row_].capture->first_sample;
 }
 
+std::pair<std::uint64_t,std::uint64_t> Waterfall::row_interval(const RowRef& row) const {
+    const auto& receipt=*row.receipt;
+    auto interval=tone_interval(receipt,row.index,profile_);
+    if(profile_&&receipt.detector.size()<=profile_->tone_count()) {
+        const auto slot=profile_->tone_count()-receipt.detector.size()+row.index;
+        const auto tone=std::ranges::lower_bound(receipt.scope_tones,slot,{},&matrix::ScopeTone::slot);
+        if(tone!=receipt.scope_tones.end()&&tone->slot==slot)
+            return {tone->first_sample,tone->end_sample};
+    }
+    if(row.index+1==receipt.detector.size()&&receipt.scope_sample_count)
+        interval.second=std::max(interval.second,receipt.scope_first_sample+receipt.scope_sample_count);
+    return interval;
+}
+
+Waterfall::Cursor Waterfall::cursor() const {
+    if(!live_rows_.empty()) {
+        const auto& row=live_rows_[live_rows_.size()-1-selected_row_];
+        const auto& capture=*row.capture;
+        if(live_seek_)return {capture.first_sample,live_seek_->sample+1,live_seek_->data.receipt};
+        return {capture.first_sample,capture.first_sample+capture.sample_count,row.receipt};
+    }
+    if(const auto* row=selected_ref()) {
+        const auto [first,end]=row_interval(*row);
+        return {first,end,row->receipt};
+    }
+    return {};
+}
+
+bool Waterfall::seek_data(std::uint64_t sample,std::uint64_t ordinal) {
+    for(std::size_t age=0;age<rows_.size();++age) {
+        const auto& row=rows_[rows_.size()-1-age];
+        if(row.receipt->decision!=matrix::Decision::data||row.receipt->ordinal!=ordinal)continue;
+        const auto [first,end]=row_interval(row);
+        if(sample<first||sample>=end)continue;
+        if(live_rows_.empty()) {
+            select_row(age);
+            return true;
+        }
+        const auto after=std::ranges::upper_bound(live_rows_,sample,{},
+            [](const LiveRow& live){return live.capture->first_sample;});
+        if(after==live_rows_.begin())return false;
+        const auto& capture=*(after-1)->capture;
+        if(sample>=capture.first_sample+capture.sample_count)return false;
+        // A live FFT row can straddle DATA and quiet. Use the exact DATA
+        // aperture for an explicit seek inside that row.
+        select_row(static_cast<std::size_t>(live_rows_.end()-after));
+        live_seek_=LiveSeek{sample,row};
+        return true;
+    }
+    return false;
+}
+
 const Waterfall::RowRef* Waterfall::selected_ref() const {
+    if(live_seek_)return &live_seek_->data;
     if (!live_rows_.empty()) {
         const auto newest = std::min(selected_row_, live_rows_.size() - 1);
         const auto& live = live_rows_[live_rows_.size() - 1 - newest];
@@ -444,7 +530,7 @@ const matrix::DetectorRow* Waterfall::selected() const {
 }
 
 std::string Waterfall::inspector_text() const {
-    if (!live_rows_.empty()) {
+    if (!live_rows_.empty()&&!live_seek_) {
         const auto& live = live_rows_[live_rows_.size() - 1 - std::min(selected_row_, live_rows_.size() - 1)];
         if (!live.receipt) {
             const auto low = matrix::grid_center_hz + (profile_ ? profile_->nominal_shift_hz : 0) +
@@ -500,12 +586,9 @@ std::string Waterfall::inspector_text() const {
 }
 
 std::string Waterfall::decision_text() const {
-    if (!live_rows_.empty()) {
-        const auto& live = live_rows_[live_rows_.size() - 1 - std::min(selected_row_, live_rows_.size() - 1)];
-        if (!live.receipt) return "Live capture pending detector scoring\nRaw FFT and IQ are observations only";
-    }
     const auto* reference = selected_ref();
-    if (!reference) return "Waiting for a scored Matrix receipt";
+    if (!reference) return live_rows_.empty()?"Waiting for a scored Matrix receipt":
+        "Live capture pending detector scoring\nRaw FFT and IQ are observations only";
 
     const auto& receipt = *reference->receipt;
     std::ostringstream output;
@@ -556,12 +639,18 @@ std::string Waterfall::band_caption() const {
     std::ostringstream text;
     text << number(low, 1) << "–" << number(high, 1)
          << " Hz audio · tune " << matrix::grid_center_hz + shift << " Hz";
+    if(zoom_)text << " · " << history_viewport_rows() << " rows in view";
     return text.str();
 }
 
 std::string Waterfall::live_caption() const {
     std::ostringstream text;
     if (live_rows_.empty()) return "Waiting for live IQ capture";
+    if (!follow_) {
+        const auto end=selected_capture_end();
+        return "History · "+number(end/static_cast<double>(matrix::sample_rate),2)+
+            " s · "+inspector_text();
+    }
     text << "Live capture · 3200 IQ samples/s";
     if (!live_rows_.empty()) {
         const auto first = live_rows_.front().capture->first_sample;
@@ -589,12 +678,15 @@ std::string Waterfall::phase_caption() const {
         selected_row.corrected_phase : selected_row.raw_phase;
     if (selected_row.position < 0 || !std::isfinite(selected_phase))
         return "No tone phase";
-    return std::string(track_ == WaterfallTrack::automatic ? "Phase" : "Exploratory phase") +
+    const auto label = std::string(track_ == WaterfallTrack::automatic ? "Phase" : "Exploratory phase") +
         " ±180° · tone " + std::to_string(reference->index + 1) + "/" + std::to_string(rows.size());
+    return zoom_ ? label + " · " + number(static_cast<double>(scope_window_samples())/matrix::sample_rate) +
+        " s window" : label;
 }
 
 BitmapSource Waterfall::phase_source(unsigned requested_width, unsigned requested_height) const {
     const auto* reference = selected_ref();
+    std::vector<double> positions;
     std::vector<float> phase;
     std::vector<bool> has_phase;
     std::size_t selected_index = 0;
@@ -604,11 +696,25 @@ BitmapSource Waterfall::phase_source(unsigned requested_width, unsigned requeste
         const auto rows = rows_for_track(receipt, track_);
         if (!(track_ == WaterfallTrack::automatic && !receipt_is_data(receipt)) &&
             reference->index < rows.size()) {
+            positions.reserve(rows.size());
             phase.reserve(rows.size());
             has_phase.reserve(rows.size());
-            for (const auto& row : rows) {
+            const auto end=selected_capture_end();
+            const auto duration=scope_window_samples();
+            for (std::size_t index=0;index<rows.size();++index) {
+                const auto& row=rows[index];
                 const auto value = phase_ == WaterfallPhase::corrected ? row.corrected_phase : row.raw_phase;
-                has_phase.push_back(row.position >= 0 && std::isfinite(value));
+                auto position=static_cast<double>(index)/static_cast<double>(std::max<std::size_t>(1,rows.size()-1));
+                if(zoom_) {
+                    const auto [first,last]=row_interval({reference->receipt,index});
+                    const auto age=end-std::min(end,last);
+                    position=first<end&&age<=duration?1.-static_cast<double>(age)/static_cast<double>(duration):-1.;
+                    // Mark the selected observation at the shared cursor even
+                    // when the live capture bin straddles two fitted tones.
+                    if(index==reference->index)position=1.;
+                }
+                positions.push_back(position);
+                has_phase.push_back(position>=0&&index<=reference->index&&row.position>=0&&std::isfinite(value));
                 phase.push_back(value);
             }
             selected_index = reference->index;
@@ -616,7 +722,8 @@ BitmapSource Waterfall::phase_source(unsigned requested_width, unsigned requeste
         }
     }
 
-    return BitmapSource([phase = std::move(phase), has_phase = std::move(has_phase), selected_index, available]
+    return BitmapSource([positions = std::move(positions), phase = std::move(phase),
+        has_phase = std::move(has_phase), selected_index, available]
         (const BitmapRequest& request, const BitmapSink& sink, bool color_enabled) {
         if (!request.width || !request.height || !request.damage.width || !request.damage.height) return;
         if (request.width > maximum_dimension || request.height > maximum_dimension)
@@ -643,9 +750,7 @@ BitmapSource Waterfall::phase_source(unsigned requested_width, unsigned requeste
         };
         if (available && !phase.empty()) {
             for (std::size_t index = 0; index < phase.size(); ++index) {
-                sample_x[index] = request.width > 1 && phase.size() > 1 ?
-                    static_cast<int>(std::lround(static_cast<double>(index) * (request.width - 1) /
-                        (phase.size() - 1))) : 0;
+                sample_x[index] = static_cast<int>(std::lround(positions[index]*(request.width-1)));
                 if (has_phase[index]) sample_y[index] = map_phase(phase[index]);
                 if (has_phase[index] && request.width)
                     phase_point[static_cast<unsigned>(sample_x[index])] = true;
@@ -695,12 +800,11 @@ std::string Waterfall::scope_caption() const {
     const auto iq_span = "I/Q baseband ±" + number(matrix::sample_rate / 2., 0) +
         " Hz · audio tune " + number(center_hz,0) + " Hz";
     const auto word_samples=profile_?profile_->block_samples():matrix::Profile{}.block_samples();
-    const auto desired=word_samples+word_samples/5;
+    const auto desired=scope_window_samples();
     const auto window_label=number(static_cast<double>(desired)/matrix::sample_rate,2)+" s window";
     if (!live_rows_.empty()) {
         const auto anchor=live_rows_.size()-1-std::min(selected_row_,live_rows_.size()-1);
-        const auto& row=live_rows_[anchor];
-        const auto end=row.capture->first_sample+row.capture->sample_count;
+        const auto end=selected_capture_end();
         const auto requested_first=end>desired?end-desired:0;
         const auto available_first=live_iq_summary_enabled_&&!live_iq_summary_.empty() ?
             live_iq_summary_.front().first_sample : live_rows_.front().capture->first_sample;
@@ -728,7 +832,7 @@ std::string Waterfall::scope_caption() const {
             if(capture.first_sample+capture.sample_count>first&&capture.first_sample<end&&capture.gap_before)++gaps;
         }
         const auto word_seconds=static_cast<double>(word_samples)/matrix::sample_rate;
-        return std::string(row.receipt ? "Captured IQ · detector scored · " : "Captured IQ · waiting for detector · ") +
+        return std::string(selected_ref() ? "Captured IQ · detector scored · " : "Captured IQ · waiting for detector · ") +
             "ending at sample " + std::to_string(end) + " · " + window_label + " · configured word " +
             number(word_seconds,2) + " s · " + number(actual/static_cast<double>(matrix::sample_rate),2) + " s history" +
             (live_iq_summary_enabled_ ? " · buffered overview" : "") +
@@ -740,32 +844,37 @@ std::string Waterfall::scope_caption() const {
     const auto& observed=*receipt;
     if(observed.scope_iq.empty()||!observed.scope_sample_count)return "No observed IQ scope samples in this receipt · " + iq_span;
     if(!reference)return "Raw acquisition observation · below cutoff · not DATA or closure · " + iq_span;
-    const auto duration=observed.scope_sample_count/static_cast<double>(matrix::sample_rate);
+    const auto end=selected_capture_end();
+    const auto first=std::max(observed.scope_first_sample,end>desired?end-desired:0);
+    const auto observed_end=std::min(end,observed.scope_first_sample+observed.scope_sample_count);
+    const auto observed_count=observed_end>first?observed_end-first:0;
+    const auto duration=observed_count/static_cast<double>(matrix::sample_rate);
     const auto expected=profile_?profile_->block_samples():0;
     std::ostringstream text;
     text<<"Recorded IQ · "<<window_label<<" · "<<number(duration,2)<<" s recorded"
-        <<(expected&&observed.scope_sample_count>=expected?" · full configured word":" · partial word")
-        <<" · "<<iq_span<<" · samples "<<observed.scope_first_sample<<"–"
-        <<observed.scope_first_sample+observed.scope_sample_count;
+        <<(expected&&observed_count>=expected?" · full configured word":" · partial word")
+        <<" · ending at sample "<<end<<" · "<<iq_span;
     return text.str();
 }
 
 std::uint64_t Waterfall::selected_capture_end() const {
-    if(live_rows_.empty())return 0;
-    const auto& capture=*live_rows_[live_rows_.size()-1-selected_row_].capture;
-    return capture.first_sample+capture.sample_count;
+    return cursor().end;
+}
+
+std::size_t Waterfall::normal_scope_window_samples() const {
+    const auto word=profile_.value_or(matrix::Profile{}).block_samples();
+    return word+word/5;
 }
 
 std::size_t Waterfall::scope_window_samples() const {
-    const auto word=profile_.value_or(matrix::Profile{}).block_samples();
-    return word+word/5;
+    return std::max<std::size_t>(1,normal_scope_window_samples()>>zoom_);
 }
 
 BitmapSource Waterfall::scope_source(unsigned requested_width,unsigned requested_height) const {
     const auto desired=scope_window_samples();
     if (!live_rows_.empty()) {
         const auto anchor=live_rows_.size()-1-std::min(selected_row_,live_rows_.size()-1);
-        const auto end=live_rows_[anchor].capture->first_sample+live_rows_[anchor].capture->sample_count;
+        const auto end=selected_capture_end();
         const auto requested_first=end>desired?end-desired:0;
         const auto available_first=live_iq_summary_enabled_&&!live_iq_summary_.empty() ?
             live_iq_summary_.front().first_sample : live_rows_.front().capture->first_sample;
@@ -796,51 +905,52 @@ BitmapSource Waterfall::scope_source(unsigned requested_width,unsigned requested
         }
         return iq_overview_source(std::move(chunks),first,end,desired,requested_width,requested_height,{},std::move(summaries));
     }
-    const auto* reference=selected_ref();
-    const auto receipt=reference?reference->receipt:search_observation_;
-    if(!receipt||receipt->scope_iq.empty()||!receipt->scope_sample_count)
-        return iq_overview_source({},0,0,desired,requested_width,requested_height);
-    const auto end=receipt->scope_first_sample+receipt->scope_sample_count;
-    const auto first=std::max(receipt->scope_first_sample,end>desired?end-desired:0);
-    return iq_overview_source({},first,end,desired,requested_width,requested_height,receipt);
+    auto end=selected_capture_end();
+    std::vector<std::shared_ptr<const matrix::Receipt>> recorded;
+    if(rows_.empty()&&search_observation_) {
+        end=search_observation_->scope_first_sample+search_observation_->scope_sample_count;
+        recorded.push_back(search_observation_);
+    }
+    const auto first=end>desired?end-desired:0;
+    const matrix::Receipt* previous=nullptr;
+    for(const auto& row:rows_) {
+        if(row.receipt.get()==previous)continue;
+        previous=row.receipt.get();
+        if(previous->scope_first_sample<end&&previous->scope_first_sample+previous->scope_sample_count>first)
+            recorded.push_back(row.receipt);
+    }
+    return iq_overview_source({},first,end,desired,requested_width,requested_height,std::move(recorded));
 }
 
 Waterfall::ToneTimeline Waterfall::tone_timeline() const {
     ToneTimeline timeline;
     timeline.duration=scope_window_samples();
-    if(!live_rows_.empty()) {
-        timeline.end=selected_capture_end();
-    } else if(const auto* selected=selected_ref()) {
-        const auto& receipt=*selected->receipt;
-        if(follow_&&receipt.scope_sample_count) {
-            timeline.end=receipt.scope_first_sample+receipt.scope_sample_count;
-        } else {
-            timeline.end=tone_interval(receipt,selected->index,profile_).second;
-            if(profile_&&receipt.detector.size()<=profile_->tone_count()) {
-                const auto slot=profile_->tone_count()-receipt.detector.size()+selected->index;
-                const auto tone=std::ranges::lower_bound(receipt.scope_tones,slot,{},&matrix::ScopeTone::slot);
-                if(tone!=receipt.scope_tones.end()&&tone->slot==slot)timeline.end=tone->end_sample;
-            }
-        }
-    }
+    timeline.end=selected_capture_end();
     const auto first=timeline.end>timeline.duration?timeline.end-timeline.duration:0;
+    const auto include=[&](const std::shared_ptr<const matrix::Receipt>& receipt) {
+        const auto& tones=receipt->scope_tones;
+        const auto visible=std::ranges::upper_bound(tones,first,{},&matrix::ScopeTone::end_sample);
+        if(visible!=tones.end()&&(zoom_?visible->first_sample<timeline.end:visible->end_sample<=timeline.end))
+            timeline.receipts.push_back(receipt);
+    };
+    if(live_seek_)include(live_seek_->data.receipt);
     const matrix::Receipt* previous=nullptr;
     for(const auto& row:rows_) {
         if(!row.receipt||row.receipt.get()==previous)continue;
         previous=row.receipt.get();
-        if(previous->decision!=matrix::Decision::data)continue;
-        const auto& tones=row.receipt->scope_tones;
-        const auto visible=std::ranges::upper_bound(tones,first,{},&matrix::ScopeTone::end_sample);
-        if(visible!=tones.end()&&visible->end_sample<=timeline.end)
-            timeline.receipts.push_back(row.receipt);
+        if(previous->decision!=matrix::Decision::data||(live_seek_&&row.receipt==live_seek_->data.receipt))continue;
+        include(row.receipt);
     }
+    if(live_seek_)std::ranges::sort(timeline.receipts,{},[](const auto& receipt){
+        return receipt->first_sample;
+    });
     return timeline;
 }
 
 BitmapSource Waterfall::tone_source(unsigned width,unsigned height,bool fallback_to_iq) const {
     auto timeline=tone_timeline();
     if(fallback_to_iq&&timeline.receipts.empty())return scope_source(width,height);
-    return tone_scope_source(std::move(timeline.receipts),timeline.end,timeline.duration,width,height);
+    return tone_scope_source(std::move(timeline.receipts),timeline.end,timeline.duration,width,height,zoom_!=0);
 }
 
 std::string Waterfall::tone_caption(bool fallback_to_iq) const {
@@ -850,7 +960,8 @@ std::string Waterfall::tone_caption(bool fallback_to_iq) const {
     const auto first=timeline.end>timeline.duration?timeline.end-timeline.duration:0;
     for(auto row=timeline.receipts.rbegin();row!=timeline.receipts.rend();++row) {
         const auto& tones=(*row)->scope_tones;
-        const auto upper=std::ranges::upper_bound(tones,timeline.end,{},&matrix::ScopeTone::end_sample);
+        const auto upper=zoom_?std::ranges::lower_bound(tones,timeline.end,{},&matrix::ScopeTone::first_sample):
+            std::ranges::upper_bound(tones,timeline.end,{},&matrix::ScopeTone::end_sample);
         if(upper==tones.begin())continue;
         const auto& tone=*(upper-1);
         if(tone.end_sample<=first)continue;
@@ -863,9 +974,12 @@ std::string Waterfall::tone_caption(bool fallback_to_iq) const {
             receipt.drift_hz_per_second*elapsed;
         const auto coherence=std::isfinite(tone.coherence)?number(tone.coherence*100,0)+"%":"unavailable";
         return "Tone "+std::to_string(tone.slot+1)+" · coherence "+coherence+" · "+
-            number(fitted_audio,2)+" Hz fitted audio · "+span+" · I/Q around fitted tones · 2 display cycles per tone";
+            number(fitted_audio,2)+" Hz · "+number(timeline.end/static_cast<double>(matrix::sample_rate),2)+
+            " s end · "+span+" · "+number(matrix::scope_if_hz,1)+" Hz downmix · "+
+            (std::isfinite(tone.expected_phase)?"Blue reference · amber/red excursion":
+                "Gray measured trace · reference unavailable")+" · bright spikes mark impulses";
     }
-    return "Detected-tone I/Q · "+span+" · waiting for scored DATA in view";
+    return "Decoded tones · "+span+" · waiting for scored DATA in view";
 }
 
 std::string Waterfall::search_observation_caption() const {
@@ -923,14 +1037,21 @@ BitmapSource Waterfall::search_observation_source(unsigned requested_width,unsig
 }
 
 BitmapSource Waterfall::source(unsigned frequency_width) const {
+    const auto viewport_rows=history_viewport_rows();
+    const bool zoomed=zoom_!=0;
     if (!live_rows_.empty()) {
-        const auto live = live_rows_;
+        auto live = live_rows_;
+        if(live_seek_) {
+            auto& row=live[live.size()-1-selected_row_];
+            row.receipt=live_seek_->data.receipt;
+            row.detector_index=live_seek_->data.index;
+        }
         const auto begin = position_begin_, count = position_count_;
         const auto selected_age = selected_row_;
         const auto follow = follow_;
         const auto view = view_;
         const auto track = track_;
-        return BitmapSource([live, begin, count, selected_age, follow, view, track, frequency_width]
+        return BitmapSource([live, begin, count, selected_age, follow, view, track, viewport_rows, zoomed]
             (const BitmapRequest& request,const BitmapSink& sink,bool color_enabled) {
             if(!request.width||!request.height||!request.damage.width||!request.damage.height)return;
             if(request.width>maximum_dimension||request.height>maximum_dimension)
@@ -946,8 +1067,8 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
             std::vector<unsigned char> output(pixel_row_bytes(width,format));
             for(unsigned y=request.damage.y;y<request.damage.y+height;++y) {
                 std::fill(output.begin(),output.end(),0);
-                const auto visual=std::min(live_viewport_rows-1,static_cast<std::size_t>(std::uint64_t(y)*live_viewport_rows/request.height));
-                const auto age=selected_age+(live_viewport_rows-1-visual);
+                const auto visual=static_cast<std::size_t>(std::uint64_t(y)*viewport_rows/request.height);
+                const auto age=selected_age+(viewport_rows-1-visual);
                 const bool has_row=age<live.size();
                 const LiveRow* row=has_row?&live[live.size()-1-age]:nullptr;
                 const matrix::DetectorRow* scored_row=nullptr;
@@ -985,7 +1106,7 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
                         if(x-request.damage.x<2)c=gap;
                         else c=Color{static_cast<unsigned char>(c.red/2),static_cast<unsigned char>(c.green/2),static_cast<unsigned char>(c.blue/2)};
                     }
-                    if(!follow&&age==selected_age)c=selection;
+                    if(!follow&&age==selected_age&&(!zoomed||y+1==request.height))c=selection;
                     if(format==PixelFormat::rgb24){output[3*lx]=c.red;output[3*lx+1]=c.green;output[3*lx+2]=c.blue;}
                     else if(format==PixelFormat::gray8)output[lx]=static_cast<unsigned char>((77U*c.red+150U*c.green+29U*c.blue)/256U);
                     else {const unsigned lum=(77U*c.red+150U*c.green+29U*c.blue)/256U;if(lum>=bayer[y%4][x%4]*16+8)output[lx/8]|=static_cast<unsigned char>(0x80U>>(lx%8));}
@@ -1001,7 +1122,7 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
     const auto follow = follow_;
     const auto position_begin=position_begin_;
     const auto position_count=position_count_;
-    return BitmapSource([rows, view, track, selected, follow, frequency_width,position_begin,position_count]
+    return BitmapSource([rows, view, track, selected, follow, position_begin, position_count, viewport_rows, zoomed]
         (const BitmapRequest& request, const BitmapSink& sink, bool color_enabled) {
         if (!request.width || !request.height || !request.damage.width || !request.damage.height) return;
         if (request.width > maximum_dimension || request.height > maximum_dimension)
@@ -1017,7 +1138,6 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
         const Color background{12, 16, 22};
         const Color grid{31, 39, 48};
         const Color selection{175, 150, 85};
-        const auto viewport_rows=std::max<std::size_t>(1,std::min(rows.size(),live_viewport_rows));
 
         for (unsigned y = request.damage.y; y < request.damage.y + height; ++y) {
             std::fill(output.begin(), output.end(), 0);
@@ -1046,7 +1166,7 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
                 if (data) color = level_color(normalized_value(row_value(*data, view,
                     static_cast<unsigned>(position)), view));
                 if ((position-position_begin) % 64 == 0) color = grid;
-                if (reference && age == selected && !follow) color = selection;
+                if (reference && age == selected && !follow && (!zoomed||y+1==request.height)) color = selection;
                 const bool automatic_outline = view == WaterfallView::detector &&
                     track == WaterfallTrack::automatic &&
                     receipt && receipt_is_data(*receipt);
@@ -1081,7 +1201,6 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
             }
             sink(request.damage.x, y, {width, 1, output.size(), format, output.data()});
         }
-        (void)frequency_width;
     }, BitmapSampling::continuous, {frequency_width, 1, 0, 0});
 }
 
