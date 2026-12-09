@@ -27,8 +27,6 @@ void provisional_message_history() {
     using namespace matrix;
     matrix_ui::MessageHistory history;
     ui::FieldState signals, detail;
-    const Bytes text{'A',' ','e'};
-    const auto words=encode_message(MessageKind::text,text);
     Receipt receipt;
     const auto receive=[&](Decision decision,std::optional<std::uint16_t> word={}) {
         receipt.decision=decision;
@@ -37,23 +35,20 @@ void provisional_message_history() {
         history.accept(receipt,signals,detail);
         ++receipt.ordinal;
     };
-    std::string exact_text_bits;
-    for (const auto word:words) {
-        receive(Decision::data,word);
-        for (int bit=9;bit>=0;--bit) exact_text_bits+=((word>>bit)&1u)?'1':'0';
-        check(signals.records.size()==1,"Matrix history did not show an incoming row after the first word");
-    }
-    check(detail.text.find(exact_text_bits)!=std::string::npos && detail.text.find("A e")==std::string::npos,
-          "Matrix history decoded text before a scored quiet or lost the exact wire bits");
+    receive(Decision::data,0x17f); // 010 followed by seven padding ones.
+    check(signals.records.size()==1&&detail.text=="Incoming · 10 bits\nReceived bits: 0101111111",
+          "Matrix history did not preserve the first DATA word before a scored quiet slot");
     const auto incoming_id=signals.records.front().id;
     receive(Decision::quiet);
-    check(detail.text.find("Text · A e")!=std::string::npos &&
-          detail.text.find(exact_text_bits)!=std::string::npos && signals.records.front().id==incoming_id,
-          "Matrix history did not show checksum-validated text on the first quiet slot");
+    check(signals.records.size()==1&&signals.records.front().id==incoming_id&&
+          signals.records.front().cells.back().text=="Awaiting second quiet · possible text · t"&&
+          detail.text=="Possible text · t\nAwaiting second quiet\nReceived bits: 0101111111",
+          "Matrix history did not preview a possible text interpretation after the first quiet slot");
     receive(Decision::complete);
-    check(signals.records.size()==1 && signals.records.front().id==incoming_id &&
-          detail.text.find(exact_text_bits)!=std::string::npos,
-          "Confirming Matrix quiet duplicated the provisional message");
+    check(signals.records.size()==1&&signals.records.front().id==incoming_id&&
+          signals.records.front().cells.back().text=="Possible text · t"&&
+          detail.text.starts_with("Possible text · t\nBits: 0101111111\n"),
+          "Confirming Matrix quiet did not close the provisional row with its exact bits");
 
     receive(Decision::data,0x2a5);
     check(signals.records.size()==2&&detail.text.find("1010100101")!=std::string::npos,
@@ -64,18 +59,16 @@ void provisional_message_history() {
     check(signals.records.size()==1&&signals.records.front().id==incoming_id,
           "Deleting an incoming Matrix episode did not suppress its remaining words");
 
-    auto corrupted=words;
-    corrupted.front()^=0x200;
-    for (const auto word:corrupted) receive(Decision::data,word);
+    receive(Decision::data,0x2a5); // The last three bits are a mixed incomplete code.
     receive(Decision::complete);
-    check(signals.records.size()==2 && detail.text.starts_with("Raw bits · 40\nBits: "),
-          "Matrix history did not retain raw bits when the text checksum failed");
+    check(signals.records.size()==2&&detail.text.starts_with("Raw bits · 10\nBits: 1010100101\n"),
+          "Matrix history did not retain raw bits after malformed compact text");
 
-    const auto filtered=encode_message(MessageKind::text,Bytes{'<','A','>'});
+    const auto filtered=encode_message(MessageKind::text,Bytes{'<','A','>',' '});
     for (const auto word:filtered) receive(Decision::data,word);
     receive(Decision::complete);
-    check(signals.records.size()==3 && detail.text.starts_with("Text · _A_\nBits: "),
-          "Matrix one-slot text display bypassed the received-text filter");
+    check(signals.records.size()==3&&detail.text.starts_with("Possible text · _A_ \nBits: "),
+          "Matrix one-slot text display lost a trailing space or bypassed the received-text filter");
 
     receive(Decision::data,0x155);
     history.clear(signals,detail);
@@ -87,18 +80,25 @@ void provisional_message_history() {
           "Clearing Matrix history allowed an open episode to reappear before closure");
     receive(Decision::complete);
     check(signals.records.empty(),"Clearing Matrix history published the suppressed episode at closure");
-    receive(Decision::data,5);
+    receive(Decision::data,5); // Arbitrary raw bits also decode as two spaces and t.
     receive(Decision::complete);
-    check(signals.records.size()==1 && detail.text.starts_with("Raw bits · 10\nBits: 0000000101"),
-          "Matrix history did not display the next episode after clearing the prior one");
+    check(signals.records.size()==1&&detail.text.starts_with("Possible text ·   t\nBits: 0000000101\n"),
+          "Matrix history lost the exact raw bits or overstated an overlapping text interpretation");
 
     receive(Decision::data,0x155);
     history.gap(signals,detail);
     receive(Decision::data,0x2a5);
     receive(Decision::complete);
     check(detail.text.find("incomplete · input gap")!=std::string::npos &&
-          detail.text.find("01010101011010100101")!=std::string::npos,
+          detail.text.find("01010101011010100101")!=std::string::npos&&
+          detail.text.find("Possible text")==std::string::npos,
           "Matrix history lost observed bits around a gap or reported the incomplete episode as decoded");
+
+    receive(Decision::data,0x17f);
+    ++receipt.ordinal;
+    receive(Decision::complete);
+    check(detail.text=="Matrix message not decoded: incomplete · missing ordinal\nReceived bits: 0101111111",
+          "Matrix history interpreted compact text after a missing ordinal");
 }
 
 BitmapImage paint_waterfall(const matrix_ui::Waterfall& waterfall, unsigned width, unsigned height) {
@@ -1093,7 +1093,12 @@ void live_is_the_default() {
           "Selecting Matrix did not try to acquire live audio automatically");
     receiver.activate(C::matrix_run_operation);
     check(acquire_attempts==1,"Matrix attempted transmission without a message");
-    receiver.edit(F::matrix_message_text,"A");
+    receiver.edit(F::matrix_message_text,"t");
+    receiver.poll();
+    check(receiver.field(F::matrix_message_bits).text=="0101111111"&&
+          receiver.field(F::matrix_message_bits).display_text=="10 bits"&&
+          receiver.field(F::matrix_operation_status).text=="TX ~10.2 s · quiet 10.2 s",
+          "Matrix t did not fit one DATA word with its quiet slot timed separately");
     check(receiver.enabled(C::matrix_run_operation),"Matrix disabled a valid live transmission");
     receiver.activate(C::matrix_run_operation);
     check(acquire_attempts==2,"Matrix Console action did not try to transmit the live message");
@@ -1272,7 +1277,7 @@ void simulation_through_application() {
     check(app.control(bits_editor).visible && app.field(F::matrix_quiet_slots).selected=="1",
           "Matrix Console should show the editable transmit bits and default to one quiet slot");
     app.edit(text_editor,"A");
-    check(app.field(F::matrix_message_bits).text.starts_with("1111101000 ")&&
+    check(app.field(F::matrix_message_bits).text=="1111101000 0011111111"&&
           app.control(text_editor).label.ends_with(" →")&&!app.control(bits_editor).label.ends_with(" →"),
           "Matrix did not show the proposed wire bits or select the text draft");
     app.edit(bits_editor,"00101011x");
@@ -1282,7 +1287,7 @@ void simulation_through_application() {
     check(app.field(F::matrix_editor_mode).selected=="bits" && app.control(bits_editor).label.ends_with("incl. 1 pad →"),
           "Editing Matrix transmit bits did not switch the draft to Raw and show the wire padding");
     app.activate(matrix_console_command(C::matrix_use_text_draft));
-    check(app.field(F::matrix_message_bits).text.starts_with("1111101000 ")&&app.control(text_editor).label.ends_with(" →"),
+    check(app.field(F::matrix_message_bits).text=="1111101000 0011111111"&&app.control(text_editor).label.ends_with(" →"),
           "Matrix lost the text draft when returning to it");
     app.activate(matrix_console_command(C::matrix_use_bits_draft));
     check(app.field(F::matrix_message_bits).text=="00101011 0"&&app.control(bits_editor).label.ends_with(" →"),
@@ -1714,10 +1719,20 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
     check(app.field(F::matrix_signals).records.empty()&&
           app.field(F::matrix_history_scroll).scroll.maximum==0&&!app.enabled(C::matrix_replay),
           "Discarded Matrix simulation work repopulated Clear received");
+    app.edit(F::matrix_message_text,"t");
     app.activate(run);
     finish_computation();
-    check(app.field(F::matrix_console_status).text.starts_with("Sim 2/2 words · closed"),
-          "Matrix did not accept fresh simulation work after Clear received");
+    check(app.field(F::matrix_console_status).text.starts_with("Sim 1/1 words · closed"),
+          "Matrix did not send and close one DATA word for t after Clear received");
+    const auto replay_deadline=std::chrono::steady_clock::now()+6s;
+    constexpr auto text_detail="Possible text · t\nBits: 0101111111\n";
+    while(!app.field(F::matrix_signal_detail).text.starts_with(text_detail)&&
+          std::chrono::steady_clock::now()<replay_deadline) {
+        app.tick();
+        std::this_thread::sleep_for(10ms);
+    }
+    check(app.field(F::matrix_signal_detail).text.starts_with(text_detail),
+          "Matrix replay did not present t with its exact one-word capture after scored quiet");
     app.close();
 }
 }

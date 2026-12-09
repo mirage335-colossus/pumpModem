@@ -38,18 +38,20 @@ The editor label ending in `→` marks the draft selected for
 transmission. Editing text shows its encoded words in Transmit bits. Editing
 the bits selects Raw. **Use text** or **Use bits** restores the other saved
 draft when available.
-Text uses the existing prefix table and is limited to 64 bytes
-by default. Its CRC-16/CCITT-FALSE covers ASCII `DPM1` followed by the exact
-compressed bits. The compressed bits and checksum are followed by a one-bit
-marker and zero padding to a ten-bit word boundary. The checksum detects
-accidental corruption and does not authenticate the sender. Raw mode accepts
-1 to 890 bits and sends consecutive ten-bit words without framing. If the
-last word is incomplete, the editor reports its zero padding and the receiver
-shows the complete words, including those zeros. The receive browser keeps
-exact bits and displays decoded text when the text framing and checksum pass.
+Text uses the fixed prefix table with a default limit of 64 bytes. It packs
+the compressed bits directly into ten-bit DATA words and fills any unused
+bits of the last word with ones. The receiver consumes whole prefix codes
+before discarding that final padding, which preserves trailing spaces.
+For example, `t` compresses to `010` and sends the single word `0101111111`.
+The Console estimates DATA airtime separately from the following quiet time.
+Raw mode accepts 1 to 890 bits and pads an incomplete last word with zeros.
+The receive browser retains the complete words in both modes and labels a
+valid text interpretation as **Possible text**. Arbitrary raw words can also
+have a valid interpretation. Compact framing removes the old CRC-16 and
+marker. Both text peers need the same framing version.
 
 Choose one or two scored quiet slots on Console. One is the default, and both
-peers must use the same count. A valid text message is previewed after its
+peers must use the same count. A possible text interpretation is previewed after its
 first scored quiet slot when the selected count is two. **Delete message** and
 **Clear received** are in the browser header. Both hide a removed incoming
 entry through its scored closure while reception continues. Use the

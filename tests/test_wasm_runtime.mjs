@@ -267,8 +267,10 @@ for(const label of ['Carrier error (Hz)','Drift (Hz/s)','Clock error (ppm)','Car
 await act(11,matrixConsoleTab.id);
 assert.equal(control('Quiet slots').selected,'1');
 assert.equal(control('Message format'),undefined);
+await act(1,matrixMessageText().id,'t');
+assert.equal(matrixTransmitBits().text,'0101111111','Matrix t should use one ten-bit DATA word');
 await act(1,matrixMessageText().id,'A');
-assert.match(matrixTransmitBits().text,/^1111101000 /);
+assert.equal(matrixTransmitBits().text,'1111101000 0011111111','Matrix A should use two ten-bit DATA words');
 assert.match(matrixMessageText().label,/ →$/);
 await act(1,matrixTransmitBits().id,'0010101101');
 assert.match(matrixTransmitBits().label,/ →$/);

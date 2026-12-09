@@ -282,7 +282,9 @@ private:
         if (!suffix.empty()) row->detail += "\n" + std::string(suffix);
     }
 
-    std::optional<std::string> decoded_text() const {
+    std::optional<std::string> possible_text() const {
+        // Raw words have no type marker. A valid prefix decode only establishes
+        // that these exact bits could represent the displayed text.
         try {
             const auto message = datapump::matrix::decode_message(datapump::matrix::MessageKind::text, words_);
             return datapump::received_text(message.text);
@@ -292,10 +294,10 @@ private:
     }
 
     void show_quiet_candidate() {
-        if (const auto safe = decoded_text()) {
+        if (const auto safe = possible_text()) {
             if (auto row = find(active_id_); row != records_.end()) {
-                row->label = *safe + " · awaiting second quiet";
-                row->detail = "Text · " + *safe + "\nAwaiting second quiet\nReceived bits: " +
+                row->label = "Awaiting second quiet · possible text · " + *safe;
+                row->detail = "Possible text · " + *safe + "\nAwaiting second quiet\nReceived bits: " +
                     accumulated_bits();
             }
         } else {
@@ -312,9 +314,9 @@ private:
                     row->detail = "Matrix message not decoded: " + row->label +
                         "\nReceived bits: " + accumulated_bits();
                 } else {
-                    if (const auto safe = decoded_text()) {
-                        row->label = *safe;
-                        row->detail = "Text · " + *safe;
+                    if (const auto safe = possible_text()) {
+                        row->label = "Possible text · " + *safe;
+                        row->detail = row->label;
                     } else {
                         row->label = "Raw bits · " + std::to_string(words_.size() * 10);
                         row->detail = row->label;

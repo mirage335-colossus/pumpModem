@@ -17,6 +17,13 @@ Bytes encode_short_bits(std::span<const std::uint8_t> input,
 Bytes decode_short_bits(std::span<const std::uint8_t> bits,
                         std::size_t output_limit=default_memory_limit);
 
+struct ShortBitsDecoded { Bytes data; std::size_t consumed_bits=0; };
+// Decode complete tokens, accepting up to max_padding_bits trailing ones
+// only where another token cannot be completed. Return the unpadded extent.
+ShortBitsDecoded decode_short_bits_with_ones_padding(std::span<const std::uint8_t> bits,
+                                                     std::size_t output_limit,
+                                                     std::size_t max_padding_bits);
+
 // Application codec: one raw LZMA2 stream with an agreed fixed dictionary.
 // No original-size field is needed. The decoder is a post-physical-end API;
 // there is deliberately no speculative/preview entry point.

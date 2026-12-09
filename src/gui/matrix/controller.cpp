@@ -775,6 +775,7 @@ struct Controller::Impl {
     void refresh_operation_status() {
         std::ostringstream label;
         label<<std::fixed<<std::setprecision(1);
+        const auto quiet_slots=fields[index(Field::matrix_quiet_slots)].selected=="2"?2U:1U;
         if(transmit_worker) {
             const auto total=transmit_total_frames.load(std::memory_order_acquire);
             const auto supplied=transmit_frames.load(std::memory_order_relaxed);
@@ -803,19 +804,19 @@ struct Controller::Impl {
         } else if(!live_selected()) {
             try {
                 const auto words=draft_empty()?simulation_fixture_words(0).size():draft_words.size();
-                const auto quiet=fields[index(Field::matrix_quiet_slots)].selected=="2"?2U:1U;
-                const auto signal=static_cast<double>(profile().block_samples())*(words+quiet)/datapump::matrix::sample_rate;
+                const auto signal=static_cast<double>(profile().block_samples())*(words+quiet_slots)/datapump::matrix::sample_rate;
                 if(words)label<<"Sim ~"<<signal<<" s signal";
                 if(last_simulation_seconds)label<<" · last "<<*last_simulation_seconds<<" s compute";
             } catch(const std::exception&) {} // The operation reports invalid input when invoked.
         } else if(!draft_words.empty()) {
             try {
-                const auto signal=static_cast<double>(profile().block_samples())*draft_words.size()/datapump::matrix::sample_rate;
+                const auto word_seconds=static_cast<double>(profile().block_samples())/datapump::matrix::sample_rate;
+                const auto signal=word_seconds*draft_words.size();
                 const bool helper=fields[index(Field::matrix_helper_live_tx)].selected=="on";
                 const auto lead=helper?std::stod(fields[index(Field::matrix_helper_lead)].text):0.;
                 const auto tail=helper?std::stod(fields[index(Field::matrix_helper_tail)].text):0.;
                 if(std::isfinite(lead)&&std::isfinite(tail)&&lead>=0&&tail>=0)
-                    label<<"TX ~"<<signal+lead+tail<<" s";
+                    label<<"TX ~"<<signal+lead+tail<<" s · quiet "<<word_seconds*quiet_slots<<" s";
             } catch(const std::exception&) {} // The operation reports invalid input when invoked.
         }
         if(!transmit_worker&&fields[index(Field::matrix_status)].text=="Transmission completed")

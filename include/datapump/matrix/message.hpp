@@ -27,18 +27,18 @@ constexpr std::size_t message_raw_bit_limit(std::size_t max_text_bytes = message
     return (14 * max_text_bytes / 10) * 10;
 }
 
-// Text framing is at most 13 bits per byte plus CRC and marker.
+// Text is at most 13 bits per byte, rounded up to a ten-bit word boundary.
 constexpr std::size_t message_word_limit(std::size_t max_text_bytes = message_text_limit) {
-    const auto text_words = (13 * max_text_bytes + 17 + 9) / 10;
+    const auto text_words = (13 * max_text_bytes + 9) / 10;
     const auto raw_words = message_raw_bit_limit(max_text_bytes) / 10;
     return text_words > raw_words ? text_words : raw_words;
 }
 
 // Words carry ten serial bits each, most significant bit first. Raw mode sends
 // the submitted nonempty bitstream followed by zeros to complete the last word.
-// Text uses the fixed short dictionary and CRC-16/CCITT-FALSE over ASCII
-// "DPM1" followed by its exact dictionary bits, then a marker and zero pad.
-// The checksum is an accidental-corruption check, not authentication.
+// Text uses the fixed short dictionary followed by ones to complete the last
+// word. A suffix of one to nine ones cannot form a complete prefix token.
+// Text and raw words can have identical bit patterns.
 std::vector<std::uint16_t> encode_message(
     MessageKind kind, std::span<const std::uint8_t> data,
     std::size_t max_text_bytes = message_text_limit);

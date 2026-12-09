@@ -30,6 +30,21 @@ void require_error(F&& operation, std::string_view message) {
 
 void check_message_codec() {
     using namespace datapump::matrix;
+    const auto check_compact_text = [](const datapump::Bytes& text,
+                                       const std::vector<std::uint16_t>& expected) {
+        const auto words = encode_message(MessageKind::text, text);
+        require(words == expected, "text did not use its minimal padded word sequence");
+        const auto decoded = decode_message(MessageKind::text, words);
+        require(decoded.text == text && decoded.bits == datapump::compression::encode_short_bits(text),
+                "compact text lost exact bytes or retained word padding");
+    };
+    check_compact_text({'t'}, {0x17f});
+    check_compact_text({'t', ' '}, {0x10f});
+    check_compact_text({'t', ' ', ' '}, {0x101});
+    check_compact_text({'t', 'e', 'n'}, {0x11b}); // Exactly ten bits, ending in ones.
+    check_compact_text({'A'}, {0x3e8, 0x0ff});
+    check_compact_text({'t', 0xff}, {0x17f, 0x3ff}); // A complete all-one escape followed by padding.
+
     const std::array<std::uint8_t, 5> common{{' ', 'e', 't', 'a', 'o'}};
     const auto common_words = encode_message(MessageKind::text, common);
     const auto common_decoded = decode_message(MessageKind::text, common_words);
@@ -43,6 +58,11 @@ void check_message_codec() {
     const auto escaped_decoded = decode_message(MessageKind::text, encode_message(MessageKind::text, escaped));
     require(escaped_decoded.text == datapump::Bytes(escaped.begin(), escaped.end()),
             "escaped text bytes were not preserved exactly");
+    const datapump::Bytes full_text(message_text_limit, 0xff);
+    const auto full_words = encode_message(MessageKind::text, full_text);
+    require(full_words.size() == (13 * full_text.size() + 9) / 10 &&
+            decode_message(MessageKind::text, full_words).text == full_text,
+            "maximum-size compact text did not survive its final word padding");
 
     for (const std::size_t count : {std::size_t{10}, std::size_t{20}, message_raw_bit_limit()}) {
         datapump::Bytes raw(count);
@@ -74,21 +94,22 @@ void check_message_codec() {
     require_error([&] { (void)encode_message(MessageKind::raw_bits, eleven_bits, 1); },
                   "raw encoder allocated beyond the configured one-word bound");
 
-    auto corrupt = common_words;
-    corrupt[0] ^= 0x200U;
-    require_error([&] { (void)decode_message(MessageKind::text, corrupt); }, "corrupt checksum was accepted");
-    auto bad_padding = common_words;
-    bad_padding.back() |= 1U;
-    require_error([&] { (void)decode_message(MessageKind::text, bad_padding); }, "nonzero text padding was accepted");
-    auto extra_word = common_words;
-    extra_word.push_back(0);
-    require_error([&] { (void)decode_message(MessageKind::text, extra_word); }, "extra zero word was mistaken for text padding");
+    const std::array<std::uint16_t, 1> mixed_padding{0x17e};
+    require_error([&] { (void)decode_message(MessageKind::text, mixed_padding); }, "mixed text padding was accepted");
+    const std::array<std::uint16_t, 2> extra_word{0x11b, 0x3ff};
+    require_error([&] { (void)decode_message(MessageKind::text, extra_word); }, "an entire word was mistaken for text padding");
+    const std::array<std::uint16_t, 2> noncanonical{0x3ee, 0x27f}; // Escaped 't' followed by seven ones.
+    require_error([&] { (void)decode_message(MessageKind::text, noncanonical); }, "noncanonical escaped byte was accepted");
+    const std::array<std::uint16_t, 1> incomplete_escape{0x3e8};
+    require_error([&] { (void)decode_message(MessageKind::text, incomplete_escape); }, "truncated literal was accepted");
+    const std::array<std::uint16_t, 1> only_ones{0x3ff};
+    require_error([&] { (void)decode_message(MessageKind::text, only_ones); }, "a word without complete tokens was accepted");
+    const datapump::Bytes padded_exact_bits{0, 1, 0, 1};
+    require_error([&] { (void)datapump::compression::decode_short_bits(padded_exact_bits); },
+                  "the shared exact-bit decoder accepted Matrix word padding");
     auto oversized_word = common_words;
     oversized_word[0] |= 0x400U;
     require_error([&] { (void)decode_message(MessageKind::text, oversized_word); }, "non-10-bit word was accepted");
-    auto truncated = common_words;
-    truncated.pop_back();
-    require_error([&] { (void)decode_message(MessageKind::text, truncated); }, "truncated frame was accepted");
     require_error([&] { (void)decode_message(MessageKind::text, common_words, 4); }, "decoded text above configured bound was accepted");
     require_error([&] { (void)encode_message(MessageKind::text, escaped, 1); }, "text encoder ignored configured byte limit");
     require_error([&] { (void)encode_message(MessageKind::text, std::span<const std::uint8_t>{}); },

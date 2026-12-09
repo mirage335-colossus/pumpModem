@@ -86,16 +86,30 @@ Bytes encode_short_bits(std::span<const std::uint8_t> input,std::size_t output_l
     return result;
 }
 
-Bytes decode_short_bits(std::span<const std::uint8_t> bits,std::size_t output_limit) {
+ShortBitsDecoded decode_short_bits_with_ones_padding(std::span<const std::uint8_t> bits,
+                                                     std::size_t output_limit,
+                                                     std::size_t max_padding_bits) {
     Reader reader(bits);
     output_limit=std::min(output_limit,Bytes{}.max_size());
-    Bytes result;result.reserve(std::min(output_limit,bits.size()/3));
+    ShortBitsDecoded result;
+    result.data.reserve(std::min(output_limit,bits.size()/3));
     while(reader.remaining()) {
-        if(result.size()==output_limit)throw Error("short prefix decoded output exceeds limit");
         const auto byte=reader.next();
-        if(!byte)throw Error("truncated short prefix bit token");
-        result.push_back(*byte);
+        if(!byte) {
+            const auto padding=reader.remaining();
+            if(padding>max_padding_bits||
+               !std::ranges::all_of(bits.last(padding),[](auto bit){return bit==1;}))
+                throw Error("truncated short prefix bit token");
+            break;
+        }
+        if(result.data.size()==output_limit)throw Error("short prefix decoded output exceeds limit");
+        result.data.push_back(*byte);
     }
+    result.consumed_bits=bits.size()-reader.remaining();
     return result;
+}
+
+Bytes decode_short_bits(std::span<const std::uint8_t> bits,std::size_t output_limit) {
+    return decode_short_bits_with_ones_padding(bits,output_limit,0).data;
 }
 }
