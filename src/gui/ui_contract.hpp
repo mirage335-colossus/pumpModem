@@ -38,7 +38,7 @@ enum class Field {
     matrix_radio_mode, matrix_radio_fsk, matrix_radio_fsk_unit, matrix_radio_cover, matrix_radio_cover_unit,
     matrix_radio_reference, matrix_radio_reference_unit, matrix_radio_readout,
     matrix_link_loss, matrix_link_noise, matrix_link_reserve, matrix_link_baseband,
-    matrix_link_shift_oscillator, matrix_link_spread, matrix_link_rf_shift, matrix_link_drift, matrix_link_plan,
+    matrix_link_shift_oscillator, matrix_link_spread, matrix_link_rf_shift, matrix_link_plan,
     matrix_helper_tx, matrix_helper_lead, matrix_helper_tail, matrix_helper_high_db,
     matrix_helper_aux_mode, matrix_helper_aux_db, matrix_helper_live_assist, matrix_helper_sim_assist,
     matrix_helper_live_tx, matrix_helper_stray_limit,
@@ -49,7 +49,8 @@ enum class Field {
     wrong_key_admission, minimum_carrier_spacing, data_cadence, calendar_timing, audio_sample_rate,
     matrix_decision,
     matrix_editor_mode, matrix_message_text, matrix_message_bits,
-    matrix_signals, matrix_signal_detail, matrix_gpu, matrix_quiet_slots, matrix_scope_view, count
+    matrix_signals, matrix_signal_detail, matrix_gpu, matrix_quiet_slots, matrix_scope_view,
+    matrix_console_status, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -76,7 +77,8 @@ enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,
     pattern_evidence, payload_alphabet, reference_alphabet, fast_waveform, fast_waterfall, fast_constellation, fast_qr,
     legacy_waterfall, matrix_scope, matrix_search_observation, matrix_waterfall, matrix_tx_preview, waterfall_detail, waterfall_helper_detail,
-    cpu_utilization, ram_usage, gpu_utilization, vram_usage, matrix_detector_phase
+    cpu_utilization, ram_usage, gpu_utilization, vram_usage, matrix_detector_phase,
+    matrix_cpu_activity, matrix_gpu_activity
 };
 enum class ScreenScope { regular, fast, matrix, legacy, shared };
 enum class Kind { label, action, toggle, choice, text, list, bitmap, scrollbar };

@@ -98,7 +98,7 @@ Control console_bottom_control(Kind kind,Field field,Command command,Slot slot,c
 }
 bool owns(Field field) {
     return (field>=Field::matrix_source&&field<=Field::matrix_processing)||
-           (field>=Field::matrix_decision&&field<=Field::matrix_scope_view);
+           (field>=Field::matrix_decision&&field<=Field::matrix_console_status);
 }
 bool owns(Command command) {
     return (command >= Command::matrix_start && command <= Command::matrix_next)||
@@ -109,11 +109,43 @@ bool owns(Command command) {
 
 const std::vector<Control>& screen() {
     static const std::vector<Control> controls{
-        console_control(Kind::choice,Field::matrix_source,Command::none,0,"Operation",2,
-                        "Receive from the configured audio device or run the configured simulation."),
-        console_control(Kind::action,Field::count,Command::matrix_start,0,"Start",2),
-        console_control(Kind::action,Field::count,Command::matrix_transmit,0,"Transmit message",2),
-        console_control(Kind::action,Field::count,Command::matrix_cancel,0,"Cancel",1),
+        [] {auto c=matrix_page(Kind::text,Field::matrix_radio_fsk,Command::none,Page::console,0,"TX power",
+                    "Declared transmitter FSK power in the selected unit. The link estimate uses this power before the declared path loss.");
+            c.slot=Slot::matrix_link_power;return c;}(),
+        [] {auto c=matrix_page(Kind::choice,Field::matrix_radio_fsk_unit,Command::none,Page::console,0,"Unit");
+            c.slot=Slot::matrix_link_power_unit;return c;}(),
+        [] {auto c=matrix_page(Kind::text,Field::matrix_link_loss,Command::none,Page::console,0,"Path loss (dB)");
+            c.slot=Slot::matrix_link_loss;return c;}(),
+        [] {auto c=matrix_page(Kind::text,Field::matrix_link_noise,Command::none,Page::console,0,"Noise (dBm/Hz)",
+                    "Input-referred noise density. The −174 dBm/Hz example is ideal thermal noise near 290 K. Include receiver and site noise in your declaration.");
+            c.slot=Slot::matrix_link_noise;return c;}(),
+        [] {auto c=matrix_page(Kind::text,Field::matrix_link_reserve,Command::none,Page::console,0,"Extra margin (dB)",
+                    "Requested margin above the current provisional receiver requirement. A calculation is not a delivery guarantee.");
+            c.slot=Slot::matrix_link_margin;return c;}(),
+        [] {auto c=matrix_page(Kind::choice,Field::matrix_link_baseband,Command::none,Page::console,1,"Baseband oscillator",
+                    "Sets the relative audio-clock error used by the receiver's clock trials.");
+            c.slot=Slot::matrix_link_baseband;return c;}(),
+        [] {auto c=matrix_page(Kind::choice,Field::matrix_link_shift_oscillator,Command::none,Page::console,1,"Shift oscillator",
+                    "Sets RF oscillator uncertainty. Same Baseband reference uses the baseband clock's ppm at the RF shift frequency.");
+            c.slot=Slot::matrix_link_shift_oscillator;return c;}(),
+        [] {auto c=matrix_page(Kind::choice,Field::matrix_link_spread,Command::none,Page::console,1,"Doppler / delay spread",
+                    "Use the shared Fast Modem channel declaration list. This declares propagation spread.");
+            c.slot=Slot::matrix_link_spread;return c;}(),
+        [] {auto c=matrix_page(Kind::text,Field::matrix_link_rf_shift,Command::none,Page::console,1,"RF shift (Hz)",
+                    "Physical RF shift used to calculate oscillator error. Nominal shift below is a small audio-grid translation used by Matrix addressing.");
+            c.slot=Slot::matrix_link_rf_shift;return c;}(),
+        [] {auto c=matrix_page(Kind::action,Field::count,Command::matrix_apply_link,Page::console,1,"Apply link settings",
+                    "Calculate airtime, energy per payload bit, and the provisional margin, then configure a supported waveform and receiver search.");
+            c.slot=Slot::matrix_link_apply;return c;}(),
+        [] {auto c=matrix_page(Kind::choice,Field::matrix_source,Command::none,Page::console,2,"Operation",
+                        "Receive from the configured audio device or run the configured simulation.");
+            c.slot=Slot::matrix_operation;return c;}(),
+        [] {auto c=matrix_page(Kind::action,Field::count,Command::matrix_start,Page::console,2,"Start");
+            c.slot=Slot::matrix_start;return c;}(),
+        [] {auto c=matrix_page(Kind::action,Field::count,Command::matrix_transmit,Page::console,2,"Transmit message");
+            c.slot=Slot::matrix_transmit;return c;}(),
+        [] {auto c=matrix_page(Kind::action,Field::count,Command::matrix_cancel,Page::console,2,"Cancel");
+            c.slot=Slot::matrix_cancel;return c;}(),
         [] {auto value=matrix_page(Kind::toggle,Field::matrix_gpu,Command::none,Page::console,0,"GPU",
                     "Off assigns Matrix processing to CPU only. On enables continuously rebalanced CPU and GPU assignments, subject to the Compute choice.");
             value.slot=Slot::gpu;value.persistent=true;return value;}(),
@@ -160,42 +192,30 @@ const std::vector<Control>& screen() {
         console_bottom_control(Kind::action,Field::count,Command::matrix_replay,Slot::matrix_replay,"Replay"),
         console_bottom_control(Kind::choice,Field::matrix_quiet_slots,Command::none,Slot::matrix_quiet_slots,"Quiet slots",
                                "Choose one or two scored quiet slots before a message is finalized. The first quiet slot is shown as a preview."),
-        console_bottom_control(Kind::label,Field::matrix_status,Command::none,Slot::matrix_status,""),
-        matrix_page(Kind::text,Field::matrix_radio_fsk,Command::none,Page::matrix_setup,0,"TX power",
-                    "Declared transmitter FSK power in the selected unit. The link estimate uses this power before the declared path loss."),
-        matrix_page(Kind::choice,Field::matrix_radio_fsk_unit,Command::none,Page::matrix_setup,0,"Power unit"),
-        matrix_page(Kind::text,Field::matrix_link_loss,Command::none,Page::matrix_setup,1,"Path loss (dB)"),
-        matrix_page(Kind::text,Field::matrix_link_noise,Command::none,Page::matrix_setup,1,"Noise (dBm/Hz)",
-                    "Input-referred noise density. The −174 dBm/Hz example is ideal thermal noise near 290 K. Include receiver and site noise in your declaration."),
-        matrix_page(Kind::text,Field::matrix_link_reserve,Command::none,Page::matrix_setup,1,"Extra margin (dB)",
-                    "Requested margin above the current provisional receiver requirement. A calculation is not a delivery guarantee."),
-        matrix_page(Kind::choice,Field::matrix_link_baseband,Command::none,Page::matrix_setup,2,"Baseband oscillator",
-                    "Sets the relative audio-clock error used by the receiver's clock trials."),
-        matrix_page(Kind::choice,Field::matrix_link_shift_oscillator,Command::none,Page::matrix_setup,2,"Shift oscillator",
-                    "Sets RF oscillator uncertainty. Same Baseband reference uses the baseband clock's ppm at the RF shift frequency."),
-        matrix_page(Kind::choice,Field::matrix_link_spread,Command::none,Page::matrix_setup,2,"Doppler / delay spread",
-                    "Use the shared Fast Modem channel declaration list. This declares propagation spread, not oscillator drift."),
-        matrix_page(Kind::text,Field::matrix_link_rf_shift,Command::none,Page::matrix_setup,3,"RF shift (Hz)",
-                    "Physical RF shift used to calculate oscillator error. Nominal shift below is a small audio-grid translation used by Matrix addressing."),
-        matrix_page(Kind::text,Field::matrix_link_drift,Command::none,Page::matrix_setup,3,"Drift bound (Hz/s)",
-                    "The receiver tests zero and the two signed drift endpoints. This declaration is separate from oscillator frequency offset and Doppler spread."),
-        matrix_page(Kind::action,Field::count,Command::matrix_apply_link,Page::matrix_setup,3,"Apply link settings",
-                    "Calculate airtime, energy per payload bit, and the provisional margin, then configure a supported waveform and receiver search."),
+        console_bottom_control(Kind::label,Field::matrix_console_status,Command::none,Slot::matrix_status,""),
+        [] {auto c=matrix_page(Kind::bitmap,Field::count,Command::none,Page::console,3,"CPU assignments",
+                    "Scored CPU assignments over ten seconds. The trace shows Data Pump's CPU utilization relative to its available CPU capacity.");
+            c.bitmap=Bitmap::matrix_cpu_activity;c.slot=Slot::matrix_cpu_activity;c.hide_label=true;
+            c.bitmap_caption=BitmapCaption::overlay_error;return c;}(),
+        [] {auto c=matrix_page(Kind::bitmap,Field::count,Command::none,Page::console,3,"GPU assignments",
+                    "Scored GPU assignments over ten seconds. The trace shows utilization of the monitored GPU, when available.");
+            c.bitmap=Bitmap::matrix_gpu_activity;c.slot=Slot::matrix_gpu_activity;c.hide_label=true;
+            c.bitmap_caption=BitmapCaption::overlay_error;return c;}(),
         [] {
-            auto control=readout(Field::matrix_link_plan,"Link estimate and selected settings",Page::matrix_setup,4);
+            auto control=readout(Field::matrix_link_plan,"Link estimate and selected settings",Page::matrix_setup,0);
             control.unslotted_height=140;
             control.scrollable=true;
             return control;
         }(),
-        matrix_page(Kind::choice, Field::matrix_source, Command::none, Page::matrix_setup, 7,
+        matrix_page(Kind::choice, Field::matrix_source, Command::none, Page::matrix_setup, 3,
                     "Operation", "Live uses the configured audio device. Simulation renders a continuous noisy receiver input."),
-        matrix_page(Kind::choice, Field::matrix_profile, Command::none, Page::matrix_setup, 7,
+        matrix_page(Kind::choice, Field::matrix_profile, Command::none, Page::matrix_setup, 3,
                     "Waveform profile", "The initial 6.25 Hz, 160 ms cell HF profile is an experimental profile."),
-        matrix_page(Kind::choice, Field::matrix_position_pool, Command::none, Page::matrix_setup, 7,
+        matrix_page(Kind::choice, Field::matrix_position_pool, Command::none, Page::matrix_setup, 3,
                     "Frequency position pool", "HF wide uses 352 positions. HF guarded uses 128 positions from 1475 through 2268.75 Hz before nominal shift. This is a frequency pool, not Helper acquisition."),
-        matrix_page(Kind::choice, Field::matrix_compute, Command::none, Page::matrix_setup, 8,
+        matrix_page(Kind::choice, Field::matrix_compute, Command::none, Page::matrix_setup, 4,
                     "Compute", "Default (fastest) assigns the complete supported search across qualified CPU and GPU routes."),
-        matrix_page(Kind::choice, Field::matrix_device, Command::none, Page::matrix_setup, 8,
+        matrix_page(Kind::choice, Field::matrix_device, Command::none, Page::matrix_setup, 4,
                     "Audio device", "Live operation uses the selected native audio route."),
         matrix_page(Kind::choice, Field::matrix_channel, Command::none, Page::matrix_simulation, 0,
                     "Channel profile", "Flat forces zero excess delay and Doppler width. Other profiles are diagnostics, not field qualification."),

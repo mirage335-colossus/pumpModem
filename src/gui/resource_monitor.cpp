@@ -205,6 +205,7 @@ void ResourceMonitor::start() {
                     const auto cpu = execution::process_cpu_seconds();
                     const auto elapsed = std::chrono::duration<double>(now-previous).count();
                     ResourceSample sample;
+                    sample.observed_at = now;
                     try {
                         const auto usage = execution::resource_usage();
                         sample.cpu_capacity = usage.cpu_capacity;

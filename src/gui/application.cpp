@@ -694,6 +694,17 @@ void Application::activate_record(const ui::Control& control,const std::string& 
     if(field(control.field).selected==id&&enabled(control.activate_record))activate(control.activate_record);
 }
 BitmapPresentation Application::bitmap(const ui::Control& control,unsigned width) const {
+    if(control.bitmap==ui::Bitmap::matrix_cpu_activity || control.bitmap==ui::Bitmap::matrix_gpu_activity) {
+        const auto history=impl_->resources.history();
+        const auto& processing=impl_->matrix_controller.processing();
+        const auto& counts=impl_->matrix_controller.recent_assignments();
+        const bool cpu=control.bitmap==ui::Bitmap::matrix_cpu_activity;
+        const auto plot=plots::PlotSnapshot::resource_activity(cpu?ResourceMetric::cpu:ResourceMetric::gpu,
+            history,processing.device_uuid,counts[cpu?0:1]);
+        BitmapPresentation view;view.source=plot;view.title=control.label;
+        view.revision=(history?history->revision:0)+impl_->matrix_controller.activity_revision();
+        return view;
+    }
     const auto metric=[&]() -> std::optional<ResourceMetric> {
         switch(control.bitmap) {
         case ui::Bitmap::cpu_utilization:return ResourceMetric::cpu;

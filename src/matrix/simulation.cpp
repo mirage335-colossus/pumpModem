@@ -12,12 +12,14 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <numbers>
 #include <optional>
 #include <random>
 #include <stdexcept>
+#include <string>
 
 namespace datapump::matrix {
 namespace {
@@ -143,13 +145,16 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         settings.channel != Channel::diffuse)
         throw std::invalid_argument("Unknown Matrix simulation channel");
     if (!std::isfinite(settings.block_en0_db) || settings.block_en0_db < -40 || settings.block_en0_db > 100 ||
-        !std::isfinite(settings.carrier_hz) || std::abs(settings.carrier_hz) > requested.carrier_radius_hz ||
+        !std::isfinite(settings.carrier_hz) ||
         !std::isfinite(settings.drift_hz_per_second) || !std::isfinite(settings.clock_ppm) ||
         std::abs(settings.clock_ppm) > 1000 || !std::isfinite(settings.arrival_seconds) ||
         settings.arrival_seconds < 0 || settings.arrival_seconds > 20 ||
         !std::isfinite(settings.delay_ms) || settings.delay_ms < 0 || settings.delay_ms > 500 ||
         !std::isfinite(settings.spread_hz) || settings.spread_hz < 0 || settings.spread_hz > 100)
         throw std::invalid_argument("Invalid Matrix simulation channel settings");
+    if (std::abs(settings.carrier_hz) > requested.carrier_radius_hz)
+        throw std::invalid_argument("Carrier offset outside receiver search ("+std::to_string(settings.carrier_hz)+
+            " Hz vs ±"+std::to_string(requested.carrier_radius_hz)+" Hz)");
     if (!std::isfinite(settings.cover_power_ratio) || settings.cover_power_ratio < 0 || settings.cover_power_ratio > 16)
         throw std::invalid_argument("Matrix cover power ratio must be finite and between 0 and 16");
     if (settings.channel == Channel::flat && (settings.delay_ms != 0 || settings.spread_hz != 0))
@@ -217,6 +222,9 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     const double arrival = settings.arrival_seconds * sample_rate;
     double phase = 0;
     double previous_frequency = 0;
+    using Clock = std::chrono::steady_clock;
+    constexpr auto progress_interval = std::chrono::milliseconds(250);
+    auto next_progress = Clock::now() + progress_interval;
     for (std::size_t offset = 0; offset < output_count; offset += input_chunk) {
         if (stop.stop_requested()) break;
         const auto count = std::min(input_chunk, output_count - offset);
@@ -249,7 +257,11 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             chunk[i] = {static_cast<float>(value.real()), static_cast<float>(value.imag())};
         }
         auto receipts = receiver.push(chunk, stop);
-        if (!receipts.empty()) update({std::move(receipts), receiver.processing()});
+        const auto now = Clock::now();
+        if (!receipts.empty() || now >= next_progress) {
+            update({std::move(receipts), receiver.processing()});
+            next_progress = now + progress_interval;
+        }
     }
     if (stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");
     auto result = receiver.processing();

@@ -2,6 +2,8 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <initializer_list>
+#include <utility>
 
 namespace datapump::gui::ui {
 inline constexpr int default_width = 1244, default_height = 976;
@@ -46,7 +48,10 @@ enum class Slot {
     matrix_signals, matrix_message_editor, matrix_signal_detail, matrix_message_bits, matrix_history_scroll,
     matrix_delete_signal, matrix_clear_received, matrix_use_text_draft, matrix_use_bits_draft, matrix_scope_view,
     matrix_view, matrix_track, matrix_phase_reference, matrix_follow, matrix_previous, matrix_next,
-    matrix_playback, matrix_play, matrix_pause, matrix_replay, matrix_quiet_slots, matrix_status, count
+    matrix_playback, matrix_play, matrix_pause, matrix_replay, matrix_quiet_slots, matrix_status,
+    matrix_link_power, matrix_link_power_unit, matrix_link_loss, matrix_link_noise, matrix_link_margin,
+    matrix_link_baseband, matrix_link_shift_oscillator, matrix_link_spread, matrix_link_rf_shift, matrix_link_apply,
+    matrix_operation, matrix_start, matrix_transmit, matrix_cancel, matrix_cpu_activity, matrix_gpu_activity, count
 };
 inline constexpr bool persistent_slot(Slot slot) {
     switch (slot) {
@@ -100,16 +105,22 @@ struct DesktopLayout {
         const int matrix_waterfall_width=matrix_columns*7/10;
         const int matrix_detail_x=matrix_inset+matrix_waterfall_width+matrix_gap;
         const int matrix_detail_width=matrix_columns-matrix_waterfall_width;
-        constexpr int matrix_draft_action_y=fast_page_top+unslotted_top+unslotted_height+6;
+        constexpr int matrix_link_first_y=fast_page_top+unslotted_top;
+        constexpr int matrix_link_control_height=28,matrix_link_row_spacing=matrix_link_control_height+label_height+2;
+        constexpr int matrix_link_second_y=matrix_link_first_y+matrix_link_row_spacing;
+        constexpr int matrix_operation_y=matrix_link_second_y+matrix_link_row_spacing;
+        constexpr int matrix_draft_action_y=matrix_operation_y+32;
         constexpr int matrix_message_y=matrix_draft_action_y+compact_action_height+2;
-        constexpr int matrix_message_height=54;
-        constexpr int matrix_browser_header_y=matrix_message_y+matrix_message_height+6;
-        constexpr int matrix_signals_y=matrix_browser_header_y+23;
-        const int matrix_signals_height=std::clamp(68+(height-fast_min_height)/10,68,82);
+        const bool matrix_compact=height<820;
+        const int matrix_message_height=matrix_compact?36:54;
+        const int matrix_browser_header_y=matrix_message_y+matrix_message_height+6;
+        const int matrix_signals_y=matrix_browser_header_y+23;
+        const int matrix_signals_height=matrix_compact?44:std::clamp(68+(height-fast_min_height)/10,68,82);
         const int matrix_browser_action_width=std::min(112,matrix_waterfall_width/4);
         const int matrix_clear_received_x=matrix_inset+matrix_waterfall_width-matrix_browser_action_width;
         const int matrix_delete_signal_x=matrix_clear_received_x-matrix_browser_action_width-std::min(6,matrix_waterfall_width/8);
-        constexpr int matrix_scope_frame_h=84,matrix_scope_selector_height=22,matrix_scope_selector_width=124;
+        const int matrix_scope_frame_h=matrix_compact?55:84;
+        constexpr int matrix_scope_selector_height=22,matrix_scope_selector_width=124;
         const int matrix_scope_y=matrix_signals_y+matrix_signals_height+6;
         const int matrix_waterfall_y=matrix_scope_y+matrix_scope_frame_h+matrix_label_gap;
         constexpr int matrix_control_height=26,matrix_control_gap=8;
@@ -120,7 +131,7 @@ struct DesktopLayout {
         const int matrix_scope_view_y=matrix_waterfall_y;
         const int matrix_decision_y=matrix_scope_view_y+matrix_scope_selector_height+label_height+4;
         constexpr int matrix_phase_gap=24,matrix_results_gap=18;
-        constexpr int matrix_min_phase=42,matrix_min_results=22;
+        const int matrix_min_phase=matrix_compact?36:42,matrix_min_results=matrix_compact?14:22;
         const int matrix_sidebar_height=std::max(0,matrix_plot_bottom-matrix_decision_y-matrix_phase_gap-matrix_results_gap);
         const int matrix_decision_height=std::min({108,matrix_sidebar_height/3,
             std::max(0,matrix_sidebar_height-matrix_min_phase-matrix_min_results)});
@@ -128,6 +139,28 @@ struct DesktopLayout {
             std::max(0,matrix_sidebar_height-matrix_decision_height-matrix_min_results)});
         const int matrix_phase_y=matrix_decision_y+matrix_decision_height+matrix_phase_gap;
         const int matrix_results_y=matrix_phase_y+matrix_phase_height+matrix_results_gap;
+        constexpr int matrix_link_gap=6;
+        const auto place_row=[&](int y, std::initializer_list<std::pair<Slot,int>> controls) {
+            int requested_total=0;
+            for(const auto& entry:controls)requested_total+=entry.second;
+            const int available=std::clamp(matrix_width-matrix_link_gap*(static_cast<int>(controls.size())-1),
+                0,requested_total);
+            int x=matrix_inset;
+            for(const auto& [slot,requested_width]:controls) {
+                const int control_width=requested_width*available/requested_total;
+                out[slot]={x,y,control_width,matrix_link_control_height};
+                x+=control_width+matrix_link_gap;
+            }
+        };
+        place_row(matrix_link_first_y,{{Slot::matrix_link_power,176},{Slot::matrix_link_power_unit,104},
+            {Slot::matrix_link_loss,192},{Slot::matrix_link_noise,220},{Slot::matrix_link_margin,196}});
+        place_row(matrix_link_second_y,{{Slot::matrix_link_baseband,214},{Slot::matrix_link_shift_oscillator,214},
+            {Slot::matrix_link_spread,246},{Slot::matrix_link_rf_shift,176},{Slot::matrix_link_apply,172}});
+        const int matrix_operation_width=std::clamp(matrix_width/4,150,250);
+        out[Slot::matrix_operation]={matrix_inset,matrix_operation_y,matrix_operation_width,28};
+        out[Slot::matrix_start]={matrix_inset+matrix_operation_width+8,matrix_operation_y,128,28};
+        out[Slot::matrix_transmit]={matrix_inset+matrix_operation_width+144,matrix_operation_y,176,28};
+        out[Slot::matrix_cancel]={matrix_inset+matrix_operation_width+328,matrix_operation_y,90,28};
         out[Slot::matrix_scope]={matrix_inset,matrix_scope_y,matrix_width,matrix_scope_frame_h};
         const int matrix_scope_view_width=std::min(matrix_scope_selector_width,matrix_detail_width);
         out[Slot::matrix_scope_view]={matrix_detail_x+matrix_detail_width-matrix_scope_view_width,matrix_scope_view_y,
@@ -178,6 +211,14 @@ struct DesktopLayout {
         }
         out[Slot::matrix_status]={matrix_control_x,matrix_playback_y,std::max(0,width-matrix_inset-matrix_control_x),
             matrix_control_height};
+        constexpr int matrix_activity_width=72,matrix_activity_gap=6;
+        const int matrix_activity_total=2*matrix_activity_width+matrix_activity_gap;
+        const int matrix_status_width=std::max(0,width-matrix_inset-matrix_control_x-matrix_activity_total-matrix_control_gap);
+        out[Slot::matrix_status].w=matrix_status_width;
+        const int matrix_activity_x=matrix_control_x+matrix_status_width+matrix_control_gap;
+        out[Slot::matrix_cpu_activity]={matrix_activity_x,matrix_playback_y,matrix_activity_width,matrix_control_height};
+        out[Slot::matrix_gpu_activity]={matrix_activity_x+matrix_activity_width+matrix_activity_gap,matrix_playback_y,
+            matrix_activity_width,matrix_control_height};
         constexpr int matrix_tx_preview_y=fast_page_top+unslotted_top+9*unslotted_row_spacing;
         out[Slot::matrix_tx_preview]={matrix_inset,matrix_tx_preview_y,matrix_width,
             std::max(0,height-margin-matrix_tx_preview_y)};

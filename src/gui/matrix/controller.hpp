@@ -6,6 +6,7 @@
 #include "datapump/audio.hpp"
 #include "datapump/crypto.hpp"
 
+#include <array>
 #include <functional>
 #include <memory>
 
@@ -41,6 +42,8 @@ public:
     std::string bitmap_caption(ui::Bitmap, unsigned width = 640) const;
     std::string bitmap_title(ui::Bitmap) const;
     const datapump::matrix::Processing& processing() const;
+    const std::array<std::uint64_t, 2>& recent_assignments() const;
+    std::uint64_t activity_revision() const;
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

@@ -653,6 +653,38 @@ void expanded_bitmaps() {
               "Expanded error caption escaped the viewport or reserved an ordinary desktop label");
     }
 }
+void matrix_console_geometry() {
+    for(const auto size:{Rect{0,0,min_width,min_height},Rect{0,0,default_width,default_height},
+                         Rect{0,0,1920,1080}}) {
+        const DesktopLayout layout(size.w,size.h);
+        const auto power=layout[Slot::matrix_link_power],unit=layout[Slot::matrix_link_power_unit];
+        const auto loss=layout[Slot::matrix_link_loss],noise=layout[Slot::matrix_link_noise];
+        const auto margin_control=layout[Slot::matrix_link_margin];
+        const auto baseband=layout[Slot::matrix_link_baseband],shift=layout[Slot::matrix_link_shift_oscillator];
+        const auto spread=layout[Slot::matrix_link_spread],rf_shift=layout[Slot::matrix_link_rf_shift];
+        const auto apply=layout[Slot::matrix_link_apply],operation=layout[Slot::matrix_operation];
+        const auto start=layout[Slot::matrix_start],transmit=layout[Slot::matrix_transmit];
+        const auto cancel=layout[Slot::matrix_cancel],message=layout[Slot::matrix_message_editor];
+        const auto signal_list=layout[Slot::matrix_signals],scope=layout[Slot::matrix_scope];
+        const auto waterfall=layout[Slot::matrix_waterfall],status=layout[Slot::matrix_status];
+        const auto cpu=layout[Slot::matrix_cpu_activity],gpu=layout[Slot::matrix_gpu_activity];
+        check(power.y==unit.y&&unit.y==loss.y&&loss.y==noise.y&&noise.y==margin_control.y&&
+              power.x+power.w<unit.x&&unit.x+unit.w<loss.x&&loss.x+loss.w<noise.x&&
+              noise.x+noise.w<margin_control.x,
+              "Matrix link assumptions must share the first compact Console row");
+        check(baseband.y==shift.y&&shift.y==spread.y&&spread.y==rf_shift.y&&rf_shift.y==apply.y&&
+              power.y+power.h<=baseband.y-label_height&&baseband.y+baseband.h<=operation.y-label_height&&
+              baseband.x+baseband.w<shift.x&&shift.x+shift.w<spread.x&&
+              spread.x+spread.w<rf_shift.x&&rf_shift.x+rf_shift.w<apply.x,
+              "Matrix oscillator, spread and Apply controls must share the second row above operations");
+        check(operation.y==start.y&&start.y==transmit.y&&transmit.y==cancel.y&&
+              operation.y<message.y&&message.y<signal_list.y&&signal_list.y<scope.y&&scope.y<waterfall.y,
+              "Matrix operations, editor, received history and plots must remain in order");
+        check(waterfall.h>=200&&status.w>=400&&status.y==cpu.y&&cpu.y==gpu.y&&
+              status.x+status.w<cpu.x&&cpu.x+cpu.w<gpu.x&&gpu.x+gpu.w==size.w-24,
+              "Matrix waterfall and bottom diagnostics must remain visible at supported sizes");
+    }
+}
 }
 int main() {
     try {
@@ -666,6 +698,7 @@ int main() {
         relative_controls();
         declaration_identity();
         expanded_bitmaps();
+        matrix_console_geometry();
         std::cout << "shared desktop layout passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

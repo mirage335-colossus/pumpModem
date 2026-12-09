@@ -19,7 +19,8 @@ The waterfall uses dim blue for lower levels and white for the top of the
 active plane's scale. Thin amber brackets sit outside the detected tone's
 frequency bin so its intensity remains visible.
 
-The Console puts the transmit editors above the received-message browser,
+Link declarations and **Apply link settings** are at the top of Console.
+The transmit editors sit above the received-message browser,
 followed by the I/Q scope and detector waterfall. The waterfall sits beside
 the selected receiver decision and per-tone phase plot. Select a received message
 to inspect its exact bits and seek to the latest observed DATA tone in the message.
@@ -55,8 +56,13 @@ scrollbar drag keeps the selected time in view while capture and scoring continu
 At normal scale the scope spans one configured word plus 20%. Captured I/Q
 fills that window as samples arrive and uses bounded min/max summaries for
 longer profiles. The compact **Scope view** selector is at the top of the right
-sidebar, beside the plots. Visualization controls sit below the plots, with
-replay controls and live status along the bottom. **Auto** uses decoded tones when a measured tone is
+sidebar, beside the plots. Visualization controls sit below the plots. The
+bottom row shows replay controls, live status, estimated link margin and
+CPU/GPU activity. The embedded counts report Matrix scoring assignments over
+the last ten seconds. The traces show Data Pump's process CPU utilization
+relative to available CPU capacity and the monitored GPU's device-wide
+utilization. Unavailable telemetry is shown as **N/A**.
+**Auto** uses decoded tones when a measured tone is
 in the displayed time window and shows captured I/Q while waiting for tones.
 During transmission, the scope shows decoded tones
 from the generated signal for the submitted draft. The TX waterfall shows
@@ -103,9 +109,9 @@ projections to measure phase consistency.
 The caption shows the latest tone within the selected scope window when
 the brackets are too narrow for text.
 
-Use **Matrix Setup** to declare the link and apply calculated waveform and
-receive settings. The same page contains manual geometry, the audio device,
-waveform key, calendar and compute policy. GPU is enabled by default. Automatic scoring
+Use **Console** to declare the link and apply calculated waveform and receive
+settings. **Matrix Setup** contains the detailed estimate, manual geometry,
+audio device, waveform key, calendar and compute policy. GPU is enabled by default. Automatic scoring
 starts on CPU and uses the existing measured scheduler unless CPU only or
 GPU only is selected. Turning GPU off forces CPU-only scoring.
 Matrix Processing identifies the executed route and any fallback. Headless and
@@ -123,10 +129,13 @@ is an ideal thermal reference near 290 K. Enter a higher noise density for
 receiver noise figure and site noise as appropriate. Spread, baseband oscillator
 and shift oscillator use the same declarations as Fast. RF shift is the
 physical translation frequency used to calculate oscillator error. The smaller
-nominal audio shift still addresses and places the keyed Matrix tones. Set a
-separate absolute carrier drift bound when one is known. The planner uses the
-oscillator presets' relative static ppm figures. It leaves their illustrative
-phase diffusion outside the energy model.
+nominal audio shift still addresses and places the keyed Matrix tones. The
+oscillator presets supply relative static ppm figures, and the spread preset
+supplies Doppler width and path delay. Constant radial motion shifts the
+carrier. A deterministic rate of change requires separate information about
+motion or the oscillator, so routine link setup uses no linear drift trial.
+Matrix Simulation retains independent actual drift and receiver drift trials
+for stress tests. [ITU-R HF channel model](https://www.itu.int/dms_pubrec/itu-r/rec/f/R-REC-F.1487-0-200005-I%21%21PDF-E.pdf#page=4)
 
 The plan computes received dBm by subtracting loss from transmitted dBm. It
 subtracts the noise density from received dBm to obtain C/N₀ in dB-Hz. Word
@@ -141,24 +150,30 @@ so the target changes by `5 log10(cells/64)`. A bandwidth allowance models
 increased noise in the occupied Doppler width and a timing allowance accounts
 for the fraction of a 160 ms tone overlapping the declared excess delay. A
 rectangular-cell projection estimate accounts for residual drift between the
-available signed trials.
+available signed trials when a separate drift bound is supplied through the
+native planning API.
 The displayed margin is available energy minus this provisional target. It
 is a planning estimate for the configured HF waveform. Receiver admission,
 channel fades and search trials still need statistical qualification.
 
 The planner chooses the shortest usable one-cell profile from 1 through 64
 copies in powers of two, preserving the declared position pool. It sets
-carrier search from oscillator error and residual drift, clock and drift
-trials at zero and their signed endpoints, and the spread energy aperture
-from the declared Doppler width. With three drift trials, the largest
+carrier search from oscillator error, clock trials at zero and their signed
+endpoints, and the spread energy aperture from the declared Doppler width.
+For native planning with three drift trials, the largest
 centered residual is a quarter of the drift bound times the word duration.
 The automatic model admits durations with a residual of at most half the
 tone spacing. A link that
 exceeds the available energy or receiver search limits is reported as outside
 the plan. **Apply link settings** commits a fitting draft to transmit and live
 receive and populates the simulation's block E/N₀, spread and search setup.
-Simulation's actual arrival, frequency, drift and clock offsets remain
-independent inputs. Adjusting the declarations leaves the applied settings
+Applying a plan sets default simulated carrier and clock offsets within the
+declared oscillator bounds and preserves explicitly edited test impairments.
+An injected carrier outside the receiver search is reported with both its
+offset and the search radius. Once scoring finishes, Console reports the
+number of intended words recovered and whether the expected quiet slot
+closed the message. Paced replay continues independently.
+Adjusting the declarations leaves the applied settings
 in use until the new draft is applied. A manual geometry change resumes
 manual settings. Set matching waveform geometry at both peers. The declared
 power sets the drive when radio calibration is enabled. The radio or its

@@ -1,4 +1,5 @@
 #include "../src/gui/application.hpp"
+#include "../src/gui/matrix/activity_window.hpp"
 #include "../src/gui/matrix/controller.hpp"
 #include "../src/gui/matrix/message_history.hpp"
 #include "../src/gui/matrix/tone_scope.hpp"
@@ -1097,7 +1098,9 @@ void console_detector_layout(Application& app) {
     const auto& scope_view=matrix_console_field(ui::Field::matrix_scope_view);
     const auto& waterfall_view=matrix_console_field(ui::Field::matrix_view);
     const auto& replay_speed=matrix_console_field(ui::Field::matrix_playback);
-    const auto& status=matrix_console_field(ui::Field::matrix_status);
+    const auto& status=matrix_console_field(ui::Field::matrix_console_status);
+    const auto& cpu_activity=matrix_bitmap(ui::Bitmap::matrix_cpu_activity);
+    const auto& gpu_activity=matrix_bitmap(ui::Bitmap::matrix_gpu_activity);
     const auto& results=matrix_console_field(ui::Field::matrix_results);
     const auto& browser=matrix_console_field(ui::Field::matrix_signals);
     const auto& remove=matrix_console_command(ui::Command::matrix_delete_signal);
@@ -1125,6 +1128,12 @@ void console_detector_layout(Application& app) {
         const auto visualization = app.control_layout(waterfall_view,width,height,controls);
         const auto playback = app.control_layout(replay_speed,width,height,controls);
         const auto status_frame = app.control_layout(status,width,height,controls).frame;
+        for(const auto* activity:{&cpu_activity,&gpu_activity}) {
+            const auto layout=app.control_layout(*activity,width,height,controls);
+            check(layout.widget==layout.frame&&layout.widget.h==status_frame.h&&
+                  layout.widget.y==status_frame.y&&layout.widget.x>status_frame.x+status_frame.w&&
+                  !layout.has_label,"Matrix utilization plot lost its inline pixel area");
+        }
 
         check(scope_frame.w >= width - 2 * ui::margin - 32,
               "Matrix Console scope is not full width");
@@ -1201,7 +1210,7 @@ void simulation_through_application() {
     check(operation_view.visible && operation_view.state.selected == "simulation",
           "Matrix operation is not available on Console");
     check(app.control(matrix_console_field(F::matrix_results)).visible &&
-          app.control(matrix_console_field(F::matrix_status)).visible,
+          app.control(matrix_console_field(F::matrix_console_status)).visible,
           "Matrix receiver results and status are not visible on Console");
     check(app.control(matrix_console_command(C::matrix_play)).visible &&
           app.control(matrix_console_command(C::matrix_pause)).visible &&
@@ -1488,13 +1497,13 @@ void simulation_through_application() {
     app.close();
 }
 
-void matrix_link_setup_applies_only_supported_plans() {
+void matrix_console_applies_only_supported_plans() {
     using F = ui::Field;
     using C = ui::Command;
     Application app({.simulation_only = true});
     app.select(F::fast_mode, "matrix");
     app.start();
-    app.select_page(ui::Page::matrix_setup);
+    app.select_page(ui::Page::console);
 
     const auto has_option = [&](F field, const char* id) {
         const auto& options = app.field(field).options;
@@ -1505,12 +1514,20 @@ void matrix_link_setup_applies_only_supported_plans() {
           has_option(F::matrix_link_spread, "ft8-disturbed"),
           "Matrix link setup does not expose the shared Fast oscillator and spread presets");
 
-    const auto& apply_control = matrix_page_action(C::matrix_apply_link, ui::Page::matrix_setup);
+    const auto& apply_control = matrix_console_command(C::matrix_apply_link);
+    const auto& power_control = matrix_console_field(F::matrix_radio_fsk);
     const auto& estimate_control = matrix_page_control(F::matrix_link_plan, ui::Page::matrix_setup);
-    check(app.control(apply_control).visible && app.control(estimate_control).visible &&
+    check(app.control(apply_control).visible && app.control(power_control).visible &&
+          app.field(F::matrix_console_status).text.find("Draft +")!=std::string::npos &&
           app.field(F::matrix_link_plan).text.starts_with("Calculated link settings · Apply to use") &&
           app.enabled(C::matrix_apply_link),
-          "Matrix Setup did not present an initial calculated plan and enabled Apply action");
+          "Matrix Console did not present the link settings, estimated margin and Apply action");
+    app.select_page(ui::Page::matrix_setup);
+    app.activate(apply_control);
+    check(app.control(estimate_control).visible &&
+          app.field(F::matrix_link_plan).text.starts_with("Calculated link settings · Apply to use"),
+          "Matrix Setup lost its detailed estimate or accepted the Console Apply action");
+    app.select_page(ui::Page::console);
 
     const auto before_copies = app.field(F::matrix_copies).selected;
     const auto before_hold = app.field(F::matrix_hold).selected;
@@ -1523,11 +1540,10 @@ void matrix_link_setup_applies_only_supported_plans() {
     app.edit(F::matrix_link_loss, "154");
     app.edit(F::matrix_link_noise, "-174");
     app.edit(F::matrix_link_reserve, "3");
-    app.select(F::matrix_link_baseband, "crystal");
+    app.select(F::matrix_link_baseband, "off");
     app.select(F::matrix_link_shift_oscillator, "ic-7100");
     app.select(F::matrix_link_spread, "hf-best");
     app.edit(F::matrix_link_rf_shift, "0");
-    app.edit(F::matrix_link_drift, "0.01");
     check(app.enabled(C::matrix_apply_link) && app.field(F::matrix_copies).selected == before_copies &&
           app.field(F::matrix_hold).selected == before_hold && app.field(F::matrix_en0).text == before_en0 &&
           app.field(F::matrix_carrier_radius).text == before_radius &&
@@ -1542,8 +1558,10 @@ void matrix_link_setup_applies_only_supported_plans() {
           app.field(F::matrix_hold).selected == "1" &&
           app.field(F::matrix_carrier_radius).text != before_radius &&
           applied_plan.find("Search ±") != std::string::npos &&
-          applied_plan.find("±0.01 Hz/s") != std::string::npos &&
-          app.field(F::matrix_drift_trial).text == "0.010000" &&
+          std::stod(app.field(F::matrix_drift_trial).text)==0 &&
+          std::stod(app.field(F::matrix_carrier).text)==0 && std::stod(app.field(F::matrix_clock).text)==0 &&
+          app.field(F::matrix_console_status).text.find(" dB est")!=std::string::npos &&
+          app.field(F::matrix_console_status).text.find("Draft +")==std::string::npos &&
           std::stod(app.field(F::matrix_en0).text) > 0 && app.field(F::matrix_en0).text != before_en0 &&
           (app.field(F::matrix_spread).text != before_simulation_spread ||
            app.field(F::matrix_delay).text != before_simulation_delay) &&
@@ -1572,6 +1590,76 @@ void matrix_link_setup_applies_only_supported_plans() {
           "A manual Matrix waveform edit left link settings marked as applied");
     app.close();
 }
+
+void matrix_scoring_assignments_expire_by_wall_time() {
+    using namespace std::chrono_literals;
+    using matrix_ui::ActivityWindow;
+    ActivityWindow activity;
+    const auto start=ActivityWindow::Clock::time_point{}+1s;
+    activity.update({3,2},start);
+    activity.update({5,2},start+50ms);
+    check(activity.recent()==ActivityWindow::Counts{5,2},"Matrix recounted cumulative assignments");
+    activity.begin_session();
+    activity.update({1,1},start+3s);
+    check(activity.recent()==ActivityWindow::Counts{6,3},"Matrix lost recent assignments on a session change");
+    const auto revision=activity.revision();
+    activity.update({1,1},start+10s);
+    check(activity.recent()==ActivityWindow::Counts{1,1}&&activity.revision()>revision,
+          "Matrix did not age old CPU and GPU assignments out of the footer");
+    activity.update({1,1},start+13s);
+    check(activity.recent()==ActivityWindow::Counts{},"Matrix counted assignments outside the last ten seconds");
+}
+
+void matrix_applied_link_simulation_reports_scored_outcome() {
+    using F=ui::Field;
+    using C=ui::Command;
+    using namespace std::chrono_literals;
+    Application app({.simulation_only=true});
+    app.select(F::fast_mode,"matrix");
+    app.start();
+    app.select_page(ui::Page::console);
+    app.select(F::matrix_compute,"cpu");
+    app.activate(matrix_console_command(C::matrix_apply_link));
+    check(app.field(F::matrix_link_plan).text.starts_with("Link settings applied"),
+          "Matrix did not apply the default link before the simulation fixture");
+
+    const auto finish_computation=[&] {
+        const auto deadline=std::chrono::steady_clock::now()+15s;
+        while(app.field(F::matrix_status).text=="Matrix simulation running"&&
+              std::chrono::steady_clock::now()<deadline) {
+            app.tick();
+            std::this_thread::sleep_for(10ms);
+        }
+    };
+    app.activate(matrix_console_command(C::matrix_start));
+    finish_computation();
+    check(app.field(F::matrix_status).text=="Simulation replay playing"&&
+          app.field(F::matrix_console_status).text.starts_with("Sim 2/2 words · closed"),
+          "Matrix hid or missed the declared-link decode and its physical closure during paced replay");
+    app.select_page(ui::Page::matrix_simulation);
+    app.activate(matrix_page_action(C::matrix_preview,ui::Page::matrix_simulation));
+    check(!app.field(F::matrix_console_status).text.starts_with("Sim 2/2 words · closed"),
+          "Matrix hid the transmit preview behind a previous simulation outcome");
+    const auto preview_deadline=std::chrono::steady_clock::now()+5s;
+    while(app.field(F::matrix_status).text.starts_with("Generating expected emitted TX")&&
+          std::chrono::steady_clock::now()<preview_deadline) {
+        app.tick();
+        std::this_thread::sleep_for(10ms);
+    }
+    check(app.field(F::matrix_status).text.starts_with("Expected TX preview generated"),
+          "Matrix transmit preview did not finish before the offset fixture");
+    app.edit(F::matrix_carrier,"9");
+    app.select_page(ui::Page::console);
+    app.edit(F::matrix_link_loss,"153.5");
+    app.activate(matrix_console_command(C::matrix_apply_link));
+    check(app.field(F::matrix_carrier).text=="9","Matrix Apply overwrote the explicit stress-test offset");
+    app.activate(matrix_console_command(C::matrix_start));
+    finish_computation();
+    const auto& rejected=app.field(F::matrix_console_status).text;
+    if(!rejected.starts_with("Simulation failed: Carrier offset outside receiver search"))
+        throw std::runtime_error("Matrix did not diagnose the out-of-search offset: "+rejected);
+    app.close();
+}
 }
 
 int main() {
@@ -1588,7 +1676,9 @@ int main() {
         tone_scope_displays_the_measured_fixed_if();
         automatic_scope_tracks_visible_tones();
         live_is_the_default();
-        matrix_link_setup_applies_only_supported_plans();
+        matrix_console_applies_only_supported_plans();
+        matrix_scoring_assignments_expire_by_wall_time();
+        matrix_applied_link_simulation_reports_scored_outcome();
         simulation_through_application();
         std::cout << "Matrix GUI Application checks passed\n";
     } catch (const std::exception& error) {

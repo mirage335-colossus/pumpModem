@@ -1,6 +1,7 @@
 #pragma once
 #include "datapump/execution_resources.hpp"
 #include <array>
+#include <chrono>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -28,6 +29,7 @@ struct ResourceSample {
     std::vector<GpuUsage> gpus;
     std::optional<unsigned> cpu_affinity_threads;
     std::optional<double> cpu_cgroup_quota;
+    std::chrono::steady_clock::time_point observed_at{};
 };
 
 struct ResourceHistory {

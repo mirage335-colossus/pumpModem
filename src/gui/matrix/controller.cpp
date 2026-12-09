@@ -1,5 +1,6 @@
 #include "controller.hpp"
 
+#include "activity_window.hpp"
 #include "message_history.hpp"
 #include "screen.hpp"
 #include "waterfall.hpp"
@@ -37,7 +38,7 @@ void choice(FieldState& state,std::string selected,std::initializer_list<std::pa
     for(const auto& [id,label]:options)state.options.push_back({id,label,true});
 }
 bool link_declaration(Field field) {
-    return field>=Field::matrix_link_loss&&field<=Field::matrix_link_drift;
+    return field>=Field::matrix_link_loss&&field<=Field::matrix_link_rf_shift;
 }
 bool manual_link_geometry(Field field) {
     return field==Field::matrix_copies||field==Field::matrix_hold||field==Field::matrix_hopping||
@@ -167,7 +168,7 @@ struct Controller::Impl {
         fields[index(Field::matrix_words)].text="173, 487";
         fields[index(Field::matrix_arrival)].text="0.37";
         fields[index(Field::matrix_carrier)].text="0.7";
-        fields[index(Field::matrix_drift)].text="0.0002";
+        fields[index(Field::matrix_drift)].text="0";
         fields[index(Field::matrix_spread)].text="0.5";
         fields[index(Field::matrix_en0)].text="32";
         fields[index(Field::matrix_delay)].text="1";
@@ -188,7 +189,6 @@ struct Controller::Impl {
         fields[index(Field::matrix_link_noise)].text="-174";
         fields[index(Field::matrix_link_reserve)].text="3";
         fields[index(Field::matrix_link_rf_shift)].text="0";
-        fields[index(Field::matrix_link_drift)].text="0";
         auto& baseband=fields[index(Field::matrix_link_baseband)];
         auto& shift=fields[index(Field::matrix_link_shift_oscillator)];
         auto& spread=fields[index(Field::matrix_link_spread)];
@@ -236,9 +236,11 @@ struct Controller::Impl {
     std::function<std::optional<datapump::Crypto>()> selected_key;
     bool simulation_only=false;
     std::array<FieldState,field_count> fields{};
+    ActivityWindow assignment_activity;
     std::optional<datapump::matrix::LinkPlan> draft_link, applied_link;
     std::optional<double> applied_fsk_watts;
     bool link_draft_changed=true;
+    bool manual_simulation_carrier=false, manual_simulation_clock=false;
     std::vector<audio::Device> devices;
     mutable datapump::execution::Mutex mutex;
     datapump::execution::Task worker;
@@ -274,6 +276,10 @@ struct Controller::Impl {
     std::shared_ptr<const datapump::matrix::TransmitPreview> pending_preview;
     std::shared_ptr<const datapump::matrix::Receipt> computed_search_observation;
     std::vector<std::shared_ptr<const datapump::matrix::Receipt>> computed_receipts;
+    std::vector<std::uint16_t> simulation_words;
+    std::uint64_t simulation_ordinal=0;
+    unsigned simulation_quiet_slots=0;
+    std::string simulation_outcome;
     struct ResultEvent {
         std::weak_ptr<const datapump::matrix::Receipt> receipt;
         std::string text;
@@ -588,7 +594,6 @@ struct Controller::Impl {
             .noise_dbm_hz=number(Field::matrix_link_noise,"Receiver noise density"),
             .reserve_db=number(Field::matrix_link_reserve,"Extra margin"),
             .shift_hz=number(Field::matrix_link_rf_shift,"RF shift"),
-            .drift_hz_per_second=number(Field::matrix_link_drift,"Carrier drift"),
             .baseband_oscillator=fields[index(Field::matrix_link_baseband)].selected,
             .shift_oscillator=fields[index(Field::matrix_link_shift_oscillator)].selected,
             .spread=fields[index(Field::matrix_link_spread)].selected};
@@ -616,11 +621,11 @@ struct Controller::Impl {
                     <<"Block E/N₀ "<<plan.block_en0_db<<" dB · provisional target "<<plan.required_en0_db
                     <<" dB · estimated margin "<<plan.margin_db<<" dB · requested "<<input.reserve_db<<" dB\n"
                     <<"Search ±"<<plan.search.carrier_radius_hz<<" Hz · ±"<<plan.search.clock_trial_ppm
-                    <<" ppm · ±"<<plan.search.drift_trial_hz_per_second<<" Hz/s · ±"<<plan.search.spread_bins
+                    <<" ppm clock · ±"<<plan.search.spread_bins
                     <<" spread bins\n";
                 if(plan.block_en0_db>100)display<<"Simulated block E/N₀ caps at 100 dB.\n";
             }
-            display<<"Planning estimate · oscillator and drift trials are discrete\n";
+            display<<"Planning estimate · clock trials are discrete\n";
             if(fields[index(Field::matrix_radio_mode)].selected!="calibrated")
                 display<<"TX power is a link declaration. Audio drive uses the current radio settings.";
         } catch(const std::exception& error) {display<<error.what();}
@@ -639,6 +644,12 @@ struct Controller::Impl {
         fields[index(Field::matrix_drift_trial)].text=std::to_string(plan.search.drift_trial_hz_per_second);
         fields[index(Field::matrix_energy_aperture)].text=std::to_string(plan.search.spread_bins);
         fields[index(Field::matrix_en0)].text=std::to_string(std::min(plan.block_en0_db,100.));
+        // Use starting offsets within the declaration until the operator
+        // supplies their own impairments on Matrix Simulation.
+        if(!manual_simulation_carrier)
+            fields[index(Field::matrix_carrier)].text=std::to_string(std::min(.7,plan.carrier_error_hz*.5));
+        if(!manual_simulation_clock)
+            fields[index(Field::matrix_clock)].text=std::to_string(std::min(30.,plan.search.clock_trial_ppm*.3));
         const bool flat=plan.delay_ms==0&&plan.doppler_hz==0;
         fields[index(Field::matrix_channel)].selected=flat?"flat":"diffuse";
         fields[index(Field::matrix_delay)].text=std::to_string(plan.delay_ms);
@@ -650,6 +661,7 @@ struct Controller::Impl {
         applied_link=plan;
         applied_fsk_watts=declared_fsk_watts();
         link_draft_changed=false;
+        simulation_outcome.clear();
         update_helper_fields();
         refresh_link_plan();
     }
@@ -665,6 +677,59 @@ struct Controller::Impl {
         } else if(field==Field::matrix_radio_mode||field==Field::matrix_epoch) {
             refresh_link_plan();
         }
+    }
+
+    void refresh_console_status() {
+        const bool simulation=fields[index(Field::matrix_source)].selected=="simulation";
+        const auto& operation=fields[index(Field::matrix_status)].text;
+        const bool replay_result=operation.starts_with("Simulation replay ")||
+            operation=="Simulation completed without scored receiver receipts";
+        const auto& status=simulation&&replay_result&&!simulation_outcome.empty()?simulation_outcome:operation;
+        auto& console=fields[index(Field::matrix_console_status)].text;
+        const auto* plan=applied_link?&*applied_link:draft_link?&*draft_link:nullptr;
+        if(!plan||!plan->fits) {
+            console=status+" · link draft outside limits";
+            return;
+        }
+        std::ostringstream margin;
+        if(!applied_link)margin<<"Draft ";
+        else if(simulation)margin<<"Link ";
+        margin<<std::fixed<<std::showpos<<std::setprecision(1)<<plan->margin_db<<" dB est";
+        if(applied_link&&link_draft_changed)margin<<" · draft pending";
+        constexpr std::string_view live_prefix="Live · ";
+        if(status.starts_with(live_prefix))
+            console=std::string(live_prefix)+margin.str()+" · "+status.substr(live_prefix.size());
+        else console=status+" · "+margin.str();
+    }
+
+    void summarize_simulation() {
+        using datapump::matrix::Decision;
+        std::vector<bool> matched(simulation_words.size());
+        std::size_t unexpected=0, completions=0;
+        bool expected_closure=false;
+        const auto closing_ordinal=simulation_ordinal+simulation_words.size()+simulation_quiet_slots-1;
+        for(const auto& observed:computed_receipts) {
+            const auto& receipt=*observed;
+            if(receipt.decision==Decision::data) {
+                const auto offset=receipt.ordinal-simulation_ordinal;
+                if(receipt.ordinal>=simulation_ordinal&&offset<matched.size()&&!matched[offset]&&
+                   receipt.payload==simulation_words[offset])matched[offset]=true;
+                else ++unexpected;
+            } else if(receipt.decision==Decision::complete) {
+                ++completions;
+                expected_closure|=receipt.ordinal==closing_ordinal;
+            }
+        }
+        const auto correct=static_cast<std::size_t>(std::ranges::count(matched,true));
+        const bool complete=correct==matched.size()&&!unexpected&&completions==1&&expected_closure;
+        std::ostringstream result;
+        result<<"Sim "<<correct<<'/'<<matched.size()<<" words · ";
+        if(complete)result<<"closed";
+        else if(unexpected)result<<unexpected<<" unexpected";
+        else if(!correct)result<<"no DATA";
+        else if(!expected_closure)result<<"no expected closure";
+        else result<<"incomplete";
+        simulation_outcome=result.str();
     }
     void stop() {
         if(worker.joinable()) {
@@ -790,6 +855,8 @@ Controller::Controller(std::function<bool()> acquire,
 }
 Controller::~Controller() { close(); }
 const datapump::matrix::Processing& Controller::processing() const { return impl_->processing; }
+const std::array<std::uint64_t, 2>& Controller::recent_assignments() const { return impl_->assignment_activity.recent(); }
+std::uint64_t Controller::activity_revision() const { return impl_->assignment_activity.revision(); }
 void Controller::selected(bool value) {
     if(impl_->selected==value)return;
     impl_->selected=value;
@@ -898,6 +965,10 @@ void Controller::poll() {
                 static_cast<std::ptrdiff_t>(impl_->computed_receipts.size()-512));
     }
     impl_->pending.clear();
+    const auto activity_revision=impl_->assignment_activity.revision();
+    impl_->assignment_activity.update({impl_->processing.cpu.assignments,impl_->processing.gpu.assignments},
+        Impl::ReplayClock::now());
+    if(impl_->assignment_activity.revision()!=activity_revision)++impl_->revision;
     bool terminal_was_transmit=false;
     if(!impl_->terminal_status.empty()) {
         const auto terminal=std::move(impl_->terminal_status);
@@ -918,6 +989,7 @@ void Controller::poll() {
             impl_->fields[index(Field::matrix_status)].text="TX preview failed: "+terminal;
             impl_->preview_run=false;
         } else if(impl_->simulation_run&&terminal=="Matrix operation completed") {
+            impl_->summarize_simulation();
             if(!impl_->computed_receipts.empty())
                 impl_->fields[index(Field::matrix_status)].text="Simulation computation ended; paced replay pending";
             else
@@ -1035,6 +1107,8 @@ void Controller::edit(Field field,std::string value) {
     auto& state=impl_->fields[index(field)];
     if(state.text==value)return;
     state.text=std::move(value);++impl_->revision;
+    if(field==Field::matrix_carrier)impl_->manual_simulation_carrier=true;
+    if(field==Field::matrix_clock)impl_->manual_simulation_clock=true;
     if(field==Field::matrix_message_text||field==Field::matrix_message_bits) {
         const bool editing_bits=field==Field::matrix_message_bits;
         impl_->fields[index(Field::matrix_editor_mode)].selected=editing_bits?"bits":"text";
@@ -1219,6 +1293,7 @@ void Controller::activate(Command command) {
     }
     if(impl_->worker.joinable()||impl_->running||!impl_->selected)return;
     if(impl_->worker.joinable())impl_->worker.join();
+    if(command==Command::matrix_start)impl_->simulation_outcome.clear();
     datapump::matrix::Profile profile;
     try {
         profile=impl_->profile();
@@ -1520,6 +1595,11 @@ void Controller::activate(Command command) {
     if(command!=Command::matrix_preview) {
         impl_->simulation_ready=false;
         impl_->simulation_run=source=="simulation"&&command==Command::matrix_start;
+        if(impl_->simulation_run) {
+            impl_->simulation_words=words;
+            impl_->simulation_ordinal=search.first_ordinal+simulation.source_ordinal_offset;
+            impl_->simulation_quiet_slots=search.quiet_slots;
+        }
         impl_->replay_playing=false;
         impl_->replay_index=0;
         impl_->replay_position_seconds=0;
@@ -1548,6 +1628,7 @@ void Controller::activate(Command command) {
             impl_->pending_capture.clear();
             impl_->captured_through=0;
             impl_->processing={};
+            impl_->assignment_activity.begin_session();
             impl_->waterfall.clear();
             impl_->waterfall.set_follow(true);
             impl_->move_history(0);
@@ -1704,6 +1785,7 @@ std::string Controller::command_label(Command command) const {
 const FieldState& Controller::field(Field field) const {
     static const FieldState empty;
     if(!owns(field))return empty;
+    if(field==Field::matrix_console_status)impl_->refresh_console_status();
     return impl_->fields[index(field)];
 }
 void Controller::report_error(std::string error) {

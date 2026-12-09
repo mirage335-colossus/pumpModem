@@ -4,6 +4,7 @@
 #include <iomanip>
 #include <numbers>
 #include <sstream>
+#include <string_view>
 #include <variant>
 
 namespace datapump::gui::plots {
@@ -51,6 +52,12 @@ struct ResourceChart {
     std::shared_ptr<const ResourceHistory> history;
     std::optional<std::array<std::uint8_t,16>> active_gpu;
     unsigned receiver_workers;
+};
+struct ResourceActivity {
+    ResourceMetric metric;
+    std::shared_ptr<const ResourceHistory> history;
+    std::optional<std::array<std::uint8_t,16>> active_gpu;
+    std::uint64_t recent_assignments;
 };
 using Rgb = theme::Rgb;
 Rgb gray(unsigned char value) { return {value, value, value}; }
@@ -175,9 +182,47 @@ std::string resource_caption(const ResourceChart& chart) {
     return out.str();
 }
 
+const GpuUsage* activity_gpu_usage(const ResourceActivity& chart, const ResourceSample& sample) {
+    if(chart.active_gpu) {
+        const auto found=std::find_if(sample.gpus.begin(),sample.gpus.end(),[&](const auto& gpu) {
+            return gpu.uuid==chart.active_gpu;
+        });
+        return found==sample.gpus.end()?nullptr:&*found;
+    }
+    return sample.gpus.size()==1?&sample.gpus.front():nullptr;
+}
+
+// Compact 5x7 glyphs keep the activity identity and count inside the plot
+// itself, including on monochrome displays with the caption row hidden.
+std::array<unsigned char,7> activity_glyph(char ch) {
+    switch(ch) {
+    case 'C':return {14,17,16,16,16,17,14}; case 'P':return {30,17,17,30,16,16,16};
+    case 'U':return {17,17,17,17,17,17,14}; case 'G':return {14,17,16,23,17,17,15};
+    case '0':return {14,17,17,17,17,17,14}; case '1':return {4,12,4,4,4,4,14};
+    case '2':return {14,17,1,2,4,8,31}; case '3':return {30,1,1,14,1,1,30};
+    case '4':return {2,6,10,18,31,2,2}; case '5':return {31,16,16,30,1,1,30};
+    case '6':return {14,16,16,30,17,17,14}; case '7':return {31,1,2,4,8,8,8};
+    case '8':return {14,17,17,14,17,17,14}; case '9':return {14,17,17,15,1,1,14};
+    case 'N':return {17,25,21,19,17,17,17}; case 'A':return {14,17,17,31,17,17,17};
+    case '/':return {1,1,2,4,8,16,16};
+    default:return {};
+    }
+}
+
+bool activity_label_pixel(std::string_view label,unsigned x,unsigned y) {
+    if(y<1 || y>7)return false;
+    unsigned left=1;
+    for(const auto ch:label) {
+        const auto glyph=activity_glyph(ch);
+        if(x>=left && x<left+5 && (glyph[y-1]&(16U>>(x-left))))return true;
+        left+=6;
+    }
+    return false;
+}
+
 }
 struct PlotSnapshot::Data {
-    std::variant<std::monostate, Waveform, Constellation, Waterfall, SpectrumDetail, Qr, Codeword, PatternEvidence, ResourceChart> value;
+    std::variant<std::monostate, Waveform, Constellation, Waterfall, SpectrumDetail, Qr, Codeword, PatternEvidence, ResourceChart, ResourceActivity> value;
     template<class Value> explicit Data(Value value_) : value(std::move(value_)) {}
 };
 PlotSnapshot::PlotSnapshot() : data_(std::make_shared<Data>(std::monostate{})) {}
@@ -257,6 +302,10 @@ PlotSnapshot PlotSnapshot::pattern_evidence(std::vector<PatternEvidencePoint> po
 PlotSnapshot PlotSnapshot::resource_history(ResourceMetric metric, std::shared_ptr<const ResourceHistory> history,
         std::optional<std::array<std::uint8_t,16>> active_gpu, unsigned receiver_workers) {
     return PlotSnapshot(std::make_shared<Data>(ResourceChart{metric,std::move(history),active_gpu,receiver_workers}));
+}
+PlotSnapshot PlotSnapshot::resource_activity(ResourceMetric metric,std::shared_ptr<const ResourceHistory> history,
+        std::optional<std::array<std::uint8_t,16>> active_gpu,std::uint64_t recent_assignments) {
+    return PlotSnapshot(std::make_shared<Data>(ResourceActivity{metric,std::move(history),active_gpu,recent_assignments}));
 }
 
 void PlotSnapshot::paint(const BitmapRequest& request, const BitmapSink& sink, bool color_enabled) const {
@@ -612,6 +661,65 @@ void PlotSnapshot::paint(const BitmapRequest& request, const BitmapSink& sink, b
                    (have_quiet && static_cast<int>(y)==quiet_y(1)))return reference(x,y);
                 return gray(0);
             });
+        } else if constexpr (std::is_same_v<Type, ResourceActivity>) {
+            using Clock=std::chrono::steady_clock;
+            const auto now=Clock::now();
+            const bool cpu=data.metric==ResourceMetric::cpu;
+            std::string label=cpu?"CPU ":"GPU ";
+            label+=std::to_string(data.recent_assignments);
+            std::vector<std::pair<int,int>> trace(width,{height,-1});
+            const auto add=[&](int x,int y) {
+                if(x<0 || x>=width || y<0 || y>=height)return;
+                auto& span=trace[static_cast<std::size_t>(x)];
+                span.first=std::min(span.first,y);span.second=std::max(span.second,y);
+            };
+            std::optional<std::pair<int,int>> previous;
+            bool latest_available=false;
+            if(data.history) {
+                const auto& samples=data.history->samples;
+                for(std::size_t i=0;i<samples.size();++i) {
+                    const auto& sample=samples[i];
+                    const auto age=std::chrono::duration<double>(now-sample.observed_at).count();
+                    if(age<0 || age>10.) {previous.reset();continue;}
+                    std::optional<double> value;
+                    if(cpu)value=sample.cpu_busy_percent;
+                    else if(const auto* gpu=activity_gpu_usage(data,sample))value=gpu->busy_percent;
+                    if(i+1==samples.size())latest_available=value.has_value();
+                    if(!value || !std::isfinite(*value)) {previous.reset();continue;}
+                    const auto x=static_cast<int>(std::lround((10.-age)*std::max(0,width-1)/10.));
+                    const int top=std::min(8,height-1);
+                    const int span=std::max(1,height-top-1);
+                    const auto y=top+static_cast<int>(std::lround((1.-std::clamp(*value/100.,0.,1.))*span));
+                    if(previous) {
+                        const auto [px,py]=*previous;
+                        const auto delta=std::chrono::duration<double>(sample.observed_at-samples[i-1].observed_at).count();
+                        if(delta>0 && delta<=1.25) {
+                            int cx=px,cy=py;
+                            const int dx=std::abs(x-cx),sx=cx<x?1:-1;
+                            const int dy=-std::abs(y-cy),sy=cy<y?1:-1;
+                            int error=dx+dy;
+                            for(;;) {
+                                add(cx,cy);
+                                if(cx==x && cy==y)break;
+                                const auto twice=2*error;
+                                if(twice>=dy){error+=dy;cx+=sx;}
+                                if(twice<=dx){error+=dx;cy+=sy;}
+                            }
+                        }
+                    }
+                    add(x,y);
+                    previous=std::pair{x,y};
+                }
+            }
+            if(!latest_available) label+=" N/A";
+            const auto trace_color=color?(cpu?Rgb{112,190,255}:Rgb{255,190,96}):gray(255);
+            rows(request,sink,color,[&](unsigned x,unsigned y) {
+                if(activity_label_pixel(label,x,y))return color?(cpu?Rgb{144,205,255}:Rgb{255,204,128}):gray(255);
+                const auto [first,last]=trace[x];
+                if(static_cast<int>(y)>=first && static_cast<int>(y)<=last)return trace_color;
+                if(y>=8 && y<height && ((y==8)||(y+1==height)))return gray(request.monochrome?0:theme::grid/2);
+                return gray(0);
+            });
         } else if constexpr (std::is_same_v<Type, ResourceChart>) {
             if(!data.history || data.history->samples.empty()) {
                 rows(request,sink,false,[](unsigned,unsigned){return gray(0);});return;
@@ -738,6 +846,7 @@ std::string PlotSnapshot::caption(unsigned width) const {
                 << " / " << *latest.operational_threshold;
             else out << "Latest evidence incomplete";
         } else if constexpr (std::is_same_v<Type, ResourceChart>) return resource_caption(data);
+        else if constexpr (std::is_same_v<Type, ResourceActivity>) return {};
         else if constexpr (std::is_same_v<Type, Codeword>) out << data.data << " data / " << data.parity << " parity bytes";
         return out.str();
     }, data_->value);
