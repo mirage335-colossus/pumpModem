@@ -71,9 +71,12 @@ At normal scale the scope spans one configured word plus 20%. Captured I/Q
 fills that window as samples arrive and uses bounded min/max summaries for
 longer profiles. The compact **Scope view** selector is at the top of the right
 sidebar, beside the plots. Visualization controls sit below the plots. The
-bottom row shows replay controls, live status, estimated link margin and
-CPU/GPU activity. **TX Volume** at the far right adjusts playback gain for the
-next live transmission. The default **100%** preserves the original sound-card
+bottom row shows replay controls, status, the FSK rate and tone spacing in Hz,
+estimated link margin when available, and CPU/GPU activity. The waveform
+selector starts in **Auto**. The diagnostic follows the active receive,
+transmit or simulation waveform, including during replay. Otherwise it shows
+the geometry ready for the next operation. **TX Volume** at the far right
+adjusts playback gain for the next live transmission. The default **100%** preserves the original sound-card
 output level. This setting leaves the system mixer, received audio, simulated
 levels and link-planner power unchanged. Higher values can clip ordinary output.
 The embedded counts report Matrix projection and scoring assignments over

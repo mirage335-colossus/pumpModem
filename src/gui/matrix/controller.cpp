@@ -257,6 +257,11 @@ struct Controller::Impl {
     ActivityWindow assignment_activity;
     std::optional<datapump::matrix::LinkPlan> draft_link, applied_link;
     std::optional<double> applied_fsk_watts;
+    struct ConsoleLink {
+        std::string waveform;
+        std::optional<double> margin_db;
+    };
+    std::optional<ConsoleLink> operation_console_link, replay_console_link;
     Waveform effective_waveform=Waveform::standard;
     datapump::matrix::Search accepted_live_search;
     launch_command::MatrixLinkPatch accepted_link_settings;
@@ -613,12 +618,17 @@ struct Controller::Impl {
         fields[index(Field::matrix_helper_stray_limit)].enabled=live_helper;
     }
 
-    datapump::matrix::Profile profile() const {
+    datapump::matrix::Profile configured_waveform() const {
         datapump::matrix::Profile result;
-        result.address_mode=datapump::matrix::AddressMode::utc;
         result.waveform=effective_waveform;
-        result.copies=static_cast<unsigned>(std::stoul(fields[index(Field::matrix_copies)].selected));
         result.cells_per_tone=static_cast<unsigned>(std::stoul(fields[index(Field::matrix_hold)].selected));
+        return result;
+    }
+
+    datapump::matrix::Profile profile() const {
+        auto result=configured_waveform();
+        result.address_mode=datapump::matrix::AddressMode::utc;
+        result.copies=static_cast<unsigned>(std::stoul(fields[index(Field::matrix_copies)].selected));
         result.position_pool=fields[index(Field::matrix_position_pool)].selected=="guarded"?
             datapump::matrix::PositionPool::hf_guarded_128:datapump::matrix::PositionPool::hf_wide_352;
         result.nominal_shift_hz=std::stoi(fields[index(Field::matrix_shift)].text);
@@ -689,8 +699,7 @@ struct Controller::Impl {
     }
     void refresh_waveform_label() {
         auto& automatic=fields[index(Field::matrix_profile)].options.front();
-        try {automatic.label="Auto · receiver headroom · "+waveform_description(profile());}
-        catch(const std::exception&) {}
+        automatic.label="Auto · receiver headroom · "+waveform_description(configured_waveform());
     }
     void refresh_link_plan() {
         std::ostringstream display;
@@ -799,26 +808,38 @@ struct Controller::Impl {
         }
     }
 
+    ConsoleLink console_link(const datapump::matrix::Profile& profile) const {
+        return {waveform_description(profile), applied_link ? std::optional(applied_link->margin_db) : std::nullopt};
+    }
+
     void refresh_console_status() {
         const bool simulation=fields[index(Field::matrix_source)].selected=="simulation";
         const auto& operation=fields[index(Field::matrix_status)].text;
         const bool replay_result=operation.starts_with("Simulation replay ")||
             operation=="Simulation completed without scored receiver receipts";
-        const auto& status=simulation&&replay_result&&!simulation_outcome.empty()?simulation_outcome:operation;
-        auto& console=fields[index(Field::matrix_console_status)].text;
-        if(!applied_link) {
-            console=status;
-            return;
-        }
-        std::ostringstream margin;
-        if(simulation)margin<<"Link ";
-        margin<<std::fixed<<std::showpos<<std::setprecision(1)<<applied_link->margin_db<<" dB est · "
-              <<waveform_description(applied_link->profile);
-        if(link_apply_at)margin<<" · applying";
+        std::string_view status=simulation&&replay_result&&!simulation_outcome.empty()?simulation_outcome:operation;
+        const auto link=[&] {
+            if(operation_console_link)return *operation_console_link;
+            if(simulation&&replay_console_link&&(replay_result||replay_playing))return *replay_console_link;
+            return console_link(configured_waveform());
+        }();
+
+        // Put both frequencies ahead of details that may clip on narrow consoles.
+        std::ostringstream console;
         constexpr std::string_view live_prefix="Live · ";
-        if(status.starts_with(live_prefix))
-            console=std::string(live_prefix)+margin.str()+" · "+status.substr(live_prefix.size());
-        else console=status+" · "+margin.str();
+        if(status.starts_with(live_prefix)) {
+            console<<live_prefix;
+            status.remove_prefix(live_prefix.size());
+        }
+        console<<"FSK "<<link.waveform;
+        if(!status.empty())console<<" · "<<status;
+        if(link.margin_db) {
+            console<<" · ";
+            if(simulation)console<<"Link ";
+            console<<std::fixed<<std::showpos<<std::setprecision(1)<<*link.margin_db<<" dB est";
+        }
+        if(link_apply_at)console<<" · applying";
+        fields[index(Field::matrix_console_status)].text=console.str();
     }
 
     void refresh_operation_status() {
@@ -1061,6 +1082,7 @@ struct Controller::Impl {
         replay_end_sample=0;
         replay_position_seconds=replay_duration_seconds=0;
         simulation_ready=replay_playing=false;
+        replay_console_link.reset();
     }
     void reset_receive_display(bool entering_simulation) {
         std::unique_lock lock(mutex);
@@ -1149,6 +1171,7 @@ struct Controller::Impl {
         }
         replay_duration_seconds=static_cast<double>(replay_end_sample)/waterfall.iq_rate();
         simulation_ready=replay_end_sample!=0;
+        if(simulation_ready)replay_console_link=operation_console_link;
         start_playback();
     }
     void advance_playback() {
@@ -1410,6 +1433,7 @@ void Controller::poll() {
         else
             impl_->fields[index(Field::matrix_status)].text="Capture ended without completion: "+terminal;
         impl_->terminal_status.clear();
+        impl_->operation_console_link.reset();
         if(impl_->simulation_run&&impl_->computed_receipts.empty()&&!impl_->replay_playing) {
             impl_->waterfall.set_search_observation(impl_->computed_search_observation);
             ++impl_->bitmap_revision;
@@ -1977,6 +2001,7 @@ void Controller::activate(Command command) {
             ++impl_->revision;return;
         }
     }
+    impl_->operation_console_link=impl_->console_link(profile);
     impl_->running=true;impl_->error.clear();
     impl_->discard_receive_output=false;
     impl_->operation_started=Impl::ReplayClock::now();

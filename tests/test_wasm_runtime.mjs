@@ -219,6 +219,7 @@ const matrixScope=()=>snapshot.controls.find(item=>item.kind==='bitmap'&&['Obser
 const matrixWaterfall=()=>snapshot.controls.find(item=>item.kind==='bitmap'&&['Detector waterfall','TX waterfall'].includes(item.label));
 const matrixPhase=()=>snapshot.controls.find(item=>item.kind==='bitmap'&&item.label==='Phase by tone');
 const matrixDecision=()=>snapshot.controls.find(item=>item.kind==='text'&&item.label==='Receiver decision');
+const matrixStatus=()=>snapshot.controls.find(item=>item.kind==='label'&&/^(?:Live · )?FSK /.test(item.text));
 const matrixScroll=()=>snapshot.controls.find(item=>item.kind==='scrollbar'&&item.label==='Waterfall history');
 const matrixTransmitBits=()=>snapshot.controls.find(item=>item.kind==='text'&&item.label.startsWith('Transmit bits'));
 const matrixMessageText=()=>snapshot.controls.find(item=>item.kind==='text'&&item.label.startsWith('Message text'));
@@ -404,6 +405,8 @@ await wait(()=>matrixDecision()?.text.startsWith('Message complete\nUTC address 
 const fastClosingAddress=Number(matrixDecision().text.match(/UTC address (\d+)/)?.[1]);
 assert.equal(fastClosingAddress,fastReceivedAddress+1,
     'Matrix compact acquisition did not physically score the next quiet slot');
+assert.match(matrixStatus()?.text??'',/^FSK 62\.5 Hz rate \/ 62\.5 Hz spacing · Sim 1\/1 words · closed/,
+    'Matrix browser footer did not show the replay waveform and physical result');
 await send(encodeAudio({kind:'configure',generation:1,rate:48000}));
 await act(2,control('Operation').id,'live');
 assert.equal(control('TX Volume').selected,'50','Matrix TX Volume changed when returning to Live audio');

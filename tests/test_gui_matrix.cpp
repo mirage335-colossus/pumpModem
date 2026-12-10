@@ -785,6 +785,11 @@ const ui::Control& matrix_console_command(ui::Command command) {
     return matrix_page_action(command, ui::Page::console);
 }
 
+std::string matrix_fsk_prefix(const matrix::Profile& profile) {
+    return "FSK "+launch_command::format_number(profile.fsk_rate_hz())+
+        " Hz rate / "+launch_command::format_number(profile.tone_spacing_hz())+" Hz spacing";
+}
+
 void tone_scope_displays_the_measured_fixed_if() {
     using namespace datapump::matrix;
     ScopeTone tone;
@@ -1773,10 +1778,16 @@ void matrix_console_applies_only_supported_plans() {
             std::this_thread::sleep_for(10ms);
         }
     };
+    matrix::Profile geometry;
+    geometry.address_mode=matrix::AddressMode::utc;
+    const auto default_plan=matrix::plan_link({},geometry);
+    const auto& default_status=app.field(F::matrix_console_status).text;
     check(app.control(power).visible&&app.control(command).visible&&app.control(load).visible&&
           app.field(F::matrix_link_status).text=="Accepted"&&
-          app.field(F::matrix_console_status).text.find("dB est")!=std::string::npos,
-          "Matrix Console did not accept the default link and export its command");
+          app.field(F::matrix_profile).selected=="auto"&&default_plan.fits&&
+          default_status.starts_with(matrix_fsk_prefix(default_plan.profile))&&
+          default_status.find("dB est")!=std::string::npos,
+          "Matrix Console did not show the geometry and margin of its default automatic plan");
     app.select_page(ui::Page::matrix_setup);
     check(app.control(matrix_page_control(F::matrix_link_plan,ui::Page::matrix_setup)).visible,
           "Matrix Setup lost its detailed estimate");
@@ -1838,22 +1849,36 @@ void matrix_console_applies_only_supported_plans() {
     settle();
     check(app.field(F::matrix_link_status).text=="Accepted"&&
           app.field(F::matrix_profile).options.front().label=="Auto · receiver headroom · 15.625 Hz rate / 125 Hz spacing"&&
-          app.field(F::matrix_console_status).text.find("15.625 Hz rate / 125 Hz spacing")!=std::string::npos,
+          app.field(F::matrix_console_status).text.starts_with("FSK 15.625 Hz rate / 125 Hz spacing"),
           "Matrix did not choose and show the 125 Hz waveform for Aurora worst");
     const auto aurora_command=app.field(F::matrix_link_command).text;
     app.select(F::matrix_profile,"62.5");
     settle();
     check(app.field(F::matrix_link_status).text=="Rejected"&&
           app.field(F::matrix_link_command).text==aurora_command&&
-          app.field(F::matrix_console_status).text.find("15.625 Hz rate / 125 Hz spacing")!=std::string::npos,
+          app.field(F::matrix_console_status).text.starts_with("FSK 15.625 Hz rate / 125 Hz spacing"),
           "Incompatible forced Matrix waveform replaced the accepted Aurora waveform");
     app.edit(command,"--spread-preset hf-best --waveform 15.625-31.25");
     app.activate(load);
     settle();
     check(app.field(F::matrix_link_status).text=="Accepted"&&app.field(F::matrix_profile).selected=="15.625-31.25"&&
           app.field(F::matrix_link_command).text.find("--waveform 15.625-31.25")!=std::string::npos&&
-          app.field(F::matrix_console_status).text.find("15.625 Hz rate / 31.25 Hz spacing")!=std::string::npos,
+          app.field(F::matrix_console_status).text.starts_with("FSK 15.625 Hz rate / 31.25 Hz spacing"),
           "Matrix did not round-trip a compatible explicit waveform command");
+    app.select(F::matrix_hold,"2");
+    settle();
+    constexpr auto held_waveform="FSK 7.8125 Hz rate / 31.25 Hz spacing";
+    const auto& manual_status=app.field(F::matrix_console_status).text;
+    check(app.field(F::matrix_link_status).text=="Manual waveform"&&
+          manual_status.starts_with(held_waveform)&&manual_status.find("dB est")==std::string::npos,
+          "Matrix did not show the manual held rate after resetting the link estimate");
+    app.edit(F::matrix_link_rf_shift,"54000000");
+    settle();
+    check(app.field(F::matrix_link_status).text=="Rejected"&&
+          app.field(F::matrix_console_status).text.starts_with(held_waveform),
+          "A rejected link draft obscured the active manual held rate");
+    app.edit(F::matrix_link_rf_shift,"0");
+    settle();
     app.select(F::matrix_profile,"auto");
     settle();
     app.select(F::matrix_position_pool,"guarded");
@@ -1904,8 +1929,7 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
     const auto automatic=matrix::plan_link({.transmit_dbm=10.*std::log10(40.)+30.,
         .baseband_oscillator="off",.spread="none"},geometry);
     check(automatic.fits,"Matrix GUI Auto fixture does not fit the modeled link");
-    const auto waveform=launch_command::format_number(automatic.profile.fsk_rate_hz())+
-        " Hz rate / "+launch_command::format_number(automatic.profile.tone_spacing_hz())+" Hz spacing";
+    const auto waveform=matrix_fsk_prefix(automatic.profile);
     const auto starts="UTC start grid "+launch_command::format_number(
         std::chrono::duration<double>(automatic.profile.utc_opening_period()).count())+" s";
 
@@ -1920,8 +1944,8 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
     app.activate(matrix_console_command(C::matrix_run_operation));
     finish_computation();
     check(app.field(F::matrix_status).text=="Simulation replay playing"&&
-          app.field(F::matrix_console_status).text.starts_with("Sim 2/2 words · closed")&&
-          app.field(F::matrix_console_status).text.find(waveform)!=std::string::npos&&
+          app.field(F::matrix_console_status).text.find("Sim 2/2 words · closed")!=std::string::npos&&
+          app.field(F::matrix_console_status).text.starts_with(waveform)&&
           app.field(F::matrix_link_plan).text.find(starts)!=std::string::npos&&
           app.field(F::matrix_link_plan).text.find("Receive work ")!=std::string::npos,
           "Matrix hid or missed the declared-link decode and its physical closure during paced replay");
@@ -1933,7 +1957,10 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
           "Matrix preview substituted a hidden default word when both inputs were empty");
     app.edit(F::matrix_message_text,"t");
     app.activate(preview_action);
-    check(!app.field(F::matrix_console_status).text.starts_with("Sim 2/2 words · closed"),
+    const auto& preview_status=app.field(F::matrix_console_status).text;
+    check(preview_status.starts_with(waveform)&&
+          preview_status.find("Generating expected emitted TX")!=std::string::npos&&
+          preview_status.find("Sim 2/2 words · closed")==std::string::npos,
           "Matrix hid the transmit preview behind a previous simulation outcome");
     const auto preview_deadline=std::chrono::steady_clock::now()+5s;
     while(app.field(F::matrix_status).text.starts_with("Generating expected emitted TX")&&
@@ -1945,6 +1972,32 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
           "Matrix preview could not use the Console draft with empty Simulation words");
     app.edit(F::matrix_message_text,"");
     app.edit(F::matrix_words,"173, 487");
+    app.select_page(ui::Page::console);
+    app.activate(matrix_console_command(C::matrix_replay));
+    matrix::Profile replacement_profile;
+    replacement_profile.waveform=automatic.profile.waveform==matrix::Waveform::mid_15_31
+        ?matrix::Waveform::mid_15_62:matrix::Waveform::mid_15_31;
+    app.select(F::matrix_profile,std::string(matrix::waveform_id(replacement_profile.waveform)));
+    const auto& link_plan=app.field(F::matrix_link_plan).text;
+    const auto& replay_status=app.field(F::matrix_console_status).text;
+    check(link_plan.starts_with("Link settings accepted")&&
+          link_plan.find(matrix::waveform_label(replacement_profile.waveform))!=std::string::npos&&
+          replay_status.starts_with(waveform)&&
+          replay_status.find("Sim 2/2 words · closed")!=std::string::npos&&
+          replay_status.find("dB est")!=std::string::npos,
+          "Matrix replay lost its geometry and estimate when a different link plan was accepted");
+    app.select(F::matrix_hold,"2");
+    check(app.field(F::matrix_hold).selected=="2"&&
+          app.field(F::matrix_console_status).text.starts_with(waveform)&&
+          app.field(F::matrix_console_status).text.find("dB est")!=std::string::npos,
+          "Matrix replay lost its original link estimate when hold was edited");
+    const auto& clear=matrix_console_command(C::matrix_clear_received);
+    app.activate(clear);
+    replacement_profile.cells_per_tone=2;
+    check(!app.enabled(C::matrix_replay)&&
+          app.field(F::matrix_console_status).text.starts_with(matrix_fsk_prefix(replacement_profile))&&
+          app.field(F::matrix_console_status).text.find("dB est")==std::string::npos,
+          "Matrix did not show the current manual waveform after clearing replay");
     // Retain the narrow receiver search when checking its rejection of 9 Hz.
     app.select(F::matrix_profile,"6.25");
     app.edit(F::matrix_carrier,"9");
@@ -1954,13 +2007,12 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
     check(app.field(F::matrix_carrier).text=="9","Automatic planning overwrote the explicit stress-test offset");
     finish_computation();
     const auto& rejected=app.field(F::matrix_console_status).text;
-    if(!rejected.starts_with("Simulation failed: Carrier offset outside receiver search"))
+    if(rejected.find("Simulation failed: Carrier offset outside receiver search")==std::string::npos)
         throw std::runtime_error("Matrix did not diagnose the out-of-search offset: "+rejected);
     app.select_page(ui::Page::matrix_simulation);
     app.edit(F::matrix_carrier,"0.25");
     app.select_page(ui::Page::console);
     const auto& run=matrix_console_command(C::matrix_run_operation);
-    const auto& clear=matrix_console_command(C::matrix_clear_received);
     app.activate(run);
     check(app.control(clear).enabled,"Matrix Clear was disabled while DSP work was pending");
     app.activate(clear);
@@ -1977,7 +2029,7 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
     app.edit(F::matrix_message_text,"t");
     app.activate(run);
     finish_computation();
-    check(app.field(F::matrix_console_status).text.starts_with("Sim 1/1 words · closed"),
+    check(app.field(F::matrix_console_status).text.find("Sim 1/1 words · closed")!=std::string::npos,
           "Matrix did not send and close one DATA word for t after Clear received");
     const auto replay_deadline=std::chrono::steady_clock::now()+6s;
     constexpr auto text_detail="Possible text · t\nBits: 0101111111\n";
