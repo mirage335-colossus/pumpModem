@@ -271,6 +271,9 @@ if(NOT DATAPUMP_MATRIX_CUDA STREQUAL "OFF" AND NOT DATAPUMP_BUILD_WASM)
     check_language(CUDA)
     if(CMAKE_CUDA_COMPILER)
       enable_language(CUDA)
+      # Matrix already exists when it is the first target to enable CUDA.
+      # Copy the compiler-detected or user-configured architectures after detection.
+      set_property(TARGET datapump_matrix PROPERTY CUDA_ARCHITECTURES "${CMAKE_CUDA_ARCHITECTURES}")
       target_sources(datapump_matrix PRIVATE src/matrix/coherent_cuda_epilogue.cu)
       target_compile_definitions(datapump_matrix PRIVATE DATAPUMP_MATRIX_CUDA_EPILOGUE=1)
       if(TARGET CUDA::cufft)

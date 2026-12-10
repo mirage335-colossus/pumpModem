@@ -159,18 +159,65 @@ raise SystemExit(1)
         self.assertIn("src/foo.cpp.o: undefined reference to `secret_key_to_bytes'", message)
         self.assertIn('late build output', message)
         self.assertIn("src/foo.cpp.o: undefined reference to `secret_key_to_bytes'", message[:1000])
+        self.assertIn("src/foo.cpp.o: undefined reference to `secret_key_to_bytes'", caught.exception.summary)
+        self.assertNotIn('late build output', caught.exception.summary)
         self.assertLess(len(message), 8000)
+
+    def test_quiet_remote_configure_failure_reports_cmake_signal_without_probe_output(self):
+        # Reuse the deployer's measured subprocess code and remote wrapper.
+        # The fixture stops a local stand-in for CMake after verbose probes.
+        measure = deploy.REMOTE_BUILD.partition('measure_stage() {')[2].partition('\nmeasure_stage configure')[0]
+        source = (
+            "import os, signal, sys;"
+            "print('-- Performing Test HAVE_COMPILER_OPTION_-Wflexible-array-extensions - Failed\\n' * 100, end='');"
+            "sys.stdout.flush();"
+            "os.kill(os.getpid(), signal.SIGKILL)"
+        )
+        command = shlex.join([sys.executable, '-c', source])
+        builder = ('set -eu\nmeasure_stage() {' + measure + '\n'
+                   'echo PUMP_LAB_STAGE=configure\nmeasure_stage configure ' + command + '\n')
+        script = 'BUILD = ' + repr(builder) + "\nRESOURCES = ''\n" + remote_wrapper(self.root / 'managed')
+        archive = b'archive'
+        digest = hashlib.sha256(archive).hexdigest()
+        with self.assertRaises(deploy.DeployError) as caught:
+            deploy._run([sys.executable, '-c', script, digest, 'gpu', 'simulation', str(len(archive))],
+                        stage='Deploying the remote worker', timeout=10, runner=None, input_data=archive)
+        self.assertFalse(caught.exception.uncertain)
+        self.assertEqual(caught.exception.summary, 'Deploying the remote worker failed during configure (signal 9).')
+        full = str(caught.exception)
+        self.assertTrue(full.split('Recent output:\n')[1].startswith('-- Performing Test '))
+        self.assertIn('PUMP_LAB_COMMAND_STATUS=configure -9', full)
+        self.assertIn('PUMP_LAB_BUILD_STATUS=', full)
+        self.assertLessEqual(len(full.split('Recent output:\n')[1].encode()), deploy._OUTPUT_TAIL_BYTES)
+
+    def test_preflight_failure_and_timeout_summaries_keep_useful_details(self):
+        with self.assertRaises(deploy.DeployError) as caught:
+            deploy._run([sys.executable, '-c', "raise SystemExit('Deployment is already running')"],
+                        stage='Deploying the remote worker', timeout=4, runner=None)
+        self.assertIn('Deployment is already running', caught.exception.summary)
+        with self.assertRaises(deploy.DeployError) as caught:
+            deploy._run([sys.executable, '-u', '-c', "import time; print('PUMP_LAB_STAGE=compile'); time.sleep(5)"],
+                        stage='Deploying the remote worker', timeout=.5, runner=None)
+        self.assertTrue(caught.exception.uncertain)
+        self.assertIn('timed out during compile', caught.exception.summary)
 
     def test_build_diagnostics_handle_split_and_bound_long_lines(self):
         diagnostics = deploy._BuildDiagnostics()
         diagnostics.feed(b'progress warning: an error: wording\nCMake Err')
-        diagnostics.feed(b'or at CMakeLists.txt:17 (missing_dependency):\n')
+        diagnostics.feed(b'or at CMakeLists.txt:17 (missing_dependency):\n\n  Compiler package is unavailable.\n')
         diagnostics.feed(b'collect2: error: ld returned 1')
         diagnostics.finish()
         rendered = diagnostics.render()
         self.assertNotIn('progress warning', rendered)
         self.assertIn('CMake Error at CMakeLists.txt:17', rendered)
+        self.assertIn('Compiler package is unavailable.', rendered)
         self.assertLessEqual(len(diagnostics._pending), diagnostics._MAX_LINE)
+
+        generation = deploy._BuildDiagnostics()
+        generation.feed(b'CMake Error in CMakeLists.txt:\n'
+                        b'  Imported target references a missing dependency.\n'
+                        b'CMake Generate step failed.\n')
+        self.assertIn('Imported target references a missing dependency.', generation.render())
 
         fallback = deploy._BuildDiagnostics()
         fallback.feed(b'FAILED: ' + b'x' * 10000 + b'\n')
@@ -185,6 +232,18 @@ raise SystemExit(1)
         final_line.feed(b'collect2: error: ld returned 1')
         final_line.finish()
         self.assertIn('collect2: error: ld returned 1', final_line.render())
+
+        staged = deploy._BuildDiagnostics()
+        staged.feed(b'PUMP_LAB_STAGE=configure\nCMake Error: optional dependency probe failed\n'
+                    b'PUMP_LAB_STAGE=compile\nFILE.cpp:7: error: useful diagnostic\n'
+                    b'PUMP_LAB_COMMAND_STATUS=config')
+        staged.feed(b'ure 42\nPUMP_LAB_COMMAND_STATUS=compile 78\nPUMP_LAB_BUILD_STATUS=78\n')
+        staged.finish()
+        self.assertEqual(staged.stage, b'compile')
+        self.assertEqual(staged.command_status, 78)
+        self.assertEqual(staged.build_status, 78)
+        self.assertNotIn('optional dependency probe', staged.render())
+        self.assertIn('useful diagnostic', staged.render())
 
     def test_progress_allowlist_rejects_partial_and_arbitrary_output(self):
         statuses = []

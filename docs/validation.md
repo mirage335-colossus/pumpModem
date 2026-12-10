@@ -13286,6 +13286,27 @@ passed. Four isolated GUI checks exercised setup, cancellation, retry and
 cleanup with a fake provider. A live RunPod launch and GPU execution remain
 unverified.
 
+### zLab RunPod Matrix CUDA configuration — 10 December 2026
+
+The checkout deployment on a Secure Cloud RTX PRO 6000 Blackwell Server Edition
+with zLab's default Ubuntu 24.04, CUDA 12.8.1 and PyTorch 2.8 image reached CMake
+generation and reported an empty `CUDA_ARCHITECTURES` property on
+`datapump_matrix`. The Matrix library had been created before its standalone
+CUDA path enabled the language. Matrix now copies the compiler-detected or
+explicitly configured architectures onto the target after CUDA discovery.
+The optional XZ warning-flag tests also appeared in successful configurations.
+The zLab status now leads with the failed stage and the CMake diagnostic or
+underlying command exit status.
+
+On a fresh Secure Cloud pod with two full RTX PRO 6000 Blackwell Server
+Edition GPUs and the same image, the corrected checkout passed CMake setup,
+built the native worker, passed its self-check, and reported Simulation ready
+to the managed browser bridge. The build receipt reported the Vulkan worker
+route, 5.849 s to configure and 17.047 s to build with 62 parallel jobs.
+RunPod confirmed termination of the test pods. This check covers worker setup
+and readiness. The local relay fixture completed a message through the
+allowlisted worker. GPU scoring and sustained capacity require separate checks.
+
 ## Native Link Planner — 24 November 2026
 
 The GUI/receiver working tree based on `27950e9f` exercised the native planner

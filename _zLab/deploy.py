@@ -38,6 +38,8 @@ LIVE_REMOTE_DIR = '/workspace/pump-lab-live'
 DEFAULT_TIMEOUT = 3600
 DEFAULT_MODE = 'gpu'
 BUILD_MODES = ('cpu', 'cuda', 'vulkan', 'gpu', 'native-cpu')
+_OUTPUT_TAIL_BYTES = 4096
+_STAGE_PREFIX = b'PUMP_LAB_STAGE='
 _STAGE_MESSAGES = {
     b'upload': 'Uploading the source bundle to the compute host…',
     b'unpack': 'Verifying and unpacking the source bundle…',
@@ -652,16 +654,21 @@ except BlockingIOError:
 
 # Keep the builder identity bound to its commands. These fixed writes only
 # report progress and need not invalidate a matching checked binary.
-reported_build = BUILD
+reported_build = BUILD.replace("printf 'PUMP_LAB_STAGE=build-plan\\n'\n", '')
 for stage, command in (
     ('unpack', 'tar --extract --gzip '),
     ('environment', 'cuda_root=${CUDAToolkit_ROOT:-${CUDA_HOME:-${CUDA_PATH:-}}}\n'),
     ('dependencies', '  timeout -k 10 480 sh _zLab/prepare_vulkan.sh\n'),
     ('configure', 'measure_stage configure cmake -S . -B build/lab '),
+    ('build-plan', 'build_jobs=$(python3 -B tools/build_capacity.py --runpod '),
     ('compile', 'measure_stage compile cmake --build build/lab '),
     ('check', '"build/lab/$worker" --self-check\n'),
 ):
     reported_build = reported_build.replace(command, 'echo PUMP_LAB_STAGE=' + stage + '\n' + command)
+reported_build = reported_build.replace(
+    'raise SystemExit(result.returncode)',
+    "if result.returncode: print(f'PUMP_LAB_COMMAND_STATUS={stage} {result.returncode}', flush=True)\n"
+    'raise SystemExit(result.returncode)')
 prefixes = (b'PUMP_LAB_BUILD_JOBS=', b'PUMP_LAB_BUILD_GENERATOR=',
             b'PUMP_LAB_MEASURE=configure ', b'PUMP_LAB_MEASURE=compile ',
             b'PUMP_LAB_PROFILE=', b'PUMP_LAB_MODE=', b'PUMP_LAB_DEVICE=', b'PUMP_LAB_TORCH=',
@@ -701,6 +708,9 @@ while True:
     else:
         pending, oversized = b'', True
 build_status = child.wait()
+if build_status:
+    # Start a fresh line even if the failed command's last write was partial.
+    print(f'\nPUMP_LAB_BUILD_STATUS={build_status}', flush=True)
 if build_status == 78 and mode == 'cuda': raise SystemExit('CUDA worker prerequisites were not met.')
 if build_status: raise SystemExit('Remote build failed. Retry to resume the same deployment.')
 if not oversized:
@@ -727,9 +737,10 @@ publish()
 class DeployError(RuntimeError):
     """Deployment failed; ``uncertain`` means remote work may still be active."""
 
-    def __init__(self, message, *, uncertain=False):
+    def __init__(self, message, *, uncertain=False, summary=None):
         super().__init__(message)
         self.uncertain = uncertain
+        self.summary = message if summary is None else summary
 
 
 def _host(value):
@@ -781,7 +792,7 @@ def _stage_reader(callback):
     pending = b''
     oversized = False
     reported = set()
-    prefix = b'PUMP_LAB_STAGE='
+    prefix = _STAGE_PREFIX
     jobs_prefix = b'PUMP_LAB_BUILD_JOBS='
     build_jobs = None
     limit = len(prefix) + max(map(len, _STAGE_MESSAGES)) + 1
@@ -815,21 +826,27 @@ def _stage_reader(callback):
 
 
 class _BuildDiagnostics:
-    """Keep the first useful failure line without retaining full build output."""
+    """Capture bounded failure details from the last reported build stage."""
 
     _MAX_LINE = 1024
     _DISPLAY_LINE = 500
+    _COMMAND_STATUS = re.compile(rb'PUMP_LAB_COMMAND_STATUS=(configure|compile) (-?[1-9][0-9]{0,2})')
+    _BUILD_STATUS = re.compile(rb'PUMP_LAB_BUILD_STATUS=(-?[1-9][0-9]{0,2})')
     _CONCRETE_PATTERNS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
         rb"^(?:error:|fatal error:)",
+        rb"^(?:ssh:|[a-z]+Error:|E: )",
+        rb"^(?:ccache|gcc|g\+\+|c\+\+|clang(?:\+\+)?): (?:fatal )?error:",
         rb"^.+:\d+(?::\d+)*:\s*(?:fatal error|error):",
         rb"^.+\(\d+\):\s*(?:fatal error|error):",
         rb"\bnvcc fatal\s*:",
         rb"\bundefined reference to\b",
         rb"\bcollect2: error:",
-        rb"^CMake Error(?: at|:)",
+        rb"^CMake Error(?: at\b| in\b|:)",
         rb"^ld(?:\.[^:]+)?: (?:cannot find|error:)",
         rb"\bkilled signal terminated program\b",
         rb"\bno space left on device\b",
+        rb"^(?:killed|terminated)$",
+        rb": (?:not found|permission denied)$",
     ))
     _FALLBACK_PATTERNS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
         rb"^FAILED:",
@@ -840,27 +857,60 @@ class _BuildDiagnostics:
     def __init__(self):
         self._pending = bytearray()
         self._oversized = False
+        self.stage = None
+        self.command_status = None
+        self.build_status = None
         self._diagnostic = None
         self._fallback = None
+        self._last_detail = None
+        self._cmake_detail_pending = False
+
+    @staticmethod
+    def _display_text(line, limit, truncated):
+        clipped = line[:limit]
+        if truncated or len(clipped) < len(line):
+            clipped += b' ... [line truncated]'
+        return _render_output(clipped)
 
     def _record(self, raw_line, *, truncated=False):
         line = bytes(raw_line).removesuffix(b'\r')
-        if not line or self._diagnostic is not None:
+        if not line:
+            return
+        if not truncated and line.startswith(_STAGE_PREFIX):
+            stage = line[len(_STAGE_PREFIX):]
+            if stage in _STAGE_MESSAGES and stage != self.stage:
+                self.stage = stage
+                self.command_status = None
+                self._diagnostic = self._fallback = self._last_detail = None
+                self._cmake_detail_pending = False
+            return
+        if not truncated and (match := self._COMMAND_STATUS.fullmatch(line)):
+            # These report details only. SSH's own status governs uncertainty.
+            code = int(match[2])
+            if match[1] == self.stage and -255 <= code <= 255:
+                self.command_status = code
+            return
+        if not truncated and (match := self._BUILD_STATUS.fullmatch(line)):
+            code = int(match[1])
+            if -255 <= code <= 255:
+                self.build_status = code
+            return
+        if self._diagnostic is not None:
+            if self._cmake_detail_pending:
+                self._cmake_detail_pending = False
+                room = self._DISPLAY_LINE - len(self._diagnostic) - 1
+                if room > 0 and line[:1] in (b' ', b'\t') and line.strip():
+                    detail = self._display_text(line.strip(), room, truncated)
+                    self._diagnostic += ' ' + detail
             return
         concrete = any(pattern.search(line) for pattern in self._CONCRETE_PATTERNS)
-        fallback = any(pattern.search(line) for pattern in self._FALLBACK_PATTERNS)
-        if not concrete and (not fallback or self._fallback is not None):
-            return
-        clipped = line[:self._DISPLAY_LINE if concrete else 240]
-        if truncated or len(clipped) < len(line):
-            clipped += b' ... [line truncated]'
-        decoded = clipped.decode('utf-8', 'replace')
-        decoded = ''.join(char if char in '\t' or ord(char) >= 32 and not 127 <= ord(char) < 160
-                          else '?' for char in decoded)
         if concrete:
-            self._diagnostic = decoded
-        else:
-            self._fallback = decoded
+            self._diagnostic = self._display_text(line, self._DISPLAY_LINE, truncated)
+            self._cmake_detail_pending = line.startswith(b'CMake Error') and line.endswith(b':') and not truncated
+        elif self._fallback is None and any(pattern.search(line) for pattern in self._FALLBACK_PATTERNS):
+            self._fallback = self._display_text(line, 240, truncated)
+        elif not line.startswith((b'-- ', b'PUMP_LAB_', b'Remote build failed.', b'warning:')):
+            self._last_detail = self._display_text(line, 240, truncated)
 
     def feed(self, chunk):
         """Accept arbitrary chunk boundaries while bounding a partial line."""
@@ -882,7 +932,7 @@ class _BuildDiagnostics:
             start = newline + 1
 
     def render(self):
-        line = self._diagnostic or self._fallback
+        line = self._diagnostic or self._fallback or self._last_detail
         if not line:
             return ''
         return 'Build diagnostic: ' + line
@@ -892,6 +942,11 @@ class _BuildDiagnostics:
             self._record(self._pending, truncated=self._oversized)
             self._pending.clear()
             self._oversized = False
+
+
+def _render_output(raw):
+    return ''.join(c if c in '\n\t' or ord(c) >= 32 and not 127 <= ord(c) < 160 else '?'
+                   for c in raw.decode('utf-8', 'replace'))
 
 
 def _bounded_process(argv, input_data, timeout, *, on_progress=None, cancelled=None, diagnostics=None):
@@ -904,6 +959,7 @@ def _bounded_process(argv, input_data, timeout, *, on_progress=None, cancelled=N
     pending = memoryview(input_data or b'')
     deadline = time.monotonic() + timeout
     output_eof = False
+    tail_starts_midline = False
     read_progress = _stage_reader(on_progress) if on_progress is not None else None
     try:
         with selectors.DefaultSelector() as selector:
@@ -939,8 +995,10 @@ def _bounded_process(argv, input_data, timeout, *, on_progress=None, cancelled=N
                             if diagnostics is not None:
                                 diagnostics.feed(chunk)
                             tail.extend(chunk)
-                            if len(tail) > 4096:
-                                del tail[:-4096]
+                            discarded = len(tail) - _OUTPUT_TAIL_BYTES
+                            if discarded > 0:
+                                tail_starts_midline = tail[discarded - 1] != ord('\n')
+                                del tail[:discarded]
                         else:
                             selector.unregister(child.stdout)
                             output_eof = True
@@ -961,6 +1019,8 @@ def _bounded_process(argv, input_data, timeout, *, on_progress=None, cancelled=N
                             child.stdin.close()
             if diagnostics is not None:
                 diagnostics.finish()
+            if child.returncode and tail_starts_midline:
+                tail = tail.partition(b'\n')[2]
             return child.returncode, bytes(tail)
     finally:
         if child.poll() is None:
@@ -972,9 +1032,9 @@ def _bounded_process(argv, input_data, timeout, *, on_progress=None, cancelled=N
 
 
 def _run(argv, *, stage, timeout, runner, input_data=None, on_progress=None, cancelled=None):
+    diagnostics = _BuildDiagnostics()
     try:
         if runner is None:
-            diagnostics = _BuildDiagnostics()
             code, raw_tail = _bounded_process(argv, input_data, timeout, on_progress=on_progress,
                                               cancelled=cancelled, diagnostics=diagnostics)
         else:
@@ -982,24 +1042,34 @@ def _run(argv, *, stage, timeout, runner, input_data=None, on_progress=None, can
             with tempfile.TemporaryFile() as output:
                 result = runner(argv, input=input_data, stdout=output, stderr=subprocess.STDOUT,
                                 timeout=timeout, check=False)
-                output.seek(0, os.SEEK_END)
-                output.seek(max(0, output.tell() - 4096))
-                raw_tail, code = output.read(), result.returncode
-            diagnostics = _BuildDiagnostics()
-            diagnostics.feed(raw_tail)
-            diagnostics.finish()
-        tail = raw_tail.decode('utf-8', 'replace')
-        tail = ''.join(c if c in '\n\t' or ord(c) >= 32 and not 127 <= ord(c) < 160 else '?' for c in tail)
+                output.seek(0)
+                while chunk := output.read(65536):
+                    diagnostics.feed(chunk)
+                diagnostics.finish()
+                code = result.returncode
+                start = max(0, output.tell() - _OUTPUT_TAIL_BYTES)
+                output.seek(max(0, start - 1))
+                starts_midline = start != 0 and output.read(1) != b'\n'
+                raw_tail = output.read()
+                if code and starts_midline:
+                    raw_tail = raw_tail.partition(b'\n')[2]
+        tail = _render_output(raw_tail).strip()
         if code:
-            diagnostic_text = diagnostics.render()
-            if diagnostic_text:
-                message = f'{stage} failed (exit {code}). {diagnostic_text}\nRecent output:\n{tail.strip()}'
-            else:
-                message = f'{stage} failed (exit {code}): {tail.strip()}'
-            raise DeployError(message, uncertain=code == 255)
-        return tail.strip()
+            phase = f' during {diagnostics.stage.decode("ascii")}' if diagnostics.stage else ''
+            status = diagnostics.command_status or diagnostics.build_status or code
+            outcome = f'exit {status}' if status > 0 else f'signal {-status}'
+            if code == 255 and status != 255:
+                outcome = f'exit 255; remote {outcome}'
+            summary = f'{stage} failed{phase} ({outcome}).'
+            if detail := diagnostics.render():
+                summary += ' ' + detail
+            message = summary + ('\nRecent output:\n' + tail if tail else '')
+            raise DeployError(message, summary=summary, uncertain=code == 255)
+        return tail
     except subprocess.TimeoutExpired as exc:
-        raise DeployError(f'{stage} timed out; remote work or files may remain. Inspect the pod before retrying.', uncertain=True) from exc
+        phase = f' during {diagnostics.stage.decode("ascii")}' if diagnostics.stage else ''
+        raise DeployError(f'{stage} timed out{phase}; remote work or files may remain. Inspect the pod before retrying.',
+                          uncertain=True) from exc
     except OSError as exc:
         raise DeployError(f'{stage} could not start: {exc.strerror or type(exc).__name__}') from exc
 

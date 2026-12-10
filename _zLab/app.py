@@ -20,6 +20,7 @@ import tempfile
 import threading
 import time
 
+from deploy import DeployError
 from runpod import RunPodClient, RunPodError
 from linode import LinodeClient
 
@@ -2403,6 +2404,8 @@ class App:
             self.session_record = current
             self.deploying = True
             self.set_setup_stage(f'Connecting to {account.name} to deploy the worker…')
+            keys = (key, *(value for candidate in self.accounts.values()
+                           if (value := candidate.key.get().strip())))
 
             def set_progress(stage):
                 def show():
@@ -2436,7 +2439,8 @@ class App:
                         bridge = start(command, files=files, live=profile == 'live', managed=True,
                                        ready_timeout=min(30, remaining), web_assets=deployment.web_assets)
                 except Exception as exc:
-                    error = str(exc).replace(key, '[redacted]')[:1000]
+                    message = exc.summary if isinstance(exc, DeployError) else str(exc)
+                    error = redact_keys(message, keys)[:1000]
                 posted = self.post_to_window(lambda: deployed(current, receipt, bridge, error, shell_command))
                 if not posted and bridge is not None:
                     try:

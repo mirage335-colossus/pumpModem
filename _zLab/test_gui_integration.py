@@ -1488,13 +1488,19 @@ class TkControllerIntegration(unittest.TestCase):
         pin = Path(self.tmp.name) / 'known_hosts'
         pin.write_text('fixture')
         bridge = types.SimpleNamespace(url='http://127.0.0.1:1/#fixture', close=lambda: None, status=lambda: ('active', ''))
+        token = self.controller.accounts['runpod'].key.get()
+        failure = lab.DeployError('Compiler option probe\n' * 100 + 'interrupted build',
+                                  summary=f'interrupted build during worker configuration ({token})')
         with patch('host_identity.existing_host_key', return_value=pin), \
-             patch.object(lab, 'deploy_selected', side_effect=[ValueError('interrupted build'), deployed_fixture('vulkan')]) as deploy, \
+             patch.object(lab, 'deploy_selected', side_effect=[failure, deployed_fixture('vulkan')]) as deploy, \
              patch('browser_bridge.start', return_value=bridge), \
              patch.object(lab.webbrowser, 'open', return_value=True), patch.object(messagebox, 'askyesno') as confirm:
             self.execute(self.button('Start simulation').invoke,
                          lambda: not self.controller.setting_up and 'Setup stopped' in self.controller.status.get())
-            self.assertIn('interrupted build', self.controller.status.get())
+            status = self.controller.status.get()
+            self.assertIn('interrupted build during worker configuration ([redacted])', status)
+            self.assertNotIn('Compiler option probe', status)
+            self.assertNotIn(token, status)
             self.execute(self.button('Start simulation').invoke,
                          lambda: self.controller.bridge is bridge and not self.controller.setting_up)
         self.assertEqual(deploy.call_count, 2)

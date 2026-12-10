@@ -408,6 +408,10 @@ keep their pinned executable and relay. If the deployment directory belongs
 to another installation, use a fresh instance. A timeout or lost SSH connection may leave remote
 work active.
 The remote deployment lock prevents two attempts from building concurrently.
+When a worker build fails, zLab shows the failed stage and the error or exit
+status it received. Double-click the status to copy it. The command-line
+deployer also prints recent bounded output. Compiler-option checks can
+report unsupported flags during normal configuration.
 The helper does not stop the pod. On retained storage, remove superseded
 revisions once their sessions, command-line probes and validation work have
 finished. Keep the shared compiler cache while compatible builds use it, or
