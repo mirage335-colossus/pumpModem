@@ -3,6 +3,7 @@
 #include "datapump/types.hpp"
 
 #include <exception>
+#include <iterator>
 #include <limits>
 
 namespace datapump::matrix::detail::assignment {
@@ -268,17 +269,17 @@ Round::Choice Round::choose(unsigned device, const std::array<bool, job_limit>& 
 }
 
 void Round::lane(std::size_t index) {
-    if (index < devices_) {
-        coordinate(unsigned(index));
-    } else if (index == 0 && idle_device_ && !halted()) {
-        try {
+    try {
+        if (index < devices_) {
+            coordinate(unsigned(index));
+        } else if (index == 0 && idle_device_ && !halted()) {
             idle_device_();
-        } catch (...) {
-            abort();
-            throw;
         }
+        host(index);
+    } catch (...) {
+        abort();
+        throw;
     }
-    host(index);
 }
 
 void Round::coordinate(unsigned device) {
@@ -294,29 +295,42 @@ void Round::coordinate(unsigned device) {
         scored = true;
         run_session(device, choice);
     }
-    if (coordinators_left_.fetch_sub(1, std::memory_order_acq_rel) == 1) {
-        // No coordinator remains to take device-only work.
-        for (unsigned j = 0; j < jobs_.size(); ++j) {
-            if (jobs_[j].host) continue;
-            std::uint32_t stranded = queue_[j].take_front(std::numeric_limits<std::uint32_t>::max()).count;
-            {
-                std::lock_guard lock(mutex_);
-                std::erase_if(returned_, [&](const auto& entry) {
-                    if (entry.first != j) return false;
-                    stranded += entry.second.count;
-                    return true;
-                });
-            }
-            abandon(j, stranded, "Matrix device-only scoring did not complete.");
+    if (coordinators_left_.fetch_sub(1, std::memory_order_acq_rel) == 1 &&
+        pending_.load(std::memory_order_relaxed))
+        recover_device_only();
+    if (device == 0 && !scored && idle_device_ && !halted()) idle_device_();
+}
+
+void Round::recover_device_only() {
+    // A failed tile can return after another adapter has already closed its
+    // session. The last coordinator owns all device sessions from here and
+    // can retry on a survivor without holding the other lanes at a barrier.
+    for (unsigned j = 0; j < jobs_.size(); ++j) {
+        const auto& job = jobs_[j];
+        if (job.host) continue;
+        const auto work_left = [&] {
+            if (queue_[j].remaining()) return true;
+            std::lock_guard lock(mutex_);
+            return std::ranges::any_of(returned_, [j](const auto& range) { return range.first == j; });
+        };
+        if (!work_left()) continue;
+        for (unsigned device = 0; device < devices_ && !halted(); ++device) {
+            const auto& health = ledger_.health[device][std::size_t(job.kind)];
+            if (!(job.devices >> device & 1u) || (failed_device_jobs_[device] >> j & 1u) || !health.usable)
+                continue;
+            run_session(device, {int(j)});
+            if (!work_left()) break;
         }
-    }
-    if (device == 0 && !scored && idle_device_ && !halted()) {
-        try {
-            idle_device_();
-        } catch (...) {
-            abort();
-            throw;
+        std::uint32_t stranded = queue_[j].take_front(std::numeric_limits<std::uint32_t>::max()).count;
+        {
+            std::lock_guard lock(mutex_);
+            std::erase_if(returned_, [&](const auto& entry) {
+                if (entry.first != j) return false;
+                stranded += entry.second.count;
+                return true;
+            });
         }
+        abandon(j, stranded, "Matrix device-only scoring did not complete.");
     }
 }
 
@@ -329,16 +343,13 @@ void Round::run_session(unsigned device, Choice choice) {
     session = {};
     session.job = choice.job;
     session.exploring = choice.exploring;
-    if (choice.exploring) explored_[device][kind] = true;
-    else if (job.host) shared_[device][kind] = true;
-    if (choice.trial) tried_[device][kind] = true;
     sessions_running_[device].store(std::uint8_t(j + 1), std::memory_order_relaxed);
     session.paused_at_start = paused_nanoseconds_.load(std::memory_order_relaxed);
     session.started = Clock::now();
     std::string error;
-    bool complete = false;
+    std::optional<bool> result = false;
     try {
-        complete = job.session(device, [&](std::uint32_t capacity) { return claim(device, capacity); }, error);
+        result = job.session(device, [&](std::uint32_t capacity) { return claim(device, capacity); }, error);
     } catch (const std::exception& failure) {
         error = failure.what();
     } catch (...) {
@@ -356,6 +367,15 @@ void Round::run_session(unsigned device, Choice choice) {
             running = running || sessions_running_[other].load(std::memory_order_seq_cst);
         if (!running) parking_->wake_all(yield_from_);
     }
+    // A busy adapter, or an adapter that reached the queue after its last
+    // claim was taken, measured neither a device dispatch nor a failure.
+    if (!session.tiles && (!result || *result)) {
+        if (choice.trial) trial_taken_.store(false, std::memory_order_relaxed);
+        return;
+    }
+    if (choice.exploring) explored_[device][kind] = true;
+    else if (job.host) shared_[device][kind] = true;
+    if (choice.trial) tried_[device][kind] = true;
     auto& work = device_work_[j][device];
     ++work.sessions;
     work.seconds += seconds(ended - session.started);
@@ -363,7 +383,7 @@ void Round::run_session(unsigned device, Choice choice) {
     cost.idle_seconds = 0.;
     ran_[device][kind] = true;
     auto& health = ledger_.health[device][kind];
-    if (complete) {
+    if (result.value_or(false)) {
         // After its last claim a session finishes its last range on the
         // host, with no later range for the device to run meanwhile.
         if (!session.flight.count && session.landing.count)
@@ -387,6 +407,7 @@ void Round::run_session(unsigned device, Choice choice) {
     }
     // The tile in flight was not scored, and the one before it may be
     // unfinished. Other processors score both.
+    failed_device_jobs_[device] |= 1u << j;
     if (session.flight.count || session.landing.count) {
         {
             std::lock_guard lock(mutex_);
@@ -464,12 +485,12 @@ void Round::land(unsigned device) {
     const auto count = session.landing.count;
     if (!count) return;
     auto& work = device_work_[unsigned(session.job)][device];
-    work.units += count;
-    ++work.tiles;
     if (!work.ranges.empty() && work.ranges.back().first + work.ranges.back().count == session.landing.first)
         work.ranges.back().count += count;
     else
         work.ranges.push_back(session.landing);
+    work.units += count;
+    ++work.tiles;
     session.landing = {};
     complete(count);
 }
@@ -1053,7 +1074,12 @@ Report Round::finish() {
         if (!host_units[kind]) continue;
         const double sample = host_seconds[kind] / double(host_units[kind]);
         knowledge_.host_unit_seconds[kind] = smallest_recent(knowledge_.host_unit_recent[kind], sample);
-        if (devices_scored) continue;
+        // A calibration round can still contain a mandatory device job.
+        // Learn a host baseline for optional kinds it ran entirely on the
+        // host, even while a different kind was required on the device.
+        const bool device_scored_kind = std::ranges::any_of(device_units,
+            [kind](const auto& scored) { return scored[kind] != 0; });
+        if (devices_scored && (!solo_ || device_scored_kind)) continue;
         // A round with fewer lanes than usual, as while a device
         // initializes, measures the same processor time for a unit.
         const double alone = sample * running_lanes() / lanes_;
@@ -1063,7 +1089,7 @@ Report Round::finish() {
                 ? std::min(solo_interval_limit, 2 * knowledge_.solo_interval) : solo_interval_minimum;
         solo = smallest_recent(knowledge_.solo_unit_recent[kind], alone);
     }
-    if (intact && !devices_scored) {
+    if (intact && (!devices_scored || solo_)) {
         knowledge_.rounds_since_solo = 0;
         knowledge_.device_share *= .75;
     } else if (intact) {
@@ -1087,7 +1113,13 @@ Report Round::finish() {
         const double share = baseline && all > 0. ? shared / all : (units > 0. ? device / units : 0.);
         knowledge_.device_share = .75 * knowledge_.device_share + .25 * share;
         bool sharing = false;
-        if (baseline && all > 0. && report.seconds > 0.) {
+        // The total wall time of a mixed policy includes its mandatory
+        // device jobs. The host baseline above contains only optional work.
+        // Comparing the two would penalize a fast optional route for costs
+        // shared by both policies. Keep per-tile learning in that case.
+        const bool comparable = std::ranges::none_of(jobs_,
+            [](const auto& job) { return !job.host && job.units; });
+        if (comparable && baseline && all > 0. && report.seconds > 0.) {
             const double gain = all / lanes_ / (report.seconds - paused);
             for (unsigned d = 0; d < devices_; ++d)
                 for (std::size_t kind = 0; kind < kind_count; ++kind)
@@ -1135,7 +1167,8 @@ Report Round::finish() {
         // A comparison whose device stopped sharing has nothing to show.
         // A round that the host scored alone to measure itself says nothing
         // about a share, and the comparison goes on after it.
-        if (!sharing && !solo_ && (yield_testing_ || knowledge_.yield.bracket)) learn_yield(0., 0., 0., false);
+        if (comparable && !sharing && !solo_ && (yield_testing_ || knowledge_.yield.bracket))
+            learn_yield(0., 0., 0., false);
     }
     if (intact) ledger_.device_share = knowledge_.device_share;
     for (unsigned device = 0; device < devices_; ++device)
@@ -1159,6 +1192,13 @@ Report Round::finish() {
     std::array<std::array<bool, kind_count>, device_limit> withdrawn{};
     for (const auto& audit : audits_) {
         if (!intact || !audit.scored) continue;
+        // Only shared jobs schedule audits. Their device claims advance in
+        // order, and ranges returned to the host never reach this list.
+        const auto& ranges = report.jobs[audit.job].device[audit.device].ranges;
+        const auto after = std::ranges::upper_bound(ranges, audit.unit, {}, &Units::first);
+        if (after == ranges.begin()) continue;
+        const auto& range = *std::prev(after);
+        if (audit.unit - range.first >= range.count) continue;
         const auto kind = std::size_t(jobs_[audit.job].kind);
         auto& cost = knowledge_.device[audit.device][kind];
         ++report.audited;

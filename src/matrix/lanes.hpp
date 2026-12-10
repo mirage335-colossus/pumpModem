@@ -12,11 +12,16 @@
 // operation is an elementwise IEEE operation in the order of the scalar
 // scorers, so a lane's result does not depend on the block width or target.
 // With GNU vector types the enclosing function's target selects the
-// instructions; other compilers use the plain loops.
+// instructions. Compilers without the vector builtins use the plain loops.
 namespace datapump::matrix::detail::lanes {
 
-#if defined(__GNUC__) || defined(__clang__)
+#if (defined(__GNUC__) || defined(__clang__)) && defined(__has_builtin)
+#if __has_builtin(__builtin_shufflevector) && __has_builtin(__builtin_convertvector)
 #define DATAPUMP_MATRIX_LANE_BLOCKS 1
+#endif
+#endif
+
+#ifdef DATAPUMP_MATRIX_LANE_BLOCKS
 #define DATAPUMP_MATRIX_LANE_INLINE [[gnu::always_inline]] inline
 typedef float Float8 __attribute__((vector_size(32), aligned(4), may_alias));
 typedef float Float4 __attribute__((vector_size(16), aligned(4), may_alias));

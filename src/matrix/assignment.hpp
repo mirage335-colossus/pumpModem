@@ -470,8 +470,9 @@ struct Job {
     // host work on it overlaps the device's run of the next. A range is
     // therefore taken as scored at the claim after the next, or when the
     // session returns true. A session that fails leaves its last two ranges
-    // to other processors.
-    std::function<bool(unsigned device, const Claim& claim, std::string& error)> session;
+    // to other processors. An optional session can return nullopt without
+    // claiming any work when another receiver owns that adapter.
+    std::function<std::optional<bool>(unsigned device, const Claim& claim, std::string& error)> session;
     // Optional agreement check. reference scores a unit with the host
     // arithmetic into a private slot; agrees compares that slot with the
     // device result once both exist.
@@ -561,6 +562,7 @@ private:
     Outlook outlook(unsigned device) const noexcept;
     Choice choose(unsigned device, const std::array<bool, job_limit>& visited);
     void coordinate(unsigned device);
+    void recover_device_only();
     void run_session(unsigned device, Choice);
     Units claim(unsigned device, std::uint32_t capacity);
     void settle(unsigned device, Clock::time_point now);
@@ -622,6 +624,8 @@ private:
     // The kernel's stop count as each device's coordinating lane last read it.
     std::array<std::uint64_t, device_limit> throttles_seen_{};
     std::array<Session, device_limit> sessions_{};
+    // One writer per device until the last coordinator takes over recovery.
+    std::array<std::uint32_t, device_limit> failed_device_jobs_{};
     std::array<std::array<DeviceWork, device_limit>, job_limit> device_work_{};
     std::array<std::array<bool, kind_count>, device_limit> explored_{}, eligible_{}, ran_{}, tried_{}, shared_{};
     bool solo_ = false;

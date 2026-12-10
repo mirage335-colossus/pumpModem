@@ -16,6 +16,9 @@ public:
     // Checks an energy batch against its rows and maps before it is scored.
     static void validate(const ScoreBatch&);
     void parallel(std::size_t count, std::stop_token, const std::function<void(std::size_t)>&);
+    // Run a scoring round with the lane count already quoted to that round.
+    // Its coordinating lanes can depend on one another entering the round.
+    void parallel_admitted(unsigned lanes, std::stop_token, const std::function<void(std::size_t)>&);
     void parallel_during(std::size_t count, std::stop_token,
                          const std::function<void(std::size_t)>& cpu, const std::function<void()>& device,
                          unsigned device_lanes = 1);
@@ -24,7 +27,7 @@ public:
     // Each takes its own share of a scoring round.
     std::span<const std::shared_ptr<DeviceScorer>> scorers();
     const std::string& device_status() const noexcept;
-    // Lanes a batch may use now. One is held back while devices initialize.
+    // Lanes a batch may use now, with room for its own device initializer.
     unsigned available_coordinators() const;
 
 private:

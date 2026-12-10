@@ -95,7 +95,8 @@ struct LinuxCapacity {
     std::vector<std::filesystem::path> quota_statistics; // Of each group with a CPU quota.
 };
 
-LinuxCapacity linux_capacity(unsigned cpus, bool automatic_memory, bool diagnostics = false) {
+LinuxCapacity linux_capacity(unsigned cpus, bool automatic_memory, bool diagnostics = false,
+                             bool quota_statistics = false) {
     LinuxCapacity result{cpus, {}, {}, {}, {}};
     if (automatic_memory) {
         std::uint64_t total = 0;
@@ -165,7 +166,7 @@ LinuxCapacity linux_capacity(unsigned cpus, bool automatic_memory, bool diagnost
                         period = read_limit(directory/"cpu.cfs_period_us");
                     }
                     if (!amount.empty() && amount!="max" && amount!="-1") {
-                        result.quota_statistics.push_back(directory/"cpu.stat");
+                        if (quota_statistics) result.quota_statistics.push_back(directory/"cpu.stat");
                         const auto divisor = positive_or_zero(period);
                         if (!divisor) throw Error("Invalid Execution cgroup CPU period");
                         const auto quota = positive_or_zero(amount);
@@ -287,31 +288,55 @@ std::optional<std::uint64_t> quota_throttle_count() {
 #if defined(__linux__) && !defined(DATAPUMP_EXECUTION_FIBERS)
     // The groups whose quota applies are found once. Their counters are then
     // read in place, which costs a few microseconds.
-    static const std::vector<int> files = [] {
-        std::vector<int> opened;
-        try {
-            for (const auto& file : linux_capacity(1, false).quota_statistics) {
-                const int descriptor = ::open(file.c_str(), O_RDONLY | O_CLOEXEC);
-                if (descriptor >= 0) opened.push_back(descriptor);
+    struct QuotaFiles {
+        std::vector<int> descriptors;
+
+        QuotaFiles() {
+            try {
+                auto files = linux_capacity(1, false, false, true).quota_statistics;
+                std::ranges::sort(files);
+                const auto unique = std::ranges::unique(files);
+                files.erase(unique.begin(), unique.end());
+                descriptors.reserve(files.size());
+                for (const auto& file : files) {
+                    const int descriptor = ::open(file.c_str(), O_RDONLY | O_CLOEXEC);
+                    if (descriptor < 0) {
+                        close_all();
+                        return;
+                    }
+                    descriptors.push_back(descriptor);
+                }
+            } catch (const std::exception&) {
+                close_all();
             }
-        } catch (const std::exception&) {
-            opened.clear();
         }
-        return opened;
-    }();
-    if (files.empty()) return {};
+        ~QuotaFiles() { close_all(); }
+
+        void close_all() noexcept {
+            for (const auto descriptor : descriptors) ::close(descriptor);
+            descriptors.clear();
+        }
+    };
+    static const QuotaFiles files;
+    if (files.descriptors.empty()) return {};
     constexpr std::string_view name = "nr_throttled ";
     std::uint64_t total = 0;
-    for (const int descriptor : files) {
+    for (const int descriptor : files.descriptors) {
         char text[1024];
         const auto size = ::pread(descriptor, text, sizeof(text), 0);
         if (size <= 0) return {};
         const std::string_view view(text, static_cast<std::size_t>(size));
-        auto at = view.find(name);
+        const bool first_line = view.starts_with(name);
+        const auto at = first_line ? 0 : view.find("\nnr_throttled ");
         if (at == view.npos) return {};
+        const auto start = at + name.size() + (first_line ? 0 : 1);
+        const auto end = view.find('\n', start);
+        if (end == view.npos) return {};
         std::uint64_t count = 0;
-        for (at += name.size(); at < view.size() && view[at] >= '0' && view[at] <= '9'; ++at)
-            count = count*10 + static_cast<std::uint64_t>(view[at]-'0');
+        const auto last = text + end;
+        const auto parsed = std::from_chars(text + start, last, count);
+        if (parsed.ec != std::errc{} || parsed.ptr != last || count > std::numeric_limits<std::uint64_t>::max() - total)
+            return {};
         total += count;
     }
     return total;

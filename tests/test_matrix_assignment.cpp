@@ -1434,6 +1434,177 @@ void assignment_rounds_survive_failures() {
     }
 }
 
+void mandatory_job_preserves_optional_calibration() {
+    using namespace assignment;
+    Ledger ledger;
+    ledger.processors = 1;
+    auto& knowledge = ledger.find({15});
+    const auto kind = std::size_t(Kind::coherent);
+    Bench energy(32), coherent(32, Kind::coherent);
+    const auto score = [&] {
+        energy.clear();
+        coherent.clear();
+        std::array jobs{energy.job(), coherent.job()};
+        jobs[0].host = false;
+        return run(ledger, knowledge, jobs, 1, 1);
+    };
+    const auto baseline = score();
+    require(baseline.jobs[0].device[0].units == 32 && baseline.jobs[1].host_units == 32 &&
+            knowledge.solo_unit_seconds[kind] > 0. && knowledge.rounds_since_solo == 0,
+            "Matrix skipped host calibration beside required device work");
+    const auto probe = score();
+    require(probe.jobs[1].device[0].units > 0 && coherent.each_once(),
+            "Matrix could not try an optional device after a mixed calibration");
+    // A resolved tile model uses the normal sharing route. Discovery-only
+    // probes never update shared-round gain, even in the broken policy.
+    auto& cost = knowledge.device[0][kind];
+    cost = {};
+    const auto fast_unit = knowledge.solo_unit_seconds[kind] / 50.;
+    for (const double units : {4., 16., 32., 64.})
+        cost.tile.observe(units, (units + 1.) * fast_unit);
+    cost.session_overhead(0.);
+    cost.warmed = true;
+    const auto shared = score();
+    require(shared.jobs[1].device[0].units > 0 && coherent.each_once() && cost.gain == 0.,
+            "Matrix charged required device work against an optional scoring route");
+    knowledge.device_share = 0.;
+    knowledge.rounds_since_solo = knowledge.solo_interval;
+    const auto refresh = score();
+    require(refresh.jobs[1].host_units == 32 && knowledge.rounds_since_solo == 0,
+            "Matrix left optional scoring stuck in host calibration");
+}
+
+void late_device_only_failure_restores_both_ranges() {
+    using namespace assignment;
+    for (const bool survivor_fails : {false, true}) {
+        Ledger ledger;
+        auto& knowledge = ledger.find({6});
+        std::atomic<bool> first_device_ready{false}, survivor_closed{false};
+        std::array<unsigned, 2> sessions{};
+        std::array<unsigned, 3> scored{};
+        Units first_claim, second_claim;
+        const std::array jobs{Job{
+            .kind = Kind::coherent,
+            .units = 3,
+            .host = false,
+            .devices = 3,
+            .session = [&](unsigned device, const Claim& claim, std::string& error) {
+                auto& opened = sessions[device];
+                ++opened;
+                if (device == 0) {
+                    first_claim = claim(1);
+                    second_claim = claim(1);
+                    first_device_ready.store(true, std::memory_order_release);
+                    first_device_ready.notify_one();
+                    survivor_closed.wait(false, std::memory_order_acquire);
+                    error = "late scoring failure";
+                    return false;
+                }
+                auto range = claim(1);
+                if (opened == 2 && survivor_fails) {
+                    error = "survivor scoring failure";
+                    return false;
+                }
+                while (range.count) {
+                    ++scored[range.first];
+                    range = claim(1);
+                }
+                return true;
+            },
+        }};
+        Round round(ledger, knowledge, jobs, 2, 2, {});
+        std::jthread first([&] { round.lane(0); });
+        first_device_ready.wait(false, std::memory_order_acquire);
+        round.lane(1);
+        survivor_closed.store(true, std::memory_order_release);
+        survivor_closed.notify_one();
+        first.join();
+        const auto report = round.finish();
+        require(first_claim.first == 0 && first_claim.count == 1 &&
+                second_claim.first == 1 && second_claim.count == 1,
+                "Matrix late-device fixture did not leave two ranges in flight");
+        const auto& work = report.jobs[0];
+        require(sessions == std::array{1u, 2u} && work.host_units == 0 && work.device[0].units == 0,
+                "Matrix late-device recovery did not retry exclusively on the survivor");
+        if (survivor_fails)
+            require(work.failed && work.error == "late scoring failure" && work.device[1].units == 1,
+                    "Matrix late-device recovery hid an unrecoverable failure");
+        else
+            require(!work.failed && scored == std::array{1u, 1u, 1u} && work.device[1].units == 3,
+                    "Matrix late-device recovery lost or repeated a range");
+    }
+}
+
+void failed_device_audits_only_count_committed_results() {
+    using namespace assignment;
+    Ledger ledger;
+    auto& knowledge = ledger.find({6});
+    knowledge.solo_unit_seconds[0] = 1e-3;
+    unsigned comparisons = 0;
+    unsigned references = 0;
+    const std::array jobs{Job{
+        .kind = Kind::energy,
+        .units = 4,
+        .devices = 1,
+        .score = [](std::uint32_t) {},
+        .session = [](unsigned, const Claim& claim, std::string& error) {
+            // The first range has finished by the third claim. The other
+            // two ranges still belong to the failed session.
+            for (unsigned i = 0; i < 3; ++i) claim(1);
+            error = "partially completed scoring";
+            return false;
+        },
+        .audit_slots = 4,
+        .reference = [&](std::uint32_t, std::uint32_t) { ++references; },
+        .agrees = [&](std::uint32_t unit, std::uint32_t) {
+            ++comparisons;
+            return unit == 0;
+        },
+    }};
+    const auto report = run(ledger, knowledge, jobs, 1, 1);
+    require(references == 3 && comparisons == 1 && report.audited == 1 && report.disagreed == 0 &&
+            report.jobs[0].host_units == 3 && report.jobs[0].device[0].units == 1 &&
+            knowledge.device[0][0].audits_owed == first_use_audits - 1 && ledger.health[0][0].usable,
+            "Matrix audited a failed device range using its host replacement");
+}
+
+void busy_device_preserves_host_service_and_calibration() {
+    using namespace assignment;
+    Ledger ledger;
+    auto& knowledge = ledger.find({6});
+    knowledge.solo_unit_seconds[0] = 1e-3;
+    auto& cost = knowledge.device[0][0];
+    const auto probe_interval = cost.probe_interval;
+    ledger.health[0][0].status = "receipt from a previous session";
+    bool busy = true;
+    unsigned attempts = 0;
+    std::array<unsigned, 8> scored{};
+    const std::array jobs{Job{
+        .kind = Kind::energy,
+        .units = scored.size(),
+        .devices = 1,
+        .score = [&](std::uint32_t unit) { ++scored[unit]; },
+        .session = [&](unsigned, const Claim& claim, std::string&) -> std::optional<bool> {
+            ++attempts;
+            if (busy) return std::nullopt;
+            for (auto range = claim(8); range.count; range = claim(8))
+                for (auto unit = range.first; unit < range.first + range.count; ++unit) ++scored[unit];
+            return true;
+        },
+    }};
+    auto report = run(ledger, knowledge, jobs, 1, 1);
+    const auto each_once = [&] { return std::ranges::all_of(scored, [](unsigned count) { return count == 1; }); };
+    require(attempts == 1 && each_once() && report.jobs[0].host_units == scored.size() &&
+            report.jobs[0].device[0].sessions == 0 && !cost.warmed && cost.probe_interval == probe_interval &&
+            !ledger.health[0][0].rest && ledger.health[0][0].status == "receipt from a previous session",
+            "Matrix learned from a busy adapter or withheld its work from the host");
+    busy = false;
+    scored.fill(0);
+    report = run(ledger, knowledge, jobs, 1, 1);
+    require(attempts == 2 && each_once() && report.jobs[0].device[0].units == scored.size() && cost.warmed,
+            "Matrix did not reuse a formerly busy adapter when it returned");
+}
+
 // Lanes wait each in their own place, so a wake for all of them does not pass
 // them through one mutex. No waiting lane may depend on a lane that is busy.
 void lanes_wake_from_their_own_places() {
@@ -1766,6 +1937,10 @@ int main() {
         assignment_claims_and_costs();
         assignment_rounds_share_work();
         assignment_rounds_survive_failures();
+        mandatory_job_preserves_optional_calibration();
+        late_device_only_failure_restores_both_ranges();
+        failed_device_audits_only_count_committed_results();
+        busy_device_preserves_host_service_and_calibration();
         energy_shift_runs_match_host_scores();
         coherent_shift_runs_match_host_scores();
         std::cout << "Matrix assignment tests passed\n";

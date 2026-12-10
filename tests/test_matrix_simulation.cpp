@@ -1388,6 +1388,62 @@ void automatic_projection_discovery() {
             "Matrix projection selected a split slower than the sliding solo route");
 }
 
+void projection_discovery_uses_available_routes() {
+    using datapump::matrix::detail::Strategy;
+    using datapump::matrix::detail::StrategyCosts;
+    StrategyCosts costs;
+    const StrategyCosts::Shape earlier{1, 64, 256, 0}, current{1, 64, 512, 0};
+    costs.record(earlier, Strategy::cuda_fft, .01);
+    costs.record(earlier, Strategy::cuda_fft, .01);
+    costs.record(current, Strategy::cpu, .1);
+    costs.record(current, Strategy::vulkan, .05);
+    costs.record_projection_split(current, Strategy::vulkan, .001);
+
+    const auto with_split = costs.choose_projection(current, true, false, true, true, true);
+    require(with_split.strategy == Strategy::mixed && !with_split.probe,
+            "Matrix projection ignored a usable fast split while pacing another first trial");
+    const auto without_split = costs.choose_projection(current, true, false, true, true, false);
+    require(without_split.strategy == Strategy::cuda_fft && without_split.probe,
+            "Matrix projection paced a first trial against a disabled split");
+
+    costs.record(current, Strategy::vulkan, .0001);
+    const auto after_withdrawal = costs.choose_projection(current, false, false, true, true, true);
+    require(after_withdrawal.strategy == Strategy::cuda_fft && after_withdrawal.probe,
+            "Matrix projection paced a viable CUDA trial against an unavailable Vulkan route");
+
+    StrategyCosts reordered;
+    reordered.record(current, Strategy::cpu, .08);
+    reordered.record(current, Strategy::vulkan, .05);
+    reordered.record(current, Strategy::cuda_fft, .04);
+    reordered.record_projection_split(current, Strategy::vulkan, .02);
+    reordered.record_projection_split(current, Strategy::cuda_fft, .06);
+    const auto best_split = reordered.choose_projection(current, true, false, true, true, true);
+    require(best_split.strategy == Strategy::mixed && best_split.accelerator == Strategy::vulkan &&
+            !best_split.probe && std::abs(best_split.device_share - .08 / .13) < 1e-9,
+            "Matrix projection dropped the faster measured split after the solo ranking changed");
+    const auto remaining = reordered.choose_projection(current, false, false, true, true, true);
+    require(remaining.strategy == Strategy::cuda_fft && !remaining.probe,
+            "Matrix projection retained the faster split after its adapter was withdrawn");
+}
+
+void coarse_shift_layout_retains_faster_route() {
+    using datapump::matrix::detail::Strategy;
+    using datapump::matrix::detail::StrategyCosts;
+    const StrategyCosts::Shape shape{21, 1, 24, 0};
+    for (const double split : {.0002, .0008}) {
+        StrategyCosts costs;
+        require(costs.choose_coarse_shifts(shape, true) == Strategy::cpu,
+                "Matrix bypassed the original shift layout on a new shape");
+        costs.record(shape, Strategy::cpu, .0004);
+        require(costs.choose_coarse_shifts(shape, true) == Strategy::coarse_parallel_shifts,
+                "Matrix skipped the subdivided layout with idle host lanes");
+        costs.record(shape, Strategy::coarse_parallel_shifts, split);
+        const auto faster = split < .0004 ? Strategy::coarse_parallel_shifts : Strategy::cpu;
+        require(costs.choose_coarse_shifts(shape, true) == faster,
+                "Matrix did not preserve the faster measured layout");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1404,6 +1460,8 @@ int main() {
         affine_projection_reuse();
         shared_held_cell_projection();
         automatic_projection_discovery();
+        projection_discovery_uses_available_routes();
+        coarse_shift_layout_retains_faster_route();
         scope_timebase_scales_with_frequency_spacing();
         narrow_tone_scope();
         std::cout << "Matrix simulation validation tests passed\n";

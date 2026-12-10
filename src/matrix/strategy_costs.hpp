@@ -10,7 +10,8 @@ namespace datapump::matrix::detail {
 
 enum class Strategy {
     cpu, vulkan, tensor, sliding, mixed, cuda_fft, matrix_dft,
-    projection_split_vulkan, projection_split_cuda, projection_cpu_shared, matrix_bounded, count
+    projection_split_vulkan, projection_split_cuda, projection_cpu_shared, matrix_bounded,
+    coarse_parallel_shifts, count
 };
 
 // The first device projection can include loader, context, and plan setup.
@@ -53,64 +54,71 @@ public:
                                 bool cuda_fft, bool under_pressure, bool allow_split = false,
                                 bool bounded_matrix = false) {
         const auto& entry = find(shape);
-        vulkan = vulkan && !deferred(entry, Strategy::vulkan);
-        cuda_fft = cuda_fft && !deferred(entry, Strategy::cuda_fft);
-        bounded_matrix = bounded_matrix && !deferred(entry, Strategy::matrix_bounded);
         std::array<bool, route_count> available{true, vulkan, false, sliding, false, cuda_fft};
         available[static_cast<std::size_t>(Strategy::matrix_bounded)] = bounded_matrix;
+        const auto best = best_projection_seconds(entry, available, allow_split);
+        for (const auto route : {Strategy::vulkan, Strategy::cuda_fft, Strategy::matrix_bounded}) {
+            const auto index = static_cast<std::size_t>(route);
+            available[index] = available[index] && !deferred(entry, route, best);
+        }
         const auto solo = select(entry, available, under_pressure);
         if (solo.probe || !allow_split) return solo;
-        const auto split = choose_projection_split(shape, vulkan, cuda_fft, sliding, under_pressure);
+        const auto split = choose_projection_split(shape, available[static_cast<std::size_t>(Strategy::vulkan)],
+            available[static_cast<std::size_t>(Strategy::cuda_fft)], sliding, under_pressure);
+        if (split.strategy != Strategy::mixed) return solo;
         if (solo.strategy == Strategy::matrix_bounded && !split.probe &&
             measured_seconds(shape, projection_split_strategy(split.accelerator)) >=
                 measured_seconds(shape, Strategy::matrix_bounded))
             return solo;
-        return split.strategy == Strategy::mixed ? split : solo;
+        return split;
     }
 
     Selection choose_projection_split(const Shape& shape, bool vulkan, bool cuda_fft, bool sliding,
                                       bool under_pressure) {
         auto& entry = find(shape);
         const auto cpu_seconds = entry.routes[static_cast<std::size_t>(Strategy::cpu)].seconds;
-        Strategy accelerator = Strategy::cpu;
-        double accelerator_seconds = 0.;
-        for (const auto route : {Strategy::vulkan, Strategy::cuda_fft}) {
-            const auto index = static_cast<std::size_t>(route);
-            const bool available = route == Strategy::vulkan ? vulkan : cuda_fft;
-            if (available && entry.routes[index].seconds > 0. &&
-                (!accelerator_seconds || entry.routes[index].seconds < accelerator_seconds)) {
-                accelerator = route;
-                accelerator_seconds = entry.routes[index].seconds;
-            }
-        }
-        if ((vulkan && !entry.routes[static_cast<std::size_t>(Strategy::vulkan)].seconds) ||
-            (cuda_fft && !entry.routes[static_cast<std::size_t>(Strategy::cuda_fft)].seconds) ||
-            (sliding && !entry.routes[static_cast<std::size_t>(Strategy::sliding)].seconds))
+        const auto vulkan_seconds = vulkan ? entry.routes[static_cast<std::size_t>(Strategy::vulkan)].seconds : 0.;
+        const auto cuda_seconds = cuda_fft ? entry.routes[static_cast<std::size_t>(Strategy::cuda_fft)].seconds : 0.;
+        const auto sliding_seconds = sliding ? entry.routes[static_cast<std::size_t>(Strategy::sliding)].seconds : 0.;
+        if ((vulkan && !vulkan_seconds) || (cuda_fft && !cuda_seconds) || (sliding && !sliding_seconds))
             return {Strategy::cpu, false};
-        if (!(cpu_seconds > 0.) || !(accelerator_seconds > 0.))
+        const auto accelerator = fastest_projection_device(vulkan_seconds, cuda_seconds);
+        if (!(cpu_seconds > 0.) || accelerator == Strategy::cpu)
             return {Strategy::cpu, false};
 
-        const auto sliding_seconds = sliding ?
-            entry.routes[static_cast<std::size_t>(Strategy::sliding)].seconds : 0.;
-        const double device_share = cpu_seconds / (cpu_seconds + accelerator_seconds);
-        const auto& mixed = entry.routes[static_cast<std::size_t>(projection_split_strategy(accelerator))];
+        const auto selected_split = [&](Strategy device, bool probe) {
+            const auto accelerator_seconds = entry.routes[static_cast<std::size_t>(device)].seconds;
+            return Selection{Strategy::mixed, probe, device, cpu_seconds / (cpu_seconds + accelerator_seconds)};
+        };
+        // Start a fresh split trial only for the fastest measured solo device.
+        // Keep both measured splits eligible when their solo ranking changes.
+        if (!entry.routes[static_cast<std::size_t>(projection_split_strategy(accelerator))].seconds)
+            return selected_split(accelerator, true);
+
+        const auto accelerator_seconds = entry.routes[static_cast<std::size_t>(accelerator)].seconds;
         auto best_solo = std::min(cpu_seconds, accelerator_seconds);
         Strategy best_solo_route = cpu_seconds <= accelerator_seconds ? Strategy::cpu : accelerator;
-        if (sliding && sliding_seconds > 0. && sliding_seconds < best_solo) {
+        if (sliding_seconds > 0. && sliding_seconds < best_solo) {
             best_solo = sliding_seconds;
             best_solo_route = Strategy::sliding;
         }
-        if (mixed.seconds > 0.) {
-            if (!under_pressure && entry.visits - mixed.last_sample >= repeat_interval(mixed, best_solo))
-                return {Strategy::mixed, true, accelerator, device_share};
-            if (mixed.seconds < best_solo)
-                return {Strategy::mixed, false, accelerator, device_share};
-            return {best_solo_route, false, accelerator, device_share};
-        }
 
-        // Sample the combined route once after both solo costs are known. It
-        // may improve completion time when its two disjoint assignments overlap.
-        return {Strategy::mixed, true, accelerator, device_share};
+        const auto& vulkan_split = entry.routes[static_cast<std::size_t>(Strategy::projection_split_vulkan)];
+        const auto& cuda_split = entry.routes[static_cast<std::size_t>(Strategy::projection_split_cuda)];
+        const auto best = fastest_projection_device(vulkan ? vulkan_split.seconds : 0.,
+                                                    cuda_fft ? cuda_split.seconds : 0.);
+        const auto best_seconds = entry.routes[static_cast<std::size_t>(projection_split_strategy(best))].seconds;
+        if (!under_pressure) {
+            const auto best_current = std::min(best_solo, best_seconds);
+            if (vulkan && vulkan_split.seconds > 0. &&
+                entry.visits - vulkan_split.last_sample >= repeat_interval(vulkan_split, best_current))
+                return selected_split(Strategy::vulkan, true);
+            if (cuda_fft && cuda_split.seconds > 0. &&
+                entry.visits - cuda_split.last_sample >= repeat_interval(cuda_split, best_current))
+                return selected_split(Strategy::cuda_fft, true);
+        }
+        if (best_seconds < best_solo) return selected_split(best, false);
+        return {best_solo_route, false};
     }
 
     void record_projection_split(const Shape& shape, Strategy accelerator, double seconds) {
@@ -123,6 +131,13 @@ public:
         std::array<bool, route_count> available{};
         available[static_cast<std::size_t>(Strategy::cpu)] = true;
         available[static_cast<std::size_t>(Strategy::projection_cpu_shared)] = true;
+        return select(find(shape), available, under_pressure).strategy;
+    }
+
+    Strategy choose_coarse_shifts(const Shape& shape, bool under_pressure) {
+        std::array<bool, route_count> available{};
+        available[static_cast<std::size_t>(Strategy::cpu)] = true;
+        available[static_cast<std::size_t>(Strategy::coarse_parallel_shifts)] = true;
         return select(find(shape), available, under_pressure).strategy;
     }
 
@@ -193,6 +208,26 @@ private:
         std::array<Measurement, route_count> routes{};
         std::size_t touched{}, visits{};
     };
+    static Strategy fastest_projection_device(double vulkan_seconds, double cuda_seconds) {
+        if (vulkan_seconds > 0. && (cuda_seconds == 0. || vulkan_seconds <= cuda_seconds))
+            return Strategy::vulkan;
+        return cuda_seconds > 0. ? Strategy::cuda_fft : Strategy::cpu;
+    }
+    static double best_projection_seconds(const Entry& entry, const std::array<bool, route_count>& available,
+                                          bool allow_split) {
+        double best = std::numeric_limits<double>::infinity();
+        const auto consider = [&](std::size_t index) {
+            if (entry.routes[index].seconds > 0.) best = std::min(best, entry.routes[index].seconds);
+        };
+        for (std::size_t i = 0; i < available.size(); ++i)
+            if (available[i]) consider(i);
+        if (allow_split) {
+            for (const auto route : {Strategy::vulkan, Strategy::cuda_fft})
+                if (available[static_cast<std::size_t>(route)])
+                    consider(static_cast<std::size_t>(projection_split_strategy(route)));
+        }
+        return best;
+    }
     static Selection select(const Entry& entry, const std::array<bool, route_count>& available, bool under_pressure) {
         std::size_t best = 0;
         double best_seconds = std::numeric_limits<double>::infinity();
@@ -238,13 +273,9 @@ private:
     // could cost, and the trial waits until the best route has taken that
     // long here. It still comes either way, because the other shape may no
     // longer say anything about this one.
-    bool deferred(const Entry& entry, Strategy strategy) const {
+    bool deferred(const Entry& entry, Strategy strategy, double best) const {
         const auto index = static_cast<std::size_t>(strategy);
-        if (entry.routes[index].seconds > 0.) return false;
-        double best = std::numeric_limits<double>::infinity();
-        for (const auto& route : entry.routes)
-            if (route.seconds > 0.) best = std::min(best, route.seconds);
-        if (!std::isfinite(best)) return false;
+        if (entry.routes[index].seconds > 0. || !std::isfinite(best)) return false;
         double expected = 0.;
         bool settled = false;
         std::size_t newest = 0;

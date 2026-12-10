@@ -200,6 +200,19 @@ public:
         std::lock_guard lock(session_);
         return scorer_->score_coherent(batch, output, receipt, error, claim);
     }
+    std::optional<bool> try_score(const ScoreBatch& batch, std::span<Maximum> output, DeviceScore& receipt,
+                                  std::string& error, const HypothesisClaim& claim) override {
+        std::unique_lock lock(session_, std::try_to_lock);
+        if (!lock) return std::nullopt;
+        return scorer_->score(batch, output, receipt, error, claim);
+    }
+    std::optional<bool> try_score_coherent(const CoherentScoreBatch& batch, std::span<CoherentMaximum> output,
+                                           DeviceScore& receipt, std::string& error,
+                                           const HypothesisClaim& claim) override {
+        std::unique_lock lock(session_, std::try_to_lock);
+        if (!lock) return std::nullopt;
+        return scorer_->score_coherent(batch, output, receipt, error, claim);
+    }
     std::string name() const override { return scorer_->name(); }
     std::optional<std::array<std::uint8_t, 16>> uuid() const override { return scorer_->uuid(); }
     std::optional<execution::PciAddress> pci_address() const override { return scorer_->pci_address(); }
@@ -251,22 +264,18 @@ struct DeviceSnapshot {
     std::string error;
     bool started = false;
     bool finished = false;
-    bool pending = false;
-    bool recent = false; // Pending, and requested within the time it is given a processor.
 };
 
 DeviceSnapshot device_snapshot(unsigned adapter_limit) {
     auto& state = shared_device_state(adapter_limit);
     std::lock_guard lock(state.mutex);
-    const bool pending = state.started && !state.finished;
-    return {state.devices, state.error, state.started, state.finished, pending,
-            pending && std::chrono::steady_clock::now() - state.requested < initializer_processor_time * adapter_limit};
+    return {state.devices, state.error, state.started, state.finished};
 }
 
-void request_device_initialization(unsigned adapter_limit) {
+bool request_device_initialization(unsigned adapter_limit) {
     auto& state = shared_device_state(adapter_limit);
     std::lock_guard lock(state.mutex);
-    if (state.started) return;
+    if (state.started) return false;
     state.started = true;
     state.requested = std::chrono::steady_clock::now();
 #ifdef DATAPUMP_MATRIX_VULKAN
@@ -289,6 +298,7 @@ void request_device_initialization(unsigned adapter_limit) {
             }
             state.settled.notify_all();
         });
+        return true;
     } catch (const std::exception& exception) {
         state.error = exception.what();
         state.finished = true;
@@ -298,11 +308,13 @@ void request_device_initialization(unsigned adapter_limit) {
     make_adapter_scorers(state.error, adapter_limit);
     state.finished = true;
 #endif
+    return false;
 }
 
 // A process that ends while a driver is still creating its device has
-// crashed and has hung inside that driver's finalizers. A search therefore
-// does not end before a background initialization has finished.
+// crashed and has hung inside that driver's finalizers. The receiver that
+// starts initialization joins it before ending. Other receivers may share
+// the finished devices without owning or waiting for the setup thread.
 void await_device_initialization(unsigned adapter_limit) {
     auto& state = shared_device_state(adapter_limit);
     std::unique_lock lock(state.mutex);
@@ -431,9 +443,8 @@ struct EnergySearch::Impl {
             parked->ready.notify_one();
         }
         for (auto& thread : threads) thread.request_stop();
-        batch_stop_callback.reset();
         threads.clear();
-        if (compute == Compute::automatic) await_device_initialization(adapter_limit);
+        if (initializes_devices) await_device_initialization(adapter_limit);
     }
 
     // Where one lane waits between batches. A batch wakes its lanes as a
@@ -502,7 +513,6 @@ struct EnergySearch::Impl {
             } catch (...) {
                 std::lock_guard lock(mutex);
                 if (!failure) failure = std::current_exception();
-                batch_stop_callback.reset();
                 return;
             }
         }
@@ -522,15 +532,18 @@ struct EnergySearch::Impl {
         while (threads.size() < desired_helpers) {
             const auto lane = static_cast<unsigned>(threads.size());
             parking.push_back(std::make_unique<Parked>());
-            threads.emplace_back([this, lane] { worker(lane); });
+            try {
+                threads.emplace_back([this, lane] { worker(lane); });
+            } catch (...) {
+                parking.pop_back();
+                throw;
+            }
         }
         action = job;
         count = job_count;
         next.store(0, std::memory_order_relaxed);
         failure = {};
         batch_stop = stop;
-        batch_stop_callback = std::make_unique<std::stop_callback<std::function<void()>>>(
-            stop, [this] { finished.notify_all(); });
         batch_helpers = desired_helpers;
         ++generation;
         pending.store(1, std::memory_order_release);
@@ -547,7 +560,6 @@ struct EnergySearch::Impl {
         action = {};
         count = 0;
         batch_stop = {};
-        batch_stop_callback.reset();
         lock.unlock();
         if (thrown) std::rethrow_exception(thrown);
         if (cancelled) throw Error("Matrix scoring was cancelled.");
@@ -576,10 +588,13 @@ struct EnergySearch::Impl {
     // lanes that run therefore leave one processor free. After that one lane
     // stays back as before, so setup that never settles keeps no processor.
     unsigned held_for_initializer() const {
-        if (compute != Compute::automatic || lanes <= 1) return 0;
-        const auto snapshot = device_snapshot(adapter_limit);
-        if (!snapshot.pending) return 0;
-        if (snapshot.recent && processors > 1 && lanes >= processors) return lanes - (processors - 1);
+        if (!initializes_devices) return 0;
+        auto& state = shared_device_state(adapter_limit);
+        std::lock_guard lock(state.mutex);
+        if (state.finished) return 0;
+        const auto recent = std::chrono::steady_clock::now() - state.requested <
+                            initializer_processor_time * adapter_limit;
+        if (recent && processors > 1 && lanes >= processors) return lanes - (processors - 1);
         return 1;
     }
 
@@ -588,6 +603,7 @@ struct EnergySearch::Impl {
     // Processors the lanes can keep busy, within affinity and any time quota.
     // Lanes beyond a quota would spend it and stop the initializer with them.
     unsigned processors = execution::host_resources(false).hardware_threads;
+    bool initializes_devices = false;
     Scorers devices;
     std::string device_status;
     execution::Mutex mutex;
@@ -595,7 +611,6 @@ struct EnergySearch::Impl {
     std::vector<std::unique_ptr<Parked>> parking;
     std::vector<execution::Task> threads;
     std::function<void(std::size_t)> action;
-    std::unique_ptr<std::stop_callback<std::function<void()>>> batch_stop_callback;
     std::stop_token batch_stop;
     std::atomic<std::size_t> next{0};
     // The caller and the lanes woken for the batch that have not left it.
@@ -611,20 +626,25 @@ void EnergySearch::parallel(std::size_t count, std::stop_token stop,
                             const std::function<void(std::size_t)>& action) {
     impl_->parallel(count, stop, action, impl_->lanes - 1 - impl_->held_for_initializer());
 }
+void EnergySearch::parallel_admitted(unsigned lanes, std::stop_token stop,
+                                     const std::function<void(std::size_t)>& action) {
+    if (!lanes || lanes > impl_->lanes) throw Error("Matrix scoring round exceeds its worker budget.");
+    impl_->parallel(lanes, stop, action, lanes - 1);
+}
 void EnergySearch::parallel_during(std::size_t count, std::stop_token stop,
                                   const std::function<void(std::size_t)>& cpu,
                                   const std::function<void()>& device, unsigned device_lanes) {
-    const unsigned held = impl_->held_for_initializer();
-    if (count == 0 || impl_->lanes <= device_lanes + (held ? 1u : 0u)) {
+    const unsigned admitted = impl_->lanes - impl_->held_for_initializer();
+    if (count == 0 || admitted <= device_lanes) {
         device();
         parallel(count, stop, cpu);
         return;
     }
-    const unsigned spare = impl_->lanes - 1 - device_lanes;
+    const unsigned spare = admitted - 1 - device_lanes;
     std::exception_ptr cpu_failure;
     execution::Task cpu_thread([&] {
         try {
-            impl_->parallel(count, stop, cpu, spare - std::min(held, spare));
+            impl_->parallel(count, stop, cpu, spare);
         } catch (...) {
             cpu_failure = std::current_exception();
         }
@@ -634,8 +654,9 @@ void EnergySearch::parallel_during(std::size_t count, std::stop_token stop,
     if (cpu_failure) std::rethrow_exception(cpu_failure);
 }
 void EnergySearch::request_accelerator() {
-    if (impl_->compute == Compute::automatic && impl_->lanes > 1 && impl_->devices.empty())
-        request_device_initialization(impl_->adapter_limit);
+    if (impl_->compute == Compute::automatic && impl_->lanes > 1 && impl_->devices.empty() &&
+        !impl_->initializes_devices)
+        impl_->initializes_devices = request_device_initialization(impl_->adapter_limit);
 }
 std::span<const std::shared_ptr<DeviceScorer>> EnergySearch::scorers() { return impl_->scorers(); }
 const std::string& EnergySearch::device_status() const noexcept { return impl_->device_status; }

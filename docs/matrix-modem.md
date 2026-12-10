@@ -365,7 +365,10 @@ and every open Vulkan adapter. A round holds the narrow-row energy job, the
 wide-row energy job and the coherent job. Each job is a queue of units. A
 unit is one run of up to 32 hypotheses that differ only in timing shift. The
 CPU scores a run in one pass over its tones, and its results are bit-identical
-to scoring each hypothesis alone.
+to scoring each hypothesis alone. When too few whole runs can occupy the
+available host lanes, Matrix compares their service time with smaller runs
+of the same hypotheses. A stage that has fewer runnable units uses fewer
+lanes for that round. The receiver's worker budget is unchanged.
 
 The round assigns nothing ahead of the work. One host lane per adapter
 coordinates that device. Inside one device session per job, it claims
@@ -379,6 +382,13 @@ measured advantage over a host lane is largest, and the host lanes take the
 jobs in the opposite order. With few host lanes a fast device ends up with
 the coherent job and most of the energy jobs. With many lanes it keeps most of
 the coherent job and the lanes keep the energy jobs.
+
+A shared scoring job leaves an adapter busy with another receiver and lets
+its host lanes continue. The skipped session supplies no device timing or
+audit evidence. If a required device fails after its peers leave the queue,
+the last coordinator retries unfinished ranges on an eligible survivor.
+CPU audits count only samples of committed device scores. Results withdrawn
+by an audit are rescored and reported as host work.
 
 A device sizes each tile so that it and the other processors would finish
 together. Its cost model has a dispatch cost and a cost per unit, fitted from
@@ -471,7 +481,8 @@ therefore starts with one host-only round. The receiver repeats that round
 every 16 to 128 rounds while devices score less than half of the work. The
 baseline is kept as processor time for a unit. Lanes that outnumber the
 processors take turns, so a round with fewer lanes, as during device setup,
-measures the same baseline. A
+measures the same baseline. A required device-only job can run in a
+calibration round while another scoring kind measures its host baseline. A
 device whose shared rounds run slower than this baseline is tried only at
 its measurement interval, one such device per round. Shared rounds are
 averaged by their time over the rounds on record, up to 16. An average of
@@ -1428,6 +1439,71 @@ The traces and tables behind this section are in ignored
 `local-evidence/matrix-assignment-2026-12-09/`. Remove that directory once
 this change is reviewed and committed, or when a later measurement of the
 rounds replaces these tables.
+
+### Assignment regression audit on December 10
+
+Review of `a8a2b118b30e` reproduced late device-only failover, unstable
+worker admission during another receiver's initialization, and CPU
+replacement results paying down the failed adapter's audit requirements.
+The fixes keep worker admission stable for a round, hand late device-only
+ranges to a surviving adapter, and qualify only committed device work.
+Injected device, allocation, and worker-creation failures exercised the
+production control paths with stand-in adapters. These are ownership and
+completion checks.
+
+Matched CPU-only replays on a Ryzen 5 PRO 5650U used two logical CPUs with
+four software workers for the broad search and all 12 logical CPUs with 24
+workers for held and configured profiles. Captures within a comparison
+shared the same samples. All arms preserved public coverage, and the
+configured arms delivered the same words and physical quiet completion.
+The parent and original commit took 7.84 and 1.61 s on one 16-ordinal
+hopping acquisition and 10.43 and 2.17 s for nonhopping. In two subsequent
+draws, the original and repaired commit took 1.52–1.59 and 1.51–1.58 s
+for hopping, 2.08–2.20 and 2.15–2.17 s for nonhopping, and about 0.077 s
+for the held profile. Configured cases had small gains and losses.
+An isolated 21-shift, 40-tone coherent case on six physical cores took
+324 µs with one whole run and 135 µs split across the cores, with
+bit-identical results. Production keeps both layouts and compares their
+service where work is sparse enough for the distinction to matter.
+
+Two full RTX PRO 6000 Blackwell Server Edition devices, each with 97,887 MiB,
+ran driver 595.112.13 and CUDA 12.8 on an EPYC 9355 host. The mandatory
+Vulkan checks on both devices passed banked energy and coherent parity,
+valid-map ownership and fresh row uploads across calls. Within a banked
+session, each row table uploaded once. On a matched Vulkan software
+stand-in, the original energy scorer uploaded 32 MiB of rows for four
+claims and the corrected scorer uploaded 8 MiB. The physical check
+asserted the corrected byte counts and CPU parity.
+
+On the physical host, two matched initiations with four workers pinned to
+two logical CPUs processed 301,400,064 coherent word scores through sample
+76,992. Both started with one capture prefix and scored a 28,000-sample
+continuation in the same receiver. CPU projection isolated the assignment
+changes. Original and repaired Automatic push times were 1.143 and 1.113 s
+on the first capture, and 1.122 and 1.111 s on the second. The warm suffixes
+were 0.272 and 0.265 s, then 0.271 and 0.267 s. Both devices executed real
+work in every Automatic arm. Forced Vulkan scored the second continuation
+in 0.115 s. These are two draws on one CPU/GPU allocation. They preserve
+the measured wide-search gains and leave a difference in warm service
+versus the forced route. The replays attribute completed work to physical
+devices. They supply no duty-cycle or Tensor Core utilization measurement.
+
+A separate matched replay on one logical CPU and one explicit worker
+required GPU energy scoring and let the scheduler choose coherent scoring.
+Original and repaired push times were 7.528 and 0.994 s. The original
+routed no coherent work to Vulkan. The repaired receiver routed 281,788,416
+of the 301,400,064 coherent word scores to the device. Coverage and receive
+decisions matched. The host baseline for optional coherent scoring excludes
+required device-only work. Its tile measurements remain useful, and it does
+not learn a whole-round gain where there is no comparable complete baseline.
+
+The matched native binaries have SHA-256 prefixes `fa34aa7f67dabb46` and
+`3c4594d71c5e6038`. The audited source overlay used for the repaired
+device runs has prefix `023ab9313d407753`. Earlier staged GPU comparisons
+were invalid because an archive preserved old source timestamps and reused
+compiled objects. The reported runs rebuilt the affected translation units.
+RunPod confirmed termination of the disposable instance. It had no
+persistent volume.
 
 ### Bounded Tensor Core DFT qualification
 

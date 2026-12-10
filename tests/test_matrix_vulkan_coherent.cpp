@@ -5,6 +5,8 @@
 #include <charconv>
 #include <cmath>
 #include <iostream>
+#include <limits>
+#include <memory>
 #include <stdexcept>
 #include <span>
 #include <string>
@@ -182,6 +184,115 @@ void check_energy(DeviceScorer& scorer) {
     compare(output, count, "Matrix Vulkan energy batch differs from the host after a failure");
 }
 
+void check_banked(DeviceScorer& scorer) {
+    // The packed maps alone need 64 MiB. Both scorers must bank them.
+    constexpr unsigned tones = 2048, schedules = 16;
+    constexpr std::array<Hypothesis, 4> hypotheses{
+        {{0, 15 * tones, 0}, {0, 0, -1}, {0, 14 * tones, -1}, {0, tones, 0}}};
+    std::vector<std::uint32_t> positions(std::size_t(schedules) * tones * words);
+    std::vector<std::uint32_t> phases(schedules * tones);
+    std::vector<float> powers(std::size_t(tones) * projection_bins);
+    std::vector<Sample> complex_rows(powers.size());
+    for (unsigned schedule = 0; schedule < schedules; ++schedule) {
+        const auto word = 9 + 5 * schedule;
+        const auto position = 180 + schedule;
+        const auto bin = 2 * (first_bin + position);
+        for (unsigned tone = 0; tone < tones; ++tone) {
+            const auto base = (std::size_t(schedule) * tones + tone) * words;
+            std::fill_n(positions.begin() + base, words, 110 + schedule);
+            positions[base + word] = position;
+            const auto first = std::size_t(tone) * projection_bins;
+            powers[first + bin] = 2.f + .125f * schedule;
+            powers[first + bin - 1] = powers[first + bin] + .0625f;
+            const float amplitude = std::sqrt(powers[first + bin]);
+            complex_rows[first + bin] = {amplitude, 0};
+            complex_rows[first + bin - 1] = {tone % 2 ? -amplitude : amplitude, 0};
+        }
+    }
+    const auto stamp = std::make_shared<MapBankStamp>();
+    const ScoreBatch energy{powers, positions, hypotheses, tones, phases, stamp};
+    const CoherentScoreBatch coherent{complex_rows, positions, phases, hypotheses, tones, 1, stamp, 0.f, 2};
+    DeviceScore work;
+    std::string error;
+    std::size_t cursor = 0;
+    const auto claims = [&](std::size_t) {
+        return cursor < hypotheses.size() ? HypothesisRange{cursor++, 1} : HypothesisRange{};
+    };
+    std::array<Maximum, hypotheses.size()> energy_results;
+    require(scorer.score(energy, energy_results, work, error, claims),
+            "Matrix Vulkan could not score the banked energy session");
+    require(work.row_bytes == energy.rows.size_bytes(),
+            "Banked energy ranges repeated their projection upload");
+    const auto check_energy_results = [&] {
+        for (std::size_t i = 0; i < hypotheses.size(); ++i) {
+            const auto expected = score_cpu(energy, hypotheses[i]);
+            require(energy_results[i].word == expected.word && energy_results[i].score == expected.score,
+                    "Banked Vulkan energy range differs from the host");
+        }
+    };
+    check_energy_results();
+
+    // A second session sees changed rows even at the same source address.
+    const auto changed_bin = 2 * (first_bin + 180 + 15);
+    powers[changed_bin] += 1.f;
+    cursor = 0;
+    require(scorer.score(energy, energy_results, work, error, claims) &&
+            work.row_bytes == energy.rows.size_bytes(), "Vulkan reused projections across score calls");
+    check_energy_results();
+
+    std::array<CoherentMaximum, hypotheses.size()> coherent_results;
+    cursor = 0;
+    require(scorer.score_coherent(coherent, coherent_results, work, error, claims),
+            "Matrix Vulkan could not score the banked coherent session");
+    require(work.row_bytes == coherent.rows.size_bytes() &&
+            work.result_bytes == sizeof(CoherentMaximum) * hypotheses.size(),
+            "Banked coherent ranges repeated their projection upload or lost results");
+    std::vector<Tone> schedule(tones);
+    for (std::size_t i = 0; i < hypotheses.size(); ++i) {
+        for (unsigned tone = 0; tone < tones; ++tone) {
+            const auto first = std::size_t(hypotheses[i].first_tone + tone) * words;
+            std::copy_n(positions.begin() + first, words, schedule[tone].position.begin());
+        }
+        const auto expected = score_coherent(complex_rows, hypotheses[i], schedule, cell_samples, {0., 0., 2});
+        require(coherent_results[i].word == expected.word && coherent_results[i].window == expected.window &&
+                std::abs(coherent_results[i].score - expected.score) < .01f,
+                "Banked Vulkan coherent range differs from the host");
+    }
+}
+
+void check_cached_geometry(DeviceScorer& scorer) {
+    std::vector<float> powers(2 * projection_bins, 1.f);
+    const std::vector<Sample> complex_rows(powers.size(), Sample{1.f, 0.f});
+    const std::vector<std::uint32_t> positions(2 * words, 400);
+    constexpr std::array<std::uint32_t, 2> phases{};
+    constexpr std::array<Hypothesis, 1> hypotheses{{{0, 0, 0}}};
+    const auto stamp = std::make_shared<MapBankStamp>();
+    const ScoreBatch energy{powers, positions, hypotheses, 2, phases, stamp};
+    const CoherentScoreBatch coherent{complex_rows, positions, phases, hypotheses, 2, 1, stamp};
+    std::array<Maximum, 1> energy_result;
+    std::array<CoherentMaximum, 1> coherent_result;
+    DeviceScore work;
+    std::string error;
+
+    // The adapter can obtain an empty claim after waiting for another session.
+    // There is then no work to validate or stage.
+    const auto empty = [](std::size_t) { return HypothesisRange{}; };
+    require(scorer.score_coherent(coherent, coherent_result, work, error, empty) &&
+            !work.row_bytes && !work.map_bytes && !work.result_bytes,
+            "An empty coherent claim touched the input tables");
+    require(scorer.score(energy, energy_result, work, error),
+            "The energy scorer rejected an otherwise valid map");
+    require(!scorer.score_coherent(coherent, coherent_result, work, error) &&
+            error.find("public tone grid") != std::string::npos,
+            "The coherent scorer accepted an energy-only resident map");
+    powers.front() = std::numeric_limits<float>::quiet_NaN();
+    require(scorer.score(energy, energy_result, work, error, empty) &&
+            !work.row_bytes && !work.map_bytes && !work.result_bytes,
+            "An empty energy claim touched the input tables");
+    require(!scorer.score(energy, energy_result, work, error),
+            "The energy scorer admitted an invalid input without a claim");
+}
+
 int main(int argc, char** argv) {
     try {
         std::string error;
@@ -204,6 +315,8 @@ int main(int argc, char** argv) {
         check_hops(*scorer, 8, true, false);
         check_hops(*scorer, 9, false, true);
         check_energy(*scorer);
+        check_cached_geometry(*scorer);
+        check_banked(*scorer);
         std::cout << "Matrix hop-local and energy Vulkan parity passed on " << scorer->name() << '\n';
         return 0;
     } catch (const std::exception& error) {

@@ -149,6 +149,17 @@ public:
         error = "Matrix device scorer does not implement coherent batches";
         return false;
     }
+    // Shared work has a host fallback and can leave a busy adapter alone.
+    // A missing result here means no claims were taken.
+    virtual std::optional<bool> try_score(const ScoreBatch& batch, std::span<Maximum> out, DeviceScore& receipt,
+                                          std::string& error, const HypothesisClaim& claim) {
+        return score(batch, out, receipt, error, claim);
+    }
+    virtual std::optional<bool> try_score_coherent(const CoherentScoreBatch& batch, std::span<CoherentMaximum> out,
+                                                   DeviceScore& receipt, std::string& error,
+                                                   const HypothesisClaim& claim) {
+        return score_coherent(batch, out, receipt, error, claim);
+    }
     virtual std::string name() const = 0;
     virtual std::optional<std::array<std::uint8_t, 16>> uuid() const { return {}; }
     virtual std::optional<execution::PciAddress> pci_address() const { return {}; }
