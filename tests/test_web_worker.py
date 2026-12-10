@@ -58,6 +58,22 @@ try:
     assert kind == 101
     snapshot = json.loads(value)
     assert isinstance(snapshot, dict)
+    process.stdin.write(frame(3, struct.pack("<QI", 1, 48000)))
+    # Both dated and undated PCM accept the original local frame type.
+    capture = struct.pack("<QQQIf", 1, 1, 432000, 1, .25)
+    for suffix, reason in [(b"", b"invalid capture stream"),
+                           (struct.pack("<d", 1_700_000_000), b"invalid capture stream"),
+                           (b"\0" * 7, b"truncated local host frame"),
+                           (b"\0" * 9, b"unexpected local host frame fields"),
+                           (struct.pack("<d", float("nan")), b"invalid host capture UTC"),
+                           (struct.pack("<d", -1), b"invalid host capture UTC"),
+                           (struct.pack("<d", 1e10), b"invalid host capture UTC")]:
+        process.stdin.write(frame(4, capture + suffix))
+        while True:
+            kind, value = read_frame(process)
+            if kind == 103:
+                assert value[4:] == reason, value
+                break
     # Fragments are accepted without losing the framing boundary.
     ping = frame(15, struct.pack("<Qd", 7, 123.5))
     for part in [ping[:1], ping[1:7], ping[7:13], ping[13:]]:

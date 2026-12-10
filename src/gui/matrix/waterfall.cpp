@@ -675,7 +675,8 @@ std::string Waterfall::decision_text() const {
     std::ostringstream output;
     output << decision_name(receipt.decision);
     if (receipt.payload) output << " · word " << *receipt.payload;
-    output << "\nOrdinal " << receipt.ordinal << " · block score " << number(receipt.score, 2)
+    output << (receipt.address_step > 1 ? "\nUTC address " : "\nOrdinal ")
+           << receipt.ordinal << " · block score " << number(receipt.score, 2)
            << " / " << number(receipt.cutoff, 2);
 
     if (track_ == WaterfallTrack::automatic) {

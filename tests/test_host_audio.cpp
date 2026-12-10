@@ -233,7 +233,7 @@ void fresh_ingress_excludes_queued_input() {
 }
 
 void fresh_ingress_rejects_invalid_and_discontinuous_packets() {
-    for(unsigned kind=0;kind<3;++kind) {
+    for(unsigned kind=0;kind<4;++kind) {
         AudioEndpoint endpoint;endpoint.configure(1,8000);
         std::atomic<std::size_t> observed=0,delivered=0;
         auto task=std::async(std::launch::async,[&]{
@@ -251,12 +251,96 @@ void fresh_ingress_rejects_invalid_and_discontinuous_packets() {
             require(delivered==valid.size(),"valid host input was not delivered");
         }
         if(kind==2)fails([&]{endpoint.capture_samples(1,stream,129,valid);});
+        else if(kind==3)fails([&]{endpoint.capture_samples(1,stream,128,valid,std::numeric_limits<double>::infinity());});
         else fails([&]{endpoint.capture_samples(1,stream,kind?128:0,invalid);});
         fails([&]{endpoint.capture_samples(1,stream,kind?128:0,valid);});
         if(task.wait_for(2s)!=std::future_status::ready)throw std::runtime_error("bad input did not stop the receiver");
         task.get();
         require(observed==(kind?valid.size():0),"invalid or discontinuous input reached the fresh entropy tap");
     }
+}
+
+std::vector<float> dated_capture_resampling(bool requested) {
+    constexpr std::uint32_t native_rate=44100,logical_rate=8000;
+    constexpr double epoch=1'700'000'000,stepped_epoch=epoch-3;
+    AudioEndpoint endpoint;endpoint.configure(1,native_rate);
+    audio::Options options;options.request_host_capture_timing=requested;
+    std::optional<audio::TimePrediction> timing;
+    std::vector<float> delivered;
+    bool saw_old_date=false,saw_new_date=false;
+    options.capture_timing=[&](const auto& stamp) {
+        require(!timing,"host emitted more than one date per PCM callback");
+        timing=stamp;
+    };
+    options.capture_discontinuity=[&] {
+        require(false,"a UTC-only clock step interrupted contiguous PCM");
+    };
+    auto task=std::async(std::launch::async,[&] {
+        endpoint.capture(logical_rate,[&](auto in) {
+            require(bool(timing)==requested,"host changed timing behavior for a capture that did not opt in");
+            if(timing) {
+                const bool new_date=timing->utc_seconds<epoch-1;
+                require(new_date || !saw_new_date,"host mixed clock references after a UTC step");
+                saw_old_date=saw_old_date || !new_date;saw_new_date=saw_new_date || new_date;
+                const long double origin=new_date?stepped_epoch-.04L:epoch;
+                const long double expected=origin+static_cast<long double>(delivered.size())/logical_rate;
+                require(std::abs(timing->utc_seconds-expected)<1e-6L,"host dated capture at relay delivery or filter completion");
+                require(timing->quality==audio::TimingQuality::estimated && timing->seconds_per_frame==1./logical_rate,
+                        "host misreported capture timing quality or logical rate");
+            }
+            timing.reset();delivered.insert(delivered.end(),in.begin(),in.end());return delivered.size()<450;
+        },{},{},{},{},options);
+    });
+    struct Cleanup {AudioEndpoint& endpoint;~Cleanup(){endpoint.close();}} cleanup{endpoint};
+    std::uint64_t stream=0;
+    until(endpoint,[&](const auto& e){
+        if(e.kind!=AudioEndpoint::Kind::capture_start)return false;
+        require(e.request_capture_utc==requested,"host advertised the wrong capture UTC capability");
+        stream=e.stream;return true;
+    });
+    std::vector<float> pcm(native_rate/50,.25f);
+    const std::vector<double> dates{epoch,epoch+.02,stepped_epoch,stepped_epoch+.02};
+    std::uint64_t position=1234567;
+    for(double date:dates) {endpoint.capture_samples(1,stream,position,pcm,date);position+=pcm.size();}
+    require(task.wait_for(2s)==std::future_status::ready,"dated capture did not deliver bounded resampled PCM");
+    task.get();
+    require(saw_old_date==requested && saw_new_date==requested,"host failed to update the UTC prior after a clock step");
+    return delivered;
+}
+
+void dated_capture_expires() {
+    constexpr std::uint32_t rate=8000;
+    constexpr double epoch=1'700'000'000;
+    AudioEndpoint endpoint;endpoint.configure(1,rate);
+    audio::Options options;options.request_host_capture_timing=true;
+    std::optional<audio::TimePrediction> timing;
+    std::size_t frames=0;
+    options.capture_timing=[&](const auto& stamp){timing=stamp;};
+    options.capture_discontinuity=[&]{require(false,"a capture clock update interrupted contiguous PCM");};
+    auto task=std::async(std::launch::async,[&] {
+        endpoint.capture(rate,[&](auto in) {
+            const bool expect_date=frames<rate || (frames>=12'000 && frames<20'000) || frames>=20'800;
+            require(bool(timing)==expect_date,"host did not expire or recover missing or frozen capture timing");
+            if(timing) {
+                require(std::abs(timing->utc_seconds-(epoch+static_cast<long double>(frames)/rate))<1e-6L,
+                        "host lost capture-time position through a missing or frozen date");
+            }
+            timing.reset();frames+=in.size();return frames<=20'800;
+        },{},{},{},{},options);
+    });
+    struct Cleanup {AudioEndpoint& endpoint;~Cleanup(){endpoint.close();}} cleanup{endpoint};
+    std::uint64_t stream=0;
+    until(endpoint,[&](const auto& e){if(e.kind!=AudioEndpoint::Kind::capture_start)return false;stream=e.stream;return true;});
+    std::vector<float> pcm(4000,.25f);
+    endpoint.capture_samples(1,stream,1000,pcm,epoch);
+    endpoint.capture_samples(1,stream,5000,pcm);
+    endpoint.capture_samples(1,stream,9000,pcm);
+    const auto short_pcm=std::span<const float>(pcm).first(400);
+    for(std::uint64_t position=13'000;position<21'800;position+=short_pcm.size())
+        endpoint.capture_samples(1,stream,position,short_pcm,epoch+1.5);
+    endpoint.capture_samples(1,stream,21'800,short_pcm,epoch+2.6);
+    require(task.wait_for(4s)==std::future_status::ready,"recovered capture stopped delivering dated PCM");
+    task.get();
 }
 void fresh_ingress_rejects_overrun() {
     AudioEndpoint endpoint;endpoint.configure(1,8000);
@@ -462,4 +546,4 @@ void keyfile_entropy_with_host_capture() {
         "audio fallback did not report OS-only entropy after the malformed source");
 }
 }
-int main(){try{playback(8000);playback(44100);playback(48000);playback(8000,true);playback(44100,true);playback(48000,true);full_rate_background_noise();minimum_hardware_rate();gap_and_close();capture_monitor_pair();fresh_ingress_excludes_queued_input();fresh_ingress_rejects_invalid_and_discontinuous_packets();fresh_ingress_rejects_overrun();capture_restart();stopped_capture();cancellation();failed_output_keeps_capture();paced_capture_stops();keyfile_entropy_with_host_capture();std::cout<<"Host audio bounds, continuity, resampling, readiness, drain, cancellation and output recovery passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+int main(){try{playback(8000);playback(44100);playback(48000);playback(8000,true);playback(44100,true);playback(48000,true);full_rate_background_noise();minimum_hardware_rate();gap_and_close();capture_monitor_pair();fresh_ingress_excludes_queued_input();fresh_ingress_rejects_invalid_and_discontinuous_packets();require(dated_capture_resampling(true)==dated_capture_resampling(false),"dated capture changed resampled PCM");dated_capture_expires();fresh_ingress_rejects_overrun();capture_restart();stopped_capture();cancellation();failed_output_keeps_capture();paced_capture_stops();keyfile_entropy_with_host_capture();std::cout<<"Host audio bounds, continuity, resampling, readiness, drain, cancellation and output recovery passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

@@ -5,6 +5,7 @@
 #include "datapump/matrix/helper.hpp"
 #include "datapump/matrix/observation.hpp"
 
+#include <chrono>
 #include <functional>
 #include <optional>
 #include <span>
@@ -36,6 +37,11 @@ struct Simulation {
     // Headless calibration control: render with a fixed unrelated sender
     // fixture while the receiver continues to use its configured key.
     bool wrong_key_control = false;
+    // UTC mode rounds the first DATA start up to the public grid. Without a
+    // requested start it uses a fixed synthetic date. Helper may begin earlier.
+    std::optional<UtcTime> scheduled_data_utc;
+    // Positive values make the receiver's capture clock read later.
+    std::chrono::nanoseconds capture_clock_offset{};
 };
 
 struct SessionUpdate {

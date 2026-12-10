@@ -17,6 +17,7 @@ namespace datapump::matrix {
 namespace {
 
 constexpr std::string_view address_version = "datapump/matrix-fsk/address/v1";
+constexpr std::string_view utc_address_version = "datapump/matrix-fsk/address/utc/v2";
 constexpr std::string_view whitening_domain = "datapump/matrix-fsk/payload-whitening/v1";
 constexpr std::string_view order_domain = "datapump/matrix-fsk/symbol-order/v1";
 constexpr std::string_view matrix_domain = "datapump/matrix-fsk/matrices/v1";
@@ -26,6 +27,13 @@ constexpr std::string_view phase_domain = "datapump/matrix-fsk/phase/v1";
 constexpr std::string_view hop_domain = "datapump/matrix-fsk/hop-shift/v1";
 constexpr std::string_view narrow_profile_suffix = "/hf128-experimental-v1";
 constexpr double tau = 2.0 * std::numbers::pi_v<double>;
+constexpr auto utc_slot_count = utc_slot_duration.count();
+constexpr auto max_utc_time = std::chrono::nanoseconds::max().count();
+constexpr auto max_utc_address = static_cast<std::uint64_t>(max_utc_time / utc_slot_count);
+
+std::uint64_t ceil_utc_address(std::chrono::nanoseconds::rep time) {
+    return static_cast<std::uint64_t>(time / utc_slot_count + (time % utc_slot_count != 0));
+}
 
 std::complex<float> tone_step(float cycles_per_sample) {
     const float angle = static_cast<float>(tau) * cycles_per_sample;
@@ -42,19 +50,27 @@ void append_u64(std::vector<std::uint8_t>& bytes, std::uint64_t value) {
 
 std::vector<std::uint8_t> address_context(const Profile& profile, std::uint64_t ordinal,
                                          std::string_view domain, std::uint32_t item = 0) {
+    const bool utc = profile.address_mode == AddressMode::utc;
+    const auto version = utc ? utc_address_version : address_version;
+    const auto pool_domain = profile.position_pool == PositionPool::hf_guarded_128
+        ? narrow_profile_suffix : std::string_view{};
     std::vector<std::uint8_t> context;
-    context.reserve(address_version.size() + domain.size() + 24);
-    context.insert(context.end(), address_version.begin(), address_version.end());
+    context.reserve(version.size() + domain.size() + pool_domain.size() + 26 + (utc ? 10 : 0));
+    context.insert(context.end(), version.begin(), version.end());
     context.push_back(0);
     context.insert(context.end(), domain.begin(), domain.end());
-    if (profile.position_pool == PositionPool::hf_guarded_128) {
-        context.insert(context.end(), narrow_profile_suffix.begin(), narrow_profile_suffix.end());
-    }
+    if (!pool_domain.empty()) context.insert(context.end(), pool_domain.begin(), pool_domain.end());
     context.push_back(0);
     append_u64(context, profile.epoch);
     append_u64(context, ordinal);
     append_u32(context, static_cast<std::uint32_t>(profile.nominal_shift_hz / 10));
     append_u32(context, item);
+    if (utc) {
+        append_u32(context, profile.copies);
+        append_u32(context, profile.cells_per_tone);
+        context.push_back(profile.hopping ? 1 : 0);
+        context.push_back(static_cast<std::uint8_t>(profile.position_pool));
+    }
     return context;
 }
 
@@ -244,7 +260,37 @@ void render_audio_segment(std::span<float> output, std::size_t request_first,
 
 } // namespace
 
+std::uint64_t utc_address_at_or_after(UtcTime time) {
+    const auto value = time.time_since_epoch().count();
+    if (value < 0) throw std::invalid_argument("Matrix UTC time is before the Unix epoch.");
+    const auto address = ceil_utc_address(value);
+    if (address > max_utc_address) throw std::overflow_error("Matrix UTC address exceeds the time range.");
+    return address;
+}
+
+UtcTime utc_address_time(std::uint64_t address) {
+    if (address > max_utc_address) throw std::overflow_error("Matrix UTC address exceeds the time range.");
+    return UtcTime{std::chrono::nanoseconds{static_cast<std::chrono::nanoseconds::rep>(address) * utc_slot_count}};
+}
+
+UtcAddressRange utc_candidate_addresses(UtcTime first_capture_start, UtcTime last_capture_start) {
+    const auto first_capture = first_capture_start.time_since_epoch().count();
+    const auto last_capture = last_capture_start.time_since_epoch().count();
+    if (first_capture < 0 || last_capture < first_capture)
+        throw std::invalid_argument("Matrix UTC capture interval is invalid.");
+    constexpr auto radius = std::chrono::duration_cast<std::chrono::nanoseconds>(utc_search_radius).count();
+    const auto earliest = first_capture >= radius ? first_capture - radius : 0;
+    const auto latest = last_capture <= max_utc_time - radius ? last_capture + radius : max_utc_time;
+    const auto first = ceil_utc_address(earliest);
+    const auto last = static_cast<std::uint64_t>(latest / utc_slot_count);
+    if (first > last) return {};
+    if (last - first >= 16) throw std::invalid_argument("Matrix UTC capture interval needs over 16 addresses.");
+    return {first, static_cast<unsigned>(last - first + 1)};
+}
+
 void Profile::validate() const {
+    if (address_mode != AddressMode::ordinal && address_mode != AddressMode::utc)
+        throw std::invalid_argument("Matrix address mode is unsupported");
     if (copies == 0 || copies > 64) throw std::invalid_argument("Matrix copies must be from 1 through 64");
     if (cells_per_tone == 0 || cells_per_tone > 32) throw std::invalid_argument("Matrix tone hold must be from 1 through 32 cells");
     if (hopping && cells_per_tone != 1) throw std::invalid_argument("The 0.4-second Matrix hop profile requires one-cell tones");
@@ -274,6 +320,7 @@ void Profile::validate() const {
 
 Schedule make_schedule(const Profile& profile, const Crypto& key, std::uint64_t ordinal) {
     profile.validate();
+    if (profile.address_mode == AddressMode::utc) (void)utc_address_time(ordinal);
     Schedule schedule;
     schedule.ordinal = ordinal;
     schedule.word_mask = whiten_word(profile, key, ordinal, 0);

@@ -28,13 +28,17 @@ void check_pcm(std::span<const float> samples) {
 }
 }
 struct AudioEndpoint::Impl {
+    struct CapturePacket {
+        std::vector<float> samples;
+        std::optional<double> first_frame_utc;
+    };
     execution::Mutex mutex;
     execution::StopCondition changed;
     std::uint64_t generation=0,next_stream=0,capture_stream=0,input_position=0;
     std::uint32_t rate=0;
     bool closed=false,capturing=false,capture_started=false,input_seen=false,retiring=false;
     std::string failure,playback_failure;
-    std::deque<std::vector<float>> capture_queue;
+    std::deque<CapturePacket> capture_queue;
     std::size_t capture_frames=0,event_frames=0;
     // Supplementary keyfile collection observes newly received host packets,
     // never the potentially older application capture queue.
@@ -80,7 +84,8 @@ void AudioEndpoint::configure(std::uint64_t generation,std::uint32_t rate) {
     p.generation=generation;p.rate=rate;p.failure.clear();p.playback_failure.clear();p.input_seen=false;p.input_position=0;
     p.capture_queue.clear();p.capture_frames=0;p.events.clear();p.event_frames=0;p.changed.notify_all();
 }
-void AudioEndpoint::capture_samples(std::uint64_t generation,std::uint64_t stream,std::uint64_t position,std::span<const float> samples) {
+void AudioEndpoint::capture_samples(std::uint64_t generation,std::uint64_t stream,std::uint64_t position,
+                                    std::span<const float> samples,std::optional<double> first_frame_utc) {
     auto& p=*impl_;std::lock_guard lock(p.mutex);p.valid(generation);
     if(!p.rate)throw Error("host audio is not configured");
     if(!stream || stream>p.next_stream)throw Error("invalid capture stream");
@@ -89,6 +94,7 @@ void AudioEndpoint::capture_samples(std::uint64_t generation,std::uint64_t strea
     if(!p.capturing || !p.capture_started || stream!=p.capture_stream)return;
     try {
         check_pcm(samples);
+        if(first_frame_utc && !valid_capture_epoch(*first_frame_utc))throw Error("invalid host capture UTC");
         if(samples.size()>std::numeric_limits<std::uint64_t>::max()-position)throw Error("host audio position overflow");
     } catch(const Error&) {
         // A malformed packet from the active source revokes the whole capture.
@@ -99,7 +105,8 @@ void AudioEndpoint::capture_samples(std::uint64_t generation,std::uint64_t strea
     if(p.input_seen && position!=p.input_position) {p.fail("host capture discontinuity");throw Error(p.failure);}
     p.input_seen=true;p.input_position=position+samples.size();
     if(samples.size()>max_queue_frames-p.capture_frames) {p.fail("host capture overrun");throw Error(p.failure);}
-    p.capture_queue.emplace_back(samples.begin(),samples.end());p.capture_frames+=samples.size();p.changed.notify_all();
+    p.capture_queue.push_back({{samples.begin(),samples.end()},first_frame_utc});
+    p.capture_frames+=samples.size();p.changed.notify_all();
     if(p.fresh_input_monitor)p.fresh_input_monitor(samples,p.rate);
 }
 void AudioEndpoint::playback_ready(std::uint64_t generation,std::uint64_t stream) {
@@ -148,6 +155,7 @@ void AudioEndpoint::capture(std::uint32_t logical,const audio::CaptureCallback& 
     if(!callback)throw Error("capture callback is required");
     if(logical<64||logical>120000000)throw Error("invalid logical sample rate");
     const bool native=options.capture_rate_mode==audio::CaptureRateMode::native;
+    const bool dated_capture=options.request_host_capture_timing && options.capture_timing;
     bool started=false;
     auto& p=*impl_;std::uint64_t generation,stream;std::uint32_t rate;
     {
@@ -163,7 +171,7 @@ void AudioEndpoint::capture(std::uint32_t logical,const audio::CaptureCallback& 
         // Preserve the established logical-mode subscription lifecycle. Native
         // capture instead defers provider startup until actual-rate preparation.
         if(!native) {
-            p.event({Kind::capture_start,generation,stream,p.input_position,rate,audio::ChannelMode::left_mono,1,{}});
+            p.event({Kind::capture_start,generation,stream,p.input_position,rate,audio::ChannelMode::left_mono,1,{},0,dated_capture});
             p.fresh_input_monitor=std::move(fresh_input_monitor);p.capture_started=started=true;
         }
     }
@@ -181,25 +189,55 @@ void AudioEndpoint::capture(std::uint32_t logical,const audio::CaptureCallback& 
             std::lock_guard lock(p.mutex);p.valid(generation,stop);
             // Receiver preparation and actual-rate admission finish before the
             // provider can start collecting a bounded queue of input samples.
-            p.event({Kind::capture_start,generation,stream,p.input_position,rate,audio::ChannelMode::left_mono,1,{}});
+            p.event({Kind::capture_start,generation,stream,p.input_position,rate,audio::ChannelMode::left_mono,1,{},0,dated_capture});
             p.fresh_input_monitor=std::move(fresh_input_monitor);
             p.capture_started=started=true;
         }
+        struct CaptureAnchor {std::uint64_t input_frame,last_dated_frame;double utc;};
+        std::optional<CaptureAnchor> anchor;
+        std::optional<double> last_raw_utc;
+        std::uint64_t input_frames=0;
         bool more=true;
         auto delivery=execution::Clock::now();
         while(more) {
-            std::vector<float> input;
+            Impl::CapturePacket packet;
             {
                 std::unique_lock lock(p.mutex);
                 const bool available=p.changed.wait_for(lock,stop,std::chrono::seconds(3),[&]{return p.closed || !p.failure.empty() || generation!=p.generation || !p.capture_queue.empty();});
                 p.valid(generation,stop);if(!available)throw Error("host capture stopped delivering samples");
-                input=std::move(p.capture_queue.front());p.capture_queue.pop_front();p.capture_frames-=input.size();
+                packet=std::move(p.capture_queue.front());p.capture_queue.pop_front();p.capture_frames-=packet.samples.size();
             }
             if(stop.stop_requested())throw Error("audio operation cancelled");
+            const auto& input=packet.samples;
             if(monitor)monitor(input,rate);
+            if(dated_capture) {
+                const auto since_anchor=anchor?static_cast<long double>(input_frames-anchor->input_frame)/rate:0.L;
+                // Duplicate readings can occur at coarse browser clock
+                // resolution. They do not prove the capture clock is advancing.
+                const bool fresh=packet.first_frame_utc && packet.first_frame_utc!=last_raw_utc;
+                const bool expired=anchor && !fresh && input_frames-anchor->last_dated_frame>=rate;
+                // Compare against a stable graph reference. Comparison only
+                // with the preceding packet would miss a frozen date that is
+                // late by another few milliseconds after every packet.
+                constexpr long double clock_step_seconds=.25L;
+                constexpr long double clock_rate_allowance=.002L;
+                const bool changed=anchor && fresh &&
+                    std::abs(*packet.first_frame_utc-anchor->utc-since_anchor)>clock_step_seconds+clock_rate_allowance*since_anchor;
+                // Changes to the UTC prior do not make contiguous PCM discontinuous.
+                if(expired)anchor.reset();
+                if(fresh) {
+                    last_raw_utc=packet.first_frame_utc;
+                    constexpr long double refresh_seconds=10.L;
+                    if(!anchor || changed || since_anchor>=refresh_seconds)
+                        anchor=CaptureAnchor{input_frames,input_frames,*packet.first_frame_utc};
+                    else anchor->last_dated_frame=input_frames;
+                }
+                input_frames+=input.size();
+            }
             std::size_t offset=0;
             while(offset<input.size() && more) {
                 if(stop.stop_requested())throw Error("audio operation cancelled");
+                const auto source_seconds=anchor?converter.source_seconds():0.L;
                 auto progress=converter.process(std::span<const float>(input).subspan(offset),output);
                 offset+=progress.consumed;
                 if(progress.produced) {
@@ -213,6 +251,14 @@ void AudioEndpoint::capture(std::uint32_t logical,const audio::CaptureCallback& 
                         std::unique_lock lock(p.mutex);
                         p.changed.wait_until(lock,stop,delivery,[&]{return p.closed || !p.failure.empty() || generation!=p.generation;});
                         p.valid(generation,stop);
+                    }
+                    if(anchor) {
+                        // source_seconds is the first output's filter center in
+                        // the input timeline, including any held-back samples.
+                        const auto utc=anchor->utc+(source_seconds-
+                            static_cast<long double>(anchor->input_frame)/rate);
+                        if(valid_capture_epoch(utc))
+                            options.capture_timing({utc,.25,1./logical,audio::TimingQuality::estimated});
                     }
                     more=callback(std::span<const float>(output.data(),progress.produced));
                     delivery+=std::chrono::ceil<execution::Clock::duration>(

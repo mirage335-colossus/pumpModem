@@ -141,7 +141,7 @@ struct Controller::Impl {
         choice(fields[index(Field::matrix_quiet_slots)],std::to_string(datapump::matrix::default_quiet_slots),
                {{"1","1"},{"2","2"}});
         fields[index(Field::matrix_gpu)].checked=true;
-        choice(fields[index(Field::matrix_start_mode)],"blind",{{"blind","Blind acquisition"},{"aligned","Aligned configured calendar"}});
+        choice(fields[index(Field::matrix_start_mode)],"blind",{{"blind","Blind UTC acquisition"},{"aligned","Aligned diagnostic"}});
         choice(fields[index(Field::matrix_hopping)],"off",{{"off","Off"},{"hop04","0.4 s two-tone hopping"}});
         choice(fields[index(Field::matrix_search_kind)],"coarse",{{"coarse","Coarse phase"},{"fine","Fine phase acquire"}});
         choice(fields[index(Field::matrix_covariance_mode)],"off",{{"off","Off"},{"on","On"}});
@@ -168,7 +168,6 @@ struct Controller::Impl {
         choice(fields[index(Field::matrix_key)],"amateur",{{"amateur","Public Amateur"}});
         fields[index(Field::matrix_shift)].text="0";
         fields[index(Field::matrix_epoch)].text="0";
-        fields[index(Field::matrix_ordinal)].text="0";
         fields[index(Field::matrix_words)].text="173, 487";
         fields[index(Field::matrix_arrival)].text="0.37";
         fields[index(Field::matrix_carrier)].text="0.7";
@@ -262,15 +261,12 @@ struct Controller::Impl {
     bool transmit_worker=false;
     bool live_ready_event=false;
     bool discard_receive_output=false;
-    bool accept_live_ordinals=true;
     bool preserve_history_next_start=false;
     bool queued_transmit=false, stop_for_restart=false;
     std::chrono::steady_clock::time_point retry_live_at{};
     std::chrono::steady_clock::time_point transmit_after{};
     std::chrono::steady_clock::time_point notice_until{};
     std::chrono::steady_clock::duration transmit_quiet_duration{};
-    std::optional<std::uint64_t> next_transmit_ordinal;
-    std::optional<std::uint64_t> next_live_ordinal;
     std::atomic<std::uint64_t> transmit_frames=0, transmit_total_frames=0;
     std::uint64_t simulated_frames=0, simulation_total_frames=0;
     ReplayClock::time_point operation_started{};
@@ -296,6 +292,7 @@ struct Controller::Impl {
     std::vector<std::shared_ptr<const datapump::matrix::Receipt>> computed_receipts;
     std::vector<std::uint16_t> simulation_words;
     std::uint64_t simulation_ordinal=0;
+    std::uint64_t simulation_address_step=1;
     unsigned simulation_quiet_slots=0;
     std::string simulation_outcome;
     struct ResultEvent {
@@ -600,6 +597,7 @@ struct Controller::Impl {
 
     datapump::matrix::Profile profile() const {
         datapump::matrix::Profile result;
+        result.address_mode=datapump::matrix::AddressMode::utc;
         result.copies=static_cast<unsigned>(std::stoul(fields[index(Field::matrix_copies)].selected));
         result.cells_per_tone=static_cast<unsigned>(std::stoul(fields[index(Field::matrix_hold)].selected));
         result.position_pool=fields[index(Field::matrix_position_pool)].selected=="guarded"?
@@ -838,12 +836,18 @@ struct Controller::Impl {
         std::vector<bool> matched(simulation_words.size());
         std::size_t unexpected=0, completions=0;
         bool expected_closure=false;
-        const auto closing_ordinal=simulation_ordinal+simulation_words.size()+simulation_quiet_slots-1;
+        const auto closing_ordinal=simulation_ordinal+
+            (simulation_words.size()+simulation_quiet_slots-1)*simulation_address_step;
         for(const auto& observed:computed_receipts) {
             const auto& receipt=*observed;
             if(receipt.decision==Decision::data) {
-                const auto offset=receipt.ordinal-simulation_ordinal;
-                if(receipt.ordinal>=simulation_ordinal&&offset<matched.size()&&!matched[offset]&&
+                if(receipt.ordinal<simulation_ordinal) {
+                    ++unexpected;
+                    continue;
+                }
+                const auto distance=receipt.ordinal-simulation_ordinal;
+                const auto offset=distance/simulation_address_step;
+                if(distance%simulation_address_step==0&&offset<matched.size()&&!matched[offset]&&
                    receipt.payload==simulation_words[offset])matched[offset]=true;
                 else ++unexpected;
             } else if(receipt.decision==Decision::complete) {
@@ -947,6 +951,10 @@ struct Controller::Impl {
         if(captured_through)
             text<<" · captured "<<static_cast<double>(captured_through)/datapump::matrix::sample_rate
                 <<" s · delivered to detector "<<static_cast<double>(processing.received)/datapump::matrix::sample_rate<<" s";
+        if(processing.capture_utc_source==datapump::matrix::CaptureUtcSource::provider_timestamp)
+            text<<" · UTC from audio provider";
+        else if(processing.capture_utc_source==datapump::matrix::CaptureUtcSource::ingress_estimate)
+            text<<" · UTC estimated at audio ingress";
         if(processing.command_seconds>0)text<<" · device "<<processing.command_seconds<<" s";
         if(processing.upload_seconds+processing.readback_seconds>0)
             text<<" · transfer "<<processing.upload_seconds+processing.readback_seconds<<" s";
@@ -959,22 +967,17 @@ struct Controller::Impl {
         if(!processing.device_status.empty())text<<" · "<<processing.device_status;
         fields[index(Field::matrix_processing)].text=text.str();
     }
-    void advance_live_ordinal(const datapump::matrix::Receipt& receipt) {
-        if(accept_live_ordinals&&receipt.decision!=datapump::matrix::Decision::uncertain&&
-           receipt.ordinal<std::numeric_limits<std::uint64_t>::max())
-            next_live_ordinal=std::max(next_live_ordinal.value_or(0),receipt.ordinal+1);
-    }
     void accept_receipt(const std::shared_ptr<const datapump::matrix::Receipt>& observed) {
         const auto& receipt=*observed;
         messages.accept(receipt,signals(),signal_detail(),receive_generation,receipt.detector.empty()?
             std::nullopt:std::optional{receipt.first_sample+receive_slot_samples});
-        if(live_listener)advance_live_ordinal(receipt);
+        const auto address_label=receipt.address_step>1?"UTC address ":"ordinal ";
         const auto scored=static_cast<double>(receipt.scored_through)/datapump::matrix::sample_rate;
         std::ostringstream line;
         line<<std::fixed<<std::setprecision(3)<<scored<<" s · ";
         if(receipt.decision==datapump::matrix::Decision::data&&receipt.payload) {
             open_message_ordinal=receipt.ordinal;
-            line<<"DATA ordinal "<<receipt.ordinal<<" · word "<<*receipt.payload;
+            line<<"DATA "<<address_label<<receipt.ordinal<<" · word "<<*receipt.payload;
             if(receipt.helper_aided)line<<" · Helper-aided carrier hypothesis";
             if(receipt.clock_ppm!=0||receipt.drift_hz_per_second!=0)
                 line<<std::showpos<<std::setprecision(2)<<" · clock "<<receipt.clock_ppm
@@ -983,14 +986,14 @@ struct Controller::Impl {
         } else if(receipt.decision==datapump::matrix::Decision::complete) {
             ++completed_messages;
             line<<"MESSAGE COMPLETE";
-            if(open_message_ordinal)line<<" · ordinal "<<*open_message_ordinal;
+            if(open_message_ordinal)line<<" · "<<address_label<<*open_message_ordinal;
             const auto& quiet=fields[index(Field::matrix_quiet_slots)].selected;
             line<<" · "<<quiet<<" scored quiet "<<(quiet=="1"?"slot":"blocks");
             open_message_ordinal.reset();
         } else if(receipt.decision==datapump::matrix::Decision::uncertain) {
-            line<<"Uncertain observation · ordinal "<<receipt.ordinal;
+            line<<"Uncertain observation · "<<address_label<<receipt.ordinal;
         } else {
-            line<<"Quiet observation · ordinal "<<receipt.ordinal;
+            line<<"Quiet observation · "<<address_label<<receipt.ordinal;
         }
         result_events.push_back({observed,line.str()});
         if(result_events.size()>Waterfall::history_capacity)result_events.pop_front();
@@ -1018,11 +1021,6 @@ struct Controller::Impl {
         if(worker.joinable()&&!keep_transmit_plots&&
            (entering_simulation||live_listener||simulation_run||preview_run))
             discard_receive_output=true;
-        if(live_listener) {
-            // Preserve the live calendar even when we discard its pending display.
-            for(const auto& update:pending)
-                for(const auto& receipt:update.receipts)advance_live_ordinal(receipt);
-        }
         const bool stop_receive=discard_receive_output&&running&&!transmit_worker;
         if(stop_receive) {
             live_ready=false;
@@ -1446,15 +1444,9 @@ void Controller::edit(Field field,std::string value) {
         if(editing_bits)impl_->raw_draft=state.text;
         impl_->refresh_draft();
     }
-    if(field==Field::matrix_epoch||field==Field::matrix_ordinal) {
-        std::lock_guard lock(impl_->mutex);
-        impl_->next_live_ordinal.reset();
-        impl_->next_transmit_ordinal.reset();
-        impl_->accept_live_ordinals=false;
-    }
     impl_->refresh_link_draft(field,true);
     if(field==Field::matrix_shift)impl_->update_helper_fields();
-    if(field==Field::matrix_shift||field==Field::matrix_epoch||field==Field::matrix_ordinal)restart_live();
+    if(field==Field::matrix_shift||field==Field::matrix_epoch)restart_live();
 }
 void Controller::select(Field field,std::string value) {
     if(!owns(field))return;
@@ -1641,22 +1633,12 @@ void Controller::activate(Command command) {
     datapump::matrix::Search search=source=="live"&&impl_->applied_link?
         impl_->applied_link->search:datapump::matrix::Search{};
     search.keep_tone_scope=true;
-    const auto& ordinal_text=impl_->fields[index(Field::matrix_ordinal)].text;
-    const auto ordinal_parse=std::from_chars(ordinal_text.data(),ordinal_text.data()+ordinal_text.size(),search.first_ordinal);
-    if(ordinal_parse.ec!=std::errc{}||ordinal_parse.ptr!=ordinal_text.data()+ordinal_text.size()) {
-        impl_->fields[index(Field::matrix_status)].text="First ordinal must be a nonnegative integer";
-        ++impl_->revision;return;
-    }
     const auto route=impl_->fields[index(Field::matrix_gpu)].checked?
         impl_->fields[index(Field::matrix_compute)].selected:"cpu";
     search.compute=route=="gpu"?datapump::matrix::Compute::gpu:
         route=="cpu"?datapump::matrix::Compute::cpu:datapump::matrix::Compute::automatic;
     search.quiet_slots=impl_->fields[index(Field::matrix_quiet_slots)].selected=="1"?1:2;
     const bool preview=command==Command::matrix_preview;
-    if(source=="live"&&!preview) {
-        search.first_ordinal=std::max({search.first_ordinal,impl_->next_live_ordinal.value_or(0),
-                                       impl_->next_transmit_ordinal.value_or(0)});
-    }
     if(impl_->simulation_only&&source=="live"&&!preview) {
         impl_->fields[index(Field::matrix_status)].text="Live audio is unavailable in simulation-only mode";
         ++impl_->revision;return;
@@ -1729,7 +1711,7 @@ void Controller::activate(Command command) {
             ++impl_->revision;return;
         }
         if(aligned&&search.clock_trial_ppm>0) {
-            impl_->fields[index(Field::matrix_status)].text="Clock trial search requires Blind timing, not Aligned configured-calendar mode";
+            impl_->fields[index(Field::matrix_status)].text="Clock trials require Blind UTC acquisition";
             ++impl_->revision;return;
         }
         if(impl_->fields[index(Field::matrix_covariance_mode)].selected=="on") {
@@ -1752,6 +1734,7 @@ void Controller::activate(Command command) {
     }
     const auto channel=impl_->fields[index(Field::matrix_channel)].selected;
     datapump::matrix::Simulation simulation;
+    std::uint64_t scheduled_address=0;
     simulation.channel=channel=="flat"?datapump::matrix::Channel::flat:
         channel=="two-ray"?datapump::matrix::Channel::two_ray:datapump::matrix::Channel::diffuse;
     if(source=="simulation"||preview) {
@@ -1783,7 +1766,7 @@ void Controller::activate(Command command) {
         if(!preview&&aligned&&(simulation.arrival_seconds!=0||simulation.carrier_hz!=0||
                      simulation.drift_hz_per_second!=0||simulation.clock_ppm!=0)) {
             impl_->fields[index(Field::matrix_status)].text=
-                "Aligned configured-calendar mode requires zero arrival, carrier, drift, and clock errors";
+                "Aligned diagnostic requires zero arrival, carrier, drift, and clock errors";
             ++impl_->revision;return;
         }
         if(!std::isfinite(simulation.cover_power_ratio)||simulation.cover_power_ratio<0||simulation.cover_power_ratio>16) {
@@ -1808,13 +1791,18 @@ void Controller::activate(Command command) {
                 else helper.auxiliary_to_data_db.reset();
                 helper.validate();
                 if(!preview&&aligned&&helper.lead_seconds!=0)
-                    throw std::invalid_argument("Aligned configured-calendar mode requires zero Helper lead");
+                    throw std::invalid_argument("Aligned diagnostic requires zero Helper lead");
                 simulation.helper=helper;
             } catch(const std::exception& error) {
                 impl_->fields[index(Field::matrix_status)].text=std::string("Invalid Matrix Helper settings: ")+error.what();
                 ++impl_->revision;return;
             }
         }
+        try {
+            scheduled_address=datapump::matrix::utc_address_at_or_after(
+                std::chrono::time_point_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now()));
+            simulation.scheduled_data_utc=datapump::matrix::utc_address_time(scheduled_address);
+        } catch(const std::exception& error) {report_error(error.what());return;}
     }
     std::optional<datapump::matrix::RadioPower> radio_power;
     const bool live_helper_selected=impl_->fields[index(Field::matrix_helper_live_tx)].selected=="on";
@@ -1874,11 +1862,6 @@ void Controller::activate(Command command) {
         else if(preview||source=="simulation")
             words=impl_->draft_empty()?impl_->simulation_fixture_words():impl_->compose_message();
     } catch(const std::exception& error) {report_error(error.what());return;}
-    if(command==Command::matrix_transmit&&
-       words.size()+search.quiet_slots>std::numeric_limits<std::uint64_t>::max()-search.first_ordinal) {
-        report_error("Matrix message and quiet slots exceed the ordinal limit");
-        return;
-    }
     const auto device=impl_->fields[index(Field::matrix_device)].selected;
     const auto playback_gain=command==Command::matrix_transmit?
         audio_controls::volume_gain(impl_->fields[index(Field::matrix_volume)].selected):1.0;
@@ -1903,7 +1886,6 @@ void Controller::activate(Command command) {
     }
     impl_->running=true;impl_->error.clear();
     impl_->discard_receive_output=false;
-    impl_->accept_live_ordinals=true;
     impl_->operation_started=Impl::ReplayClock::now();
     impl_->transmit_frames.store(0,std::memory_order_relaxed);
     impl_->transmit_total_frames.store(0,std::memory_order_release);
@@ -1916,7 +1898,8 @@ void Controller::activate(Command command) {
         impl_->simulation_run=source=="simulation"&&command==Command::matrix_start;
         if(impl_->simulation_run) {
             impl_->simulation_words=words;
-            impl_->simulation_ordinal=search.first_ordinal+simulation.source_ordinal_offset;
+            impl_->simulation_ordinal=scheduled_address;
+            impl_->simulation_address_step=profile.address_step();
             impl_->simulation_quiet_slots=search.quiet_slots;
         }
         if(!impl_->preserve_history_next_start) {
@@ -1970,7 +1953,6 @@ void Controller::activate(Command command) {
         impl_->refresh_decision();
     }
     if(command==Command::matrix_transmit) {
-        impl_->next_transmit_ordinal=search.first_ordinal+words.size()+search.quiet_slots;
         const auto seconds=static_cast<double>(profile.block_samples())*search.quiet_slots/datapump::matrix::sample_rate;
         impl_->transmit_quiet_duration=std::chrono::ceil<Impl::ReplayClock::duration>(std::chrono::duration<double>(seconds));
         impl_->messages.reset_pending(impl_->signals(),impl_->signal_detail());
@@ -1984,7 +1966,7 @@ void Controller::activate(Command command) {
     if(command==Command::matrix_transmit&&radio_power)
         impl_->fields[index(Field::matrix_radio_readout)].text="Generating Helper-off calibrated composite and transmitting…";
     impl_->worker=datapump::execution::Task([state=impl_.get(),profile,search,source,simulation,words,device,command,
-        radio_power,playback_gain,key=std::move(*key)](std::stop_token stop) mutable {
+        radio_power,playback_gain,scheduled_address,key=std::move(*key)](std::stop_token stop) mutable {
         datapump::matrix::RadioDriveReport radio_report;
         const auto observe_transmit=[state,limit=source=="simulation"?Waterfall::history_capacity:std::size_t{32}]
                 (datapump::matrix::CaptureRow row) {
@@ -2015,17 +1997,17 @@ void Controller::activate(Command command) {
                 options.helper=simulation.helper;
                 options.block_en0_db=simulation.block_en0_db;
                 auto preview=std::make_shared<const datapump::matrix::TransmitPreview>(
-                    datapump::matrix::preview_transmission(profile,key,search.first_ordinal,words.front(),options,stop));
+                    datapump::matrix::preview_transmission(profile,key,scheduled_address,words.front(),options,stop));
                 std::lock_guard lock(state->mutex);
                 if(!state->discard_receive_output)state->pending_preview=std::move(preview);
             } else if(command==Command::matrix_transmit) {
                 if(radio_power) {
-                    datapump::matrix::transmit(profile,key,search.first_ordinal,words,device,*radio_power,
+                    datapump::matrix::transmit(profile,key,0,words,device,*radio_power,
                         radio_report,stop,observe_transmit,observe_tones,observe_playback,playback_gain);
                     std::lock_guard lock(state->mutex);
                     state->pending_radio_report=Impl::PendingRadioReport{*radio_power,radio_report};
                 } else {
-                    datapump::matrix::transmit(profile,key,search.first_ordinal,words,device,.7f,stop,
+                    datapump::matrix::transmit(profile,key,0,words,device,.7f,stop,
                         observe_transmit,observe_tones,observe_playback,playback_gain);
                 }
             } else if(source=="simulation") {
@@ -2039,9 +2021,7 @@ void Controller::activate(Command command) {
             } else {
                 datapump::matrix::listen(profile,key,search,device,[state](datapump::matrix::SessionUpdate update) {
                     std::lock_guard lock(state->mutex);
-                    if(state->discard_receive_output) {
-                        for(const auto& receipt:update.receipts)state->advance_live_ordinal(receipt);
-                    } else enqueue_update(state->pending,std::move(update));
+                    if(!state->discard_receive_output)enqueue_update(state->pending,std::move(update));
                 },[state] {
                     std::lock_guard lock(state->mutex);
                     if(!state->discard_receive_output)state->live_ready_event=true;

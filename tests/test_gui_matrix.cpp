@@ -103,6 +103,63 @@ void provisional_message_history() {
           "Matrix history interpreted compact text after a missing ordinal");
 }
 
+void utc_message_history_reacquires_after_a_gap() {
+    using namespace matrix;
+    matrix_ui::MessageHistory history;
+    ui::FieldState signals, detail;
+    Profile profile;
+    profile.address_mode=AddressMode::utc;
+    const auto step=profile.address_step();
+    constexpr std::uint64_t first=1'400'000'000;
+    const auto receive=[&](Decision decision,std::uint64_t ordinal,
+                           std::optional<std::uint16_t> word={},bool acquired=false) {
+        Receipt receipt;
+        receipt.decision=decision;
+        receipt.ordinal=ordinal;
+        receipt.address_step=step;
+        receipt.acquired=acquired;
+        receipt.payload=word;
+        receipt.first_sample=(ordinal-first)*utc_slot_samples;
+        history.accept(receipt,signals,detail);
+    };
+    receive(Decision::data,first,0x155,true);
+    receive(Decision::data,first+step,0x2a5);
+    check(signals.records.size()==1&&detail.text=="Incoming · 20 bits\nReceived bits: 01010101011010100101",
+          "Matrix history interpreted the UTC word stride as missing DATA");
+    const auto interrupted_id=signals.records.front().id;
+    receive(Decision::uncertain,first+2*step);
+
+    // The unrelated reception starts on a different phase of the UTC word grid.
+    const auto later=first+4*step+1;
+    receive(Decision::data,later,0x17f,true);
+    receive(Decision::complete,later+step);
+    check(signals.records.size()==2&&detail.text.starts_with("Possible text · t\nBits: 0101111111\nUTC addresses "),
+          "Matrix did not publish the independently acquired message and its physical closure");
+    history.select(interrupted_id,signals,detail);
+    check(detail.text=="Matrix message not decoded: incomplete · input gap\nReceived bits: 01010101011010100101",
+          "Matrix discarded or misinterpreted the interrupted reception on reacquisition");
+    const auto interrupted_anchor=history.latest_data(interrupted_id);
+    check(interrupted_anchor&&interrupted_anchor->ordinal==first+step,
+          "Matrix changed the interrupted message's scope anchor on reacquisition");
+
+    history.follow_latest(signals,detail);
+    const auto contiguous=later+3*step;
+    receive(Decision::data,contiguous,0x155,true);
+    receive(Decision::uncertain,contiguous+step);
+    receive(Decision::data,contiguous+step,0x2a5,true);
+    receive(Decision::complete,contiguous+2*step);
+    check(signals.records.size()==3&&
+          detail.text=="Matrix message not decoded: incomplete · input gap\nReceived bits: 01010101011010100101",
+          "Matrix turned reacquisition at the next scheduled word into an independent message");
+
+    receive(Decision::data,contiguous+4*step,0x17f,true);
+    history.gap(signals,detail);
+    history.reset_pending(signals,detail);
+    check(signals.records.size()==4&&
+          detail.text=="Matrix message not decoded: incomplete · input gap\nReceived bits: 0101111111",
+          "Restarting Matrix capture discarded its already observed incomplete DATA");
+}
+
 BitmapImage paint_waterfall(const matrix_ui::Waterfall& waterfall, unsigned width, unsigned height) {
     BitmapImage image(width,height);
     waterfall.source().paint(full_bitmap_request(width,height,false,true),
@@ -1342,6 +1399,9 @@ void simulation_through_application() {
 
     // Keep the GUI replay fixture strong and flat, with one word and one copy.
     app.select_page(ui::Page::matrix_setup);
+    check(std::ranges::none_of(ui::matrix_screen(),[](const auto& control) {
+        return control.field==F::matrix_ordinal;
+    }),"Matrix still offers a manual first ordinal in the UTC interface");
     app.select(F::matrix_compute, "cpu");
     app.select(F::matrix_copies, "1");
 
@@ -1424,7 +1484,7 @@ void simulation_through_application() {
             }
         }
         if (!observed_decision &&
-            app.field(F::matrix_decision).text.find("DATA accepted · word 172\nOrdinal 0") != std::string::npos) {
+            app.field(F::matrix_decision).text.starts_with("DATA accepted · word 172\nUTC address ")) {
             observed_decision = true;
             auto current = app.bitmap(waterfall, 256);
             if (current.caption.find("Position ") != std::string::npos)
@@ -1451,7 +1511,7 @@ void simulation_through_application() {
     check(app.field(F::matrix_signals).records.size()==1 &&
           app.field(F::matrix_signal_detail).text.find("0010101100")!=std::string::npos,
           "Matrix Console did not receive the edited raw message and its final zero padding");
-    check(app.field(F::matrix_decision).text.starts_with("Message complete\nOrdinal "),
+    check(app.field(F::matrix_decision).text.starts_with("Message complete\nUTC address "),
           "Matrix Console did not show the latest completion receipt after one quiet slot");
     check(app.field(F::matrix_processing).text.find("CPU assignments") != std::string::npos &&
           app.field(F::matrix_processing).text.find("workers") != std::string::npos &&
@@ -1853,6 +1913,7 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
 int main() {
     try {
         provisional_message_history();
+        utc_message_history_reacquires_after_a_gap();
         guarded_waterfall_marks_received_tone();
         waterfall_palette_preserves_fixed_power_scales();
         messages_and_waterfall_share_event_coordinates();

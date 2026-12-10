@@ -9,7 +9,6 @@
 #include <cstdint>
 #include <deque>
 #include <iomanip>
-#include <limits>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -20,7 +19,7 @@
 namespace datapump::gui::matrix_ui {
 
 // Bounded projection of Matrix physical messages for the Console. Rows appear
-// on first scored DATA, while only Decision::complete closes an episode.
+// on first scored DATA. Only Decision::complete marks a row as completed.
 class MessageHistory {
 public:
     static constexpr std::size_t maximum_records = 64;
@@ -34,22 +33,33 @@ public:
                 ui::FieldState& signals, ui::FieldState& detail,
                 std::uint64_t generation = 0, std::optional<std::uint64_t> event_end = {}) {
         if (generation_ != generation) {
-            if (active_) erase_id(active_id_);
-            reset_episode();
+            abandon_pending();
             last_ordinal_.reset();
             generation_ = generation;
         }
+        // A UTC gap receipt carries the old prediction, not a scored address.
+        // Leave the last observed address available to classify reacquired DATA.
+        if (receipt.address_step > 1 && receipt.decision == datapump::matrix::Decision::uncertain &&
+            receipt.detector.empty()) {
+            gap(signals, detail);
+            return;
+        }
         const bool ordinal_gap = last_ordinal_ &&
-            (*last_ordinal_ == std::numeric_limits<std::uint64_t>::max() ||
-             receipt.ordinal != *last_ordinal_ + 1);
-        if (ordinal_gap && active_) invalidate("incomplete · missing ordinal");
+            (receipt.ordinal <= *last_ordinal_ || receipt.ordinal - *last_ordinal_ != receipt.address_step);
+        if (ordinal_gap && active_) {
+            invalidate("incomplete · missing ordinal");
+            if (receipt.acquired && receipt.decision == datapump::matrix::Decision::data) {
+                if (auto row = find(active_id_); row != records_.end()) publish_incomplete(*row);
+                reset_episode();
+            }
+        }
         last_ordinal_ = receipt.ordinal;
 
         switch (receipt.decision) {
         case datapump::matrix::Decision::data:
             if (quiet_seen_ && active_) invalidate("incomplete · DATA resumed after quiet");
             quiet_seen_ = false;
-            if (!active_) begin(receipt.ordinal, receipt.first_sample);
+            if (!active_) begin(receipt.ordinal, receipt.first_sample, receipt.address_step);
             if (suppressed_) break;
             observe(receipt, event_end);
             if (!receipt.payload) {
@@ -88,20 +98,18 @@ public:
         project(signals, detail);
     }
 
-    // Preserve an open episode as invalid until a scored physical closure.
+    // Keep the observed bits and mark the episode incomplete across an input gap.
     void gap(ui::FieldState& signals, ui::FieldState& detail) {
         if (active_) invalidate("incomplete · input gap");
         quiet_seen_ = false;
         project(signals, detail);
     }
 
-    // A live restart drops pending work and its provisional row; it does not
-    // manufacture completion. Published history remains available.
+    // Preserve known incomplete UTC rows and completed history across capture restarts.
     void reset_pending(ui::FieldState& signals, ui::FieldState& detail) {
         last_ordinal_.reset();
         if (!active_) return;
-        erase_id(active_id_);
-        reset_episode();
+        abandon_pending();
         project(signals, detail);
     }
 
@@ -177,6 +185,7 @@ private:
         std::uint64_t generation = 0;
         std::uint64_t first_ordinal = 0, last_ordinal = 0;
         std::uint64_t first_sample = 0;
+        bool utc_addressed = false;
         std::optional<Anchor> latest_data;
         std::deque<Event> events;
         std::string label, detail;
@@ -220,7 +229,7 @@ private:
         return bits;
     }
 
-    void begin(std::uint64_t ordinal, std::uint64_t sample) {
+    void begin(std::uint64_t ordinal, std::uint64_t sample, std::uint64_t address_step) {
         words_.clear();
         first_ordinal_ = ordinal;
         active_ = true;
@@ -232,6 +241,7 @@ private:
         row.generation = generation_;
         row.first_ordinal = row.last_ordinal = ordinal;
         row.first_sample = sample;
+        row.utc_addressed = address_step > 1;
         row.label = "Incoming · 0 bits";
         row.detail = "Incoming Matrix message · awaiting DATA bits.";
         const bool follow_newest = selected_id_.empty() ||
@@ -305,14 +315,25 @@ private:
         }
     }
 
+    void publish_incomplete(Published& row) const {
+        row.label = invalid_reason_.empty() ? "incomplete message" : invalid_reason_;
+        row.detail = "Matrix message not decoded: " + row.label + "\nReceived bits: " + accumulated_bits();
+    }
+
+    void abandon_pending() {
+        if (auto row = find(active_id_); row != records_.end()) {
+            if (row->utc_addressed && invalid_) publish_incomplete(*row);
+            else records_.erase(row);
+        }
+        reset_episode();
+    }
+
     void finish(std::uint64_t closing_ordinal) {
         if (!suppressed_) {
             if (auto row = find(active_id_); row != records_.end()) {
                 row->last_ordinal = closing_ordinal;
                 if (invalid_) {
-                    row->label = invalid_reason_.empty() ? "incomplete message" : invalid_reason_;
-                    row->detail = "Matrix message not decoded: " + row->label +
-                        "\nReceived bits: " + accumulated_bits();
+                    publish_incomplete(*row);
                 } else {
                     if (const auto safe = possible_text()) {
                         row->label = "Possible text · " + *safe;
@@ -322,7 +343,8 @@ private:
                         row->detail = row->label;
                     }
                     row->detail += "\nBits: " + accumulated_bits() +
-                        "\nOrdinals " + std::to_string(first_ordinal_) + "–" +
+                        (row->utc_addressed ? "\nUTC addresses " : "\nOrdinals ") +
+                        std::to_string(first_ordinal_) + "–" +
                         std::to_string(closing_ordinal) + ".";
                 }
             }
@@ -348,7 +370,8 @@ private:
         for (const auto& record : records_) {
             std::ostringstream ordinal;
             ordinal << record.first_ordinal;
-            if (record.last_ordinal != record.first_ordinal) ordinal << "–" << record.last_ordinal;
+            if (!record.utc_addressed && record.last_ordinal != record.first_ordinal)
+                ordinal << "–" << record.last_ordinal;
             std::ostringstream time;
             time << std::fixed << std::setprecision(2)
                  << static_cast<double>(record.first_sample) / datapump::matrix::sample_rate << " s";

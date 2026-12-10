@@ -287,6 +287,9 @@ struct Options {
     // Fast commits UTC for the waveform origin. A provider may qualify that
     // scheduled start without offering subsequent UTC steering.
     bool allow_start_only_timing=false;
+    // Accept estimated UTC from a browser host with dated capture packets.
+    // The estimate is independent of native provider-clock admission.
+    bool request_host_capture_timing=false;
 };
 // Capabilities belong to the selected audio provider, not the UI or target OS.
 bool exclusive_supported();

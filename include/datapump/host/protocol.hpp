@@ -7,8 +7,11 @@
 
 namespace datapump::host::protocol {
 // Local pipe / Worker-message framing, not an HTTP or modem wire protocol.
-// All integers and float32 values use little-endian encoding. An allocation is
+// All integers and floating-point values use little-endian encoding. An allocation is
 // bounded before its remotely supplied length is used.
+// In an outgoing capture_start, the playback-only presentation-epoch slot
+// carries the UTC capability request (0 or 1) in the existing frame layout.
+// A requested browser may append the first-frame Unix seconds f64 to capture PCM.
 inline constexpr std::uint32_t version=1;
 inline constexpr std::size_t max_frame=8*1024*1024;
 inline constexpr std::size_t max_text=1024*1024;
@@ -28,6 +31,7 @@ public:
     float f32();
     double f64();
     std::string text(std::size_t limit=max_text);
+    bool empty() const noexcept{return bytes_.empty();}
     void end() const;
 private:
     std::span<const std::byte> take(std::size_t count);

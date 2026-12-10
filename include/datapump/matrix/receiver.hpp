@@ -17,18 +17,19 @@ namespace datapump::matrix {
 enum class Compute { automatic, cpu, gpu };
 enum class StageCompute { automatic, cpu, accelerator, cuda_fft, matrix_dft, bounded_matrix_dft };
 enum class Decision { data, quiet, uncertain, complete };
+enum class CaptureUtcSource { unavailable, provider_timestamp, ingress_estimate };
 
 inline constexpr unsigned default_quiet_slots = 1;
 
 struct Search {
+    // Explicit ordinal mode uses this opening menu. A configured-start UTC
+    // comparison supplies its known DATA tick through first_ordinal.
     std::uint64_t first_ordinal = 0;
     unsigned ordinal_count = 8;
     // Number of consecutively scored physical quiet opportunities that close
     // an open message. Two is more resistant to a single faded quiet slot.
     unsigned quiet_slots = default_quiet_slots;
     // Acquisition examines overlapping possible starts on consecutive input.
-    // This bounds the initial menu of keyed addresses, including quiet blocks
-    // before the next menu. Set to one for a scheduled comparison.
     float carrier_radius_hz = 18.75f;
     unsigned workers = 0; // 0 resolves once to 2 × effective logical capacity.
     Compute compute = Compute::automatic;
@@ -174,6 +175,9 @@ struct Receipt {
     // Refined carrier reference used by the tone scope, separate from the
     // detector tile's carrier_hz. In nominal sample-grid units under clock fit.
     double scope_carrier_hz = 0;
+    std::uint64_t address_step = 1;
+    // This DATA independently established a UTC receive alignment.
+    bool acquired = false;
 };
 
 struct Work {
@@ -233,6 +237,7 @@ struct Processing {
     std::uint64_t helper_observed_through = 0;
     std::uint64_t received = 0, scored_through = 0;
     std::uint64_t input_gaps = 0;
+    CaptureUtcSource capture_utc_source = CaptureUtcSource::unavailable;
     bool acquisition_exhausted = false;
     // Latest bounded search snapshot for inspection only. It is never
     // returned as a public slot receipt or consumed by the decision rule.
@@ -259,6 +264,9 @@ public:
     // release scored receipts in order. EOF never acts as quiet.
     std::vector<Receipt> push(std::span<const Sample>, std::stop_token = {},
                               std::size_t pending_capture_samples = 0);
+    // Dates the next IQ sample using the capture clock. A continuous update
+    // refreshes the UTC search prior without changing a DATA-established lock.
+    void set_capture_utc(UtcTime);
     // A physical input discontinuity drops uncommitted support and any
     // pending quiet count. A subsequent complete DATA block can reacquire.
     void discontinuity();

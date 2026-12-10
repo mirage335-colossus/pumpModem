@@ -224,7 +224,7 @@ public:
 private:
     void emit(std::size_t word, std::size_t slot, std::uint64_t first) {
         if (schedule_word_ != word) {
-            schedule_ = make_schedule(profile_, key_, first_ordinal_ + word);
+            schedule_ = make_schedule(profile_, key_, first_ordinal_ + word * profile_.address_step());
             schedule_word_ = word;
             if (word_local_carrier_) {
                 // Direct AudioWaveform playback starts the carrier anew each

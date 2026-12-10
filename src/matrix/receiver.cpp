@@ -222,6 +222,7 @@ struct Receiver::Impl {
     bool projection_device_usable = true;
     std::optional<detail::StatisticalModel> covariance;
     std::vector<Schedule> schedules;
+    std::uint64_t schedule_step = 1;
     std::vector<std::uint32_t> maps;
     std::vector<std::uint32_t> phase_map;
     std::shared_ptr<const detail::MapBankStamp> map_bank;
@@ -258,6 +259,11 @@ struct Receiver::Impl {
     std::size_t pending_capture_samples = 0;
 
     std::uint64_t received = 0, origin = 0, next = 0, acquisition_origin = 0, ordinal;
+    struct CaptureAnchor {
+        UtcTime time;
+        std::uint64_t sample;
+    };
+    std::optional<CaptureAnchor> capture_utc;
     bool aligned = false, fixed_timing = false, open = false;
     double tracked_clock_ppm = 0;
     unsigned quiet = 0;
@@ -291,31 +297,93 @@ struct Receiver::Impl {
         if (s.diffuse_covariance_hz)
             covariance.emplace(p.tone_samples() / double(sample_rate), s.covariance_delay_ms / 1000.,
                                *s.diffuse_covariance_hz);
-        prepare(ordinal, aligned ? 1 : search.ordinal_count);
+        if (profile.address_mode == AddressMode::ordinal || fixed_timing)
+            prepare(ordinal, aligned ? 1 : search.ordinal_count);
     }
 
-    void prepare(std::uint64_t first, unsigned count) {
-        if (map_bank && schedules.size() == count && schedules.front().ordinal == first) return;
+    void prepare(std::uint64_t first, unsigned count, std::uint64_t step = 1, std::stop_token stop = {}) {
+        if (!count || count > 16 || (count - 1) > (std::numeric_limits<std::uint64_t>::max() - first) / step)
+            throw Error("Matrix receive address menu exceeds the supported range.");
+        if (map_bank && schedules.size() == count && schedules.front().ordinal == first &&
+            (count == 1 || schedule_step == step)) return;
         const auto started_schedule = Clock::now();
-        if (count - 1 > std::numeric_limits<std::uint64_t>::max() - first)
-            throw Error("Matrix receive address menu exceeds the ordinal limit.");
         map_bank.reset();
+        auto previous = std::move(schedules);
         schedules.clear();
         schedules.resize(count);
+        unsigned generated = count;
+        // A UTC search window normally changes by one tick. Retain the
+        // immutable keyed schedules that still belong to the new menu.
+        for (auto& schedule : previous) {
+            if (schedule.ordinal < first || schedule.tones.empty()) continue;
+            const auto offset = schedule.ordinal - first;
+            if (offset % step || offset / step >= count) continue;
+            schedules[offset / step] = std::move(schedule);
+            --generated;
+        }
+        previous.clear();
         maps.resize(std::size_t(count) * tones * words);
         phase_map.resize(std::size_t(count) * tones);
-        energy_search.parallel(count, {}, [&](std::size_t address) {
-            auto schedule = make_schedule(profile, key, first + address);
+        energy_search.parallel(count, stop, [&](std::size_t address) {
+            auto& schedule = schedules[address];
+            if (schedule.tones.empty()) schedule = make_schedule(profile, key, first + address * step);
             auto* target = maps.data() + address * tones * words;
             auto* phases = phase_map.data() + address * tones;
             for (const auto& tone : schedule.tones) {
                 target = std::copy(tone.position.begin(), tone.position.end(), target);
                 *phases++ = tone.phase_quarters;
             }
-            schedules[address] = std::move(schedule);
         });
+        schedule_step = step;
         map_bank = std::make_shared<detail::MapBankStamp>();
-        record(stats.schedule, started_schedule, count);
+        record(stats.schedule, started_schedule, generated);
+    }
+
+    UtcTime capture_time(std::uint64_t sample) const {
+        static_assert(1'000'000'000 % sample_rate == 0);
+        constexpr std::uint64_t ns_per_sample = 1'000'000'000 / sample_rate;
+        const auto& anchor = capture_utc.value();
+        const auto epoch_ns = std::uint64_t(anchor.time.time_since_epoch().count());
+        const auto maximum = std::uint64_t(std::chrono::nanoseconds::max().count());
+        if (sample >= anchor.sample) {
+            const auto distance = sample - anchor.sample;
+            const auto time = distance > (maximum - epoch_ns) / ns_per_sample ? maximum :
+                epoch_ns + distance * ns_per_sample;
+            return UtcTime(std::chrono::nanoseconds(time));
+        }
+        const auto distance = anchor.sample - sample;
+        const auto time = distance > epoch_ns / ns_per_sample ? 0 : epoch_ns - distance * ns_per_sample;
+        return UtcTime(std::chrono::nanoseconds(time));
+    }
+
+    UtcAddressRange utc_menu(std::uint64_t first, std::uint64_t last) const {
+        // Cover the nearest coarse proposal to an onset, including a
+        // search-window edge. The later timing fit does not change its key.
+        const auto earliest = first >= aperture_step ? first - aperture_step : 0;
+        return utc_candidate_addresses(capture_time(earliest), capture_time(last + aperture_step));
+    }
+
+    struct StartAddress {
+        unsigned row, address;
+    };
+
+    std::vector<StartAddress> start_addresses(std::uint64_t start, unsigned count,
+                                              std::size_t calendar_step = 0) const {
+        std::vector<StartAddress> pairs;
+        pairs.reserve(std::size_t(count) * (calendar_step ? 1 : schedules.size()));
+        for (unsigned row = 0; row < count; ++row) {
+            unsigned first = calendar_step ? row : 0;
+            auto addresses = calendar_step ? 1u : unsigned(schedules.size());
+            if (profile.address_mode == AddressMode::utc && !aligned) {
+                const auto sample = start + std::uint64_t(row) * aperture_step;
+                const auto range = utc_menu(sample, sample);
+                first = unsigned(range.first - schedules.front().ordinal);
+                addresses = range.count;
+            }
+            for (unsigned address = first; address < first + addresses; ++address)
+                pairs.push_back({row, address});
+        }
+        return pairs;
     }
 
     std::span<const Sample> aperture(std::uint64_t start, std::size_t count) const {
@@ -1573,14 +1641,11 @@ struct Receiver::Impl {
         }
         std::vector<Hypothesis> hypotheses;
         const unsigned shifts = 1 + 2 * shift_count;
-        const auto addresses = groups.calendar_step ? 1u : unsigned(schedules.size());
-        hypotheses.reserve(std::size_t(count) * addresses * shifts);
-        for (unsigned t = 0; t < count; ++t) {
-            const unsigned first_address = groups.calendar_step ? t : 0;
-            for (unsigned address = first_address; address < first_address + addresses; ++address)
-                for (int shift = -shift_count; shift <= shift_count; ++shift)
-                    hypotheses.push_back({t, address * tones, shift, tile.stride});
-        }
+        const auto pairs = start_addresses(start, count, groups.calendar_step);
+        hypotheses.reserve(pairs.size() * shifts);
+        for (const auto [row, address] : pairs)
+            for (int shift = -shift_count; shift <= shift_count; ++shift)
+                hypotheses.push_back({row, address * tones, shift, tile.stride});
         const auto families = hypotheses.size();
         const auto energy_jobs = families * (search.spread ? 2 : 1);
         std::vector<detail::Maximum> results(energy_jobs);
@@ -1677,7 +1742,7 @@ struct Receiver::Impl {
                                   -double(search.carrier_radius_hz), double(search.carrier_radius_hz));
             };
             const auto bin_at = [&](unsigned i) { return int(std::lround(frequency_at(i) / bin_hz)); };
-            const auto starts = std::size_t(count) * schedules.size();
+            const auto starts = pairs.size();
             const auto trials = starts * frequencies * arrival.size();
             // Reuse a bounded keyed gather across compatible residuals. Limit
             // each job to sixteen adjacent frequencies to keep worker lanes
@@ -1723,9 +1788,7 @@ struct Receiver::Impl {
                 double tensor_seconds = 0;
                 const auto run_job = [&](std::size_t i, bool use_tensor, bool verify) {
                     const auto index = first + i;
-                    const auto start_address = index / jobs_per_start;
-                    const unsigned address = unsigned(start_address % schedules.size());
-                    const auto row = unsigned(start_address / schedules.size());
+                    const auto [row, address] = pairs[index / jobs_per_start];
                     const auto local = index % jobs_per_start;
                     Peak best_fine;
                     const auto cpu_result = [&](const Hypothesis& hypothesis, unsigned frequency_index,
@@ -1893,12 +1956,13 @@ struct Receiver::Impl {
             const bool coherent_quiet = std::ranges::all_of(coherent, [&](const auto& result) {
                 return result.matrix_support_upper < search.coherent_cutoff;
             });
+            std::vector<unsigned char> matrix_scored(output.size());
+            for (std::size_t i = 0; i < coherent.size(); ++i)
+                if (coherent[i].matrix_scored)
+                    matrix_scored[hypotheses[i].first_row / starts_per_group] = 1;
             bool stable_observations = true;
-            const auto families_per_group = std::size_t(starts_per_group) * addresses * shifts;
             for (std::size_t i = 0; i < output.size(); ++i) {
-                const auto group_results = std::span(coherent).subspan(i * families_per_group, families_per_group);
-                stable_observations &= output[i].coherent.window &&
-                    std::ranges::any_of(group_results, [](const auto& result) { return result.matrix_scored; });
+                stable_observations &= output[i].coherent.window && matrix_scored[i];
             }
             if (!stable_observations || !coherent_quiet || !(upper_energy < search.energy_cutoff) ||
                 std::ranges::any_of(output, [](const auto& peaks) {
@@ -1951,10 +2015,10 @@ struct Receiver::Impl {
                 const double carrier = estimate->carrier_hz;
                 const int bin = int(std::lround(carrier / bin_hz));
                 const auto residual = carrier - bin * double(bin_hz);
-                std::vector<detail::CoherentMaximum> aided(std::size_t(count) * schedules.size());
+                const auto pairs = start_addresses(start, count);
+                std::vector<detail::CoherentMaximum> aided(pairs.size());
                 energy_search.parallel(aided.size(), stop, [&](std::size_t i) {
-                    const auto row = unsigned(i / schedules.size());
-                    const auto address = unsigned(i % schedules.size());
+                    const auto [row, address] = pairs[i];
                     aided[i] = detail::score_coherent(tile.complex, {row, address * tones, bin, tile.stride},
                         schedules[address].tones, profile.tone_samples(), {residual, 0, 0});
                 });
@@ -1962,7 +2026,8 @@ struct Receiver::Impl {
                 for (std::size_t i = 0; i < aided.size(); ++i) {
                     const auto& candidate = aided[i];
                     if (!candidate.window) continue;
-                    const Peak peak{start + i / schedules.size() * aperture_step, unsigned(i % schedules.size()),
+                    const auto [row, address] = pairs[i];
+                    const Peak peak{start + std::uint64_t(row) * aperture_step, address,
                         candidate.word, candidate.window, carrier, candidate.score, aided_coherent_cutoff,
                         false, 0, {}, false, true};
                     if (ratio(peak) > 1 && ratio(peak) > ratio(result.coherent)) result.coherent = peak;
@@ -2206,6 +2271,8 @@ struct Receiver::Impl {
         const auto& schedule = schedules[peak.schedule];
         Receipt receipt;
         receipt.ordinal = schedule.ordinal;
+        receipt.address_step = profile.address_step();
+        receipt.acquired = profile.address_mode == AddressMode::utc && !aligned && admitted;
         // Quiet commits against the prediction. In acquisition, the
         // observed candidate is for inspection without a public slot.
         receipt.first_sample = admitted || !aligned ? peak.start : next;
@@ -2250,17 +2317,17 @@ struct Receiver::Impl {
             open = false;
             quiet = 0;
             if (!fixed_timing) retire_prefetch();
-            // A fresh transmission may arrive out of phase with the old
-            // episode. Keep the next public ordinal and reacquire DATA.
+            // Fresh DATA can arrive out of phase with the old episode.
+            // A UTC receiver rebuilds its prior from those new samples.
             if (!fixed_timing) aligned = false;
         }
         if (search.keep_detector) capture_detector(receipt, winner, alternate, start, count, stop);
         if (admitted && search.keep_detector && search.keep_tone_scope)
             capture_tone_scope(receipt, peak, stop);
         if (stop.stop_requested()) throw Error("Matrix reception stopped.");
-        if (schedule.ordinal == std::numeric_limits<std::uint64_t>::max())
+        if (schedule.ordinal > std::numeric_limits<std::uint64_t>::max() - receipt.address_step)
             throw Error("Matrix ordinal limit reached.");
-        ordinal = schedule.ordinal + 1;
+        ordinal = schedule.ordinal + receipt.address_step;
         next = receipt.first_sample + std::uint64_t(std::llround(block / (1. + tracked_clock_ppm * 1.e-6)));
         if (receipt.decision == Decision::complete && !fixed_timing) acquisition_origin = next;
         stats.scored_through = receipt.scored_through;
@@ -2276,7 +2343,8 @@ struct Receiver::Impl {
     bool second_group_ready(unsigned count) const {
         if (!coarse_group_geometry()) return false;
         if (fixed_timing)
-            return received - next >= 2 * block && ordinal < std::numeric_limits<std::uint64_t>::max() - 1;
+            return received - next >= 2 * block &&
+                   ordinal <= std::numeric_limits<std::uint64_t>::max() - 2 * profile.address_step();
         if (aligned || count != group_starts) return false;
         const auto latest_start = next + (2 * count - 1) * aperture_step;
         return received >= latest_start + block + fit_radius + clock_support &&
@@ -2292,24 +2360,27 @@ struct Receiver::Impl {
             const auto count = aligned ? (fixed_timing ? 1 : unsigned(left + track_steps + 1)) : acquisition_starts();
             update_backlog();
             const bool batch_groups = second_group_ready(count);
+            const auto total_starts = batch_groups ? 2 * count : count;
+            const bool utc_blind = profile.address_mode == AddressMode::utc && !aligned;
+            const auto menu = utc_blind ? utc_menu(start, start + std::uint64_t(total_starts - 1) * aperture_step) :
+                UtcAddressRange{ordinal, aligned ? (batch_groups ? 2u : 1u) : search.ordinal_count};
             // Start device setup alongside schedule generation and projection on
             // a broad ready search. Small or narrow work uses the measured CPU gate.
             constexpr std::size_t startup_tones_per_worker = 32768;
-            const auto addresses = aligned ? 1u : search.ordinal_count;
-            const auto coarse_tones = std::size_t(batch_groups ? 2 * count : count) * addresses *
+            const auto addresses = aligned ? 1u : menu.count;
+            const auto coarse_tones = std::size_t(total_starts) * addresses *
                 (1 + 2 * shift_count) * tones;
             if (search.coherent_compute == StageCompute::automatic &&
                 tones <= detail::coherent_device_tone_limit && routing_pressure() &&
                 coarse_tones / workers >= startup_tones_per_worker)
                 energy_search.request_accelerator();
+            prepare(menu.first, menu.count, aligned ? profile.address_step() : 1, stop);
             if (!batch_groups) {
-                prepare(ordinal, aligned ? 1 : search.ordinal_count);
                 const auto peaks = score(start, count, stop);
                 commit_group(start, count, peaks, receipts, stop);
                 continue;
             }
             const auto calendar_step = fixed_timing ? block : 0;
-            prepare(ordinal, fixed_timing ? 2 : search.ordinal_count);
             std::array<SearchPeaks, 2> groups;
             score_tile(start, 2 * count, stop, {}, false, {groups, count, calendar_step});
             stats.coarse_groups_batched += groups.size();
@@ -2332,8 +2403,8 @@ struct Receiver::Impl {
     }
 
     void gap() {
-        // There is no reliable calendar extent across a physical discontinuity.
-        // Resume with the next uncommitted key address and a fresh DATA search.
+        // A physical discontinuity clears the sample lock. UTC reacquires
+        // from newly dated input; explicit ordinal mode retains its next address.
         input.clear();
         projection_start.reset();
         retire_prefetch();
@@ -2345,6 +2416,7 @@ struct Receiver::Impl {
         next = received + left_support;
         aligned = false;
         fixed_timing = false;
+        if (profile.address_mode == AddressMode::utc) open = false;
         tracked_clock_ppm = 0;
         quiet = 0;
         ++stats.input_gaps;
@@ -2366,6 +2438,8 @@ Receiver::~Receiver() = default;
 
 std::vector<Receipt> Receiver::push(std::span<const Sample> samples, std::stop_token stop,
                                     std::size_t pending_capture_samples) {
+    if (!samples.empty() && impl_->profile.address_mode == AddressMode::utc && !impl_->capture_utc)
+        throw Error("Matrix UTC reception needs the capture time of its first IQ sample.");
     std::vector<Receipt> receipts;
     impl_->pending_capture_samples = pending_capture_samples;
     while (!samples.empty()) {
@@ -2393,6 +2467,7 @@ std::vector<Receipt> Receiver::push(std::span<const Sample> samples, std::stop_t
                 lost.decision = Decision::uncertain;
                 lost.first_sample = start;
                 lost.ordinal = impl_->ordinal;
+                lost.address_step = impl_->profile.address_step();
                 lost.scored_through = impl_->stats.scored_through;
                 receipts.push_back(std::move(lost));
             }
@@ -2403,7 +2478,16 @@ std::vector<Receipt> Receiver::push(std::span<const Sample> samples, std::stop_t
     return receipts;
 }
 
-void Receiver::discontinuity() { impl_->gap(); }
+void Receiver::set_capture_utc(UtcTime time) {
+    if (time < UtcTime{})
+        throw Error("Matrix capture time precedes the UTC addressing epoch.");
+    impl_->capture_utc.emplace(Impl::CaptureAnchor{time, impl_->received});
+}
+
+void Receiver::discontinuity() {
+    impl_->capture_utc.reset();
+    impl_->gap();
+}
 
 Processing Receiver::processing() const {
     auto result = impl_->stats;

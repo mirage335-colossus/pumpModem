@@ -16,6 +16,7 @@ export class BrowserAudio {
         this.send=send;this.status=status;this.env=environment;this.generation=0n;
         this.context=null;this.node=null;this.stream=null;this.failed=false;this.pendingDrain=null;this.clockOffset=null;this.clockPending=new Map();this.nextNonce=0n;this.sessions=new Map();this.pendingStart=null;this.playbackStream=null;this.failedPlayback=null;
         this.captureDelivery={queue:[],active:0,frames:0};
+        this.datedCaptureStream=null;
     }
     async enable(workletSource,{microphone=true}={}) {
         if(typeof workletSource!=='string'||workletSource.length>256*1024)throw new TypeError('Preloaded bounded worklet source is required');
@@ -29,6 +30,7 @@ export class BrowserAudio {
             // Invoke both APIs in the activation call, before awaiting either.
             context=new Context({latencyHint:'interactive'});this.context=context;
             this.captureDelivery={queue:[],active:0,frames:0};
+            this.datedCaptureStream=null;
             this.sessions.set(generation,{context,configured:false,closed:null,idle:false,resolve:null});
             // Retain only a small history for already flushed late messages.
             this.pruneSessions();
@@ -133,6 +135,16 @@ export class BrowserAudio {
     }
     capture(event,context) {
         const delivery=this.captureDelivery,node=this.node;
+        if(this.datedCaptureStream!==null&&String(event.stream)===this.datedCaptureStream) {
+            // Date the original graph frame before relay queueing. currentTime
+            // relates graph samples to the browser's current wall clock; it
+            // does not measure the microphone's device/OS capture latency.
+            const frame=Number(event.position),rate=context.sampleRate,graphTime=context.currentTime;
+            const firstFrameUtc=this.env.Date?.now?.()/1000+(frame/rate-graphTime);
+            if(Number.isSafeInteger(frame)&&frame>=0&&Number.isFinite(rate)&&rate>0&&Number.isFinite(graphTime)&&graphTime>=0&&
+               Number.isFinite(firstFrameUtc)&&firstFrameUtc>=0&&firstFrameUtc<2**63/1e9)
+                event={...event,firstFrameUtc};
+        }
         // All pending and in-flight PCM is still charged to the worklet's
         // original sample-credit limit. Leave ample input slots for controls.
         if(delivery.frames+event.samples.length>192000)throw new Error('Capture delivery exceeded its sample bound');
@@ -222,7 +234,10 @@ export class BrowserAudio {
         if(!this.node||!this.context||this.failed)throw new Error('Enable browser audio before starting the stream');
         if(generation!==String(this.generation))throw new Error('Stale browser audio generation');
         if(message.kind==='playback_cancel') {this.pendingDrain=null;this.pendingStart=null;this.playbackStream=null;this.failedPlayback=null;this.env.clearTimeout(this.drainTimer);this.env.clearTimeout(this.startTimer);}
-        if(message.kind==='capture_start'&&!this.stream){this.interrupt('This audio session has no microphone grant');return;}
+        if(message.kind==='capture_start') {
+            if(!this.stream){this.interrupt('This audio session has no microphone grant');return;}
+            this.datedCaptureStream=event.requestCaptureUtc===true?String(event.stream):null;
+        }
         if(message.kind==='playback_start') {
             if(event.rate!==this.context.sampleRate){this.playbackFailure(event.stream,'Audio sample rate changed');return;}
             this.startPlayback(message);return;

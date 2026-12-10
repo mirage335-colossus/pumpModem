@@ -10,8 +10,10 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <numbers>
 #include <random>
@@ -117,6 +119,118 @@ void automatic_link_plan() {
     }
     require(rejected_rf_oscillator_for_audio,
             "Matrix link planning accepted an RF-only radio oscillator as an audio clock declaration");
+}
+
+void utc_calendar_reacquires_from_capture() {
+    using namespace datapump::matrix;
+    using namespace std::chrono;
+    const auto key = datapump::Crypto::amateur();
+    const auto start_address = utc_address_at_or_after(UtcTime(seconds(1'700'000'000)));
+    const auto iq_duration = [](std::size_t samples) { return nanoseconds(312'500 * std::int64_t(samples)); };
+    Search search;
+    search.compute = Compute::cpu;
+    search.workers = 2;
+    search.carrier_radius_hz = 0;
+    search.keep_detector = false;
+    search.spread = false;
+
+    for (const bool hopping : {false, true}) {
+        Profile profile;
+        profile.address_mode = AddressMode::utc;
+        profile.copies = 1;
+        profile.hopping = hopping;
+        const auto block = profile.block_samples();
+        const auto step = profile.address_step();
+        // Both profiles start just off a timing lattice point, in the
+        // second ready group. The epoch is deliberately not the wall clock.
+        constexpr std::size_t lead = 16 * (cell_samples / 8) + 33;
+        const auto make_input = [&](std::uint64_t first, std::span<const std::uint16_t> payloads,
+                                    bool with_quiet) {
+            using namespace datapump::background_noise;
+            std::vector<Sample> input(lead + (payloads.size() + with_quiet) * block + 2 * cell_samples);
+            Generator noise({.mode = Mode::RelativeWatts, .value = .005,
+                .reference_mean_square = 1., .reference_watts = 1.});
+            for (auto& iq : input) {
+                const auto draw = noise.gaussian_complex();
+                iq = {float(draw.real()), float(draw.imag())};
+            }
+            for (std::size_t i = 0; i < payloads.size(); ++i) {
+                const auto waveform = modulate(profile, make_schedule(profile, key, first + i * step), payloads[i]);
+                for (std::size_t n = 0; n < waveform.size(); ++n) input[lead + i * block + n] += waveform[n];
+            }
+            return input;
+        };
+        const auto accept = [&](const std::vector<Receipt>& receipts, std::uint64_t first,
+                                std::span<const std::uint16_t> words) {
+            if (receipts.size() != words.size() + 1) {
+                std::string failure = std::string(hopping ? "Hopping" : "Flat") +
+                    " UTC Matrix expected " + std::to_string(words.size()) + " DATA and one quiet at address " +
+                    std::to_string(first) + ", received " + std::to_string(receipts.size()) + " decisions";
+                for (const auto& receipt : receipts)
+                    failure += " [" + std::to_string(int(receipt.decision)) + " at " +
+                        std::to_string(receipt.ordinal) + ", sample " + std::to_string(receipt.first_sample) + "]";
+                throw std::runtime_error(failure);
+            }
+            for (std::size_t i = 0; i < words.size(); ++i) {
+                require(receipts[i].decision == Decision::data && receipts[i].payload == words[i] &&
+                        receipts[i].ordinal == first + i * step && receipts[i].address_step == step &&
+                        receipts[i].acquired == (i == 0),
+                        "UTC Matrix did not recover the independent DATA address and cadence");
+            }
+            require(receipts.back().decision == Decision::complete &&
+                    receipts.back().ordinal == first + words.size() * step,
+                    "UTC Matrix did not complete on the next physical quiet opportunity");
+        };
+
+        const std::array<std::uint16_t, 2> words{323, 901};
+        auto input = make_input(start_address, words, true);
+        const auto positive_clock = utc_address_time(start_address) + utc_search_radius - iq_duration(lead);
+        Receiver receiver(profile, key, search);
+        receiver.set_capture_utc(positive_clock);
+        constexpr std::size_t split = 6013;
+        auto receipts = receiver.push(std::span(input).first(split));
+        require(receipts.empty(), "UTC time alone established a DATA alignment");
+        receiver.set_capture_utc(positive_clock + iq_duration(split));
+        auto tail = receiver.push(std::span(input).subspan(split));
+        receipts.insert(receipts.end(), std::make_move_iterator(tail.begin()), std::make_move_iterator(tail.end()));
+        accept(receipts, start_address, words);
+
+        // A new process begins with the second word and an opposite clock
+        // error. Its capture is the same transmitted suffix, with no history.
+        const auto suffix_samples = std::span(input).subspan(block);
+        const auto suffix_utc = utc_address_time(start_address + step) - iq_duration(lead);
+        Receiver restarted(profile, key, search);
+        restarted.set_capture_utc(suffix_utc - utc_search_radius);
+        const auto suffix_result = restarted.push(suffix_samples);
+        Receiver centered(profile, key, search);
+        centered.set_capture_utc(suffix_utc);
+        const auto centered_result = centered.push(suffix_samples);
+        accept(centered_result, start_address + step, std::span(words).last(1));
+        accept(suffix_result, start_address + step, std::span(words).last(1));
+        const auto offset_fit = std::int64_t(suffix_result.front().first_sample);
+        const auto centered_fit = std::int64_t(centered_result.front().first_sample);
+        require(std::abs(offset_fit - centered_fit) <= 4,
+                "UTC offset changed the arrival fit for identical captured samples");
+
+        const auto later = start_address + 400;
+        const std::array<std::uint16_t, 1> different{887};
+        auto unrelated = make_input(later, different, true);
+        receiver.discontinuity();
+        receiver.set_capture_utc(utc_address_time(later) - iq_duration(lead));
+        accept(receiver.push(unrelated), later, different);
+
+        if (!hopping) {
+            Receiver interrupted(profile, key, search);
+            interrupted.set_capture_utc(positive_clock);
+            auto partial = make_input(start_address, std::span(words).first(1), false);
+            const auto open = interrupted.push(partial);
+            require(open.size() == 1 && open.front().decision == Decision::data,
+                    "UTC interruption fixture did not start an incomplete message");
+            interrupted.discontinuity();
+            interrupted.set_capture_utc(utc_address_time(later) - iq_duration(lead));
+            accept(interrupted.push(unrelated), later, different);
+        }
+    }
 }
 
 void coarse_group_ordering() {
@@ -877,6 +991,57 @@ void simulation_uses_fresh_gaussian_background() {
     }
 }
 
+void utc_simulation_clocks() {
+    using namespace datapump::matrix;
+    using namespace std::chrono;
+    const auto key = datapump::Crypto::amateur();
+    constexpr std::array<std::uint16_t, 2> payloads{173, 991};
+    // Deliberately unrelated to the simulated sender's UTC grid address.
+    Search search{.first_ordinal = 13, .ordinal_count = 1, .quiet_slots = 1, .carrier_radius_hz = 0,
+        .workers = 2, .compute = Compute::cpu, .keep_detector = false, .spread = false,
+        .acquisition_window_samples = 1280};
+    Simulation channel{.channel = Channel::flat, .block_en0_db = 78,
+        .carrier_hz = 0, .drift_hz_per_second = 0, .clock_ppm = 0, .arrival_seconds = .2,
+        .delay_ms = 0, .spread_hz = 0};
+    const auto check = [&](const Profile& profile) {
+        const auto first = utc_address_at_or_after(*channel.scheduled_data_utc);
+        const auto step = profile.address_step();
+        std::vector<Receipt> events;
+        simulate(profile, key, search, payloads, channel, [&](SessionUpdate update) {
+            for (auto& receipt : update.receipts) {
+                if (receipt.decision == Decision::data || receipt.decision == Decision::complete)
+                    events.push_back(std::move(receipt));
+            }
+        });
+        require(events.size() == 3, "UTC Matrix simulation did not receive two DATA words and a physical completion");
+        const auto arrival = static_cast<std::uint64_t>(std::llround(channel.arrival_seconds * sample_rate));
+        for (std::size_t i = 0; i < payloads.size(); ++i) {
+            const auto& receipt = events[i];
+            const auto expected_sample = arrival + i * profile.block_samples();
+            require(receipt.decision == Decision::data && receipt.payload == payloads[i] &&
+                    receipt.ordinal == first + i * step && receipt.address_step == step &&
+                    receipt.acquired == (i == 0 && !search.configured_start),
+                    "UTC Matrix simulation failed to recover and align to the scheduled DATA address");
+            require(receipt.first_sample <= expected_sample + 32 && expected_sample <= receipt.first_sample + 32,
+                    "UTC Matrix simulation confused the capture clock mismatch with the physical DATA onset");
+        }
+        require(events.back().decision == Decision::complete && events.back().ordinal == first + 2 * step,
+                "UTC Matrix simulation marked completion at the wrong scheduled quiet slot");
+    };
+
+    channel.scheduled_data_utc = UtcTime{seconds{1'800'000'000}} + milliseconds{1};
+    channel.capture_clock_offset = milliseconds{-5500};
+    check(Profile{.copies = 1, .address_mode = AddressMode::utc});
+    channel.scheduled_data_utc = *channel.scheduled_data_utc + hours{3};
+    channel.capture_clock_offset = milliseconds{5500};
+    check(Profile{.copies = 1, .hopping = true, .address_mode = AddressMode::utc});
+
+    channel.capture_clock_offset = nanoseconds::zero();
+    channel.arrival_seconds = 0;
+    search.configured_start = true;
+    check(Profile{.copies = 1, .address_mode = AddressMode::utc});
+}
+
 void fine_phase_acquisition() {
     using namespace datapump::matrix;
     const Profile profile;
@@ -1453,8 +1618,10 @@ int main() {
         helper_is_independent();
         simulated_tx_scope_bound();
         simulation_uses_fresh_gaussian_background();
+        utc_simulation_clocks();
         run();
         fine_phase_acquisition();
+        utc_calendar_reacquires_from_capture();
         coarse_group_ordering();
         receive_partition_invariance();
         affine_projection_reuse();

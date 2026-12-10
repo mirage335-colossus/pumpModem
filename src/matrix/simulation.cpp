@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <numbers>
 #include <optional>
 #include <random>
@@ -38,8 +39,49 @@ Crypto wrong_key_fixture() {
 
 struct RenderedSource {
     std::vector<Sample> samples;
+    std::size_t data_start = 0;
     std::size_t horizon = 0; // Includes logical DATA quiet slots, not stored zeros.
 };
+
+std::uint64_t simulation_source_address(const Profile& profile, const Search& search,
+                                        const Simulation& settings, std::size_t slots) {
+    if (profile.address_mode == AddressMode::utc) {
+        if (settings.source_ordinal_offset != 0)
+            throw std::invalid_argument("UTC Matrix simulation uses a scheduled DATA time instead of an ordinal offset");
+        constexpr UtcTime synthetic_start{std::chrono::seconds{1'800'000'000}};
+        const auto first = utc_address_at_or_after(settings.scheduled_data_utc.value_or(synthetic_start));
+        (void)utc_address_time(first + slots * profile.address_step());
+        return first;
+    }
+    if (settings.scheduled_data_utc || settings.capture_clock_offset != std::chrono::nanoseconds::zero())
+        throw std::invalid_argument("Matrix simulation UTC settings require the UTC address mode");
+    if (settings.source_ordinal_offset >= search.ordinal_count)
+        throw std::invalid_argument("Matrix source opening ordinal must be inside the configured acquisition menu");
+    if (search.configured_start && settings.source_ordinal_offset != 0)
+        throw std::invalid_argument("Configured-start Matrix comparison requires the selected ordinal");
+    const auto remaining = std::numeric_limits<std::uint64_t>::max() - search.first_ordinal;
+    if (settings.source_ordinal_offset > remaining || slots > remaining - settings.source_ordinal_offset)
+        throw std::invalid_argument("Matrix simulation source ordinal range overflows");
+    return search.first_ordinal + settings.source_ordinal_offset;
+}
+
+UtcTime simulation_capture_utc(const Simulation& settings, std::uint64_t data_address,
+                               std::size_t data_start, double clock_scale, std::size_t output_count) {
+    using namespace std::chrono;
+    // Invert the channel's affine sample mapping at the direct DATA arrival.
+    const auto data_arrival = round<nanoseconds>(duration<double>{
+        (double(data_start) / sample_rate + settings.arrival_seconds) / clock_scale});
+    const auto scheduled = utc_address_time(data_address).time_since_epoch().count();
+    const auto bias = settings.capture_clock_offset.count();
+    constexpr auto maximum = nanoseconds::max().count();
+    if (bias > maximum - scheduled || scheduled + bias < data_arrival.count())
+        throw std::invalid_argument("Matrix simulation capture time lies outside the supported UTC range");
+    const auto capture = scheduled + bias - data_arrival.count();
+    constexpr auto ns_per_sample = duration_cast<nanoseconds>(duration<int, std::ratio<1, sample_rate>>{1}).count();
+    if (output_count - 1 > static_cast<std::uint64_t>((maximum - capture) / ns_per_sample))
+        throw std::invalid_argument("Matrix simulation capture exceeds the supported UTC range");
+    return UtcTime{nanoseconds{capture}};
+}
 
 void add_cover(std::vector<Sample>& source, std::size_t data_start, std::size_t active_samples,
                const Profile& profile, const Simulation& settings) {
@@ -117,7 +159,7 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
     for (std::size_t message = 0; message < payloads.size(); ++message) {
         if (stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");
         execution::checkpoint();
-        const auto ordinal = first_ordinal + message;
+        const auto ordinal = first_ordinal + message * profile.address_step();
         const auto schedule = make_schedule(profile, key, ordinal);
         const auto first = source.size();
         source.resize(first + block);
@@ -130,6 +172,7 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
         mix_helper(source, profile, data_start, data_end, *settings.helper, stop);
     observe_transmitted_tail(source, profile, key, first_ordinal, payloads, data_start, observe, observe_tone, stop);
     source.resize(physical_end + sinc_padding);
+    rendered.data_start = data_start;
     rendered.horizon = data_end + trailing;
     return rendered;
 }
@@ -165,20 +208,14 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     if (requested.configured_start &&
         (settings.arrival_seconds != 0 || settings.carrier_hz != 0 ||
          settings.drift_hz_per_second != 0 || settings.clock_ppm != 0 ||
+         settings.capture_clock_offset != std::chrono::nanoseconds::zero() ||
          (settings.helper && settings.helper->lead_seconds != 0)))
         throw std::invalid_argument("Configured-start Matrix comparison requires aligned channel settings");
     if (payloads.size() > message_word_limit())
         throw std::invalid_argument("Matrix simulation exceeds the bounded DATA words per episode");
-    if (settings.source_ordinal_offset >= requested.ordinal_count)
-        throw std::invalid_argument("Matrix source opening ordinal must be inside the configured acquisition menu");
-    if (requested.configured_start && settings.source_ordinal_offset != 0)
-        throw std::invalid_argument("Configured-start Matrix comparison requires the selected ordinal");
-    const auto remaining_ordinals = std::numeric_limits<std::uint64_t>::max() - requested.first_ordinal;
-    if (settings.source_ordinal_offset > remaining_ordinals ||
-        payloads.size() + requested.quiet_slots > remaining_ordinals - settings.source_ordinal_offset)
-        throw std::invalid_argument("Matrix simulation source ordinal range overflows");
 
-    const auto source_ordinal = requested.first_ordinal + settings.source_ordinal_offset;
+    const auto source_ordinal = simulation_source_address(profile, requested, settings,
+        payloads.size() + requested.quiet_slots);
     std::optional<Crypto> wrong_sender;
     if (settings.wrong_key_control) wrong_sender.emplace(wrong_key_fixture());
     const auto& tx_key = wrong_sender ? *wrong_sender : key;
@@ -215,7 +252,12 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     std::size_t last_capture_end = 0;
 
     auto search = requested;
+    if (profile.address_mode == AddressMode::utc && search.configured_start)
+        search.first_ordinal = source_ordinal;
     Receiver receiver(profile, key, search);
+    if (profile.address_mode == AddressMode::utc)
+        receiver.set_capture_utc(simulation_capture_utc(settings, source_ordinal, source.data_start,
+            clock_scale, output_count));
     std::optional<channel_model::detail::FixedGaussianRay> direct, delayed;
     std::optional<modem::detail::SpreadRay> two_ray;
     if (settings.channel == Channel::diffuse && settings.spread_hz > 0) {

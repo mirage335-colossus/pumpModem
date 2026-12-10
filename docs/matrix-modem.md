@@ -131,16 +131,56 @@ the brackets are too narrow for text.
 
 Use **Console** to declare the link and see its application state.
 **Matrix Setup** contains the detailed estimate, manual geometry,
-audio device, calendar and compute policy. GPU is enabled by default.
+audio device, address namespace and compute policy. GPU is enabled by default.
 **Default (fastest)** compares the eligible CPU and accelerator strategies as
 work repeats. **CPU only** or turning GPU off uses host processing. **GPU only**
 requires Vulkan for coarse energy scoring. CPU preparation, confirmation and
 stages without a device implementation can still run on the host.
 Matrix Processing identifies the executed routes and any fallback.
-Agree on epoch, starting ordinal, nominal shift, copies and tone hold at both
-ends. Reuse a key and address only for the same test fixture. Use a fresh
-ordinal for a new live transmission. The built-in Amateur key is public. Each
-admitted ten-bit word is an inert numeric value.
+Agree on the address namespace (epoch), key, nominal shift, copies, tone hold,
+hopping and position pool at both ends. Keep both clocks synchronized to UTC.
+The built-in Amateur key is public. Each admitted ten-bit word is an inert
+numeric value.
+
+### UTC addressing and acquisition
+
+The live transmitter schedules the first DATA word on a 1.280 s UTC grid. Its
+address is the number of ticks since the Unix epoch. Every supported Matrix
+word lasts a whole number of ticks, so subsequent DATA and quiet opportunities
+advance by the word duration in ticks. An optional Helper starts before the
+chosen DATA time. Scheduling rounds up to a tick after audio preparation and
+the applicable playback lead. It adds no on-air bits.
+
+During blind acquisition the receiver dates its sample apertures from the
+capture clock. It tries the keyed schedules within six seconds early and late
+for each possible DATA start, with one coarse timing step of allowance for the
+nearest sampled aperture. The receiver fits arrival in the captured samples
+from passing DATA, then follows the word cadence and uses the acquired address
+to recover the payload. The same search works after a capture restart, a missed
+message or a recording that starts before a later whole DATA word. Bits from
+an earlier missing word cannot be recovered from that later word alone.
+
+The live capture clock uses provider timing where available. Browser timing
+estimates UTC at the Web Audio graph; where capture timing is unavailable,
+Matrix estimates it at audio ingress. Matrix Processing identifies the source.
+Timestamp loss or recovery can update the UTC prior while continuous PCM keeps
+its DATA-established lock. Clock error, propagation and timestamp error share
+the six-second allowance. [Web Audio graph clock](https://www.w3.org/TR/webaudio/#dom-baseaudiocontext-currenttime)
+
+A key and namespace must have at most one transmitter using any given DATA
+tick. Give transmitters separate keys or namespaces if this cannot be ensured.
+The transmitter rejects local time reuse
+within its current process. Across restarts, the system clock must stay past
+any previously used DATA tick. Both peers must use UTC addressing for a live
+link. Explicit ordinal-based headless fixtures use a separate wire format.
+[CTR counter uniqueness](https://nvlpubs.nist.gov/nistpubs/legacy/sp/nistspecialpublication800-38a.pdf#page=25)
+
+Native regressions check both ends of the six-second window, flat and hopped
+DATA, restart into a later word, interruption of an open message, and physical
+quiet completion. Audio fixtures check the scheduled waveform and Helper lead
+against submitted PCM, and exercise continued reception through timestamp loss
+and recovery. These are synthetic checks of the calendar and capture mapping.
+RF sensitivity and physical device timestamp error remain unmeasured.
 
 ### Configure from the link budget
 
@@ -215,9 +255,9 @@ edge. The guarded HF pool uses 128 positions from 1,475 to 2,268.75 Hz before
 nominal shift. It uses a separately addressed codebook with two labels per
 position and needs at least two independently mapped copies with hopping off.
 Each endpoint uses the selected one or two fully scored quiet blocks for
-completion. Capture interruptions break a pending quiet count and EOF leaves
-an incomplete episode open. After closure, the blind receiver searches for a
-fresh DATA start beginning with the next unused ordinal.
+completion. Capture interruptions leave the interrupted episode incomplete,
+and EOF supplies no quiet evidence. Following closure or loss of capture, the
+receiver again searches UTC addresses from the observation timestamps.
 
 In **Matrix Simulation**, set the modeled channel and receiver settings.
 A run uses the active Console message or bits. With an empty draft, it uses
@@ -225,8 +265,10 @@ the **Simulation words** field. The TX preview renders the first DATA word
 from the same source. Each new simulation draws fresh Gaussian
 background noise from an OS-seeded cryptographic generator. The propagation
 seed repeats the fading parameters. Replay uses the original simulation's
-captured observations. The receiver runs an independent DATA search without
-the simulated transmitter's actual arrival or address. Optional, independently keyed cover
+captured observations. The ordinary simulation dates synthetic capture and
+runs the same independent DATA search as live reception. The separately
+labeled aligned comparison supplies the modeled DATA timing and address.
+Optional, independently keyed cover
 adds shaped Gaussian IQ across the selected position pool and its skirts
 before the composite enters the channel. Its linear power setting is
 referenced to unit mean-square DATA IQ. The cover stops with the last DATA
@@ -239,7 +281,8 @@ appear at their scored sample times. Long episodes sample the display rows
 across the episode and retain exact diagnostics for scored receipts. **Cancel**
 stops computation or replay, and **Replay** starts the retained episode again.
 **Clear received** discards received messages, plots, replay and queued DSP
-work. Active live capture reopens with a fresh receiver on the same calendar.
+work. Active live capture reopens with a fresh receiver and acquires new DATA
+from the timestamps of the new capture.
 Changing the detector plane, track, phase reference or selected history row
 leaves detection unchanged.
 **Matrix Processing** shows executed assignment counts, stage wall times,
@@ -278,13 +321,17 @@ masks and radio gain require separate measurements.
 
 ## Experimental address and receiver
 
-Keys use the existing independent AES and Serpent roots. Each context starts
-with the ASCII string `datapump/matrix-fsk/address/v1`, a zero separator, a
-purpose string and a second zero separator. The guarded profile appends
-`/hf128-experimental-v1` to the purpose before the second separator. The fields are epoch and ordinal
-as separate unsigned 64-bit big-endian values, nominal shift divided by 10 as
-a signed value encoded modulo 2³², and an unsigned 32-bit item index. The last
-two fields are also big-endian. Distinct contexts derive the whitening, label
+Keys use the existing independent AES and Serpent roots. Each UTC context
+starts with the ASCII string `datapump/matrix-fsk/address/utc/v2`, a zero
+separator, a purpose string and a second zero separator. The guarded profile
+appends `/hf128-experimental-v1` to the purpose before the second separator.
+The fields are the namespace and UTC address as separate unsigned 64-bit
+values, nominal shift divided by 10 encoded modulo 2³², an unsigned 32-bit
+item index, copies and cells per tone as separate unsigned 32-bit values,
+then one byte each for hopping and position pool. The multibyte fields are
+big-endian. The explicit ordinal format uses `datapump/matrix-fsk/address/v1`,
+an ordinal in place of the UTC address, and ends after the item index.
+Distinct contexts derive the whitening, label
 matrix, mask, slot order, placement, phase and hop streams. Purpose strings
 use the prefix `datapump/matrix-fsk/` and suffix `/v1` for `payload-whitening`,
 `matrices`, `symbol-masks`, `symbol-order`, `placement`, `phase` and

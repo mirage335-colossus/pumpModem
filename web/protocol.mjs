@@ -1,6 +1,8 @@
 // Exact version-1 pipe/local-Worker framing. No transport is created here.
 const utf8=new TextEncoder(),text=new TextDecoder('utf-8',{fatal:true});
 export const maxFrame=8*1024*1024;
+// Capture estimates must fit a nonnegative signed Unix nanosecond count.
+function validCaptureEpoch(value) {return Number.isFinite(value)&&value>=0&&value<2**63/1e9;}
 class Writer {
     constructor(){this.parts=[];this.size=0;}
     bytes(value){this.parts.push(value);this.size+=value.byteLength;if(this.size>maxFrame)throw new RangeError('Frame exceeds limit');}
@@ -38,7 +40,14 @@ export function encodeAudio(event) {
     if(event.kind==='clock_ping'){w.u64(event.nonce);w.f64(event.clientEpoch);return w.frame(15);}
     w.u64(event.generation);
     if(event.kind==='configure'){w.u32(event.rate);return w.frame(3);}
-    if(event.kind==='capture'){w.u64(event.stream);w.u64(event.position);w.pcm(event.samples);return w.frame(4);}
+    if(event.kind==='capture'){
+        w.u64(event.stream);w.u64(event.position);w.pcm(event.samples);
+        if(event.firstFrameUtc!==undefined){
+            if(!validCaptureEpoch(event.firstFrameUtc))throw new RangeError('Invalid capture UTC');
+            w.f64(event.firstFrameUtc);
+        }
+        return w.frame(4);
+    }
     if(event.kind==='playback_ready'||event.kind==='playback_cancelled'){w.u64(event.stream);return w.frame(event.kind==='playback_ready'?5:8);}
     if(event.kind==='playback_progress'){w.u64(event.stream);w.u64(event.position);w.u32(event.drained?1:0);return w.frame(6);}
     if(event.kind==='interrupted'){w.string(event.reason);return w.frame(7);}
@@ -51,7 +60,13 @@ export function decodeFrame(bytes) {
     if(size>maxFrame||size!==bytes.length-12)throw new RangeError('Invalid protocol length');
     const payload=bytes.subarray(12),r=new Reader(payload);let value;
     if(type===101)return {type:'snapshot',snapshot:JSON.parse(text.decode(payload))};
-    if(type===102)value={type:'audio',event:{kind:r.u32(),generation:r.u64(),stream:r.u64(),position:r.position(),rate:r.u32(),channels:r.u32(),gain:r.f64(),presentationEpoch:r.f64(),samples:r.pcm()}};
+    if(type===102){
+        const event={kind:r.u32(),generation:r.u64(),stream:r.u64(),position:r.position(),rate:r.u32(),channels:r.u32(),gain:r.f64(),presentationEpoch:r.f64(),samples:r.pcm()};
+        // capture_start uses the existing playback epoch slot to opt in to
+        // dated packets. Earlier clients ignore it and keep sending PCM.
+        if(event.kind===0&&event.presentationEpoch===1)event.requestCaptureUtc=true;
+        value={type:'audio',event};
+    }
     else if(type===103)value={type:'error',error:r.string()};
     else if(type===104)value={type:'closed',result:r.u32()};
     else if(type===105)value={type:'file_begin',target:r.u64(),filename:r.string(),size:r.position()};

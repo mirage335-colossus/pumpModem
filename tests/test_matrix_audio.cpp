@@ -13,7 +13,9 @@
 #include <cstdint>
 #include <exception>
 #include <iostream>
+#include <limits>
 #include <numbers>
+#include <optional>
 #include <random>
 #include <span>
 #include <stop_token>
@@ -24,7 +26,16 @@
 
 namespace {
 std::vector<std::vector<float>> transmitted;
+std::vector<double> playback_epochs;
+bool reject_utc_playback = false;
+double playback_schedule_lead = .5;
 std::vector<float> captured;
+struct CaptureFixtureSegment {
+    std::size_t first_frame;
+    std::optional<datapump::matrix::UtcTime> utc;
+    bool discontinuity = false;
+};
+std::vector<CaptureFixtureSegment> capture_segments;
 double playback_passband = 24000;
 double capture_passband = 4000;
 std::atomic<unsigned> captures_started{0};
@@ -94,6 +105,17 @@ void require_playback_gain(float unity_peak, double gain) {
 }
 
 namespace datapump::audio {
+double minimum_lead_seconds() { return playback_schedule_lead; }
+
+void schedule_output(double epoch, std::stop_token stop) {
+    if (stop.stop_requested() || reject_utc_playback)
+        throw datapump::Error("fixture UTC playback rejected");
+    const auto now = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+    if (epoch < now + minimum_lead_seconds())
+        throw datapump::Error("fixture UTC playback missed its deadline");
+    playback_epochs.push_back(epoch);
+}
+
 void playback(std::uint32_t logical_rate, const std::string& device,
               const PlaybackCallback& next, std::stop_token stop,
               StreamFormatCallback on_format, double gain, ChannelMode channels) {
@@ -141,7 +163,7 @@ void playback(std::uint32_t logical_rate, const std::string& device,
 
 void capture(std::uint32_t logical_rate, const std::string&,
              const CaptureCallback& on_chunk, std::stop_token stop,
-             StreamFormatCallback on_format, Options) {
+             StreamFormatCallback on_format, Options options) {
     ++captures_started;
     if (logical_rate != rate) throw datapump::Error("unexpected Matrix capture rate");
     StreamFormat format;
@@ -149,11 +171,26 @@ void capture(std::uint32_t logical_rate, const std::string&,
     format.hardware_rate = logical_rate;
     format.usable_passband_hz = capture_passband;
     if (on_format) on_format(format);
+    const bool dated_fixture = !capture_segments.empty();
+    if (options.request_capture_timing != dated_fixture || options.request_host_capture_timing != dated_fixture)
+        throw datapump::Error("Matrix requested capture dates for the wrong waveform mode");
     std::size_t cursor = 0;
+    std::size_t segment_index = 0;
     constexpr std::size_t chunk_size = rate / 20;
     while (cursor < captured.size()) {
         if (stop.stop_requested()) throw datapump::Error("fixture capture cancelled");
-        const auto count = std::min(chunk_size, captured.size() - cursor);
+        auto count = std::min(chunk_size, captured.size() - cursor);
+        const CaptureFixtureSegment* segment = nullptr;
+        if (!capture_segments.empty()) {
+            if (segment_index + 1 < capture_segments.size() &&
+                cursor == capture_segments[segment_index + 1].first_frame)
+                ++segment_index;
+            segment = &capture_segments[segment_index];
+            if (segment_index + 1 < capture_segments.size())
+                count = std::min(count, capture_segments[segment_index + 1].first_frame - cursor);
+            // The first chunk alone cannot produce any filtered IQ yet.
+            if (cursor == segment->first_frame && segment->utc) count = std::min<std::size_t>(count, 7);
+        }
         const auto capture_end_iq = (cursor + count) / 15;
         const auto pacing_deadline = std::chrono::steady_clock::now() + std::chrono::minutes(3);
         while (capture_end_iq > processed_iq_samples.load(std::memory_order_relaxed) + 3200) {
@@ -162,10 +199,104 @@ void capture(std::uint32_t logical_rate, const std::string&,
                 throw datapump::Error("Matrix receiver did not keep up with the bounded fixture source");
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
+        if (segment) {
+            if (segment->utc) {
+                const auto seconds = std::chrono::duration<long double>(segment->utc->time_since_epoch()).count() +
+                    static_cast<long double>(cursor - segment->first_frame) / rate;
+                options.capture_timing({seconds, .0005, 1. / rate, TimingQuality::bounded});
+            } else if (segment->discontinuity && cursor == segment->first_frame) {
+                // A notification must clear even an unconsumed prior stamp.
+                options.capture_timing({8756.L, .0005, 1. / rate, TimingQuality::bounded});
+                options.capture_discontinuity();
+            }
+        }
         if (!on_chunk(std::span(captured).subspan(cursor, count))) return;
         cursor += count;
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
+}
+}
+
+namespace {
+void require_utc_capture() {
+    using namespace std::chrono;
+    using namespace datapump;
+    using namespace datapump::matrix;
+    const Profile profile{.copies = 1, .address_mode = AddressMode::utc};
+    const auto key = Crypto::amateur();
+    const auto first_address = utc_address_at_or_after(UtcTime(seconds(1'700'000'000)));
+    const auto second_address = first_address + 80;
+    constexpr auto left_pcm = 137;
+    constexpr std::array payloads{std::uint16_t(0x016a), std::uint16_t(0x00a7), std::uint16_t(0x028e)};
+    captured.clear();
+    const auto append_episode = [&](std::uint64_t address, std::span<const std::uint16_t> words, milliseconds clock_offset) {
+        const auto capture_start = utc_address_time(address) + clock_offset -
+            duration_cast<nanoseconds>(duration<long double>(static_cast<long double>(left_pcm) / rate));
+        capture_segments.push_back({captured.size(), capture_start});
+        append_quiet(captured, left_pcm);
+        for (const auto payload : words) {
+            const auto pcm = modulate_audio(profile, make_schedule(profile, key, address), payload, .22f);
+            captured.insert(captured.end(), pcm.begin(), pcm.end());
+            address += profile.address_step();
+        }
+        append_quiet(captured, profile.block_samples() * (audio_rate / sample_rate) + rate);
+        return capture_start;
+    };
+    const auto first_start = append_episode(first_address, std::span(payloads).first(2), milliseconds(5980));
+    const auto capture_time = [&](std::size_t frame) {
+        return first_start + duration_cast<nanoseconds>(duration<long double>(static_cast<long double>(frame) / rate));
+    };
+    const auto second_word_start = left_pcm + profile.block_samples() * (audio_rate / sample_rate);
+    const auto short_fade = second_word_start + rate / 2;
+    const auto short_recovery = short_fade + rate / 2;
+    const auto sustained_fade = short_recovery + rate / 4;
+    const auto sustained_recovery = 2 * second_word_start - left_pcm + rate / 2;
+    capture_segments.push_back({short_fade, {}});
+    capture_segments.push_back({short_recovery, capture_time(short_recovery)});
+    capture_segments.push_back({sustained_fade, {}});
+    capture_segments.push_back({sustained_recovery, capture_time(sustained_recovery)});
+    // No provider gap notification here. A large dated clock change must
+    // invalidate the old anchor before interpreting this new audio segment.
+    append_episode(second_address, std::span(payloads).last(1), milliseconds(-5980));
+    capture_segments.push_back({captured.size(), {}, true});
+    append_quiet(captured, rate / 3);
+
+    Search search;
+    search.compute = Compute::cpu;
+    search.carrier_radius_hz = 1.5625f;
+    search.keep_detector = false;
+    search.spread = false;
+    search.workers = 2;
+    std::vector<std::uint16_t> words;
+    std::vector<std::uint64_t> addresses;
+    std::vector<CaptureUtcSource> timing_sources;
+    bool tracked_during_fade = false;
+    unsigned closures = 0;
+    processed_iq_samples.store(0);
+    listen(profile, key, search, "fixture", [&](SessionUpdate result) {
+        processed_iq_samples.store(result.processing.received);
+        const auto source = result.processing.capture_utc_source;
+        if (timing_sources.empty() || timing_sources.back() != source) timing_sources.push_back(source);
+        for (const auto& receipt : result.receipts) {
+            if (receipt.decision == Decision::data && receipt.payload) {
+                words.push_back(*receipt.payload);
+                addresses.push_back(receipt.ordinal);
+                if (receipt.ordinal == first_address + profile.address_step())
+                    tracked_during_fade = source == CaptureUtcSource::ingress_estimate && !receipt.acquired;
+            }
+            if (receipt.decision == Decision::complete) ++closures;
+        }
+    });
+    capture_segments.clear();
+    if (words != std::vector(payloads.begin(), payloads.end()) ||
+        addresses != std::vector{first_address, first_address + profile.address_step(), second_address} || closures != 2)
+        throw std::runtime_error("Matrix live UTC capture did not independently acquire both dated episodes");
+    if (!tracked_during_fade)
+        throw std::runtime_error("Matrix live UTC capture lost DATA lock when provider dates expired");
+    if (timing_sources != std::vector{CaptureUtcSource::provider_timestamp, CaptureUtcSource::ingress_estimate,
+                                     CaptureUtcSource::provider_timestamp, CaptureUtcSource::unavailable,
+                                     CaptureUtcSource::ingress_estimate})
+        throw std::runtime_error("Matrix live UTC capture mishandled muted, renewed, or discontinuous provider dates");
 }
 }
 
@@ -239,6 +370,7 @@ int main() {
             throw std::runtime_error("receiver did not resume at the next unspent public ordinal");
         if (closures != 2)
             throw std::runtime_error("receiver did not close both episodes after scored quiet blocks");
+        require_utc_capture();
 
         const std::array message_words{first_word, second_word};
         const auto before_message_tx = playback_calls.load();
@@ -465,6 +597,111 @@ int main() {
         if (!stray_rejected || !excess_stray.helper_stray_db || excess_stray.supported ||
             playback_calls.load() != before_excess_stray)
             throw std::runtime_error("Matrix opened playback before rejecting excess Helper stray power");
+
+        // The fixture records the presentation commitment instead of waiting
+        // for real time. Independently recover the agreed DATA tick from it.
+        const auto scheduled_data_address = [](std::size_t lead_samples) {
+            using Duration = std::chrono::duration<double>;
+            const auto data_seconds = playback_epochs.back() + double(lead_samples) / sample_rate;
+            const auto tick = static_cast<std::uint64_t>(std::llround(data_seconds / Duration(utc_slot_duration).count()));
+            if (std::abs(data_seconds - Duration(utc_address_time(tick).time_since_epoch()).count()) > 1e-6)
+                throw std::runtime_error("Matrix playback scheduled DATA off the UTC grid");
+            return tick;
+        };
+        if (!playback_epochs.empty()) throw std::runtime_error("Matrix ordinal transmission scheduled UTC playback");
+        Profile utc = profile;
+        utc.hopping = true;
+        utc.address_mode = AddressMode::utc;
+        constexpr auto ignored_ordinal = std::numeric_limits<std::uint64_t>::max();
+        transmit(utc, key, ignored_ordinal, message_words, "fixture", .22f);
+        if (playback_epochs.size() != 1)
+            throw std::runtime_error("Matrix UTC transmission did not commit one audio presentation time");
+        const auto first_tick = scheduled_data_address(0);
+        const auto& utc_pcm = transmitted.back();
+        const auto word_pcm_length = utc.block_samples() * (audio_rate / sample_rate);
+        if (utc_pcm.size() != word_pcm_length * message_words.size())
+            throw std::runtime_error("Matrix UTC transmission added or lost PCM frames");
+        for (std::size_t word = 0; word < message_words.size(); ++word) {
+            const auto schedule = make_schedule(utc, key, first_tick + word * utc.address_step());
+            const auto keyed_pcm = modulate_audio(utc, schedule, message_words[word], .22f);
+            if (!std::equal(keyed_pcm.begin(), keyed_pcm.end(), utc_pcm.begin() + word * word_pcm_length,
+                            same_waveform))
+                throw std::runtime_error("Matrix UTC waveform or payload was keyed to a different schedule than playback");
+        }
+
+        guarded.address_mode = AddressMode::utc;
+        guarded_power.helper_stray_limit_db = -30;
+        guarded_power.cover_watts = 0;
+        tx_rows.clear();
+        tx_tones.clear();
+        tx_progress.clear();
+        monitored_iq_samples.store(0);
+        const auto before_utc_helper = playback_epochs.size();
+        transmit(guarded, key, ignored_ordinal, message_words, "monitored-fixture", guarded_power,
+                 guarded_report, {}, observe_tx, observe_tone, observe_progress);
+        if (playback_epochs.size() != before_utc_helper + 1 || !guarded_report.supported)
+            throw std::runtime_error("Matrix UTC Helper did not commit to valid calibrated playback");
+        const auto guarded_tick = scheduled_data_address(helper_lead);
+        require_full_tx_monitor(tx_rows, transmitted.back().size());
+        require_tx_progress(tx_progress, transmitted.back().size());
+        if (tx_tones.size() != message_words.size() * guarded.tone_count())
+            throw std::runtime_error("Matrix UTC Helper transmission did not expose the emitted DATA tones");
+        for (std::size_t word = 0; word < message_words.size(); ++word) {
+            const auto schedule = make_schedule(guarded, key, guarded_tick + word * guarded.address_step());
+            for (std::size_t slot = 0; slot < guarded.tone_count(); ++slot) {
+                const auto& projected = tx_tones[word * guarded.tone_count() + slot];
+                const auto& intended = schedule.tones[slot];
+                const auto position = intended.position[message_words[word] ^ schedule.word_mask];
+                const auto start = helper_lead + word * guarded.block_samples() + guarded.tone_offset(slot);
+                const auto& spectrum = tx_rows[start / cell_samples].power_db;
+                const auto data_band = std::span(spectrum).subspan(guarded.position_begin(), guarded.position_count());
+                const auto emitted_position = guarded.position_begin() +
+                    (std::ranges::max_element(data_band) - data_band.begin());
+                if (projected.position != position || projected.first_sample != start || emitted_position != position)
+                    throw std::runtime_error("Matrix UTC Helper DATA disagrees with scheduled PCM at word " +
+                        std::to_string(word) + ", tone " + std::to_string(slot) + ", expected bin " +
+                        std::to_string(position) + ", scope bin " + std::to_string(projected.position) +
+                        ", measured bin " + std::to_string(emitted_position));
+            }
+        }
+
+        const auto before_utc_refusal = transmitted.size();
+        reject_utc_playback = true;
+        bool utc_rejected = false;
+        ++utc.epoch;
+        try {
+            transmit(utc, key, ignored_ordinal, first_word, "fixture", .22f);
+        } catch (const Error& error) {
+            utc_rejected = std::string_view(error.what()) == "fixture UTC playback rejected";
+        }
+        reject_utc_playback = false;
+        if (!utc_rejected || before_utc_refusal != transmitted.size())
+            throw std::runtime_error("Matrix emitted PCM after UTC presentation was rejected");
+
+        Profile clock_fixture = profile;
+        clock_fixture.address_mode = AddressMode::utc;
+        // Move this commitment far ahead without waiting for a real clock
+        // step. The next call sees an earlier eligible tick in the same domain.
+        playback_schedule_lead = 60;
+        transmit(clock_fixture, key, ignored_ordinal, message_words, "fixture", .22f);
+        const auto occupied_tick = scheduled_data_address(0);
+        playback_schedule_lead = .5;
+        const auto before_rollback = transmitted.size();
+        const auto before_rollback_epochs = playback_epochs.size();
+        bool rollback_rejected = false;
+        try {
+            transmit(clock_fixture, Crypto::amateur(), 0, first_word, "fixture", .22f);
+        } catch (const Error& error) {
+            rollback_rejected = std::string_view(error.what()).starts_with("Matrix UTC DATA time is already reserved");
+        }
+        if (!rollback_rejected || transmitted.size() != before_rollback || playback_epochs.size() != before_rollback_epochs)
+            throw std::runtime_error("Matrix emitted PCM using a previously reserved UTC clock range");
+        const auto independent_key = Crypto::from_independent_roots(std::array<std::uint8_t, 64>{1},
+                                                                  std::array<std::uint8_t, 64>{2});
+        transmit(clock_fixture, independent_key, 0, first_word, "fixture", .22f);
+        if (transmitted.size() != before_rollback + 1 || playback_epochs.size() != before_rollback_epochs + 1 ||
+            scheduled_data_address(0) >= occupied_tick)
+            throw std::runtime_error("Matrix UTC reservation incorrectly restricted an independently keyed transmission");
 
         std::cout << "Matrix audio round-trip and RX passband admission passed on fixture provider.\n";
         return 0;

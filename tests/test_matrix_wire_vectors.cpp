@@ -235,6 +235,70 @@ void check_vector(const VectorCase& test, const datapump::Crypto& key) {
     }
 }
 
+void check_utc_addressing(const datapump::Crypto& key) {
+    using namespace std::chrono_literals;
+    constexpr auto unix_time = UtcTime{std::chrono::milliseconds{1'800'000'000'000LL}};
+    constexpr std::uint64_t aligned_address = 1'406'250'000;
+    require(utc_slot_duration == 1280ms && utc_address_time(aligned_address) == unix_time &&
+            utc_address_at_or_after(unix_time - 1ns) == aligned_address &&
+            utc_address_at_or_after(unix_time) == aligned_address &&
+            utc_address_at_or_after(unix_time + 1ns) == aligned_address + 1,
+            "Matrix UTC grid did not round transmission times up to an exact slot");
+
+    const auto late_capture = utc_candidate_addresses(unix_time + 6s, unix_time + 6s);
+    const auto early_capture = utc_candidate_addresses(unix_time - 6s, unix_time - 6s);
+    require(late_capture.first == aligned_address && late_capture.count == 10 &&
+            early_capture.first == aligned_address - 9 && early_capture.count == 10,
+            "Matrix UTC search excluded an exact clock limit");
+    const auto outside = utc_candidate_addresses(unix_time + 6s + 1ns, unix_time + 6s + 1ns);
+    require(outside.first == aligned_address + 1, "Matrix UTC search widened its declared clock limit");
+    const auto first_range = utc_candidate_addresses(UtcTime{}, UtcTime{});
+    const auto last_range = utc_candidate_addresses(UtcTime::max(), UtcTime::max());
+    const auto last_address = static_cast<std::uint64_t>(UtcTime::max().time_since_epoch() / utc_slot_duration);
+    require(first_range.first == 0 && first_range.count == 5 &&
+            last_range.first + last_range.count - 1 == last_address &&
+            utc_address_time(last_range.first) >= UtcTime::max() - 6s &&
+            utc_address_time(last_range.first - 1) < UtcTime::max() - 6s,
+            "Matrix UTC search did not clamp to the representable time range");
+
+    const auto rejects = [](auto&& operation) {
+        try { operation(); } catch (const std::exception&) { return true; }
+        return false;
+    };
+    require(rejects([&] { (void)utc_address_at_or_after(UtcTime{} - 1ns); }) &&
+            rejects([&] { (void)utc_address_at_or_after(UtcTime::max()); }) &&
+            rejects([&] { (void)utc_address_time(last_address + 1); }) &&
+            rejects([&] { (void)utc_candidate_addresses(unix_time + 1ns, unix_time); }) &&
+            rejects([&] { (void)utc_candidate_addresses(unix_time, unix_time + 25s); }),
+            "Matrix accepted an invalid UTC time or candidate range");
+
+    Profile profile;
+    require(profile.address_step() == 1, "Matrix explicit ordinal calendar changed its step");
+    profile.address_mode = AddressMode::utc;
+    profile.epoch = 0x1020304050607080ULL;
+    profile.nominal_shift_hz = -30;
+    require(profile.address_step() == 8, "Matrix UTC step does not match flat word duration");
+    auto held = profile;
+    held.cells_per_tone = 3;
+    require(held.address_step() == 24, "Matrix UTC step does not include held cells");
+    profile.hopping = true;
+    require(profile.address_step() == 10, "Matrix UTC step does not include hopping guard time");
+    const auto address = utc_address_at_or_after(unix_time + 1ns);
+    const VectorCase utc_vector{"UTC hopping", profile, address, 0x16d, 0xf47eff96U, 0x907e3ab4b597e856ULL,
+        0x00e3, {0, 1, 7, 16, 31, 63}, {31, 11, 306, 221, 262, 254}, {6, 19, 21, 1, 9, 22}, {1, 0, 2, 2, 3, 1}};
+    check_vector(utc_vector, key);
+    require(make_schedule(profile, key, address + profile.address_step()).word_mask == 0x01b0,
+            "Matrix UTC payload mask did not advance with the next DATA block");
+    auto alternate = profile;
+    alternate.address_mode = AddressMode::ordinal;
+    require(make_schedule(alternate, key, address).word_mask == 0x03a3,
+            "Matrix UTC and explicit ordinal masks share an address domain");
+    alternate = profile;
+    alternate.copies = 4;
+    require(make_schedule(alternate, key, address).word_mask == 0x0383,
+            "Matrix UTC payload mask did not distinguish waveform geometry");
+}
+
 } // namespace
 
 int main() {
@@ -285,5 +349,6 @@ int main() {
         test.profile.validate();
         check_vector(test, key);
     }
+    check_utc_addressing(key);
     std::cout << "Matrix experimental wire vectors passed\n";
 }

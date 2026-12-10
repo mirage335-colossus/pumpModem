@@ -1,10 +1,16 @@
 #pragma once
 #include "datapump/audio.hpp"
+#include <cmath>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace datapump::host {
+inline bool valid_capture_epoch(long double seconds) noexcept {
+    return std::isfinite(seconds) && seconds>=0 && seconds<0x1p63L/1'000'000'000;
+}
+
 // One endpoint per worker/application process. It has no device discovery,
 // socket, filesystem or browser dependencies. The host moves actual PCM and
 // acknowledges output consumption through this bounded local interface.
@@ -22,6 +28,7 @@ public:
         double gain=1;
         std::vector<float> samples;
         double presentation_epoch=0;
+        bool request_capture_utc=false;
     };
     AudioEndpoint();
     ~AudioEndpoint();
@@ -29,7 +36,7 @@ public:
     AudioEndpoint& operator=(const AudioEndpoint&)=delete;
     void configure(std::uint64_t generation,std::uint32_t actual_rate);
     void capture_samples(std::uint64_t generation,std::uint64_t stream,std::uint64_t position,
-                         std::span<const float> samples);
+                         std::span<const float> samples,std::optional<double> first_frame_utc={});
     void playback_ready(std::uint64_t generation,std::uint64_t stream);
     // position counts frames actually consumed by the output device; drained is
     // valid only after playback_end and consumption of that exact endpoint.

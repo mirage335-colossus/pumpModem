@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import {BrowserAudio} from '../web/browser_audio.mjs';
+import {decodeFrame,encodeAudio} from '../web/protocol.mjs';
 
 const source=fs.readFileSync(new URL('../web/audio_worklet.js',import.meta.url),'utf8');
 function worklet(rate=48000) {
@@ -74,8 +75,34 @@ function browser() {
     audio.node={port:{postMessage:message=>posted.push(message)},disconnect(){}};
     audio.stream={getTracks:()=>[{stop(){trackStops++;}}]};
     audio.sessions.set('1',{context:audio.context,configured:true,closed:null,idle:false,resolve:null});
-    return {audio,sent,posted,states,timers,setNow:value=>now=value,trackStops:()=>trackStops};
+    return {audio,environment,sent,posted,states,timers,setNow:value=>now=value,trackStops:()=>trackStops};
 }
+const dated=browser();
+let wallMillis=1_700_000_000_000,releaseDated;
+dated.environment.Date={now:()=>wallMillis};
+const pauseDated=new Promise(resolve=>releaseDated=resolve);
+const graphPacket={kind:'capture',generation:'1',stream:'3',position:'432000',samples:Float32Array.of(.25)};
+const captureStart=new Uint8Array(68),startView=new DataView(captureStart.buffer);
+captureStart.set([68,80,87,49]);startView.setUint32(4,102,true);startView.setUint32(8,56,true);
+startView.setBigUint64(16,1n,true);startView.setBigUint64(24,3n,true);
+dated.audio.accept(decodeFrame(captureStart).event);
+await dated.audio.message(graphPacket);
+assert.equal(dated.sent.pop().firstFrameUtc,undefined,'older hosts received a timestamp extension without requesting it');
+startView.setFloat64(56,1,true);
+dated.audio.accept(decodeFrame(captureStart).event);
+dated.audio.send=async event=>{await pauseDated;dated.sent.push(event);};
+const queuedDates=Array.from({length:33},()=>dated.audio.message(graphPacket));
+wallMillis+=2400;
+releaseDated();await Promise.all(queuedDates);
+assert.equal(dated.sent.length,33);
+assert(dated.sent.every(event=>event.firstFrameUtc===1_699_999_999),'capture date moved with relay delay');
+const legacyCapture=encodeAudio(graphPacket),datedCapture=encodeAudio(dated.sent.at(-1));
+assert.equal(datedCapture.length,legacyCapture.length+8);
+assert.deepEqual(datedCapture.subarray(12,legacyCapture.length),legacyCapture.subarray(12));
+assert.equal(new DataView(datedCapture.buffer).getFloat64(legacyCapture.length,true),1_699_999_999);
+for(const firstFrameUtc of [NaN,Infinity,-1,2**63/1e9])
+    assert.throws(()=>encodeAudio({...graphPacket,firstFrameUtc}),RangeError);
+
 // A delayed page can receive more than 128 intact capture messages at once.
 // Exercise the production worklet's original sample credits and a host whose
 // ownership acknowledgments pause; packet-count pressure must not lose PCM.
