@@ -1131,12 +1131,21 @@ private:
         if(applied_window_sizing==sizing)return;
         window->size_range(sizing.min_width,sizing.min_height);
         applied_window_sizing=sizing;
-        // Grow a restored window once when switching modes. The window
+        // Fit the restored window once when switching modes. The window
         // manager owns the maximized size, even below our requested minimum.
         if(window->maximize_active()||window->fullscreen_active())return;
-        if(window->w()<sizing.min_width||window->h()<sizing.min_height)
-            window->resize(window->x(),window->y(),std::max(window->w(),sizing.min_width),
-                std::max(window->h(),sizing.min_height));
+        const ui::Rect current{window->x(),window->y(),window->w(),window->h()};
+        ui::Rect restored{current.x,current.y,std::max(current.w,sizing.min_width),
+            std::max(current.h,sizing.min_height)};
+        if(sizing.fit_display_height) {
+            ui::Rect work;
+            Fl::screen_work_area(work.x,work.y,work.w,work.h,window->screen_num());
+            const int decorations=std::max(0,window->decorated_h()-current.h);
+            work.y+=decorations;
+            work.h-=decorations;
+            restored=ui::fit_window_height(restored,work,sizing.min_height);
+        }
+        if(restored!=current)window->resize(restored.x,restored.y,restored.w,restored.h);
     }
     bool update_overlay() {
         const auto definition=application.overlay();

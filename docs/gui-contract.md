@@ -764,6 +764,11 @@ Simulation and Modem details, with profile, audio and action controls accessible
 across tabs. Both adapters apply the same
 content-size limits through their native window sizing APIs.
 
+Matrix opens at 1244×840 logical pixels with an 800-pixel minimum height.
+The Console plots grow with the window, with the active FSK rate and tone
+spacing in the bottom diagnostic row. Switching to Matrix fits an oversized
+restored window vertically to keep the footer on the display.
+
 Robust uses a 1244×976 logical default and a 920-pixel minimum height. Legacy
 uses a 1040×760 logical target and an 880×600 minimum. The Robust Setup page keeps
 its calendar, local noise model, carrier-spacing and DATA-cadence choices,

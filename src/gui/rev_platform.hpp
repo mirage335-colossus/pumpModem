@@ -1,4 +1,5 @@
 #pragma once
+#include "desktop_layout.hpp"
 #include <functional>
 #include <memory>
 #include <optional>
@@ -11,6 +12,10 @@ struct ClipboardResult {
     std::optional<std::string> text;
     std::string error;
 };
+struct RevWindowBounds {
+    ui::Rect placement;
+    ui::Rect available;
+};
 // Native services belong to the adapter. Clipboard reads complete from poll(),
 // allowing modem reception to continue while another application responds.
 class RevPlatform {
@@ -20,6 +25,7 @@ public:
     void poll();
     void copy(const std::string& text);
     void paste(std::function<void(ClipboardResult)> result);
+    RevWindowBounds window_bounds(void* window,ui::Rect client,ui::Rect display) const;
     static void open_folder(const std::string& path);
 private:
     struct Impl;

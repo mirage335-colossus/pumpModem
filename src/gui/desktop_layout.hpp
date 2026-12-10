@@ -9,6 +9,7 @@ namespace datapump::gui::ui {
 inline constexpr int default_width = 1244, default_height = 976;
 inline constexpr int min_width = 1194, min_height = 920;
 inline constexpr int fast_default_height = 800, fast_min_height = 720;
+inline constexpr int matrix_default_height = 840, matrix_min_height = 800;
 inline constexpr int legacy_default_width = 1040, legacy_default_height = 760;
 inline constexpr int legacy_min_width = 880, legacy_min_height = 600;
 // Preserve established body sizing when the header requires a wider minimum.
@@ -108,23 +109,27 @@ struct DesktopLayout {
         const int matrix_waterfall_width=matrix_columns*7/10;
         const int matrix_detail_x=matrix_inset+matrix_waterfall_width+matrix_gap;
         const int matrix_detail_width=matrix_columns-matrix_waterfall_width;
-        const bool matrix_compact=height<820;
-        const int matrix_link_first_y=fast_page_top+unslotted_top-(matrix_compact?4:0);
-        const int matrix_link_control_height=matrix_compact?24:28;
+        constexpr int matrix_compact_height=720,matrix_full_height=920;
+        const int matrix_growth=std::clamp(height-matrix_compact_height,0,matrix_full_height-matrix_compact_height);
+        const auto matrix_height=[&](int compact,int full) {
+            return compact+(full-compact)*matrix_growth/(matrix_full_height-matrix_compact_height);
+        };
+        const int matrix_link_first_y=fast_page_top+unslotted_top+matrix_height(-4,0);
+        const int matrix_link_control_height=matrix_height(24,28);
         const int matrix_link_row_spacing=matrix_link_control_height+label_height+2;
         const int matrix_link_second_y=matrix_link_first_y+matrix_link_row_spacing;
         const int matrix_key_y=matrix_link_second_y+matrix_link_row_spacing;
         const int matrix_operation_y=matrix_key_y+matrix_link_row_spacing;
         const int matrix_draft_action_y=matrix_operation_y+matrix_link_control_height+4;
         const int matrix_message_y=matrix_draft_action_y+compact_action_height+2;
-        const int matrix_message_height=matrix_compact?32:54;
+        const int matrix_message_height=matrix_height(32,54);
         const int matrix_browser_header_y=matrix_message_y+matrix_message_height+6;
         const int matrix_signals_y=matrix_browser_header_y+23;
-        const int matrix_signals_height=matrix_compact?36:std::clamp(68+(height-fast_min_height)/10,68,82);
+        const int matrix_signals_height=matrix_height(36,82);
         const int matrix_browser_action_width=std::min(112,matrix_waterfall_width/4);
         const int matrix_clear_received_x=matrix_inset+matrix_waterfall_width-matrix_browser_action_width;
         const int matrix_delete_signal_x=matrix_clear_received_x-matrix_browser_action_width-std::min(6,matrix_waterfall_width/8);
-        const int matrix_scope_frame_h=matrix_compact?45:84;
+        const int matrix_scope_frame_h=matrix_height(45,84);
         constexpr int matrix_scope_selector_height=22,matrix_scope_selector_width=124;
         const int matrix_scope_y=matrix_signals_y+matrix_signals_height+6;
         const int matrix_waterfall_y=matrix_scope_y+matrix_scope_frame_h+matrix_label_gap;
@@ -136,7 +141,7 @@ struct DesktopLayout {
         const int matrix_scope_view_y=matrix_waterfall_y;
         const int matrix_decision_y=matrix_scope_view_y+matrix_scope_selector_height+label_height+4;
         constexpr int matrix_phase_gap=24,matrix_results_gap=18;
-        const int matrix_min_phase=matrix_compact?36:42,matrix_min_results=matrix_compact?14:22;
+        const int matrix_min_phase=matrix_height(36,42),matrix_min_results=matrix_height(14,22);
         const int matrix_sidebar_height=std::max(0,matrix_plot_bottom-matrix_decision_y-matrix_phase_gap-matrix_results_gap);
         const int matrix_decision_height=std::min({108,matrix_sidebar_height/3,
             std::max(0,matrix_sidebar_height-matrix_min_phase-matrix_min_results)});

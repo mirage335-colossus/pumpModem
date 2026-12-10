@@ -164,7 +164,7 @@ struct Controller::Impl {
         choice(fields[index(Field::matrix_helper_sim_assist)],"off",{{"off","Off"},{"on","On · guarded receiver assistance"}});
         choice(fields[index(Field::matrix_helper_live_tx)],"off",{{"off","Off"},{"on","On · calibrated Helper composite"}});
         auto& waveform=fields[index(Field::matrix_profile)];
-        choice(waveform,"auto",{{"auto","Auto · receiver headroom"}});
+        choice(waveform,"auto",{{"auto","Auto"}});
         for(const auto variant:datapump::matrix::supported_waveforms)
             waveform.options.push_back({std::string(datapump::matrix::waveform_id(variant)),
                                         std::string(datapump::matrix::waveform_label(variant))});
@@ -697,10 +697,6 @@ struct Controller::Impl {
         return datapump::matrix::plan_link(link_inputs(settings),profile,
             waveform_choice(settings.waveform.value_or("auto")));
     }
-    void refresh_waveform_label() {
-        auto& automatic=fields[index(Field::matrix_profile)].options.front();
-        automatic.label="Auto · receiver headroom · "+waveform_description(configured_waveform());
-    }
     void refresh_link_plan() {
         std::ostringstream display;
         display<<std::fixed<<std::setprecision(2);
@@ -781,7 +777,6 @@ struct Controller::Impl {
         if(report_pending_link_result)finish_link_feedback("Accepted");
         if(!link_command_edited)
             fields[index(Field::matrix_link_command)].text=launch_command::format_matrix_link(accepted_link_settings);
-        refresh_waveform_label();
         update_helper_fields();
         refresh_link_plan();
     }
@@ -793,7 +788,6 @@ struct Controller::Impl {
             link_apply_at.reset();
             link_draft_changed=false;
             finish_link_feedback("Manual waveform");
-            refresh_waveform_label();
             refresh_link_plan();
         }
         if(link_declaration(field)||field==Field::matrix_radio_fsk||

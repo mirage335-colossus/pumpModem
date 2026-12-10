@@ -27,6 +27,7 @@ struct Launch {
 struct WindowSizing {
     int width=ui::default_width,height=ui::default_height;
     int min_width=ui::min_width,min_height=ui::min_height;
+    bool fit_display_height=false;
     bool operator==(const WindowSizing&) const = default;
 };
 WindowSizing initial_window_sizing(const Launch& options);

@@ -1,5 +1,6 @@
 #include "../src/gui/desktop_layout.hpp"
 #include "../src/gui/control_layout.hpp"
+#include "../src/gui/chrome_layout.hpp"
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -654,7 +655,15 @@ void expanded_bitmaps() {
     }
 }
 void matrix_console_geometry() {
-    for(const auto size:{Rect{0,0,900,720},Rect{0,0,min_width,min_height},Rect{0,0,default_width,default_height},
+    constexpr Rect work{0,24,1280,876};
+    check(fit_window_height({10,24,1244,840},work,matrix_min_height)==Rect{10,24,1244,840}&&
+          fit_window_height({10,80,1244,840},work,matrix_min_height)==Rect{10,60,1244,840}&&
+          fit_window_height({10,24,1244,976},work,matrix_min_height)==Rect{10,24,1244,876}&&
+          fit_window_height({10,24,1244,976},{0,24,1280,720},matrix_min_height)==Rect{10,24,1244,800},
+          "Fitting a restored Matrix window must honor its minimum and preserve heights that fit");
+    for(const auto size:{Rect{0,0,900,720},Rect{0,0,min_width,matrix_min_height},
+                         Rect{0,0,default_width,matrix_default_height},
+                         Rect{0,0,min_width,min_height},Rect{0,0,default_width,default_height},
                          Rect{0,0,1920,1080}}) {
         const DesktopLayout layout(size.w,size.h);
         const auto power=layout[Slot::matrix_link_power],unit=layout[Slot::matrix_link_power_unit];
@@ -698,7 +707,7 @@ void matrix_console_geometry() {
               operation_status.x+operation_status.w==size.w-24&&
               operation.y<message.y&&message.y<signal_list.y&&signal_list.y<scope.y&&scope.y<waterfall.y,
               "Matrix operations, editor, received history and plots must remain in order");
-        check(waterfall.h>=(size.h>=820?200:150)&&status.w>=300&&status.y==cpu.y&&cpu.y==gpu.y&&gpu.y==volume.y&&
+        check(waterfall.h>=(size.h>=min_height?200:150)&&status.w>=300&&status.y==cpu.y&&cpu.y==gpu.y&&gpu.y==volume.y&&
               status.x+status.w<cpu.x&&cpu.x+cpu.w<gpu.x&&gpu.x+gpu.w<volume.x&&
               volume.w==96&&volume.x+volume.w==size.w-24&&volume.y+volume.h==size.h-16,
               "Matrix waterfall and bottom diagnostics must remain visible at supported sizes");

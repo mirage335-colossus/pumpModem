@@ -1429,7 +1429,7 @@ public:
         if(applied_window_sizing==sizing)return;
         Rev::Window::setMinimumSize(sizing.min_width,sizing.min_height);
         applied_window_sizing=sizing;
-        // Growth is a one-time request for restored windows on mode changes.
+        // A new mode can grow the restored window or fit it to the display.
         // Subsequent resize notifications give us the actual client size.
 #ifdef _WIN32
         if(IsZoomed(window->handle))return;
@@ -1438,8 +1438,33 @@ public:
 #endif
         const int minimum_width=static_cast<int>(std::ceil(sizing.min_width*window->scale));
         const int minimum_height=static_cast<int>(std::ceil(sizing.min_height*window->scale));
-        if(window->size.w<minimum_width||window->size.h<minimum_height) {
-            window->setSize(std::max(window->size.w,minimum_width),std::max(window->size.h,minimum_height));
+        const int width=std::max(window->size.w,minimum_width);
+        int height=std::max(window->size.h,minimum_height);
+        if(sizing.fit_display_height) {
+            ui::Rect client{0,0,window->size.w,window->size.h},display_area;
+            window->getClientPos(client.x,client.y);
+#ifndef _WIN32
+            const auto displays=Rev::NativeWindow::getDisplays();
+            const int center_x=client.x+window->size.w/2,center_y=client.y+window->size.h/2;
+            const auto display=std::ranges::find_if(displays,[&](const auto& candidate) {
+                return center_x>=candidate.x&&center_x<candidate.x+candidate.w&&
+                    center_y>=candidate.y&&center_y<candidate.y+candidate.h;
+            });
+            if(display!=displays.end())display_area={display->x,display->y,display->w,display->h};
+            else if(!displays.empty()) {
+                const auto& first=displays.front();
+                display_area={first.x,first.y,first.w,first.h};
+            }
+#endif
+            auto bounds=platform.window_bounds(window->handle,client,display_area);
+            bounds.placement.w=width;
+            bounds.placement.h=height;
+            const auto fitted=ui::fit_window_height(bounds.placement,bounds.available,minimum_height);
+            if(fitted.y!=bounds.placement.y)setPos(fitted.x,fitted.y);
+            height=fitted.h;
+        }
+        if(width!=window->size.w||height!=window->size.h) {
+            window->setSize(width,height);
             // Native setters cache the requested size before the OS event;
             // a matching ConfigureNotify can therefore omit its Resize callback.
             onResize(window->size.w,window->size.h);

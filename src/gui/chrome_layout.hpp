@@ -15,6 +15,14 @@ inline constexpr const char* choice_placeholder="None";
 inline constexpr const char* preset_indicator="v";
 inline constexpr const char* service_cancel_label="Cancel";
 
+inline Rect fit_window_height(Rect window,Rect available_client_area,int minimum_height) {
+    const int bottom=available_client_area.y+available_client_area.h;
+    if(available_client_area.h<=0||window.y+window.h<=bottom)return window;
+    window.h=std::min(window.h,std::max(minimum_height,available_client_area.h));
+    window.y=std::max(available_client_area.y,bottom-window.h);
+    return window;
+}
+
 // Seconds on the native monotonic clock. A toolkit with its own tooltip timer
 // consumes the same settings directly; retained renderers use this tiny state.
 class TooltipTiming {

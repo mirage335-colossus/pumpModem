@@ -269,6 +269,7 @@ assert.equal(control('Play'),undefined);
 assert.equal(control('Pause'),undefined);
 await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Modem').id);
 assert.equal(control('Operation').selected,'simulation');
+assert.equal(control('Waveform profile').selected,'auto','Matrix did not default to Auto waveform selection');
 await act(2,control('Waveform profile').id,'6.25');
 await act(2,control('Copies per word').id,'1');
 await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Simulation').id);
@@ -391,7 +392,7 @@ await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Modem').id);
 const matrixProfiles=control('Waveform profile').options;
 assert.deepEqual(matrixProfiles.map(option=>option.id),
     ['auto','6.25','15.625','15.625-31.25','15.625-62.5','15.625/125','31.25','31.25-62.5','62.5']);
-assert.match(matrixProfiles[0].label,/^Auto · receiver headroom/);
+assert.equal(matrixProfiles[0].label,'Auto');
 assert.equal(matrixProfiles.find(option=>option.id==='6.25').label,'6.25 Hz rate / 6.25 Hz spacing');
 assert.equal(matrixProfiles.find(option=>option.id==='15.625-62.5').label,'15.625 Hz rate / 62.5 Hz spacing');
 await act(11,matrixConsoleTab.id);

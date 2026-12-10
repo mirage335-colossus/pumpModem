@@ -1,7 +1,9 @@
 #include "rev_platform.hpp"
 #include <stdexcept>
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cstdint>
 #include <cstring>
 #include <utility>
 #include <vector>
@@ -74,7 +76,42 @@ void RevPlatform::open_folder(const std::string& path) {
     if(reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr,L"open",wide(path).c_str(),nullptr,nullptr,SW_SHOWNORMAL))<=32)
         throw std::runtime_error("Cannot open the requested folder");
 }
+RevWindowBounds RevPlatform::window_bounds(void* native_window,ui::Rect client,ui::Rect display) const {
+    const auto window=static_cast<HWND>(native_window);
+    MONITORINFO monitor{.cbSize=sizeof(MONITORINFO)};
+    RECT frame{};
+    if(!GetMonitorInfoW(MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST),&monitor)||!GetWindowRect(window,&frame))
+        return {client,display};
+    const auto& work=monitor.rcWork;
+    const int decoration=std::max(0,static_cast<int>(frame.bottom-frame.top)-client.h);
+    return {{static_cast<int>(frame.left),static_cast<int>(frame.top),client.w,client.h},
+        {static_cast<int>(work.left),static_cast<int>(work.top),
+            static_cast<int>(work.right-work.left),static_cast<int>(work.bottom-work.top)-decoration}};
+}
 #else
+namespace {
+template<std::size_t count>
+std::optional<std::array<int,count>> cardinal_property(Display* display,Window window,const char* name,long offset=0) {
+    const Atom property=XInternAtom(display,name,True);
+    if(!property)return std::nullopt;
+    Atom type=0;
+    int format=0;
+    unsigned long size=0,remaining=0;
+    unsigned char* data=nullptr;
+    const int status=XGetWindowProperty(display,window,property,offset,count,False,XA_CARDINAL,
+        &type,&format,&size,&remaining,&data);
+    std::optional<std::array<int,count>> result;
+    if(status==Success&&type==XA_CARDINAL&&format==32&&size==count&&data) {
+        result.emplace();
+        const auto* values=reinterpret_cast<const unsigned long*>(data);
+        std::transform(values,values+count,result->begin(),[](unsigned long value) {
+            return static_cast<int>(value);
+        });
+    }
+    if(data)XFree(data);
+    return result;
+}
+}
 struct RevPlatform::Impl {
     inline static std::vector<Display*> clipboard_displays;
     inline static XErrorHandler previous_handler=nullptr;
@@ -108,6 +145,26 @@ struct RevPlatform::Impl {
         if(auto callback=std::exchange(receive,{})) callback(std::move(result));
     }
 };
+RevWindowBounds RevPlatform::window_bounds(void* native_window,ui::Rect client,ui::Rect display) const {
+    const auto connection=impl_->display;
+    const auto root=DefaultRootWindow(connection);
+    const auto desktop=cardinal_property<1>(connection,root,"_NET_CURRENT_DESKTOP");
+    const long offset=desktop&&(*desktop)[0]>=0?4L*(*desktop)[0]:0L;
+    if(const auto area=cardinal_property<4>(connection,root,"_NET_WORKAREA",offset)) {
+        const int y=(*area)[1],height=(*area)[3];
+        if(height>0) {
+            const int bottom=std::min(display.y+display.h,y+height);
+            display.y=std::max(display.y,y);
+            display.h=bottom-display.y;
+        }
+    }
+    const auto window=static_cast<Window>(reinterpret_cast<std::uintptr_t>(native_window));
+    if(const auto frame=cardinal_property<4>(connection,window,"_NET_FRAME_EXTENTS")) {
+        display.y+=std::max(0,(*frame)[2]);
+        display.h-=std::max(0,(*frame)[2])+std::max(0,(*frame)[3]);
+    }
+    return {client,display};
+}
 RevPlatform::RevPlatform():impl_(std::make_unique<Impl>()) {
     auto& p=*impl_; p.display=XOpenDisplay(nullptr);
     if(!p.display) throw std::runtime_error("Cannot connect to X11 for clipboard services");

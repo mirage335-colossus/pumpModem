@@ -36,6 +36,13 @@ bool is_matrix_page(ui::Page page) {
     return page==ui::Page::matrix_setup||page==ui::Page::matrix_simulation||
            page==ui::Page::matrix_processing||page==ui::Page::matrix_transmission;
 }
+bool starts_in_matrix(const Launch& launch) {
+    return !launch.require_gpu&&!launch.finite_duplex&&!launch.smoke&&
+        (launch.matrix_link||is_matrix_page(launch.page));
+}
+constexpr WindowSizing matrix_window_sizing{
+    .width=ui::default_width,.height=ui::matrix_default_height,
+    .min_width=ui::min_width,.min_height=ui::matrix_min_height,.fit_display_height=true};
 }
 struct Application::Impl {
     explicit Impl(const Launch& launch):controller({launch.simulation||launch.smoke,launch.smoke,launch.settings,launch.require_gpu,launch.finite_duplex,launch.simulation_only}),
@@ -155,7 +162,7 @@ Application::Application(Launch options):launch(std::move(options)),impl_(std::m
             supports_mode&&(!robust_required||std::string_view(modem.id)=="robust")});
     }
     // Explicit Robust simulation/settings/page launches keep their requested work.
-    if((launch.matrix_link||is_matrix_page(launch.page))&&!robust_required&&!launch.smoke)
+    if(starts_in_matrix(launch))
         impl_->fast_mode.selected="matrix";
     else
         impl_->fast_mode.selected=robust_required||launch.simulation_only||launch.simulation||launch.smoke||
@@ -172,6 +179,7 @@ ui::SimulationStartup Application::simulation_startup() const {
     return mode->simulation_startup(*impl_);
 }
 WindowSizing initial_window_sizing(const Launch& options) {
+    if(starts_in_matrix(options))return matrix_window_sizing;
     const bool fast=!(options.require_gpu||options.finite_duplex||options.simulation_only||options.simulation||
         options.smoke||options.settings||options.matrix_link||options.page!=ui::Page::console);
     return fast?WindowSizing{ui::default_width,ui::fast_default_height,ui::min_width,ui::fast_min_height}:WindowSizing{};
@@ -179,6 +187,7 @@ WindowSizing initial_window_sizing(const Launch& options) {
 WindowSizing Application::window_sizing() const {
     if(impl_->fast_selected())return {ui::default_width,ui::fast_default_height,ui::min_width,ui::fast_min_height};
     if(impl_->legacy_selected())return {ui::legacy_default_width,ui::legacy_default_height,ui::legacy_min_width,ui::legacy_min_height};
+    if(impl_->matrix_selected())return matrix_window_sizing;
     return {ui::default_width,ui::default_height,ui::min_width,ui::min_height};
 }
 void Application::start() {

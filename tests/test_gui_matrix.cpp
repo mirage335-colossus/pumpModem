@@ -1445,6 +1445,17 @@ void simulation_through_application() {
 
     // Keep the GUI replay fixture strong and flat, with one word and one copy.
     app.select_page(ui::Page::matrix_setup);
+    const auto sizing=app.window_sizing();
+    const auto setup_viewport=app.page_bounds(sizing.min_width,sizing.min_height);
+    check(sizing.height==ui::matrix_default_height&&sizing.min_height==ui::matrix_min_height&&
+          initial_window_sizing(Launch{.page=ui::Page::matrix_setup})==sizing,
+          "Matrix launches must request the compact shared window size");
+    for(const auto& control:ui::console_screen()) {
+        if(control.page!=ui::Page::matrix_setup)continue;
+        const auto frame=app.control_layout(control,sizing.min_width,sizing.min_height,ui::console_screen()).frame;
+        check(frame.y>=setup_viewport.y&&frame.y+frame.h<=setup_viewport.y+setup_viewport.h,
+              "Matrix Setup must fit in the compact window");
+    }
     check(std::ranges::none_of(ui::matrix_screen(),[](const auto& control) {
         return control.field==F::matrix_ordinal;
     }),"Matrix still offers a manual first ordinal in the UTC interface");
@@ -1757,9 +1768,9 @@ void matrix_console_applies_only_supported_plans() {
           app.field(F::matrix_link_spread).options.size()==datapump::tuning::spread_presets().size()+2,
           "Matrix omitted a Fast spread declaration or offered a duplicate");
     const auto& waveform_options=app.field(F::matrix_profile).options;
-    check(waveform_options.front().id=="auto"&&
-          waveform_options.size()==matrix::supported_waveforms.size()+1,
-          "Matrix omitted a waveform profile from its selector");
+    check(waveform_options.size()==matrix::supported_waveforms.size()+1&&
+          waveform_options.front().id=="auto"&&waveform_options.front().label=="Auto",
+          "Matrix did not put Auto ahead of the fixed waveform profiles");
     for(std::size_t i=0;i<matrix::supported_waveforms.size();++i) {
         const auto profile=matrix::supported_waveforms[i];
         check(waveform_options[i+1].id==matrix::waveform_id(profile)&&
@@ -1848,7 +1859,7 @@ void matrix_console_applies_only_supported_plans() {
     app.activate(load);
     settle();
     check(app.field(F::matrix_link_status).text=="Accepted"&&
-          app.field(F::matrix_profile).options.front().label=="Auto · receiver headroom · 15.625 Hz rate / 125 Hz spacing"&&
+          app.field(F::matrix_profile).selected=="auto"&&app.field(F::matrix_profile).options.front().label=="Auto"&&
           app.field(F::matrix_console_status).text.starts_with("FSK 15.625 Hz rate / 125 Hz spacing"),
           "Matrix did not choose and show the 125 Hz waveform for Aurora worst");
     const auto aurora_command=app.field(F::matrix_link_command).text;
