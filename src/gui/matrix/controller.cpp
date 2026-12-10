@@ -1032,6 +1032,11 @@ struct Controller::Impl {
                 <<static_cast<double>(processing.helper_observed_through)/rate<<" s";
         if(!processing.device.empty())text<<" · "<<processing.device;
         if(!processing.device_status.empty())text<<" · "<<processing.device_status;
+        unsigned adapter_number=0;
+        for(const auto& adapter:processing.adapters)
+            text<<"\nGPU adapter "<<++adapter_number<<" · "<<adapter.name<<" · "
+                <<adapter.energy.assignments<<" energy / "<<adapter.coherent.assignments<<" coherent / "
+                <<adapter.projection.assignments<<" projection / "<<adapter.tensor.assignments<<" tensor assignments";
         fields[index(Field::matrix_processing)].text=text.str();
     }
     void accept_receipt(const std::shared_ptr<const datapump::matrix::Receipt>& observed) {

@@ -392,13 +392,18 @@ Vulkan for the sessions that search declines. It uses OpenCL for qualified
 NVFP4 template projection at every worker allocation. CUDA discovery and Vulkan's
 CUDA import extensions fail with the socket filter active on that driver. See the
 [matched runtime checks](../docs/validation.md#blackwell-nvfp4-fine-projection--19-november-2026).
-The worker checks the machine running the receiver for a usable physical GPU.
-**GPU** starts off and disabled during discovery, then starts checked when CUDA
-or a physical Vulkan device initializes. Without one it stays off and disabled,
-and the worker runs on CPU with the reason in receiver diagnostics. The same
-runtime rule applies regardless of the RunPod allocation label. The checkbox
-selection lasts for the worker session. Use the relay's `--require-gpu` option
-for strict GPU qualification.
+For Robust, the worker checks the machine running the receiver for a usable
+physical GPU. **GPU** starts off and disabled during discovery, then starts
+checked when CUDA or a physical Vulkan device initializes. If discovery fails,
+receiver diagnostics give the reason. The relay's `--require-gpu` option selects
+Robust and requires its accelerator.
+
+For Matrix, **GPU** enables automatic assignment. **Matrix Processing** shows
+completed assignments and the reason for deferred initialization or fallback.
+Use **Matrix Modem → Compute → GPU only** to require Vulkan energy scoring.
+See the [hosted Matrix GPU check](../docs/matrix-modem.md#hosted-matrix-gpu-check)
+for a broad-search simulation and its measured workload.
+
 Check the receiver's backend, scored rows and stage counters to see where GPU
 work ran. Each checkout deployment has its own revision directory, keyed by
 the source archive, builder, build mode and profile. Reopening it verifies

@@ -183,7 +183,14 @@ std::string resource_caption(const ResourceChart& chart) {
 }
 
 const GpuUsage* activity_gpu_usage(const ResourceActivity& chart, const ResourceSample& sample) {
-    if(!chart.active_gpu)return sample.gpus.size()==1?&sample.gpus.front():nullptr;
+    if(!chart.active_gpu) {
+        const GpuUsage* busiest=nullptr;
+        for(const auto& gpu:sample.gpus) {
+            if(gpu.busy_percent&&(!busiest||*gpu.busy_percent>*busiest->busy_percent))
+                busiest=&gpu;
+        }
+        return busiest;
+    }
     const auto& active=*chart.active_gpu;
     const auto unique_match=[&](auto matches) -> const GpuUsage* {
         const GpuUsage* found=nullptr;

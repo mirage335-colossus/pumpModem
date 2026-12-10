@@ -1975,3 +1975,50 @@ implementation. Three or four physical GPUs, cross-stage contention, laptop
 RTX 4090, RTX 4060 Ti 16 GB and integrated GPU service remain unqualified.
 RunPod confirmed removal of the disposable RTX 4090 instance. It had no
 persistent volume.
+
+### Hosted Matrix GPU check
+
+On December 10, the zLab checkout worker ran with Vulkan on two full RTX PRO
+6000 Blackwell Server Edition GPUs (97,887 MiB each, driver 595.112.07).
+The host exposed an 81.6-CPU quota and the receiver used 162 software workers.
+The 6.25 Hz two-copy HF Typical control recovered `fox` and scored quiet
+completion in 0.304 s. It recorded 40 CPU assignments, zero GPU assignments,
+and deferred accelerator initialization. The worker saw utilization from both
+GPUs.
+
+For the broader case from the default Matrix settings, load
+`--modem matrix --path-loss-db 100 --spread-preset none --waveform 62.5`
+in Console and enter `fox`. In Matrix Simulation choose Flat, Blind and Coarse.
+Set arrival offset to 18.037 s and block E/N₀ to 43 dB. Use a 31.25 Hz carrier
+search radius, ±100 ppm receiver clock trials and ±0.08 Hz/s drift trials.
+The injected errors were 17.2 Hz carrier, 50 ppm clock and 0.04 Hz/s drift.
+This one-copy profile starts with more than 18 seconds of unsuccessful search
+before DATA. Set the quiet-slot count to one.
+
+| Compute | Receiver time | CPU assignments | GPU assignments | Peak sampled GPU busy |
+| --- | ---: | ---: | ---: | ---: |
+| CPU only | 33.050 s | 16,621 | 0 | 1% |
+| Automatic | 32.200 s | 16,652 | 334 | 1% |
+| GPU only | 47.002 s | 12,093 | 10,212 | 2% |
+
+Each arm recovered all three words, scored physical quiet, and evaluated
+5,849,459,712 coherent word scores over about 20.1 s of input. The arms used
+independent fresh background noise. The Automatic GPU total included 167
+energy, 164 coherent and three projection assignments. GPU only moved all
+energy assignments to Vulkan. Projection and most coherent work remained
+on the CPU. Device-wide utilization, queried every 200 ms, stayed low.
+All three arms took longer than the 20.1 s of input. The timings cover
+one fresh draw per setting. Speedup, sustained service and Tensor Core
+activity require separate measurements.
+
+A second two-GPU pod verified the updated hosted footer and Processing
+readout. The short control displayed a measured trace before adapter
+selection. A repeat of the broad Automatic run recovered and closed in
+30.838 s. Processing reported 169 GPU assignments on one physical adapter
+and 166 on the other. Device-wide utilization peaked at 3% and 2%.
+Removing clock and drift errors and their affine trials gave a separate
+Automatic result of 2.612 s with 19 GPU assignments across both adapters.
+In that run the hosted worker reported a `cudaGetDevice` failure for its CUDA
+projection attempt and used CPU FFT. Vulkan scoring continued. This is
+consistent with the hosted worker's documented CUDA discovery limitation.
+RunPod confirmed termination of both test pods.

@@ -153,6 +153,8 @@ void gpu_activity_uses_selected_device() {
     for(auto& frame:mixed->samples)
         frame.gpus.push_back({0,nvidia_nvml_uuid,80,{},GpuVendor::nvidia,nvidia_address});
     const auto nvidia=plot(mixed,GpuIdentity{nvidia_vulkan_uuid,nvidia_address});
+    check(plot(mixed).pixels()==nvidia.pixels(),
+          "Activity without a receiver-selected GPU must show the busiest monitored adapter");
     check(plot(mixed,active_amd).pixels()==selected.pixels() &&
           nvidia.pixels()==plot(mixed,GpuIdentity{nvidia_nvml_uuid,{}}).pixels(),
           "PCI fallback did not pick the same adapter as its exact UUID");

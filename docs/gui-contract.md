@@ -42,6 +42,10 @@ scale. The compact scope selector sits at the top of the right sidebar. Visualiz
 controls are below the plots, with replay, live status and **TX Volume** in the
 bottom row. The live status shows active FSK rate and tone spacing, whole
 seconds scored out of capture, and the estimated link margin when available.
+The GPU footer counts assignments published in the last ten seconds. Its trace
+uses the selected scoring adapter's utilization or the highest reported GPU
+utilization per sample before Matrix selects an adapter. Matrix Processing
+retains the run's totals and lists completed assignments by adapter.
 The volume sets software output gain for the next live transmission.
 Auto shows bracketed decoded tones where available in the visible interval
 and otherwise shows captured I/Q. The decoded-tone scope downmixes measured

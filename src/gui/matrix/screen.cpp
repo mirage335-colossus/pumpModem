@@ -224,7 +224,7 @@ const std::vector<Control>& screen() {
             c.bitmap=Bitmap::matrix_cpu_activity;c.slot=Slot::matrix_cpu_activity;c.hide_label=true;
             c.bitmap_caption=BitmapCaption::overlay_error;return c;}(),
         [] {auto c=matrix_page(Kind::bitmap,Field::count,Command::none,Page::console,3,"GPU assignments",
-                    "Scored GPU assignments over ten seconds. The trace shows utilization of the monitored GPU, when available.");
+                    "Scoring assignments over ten seconds. The trace shows the selected adapter's utilization, or the busiest monitored GPU before Matrix selects an adapter. Matrix Processing shows totals.");
             c.bitmap=Bitmap::matrix_gpu_activity;c.slot=Slot::matrix_gpu_activity;c.hide_label=true;
             c.bitmap_caption=BitmapCaption::overlay_error;return c;}(),
         [] {
