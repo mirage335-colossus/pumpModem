@@ -408,7 +408,11 @@ struct Health {
 // a unit; device health belongs to the device.
 class Ledger {
 public:
-    using Shape = std::array<std::uint32_t, 6>;
+    struct Shape {
+        std::uint32_t tones = 0, cells = 0, tones_per_hop = 0, stride = 0, shifts = 0, bounded = 0;
+        bool operator==(const Shape&) const = default;
+    };
+
     Knowledge& find(const Shape& shape) {
         ++clock_;
         for (auto& entry : entries_)
@@ -418,8 +422,34 @@ public:
             }
         auto& oldest = *std::min_element(entries_.begin(), entries_.end(),
             [](const Entry& a, const Entry& b) { return a.touched < b.touched; });
-        oldest = Entry{shape, {}, clock_};
-        oldest.knowledge.device_share = device_share;
+        Entry fresh{shape, {}, clock_};
+        fresh.knowledge.device_share = device_share;
+        // A shorter row table can occur once at the end of a ready prefix.
+        // Seed its host estimate from a wider shape where devices carried
+        // most of the work. The scorer arithmetic is the same, and local
+        // calibration replaces these estimates where host comparisons matter.
+        const Entry* wider = nullptr;
+        if (shape.stride) {
+            auto compatible = shape;
+            for (const auto& entry : entries_) {
+                if (!entry.touched || entry.shape.stride <= shape.stride ||
+                    entry.knowledge.device_share < .5 || (wider && entry.touched <= wider->touched))
+                    continue;
+                compatible.stride = entry.shape.stride;
+                if (entry.shape == compatible &&
+                    std::ranges::any_of(entry.knowledge.solo_unit_recent,
+                                        [](const auto& recent) { return recent[0] > 0.; }))
+                    wider = &entry;
+            }
+        }
+        if (wider) {
+            for (std::size_t kind = 0; kind < kind_count; ++kind) {
+                if (!(wider->knowledge.solo_unit_recent[kind][0] > 0.)) continue;
+                fresh.knowledge.solo_unit_seconds[kind] = wider->knowledge.solo_unit_seconds[kind];
+                fresh.knowledge.host_unit_seconds[kind] = wider->knowledge.host_unit_seconds[kind];
+            }
+        }
+        oldest = std::move(fresh);
         return oldest.knowledge;
     }
     std::array<std::array<Health, kind_count>, device_limit> health{};
@@ -490,6 +520,9 @@ struct DeviceWork {
 struct JobReport {
     std::uint32_t host_units = 0;
     double host_lane_seconds = 0.;
+    // Host reference work used to audit device results. Kept out of host
+    // unit calibration because an audit repeats a device-scored unit.
+    double audit_lane_seconds = 0.;
     std::array<DeviceWork, device_limit> device{};
     bool failed = false; // A device-only job could not complete.
     std::string error;
@@ -528,7 +561,9 @@ public:
     // Body of one of the lanes() pool lanes.
     void lane(std::size_t index);
     // Call once after every lane has returned.
-    Report finish();
+    // Finalize retained results before judging complete service. The callback
+    // returns its elapsed time without changing the scoring overlap window.
+    Report finish(const std::function<double(const Report&)>& finalize = {});
 
 private:
     struct Session {
@@ -598,6 +633,7 @@ private:
     std::array<Queue, job_limit> queue_;
     std::array<std::atomic<std::uint32_t>, job_limit> host_units_{};
     std::array<std::atomic<std::uint64_t>, job_limit> host_nanoseconds_{};
+    std::array<std::atomic<std::uint64_t>, job_limit> audit_nanoseconds_{};
     // A processor quota or a suspended process stops the lanes that score.
     // A scoring lane finishes a unit or an audit every moment, and lanes
     // that only share processors finish them in turn. A stretch in which

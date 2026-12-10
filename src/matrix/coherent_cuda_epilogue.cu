@@ -15,6 +15,7 @@ namespace {
 static_assert(sizeof(CoherentMaximum) == 20);
 static_assert(offsetof(CoherentMaximum, matrix_support_upper) == 12);
 static_assert(offsetof(CoherentMaximum, matrix_scored) == 16);
+static_assert(offsetof(CoherentMaximum, confirm_on_host) == 18);
 
 constexpr unsigned reduction_lanes = 128;
 constexpr unsigned component_stride = 1024;

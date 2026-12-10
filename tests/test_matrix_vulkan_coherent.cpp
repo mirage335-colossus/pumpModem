@@ -96,6 +96,63 @@ void check_hops(DeviceScorer& scorer, unsigned count, bool tie, bool flat) {
             (flat || result.matrix_support_upper >= reference.score),
             "Vulkan hop-local bounded-score metadata differed from CPU");
 }
+
+void check_near_flat_confirmation(DeviceScorer& scorer) {
+    constexpr unsigned count = 64;
+    constexpr unsigned target = 17;
+    constexpr float cutoff = 20.f;
+    constexpr unsigned ordinary_position = 120;
+    constexpr unsigned target_position = 171;
+    const auto run = [&](unsigned tone_count, bool expect_support, bool cancelling = false) {
+        const float amplitude = cancelling ? 3.f : (expect_support ? 2.f : .25f);
+        const float target_amplitude = amplitude +
+            2.f * (std::nextafter(amplitude, std::numeric_limits<float>::infinity()) - amplitude);
+        const auto bin = [](unsigned position) {
+            return static_cast<unsigned>(2 * (first_bin + int(position))) & (projection_bins - 1);
+        };
+        const Hypothesis hypothesis{0, 0, 0, 1};
+        std::vector<Sample> rows(std::size_t(tone_count) * projection_bins);
+        std::vector<Tone> tones(tone_count);
+        std::vector<std::uint32_t> positions(std::size_t(tone_count) * words, ordinary_position);
+        std::vector<std::uint32_t> phases(tone_count, 0);
+        for (unsigned slot = 0; slot < tone_count; ++slot) {
+            tones[slot].position.fill(ordinary_position);
+            if (slot + 1 == tone_count) tones[slot].position[target] = target_position;
+            const auto map = positions.begin() + std::size_t(slot) * words;
+            std::copy(tones[slot].position.begin(), tones[slot].position.end(), map);
+            const float value = cancelling && slot >= count && (slot & 1u) ? -amplitude : amplitude;
+            rows[std::size_t(slot) * projection_bins + bin(ordinary_position)] = {value, 0};
+            if (slot + 1 == tone_count)
+                rows[std::size_t(slot) * projection_bins + bin(target_position)] =
+                    {cancelling ? -2.7f : target_amplitude, 0};
+        }
+
+        const auto reference = score_coherent(rows, hypothesis, tones, cell_samples);
+        if (expect_support)
+            require(reference.score > cutoff && reference.score > 31.f && reference.score < 33.f,
+                    "Near-flat CPU fixture did not produce its expected high coherent score");
+        const CoherentScoreBatch batch{rows, positions, phases, std::span(&hypothesis, 1),
+                                       tone_count, 1, {}, 0.f, 0, cutoff};
+        CoherentMaximum result;
+        DeviceScore work;
+        std::string error;
+        if (!scorer.score_coherent(batch, std::span(&result, 1), work, error))
+            throw std::runtime_error("Vulkan near-flat coherent dispatch failed: " + error);
+        if (expect_support) {
+            require(result.confirm_on_host || result.score >= cutoff,
+                    "Near-flat high-support GPU result has neither a host-confirmation guard nor a cutoff score");
+        } else {
+            require(!result.confirm_on_host,
+                    "Low-support flat control unnecessarily requested host confirmation");
+        }
+        std::cout << "near-flat tones=" << tone_count << " CPU=" << reference.score
+                  << " Vulkan=" << result.score << " confirm=" << result.confirm_on_host << '\n';
+    };
+
+    run(count, true);
+    run(8, false);
+    run(2048, true, true);
+}
 } // namespace
 
 // Energy sessions rescore each tile on the host while the device runs the
@@ -314,6 +371,7 @@ int main(int argc, char** argv) {
         check_hops(*scorer, 9, false, false);
         check_hops(*scorer, 8, true, false);
         check_hops(*scorer, 9, false, true);
+        check_near_flat_confirmation(*scorer);
         check_energy(*scorer);
         check_cached_geometry(*scorer);
         check_banked(*scorer);

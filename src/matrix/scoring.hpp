@@ -60,7 +60,8 @@ struct CoherentMaximum {
     // not provide an amplitude-error bound. When requested, this is an
     // outward-rounded upper bound on the support term over every rung.
     float matrix_support_upper = std::numeric_limits<float>::infinity();
-    std::uint32_t matrix_scored = 0;
+    std::uint16_t matrix_scored = 0;
+    std::uint16_t confirm_on_host = 0;
 };
 
 struct CoherentScoreBatch {
@@ -77,6 +78,9 @@ struct CoherentScoreBatch {
     // A nonzero value selects hop-local coherent windows. The production
     // Vulkan path currently specializes the supported two-tone hop.
     unsigned tones_per_hop = 0;
+    // Positive cutoff for guarded Vulkan scoring. Infinity is used by
+    // callers interested in the raw device score.
+    float confirmation_cutoff = std::numeric_limits<float>::infinity();
 };
 
 // Ascending slot order for each FP32 sum; use ascending word to break ties.

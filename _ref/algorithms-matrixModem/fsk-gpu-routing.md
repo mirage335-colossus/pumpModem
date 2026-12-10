@@ -37,6 +37,37 @@ sum and stable public order. The margin constrains device-to-host evidence
 selection. Detector thresholds and received powers continue to use their
 original units and values. [Shader and mask](../../_appraisal/algorithms-matrixModem/detector-ui/word-search.comp) · [Host scorer and exact refinement](../../_appraisal/algorithms-matrixModem/detector-ui/word-search.cpp)
 
+## Coherent scores near flat word powers
+
+The native Vulkan coherent shader accumulates exposure-normalized group
+powers in FP32. The host accumulates the group powers in double. Consider a
+64-tone hypothesis with zero phase and carrier correction and 1,024 words.
+Every word's selected bin has amplitude 2 in each row, except one word's
+last bin at amplitude 2 plus two binary32 spacings. In the two-tone rung,
+ordinary word powers are 256. The target's final group adds approximately
+`1.91e-6` more. FP32 addition rounds that difference away at 256. The CPU
+retains it and the population contrast tends to `sqrt(1023)` for a single
+outlier. The rung's physical support exceeds a cutoff of 20. A rule that
+confirms only high device scores can therefore miss the CPU decision.
+
+For a bound `D` on word-power errors, the maximum can increase by `D` and
+the mean can decrease by `D`. Centering is an orthogonal projection, so the
+population deviation can decrease by at most `D`. The Vulkan route guards
+both `M - mean + 2D >= cutoff * (deviation - D)` and
+`2.25 * (M + D - groups) / sqrt(groups) >= cutoff`. It asks the CPU to
+score the full hypothesis when both checks hold on any rung. The shader
+uses `(groups + 64) * eps32 * max(M, 1)` for power accumulation and moments.
+An additional allowance accounts for cancellation while clipping and adding
+complex samples. For an amplitude error radius `E` over the vector of
+exposure-normalized group sums, the triangle inequality gives a power
+allowance of `2 * sqrt(M) * E + E^2`. The guard uses
+`E = 64 * eps32 * sqrt(8 * tones)`, covering the scale of the operands even
+when their sum is small. These allowances are an engineering guard. A
+general certificate would require bounds for each executed operation across
+the supported devices and ranges. The shader sends the flag in its 20-byte
+result record. The CPU also confirms the narrow band around the cutoff.
+[Native coherent shader](../../src/matrix/score_coherent_shader.hpp) · [Host rounding analysis](https://epubs.siam.org/doi/10.1137/0914050) · [Vulkan arithmetic precision](https://docs.vulkan.org/spec/latest/appendices/spirvenv.html#spirvenv-precision-operation)
+
 ## Conditioning a Tensor Core projection
 
 The ranking bound above starts with the same normalized binary32 powers.
@@ -166,6 +197,15 @@ replacing cuFFT. [Li et al., tcFFT](https://arxiv.org/abs/2104.11471) ·
 [Wu et al., TurboFFT](https://arxiv.org/abs/2405.02520)
 
 ## When overlap helps
+
+Recent CUDA transfer experiments reach both positive and negative results
+from deeper pipelines. Li et al. report gains with predictable transfers
+on some workloads and losses when added pipeline stages or shared-memory
+pressure dominate. Their workloads and memory mechanisms differ from the
+Matrix scoring queue. The applicable lesson is to charge host preparation,
+device completion and exact host confirmation in measured service, including
+active captures where candidate refinement can be more expensive.
+[Li et al., 2025 manuscript](https://sysml.ece.utexas.edu/publications/prints/taco2025_li.pdf)
 
 For one ready group, let `T_CPU` and `T_GPU` be the elapsed costs for their
 assigned slices. Mixed-route service is bounded by the slower slice plus

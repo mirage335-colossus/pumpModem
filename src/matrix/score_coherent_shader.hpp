@@ -11,10 +11,11 @@ layout(std430, binding = 0) readonly buffer ComplexRows { vec2 samples[]; };
 layout(std430, binding = 1) readonly buffer TonePositions { uint positions[]; };
 struct Hypothesis { uint row_offset; uint map_offset; int shift; uint row_stride; };
 layout(std430, binding = 2) readonly buffer Hypotheses { Hypothesis hypotheses[]; };
-struct Result { float score; uint word; uint window; float matrix_support_upper; uint matrix_scored; };
+struct Result { float score; uint word; uint window; float matrix_support_upper; uint flags; };
 layout(std430, binding = 3) writeonly buffer Results { Result results[]; };
 layout(push_constant) uniform Batch {
     uint tone_count; uint cells_per_tone; float matrix_error_norm; uint tones_per_hop;
+    float confirmation_cutoff;
 } batch;
 #ifdef MATRIX_HOPPING
 #define MAX_RUNGS 1
@@ -43,6 +44,7 @@ void main() {
     float matrix_support_upper = batch.matrix_error_norm > 0.0
         ? -3.402823466e+38 : uintBitsToFloat(0x7f800000u);
     uint matrix_scored = 0u;
+    uint confirm_on_host = 0u;
     uint rung_count =
 #ifdef MATRIX_HOPPING
         1u;
@@ -171,6 +173,27 @@ void main() {
         if (lane == 0u) {
             precise float deviation = sqrt(moments[rung][0] / float(counts[rung][0]));
             uint groups = (batch.tone_count + window - 1u) / window;
+            precise float maximum = maxima[rung][0];
+            precise float group_scale = sqrt(float(groups));
+            if (batch.confirmation_cutoff < 32.0) {
+                // A high common power can round away differences that the
+                // host's double word-power sums retain. Test whether an
+                // arithmetic allowance around this rung can reach the
+                // cutoff in both physical support and keyed contrast.
+                const float epsilon = 1.1920928955078125e-7;
+                precise float scale = max(maximum, 1.0);
+                // Clipping and complex tree rounding depend on the inputs
+                // even when the resulting group sum nearly cancels. The
+                // radius is for the vector of exposure-normalized groups.
+                precise float radius = 64.0 * epsilon * sqrt(8.0 * float(batch.tone_count));
+                precise float allowance = (float(groups) + 64.0) * epsilon * scale +
+                    radius * (2.0 * sqrt(scale) + radius);
+                precise float support_upper = 2.25 * (maximum + allowance - float(groups)) / group_scale;
+                if (support_upper >= batch.confirmation_cutoff &&
+                    !(maximum - means[rung][0] + 2.0 * allowance <
+                      batch.confirmation_cutoff * (deviation - allowance)))
+                    confirm_on_host = 2u;
+            }
             if (batch.matrix_error_norm > 0.0 && groups != 0u) {
                 precise float raw_max = max(maxima[rung][0], 0.0);
                 precise float root = sqrt(raw_max);
@@ -188,7 +211,7 @@ void main() {
             }
             if (deviation > 0.0) {
                 precise float z = (maxima[rung][0] - means[rung][0]) / deviation;
-                precise float support = (maxima[rung][0] - float(groups)) / sqrt(float(groups));
+                precise float support = (maximum - float(groups)) / group_scale;
                 precise float value = min(z, 2.25 * support);
                 if (!found || value > best_score) {
                     best_score = value;
@@ -201,7 +224,7 @@ void main() {
         barrier();
     }
     if (lane == 0u) results[h] = Result(best_score, best_word, best_window,
-        matrix_support_upper, matrix_scored);
+        matrix_support_upper, matrix_scored | confirm_on_host);
 }
 )glsl";
 } // namespace datapump::matrix::detail

@@ -89,6 +89,7 @@ struct CoherentPushConstants {
     std::uint32_t tone_count, cells_per_tone;
     float matrix_error_norm;
     std::uint32_t tones_per_hop;
+    float confirmation_cutoff;
 };
 struct CoherentDescriptor {
     std::uint32_t row_offset, map_offset;
@@ -99,10 +100,10 @@ struct CoherentResult {
     float score;
     std::uint32_t word, window;
     float matrix_support_upper;
-    std::uint32_t matrix_scored;
+    std::uint32_t flags;
 };
 static_assert(sizeof(CoherentDescriptor) == 16 && sizeof(CoherentResult) == sizeof(CoherentMaximum));
-static_assert(sizeof(CoherentPushConstants) == 16);
+static_assert(sizeof(CoherentPushConstants) == 20);
 static_assert(sizeof(PushConstants) == 4);
 
 vk::Spirv compile_shader(std::string_view source_view, bool hopping = false) {
@@ -821,6 +822,7 @@ struct VulkanScorer final : DeviceScorer {
                 (batch.tones_per_hop != 0 && batch.tones_per_hop != 2) ||
                 batch.tones_per_hop > batch.tone_count ||
                 !std::isfinite(batch.matrix_error_norm) || batch.matrix_error_norm < 0 ||
+                !(batch.confirmation_cutoff > 0) ||
                 output.size() != batch.hypotheses.size() || batch.rows.size() % projection_bins ||
                 batch.positions.size() % words_per_hypothesis ||
                 batch.phases.size() * words_per_hypothesis != batch.positions.size())
@@ -1015,7 +1017,8 @@ struct VulkanScorer final : DeviceScorer {
                     receipt.row_bytes += count * each[0]; receipt.map_bytes += count * each[1];
                 }
                 const CoherentPushConstants push{batch.tone_count, batch.cells_per_tone,
-                                                 batch.matrix_error_norm, batch.tones_per_hop};
+                                                 batch.matrix_error_norm, batch.tones_per_hop,
+                                                 batch.confirmation_cutoff};
                 started = vk::Clock::now();
                 context.run({}, [&](auto& delta) { context.dispatch_rows(selected_pipeline, push, 1, count, delta); });
                 const auto submission_wall = std::chrono::duration<double>(vk::Clock::now() - started).count();
@@ -1026,11 +1029,12 @@ struct VulkanScorer final : DeviceScorer {
                 receipt.readback_seconds += std::chrono::duration<double>(vk::Clock::now() - started).count();
                 for (std::size_t i = 0; i < count; ++i) {
                     if (!std::isfinite(host[i].score) || host[i].word >= words_per_hypothesis ||
-                        host[i].window > batch.tone_count || host[i].matrix_scored > 1u ||
+                        host[i].window > batch.tone_count || host[i].flags > 3u ||
                         std::isnan(host[i].matrix_support_upper))
                         throw Error("Matrix coherent Vulkan returned an invalid result");
                     output[first + i] = {host[i].score, host[i].word, host[i].window,
-                                         host[i].matrix_support_upper, host[i].matrix_scored};
+                                         host[i].matrix_support_upper, std::uint16_t(host[i].flags & 1u),
+                                         std::uint16_t(host[i].flags >> 1u)};
                 }
                 receipt.result_bytes += count * sizeof(CoherentResult);
             }

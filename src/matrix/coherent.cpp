@@ -268,7 +268,7 @@ struct RungSelection {
             const auto upper = static_cast<float>(support_upper);
             best.matrix_support_upper = std::isfinite(upper) && double(upper) < support_upper
                 ? std::nextafter(upper, std::numeric_limits<float>::infinity()) : upper;
-            best.matrix_scored = matrix_scored ? 1u : 0u;
+            best.matrix_scored = matrix_scored;
         }
         return best;
     }
@@ -715,8 +715,8 @@ bool score_coherent_shifts(const ClippedRows& rows, const Hypothesis& first, std
     const unsigned rung_count = hopping ? 1u : unsigned(std::bit_width(count - 1));
     const unsigned pairs = (count + 1) / 2;
     // Every word keeps one double per rung and lane until its statistics
-    // are final. Bound that state and the pair sums of a word tile to a
-    // worker's share of the cache; a longer run takes several passes.
+    // are final. Target cache-sized passes and word tiles. Long schedules
+    // can exceed the targets at the eight-lane or one-word minimum.
     constexpr std::size_t power_budget = 448u * 1024u, sum_budget = 160u * 1024u;
     const auto lane_capacity = power_budget / (std::size_t(rung_count) * words * sizeof(double));
     const auto pass_lanes = unsigned(std::clamp<std::size_t>(lane_capacity & ~std::size_t(7), 8, coherent_shift_limit));

@@ -339,7 +339,8 @@ struct Bench {
 
 assignment::Report run(assignment::Ledger& ledger, assignment::Knowledge& knowledge,
                        std::span<const assignment::Job> jobs, unsigned lanes, unsigned devices,
-                       const std::function<void(assignment::Round&)>& prepare = {}) {
+                       const std::function<void(assignment::Round&)>& prepare = {},
+                       const std::function<double(const assignment::Report&)>& finalize = {}) {
     assignment::Round round(ledger, knowledge, jobs, lanes, devices, {});
     if (prepare) prepare(round);
     {
@@ -347,7 +348,7 @@ assignment::Report run(assignment::Ledger& ledger, assignment::Knowledge& knowle
         for (unsigned lane = 1; lane < round.lanes(); ++lane) helpers.emplace_back([&round, lane] { round.lane(lane); });
         round.lane(0);
     }
-    return round.finish();
+    return round.finish(finalize);
 }
 
 void assignment_claims_and_costs() {
@@ -1380,9 +1381,12 @@ void assignment_rounds_survive_failures() {
         bench.clear();
         bench.agree = false;
         jobs = {bench.job()};
+        const auto gain_before_audit = knowledge.device[0][0].gain;
         report = run(ledger, knowledge, jobs, 4, 1);
         require(!ledger.health[0][0].usable && report.repair.size() == report.jobs[0].device[0].units &&
                 !report.repair.empty(), "Matrix assignment kept device results that failed their audit");
+        require(knowledge.device[0][0].gain == gain_before_audit,
+                "Matrix assignment learned a sharing gain from withdrawn results");
         bench.clear();
         jobs = {bench.job()};
         report = run(ledger, knowledge, jobs, 4, 1);
@@ -1432,6 +1436,107 @@ void assignment_rounds_survive_failures() {
         }
         require(thrown == 1, "Matrix assignment did not stop a round after a host failure");
     }
+}
+
+void post_dispatch_service_cost_reverses_optional_device_gain() {
+    using namespace assignment;
+    struct Outcome {
+        Report report;
+        double gain = 0.;
+        double host_unit = 0.;
+        double device_unit = 0.;
+        double callback_device_unit = 0.;
+        double callback_input_seconds = 0.;
+        std::uint32_t audit_count = 0;
+    };
+
+    const auto execute = [](bool confirmation) {
+        Ledger ledger;
+        ledger.processors = 2;
+        auto& knowledge = ledger.find({74});
+        knowledge.host_unit_seconds[0] = 500e-6;
+        knowledge.solo_unit_seconds[0] = 500e-6;
+        knowledge.device_share = 1.;
+        auto& device = knowledge.device[0][0];
+        device.tile.observe(4., 20e-6);
+        device.tile.observe(16., 80e-6);
+        device.gain = 1.;
+        device.record = 4;
+        device.overhead_known = true;
+        device.overhead_count = 3;
+        device.overhead = 0.;
+
+        Bench bench(300);
+        bench.host_unit = std::chrono::microseconds(500);
+        bench.device_unit = std::chrono::microseconds(5);
+        bench.device_tile = std::chrono::microseconds(20);
+        bench.capacity = 32;
+        bench.audited = true;
+        const std::array jobs{bench.job()};
+        double callback_input_seconds = 0.;
+        double callback_device_unit = 0.;
+        std::uint32_t audit_count = 0;
+        const auto finalize = [&](const Report& report) {
+            callback_input_seconds = report.seconds;
+            callback_device_unit = knowledge.device[0][0].tile.unit();
+            audit_count = report.audited;
+            return confirmation ? .5 : 0.;
+        };
+        const auto report = run(ledger, knowledge, jobs, 2, 1, {}, confirmation
+            ? std::function<double(const Report&)>(finalize)
+            : std::function<double(const Report&)>{});
+        return Outcome{report, knowledge.device[0][0].gain, knowledge.host_unit_seconds[0],
+                       knowledge.device[0][0].tile.unit(), callback_device_unit, callback_input_seconds, audit_count};
+    };
+
+    const auto raw = execute(false);
+    const auto confirmed = execute(true);
+    require(raw.report.jobs[0].device[0].units > 0 && raw.gain > 1.,
+            "Matrix optional device did not show a whole-round gain before confirmation cost");
+    require(confirmed.report.jobs[0].device[0].units > 0 && confirmed.gain < 1.,
+            "Matrix optional device gain ignored required post-dispatch confirmation time");
+    require(confirmed.report.audited > 0 && confirmed.audit_count == confirmed.report.audited &&
+            confirmed.callback_input_seconds == confirmed.report.seconds,
+            "Matrix confirmation did not follow audit checks or changed raw round timing");
+    const auto& job = confirmed.report.jobs[0];
+    require(job.host_units > 0 && confirmed.host_unit == job.host_lane_seconds / job.host_units,
+            "Matrix confirmation time contaminated host per-unit calibration");
+    require(confirmed.device_unit > 0. && confirmed.device_unit == confirmed.callback_device_unit,
+            "Matrix confirmation time contaminated device tile calibration");
+}
+
+void narrower_scoring_shape_reuses_measured_host_estimates() {
+    using namespace assignment;
+    Ledger ledger;
+    auto& wider = ledger.find({64, 1, 2, 32, 21, 0});
+    wider.host_unit_seconds = {.002, .003};
+    wider.solo_unit_seconds = {.001, .0015};
+    wider.solo_unit_recent[0][0] = .001;
+    wider.solo_unit_recent[1][0] = .0015;
+    wider.device[0][0].tile.observe(16, .001);
+    wider.device_share = .75;
+
+    auto& tail = ledger.find({64, 1, 2, 16, 21, 0});
+    require(tail.host_unit_seconds == wider.host_unit_seconds && tail.solo_unit_seconds == wider.solo_unit_seconds &&
+            tail.solo_unit_recent[0][0] == 0 && !tail.device[0][0].tile.known(),
+            "Matrix shorter tile did not inherit provisional host estimates");
+    tail.solo_unit_seconds[0] = .004; // An estimate without a measurement cannot seed later shapes.
+    tail.device_share = .75;
+    const auto& shorter = ledger.find({64, 1, 2, 12, 21, 0});
+    require(shorter.solo_unit_seconds == wider.solo_unit_seconds,
+            "Matrix shorter tile borrowed a previously borrowed baseline");
+    const auto& changed = ledger.find({64, 1, 2, 8, 21, 1});
+    const auto& larger = ledger.find({64, 1, 2, 48, 21, 0});
+    require(changed.solo_unit_seconds[0] == 0 && larger.solo_unit_seconds[0] == 0,
+            "Matrix borrowed host timings across a changed scoring geometry");
+    const std::array jobs{Job{.units = 1, .score = [](std::uint32_t) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }}};
+    const auto measured = run(ledger, tail, jobs, 1, 0);
+    const auto& revisited = ledger.find({64, 1, 2, 16, 21, 0});
+    require(revisited.solo_unit_seconds[0] == measured.jobs[0].host_lane_seconds &&
+            revisited.solo_unit_recent[0][0] > 0,
+            "Matrix local calibration did not replace a provisional estimate");
 }
 
 void mandatory_job_preserves_optional_calibration() {
@@ -1555,7 +1660,10 @@ void failed_device_audits_only_count_committed_results() {
             return false;
         },
         .audit_slots = 4,
-        .reference = [&](std::uint32_t, std::uint32_t) { ++references; },
+        .reference = [&](std::uint32_t, std::uint32_t) {
+            ++references;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        },
         .agrees = [&](std::uint32_t unit, std::uint32_t) {
             ++comparisons;
             return unit == 0;
@@ -1564,6 +1672,7 @@ void failed_device_audits_only_count_committed_results() {
     const auto report = run(ledger, knowledge, jobs, 1, 1);
     require(references == 3 && comparisons == 1 && report.audited == 1 && report.disagreed == 0 &&
             report.jobs[0].host_units == 3 && report.jobs[0].device[0].units == 1 &&
+            report.jobs[0].audit_lane_seconds >= .002 &&
             knowledge.device[0][0].audits_owed == first_use_audits - 1 && ledger.health[0][0].usable,
             "Matrix audited a failed device range using its host replacement");
 }
@@ -1937,6 +2046,8 @@ int main() {
         assignment_claims_and_costs();
         assignment_rounds_share_work();
         assignment_rounds_survive_failures();
+        post_dispatch_service_cost_reverses_optional_device_gain();
+        narrower_scoring_shape_reuses_measured_host_estimates();
         mandatory_job_preserves_optional_calibration();
         late_device_only_failure_restores_both_ranges();
         failed_device_audits_only_count_committed_results();

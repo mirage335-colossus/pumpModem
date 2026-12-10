@@ -367,8 +367,9 @@ unit is one run of up to 32 hypotheses that differ only in timing shift. The
 CPU scores a run in one pass over its tones, and its results are bit-identical
 to scoring each hypothesis alone. When too few whole runs can occupy the
 available host lanes, Matrix compares their service time with smaller runs
-of the same hypotheses. A stage that has fewer runnable units uses fewer
-lanes for that round. The receiver's worker budget is unchanged.
+of the same hypotheses. When no scoring adapter is open, the round caps
+active lanes at its runnable units. With devices, lanes can also run audits
+and prepare apertures for the next round.
 
 The round assigns nothing ahead of the work. One host lane per adapter
 coordinates that device. Inside one device session per job, it claims
@@ -482,12 +483,19 @@ every 16 to 128 rounds while devices score less than half of the work. The
 baseline is kept as processor time for a unit. Lanes that outnumber the
 processors take turns, so a round with fewer lanes, as during device setup,
 measures the same baseline. A required device-only job can run in a
-calibration round while another scoring kind measures its host baseline. A
-device whose shared rounds run slower than this baseline is tried only at
+calibration round while another scoring kind measures its host baseline.
+A shorter row table can start with host costs measured on a compatible
+wider table where devices handled at least half the work. Local calibration
+replaces the estimates, and the shorter table fits its own device costs.
+A device whose shared rounds run slower than the host baseline is tried only at
 its measurement interval, one such device per round. Shared rounds are
 averaged by their time over the rounds on record, up to 16. An average of
 speed ratios would let several quick rounds hide one that stalled for longer
-than they saved. A device therefore leaves normal sharing once a stall has
+than they saved. The comparison charges time through host confirmation of
+device scores and committing projected lookahead. Tile timings still size
+device claims, and host unit timings still measure ordinary scoring. The
+chooser learns whole-round gain and standing-aside from valid, retained scores.
+A device therefore leaves normal sharing once a stall has
 cost more than its rounds on record saved, and the trials needed to resume
 grow with the stall's length. A stall that the record has already repaid
 changes nothing, and neither do stalls that keep costing less than the
@@ -594,8 +602,12 @@ differences seen. The guards are 0.05 on keyed energy contrast and 0.25 on
 coherent score. A session that fails on a device returns its last two
 ranges to their queue for another device or the host lanes, because the
 host work on the earlier one may be unfinished. That device rests for 16
-rounds, doubling up to 1,024. Coherent trials near the admission cutoff are
-confirmed by the CPU as before.
+rounds, doubling up to 1,024. The CPU confirms coherent trials near the
+admission cutoff or where rounding may conceal an admitting rung with
+sufficient physical support. The device flags these hypotheses before the
+host chooses a result. Audit CPU time is charged to its scoring stage,
+while withdrawn results contribute only host units to completed coverage.
+Transfer diagnostics still include bytes moved by the device.
 
 A forced device route removes the host lanes from that job, and a failure
 there is reported. Automatic requests Vulkan setup at once for a broad ready
@@ -1504,6 +1516,76 @@ were invalid because an archive preserved old source timestamps and reused
 compiled objects. The reported runs rebuilt the affected translation units.
 RunPod confirmed termination of the disposable instance. It had no
 persistent volume.
+
+### Follow-up on coherent confirmation and short scoring rounds
+
+The follow-up to `06ac12f0` accounts for exact host confirmation before
+learning the value of a CPU/GPU scoring split. A stand-in route with a
+winning dispatch lost against its host baseline once required confirmation
+was charged. The test preserves the dispatch time, tile fit, and ordinary
+host unit cost separately. A withdrawn device range contributes its
+rescored host units to coverage.
+
+Both full RTX PRO 6000 Blackwell Server Edition devices on the EPYC 9554
+host ran Vulkan FP32 with driver 595.112.07 and 97,887 MiB each. The
+64-tone near-flat fixture produced CPU score 31.9844 and device score zero.
+Both devices requested exact confirmation. An eight-tone weak flat case
+stayed below confirmation, and a 2,048-tone clipped and cancelling case
+kept its admission on both devices. The suite also passed hop-local parity,
+banked rows and map reuse. A CUDA 12.8 build with the same result layout
+exercised compensated and bounded DFT, blocker fallback and quiet
+certification on this hardware before the final scheduling changes.
+[Numerical case and guard](../_ref/algorithms-matrixModem/fsk-gpu-routing.md#coherent-scores-near-flat-word-powers)
+
+With two pinned physical cores and four software workers, one traced
+quiet hopping continuation spent 119 ms and 89 ms calibrating its 16-
+and 12-start terminal scoring rounds on the CPU. The ordinary 32-start
+rounds scored in about 7 ms. The shorter rounds now start from measured
+host costs of the compatible wider shape. In two paired fresh-noise
+captures from the same source geometry, warm service fell from
+0.360 s to 0.170–0.175 s. Both builds evaluated 152,764,416 coherent
+word scores in each continuation. The device share of that work rose from
+143,130,624 to all 152,764,416. First-push plus continuation time fell from
+1.621–1.633 s to 1.347–1.386 s. Forced Vulkan in the earlier comparison
+took 0.137–0.140 s for the warm continuation.
+
+Two active captures used the same broad hopping acquisition, 20-point
+coherent cutoff and 10-point energy cutoff. CPU and both Automatic builds
+recovered word 541 at ordinal 6, reached sample 91,776 and issued the same
+physical quiet completion. Each Automatic comparison scored 269,939,712
+coherent words. Whole-push time fell from 1.357–1.362 s to 1.317–1.337 s.
+An initial control using a 13-point coherent cutoff admitted an earlier
+noise word on the CPU. It was excluded from the timing comparison and
+supplies a false-admission counterexample for that lower cutoff.
+
+On one pinned Ryzen 5 PRO 5650U logical CPU, the 2,048-tone shift scorer
+matched individual coherent scores bit for bit over 8, 16 and 32 shifts
+in hopping and nonhopping. Three timing samples per route gave 3.5–3.8×
+speedups for nonhopping and 3.8–7.6× for two-tone hopping. The nominal
+cache targets are exceeded at the minimum SIMD width or word tile in these
+extreme shapes. Nonhopping used 704 KiB for rung powers plus 128 KiB for
+pair sums, and the 32-shift hop-local pass used 512 KiB total. These
+are scoring measurements on a single logical CPU.
+
+With 108 workers on the host's 54.4-CPU time quota, all four paired captures
+scored on the CPU and produced the same coverage and decisions. Quiet
+whole-push times were 0.419–0.446 s and 0.420–0.433 s for baseline and
+candidate. Active times were 0.403–0.409 s and 0.376–0.401 s. On the local
+5650U, matched CPU replays preserved broad hopping and flat coverage,
+held-tone coverage, configured words and physical quiet completion.
+Hopping timings varied across pairs, leaving local CPU throughput
+indeterminate from those samples.
+
+The four-worker device comparison pins CPU projection to isolate the
+scoring change. Timings cover two quiet and two active inputs on one
+allocation. Per-device receipts attribute useful scoring work. Sustained
+service, hardware duty cycle, and field sensitivity require other
+measurements. The matched baseline, active baseline and final receiver
+binary hashes start `29e7aff057a71699`, `5501019acec2bad2` and
+`2cb71d860ee854f0`. The measured source patch starts `0cc01f80d37dd2d7`.
+The headless container used NVIDIA's EGL Vulkan ICD after its default
+GLX ICD failed instance creation. The disposable Pod used container disk,
+and RunPod confirmed its removal. [NVIDIA driver components](https://download.nvidia.com/XFree86/Linux-x86_64/595.99.02/README/installedcomponents.html)
 
 ### Bounded Tensor Core DFT qualification
 

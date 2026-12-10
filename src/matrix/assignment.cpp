@@ -783,13 +783,18 @@ void Round::host(std::size_t index) {
             }
             if (found) {
                 began();
+                const auto started = Clock::now();
                 try {
                     jobs_[audit.job].reference(audit.unit, audit.slot);
                 } catch (...) {
                     abort();
                     throw;
                 }
-                finished(Clock::now());
+                const auto ended = Clock::now();
+                const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(ended - started).count();
+                audit_nanoseconds_[audit.job].fetch_add(
+                    std::uint64_t(std::max<std::int64_t>(0, elapsed)), std::memory_order_relaxed);
+                finished(ended);
                 {
                     std::lock_guard lock(mutex_);
                     audits_[index].scored = true;
@@ -1024,7 +1029,7 @@ void Round::learn_yield(double gain, double alone, double whole, bool stopped) {
     else reject(false);
 }
 
-Report Round::finish() {
+Report Round::finish(const std::function<double(const Report&)>& finalize) {
     Report report;
     report.seconds = seconds(Clock::now() - started_);
     report.lanes = lanes_;
@@ -1038,6 +1043,7 @@ Report Round::finish() {
         const auto kind = std::size_t(jobs_[j].kind);
         job.host_units = host_units_[j].load(std::memory_order_relaxed);
         job.host_lane_seconds = double(host_nanoseconds_[j].load(std::memory_order_relaxed)) * 1e-9;
+        job.audit_lane_seconds = double(audit_nanoseconds_[j].load(std::memory_order_relaxed)) * 1e-9;
         job.failed = failed_[j];
         job.error = errors_[j];
         for (unsigned device = 0; device < device_limit; ++device) {
@@ -1047,6 +1053,40 @@ Report Round::finish() {
         host_seconds[kind] += job.host_lane_seconds;
         host_units[kind] += job.host_units;
     }
+    // Compare the audited units before anything replaces a device result.
+    std::array<std::array<bool, kind_count>, device_limit> withdrawn{};
+    for (const auto& audit : audits_) {
+        if (halted() || !audit.scored) continue;
+        // Only shared jobs schedule audits. Their device claims advance in
+        // order, and ranges returned to the host never reach this list.
+        const auto& ranges = report.jobs[audit.job].device[audit.device].ranges;
+        const auto after = std::ranges::upper_bound(ranges, audit.unit, {}, &Units::first);
+        if (after == ranges.begin()) continue;
+        const auto& range = *std::prev(after);
+        if (audit.unit - range.first >= range.count) continue;
+        const auto kind = std::size_t(jobs_[audit.job].kind);
+        auto& cost = knowledge_.device[audit.device][kind];
+        ++report.audited;
+        if (jobs_[audit.job].agrees(audit.unit, audit.slot)) {
+            if (cost.audits_owed) --cost.audits_owed;
+            continue;
+        }
+        ++report.disagreed;
+        auto& health = ledger_.health[audit.device][kind];
+        health.usable = false;
+        health.status = "Matrix device results disagreed with the host reference.";
+        withdrawn[audit.device][kind] = true;
+    }
+    for (unsigned j = 0; j < jobs_.size(); ++j)
+        for (unsigned device = 0; device < device_limit; ++device) {
+            if (!withdrawn[device][std::size_t(jobs_[j].kind)]) continue;
+            for (const auto range : report.jobs[j].device[device].ranges)
+                for (std::uint32_t unit = range.first; unit < range.first + range.count; ++unit)
+                    report.repair.emplace_back(j, unit);
+        }
+    // Device tile timings describe score production. Choosing a sharing
+    // policy also requires the host work that makes those scores usable.
+    const double service_seconds = report.seconds + (finalize ? finalize(report) : 0.);
     const bool intact = !halted();
     if (intact)
         knowledge_.round_seconds = knowledge_.round_seconds > 0.
@@ -1089,10 +1129,12 @@ Report Round::finish() {
                 ? std::min(solo_interval_limit, 2 * knowledge_.solo_interval) : solo_interval_minimum;
         solo = smallest_recent(knowledge_.solo_unit_recent[kind], alone);
     }
-    if (intact && (!devices_scored || solo_)) {
+    const bool valid_results = intact && !report.disagreed &&
+        std::ranges::none_of(report.jobs, &JobReport::failed);
+    if (valid_results && (!devices_scored || solo_)) {
         knowledge_.rounds_since_solo = 0;
         knowledge_.device_share *= .75;
-    } else if (intact) {
+    } else if (valid_results) {
         ++knowledge_.rounds_since_solo;
         // Compare this round with the host lanes scoring all of it alone.
         double all = 0., shared = 0., units = 0., device = 0.;
@@ -1119,8 +1161,8 @@ Report Round::finish() {
         // shared by both policies. Keep per-tile learning in that case.
         const bool comparable = std::ranges::none_of(jobs_,
             [](const auto& job) { return !job.host && job.units; });
-        if (comparable && baseline && all > 0. && report.seconds > 0.) {
-            const double gain = all / lanes_ / (report.seconds - paused);
+        if (comparable && baseline && all > 0. && service_seconds > 0.) {
+            const double gain = all / lanes_ / (service_seconds - paused);
             for (unsigned d = 0; d < devices_; ++d)
                 for (std::size_t kind = 0; kind < kind_count; ++kind)
                     sharing = sharing || (shared_[d][kind] && device_units[d][kind]);
@@ -1132,8 +1174,8 @@ Report Round::finish() {
             // The standing-aside share is judged by whole rounds as well,
             // because it decides how fast a quota is spent.
             if (sharing)
-                learn_yield(report.unjudged ? 0. : all / lanes_ / net(report.seconds - paused), all / lanes_,
-                            net(report.seconds), report.throttled || paused > 0.);
+                learn_yield(report.unjudged ? 0. : all / lanes_ / net(service_seconds - paused), all / lanes_,
+                            net(service_seconds), report.throttled || paused > 0.);
             for (unsigned d = 0; d < devices_ && !report.unjudged; ++d)
                 for (std::size_t kind = 0; kind < kind_count; ++kind) {
                     if (!shared_[d][kind] || !device_units[d][kind]) continue;
@@ -1170,7 +1212,7 @@ Report Round::finish() {
         if (comparable && !sharing && !solo_ && (yield_testing_ || knowledge_.yield.bracket))
             learn_yield(0., 0., 0., false);
     }
-    if (intact) ledger_.device_share = knowledge_.device_share;
+    if (valid_results) ledger_.device_share = knowledge_.device_share;
     for (unsigned device = 0; device < devices_; ++device)
         for (std::size_t kind = 0; kind < kind_count; ++kind) {
             if (!eligible_[device][kind]) continue;
@@ -1187,37 +1229,6 @@ Report Round::finish() {
             if (explored_[device][kind])
                 cost.probe_interval = device_units[device][kind] > probe_units
                     ? probe_interval_minimum : std::min(probe_interval_limit, 2 * cost.probe_interval);
-        }
-    // Compare the audited units before anything replaces a device result.
-    std::array<std::array<bool, kind_count>, device_limit> withdrawn{};
-    for (const auto& audit : audits_) {
-        if (!intact || !audit.scored) continue;
-        // Only shared jobs schedule audits. Their device claims advance in
-        // order, and ranges returned to the host never reach this list.
-        const auto& ranges = report.jobs[audit.job].device[audit.device].ranges;
-        const auto after = std::ranges::upper_bound(ranges, audit.unit, {}, &Units::first);
-        if (after == ranges.begin()) continue;
-        const auto& range = *std::prev(after);
-        if (audit.unit - range.first >= range.count) continue;
-        const auto kind = std::size_t(jobs_[audit.job].kind);
-        auto& cost = knowledge_.device[audit.device][kind];
-        ++report.audited;
-        if (jobs_[audit.job].agrees(audit.unit, audit.slot)) {
-            if (cost.audits_owed) --cost.audits_owed;
-            continue;
-        }
-        ++report.disagreed;
-        auto& health = ledger_.health[audit.device][kind];
-        health.usable = false;
-        health.status = "Matrix device results disagreed with the host reference.";
-        withdrawn[audit.device][kind] = true;
-    }
-    for (unsigned j = 0; j < jobs_.size(); ++j)
-        for (unsigned device = 0; device < device_limit; ++device) {
-            if (!withdrawn[device][std::size_t(jobs_[j].kind)]) continue;
-            for (const auto range : report.jobs[j].device[device].ranges)
-                for (std::uint32_t unit = range.first; unit < range.first + range.count; ++unit)
-                    report.repair.emplace_back(j, unit);
         }
     ++knowledge_.rounds;
     return report;

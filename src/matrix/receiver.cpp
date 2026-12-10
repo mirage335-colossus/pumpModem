@@ -1166,7 +1166,8 @@ struct Receiver::Impl {
     static constexpr float energy_dispatch_guard = .05f;
 
     bool coherent_cpu_confirmation(const detail::CoherentMaximum& value) const {
-        return !std::isfinite(value.score) || value.score >= search.coherent_cutoff - coherent_dispatch_guard;
+        return value.confirm_on_host || !std::isfinite(value.score) ||
+            value.score >= search.coherent_cutoff - coherent_dispatch_guard;
     }
 
     bool coherent_comparison_matches(const detail::CoherentMaximum& cpu,
@@ -1330,7 +1331,8 @@ struct Receiver::Impl {
         if (search.spread) add_energy(wide, wide_results);
         const auto coherent_index = job_count++;
         const detail::CoherentScoreBatch coherent_batch{tile.complex, maps, phase_map, hypotheses, tones,
-            profile.cells_per_tone, map_bank, bounded_matrix_ready ? bounded_matrix_norm : 0.f, tones_per_hop};
+            profile.cells_per_tone, map_bank, bounded_matrix_ready ? bounded_matrix_norm : 0.f, tones_per_hop,
+            search.coherent_cutoff};
         {
             auto& job = jobs[coherent_index];
             job.kind = assign::Kind::coherent;
@@ -1366,6 +1368,11 @@ struct Receiver::Impl {
                     const float difference = std::abs(host.score - device.score);
                     coherent_difference = std::max(coherent_difference,
                         std::isfinite(difference) ? difference : std::numeric_limits<float>::infinity());
+                    // Skip this comparison only when the new guard already
+                    // requires an exact replacement of an apparent rejection.
+                    if (device.confirm_on_host &&
+                        device.score < search.coherent_cutoff - coherent_dispatch_guard)
+                        continue;
                     matches = matches && coherent_comparison_matches(host, device);
                 }
                 return matches;
@@ -1392,56 +1399,61 @@ struct Receiver::Impl {
                              [&](std::uint32_t row) { project_ahead(host_ahead, row, stop); });
         }
         energy_search.parallel_admitted(round.lanes(), stop, [&](std::size_t lane) { round.lane(lane); });
-        const auto report = round.finish();
-        commit_ahead(host_ahead);
-        commit_device_lookahead(device_ahead, report.seconds, host_round_seconds);
+        const auto& ledger_health = scoring_ledger.health;
+        const auto withdrawn = [&](unsigned device, assign::Kind kind) {
+            return !ledger_health[device][std::size_t(kind)].usable;
+        };
+        double repair_energy_seconds = 0., repair_coherent_seconds = 0.;
+        bool confirmed_coherent = false;
+        const auto finalize = [&](const assign::Report& scored) {
+            const auto finalize_started = Clock::now();
+            commit_ahead(host_ahead);
+            commit_device_lookahead(device_ahead, scored.seconds, host_round_seconds);
+            for (unsigned index = 0; index < job_count; ++index) {
+                if (!scored.jobs[index].failed) continue;
+                throw Error((index == coherent_index ? "Matrix Vulkan coherent scoring failed: "
+                                                     : "Matrix GPU scoring failed: ") + scored.jobs[index].error);
+            }
+            // Results withdrawn by an audit are scored again with the host arithmetic.
+            if (!scored.repair.empty()) {
+                const auto repair_started = Clock::now();
+                energy_search.parallel(scored.repair.size(), stop, [&](std::size_t index) {
+                    jobs[scored.repair[index].first].score(scored.repair[index].second);
+                });
+                const double elapsed = seconds(repair_started);
+                const auto coherent_repairs = std::ranges::count(scored.repair, coherent_index,
+                    &std::pair<unsigned, std::uint32_t>::first);
+                repair_coherent_seconds = elapsed * coherent_repairs / scored.repair.size();
+                repair_energy_seconds = elapsed - repair_coherent_seconds;
+            }
+            // Near admission, use the original host arithmetic. Quiet tiles with
+            // no such candidates do not need to wake the worker pool.
+            std::vector<std::size_t> confirmation;
+            for (unsigned device = 0; device < devices; ++device) {
+                if (withdrawn(device, assign::Kind::coherent)) continue;
+                for (const auto range : scored.jobs[coherent_index].device[device].ranges) {
+                    const auto first = runs[range.first].first;
+                    for (auto index = first; index < first + range_hypotheses(range); ++index)
+                        if (coherent_cpu_confirmation(coherent[index])) confirmation.push_back(index);
+                }
+            }
+            if (!confirmation.empty()) {
+                confirmed_coherent = true;
+                const auto confirmation_started = Clock::now();
+                energy_search.parallel(confirmation.size(), stop, [&](std::size_t index) {
+                    const auto hypothesis = confirmation[index];
+                    coherent[hypothesis] = score_host_coherent(hypotheses[hypothesis], tones_per_hop);
+                });
+                repair_coherent_seconds += seconds(confirmation_started);
+            }
+            return seconds(finalize_started);
+        };
+        const auto report = devices || !device_ahead.coordinates.empty() ? round.finish(finalize) : round.finish();
         stats.scoring_audits += report.audited;
         stats.scoring_audit_failures += report.disagreed;
         stats.scoring_audit_energy_difference = std::max(stats.scoring_audit_energy_difference, energy_difference);
         stats.scoring_audit_coherent_difference =
             std::max(stats.scoring_audit_coherent_difference, coherent_difference);
-
-        for (unsigned index = 0; index < job_count; ++index) {
-            if (!report.jobs[index].failed) continue;
-            throw Error((index == coherent_index ? "Matrix Vulkan coherent scoring failed: "
-                                                 : "Matrix GPU scoring failed: ") + report.jobs[index].error);
-        }
-        // Results withdrawn by an audit are scored again with the host arithmetic.
-        double repair_energy_seconds = 0., repair_coherent_seconds = 0.;
-        if (!report.repair.empty()) {
-            const auto repair_started = Clock::now();
-            energy_search.parallel(report.repair.size(), stop, [&](std::size_t index) {
-                jobs[report.repair[index].first].score(report.repair[index].second);
-            });
-            const double elapsed = seconds(repair_started);
-            const auto coherent_repairs = std::ranges::count(report.repair, coherent_index,
-                &std::pair<unsigned, std::uint32_t>::first);
-            repair_coherent_seconds = elapsed * coherent_repairs / report.repair.size();
-            repair_energy_seconds = elapsed - repair_coherent_seconds;
-        }
-        const auto& ledger_health = scoring_ledger.health;
-        const auto withdrawn = [&](unsigned device, assign::Kind kind) {
-            return !ledger_health[device][std::size_t(kind)].usable;
-        };
-        // Near admission, use the original host arithmetic. Quiet tiles with
-        // no such candidates do not need to wake the worker pool.
-        std::vector<std::size_t> confirmation;
-        for (unsigned device = 0; device < devices; ++device) {
-            if (withdrawn(device, assign::Kind::coherent)) continue;
-            for (const auto range : report.jobs[coherent_index].device[device].ranges) {
-                const auto first = runs[range.first].first;
-                for (auto index = first; index < first + range_hypotheses(range); ++index)
-                    if (coherent_cpu_confirmation(coherent[index])) confirmation.push_back(index);
-            }
-        }
-        if (!confirmation.empty()) {
-            const auto confirmation_started = Clock::now();
-            energy_search.parallel(confirmation.size(), stop, [&](std::size_t index) {
-                const auto hypothesis = confirmation[index];
-                coherent[hypothesis] = score_host_coherent(hypotheses[hypothesis], tones_per_hop);
-            });
-            repair_coherent_seconds += seconds(confirmation_started);
-        }
 
         // Each stage is charged its share of the round's lane time. Device
         // sessions overlap those totals and are reported at their wall time.
@@ -1458,20 +1470,23 @@ struct Receiver::Impl {
                 if (!work.sessions) continue;
                 std::size_t scored = 0;
                 for (const auto range : work.ranges) scored += range_hypotheses(range);
-                if (!withdrawn(device, is_coherent ? assign::Kind::coherent : assign::Kind::energy))
-                    on_devices += scored;
+                const bool accepted = !withdrawn(device, is_coherent ? assign::Kind::coherent : assign::Kind::energy);
+                const auto accepted_units = accepted ? scored : 0;
+                on_devices += accepted_units;
                 const auto& receipt = receipts[index][device];
                 stats.gpu_map_bytes_total += receipt.map_bytes;
                 if (!scored) continue;
-                if (const auto uuid = scorers[device]->uuid())
-                    record_adapter(*uuid, scorers[device]->name(),
-                                   is_coherent ? &AdapterWork::coherent : &AdapterWork::energy,
-                                   scored * (is_coherent ? words : 1), work.seconds);
+                if (accepted_units) {
+                    if (const auto uuid = scorers[device]->uuid())
+                        record_adapter(*uuid, scorers[device]->name(),
+                                       is_coherent ? &AdapterWork::coherent : &AdapterWork::energy,
+                                       accepted_units * (is_coherent ? words : 1), work.seconds);
+                }
                 if (is_coherent) {
-                    add_work(stats.coherent_vulkan, scored * words, work.seconds);
+                    add_work(stats.coherent_vulkan, accepted_units * words, work.seconds);
                     device_coherent_seconds += work.seconds;
                 } else {
-                    add_work(stats.gpu, scored, work.seconds);
+                    add_work(stats.gpu, accepted_units, work.seconds);
                     stats.row_bytes = receipt.row_bytes;
                     stats.map_bytes = receipt.map_bytes;
                     stats.result_bytes = receipt.result_bytes;
@@ -1490,11 +1505,11 @@ struct Receiver::Impl {
             } else {
                 device_energy += on_devices;
                 host_energy += hypotheses.size() - on_devices;
-                host_energy_seconds += job.host_lane_seconds * lane_share;
+                host_energy_seconds += (job.host_lane_seconds + job.audit_lane_seconds) * lane_share;
             }
         }
         const auto energy_total = hypotheses.size() * (search.spread ? 2 : 1);
-        if (host_energy) add_work(stats.cpu, host_energy, host_energy_seconds);
+        if (host_energy || host_energy_seconds > 0.) add_work(stats.cpu, host_energy, host_energy_seconds);
         const auto status_of = [&](assign::Kind kind) -> std::string {
             for (unsigned device = 0; device < devices; ++device)
                 if (const auto& health = ledger_health[device][std::size_t(kind)]; !health.status.empty())
@@ -1506,13 +1521,14 @@ struct Receiver::Impl {
             : device_energy == energy_total ? "GPU" : "CPU + GPU";
         stats.device_status = devices ? energy_status : energy_search.device_status();
         const auto host_coherent = hypotheses.size() - device_coherent;
-        if (host_coherent || !confirmation.empty()) ++stats.host_coherent_assignments;
+        if (host_coherent || confirmed_coherent) ++stats.host_coherent_assignments;
         stats.coherent_status = status_of(assign::Kind::coherent);
         stats.coherent_route = !device_coherent
             ? (stats.coherent_status.empty() ? "CPU direct" : "CPU fallback")
             : host_coherent ? "CPU direct + Vulkan FP32" : "Vulkan FP32 direct";
         add_work(stats.coherent, hypotheses.size() * words,
-                 (report.jobs[coherent_index].host_lane_seconds + device_coherent_seconds) * lane_share +
+                 (report.jobs[coherent_index].host_lane_seconds + report.jobs[coherent_index].audit_lane_seconds +
+                  device_coherent_seconds) * lane_share +
                      repair_coherent_seconds);
         if (busiest >= 0 || (devices && stats.adapters.empty())) {
             const auto& scorer = *scorers[busiest >= 0 ? unsigned(busiest) : 0u];
