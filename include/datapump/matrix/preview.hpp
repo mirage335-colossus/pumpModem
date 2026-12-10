@@ -31,6 +31,8 @@ struct TransmitPreviewOptions {
     double cover_ratio = 0;
     std::optional<HelperTransmit> helper;
     double block_en0_db = 32;
+    // Two-second start index. Pass the resulting DATA key address as ordinal.
+    std::optional<std::uint64_t> utc_opening;
 };
 
 // Deterministic expected transmit spectrum before the modeled propagation path.

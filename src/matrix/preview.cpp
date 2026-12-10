@@ -48,7 +48,9 @@ TransmitPreview preview_transmission(const Profile& profile, const Crypto& key,
         lead > maximum_preview_samples - data_samples ||
         tail > maximum_preview_samples - data_samples - lead)
         throw Error("Matrix transmit preview exceeds its bounded source capacity.");
-    const auto schedule = make_schedule(profile, key, ordinal);
+    const auto schedule = options.utc_opening ? make_utc_opening_schedule(profile, key, *options.utc_opening) :
+        make_schedule(profile, key, ordinal);
+    if (schedule.ordinal != ordinal) throw Error("Matrix preview UTC opening does not match the DATA word address.");
     auto waveform = modulate(profile, schedule, word);
     if (options.cover_ratio > 0) {
         // The preview repeats the same private shaped-cover realization. This

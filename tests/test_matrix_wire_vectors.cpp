@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <iostream>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -216,8 +217,13 @@ datapump::Crypto test_key() {
     return datapump::Crypto::from_independent_roots(serpent, aes);
 }
 
-void check_vector(const VectorCase& test, const datapump::Crypto& key) {
-    const auto schedule = make_schedule(test.profile, key, test.ordinal);
+void check_vector(const VectorCase& test, const datapump::Crypto& key,
+                  std::optional<std::uint64_t> opening = {}) {
+    const auto schedule = opening ? make_utc_opening_schedule(test.profile, key, *opening) :
+                                    make_schedule(test.profile, key, test.ordinal);
+    const auto opening_matches = test.profile.utc_uniform_calendar() ? !schedule.utc_opening : schedule.utc_opening == opening;
+    require(schedule.ordinal == test.ordinal && opening_matches,
+            std::string(test.name) + " opening index or logical word address changed");
     const auto actual = fingerprint(test.profile, schedule);
     require(actual.fnv32 == test.expected_fnv32, std::string(test.name) + " FNV-1a 32-bit fingerprint changed");
     require(actual.fnv64 == test.expected_fnv64, std::string(test.name) + " FNV-1a 64-bit fingerprint changed");
@@ -236,41 +242,105 @@ void check_vector(const VectorCase& test, const datapump::Crypto& key) {
     }
 }
 
+void check_utc_opening(const datapump::Crypto& key) {
+    using namespace std::chrono_literals;
+    constexpr auto unix_time = UtcTime{std::chrono::milliseconds{1'800'000'000'000LL}};
+    constexpr auto start = unix_time + 2s;
+    constexpr std::uint64_t first_opening = 900'000'001;
+    constexpr std::uint64_t second_opening = first_opening + 1;
+    require(utc_opening_address(start) == first_opening && utc_opening_time(first_opening) == start &&
+            utc_opening_time(second_opening) == start + 2s,
+            "Matrix opening did not use the exact even UTC index");
+    require(utc_candidate_openings(start + 6s, start + 6s) == UtcAddressRange{first_opening, 7} &&
+            utc_candidate_openings(start - 6s, start - 6s) == UtcAddressRange{first_opening - 6, 7} &&
+            utc_candidate_openings(start + 6s + 1ns, start + 6s + 1ns) == UtcAddressRange{second_opening, 6} &&
+            utc_candidate_openings(start + 6s, start + 8s) == UtcAddressRange{first_opening, 8},
+            "Matrix opening search lost an exact ±6 s boundary or included an off-grid start");
+    const auto last_opening = static_cast<std::uint64_t>(UtcTime::max().time_since_epoch() / utc_data_start_period);
+    const auto last_range = utc_candidate_openings(UtcTime::max(), UtcTime::max());
+    require(utc_candidate_openings(UtcTime{}, UtcTime{}) == UtcAddressRange{0, 4} &&
+            last_range.first + last_range.count - 1 == last_opening &&
+            utc_opening_time(last_range.first) >= UtcTime::max() - 6s &&
+            utc_opening_time(last_range.first - 1) < UtcTime::max() - 6s,
+            "Matrix opening search did not clip to the representable time range");
+
+    const auto rejects = [](auto&& operation) {
+        try { operation(); } catch (const std::exception&) { return true; }
+        return false;
+    };
+    require(rejects([&] { (void)utc_opening_address(start + 1ns); }) &&
+            rejects([&] { (void)utc_opening_time(last_opening + 1); }) &&
+            rejects([&] { (void)utc_candidate_openings(start, start + 4s); }) &&
+            rejects([&] { (void)make_utc_opening_schedule(Profile{}, key, first_opening); }),
+            "Matrix accepted an invalid opening index or oversized opening menu");
+
+    const Profile profile{.nominal_shift_hz = -30, .epoch = 0x1020304050607080ULL, .address_mode = AddressMode::utc};
+    constexpr std::uint64_t q = 175'781'250;
+    require(utc_address_for(start, profile.utc_slot()) == q && utc_address_for(start + 2s, profile.utc_slot()) == q,
+            "Matrix restart fixture no longer places both openings in one logical bucket");
+    check_vector({"first opening at q", profile, q, 0x16d, 0xe1cf1c4aU, 0x56efb5d9386bbe4aULL, 0x005f,
+                  {0, 1, 7, 16, 31, 63}, {172, 33, 343, 187, 192, 176}, {9, 13, 26, 6, 18, 11}, {1, 1, 2, 0, 2, 0}},
+                 key, first_opening);
+    check_vector({"restarted opening at q", profile, q, 0x16d, 0x9a0847b9U, 0xc343155d68d39ef9ULL, 0x011a,
+                  {0, 1, 7, 16, 31, 63}, {25, 211, 236, 154, 44, 67}, {21, 26, 21, 23, 10, 3}, {3, 0, 3, 2, 0, 3}},
+                 key, second_opening);
+    check_vector({"continuation at q", profile, q, 0x16d, 0xcbe89892U, 0x1aa4b2e32d809832ULL, 0x0167,
+                  {0, 1, 7, 16, 31, 63}, {64, 76, 313, 37, 214, 150}, {3, 31, 13, 19, 9, 25}, {0, 0, 0, 1, 2, 3}}, key);
+}
+
 void check_utc_addressing(const datapump::Crypto& key) {
     using namespace std::chrono_literals;
     constexpr auto unix_time = UtcTime{std::chrono::milliseconds{1'800'000'000'000LL}};
-    constexpr std::uint64_t aligned_address = 1'406'250'000;
-    require(utc_slot_duration == 1280ms && utc_address_time(aligned_address) == unix_time &&
-            utc_address_at_or_after(unix_time - 1ns) == aligned_address &&
-            utc_address_at_or_after(unix_time) == aligned_address &&
-            utc_address_at_or_after(unix_time + 1ns) == aligned_address + 1,
-            "Matrix UTC grid did not round transmission times up to an exact slot");
+    constexpr auto transmit_start = unix_time + 2s;
+    require(utc_data_start_period == 2s &&
+            utc_data_start_at_or_after(unix_time - 1ns) == unix_time &&
+            utc_data_start_at_or_after(unix_time) == unix_time &&
+            utc_data_start_at_or_after(unix_time + 1ns) == transmit_start &&
+            utc_data_start_at_or_after(UtcTime{}) == UtcTime{},
+            "Matrix first DATA did not round up to the next even UTC second");
 
-    const auto late_capture = utc_candidate_addresses(unix_time + 6s, unix_time + 6s);
-    const auto early_capture = utc_candidate_addresses(unix_time - 6s, unix_time - 6s);
-    require(late_capture.first == aligned_address && late_capture.count == 10 &&
-            early_capture.first == aligned_address - 9 && early_capture.count == 10,
-            "Matrix UTC search excluded an exact clock limit");
-    const auto outside = utc_candidate_addresses(unix_time + 6s + 1ns, unix_time + 6s + 1ns);
-    require(outside.first == aligned_address + 1, "Matrix UTC search widened its declared clock limit");
-    const auto first_range = utc_candidate_addresses(UtcTime{}, UtcTime{});
-    const auto last_range = utc_candidate_addresses(UtcTime::max(), UtcTime::max());
-    const auto last_address = static_cast<std::uint64_t>(UtcTime::max().time_since_epoch() / utc_slot_duration);
-    require(first_range.first == 0 && first_range.count == 5 &&
+    constexpr auto word_duration = Profile{}.utc_slot();
+    constexpr std::uint64_t address = 175'781'250;
+    require(word_duration == 10240ms && utc_address_time(address, word_duration) == unix_time &&
+            utc_address_for(unix_time - 1ns, word_duration) == address - 1 &&
+            utc_address_for(unix_time, word_duration) == address &&
+            utc_address_for(transmit_start, word_duration) == address &&
+            utc_address_for(transmit_start + word_duration, word_duration) == address + 1,
+            "Matrix UTC bucket did not floor the off-grid start or advance one address per word");
+
+    const auto late_capture = utc_candidate_addresses(transmit_start + 6s, transmit_start + 6s, word_duration);
+    const auto early_capture = utc_candidate_addresses(transmit_start - 6s, transmit_start - 6s, word_duration);
+    require(late_capture.first == address && late_capture.count == 2 &&
+            early_capture.first == address - 1 && early_capture.count == 2,
+            "Matrix UTC search excluded a partially intersected bucket at the exact clock limit");
+    const auto past_bucket = utc_address_time(address + 1, word_duration) + 6s;
+    const auto outside = utc_candidate_addresses(past_bucket, past_bucket, word_duration);
+    require(outside.first == address + 1, "Matrix UTC search admitted a bucket wholly outside its clock range");
+    const auto first_range = utc_candidate_addresses(UtcTime{}, UtcTime{}, word_duration);
+    const auto last_range = utc_candidate_addresses(UtcTime::max(), UtcTime::max(), word_duration);
+    const auto last_address = utc_address_for(UtcTime::max(), word_duration);
+    const auto last_first_edge = utc_address_time(last_range.first, word_duration);
+    require(first_range.first == 0 && first_range.count == 1 &&
             last_range.first + last_range.count - 1 == last_address &&
-            utc_address_time(last_range.first) >= UtcTime::max() - 6s &&
-            utc_address_time(last_range.first - 1) < UtcTime::max() - 6s,
+            last_first_edge <= UtcTime::max() - 6s &&
+            (UtcTime::max() - 6s) - last_first_edge < word_duration,
             "Matrix UTC search did not clamp to the representable time range");
 
     const auto rejects = [](auto&& operation) {
         try { operation(); } catch (const std::exception&) { return true; }
         return false;
     };
-    require(rejects([&] { (void)utc_address_at_or_after(UtcTime{} - 1ns); }) &&
-            rejects([&] { (void)utc_address_at_or_after(UtcTime::max()); }) &&
-            rejects([&] { (void)utc_address_time(last_address + 1); }) &&
-            rejects([&] { (void)utc_candidate_addresses(unix_time + 1ns, unix_time); }) &&
-            rejects([&] { (void)utc_candidate_addresses(unix_time, unix_time + 25s); }),
+    constexpr auto shortest = Profile{.copies = 1, .waveform = Waveform::fast_62}.utc_key_slot();
+    const auto broad = utc_candidate_addresses(transmit_start + 6s, transmit_start + 6s, shortest);
+    require(broad.count > 16 && broad.count <= max_utc_candidates,
+            "Matrix shortest word did not widen its UTC address menu");
+    require(rejects([&] { (void)utc_data_start_at_or_after(UtcTime{} - 1ns); }) &&
+            rejects([&] { (void)utc_data_start_at_or_after(UtcTime::max()); }) &&
+            rejects([&] { (void)utc_address_for(UtcTime{} - 1ns, word_duration); }) &&
+            rejects([&] { (void)utc_address_for(unix_time, 0ns); }) &&
+            rejects([&] { (void)utc_address_time(last_address + 1, word_duration); }) &&
+            rejects([&] { (void)utc_candidate_addresses(unix_time + 1ns, unix_time, word_duration); }) &&
+            rejects([&] { (void)utc_candidate_addresses(unix_time, unix_time + 25s, shortest); }),
             "Matrix accepted an invalid UTC time or candidate range");
 
     Profile profile;
@@ -278,26 +348,141 @@ void check_utc_addressing(const datapump::Crypto& key) {
     profile.address_mode = AddressMode::utc;
     profile.epoch = 0x1020304050607080ULL;
     profile.nominal_shift_hz = -30;
-    require(profile.address_step() == 8, "Matrix UTC step does not match flat word duration");
+    require(profile.address_step() == 1, "Matrix UTC flat waveform did not advance by one word");
     auto held = profile;
     held.cells_per_tone = 3;
-    require(held.address_step() == 24, "Matrix UTC step does not include held cells");
+    require(held.utc_slot() == 3 * word_duration && held.address_step() == 1,
+            "Matrix UTC word duration does not include held cells");
     profile.hopping = true;
-    require(profile.address_step() == 10, "Matrix UTC step does not include hopping guard time");
-    const auto address = utc_address_at_or_after(unix_time + 1ns);
-    const VectorCase utc_vector{"UTC hopping", profile, address, 0x16d, 0xf47eff96U, 0x907e3ab4b597e856ULL,
-        0x00e3, {0, 1, 7, 16, 31, 63}, {31, 11, 306, 221, 262, 254}, {6, 19, 21, 1, 9, 22}, {1, 0, 2, 2, 3, 1}};
+    require(profile.utc_slot() == 12800ms && profile.address_step() == 1,
+            "Matrix UTC word duration does not include hopping guard time");
+    const auto hop_address = utc_address_for(transmit_start, profile.utc_slot());
+    const VectorCase utc_vector{"UTC hopping", profile, hop_address, 0x16d, 0x1d251c66U, 0x32cf91b0cd375526ULL,
+        0x035f, {0, 1, 7, 16, 31, 63}, {207, 288, 137, 22, 249, 301}, {22, 24, 31, 11, 1, 6}, {2, 2, 3, 2, 1, 2}};
     check_vector(utc_vector, key);
-    require(make_schedule(profile, key, address + profile.address_step()).word_mask == 0x01b0,
+    require(make_schedule(profile, key, hop_address + 1).word_mask == 0x00ef,
             "Matrix UTC payload mask did not advance with the next DATA block");
     auto alternate = profile;
     alternate.address_mode = AddressMode::ordinal;
-    require(make_schedule(alternate, key, address).word_mask == 0x03a3,
+    require(make_schedule(alternate, key, hop_address).word_mask == 0x0127,
             "Matrix UTC and explicit ordinal masks share an address domain");
     alternate = profile;
     alternate.copies = 4;
-    require(make_schedule(alternate, key, address).word_mask == 0x0383,
+    require(make_schedule(alternate, key, hop_address).word_mask == 0x00a5,
             "Matrix UTC payload mask did not distinguish waveform geometry");
+}
+
+void check_utc_uniform_cadence(const datapump::Crypto& key) {
+    using namespace std::chrono_literals;
+    constexpr auto start = UtcTime{std::chrono::milliseconds{1'800'000'000'000LL}};
+    constexpr Profile fastest{.copies = 1, .address_mode = AddressMode::utc, .waveform = Waveform::fast_62};
+    constexpr Profile repeated{.copies = 3, .address_mode = AddressMode::utc, .waveform = Waveform::fast_62};
+    constexpr Profile five{.copies = 5, .address_mode = AddressMode::utc, .waveform = Waveform::fast_62};
+    constexpr Profile repeated_slow{.copies = 3, .address_mode = AddressMode::utc, .waveform = Waveform::fast_31};
+    constexpr Profile held{.cells_per_tone = 3, .address_mode = AddressMode::utc, .waveform = Waveform::fast_31};
+    constexpr Profile wide{.nominal_shift_hz = -30, .epoch = 0x1020304050607080ULL,
+                           .address_mode = AddressMode::utc, .waveform = Waveform::wide_125};
+    static_assert(fastest.utc_slot() == 512ms && fastest.utc_key_slot() == 512ms && fastest.address_step() == 1 &&
+                  repeated.utc_slot() == 1536ms && repeated.utc_key_slot() == 1536ms && repeated.address_step() == 1 &&
+                  repeated.utc_opening_period() == 1536ms && five.utc_opening_period() == 2560ms &&
+                  five.utc_key_slot() == 2560ms && five.address_step() == 1 &&
+                  repeated_slow.utc_opening_period() == 3072ms && repeated_slow.utc_key_slot() == 3072ms &&
+                  repeated_slow.address_step() == 1 &&
+                  held.utc_slot() == 6144ms && held.utc_key_slot() == 2048ms && held.address_step() == 3 &&
+                  wide.utc_slot() == 4096ms && wide.utc_key_slot() == 2048ms && wide.address_step() == 2);
+    constexpr auto opening_period = wide.utc_opening_period();
+    const auto opening = utc_opening_address(start, opening_period);
+    require(opening_period == 2048ms && utc_opening_time(opening, opening_period) == start &&
+            utc_data_start_at_or_after(start - 1ns, opening_period) == start &&
+            utc_data_start_at_or_after(start + 1ns, opening_period) == start + 2048ms,
+            "Matrix compact opening did not use exact 2.048 s UTC alignment");
+
+    for (const auto& profile : {fastest, repeated, five, repeated_slow, held, wide}) {
+        const auto duration = profile.utc_slot();
+        const auto slot = profile.utc_key_slot();
+        const auto first_start = utc_data_start_at_or_after(start, profile.utc_opening_period());
+        const auto previous = utc_transmit_word_address(profile, first_start, 0);
+        for (std::size_t word = 1; word <= 64; ++word) {
+            const auto next = utc_transmit_word_address(profile, first_start, word);
+            require(next == previous + word * profile.address_step() &&
+                    utc_address_time(next, slot) == first_start + word * duration,
+                    "Matrix compact DATA cadence left the exact UTC key lattice");
+        }
+    }
+
+    const auto restart = start + opening_period;
+    require(utc_address_for(start, wide.utc_slot()) == utc_address_for(restart, wide.utc_slot()),
+            "Matrix compact restart fixture no longer shares a full-word bucket");
+    const auto first = make_utc_opening_schedule(wide, key, opening);
+    const auto restarted = make_utc_opening_schedule(wide, key, utc_opening_address(restart, opening_period));
+    require(!first.utc_opening && !restarted.utc_opening && first.ordinal + 1 == restarted.ordinal &&
+            first.word_mask == 0x0160 && restarted.word_mask == 0x01a9,
+            "Matrix compact restart reused the canceled opening's key");
+    const auto slot = fastest.utc_key_slot();
+    const auto ordinal = utc_transmit_word_address(fastest, start, 0);
+    const auto intersect = utc_candidate_word_points(start + 6s, start + 6s, slot);
+    const auto beyond = utc_candidate_word_points(start + 6s + 1ns, start + 6s + 1ns, slot);
+    const auto at_epoch = utc_candidate_word_points(UtcTime{}, UtcTime{}, slot);
+    require(intersect.first == ordinal && beyond.first == ordinal + 1 && at_epoch.first == 0,
+            "Matrix compact candidate search admitted a bucket without its exact point");
+
+    const auto last_opening = utc_opening_time(UtcTime::max().time_since_epoch() / opening_period, opening_period);
+    const auto last_word = static_cast<std::size_t>((UtcTime::max() - last_opening) / fastest.utc_slot());
+    require(utc_address_time(utc_transmit_word_address(fastest, last_opening, last_word), slot) <= UtcTime::max(),
+            "Matrix compact word rejected its final representable onset");
+    try {
+        (void)utc_transmit_word_address(fastest, last_opening, last_word + 1);
+        require(false, "Matrix compact word accepted an overflowing transmit onset");
+    } catch (const std::overflow_error&) {}
+    try {
+        (void)utc_transmit_word_address(fastest, start + 1ns, 0);
+        require(false, "Matrix compact word accepted an off-grid opening");
+    } catch (const std::invalid_argument&) {}
+}
+
+void check_utc_compatible_periods(const datapump::Crypto& key) {
+    using namespace std::chrono_literals;
+    constexpr auto instant = UtcTime{std::chrono::milliseconds{1'800'000'000'000LL}} + 1ns;
+    constexpr Profile fallback{.copies = 7, .nominal_shift_hz = -30, .epoch = 0x1020304050607080ULL,
+                               .address_mode = AddressMode::utc, .waveform = Waveform::fast_62};
+    static_assert(fallback.utc_uniform_calendar() && !fallback.utc_exact_calendar() &&
+                  fallback.utc_slot() == 3584ms && fallback.utc_opening_period() == 2s &&
+                  fallback.utc_key_slot() == 2s && fallback.address_step() == 1);
+    const auto start = utc_data_start_at_or_after(instant, fallback.utc_opening_period());
+    constexpr std::array<std::uint64_t, 9> baseline_addresses{
+        900'000'001, 900'000'002, 900'000'004, 900'000'006, 900'000'008, 900'000'009,
+        900'000'011, 900'000'013, 900'000'015};
+    for (std::size_t word = 0; word < baseline_addresses.size(); ++word)
+        require(utc_transmit_word_address(fallback, start, word) == baseline_addresses[word],
+                "Matrix compact fallback changed the v6 cadence");
+    const VectorCase v6{"62.5 Hz seven-copy v6 fallback", fallback, baseline_addresses[0], 0x16d,
+        0x3c00a36fU, 0x1005b51e68a4010fULL, 0x00b4, {0, 1, 7, 16, 31, 223},
+        {186, 185, 180, 168, 190, 190}, {15, 13, 13, 19, 5, 30}, {1, 1, 0, 1, 2, 3}};
+    check_vector(v6, key, utc_opening_address(start, fallback.utc_opening_period()));
+    check_vector(v6, key);
+
+    for (const auto waveform : {Waveform::fast_31, Waveform::fast_62, Waveform::wide_125}) {
+        for (unsigned copies = 1; copies <= 64; ++copies) {
+            for (unsigned hold = 1; hold <= 32; ++hold) {
+                const Profile profile{.copies = copies, .cells_per_tone = hold,
+                                      .address_mode = AddressMode::utc, .waveform = waveform};
+                const auto duration = profile.utc_slot();
+                const auto slot = profile.utc_key_slot();
+                const auto period = profile.utc_opening_period();
+                const auto base_slot = duration >= 2s ? 2s : duration >= 1s ? 1s : 500ms;
+                require(slot >= base_slot && slot <= duration,
+                        "Matrix compatible calendar increased the key density or skipped a physical word");
+                if (profile.utc_exact_calendar()) {
+                    require(period % slot == 0ns && duration % slot == 0ns &&
+                            profile.address_step() * slot == duration,
+                            "Matrix exact key lattice does not divide every start in its profile");
+                } else {
+                    require(period == 2s && slot == base_slot && profile.address_step() == 1,
+                            "Matrix compact bucket fallback changed its previous calendar");
+                }
+            }
+        }
+    }
 }
 
 void check_waveform_profiles(const datapump::Crypto& key) {
@@ -311,44 +496,47 @@ void check_waveform_profiles(const datapump::Crypto& key) {
         VectorCase wire;
         int iq_rate;
         double rate, spacing;
-        std::chrono::nanoseconds slot;
+        std::chrono::nanoseconds word_duration, key_slot;
         std::size_t positions;
     };
     const std::array<Geometry, 3> geometries{{
-        {{"31.25 Hz UTC", utc_profile(Waveform::fast_31), 1'757'812'501, 0x16d,
-          0x5bcb59c7U, 0x4ca57595711cada7ULL, 0x0142, {0, 1, 7, 16, 31, 63},
-          {187, 154, 178, 159, 205, 205}, {31, 17, 1, 2, 24, 0}, {0, 0, 2, 0, 3, 0}},
-         16000, 31.25, 31.25, 1024ms, 64},
-        {{"62.5 Hz UTC", utc_profile(Waveform::fast_62), 3'515'625'001, 0x16d,
-          0xbd653f58U, 0xad452896c40be998ULL, 0x0301, {0, 1, 7, 16, 31, 63},
-          {181, 164, 167, 179, 170, 161}, {27, 5, 1, 10, 7, 12}, {2, 1, 1, 0, 2, 2}},
-         32000, 62.5, 62.5, 512ms, 32},
+        {{"31.25 Hz UTC", utc_profile(Waveform::fast_31), 878'906'251, 0x16d,
+          0xb841ad57U, 0x14aa2fb5f3c936b7ULL, 0x0198, {0, 1, 7, 16, 31, 63},
+          {207, 162, 146, 179, 153, 161}, {29, 15, 23, 21, 5, 31}, {1, 1, 2, 2, 2, 1}},
+         16000, 31.25, 31.25, 2048ms, 2048ms, 64},
+        {{"62.5 Hz UTC", utc_profile(Waveform::fast_62), 1'757'812'502, 0x16d,
+          0x2b54c753U, 0x35aa9bf1d75da993ULL, 0x0040, {0, 1, 7, 16, 31, 63},
+          {161, 187, 177, 191, 162, 174}, {10, 24, 3, 22, 21, 28}, {3, 3, 1, 2, 0, 0}},
+         32000, 62.5, 62.5, 1024ms, 1024ms, 32},
         {{"125 Hz spacing UTC", utc_profile(Waveform::wide_125), 878'906'251, 0x16d,
-          0x4b8c701bU, 0x1f1b1210f7fe779bULL, 0x009a, {0, 1, 7, 16, 31, 63},
-          {112, 144, 128, 120, 176, 184}, {6, 5, 20, 14, 31, 23}, {1, 3, 1, 3, 1, 0}},
-         8000, 15.625, 125., 2048ms, 16},
+          0x430515a6U, 0x92a60571f073b1e6ULL, 0x01a9, {0, 1, 7, 16, 31, 63},
+          {168, 208, 184, 200, 168, 144}, {24, 24, 7, 11, 7, 27}, {3, 3, 1, 1, 3, 1}},
+         8000, 15.625, 125., 4096ms, 2048ms, 16},
     }};
     for (const auto& geometry : geometries) {
         const auto& test = geometry.wire;
         const auto& profile = test.profile;
+        const auto start = utc_data_start_at_or_after(unix_time + 1ns, profile.utc_opening_period());
         require(profile.iq_rate() == geometry.iq_rate && profile.fsk_rate_hz() == geometry.rate &&
-                profile.tone_spacing_hz() == geometry.spacing && profile.utc_slot() == geometry.slot &&
-                profile.position_count() == geometry.positions && profile.address_step() == 2 &&
+                profile.tone_spacing_hz() == geometry.spacing && profile.utc_slot() == geometry.word_duration &&
+                profile.utc_uniform_calendar() && profile.utc_key_slot() == geometry.key_slot &&
+                profile.position_count() == geometry.positions &&
                 parse_waveform(waveform_id(profile.waveform)) == profile.waveform,
                 "Matrix waveform profile has inconsistent sample, spacing or calendar geometry");
-        require(utc_address_at_or_after(unix_time + 1ns, profile.utc_slot()) == test.ordinal,
-                "Matrix waveform did not select the expected UTC tick");
-        const auto start = utc_address_time(test.ordinal, profile.utc_slot());
-        const auto late = utc_candidate_addresses(start + 6s, start + 6s, profile.utc_slot());
-        const auto early = utc_candidate_addresses(start - 6s, start - 6s, profile.utc_slot());
+        require(utc_address_time(test.ordinal, profile.utc_key_slot()) == start &&
+                utc_transmit_word_address(profile, start, 0) == test.ordinal &&
+                utc_transmit_word_address(profile, start, 1) == test.ordinal + geometry.word_duration / geometry.key_slot,
+                "Matrix waveform did not select the expected UTC key bucket");
+        const auto late = utc_candidate_word_points(start + 6s, start + 6s, profile.utc_key_slot());
+        const auto early = utc_candidate_word_points(start - 6s, start - 6s, profile.utc_key_slot());
         require(late.first == test.ordinal && early.first + early.count - 1 == test.ordinal,
                 "Matrix waveform discarded a start on the declared UTC search boundary");
-        if (profile.waveform == Waveform::fast_62)
-            require(late.count > 16 && late.count <= max_utc_candidates,
-                    "Matrix short waveform did not widen its UTC address menu");
 
-        check_vector(test, key);
+        check_vector(test, key, utc_opening_address(start, profile.utc_opening_period()));
         const auto schedule = make_schedule(profile, key, test.ordinal);
+        const auto hash = fingerprint(profile, schedule);
+        require(hash.fnv64 == test.expected_fnv64 && schedule.word_mask == test.expected_word_mask && !schedule.utc_opening,
+                "Matrix compact opening and direct UTC key bucket produced different schedules");
         for (const auto& tone : schedule.tones) {
             std::array<unsigned, grid_positions> hits{};
             for (const auto position : tone.position) {
@@ -430,6 +618,9 @@ int main() {
         check_vector(test, key);
     }
     check_utc_addressing(key);
+    check_utc_opening(key);
+    check_utc_uniform_cadence(key);
+    check_utc_compatible_periods(key);
     check_waveform_profiles(key);
     std::cout << "Matrix experimental wire vectors passed\n";
 }

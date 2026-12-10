@@ -162,6 +162,10 @@ DATAPUMP_MATRIX_LANE_INLINE void score_cpu_shifts_body(const ScoreBatch& batch, 
 template <bool>
 DATAPUMP_MATRIX_LANE_INLINE void score_cpu_shifts_lanes(const ScoreBatch& batch, std::span<const Hypothesis> run,
                                                         std::span<Maximum> output, float* scores) {
+    if (run.size() <= 4) {
+        score_cpu_shifts_body<4>(batch, run, output, scores);
+        return;
+    }
     switch ((run.size() + 7) / 8) {
     case 1: score_cpu_shifts_body<8>(batch, run, output, scores); break;
     case 2: score_cpu_shifts_body<16>(batch, run, output, scores); break;
@@ -406,7 +410,7 @@ void score_cpu_shifts(const ScoreBatch& batch, std::span<const Hypothesis> run, 
         return;
     }
     thread_local std::vector<float> scratch;
-    const std::size_t lanes = (run.size() + 7u) & ~std::size_t(7);
+    const std::size_t lanes = run.size() <= 4 ? 4 : (run.size() + 7u) & ~std::size_t(7);
     if (scratch.size() < std::size_t(words) * lanes) scratch.resize(std::size_t(words) * lanes);
 #if defined(DATAPUMP_MATRIX_HAS_TARGET_AVX2)
     if (cpu_has_avx2()) {

@@ -5,7 +5,8 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
-#include <ratio>
+#include <numeric>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -38,27 +39,37 @@ std::string_view waveform_id(Waveform);
 std::string_view waveform_label(Waveform);
 Waveform parse_waveform(std::string_view);
 
-// The standard profile retains its original Unix UTC grid. Faster profiles
-// use their own base word duration as the tick.
+// The standard waveform uses two-second UTC openings and word-duration
+// buckets for continuation. Compatible compact geometries use exact points
+// on a lattice commensurate with their opening and word durations.
 using UtcTime = std::chrono::sys_time<std::chrono::nanoseconds>;
-inline constexpr std::size_t utc_slot_samples = 4096;
-inline constexpr auto utc_slot_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(
-    std::chrono::duration<std::int64_t, std::ratio<1, sample_rate>>{utc_slot_samples});
+inline constexpr auto utc_data_start_period = std::chrono::seconds(2);
 inline constexpr auto utc_search_radius = std::chrono::seconds(6);
 inline constexpr unsigned max_utc_candidates = 32;
-static_assert((symbols * cell_samples) % utc_slot_samples == 0);
-static_assert((symbols / 2 * hop_samples) % utc_slot_samples == 0);
+inline constexpr unsigned max_utc_opening_candidates = 8;
+inline constexpr unsigned max_utc_menu = max_utc_candidates + max_utc_opening_candidates;
 
 struct UtcAddressRange {
     std::uint64_t first = 0;
     unsigned count = 0;
+    bool operator==(const UtcAddressRange&) const = default;
 };
 
-std::uint64_t utc_address_at_or_after(UtcTime, std::chrono::nanoseconds slot = utc_slot_duration);
-UtcTime utc_address_time(std::uint64_t, std::chrono::nanoseconds slot = utc_slot_duration);
-// Inclusive clock uncertainty around the first and last candidate arrivals.
+UtcTime utc_data_start_at_or_after(UtcTime, std::chrono::nanoseconds period = utc_data_start_period);
+UtcTime utc_opening_time(std::uint64_t opening, std::chrono::nanoseconds period = utc_data_start_period);
+std::uint64_t utc_opening_address(UtcTime exact_start, std::chrono::nanoseconds period = utc_data_start_period);
+std::uint64_t utc_address_for(UtcTime, std::chrono::nanoseconds slot);
+// The left edge of the address bucket. DATA may start inside the bucket.
+UtcTime utc_address_time(std::uint64_t, std::chrono::nanoseconds slot);
+// All word-duration buckets intersecting the inclusive clock uncertainty
+// around the first and last candidate arrivals.
 UtcAddressRange utc_candidate_addresses(UtcTime first_capture_start, UtcTime last_capture_start,
-                                        std::chrono::nanoseconds slot = utc_slot_duration);
+                                        std::chrono::nanoseconds word_duration);
+// Exact DATA starts inside the inclusive clock uncertainty interval.
+UtcAddressRange utc_candidate_word_points(UtcTime first_capture_start, UtcTime last_capture_start,
+                                          std::chrono::nanoseconds slot);
+// The even UTC starts inside the same inclusive clock uncertainty interval.
+UtcAddressRange utc_candidate_openings(UtcTime first_capture_start, UtcTime last_capture_start);
 
 // Waveform and address parameters are provisioned identically at both peers.
 struct Profile {
@@ -120,16 +131,45 @@ struct Profile {
         return hopping ? tone_count() / 2 * hop_samples : tone_count() * tone_samples();
     }
     constexpr std::chrono::nanoseconds utc_slot() const {
-        return waveform == Waveform::standard ? utc_slot_duration :
-            std::chrono::nanoseconds(std::int64_t(symbols) * cell_samples * 1'000'000'000 / iq_rate());
+        return std::chrono::nanoseconds(std::int64_t(block_samples()) * (1'000'000'000 / iq_rate()));
     }
+    constexpr bool utc_uniform_calendar() const { return waveform != Waveform::standard; }
+    constexpr bool utc_exact_calendar() const { return utc_opening_period() != utc_data_start_period; }
+    constexpr std::chrono::nanoseconds utc_opening_period() const { return utc_calendar().period; }
+    constexpr std::chrono::nanoseconds utc_key_slot() const { return utc_calendar().slot; }
     constexpr std::uint64_t address_step() const {
-        if (address_mode != AddressMode::utc) return 1;
-        const auto slot_samples = waveform == Waveform::standard ? utc_slot_samples : symbols * cell_samples;
-        return block_samples() / slot_samples;
+        if (address_mode != AddressMode::utc || !utc_uniform_calendar()) return 1;
+        const auto [period, slot] = utc_calendar();
+        return period == utc_data_start_period ? 1 : utc_slot() / slot;
     }
     void validate() const;
+
+private:
+    struct UtcCalendar {
+        std::chrono::nanoseconds period, slot;
+    };
+
+    constexpr UtcCalendar utc_calendar() const {
+        constexpr auto one_second = std::chrono::seconds(1);
+        const auto word_duration = utc_slot();
+        if (!utc_uniform_calendar()) return {utc_data_start_period, word_duration};
+        const auto minimum_slot = word_duration >= utc_data_start_period ? utc_data_start_period :
+            word_duration >= one_second ? one_second : std::chrono::milliseconds(500);
+        // Prefer the common 2.048 s grid when it preserves the cold-search
+        // address density. The compatible alternatives are ordered by period.
+        constexpr std::array periods{std::chrono::milliseconds(2048), std::chrono::milliseconds(1536),
+                                     std::chrono::milliseconds(2560), std::chrono::milliseconds(3072)};
+        for (const auto period : periods) {
+            const auto period_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(period);
+            const auto slot = std::chrono::nanoseconds(std::gcd(word_duration.count(), period_ns.count()));
+            if (slot >= minimum_slot) return {period_ns, slot};
+        }
+        return {utc_data_start_period, minimum_slot};
+    }
 };
+
+// Address of a word on the physical DATA cadence from an exact legal opening.
+std::uint64_t utc_transmit_word_address(const Profile&, UtcTime physical_opening, std::size_t word);
 
 struct Tone {
     std::array<std::uint16_t, words> position{};
@@ -142,6 +182,7 @@ struct Schedule {
     std::vector<std::int8_t> hop_shift_bins;
     std::uint16_t word_mask{};
     std::uint64_t ordinal{};
+    std::optional<std::uint64_t> utc_opening;
 };
 
 // Chunkable real-audio rendering for long held-tone profiles.
@@ -164,6 +205,7 @@ private:
 };
 
 Schedule make_schedule(const Profile&, const Crypto&, std::uint64_t ordinal);
+Schedule make_utc_opening_schedule(const Profile&, const Crypto&, std::uint64_t opening);
 void modulate_into(const Profile&, const Schedule&, std::uint16_t payload, std::span<Sample>, float amplitude = 1);
 std::vector<Sample> modulate(const Profile&, const Schedule&, std::uint16_t payload, float amplitude = 1);
 std::vector<float> modulate_audio(const Profile&, const Schedule&, std::uint16_t payload, float amplitude = 1);

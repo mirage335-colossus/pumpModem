@@ -8,6 +8,12 @@
 #include <cstdint>
 #include <numbers>
 #include <span>
+#include <type_traits>
+
+#if (defined(__GNUC__) || defined(__clang__)) && (defined(__x86_64__) || defined(__i386__))
+#include <immintrin.h>
+#define DATAPUMP_MATRIX_CLOCK_AVX2 1
+#endif
 
 namespace datapump::matrix::detail {
 
@@ -90,5 +96,100 @@ inline std::complex<double> sample_bandlimited(std::span<const Sample> samples, 
     }
     return value;
 }
+
+#if defined(DATAPUMP_MATRIX_CLOCK_AVX2)
+struct ClockTapLocation {
+    std::size_t first = 0;
+    std::size_t phase = interpolation_phases;
+};
+
+inline ClockTapLocation clock_tap_location(std::size_t size, double index) {
+    if (!(index >= 0) || index >= static_cast<double>(size)) return {};
+    auto center = static_cast<std::size_t>(index);
+    const double fraction = index - static_cast<double>(center);
+    if (fraction == 0) return {};
+    const double table_index = fraction * interpolation_phases;
+    auto phase = static_cast<std::size_t>(table_index);
+    // This is lround for a positive argument, including values immediately
+    // below a halfway point that can round up during addition of 0.5.
+    phase += table_index - static_cast<double>(phase) >= 0.5;
+    if (phase == interpolation_phases) {
+        ++center;
+        phase = 0;
+    }
+    if (center < static_cast<std::size_t>(interpolation_left) ||
+        size - center <= interpolation_taps - interpolation_left - 1) return {};
+    return {center - interpolation_left, phase};
+}
+
+template<class Output>
+__attribute__((target("avx2")))
+inline void sample_bandlimited_clock_avx2(std::span<const Sample> samples, std::uint64_t source_origin,
+                                          std::size_t offset, double scale, std::span<Output> output) {
+    const auto coordinate = [=](std::size_t i) { return source_origin + (offset + i) * scale; };
+    const auto& table = interpolation_table();
+    std::size_t i = 0;
+    for (; output.size() - i >= 4; i += 4) {
+        const auto index = coordinate(i);
+        const auto first = clock_tap_location(samples.size(), index);
+        if (first.phase != interpolation_phases) {
+            bool same_phase = true;
+            for (std::size_t j = 1; j < 4; ++j) {
+                const auto next = clock_tap_location(samples.size(), coordinate(i + j));
+                same_phase &= next.phase == first.phase && next.first == first.first + j;
+            }
+            if (same_phase) {
+                // Each lane accumulates one I/Q component of one output in
+                // the scalar tap order. This retains the original rounding.
+                auto low = _mm256_setzero_pd();
+                auto high = _mm256_setzero_pd();
+                const auto* source = samples.data() + first.first;
+                const auto& weights = table[first.phase];
+                for (std::size_t tap = 0; tap < interpolation_taps; ++tap) {
+                    const auto iq = _mm256_loadu_ps(reinterpret_cast<const float*>(source + tap));
+                    const auto weight = _mm256_set1_pd(weights[tap]);
+                    low = _mm256_add_pd(low, _mm256_mul_pd(_mm256_cvtps_pd(_mm256_castps256_ps128(iq)), weight));
+                    high = _mm256_add_pd(high, _mm256_mul_pd(_mm256_cvtps_pd(_mm256_extractf128_ps(iq, 1)), weight));
+                }
+                if constexpr (std::is_same_v<Output, Sample>) {
+                    auto* target = reinterpret_cast<float*>(output.data() + i);
+                    _mm_storeu_ps(target, _mm256_cvtpd_ps(low));
+                    _mm_storeu_ps(target + 4, _mm256_cvtpd_ps(high));
+                } else {
+                    auto* target = reinterpret_cast<double*>(output.data() + i);
+                    _mm256_storeu_pd(target, low);
+                    _mm256_storeu_pd(target + 4, high);
+                }
+                continue;
+            }
+        }
+        for (std::size_t j = 0; j < 4; ++j)
+            output[i + j] = Output(sample_bandlimited(samples, coordinate(i + j)));
+    }
+    for (; i < output.size(); ++i) output[i] = Output(sample_bandlimited(samples, coordinate(i)));
+}
+#endif
+
+template<class Output, std::size_t Extent>
+inline void sample_bandlimited_clock(std::span<const Sample> samples, std::uint64_t source_origin,
+                                     std::size_t offset, double scale, std::span<Output, Extent> output) {
+    static_assert(std::is_same_v<Output, Sample> || std::is_same_v<Output, std::complex<double>>);
+#if defined(DATAPUMP_MATRIX_CLOCK_AVX2)
+    static const bool avx2 = [] {
+        __builtin_cpu_init();
+        return __builtin_cpu_supports("avx2");
+    }();
+    // Near nominal clock, most groups of adjacent outputs share one phase
+    // table row. Leave less suitable scales on the original interpolator.
+    if (avx2 && output.size() >= 4 && scale != 1. && std::abs(scale - 1.) <= .0005) {
+        sample_bandlimited_clock_avx2(samples, source_origin, offset, scale, std::span<Output>(output));
+        return;
+    }
+#endif
+    for (std::size_t i = 0; i < output.size(); ++i)
+        output[i] = Output(sample_bandlimited(samples, source_origin + (offset + i) * scale));
+}
+
+#undef DATAPUMP_MATRIX_CLOCK_AVX2
 
 } // namespace datapump::matrix::detail

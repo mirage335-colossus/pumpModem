@@ -25,7 +25,7 @@ inline constexpr float compact_acquisition_energy_cutoff = 8.5f;
 
 struct Search {
     // Explicit ordinal mode uses this opening menu. A configured-start UTC
-    // comparison supplies its known DATA tick through first_ordinal.
+    // comparison supplies its known DATA word address through first_ordinal.
     std::uint64_t first_ordinal = 0;
     unsigned ordinal_count = 8;
     // Number of consecutively scored physical quiet opportunities that close
@@ -43,6 +43,9 @@ struct Search {
     float coherent_cutoff = 20.f;
     bool helper_assistance = false; // Additional measured carrier hypothesis only.
     bool configured_start = false;
+    // A configured UTC comparison beginning at first DATA can supply the
+    // opening index as well as the key address.
+    std::optional<std::uint64_t> configured_utc_opening;
     // Experimental sample-grid phase search for one-cell tones and a
     // declared arrival window. Cost grows with carrier radius and duration.
     bool fine_phase_search = false;
@@ -153,6 +156,7 @@ struct ScopeTone {
 struct Receipt {
     Decision decision = Decision::quiet;
     std::optional<std::uint16_t> payload;
+    // DATA reports its decoded address. Quiet uses the earliest tracked address.
     std::uint64_t ordinal = 0;
     std::uint64_t first_sample = 0;
     std::uint64_t score_first_sample = 0;
@@ -181,7 +185,7 @@ struct Receipt {
     // Refined carrier reference in physical Hz under the clock fit, separate
     // from the detector tile's carrier_hz.
     double scope_carrier_hz = 0;
-    std::uint64_t address_step = 1;
+    std::uint64_t address_step = 1; // Address difference from the preceding tracked opportunity.
     // This DATA independently established a UTC receive alignment.
     bool acquired = false;
     AddressMode address_mode = AddressMode::ordinal;

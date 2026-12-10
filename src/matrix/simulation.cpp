@@ -43,16 +43,23 @@ struct RenderedSource {
     std::size_t horizon = 0; // Includes logical DATA quiet slots, not stored zeros.
 };
 
-std::uint64_t simulation_source_address(const Profile& profile, const Search& search,
-                                        const Simulation& settings, std::size_t slots) {
+struct SourceSchedule {
+    std::uint64_t first_ordinal;
+    std::optional<UtcTime> first_data_utc;
+};
+
+SourceSchedule simulation_source_schedule(const Profile& profile, const Search& search,
+                                          const Simulation& settings, std::size_t slots) {
     if (profile.address_mode == AddressMode::utc) {
         if (settings.source_ordinal_offset != 0)
             throw std::invalid_argument("UTC Matrix simulation uses a scheduled DATA time instead of an ordinal offset");
         constexpr UtcTime synthetic_start{std::chrono::seconds{1'800'000'000}};
         const auto slot = profile.utc_slot();
-        const auto first = utc_address_at_or_after(settings.scheduled_data_utc.value_or(synthetic_start), slot);
-        (void)utc_address_time(first + slots * profile.address_step(), slot);
-        return first;
+        const auto start = utc_data_start_at_or_after(settings.scheduled_data_utc.value_or(synthetic_start),
+                                                     profile.utc_opening_period());
+        if (slots > static_cast<std::uint64_t>((UtcTime::max() - start) / slot))
+            throw std::invalid_argument("Matrix simulation source schedule exceeds the supported UTC range");
+        return {utc_transmit_word_address(profile, start, 0), start};
     }
     if (settings.scheduled_data_utc || settings.capture_clock_offset != std::chrono::nanoseconds::zero())
         throw std::invalid_argument("Matrix simulation UTC settings require the UTC address mode");
@@ -63,16 +70,16 @@ std::uint64_t simulation_source_address(const Profile& profile, const Search& se
     const auto remaining = std::numeric_limits<std::uint64_t>::max() - search.first_ordinal;
     if (settings.source_ordinal_offset > remaining || slots > remaining - settings.source_ordinal_offset)
         throw std::invalid_argument("Matrix simulation source ordinal range overflows");
-    return search.first_ordinal + settings.source_ordinal_offset;
+    return {search.first_ordinal + settings.source_ordinal_offset, std::nullopt};
 }
 
-UtcTime simulation_capture_utc(const Profile& profile, const Simulation& settings, std::uint64_t data_address,
+UtcTime simulation_capture_utc(const Profile& profile, const Simulation& settings, UtcTime scheduled_data,
                                std::size_t data_start, double clock_scale, std::size_t output_count) {
     using namespace std::chrono;
     // Invert the channel's affine sample mapping at the direct DATA arrival.
     const auto data_arrival = round<nanoseconds>(duration<double>{
         (double(data_start) / profile.iq_rate() + settings.arrival_seconds) / clock_scale});
-    const auto scheduled = utc_address_time(data_address, profile.utc_slot()).time_since_epoch().count();
+    const auto scheduled = scheduled_data.time_since_epoch().count();
     const auto bias = settings.capture_clock_offset.count();
     constexpr auto maximum = nanoseconds::max().count();
     if (bias > maximum - scheduled || scheduled + bias < data_arrival.count())
@@ -91,7 +98,8 @@ void add_cover(std::vector<Sample>& source, std::size_t data_start, std::size_t 
 }
 
 void observe_transmitted_tail(std::span<const Sample> source, const Profile& profile, const Crypto& key,
-                              std::uint64_t first_ordinal, std::span<const std::uint16_t> payloads,
+                              std::uint64_t first_ordinal, std::optional<std::uint64_t> utc_opening,
+                              std::span<const std::uint16_t> payloads,
                               std::uint64_t data_start, const Observe& observe,
                               const ObserveTone& observe_tone, std::stop_token stop) {
     if ((!observe && !observe_tone) || source.empty() || stop.stop_requested()) return;
@@ -100,7 +108,8 @@ void observe_transmitted_tail(std::span<const Sample> source, const Profile& pro
     try {
         std::optional<modem::detail::search_fft::FloatPlan> plan;
         if (observe) plan.emplace(cell_samples);
-        detail::TransmitToneObserver tones(profile, key, first_ordinal, payloads, data_start, observe_tone);
+        detail::TransmitToneObserver tones(profile, key, first_ordinal, payloads, data_start, observe_tone,
+                                           false, utc_opening);
         for (auto cell = cells - std::min(cells, max_rows); cell < cells; ++cell) {
             if (cell % 32 == 0) execution::checkpoint();
             if (stop.stop_requested()) return;
@@ -121,7 +130,7 @@ void observe_transmitted_tail(std::span<const Sample> source, const Profile& pro
 }
 
 RenderedSource render_source(const Profile& profile, const Crypto& key,
-                             std::uint64_t first_ordinal,
+                             std::uint64_t first_ordinal, std::optional<std::uint64_t> utc_opening,
                              std::span<const std::uint16_t> payloads,
                              unsigned quiet_slots,
                              const Simulation& settings, std::stop_token stop,
@@ -160,8 +169,7 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
     for (std::size_t message = 0; message < payloads.size(); ++message) {
         if (stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");
         execution::checkpoint();
-        const auto ordinal = first_ordinal + message * profile.address_step();
-        const auto schedule = make_schedule(profile, key, ordinal);
+        const auto schedule = detail::transmission_word_schedule(profile, key, first_ordinal, message, utc_opening);
         const auto first = source.size();
         source.resize(first + block);
         modulate_into(profile, schedule, payloads[message], std::span(source).subspan(first, block));
@@ -171,7 +179,8 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
     source.resize(physical_end);
     if (settings.helper)
         mix_helper(source, profile, data_start, data_end, *settings.helper, stop);
-    observe_transmitted_tail(source, profile, key, first_ordinal, payloads, data_start, observe, observe_tone, stop);
+    observe_transmitted_tail(source, profile, key, first_ordinal, utc_opening, payloads, data_start,
+                             observe, observe_tone, stop);
     source.resize(physical_end + sinc_padding);
     rendered.data_start = data_start;
     rendered.horizon = data_end + trailing;
@@ -215,13 +224,15 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     if (payloads.size() > message_word_limit())
         throw std::invalid_argument("Matrix simulation exceeds the bounded DATA words per episode");
 
-    const auto source_ordinal = simulation_source_address(profile, requested, settings,
+    const auto schedule = simulation_source_schedule(profile, requested, settings,
         payloads.size() + requested.quiet_slots);
+    const auto utc_opening = schedule.first_data_utc
+        ? std::optional(utc_opening_address(*schedule.first_data_utc, profile.utc_opening_period())) : std::nullopt;
     std::optional<Crypto> wrong_sender;
     if (settings.wrong_key_control) wrong_sender.emplace(wrong_key_fixture());
     const auto& tx_key = wrong_sender ? *wrong_sender : key;
-    auto source = render_source(profile, tx_key, source_ordinal, payloads, requested.quiet_slots, settings, stop,
-                                observe, observe_tone);
+    auto source = render_source(profile, tx_key, schedule.first_ordinal, utc_opening, payloads,
+                                requested.quiet_slots, settings, stop, observe, observe_tone);
     if (stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");
     const auto iq_rate = profile.iq_rate();
     const auto delay_samples = settings.delay_ms * iq_rate / 1000.0;
@@ -253,11 +264,13 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     std::size_t last_capture_end = 0;
 
     auto search = requested;
-    if (profile.address_mode == AddressMode::utc && search.configured_start)
-        search.first_ordinal = source_ordinal;
+    if (utc_opening && search.configured_start) {
+        search.first_ordinal = schedule.first_ordinal;
+        search.configured_utc_opening = utc_opening;
+    }
     Receiver receiver(profile, key, search);
-    if (profile.address_mode == AddressMode::utc)
-        receiver.set_capture_utc(simulation_capture_utc(profile, settings, source_ordinal, source.data_start,
+    if (schedule.first_data_utc)
+        receiver.set_capture_utc(simulation_capture_utc(profile, settings, *schedule.first_data_utc, source.data_start,
             clock_scale, output_count));
     std::optional<channel_model::detail::FixedGaussianRay> direct, delayed;
     std::optional<modem::detail::SpreadRay> two_ray;

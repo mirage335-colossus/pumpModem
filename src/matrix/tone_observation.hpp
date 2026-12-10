@@ -8,6 +8,7 @@
 #include <complex>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <ranges>
 #include <tuple>
 #include <utility>
@@ -25,6 +26,18 @@ struct ToneReference {
 
 constexpr float keyed_phase_radians(std::uint8_t quarters) {
     return quarters * (std::numbers::pi_v<float> / 2);
+}
+
+inline Schedule transmission_word_schedule(const Profile& profile, const Crypto& key,
+                                            std::uint64_t first_ordinal, std::size_t word,
+                                            std::optional<std::uint64_t> opening_address) {
+    if (opening_address) {
+        if (word == 0) return make_utc_opening_schedule(profile, key, *opening_address);
+        const auto opening = utc_opening_time(*opening_address, profile.utc_opening_period());
+        const auto address = utc_transmit_word_address(profile, opening, word);
+        return make_schedule(profile, key, address);
+    }
+    return make_schedule(profile, key, first_ordinal + word * profile.address_step());
 }
 
 inline std::complex<double> project_scope_tone(ScopeTone& tone, std::span<const Sample> data,
@@ -170,9 +183,11 @@ class TransmitToneObserver {
 public:
     TransmitToneObserver(const Profile& profile, const Crypto& key, std::uint64_t first_ordinal,
                          std::span<const std::uint16_t> payloads, std::uint64_t data_start,
-                         const ObserveTone& observe, bool word_local_carrier = false)
+                         const ObserveTone& observe, bool word_local_carrier = false,
+                         std::optional<std::uint64_t> opening_address = {})
         : profile_(profile), key_(key), first_ordinal_(first_ordinal), payloads_(payloads),
-          data_start_(data_start), observe_(observe), word_local_carrier_(word_local_carrier) {}
+          data_start_(data_start), observe_(observe), word_local_carrier_(word_local_carrier),
+          opening_address_(opening_address) {}
 
     void append(const CaptureRow& row) {
         if (!observe_) return;
@@ -225,7 +240,7 @@ public:
 private:
     void emit(std::size_t word, std::size_t slot, std::uint64_t first) {
         if (schedule_word_ != word) {
-            schedule_ = make_schedule(profile_, key_, first_ordinal_ + word * profile_.address_step());
+            schedule_ = transmission_word_schedule(profile_, key_, first_ordinal_, word, opening_address_);
             schedule_word_ = word;
             if (word_local_carrier_) {
                 // Direct AudioWaveform playback starts the carrier anew each
@@ -257,6 +272,7 @@ private:
     std::uint64_t data_start_;
     const ObserveTone& observe_;
     bool word_local_carrier_;
+    std::optional<std::uint64_t> opening_address_;
     std::vector<Sample> samples_;
     std::uint64_t tone_first_ = 0;
     Schedule schedule_;

@@ -268,6 +268,7 @@ assert.equal(control('Play'),undefined);
 assert.equal(control('Pause'),undefined);
 await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Modem').id);
 assert.equal(control('Operation').selected,'simulation');
+await act(2,control('Waveform profile').id,'6.25');
 await act(2,control('Copies per word').id,'1');
 await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Simulation').id);
 await act(2,control('Channel profile').id,'flat');
@@ -313,7 +314,7 @@ await wait(()=>control('Received words and closure')?.text.includes('MESSAGE COM
 assert(control('Received words and closure').text.includes(`DATA UTC address ${receivedAddress} · word 173`));
 assert.match(control('Received words and closure').text,/MESSAGE COMPLETE.*1 scored quiet slot/);
 assert.match(control('Selected message · exact bits').text,/0010101101/,'Matrix raw message detail lost exact bits');
-await wait(()=>matrixDecision()?.text.startsWith(`Message complete\nUTC address ${receivedAddress+4} ·`));
+await wait(()=>matrixDecision()?.text.startsWith(`Message complete\nUTC address ${receivedAddress+1} ·`));
 assert(control('Received words and closure'),'Matrix received words are missing from Console');
 assert(matrixScroll().scroll.maximum>0);
 assert.equal(matrixScroll().scroll.position,matrixScroll().scroll.maximum);
@@ -392,6 +393,14 @@ assert.equal(matrixProfiles.find(option=>option.id==='6.25').label,'6.25 Hz rate
 await act(11,matrixConsoleTab.id);
 await act(1,control('Link command').id,'--modem matrix --path-loss-db 100 --spread-preset none --waveform 62.5');
 await act(4,control('Load').id);
+await act(4,control('Run simulation').id);
+await wait(()=>matrixDecision()?.text.startsWith('DATA accepted · word 173\nUTC address '),15000);
+const fastReceivedAddress=Number(matrixDecision().text.match(/UTC address (\d+)/)?.[1]);
+assert(fastReceivedAddress>0,'Matrix compact DATA omitted its UTC key address');
+await wait(()=>matrixDecision()?.text.startsWith('Message complete\nUTC address '),15000);
+const fastClosingAddress=Number(matrixDecision().text.match(/UTC address (\d+)/)?.[1]);
+assert.equal(fastClosingAddress,fastReceivedAddress+1,
+    'Matrix compact acquisition did not physically score the next quiet slot');
 await send(encodeAudio({kind:'configure',generation:1,rate:48000}));
 await act(2,control('Operation').id,'live');
 assert.equal(control('TX Volume').selected,'50','Matrix TX Volume changed when returning to Live audio');
@@ -405,12 +414,17 @@ while(!playbackDrained) {
     for(;audioCursor<received.length;audioCursor++) {
         const message=received[audioCursor];
         if(message.type!==102)continue;
-        const {kind,generation,stream,position,gain,samples}=decodeFrame(frame(102,message.bytes)).event;
+        const {kind,generation,stream,position,gain,presentationEpoch,samples}=decodeFrame(frame(102,message.bytes)).event;
         if(kind<2||kind>4)continue;
         assert.equal(gain,.5,'Matrix TX Volume did not reach the host playback stream');
         if(kind===2)await send(encodeAudio({kind:'playback_ready',generation,stream}));
         else {
             assert.equal(position,playbackFrames,'Matrix playback lost its frame sequence');
+            if(kind===3&&position===0) {
+                const openingMs=Math.round(presentationEpoch*1000);
+                assert(openingMs>0&&openingMs%2048===0&&Math.abs(presentationEpoch*1000-openingMs)<.001,
+                    'Matrix compact DATA must start on a 2.048 s UTC boundary');
+            }
             for(const sample of samples)playbackPeak=Math.max(playbackPeak,Math.abs(sample));
             playbackFrames+=samples.length;
             playbackDrained=kind===4;

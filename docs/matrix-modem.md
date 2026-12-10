@@ -145,23 +145,43 @@ numeric value.
 
 ### UTC addressing and acquisition
 
-The live transmitter schedules the first DATA word on its waveform's UTC grid.
-Its address is the number of ticks since the Unix epoch. The 6.25 Hz waveform
-retains its 1.280 s grid. The other profiles use their single-copy word
-durations as ticks. A Matrix word lasts a whole number of ticks, so subsequent
-DATA and quiet opportunities advance by the word duration in ticks. An
-optional Helper starts before the chosen DATA time. Scheduling rounds up to a
-tick after audio preparation and the applicable playback lead. It adds no
-on-air bits.
+The live transmitter schedules first DATA on the next available launch point
+after audio preparation and playback lead. An optional Helper can start earlier.
+The remaining DATA words follow at the configured waveform cadence. The 6.25 Hz
+profile launches on even Unix UTC seconds. Its opening uses a separate key
+context indexed by the even second divided by two. If the configured word
+lasts `W` seconds, each continuation uses `floor(scheduled word start / W)`.
+
+The compact profiles normally launch every **2.048 seconds** from the Unix
+epoch. All DATA use the exact start time divided by the greatest common
+divisor of `W` and the launch period. At 62.5 symbols/s with one copy, each
+word lasts 0.512 s. Four contiguous words fill one launch period. Repeated or
+held tones may use 1.536, 2.560 or 3.072 seconds instead to avoid expanding the
+blind menu. For example, three copies at 62.5 symbols/s use a 1.536-second
+period and address step of one. If none of those periods keeps the key
+spacing at least as wide as before, the profile retains the 2.000-second
+opening and prior bucket format. The calendar adds no on-air bits.
 
 During blind acquisition the receiver dates its sample apertures from the
-capture clock. It tries the keyed schedules within six seconds early and late
-for each possible DATA start, with one coarse timing step of allowance for the
-nearest sampled aperture. The receiver fits arrival in the captured samples
-from passing DATA, then follows the word cadence and uses the acquired address
-to recover the payload. The same search works after a capture restart, a missed
-message or a recording that starts before a later whole DATA word. Bits from
-an earlier missing word cannot be recovered from that later word alone.
+capture clock. For each possible DATA onset it searches from six seconds early
+to six seconds late, with one coarse timing step for the nearest sampled
+aperture. The compact exact receiver uses all key points in that interval.
+The 6.25 Hz receiver searches continuation buckets that intersect it and every
+even opening it contains. Passing DATA establishes physical arrival and the
+key address. The exact and 6.25 Hz receivers advance the address by a fixed
+stride for each tracked DATA or quiet observation. In a compact bucket
+profile the receiver keeps up to two possible successor addresses until DATA
+resolves the remaining clock interval. The receiver can join a transmission
+at a later whole DATA word after a capture restart or missed opening.
+
+The six-second clock allowances overlap adjacent launch points. At 62.5 Hz
+one copy the receiver examines about 500 timing rows per input second, with
+about 24 possible absolute addresses at each row. Any of the four word
+positions between successive launches can carry a continuation. Doubling
+the symbol rate roughly doubles each of those counts before carrier and
+oscillator trials. The exact calendar removes the ambiguity between two
+tracked successor addresses, and removes about 6% of the blind addresses
+in the 62.5 Hz one-copy case compared with the old half-second buckets.
 
 The live capture clock uses provider timing where available. Browser timing
 estimates UTC at the Web Audio graph; where capture timing is unavailable,
@@ -171,11 +191,17 @@ its DATA-established lock. Clock error, propagation and timestamp error share
 the six-second allowance. [Web Audio graph clock](https://www.w3.org/TR/webaudio/#dom-baseaudiocontext-currenttime)
 
 A key and namespace must have at most one transmitter using any given DATA
-tick. Give transmitters separate keys or namespaces if this cannot be ensured.
-The transmitter rejects local time reuse
-within its current process. Across restarts, the system clock must stay past
-any previously used DATA tick. Both peers must use UTC addressing for a live
-link. Explicit ordinal-based headless fixtures use a separate wire format.
+address. Give overlapping transmitters separate keys or namespaces. Across
+restarts, keep the system clock advancing and avoid reusing a scheduled
+opening, including when its playback was only partial. The 6.25 Hz opening
+context stays unique when two openings fall in the same continuation bucket.
+Its first continuation starts at least one full word later, so it has a
+greater continuation address than any word emitted before the opening. A
+compact opening falls on the start of a key interval, with an address greater
+than any earlier onset. Each continuation advances by at least one address.
+The transmitter checks local reuse within its current
+process. Both live peers need the same UTC addressing version. Explicit
+ordinal-based headless fixtures use a separate wire format.
 [CTR counter uniqueness](https://nvlpubs.nist.gov/nistpubs/legacy/sp/nistspecialpublication800-38a.pdf#page=25)
 
 Native regressions check both ends of the six-second window, flat and hopped
@@ -184,6 +210,74 @@ quiet completion. Audio fixtures check the scheduled waveform and Helper lead
 against submitted PCM, and exercise continued reception through timestamp loss
 and recovery. These are synthetic checks of the calendar and capture mapping.
 RF sensitivity and physical device timestamp error remain unmeasured.
+
+Abbreviated blind-acquisition checks on the Ryzen 5 PRO 5650U used 24 workers,
+matched fresh noise and two half-second windows per case after filling the
+receiver. Projection work and the absence of DATA receipts matched within
+each comparison. At 6.25 Hz with ±100 ppm clock trials, the retained two-family
+calendar changed coherent work by +4% for one copy and −16% for two copies
+against `0e16b661`. Measured processing changed from 0.10–0.15 to 0.10–0.14
+s/s for one copy and 0.18–0.30 to 0.17–0.25 s/s for two copies.
+
+The initial two-family implementation added about 60% and 30% coherent work
+against `0e16b661` at 31.25 Hz and 62.5 Hz with one copy. A follow-up paired
+replay used the same CPU and worker count to compare both two-second calendars.
+The single-grid results retain about 11% and 7% more coherent work than the
+original measurements on separate fresh captures at the same settings.
+
+| One-copy FSK rate | Clock trials | Coherent work change from the two-family calendar | Two-family processing (s/s) | Single-grid processing (s/s) |
+|---:|---|---:|---:|---:|
+| 31.25 Hz | 0 and ±100 ppm | −31% | 0.88–0.90 | 0.64–0.65 |
+| 62.5 Hz | Nominal only | −18% | 0.84–0.85 | 0.70–0.72 |
+
+An earlier strong-signal suffix replay with a +4.875 s capture clock offset
+recovered four DATA words and scored quiet in each of those two calendars. The
+half-second grid required one extra address evaluation across the four tracked
+opportunities because the acquired timestamp was a bucket.
+
+The 2.048-second launch calendar and exact CPU kernels were then compared with
+the preceding 2.000-second compact build, on the same CPU and with identical
+fresh noise within each pair. There were 24 software workers, 20 ms input
+chunks, three coarse carrier bins, and two measured half-second continuations
+after filling the receiver. All pairs reached the same scored frontier and
+projected the same number of cells. Neither version admitted DATA from the
+quiet captures. The two CPU scorers use four SIMD lanes for three or four
+carrier bins. Clock interpolation can share filter weights across neighboring
+samples with the same interpolation phase. Each output retains its original
+double-precision tap summation order.
+
+| One-copy FSK rate | Clock trials | Prior processing (s/s) | Exact calendar and kernels (s/s) |
+|---:|---|---:|---:|
+| 31.25 Hz | 0 and ±100 ppm | 0.63–0.66 | 0.37 |
+| 62.5 Hz | Nominal only | 0.70–0.71 | 0.42–0.43 |
+| 62.5 Hz | 0 and ±100 ppm | 2.29–2.32 | 1.40–1.47 |
+
+The signed-clock 62.5 Hz comparison ran on the final build in reverse arm
+order. Its 118.0 million to 110.6 million word hypotheses per input second
+matched the earlier pairs. Those pairs gave 1.35–1.55 s/s on the new path,
+illustrating timing variation at the same work count. The largest gains came
+from scoring the candidates that remain. In a separate matched-background replay,
+both calendars acquired the 42nd transmitted word at a ±6 s clock limit,
+recovered the next three DATA words and scored physical quiet at both 31.25
+and 62.5 Hz. At the measured service rate, a full ±100 ppm 62.5 Hz blind
+search would still build backlog on this CPU. The short windows do not
+qualify sustained realtime capacity, weak-signal success rate or GPU
+performance.
+
+Forcing 2.048 s on a three-copy 62.5 Hz waveform shrank its key quantum from
+1 s to 0.512 s. Despite the CPU kernel changes, the three-copy full-clock
+search slowed from 4.09–4.11 to 4.64–4.81 s/s in a matched quiet replay. This
+motivated selecting a compatible launch period for each profile. The selected
+1.536-second period took 1.96–1.99 s/s on the very same input. A three-copy
+31.25 Hz profile selected 3.072 seconds and took 0.63–0.67 s/s, down from
+1.28–1.43. A five-carrier-bin, one-copy 31.25 Hz comparison with ±100 ppm took
+0.57 s/s after the changes, down from 0.69 s/s.
+
+A first-rung CPU experiment at the 62.5 Hz geometry reused a table of complex
+sums across 24 keyed addresses. It matched 393,216 tone-pair lookups bit for
+bit. The table took 22.32–23.65 ms versus 22.08–23.15 ms for direct four-lane
+scoring even before accounting for cache traffic and later coherent rungs.
+Direct scoring stays in production.
 
 ### Configure from the link budget
 
@@ -232,12 +326,12 @@ the installed waveform profiles and picks the shortest DATA duration that
 meets the requested modeled margin, using power-of-two copy counts from
 1 through 64 where the position pool permits.
 
-| FSK rate (Hz) | Tone spacing (Hz) | One-copy DATA airtime | UTC tick |
-| ---: | ---: | ---: | ---: |
-| 6.25 | 6.25 | 5.120 s | 1.280 s |
-| 31.25 | 31.25 | 1.024 s | 1.024 s |
-| 62.5 | 62.5 | 0.512 s | 0.512 s |
-| 15.625 | 125 | 2.048 s | 2.048 s |
+| FSK rate (Hz) | Tone spacing (Hz) | One-copy DATA airtime |
+| ---: | ---: | ---: |
+| 6.25 | 6.25 | 5.120 s |
+| 31.25 | 31.25 | 1.024 s |
+| 62.5 | 62.5 | 0.512 s |
+| 15.625 | 125 | 2.048 s |
 
 Tone spacing must be at least twice the declared Doppler width B. For the
 Gaussian model with B = 2σ, the midpoint between neighboring tone positions
@@ -392,21 +486,25 @@ masks and radio gain require separate measurements.
 
 ## Experimental address and receiver
 
-Keys use the existing independent AES and Serpent roots. Each original UTC context
-starts with the ASCII string `datapump/matrix-fsk/address/utc/v2`, a zero
-separator, a purpose string and a second zero separator. The guarded profile
+Keys use the existing independent AES and Serpent roots. The 6.25 Hz UTC
+continuation context starts with `datapump/matrix-fsk/address/utc/word/v4`.
+Its opening uses `datapump/matrix-fsk/address/utc/opening/v5`. Compact UTC
+profiles with exact calendars use `datapump/matrix-fsk/address/utc/grid/v7`
+for every DATA word. The compact bucket fallback keeps
+`datapump/matrix-fsk/address/utc/grid/v6`.
+Each prefix is followed by a zero separator, a purpose string and a second
+zero separator. The guarded profile
 appends `/hf128-experimental-v1` to the purpose before the second separator.
 The fields are the namespace and UTC address as separate unsigned 64-bit
 values, nominal shift divided by 10 encoded modulo 2³², an unsigned 32-bit
 item index, copies and cells per tone as separate unsigned 32-bit values,
-then one byte each for hopping and position pool. The multibyte fields are
-big-endian. The explicit ordinal format uses `datapump/matrix-fsk/address/v1`,
+then one byte each for hopping, position pool and waveform. The opening
+context appends the unsigned 64-bit even-second index. The multibyte fields
+are big-endian. The explicit ordinal format uses `datapump/matrix-fsk/address/v1`,
 an ordinal in place of the UTC address, and ends after the item index.
-The compact profiles use `datapump/matrix-fsk/address/utc/profile/v3` for UTC
-and `datapump/matrix-fsk/address/profile/v2` for explicit ordinals. In both
-those formats the geometry fields are present and the position-pool byte is
-followed by the one-byte waveform identifier. The original address contexts
-remain available for the 6.25 Hz waveform.
+The compact profiles use `datapump/matrix-fsk/address/profile/v2` for explicit
+ordinals and retain all the geometry fields. These UTC contexts use different
+key domains from previous UTC formats.
 Distinct contexts derive the whitening, label
 matrix, mask, slot order, placement, phase and hop streams. Purpose strings
 use the prefix `datapump/matrix-fsk/` and suffix `/v1` for `payload-whitening`,

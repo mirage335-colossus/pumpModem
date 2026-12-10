@@ -213,6 +213,9 @@ struct Receiver::Impl {
     const unsigned workers;
     const unsigned tones;
     const std::size_t block;
+    const std::chrono::nanoseconds key_quantum;
+    const std::uint64_t address_stride;
+    const bool exact_calendar, bucket_calendar;
     const std::size_t fit_radius;
     const std::uint64_t clock_support;
     const std::uint64_t left_support;
@@ -238,8 +241,14 @@ struct Receiver::Impl {
     detail::StrategyCosts::Shape bounded_matrix_shape{};
     bool projection_device_usable = true;
     std::optional<detail::StatisticalModel> covariance;
+    struct AddressMenu {
+        UtcAddressRange continuations, openings;
+        std::uint64_t step = 1;
+        unsigned size() const { return openings.count + continuations.count; }
+        bool operator==(const AddressMenu&) const = default;
+    };
     std::vector<Schedule> schedules;
-    std::uint64_t schedule_step = 1;
+    AddressMenu schedule_menu;
     std::vector<std::uint32_t> maps;
     std::vector<std::uint32_t> phase_map;
     std::shared_ptr<const detail::MapBankStamp> map_bank;
@@ -281,6 +290,13 @@ struct Receiver::Impl {
         std::uint64_t sample;
     };
     std::optional<CaptureAnchor> capture_utc;
+    // Compact bucket fallback leaves the transmitter's position within an
+    // acquired key bucket unresolved. The exact calendars need no interval.
+    struct TransmitTimeRange {
+        std::uint64_t first, last;
+    };
+    std::optional<TransmitTimeRange> transmit_time;
+    std::optional<std::uint64_t> last_bucket;
     bool aligned = false, fixed_timing = false, open = false;
     double tracked_clock_ppm = 0;
     unsigned quiet = 0;
@@ -290,6 +306,8 @@ struct Receiver::Impl {
           search(normalized_search(s, frequency_scale)),
           workers(s.workers ? s.workers : 2 * execution::host_resources(false).hardware_threads),
           tones(static_cast<unsigned>(p.tone_count())), block(p.block_samples()),
+          key_quantum(p.utc_key_slot()), address_stride(p.address_step()), exact_calendar(p.utc_exact_calendar()),
+          bucket_calendar(p.address_mode == AddressMode::utc && p.utc_uniform_calendar() && !exact_calendar),
           fit_radius(p.tone_samples()),
           clock_support(s.clock_trial_ppm ? detail::fractional_support_samples + 1 +
               std::uint64_t(std::ceil(block * s.clock_trial_ppm / (1.e6 - s.clock_trial_ppm))) : 0),
@@ -315,30 +333,95 @@ struct Receiver::Impl {
         if (search.diffuse_covariance_hz)
             covariance.emplace(p.tone_samples() / double(sample_rate), search.covariance_delay_ms / 1000.,
                                *search.diffuse_covariance_hz);
+        if (bucket_calendar && fixed_timing) {
+            transmit_time = key_bucket(ordinal);
+            if (search.configured_utc_opening) {
+                const auto start = utc_opening_time(*search.configured_utc_opening, profile.utc_opening_period());
+                const auto ns = std::uint64_t(start.time_since_epoch().count());
+                transmit_time = TransmitTimeRange{ns, ns};
+            }
+        }
         if (profile.address_mode == AddressMode::ordinal || fixed_timing)
-            prepare(ordinal, aligned ? 1 : search.ordinal_count);
+            prepare(configured_menu(aligned ? 1 : search.ordinal_count));
     }
 
-    void prepare(std::uint64_t first, unsigned count, std::uint64_t step = 1, std::stop_token stop = {}) {
-        const unsigned address_limit = profile.address_mode == AddressMode::utc &&
-            profile.utc_slot() != utc_slot_duration ? max_utc_candidates : 16;
-        if (!count || count > address_limit || (count - 1) > (std::numeric_limits<std::uint64_t>::max() - first) / step)
+    static constexpr auto max_utc_ns = std::uint64_t(std::chrono::nanoseconds::max().count());
+
+    TransmitTimeRange key_bucket(std::uint64_t address) const {
+        const auto first = std::uint64_t(utc_address_time(address, key_quantum).time_since_epoch().count());
+        return {first, std::min(max_utc_ns, first + key_quantum.count() - 1)};
+    }
+
+    UtcAddressRange possible_buckets(TransmitTimeRange range) const {
+        const auto width = std::uint64_t(key_quantum.count());
+        return {range.first / width, unsigned(range.last / width - range.first / width + 1)};
+    }
+
+    TransmitTimeRange advance_bucket(TransmitTimeRange range) const {
+        const auto word = std::uint64_t(profile.utc_slot().count());
+        if (range.first > max_utc_ns - word) throw Error("Matrix UTC continuation exceeds the time range.");
+        return {range.first + word, std::min(max_utc_ns, range.last + word)};
+    }
+
+    void commit_bucket_address(Receipt& receipt) {
+        auto range = transmit_time ? *transmit_time : key_bucket(receipt.ordinal);
+        if (receipt.decision == Decision::data) {
+            const auto verified = key_bucket(receipt.ordinal);
+            range.first = std::max(range.first, verified.first);
+            range.last = std::min(range.last, verified.last);
+        } else {
+            // Quiet confirms physical absence while leaving both possible
+            // addresses available for the next scored opportunity.
+            receipt.ordinal = possible_buckets(range).first;
+        }
+        receipt.address_step = last_bucket ? receipt.ordinal - *last_bucket :
+            std::uint64_t(profile.utc_slot() / key_quantum);
+        if (receipt.decision == Decision::complete && !fixed_timing) {
+            transmit_time.reset();
+            last_bucket.reset();
+        } else {
+            last_bucket = receipt.ordinal;
+            transmit_time = advance_bucket(range);
+            ordinal = possible_buckets(*transmit_time).first;
+        }
+    }
+
+    AddressMenu configured_menu(unsigned count) const {
+        if (bucket_calendar) {
+            const auto current = possible_buckets(*transmit_time);
+            if (count == 1) return {current, {}};
+            const auto successor = possible_buckets(advance_bucket(*transmit_time));
+            return {{current.first, count}, {}, successor.first - current.first};
+        }
+        if (search.configured_utc_opening && !profile.utc_uniform_calendar())
+            return {{count > 1 ? ordinal + 1 : 0, count - 1}, {*search.configured_utc_opening, 1}};
+        return {{ordinal, count}, {}, count > 1 ? address_stride : 1};
+    }
+
+    void prepare(AddressMenu menu, std::stop_token stop = {}) {
+        const auto count = menu.size();
+        const auto address_limit = profile.address_mode == AddressMode::utc ? max_utc_menu : 16u;
+        const auto last_offset = menu.continuations.count ? menu.continuations.count - 1 : 0;
+        if (!count || count > address_limit ||
+            last_offset > (std::numeric_limits<std::uint64_t>::max() - menu.continuations.first) / menu.step)
             throw Error("Matrix receive address menu exceeds the supported range.");
-        if (map_bank && schedules.size() == count && schedules.front().ordinal == first &&
-            (count == 1 || schedule_step == step)) return;
+        if (map_bank && schedule_menu == menu) return;
         const auto started_schedule = Clock::now();
         map_bank.reset();
         auto previous = std::move(schedules);
         schedules.clear();
         schedules.resize(count);
         unsigned generated = count;
-        // A UTC search window normally changes by one tick. Retain the
-        // immutable keyed schedules that still belong to the new menu.
+        // Retain immutable keyed schedules when either UTC range advances.
         for (auto& schedule : previous) {
-            if (schedule.ordinal < first || schedule.tones.empty()) continue;
-            const auto offset = schedule.ordinal - first;
-            if (offset % step || offset / step >= count) continue;
-            schedules[offset / step] = std::move(schedule);
+            const auto& range = schedule.utc_opening ? menu.openings : menu.continuations;
+            const auto address = schedule.utc_opening.value_or(schedule.ordinal);
+            if (schedule.tones.empty() || address < range.first) continue;
+            const auto step = schedule.utc_opening ? 1 : menu.step;
+            const auto offset = address - range.first;
+            if (offset % step || offset / step >= range.count) continue;
+            const auto base = schedule.utc_opening ? 0 : menu.openings.count;
+            schedules[base + offset / step] = std::move(schedule);
             --generated;
         }
         previous.clear();
@@ -346,7 +429,13 @@ struct Receiver::Impl {
         phase_map.resize(std::size_t(count) * tones);
         energy_search.parallel(count, stop, [&](std::size_t address) {
             auto& schedule = schedules[address];
-            if (schedule.tones.empty()) schedule = make_schedule(profile, key, first + address * step);
+            if (schedule.tones.empty()) {
+                if (address < menu.openings.count)
+                    schedule = make_utc_opening_schedule(profile, key, menu.openings.first + address);
+                else
+                    schedule = make_schedule(profile, key, menu.continuations.first +
+                        (address - menu.openings.count) * menu.step);
+            }
             auto* target = maps.data() + address * tones * words;
             auto* phases = phase_map.data() + address * tones;
             for (const auto& tone : schedule.tones) {
@@ -354,7 +443,7 @@ struct Receiver::Impl {
                 *phases++ = tone.phase_quarters;
             }
         });
-        schedule_step = step;
+        schedule_menu = menu;
         map_bank = std::make_shared<detail::MapBankStamp>();
         record(stats.schedule, started_schedule, generated);
     }
@@ -376,11 +465,15 @@ struct Receiver::Impl {
         return UtcTime(std::chrono::nanoseconds(time));
     }
 
-    UtcAddressRange utc_menu(std::uint64_t first, std::uint64_t last) const {
+    AddressMenu utc_menu(std::uint64_t first, std::uint64_t last) const {
         // Cover the nearest coarse proposal to an onset, including a
         // search-window edge. The later timing fit does not change its key.
-        const auto earliest = first >= aperture_step ? first - aperture_step : 0;
-        return utc_candidate_addresses(capture_time(earliest), capture_time(last + aperture_step), profile.utc_slot());
+        const auto earliest = capture_time(first >= aperture_step ? first - aperture_step : 0);
+        const auto latest = capture_time(last + aperture_step);
+        if (exact_calendar)
+            return {utc_candidate_word_points(earliest, latest, key_quantum), {}};
+        return {utc_candidate_addresses(earliest, latest, key_quantum),
+                profile.utc_uniform_calendar() ? UtcAddressRange{} : utc_candidate_openings(earliest, latest)};
     }
 
     double physical_frequency(double normalized_hz) const { return normalized_hz * frequency_scale; }
@@ -395,16 +488,23 @@ struct Receiver::Impl {
         std::vector<StartAddress> pairs;
         pairs.reserve(std::size_t(count) * (calendar_step ? 1 : schedules.size()));
         for (unsigned row = 0; row < count; ++row) {
-            unsigned first = calendar_step ? row : 0;
-            auto addresses = calendar_step ? 1u : unsigned(schedules.size());
             if (profile.address_mode == AddressMode::utc && !aligned) {
                 const auto sample = start + std::uint64_t(row) * aperture_step;
-                const auto range = utc_menu(sample, sample);
-                first = unsigned(range.first - schedules.front().ordinal);
-                addresses = range.count;
+                const auto menu = utc_menu(sample, sample);
+                const auto append = [&](UtcAddressRange range, unsigned base, std::uint64_t menu_first) {
+                    if (!range.count) return;
+                    const auto first = base + unsigned(range.first - menu_first);
+                    for (unsigned address = first; address < first + range.count; ++address)
+                        pairs.push_back({row, address});
+                };
+                append(menu.openings, 0, schedule_menu.openings.first);
+                append(menu.continuations, schedule_menu.openings.count, schedule_menu.continuations.first);
+            } else {
+                const unsigned first = calendar_step ? row : 0;
+                const auto addresses = calendar_step ? 1u : unsigned(schedules.size());
+                for (unsigned address = first; address < first + addresses; ++address)
+                    pairs.push_back({row, address});
             }
-            for (unsigned address = first; address < first + addresses; ++address)
-                pairs.push_back({row, address});
         }
         return pairs;
     }
@@ -419,6 +519,14 @@ struct Receiver::Impl {
         if (affine == Affine{}) {
             const auto source = aperture(start + offset, cell_samples);
             std::copy(source.begin(), source.end(), scratch.begin());
+        } else if (affine.drift == 0) {
+            if (clock_input.empty()) {
+                const auto scale = 1. / (1. + affine.clock_ppm * 1.e-6);
+                detail::sample_bandlimited_clock(input, start - origin, offset, scale,
+                    std::span<Sample>(scratch.data(), cell_samples));
+            } else {
+                std::ranges::transform(clock_input, scratch.begin(), [](auto value) { return Sample(value); });
+            }
         } else {
             const auto scale = 1. / (1. + affine.clock_ppm * 1.e-6);
             const auto time_step = scale / sample_rate;
@@ -731,8 +839,8 @@ struct Receiver::Impl {
                 energy_search.parallel(row_count, stop, [&](std::size_t row) {
                     const auto [first, tone] = row_location(row);
                     auto* target = clock_samples.data() + row * clock_row_width;
-                    for (std::size_t i = 0; i < clock_row_width; ++i)
-                        target[i] = detail::sample_bandlimited(input, first - origin + (tone + i) * scale);
+                    detail::sample_bandlimited_clock(input, first - origin, tone, scale,
+                        std::span(target, clock_row_width));
                 });
                 clock_origin = origin;
                 clock_received = received;
@@ -2302,7 +2410,7 @@ struct Receiver::Impl {
         const auto& schedule = schedules[peak.schedule];
         Receipt receipt;
         receipt.ordinal = schedule.ordinal;
-        receipt.address_step = profile.address_step();
+        receipt.address_step = address_stride;
         receipt.address_mode = profile.address_mode;
         receipt.acquired = profile.address_mode == AddressMode::utc && !aligned && admitted;
         // Quiet commits against the prediction. In acquisition, the
@@ -2353,13 +2461,17 @@ struct Receiver::Impl {
             // A UTC receiver rebuilds its prior from those new samples.
             if (!fixed_timing) aligned = false;
         }
+        if (bucket_calendar) commit_bucket_address(receipt);
         if (search.keep_detector) capture_detector(receipt, winner, alternate, start, count, stop);
         if (admitted && search.keep_detector && search.keep_tone_scope)
             capture_tone_scope(receipt, peak, stop);
         if (stop.stop_requested()) throw Error("Matrix reception stopped.");
-        if (schedule.ordinal > std::numeric_limits<std::uint64_t>::max() - receipt.address_step)
-            throw Error("Matrix ordinal limit reached.");
-        ordinal = schedule.ordinal + receipt.address_step;
+        if (!bucket_calendar) {
+            if (schedule.ordinal > std::numeric_limits<std::uint64_t>::max() - receipt.address_step)
+                throw Error("Matrix ordinal limit reached.");
+            ordinal = schedule.ordinal + receipt.address_step;
+        }
+        search.configured_utc_opening.reset();
         next = receipt.first_sample + std::uint64_t(std::llround(block / (1. + tracked_clock_ppm * 1.e-6)));
         if (receipt.decision == Decision::complete && !fixed_timing) acquisition_origin = next;
         stats.scored_through = receipt.scored_through;
@@ -2374,9 +2486,14 @@ struct Receiver::Impl {
 
     bool second_group_ready(unsigned count) const {
         if (!coarse_group_geometry()) return false;
-        if (fixed_timing)
-            return received - next >= 2 * block &&
-                   ordinal <= std::numeric_limits<std::uint64_t>::max() - 2 * profile.address_step();
+        if (fixed_timing) {
+            if (received - next < 2 * block) return false;
+            if (bucket_calendar) {
+                const auto range = *transmit_time;
+                return possible_buckets(range).count == 1 && possible_buckets(advance_bucket(range)).count == 1;
+            }
+            return ordinal <= std::numeric_limits<std::uint64_t>::max() - 2 * address_stride;
+        }
         if (aligned || count != group_starts) return false;
         const auto latest_start = next + (2 * count - 1) * aperture_step;
         return received >= latest_start + block + fit_radius + clock_support &&
@@ -2395,18 +2512,18 @@ struct Receiver::Impl {
             const auto total_starts = batch_groups ? 2 * count : count;
             const bool utc_blind = profile.address_mode == AddressMode::utc && !aligned;
             const auto menu = utc_blind ? utc_menu(start, start + std::uint64_t(total_starts - 1) * aperture_step) :
-                UtcAddressRange{ordinal, aligned ? (batch_groups ? 2u : 1u) : search.ordinal_count};
+                configured_menu(aligned ? (batch_groups ? 2u : 1u) : search.ordinal_count);
             // Start device setup alongside schedule generation and projection on
             // a broad ready search. Small or narrow work uses the measured CPU gate.
             constexpr std::size_t startup_tones_per_worker = 32768;
-            const auto addresses = aligned ? 1u : menu.count;
+            const auto addresses = fixed_timing && batch_groups ? 1u : menu.size();
             const auto coarse_tones = std::size_t(total_starts) * addresses *
                 (1 + 2 * shift_count) * tones;
             if (search.coherent_compute == StageCompute::automatic &&
                 tones <= detail::coherent_device_tone_limit && routing_pressure() &&
                 coarse_tones / workers >= startup_tones_per_worker)
                 energy_search.request_accelerator();
-            prepare(menu.first, menu.count, aligned ? profile.address_step() : 1, stop);
+            prepare(menu, stop);
             if (!batch_groups) {
                 const auto peaks = score(start, count, stop);
                 commit_group(start, count, peaks, receipts, stop);
@@ -2448,6 +2565,9 @@ struct Receiver::Impl {
         next = received + left_support;
         aligned = false;
         fixed_timing = false;
+        search.configured_utc_opening.reset();
+        transmit_time.reset();
+        last_bucket.reset();
         if (profile.address_mode == AddressMode::utc) open = false;
         tracked_clock_ppm = 0;
         quiet = 0;
@@ -2459,6 +2579,11 @@ struct Receiver::Impl {
 Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
     profile.validate();
     search.validate(profile.iq_rate());
+    if (search.configured_utc_opening &&
+        (profile.address_mode != AddressMode::utc || !search.configured_start ||
+         utc_address_for(utc_opening_time(*search.configured_utc_opening, profile.utc_opening_period()),
+                         profile.utc_key_slot()) != search.first_ordinal))
+        throw Error("Matrix configured UTC opening must match the first DATA word address.");
     if (search.fine_phase_search && profile.cells_per_tone != 1)
         throw Error("Matrix fine phase search currently requires one-cell tones.");
     if (search.helper_assistance && (profile.position_pool != PositionPool::hf_guarded_128 || profile.nominal_shift_hz != 0))

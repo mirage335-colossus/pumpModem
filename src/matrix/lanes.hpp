@@ -8,7 +8,7 @@
 #include <limits>
 
 // Lane arithmetic for the scorers that serve adjacent carrier shifts in one
-// pass. A lane is one hypothesis; lanes come in blocks of eight. Every
+// pass. A lane is one hypothesis; lanes come in blocks of four or eight. Every
 // operation is an elementwise IEEE operation in the order of the scalar
 // scorers, so a lane's result does not depend on the block width or target.
 // With GNU vector types the enclosing function's target selects the
@@ -26,6 +26,7 @@ namespace datapump::matrix::detail::lanes {
 typedef float Float8 __attribute__((vector_size(32), aligned(4), may_alias));
 typedef float Float4 __attribute__((vector_size(16), aligned(4), may_alias));
 typedef double Double4 __attribute__((vector_size(32), aligned(8), may_alias));
+typedef std::int32_t Int4 __attribute__((vector_size(16), aligned(4), may_alias));
 typedef std::int32_t Int8 __attribute__((vector_size(32), aligned(4), may_alias));
 typedef std::int64_t Long4 __attribute__((vector_size(32), aligned(8), may_alias));
 
@@ -38,6 +39,15 @@ DATAPUMP_MATRIX_LANE_INLINE const Double4& block(const double* values) {
     return *reinterpret_cast<const Double4*>(values);
 }
 DATAPUMP_MATRIX_LANE_INLINE Double4& block(double* values) { return *reinterpret_cast<Double4*>(values); }
+
+DATAPUMP_MATRIX_LANE_INLINE const Float4& block4(const float* values) {
+    return *reinterpret_cast<const Float4*>(values);
+}
+DATAPUMP_MATRIX_LANE_INLINE Float4& block4(float* values) { return *reinterpret_cast<Float4*>(values); }
+
+DATAPUMP_MATRIX_LANE_INLINE void add_power(double* power, const Float4& norm, double weight) {
+    block(power) += __builtin_convertvector(norm, Double4) * weight;
+}
 
 // power[0..8) += double(norm) * weight for each lane.
 DATAPUMP_MATRIX_LANE_INLINE void add_power(double* power, const Float8& norm, double weight) {
@@ -60,6 +70,15 @@ DATAPUMP_MATRIX_LANE_INLINE void add(float* tile, const float* source) {
     }
 #else
     for (unsigned lane = 0; lane < Lanes; ++lane) tile[lane] += source[lane];
+#endif
+}
+
+template <>
+DATAPUMP_MATRIX_LANE_INLINE void add<4>(float* tile, const float* source) {
+#ifdef DATAPUMP_MATRIX_LANE_BLOCKS
+    block4(tile) += block4(source);
+#else
+    for (unsigned lane = 0; lane < 4; ++lane) tile[lane] += source[lane];
 #endif
 }
 
@@ -141,6 +160,37 @@ DATAPUMP_MATRIX_LANE_INLINE void word_moments(const float* scores, float* best, 
 #endif
 }
 
+#ifdef DATAPUMP_MATRIX_LANE_BLOCKS
+template <>
+DATAPUMP_MATRIX_LANE_INLINE void word_moments<4>(const float* scores, float* best, std::uint32_t* best_word,
+                                                double* mean, double* squared, float* finite) {
+    Float4 top = block4(scores), marker = top * 0.f;
+    Int4 top_word = {};
+    Double4 sum = {};
+    sum += __builtin_convertvector(top, Double4);
+    for (std::uint32_t word = 1; word < words; ++word) {
+        const Float4 score = block4(scores + std::size_t(word) * 4);
+        marker += score * 0.f;
+        sum += __builtin_convertvector(score, Double4);
+        const Int4 better = score > top;
+        top = better ? score : top;
+        top_word = better ? Int4{} + std::int32_t(word) : top_word;
+    }
+    const Double4 average = sum / double(words);
+    Double4 moment = {};
+    for (std::uint32_t word = 0; word < words; ++word) {
+        const Float4 score = block4(scores + std::size_t(word) * 4);
+        const Double4 delta = __builtin_convertvector(score, Double4) - average;
+        moment += delta * delta;
+    }
+    block4(best) = top;
+    block4(finite) = marker;
+    *reinterpret_cast<Int4*>(best_word) = top_word;
+    block(mean) = average;
+    block(squared) = moment;
+}
+#endif
+
 // target = a * a_sign + b * b_sign by component, and its weighted power.
 template <unsigned Lanes>
 DATAPUMP_MATRIX_LANE_INLINE void fold_pair(const float* a_real, const float* a_imag,
@@ -169,6 +219,21 @@ DATAPUMP_MATRIX_LANE_INLINE void fold_pair(const float* a_real, const float* a_i
 #endif
 }
 
+#ifdef DATAPUMP_MATRIX_LANE_BLOCKS
+template <>
+DATAPUMP_MATRIX_LANE_INLINE void fold_pair<4>(const float* a_real, const float* a_imag,
+                                            const float* b_real, const float* b_imag,
+                                            const float* a_sign_real, const float* a_sign_imag,
+                                            const float* b_sign_real, const float* b_sign_imag,
+                                            float* target_real, float* target_imag, double* power) {
+    const Float4 real = block4(a_real) * block4(a_sign_real) + block4(b_real) * block4(b_sign_real);
+    const Float4 imag = block4(a_imag) * block4(a_sign_imag) + block4(b_imag) * block4(b_sign_imag);
+    block4(target_real) = real;
+    block4(target_imag) = imag;
+    add_power(power, real * real + imag * imag, .5);
+}
+#endif
+
 // A final tone without a partner.
 template <unsigned Lanes>
 DATAPUMP_MATRIX_LANE_INLINE void fold_single(const float* a_real, const float* a_imag,
@@ -193,9 +258,23 @@ DATAPUMP_MATRIX_LANE_INLINE void fold_single(const float* a_real, const float* a
 #endif
 }
 
+#ifdef DATAPUMP_MATRIX_LANE_BLOCKS
+template <>
+DATAPUMP_MATRIX_LANE_INLINE void fold_single<4>(const float* a_real, const float* a_imag,
+                                              const float* a_sign_real, const float* a_sign_imag,
+                                              float* target_real, float* target_imag, double* power) {
+    const Float4 real = block4(a_real) * block4(a_sign_real);
+    const Float4 imag = block4(a_imag) * block4(a_sign_imag);
+    block4(target_real) = real;
+    block4(target_imag) = imag;
+    add_power(power, real * real + imag * imag, 1.);
+}
+#endif
+
 // target = left + right, or left alone, with the group's weighted power.
 // The target may be the left child: each block is read before it is written.
-// extent is a multiple of eight.
+// extent is a multiple of the vector width.
+template <unsigned Width = 8>
 DATAPUMP_MATRIX_LANE_INLINE void fold_children(float* target_real, float* target_imag,
                                                const float* left_real, const float* left_imag,
                                                const float* right_real, const float* right_imag,
@@ -227,6 +306,31 @@ DATAPUMP_MATRIX_LANE_INLINE void fold_children(float* target_real, float* target
     }
 #endif
 }
+
+#ifdef DATAPUMP_MATRIX_LANE_BLOCKS
+template <>
+DATAPUMP_MATRIX_LANE_INLINE void fold_children<4>(float* target_real, float* target_imag,
+                                                 const float* left_real, const float* left_imag,
+                                                 const float* right_real, const float* right_imag,
+                                                 double* power, std::size_t extent, double weight, bool paired) {
+    if (paired) {
+        for (std::size_t index = 0; index < extent; index += 4) {
+            const Float4 real = block4(left_real + index) + block4(right_real + index);
+            const Float4 imag = block4(left_imag + index) + block4(right_imag + index);
+            block4(target_real + index) = real;
+            block4(target_imag + index) = imag;
+            add_power(power + index, real * real + imag * imag, weight);
+        }
+    } else {
+        for (std::size_t index = 0; index < extent; index += 4) {
+            const Float4 real = block4(left_real + index), imag = block4(left_imag + index);
+            block4(target_real + index) = real;
+            block4(target_imag + index) = imag;
+            add_power(power + index, real * real + imag * imag, weight);
+        }
+    }
+}
+#endif
 
 // Word maximum, first maximal word, mean and population deviation of each
 // lane's double word powers, in ascending word order.

@@ -49,8 +49,6 @@ void validate_transmit_address(const Profile& profile, std::uint64_t ordinal, st
     const auto step = profile.address_step();
     if (word_count - 1 > (std::numeric_limits<std::uint64_t>::max() - ordinal) / step)
         throw Error("Matrix transmission ordinal range overflows.");
-    if (profile.address_mode == AddressMode::utc)
-        (void)utc_address_time(ordinal + (word_count - 1) * step, profile.utc_slot());
 }
 
 void validate_transmit_words(const Profile& profile, std::span<const std::uint16_t> payloads) {
@@ -68,47 +66,58 @@ void validate_transmit_words(const Profile& profile, std::span<const std::uint16
         throw Error("Matrix audio transmission sample count overflows.");
 }
 
-// Remember only the latest attempted DATA commitment for each local waveform
-// domain. A provider can throw after accepting the presentation commitment,
-// so its address range remains reserved even when playback fails.
-void reserve_utc_transmit_address(const Profile& profile, const Bytes& fingerprint, std::uint64_t address,
-                                  std::optional<std::uint64_t> next_address = {}) {
+// A provider can throw after accepting a presentation commitment. Retain its
+// physical opening and any shared-calendar keys even when playback fails.
+void reserve_utc_transmit_address(const Profile& profile, const Bytes& fingerprint, std::size_t word_count,
+                                  UtcTime data_start, UtcTime data_end) {
     constexpr std::size_t context_limit = 64;
     auto domain = std::tuple{fingerprint, profile.epoch, profile.copies, profile.cells_per_tone,
         profile.nominal_shift_hz, profile.hopping, profile.position_pool, profile.waveform};
     struct Reservation {
         decltype(domain) identity;
-        UtcTime next_time;
+        UtcTime opened;
+        std::optional<std::uint64_t> last_word_address;
+        UtcTime data_end;
     };
     static execution::Mutex mutex;
     static std::vector<Reservation> reservations;
-    // Eviction spans multiple profile clocks, so compare reservations in UTC.
-    static UtcTime forgotten_next_time{};
-    const auto slot = profile.utc_slot();
-    const auto time = utc_address_time(address, slot);
+    // The stream addresses are profile-specific. Across evicted domains
+    // compare actual presentation times, so the next profile's bucket
+    // width cannot extend the restriction.
+    static UtcTime forgotten_data_end{};
+    // Standard mode's first word has its own key family. Compact openings
+    // and suffix words share the same calendar and guard.
+    const auto first_shared_word = profile.utc_uniform_calendar() ? 0u : 1u;
+    std::optional<std::uint64_t> first_address, last_address;
+    if (first_shared_word < word_count) {
+        first_address = utc_transmit_word_address(profile, data_start, first_shared_word);
+        last_address = utc_transmit_word_address(profile, data_start, word_count - 1);
+    }
     std::lock_guard lock(mutex);
     const auto found = std::ranges::find(reservations, domain, &Reservation::identity);
-    const auto earliest = found != reservations.end() ? found->next_time : forgotten_next_time;
-    if (time < earliest)
+    const bool collides = found == reservations.end() ? data_start < forgotten_data_end :
+        data_start <= found->opened ||
+            (first_address && found->last_word_address && *first_address <= *found->last_word_address);
+    if (collides)
         throw Error("Matrix UTC DATA time is already reserved. Check the system clock or wait for the preceding transmission to finish.");
-    if (!next_address) return;
-    const auto next_time = utc_address_time(*next_address, slot);
     if (found != reservations.end()) {
-        found->next_time = next_time;
+        found->opened = data_start;
+        found->last_word_address = std::max(found->last_word_address, last_address);
+        found->data_end = std::max(found->data_end, data_end);
         return;
     }
     if (reservations.size() < context_limit) {
-        reservations.push_back({std::move(domain), next_time});
+        reservations.push_back({std::move(domain), data_start, last_address, data_end});
         return;
     }
-    const auto oldest = std::ranges::min_element(reservations, {}, &Reservation::next_time);
-    forgotten_next_time = std::max(forgotten_next_time, oldest->next_time);
-    *oldest = {std::move(domain), next_time};
+    const auto oldest = std::ranges::min_element(reservations, {}, &Reservation::data_end);
+    forgotten_data_end = std::max(forgotten_data_end, oldest->data_end);
+    *oldest = {std::move(domain), data_start, last_address, data_end};
 }
 
-// The provider's lead starts at the first PCM frame. The shared address grid
-// instead starts at DATA, after any Helper lead. Prepare at that address and
-// discard the keyed waveform if it cannot reach the provider in time.
+// The provider's lead starts at the first PCM frame. DATA starts on its
+// profile's UTC opening grid after any Helper lead. Its physical time
+// supplies the key address for each contiguous word.
 template<class Prepare>
 void schedule_utc_transmission(const Profile& profile, const Crypto& key, std::size_t word_count,
                                std::size_t helper_lead, std::stop_token stop, Prepare&& prepare) {
@@ -120,32 +129,35 @@ void schedule_utc_transmission(const Profile& profile, const Crypto& key, std::s
     const auto lead = ceil<nanoseconds>(duration<double>(audio::minimum_lead_seconds())) + handoff_slack;
     const auto helper_duration = nanoseconds(helper_lead * (1'000'000'000 / profile.iq_rate()));
     const auto slot = profile.utc_slot();
+    const auto period = profile.utc_opening_period();
     const auto clock = [] { return time_point_cast<nanoseconds>(system_clock::now()); };
     const auto check_stop = [&] {
         if (stop.stop_requested()) throw Error("Matrix transmission stopped");
     };
     nanoseconds preparation{};
-    std::uint64_t first_unused_address = 0;
+    UtcTime first_unused_start{};
     for (int attempt = 0; attempt < 4; ++attempt) {
         check_stop();
         const auto start = clock();
         const auto reserve = lead + helper_duration + preparation;
         if (start < UtcTime{} || reserve > UtcTime::max() - start)
             throw Error("Matrix transmit clock is outside the UTC address range");
-        const auto address = std::max(first_unused_address, utc_address_at_or_after(start + reserve, slot));
-        reserve_utc_transmit_address(profile, fingerprint, address);
-        const auto first_pcm = utc_address_time(address, slot) - helper_duration;
+        const auto data_start = utc_data_start_at_or_after(std::max(first_unused_start, start + reserve), period);
+        if (word_count > static_cast<std::uint64_t>((UtcTime::max() - data_start) / slot))
+            throw Error("Matrix transmission end exceeds the UTC address range");
+        const auto address = utc_transmit_word_address(profile, data_start, 0);
+        const auto first_pcm = data_start - helper_duration;
+        const auto data_end = data_start + slot * static_cast<nanoseconds::rep>(word_count);
         const auto began = steady_clock::now();
-        validate_transmit_address(profile, address, word_count);
-        prepare(address);
+        prepare(address, utc_opening_address(data_start, period));
         preparation = std::max(preparation, ceil<nanoseconds>(steady_clock::now() - began) + handoff_slack);
         auto now = clock();
         if (now < start) throw Error("Matrix transmit clock moved backwards during preparation");
         // Avoid handing a far-future start to a buffered provider. This can
         // happen when a retry's preparation is faster than a previous attempt.
-        while (first_pcm - now > lead + slot) {
+        while (first_pcm - now > lead + period) {
             check_stop();
-            execution::sleep_for(std::min(first_pcm - now - lead - slot,
+            execution::sleep_for(std::min(first_pcm - now - lead - period,
                                           duration_cast<nanoseconds>(milliseconds(20))));
             const auto next = clock();
             if (next < now) throw Error("Matrix transmit clock moved backwards while scheduling output");
@@ -153,11 +165,13 @@ void schedule_utc_transmission(const Profile& profile, const Crypto& key, std::s
         }
         if (first_pcm - now >= lead) {
             check_stop();
-            reserve_utc_transmit_address(profile, fingerprint, address, address + word_count * profile.address_step());
+            reserve_utc_transmit_address(profile, fingerprint, word_count, data_start, data_end);
             audio::schedule_output(duration<double>(first_pcm.time_since_epoch()).count(), stop);
             return;
         }
-        first_unused_address = address + 1;
+        if (data_start > UtcTime::max() - period)
+            throw Error("Matrix transmission has no later opening in the UTC address range");
+        first_unused_start = data_start + period;
     }
     throw Error("Matrix could not prepare its waveform before the scheduled UTC audio start");
 }
@@ -739,13 +753,14 @@ public:
     PlaybackMonitor(const Profile& profile, const Crypto& key, std::uint64_t first_ordinal,
                     std::span<const std::uint16_t> payloads, std::uint64_t data_start,
                     std::stop_token stop, const Observe& observe, const ObserveTone& observe_tone,
-                    bool word_local_carrier = false) : stop_(stop) {
+                    bool word_local_carrier = false, std::optional<std::uint64_t> opening_address = {}) : stop_(stop) {
         if (!observe && !observe_tone) return;
         try {
             queue_ = std::make_unique<Queue>();
             worker_ = execution::Thread([this, &profile, &key, first_ordinal, payloads, data_start, word_local_carrier,
-                                        &observe, &observe_tone] {
-                try { consume(profile, key, first_ordinal, payloads, data_start, observe, observe_tone, word_local_carrier); }
+                                        opening_address, &observe, &observe_tone] {
+                try { consume(profile, key, first_ordinal, payloads, data_start, observe, observe_tone,
+                              word_local_carrier, opening_address); }
                 catch (...) { queue_->close(false); }
             });
         } catch (...) {
@@ -775,11 +790,12 @@ public:
 private:
     void consume(const Profile& profile, const Crypto& key, std::uint64_t first_ordinal,
                  std::span<const std::uint16_t> payloads, std::uint64_t data_start,
-                 const Observe& observe, const ObserveTone& observe_tone, bool word_local_carrier) {
+                 const Observe& observe, const ObserveTone& observe_tone, bool word_local_carrier,
+                 std::optional<std::uint64_t> opening_address) {
         const auto pcm_per_cell = profile.audio_samples(cell_samples);
         const double center = grid_center_hz + profile.nominal_shift_hz;
         detail::TransmitToneObserver tones(profile, key, first_ordinal, payloads, data_start,
-                                           observe_tone, word_local_carrier);
+                                           observe_tone, word_local_carrier, opening_address);
         CaptureAssembler assembler([&](CaptureRow row) {
             if (stop_.stop_requested()) return false;
             tones.append(row);
@@ -1031,14 +1047,14 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
     std::vector<AudioWaveform> waveforms;
     waveforms.reserve(payloads.size());
     std::optional<PlaybackMonitor> monitor;
-    const auto prepare = [&](std::uint64_t address) {
+    const auto prepare = [&](std::uint64_t address, std::optional<std::uint64_t> opening_address = {}) {
         waveforms.clear();
         for (std::size_t i = 0; i < payloads.size(); ++i) {
             if (stop.stop_requested()) throw Error("Matrix transmission stopped");
-            const auto schedule = make_schedule(profile, key, address + i * profile.address_step());
+            const auto schedule = detail::transmission_word_schedule(profile, key, address, i, opening_address);
             waveforms.emplace_back(profile, schedule, payloads[i], amplitude);
         }
-        monitor.emplace(profile, key, address, payloads, 0, stop, observe, observe_tone, true);
+        monitor.emplace(profile, key, address, payloads, 0, stop, observe, observe_tone, true, opening_address);
     };
     if (!use_utc) prepare(ordinal);
     std::size_t word_index = 0;
@@ -1222,12 +1238,12 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
 
     std::vector<Sample> iq(power.helper ? helper_iq.size() : data_sample_count);
     std::optional<PlaybackMonitor> monitor;
-    const auto prepare = [&](std::uint64_t address) {
+    const auto prepare = [&](std::uint64_t address, std::optional<std::uint64_t> opening_address = {}) {
         auto data = std::span(iq).subspan(helper_lead, data_sample_count);
         const auto block = profile.block_samples();
         for (std::size_t i = 0; i < payloads.size(); ++i) {
             if (stop.stop_requested()) throw Error("Matrix calibrated transmission stopped");
-            const auto schedule = make_schedule(profile, key, address + i * profile.address_step());
+            const auto schedule = detail::transmission_word_schedule(profile, key, address, i, opening_address);
             modulate_into(profile, schedule, payloads[i], data.subspan(i * block, block), 1.f);
         }
         long double data_power = 0;
@@ -1274,7 +1290,7 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
 
         report.status = power.helper ? "Matrix FSK, cover and Helper fit the modeled stray-power and calibrated PEP limits." :
                                        "Matrix FSK and cover fit the calibrated PEP reference.";
-        monitor.emplace(profile, key, address, payloads, helper_lead, stop, observe, observe_tone);
+        monitor.emplace(profile, key, address, payloads, helper_lead, stop, observe, observe_tone, false, opening_address);
     };
     if (!use_utc) {
         prepare(ordinal);

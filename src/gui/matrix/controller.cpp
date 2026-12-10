@@ -305,10 +305,13 @@ struct Controller::Impl {
     std::shared_ptr<const datapump::matrix::TransmitPreview> pending_preview;
     std::shared_ptr<const datapump::matrix::Receipt> computed_search_observation;
     std::vector<std::shared_ptr<const datapump::matrix::Receipt>> computed_receipts;
-    std::vector<std::uint16_t> simulation_words;
-    std::uint64_t simulation_ordinal=0;
-    std::uint64_t simulation_address_step=1;
-    unsigned simulation_quiet_slots=0;
+    struct ExpectedSimulationWord {
+        std::uint64_t address;
+        std::uint16_t payload;
+    };
+    std::vector<ExpectedSimulationWord> simulation_words;
+    std::uint64_t simulation_closing_address=0;
+    unsigned simulation_quiet_address_tolerance=0;
     std::string simulation_outcome;
     struct ResultEvent {
         std::weak_ptr<const datapump::matrix::Receipt> receipt;
@@ -875,23 +878,23 @@ struct Controller::Impl {
         std::vector<bool> matched(simulation_words.size());
         std::size_t unexpected=0, completions=0;
         bool expected_closure=false;
-        const auto closing_ordinal=simulation_ordinal+
-            (simulation_words.size()+simulation_quiet_slots-1)*simulation_address_step;
         for(const auto& observed:computed_receipts) {
             const auto& receipt=*observed;
             if(receipt.decision==Decision::data) {
-                if(receipt.ordinal<simulation_ordinal) {
+                const auto expected=std::ranges::lower_bound(simulation_words,receipt.ordinal,{},
+                    &ExpectedSimulationWord::address);
+                if(expected==simulation_words.end()||expected->address!=receipt.ordinal) {
                     ++unexpected;
                     continue;
                 }
-                const auto distance=receipt.ordinal-simulation_ordinal;
-                const auto offset=distance/simulation_address_step;
-                if(distance%simulation_address_step==0&&offset<matched.size()&&!matched[offset]&&
-                   receipt.payload==simulation_words[offset])matched[offset]=true;
+                const auto offset=static_cast<std::size_t>(expected-simulation_words.begin());
+                if(!matched[offset]&&receipt.payload==expected->payload)matched[offset]=true;
                 else ++unexpected;
             } else if(receipt.decision==Decision::complete) {
                 ++completions;
-                expected_closure|=receipt.ordinal==closing_ordinal;
+                const auto distance=std::max(receipt.ordinal,simulation_closing_address)-
+                    std::min(receipt.ordinal,simulation_closing_address);
+                expected_closure|=distance<=simulation_quiet_address_tolerance;
             }
         }
         const auto correct=static_cast<std::size_t>(std::ranges::count(matched,true));
@@ -1872,9 +1875,10 @@ void Controller::activate(Command command) {
             }
         }
         try {
-            scheduled_address=datapump::matrix::utc_address_at_or_after(
-                std::chrono::time_point_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now()),profile.utc_slot());
-            simulation.scheduled_data_utc=datapump::matrix::utc_address_time(scheduled_address,profile.utc_slot());
+            simulation.scheduled_data_utc=datapump::matrix::utc_data_start_at_or_after(
+                std::chrono::time_point_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now()),
+                profile.utc_opening_period());
+            scheduled_address=datapump::matrix::utc_transmit_word_address(profile,*simulation.scheduled_data_utc,0);
         } catch(const std::exception& error) {report_error(error.what());return;}
     }
     std::optional<datapump::matrix::RadioPower> radio_power;
@@ -1935,6 +1939,18 @@ void Controller::activate(Command command) {
         else if(preview||source=="simulation")
             words=impl_->draft_empty()?impl_->simulation_fixture_words():impl_->compose_message();
     } catch(const std::exception& error) {report_error(error.what());return;}
+    std::vector<Impl::ExpectedSimulationWord> expected_words;
+    std::uint64_t expected_closure=0;
+    if(source=="simulation"&&command==Command::matrix_start) {
+        try {
+            const auto address_at=[&](std::size_t word) {
+                return datapump::matrix::utc_transmit_word_address(profile,*simulation.scheduled_data_utc,word);
+            };
+            expected_words.reserve(words.size());
+            for(std::size_t i=0;i<words.size();++i)expected_words.push_back({address_at(i),words[i]});
+            expected_closure=address_at(words.size()+search.quiet_slots-1);
+        } catch(const std::exception& error) {report_error(error.what());return;}
+    }
     const auto device=impl_->fields[index(Field::matrix_device)].selected;
     const auto playback_gain=command==Command::matrix_transmit?
         audio_controls::volume_gain(impl_->fields[index(Field::matrix_volume)].selected):1.0;
@@ -1970,10 +1986,12 @@ void Controller::activate(Command command) {
         impl_->clear_replay();
         impl_->simulation_run=source=="simulation"&&command==Command::matrix_start;
         if(impl_->simulation_run) {
-            impl_->simulation_words=words;
-            impl_->simulation_ordinal=scheduled_address;
-            impl_->simulation_address_step=profile.address_step();
-            impl_->simulation_quiet_slots=search.quiet_slots;
+            impl_->simulation_words=std::move(expected_words);
+            impl_->simulation_closing_address=expected_closure;
+            // The fallback estimates the next key bucket from the previous
+            // DATA. Exact calendars identify quiet on a single address.
+            impl_->simulation_quiet_address_tolerance=
+                profile.utc_uniform_calendar()&&!profile.utc_exact_calendar()?1u:0u;
         }
         if(!impl_->preserve_history_next_start) {
             impl_->result_events.clear();
@@ -2070,6 +2088,9 @@ void Controller::activate(Command command) {
                 options.cover_ratio=simulation.cover_power_ratio;
                 options.helper=simulation.helper;
                 options.block_en0_db=simulation.block_en0_db;
+                if(simulation.scheduled_data_utc)
+                    options.utc_opening=datapump::matrix::utc_opening_address(*simulation.scheduled_data_utc,
+                        profile.utc_opening_period());
                 auto preview=std::make_shared<const datapump::matrix::TransmitPreview>(
                     datapump::matrix::preview_transmission(profile,key,scheduled_address,words.front(),options,stop));
                 std::lock_guard lock(state->mutex);

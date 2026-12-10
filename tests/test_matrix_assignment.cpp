@@ -1,6 +1,7 @@
 #include "matrix/assignment.hpp"
 #include "matrix/coherent.hpp"
 #include "matrix/energy_search.hpp"
+#include "matrix/fractional.hpp"
 #include "matrix/scoring.hpp"
 
 #include <algorithm>
@@ -185,6 +186,26 @@ void energy_shift_runs_match_host_scores() {
     for (std::size_t index = 0; index < mixed.size(); ++index)
         require(same_bits(score_cpu(batch, mixed[index]), whole[index]),
                 "Matrix energy scoring of a broken run differs from the host score");
+}
+
+void clock_aperture_matches_scalar_interpolation() {
+    std::mt19937_64 random(0x4d6174726978436cull);
+    const auto source = noisy_rows(2, random);
+    std::array<Sample, cell_samples> samples;
+    std::array<std::complex<double>, cell_samples> precise;
+    constexpr std::uint64_t origin = 17;
+    for (const auto ppm : {0., -100., 100., -350., 350., -900., 900.}) {
+        const double scale = 1. / (1. + ppm * 1.e-6);
+        for (const std::size_t offset : {0u, 23u, 511u, 1908u}) {
+            sample_bandlimited_clock(source, origin, offset, scale, std::span(samples));
+            sample_bandlimited_clock(source, origin, offset, scale, std::span(precise));
+            for (std::size_t i = 0; i < samples.size(); ++i) {
+                const auto expected = sample_bandlimited(source, origin + (offset + i) * scale);
+                require(same_bits(precise[i], expected) && same_bits(samples[i], Sample(expected)),
+                        "Matrix clock-aperture batch differs from scalar interpolation");
+            }
+        }
+    }
 }
 
 
@@ -2054,6 +2075,7 @@ int main() {
         busy_device_preserves_host_service_and_calibration();
         energy_shift_runs_match_host_scores();
         coherent_shift_runs_match_host_scores();
+        clock_aperture_matches_scalar_interpolation();
         std::cout << "Matrix assignment tests passed\n";
         return 0;
     } catch (const std::exception& error) {

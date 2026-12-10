@@ -121,7 +121,7 @@ void utc_message_history_reacquires_after_a_gap() {
         receipt.address_mode=AddressMode::utc;
         receipt.acquired=acquired;
         receipt.payload=word;
-        receipt.first_sample=(ordinal-first)*utc_slot_samples;
+        receipt.first_sample=(ordinal-first)*profile.block_samples();
         history.accept(receipt,signals,detail);
     };
     receive(Decision::data,first,0x155,true);
@@ -131,7 +131,7 @@ void utc_message_history_reacquires_after_a_gap() {
     const auto interrupted_id=signals.records.front().id;
     receive(Decision::uncertain,first+2*step);
 
-    // The unrelated reception starts on a different phase of the UTC word grid.
+    // The unrelated reception has a gap in UTC word addresses.
     const auto later=first+4*step+1;
     receive(Decision::data,later,0x17f,true);
     receive(Decision::complete,later+step);
@@ -180,7 +180,7 @@ void fast_waveform_history_and_axes() {
     receipt.address_mode=AddressMode::utc;
     history.accept(receipt,signals,detail,1,{},profile.iq_rate());
     receipt.decision=Decision::complete;
-    ++receipt.ordinal;
+    receipt.ordinal+=profile.address_step();
     history.accept(receipt,signals,detail,1,{},profile.iq_rate());
     check(detail.text.find("UTC addresses 1")!=std::string::npos,
           "Matrix treated a one-tick UTC episode as legacy ordinal reception");

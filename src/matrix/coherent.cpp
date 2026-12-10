@@ -181,16 +181,43 @@ bool cpu_has_avx2() {
     return supported;
 }
 
+__attribute__((target("avx2"), always_inline))
+inline __m256 clip_coherent_components(__m256 values) {
+    const auto cap = _mm256_set1_ps(projection_cap);
+    const auto unit = _mm256_set1_ps(1.f);
+    const auto square = _mm256_mul_ps(values, values);
+    const auto power = _mm256_add_ps(square, _mm256_permute_ps(square, 0xb1));
+    const auto exceeds = _mm256_cmp_ps(power, cap, _CMP_GT_OQ);
+    if (!_mm256_movemask_ps(exceeds)) return _mm256_mul_ps(values, unit);
+    const auto limited = _mm256_blendv_ps(cap, power, exceeds);
+    return _mm256_mul_ps(values, _mm256_sqrt_ps(_mm256_div_ps(cap, limited)));
+}
+
+__attribute__((target("avx2")))
+void clip_coherent_row_avx2(std::span<const Sample> spectrum, float* real, float* imag) {
+    const auto deinterleave = _mm256_setr_epi32(0, 2, 4, 6, 1, 3, 5, 7);
+    const auto* input = reinterpret_cast<const float*>(spectrum.data());
+    for (unsigned bin = 0; bin < projection_bins; bin += 8) {
+        const auto lo = _mm256_permutevar8x32_ps(clip_coherent_components(_mm256_loadu_ps(input + 2 * bin)),
+                                                deinterleave);
+        const auto hi = _mm256_permutevar8x32_ps(clip_coherent_components(_mm256_loadu_ps(input + 2 * bin + 8)),
+                                                deinterleave);
+        const auto index = (bin + projection_bins / 2) & (projection_bins - 1);
+        _mm256_storeu_ps(real + index, _mm256_permute2f128_ps(lo, hi, 0x20));
+        _mm256_storeu_ps(imag + index, _mm256_permute2f128_ps(lo, hi, 0x31));
+    }
+}
+
 // Reduce four independent complex-word lanes at once. The dyadic tree still
 // visits groups and rungs in the caller's original order; only the word axis
-// is vectorized. Keep the final double accumulation scalar and ordered so
-// each word receives exactly the same exposure sequence as the fallback.
+// is vectorized. Each word receives the same ordered double accumulation of
+// exposure-weighted powers as the scalar fallback.
 __attribute__((target("avx2")))
 void reduce_dyadic_group_avx2(const Sample* left, const Sample* right, Sample* output,
                               double* power, unsigned word_tile, bool paired, double weight) {
     const auto even = _mm256_setr_epi32(0, 2, 4, 6, 0, 2, 4, 6);
     const auto odd = _mm256_setr_epi32(1, 3, 5, 7, 1, 3, 5, 7);
-    alignas(32) float norms[8];
+    const auto weights = _mm256_set1_pd(weight);
     for (unsigned word = 0; word < word_tile; word += 4) {
         const auto* left_components = reinterpret_cast<const float*>(left + word);
         auto sum = _mm256_loadu_ps(left_components);
@@ -202,9 +229,8 @@ void reduce_dyadic_group_avx2(const Sample* left, const Sample* right, Sample* o
         const auto real = _mm256_permutevar8x32_ps(sum, even);
         const auto imag = _mm256_permutevar8x32_ps(sum, odd);
         const auto norm = _mm256_add_ps(_mm256_mul_ps(real, real), _mm256_mul_ps(imag, imag));
-        _mm256_store_ps(norms, norm);
-        for (unsigned lane = 0; lane < 4; ++lane)
-            power[word + lane] += double(norms[lane]) * weight;
+        const auto increment = _mm256_mul_pd(_mm256_cvtps_pd(_mm256_castps256_ps128(norm)), weights);
+        _mm256_storeu_pd(power + word, _mm256_add_pd(_mm256_loadu_pd(power + word), increment));
     }
 }
 #endif
@@ -382,9 +408,9 @@ DATAPUMP_MATRIX_LANE_INLINE void score_coherent_shifts_body(const ShiftPass& pas
                 const auto exposure = std::min(window, count - group * window);
                 const auto* left_real = pass.sums_real + 2 * std::size_t(group) * extent;
                 const auto* left_imag = pass.sums_imag + 2 * std::size_t(group) * extent;
-                lanes::fold_children(pass.sums_real + group * extent, pass.sums_imag + group * extent,
-                                     left_real, left_imag, left_real + extent, left_imag + extent, rung_power,
-                                     extent, 1. / exposure, exposure > window / 2);
+                lanes::fold_children<Lanes == 4 ? 4 : 8>(pass.sums_real + group * extent,
+                    pass.sums_imag + group * extent, left_real, left_imag, left_real + extent,
+                    left_imag + extent, rung_power, extent, 1. / exposure, exposure > window / 2);
             }
         }
     }
@@ -392,10 +418,11 @@ DATAPUMP_MATRIX_LANE_INLINE void score_coherent_shifts_body(const ShiftPass& pas
 
 template <bool>
 DATAPUMP_MATRIX_LANE_INLINE void score_coherent_shifts_lanes(const ShiftPass& pass, unsigned lanes) {
-    switch (lanes / 8) {
-    case 1: score_coherent_shifts_body<8>(pass); break;
-    case 2: score_coherent_shifts_body<16>(pass); break;
-    case 3: score_coherent_shifts_body<24>(pass); break;
+    switch (lanes) {
+    case 4: score_coherent_shifts_body<4>(pass); break;
+    case 8: score_coherent_shifts_body<8>(pass); break;
+    case 16: score_coherent_shifts_body<16>(pass); break;
+    case 24: score_coherent_shifts_body<24>(pass); break;
     default: score_coherent_shifts_body<32>(pass); break;
     }
 }
@@ -403,10 +430,11 @@ DATAPUMP_MATRIX_LANE_INLINE void score_coherent_shifts_lanes(const ShiftPass& pa
 template <bool>
 DATAPUMP_MATRIX_LANE_INLINE void rung_statistics_lanes(const double* power, unsigned lanes, double* maximum,
         std::uint32_t* word_of, double* mean, double* deviation) {
-    switch (lanes / 8) {
-    case 1: lanes::power_moments<8>(power, maximum, word_of, mean, deviation); break;
-    case 2: lanes::power_moments<16>(power, maximum, word_of, mean, deviation); break;
-    case 3: lanes::power_moments<24>(power, maximum, word_of, mean, deviation); break;
+    switch (lanes) {
+    case 4: lanes::power_moments<4>(power, maximum, word_of, mean, deviation); break;
+    case 8: lanes::power_moments<8>(power, maximum, word_of, mean, deviation); break;
+    case 16: lanes::power_moments<16>(power, maximum, word_of, mean, deviation); break;
+    case 24: lanes::power_moments<24>(power, maximum, word_of, mean, deviation); break;
     default: lanes::power_moments<32>(power, maximum, word_of, mean, deviation); break;
     }
 }
@@ -686,6 +714,12 @@ CoherentMaximum score_coherent(std::span<const Sample> spectra, const Hypothesis
 }
 
 void clip_coherent_row(std::span<const Sample> spectrum, float* real, float* imag) {
+#if defined(DATAPUMP_MATRIX_COHERENT_AVX2)
+    if (cpu_has_avx2()) {
+        clip_coherent_row_avx2(spectrum, real, imag);
+        return;
+    }
+#endif
     for (unsigned bin = 0; bin < projection_bins; ++bin) {
         const auto value = spectrum[bin];
         const auto power = std::norm(value);
@@ -716,7 +750,7 @@ bool score_coherent_shifts(const ClippedRows& rows, const Hypothesis& first, std
     const unsigned pairs = (count + 1) / 2;
     // Every word keeps one double per rung and lane until its statistics
     // are final. Target cache-sized passes and word tiles. Long schedules
-    // can exceed the targets at the eight-lane or one-word minimum.
+    // can exceed the targets at the shortest pass or one-word minimum.
     constexpr std::size_t power_budget = 448u * 1024u, sum_budget = 160u * 1024u;
     const auto lane_capacity = power_budget / (std::size_t(rung_count) * words * sizeof(double));
     const auto pass_lanes = unsigned(std::clamp<std::size_t>(lane_capacity & ~std::size_t(7), 8, coherent_shift_limit));
@@ -728,7 +762,7 @@ bool score_coherent_shifts(const ClippedRows& rows, const Hypothesis& first, std
 #endif
     for (std::size_t done = 0; done < output.size(); done += pass_lanes) {
         const auto active = std::min<std::size_t>(pass_lanes, output.size() - done);
-        const auto lanes = unsigned((active + 7u) & ~std::size_t(7));
+        const auto lanes = active <= 4 ? 4u : unsigned((active + 7u) & ~std::size_t(7));
         unsigned tile = 64;
         while (tile > 1 && std::size_t(pairs) * tile * lanes * 2 * sizeof(float) > sum_budget) tile /= 2;
         const auto sum_extent = std::size_t(pairs) * tile * lanes;

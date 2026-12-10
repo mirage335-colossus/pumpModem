@@ -17,9 +17,11 @@ namespace datapump::matrix {
 namespace {
 
 constexpr std::string_view address_version = "datapump/matrix-fsk/address/v1";
-constexpr std::string_view utc_address_version = "datapump/matrix-fsk/address/utc/v2";
 constexpr std::string_view profile_address_version = "datapump/matrix-fsk/address/profile/v2";
-constexpr std::string_view utc_profile_address_version = "datapump/matrix-fsk/address/utc/profile/v3";
+constexpr std::string_view utc_address_version = "datapump/matrix-fsk/address/utc/word/v4";
+constexpr std::string_view utc_opening_version = "datapump/matrix-fsk/address/utc/opening/v5";
+constexpr std::string_view utc_bucket_version = "datapump/matrix-fsk/address/utc/grid/v6";
+constexpr std::string_view utc_uniform_version = "datapump/matrix-fsk/address/utc/grid/v7";
 constexpr std::string_view whitening_domain = "datapump/matrix-fsk/payload-whitening/v1";
 constexpr std::string_view order_domain = "datapump/matrix-fsk/symbol-order/v1";
 constexpr std::string_view matrix_domain = "datapump/matrix-fsk/matrices/v1";
@@ -31,13 +33,35 @@ constexpr std::string_view narrow_profile_suffix = "/hf128-experimental-v1";
 constexpr double tau = 2.0 * std::numbers::pi_v<double>;
 constexpr auto max_utc_time = std::chrono::nanoseconds::max().count();
 
-auto utc_slot_count(std::chrono::nanoseconds slot) {
-    if (slot.count() <= 0) throw std::invalid_argument("Matrix UTC slot duration must be positive.");
-    return slot.count();
+auto utc_interval_nanoseconds(std::chrono::nanoseconds interval) {
+    if (interval.count() <= 0) throw std::invalid_argument("Matrix UTC interval must be positive.");
+    return interval.count();
 }
 
-std::uint64_t ceil_utc_address(std::chrono::nanoseconds::rep time, std::chrono::nanoseconds::rep slot) {
-    return static_cast<std::uint64_t>(time / slot + (time % slot != 0));
+struct UtcCaptureRange {
+    std::chrono::nanoseconds::rep earliest, latest;
+};
+
+UtcCaptureRange utc_capture_range(UtcTime first, UtcTime last) {
+    const auto first_capture = first.time_since_epoch().count();
+    const auto last_capture = last.time_since_epoch().count();
+    if (first_capture < 0 || last_capture < first_capture)
+        throw std::invalid_argument("Matrix UTC capture interval is invalid.");
+    constexpr auto radius = std::chrono::duration_cast<std::chrono::nanoseconds>(utc_search_radius).count();
+    return {first_capture >= radius ? first_capture - radius : 0,
+            last_capture <= max_utc_time - radius ? last_capture + radius : max_utc_time};
+}
+
+UtcAddressRange utc_candidate_points(UtcTime first_capture_start, UtcTime last_capture_start,
+                                     std::chrono::nanoseconds slot, unsigned limit) {
+    const auto step = utc_interval_nanoseconds(slot);
+    const auto [earliest, latest] = utc_capture_range(first_capture_start, last_capture_start);
+    const auto first = static_cast<std::uint64_t>(earliest / step + (earliest % step != 0));
+    const auto last = static_cast<std::uint64_t>(latest / step);
+    if (first > last) return {};
+    if (last - first >= limit)
+        throw std::invalid_argument("Matrix UTC capture interval exceeds the supported point menu.");
+    return {first, static_cast<unsigned>(last - first + 1)};
 }
 
 std::complex<float> tone_step(float cycles_per_sample) {
@@ -53,33 +77,46 @@ void append_u64(std::vector<std::uint8_t>& bytes, std::uint64_t value) {
     for (int i = 7; i >= 0; --i) bytes.push_back(static_cast<std::uint8_t>(value >> (i * 8)));
 }
 
-std::vector<std::uint8_t> address_context(const Profile& profile, std::uint64_t ordinal,
-                                         std::string_view domain, std::uint32_t item = 0) {
+std::string_view schedule_version(const Profile& profile, std::optional<std::uint64_t> opening) {
+    if (profile.address_mode != AddressMode::utc)
+        return profile.utc_uniform_calendar() ? profile_address_version : address_version;
+    if (profile.utc_uniform_calendar()) return profile.utc_exact_calendar() ? utc_uniform_version : utc_bucket_version;
+    return opening ? utc_opening_version : utc_address_version;
+}
+
+struct ScheduleContext {
+    const Profile& profile;
+    const Schedule& schedule;
+    std::string_view version;
+};
+
+std::vector<std::uint8_t> address_context(const ScheduleContext& source, std::string_view domain,
+                                         std::uint32_t item = 0) {
+    const auto& [profile, schedule, version] = source;
     const bool utc = profile.address_mode == AddressMode::utc;
-    const bool new_geometry = profile.waveform != Waveform::standard;
-    const auto version = new_geometry ? (utc ? utc_profile_address_version : profile_address_version) :
-                                       (utc ? utc_address_version : address_version);
+    const bool compact = profile.utc_uniform_calendar();
     const auto pool_domain = profile.position_pool == PositionPool::hf_guarded_128
         ? narrow_profile_suffix : std::string_view{};
     std::vector<std::uint8_t> context;
     context.reserve(version.size() + domain.size() + pool_domain.size() + 26 +
-                    (utc || new_geometry ? 10 : 0) + new_geometry);
+                    (utc || compact ? 11 : 0) + (schedule.utc_opening ? 8 : 0));
     context.insert(context.end(), version.begin(), version.end());
     context.push_back(0);
     context.insert(context.end(), domain.begin(), domain.end());
     if (!pool_domain.empty()) context.insert(context.end(), pool_domain.begin(), pool_domain.end());
     context.push_back(0);
     append_u64(context, profile.epoch);
-    append_u64(context, ordinal);
+    append_u64(context, schedule.ordinal);
     append_u32(context, static_cast<std::uint32_t>(profile.nominal_shift_hz / 10));
     append_u32(context, item);
-    if (utc || new_geometry) {
+    if (utc || compact) {
         append_u32(context, profile.copies);
         append_u32(context, profile.cells_per_tone);
         context.push_back(profile.hopping ? 1 : 0);
         context.push_back(static_cast<std::uint8_t>(profile.position_pool));
+        context.push_back(static_cast<std::uint8_t>(profile.waveform));
     }
-    if (new_geometry) context.push_back(static_cast<std::uint8_t>(profile.waveform));
+    if (schedule.utc_opening) append_u64(context, *schedule.utc_opening);
     return context;
 }
 
@@ -87,10 +124,9 @@ std::vector<std::uint8_t> address_context(const Profile& profile, std::uint64_t 
 // coordinate. Refill at exact byte offsets so no schedule domain shares a key.
 class RandomStream {
 public:
-    RandomStream(const Crypto& parent, const Profile& profile, std::uint64_t ordinal,
-                 std::string_view domain, std::uint32_t item = 0)
-        : key_(parent.confidentiality_child(address_context(profile, ordinal, domain, item))),
-          epoch_(profile.epoch) {}
+    RandomStream(const Crypto& parent, const ScheduleContext& source, std::string_view domain, std::uint32_t item = 0)
+        : key_(parent.confidentiality_child(address_context(source, domain, item))),
+          epoch_(source.profile.epoch) {}
 
     std::uint8_t byte() {
         if (buffer_.empty() || cursor_ == buffer_.size()) refill();
@@ -128,13 +164,10 @@ private:
     std::size_t cursor_ = 0;
 };
 
-std::uint16_t whiten_word(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
-                          std::uint16_t payload) {
-    auto whitening_key = key.confidentiality_child(address_context(profile, ordinal, whitening_domain));
-    const auto mask = whitening_key.confidentiality_stream(profile.epoch, 0, 2);
-    const auto payload_bytes = static_cast<std::uint16_t>(payload & 0x03ffU);
-    const auto mask_bits = static_cast<std::uint16_t>((mask[0] | (std::uint16_t(mask[1]) << 8)) & 0x03ffU);
-    return static_cast<std::uint16_t>(payload_bytes ^ mask_bits);
+std::uint16_t payload_mask(const Crypto& key, const ScheduleContext& source) {
+    const auto whitening_key = key.confidentiality_child(address_context(source, whitening_domain));
+    const auto mask = whitening_key.confidentiality_stream(source.profile.epoch, 0, 2);
+    return static_cast<std::uint16_t>((mask[0] | (std::uint16_t(mask[1]) << 8)) & 0x03ffU);
 }
 
 void shuffle(std::span<int> values, RandomStream& random) {
@@ -162,6 +195,9 @@ void validate_message(const Profile& profile, const Schedule& schedule, std::uin
     if (payload >= words) throw std::invalid_argument("Matrix payload must fit the configured 10-bit word");
     if (schedule.tones.size() != profile.tone_count()) throw std::invalid_argument("Matrix schedule does not match its profile");
     if (schedule.word_mask >= words) throw std::invalid_argument("Matrix schedule has an invalid word mask");
+    if (schedule.utc_opening && (profile.address_mode != AddressMode::utc || profile.utc_uniform_calendar() ||
+        utc_address_for(utc_opening_time(*schedule.utc_opening), profile.utc_slot()) != schedule.ordinal))
+        throw std::invalid_argument("Matrix opening schedule does not match its UTC word address");
     for (const auto& tone : schedule.tones) {
         if (tone.phase_quarters >= 4) throw std::invalid_argument("Matrix schedule has an invalid keyed phase");
         if (tone.symbol >= symbols) throw std::invalid_argument("Matrix schedule has an invalid symbol");
@@ -293,39 +329,61 @@ Waveform parse_waveform(std::string_view id) {
     throw std::invalid_argument("Matrix waveform profile is unsupported");
 }
 
-std::uint64_t utc_address_at_or_after(UtcTime time, std::chrono::nanoseconds slot) {
-    const auto count = utc_slot_count(slot);
+UtcTime utc_data_start_at_or_after(UtcTime time, std::chrono::nanoseconds period) {
+    (void)utc_interval_nanoseconds(period);
+    if (time < UtcTime{}) throw std::invalid_argument("Matrix UTC time is before the Unix epoch.");
+    const auto offset = time.time_since_epoch() % period;
+    if (offset == std::chrono::nanoseconds::zero()) return time;
+    const auto advance = period - offset;
+    if (advance > UtcTime::max() - time)
+        throw std::overflow_error("Matrix UTC DATA start exceeds the time range.");
+    return time + advance;
+}
+
+UtcTime utc_opening_time(std::uint64_t opening, std::chrono::nanoseconds period) {
+    return utc_address_time(opening, period);
+}
+
+std::uint64_t utc_opening_address(UtcTime exact_start, std::chrono::nanoseconds period) {
+    (void)utc_interval_nanoseconds(period);
+    if (exact_start < UtcTime{} || exact_start.time_since_epoch() % period != std::chrono::nanoseconds::zero())
+        throw std::invalid_argument("Matrix UTC opening must be on its exact time grid at or after the Unix epoch.");
+    return static_cast<std::uint64_t>(exact_start.time_since_epoch() / period);
+}
+
+std::uint64_t utc_address_for(UtcTime time, std::chrono::nanoseconds slot) {
+    const auto count = utc_interval_nanoseconds(slot);
     const auto value = time.time_since_epoch().count();
     if (value < 0) throw std::invalid_argument("Matrix UTC time is before the Unix epoch.");
-    const auto address = ceil_utc_address(value, count);
-    if (address > static_cast<std::uint64_t>(max_utc_time / count))
-        throw std::overflow_error("Matrix UTC address exceeds the time range.");
-    return address;
+    return static_cast<std::uint64_t>(value / count);
 }
 
 UtcTime utc_address_time(std::uint64_t address, std::chrono::nanoseconds slot) {
-    const auto count = utc_slot_count(slot);
+    const auto count = utc_interval_nanoseconds(slot);
     if (address > static_cast<std::uint64_t>(max_utc_time / count))
         throw std::overflow_error("Matrix UTC address exceeds the time range.");
     return UtcTime{std::chrono::nanoseconds{static_cast<std::chrono::nanoseconds::rep>(address) * count}};
 }
 
 UtcAddressRange utc_candidate_addresses(UtcTime first_capture_start, UtcTime last_capture_start,
-                                        std::chrono::nanoseconds slot) {
-    const auto count = utc_slot_count(slot);
-    const auto first_capture = first_capture_start.time_since_epoch().count();
-    const auto last_capture = last_capture_start.time_since_epoch().count();
-    if (first_capture < 0 || last_capture < first_capture)
-        throw std::invalid_argument("Matrix UTC capture interval is invalid.");
-    constexpr auto radius = std::chrono::duration_cast<std::chrono::nanoseconds>(utc_search_radius).count();
-    const auto earliest = first_capture >= radius ? first_capture - radius : 0;
-    const auto latest = last_capture <= max_utc_time - radius ? last_capture + radius : max_utc_time;
-    const auto first = ceil_utc_address(earliest, count);
+                                        std::chrono::nanoseconds word_duration) {
+    const auto count = utc_interval_nanoseconds(word_duration);
+    const auto [earliest, latest] = utc_capture_range(first_capture_start, last_capture_start);
+    const auto first = static_cast<std::uint64_t>(earliest / count);
     const auto last = static_cast<std::uint64_t>(latest / count);
-    if (first > last) return {};
-    if (last - first >= (slot == utc_slot_duration ? 16u : max_utc_candidates))
+    if (last - first >= max_utc_candidates)
         throw std::invalid_argument("Matrix UTC capture interval exceeds the supported address menu.");
     return {first, static_cast<unsigned>(last - first + 1)};
+}
+
+UtcAddressRange utc_candidate_word_points(UtcTime first_capture_start, UtcTime last_capture_start,
+                                          std::chrono::nanoseconds slot) {
+    return utc_candidate_points(first_capture_start, last_capture_start, slot, max_utc_candidates);
+}
+
+UtcAddressRange utc_candidate_openings(UtcTime first_capture_start, UtcTime last_capture_start) {
+    return utc_candidate_points(first_capture_start, last_capture_start, utc_data_start_period,
+                                max_utc_opening_candidates);
 }
 
 void Profile::validate() const {
@@ -360,20 +418,34 @@ void Profile::validate() const {
     }
 }
 
-Schedule make_schedule(const Profile& profile, const Crypto& key, std::uint64_t ordinal) {
+std::uint64_t utc_transmit_word_address(const Profile& profile, UtcTime physical_opening, std::size_t word) {
     profile.validate();
-    if (profile.address_mode == AddressMode::utc) (void)utc_address_time(ordinal, profile.utc_slot());
+    (void)utc_opening_address(physical_opening, profile.utc_opening_period());
+    const auto start = physical_opening.time_since_epoch().count();
+    const auto word_duration = profile.utc_slot().count();
+    if (word > static_cast<std::uint64_t>((max_utc_time - start) / word_duration))
+        throw std::overflow_error("Matrix UTC DATA word exceeds the time range.");
+    const auto onset = start + static_cast<std::chrono::nanoseconds::rep>(word) * word_duration;
+    return utc_address_for(UtcTime{std::chrono::nanoseconds{onset}}, profile.utc_key_slot());
+}
+
+namespace {
+
+Schedule make_addressed_schedule(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
+                                std::optional<std::uint64_t> opening) {
     Schedule schedule;
     schedule.ordinal = ordinal;
-    schedule.word_mask = whiten_word(profile, key, ordinal, 0);
+    schedule.utc_opening = opening;
+    const ScheduleContext source{profile, schedule, schedule_version(profile, opening)};
+    schedule.word_mask = payload_mask(key, source);
     const auto active_tones = profile.tone_count();
     schedule.tones.resize(active_tones);
     if (profile.hopping) schedule.hop_shift_bins.resize(active_tones / 2);
 
     std::array<std::array<std::uint16_t, 8>, symbols> equations{};
     std::array<std::uint8_t, symbols> symbol_masks{};
-    RandomStream matrices(key, profile, ordinal, matrix_domain);
-    RandomStream masks(key, profile, ordinal, mask_domain);
+    RandomStream matrices(key, source, matrix_domain);
+    RandomStream masks(key, source, mask_domain);
     const auto compact = profile.waveform != Waveform::standard;
     const unsigned label_bits = compact ? std::bit_width(profile.position_count()) - 1 : 8;
     const auto label_mask = (1u << label_bits) - 1;
@@ -403,7 +475,7 @@ Schedule make_schedule(const Profile& profile, const Crypto& key, std::uint64_t 
     }
 
     std::vector<int> order(active_tones);
-    RandomStream ordering(key, profile, ordinal, order_domain);
+    RandomStream ordering(key, source, order_domain);
     if (profile.hopping) {
         for (unsigned copy = 0; copy < profile.copies; ++copy) {
             std::array<int, symbols> round{};
@@ -412,7 +484,7 @@ Schedule make_schedule(const Profile& profile, const Crypto& key, std::uint64_t 
             std::copy(round.begin(), round.end(), order.begin() + static_cast<std::ptrdiff_t>(copy * symbols));
         }
         for (std::size_t hop = 0; hop < schedule.hop_shift_bins.size(); ++hop) {
-            RandomStream shift(key, profile, ordinal, hop_domain, static_cast<std::uint32_t>(hop));
+            RandomStream shift(key, source, hop_domain, static_cast<std::uint32_t>(hop));
             schedule.hop_shift_bins[hop] = static_cast<std::int8_t>(static_cast<int>(shift.uniform(13)) - 6);
         }
     } else {
@@ -424,7 +496,7 @@ Schedule make_schedule(const Profile& profile, const Crypto& key, std::uint64_t 
         auto& tone = schedule.tones[tone_index];
         const auto symbol = static_cast<std::size_t>(order[tone_index]);
         tone.symbol = static_cast<std::uint8_t>(symbol);
-        RandomStream phase(key, profile, ordinal, phase_domain, static_cast<std::uint32_t>(tone_index));
+        RandomStream phase(key, source, phase_domain, static_cast<std::uint32_t>(tone_index));
         tone.phase_quarters = static_cast<std::uint8_t>(phase.byte() & 3U);
 
         std::array<std::uint16_t, grid_positions> position_map{};
@@ -433,7 +505,7 @@ Schedule make_schedule(const Profile& profile, const Crypto& key, std::uint64_t 
         for (std::size_t i = 0; i < map_size; ++i) {
             position_map[i] = static_cast<std::uint16_t>(map_begin + i * profile.position_stride());
         }
-        RandomStream placement(key, profile, ordinal, placement_domain, static_cast<std::uint32_t>(tone_index));
+        RandomStream placement(key, source, placement_domain, static_cast<std::uint32_t>(tone_index));
         // Fisher-Yates directly over the uint16 map, retaining unbiased selection.
         for (std::size_t remaining = map_size; remaining > 1; --remaining) {
             const auto selected = placement.uniform(static_cast<std::uint32_t>(remaining));
@@ -447,6 +519,22 @@ Schedule make_schedule(const Profile& profile, const Crypto& key, std::uint64_t 
         }
     }
     return schedule;
+}
+
+} // namespace
+
+Schedule make_schedule(const Profile& profile, const Crypto& key, std::uint64_t ordinal) {
+    profile.validate();
+    if (profile.address_mode == AddressMode::utc) (void)utc_address_time(ordinal, profile.utc_key_slot());
+    return make_addressed_schedule(profile, key, ordinal, {});
+}
+
+Schedule make_utc_opening_schedule(const Profile& profile, const Crypto& key, std::uint64_t opening) {
+    profile.validate();
+    if (profile.address_mode != AddressMode::utc) throw std::invalid_argument("Matrix opening schedules require UTC addressing");
+    const auto ordinal = utc_address_for(utc_opening_time(opening, profile.utc_opening_period()), profile.utc_key_slot());
+    if (profile.utc_uniform_calendar()) return make_addressed_schedule(profile, key, ordinal, {});
+    return make_addressed_schedule(profile, key, ordinal, opening);
 }
 
 void modulate_into(const Profile& profile, const Schedule& schedule, std::uint16_t payload,
