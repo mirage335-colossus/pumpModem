@@ -64,6 +64,7 @@ public:
     Cursor cursor() const;
     bool seek_data(std::uint64_t sample, std::uint64_t ordinal);
     std::uint64_t selected_capture_end() const;
+    int iq_rate() const { return profile_ ? profile_->iq_rate() : datapump::matrix::sample_rate; }
     datapump::matrix::ScopeTimebase scope_timebase() const;
     std::size_t scope_window_samples() const;
     void select_row(std::size_t newest_index);
@@ -105,6 +106,7 @@ private:
     void reset_iq_summary();
     void append_iq_summary(const datapump::matrix::CaptureRow&);
     std::size_t normal_scope_window_samples() const;
+    double position_hz(std::size_t position) const;
     std::pair<std::uint64_t, std::uint64_t> row_interval(const RowRef&) const;
     ToneTimeline tone_timeline() const;
 

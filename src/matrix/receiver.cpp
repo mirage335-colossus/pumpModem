@@ -79,8 +79,11 @@ void record(Work& work, Clock::time_point start, std::size_t units) {
 bool normalize(std::span<Sample, projection_bins> spectrum, const Profile& profile,
                bool complete_spectrum = true) {
     std::array<float, grid_positions> reference{};
-    const auto count = profile.position_count();
-    for (unsigned p = 0; p < count; ++p) reference[p] = std::norm(spectrum[fft_bin(profile.position_begin() + p)]);
+    // Estimate the floor across the occupied band, including bins between
+    // spaced tones. Keep the estimator identical to bounded projection.
+    const auto count = profile.position_extent();
+    for (unsigned p = 0; p < count; ++p)
+        reference[p] = std::norm(spectrum[fft_bin(profile.position_begin() + p)]);
     const auto median = reference.begin() + count / 2;
     std::nth_element(reference.begin(), median, reference.begin() + count);
     const float floor = std::max(*median / std::numbers::ln2_v<float>, 1.e-24f);
@@ -144,9 +147,20 @@ struct CoarseGroups {
 
 float ratio(const Peak& peak) { return peak.score / peak.cutoff; }
 
+Search normalized_search(Search search, double frequency_scale) {
+    // The transforms and coherent kernels advance on the same 512-sample
+    // grid for every profile. Convert physical units once to that reference
+    // coordinate; positions and capture sample indexes remain unchanged.
+    search.carrier_radius_hz /= frequency_scale;
+    search.drift_trial_hz_per_second /= frequency_scale * frequency_scale;
+    if (search.diffuse_covariance_hz) *search.diffuse_covariance_hz /= frequency_scale;
+    search.covariance_delay_ms *= frequency_scale;
+    return search;
+}
+
 } // namespace
 
-void Search::validate() const {
+void Search::validate(std::uint32_t iq_rate) const {
     if (!ordinal_count || ordinal_count > 16 || (quiet_slots != 1 && quiet_slots != 2) ||
         (compute != Compute::automatic && compute != Compute::cpu && compute != Compute::gpu) || first_ordinal >
             std::numeric_limits<std::uint64_t>::max() - ordinal_count ||
@@ -172,13 +186,15 @@ void Search::validate() const {
         throw Error("Matrix Tensor scoring requires fine-phase search.");
     if (fine_phase_search && !configured_start && !acquisition_window_samples)
         throw Error("Matrix fine phase acquisition requires an explicit local start window.");
-    if (acquisition_window_samples && *acquisition_window_samples > 20u * sample_rate)
+    if (acquisition_window_samples && *acquisition_window_samples > 20ull * iq_rate)
         throw Error("Matrix acquisition start window exceeds 20 seconds.");
     if (spread_bins == 0 || spread_bins > 16)
         throw Error("Matrix spread aperture requires 1–16 bins on each side of the center.");
     if (!std::isfinite(energy_cutoff) || energy_cutoff <= 0 ||
         !std::isfinite(coherent_cutoff) || coherent_cutoff <= 0)
         throw Error("Matrix energy and coherent cutoffs must be finite and positive.");
+    if (acquisition_energy_cutoff && (!std::isfinite(*acquisition_energy_cutoff) || *acquisition_energy_cutoff <= 0))
+        throw Error("Matrix acquisition energy cutoff must be finite and positive.");
     if (!(clock_trial_ppm >= 0 && clock_trial_ppm <= 1000 &&
           drift_trial_hz_per_second >= 0 && drift_trial_hz_per_second <= 1))
         throw Error("Matrix affine search supports discrete trials up to 1000 ppm and 1 Hz/s.");
@@ -192,6 +208,7 @@ void Search::validate() const {
 struct Receiver::Impl {
     Profile profile;
     Crypto key;
+    const double frequency_scale;
     Search search;
     const unsigned workers;
     const unsigned tones;
@@ -269,7 +286,8 @@ struct Receiver::Impl {
     unsigned quiet = 0;
 
     Impl(Profile p, const Crypto& k, Search s)
-        : profile(p), key(k), search(s),
+        : profile(p), key(k), frequency_scale(double(p.iq_rate()) / sample_rate),
+          search(normalized_search(s, frequency_scale)),
           workers(s.workers ? s.workers : 2 * execution::host_resources(false).hardware_threads),
           tones(static_cast<unsigned>(p.tone_count())), block(p.block_samples()),
           fit_radius(p.tone_samples()),
@@ -278,7 +296,7 @@ struct Receiver::Impl {
           left_support(s.clock_trial_ppm ? detail::fractional_support_samples : 0),
           group_starts(std::min(max_starts, std::max(1u, 1024u / tones))),
           aperture_step(s.fine_phase_search ? 1u : timing_step),
-          shift_count(int(std::ceil(s.carrier_radius_hz / bin_hz))),
+          shift_count(int(std::ceil(search.carrier_radius_hz / bin_hz))),
           clip_rows(std::size_t(1 + 2 * shift_count) >= detail::coherent_shift_minimum &&
                     s.coherent_compute != StageCompute::accelerator),
           spread_support_gain([&] {
@@ -294,15 +312,17 @@ struct Receiver::Impl {
         stats.workers = workers;
         scoring_ledger.processors = execution::host_resources(false).concurrent_threads;
         scoring_ledger.throttles = &execution::quota_throttle_count;
-        if (s.diffuse_covariance_hz)
-            covariance.emplace(p.tone_samples() / double(sample_rate), s.covariance_delay_ms / 1000.,
-                               *s.diffuse_covariance_hz);
+        if (search.diffuse_covariance_hz)
+            covariance.emplace(p.tone_samples() / double(sample_rate), search.covariance_delay_ms / 1000.,
+                               *search.diffuse_covariance_hz);
         if (profile.address_mode == AddressMode::ordinal || fixed_timing)
             prepare(ordinal, aligned ? 1 : search.ordinal_count);
     }
 
     void prepare(std::uint64_t first, unsigned count, std::uint64_t step = 1, std::stop_token stop = {}) {
-        if (!count || count > 16 || (count - 1) > (std::numeric_limits<std::uint64_t>::max() - first) / step)
+        const unsigned address_limit = profile.address_mode == AddressMode::utc &&
+            profile.utc_slot() != utc_slot_duration ? max_utc_candidates : 16;
+        if (!count || count > address_limit || (count - 1) > (std::numeric_limits<std::uint64_t>::max() - first) / step)
             throw Error("Matrix receive address menu exceeds the supported range.");
         if (map_bank && schedules.size() == count && schedules.front().ordinal == first &&
             (count == 1 || schedule_step == step)) return;
@@ -340,8 +360,8 @@ struct Receiver::Impl {
     }
 
     UtcTime capture_time(std::uint64_t sample) const {
-        static_assert(1'000'000'000 % sample_rate == 0);
-        constexpr std::uint64_t ns_per_sample = 1'000'000'000 / sample_rate;
+        // All physical profile clocks have integer nanosecond sample periods.
+        const std::uint64_t ns_per_sample = 1'000'000'000 / profile.iq_rate();
         const auto& anchor = capture_utc.value();
         const auto epoch_ns = std::uint64_t(anchor.time.time_since_epoch().count());
         const auto maximum = std::uint64_t(std::chrono::nanoseconds::max().count());
@@ -360,8 +380,11 @@ struct Receiver::Impl {
         // Cover the nearest coarse proposal to an onset, including a
         // search-window edge. The later timing fit does not change its key.
         const auto earliest = first >= aperture_step ? first - aperture_step : 0;
-        return utc_candidate_addresses(capture_time(earliest), capture_time(last + aperture_step));
+        return utc_candidate_addresses(capture_time(earliest), capture_time(last + aperture_step), profile.utc_slot());
     }
+
+    double physical_frequency(double normalized_hz) const { return normalized_hz * frequency_scale; }
+    double physical_drift(double normalized_drift) const { return normalized_drift * frequency_scale * frequency_scale; }
 
     struct StartAddress {
         unsigned row, address;
@@ -1070,14 +1093,14 @@ struct Receiver::Impl {
                         const auto neighbor = search.spread ? 2 * int(search.spread_bins) : 0;
                         const auto guard = shift_count + neighbor;
                         const auto first_position = search.keep_detector ? 0u : profile.position_begin();
-                        const auto positions = search.keep_detector ? unsigned(grid_positions) : profile.position_count();
+                        const auto positions = search.keep_detector ? unsigned(grid_positions) : profile.position_extent();
                         const auto first_bin_needed = 2 * (first_bin + int(first_position)) - guard;
                         const auto needed_bins = unsigned(2 * (positions - 1) + 2 * guard + 1);
                         detail::CudaProjectionReceipt work;
                         const auto kind = bounded_matrix ? detail::CudaProjectionKind::bounded_matrix :
                             matrix ? detail::CudaProjectionKind::matrix : detail::CudaProjectionKind::fft;
                         if (!cuda_projection.project(apertures, kind, first_bin_needed, needed_bins, work, failure,
-                            {fft_bin(profile.position_begin()), unsigned(profile.position_count()), tones * cells}))
+                            {fft_bin(profile.position_begin()), unsigned(profile.position_extent()), tones * cells}))
                             throw Error(failure.empty() ? "Matrix CUDA projection failed." : failure);
                         cuda_projection_warm = true;
                         stats.projection_device = std::move(work.device);
@@ -1218,7 +1241,7 @@ struct Receiver::Impl {
     }
 
     bool routing_pressure() const {
-        return stats.backlog_samples > block + fit_radius + clock_support + sample_rate;
+        return stats.backlog_samples > block + fit_radius + clock_support + profile.iq_rate();
     }
 
     void update_backlog() {
@@ -1613,6 +1636,14 @@ struct Receiver::Impl {
 
     SearchPeaks score_tile(std::uint64_t start, unsigned count, std::stop_token stop, Affine affine,
                            bool require_exact_projection = false, CoarseGroups groups = {}) {
+        float energy_cutoff = search.energy_cutoff;
+        if (!aligned) {
+            // Partially overlapping DATA can look like a different word
+            // before the true onset, particularly with smaller tone alphabets.
+            const auto acquisition_default = profile.waveform == Waveform::standard ? energy_cutoff :
+                std::max(energy_cutoff, compact_acquisition_energy_cutoff);
+            energy_cutoff = search.acquisition_energy_cutoff.value_or(acquisition_default);
+        }
         const auto started_tile = Clock::now();
         project(start, count, stop, affine, require_exact_projection, groups.calendar_step);
         const auto projection_elapsed = seconds(started_tile);
@@ -1679,7 +1710,7 @@ struct Receiver::Impl {
                 // as observed energy above the nominal noise reference.
                 const float z = std::min(relative, support * energy_reference / energy_support_cutoff);
                 const Peak peak{start + hypothesis.first_row * sample_step, hypothesis.first_tone / tones,
-                    result.word, 0, hypothesis.shift * double(bin_hz), z, search.energy_cutoff, spread, 0, affine};
+                    result.word, 0, hypothesis.shift * double(bin_hz), z, energy_cutoff, spread, 0, affine};
                 auto& best = output[hypothesis.first_row / starts_per_group].energy;
                 if (ratio(peak) > ratio(best)) best = peak;
             }
@@ -1964,7 +1995,7 @@ struct Receiver::Impl {
             for (std::size_t i = 0; i < output.size(); ++i) {
                 stable_observations &= output[i].coherent.window && matrix_scored[i];
             }
-            if (!stable_observations || !coherent_quiet || !(upper_energy < search.energy_cutoff) ||
+            if (!stable_observations || !coherent_quiet || !(upper_energy < energy_cutoff) ||
                 std::ranges::any_of(output, [](const auto& peaks) {
                     return ratio(peaks.energy) > 1.f || ratio(peaks.coherent) > 1.f;
                 }))
@@ -2147,7 +2178,7 @@ struct Receiver::Impl {
         const auto clock_scale = 1. + peak.affine.clock_ppm * 1.e-6;
         const auto available_end = std::min(receipt.scored_through, origin + input.size());
         const auto timebase = ScopeTimebase::from_profile(profile);
-        receipt.scope_carrier_hz = peak.frequency;
+        receipt.scope_carrier_hz = physical_frequency(peak.frequency);
         receipt.scope_tones.resize(schedule.tones.size());
         std::vector<std::complex<double>> projected(schedule.tones.size());
         energy_search.parallel(schedule.tones.size(), stop, [&](std::size_t slot) {
@@ -2170,7 +2201,7 @@ struct Receiver::Impl {
             const auto data = aperture(tone.first_sample, tone.end_sample - tone.first_sample);
             projected[slot] = detail::project_scope_tone(tone, data, {.samples_after_onset = offset - onset,
                 .samples_since_word = static_cast<double>(offset), .clock_scale = clock_scale,
-                .carrier_hz = peak.frequency, .drift_hz_per_second = peak.affine.drift});
+                .carrier_hz = physical_frequency(peak.frequency), .drift_hz_per_second = physical_drift(peak.affine.drift)});
         });
         std::erase_if(receipt.scope_tones, [](const ScopeTone& tone) { return tone.position < 0; });
 
@@ -2244,7 +2275,7 @@ struct Receiver::Impl {
         if (std::isfinite(alternate.score)) {
             if (tile_affine != alternate.affine) project(start, count, stop, alternate.affine);
             receipt.alternate = DetectorTrack{detector(alternate, stop), alternate.start,
-                alternate.frequency, alternate.affine.clock_ppm, alternate.affine.drift,
+                physical_frequency(alternate.frequency), alternate.affine.clock_ppm, physical_drift(alternate.affine.drift),
                 alternate.score, alternate.cutoff, alternate.window, alternate.statistical, alternate.helper_aided};
         }
     }
@@ -2272,15 +2303,16 @@ struct Receiver::Impl {
         Receipt receipt;
         receipt.ordinal = schedule.ordinal;
         receipt.address_step = profile.address_step();
+        receipt.address_mode = profile.address_mode;
         receipt.acquired = profile.address_mode == AddressMode::utc && !aligned && admitted;
         // Quiet commits against the prediction. In acquisition, the
         // observed candidate is for inspection without a public slot.
         receipt.first_sample = admitted || !aligned ? peak.start : next;
         receipt.score_first_sample = winner.start;
         receipt.scored_through = support_end;
-        receipt.carrier_hz = winner.frequency;
+        receipt.carrier_hz = physical_frequency(winner.frequency);
         receipt.clock_ppm = winner.affine.clock_ppm;
-        receipt.drift_hz_per_second = winner.affine.drift;
+        receipt.drift_hz_per_second = physical_drift(winner.affine.drift);
         receipt.score = peak.score;
         receipt.cutoff = peak.cutoff;
         receipt.spread = peak.spread;
@@ -2291,7 +2323,7 @@ struct Receiver::Impl {
         if (!aligned && !admitted) {
             const auto& previous = stats.acquisition_observation;
             if (search.keep_detector && scored &&
-                (!previous || support_end >= previous->scored_through + sample_rate / 4)) {
+                (!previous || support_end >= previous->scored_through + profile.iq_rate() / 4)) {
                 receipt.decision = Decision::uncertain;
                 capture_detector(receipt, winner, alternate, start, count, stop);
                 stats.acquisition_observation = std::make_shared<Receipt>(std::move(receipt));
@@ -2426,7 +2458,7 @@ struct Receiver::Impl {
 
 Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
     profile.validate();
-    search.validate();
+    search.validate(profile.iq_rate());
     if (search.fine_phase_search && profile.cells_per_tone != 1)
         throw Error("Matrix fine phase search currently requires one-cell tones.");
     if (search.helper_assistance && (profile.position_pool != PositionPool::hf_guarded_128 || profile.nominal_shift_hz != 0))
@@ -2468,6 +2500,7 @@ std::vector<Receipt> Receiver::push(std::span<const Sample> samples, std::stop_t
                 lost.first_sample = start;
                 lost.ordinal = impl_->ordinal;
                 lost.address_step = impl_->profile.address_step();
+                lost.address_mode = impl_->profile.address_mode;
                 lost.scored_through = impl_->stats.scored_through;
                 receipts.push_back(std::move(lost));
             }

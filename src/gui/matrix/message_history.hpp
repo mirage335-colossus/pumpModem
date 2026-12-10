@@ -31,7 +31,8 @@ public:
 
     void accept(const datapump::matrix::Receipt& receipt,
                 ui::FieldState& signals, ui::FieldState& detail,
-                std::uint64_t generation = 0, std::optional<std::uint64_t> event_end = {}) {
+                std::uint64_t generation = 0, std::optional<std::uint64_t> event_end = {},
+                unsigned iq_rate = datapump::matrix::sample_rate) {
         if (generation_ != generation) {
             abandon_pending();
             last_ordinal_.reset();
@@ -39,7 +40,8 @@ public:
         }
         // A UTC gap receipt carries the old prediction, not a scored address.
         // Leave the last observed address available to classify reacquired DATA.
-        if (receipt.address_step > 1 && receipt.decision == datapump::matrix::Decision::uncertain &&
+        const bool utc_addressed = receipt.address_mode == datapump::matrix::AddressMode::utc;
+        if (utc_addressed && receipt.decision == datapump::matrix::Decision::uncertain &&
             receipt.detector.empty()) {
             gap(signals, detail);
             return;
@@ -59,7 +61,7 @@ public:
         case datapump::matrix::Decision::data:
             if (quiet_seen_ && active_) invalidate("incomplete · DATA resumed after quiet");
             quiet_seen_ = false;
-            if (!active_) begin(receipt.ordinal, receipt.first_sample, receipt.address_step);
+            if (!active_) begin(receipt.ordinal, receipt.first_sample, utc_addressed, iq_rate);
             if (suppressed_) break;
             observe(receipt, event_end);
             if (!receipt.payload) {
@@ -185,6 +187,7 @@ private:
         std::uint64_t generation = 0;
         std::uint64_t first_ordinal = 0, last_ordinal = 0;
         std::uint64_t first_sample = 0;
+        unsigned iq_rate = datapump::matrix::sample_rate;
         bool utc_addressed = false;
         std::optional<Anchor> latest_data;
         std::deque<Event> events;
@@ -229,7 +232,7 @@ private:
         return bits;
     }
 
-    void begin(std::uint64_t ordinal, std::uint64_t sample, std::uint64_t address_step) {
+    void begin(std::uint64_t ordinal, std::uint64_t sample, bool utc_addressed, unsigned iq_rate) {
         words_.clear();
         first_ordinal_ = ordinal;
         active_ = true;
@@ -241,7 +244,8 @@ private:
         row.generation = generation_;
         row.first_ordinal = row.last_ordinal = ordinal;
         row.first_sample = sample;
-        row.utc_addressed = address_step > 1;
+        row.iq_rate = iq_rate;
+        row.utc_addressed = utc_addressed;
         row.label = "Incoming · 0 bits";
         row.detail = "Incoming Matrix message · awaiting DATA bits.";
         const bool follow_newest = selected_id_.empty() ||
@@ -374,7 +378,7 @@ private:
                 ordinal << "–" << record.last_ordinal;
             std::ostringstream time;
             time << std::fixed << std::setprecision(2)
-                 << static_cast<double>(record.first_sample) / datapump::matrix::sample_rate << " s";
+                 << static_cast<double>(record.first_sample) / record.iq_rate << " s";
             signals.records.push_back({record.id,
                 {{ordinal.str(), 5, 1, 90, 26, 12},
                  {time.str(), 102, 1, 70, 26, 12},

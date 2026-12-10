@@ -34,14 +34,15 @@ inline std::complex<double> project_scope_tone(ScopeTone& tone, std::span<const 
     if (data.size() < points) return {};
 
     constexpr double tau = 2 * std::numbers::pi;
-    constexpr double sample_seconds = 1. / sample_rate;
+    const auto iq_rate = tone.if_timebase.iq_rate;
+    const double sample_seconds = 1. / iq_rate;
     const auto aperture_samples = static_cast<std::size_t>(std::lround(cell_samples / reference.clock_scale));
-    const auto tone_hz = (first_bin + tone.position) * double(spacing_hz);
-    const auto elapsed = reference.samples_since_word / sample_rate;
+    const auto tone_hz = (first_bin + tone.position) * (double(iq_rate) / cell_samples);
+    const auto elapsed = reference.samples_since_word / iq_rate;
     const auto drift = reference.drift_hz_per_second;
     // Start the tone oscillator at its onset and keep one carrier and drift
     // reference across the word. The observed keyed phase is left intact.
-    auto rotation = std::polar(1., -tau * (tone_hz * reference.samples_after_onset * reference.clock_scale / sample_rate +
+    auto rotation = std::polar(1., -tau * (tone_hz * reference.samples_after_onset * reference.clock_scale / iq_rate +
         reference.carrier_hz * elapsed * reference.clock_scale + .5 * drift * elapsed * elapsed));
     auto step = std::polar(1., -tau * ((tone_hz + reference.carrier_hz) * reference.clock_scale +
         drift * (elapsed + .5 * sample_seconds)) * sample_seconds);
@@ -144,7 +145,7 @@ inline std::complex<double> project_scope_tone(ScopeTone& tone, std::span<const 
     std::nth_element(ordered_powers.begin(), median, ordered_powers.end());
     constexpr double minimum_crest = 3.5;
     constexpr double maximum_crest = 16;
-    constexpr std::size_t burst_samples = sample_rate * 8 / 1000;
+    const std::size_t burst_samples = iq_rate * 8 / 1000;
     for (std::size_t i = 0; i < points; ++i) {
         const auto peak = peak_powers[i];
         const auto reference_power = std::max(*median, peak / (maximum_crest * maximum_crest));
@@ -232,7 +233,8 @@ private:
                 const auto start = data_start_ + word * profile_.block_samples();
                 const auto center = grid_center_hz + profile_.nominal_shift_hz;
                 constexpr double tau = 2 * std::numbers::pi;
-                const auto cycles = center * double(start % sample_rate) / sample_rate;
+                const auto iq_rate = profile_.iq_rate();
+                const auto cycles = center * double(start % iq_rate) / iq_rate;
                 phase_correction_ = static_cast<float>(tau * std::remainder(cycles, 1.));
             }
         }

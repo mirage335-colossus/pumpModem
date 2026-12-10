@@ -341,7 +341,8 @@ void Waterfall::configure_profile(const matrix::Profile& profile) {
     profile_ = profile;
     set_zoom(zoom_);
     position_begin_ = profile.position_begin();
-    position_count_ = profile.position_count();
+    // The spectrum includes the FFT bins between the keyed tone positions.
+    position_count_ = profile.position_extent();
     reset_iq_summary();
     const auto target=static_cast<std::uint64_t>(normal_scope_window_samples());
     live_iq_summary_enabled_=target>std::uint64_t(history_capacity)*matrix::cell_samples;
@@ -612,9 +613,10 @@ std::string Waterfall::inspector_text() const {
         const auto& live = live_rows_[live_rows_.size() - 1 - std::min(selected_row_, live_rows_.size() - 1)];
         if (!live.receipt) {
             const auto low = matrix::grid_center_hz + (profile_ ? profile_->nominal_shift_hz : 0) +
-                matrix::first_bin * matrix::spacing_hz;
+                position_hz(position_begin_);
             float peak=-std::numeric_limits<float>::infinity();
-            for (float value : live.capture->power_db) if (std::isfinite(value)) peak = std::max(peak, value);
+            for (const auto value : std::span(live.capture->power_db).subspan(position_begin_, position_count_))
+                if (std::isfinite(value)) peak = std::max(peak, value);
             return std::string(replay_through_?"Replayed capture · detector pending · sample ":
                 "Live capture · detector pending · sample ") +
                 std::to_string(live.capture->first_sample) + " · peak " + number(peak-live.replay_noise_db.value_or(0), 1) +
@@ -646,9 +648,7 @@ std::string Waterfall::inspector_text() const {
     const auto statistical = branch ? branch->statistical : receipt.statistical;
     const auto clock = branch ? branch->clock_ppm : receipt.clock_ppm;
     const auto drift = branch ? branch->drift_hz_per_second : receipt.drift_hz_per_second;
-    const auto frequency = matrix::grid_center_hz + receipt.nominal_shift_hz + carrier +
-        matrix::first_bin * matrix::spacing_hz +
-        position * matrix::spacing_hz;
+    const auto frequency = matrix::grid_center_hz + receipt.nominal_shift_hz + carrier + position_hz(position);
     const auto phase = phase_ == WaterfallPhase::corrected ? row->corrected_phase : row->raw_phase;
     std::ostringstream output;
     output << "Position " << position << " · " << number(frequency, 2)
@@ -675,7 +675,7 @@ std::string Waterfall::decision_text() const {
     std::ostringstream output;
     output << decision_name(receipt.decision);
     if (receipt.payload) output << " · word " << *receipt.payload;
-    output << (receipt.address_step > 1 ? "\nUTC address " : "\nOrdinal ")
+    output << (receipt.address_mode == matrix::AddressMode::utc ? "\nUTC address " : "\nOrdinal ")
            << receipt.ordinal << " · block score " << number(receipt.score, 2)
            << " / " << number(receipt.cutoff, 2);
 
@@ -715,9 +715,8 @@ std::string Waterfall::decision_text() const {
 
 std::string Waterfall::band_caption() const {
     const auto shift = profile_ ? profile_->nominal_shift_hz : 0;
-    const auto low = matrix::grid_center_hz + shift + matrix::first_bin * matrix::spacing_hz +
-        position_begin_ * matrix::spacing_hz;
-    const auto high = low + (position_count_ - 1) * matrix::spacing_hz;
+    const auto low = matrix::grid_center_hz + shift + position_hz(position_begin_);
+    const auto high = matrix::grid_center_hz + shift + position_hz(position_begin_ + position_count_ - 1);
     std::ostringstream text;
     text << number(low, 1) << "–" << number(high, 1)
          << " Hz audio · tune " << matrix::grid_center_hz + shift << " Hz";
@@ -730,17 +729,17 @@ std::string Waterfall::live_caption() const {
     if (live_rows_.empty()) return "Waiting for live IQ capture";
     if (!follow_) {
         const auto end=selected_capture_end();
-        return "History · "+number(end/static_cast<double>(matrix::sample_rate),2)+
+        return "History · "+number(end/static_cast<double>(iq_rate()),2)+
             " s · "+inspector_text();
     }
-    text << "Live capture · 3200 IQ samples/s";
+    text << "Live capture · " << iq_rate() << " IQ samples/s";
     if (!live_rows_.empty()) {
         const auto first = live_rows_.front().capture->first_sample;
-        const auto last = live_rows_.back().capture->first_sample;
+        const auto& last = *live_rows_.back().capture;
         const auto gap_count = std::count_if(live_rows_.begin(), live_rows_.end(),
             [](const LiveRow& row) { return row.capture->gap_before; });
-        text << " · samples " << first << "–" << last
-             << " · " << number((last - first + matrix::cell_samples) / static_cast<double>(matrix::sample_rate), 1)
+        text << " · samples " << first << "–" << last.first_sample
+             << " · " << number((last.first_sample - first + last.sample_count) / static_cast<double>(iq_rate()), 1)
              << " s scrollback · " << live_rows_.size() << "/" << history_capacity << " rows"
              << " · " << gap_count << " input gaps";
     }
@@ -762,7 +761,7 @@ std::string Waterfall::phase_caption() const {
         return "No tone phase";
     const auto label = std::string(track_ == WaterfallTrack::automatic ? "Phase" : "Exploratory phase") +
         " ±180° · tone " + std::to_string(reference->index + 1) + "/" + std::to_string(rows.size());
-    return zoom_ ? label + " · " + number(static_cast<double>(scope_window_samples())/matrix::sample_rate) +
+    return zoom_ ? label + " · " + number(static_cast<double>(scope_window_samples())/iq_rate()) +
         " s window" : label;
 }
 
@@ -879,11 +878,12 @@ BitmapSource Waterfall::phase_source(unsigned requested_width, unsigned requeste
 
 std::string Waterfall::scope_caption() const {
     const auto center_hz=matrix::grid_center_hz+(profile_?profile_->nominal_shift_hz:0);
-    const auto iq_span = "I/Q baseband ±" + number(matrix::sample_rate / 2., 0) +
+    const auto rate=static_cast<double>(iq_rate());
+    const auto iq_span = "I/Q baseband ±" + number(rate / 2., 0) +
         " Hz · audio tune " + number(center_hz,0) + " Hz";
     const auto word_samples=profile_?profile_->block_samples():matrix::Profile{}.block_samples();
     const auto desired=scope_window_samples();
-    const auto window_label=number(static_cast<double>(desired)/matrix::sample_rate,2)+" s window";
+    const auto window_label=number(desired/rate,2)+" s window";
     if (!live_rows_.empty()) {
         const auto anchor=live_rows_.size()-1-std::min(selected_row_,live_rows_.size()-1);
         const auto end=selected_capture_end();
@@ -913,10 +913,10 @@ std::string Waterfall::scope_caption() const {
             const auto& capture=*live_rows_[i].capture;
             if(capture.first_sample+capture.sample_count>first&&capture.first_sample<end&&capture.gap_before)++gaps;
         }
-        const auto word_seconds=static_cast<double>(word_samples)/matrix::sample_rate;
+        const auto word_seconds=word_samples/rate;
         return std::string(selected_ref() ? "Captured IQ · detector scored · " : "Captured IQ · waiting for detector · ") +
             "ending at sample " + std::to_string(end) + " · " + window_label + " · configured word " +
-            number(word_seconds,2) + " s · " + number(actual/static_cast<double>(matrix::sample_rate),2) + " s history" +
+            number(word_seconds,2) + " s · " + number(actual/rate,2) + " s history" +
             (live_iq_summary_enabled_ ? " · buffered overview" : "") +
             (gaps ? " · " + std::to_string(gaps) + (replay_through_?" unsampled intervals marked":" input gaps marked") : "") +
             " · " + iq_span;
@@ -931,7 +931,7 @@ std::string Waterfall::scope_caption() const {
     const auto first=std::max(observed.scope_first_sample,end>desired?end-desired:0);
     const auto observed_end=std::min(end,observed.scope_first_sample+observed.scope_sample_count);
     const auto observed_count=observed_end>first?observed_end-first:0;
-    const auto duration=observed_count/static_cast<double>(matrix::sample_rate);
+    const auto duration=observed_count/rate;
     const auto expected=profile_?profile_->block_samples():0;
     std::ostringstream text;
     text<<"Recorded IQ · "<<window_label<<" · "<<number(duration,2)<<" s recorded"
@@ -946,6 +946,10 @@ std::uint64_t Waterfall::selected_capture_end() const {
 
 matrix::ScopeTimebase Waterfall::scope_timebase() const {
     return matrix::ScopeTimebase::from_profile(profile_.value_or(matrix::Profile{}));
+}
+
+double Waterfall::position_hz(std::size_t position) const {
+    return profile_.value_or(matrix::Profile{}).position_hz(position);
 }
 
 std::size_t Waterfall::normal_scope_window_samples() const {
@@ -1052,7 +1056,8 @@ std::string Waterfall::tone_caption(bool fallback_to_iq) const {
         const auto& tone=receipt->scope_tones.front();
         return std::isfinite(tone.expected_phase)&&!tone.phase_alignment_verified;
     });
-    const auto span=number(timeline.duration/static_cast<double>(matrix::sample_rate),2)+" s window";
+    const auto rate=static_cast<double>(iq_rate());
+    const auto span=number(timeline.duration/rate,2)+" s window";
     const auto first=timeline.end>timeline.duration?timeline.end-timeline.duration:0;
     for(auto row=timeline.receipts.rbegin();row!=timeline.receipts.rend();++row) {
         const auto& tones=(*row)->scope_tones;
@@ -1062,16 +1067,15 @@ std::string Waterfall::tone_caption(bool fallback_to_iq) const {
         const auto& tone=*(upper-1);
         if(tone.end_sample<=first)continue;
         const auto& receipt=**row;
-        const auto elapsed=(tone.first_sample-receipt.first_sample+(tone.end_sample-tone.first_sample)/2.)/
-            matrix::sample_rate;
-        const auto tone_offset=(matrix::first_bin+tone.position)*tone.if_timebase.frequency_hz()/2.;
+        const auto elapsed=(tone.first_sample-receipt.first_sample+(tone.end_sample-tone.first_sample)/2.)/rate;
+        const auto tone_offset=position_hz(static_cast<std::size_t>(tone.position));
         const auto fitted_audio=matrix::grid_center_hz+receipt.nominal_shift_hz+
             (tone_offset+receipt.scope_carrier_hz)*(1.+receipt.clock_ppm*1.e-6)+
             receipt.drift_hz_per_second*elapsed;
         const auto coherence=std::isfinite(tone.coherence)?number(tone.coherence*100,0)+"%":"unavailable";
         return "Tone "+std::to_string(tone.slot+1)+" · coherence "+coherence+" · "+
             (unverified_alignment?"Phase alignment unverified · ":"")+
-            number(fitted_audio,2)+" Hz · "+number(timeline.end/static_cast<double>(matrix::sample_rate),2)+
+            number(fitted_audio,2)+" Hz · "+number(timeline.end/rate,2)+
             " s end · "+span+" · "+number(tone.if_timebase.frequency_hz(),1)+" Hz downmix · "+
             (std::isfinite(tone.expected_phase)?"Blue reference · red measured":
                 "Gray measured trace · reference unavailable")+" · impulse spikes";
@@ -1289,12 +1293,12 @@ std::string Waterfall::transmit_preview_caption() const {
     const auto& preview=*transmit_preview_;
     const auto first=preview.rows.front().first_sample;
     const auto last=preview.rows.back().first_sample;
-    const auto duration=(last-first+512)/static_cast<double>(matrix::sample_rate);
+    const auto duration=(last-first+matrix::preview_columns)/static_cast<double>(preview.iq_rate);
     std::ostringstream text;
     text<<"Expected emitted composite · TX preview only · AWGN reference "
         <<number(preview.noise_reference_db,1)<<" dB · "<<number(preview.first_hz,1)
-        <<" to "<<number(preview.first_hz+(matrix::preview_columns-1)*matrix::spacing_hz,1)
-        <<" Hz · "<<number(duration,2)<<" s · 512-sample FFT · 3200 IQ samples/s";
+        <<" to "<<number(preview.first_hz+(matrix::preview_columns-1)*preview.bin_spacing_hz,1)
+        <<" Hz · "<<number(duration,2)<<" s · "<<matrix::preview_columns<<"-sample FFT · "<<preview.iq_rate<<" IQ samples/s";
     return text.str();
 }
 

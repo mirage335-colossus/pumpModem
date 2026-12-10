@@ -2,6 +2,7 @@
 
 #include "datapump/matrix/receiver.hpp"
 
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -34,11 +35,17 @@ struct LinkPlan {
     double doppler_hz = 0;
     double delay_ms = 0;
     double carrier_error_hz = 0;
+    double declared_clock_error_ppm = 0;
 };
 
 // Returns a theoretical energy estimate and a receiver search proposal.
 // `fits` means the estimate has the requested reserve within this profile and
 // search configuration. It does not claim a measured delivery probability.
-LinkPlan plan_link(const LinkInputs& inputs, Profile profile = {});
+// With an explicit waveform, only that base geometry is planned.
+LinkPlan plan_link(const LinkInputs& inputs, Profile profile = {},
+                   std::optional<Waveform> waveform = {});
+
+// Evaluate the declared spread against the actual rate and spacing, including hold.
+bool spread_compatible(const Profile&, std::string_view spread_id);
 
 } // namespace datapump::matrix

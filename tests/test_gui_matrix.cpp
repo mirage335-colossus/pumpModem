@@ -4,6 +4,7 @@
 #include "../src/gui/matrix/message_history.hpp"
 #include "../src/gui/matrix/tone_scope.hpp"
 #include "../src/gui/matrix/waterfall.hpp"
+#include "datapump/tuning.hpp"
 #include "fixture_keyfile.hpp"
 
 #include <algorithm>
@@ -117,6 +118,7 @@ void utc_message_history_reacquires_after_a_gap() {
         receipt.decision=decision;
         receipt.ordinal=ordinal;
         receipt.address_step=step;
+        receipt.address_mode=AddressMode::utc;
         receipt.acquired=acquired;
         receipt.payload=word;
         receipt.first_sample=(ordinal-first)*utc_slot_samples;
@@ -158,6 +160,42 @@ void utc_message_history_reacquires_after_a_gap() {
     check(signals.records.size()==4&&
           detail.text=="Matrix message not decoded: incomplete · input gap\nReceived bits: 0101111111",
           "Restarting Matrix capture discarded its already observed incomplete DATA");
+}
+
+void fast_waveform_history_and_axes() {
+    using namespace matrix;
+    Profile profile;
+    profile.copies=1;
+    profile.waveform=Waveform::fast_62;
+    profile.address_mode=AddressMode::utc;
+    check(profile.address_step()==1,"Matrix fast history fixture did not use a single UTC tick per word");
+    matrix_ui::MessageHistory history;
+    ui::FieldState signals, detail;
+    Receipt receipt;
+    receipt.decision=Decision::data;
+    receipt.payload=0x17f;
+    receipt.ordinal=1;
+    receipt.first_sample=profile.block_samples();
+    receipt.address_step=profile.address_step();
+    receipt.address_mode=AddressMode::utc;
+    history.accept(receipt,signals,detail,1,{},profile.iq_rate());
+    receipt.decision=Decision::complete;
+    ++receipt.ordinal;
+    history.accept(receipt,signals,detail,1,{},profile.iq_rate());
+    check(detail.text.find("UTC addresses 1")!=std::string::npos,
+          "Matrix treated a one-tick UTC episode as legacy ordinal reception");
+    receipt.decision=Decision::data;
+    history.accept(receipt,signals,detail,2);
+    check(signals.records.size()==2&&signals.records.front().cells[1].text=="0.51 s"&&
+          signals.records.back().cells[1].text=="5.12 s",
+          "Matrix history converted earlier records with the later capture rate");
+
+    profile.waveform=Waveform::wide_125;
+    matrix_ui::Waterfall waterfall;
+    waterfall.configure_profile(profile);
+    check(waterfall.band_caption().find("550.0–2425.0 Hz")!=std::string::npos&&
+          waterfall.scope_timebase().frequency_hz()==250.,
+          "Matrix sparse 125 Hz profile did not use its physical audio band and scope downmix");
 }
 
 BitmapImage paint_waterfall(const matrix_ui::Waterfall& waterfall, unsigned width, unsigned height) {
@@ -1385,7 +1423,7 @@ void simulation_through_application() {
     const auto setup_view = app.control(setup);
     check(setup_view.visible && setup_view.state.selected == "simulation",
           "Matrix setup operation is not selected and visible");
-    check(app.field(F::matrix_profile).selected == "hf" &&
+    check(app.field(F::matrix_profile).selected == "auto" &&
           app.field(F::matrix_key).selected == "key:WARNING-Amateur" &&
           app.field(F::matrix_words).text == "173, 487" &&
           app.field(F::matrix_compute).selected == "automatic",
@@ -1403,6 +1441,7 @@ void simulation_through_application() {
         return control.field==F::matrix_ordinal;
     }),"Matrix still offers a manual first ordinal in the UTC interface");
     app.select(F::matrix_compute, "cpu");
+    app.select(F::matrix_profile, "6.25");
     app.select(F::matrix_copies, "1");
 
     app.select_page(ui::Page::matrix_simulation);
@@ -1696,7 +1735,7 @@ void matrix_console_applies_only_supported_plans() {
     app.start();
     app.select_page(ui::Page::console);
 
-    const auto has_option = [&](F field, const char* id) {
+    const auto has_option = [&](F field, std::string_view id) {
         const auto& options = app.field(field).options;
         return std::ranges::any_of(options, [&](const auto& option) { return option.id == id; });
     };
@@ -1704,6 +1743,11 @@ void matrix_console_applies_only_supported_plans() {
           has_option(F::matrix_link_baseband, "gpsdo-ocxo") &&
           has_option(F::matrix_link_spread, "ft8-disturbed"),
           "Matrix link setup does not expose the shared Fast oscillator and spread presets");
+    for(const auto& spread:datapump::tuning::spread_presets())
+        check(has_option(F::matrix_link_spread,spread.id),"Matrix omitted a shared Fast spread preset");
+    check(has_option(F::matrix_link_spread,datapump::tuning::fast_acoustic_worst_spread.id)&&
+          app.field(F::matrix_link_spread).options.size()==datapump::tuning::spread_presets().size()+2,
+          "Matrix omitted a Fast spread declaration or offered a duplicate");
 
     using namespace std::chrono_literals;
     const auto& power = matrix_console_field(F::matrix_radio_fsk);
@@ -1775,6 +1819,29 @@ void matrix_console_applies_only_supported_plans() {
           app.field(F::matrix_link_loss).text=="153"&&app.field(F::matrix_radio_fsk).text=="40"&&
           app.field(F::matrix_link_rf_shift).text=="0",
           "Matrix lost the command rejection or the earlier valid link edit");
+
+    app.edit(command,"--spread-preset aurora-worst --waveform auto");
+    app.activate(load);
+    settle();
+    check(app.field(F::matrix_link_status).text=="Accepted"&&
+          app.field(F::matrix_profile).options.front().label=="Auto · 15.625 Hz rate / 125 Hz spacing"&&
+          app.field(F::matrix_console_status).text.find("15.625 Hz rate / 125 Hz spacing")!=std::string::npos,
+          "Matrix did not choose and show the 125 Hz waveform for Aurora worst");
+    const auto aurora_command=app.field(F::matrix_link_command).text;
+    app.select(F::matrix_profile,"62.5");
+    settle();
+    check(app.field(F::matrix_link_status).text=="Rejected"&&
+          app.field(F::matrix_link_command).text==aurora_command&&
+          app.field(F::matrix_console_status).text.find("15.625 Hz rate / 125 Hz spacing")!=std::string::npos,
+          "Incompatible forced Matrix waveform replaced the accepted Aurora waveform");
+    app.edit(command,"--spread-preset hf-best --waveform 31.25");
+    app.activate(load);
+    settle();
+    check(app.field(F::matrix_link_status).text=="Accepted"&&app.field(F::matrix_profile).selected=="31.25"&&
+          app.field(F::matrix_link_command).text.find("--waveform 31.25")!=std::string::npos,
+          "Matrix did not round-trip a compatible explicit waveform command");
+    app.select(F::matrix_profile,"auto");
+    settle();
     app.select(F::matrix_position_pool,"guarded");
     settle();
     check(app.field(F::matrix_link_status).text=="Manual waveform",
@@ -1812,10 +1879,12 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
     app.select(F::matrix_compute,"cpu");
     check(app.field(F::matrix_link_status).text=="Accepted",
           "Matrix did not apply the default link before the simulation fixture");
-    // Use a strong flat link for the GUI lifecycle checks with fresh noise.
+    // Exercise an automatically selected fast waveform through the same
+    // simulation startup, physical completion, and replay as live settings.
     app.select(F::matrix_link_spread,"none");
     app.select(F::matrix_link_baseband,"off");
-    app.edit(F::matrix_radio_fsk,"10");
+    app.edit(F::matrix_radio_fsk,"40000");
+    app.edit(F::matrix_arrival,"0.037");
 
     const auto finish_computation=[&] {
         const auto deadline=std::chrono::steady_clock::now()+15s;
@@ -1828,7 +1897,8 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
     app.activate(matrix_console_command(C::matrix_run_operation));
     finish_computation();
     check(app.field(F::matrix_status).text=="Simulation replay playing"&&
-          app.field(F::matrix_console_status).text.starts_with("Sim 2/2 words · closed"),
+          app.field(F::matrix_console_status).text.starts_with("Sim 2/2 words · closed")&&
+          app.field(F::matrix_console_status).text.find("62.5 Hz rate / 62.5 Hz spacing")!=std::string::npos,
           "Matrix hid or missed the declared-link decode and its physical closure during paced replay");
     app.select_page(ui::Page::matrix_simulation);
     const auto& preview_action=matrix_page_action(C::matrix_preview,ui::Page::matrix_simulation);
@@ -1850,6 +1920,8 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
           "Matrix preview could not use the Console draft with empty Simulation words");
     app.edit(F::matrix_message_text,"");
     app.edit(F::matrix_words,"173, 487");
+    // Retain the narrow receiver search when checking its rejection of 9 Hz.
+    app.select(F::matrix_profile,"6.25");
     app.edit(F::matrix_carrier,"9");
     app.select_page(ui::Page::console);
     app.edit(F::matrix_link_loss,"153.5");
@@ -1914,6 +1986,7 @@ int main() {
     try {
         provisional_message_history();
         utc_message_history_reacquires_after_a_gap();
+        fast_waveform_history_and_axes();
         guarded_waterfall_marks_received_tone();
         waterfall_palette_preserves_fixed_power_scales();
         messages_and_waterfall_share_event_coordinates();

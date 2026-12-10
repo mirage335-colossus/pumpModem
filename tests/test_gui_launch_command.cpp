@@ -464,22 +464,29 @@ void matrix_link_commands() {
     using namespace launch_command;
     const auto full=parse_matrix_link("'./GUI location/datapump-gui' --modem=matrix --tx-power '4.125 mW' "
         "--path-loss-db=156.75 --noise-dbm-hz -174.25 --extra-margin-db 3.125 --oscillator crystal "
-        "--rf-oscillator baseband-clock --spread-preset acoustic-worst --shift='-0.125 kHz'");
+        "--rf-oscillator baseband-clock --spread-preset acoustic-worst --shift='-0.125 kHz' --waveform 6.25");
     check(full.transmit_power==MatrixPower{4.125,"mw"}&&full.path_loss_db==156.75&&
           full.noise_dbm_hz==-174.25&&full.reserve_db==3.125&&full.shift_hz==-125&&
           full.baseband_oscillator=="crystal"&&full.shift_oscillator=="baseband-clock"&&
-          full.spread=="acoustic-worst","Matrix launch values were not parsed with their declared units");
+          full.spread=="acoustic-worst"&&full.waveform=="6.25",
+          "Matrix launch values were not parsed with their declared units");
     const auto command=format_matrix_link(full);
     check(command.find("--modem matrix --tx-power 4.125mW")!=std::string::npos&&
           command.find('\n')==std::string::npos&&parse_matrix_link(command)==full,
           "Matrix launch settings did not round trip in one line");
     const auto partial=parse_matrix_link("--tx-power -25.5dBm --spread-preset off");
     check(partial.transmit_power==MatrixPower{-25.5,"dbm"}&&partial.spread=="none"&&
-          !partial.path_loss_db&&!partial.shift_oscillator&&parse_matrix_link(format_matrix_link(partial))==partial,
+          !partial.path_loss_db&&!partial.shift_oscillator&&!partial.waveform&&
+          parse_matrix_link(format_matrix_link(partial))==partial,
           "A partial Matrix command replaced omitted fields or lost the dBm declaration");
+    for(const auto* id:{"auto","31.25","62.5","15.625/125"}) {
+        const auto explicit_waveform=parse_matrix_link(std::string("--waveform ")+id);
+        check(explicit_waveform.waveform==id&&parse_matrix_link(format_matrix_link(explicit_waveform))==explicit_waveform,
+              "Matrix waveform command did not round trip");
+    }
     for(const auto bad:{"--tx-power -1W","--tx-power 0mW","--tx-power 1","--noise-dbm-hz nan",
                         "--modem robust --tx-power 1W","--shift --path-loss-db 5","--oscillator baseband-clock",
-                        "--spread-preset 'unknown'","--path-loss-db 150;echo","--rate 3600"})
+                        "--spread-preset 'unknown'","--waveform 15.625","--path-loss-db 150;echo","--rate 3600"})
         rejects([&]{(void)parse_matrix_link(bad);},std::string("Malformed Matrix command accepted: ")+bad);
     rejects([]{(void)format_matrix_link({.transmit_power=MatrixPower{1,"kW"}});},
             "Unsupported Matrix programmatic power unit accepted");

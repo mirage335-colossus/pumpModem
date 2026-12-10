@@ -33,6 +33,7 @@
 namespace datapump::gui::matrix_ui {
 namespace {
 using namespace ui;
+using datapump::matrix::Waveform;
 constexpr std::size_t field_count=static_cast<std::size_t>(Field::count);
 std::size_t index(Field field) { return static_cast<std::size_t>(field); }
 void choice(FieldState& state,std::string selected,std::initializer_list<std::pair<const char*,const char*>> options) {
@@ -40,11 +41,19 @@ void choice(FieldState& state,std::string selected,std::initializer_list<std::pa
     for(const auto& [id,label]:options)state.options.push_back({id,label,true});
 }
 bool link_declaration(Field field) {
-    return field>=Field::matrix_link_loss&&field<=Field::matrix_link_rf_shift;
+    return field==Field::matrix_profile||(field>=Field::matrix_link_loss&&field<=Field::matrix_link_rf_shift);
 }
 bool manual_link_geometry(Field field) {
     return field==Field::matrix_copies||field==Field::matrix_hold||field==Field::matrix_hopping||
         field==Field::matrix_position_pool||field==Field::matrix_shift;
+}
+std::optional<Waveform> waveform_choice(std::string_view id) {
+    if(id=="auto")return {};
+    return datapump::matrix::parse_waveform(id);
+}
+std::string waveform_description(const datapump::matrix::Profile& profile) {
+    return launch_command::format_number(profile.fsk_rate_hz())+" Hz rate / "+
+        launch_command::format_number(profile.tone_spacing_hz())+" Hz spacing";
 }
 void enqueue_update(std::vector<datapump::matrix::SessionUpdate>& pending,
                     datapump::matrix::SessionUpdate update) {
@@ -154,8 +163,12 @@ struct Controller::Impl {
         choice(fields[index(Field::matrix_helper_live_assist)],"off",{{"off","Off"},{"on","On · guarded receiver assistance"}});
         choice(fields[index(Field::matrix_helper_sim_assist)],"off",{{"off","Off"},{"on","On · guarded receiver assistance"}});
         choice(fields[index(Field::matrix_helper_live_tx)],"off",{{"off","Off"},{"on","On · calibrated Helper composite"}});
-        choice(fields[index(Field::matrix_profile)],"hf",{{"hf","HF · 6.25 Hz / 160 ms"}});
-        choice(fields[index(Field::matrix_position_pool)],"wide",{{"wide","HF wide · 352 positions"},{"guarded","HF guarded · 128 positions"}});
+        auto& waveform=fields[index(Field::matrix_profile)];
+        choice(waveform,"auto",{{"auto","Auto · from declared spread and link budget"}});
+        for(const auto variant:{Waveform::standard,Waveform::fast_31,Waveform::fast_62,Waveform::wide_125})
+            waveform.options.push_back({std::string(datapump::matrix::waveform_id(variant)),
+                                        std::string(datapump::matrix::waveform_label(variant))});
+        choice(fields[index(Field::matrix_position_pool)],"wide",{{"wide","Standard position pool"},{"guarded","HF guarded · 128 positions"}});
         choice(fields[index(Field::matrix_compute)],"automatic",{{"automatic","Default (fastest)"},{"cpu","CPU only"},{"gpu","GPU only"}});
         choice(fields[index(Field::matrix_device)],"",{{"","System default"}});
         auto& volume=fields[index(Field::matrix_volume)];
@@ -244,6 +257,8 @@ struct Controller::Impl {
     ActivityWindow assignment_activity;
     std::optional<datapump::matrix::LinkPlan> draft_link, applied_link;
     std::optional<double> applied_fsk_watts;
+    Waveform effective_waveform=Waveform::standard;
+    datapump::matrix::Search accepted_live_search;
     launch_command::MatrixLinkPatch accepted_link_settings;
     std::optional<ReplayClock::time_point> link_apply_at;
     std::optional<ReplayClock::time_point> link_feedback_until;
@@ -441,7 +456,7 @@ struct Controller::Impl {
         } else text<<"Waiting for a full output tone in view";
         const auto timebase=tones.empty()?transmit_waterfall.scope_timebase():tones.back()->if_timebase;
         text<<" · ending at sample "<<end<<" · "<<std::fixed<<std::setprecision(2)
-            <<transmit_waterfall.scope_window_samples()/static_cast<double>(datapump::matrix::sample_rate)
+            <<transmit_waterfall.scope_window_samples()/static_cast<double>(transmit_waterfall.iq_rate())
             <<" s window · "<<std::setprecision(1)<<timebase.frequency_hz()<<" Hz downmix";
         if(!tones.empty())text<<" · Blue reference · red measured · impulse spikes";
         return text.str();
@@ -546,7 +561,7 @@ struct Controller::Impl {
             if(event!=result_events.end()) {
                 std::ostringstream history;
                 history<<std::fixed<<std::setprecision(2)
-                    <<static_cast<double>(cursor.end)/datapump::matrix::sample_rate<<" s in view";
+                    <<static_cast<double>(cursor.end)/waterfall.iq_rate()<<" s in view";
                 for(unsigned count=0;count<8;++count) {
                     history<<'\n'<<event->text;
                     if(event==result_events.begin())break;
@@ -598,6 +613,7 @@ struct Controller::Impl {
     datapump::matrix::Profile profile() const {
         datapump::matrix::Profile result;
         result.address_mode=datapump::matrix::AddressMode::utc;
+        result.waveform=effective_waveform;
         result.copies=static_cast<unsigned>(std::stoul(fields[index(Field::matrix_copies)].selected));
         result.cells_per_tone=static_cast<unsigned>(std::stoul(fields[index(Field::matrix_hold)].selected));
         result.position_pool=fields[index(Field::matrix_position_pool)].selected=="guarded"?
@@ -631,7 +647,8 @@ struct Controller::Impl {
             .shift_hz=number(Field::matrix_link_rf_shift,"RF shift"),
             .baseband_oscillator=fields[index(Field::matrix_link_baseband)].selected,
             .shift_oscillator=fields[index(Field::matrix_link_shift_oscillator)].selected,
-            .spread=fields[index(Field::matrix_link_spread)].selected};
+            .spread=fields[index(Field::matrix_link_spread)].selected,
+            .waveform=fields[index(Field::matrix_profile)].selected};
     }
     static datapump::matrix::LinkInputs link_inputs(const launch_command::MatrixLinkPatch& settings) {
         if(!settings.transmit_power||!settings.path_loss_db||!settings.noise_dbm_hz||!settings.reserve_db||
@@ -662,6 +679,16 @@ struct Controller::Impl {
         fields[index(Field::matrix_link_status)].text=std::move(link_feedback_result);
         ++revision;
     }
+    static datapump::matrix::LinkPlan plan_for(const launch_command::MatrixLinkPatch& settings,
+                                               datapump::matrix::Profile profile) {
+        return datapump::matrix::plan_link(link_inputs(settings),profile,
+            waveform_choice(settings.waveform.value_or("auto")));
+    }
+    void refresh_waveform_label() {
+        auto& automatic=fields[index(Field::matrix_profile)].options.front();
+        try {automatic.label="Auto · "+waveform_description(profile());}
+        catch(const std::exception&) {}
+    }
     void refresh_link_plan() {
         std::ostringstream display;
         display<<std::fixed<<std::setprecision(2);
@@ -671,23 +698,28 @@ struct Controller::Impl {
         link_error.clear();
         try {
             const auto settings=link_settings();
-            const auto input=link_inputs(settings);
-            draft_link=datapump::matrix::plan_link(input,profile());
+            const auto configured=profile();
+            draft_link=plan_for(settings,configured);
             const auto& plan=*draft_link;
+            if(!applied_link||link_draft_changed)
+                display<<"Active waveform · "<<waveform_description(configured)<<'\n';
             display<<"Received "<<plan.received_dbm<<" dBm · C/N₀ "<<plan.cn0_db_hz<<" dB-Hz\n";
             if(!plan.fits) {link_error=plan.limit;display<<link_error<<'\n';}
             if(plan.carrier_error_hz>31.25)
                 display<<"Declared oscillator allowance ±"<<plan.carrier_error_hz
                     <<" Hz · receiver limit ±31.25 Hz\n";
             if(plan.word_seconds>0) {
-                display<<plan.profile.copies<<" copies · "<<plan.word_seconds<<" s per 10-bit word · "
+                display<<waveform_description(plan.profile)<<'\n'
+                    <<plan.profile.copies<<" copies · "<<plan.word_seconds<<" s per 10-bit word · "
                     <<plan.word_seconds/10.<<" s per bit · "<<std::scientific<<plan.tx_joules_per_bit
                     <<" J/bit at transmitter\n"<<std::fixed
                     <<"Block E/N₀ "<<plan.block_en0_db<<" dB · provisional target "<<plan.required_en0_db
-                    <<" dB · estimated margin "<<plan.margin_db<<" dB · requested "<<input.reserve_db<<" dB\n"
+                    <<" dB · estimated margin "<<plan.margin_db<<" dB · requested "<<*settings.reserve_db<<" dB\n"
                     <<"Search ±"<<plan.search.carrier_radius_hz<<" Hz · ±"<<plan.search.clock_trial_ppm
                     <<" ppm clock · ±"<<plan.search.spread_bins
                     <<" spread bins\n";
+                if(!plan.search.clock_trial_ppm&&plan.declared_clock_error_ppm>0.)
+                    display<<"Nominal clock trial · ±"<<plan.declared_clock_error_ppm<<" ppm budgeted for flat tones\n";
                 if(plan.block_en0_db>100)display<<"Simulated block E/N₀ caps at 100 dB.\n";
             }
             display<<"Planning estimate · clock trials are discrete\n";
@@ -698,6 +730,7 @@ struct Controller::Impl {
     }
     void apply_link_plan() {
         const auto& plan=*draft_link;
+        effective_waveform=plan.profile.waveform;
         fields[index(Field::matrix_copies)].selected=std::to_string(plan.profile.copies);
         fields[index(Field::matrix_hold)].selected=std::to_string(plan.profile.cells_per_tone);
         fields[index(Field::matrix_hopping)].selected="off";
@@ -714,7 +747,7 @@ struct Controller::Impl {
         if(!manual_simulation_carrier)
             fields[index(Field::matrix_carrier)].text=std::to_string(std::min(.7,plan.carrier_error_hz*.5));
         if(!manual_simulation_clock)
-            fields[index(Field::matrix_clock)].text=std::to_string(std::min(30.,plan.search.clock_trial_ppm*.3));
+            fields[index(Field::matrix_clock)].text=std::to_string(std::min(30.,plan.declared_clock_error_ppm*.3));
         const bool flat=plan.delay_ms==0&&plan.doppler_hz==0;
         fields[index(Field::matrix_channel)].selected=flat?"flat":"diffuse";
         fields[index(Field::matrix_delay)].text=std::to_string(plan.delay_ms);
@@ -724,6 +757,7 @@ struct Controller::Impl {
             nonflat_spread=fields[index(Field::matrix_spread)].text;
         }
         applied_link=plan;
+        accepted_live_search=plan.search;
         applied_fsk_watts=declared_fsk_watts();
         accepted_link_settings=link_settings();
         link_draft_changed=false;
@@ -731,6 +765,7 @@ struct Controller::Impl {
         if(report_pending_link_result)finish_link_feedback("Accepted");
         if(!link_command_edited)
             fields[index(Field::matrix_link_command)].text=launch_command::format_matrix_link(accepted_link_settings);
+        refresh_waveform_label();
         update_helper_fields();
         refresh_link_plan();
     }
@@ -742,6 +777,7 @@ struct Controller::Impl {
             link_apply_at.reset();
             link_draft_changed=false;
             finish_link_feedback("Manual waveform");
+            refresh_waveform_label();
             refresh_link_plan();
         }
         if(link_declaration(field)||field==Field::matrix_radio_fsk||
@@ -769,7 +805,8 @@ struct Controller::Impl {
         }
         std::ostringstream margin;
         if(simulation)margin<<"Link ";
-        margin<<std::fixed<<std::showpos<<std::setprecision(1)<<applied_link->margin_db<<" dB est";
+        margin<<std::fixed<<std::showpos<<std::setprecision(1)<<applied_link->margin_db<<" dB est · "
+              <<waveform_description(applied_link->profile);
         if(link_apply_at)margin<<" · applying";
         constexpr std::string_view live_prefix="Live · ";
         if(status.starts_with(live_prefix))
@@ -809,13 +846,15 @@ struct Controller::Impl {
         } else if(!live_selected()) {
             try {
                 const auto words=draft_empty()?simulation_fixture_words().size():draft_words.size();
-                const auto signal=static_cast<double>(profile().block_samples())*(words+quiet_slots)/datapump::matrix::sample_rate;
+                const auto geometry=profile();
+                const auto signal=static_cast<double>(geometry.block_samples())*(words+quiet_slots)/geometry.iq_rate();
                 if(words)label<<"Sim ~"<<signal<<" s signal";
                 if(last_simulation_seconds)label<<" · last "<<*last_simulation_seconds<<" s compute";
             } catch(const std::exception&) {} // The operation reports invalid input when invoked.
         } else if(!draft_words.empty()) {
             try {
-                const auto word_seconds=static_cast<double>(profile().block_samples())/datapump::matrix::sample_rate;
+                const auto geometry=profile();
+                const auto word_seconds=static_cast<double>(geometry.block_samples())/geometry.iq_rate();
                 const auto signal=word_seconds*draft_words.size();
                 const bool helper=fields[index(Field::matrix_helper_live_tx)].selected=="on";
                 const auto lead=helper?std::stod(fields[index(Field::matrix_helper_lead)].text):0.;
@@ -946,11 +985,12 @@ struct Controller::Impl {
         if(!processing.tensor_status.empty())text<<" · "<<processing.tensor_status;
         text<<" · backlog "<<processing.backlog_samples<<" samples (peak "
             <<processing.peak_backlog_samples<<")";
-        text<<"\nScored "<<static_cast<double>(processing.scored_through)/datapump::matrix::sample_rate
+        const auto rate=static_cast<double>(waterfall.iq_rate());
+        text<<"\nScored "<<static_cast<double>(processing.scored_through)/rate
             <<" s · "<<processing.input_gaps<<" input gaps";
         if(captured_through)
-            text<<" · captured "<<static_cast<double>(captured_through)/datapump::matrix::sample_rate
-                <<" s · delivered to detector "<<static_cast<double>(processing.received)/datapump::matrix::sample_rate<<" s";
+            text<<" · captured "<<static_cast<double>(captured_through)/rate
+                <<" s · delivered to detector "<<static_cast<double>(processing.received)/rate<<" s";
         if(processing.capture_utc_source==datapump::matrix::CaptureUtcSource::provider_timestamp)
             text<<" · UTC from audio provider";
         else if(processing.capture_utc_source==datapump::matrix::CaptureUtcSource::ingress_estimate)
@@ -962,7 +1002,7 @@ struct Controller::Impl {
         if(processing.acquisition_exhausted)text<<" · acquisition exhausted: no candidate within the start window";
         if(processing.helper_carrier_hz)
             text<<" · measured Helper carrier "<<*processing.helper_carrier_hz<<" Hz through "
-                <<static_cast<double>(processing.helper_observed_through)/datapump::matrix::sample_rate<<" s";
+                <<static_cast<double>(processing.helper_observed_through)/rate<<" s";
         if(!processing.device.empty())text<<" · "<<processing.device;
         if(!processing.device_status.empty())text<<" · "<<processing.device_status;
         fields[index(Field::matrix_processing)].text=text.str();
@@ -970,9 +1010,9 @@ struct Controller::Impl {
     void accept_receipt(const std::shared_ptr<const datapump::matrix::Receipt>& observed) {
         const auto& receipt=*observed;
         messages.accept(receipt,signals(),signal_detail(),receive_generation,receipt.detector.empty()?
-            std::nullopt:std::optional{receipt.first_sample+receive_slot_samples});
-        const auto address_label=receipt.address_step>1?"UTC address ":"ordinal ";
-        const auto scored=static_cast<double>(receipt.scored_through)/datapump::matrix::sample_rate;
+            std::nullopt:std::optional{receipt.first_sample+receive_slot_samples},waterfall.iq_rate());
+        const auto address_label=receipt.address_mode==datapump::matrix::AddressMode::utc?"UTC address ":"ordinal ";
+        const auto scored=static_cast<double>(receipt.scored_through)/waterfall.iq_rate();
         std::ostringstream line;
         line<<std::fixed<<std::setprecision(3)<<scored<<" s · ";
         if(receipt.decision==datapump::matrix::Decision::data&&receipt.payload) {
@@ -1100,7 +1140,7 @@ struct Controller::Impl {
             const auto& row=replay_captures.back();
             replay_end_sample=std::max(replay_end_sample,row.first_sample+row.sample_count);
         }
-        replay_duration_seconds=static_cast<double>(replay_end_sample)/datapump::matrix::sample_rate;
+        replay_duration_seconds=static_cast<double>(replay_end_sample)/waterfall.iq_rate();
         simulation_ready=replay_end_sample!=0;
         start_playback();
     }
@@ -1113,7 +1153,7 @@ struct Controller::Impl {
         if(now<next_replay_frame&&!ended)return;
         next_replay_frame=now+std::chrono::milliseconds(33);
         const auto through=ended?replay_end_sample:static_cast<std::uint64_t>(
-            replay_position_seconds*datapump::matrix::sample_rate);
+            replay_position_seconds*waterfall.iq_rate());
         bool updated=false;
         while(replay_capture_index<replay_captures.size()) {
             const auto& row=replay_captures[replay_capture_index];
@@ -1208,7 +1248,8 @@ void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch
     merge(&Patch::baseband_oscillator);
     merge(&Patch::shift_oscillator);
     merge(&Patch::spread);
-    const auto plan=datapump::matrix::plan_link(Impl::link_inputs(settings),impl_->profile());
+    merge(&Patch::waveform);
+    const auto plan=Impl::plan_for(settings,impl_->profile());
     if(!plan.fits)throw std::invalid_argument(plan.limit);
     const auto set_number=[&](Field field,double number) {
         impl_->fields[index(field)].text=launch_command::format_number(number);
@@ -1222,6 +1263,7 @@ void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch
     impl_->fields[index(Field::matrix_link_baseband)].selected=*settings.baseband_oscillator;
     impl_->fields[index(Field::matrix_link_shift_oscillator)].selected=*settings.shift_oscillator;
     impl_->fields[index(Field::matrix_link_spread)].selected=*settings.spread;
+    impl_->fields[index(Field::matrix_profile)].selected=settings.waveform.value_or("auto");
     impl_->link_command_edited=false;
     impl_->refresh_link_draft(Field::matrix_link_loss,false);
     apply_pending_link();
@@ -1369,7 +1411,7 @@ void Controller::poll() {
     }
     if(impl_->running&&impl_->live_ready&&impl_->captured_through&&!impl_->queued_transmit&&
        Impl::ReplayClock::now()>=impl_->notice_until) {
-        constexpr auto rate=static_cast<double>(datapump::matrix::sample_rate);
+        const auto rate=static_cast<double>(impl_->waterfall.iq_rate());
         std::ostringstream progress;
         progress<<std::fixed<<std::setprecision(1)<<"Live · "
             <<static_cast<double>(impl_->captured_through)/rate<<" s captured · "
@@ -1460,6 +1502,36 @@ void Controller::select(Field field,std::string value) {
     if(found==state.options.end()||state.selected==value)return;
     const auto previous=state.selected;
     state.selected=std::move(value);
+    if(manual_link_geometry(field)) {
+        const auto previous_waveform=impl_->effective_waveform;
+        auto& copies=impl_->fields[index(Field::matrix_copies)].selected;
+        const auto previous_copies=field==Field::matrix_copies?previous:copies;
+        try {
+            const bool guarded=impl_->fields[index(Field::matrix_position_pool)].selected=="guarded";
+            const bool hopping=impl_->fields[index(Field::matrix_hopping)].selected=="hop04";
+            if(guarded||hopping) {
+                const auto declared=waveform_choice(impl_->fields[index(Field::matrix_profile)].selected);
+                if(declared&&*declared!=Waveform::standard)
+                    throw std::invalid_argument("HF guarded and hopping require 6.25 Hz rate / 6.25 Hz spacing. Choose Auto or select that waveform first.");
+                impl_->effective_waveform=Waveform::standard;
+                if(guarded&&field==Field::matrix_position_pool&&copies=="1")copies="2";
+            }
+            const auto proposed=impl_->profile();
+            proposed.validate();
+            if(!datapump::matrix::spread_compatible(proposed,impl_->accepted_link_settings.spread.value_or("none")))
+                throw std::invalid_argument("Waveform is incompatible with the accepted Doppler / delay declaration.");
+        } catch(const std::exception& error) {
+            state.selected=previous;
+            copies=previous_copies;
+            impl_->effective_waveform=previous_waveform;
+            impl_->begin_link_feedback();
+            impl_->finish_link_feedback("Rejected");
+            impl_->fields[index(Field::matrix_link_plan)].text=error.what();
+            report_error(error.what());
+            ++impl_->revision;
+            return;
+        }
+    }
     if(field==Field::matrix_volume) {
         ++impl_->revision;
         return;
@@ -1510,7 +1582,7 @@ void Controller::select(Field field,std::string value) {
         ++impl_->bitmap_revision;
     if(field==Field::matrix_track||field==Field::matrix_phase||field==Field::matrix_scope_view)
         impl_->refresh_decision();
-    const bool restarts_capture=field==Field::matrix_source||field==Field::matrix_profile||
+    const bool restarts_capture=field==Field::matrix_source||
         field==Field::matrix_position_pool||field==Field::matrix_compute||field==Field::matrix_device||
         field==Field::matrix_start_mode||field==Field::matrix_hopping||field==Field::matrix_search_kind||
         field==Field::matrix_copies||field==Field::matrix_hold||field==Field::matrix_key||
@@ -1626,12 +1698,13 @@ void Controller::activate(Command command) {
     try {
         profile=impl_->profile();
         profile.validate();
+        if(!datapump::matrix::spread_compatible(profile,impl_->accepted_link_settings.spread.value_or("none")))
+            throw std::invalid_argument("Active Matrix waveform is incompatible with the accepted Doppler / delay declaration.");
     } catch(const std::exception& error) {
         impl_->fields[index(Field::matrix_status)].text=error.what();++impl_->revision;return;
     }
     const auto source=impl_->fields[index(Field::matrix_source)].selected;
-    datapump::matrix::Search search=source=="live"&&impl_->applied_link?
-        impl_->applied_link->search:datapump::matrix::Search{};
+    datapump::matrix::Search search=source=="live"?impl_->accepted_live_search:datapump::matrix::Search{};
     search.keep_tone_scope=true;
     const auto route=impl_->fields[index(Field::matrix_gpu)].checked?
         impl_->fields[index(Field::matrix_compute)].selected:"cpu";
@@ -1696,7 +1769,7 @@ void Controller::activate(Command command) {
                 ++impl_->revision;return;
             }
             search.acquisition_window_samples=static_cast<unsigned>(std::llround(
-                window_ms*datapump::matrix::sample_rate/1000.));
+                window_ms*profile.iq_rate()/1000.));
         }
         try {
             search.clock_trial_ppm=static_cast<float>(std::stod(impl_->fields[index(Field::matrix_clock_trial)].text));
@@ -1800,8 +1873,8 @@ void Controller::activate(Command command) {
         }
         try {
             scheduled_address=datapump::matrix::utc_address_at_or_after(
-                std::chrono::time_point_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now()));
-            simulation.scheduled_data_utc=datapump::matrix::utc_address_time(scheduled_address);
+                std::chrono::time_point_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now()),profile.utc_slot());
+            simulation.scheduled_data_utc=datapump::matrix::utc_address_time(scheduled_address,profile.utc_slot());
         } catch(const std::exception& error) {report_error(error.what());return;}
     }
     std::optional<datapump::matrix::RadioPower> radio_power;
@@ -1947,13 +2020,14 @@ void Controller::activate(Command command) {
         impl_->transmit_tone_limit=profile.tone_count()*6/5+Waterfall::history_capacity+2;
         impl_->transmit_waterfall.clear();
         impl_->transmit_waterfall.configure_profile(profile);
-        impl_->transmit_waterfall.set_position_range(0,datapump::matrix::grid_positions);
+        if(profile.waveform==Waveform::standard)
+            impl_->transmit_waterfall.set_position_range(0,datapump::matrix::grid_positions);
         impl_->move_history(0);
         ++impl_->bitmap_revision;
         impl_->refresh_decision();
     }
     if(command==Command::matrix_transmit) {
-        const auto seconds=static_cast<double>(profile.block_samples())*search.quiet_slots/datapump::matrix::sample_rate;
+        const auto seconds=static_cast<double>(profile.block_samples())*search.quiet_slots/profile.iq_rate();
         impl_->transmit_quiet_duration=std::chrono::ceil<Impl::ReplayClock::duration>(std::chrono::duration<double>(seconds));
         impl_->messages.reset_pending(impl_->signals(),impl_->signal_detail());
     }

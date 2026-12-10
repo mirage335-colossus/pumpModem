@@ -131,7 +131,7 @@ const std::vector<Control>& screen() {
                     "Sets RF oscillator uncertainty. Same Baseband reference uses the baseband clock's ppm at the RF shift frequency.");
             c.slot=Slot::matrix_link_shift_oscillator;return c;}(),
         [] {auto c=matrix_page(Kind::choice,Field::matrix_link_spread,Command::none,Page::console,1,"Doppler / delay",
-                    "Use the shared Fast Modem channel declaration list. This declares propagation spread.");
+                    "Uses the Fast Modem spread declarations. Auto chooses an FSK rate and spacing that fit the declared Doppler and delay.");
             c.slot=Slot::matrix_link_spread;return c;}(),
         [] {auto c=matrix_page(Kind::text,Field::matrix_link_rf_shift,Command::none,Page::console,1,"RF shift (Hz)",
                     "Physical RF shift used to calculate oscillator error. Nominal shift below is a small audio-grid translation used by Matrix addressing.");
@@ -236,9 +236,9 @@ const std::vector<Control>& screen() {
         matrix_page(Kind::choice, Field::matrix_source, Command::none, Page::matrix_setup, 3,
                     "Operation", "Live uses the configured audio device. Simulation renders a continuous noisy receiver input."),
         matrix_page(Kind::choice, Field::matrix_profile, Command::none, Page::matrix_setup, 3,
-                    "Waveform profile", "The initial 6.25 Hz, 160 ms cell HF profile is an experimental profile."),
+                    "Waveform profile", "Options show symbol rate and tone spacing in Hz. Auto selects a waveform that fits the Console's Doppler, delay and link budget. Match the accepted waveform at both ends."),
         matrix_page(Kind::choice, Field::matrix_position_pool, Command::none, Page::matrix_setup, 3,
-                    "Frequency position pool", "HF wide uses 352 positions. HF guarded uses 128 positions from 1475 through 2268.75 Hz before nominal shift. This is a frequency pool, not Helper acquisition."),
+                    "Frequency position pool", "Standard uses the selected waveform's tone grid. HF guarded reserves 128 positions from 1475 through 2268.75 Hz before nominal shift and requires the 6.25 Hz rate / 6.25 Hz spacing waveform."),
         matrix_page(Kind::choice, Field::matrix_compute, Command::none, Page::matrix_setup, 4,
                     "Compute", "Default (fastest) assigns the complete supported search across qualified CPU and GPU routes."),
         matrix_page(Kind::choice, Field::matrix_device, Command::none, Page::matrix_setup, 4,
@@ -254,9 +254,9 @@ const std::vector<Control>& screen() {
         matrix_page(Kind::choice, Field::matrix_copies, Command::none, Page::matrix_setup, 9,
                     "Copies per word", "More copies increase airtime and energy while spreading coded evidence."),
         matrix_page(Kind::choice, Field::matrix_hold, Command::none, Page::matrix_setup, 9,
-                    "Cells per tone", "Held tones retain one keyed phase across every interior cell."),
+                    "Cells per tone", "Holding a tone lowers the profile's symbol rate by the hold factor. The tone spacing stays fixed."),
         matrix_page(Kind::choice, Field::matrix_hopping, Command::none, Page::matrix_setup, 9,
-                    "Tone hopping", "Experimental 0.4 s two-tone hopping. The current receiver supports it only with one-cell tones."),
+                    "Tone hopping", "Experimental 0.4 s two-tone hopping requires the 6.25 Hz rate / 6.25 Hz spacing waveform, one cell per tone, and the standard position pool."),
         matrix_page(Kind::text, Field::matrix_epoch, Command::none, Page::matrix_setup, 11,
                     "Address epoch", "Use the same address epoch at both stations. Scheduled UTC sets the waveform address for each transmission."),
         matrix_page(Kind::text, Field::matrix_words, Command::none, Page::matrix_simulation, 1,
@@ -293,7 +293,7 @@ const std::vector<Control>& screen() {
                     "Doppler width (Hz)"),
         matrix_page(Kind::text, Field::matrix_energy_aperture, Command::none, Page::matrix_simulation, 3,
                     "Energy aperture ±bins",
-                    "Receiver-side wider per-tone energy aperture in 6.25 Hz bins; independent of injected Doppler width."),
+                    "Receiver-side wider per-tone energy aperture in the waveform's analysis bins. These bins can be closer together than the available tones. Independent of injected Doppler width."),
         matrix_page(Kind::text, Field::matrix_delay, Command::none, Page::matrix_simulation, 3,
                     "Excess delay (ms)"),
         matrix_page(Kind::choice,Field::matrix_helper_live_assist,Command::none,Page::matrix_setup,12,

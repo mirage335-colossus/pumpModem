@@ -23,6 +23,8 @@ struct TransmitPreview {
     std::vector<TransmitPreviewRow> rows;
     double noise_reference_db = 0;
     double first_hz = 0;
+    std::uint32_t iq_rate = sample_rate;
+    double bin_spacing_hz = spacing_hz;
 };
 
 struct TransmitPreviewOptions {

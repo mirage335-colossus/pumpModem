@@ -20,6 +20,8 @@ enum class Decision { data, quiet, uncertain, complete };
 enum class CaptureUtcSource { unavailable, provider_timestamp, ingress_estimate };
 
 inline constexpr unsigned default_quiet_slots = 1;
+// Provisional energy margin for blind acquisition on compact tone alphabets.
+inline constexpr float compact_acquisition_energy_cutoff = 8.5f;
 
 struct Search {
     // Explicit ordinal mode uses this opening menu. A configured-start UTC
@@ -36,7 +38,7 @@ struct Search {
     bool keep_detector = true;
     // Also evaluate a triangular energy aperture as well as one-bin energy.
     bool spread = true;
-    unsigned spread_bins = 1; // 6.25 Hz bins on each side of the trial center.
+    unsigned spread_bins = 1; // Projection-grid bins on each side of the trial center.
     float energy_cutoff = 6.7f;
     float coherent_cutoff = 20.f;
     bool helper_assistance = false; // Additional measured carrier hypothesis only.
@@ -63,7 +65,10 @@ struct Search {
     bool projection_lookahead = true;
     unsigned vulkan_adapter_limit = 4;
     bool coarse_group_batching = true;
-    void validate() const;
+    // Optional explicit energy cutoff for blind acquisition only. By default,
+    // compact profiles use at least compact_acquisition_energy_cutoff.
+    std::optional<float> acquisition_energy_cutoff;
+    void validate(std::uint32_t iq_rate = sample_rate) const;
 };
 
 struct DetectorRow {
@@ -87,14 +92,15 @@ struct DetectorTrack {
 
 struct ScopeTimebase {
     std::uint32_t spacing_samples = cell_samples;
+    std::uint32_t iq_rate = sample_rate;
 
     static constexpr ScopeTimebase from_profile(const Profile& profile) {
-        return {profile.spacing_interval_samples()};
+        return {profile.spacing_interval_samples(), static_cast<std::uint32_t>(profile.iq_rate())};
     }
 
     // Two scope cycles per nominal spacing interval, even for held tones.
     constexpr double period_samples() const { return spacing_samples / 2.; }
-    constexpr double frequency_hz() const { return sample_rate / period_samples(); }
+    constexpr double frequency_hz() const { return iq_rate / period_samples(); }
     constexpr double cycles_at(std::uint64_t capture_sample) const {
         // Reduce the integer timestamp before converting to floating point.
         // An odd interval needs both cycles for an integer repeating period.
@@ -172,12 +178,13 @@ struct Receipt {
     std::uint64_t scope_sample_count = 0;
     std::vector<ScopeBin> scope_iq;
     std::vector<ScopeTone> scope_tones;
-    // Refined carrier reference used by the tone scope, separate from the
-    // detector tile's carrier_hz. In nominal sample-grid units under clock fit.
+    // Refined carrier reference in physical Hz under the clock fit, separate
+    // from the detector tile's carrier_hz.
     double scope_carrier_hz = 0;
     std::uint64_t address_step = 1;
     // This DATA independently established a UTC receive alignment.
     bool acquired = false;
+    AddressMode address_mode = AddressMode::ordinal;
 };
 
 struct Work {
@@ -260,8 +267,9 @@ public:
     Receiver(const Receiver&) = delete;
     Receiver& operator=(const Receiver&) = delete;
 
-    // Ingest contiguous IQ with the Matrix grid translated around zero. Calls
-    // release scored receipts in order. EOF never acts as quiet.
+    // Ingest contiguous IQ at Profile::iq_rate(), with the Matrix grid
+    // translated around zero. Calls release scored receipts in order.
+    // EOF never acts as quiet.
     std::vector<Receipt> push(std::span<const Sample>, std::stop_token = {},
                               std::size_t pending_capture_samples = 0);
     // Dates the next IQ sample using the capture clock. A continuous update

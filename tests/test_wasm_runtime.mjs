@@ -385,7 +385,13 @@ assert.match(control('Receiver processing').text,/0 samples · 0 GPU \/ 0 CPU as
 
 // Send one live word through the actual hosted playback path, with the test
 // acknowledging the device's frames in place of a physical output device.
+await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Modem').id);
+const matrixProfiles=control('Waveform profile').options;
+assert.deepEqual(matrixProfiles.map(option=>option.id),['auto','6.25','31.25','62.5','15.625/125']);
+assert.equal(matrixProfiles.find(option=>option.id==='6.25').label,'6.25 Hz rate / 6.25 Hz spacing');
 await act(11,matrixConsoleTab.id);
+await act(1,control('Link command').id,'--modem matrix --path-loss-db 100 --spread-preset none --waveform 62.5');
+await act(4,control('Load').id);
 await send(encodeAudio({kind:'configure',generation:1,rate:48000}));
 await act(2,control('Operation').id,'live');
 assert.equal(control('TX Volume').selected,'50','Matrix TX Volume changed when returning to Live audio');
@@ -412,7 +418,8 @@ while(!playbackDrained) {
         }
     }
 }
-assert(playbackFrames>0&&playbackPeak>.65&&playbackPeak<.75,'Matrix host PCM omitted the waveform or applied gain twice');
+assert.equal(playbackFrames,24576,'Matrix host playback did not render a 0.512 s DATA word at 48 kHz');
+assert(playbackPeak>.65&&playbackPeak<.75,'Matrix host PCM omitted the waveform or applied gain twice');
 
 // Pump repeatedly across separate JS calls to exercise actual fiber root
 // switching, not just a main() that never returns to the embedding host.

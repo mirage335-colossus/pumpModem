@@ -18,6 +18,8 @@ namespace {
 
 constexpr std::string_view address_version = "datapump/matrix-fsk/address/v1";
 constexpr std::string_view utc_address_version = "datapump/matrix-fsk/address/utc/v2";
+constexpr std::string_view profile_address_version = "datapump/matrix-fsk/address/profile/v2";
+constexpr std::string_view utc_profile_address_version = "datapump/matrix-fsk/address/utc/profile/v3";
 constexpr std::string_view whitening_domain = "datapump/matrix-fsk/payload-whitening/v1";
 constexpr std::string_view order_domain = "datapump/matrix-fsk/symbol-order/v1";
 constexpr std::string_view matrix_domain = "datapump/matrix-fsk/matrices/v1";
@@ -27,12 +29,15 @@ constexpr std::string_view phase_domain = "datapump/matrix-fsk/phase/v1";
 constexpr std::string_view hop_domain = "datapump/matrix-fsk/hop-shift/v1";
 constexpr std::string_view narrow_profile_suffix = "/hf128-experimental-v1";
 constexpr double tau = 2.0 * std::numbers::pi_v<double>;
-constexpr auto utc_slot_count = utc_slot_duration.count();
 constexpr auto max_utc_time = std::chrono::nanoseconds::max().count();
-constexpr auto max_utc_address = static_cast<std::uint64_t>(max_utc_time / utc_slot_count);
 
-std::uint64_t ceil_utc_address(std::chrono::nanoseconds::rep time) {
-    return static_cast<std::uint64_t>(time / utc_slot_count + (time % utc_slot_count != 0));
+auto utc_slot_count(std::chrono::nanoseconds slot) {
+    if (slot.count() <= 0) throw std::invalid_argument("Matrix UTC slot duration must be positive.");
+    return slot.count();
+}
+
+std::uint64_t ceil_utc_address(std::chrono::nanoseconds::rep time, std::chrono::nanoseconds::rep slot) {
+    return static_cast<std::uint64_t>(time / slot + (time % slot != 0));
 }
 
 std::complex<float> tone_step(float cycles_per_sample) {
@@ -51,11 +56,14 @@ void append_u64(std::vector<std::uint8_t>& bytes, std::uint64_t value) {
 std::vector<std::uint8_t> address_context(const Profile& profile, std::uint64_t ordinal,
                                          std::string_view domain, std::uint32_t item = 0) {
     const bool utc = profile.address_mode == AddressMode::utc;
-    const auto version = utc ? utc_address_version : address_version;
+    const bool new_geometry = profile.waveform != Waveform::standard;
+    const auto version = new_geometry ? (utc ? utc_profile_address_version : profile_address_version) :
+                                       (utc ? utc_address_version : address_version);
     const auto pool_domain = profile.position_pool == PositionPool::hf_guarded_128
         ? narrow_profile_suffix : std::string_view{};
     std::vector<std::uint8_t> context;
-    context.reserve(version.size() + domain.size() + pool_domain.size() + 26 + (utc ? 10 : 0));
+    context.reserve(version.size() + domain.size() + pool_domain.size() + 26 +
+                    (utc || new_geometry ? 10 : 0) + new_geometry);
     context.insert(context.end(), version.begin(), version.end());
     context.push_back(0);
     context.insert(context.end(), domain.begin(), domain.end());
@@ -65,12 +73,13 @@ std::vector<std::uint8_t> address_context(const Profile& profile, std::uint64_t 
     append_u64(context, ordinal);
     append_u32(context, static_cast<std::uint32_t>(profile.nominal_shift_hz / 10));
     append_u32(context, item);
-    if (utc) {
+    if (utc || new_geometry) {
         append_u32(context, profile.copies);
         append_u32(context, profile.cells_per_tone);
         context.push_back(profile.hopping ? 1 : 0);
         context.push_back(static_cast<std::uint8_t>(profile.position_pool));
     }
+    if (new_geometry) context.push_back(static_cast<std::uint8_t>(profile.waveform));
     return context;
 }
 
@@ -153,13 +162,11 @@ void validate_message(const Profile& profile, const Schedule& schedule, std::uin
     if (payload >= words) throw std::invalid_argument("Matrix payload must fit the configured 10-bit word");
     if (schedule.tones.size() != profile.tone_count()) throw std::invalid_argument("Matrix schedule does not match its profile");
     if (schedule.word_mask >= words) throw std::invalid_argument("Matrix schedule has an invalid word mask");
-    const auto position_begin = profile.position_begin();
-    const auto position_end = position_begin + profile.position_count();
     for (const auto& tone : schedule.tones) {
         if (tone.phase_quarters >= 4) throw std::invalid_argument("Matrix schedule has an invalid keyed phase");
         if (tone.symbol >= symbols) throw std::invalid_argument("Matrix schedule has an invalid symbol");
         if (std::ranges::any_of(tone.position, [&](std::uint16_t position) {
-                return position < position_begin || position >= position_end;
+                return !profile.contains_position(position);
             })) {
             throw std::invalid_argument("Matrix schedule contains a tone outside its configured grid");
         }
@@ -207,11 +214,11 @@ void render_iq_ramp(std::span<Sample> destination, int bin, std::uint8_t phase_q
     }
 }
 
-double audio_phase(std::int64_t center_quarter_hz, int baseband_bin, std::uint8_t phase_quarters,
+double audio_phase(std::int64_t center_eighth_hz, int baseband_eighth_hz, std::uint8_t phase_quarters,
                    std::int64_t sample_coordinate, std::int64_t tone_start_coordinate) {
-    const auto numerator = center_quarter_hz * sample_coordinate +
-                           static_cast<std::int64_t>(baseband_bin) * 25 * (sample_coordinate - tone_start_coordinate);
-    const auto phase_modulus = static_cast<std::int64_t>(4 * audio_rate);
+    const auto numerator = center_eighth_hz * sample_coordinate +
+        static_cast<std::int64_t>(baseband_eighth_hz) * (sample_coordinate - tone_start_coordinate);
+    const auto phase_modulus = static_cast<std::int64_t>(8 * audio_rate);
     const auto remainder = numerator % phase_modulus;
     return tau * static_cast<double>(remainder) / phase_modulus +
            static_cast<double>(phase_quarters) * (std::numbers::pi_v<double> / 2.0);
@@ -219,7 +226,7 @@ double audio_phase(std::int64_t center_quarter_hz, int baseband_bin, std::uint8_
 
 void render_audio_segment(std::span<float> output, std::size_t request_first,
                           std::size_t segment_first, std::size_t segment_size,
-                          std::int64_t center_quarter_hz, int baseband_bin,
+                          std::int64_t center_eighth_hz, int baseband_eighth_hz,
                           std::uint8_t phase_quarters, float amplitude,
                           std::size_t tone_start, bool ramp_up = false, bool ramp_down = false) {
     const auto overlap_first = std::max(request_first, segment_first);
@@ -230,9 +237,9 @@ void render_audio_segment(std::span<float> output, std::size_t request_first,
 
     const auto local_first = overlap_first - segment_first;
     const auto overlap_count = overlap_end - overlap_first;
-    const double frequency = static_cast<double>(center_quarter_hz) / 4.0 + baseband_bin * spacing_hz;
+    const double frequency = static_cast<double>(center_eighth_hz + baseband_eighth_hz) / 8.0;
     const double increment = tau * frequency / audio_rate;
-    double phase = audio_phase(center_quarter_hz, baseband_bin, phase_quarters,
+    double phase = audio_phase(center_eighth_hz, baseband_eighth_hz, phase_quarters,
                                static_cast<std::int64_t>(overlap_first), static_cast<std::int64_t>(tone_start));
     double real = std::cos(phase), imag = std::sin(phase);
     const double step_real = std::cos(increment), step_imag = std::sin(increment);
@@ -260,20 +267,52 @@ void render_audio_segment(std::span<float> output, std::size_t request_first,
 
 } // namespace
 
-std::uint64_t utc_address_at_or_after(UtcTime time) {
+std::string_view waveform_id(Waveform waveform) {
+    switch (waveform) {
+    case Waveform::standard: return "6.25";
+    case Waveform::fast_31: return "31.25";
+    case Waveform::fast_62: return "62.5";
+    case Waveform::wide_125: return "15.625/125";
+    }
+    throw std::invalid_argument("Matrix waveform profile is unsupported");
+}
+
+std::string_view waveform_label(Waveform waveform) {
+    switch (waveform) {
+    case Waveform::standard: return "6.25 Hz rate / 6.25 Hz spacing";
+    case Waveform::fast_31: return "31.25 Hz rate / 31.25 Hz spacing";
+    case Waveform::fast_62: return "62.5 Hz rate / 62.5 Hz spacing";
+    case Waveform::wide_125: return "15.625 Hz rate / 125 Hz spacing";
+    }
+    throw std::invalid_argument("Matrix waveform profile is unsupported");
+}
+
+Waveform parse_waveform(std::string_view id) {
+    for (auto waveform : {Waveform::standard, Waveform::fast_31, Waveform::fast_62, Waveform::wide_125})
+        if (id == waveform_id(waveform)) return waveform;
+    throw std::invalid_argument("Matrix waveform profile is unsupported");
+}
+
+std::uint64_t utc_address_at_or_after(UtcTime time, std::chrono::nanoseconds slot) {
+    const auto count = utc_slot_count(slot);
     const auto value = time.time_since_epoch().count();
     if (value < 0) throw std::invalid_argument("Matrix UTC time is before the Unix epoch.");
-    const auto address = ceil_utc_address(value);
-    if (address > max_utc_address) throw std::overflow_error("Matrix UTC address exceeds the time range.");
+    const auto address = ceil_utc_address(value, count);
+    if (address > static_cast<std::uint64_t>(max_utc_time / count))
+        throw std::overflow_error("Matrix UTC address exceeds the time range.");
     return address;
 }
 
-UtcTime utc_address_time(std::uint64_t address) {
-    if (address > max_utc_address) throw std::overflow_error("Matrix UTC address exceeds the time range.");
-    return UtcTime{std::chrono::nanoseconds{static_cast<std::chrono::nanoseconds::rep>(address) * utc_slot_count}};
+UtcTime utc_address_time(std::uint64_t address, std::chrono::nanoseconds slot) {
+    const auto count = utc_slot_count(slot);
+    if (address > static_cast<std::uint64_t>(max_utc_time / count))
+        throw std::overflow_error("Matrix UTC address exceeds the time range.");
+    return UtcTime{std::chrono::nanoseconds{static_cast<std::chrono::nanoseconds::rep>(address) * count}};
 }
 
-UtcAddressRange utc_candidate_addresses(UtcTime first_capture_start, UtcTime last_capture_start) {
+UtcAddressRange utc_candidate_addresses(UtcTime first_capture_start, UtcTime last_capture_start,
+                                        std::chrono::nanoseconds slot) {
+    const auto count = utc_slot_count(slot);
     const auto first_capture = first_capture_start.time_since_epoch().count();
     const auto last_capture = last_capture_start.time_since_epoch().count();
     if (first_capture < 0 || last_capture < first_capture)
@@ -281,18 +320,23 @@ UtcAddressRange utc_candidate_addresses(UtcTime first_capture_start, UtcTime las
     constexpr auto radius = std::chrono::duration_cast<std::chrono::nanoseconds>(utc_search_radius).count();
     const auto earliest = first_capture >= radius ? first_capture - radius : 0;
     const auto latest = last_capture <= max_utc_time - radius ? last_capture + radius : max_utc_time;
-    const auto first = ceil_utc_address(earliest);
-    const auto last = static_cast<std::uint64_t>(latest / utc_slot_count);
+    const auto first = ceil_utc_address(earliest, count);
+    const auto last = static_cast<std::uint64_t>(latest / count);
     if (first > last) return {};
-    if (last - first >= 16) throw std::invalid_argument("Matrix UTC capture interval needs over 16 addresses.");
+    if (last - first >= (slot == utc_slot_duration ? 16u : max_utc_candidates))
+        throw std::invalid_argument("Matrix UTC capture interval exceeds the supported address menu.");
     return {first, static_cast<unsigned>(last - first + 1)};
 }
 
 void Profile::validate() const {
     if (address_mode != AddressMode::ordinal && address_mode != AddressMode::utc)
         throw std::invalid_argument("Matrix address mode is unsupported");
+    if (waveform > Waveform::wide_125)
+        throw std::invalid_argument("Matrix waveform profile is unsupported");
     if (copies == 0 || copies > 64) throw std::invalid_argument("Matrix copies must be from 1 through 64");
     if (cells_per_tone == 0 || cells_per_tone > 32) throw std::invalid_argument("Matrix tone hold must be from 1 through 32 cells");
+    if (waveform != Waveform::standard && (hopping || position_pool == PositionPool::hf_guarded_128))
+        throw std::invalid_argument("Matrix hopping and the guarded position pool require the 6.25 Hz profile");
     if (hopping && cells_per_tone != 1) throw std::invalid_argument("The 0.4-second Matrix hop profile requires one-cell tones");
     if (hopping && position_pool == PositionPool::hf_guarded_128) {
         throw std::invalid_argument("The guarded 128-position Matrix profile requires FHSS off");
@@ -305,11 +349,9 @@ void Profile::validate() const {
     }
     if (nominal_shift_hz % 10 != 0) throw std::invalid_argument("Matrix nominal shift must be a multiple of 10 Hz");
     const double shifted_center = static_cast<double>(grid_center_hz) + static_cast<double>(nominal_shift_hz);
-    const auto first = first_bin + static_cast<int>(position_begin());
-    const auto last = first + static_cast<int>(position_count()) - 1;
-    const double low = shifted_center + first * spacing_hz;
-    const double high = shifted_center + last * spacing_hz;
-    const double hop_extent = hopping ? 6.0 * spacing_hz : 0.0;
+    const double low = shifted_center + position_hz(position_begin());
+    const double high = shifted_center + position_hz(position_begin() + position_extent() - 1);
+    const double hop_extent = hopping ? 6.0 * bin_spacing_hz() : 0.0;
     if (low - hop_extent <= 0.0 || high + hop_extent >= static_cast<double>(audio_rate) / 2.0) {
         throw std::invalid_argument("Matrix FSK allocation exceeds the non-aliased audio band");
     }
@@ -320,7 +362,7 @@ void Profile::validate() const {
 
 Schedule make_schedule(const Profile& profile, const Crypto& key, std::uint64_t ordinal) {
     profile.validate();
-    if (profile.address_mode == AddressMode::utc) (void)utc_address_time(ordinal);
+    if (profile.address_mode == AddressMode::utc) (void)utc_address_time(ordinal, profile.utc_slot());
     Schedule schedule;
     schedule.ordinal = ordinal;
     schedule.word_mask = whiten_word(profile, key, ordinal, 0);
@@ -332,10 +374,13 @@ Schedule make_schedule(const Profile& profile, const Crypto& key, std::uint64_t 
     std::array<std::uint8_t, symbols> symbol_masks{};
     RandomStream matrices(key, profile, ordinal, matrix_domain);
     RandomStream masks(key, profile, ordinal, mask_domain);
+    const auto compact = profile.waveform != Waveform::standard;
+    const unsigned label_bits = compact ? std::bit_width(profile.position_count()) - 1 : 8;
+    const auto label_mask = (1u << label_bits) - 1;
     for (std::size_t symbol = 0; symbol < symbols; ++symbol) {
         std::array<std::uint16_t, 10> basis{};
-        for (auto& row : equations[symbol]) {
-            if (profile.position_pool == PositionPool::hf_guarded_128) {
+        for (auto& row : std::span(equations[symbol]).first(label_bits)) {
+            if (compact || profile.position_pool == PositionPool::hf_guarded_128) {
                 do {
                     row = static_cast<std::uint16_t>(matrices.u32() & 0x03ffU);
                 } while (!add_independent_row(basis, row));
@@ -343,14 +388,14 @@ Schedule make_schedule(const Profile& profile, const Crypto& key, std::uint64_t 
                 row = static_cast<std::uint16_t>(matrices.u32() & 0x03ffU);
             }
         }
-        symbol_masks[symbol] = masks.byte();
+        symbol_masks[symbol] = static_cast<std::uint8_t>(masks.byte() & label_mask);
     }
 
     std::array<std::array<std::uint8_t, words>, symbols> labels{};
     for (std::size_t symbol = 0; symbol < symbols; ++symbol) {
         for (std::uint16_t word = 0; word < words; ++word) {
             std::uint8_t label = symbol_masks[symbol];
-            for (std::size_t bit = 0; bit < 8; ++bit) {
+            for (std::size_t bit = 0; bit < label_bits; ++bit) {
                 label ^= static_cast<std::uint8_t>((std::popcount(static_cast<unsigned>(equations[symbol][bit] & word)) & 1U) << bit);
             }
             labels[symbol][word] = label;
@@ -386,7 +431,7 @@ Schedule make_schedule(const Profile& profile, const Crypto& key, std::uint64_t 
         const std::size_t map_size = profile.hopping ? 340 : profile.position_count();
         const std::size_t map_begin = profile.hopping ? 6 : profile.position_begin();
         for (std::size_t i = 0; i < map_size; ++i) {
-            position_map[i] = static_cast<std::uint16_t>(i + map_begin);
+            position_map[i] = static_cast<std::uint16_t>(map_begin + i * profile.position_stride());
         }
         RandomStream placement(key, profile, ordinal, placement_domain, static_cast<std::uint32_t>(tone_index));
         // Fisher-Yates directly over the uint16 map, retaining unbiased selection.
@@ -463,7 +508,7 @@ AudioWaveform::AudioWaveform(const Profile& profile, const Schedule& schedule,
     for (const auto& tone : schedule.tones) {
         tones_.push_back({tone.position[word], tone.phase_quarters});
     }
-    sample_count_ = profile_.block_samples() * (audio_rate / sample_rate);
+    sample_count_ = profile_.audio_samples(profile_.block_samples());
 }
 
 std::size_t AudioWaveform::render(std::span<float> output, std::size_t first_frame) const {
@@ -472,25 +517,25 @@ std::size_t AudioWaveform::render(std::span<float> output, std::size_t first_fra
     auto destination = output.first(count);
     const auto last_frame = first_frame + count - 1;
 
-    const auto center_quarter_hz = (static_cast<std::int64_t>(grid_center_hz) + profile_.nominal_shift_hz) * 4;
-    const auto samples_per_iq_sample = audio_rate / sample_rate;
-    const auto tone_audio_samples = profile_.tone_samples() * samples_per_iq_sample;
+    const auto center_eighth_hz = (static_cast<std::int64_t>(grid_center_hz) + profile_.nominal_shift_hz) * 8;
+    const auto bin_eighth_hz = profile_.iq_rate() / (cell_samples / 8);
+    const auto tone_audio_samples = profile_.audio_samples(profile_.tone_samples());
     if (!profile_.hopping) {
         const auto last_tone = last_frame / tone_audio_samples;
         for (auto tone_index = first_frame / tone_audio_samples; tone_index <= last_tone; ++tone_index) {
             const auto& tone = tones_[tone_index];
-            const auto tone_start = profile_.tone_offset(tone_index) * samples_per_iq_sample;
+            const auto tone_start = profile_.audio_samples(profile_.tone_offset(tone_index));
             const auto bin = static_cast<int>(tone.position) + first_bin;
             render_audio_segment(destination, first_frame, tone_start, tone_audio_samples,
-                                 center_quarter_hz, bin, tone.phase_quarters, amplitude_, tone_start);
+                                 center_eighth_hz, bin * bin_eighth_hz, tone.phase_quarters, amplitude_, tone_start);
         }
         return count;
     }
 
     std::fill(destination.begin(), destination.end(), 0.0f);
-    const auto audio_hop_samples = std::size_t(hop_samples) * samples_per_iq_sample;
-    const auto audio_ramp_samples = std::size_t(hop_ramp_samples) * samples_per_iq_sample;
-    const auto audio_flat_samples = std::size_t(cell_samples) * samples_per_iq_sample;
+    const auto audio_hop_samples = profile_.audio_samples(hop_samples);
+    const auto audio_ramp_samples = profile_.audio_samples(hop_ramp_samples);
+    const auto audio_flat_samples = profile_.audio_samples(cell_samples);
     const auto last_hop = last_frame / audio_hop_samples;
     for (auto hop = first_frame / audio_hop_samples; hop <= last_hop; ++hop) {
         const auto first_tone = hop * 2;
@@ -499,19 +544,18 @@ std::size_t AudioWaveform::render(std::span<float> output, std::size_t first_fra
         const auto& second = tones_[first_tone + 1];
         const int first_tone_bin = static_cast<int>(first.position) + first_bin;
         const int second_tone_bin = static_cast<int>(second.position) + first_bin;
-        const auto first_start = profile_.tone_offset(first_tone) * samples_per_iq_sample;
-        const auto second_start = profile_.tone_offset(first_tone + 1) * samples_per_iq_sample;
-        const auto ramp_up_start = hop_start + hop_quiet_samples * samples_per_iq_sample;
-        const auto ramp_down_start = hop_start + (hop_quiet_samples + hop_ramp_samples + 2 * cell_samples) *
-                                     samples_per_iq_sample;
+        const auto first_start = profile_.audio_samples(profile_.tone_offset(first_tone));
+        const auto second_start = profile_.audio_samples(profile_.tone_offset(first_tone + 1));
+        const auto ramp_up_start = hop_start + profile_.audio_samples(hop_quiet_samples);
+        const auto ramp_down_start = hop_start + profile_.audio_samples(hop_quiet_samples + hop_ramp_samples + 2 * cell_samples);
         render_audio_segment(destination, first_frame, ramp_up_start, audio_ramp_samples,
-                             center_quarter_hz, first_tone_bin, first.phase_quarters, amplitude_, first_start, true, false);
+                             center_eighth_hz, first_tone_bin * bin_eighth_hz, first.phase_quarters, amplitude_, first_start, true, false);
         render_audio_segment(destination, first_frame, first_start, audio_flat_samples,
-                             center_quarter_hz, first_tone_bin, first.phase_quarters, amplitude_, first_start);
+                             center_eighth_hz, first_tone_bin * bin_eighth_hz, first.phase_quarters, amplitude_, first_start);
         render_audio_segment(destination, first_frame, second_start, audio_flat_samples,
-                             center_quarter_hz, second_tone_bin, second.phase_quarters, amplitude_, second_start);
+                             center_eighth_hz, second_tone_bin * bin_eighth_hz, second.phase_quarters, amplitude_, second_start);
         render_audio_segment(destination, first_frame, ramp_down_start, audio_ramp_samples,
-                             center_quarter_hz, second_tone_bin, second.phase_quarters, amplitude_, second_start, false, true);
+                             center_eighth_hz, second_tone_bin * bin_eighth_hz, second.phase_quarters, amplitude_, second_start, false, true);
     }
     return count;
 }

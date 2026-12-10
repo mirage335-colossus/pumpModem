@@ -137,19 +137,22 @@ work repeats. **CPU only** or turning GPU off uses host processing. **GPU only**
 requires Vulkan for coarse energy scoring. CPU preparation, confirmation and
 stages without a device implementation can still run on the host.
 Matrix Processing identifies the executed routes and any fallback.
-Agree on the address namespace (epoch), key, nominal shift, copies, tone hold,
-hopping and position pool at both ends. Keep both clocks synchronized to UTC.
+Agree on the address namespace (epoch), key, waveform, nominal shift, copies,
+tone hold, hopping and position pool at both ends. Keep both clocks
+synchronized to UTC.
 The built-in Amateur key is public. Each admitted ten-bit word is an inert
 numeric value.
 
 ### UTC addressing and acquisition
 
-The live transmitter schedules the first DATA word on a 1.280 s UTC grid. Its
-address is the number of ticks since the Unix epoch. Every supported Matrix
-word lasts a whole number of ticks, so subsequent DATA and quiet opportunities
-advance by the word duration in ticks. An optional Helper starts before the
-chosen DATA time. Scheduling rounds up to a tick after audio preparation and
-the applicable playback lead. It adds no on-air bits.
+The live transmitter schedules the first DATA word on its waveform's UTC grid.
+Its address is the number of ticks since the Unix epoch. The 6.25 Hz waveform
+retains its 1.280 s grid. The other profiles use their single-copy word
+durations as ticks. A Matrix word lasts a whole number of ticks, so subsequent
+DATA and quiet opportunities advance by the word duration in ticks. An
+optional Helper starts before the chosen DATA time. Scheduling rounds up to a
+tick after audio preparation and the applicable playback lead. It adds no
+on-air bits.
 
 During blind acquisition the receiver dates its sample apertures from the
 capture clock. It tries the keyed schedules within six seconds early and late
@@ -209,22 +212,90 @@ cells, near the existing scoped flat off-grid checks. An independent energy
 sum's noise standard deviation scales with the square root of its cell count,
 so the target changes by `5 log10(cells/64)`. A bandwidth allowance models
 increased noise in the occupied Doppler width and a timing allowance accounts
-for the fraction of a 160 ms tone overlapping the declared excess delay. A
+for the fraction of a tone overlapping the declared excess delay. The smaller
+position pools also allow for the lower expected contrast between the wanted
+word and a wrong word that shares some of its frequencies. Their blind search
+uses a higher provisional energy cutoff of 8.5 and the link estimate charges
+the increase from the standard cutoff of 6.7. The configured cutoff continues
+to apply after DATA establishes tracking. A
 rectangular-cell projection estimate accounts for residual drift between the
 available signed trials when a separate drift bound is supplied through the
 native planning API.
 The displayed margin is available energy minus this provisional target. It
-is a planning estimate for the configured HF waveform. Receiver admission,
+is a planning estimate for the selected waveform. Receiver admission,
 channel fades and search trials still need statistical qualification.
 
-The planner chooses the shortest usable one-cell profile from 1 through 64
-copies in powers of two, preserving the declared position pool. It sets
-carrier search from oscillator error, clock trials at zero and their signed
-endpoints, and the spread energy aperture from the declared Doppler width.
+### Choose a waveform from the declared spread
+
+Matrix offers the full set of Fast spread declarations. **Auto** considers
+the installed waveform profiles and picks the shortest DATA duration that
+meets the requested modeled margin, using power-of-two copy counts from
+1 through 64 where the position pool permits.
+
+| FSK rate (Hz) | Tone spacing (Hz) | One-copy DATA airtime | UTC tick |
+| ---: | ---: | ---: | ---: |
+| 6.25 | 6.25 | 5.120 s | 1.280 s |
+| 31.25 | 31.25 | 1.024 s | 1.024 s |
+| 62.5 | 62.5 | 0.512 s | 0.512 s |
+| 15.625 | 125 | 2.048 s | 2.048 s |
+
+Tone spacing must be at least twice the declared Doppler width B. For the
+Gaussian model with B = 2σ, the midpoint between neighboring tone positions
+is then at least two standard deviations from either center. Tone duration
+must be at least four times the differential delay, leaving at least three
+quarters of the tone beyond that delay. For example, Aurora Worst declares
+55 Hz and 11 ms. The 15.625 Hz rate and 125 Hz spacing supply a 64 ms tone and
+clear both conditions. These are engineering limits for geometry selection.
+The achievable margin and probability of reception remain receiver and channel
+questions. [ITU-R F.1487 spread convention](https://www.itu.int/dms_pubrec/itu-r/rec/f/R-REC-F.1487-0-200005-I%21%21PDF-E.pdf#page=11) · [Matrix tone-spacing analysis](../_ref/algorithms-matrixModem/fsk-lattice-validity.md#adjacent-tones-under-diffuse-doppler)
+
+Selecting a waveform explicitly restricts the plan to that geometry. The
+planner rejects a spread where no available geometry meets both conditions.
+The guarded position pool, Helper and hopping belong to the 6.25 Hz waveform.
+The compact profiles use position pools of 64, 32 and 16 tones, respectively.
+All profiles preserve the 1,024 payload hypotheses.
+
+The planner sets carrier search from oscillator error, clock trials at zero
+and their signed endpoints, and the spread energy aperture from the declared
+Doppler width and the receiver's frequency resolution. The 125 Hz waveform
+has 15.625 Hz analysis bins with one eligible tone every eight bins.
+For a compact waveform on a declared flat link with no drift, the automatic
+planner can use only the nominal clock trial when its flat-tone estimate
+charges at most 1 dB for the declared clock error. This estimate accounts for
+phase excursion across a word and the portion of each tone affected by
+boundary slip. The simulation retains the oscillator declaration as its
+source of actual injected clock error. Declared spread and explicit receiver
+trials use the full selected clock search.
+
+The 62.5 Hz waveform is eligible for Auto with a nominal clock and no signed
+drift trials. Its affine search requires explicit waveform selection. This
+qualification limit addresses the measured CPU backlog without changing
+geometry based on the hardware at either station. For example, Auto can
+choose 31.25 Hz for HF Typical at 0.5 Hz / 1 ms and keep the full clock search.
+Explicit 62.5 Hz with the same search remains available when both stations
+can sustain it. New end-to-end device measurements can inform broader
+automatic eligibility.
+
+In a bounded native CPU check, the 125 Hz profile recovered and closed three
+one-copy DATA runs at 37 dB block E/N₀ under simulated 55 Hz Gaussian width,
+11 ms differential delay and a 30 ppm sample-clock offset. Three quiet inputs
+and three wrong-key inputs produced no admissions with the same search
+geometry. Those samples provide smoke coverage at the planned scale. They
+used ±100 ppm clock trials, a 0.25 s acquisition window, an eight-address
+explicit ordinal menu and fresh background noise.
+
+On the Ryzen 5 PRO 5650U with 24 software workers, two 0.4 s continued quiet
+intervals at 62.5 Hz rate took 0.60–0.65 s of receiver processing per input
+second with the flat nominal-clock plan. Enabling ±100 ppm trials for the same
+one-copy geometry took 2.04–2.15 s/s. A one-copy 31.25 Hz comparison using the
+full clock search took 0.56–0.66 s/s. These short timing checks used UTC
+acquisition, 20 ms input chunks, CPU processing and fresh quiet noise. They
+show the compute cost of the faster search on this host. Finite samples,
+over-the-air sensitivity and broader hardware capacity remain distinct.
 For native planning with three drift trials, the largest
 centered residual is a quarter of the drift bound times the word duration.
 The automatic model admits durations with a residual of at most half the
-tone spacing. A link that
+analysis bin spacing. A link that
 exceeds the available energy or receiver search limits is reported as outside
 the plan. A fitting declaration commits to transmit and live receive and
 populates the simulation's block E/N₀, spread and search setup. Console shows
@@ -242,7 +313,7 @@ geometry at both peers. The declared
 power sets the drive when radio calibration is enabled. The radio or its
 operator controls physical output power otherwise.
 
-The unshifted grid has 352 positions from 450 through 2,643.75 Hz, 6.25 Hz
+The original unshifted 6.25 Hz grid has 352 positions from 450 through 2,643.75 Hz, 6.25 Hz
 apart. A cell lasts 160 ms. The profile sends one keyed, constant-amplitude
 tone at a time with one phase assignment throughout each held tone. Label
 copies change the number of tone slots and hold changes their duration. With
@@ -321,7 +392,7 @@ masks and radio gain require separate measurements.
 
 ## Experimental address and receiver
 
-Keys use the existing independent AES and Serpent roots. Each UTC context
+Keys use the existing independent AES and Serpent roots. Each original UTC context
 starts with the ASCII string `datapump/matrix-fsk/address/utc/v2`, a zero
 separator, a purpose string and a second zero separator. The guarded profile
 appends `/hf128-experimental-v1` to the purpose before the second separator.
@@ -331,6 +402,11 @@ item index, copies and cells per tone as separate unsigned 32-bit values,
 then one byte each for hopping and position pool. The multibyte fields are
 big-endian. The explicit ordinal format uses `datapump/matrix-fsk/address/v1`,
 an ordinal in place of the UTC address, and ends after the item index.
+The compact profiles use `datapump/matrix-fsk/address/utc/profile/v3` for UTC
+and `datapump/matrix-fsk/address/profile/v2` for explicit ordinals. In both
+those formats the geometry fields are present and the position-pool byte is
+followed by the one-byte waveform identifier. The original address contexts
+remain available for the 6.25 Hz waveform.
 Distinct contexts derive the whitening, label
 matrix, mask, slot order, placement, phase and hop streams. Purpose strings
 use the prefix `datapump/matrix-fsk/` and suffix `/v1` for `payload-whitening`,

@@ -101,8 +101,9 @@ with the option off.
 
 Fast channel labels use the compact `label #Hz #ms` format to preserve GUI
 space. On both speaker/microphone profiles, Fast's Doppler/delay dropdown shows
-**Acoustic worst 0.5Hz 35ms** immediately after **None 0Hz 0ms**. The new
-option is specific to Fast and represents slowly changing long room echoes.
+**Acoustic worst 0.5Hz 35ms** immediately after **None 0Hz 0ms**. This models
+slowly changing long room echoes. Matrix exposes the full union of Fast
+declarations and checks them against its own waveform geometry.
 The dropdown also lists **HF typical 0.5Hz 1ms**,
 **HF common 1Hz 2ms**, then **HF moderate 10Hz 6ms**. Typical and
 common are ITU-R F.1487 mid-latitude examples. This dropdown declares expected

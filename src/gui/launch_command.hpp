@@ -70,7 +70,7 @@ struct MatrixPower {
 struct MatrixLinkPatch {
     std::optional<MatrixPower> transmit_power;
     std::optional<double> path_loss_db, noise_dbm_hz, reserve_db, shift_hz;
-    std::optional<std::string> baseband_oscillator, shift_oscillator, spread;
+    std::optional<std::string> baseband_oscillator, shift_oscillator, spread, waveform;
     bool operator==(const MatrixLinkPatch&) const = default;
 };
 // Matrix accepts partial declarations. The Matrix controller validates the

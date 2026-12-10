@@ -3,6 +3,7 @@
 #include "fhss_profile.hpp"
 #include "datapump/tuning.hpp"
 #include "datapump/clock_sync.hpp"
+#include "datapump/matrix/modem.hpp"
 #include "datapump/wrong_key_admission.hpp"
 #include <algorithm>
 #include <array>
@@ -513,7 +514,7 @@ MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> argumen
         const auto flag=argument.substr(0,equal);
         const bool known=flag=="--modem"||flag=="--tx-power"||flag=="--path-loss-db"||
             flag=="--noise-dbm-hz"||flag=="--extra-margin-db"||flag=="--oscillator"||
-            flag=="--rf-oscillator"||flag=="--spread-preset"||flag=="--shift";
+            flag=="--rf-oscillator"||flag=="--spread-preset"||flag=="--shift"||flag=="--waveform";
         if(!known)invalid("Unknown Matrix link option: "+std::string(flag));
         std::string_view value;
         if(equal!=std::string_view::npos)value=argument.substr(equal+1);
@@ -527,6 +528,10 @@ MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> argumen
         else if(flag=="--extra-margin-db")result.reserve_db=number(value,flag,0,largest);
         else if(flag=="--shift")result.shift_hz=frequency(value,flag,-largest,true,largest);
         else if(flag=="--spread-preset")result.spread=value=="off"?"none":std::string(tuning::parse_fast_spread_preset(value).id);
+        else if(flag=="--waveform") {
+            if(value!="auto") (void)matrix::parse_waveform(value);
+            result.waveform=value;
+        }
         else if(flag=="--oscillator") {
             if(value=="off")result.baseband_oscillator="off";
             else {
@@ -561,6 +566,7 @@ std::string format_matrix_link(const MatrixLinkPatch& settings) {
     if(settings.baseband_oscillator)add("--oscillator",*settings.baseband_oscillator);
     if(settings.shift_oscillator)add("--rf-oscillator",*settings.shift_oscillator);
     if(settings.spread)add("--spread-preset",*settings.spread);
+    if(settings.waveform)add("--waveform",*settings.waveform);
     if(settings.shift_hz)add("--shift",numeric(*settings.shift_hz));
     (void)parse_matrix_link_arguments(arguments);
     return format_arguments(arguments);

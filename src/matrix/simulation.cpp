@@ -49,8 +49,9 @@ std::uint64_t simulation_source_address(const Profile& profile, const Search& se
         if (settings.source_ordinal_offset != 0)
             throw std::invalid_argument("UTC Matrix simulation uses a scheduled DATA time instead of an ordinal offset");
         constexpr UtcTime synthetic_start{std::chrono::seconds{1'800'000'000}};
-        const auto first = utc_address_at_or_after(settings.scheduled_data_utc.value_or(synthetic_start));
-        (void)utc_address_time(first + slots * profile.address_step());
+        const auto slot = profile.utc_slot();
+        const auto first = utc_address_at_or_after(settings.scheduled_data_utc.value_or(synthetic_start), slot);
+        (void)utc_address_time(first + slots * profile.address_step(), slot);
         return first;
     }
     if (settings.scheduled_data_utc || settings.capture_clock_offset != std::chrono::nanoseconds::zero())
@@ -65,19 +66,19 @@ std::uint64_t simulation_source_address(const Profile& profile, const Search& se
     return search.first_ordinal + settings.source_ordinal_offset;
 }
 
-UtcTime simulation_capture_utc(const Simulation& settings, std::uint64_t data_address,
+UtcTime simulation_capture_utc(const Profile& profile, const Simulation& settings, std::uint64_t data_address,
                                std::size_t data_start, double clock_scale, std::size_t output_count) {
     using namespace std::chrono;
     // Invert the channel's affine sample mapping at the direct DATA arrival.
     const auto data_arrival = round<nanoseconds>(duration<double>{
-        (double(data_start) / sample_rate + settings.arrival_seconds) / clock_scale});
-    const auto scheduled = utc_address_time(data_address).time_since_epoch().count();
+        (double(data_start) / profile.iq_rate() + settings.arrival_seconds) / clock_scale});
+    const auto scheduled = utc_address_time(data_address, profile.utc_slot()).time_since_epoch().count();
     const auto bias = settings.capture_clock_offset.count();
     constexpr auto maximum = nanoseconds::max().count();
     if (bias > maximum - scheduled || scheduled + bias < data_arrival.count())
         throw std::invalid_argument("Matrix simulation capture time lies outside the supported UTC range");
     const auto capture = scheduled + bias - data_arrival.count();
-    constexpr auto ns_per_sample = duration_cast<nanoseconds>(duration<int, std::ratio<1, sample_rate>>{1}).count();
+    const auto ns_per_sample = nanoseconds(seconds{1}).count() / profile.iq_rate();
     if (output_count - 1 > static_cast<std::uint64_t>((maximum - capture) / ns_per_sample))
         throw std::invalid_argument("Matrix simulation capture exceeds the supported UTC range");
     return UtcTime{nanoseconds{capture}};
@@ -184,7 +185,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                     const Update& update, std::stop_token stop, const Observe& observe,
                     const ObserveTone& observe_tone, const Observe& observe_received) {
     profile.validate();
-    requested.validate();
+    requested.validate(profile.iq_rate());
     if (payloads.empty()) throw std::invalid_argument("Matrix simulation requires at least one word");
     if (settings.channel != Channel::flat && settings.channel != Channel::two_ray &&
         settings.channel != Channel::diffuse)
@@ -222,7 +223,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     auto source = render_source(profile, tx_key, source_ordinal, payloads, requested.quiet_slots, settings, stop,
                                 observe, observe_tone);
     if (stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");
-    const auto delay_samples = settings.delay_ms * sample_rate / 1000.0;
+    const auto iq_rate = profile.iq_rate();
+    const auto delay_samples = settings.delay_ms * iq_rate / 1000.0;
     const double clock_scale = 1.0 + settings.clock_ppm * 1e-6;
     // Cover the final aperture, tracking/acquisition steps, delayed echo and
     // finite sinc support. This guard grows with held tones.
@@ -231,9 +233,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         std::ceil(4 * profile.block_samples() * clock_margin_ppm * 1.001e-6));
     const auto tail_samples = profile.tone_samples() + 4 * 64 + clock_margin +
         static_cast<std::size_t>(std::ceil(delay_samples)) + 2 * detail::fractional_support_samples;
-    const double output_samples = std::ceil(
-        settings.arrival_seconds * sample_rate +
-        (source.horizon + tail_samples) / clock_scale);
+    const double arrival = settings.arrival_seconds * iq_rate;
+    const double output_samples = std::ceil((arrival + source.horizon + tail_samples) / clock_scale);
     if (!std::isfinite(output_samples) || output_samples > std::numeric_limits<std::size_t>::max())
         throw std::length_error("Matrix simulation exceeds sample index range");
     const auto output_count = static_cast<std::size_t>(output_samples);
@@ -256,7 +257,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         search.first_ordinal = source_ordinal;
     Receiver receiver(profile, key, search);
     if (profile.address_mode == AddressMode::utc)
-        receiver.set_capture_utc(simulation_capture_utc(settings, source_ordinal, source.data_start,
+        receiver.set_capture_utc(simulation_capture_utc(profile, settings, source_ordinal, source.data_start,
             clock_scale, output_count));
     std::optional<channel_model::detail::FixedGaussianRay> direct, delayed;
     std::optional<modem::detail::SpreadRay> two_ray;
@@ -264,7 +265,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         direct.emplace(settings.spread_hz, settings.seed ^ 0x4d41545249584431ULL);
         delayed.emplace(settings.spread_hz, settings.seed ^ 0x4d41545249584432ULL);
     } else if (settings.channel == Channel::two_ray) {
-        two_ray.emplace(sample_rate, settings.spread_hz, settings.seed ^ 0x4d41545249585452ULL);
+        two_ray.emplace(iq_rate, settings.spread_hz, settings.seed ^ 0x4d41545249585452ULL);
     }
 
     std::complex<double> static_direct{}, static_delayed{};
@@ -278,7 +279,6 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                                 std::pow(10.0, settings.block_en0_db / 10.0);
     background_noise::Generator channel_noise({.mode = background_noise::Mode::RelativeWatts,
         .value = noise_variance, .reference_mean_square = 1., .reference_watts = 1.});
-    const double arrival = settings.arrival_seconds * sample_rate;
     double phase = 0;
     double previous_frequency = 0;
     using Clock = std::chrono::steady_clock;
@@ -291,7 +291,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         for (std::size_t i = 0; i < count; ++i) {
             const auto absolute = offset + i;
             const double tx_index = (static_cast<double>(absolute) * clock_scale) - arrival;
-            const double tx_seconds = tx_index / sample_rate;
+            const double tx_seconds = tx_index / iq_rate;
             auto value = detail::sample_bandlimited(source.samples, tx_index);
             if (tx_index >= 0 &&
                 tx_index < source.horizon + delay_samples + detail::fractional_support_samples) {
@@ -308,7 +308,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                     value = two_ray->process(value, delayed_sample);
                 }
                 const double frequency = settings.carrier_hz + settings.drift_hz_per_second * tx_seconds;
-                phase += tau * (previous_frequency + frequency) * .5 / sample_rate;
+                phase += tau * (previous_frequency + frequency) * .5 / iq_rate;
                 previous_frequency = frequency;
                 value *= std::polar(1.0, phase);
             }

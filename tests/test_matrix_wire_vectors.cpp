@@ -5,8 +5,10 @@
 
 #include <array>
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <iostream>
+#include <numbers>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -229,8 +231,7 @@ void check_vector(const VectorCase& test, const datapump::Crypto& key) {
         require(tone.position[coded_word] == test.expected_positions[index], std::string(test.name) + " selected payload tone position changed");
         require(tone.symbol == test.expected_symbols[index], std::string(test.name) + " selected coded symbol changed");
         require(tone.phase_quarters == test.expected_phases[index], std::string(test.name) + " selected keyed phase changed");
-        require(tone.position[coded_word] >= test.profile.position_begin() &&
-                tone.position[coded_word] < test.profile.position_begin() + test.profile.position_count(),
+        require(test.profile.contains_position(tone.position[coded_word]),
                 std::string(test.name) + " selected tone escaped the configured position pool");
     }
 }
@@ -299,6 +300,85 @@ void check_utc_addressing(const datapump::Crypto& key) {
             "Matrix UTC payload mask did not distinguish waveform geometry");
 }
 
+void check_waveform_profiles(const datapump::Crypto& key) {
+    using namespace std::chrono_literals;
+    constexpr auto unix_time = UtcTime{std::chrono::milliseconds{1'800'000'000'000LL}};
+    const auto utc_profile = [](Waveform waveform) {
+        return Profile{.nominal_shift_hz = -30, .epoch = 0x1020304050607080ULL,
+                       .address_mode = AddressMode::utc, .waveform = waveform};
+    };
+    struct Geometry {
+        VectorCase wire;
+        int iq_rate;
+        double rate, spacing;
+        std::chrono::nanoseconds slot;
+        std::size_t positions;
+    };
+    const std::array<Geometry, 3> geometries{{
+        {{"31.25 Hz UTC", utc_profile(Waveform::fast_31), 1'757'812'501, 0x16d,
+          0x5bcb59c7U, 0x4ca57595711cada7ULL, 0x0142, {0, 1, 7, 16, 31, 63},
+          {187, 154, 178, 159, 205, 205}, {31, 17, 1, 2, 24, 0}, {0, 0, 2, 0, 3, 0}},
+         16000, 31.25, 31.25, 1024ms, 64},
+        {{"62.5 Hz UTC", utc_profile(Waveform::fast_62), 3'515'625'001, 0x16d,
+          0xbd653f58U, 0xad452896c40be998ULL, 0x0301, {0, 1, 7, 16, 31, 63},
+          {181, 164, 167, 179, 170, 161}, {27, 5, 1, 10, 7, 12}, {2, 1, 1, 0, 2, 2}},
+         32000, 62.5, 62.5, 512ms, 32},
+        {{"125 Hz spacing UTC", utc_profile(Waveform::wide_125), 878'906'251, 0x16d,
+          0x4b8c701bU, 0x1f1b1210f7fe779bULL, 0x009a, {0, 1, 7, 16, 31, 63},
+          {112, 144, 128, 120, 176, 184}, {6, 5, 20, 14, 31, 23}, {1, 3, 1, 3, 1, 0}},
+         8000, 15.625, 125., 2048ms, 16},
+    }};
+    for (const auto& geometry : geometries) {
+        const auto& test = geometry.wire;
+        const auto& profile = test.profile;
+        require(profile.iq_rate() == geometry.iq_rate && profile.fsk_rate_hz() == geometry.rate &&
+                profile.tone_spacing_hz() == geometry.spacing && profile.utc_slot() == geometry.slot &&
+                profile.position_count() == geometry.positions && profile.address_step() == 2 &&
+                parse_waveform(waveform_id(profile.waveform)) == profile.waveform,
+                "Matrix waveform profile has inconsistent sample, spacing or calendar geometry");
+        require(utc_address_at_or_after(unix_time + 1ns, profile.utc_slot()) == test.ordinal,
+                "Matrix waveform did not select the expected UTC tick");
+        const auto start = utc_address_time(test.ordinal, profile.utc_slot());
+        const auto late = utc_candidate_addresses(start + 6s, start + 6s, profile.utc_slot());
+        const auto early = utc_candidate_addresses(start - 6s, start - 6s, profile.utc_slot());
+        require(late.first == test.ordinal && early.first + early.count - 1 == test.ordinal,
+                "Matrix waveform discarded a start on the declared UTC search boundary");
+        if (profile.waveform == Waveform::fast_62)
+            require(late.count > 16 && late.count <= max_utc_candidates,
+                    "Matrix short waveform did not widen its UTC address menu");
+
+        check_vector(test, key);
+        const auto schedule = make_schedule(profile, key, test.ordinal);
+        for (const auto& tone : schedule.tones) {
+            std::array<unsigned, grid_positions> hits{};
+            for (const auto position : tone.position) {
+                require(profile.contains_position(position), "Matrix waveform emitted a mark outside its lattice");
+                ++hits[position];
+            }
+            for (std::size_t p = profile.position_begin(); p < profile.position_begin() + profile.position_extent();
+                 p += profile.position_stride())
+                require(hits[p] == words / geometry.positions, "Matrix waveform did not balance its reduced tone alphabet");
+        }
+
+        const auto pcm = modulate_audio(profile, schedule, test.payload);
+        const auto frames_per_tone = static_cast<std::size_t>(audio_rate / geometry.rate);
+        require(pcm.size() == frames_per_tone * symbols * profile.copies,
+                "Matrix waveform PCM duration does not match its symbol rate");
+        constexpr auto tau = 2 * std::numbers::pi_v<double>;
+        for (std::size_t i = 0; i < test.selected_tone_indices.size(); ++i) {
+            const auto first = test.selected_tone_indices[i] * frames_per_tone;
+            const auto baseband = (int(test.expected_positions[i]) + first_bin) * double(geometry.iq_rate) / cell_samples;
+            for (const auto local : {std::size_t{0}, frames_per_tone / 3, frames_per_tone - 1}) {
+                const double cycles = ((grid_center_hz + profile.nominal_shift_hz) * double(first + local) +
+                                      baseband * double(local)) / audio_rate;
+                const double intended = std::cos(tau * (cycles + test.expected_phases[i] / 4.));
+                require(std::abs(pcm[first + local] - intended) < 1.e-6,
+                        "Matrix waveform PCM did not contain the scheduled physical tone");
+            }
+        }
+    }
+}
+
 } // namespace
 
 int main() {
@@ -350,5 +430,6 @@ int main() {
         check_vector(test, key);
     }
     check_utc_addressing(key);
+    check_waveform_profiles(key);
     std::cout << "Matrix experimental wire vectors passed\n";
 }

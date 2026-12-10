@@ -3,6 +3,7 @@
 #include "datapump/crypto.hpp"
 #include "datapump/execution.hpp"
 #include "datapump/matrix/modem.hpp"
+#include "datapump/resampler.hpp"
 
 #include <algorithm>
 #include <array>
@@ -22,20 +23,34 @@ namespace datapump::matrix::detail::cover {
 inline constexpr std::size_t chunk_samples = 4096;
 inline constexpr std::size_t radius = 64;
 inline constexpr double tau = 2.0 * std::numbers::pi;
+inline constexpr std::uint32_t fast_cover_rate = 4000;
 
-inline std::array<double, 2 * radius + 1> filter(double edge, double transition) {
+struct Band {
+    double center_hz, edge_hz, transition_hz;
+};
+
+inline Band band(const Profile& profile) {
+    const bool guarded = profile.position_pool == PositionPool::hf_guarded_128;
+    if (profile.waveform == Waveform::standard && !guarded) return {0., 1100., 200.};
+    const auto low = profile.position_hz(profile.position_begin());
+    const auto high = profile.position_hz(profile.position_begin() + profile.position_extent() - 1);
+    return {.5 * (low + high), .5 * (high - low), guarded ? 50. : 200.};
+}
+
+inline std::array<double, 2 * radius + 1> filter(double edge, double transition,
+                                                 std::uint32_t design_rate = sample_rate) {
     constexpr unsigned bins = 8192;
     const double stop = edge + transition;
-    const double step = stop / sample_rate / bins;
+    const double step = stop / design_rate / bins;
     std::array<double, 2 * radius + 1> result{};
     for (std::size_t tap = 0; tap < result.size(); ++tap) {
         const auto lag = static_cast<int>(tap) - static_cast<int>(radius);
         double integral = 0;
         for (unsigned i = 0; i < bins; ++i) {
-            const double f = (i + .5) * step * sample_rate;
+            const double f = (i + .5) * step * design_rate;
             const double shape = f <= edge ? 1.0 :
                 (f >= stop ? 0.0 : .5 * (1.0 + std::cos(std::numbers::pi * (f - edge) / transition)));
-            integral += shape * std::cos(tau * f * lag / sample_rate);
+            integral += shape * std::cos(tau * f * lag / design_rate);
         }
         const double window = .42 + .5 * std::cos(std::numbers::pi * lag / radius) +
                               .08 * std::cos(2.0 * std::numbers::pi * lag / radius);
@@ -86,7 +101,7 @@ inline double hop_envelope(std::size_t sample) {
 
 template<class F>
 void visit_chunk(const Crypto& key, std::span<const double> h, double center,
-                 std::size_t length, std::size_t begin, bool hopping, F&& visit) {
+                 std::size_t length, std::size_t begin, bool hopping, std::uint32_t design_rate, F&& visit) {
     constexpr std::size_t bytes_per_sample = 8;
     const auto end = std::min(length, begin + chunk_samples);
     const auto halo_begin = begin > radius ? begin - radius : 0;
@@ -111,10 +126,52 @@ void visit_chunk(const Crypto& key, std::span<const double> h, double center,
         const auto remaining = length - 1 - n;
         if (remaining < radius)
             taper = std::min(taper, .5 - .5 * std::cos(std::numbers::pi * (remaining + 1) / radius));
-        if (center != 0) value *= std::polar(1.0, tau * center * static_cast<double>(n) / sample_rate);
+        if (center != 0) value *= std::polar(1.0, tau * center * static_cast<double>(n) / design_rate);
         value *= taper * ramp;
         visit(n, value);
     }
+}
+
+template<class F>
+void visit_cover(const Crypto& key, std::span<const double> h, double center, std::size_t length,
+                 const Profile& profile, F&& visit) {
+    if (profile.waveform == Waveform::standard) {
+        for (std::size_t begin = 0; begin < length; begin += chunk_samples) {
+            execution::checkpoint();
+            visit_chunk(key, h, center, length, begin, profile.hopping, sample_rate, visit);
+        }
+        return;
+    }
+    // Generate the physical cover band at a narrow clock even when the FFT
+    // runs faster. This preserves the FIR time support and bounded scratch.
+    const auto ratio = profile.iq_rate() / fast_cover_rate;
+    const auto cover_count = 1 + (length - 1) / ratio;
+    audio::Resampler real(fast_cover_rate, profile.iq_rate()), imag(fast_cover_rate, profile.iq_rate());
+    std::array<float, chunk_samples> in_real{}, in_imag{}, out_real{}, out_imag{};
+    std::size_t target = 0;
+    for (std::size_t begin = 0; begin < cover_count; begin += chunk_samples) {
+        execution::checkpoint();
+        visit_chunk(key, h, center, cover_count, begin, false, fast_cover_rate,
+            [&](std::size_t n, std::complex<double> value) {
+                in_real[n - begin] = static_cast<float>(value.real());
+                in_imag[n - begin] = static_cast<float>(value.imag());
+            });
+        const auto count = std::min(chunk_samples, cover_count - begin);
+        const bool end = count == cover_count - begin;
+        std::size_t consumed = 0;
+        while (consumed < count || (end && !real.finished())) {
+            const auto rp = real.process(std::span(in_real).subspan(consumed, count - consumed), out_real, end);
+            const auto ip = imag.process(std::span(in_imag).subspan(consumed, count - consumed), out_imag, end);
+            if (rp.consumed != ip.consumed || rp.produced != ip.produced)
+                throw std::runtime_error("Matrix cover interpolator lost I/Q alignment");
+            consumed += rp.consumed;
+            for (std::size_t i = 0; i < rp.produced && target < length; ++i, ++target)
+                visit(target, std::complex<double>(out_real[i], out_imag[i]));
+            if (!rp.consumed && !rp.produced && !real.finished())
+                throw std::runtime_error("Matrix cover interpolator made no progress");
+        }
+    }
+    if (target != length) throw std::runtime_error("Matrix cover interpolator returned an incomplete waveform");
 }
 
 // Add an independent, shaped cover to active DATA samples in-place. Returns
@@ -126,29 +183,20 @@ inline double add(std::span<Sample> active, const Profile& profile,
     if (!std::isfinite(power_ratio) || power_ratio < 0 || power_ratio > 16)
         throw std::invalid_argument("Matrix cover power ratio must be finite and between 0 and 16");
     if (power_ratio == 0 || active.empty()) return 0;
-    const bool guarded = profile.position_pool == PositionPool::hf_guarded_128;
-    const auto pool_begin = profile.hopping ? std::size_t{6} : profile.position_begin();
-    const auto pool_count = profile.hopping ? std::size_t{340} : profile.position_count();
-    const double center = guarded
-        ? (double(first_bin) + pool_begin + (pool_count - 1) / 2.0) * spacing_hz : 0.0;
-    const double edge = guarded ? (pool_count - 1) * spacing_hz / 2.0 : 1100.0;
-    const auto h = filter(edge, guarded ? 50.0 : 200.0);
+    const auto geometry = band(profile);
+    const auto design_rate = profile.waveform == Waveform::standard ? sample_rate : fast_cover_rate;
+    const auto h = filter(geometry.edge_hz, geometry.transition_hz, design_rate);
     const auto key = key_for(fixture_seed);
     long double sum_power = 0;
-    for (std::size_t begin = 0; begin < active.size(); begin += chunk_samples) {
-        execution::checkpoint();
-        visit_chunk(key, h, center, active.size(), begin, profile.hopping,
-                    [&](std::size_t, std::complex<double> value) { sum_power += std::norm(value); });
-    }
+    visit_cover(key, h, geometry.center_hz, active.size(), profile,
+        [&](std::size_t, std::complex<double> value) { sum_power += std::norm(value); });
     if (!(sum_power > 0)) return 0;
     const double scale = std::sqrt(power_ratio * active.size() / static_cast<double>(sum_power));
-    for (std::size_t begin = 0; begin < active.size(); begin += chunk_samples) {
-        execution::checkpoint();
-        visit_chunk(key, h, center, active.size(), begin, profile.hopping, [&](std::size_t n, std::complex<double> value) {
+    visit_cover(key, h, geometry.center_hz, active.size(), profile,
+        [&](std::size_t n, std::complex<double> value) {
             active[n] += Sample{static_cast<float>(value.real() * scale),
                                 static_cast<float>(value.imag() * scale)};
         });
-    }
     return power_ratio;
 }
 

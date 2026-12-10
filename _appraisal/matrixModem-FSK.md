@@ -136,6 +136,17 @@ Over-the-horizon radar can leave corrupted evidence as well as flagged erasures.
 
 ### Choose spacing and tone rate
 
+**Production selection.** Use the complete Fast spread catalog. The automatic
+planner considers the 6.25/6.25, 31.25/31.25, 62.5/62.5 and 15.625/125 Hz
+rate/spacing pairs. Require tone spacing at least twice the declared Doppler
+width and flat tone duration at least four times the declared differential
+delay. Among eligible pairs, choose the shortest word that meets the modeled
+link margin. Reject declarations for which the available geometry cannot meet
+both spread conditions. The compact 15.625/125 Hz geometry places tones on
+every eighth analysis bin. The 62.5/62.5 Hz geometry with affine search
+requires explicit selection under the current automatic capacity policy.
+[Matrix planner and current limits](../docs/matrix-modem.md#choose-a-waveform-from-the-declared-spread)
+
 **Configure FSK spacing `Δf` and flat-interval tone rate `r`.** In the draft preset family, `j = log₂(6.25 Hz / Δf)` is derived from the chosen spacing. The receiver derives the cell duration `T = 1/Δf` and the whole-cell hold `C = Δf/r`. Choose a rate that gives integer `C ≥ 1`.
 
 | Control | Effect and selection |

@@ -52,6 +52,7 @@ struct Options {
     std::optional<float> energy_cutoff;
     std::optional<float> coherent_cutoff;
     PositionPool position_pool = PositionPool::hf_wide_352;
+    Waveform waveform = Waveform::standard;
     std::uint64_t seed = 1;
     bool configured_start = false;
     bool quiet = false;
@@ -93,6 +94,7 @@ Options parse(int argc, char** argv) {
         if (flag == "--help") {
             std::cout << "matrix_simulation [--compute automatic|cpu|gpu] [--workers N] "
                          "[--channel flat|two-ray|diffuse] [--seed N] [--trials N] [--jobs N] "
+                         "[--waveform 6.25|31.25|62.5|15.625/125] "
                          "[--copies N] [--hold CELLS] [--position-pool wide|guarded] [--spread HZ] [--delay MS] "
                          "[--spread-bins N] "
                          "[--helper-db DB] [--helper-lead SECONDS] [--helper-tail SECONDS] "
@@ -167,6 +169,7 @@ Options parse(int argc, char** argv) {
         else if (flag == "--coherent-cutoff") options.coherent_cutoff = number<float>(value, flag);
         else if (flag == "--cover-ratio") options.cover_ratio = number<double>(value, flag);
         else if (flag == "--cover-fixture-seed") options.cover_fixture_seed = number<std::uint64_t>(value, flag);
+        else if (flag == "--waveform") options.waveform = parse_waveform(value);
         else if (flag == "--spread") options.spread_hz = number<double>(value, flag);
         else if (flag == "--delay") options.delay_ms = number<double>(value, flag);
         else if (flag == "--helper-db") { options.helper_db = number<double>(value, flag); options.helper_tx_option_seen = true; }
@@ -315,8 +318,11 @@ Trial run_trial(const Options& options, unsigned trial, unsigned workers) {
         profile.cells_per_tone = options.hold;
         profile.hopping = options.hopping;
         profile.position_pool = options.position_pool;
+        profile.waveform = options.waveform;
+        profile.validate();
+        const auto iq_rate = profile.iq_rate();
         const double block_en0 = options.cn0_db_hz
-            ? *options.cn0_db_hz + 10.0 * std::log10(double(profile.block_samples()) / sample_rate)
+            ? *options.cn0_db_hz + 10.0 * std::log10(double(profile.block_samples()) / iq_rate)
             : options.en0;
         if (!std::isfinite(block_en0) || block_en0 < -40 || block_en0 > 100)
             throw std::invalid_argument("Converted block E/N0 from --cn0 must be between -40 and 100 dB");
@@ -338,14 +344,17 @@ Trial run_trial(const Options& options, unsigned trial, unsigned workers) {
         search.coherent_compute = options.coherent;
         search.tensor_compute = options.fine_search;
         search.helper_assistance = options.helper_assist;
-        if (options.energy_cutoff) search.energy_cutoff = *options.energy_cutoff;
+        if (options.energy_cutoff) {
+            search.energy_cutoff = *options.energy_cutoff;
+            search.acquisition_energy_cutoff = *options.energy_cutoff;
+        }
         if (options.coherent_cutoff) search.coherent_cutoff = *options.coherent_cutoff;
         search.clock_trial_ppm = options.clock_trial;
         search.drift_trial_hz_per_second = options.drift_trial;
         search.diffuse_covariance_hz = options.covariance_width;
         search.covariance_delay_ms = options.covariance_delay;
         if (options.arrival_window)
-            search.acquisition_window_samples = unsigned(std::ceil(*options.arrival_window * sample_rate));
+            search.acquisition_window_samples = unsigned(std::ceil(*options.arrival_window * iq_rate));
         search.spread = true;
 
         Simulation channel;
@@ -407,7 +416,7 @@ Trial run_trial(const Options& options, unsigned trial, unsigned workers) {
                 .value = variance, .reference_mean_square = 1., .reference_watts = 1.});
             const std::size_t samples = profile.block_samples() + 15 * 64 +
                 profile.tone_samples() + 4 * 64 + 1 +
-                std::size_t(std::ceil(options.quiet_advance * sample_rate));
+                std::size_t(std::ceil(options.quiet_advance * iq_rate));
             constexpr std::size_t chunk_size = 4096;
             for (std::size_t offset = 0; offset < samples; offset += chunk_size) {
                 const auto count = std::min(chunk_size, samples - offset);
@@ -456,6 +465,10 @@ void print_work(std::string_view name, const Work& work) {
 int main(int argc, char** argv) {
     try {
         const auto options = parse(argc, argv);
+        const auto energy_cutoff = options.energy_cutoff.value_or(Search{}.energy_cutoff);
+        const auto acquisition_cutoff = options.configured_start ? energy_cutoff :
+            options.energy_cutoff.value_or(options.waveform == Waveform::standard ? energy_cutoff :
+                std::max(energy_cutoff, compact_acquisition_energy_cutoff));
         const auto host = datapump::execution::host_resources(false);
         const auto total_workers = options.workers ? options.workers : std::max(1u, 2 * host.hardware_threads);
         if (options.jobs > total_workers)
@@ -497,7 +510,7 @@ int main(int argc, char** argv) {
                       << " data_words=" << result.data_count << " completion_count=" << result.completion_count
                       << " coherent_words=" << result.coherent_count << " statistical_words=" << result.statistical_count
                       << " helper_aided_words=" << result.helper_aided_count
-                      << " energy_cutoff=" << options.energy_cutoff.value_or(6.7f)
+                      << " energy_cutoff=" << energy_cutoff << " acquisition_energy_cutoff=" << acquisition_cutoff
                       << " coherent_cutoff=" << options.coherent_cutoff.value_or(20.0f)
                       << " block_en0_db=" << result.block_en0_db
                       << " acquisition_exhausted=" << result.processing.acquisition_exhausted
@@ -581,6 +594,8 @@ int main(int argc, char** argv) {
             std::cout << '\n';
         }
         std::cout << "trials=" << options.trials << " jobs=" << options.jobs
+                  << " waveform=" << waveform_id(options.waveform)
+                  << " iq_rate=" << Profile{.waveform = options.waveform}.iq_rate()
                   << " background_noise=fresh_cryptographic"
                   << " cover_power_ratio=" << options.cover_ratio
                   << " cover_seed=" << (options.cover_fixture_seed ? "fixture" : "fresh")
@@ -602,7 +617,7 @@ int main(int argc, char** argv) {
                   << " coherent_request=" << (options.coherent == StageCompute::cpu ? "cpu" : options.coherent == StageCompute::accelerator ? "vulkan" : "automatic")
                   << " fine_search_request=" << (options.fine_search == StageCompute::cpu ? "cpu" : options.fine_search == StageCompute::accelerator ? "tensor" : "automatic")
                   << " fine_phase=" << options.fine_phase
-                  << " energy_cutoff=" << options.energy_cutoff.value_or(6.7f)
+                  << " energy_cutoff=" << energy_cutoff << " acquisition_energy_cutoff=" << acquisition_cutoff
                   << " coherent_cutoff=" << options.coherent_cutoff.value_or(20.0f)
                   << " workers_per_job=" << per_trial_workers << " samples=" << samples
                   << " complete_wall_seconds=" << whole_elapsed

@@ -76,7 +76,9 @@ TransmitPreview preview_transmission(const Profile& profile, const Crypto& key,
         (std::pow(10.0, options.block_en0_db / 10.0) * cell_samples);
     TransmitPreview result;
     result.rows.resize(row_count);
-    result.first_hz = grid_center_hz + profile.nominal_shift_hz - sample_rate / 2.0;
+    result.first_hz = grid_center_hz + profile.nominal_shift_hz - profile.iq_rate() / 2.0;
+    result.iq_rate = profile.iq_rate();
+    result.bin_spacing_hz = profile.bin_spacing_hz();
     result.noise_reference_db = 10 * std::log10(noise_power);
     const FloatPlan plan(preview_columns, stop);
     std::array<std::complex<float>, preview_columns> spectrum{};
