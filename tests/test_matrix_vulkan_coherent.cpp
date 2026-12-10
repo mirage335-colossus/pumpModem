@@ -6,7 +6,10 @@
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
+#include <span>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
 using namespace datapump::matrix;
@@ -93,6 +96,92 @@ void check_hops(DeviceScorer& scorer, unsigned count, bool tie, bool flat) {
 }
 } // namespace
 
+// Energy sessions rescore each tile on the host while the device runs the
+// next one. Ranges of uneven size, a tie and a failing claim check that every
+// hypothesis still gets the host's exact maximum.
+void check_energy(DeviceScorer& scorer) {
+    // One piece while a cost is unmeasured or a range is small, then the
+    // square root of the overlapping time over a submission, up to the limit.
+    require(overlap_pieces(3000, 0, 4e-7, 5e-5) == 1 && overlap_pieces(3000, 3e-7, 0, 5e-5) == 1 &&
+            overlap_pieces(3000, 3e-7, 4e-7, 0) == 1 && overlap_pieces(100, 3e-7, 4e-7, 5e-5) == 1 &&
+            overlap_pieces(1600, 2.5e-7, 4e-7, 5e-5) == 3 && overlap_pieces(1600, 4e-7, 2.5e-7, 5e-5) == 3 &&
+            overlap_pieces(800, 2.5e-7, 4e-7, 5e-5) == 2 &&
+            overlap_pieces(1'000'000, 2.5e-7, 4e-7, 5e-5) == overlap_piece_limit &&
+            overlap_pieces(3, 1., 1., 1e-6) == 3,
+            "Matrix overlap piece count is wrong");
+    constexpr unsigned tones = 12, schedules = 3;
+    constexpr std::size_t count = 2600;
+    std::uint32_t state = 0x9e3779b9u;
+    const auto next = [&] {
+        state ^= state << 13; state ^= state >> 17; state ^= state << 5;
+        return state;
+    };
+    std::vector<Hypothesis> hypotheses(count);
+    std::uint32_t last_row = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        auto& hypothesis = hypotheses[i];
+        hypothesis.first_row = next() % 9;
+        hypothesis.first_tone = (next() % schedules) * tones;
+        hypothesis.shift = std::int32_t(next() % 7) - 3;
+        hypothesis.row_stride = 1 + next() % 3;
+        last_row = std::max(last_row, hypothesis.first_row + (tones - 1) * hypothesis.row_stride);
+    }
+    std::vector<float> rows((last_row + 1) * std::size_t(projection_bins));
+    for (auto& value : rows) value = float(next() % 4096) / 64.f;
+    std::vector<std::uint32_t> positions(std::size_t(schedules) * tones * words);
+    for (auto& position : positions) position = next() % 512;
+    // Two words of the last schedule read the same bins and tie.
+    for (unsigned tone = 0; tone < tones; ++tone) {
+        const auto base = (std::size_t(schedules - 1) * tones + tone) * words;
+        positions[base + tied_word] = positions[base + target_word];
+    }
+    const ScoreBatch batch{rows, positions, hypotheses, tones};
+    std::vector<Maximum> expected(count);
+    for (std::size_t i = 0; i < count; ++i) expected[i] = score_cpu(batch, hypotheses[i]);
+
+    const auto compare = [&](std::span<const Maximum> output, std::size_t limit, std::string_view what) {
+        for (std::size_t i = 0; i < limit; ++i)
+            require(output[i].score == expected[i].score && output[i].word == expected[i].word &&
+                    std::abs(output[i].mean - expected[i].mean) <= 1e-3f * std::max(1.f, std::abs(expected[i].mean)) &&
+                    std::abs(output[i].deviation - expected[i].deviation) <=
+                        1e-2f * std::max(1.f, expected[i].deviation), what);
+    };
+    DeviceScore receipt;
+    std::string error;
+    std::vector<Maximum> output(count);
+    if (!scorer.score(batch, output, receipt, error)) throw std::runtime_error("Matrix Vulkan energy batch failed: " + error);
+    compare(output, count, "Matrix Vulkan energy batch differs from the host");
+
+    // Uneven ranges, among them single hypotheses and one above any tile.
+    constexpr std::array<std::size_t, 7> sizes{1, 190, 3, 700, 64, 1, 5000};
+    std::ranges::fill(output, Maximum{});
+    std::size_t cursor = 0, claims = 0;
+    require(scorer.score(batch, output, receipt, error, [&](std::size_t capacity) {
+        const HypothesisRange range{cursor, std::min({sizes[claims++ % sizes.size()], capacity, count - cursor})};
+        cursor += range.count;
+        return range;
+    }) && cursor == count, "Matrix Vulkan energy session did not score its claims");
+    compare(output, count, "Matrix Vulkan energy session differs from the host");
+
+    // A claim that fails ends the session. Ranges before the last two are final.
+    std::ranges::fill(output, Maximum{});
+    cursor = 0; claims = 0;
+    std::array<std::size_t, 3> starts{};
+    const bool finished = scorer.score(batch, output, receipt, error, [&](std::size_t capacity) -> HypothesisRange {
+        if (claims == starts.size()) throw std::runtime_error("stand-in claim failure");
+        starts[claims++] = cursor;
+        const HypothesisRange range{cursor, std::min<std::size_t>({150, capacity, count - cursor})};
+        cursor += range.count;
+        return range;
+    });
+    require(!finished && !error.empty(), "Matrix Vulkan energy session hid a failed claim");
+    compare(output, starts[1], "Matrix Vulkan energy session lost a finished range");
+    // The scorer is usable again after the failure.
+    std::ranges::fill(output, Maximum{});
+    require(scorer.score(batch, output, receipt, error) && error.empty(), "Matrix Vulkan energy batch failed after a failure");
+    compare(output, count, "Matrix Vulkan energy batch differs from the host after a failure");
+}
+
 int main(int argc, char** argv) {
     try {
         std::string error;
@@ -114,7 +203,8 @@ int main(int argc, char** argv) {
         check_hops(*scorer, 9, false, false);
         check_hops(*scorer, 8, true, false);
         check_hops(*scorer, 9, false, true);
-        std::cout << "Matrix hop-local Vulkan parity passed on " << scorer->name() << '\n';
+        check_energy(*scorer);
+        std::cout << "Matrix hop-local and energy Vulkan parity passed on " << scorer->name() << '\n';
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

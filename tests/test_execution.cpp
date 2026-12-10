@@ -155,6 +155,9 @@ void suspended_cpp_frames() {
 void host_resource_observations() {
     const auto cpu_only = ex::host_resources(false);
     const auto with_memory = ex::host_resources();
+    check(cpu_only.concurrent_threads>=cpu_only.hardware_threads, "host threads that run at once are fewer than its capacity");
+    const auto throttles=datapump::execution::quota_throttle_count(), later=datapump::execution::quota_throttle_count();
+    check(throttles.has_value()==later.has_value() && (!throttles || *later>=*throttles), "CPU quota throttle count ran backwards");
     check(cpu_only.hardware_threads>0 && cpu_only.hardware_threads==with_memory.hardware_threads,
           "memory discovery changed effective CPU availability");
     check(!cpu_only.available_memory_bytes, "CPU-only discovery unexpectedly queried memory");

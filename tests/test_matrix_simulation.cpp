@@ -1297,6 +1297,86 @@ void automatic_projection_discovery() {
             selection.accelerator == Strategy::cuda_fft,
             "Matrix projection never rechecked a slower split after new solo measurements");
 
+    // Trials of a route that keeps losing are spaced by what a trial costs.
+    {
+        StrategyCosts paced;
+        using Shape = StrategyCosts::Shape;
+        const auto pick = [&](const Shape& current) { return paced.choose_projection(current, true, false, false, false); };
+        const auto visits_before_trial = [&](const Shape& current, double cpu_seconds, unsigned limit) {
+            unsigned visits = 0;
+            while (visits < limit && !pick(current).probe) {
+                paced.record(current, Strategy::cpu, cpu_seconds);
+                ++visits;
+            }
+            return visits;
+        };
+        const Shape steady{1, 64, 512, 0};
+        paced.record(steady, Strategy::cpu, .004);
+        require(pick(steady).strategy == Strategy::vulkan && pick(steady).probe,
+                "Matrix projection skipped the first trial of a device route");
+        paced.record(steady, Strategy::vulkan, .9);
+        // The first measurement may have held the route's setup. The second
+        // comes when the best route has taken as long as the first trial
+        // did, and replaces it.
+        require(visits_before_trial(steady, .004, 1000) == 225,
+                "Matrix projection did not space the second trial of a route by what the first cost");
+        paced.record(steady, Strategy::vulkan, .4);
+        require(paced.measured_seconds(steady, Strategy::vulkan) == .4,
+                "Matrix projection kept a first measurement that held the route's setup");
+        // A hundred times the best route: a trial every 4,950 visits costs 2%.
+        const auto spaced = visits_before_trial(steady, .004, 10000);
+        require(spaced >= 4900 && spaced <= 5000,
+                "Matrix projection did not space trials of a losing route by their cost");
+        // The same route in shapes with other row counts. Its time there is
+        // at least the measured one in proportion where rows are fewer, and
+        // at least the measured one where they are more.
+        const Shape fewer{1, 64, 256, 0}, more{1, 64, 2048, 0}, far_more{1, 64, 1u << 20, 0}, other_kind{2, 64, 256, 0};
+        const Shape regrouped{1, 32, 256, 0};
+        paced.record(fewer, Strategy::cpu, .002);
+        paced.record(more, Strategy::cpu, .016);
+        require(!pick(fewer).probe && paced.choose_projection(fewer, true, false, false, true).strategy == Strategy::cpu,
+                "Matrix projection tried a far slower route at once in a shape with fewer rows");
+        const auto waited = visits_before_trial(more, .016, 5000);
+        require(waited >= 1150 && waited <= 1250 && pick(more).strategy == Strategy::vulkan,
+                "Matrix projection did not space the first trial of a far slower route in a new shape");
+        paced.record(far_more, Strategy::cpu, 8.);
+        require(pick(far_more).probe && pick(far_more).strategy == Strategy::vulkan,
+                "Matrix projection put off a route that may win in a much larger shape");
+        paced.record(other_kind, Strategy::cpu, .002);
+        require(pick(other_kind).probe && pick(other_kind).strategy == Strategy::vulkan,
+                "Matrix projection judged a route by a shape of another kind");
+        // Half as many rows, in starts of half the size.
+        paced.record(regrouped, Strategy::cpu, .002);
+        require(!pick(regrouped).probe,
+                "Matrix projection tried a far slower route at once where the rows group into other starts");
+
+        // A cheap first measurement is repeated at the least interval.
+        StrategyCosts cheap;
+        cheap.record(steady, Strategy::cpu, .004);
+        cheap.record(steady, Strategy::vulkan, .05);
+        unsigned visits = 0;
+        while (visits < 1000 && !cheap.choose_projection(steady, true, false, false, false).probe) {
+            cheap.record(steady, Strategy::cpu, .004);
+            ++visits;
+        }
+        require(visits == 24, "Matrix projection did not repeat a cheap first measurement at the least interval");
+        // One measurement elsewhere may have held setup. It says what a
+        // trial here could cost, and the trial waits for that much time on
+        // the best route: 0.45 s at 2 ms a visit.
+        StrategyCosts once;
+        once.record(steady, Strategy::cpu, .004);
+        once.record(steady, Strategy::vulkan, .9);
+        once.record(fewer, Strategy::cpu, .002);
+        visits = 0;
+        while (visits < 1000 && !once.choose_projection(fewer, true, false, false, false).probe) {
+            once.record(fewer, Strategy::cpu, .002);
+            ++visits;
+        }
+        require(visits >= 220 && visits <= 230 &&
+                once.choose_projection(fewer, true, false, false, false).strategy == Strategy::vulkan,
+                "Matrix projection did not space a first trial by what the route cost once elsewhere");
+    }
+
     StrategyCosts sliding_wins;
     sliding_wins.record(shape, Strategy::cpu, .10);
     sliding_wins.record(shape, Strategy::vulkan, .04);
@@ -1306,31 +1386,6 @@ void automatic_projection_discovery() {
     selection = sliding_wins.choose_projection_split(shape, true, true, true, true);
     require(selection.strategy == Strategy::sliding && !selection.probe,
             "Matrix projection selected a split slower than the sliding solo route");
-}
-
-void scoring_overlap_refresh_under_backlog() {
-    using datapump::matrix::detail::Strategy;
-    using datapump::matrix::detail::StrategyCosts;
-    StrategyCosts costs;
-    const StrategyCosts::Shape shape{128, 64, 64, 2};
-    const auto choose = [&] { return costs.choose_scoring(shape, true, true, true, .02); };
-    require(choose() == Strategy::cpu, "Matrix scoring skipped its sequential baseline");
-    costs.record(shape, Strategy::cpu, .04);
-    require(choose() == Strategy::scoring_device_serial, "Matrix scoring delayed a ready serial Vulkan comparison under backlog");
-    costs.record(shape, Strategy::scoring_device_serial, .025);
-    require(choose() == Strategy::vulkan, "Matrix scoring skipped CPU energy with Vulkan coherent");
-    costs.record(shape, Strategy::vulkan, .03);
-    require(costs.choose_scoring(shape, true, true, true, .12) == Strategy::scoring_device_serial,
-            "Matrix scoring attempted an overlap that cannot currently keep up");
-    require(costs.choose_scoring(shape, true, true, false, .12) == Strategy::scoring_device_energy,
-            "Matrix scoring failed to revisit a deferred overlap when caught up");
-    require(choose() == Strategy::scoring_device_energy, "Matrix scoring skipped Vulkan energy with CPU coherent");
-    costs.record(shape, Strategy::scoring_device_energy, .02);
-    for (unsigned batch = 0; batch < 5; ++batch) {
-        require(choose() == Strategy::scoring_device_energy, "Matrix scoring lost the faster measured overlap");
-        costs.record(shape, Strategy::scoring_device_energy, .02);
-    }
-    require(choose() == Strategy::cpu, "Matrix scoring starved its sequential comparison under backlog");
 }
 
 } // namespace
@@ -1349,7 +1404,6 @@ int main() {
         affine_projection_reuse();
         shared_held_cell_projection();
         automatic_projection_discovery();
-        scoring_overlap_refresh_under_backlog();
         scope_timebase_scales_with_frequency_spacing();
         narrow_tone_scope();
         std::cout << "Matrix simulation validation tests passed\n";

@@ -1,5 +1,7 @@
 #include "coherent.hpp"
 
+#include "lanes.hpp"
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -206,6 +208,228 @@ void reduce_dyadic_group_avx2(const Sample* left, const Sample* right, Sample* o
     }
 }
 #endif
+
+// Selects the reported rung from each rung's word-power statistics. Both the
+// per-hypothesis and the shift-batched scorer supply the same statistics.
+struct RungSelection {
+    RungSelection() = default;
+    explicit RungSelection(float error_norm) : matrix_error_norm(error_norm) {}
+
+    void consider(double raw_maximum, unsigned word, double mean, double deviation,
+                  unsigned groups, unsigned reported_window) {
+        if (matrix_error_norm > 0 && groups != 0) {
+            // Keep this metadata independent of the score winner: a zero-
+            // variance rung still contributes a valid upper support bound.
+            const double raw_max = std::max(0.0, raw_maximum);
+            const double rho = matrix_error_norm;
+            const double root = std::nextafter(std::sqrt(std::nextafter(raw_max,
+                std::numeric_limits<double>::infinity())), std::numeric_limits<double>::infinity());
+            const double amplitude_ceiling = std::nextafter(root + rho,
+                std::numeric_limits<double>::infinity());
+            const double power_ceiling = std::nextafter(amplitude_ceiling * amplitude_ceiling,
+                std::numeric_limits<double>::infinity());
+            const double normalized_support = std::nextafter(
+                (power_ceiling - double(groups)) / std::sqrt(double(groups)),
+                std::numeric_limits<double>::infinity());
+            const double rung_support = std::nextafter(2.25 * normalized_support,
+                std::numeric_limits<double>::infinity());
+            support_upper = std::max(support_upper, rung_support);
+
+            const double perturbation = std::nextafter(
+                2.0 * rho * root + rho * rho,
+                std::numeric_limits<double>::infinity());
+            const double scale = std::max({1.0, raw_max, perturbation, deviation});
+            const double arithmetic_slack = std::nextafter(
+                64.0 * std::numeric_limits<float>::epsilon() * scale,
+                std::numeric_limits<double>::infinity());
+            // A separated maximum and mean also prove nonconstant exact
+            // word power, including when the standard deviation is small.
+            if (deviation > std::nextafter(perturbation + arithmetic_slack,
+                    std::numeric_limits<double>::infinity()) ||
+                raw_max - mean > std::nextafter(2.0 * perturbation + arithmetic_slack,
+                    std::numeric_limits<double>::infinity()))
+                matrix_scored = true;
+        }
+        if (!(deviation > 0)) return;
+        const auto standardized = (raw_maximum - mean) / deviation;
+        // For Gaussian noise the exposure-normalized expectation is one per
+        // window. Guard against a large z score drawn from nearly zero or
+        // sparse contaminated evidence. This guard needs full-search calibration.
+        const auto support = (raw_maximum - groups) / std::sqrt(double(groups));
+        const auto score = std::min(standardized, 2.25 * support);
+        if (score > best_standardized) {
+            best_standardized = score;
+            best = {float(score), word, reported_window};
+        }
+    }
+
+    CoherentMaximum finish() {
+        if (matrix_error_norm > 0) {
+            const auto upper = static_cast<float>(support_upper);
+            best.matrix_support_upper = std::isfinite(upper) && double(upper) < support_upper
+                ? std::nextafter(upper, std::numeric_limits<float>::infinity()) : upper;
+            best.matrix_scored = matrix_scored ? 1u : 0u;
+        }
+        return best;
+    }
+
+    float matrix_error_norm = 0;
+    CoherentMaximum best;
+    bool matrix_scored = false;
+    double support_upper = -std::numeric_limits<double>::infinity();
+    double best_standardized = -std::numeric_limits<double>::infinity();
+};
+
+// Adjacent carrier shifts of one start and address read neighbouring bins of
+// the same rows, so one pass over the keyed positions fills a lane per shift
+// with no gather. Each lane repeats score_coherent's operations in its order:
+// the clipped projection, the quarter-turn correction, the dyadic sums and
+// the exposure-weighted double accumulation.
+struct ShiftPass {
+    const float* row_real;
+    const float* row_imag;
+    std::size_t row_step;
+    std::span<const Tone> tones;
+    unsigned cells;
+    int first_shift;
+    unsigned rung_count;
+    unsigned tile;
+    float* sums_real;
+    float* sums_imag;
+    double* power;
+};
+
+template <unsigned Lanes>
+DATAPUMP_MATRIX_LANE_INLINE void score_coherent_shifts_body(const ShiftPass& pass) {
+    const auto count = unsigned(pass.tones.size());
+    // Sign of each lane for the four quarter turns; odd slots of an odd
+    // cell count add a half turn on odd carrier shifts.
+    float sign_real[8][Lanes], sign_imag[8][Lanes];
+    for (unsigned quarter = 0; quarter < 4; ++quarter)
+        for (unsigned flip = 0; flip < 2; ++flip)
+            for (unsigned lane = 0; lane < Lanes; ++lane) {
+                const bool half_turn = flip && (pass.cells & unsigned(pass.first_shift + int(lane)) & 1u);
+                const float turn = half_turn ? -1.f : 1.f;
+                sign_real[quarter + 4 * flip][lane] = (quarter == 2 || quarter == 3 ? -1.f : 1.f) * turn;
+                sign_imag[quarter + 4 * flip][lane] = (quarter == 1 || quarter == 2 ? -1.f : 1.f) * turn;
+            }
+    const int base = 2 * first_bin + pass.first_shift + int(projection_bins / 2);
+    const std::size_t rung_extent = std::size_t(words) * Lanes;
+    const std::size_t extent = std::size_t(pass.tile) * Lanes;
+    const unsigned pairs = (count + 1) / 2;
+    for (unsigned first_word = 0; first_word < words; first_word += pass.tile) {
+        // The two-tone rung reads the rows directly.
+        for (unsigned group = 0; group < pairs; ++group) {
+            const unsigned slot = 2 * group;
+            const bool paired = slot + 1 < count;
+            const auto right_slot = paired ? slot + 1 : slot;
+            const auto& left = pass.tones[slot];
+            const auto& right = pass.tones[right_slot];
+            // A quarter turn exchanges the components; its signs follow.
+            const unsigned left_turn = left.phase_quarters & 3u;
+            const unsigned right_turn = (right.phase_quarters & 3u) + 4u;
+            const bool left_swap = left_turn & 1u, right_swap = right_turn & 1u;
+            const auto* left_rows_real = (left_swap ? pass.row_imag : pass.row_real) + slot * pass.row_step;
+            const auto* left_rows_imag = (left_swap ? pass.row_real : pass.row_imag) + slot * pass.row_step;
+            const auto* right_rows_real = (right_swap ? pass.row_imag : pass.row_real) + right_slot * pass.row_step;
+            const auto* right_rows_imag = (right_swap ? pass.row_real : pass.row_imag) + right_slot * pass.row_step;
+            const auto* left_positions = left.position.data() + first_word;
+            const auto* right_positions = right.position.data() + first_word;
+            auto* out_real = pass.sums_real + group * extent;
+            auto* out_imag = pass.sums_imag + group * extent;
+            auto* rung_power = pass.power + std::size_t(first_word) * Lanes;
+            for (unsigned word = 0; word < pass.tile; ++word) {
+                float wrapped[4][Lanes];
+                const auto locate = [&](unsigned position, const float* real_rows, const float* imag_rows,
+                                        float* spare_real, float* spare_imag,
+                                        const float*& real, const float*& imag) {
+                    const auto bin = unsigned(base + 2 * int(position)) & (projection_bins - 1);
+                    if (bin + Lanes <= projection_bins) {
+                        real = real_rows + bin;
+                        imag = imag_rows + bin;
+                        return;
+                    }
+                    for (unsigned lane = 0; lane < Lanes; ++lane) {
+                        spare_real[lane] = real_rows[(bin + lane) & (projection_bins - 1)];
+                        spare_imag[lane] = imag_rows[(bin + lane) & (projection_bins - 1)];
+                    }
+                    real = spare_real;
+                    imag = spare_imag;
+                };
+                const float *a_real, *a_imag;
+                locate(left_positions[word], left_rows_real, left_rows_imag, wrapped[0], wrapped[1], a_real, a_imag);
+                auto* target_real = out_real + std::size_t(word) * Lanes;
+                auto* target_imag = out_imag + std::size_t(word) * Lanes;
+                auto* target_power = rung_power + std::size_t(word) * Lanes;
+                if (paired) {
+                    const float *b_real, *b_imag;
+                    locate(right_positions[word], right_rows_real, right_rows_imag, wrapped[2], wrapped[3],
+                           b_real, b_imag);
+                    lanes::fold_pair<Lanes>(a_real, a_imag, b_real, b_imag, sign_real[left_turn],
+                        sign_imag[left_turn], sign_real[right_turn], sign_imag[right_turn],
+                        target_real, target_imag, target_power);
+                } else {
+                    lanes::fold_single<Lanes>(a_real, a_imag, sign_real[left_turn], sign_imag[left_turn],
+                                              target_real, target_imag, target_power);
+                }
+            }
+        }
+        // Longer windows reuse each child sum once, as in score_coherent.
+        for (unsigned rung = 1, window = 4; rung < pass.rung_count; ++rung, window *= 2) {
+            const auto groups = (count + window - 1) / window;
+            auto* rung_power = pass.power + rung * rung_extent + std::size_t(first_word) * Lanes;
+            for (unsigned group = 0; group < groups; ++group) {
+                const auto exposure = std::min(window, count - group * window);
+                const auto* left_real = pass.sums_real + 2 * std::size_t(group) * extent;
+                const auto* left_imag = pass.sums_imag + 2 * std::size_t(group) * extent;
+                lanes::fold_children(pass.sums_real + group * extent, pass.sums_imag + group * extent,
+                                     left_real, left_imag, left_real + extent, left_imag + extent, rung_power,
+                                     extent, 1. / exposure, exposure > window / 2);
+            }
+        }
+    }
+}
+
+template <bool>
+DATAPUMP_MATRIX_LANE_INLINE void score_coherent_shifts_lanes(const ShiftPass& pass, unsigned lanes) {
+    switch (lanes / 8) {
+    case 1: score_coherent_shifts_body<8>(pass); break;
+    case 2: score_coherent_shifts_body<16>(pass); break;
+    case 3: score_coherent_shifts_body<24>(pass); break;
+    default: score_coherent_shifts_body<32>(pass); break;
+    }
+}
+
+template <bool>
+DATAPUMP_MATRIX_LANE_INLINE void rung_statistics_lanes(const double* power, unsigned lanes, double* maximum,
+        std::uint32_t* word_of, double* mean, double* deviation) {
+    switch (lanes / 8) {
+    case 1: lanes::power_moments<8>(power, maximum, word_of, mean, deviation); break;
+    case 2: lanes::power_moments<16>(power, maximum, word_of, mean, deviation); break;
+    case 3: lanes::power_moments<24>(power, maximum, word_of, mean, deviation); break;
+    default: lanes::power_moments<32>(power, maximum, word_of, mean, deviation); break;
+    }
+}
+
+#if defined(DATAPUMP_MATRIX_COHERENT_AVX2)
+__attribute__((target("avx2")))
+void score_coherent_shifts_avx2(const ShiftPass& pass, unsigned lanes) {
+    score_coherent_shifts_lanes<true>(pass, lanes);
+}
+__attribute__((target("avx2")))
+void rung_statistics_avx2(const double* power, unsigned lanes, double* maximum,
+                          std::uint32_t* word_of, double* mean, double* deviation) {
+    rung_statistics_lanes<true>(power, lanes, maximum, word_of, mean, deviation);
+}
+#endif
+
+void score_coherent_shifts_portable(const ShiftPass& pass, unsigned lanes) {
+    score_coherent_shifts_lanes<false>(pass, lanes);
+}
+void rung_statistics_portable(const double* power, unsigned lanes, double* maximum,
+                              std::uint32_t* word_of, double* mean, double* deviation) {
+    rung_statistics_lanes<false>(power, lanes, maximum, word_of, mean, deviation);
+}
 
 } // namespace
 
@@ -443,12 +667,8 @@ CoherentMaximum score_coherent(std::span<const Sample> spectra, const Hypothesis
         }
     }
 
-    CoherentMaximum best;
-    const bool certify_matrix = matrix_error_norm > 0;
-    bool matrix_scored = false;
-    double support_upper = -std::numeric_limits<double>::infinity();
-    double best_standardized = -std::numeric_limits<double>::infinity();
-    for (unsigned rung = 0, window = 2; rung < rung_count; ++rung, window *= 2) {
+    RungSelection selection{matrix_error_norm};
+    for (unsigned rung = 0; rung < rung_count; ++rung) {
         const auto& values = scores[rung].power;
         const auto maximum = std::max_element(values.begin(), values.end());
         double mean = 0;
@@ -457,61 +677,94 @@ CoherentMaximum score_coherent(std::span<const Sample> spectra, const Hypothesis
         double squared_deviation = 0;
         for (const auto score : values) squared_deviation += (score - mean) * (score - mean);
         const auto deviation = std::sqrt(squared_deviation / words);
-        const auto groups = group_counts[rung];
-        if (certify_matrix && groups != 0) {
-            // Keep this metadata independent of the score winner: a zero-
-            // variance rung still contributes a valid upper support bound.
-            const double raw_max = std::max(0.0, *maximum);
-            const double rho = matrix_error_norm;
-            const double root = std::nextafter(std::sqrt(std::nextafter(raw_max,
-                std::numeric_limits<double>::infinity())), std::numeric_limits<double>::infinity());
-            const double amplitude_ceiling = std::nextafter(root + rho,
-                std::numeric_limits<double>::infinity());
-            const double power_ceiling = std::nextafter(amplitude_ceiling * amplitude_ceiling,
-                std::numeric_limits<double>::infinity());
-            const double normalized_support = std::nextafter(
-                (power_ceiling - double(groups)) / std::sqrt(double(groups)),
-                std::numeric_limits<double>::infinity());
-            const double rung_support = std::nextafter(2.25 * normalized_support,
-                std::numeric_limits<double>::infinity());
-            support_upper = std::max(support_upper, rung_support);
+        const auto reported_window = hopping
+            ? window_sizes[rung] : std::min(window_sizes[rung], count);
+        selection.consider(*maximum, unsigned(maximum - values.begin()), mean, deviation,
+                           group_counts[rung], reported_window);
+    }
+    return selection.finish();
+}
 
-            const double perturbation = std::nextafter(
-                2.0 * rho * root + rho * rho,
-                std::numeric_limits<double>::infinity());
-            const double scale = std::max({1.0, raw_max, perturbation, deviation});
-            const double arithmetic_slack = std::nextafter(
-                64.0 * std::numeric_limits<float>::epsilon() * scale,
-                std::numeric_limits<double>::infinity());
-            // A separated maximum and mean also prove nonconstant exact
-            // word power, including when the standard deviation is small.
-            if (deviation > std::nextafter(perturbation + arithmetic_slack,
-                    std::numeric_limits<double>::infinity()) ||
-                raw_max - mean > std::nextafter(2.0 * perturbation + arithmetic_slack,
-                    std::numeric_limits<double>::infinity()))
-                matrix_scored = true;
-        }
-        if (!(deviation > 0)) continue;
-        const auto standardized = (*maximum - mean) / deviation;
-        // For Gaussian noise the exposure-normalized expectation is one per
-        // window. Guard against a large z score drawn from nearly zero or
-        // sparse contaminated evidence. This guard needs full-search calibration.
-        const auto support = (*maximum - groups) / std::sqrt(double(groups));
-        const auto score = std::min(standardized, 2.25 * support);
-        if (score > best_standardized) {
-            best_standardized = score;
-            const auto reported_window = hopping
-                ? window_sizes[rung] : std::min(window_sizes[rung], count);
-            best = {float(score), unsigned(maximum - values.begin()), reported_window};
-        }
+void clip_coherent_row(std::span<const Sample> spectrum, float* real, float* imag) {
+    for (unsigned bin = 0; bin < projection_bins; ++bin) {
+        const auto value = spectrum[bin];
+        const auto power = std::norm(value);
+        const float gain = power > projection_cap ? std::sqrt(projection_cap / power) : 1.f;
+        const auto index = (bin + projection_bins / 2) & (projection_bins - 1);
+        real[index] = value.real() * gain;
+        imag[index] = value.imag() * gain;
     }
-    if (certify_matrix) {
-        const auto upper = static_cast<float>(support_upper);
-        best.matrix_support_upper = std::isfinite(upper) && double(upper) < support_upper
-            ? std::nextafter(upper, std::numeric_limits<float>::infinity()) : upper;
-        best.matrix_scored = matrix_scored ? 1u : 0u;
+}
+
+bool score_coherent_shifts(const ClippedRows& rows, const Hypothesis& first, std::span<const Tone> tones,
+                           std::size_t tone_samples, unsigned tones_per_hop, float matrix_error_norm,
+                           std::span<CoherentMaximum> output) {
+    const auto count = unsigned(tones.size());
+    const auto available_rows = rows.real.size() / projection_bins;
+    if (output.size() < coherent_shift_minimum || output.size() > coherent_shift_limit ||
+        (tones_per_hop != 0 && tones_per_hop != 2) || rows.real.size() != rows.imag.size() ||
+        rows.real.size() % projection_bins)
+        return false;
+    if (tones.size() < 2 || tones.size() > maximum_tones || !first.row_stride ||
+        tone_samples % cell_samples || first.first_row >= available_rows ||
+        count - 1 > (available_rows - 1 - first.first_row) / first.row_stride ||
+        !std::isfinite(matrix_error_norm) || matrix_error_norm < 0)
+        throw std::invalid_argument("Matrix coherent scoring exceeds its bounded geometry.");
+
+    const bool hopping = tones_per_hop != 0;
+    const unsigned rung_count = hopping ? 1u : unsigned(std::bit_width(count - 1));
+    const unsigned pairs = (count + 1) / 2;
+    // Every word keeps one double per rung and lane until its statistics
+    // are final. Bound that state and the pair sums of a word tile to a
+    // worker's share of the cache; a longer run takes several passes.
+    constexpr std::size_t power_budget = 448u * 1024u, sum_budget = 160u * 1024u;
+    const auto lane_capacity = power_budget / (std::size_t(rung_count) * words * sizeof(double));
+    const auto pass_lanes = unsigned(std::clamp<std::size_t>(lane_capacity & ~std::size_t(7), 8, coherent_shift_limit));
+    thread_local std::vector<float> sums;
+    thread_local std::vector<double> power;
+    const auto row_offset = std::size_t(first.first_row) * projection_bins;
+#if defined(DATAPUMP_MATRIX_COHERENT_AVX2)
+    const bool use_avx2 = cpu_has_avx2();
+#endif
+    for (std::size_t done = 0; done < output.size(); done += pass_lanes) {
+        const auto active = std::min<std::size_t>(pass_lanes, output.size() - done);
+        const auto lanes = unsigned((active + 7u) & ~std::size_t(7));
+        unsigned tile = 64;
+        while (tile > 1 && std::size_t(pairs) * tile * lanes * 2 * sizeof(float) > sum_budget) tile /= 2;
+        const auto sum_extent = std::size_t(pairs) * tile * lanes;
+        if (sums.size() < 2 * sum_extent) sums.resize(2 * sum_extent);
+        const auto power_extent = std::size_t(rung_count) * words * lanes;
+        if (power.size() < power_extent) power.resize(power_extent);
+        std::fill(power.begin(), power.begin() + power_extent, 0.);
+        const ShiftPass pass{rows.real.data() + row_offset, rows.imag.data() + row_offset,
+            std::size_t(first.row_stride) * projection_bins, tones, unsigned(tone_samples / cell_samples),
+            first.shift + int(done), rung_count, tile, sums.data(), sums.data() + sum_extent, power.data()};
+#if defined(DATAPUMP_MATRIX_COHERENT_AVX2)
+        if (use_avx2) score_coherent_shifts_avx2(pass, lanes);
+        else
+#endif
+            score_coherent_shifts_portable(pass, lanes);
+
+        std::array<RungSelection, coherent_shift_limit> selections;
+        for (auto& selection : selections) selection.matrix_error_norm = matrix_error_norm;
+        double maximum[coherent_shift_limit], mean[coherent_shift_limit], deviation[coherent_shift_limit];
+        std::uint32_t word_of[coherent_shift_limit];
+        for (unsigned rung = 0, window = 2; rung < rung_count; ++rung, window *= 2) {
+            const auto* values = power.data() + std::size_t(rung) * words * lanes;
+#if defined(DATAPUMP_MATRIX_COHERENT_AVX2)
+            if (use_avx2) rung_statistics_avx2(values, lanes, maximum, word_of, mean, deviation);
+            else
+#endif
+                rung_statistics_portable(values, lanes, maximum, word_of, mean, deviation);
+            const unsigned groups = hopping ? pairs : (count + window - 1) / window;
+            const unsigned reported_window = hopping ? window : std::min(window, count);
+            for (std::size_t lane = 0; lane < active; ++lane)
+                selections[lane].consider(maximum[lane], word_of[lane], mean[lane], deviation[lane],
+                                          groups, reported_window);
+        }
+        for (std::size_t lane = 0; lane < active; ++lane) output[done + lane] = selections[lane].finish();
     }
-    return best;
+    return true;
 }
 
 } // namespace datapump::matrix::detail

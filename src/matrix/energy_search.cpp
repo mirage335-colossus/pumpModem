@@ -1,6 +1,8 @@
 #include "matrix/energy_search.hpp"
 
+#include "matrix/lanes.hpp"
 #include "datapump/execution.hpp"
+#include "datapump/execution_resources.hpp"
 #include "datapump/types.hpp"
 
 #include <algorithm>
@@ -10,11 +12,8 @@
 #include <chrono>
 #include <exception>
 #include <limits>
-#include <map>
 #include <mutex>
-#include <numeric>
 #include <stdexcept>
-#include <tuple>
 #include <utility>
 
 #if (defined(__GNUC__) || defined(__clang__)) && (defined(__x86_64__) || defined(__i386__))
@@ -49,10 +48,6 @@ void validate_batch(const ScoreBatch& batch) {
             batch.tone_count - 1 > (row_count - 1 - hypothesis.first_row) / hypothesis.row_stride)
             throw Error("Matrix hypothesis exceeds its admitted projection or map tile.");
     }
-}
-
-double seconds(Clock::time_point start) {
-    return std::chrono::duration<double>(Clock::now() - start).count();
 }
 
 Maximum summarize_scores(const std::array<float, words>& scores) {
@@ -110,41 +105,162 @@ bool cpu_has_avx2() {
 }
 #endif
 
-void add_work(Work& work, std::size_t units, double elapsed) {
-    ++work.assignments;
-    work.units += units;
-    work.last_seconds = elapsed;
-    work.total_seconds += elapsed;
+// One pass over the keyed maps serves every adjacent carrier shift of one
+// start and address: the shifted bins of a tone and word are neighbours in
+// the same power row. Each word accumulator still receives its tones in
+// ascending order, so every sum equals the per-hypothesis scorer bit for bit.
+// The moments keep that scorer's sequential word order within each lane.
+constexpr unsigned shift_lane_limit = 32;
+constexpr unsigned shift_word_tile = 128;
+
+template <unsigned Lanes>
+DATAPUMP_MATRIX_LANE_INLINE void score_cpu_shifts_body(const ScoreBatch& batch, std::span<const Hypothesis> run,
+                                                       std::span<Maximum> output, float* scores) {
+    const auto count = static_cast<unsigned>(run.size());
+    const auto& first = run.front();
+    const auto* rows = batch.rows.data() + std::size_t(first.first_row) * projection_bins;
+    const auto row_step = std::size_t(first.row_stride) * projection_bins;
+    const auto* maps = batch.positions.data() + std::size_t(first.first_tone) * words;
+    const auto base = unsigned(2 * first_bin + first.shift);
+    std::fill(scores, scores + std::size_t(words) * Lanes, 0.f);
+    for (unsigned first_word = 0; first_word < words; first_word += shift_word_tile) {
+        for (std::size_t tone = 0; tone < batch.tone_count; ++tone) {
+            const auto* row = rows + tone * row_step;
+            const auto* map = maps + tone * words + first_word;
+            auto* tile = scores + std::size_t(first_word) * Lanes;
+            for (unsigned word = 0; word < shift_word_tile; ++word, tile += Lanes) {
+                // The lanes are consecutive bins from the first shift's bin.
+                // Only a window that crosses zero frequency leaves the row.
+                const auto bin = (base + 2 * map[word]) & (projection_bins - 1);
+                if (bin + Lanes <= projection_bins) [[likely]] {
+                    lanes::add<Lanes>(tile, row + bin);
+                } else {
+                    float wrapped[Lanes];
+                    for (unsigned lane = 0; lane < Lanes; ++lane)
+                        wrapped[lane] = row[(bin + lane) & (projection_bins - 1)];
+                    lanes::add<Lanes>(tile, wrapped);
+                }
+            }
+        }
+    }
+
+    float best[Lanes], finite[Lanes];
+    std::uint32_t best_word[Lanes];
+    double mean[Lanes], squared[Lanes];
+    lanes::word_moments<Lanes>(scores, best, best_word, mean, squared, finite);
+    // Padding lanes read neighbouring bins that are not hypotheses.
+    for (unsigned lane = 0; lane < count; ++lane)
+        if (!(finite[lane] == 0.f)) throw Error("Matrix word score overflowed FP32");
+    for (unsigned lane = 0; lane < count; ++lane) {
+        Maximum result{best[lane], best_word[lane]};
+        result.mean = static_cast<float>(mean[lane]);
+        result.deviation = static_cast<float>(std::sqrt(squared[lane] / static_cast<double>(words)));
+        output[lane] = result;
+    }
+}
+
+template <bool>
+DATAPUMP_MATRIX_LANE_INLINE void score_cpu_shifts_lanes(const ScoreBatch& batch, std::span<const Hypothesis> run,
+                                                        std::span<Maximum> output, float* scores) {
+    switch ((run.size() + 7) / 8) {
+    case 1: score_cpu_shifts_body<8>(batch, run, output, scores); break;
+    case 2: score_cpu_shifts_body<16>(batch, run, output, scores); break;
+    case 3: score_cpu_shifts_body<24>(batch, run, output, scores); break;
+    default: score_cpu_shifts_body<32>(batch, run, output, scores); break;
+    }
+}
+
+#if defined(DATAPUMP_MATRIX_HAS_TARGET_AVX2)
+__attribute__((target("avx2")))
+void score_cpu_shifts_avx2(const ScoreBatch& batch, std::span<const Hypothesis> run,
+                           std::span<Maximum> output, float* scores) {
+    score_cpu_shifts_lanes<true>(batch, run, output, scores);
+}
+#endif
+
+void score_cpu_shifts_portable(const ScoreBatch& batch, std::span<const Hypothesis> run,
+                               std::span<Maximum> output, float* scores) {
+    score_cpu_shifts_lanes<false>(batch, run, output, scores);
+}
+
+using Scorers = std::vector<std::shared_ptr<DeviceScorer>>;
+
+// Receivers in one process share the adapters. Each adapter runs one
+// session at a time; a waiting session holds no work.
+class ExclusiveScorer final : public DeviceScorer {
+public:
+    explicit ExclusiveScorer(std::unique_ptr<DeviceScorer> scorer) : scorer_(std::move(scorer)) {}
+    bool score(const ScoreBatch& batch, std::span<Maximum> output, DeviceScore& receipt, std::string& error,
+               const HypothesisClaim& claim = {}) override {
+        std::lock_guard lock(session_);
+        return scorer_->score(batch, output, receipt, error, claim);
+    }
+    bool score_coherent(const CoherentScoreBatch& batch, std::span<CoherentMaximum> output, DeviceScore& receipt,
+                        std::string& error, const HypothesisClaim& claim = {}) override {
+        std::lock_guard lock(session_);
+        return scorer_->score_coherent(batch, output, receipt, error, claim);
+    }
+    std::string name() const override { return scorer_->name(); }
+    std::optional<std::array<std::uint8_t, 16>> uuid() const override { return scorer_->uuid(); }
+    std::optional<execution::PciAddress> pci_address() const override { return scorer_->pci_address(); }
+
+private:
+    std::unique_ptr<DeviceScorer> scorer_;
+    execution::Mutex session_;
+};
+
+// Opens the preferred physical adapters, one scorer each. Every adapter
+// later takes its own share of a scoring round.
+Scorers make_adapter_scorers(std::string& error, unsigned limit) {
+    Scorers scorers;
+    for (const auto& adapter : matrix_vulkan_adapters(error)) {
+        if (scorers.size() >= limit) break;
+        if (auto device = make_device_scorer(error, adapter.index))
+            scorers.push_back(std::make_shared<ExclusiveScorer>(std::move(device)));
+    }
+    if (!scorers.empty()) error.clear();
+    return scorers;
 }
 
 struct SharedDeviceState {
     execution::Mutex mutex;
-    std::shared_ptr<DeviceScorer> device;
+    execution::StopCondition settled;
+#ifdef DATAPUMP_MATRIX_VULKAN
+    std::thread worker;
+#endif
+    Scorers devices;
     std::string error;
+    std::chrono::steady_clock::time_point requested;
     bool started = false;
     bool finished = false;
 };
 
+// Setup of one adapter takes well under a second on the tested devices. For
+// this long per requested adapter, the scoring lanes leave it a processor.
+constexpr std::chrono::seconds initializer_processor_time{2};
+
 SharedDeviceState& shared_device_state(unsigned adapter_limit) {
-    // The asynchronous initializer may outlive a short receiver session.
-    // Keep the device lease and its completion state until process exit.
+    // A later search in this process reuses the devices, so the lease and
+    // its completion state stay until process exit.
     static auto* states = new std::array<SharedDeviceState, 4>;
     return (*states)[adapter_limit - 1];
 }
 
 struct DeviceSnapshot {
-    std::shared_ptr<DeviceScorer> device;
+    Scorers devices;
     std::string error;
     bool started = false;
     bool finished = false;
     bool pending = false;
+    bool recent = false; // Pending, and requested within the time it is given a processor.
 };
 
 DeviceSnapshot device_snapshot(unsigned adapter_limit) {
     auto& state = shared_device_state(adapter_limit);
     std::lock_guard lock(state.mutex);
-    return {state.device, state.error, state.started, state.finished,
-            state.started && !state.finished};
+    const bool pending = state.started && !state.finished;
+    return {state.devices, state.error, state.started, state.finished, pending,
+            pending && std::chrono::steady_clock::now() - state.requested < initializer_processor_time * adapter_limit};
 }
 
 void request_device_initialization(unsigned adapter_limit) {
@@ -152,32 +268,48 @@ void request_device_initialization(unsigned adapter_limit) {
     std::lock_guard lock(state.mutex);
     if (state.started) return;
     state.started = true;
+    state.requested = std::chrono::steady_clock::now();
 #ifdef DATAPUMP_MATRIX_VULKAN
     try {
-        std::thread([&state, adapter_limit] {
+        state.worker = std::thread([&state, adapter_limit] {
             std::string error;
-            std::shared_ptr<DeviceScorer> device;
+            Scorers devices;
             try {
-                auto created = make_adapter_scorer(error, adapter_limit);
-                if (created) device = std::shared_ptr<DeviceScorer>(std::move(created));
+                devices = make_adapter_scorers(error, adapter_limit);
             } catch (const std::exception& exception) {
                 error = exception.what();
             } catch (...) {
                 error = "Unknown failure during Matrix GPU initialization.";
             }
-            std::lock_guard completed_lock(state.mutex);
-            state.device = std::move(device);
-            state.error = std::move(error);
-            state.finished = true;
-        }).detach();
+            {
+                std::lock_guard completed_lock(state.mutex);
+                state.devices = std::move(devices);
+                state.error = std::move(error);
+                state.finished = true;
+            }
+            state.settled.notify_all();
+        });
     } catch (const std::exception& exception) {
         state.error = exception.what();
         state.finished = true;
     }
 #else
     // A CPU-only or cooperative build has no device to initialize.
-    make_adapter_scorer(state.error, adapter_limit);
+    make_adapter_scorers(state.error, adapter_limit);
     state.finished = true;
+#endif
+}
+
+// A process that ends while a driver is still creating its device has
+// crashed and has hung inside that driver's finalizers. A search therefore
+// does not end before a background initialization has finished.
+void await_device_initialization(unsigned adapter_limit) {
+    auto& state = shared_device_state(adapter_limit);
+    std::unique_lock lock(state.mutex);
+    state.settled.wait(lock, [&] { return !state.started || state.finished; });
+#ifdef DATAPUMP_MATRIX_VULKAN
+    // The initializer takes no lock after it reports completion.
+    if (state.worker.joinable()) state.worker.join();
 #endif
 }
 } // namespace
@@ -216,47 +348,146 @@ Maximum score_cpu(const ScoreBatch& batch, const Hypothesis& hypothesis) {
     return summarize_scores(scores);
 }
 
+static std::size_t shift_run_length(std::span<const Hypothesis> hypotheses, std::size_t first, std::size_t limit) {
+    const auto& head = hypotheses[first];
+    std::size_t length = 1;
+    limit = std::min(limit, hypotheses.size() - first);
+    while (length < limit) {
+        const auto& next = hypotheses[first + length];
+        if (next.first_row != head.first_row || next.first_tone != head.first_tone ||
+            next.row_stride != head.row_stride ||
+            std::int64_t(next.shift) != std::int64_t(head.shift) + std::int64_t(length))
+            break;
+        ++length;
+    }
+    return length;
+}
+
+std::vector<ShiftRun> shift_runs(std::span<const Hypothesis> hypotheses, std::size_t limit) {
+    std::vector<ShiftRun> runs;
+    for (std::size_t first = 0; first < hypotheses.size();) {
+        const auto length = shift_run_length(hypotheses, first, std::max<std::size_t>(1, limit));
+        runs.push_back({first, length});
+        first += length;
+    }
+    return runs;
+}
+
+void score_cpu_shifts(const ScoreBatch& batch, std::span<const Hypothesis> run, std::span<Maximum> output) {
+    if (run.size() != output.size()) throw Error("Matrix shift run and output differ in size.");
+    if (run.empty()) return;
+    const auto& first = run.front();
+    const auto row_count = batch.rows.size() / projection_bins;
+    if (batch.tone_count == 0 || batch.rows.size() % projection_bins || !first.row_stride ||
+        first.first_row >= row_count ||
+        batch.tone_count - 1 > (row_count - 1 - first.first_row) / first.row_stride ||
+        first.first_tone > batch.positions.size() / words ||
+        batch.tone_count > batch.positions.size() / words - first.first_tone)
+        throw Error("Matrix scoring hypothesis exceeds its admitted batch.");
+    // Two lanes do not repay the wider accumulators. A shift outside the
+    // projection takes the per-hypothesis route and its bounds report.
+    const bool adjacent = shift_run_length(run, 0, run.size()) == run.size();
+    constexpr std::int64_t radius = projection_bins / 2;
+    if (!adjacent || run.size() < shift_batch_minimum || run.size() > shift_lane_limit ||
+        first.shift < -radius || std::int64_t(first.shift) + std::int64_t(run.size()) - 1 > radius) {
+        for (std::size_t index = 0; index < run.size(); ++index) output[index] = score_cpu(batch, run[index]);
+        return;
+    }
+    thread_local std::vector<float> scratch;
+    const std::size_t lanes = (run.size() + 7u) & ~std::size_t(7);
+    if (scratch.size() < std::size_t(words) * lanes) scratch.resize(std::size_t(words) * lanes);
+#if defined(DATAPUMP_MATRIX_HAS_TARGET_AVX2)
+    if (cpu_has_avx2()) {
+        score_cpu_shifts_avx2(batch, run, output, scratch.data());
+        return;
+    }
+#endif
+    score_cpu_shifts_portable(batch, run, output, scratch.data());
+}
+
 struct EnergySearch::Impl {
     explicit Impl(Compute requested, unsigned count, bool require_coherent, unsigned limit)
         : compute(requested), lanes(count), adapter_limit(limit) {
         if (lanes == 0 || lanes > 4096) throw Error("Matrix worker budget is outside the supported range.");
         if (adapter_limit == 0 || adapter_limit > 4) throw Error("Matrix Vulkan scoring supports one to four adapters.");
         if (requested == Compute::gpu || require_coherent) {
-            auto created = make_adapter_scorer(device_status, adapter_limit);
-            if (!created)
+            devices = make_adapter_scorers(device_status, adapter_limit);
+            if (devices.empty())
                 throw Error("Matrix GPU scoring was required but is unavailable: " + device_status);
-            device = std::shared_ptr<DeviceScorer>(std::move(created));
         }
 #ifndef DATAPUMP_MATRIX_VULKAN
         if (requested == Compute::automatic) request_device_initialization(adapter_limit);
 #endif
         threads.reserve(lanes - 1);
+        parking.reserve(lanes - 1);
     }
 
     ~Impl() {
-        {
-            std::lock_guard lock(mutex);
-            stopping = true;
-            ++generation;
+        for (auto& parked : parking) {
+            {
+                std::lock_guard lock(parked->mutex);
+                parked->stopping = true;
+            }
+            parked->ready.notify_one();
         }
-        ready.notify_all();
         for (auto& thread : threads) thread.request_stop();
         batch_stop_callback.reset();
         threads.clear();
+        if (compute == Compute::automatic) await_device_initialization(adapter_limit);
     }
 
-    void worker(unsigned lane, std::stop_token stop) {
+    // Where one lane waits between batches. A batch wakes its lanes as a
+    // tree: the caller wakes the first few, and each lane wakes its own few
+    // before it takes work. Lanes woken through one shared condition return
+    // through one mutex, one after another, so the start of a batch grew
+    // with the number of lanes. A tree starts them in a time that grows
+    // with its depth.
+    struct alignas(64) Parked {
+        execution::Mutex mutex;
+        execution::Condition ready;
+        std::size_t signal = 0; // The batch this lane was last woken for.
+        bool stopping = false;
+    };
+    static constexpr std::size_t wake_fanout = 4;
+
+    // The caller is position 0 and helper lane i is position i + 1. A lane
+    // is woken at most once in a batch. One that finds every job taken
+    // wakes no other, so a small batch does not start the whole pool.
+    void wake_from(std::size_t position) {
+        for (std::size_t child = wake_fanout * position + 1; child <= wake_fanout * position + wake_fanout; ++child) {
+            const auto lane = child - 1;
+            if (lane >= batch_helpers || next.load(std::memory_order_relaxed) >= count) return;
+            auto& parked = *parking[lane];
+            pending.fetch_add(1, std::memory_order_acq_rel);
+            {
+                std::lock_guard lock(parked.mutex);
+                parked.signal = generation;
+            }
+            parked.ready.notify_one();
+        }
+    }
+
+    // A lane that leaves a batch. The caller waits until every lane it or
+    // another lane woke has left.
+    void leave() {
+        if (pending.fetch_sub(1, std::memory_order_acq_rel) != 1) return;
+        std::lock_guard lock(mutex);
+        finished.notify_one();
+    }
+
+    void worker(unsigned lane) {
+        auto& parked = *parking[lane];
         std::size_t seen = 0;
-        std::unique_lock lock(mutex);
-        while (!stop.stop_requested()) {
-            ready.wait(lock, stop, [&] { return stopping || generation != seen; });
-            if (stop.stop_requested() || stopping) return;
-            seen = generation;
-            if (lane >= batch_helpers) continue;
-            lock.unlock();
+        for (;;) {
+            {
+                std::unique_lock lock(parked.mutex);
+                parked.ready.wait(lock, [&] { return parked.stopping || parked.signal != seen; });
+                if (parked.signal == seen) return;
+                seen = parked.signal;
+            }
+            wake_from(lane + 1);
             run_jobs();
-            lock.lock();
-            if (active_helpers > 0 && --active_helpers == 0) finished.notify_one();
+            leave();
         }
     }
 
@@ -283,15 +514,15 @@ struct EnergySearch::Impl {
         if (job_count == 0) return;
         if (stop.stop_requested()) throw Error("Matrix scoring was cancelled.");
         std::unique_lock lock(mutex);
-        if (active_helpers || action) throw Error("Matrix worker pool does not allow nested batches.");
+        if (pending.load(std::memory_order_acquire) || action)
+            throw Error("Matrix worker pool does not allow nested batches.");
         const auto desired_helpers = std::min<unsigned>(
             static_cast<unsigned>(std::min<std::size_t>(lanes - 1, job_count - 1)),
             helper_limit);
         while (threads.size() < desired_helpers) {
             const auto lane = static_cast<unsigned>(threads.size());
-            threads.emplace_back([this, lane](std::stop_token worker_stop) {
-                worker(lane, worker_stop);
-            });
+            parking.push_back(std::make_unique<Parked>());
+            threads.emplace_back([this, lane] { worker(lane); });
         }
         action = job;
         count = job_count;
@@ -299,17 +530,18 @@ struct EnergySearch::Impl {
         failure = {};
         batch_stop = stop;
         batch_stop_callback = std::make_unique<std::stop_callback<std::function<void()>>>(
-            stop, [this] { ready.notify_all(); finished.notify_all(); });
-        active_helpers = desired_helpers;
+            stop, [this] { finished.notify_all(); });
         batch_helpers = desired_helpers;
         ++generation;
-        ready.notify_all();
+        pending.store(1, std::memory_order_release);
         lock.unlock();
 
+        wake_from(0);
         run_jobs();
 
         lock.lock();
-        finished.wait(lock, [&] { return active_helpers == 0; });
+        if (pending.fetch_sub(1, std::memory_order_acq_rel) != 1)
+            finished.wait(lock, [&] { return pending.load(std::memory_order_acquire) == 0; });
         const auto thrown = failure;
         const bool cancelled = stop.stop_requested();
         action = {};
@@ -321,369 +553,78 @@ struct EnergySearch::Impl {
         if (cancelled) throw Error("Matrix scoring was cancelled.");
     }
 
-    unsigned device_lanes(bool concurrent) const noexcept {
-        return std::min({adapter_limit, device ? device->adapter_count() : 1u,
-                         concurrent && lanes > 1 ? lanes - 1 : lanes});
-    }
-
-    void score(const ScoreBatch& batch, std::span<Maximum> output,
-               Processing& processing, std::stop_token stop, bool under_pressure) {
-        validate_batch(batch);
-        if (output.size() != batch.hypotheses.size())
-            throw Error("Matrix output count must match the public hypothesis batch.");
-        if (stop.stop_requested()) throw Error("Matrix scoring was cancelled.");
-        if (output.empty()) return;
-        if (compute == Compute::automatic && !device) {
-            const auto snapshot = device_snapshot(adapter_limit);
-            if (snapshot.finished) {
-                device = snapshot.device;
-                if (!device) device_status = snapshot.error;
-            } else if (snapshot.started) {
-                device_status = "Matrix GPU initialization is running in the background.";
-            }
-        }
-        const auto key = shape_key(batch, output.size());
-        auto& rates = shape_rates[key];
-        enum class Route { cpu, gpu, mixed };
-        Route selected = Route::gpu;
-        if (compute == Compute::automatic) {
-            if (!device || !device_usable || lanes == 1) {
-                selected = Route::cpu;
-            } else if (rates.cpu_observations == 0) {
-                selected = Route::cpu;
-            } else if (rates.gpu_observations == 0) {
-                selected = Route::gpu;
-            } else if (!under_pressure && rates.calls % 16 == 15) {
-                selected = rates.cpu_seconds_per_hypothesis <= rates.gpu_seconds_per_hypothesis
-                    ? Route::gpu : Route::cpu;
-            } else {
-                const double faster = std::min(rates.cpu_seconds_per_hypothesis,
-                                               rates.gpu_seconds_per_hypothesis);
-                const double occupied_cpu = rates.cpu_seconds_per_hypothesis *
-                    double(lanes) / (lanes - device_lanes(true));
-                const double device_time = rates.gpu_seconds_per_hypothesis;
-                const double share = occupied_cpu / (occupied_cpu + device_time);
-                const bool useful_shards = output.size() * std::min(share, 1. - share) >= 8;
-                const bool plausible = useful_shards && share * device_time < faster;
-                const bool measured_mixed_winner = rates.mixed_observations > 0 &&
-                    rates.mixed_seconds_per_hypothesis < faster * .98;
-                const bool probe_mixed = plausible &&
-                    (rates.mixed_observations == 0 || (!under_pressure && rates.calls - rates.last_mixed >= 32));
-                selected = measured_mixed_winner || probe_mixed ? Route::mixed :
-                    (rates.cpu_seconds_per_hypothesis <= rates.gpu_seconds_per_hypothesis
-                         ? Route::cpu : Route::gpu);
-            }
-        }
-
-        if (compute == Compute::cpu ||
-            (compute == Compute::automatic && selected == Route::cpu)) {
-            const auto start = Clock::now();
-            const auto snapshot = compute == Compute::automatic
-                ? device_snapshot(adapter_limit) : DeviceSnapshot{};
-            const auto helper_limit = compute == Compute::automatic && snapshot.pending && lanes > 1
-                ? lanes - 2 : lanes - 1;
-            parallel(output.size(), stop, [&](std::size_t i) {
-                output[i] = score_cpu(batch, batch.hypotheses[i]);
-            }, helper_limit);
-            const double elapsed = seconds(start);
-            processing.route = compute == Compute::automatic && !device_usable
-                ? "CPU fallback" : "CPU";
-            update_device_identity(processing);
-            if (!device_usable || !device) {
-                processing.device_status = device_status;
-                if (compute == Compute::automatic && !device && snapshot.started == false)
-                    processing.device_status = "GPU setup deferred until recurring CPU work warrants initialization.";
-            }
-            add_work(processing.cpu, output.size(), elapsed);
-            rates.cpu_seconds_per_hypothesis = update_rate(
-                rates.cpu_seconds_per_hypothesis, elapsed / output.size());
-            ++rates.cpu_observations;
-            rates.cpu_total_seconds += elapsed;
-            ++rates.calls;
-            if (compute == Compute::automatic && device_usable && !device &&
-                lanes > 1 && rates.cpu_observations >= 4 &&
-                rates.cpu_total_seconds >= .8) {
-                request_device_initialization(adapter_limit);
-                processing.device_status = "Matrix GPU initialization started after sustained CPU work.";
-            }
-            return;
-        }
-
-        const auto device_start = Clock::now();
-        DeviceScore device_cost;
-        std::string error;
-        if (compute == Compute::gpu || (compute == Compute::automatic && selected == Route::gpu)) {
-            if (!device_usable) throw Error("Matrix GPU scoring is unavailable: " + device_status);
-            if (!score_energy_device(batch, output, processing, stop, device_lanes(false), under_pressure)) {
-                if (compute == Compute::gpu)
-                    throw Error("Matrix GPU scoring failed: " + device_status);
-                const auto fallback_start = Clock::now();
-                parallel(output.size(), stop, [&](std::size_t i) {
-                    output[i] = score_cpu(batch, batch.hypotheses[i]);
-                });
-                const double fallback = seconds(fallback_start);
-                add_work(processing.cpu, output.size(), fallback);
-                processing.route = "CPU fallback";
-                update_device_identity(processing);
-                processing.device_status = device_status;
-                return;
-            }
-            rates.gpu_seconds_per_hypothesis = update_rate(
-                rates.gpu_seconds_per_hypothesis, processing.gpu.last_seconds / output.size());
-            ++rates.gpu_observations;
-            ++rates.calls;
-            processing.route = "GPU";
-            return;
-        }
-
-        const double device_rate = rates.mixed_gpu_seconds_per_hypothesis > 0.
-            ? rates.mixed_gpu_seconds_per_hypothesis : rates.gpu_seconds_per_hypothesis;
-        const double cpu_rate = rates.mixed_cpu_seconds_per_hypothesis > 0.
-            ? rates.mixed_cpu_seconds_per_hypothesis : rates.cpu_seconds_per_hypothesis;
-        std::size_t gpu_count = (device_rate > 0. && cpu_rate > 0.)
-            ? static_cast<std::size_t>(std::llround(output.size() * cpu_rate /
-                                                    (cpu_rate + device_rate)))
-            : (output.size() + 1) / 2;
-        gpu_count = std::clamp<std::size_t>(gpu_count, 1, output.size() - 1);
-        const auto cpu_hypotheses = batch.hypotheses.subspan(gpu_count);
-        const auto gpu_hypotheses = batch.hypotheses.first(gpu_count);
-        const auto coordinators = device_lanes(true);
-        double cpu_elapsed = 0.;
-        std::exception_ptr cpu_failure;
-        execution::Task cpu_thread([&] {
-            const auto cpu_started = Clock::now();
-            try {
-                const ScoreBatch cpu_batch{batch.rows, batch.positions, cpu_hypotheses, batch.tone_count,
-                                           batch.phases, batch.map_bank};
-                parallel(cpu_hypotheses.size(), stop, [&](std::size_t i) {
-                    output[gpu_count + i] = score_cpu(cpu_batch, cpu_batch.hypotheses[i]);
-                }, lanes - 1 - coordinators);
-            } catch (...) { cpu_failure = std::current_exception(); }
-            cpu_elapsed = seconds(cpu_started);
-        });
-        const ScoreBatch gpu_batch{batch.rows, batch.positions, gpu_hypotheses, batch.tone_count,
-                                   batch.phases, batch.map_bank};
-        const bool gpu_success = device->score_assigned(gpu_batch, output.first(gpu_count), device_cost, error,
-                                                       coordinators, under_pressure);
-        const double gpu_elapsed = seconds(device_start);
-        if (cpu_thread.joinable()) cpu_thread.join();
-        const double mixed_elapsed = seconds(device_start);
-        if (cpu_failure) std::rethrow_exception(cpu_failure);
-        if (stop.stop_requested()) throw Error("Matrix scoring was cancelled.");
-
-        if (!gpu_success) {
-            device_usable = false;
-            device_status = error.empty() ? "Matrix GPU assignment failed." : error;
-            if (!cpu_hypotheses.empty())
-                add_work(processing.cpu, cpu_hypotheses.size(), cpu_elapsed);
-            // Default mode completes the same public hypotheses on CPU before
-            // returning. It never commits a partial accelerator result.
-            const auto fallback_start = Clock::now();
-            ScoreBatch full{batch.rows, batch.positions, batch.hypotheses, batch.tone_count,
-                            batch.phases, batch.map_bank};
-            parallel(output.size(), stop, [&](std::size_t i) {
-                output[i] = score_cpu(full, full.hypotheses[i]);
-            });
-            const double fallback = seconds(fallback_start);
-            add_work(processing.cpu, output.size(), fallback);
-            processing.route = "CPU fallback";
-            update_device_identity(processing);
-            processing.device_status = device_status;
-            return;
-        }
-        if (stop.stop_requested()) throw Error("Matrix scoring was cancelled.");
-        update_device(processing, device_cost, gpu_count, gpu_elapsed);
-        if (!cpu_hypotheses.empty()) add_work(processing.cpu, cpu_hypotheses.size(), cpu_elapsed);
-        rates.mixed_gpu_seconds_per_hypothesis = update_rate(
-            rates.mixed_gpu_seconds_per_hypothesis,
-            gpu_elapsed / std::max<std::size_t>(1, gpu_count));
-        if (!cpu_hypotheses.empty())
-            rates.mixed_cpu_seconds_per_hypothesis = update_rate(
-                rates.mixed_cpu_seconds_per_hypothesis, cpu_elapsed / cpu_hypotheses.size());
-        rates.mixed_seconds_per_hypothesis = update_rate(
-            rates.mixed_seconds_per_hypothesis, mixed_elapsed / output.size());
-        ++rates.mixed_observations;
-        rates.last_mixed = ++rates.calls;
-        processing.route = cpu_hypotheses.empty() ? "GPU" : "CPU + GPU";
-    }
-
-    bool coherent_ready() {
-        if (compute == Compute::cpu) return false;
-        if (!device) {
+    // Adopt the adapters once background initialization has finished.
+    const Scorers& scorers() {
+        if (compute != Compute::cpu && devices.empty()) {
             auto snapshot = device_snapshot(adapter_limit);
             if (snapshot.finished) {
-                device = std::move(snapshot.device);
-                if (!device) device_status = std::move(snapshot.error);
+                devices = std::move(snapshot.devices);
+                if (devices.empty()) device_status = std::move(snapshot.error);
+            } else if (snapshot.started) {
+                device_status = "Matrix GPU initialization is running in the background.";
+            } else {
+                device_status = "GPU setup deferred until recurring CPU work warrants initialization.";
             }
         }
-        return bool(device);
+        return devices;
     }
 
-    bool energy_comparison_ready(const ScoreBatch& batch) const {
-        if (!device || !device_usable) return false;
-        const auto found = shape_rates.find(shape_key(batch, batch.hypotheses.size()));
-        return found != shape_rates.end() && found->second.cpu_observations && found->second.gpu_observations;
-    }
-
-    bool score_energy_device(const ScoreBatch& batch, std::span<Maximum> output,
-                             Processing& processing, std::stop_token stop,
-                             unsigned coordinators, bool under_pressure) {
-        if (!device || !device_usable) return false;
-        if (stop.stop_requested()) throw Error("Matrix scoring was cancelled.");
-        const auto start = Clock::now();
-        DeviceScore cost;
-        std::string error;
-        const bool success = device->score_assigned(batch, output, cost, error,
-                                                    coordinators, under_pressure);
-        if (stop.stop_requested()) throw Error("Matrix scoring was cancelled.");
-        if (success) {
-            update_device(processing, cost, output.size(), seconds(start));
-        } else {
-            device_usable = false;
-            device_status = error.empty() ? "Matrix GPU assignment failed." : std::move(error);
-            processing.device_status = device_status;
-        }
-        return success;
-    }
-
-    bool score_coherent(const CoherentScoreBatch& batch, std::span<CoherentMaximum> output,
-                        Processing& processing, std::stop_token stop, std::string& error,
-                        unsigned coordinators, bool under_pressure) {
-        if (stop.stop_requested()) throw Error("Matrix scoring was cancelled.");
-        if (!coherent_ready()) {
-            error = device_status.empty() ? "The Matrix Vulkan device is unavailable." : device_status;
-            return false;
-        }
-        DeviceScore cost;
-        const auto start = Clock::now();
-        const bool success = device->score_coherent_assigned(batch, output, cost, error,
-                                                            coordinators, under_pressure);
-        if (stop.stop_requested()) throw Error("Matrix scoring was cancelled.");
-        if (success) {
-            update_device_identity(processing, &cost);
-            processing.gpu_map_bytes_total += cost.map_bytes;
-            update_adapters(processing, cost, true);
-            add_work(processing.coherent_vulkan, output.size() * words, seconds(start));
-        }
-        return success;
-    }
-
-    struct Rates {
-        double cpu_seconds_per_hypothesis = 0.;
-        double gpu_seconds_per_hypothesis = 0.;
-        double mixed_seconds_per_hypothesis = 0.;
-        double mixed_cpu_seconds_per_hypothesis = 0.;
-        double mixed_gpu_seconds_per_hypothesis = 0.;
-        double cpu_total_seconds = 0.;
-        unsigned cpu_observations = 0, gpu_observations = 0, mixed_observations = 0, calls = 0, last_mixed = 0;
-    };
-
-    using ShapeKey = std::tuple<unsigned, std::uint32_t, std::size_t, std::size_t, std::size_t>;
-
-    static ShapeKey shape_key(const ScoreBatch& batch, std::size_t hypothesis_count) {
-        const auto row_stride = batch.hypotheses.empty() ? 0U : batch.hypotheses.front().row_stride;
-        return std::tuple{batch.tone_count, row_stride, hypothesis_count,
-                          batch.rows.size() / projection_bins,
-                          batch.positions.size() / words};
-    }
-
-    static double update_rate(double previous, double current) {
-        if (!(current > 0.) || !std::isfinite(current)) return previous;
-        return previous == 0. ? current : .75 * previous + .25 * current;
-    }
-
-    void update_device_identity(Processing& processing, const DeviceScore* completed = nullptr) const {
-        if (completed && !completed->assignments.empty()) {
-            const auto& assignments = completed->assignments;
-            const auto current = std::ranges::find(assignments, processing.device_uuid,
-                [](const auto& work) { return std::optional{work.uuid}; });
-            const auto active = current != assignments.end()
-                ? current : std::ranges::max_element(assignments, {}, &DeviceScore::Assignment::hypotheses);
-            processing.device = active->name;
-            processing.device_uuid = active->uuid;
-            processing.device_pci_address = active->pci;
-            return;
-        }
-        if (!processing.adapters.empty()) return;
-        processing.device = device ? device->name() : std::string{};
-        processing.device_uuid = device ? device->uuid() : std::nullopt;
-        processing.device_pci_address = device ? device->pci_address() : std::nullopt;
-    }
-
-    static void update_adapters(Processing& processing, const DeviceScore& cost, bool coherent) {
-        for (const auto& done : cost.assignments) {
-            auto found = std::ranges::find(processing.adapters, done.uuid, &AdapterWork::uuid);
-            if (found == processing.adapters.end()) {
-                processing.adapters.push_back({.uuid = done.uuid, .name = done.name,
-                                                .energy = {}, .coherent = {}, .projection = {}, .tensor = {}});
-                found = processing.adapters.end() - 1;
-            }
-            add_work(coherent ? found->coherent : found->energy,
-                     done.hypotheses * (coherent ? words : 1), done.seconds);
-        }
-    }
-
-    void update_device(Processing& processing, const DeviceScore& cost,
-                       std::size_t count, double elapsed) {
-        update_device_identity(processing, &cost);
-        processing.device_status.clear();
-        processing.row_bytes = cost.row_bytes;
-        processing.map_bytes = cost.map_bytes;
-        processing.gpu_map_bytes_total += cost.map_bytes;
-        processing.result_bytes = cost.result_bytes;
-        processing.upload_seconds = cost.upload_seconds;
-        processing.command_seconds = cost.command_seconds;
-        processing.readback_seconds = cost.readback_seconds;
-        processing.refine_seconds = cost.refine_seconds;
-        add_work(processing.gpu, count, elapsed);
-        update_adapters(processing, cost, false);
+    // Lanes kept idle while devices initialize in the background. The
+    // initializing thread needs a processor. With twice as many lanes as
+    // processors it would get half of one, and setup would take twice as
+    // long while the host alone scores every round. For a bounded time the
+    // lanes that run therefore leave one processor free. After that one lane
+    // stays back as before, so setup that never settles keeps no processor.
+    unsigned held_for_initializer() const {
+        if (compute != Compute::automatic || lanes <= 1) return 0;
+        const auto snapshot = device_snapshot(adapter_limit);
+        if (!snapshot.pending) return 0;
+        if (snapshot.recent && processors > 1 && lanes >= processors) return lanes - (processors - 1);
+        return 1;
     }
 
     Compute compute;
     unsigned lanes, adapter_limit;
-    std::shared_ptr<DeviceScorer> device;
+    // Processors the lanes can keep busy, within affinity and any time quota.
+    // Lanes beyond a quota would spend it and stop the initializer with them.
+    unsigned processors = execution::host_resources(false).hardware_threads;
+    Scorers devices;
     std::string device_status;
-    std::map<ShapeKey, Rates> shape_rates;
-    bool device_usable = true;
     execution::Mutex mutex;
-    execution::StopCondition ready, finished;
+    execution::StopCondition finished;
+    std::vector<std::unique_ptr<Parked>> parking;
     std::vector<execution::Task> threads;
     std::function<void(std::size_t)> action;
     std::unique_ptr<std::stop_callback<std::function<void()>>> batch_stop_callback;
     std::stop_token batch_stop;
     std::atomic<std::size_t> next{0};
-    std::size_t count = 0, active_helpers = 0, batch_helpers = 0, generation = 0;
+    // The caller and the lanes woken for the batch that have not left it.
+    std::atomic<std::size_t> pending{0};
+    std::size_t count = 0, batch_helpers = 0, generation = 0;
     std::exception_ptr failure;
-    bool stopping = false;
 };
 
 EnergySearch::EnergySearch(Compute compute, unsigned workers, bool require_coherent, unsigned adapter_limit)
     : impl_(std::make_unique<Impl>(compute, workers, require_coherent, adapter_limit)) {}
 EnergySearch::~EnergySearch() = default;
-void EnergySearch::score(const ScoreBatch& batch, std::span<Maximum> output,
-                         Processing& processing, std::stop_token stop, bool under_pressure) {
-    impl_->score(batch, output, processing, stop, under_pressure);
-}
 void EnergySearch::parallel(std::size_t count, std::stop_token stop,
                             const std::function<void(std::size_t)>& action) {
-    const bool reserve_initializer = impl_->compute == Compute::automatic &&
-                                     impl_->lanes > 1 && device_snapshot(impl_->adapter_limit).pending;
-    impl_->parallel(count, stop, action, impl_->lanes - 1 - reserve_initializer);
+    impl_->parallel(count, stop, action, impl_->lanes - 1 - impl_->held_for_initializer());
 }
 void EnergySearch::parallel_during(std::size_t count, std::stop_token stop,
                                   const std::function<void(std::size_t)>& cpu,
                                   const std::function<void()>& device, unsigned device_lanes) {
-    const bool reserve_initializer = impl_->compute == Compute::automatic &&
-                                     impl_->lanes > 1 && device_snapshot(impl_->adapter_limit).pending;
-    if (count == 0 || impl_->lanes <= device_lanes + reserve_initializer) {
+    const unsigned held = impl_->held_for_initializer();
+    if (count == 0 || impl_->lanes <= device_lanes + (held ? 1u : 0u)) {
         device();
         parallel(count, stop, cpu);
         return;
     }
+    const unsigned spare = impl_->lanes - 1 - device_lanes;
     std::exception_ptr cpu_failure;
     execution::Task cpu_thread([&] {
         try {
-            impl_->parallel(count, stop, cpu, impl_->lanes - 1 - device_lanes - reserve_initializer);
+            impl_->parallel(count, stop, cpu, spare - std::min(held, spare));
         } catch (...) {
             cpu_failure = std::current_exception();
         }
@@ -693,33 +634,14 @@ void EnergySearch::parallel_during(std::size_t count, std::stop_token stop,
     if (cpu_failure) std::rethrow_exception(cpu_failure);
 }
 void EnergySearch::request_accelerator() {
-    if (impl_->compute == Compute::automatic && impl_->lanes > 1 && !impl_->device)
+    if (impl_->compute == Compute::automatic && impl_->lanes > 1 && impl_->devices.empty())
         request_device_initialization(impl_->adapter_limit);
 }
-bool EnergySearch::coherent_ready() { return impl_->coherent_ready(); }
-bool EnergySearch::energy_comparison_ready(const ScoreBatch& batch) const {
-    return impl_->energy_comparison_ready(batch);
-}
-bool EnergySearch::score_energy_device(const ScoreBatch& batch, std::span<Maximum> output,
-                                      Processing& processing, std::stop_token stop,
-                                      unsigned device_lanes, bool under_pressure) {
-    validate_batch(batch);
-    if (output.size() != batch.hypotheses.size())
-        throw Error("Matrix output count must match the public hypothesis batch.");
-    return impl_->score_energy_device(batch, output, processing, stop, device_lanes, under_pressure);
-}
-unsigned EnergySearch::device_lanes(bool cpu_concurrent) const noexcept {
-    return impl_->device_lanes(cpu_concurrent);
-}
+std::span<const std::shared_ptr<DeviceScorer>> EnergySearch::scorers() { return impl_->scorers(); }
+const std::string& EnergySearch::device_status() const noexcept { return impl_->device_status; }
+void EnergySearch::validate(const ScoreBatch& batch) { validate_batch(batch); }
 unsigned EnergySearch::available_coordinators() const {
-    const bool initializing = impl_->compute == Compute::automatic && impl_->lanes > 1 &&
-                              device_snapshot(impl_->adapter_limit).pending;
-    return impl_->lanes - initializing;
-}
-bool EnergySearch::score_coherent(const CoherentScoreBatch& batch, std::span<CoherentMaximum> output,
-                                  Processing& processing, std::stop_token stop, std::string& error,
-                                  unsigned device_lanes, bool under_pressure) {
-    return impl_->score_coherent(batch, output, processing, stop, error, device_lanes, under_pressure);
+    return impl_->lanes - impl_->held_for_initializer();
 }
 
 } // namespace datapump::matrix::detail

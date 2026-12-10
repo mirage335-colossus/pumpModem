@@ -930,7 +930,10 @@ struct Controller::Impl {
                 <<processing.coherent_vulkan.units<<" units";
         if(!processing.coherent_status.empty())text<<" · "<<processing.coherent_status;
         if(processing.scoring_overlap.assignments)
-            text<<" · "<<processing.scoring_overlap.assignments<<" overlapping energy/coherent batches";
+            text<<" · "<<processing.scoring_overlap.assignments<<" scoring rounds shared by CPU and GPU";
+        if(processing.scoring_audits)
+            text<<" · "<<processing.scoring_audits<<" GPU results checked on the CPU"
+                <<(processing.scoring_audit_failures?" ("+std::to_string(processing.scoring_audit_failures)+" withdrawn)":"");
         text<<"\nFine search: "<<(processing.tensor_route.empty()?"unreported":processing.tensor_route);
         if(processing.coherent_tensor.assignments)
             text<<" · Tensor Core "<<processing.coherent_tensor.assignments<<" assignments / "

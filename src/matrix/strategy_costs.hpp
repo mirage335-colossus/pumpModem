@@ -10,8 +10,7 @@ namespace datapump::matrix::detail {
 
 enum class Strategy {
     cpu, vulkan, tensor, sliding, mixed, cuda_fft, matrix_dft,
-    projection_split_vulkan, projection_split_cuda, projection_cpu_shared, matrix_bounded,
-    scoring_device_energy, scoring_device_serial, count
+    projection_split_vulkan, projection_split_cuda, projection_cpu_shared, matrix_bounded, count
 };
 
 // The first device projection can include loader, context, and plan setup.
@@ -53,9 +52,13 @@ public:
     Selection choose_projection(const Shape& shape, bool vulkan, bool sliding,
                                 bool cuda_fft, bool under_pressure, bool allow_split = false,
                                 bool bounded_matrix = false) {
+        const auto& entry = find(shape);
+        vulkan = vulkan && !deferred(entry, Strategy::vulkan);
+        cuda_fft = cuda_fft && !deferred(entry, Strategy::cuda_fft);
+        bounded_matrix = bounded_matrix && !deferred(entry, Strategy::matrix_bounded);
         std::array<bool, route_count> available{true, vulkan, false, sliding, false, cuda_fft};
         available[static_cast<std::size_t>(Strategy::matrix_bounded)] = bounded_matrix;
-        const auto solo = select(find(shape), available, under_pressure);
+        const auto solo = select(entry, available, under_pressure);
         if (solo.probe || !allow_split) return solo;
         const auto split = choose_projection_split(shape, vulkan, cuda_fft, sliding, under_pressure);
         if (solo.strategy == Strategy::matrix_bounded && !split.probe &&
@@ -98,7 +101,7 @@ public:
             best_solo_route = Strategy::sliding;
         }
         if (mixed.seconds > 0.) {
-            if (!under_pressure && entry.visits - mixed.last_sample >= 24)
+            if (!under_pressure && entry.visits - mixed.last_sample >= repeat_interval(mixed, best_solo))
                 return {Strategy::mixed, true, accelerator, device_share};
             if (mixed.seconds < best_solo)
                 return {Strategy::mixed, false, accelerator, device_share};
@@ -123,28 +126,6 @@ public:
         return select(find(shape), available, under_pressure).strategy;
     }
 
-    Strategy choose_scoring(const Shape& shape, bool device_coherent, bool device_energy,
-                            bool under_pressure, double cpu_coherent_seconds) {
-        auto& entry = find(shape);
-        const auto& serial = entry.routes[static_cast<std::size_t>(Strategy::cpu)];
-        const auto& device_serial = entry.routes[static_cast<std::size_t>(Strategy::scoring_device_serial)];
-        const bool device_qualified = device_coherent && device_energy;
-        if (under_pressure && serial.seconds && device_qualified && !device_serial.seconds)
-            return Strategy::scoring_device_serial;
-        // The CPU coherent portion already costs more than a complete device
-        // assignment even with all workers. Revisit this overlap off backlog.
-        const bool try_cpu_coherent = device_energy && (!under_pressure || !device_serial.seconds ||
-            cpu_coherent_seconds <= 2. * device_serial.seconds);
-        // The sequential route also tunes its energy and coherent placement.
-        // Refresh it even under backlog so early CPU-only measurements cannot
-        // permanently favor overlap after fast GPU scoring becomes ready.
-        if (entry.visits - serial.last_sample >= 8) return Strategy::cpu;
-        std::array<bool, route_count> available{true, device_coherent};
-        available[static_cast<std::size_t>(Strategy::scoring_device_energy)] = try_cpu_coherent;
-        available[static_cast<std::size_t>(Strategy::scoring_device_serial)] = device_qualified;
-        return select(entry, available, under_pressure).strategy;
-    }
-
     double device_share(const Shape& shape, Strategy device) {
         const auto& routes = find(shape).routes;
         const auto cpu = routes[static_cast<std::size_t>(Strategy::cpu)].seconds;
@@ -164,7 +145,11 @@ public:
         if (!(seconds > 0.) || !std::isfinite(seconds)) return;
         auto& entry = find(shape);
         auto& route = entry.routes[static_cast<std::size_t>(strategy)];
-        route.seconds = route.seconds > 0. ? .75 * route.seconds + .25 * seconds : seconds;
+        // A route's first use can include setup that no later use repeats,
+        // so its second measurement replaces a longer first one.
+        route.seconds = route.samples == 0 ? seconds :
+                        route.samples == 1 ? std::min(route.seconds, seconds) : .75 * route.seconds + .25 * seconds;
+        if (route.samples < 2) ++route.samples;
         route.last_sample = ++entry.visits;
     }
 
@@ -178,7 +163,31 @@ private:
     struct Measurement {
         double seconds{};
         std::size_t last_sample{};
+        unsigned samples{}; // Measurements taken, counted up to two.
     };
+    // Visits between repeat measurements of a route that is not the best one.
+    // A repeat costs the difference between the two routes. Spread over the
+    // visits between repeats it stays below 2% of the best route's time, so a
+    // route measured at fifty times the best one is tried again after 2,450
+    // visits and not after 24. The interval never grows without a
+    // measurement behind it, and it is never infinite: costs drift, and a
+    // route that lost can win later. A first measurement may have held the
+    // route's setup. It says what a second trial could cost and not how
+    // the route compares, so the second trial waits until the best route
+    // has taken as long as the first trial did. Trying sooner could cost
+    // many times what the wait can, and waiting longer could lose more
+    // than the trial costs.
+    static constexpr double trial_budget = .02;
+    static constexpr std::size_t least_interval = 24;
+    static std::size_t spaced(double visits) {
+        return visits <= double(least_interval) ? least_interval : visits >= 1e9 ? std::size_t(1e9) : std::size_t(visits);
+    }
+    static std::size_t repeat_interval(const Measurement& route, double best_seconds) {
+        if (!(best_seconds > 0.) || !std::isfinite(best_seconds) || !(route.seconds > best_seconds))
+            return least_interval;
+        return spaced(route.samples < 2 ? std::ceil(route.seconds / best_seconds)
+                                        : std::ceil((route.seconds / best_seconds - 1.) / trial_budget));
+    }
     struct Entry {
         Shape shape{};
         std::array<Measurement, route_count> routes{};
@@ -205,7 +214,8 @@ private:
             if (!under_pressure) {
                 for (std::size_t i = 0; i < available.size(); ++i) {
                     const auto& route = entry.routes[i];
-                    if (i != best && available[i] && entry.visits - route.last_sample >= 24)
+                    if (i != best && available[i] &&
+                        entry.visits - route.last_sample >= repeat_interval(route, best_seconds))
                         return {static_cast<Strategy>(i), true};
                 }
             }
@@ -213,6 +223,44 @@ private:
         return {static_cast<Strategy>(best), false};
     }
 
+    // Whether a device projection route waits for its first trial in this
+    // shape. Every new shape used to try every route at once, so a route a
+    // hundred times slower than the processor cost a hundred assignments
+    // each time the ready rows changed. Shapes of one kind of work, however
+    // their rows group into starts, share a route's costs: one for the
+    // call and one for each row, neither negative. A route's time in
+    // another such shape therefore says what a trial here would cost at
+    // least, in full where this shape has no fewer rows and in proportion
+    // where it has fewer. Where that is above the best route measured
+    // here, the first trial waits. A settled time bounds the route from
+    // below, and the trial is spaced as a repeat trial would be. A single
+    // measurement may have held setup, so it only says what the trial
+    // could cost, and the trial waits until the best route has taken that
+    // long here. It still comes either way, because the other shape may no
+    // longer say anything about this one.
+    bool deferred(const Entry& entry, Strategy strategy) const {
+        const auto index = static_cast<std::size_t>(strategy);
+        if (entry.routes[index].seconds > 0.) return false;
+        double best = std::numeric_limits<double>::infinity();
+        for (const auto& route : entry.routes)
+            if (route.seconds > 0.) best = std::min(best, route.seconds);
+        if (!std::isfinite(best)) return false;
+        double expected = 0.;
+        bool settled = false;
+        std::size_t newest = 0;
+        const auto rows = static_cast<double>(entry.shape[2]);
+        for (const auto& other : entries_) {
+            if (!other.touched || &other == &entry || other.touched <= newest || !other.routes[index].samples ||
+                other.shape[0] != entry.shape[0] || other.shape[3] != entry.shape[3] || !other.shape[2])
+                continue;
+            newest = other.touched;
+            expected = other.routes[index].seconds * std::min(1., rows / static_cast<double>(other.shape[2]));
+            settled = other.routes[index].samples >= 2;
+        }
+        if (!(expected > best)) return false;
+        const double wait = settled ? std::ceil((expected / best - 1.) / trial_budget) : std::ceil(expected / best);
+        return static_cast<double>(entry.visits) < wait;
+    }
     Entry& find(const Shape& shape) {
         ++clock_;
         for (auto& entry : entries_) {

@@ -529,6 +529,10 @@ int main(int argc, char** argv) {
             print_work("projection_bounded_matrix", result.processing.projection_bounded_matrix);
             print_work("projection_clock", result.processing.projection_clock);
             print_work("scoring_overlap", result.processing.scoring_overlap);
+            std::cout << " scoring_audits=" << result.processing.scoring_audits
+                      << " scoring_audit_failures=" << result.processing.scoring_audit_failures
+                      << " scoring_audit_energy_difference=" << result.processing.scoring_audit_energy_difference
+                      << " scoring_audit_coherent_difference=" << result.processing.scoring_audit_coherent_difference;
             std::cout << " coarse_groups_batched=" << result.processing.coarse_groups_batched
                       << " coarse_groups_discarded=" << result.processing.coarse_groups_discarded
                       << " projection_matrix_confirmations=" << result.processing.projection_matrix_confirmations

@@ -36,4 +36,24 @@ CoherentMaximum score_coherent(std::span<const Sample> spectra, const Hypothesis
                                const CoherentGather* gathered = nullptr,
                                float matrix_error_norm = 0);
 
+// Host rows for scoring adjacent carrier shifts together: each aperture's
+// radially clipped complex bins, split into components. Signed FFT bin b is
+// stored at index b + projection_bins / 2, so the shifted bins of one tone
+// position are neighbours. The clip gain is the one score_coherent derives
+// for every gathered bin; here it is applied once per projected row.
+struct ClippedRows {
+    std::span<const float> real, imag;
+};
+void clip_coherent_row(std::span<const Sample> spectrum, float* real, float* imag);
+
+inline constexpr std::size_t coherent_shift_minimum = 3;
+inline constexpr std::size_t coherent_shift_limit = 32;
+// Scores output.size() hypotheses that share first's start row, address and
+// row stride and whose carrier shifts rise by one from first.shift. Results
+// equal score_coherent on each hypothesis with a default phase trial. False
+// means the geometry is outside this route and nothing was written.
+bool score_coherent_shifts(const ClippedRows&, const Hypothesis& first, std::span<const Tone> tones,
+                           std::size_t tone_samples, unsigned tones_per_hop, float matrix_error_norm,
+                           std::span<CoherentMaximum> output);
+
 } // namespace datapump::matrix::detail

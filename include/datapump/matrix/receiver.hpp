@@ -197,7 +197,13 @@ struct Processing {
     std::uint64_t projection_bounded_quiet_tiles = 0;
     Work projection_prefetch, projection_prefetch_gpu;
     Work projection_clock;
-    Work scoring_overlap; // Concurrent energy and coherent batches on different processors.
+    Work scoring_overlap; // Coarse scoring rounds shared by host lanes and devices.
+    // Shift runs a device scored that the host also scored for comparison,
+    // and those whose comparison exceeded the dispatch guard.
+    std::uint64_t scoring_audits = 0, scoring_audit_failures = 0;
+    // Largest keyed-contrast and coherent-score differences those
+    // comparisons found, against guards of 0.05 and 0.25.
+    float scoring_audit_energy_difference = 0, scoring_audit_coherent_difference = 0;
     std::uint64_t coarse_groups_batched = 0, coarse_groups_discarded = 0;
     std::uint64_t projection_clock_reused_cells = 0;
     std::uint64_t projection_shared_cells = 0;

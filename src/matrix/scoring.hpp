@@ -3,8 +3,11 @@
 #include "datapump/execution_resources.hpp"
 #include "datapump/matrix/modem.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <limits>
 #include <optional>
@@ -79,6 +82,17 @@ struct CoherentScoreBatch {
 // Ascending slot order for each FP32 sum; use ascending word to break ties.
 Maximum score_cpu(const ScoreBatch&, const Hypothesis&);
 
+// Consecutive hypotheses of one start and address whose carrier shifts rise
+// by one. Their word sums share every keyed map read.
+struct ShiftRun {
+    std::size_t first = 0, count = 0;
+};
+inline constexpr std::size_t shift_batch_minimum = 3;
+std::vector<ShiftRun> shift_runs(std::span<const Hypothesis>, std::size_t limit = 32);
+// Scores one run with results identical to score_cpu on each hypothesis.
+// Runs that are short, long or not adjacent use that scorer directly.
+void score_cpu_shifts(const ScoreBatch&, std::span<const Hypothesis> run, std::span<Maximum>);
+
 struct DeviceScore {
     struct Assignment {
         std::array<std::uint8_t, 16> uuid{};
@@ -92,24 +106,49 @@ struct DeviceScore {
     std::vector<Assignment> assignments;
 };
 
+// A device session shares its batch with other processors. Before each
+// dispatch tile it asks for its next hypotheses: a contiguous range of the
+// batch no longer than the capacity it offers. An empty range ends the
+// session. Without a claim the session scores the whole batch in order.
+// A session may claim while it still finishes the range before on the host,
+// so that this work overlaps the device's run of the new range. The device
+// result of that range is then already read back and checked. When a session
+// fails, its last two ranges count as unscored.
+struct HypothesisRange {
+    std::size_t first = 0, count = 0;
+};
+
+// Pieces in which a session runs one claimed range, so that the host's work
+// on a piece overlaps the device's run of the next. Only the last piece's
+// host work is left over, and every further piece costs one submission.
+// With host and device seconds per hypothesis and the seconds one
+// submission takes beyond the device's run, the sum of both is least at the
+// square root of the overlapping time over one submission. An unmeasured
+// cost gives one piece. The limit is low because a device also runs small
+// dispatches less efficiently, which the submission time does not show.
+inline constexpr std::size_t overlap_piece_limit = 4;
+inline std::size_t overlap_pieces(std::size_t hypotheses, double host_seconds, double device_seconds,
+                                  double submission_seconds) noexcept {
+    if (!(host_seconds > 0) || !(device_seconds > 0) || !(submission_seconds > 0)) return 1;
+    const double pieces = std::sqrt(double(hypotheses) * std::min(host_seconds, device_seconds) / submission_seconds);
+    if (!(pieces >= 1.5)) return 1;
+    const auto rounded = std::size_t(std::min(pieces, double(overlap_piece_limit)) + .5);
+    return std::min(std::min(overlap_piece_limit, hypotheses), rounded);
+}
+using HypothesisClaim = std::function<HypothesisRange(std::size_t capacity)>;
+
 class DeviceScorer {
 public:
     virtual ~DeviceScorer() = default;
-    virtual bool score(const ScoreBatch&, std::span<Maximum>, DeviceScore&, std::string& error) = 0;
+    // One session on one adapter. Rows and maps are staged once, and every
+    // range obtained from the claim is scored before the next request.
+    virtual bool score(const ScoreBatch&, std::span<Maximum>, DeviceScore&, std::string& error,
+                       const HypothesisClaim& claim = {}) = 0;
     virtual bool score_coherent(const CoherentScoreBatch&, std::span<CoherentMaximum>,
-                                DeviceScore&, std::string& error) {
+                                DeviceScore&, std::string& error, const HypothesisClaim& = {}) {
         error = "Matrix device scorer does not implement coherent batches";
         return false;
     }
-    virtual bool score_assigned(const ScoreBatch& batch, std::span<Maximum> out,
-                                DeviceScore& work, std::string& error, unsigned, bool) {
-        return score(batch, out, work, error);
-    }
-    virtual bool score_coherent_assigned(const CoherentScoreBatch& batch, std::span<CoherentMaximum> out,
-                                         DeviceScore& work, std::string& error, unsigned, bool) {
-        return score_coherent(batch, out, work, error);
-    }
-    virtual unsigned adapter_count() const noexcept { return 1; }
     virtual std::string name() const = 0;
     virtual std::optional<std::array<std::uint8_t, 16>> uuid() const { return {}; }
     virtual std::optional<execution::PciAddress> pci_address() const { return {}; }
@@ -128,7 +167,6 @@ struct MatrixVulkanAdapter {
 // Lists physically compatible Matrix Vulkan devices in preferred order.
 // Stable nonzero UUIDs identify adapters; software Vulkan devices are omitted.
 std::vector<MatrixVulkanAdapter> matrix_vulkan_adapters(std::string& error);
-std::unique_ptr<DeviceScorer> make_adapter_scorer(std::string& error, unsigned limit);
 
 // An absent physical device or unavailable build yields a reason and no scorer.
 std::unique_ptr<DeviceScorer> make_device_scorer(std::string& error,

@@ -3,6 +3,7 @@
 #include "datapump/crypto.hpp"
 #include "datapump/execution_resources.hpp"
 #include "datapump/matrix/helper.hpp"
+#include "matrix/assignment.hpp"
 #include "matrix/coherent.hpp"
 #include "matrix/coherent_tensor.hpp"
 #include "matrix/energy_search.hpp"
@@ -61,6 +62,13 @@ double seconds(Clock::time_point time) {
     return std::chrono::duration<double>(Clock::now() - time).count();
 }
 
+void add_work(Work& work, std::size_t units, double elapsed) {
+    ++work.assignments;
+    work.units += units;
+    work.last_seconds = elapsed;
+    work.total_seconds += elapsed;
+}
+
 void record(Work& work, Clock::time_point start, std::size_t units) {
     work.last_seconds = seconds(start);
     work.total_seconds += work.last_seconds;
@@ -99,6 +107,9 @@ bool sane(Sample sample) {
 struct Tile {
     std::vector<Sample> complex;
     std::vector<float> energy, spread, observed, coherent_gain;
+    // Radially clipped copy of complex with signed bins in ascending order,
+    // for scoring adjacent carrier shifts in one pass.
+    std::vector<float> clipped_real, clipped_imag;
     unsigned stride = 0;
 };
 
@@ -191,6 +202,7 @@ struct Receiver::Impl {
     const unsigned group_starts;
     const unsigned aperture_step;
     const int shift_count;
+    const bool clip_rows;
     const float spread_support_gain;
     const Clock::time_point started = Clock::now();
     const std::optional<double> initial_cpu = execution::process_cpu_seconds();
@@ -213,10 +225,14 @@ struct Receiver::Impl {
     std::vector<std::uint32_t> maps;
     std::vector<std::uint32_t> phase_map;
     std::shared_ptr<const detail::MapBankStamp> map_bank;
-    detail::StrategyCosts coarse_coherent_costs, fine_coherent_costs, scoring_overlap_costs;
+    detail::StrategyCosts fine_coherent_costs;
+    // Measured costs of coarse scoring units on the host lanes and on each
+    // scoring adapter, with the adapters' health.
+    detail::assignment::Ledger scoring_ledger;
     detail::TensorCoherentPool tensor_workspace;
-    bool coherent_device_usable = true, tensor_device_usable = true;
-    double coherent_cpu_time = 0;
+    bool tensor_device_usable = true;
+    // Coarse scoring time spent with no device taking part.
+    double host_scoring_seconds = 0;
     std::vector<Sample> input;
     Tile tile;
     std::vector<std::complex<double>> clock_samples;
@@ -257,6 +273,8 @@ struct Receiver::Impl {
           group_starts(std::min(max_starts, std::max(1u, 1024u / tones))),
           aperture_step(s.fine_phase_search ? 1u : timing_step),
           shift_count(int(std::ceil(s.carrier_radius_hz / bin_hz))),
+          clip_rows(std::size_t(1 + 2 * shift_count) >= detail::coherent_shift_minimum &&
+                    s.coherent_compute != StageCompute::accelerator),
           spread_support_gain([&] {
               const float n = s.spread_bins + 1.f;
               // Match the existing three-bin support reference and account
@@ -268,6 +286,8 @@ struct Receiver::Impl {
           next(left_support), ordinal(s.first_ordinal),
           aligned(s.configured_start), fixed_timing(s.configured_start) {
         stats.workers = workers;
+        scoring_ledger.processors = execution::host_resources(false).concurrent_threads;
+        scoring_ledger.throttles = &execution::quota_throttle_count;
         if (s.diffuse_covariance_hz)
             covariance.emplace(p.tone_samples() / double(sample_rate), s.covariance_delay_ms / 1000.,
                                *s.diffuse_covariance_hz);
@@ -446,55 +466,62 @@ struct Receiver::Impl {
                            assignment.rows, assignment.seconds);
     }
 
-    void coherent_with_prefetch(std::size_t current_jobs, std::stop_token stop,
-                                const std::function<void(std::size_t)>& cpu,
-                                const std::function<void()>& gpu, unsigned device_lanes) {
-        if (current_jobs) {
-            // The CPU already has required work. Increasing the tail of its
-            // assignment here could defer the oldest public result.
-            energy_search.parallel_during(current_jobs, stop, cpu, gpu, device_lanes);
-            return;
-        }
-        const auto coordinates = plan_prefetch(projected_group_start, projected_group_count, tile_affine);
-        if (coordinates.empty()) {
-            energy_search.parallel_during(current_jobs, stop, cpu, gpu, device_lanes);
-            return;
-        }
+    // Future apertures that host lanes project when they would otherwise
+    // wait for a device tile. Rows finished before the round ends are kept.
+    struct HostLookahead {
+        std::vector<std::uint64_t> coordinates;
+        std::vector<Sample> generated;
+        std::vector<std::uint8_t> finished;
+        Clock::time_point queued = Clock::now();
+        std::atomic<std::int64_t> first_start{-1};
+        std::atomic<std::uint64_t> nanoseconds{0};
+    };
 
-        const auto queued = Clock::now();
-        Clock::time_point started, completed;
-        std::once_flag first_job;
-        std::atomic<unsigned> finished{};
-        std::vector<Sample> generated(coordinates.size() * projection_bins);
-        energy_search.parallel_during(coordinates.size(), stop, [&](std::size_t row) {
-            std::call_once(first_job, [&] { started = Clock::now(); });
-            auto raw = std::span<Sample, projection_bins>(generated.data() + row * projection_bins,
-                                                          projection_bins);
-            project_cell_raw(coordinates[row], 0, raw, stop);
-            if (finished.fetch_add(1, std::memory_order_relaxed) + 1 == coordinates.size())
-                completed = Clock::now();
-        }, gpu, device_lanes);
-        for (std::size_t row = 0; row < coordinates.size(); ++row)
-            commit_prefetch(coordinates[row], std::span<const Sample, projection_bins>(
-                generated.data() + row * projection_bins, projection_bins));
-        const auto elapsed = std::chrono::duration<double>(completed - started).count();
-        stats.projection_queue_wait_seconds += std::chrono::duration<double>(started - queued).count();
-        stats.projection_prefetch.last_seconds = elapsed;
-        stats.projection_prefetch.total_seconds += elapsed;
-        stats.projection_prefetch.units += coordinates.size();
-        ++stats.projection_prefetch.assignments;
+    void project_ahead(HostLookahead& ahead, std::uint32_t row, std::stop_token stop) const {
+        const auto started = Clock::now();
+        std::int64_t unset = -1;
+        ahead.first_start.compare_exchange_strong(unset,
+            std::chrono::duration_cast<std::chrono::nanoseconds>(started - ahead.queued).count());
+        project_cell_raw(ahead.coordinates[row], 0, std::span<Sample, projection_bins>(
+            ahead.generated.data() + std::size_t(row) * projection_bins, projection_bins), stop);
+        ahead.finished[row] = 1;
+        ahead.nanoseconds.fetch_add(std::uint64_t(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - started).count()));
+    }
+
+    void commit_ahead(const HostLookahead& ahead) {
+        std::size_t rows = 0;
+        for (std::size_t row = 0; row < ahead.coordinates.size(); ++row) {
+            if (!ahead.finished[row]) continue;
+            commit_prefetch(ahead.coordinates[row], std::span<const Sample, projection_bins>(
+                ahead.generated.data() + row * projection_bins, projection_bins));
+            ++rows;
+        }
+        if (!rows) return;
+        stats.projection_queue_wait_seconds += double(ahead.first_start.load()) * 1e-9;
+        add_work(stats.projection_prefetch, rows, double(ahead.nanoseconds.load()) * 1e-9);
         ++stats.host_projection_assignments;
     }
 
-    bool score_with_device_prefetch(std::size_t jobs, std::stop_token stop,
-                                    const std::function<void(std::size_t)>& cpu,
-                                    double host_score_seconds) {
+    // A device FFT of future apertures, for a round in which the first
+    // scoring device has nothing to score.
+    struct DeviceLookahead {
+        std::vector<std::uint64_t> coordinates;
+        std::vector<Sample> generated;
+        std::vector<detail::ProjectionAssignment> assignments;
+        std::string device, error;
+        Clock::time_point started{}, finished{};
+        bool warm = false, ran = false, complete = false;
+    };
+
+    DeviceLookahead plan_device_lookahead(double host_round_seconds) {
+        DeviceLookahead ahead;
 #ifdef DATAPUMP_MATRIX_VULKAN
         if (search.compute != Compute::automatic || !projection_device_usable || !routing_pressure() ||
-            coherent_cpu_time < .35 || host_score_seconds < .004)
-            return false;
-        const auto coordinates = plan_prefetch(projected_group_start, projected_group_count, tile_affine);
-        if (coordinates.size() < 8) return false;
+            host_scoring_seconds < .35 || host_round_seconds < .004)
+            return ahead;
+        auto coordinates = plan_prefetch(projected_group_start, projected_group_count, tile_affine);
+        if (coordinates.size() < 8) return ahead;
         // Use the measured time this score can hide and the host projection
         // work saved when these apertures are consumed. Cold setup is
         // charged once, and the warm assignment is measured separately.
@@ -502,47 +529,45 @@ struct Receiver::Impl {
             ? stats.projection.total_seconds * coordinates.size() / stats.projection.units : 0.;
         if (accelerator_prefetch_measured && accelerator_prefetch_penalty > expected_host_saved &&
             ++accelerator_prefetch_skips < 32)
-            return false;
+            return ahead;
         accelerator_prefetch_skips = 0;
-
-        const bool warm = projection_device.ready();
-        const auto started = Clock::now();
-        auto device_start = started;
-        bool complete = false;
-        std::string device, error;
-        std::vector<detail::ProjectionAssignment> assignments;
-        std::vector<Sample> generated(coordinates.size() * projection_bins);
-        energy_search.parallel_during(jobs, stop, cpu, [&] {
-            device_start = Clock::now();
-            for (std::size_t row = 0; row < coordinates.size(); ++row)
-                prepare_cell(coordinates[row], 0, std::span<Sample, projection_bins>(
-                    generated.data() + row * projection_bins, projection_bins), {});
-            complete = projection_device.project(generated, device, error, assignments, 1);
-        });
-        if (!complete) {
-            projection_device_usable = projection_device.ready();
-            stats.projection_status = "Lookahead FFT unavailable: " + error;
-            return true; // The required CPU score already completed.
-        }
-        const auto elapsed = seconds(started);
-        if (warm) {
-            accelerator_prefetch_measured = true;
-            accelerator_prefetch_penalty = std::max(0., elapsed - host_score_seconds);
-        }
-        for (std::size_t row = 0; row < coordinates.size(); ++row)
-            commit_prefetch(coordinates[row], std::span<const Sample, projection_bins>(
-                generated.data() + row * projection_bins, projection_bins), false);
-        record(stats.projection_prefetch, device_start, coordinates.size());
-        record(stats.projection_prefetch_gpu, device_start, coordinates.size());
-        record_projection_adapters(assignments);
-        return true;
+        ahead.warm = projection_device.ready();
+        ahead.coordinates = std::move(coordinates);
+        ahead.generated.resize(ahead.coordinates.size() * projection_bins);
 #else
-        (void)jobs;
-        (void)stop;
-        (void)cpu;
-        (void)host_score_seconds;
-        return false;
+        (void)host_round_seconds;
 #endif
+        return ahead;
+    }
+
+    void run_device_lookahead(DeviceLookahead& ahead) {
+        ahead.started = Clock::now();
+        for (std::size_t row = 0; row < ahead.coordinates.size(); ++row)
+            prepare_cell(ahead.coordinates[row], 0, std::span<Sample, projection_bins>(
+                ahead.generated.data() + row * projection_bins, projection_bins), {});
+        ahead.complete = projection_device.project(ahead.generated, ahead.device, ahead.error, ahead.assignments, 1);
+        ahead.finished = Clock::now();
+        ahead.ran = true;
+    }
+
+    void commit_device_lookahead(const DeviceLookahead& ahead, double round_seconds, double host_round_seconds) {
+        if (!ahead.ran) return;
+        if (!ahead.complete) {
+            projection_device_usable = projection_device.ready();
+            stats.projection_status = "Lookahead FFT unavailable: " + ahead.error;
+            return;
+        }
+        if (ahead.warm) {
+            accelerator_prefetch_measured = true;
+            accelerator_prefetch_penalty = std::max(0., round_seconds - host_round_seconds);
+        }
+        for (std::size_t row = 0; row < ahead.coordinates.size(); ++row)
+            commit_prefetch(ahead.coordinates[row], std::span<const Sample, projection_bins>(
+                ahead.generated.data() + row * projection_bins, projection_bins), false);
+        const auto elapsed = std::chrono::duration<double>(ahead.finished - ahead.started).count();
+        add_work(stats.projection_prefetch, ahead.coordinates.size(), elapsed);
+        add_work(stats.projection_prefetch_gpu, ahead.coordinates.size(), elapsed);
+        record_projection_adapters(ahead.assignments);
     }
 
     // A rectangular cell gives unbiased energies at the native (even) bin
@@ -584,6 +609,10 @@ struct Receiver::Impl {
         if (search.spread) retain_rows(tile.spread);
         if (search.keep_detector) retain_rows(tile.observed);
         if (search.fine_phase_search) retain_rows(tile.coherent_gain);
+        if (clip_rows) {
+            retain_rows(tile.clipped_real);
+            retain_rows(tile.clipped_imag);
+        }
         projection_start.reset();
         const auto row_location = [&](std::size_t row) {
             const auto first = start + (start_count <= stride ? row % stride : row) * sample_step;
@@ -655,6 +684,9 @@ struct Receiver::Impl {
                     gains[bin] = coherent_power > power_cap ? std::sqrt(power_cap / coherent_power) : 1.f;
                 }
             }
+            if (clip_rows)
+                detail::clip_coherent_row(complex, tile.clipped_real.data() + row * projection_bins,
+                                          tile.clipped_imag.data() + row * projection_bins);
             for (auto& value : power) value = std::min(value, power_cap);
             if (!search.spread) return;
             auto wide = std::span(tile.spread).subspan(row * projection_bins, projection_bins);
@@ -1131,6 +1163,7 @@ struct Receiver::Impl {
     }
 
     static constexpr float coherent_dispatch_guard = .25f;
+    static constexpr float energy_dispatch_guard = .05f;
 
     bool coherent_cpu_confirmation(const detail::CoherentMaximum& value) const {
         return !std::isfinite(value.score) || value.score >= search.coherent_cutoff - coherent_dispatch_guard;
@@ -1142,48 +1175,16 @@ struct Receiver::Impl {
             (cpu.score <= search.coherent_cutoff || (cpu.word == device.word && cpu.window == device.window));
     }
 
-    template<class ScoreWord, class ScoreAll>
-    void finish_device_coherent(const detail::StrategyCosts::Shape& shape, detail::StrategyCosts::Selection selection,
-                                std::span<detail::CoherentMaximum> results, std::size_t device_count,
-                                const ScoreWord& cpu_result, const ScoreAll& cpu_all,
-                                Clock::time_point started, std::stop_token stop, bool overlap) {
-        const bool compare = selection.probe && selection.strategy == detail::Strategy::vulkan;
-        double device_seconds = seconds(started);
-        if (compare) {
-            const std::vector<detail::CoherentMaximum> device_results(results.begin(), results.end());
-            const auto verification_started = Clock::now();
-            cpu_all();
-            coarse_coherent_costs.record(shape, detail::Strategy::cpu, seconds(verification_started));
-            for (std::size_t i = 0; i < results.size(); ++i) {
-                if (!coherent_comparison_matches(results[i], device_results[i])) {
-                    coherent_device_usable = false;
-                    stats.coherent_status = "Vulkan coherent comparison exceeded its dispatch guard";
-                    record(stats.coherent, started, results.size() * words);
-                    return;
-                }
-            }
-        } else {
-            // Near admission, use the original host arithmetic. Quiet tiles
-            // with no such candidates do not need to wake the worker pool.
-            std::vector<std::size_t> confirmation;
-            for (std::size_t i = 0; i < device_count; ++i)
-                if (coherent_cpu_confirmation(results[i])) confirmation.push_back(i);
-            if (!confirmation.empty()) {
-                ++stats.host_coherent_assignments;
-                energy_search.parallel(confirmation.size(), stop, [&](std::size_t index) {
-                    const auto i = confirmation[index];
-                    results[i] = cpu_result(i);
-                });
-                device_seconds = seconds(started);
-            }
-        }
-        if (selection.strategy == detail::Strategy::mixed)
-            stats.coherent_route = "CPU direct + Vulkan FP32";
-        else
-            stats.coherent_route = compare ? "CPU direct + Vulkan comparison" : "Vulkan FP32 direct";
-        stats.coherent_status.clear();
-        if (!overlap) coarse_coherent_costs.record(shape, selection.strategy, device_seconds);
-        record(stats.coherent, started, results.size() * words);
+    // A device returns its own word moments, and the host resolves the
+    // winning word and its sum. Judge the keyed contrast that decides.
+    static float energy_comparison_difference(const detail::Maximum& cpu, const detail::Maximum& device) {
+        const auto contrast = [](const detail::Maximum& value) {
+            return value.deviation > 0 ? (value.score - value.mean) / value.deviation : 0.f;
+        };
+        if (cpu.word != device.word || cpu.score != device.score)
+            return std::numeric_limits<float>::infinity();
+        const float difference = std::abs(contrast(cpu) - contrast(device));
+        return std::isfinite(difference) ? difference : std::numeric_limits<float>::infinity();
     }
 
     detail::CoherentMaximum score_host_coherent(const Hypothesis& hypothesis, unsigned tones_per_hop) const {
@@ -1192,74 +1193,286 @@ struct Receiver::Impl {
             {}, {}, nullptr, bounded_matrix_ready ? bounded_matrix_norm : 0.f);
     }
 
-    void score_coarse_coherent(std::span<const Hypothesis> hypotheses,
-                               std::span<detail::CoherentMaximum> results,
-                               unsigned tones_per_hop, std::stop_token stop,
-                               std::size_t independent_jobs = 0,
-                               const std::function<void(std::size_t)>& independent_score = {},
-                               bool prefer_device = false) {
+    // Scores one run of adjacent carrier shifts with the host arithmetic.
+    void score_host_coherent_run(std::span<const Hypothesis> run, std::span<detail::CoherentMaximum> results,
+                                 unsigned tones_per_hop) const {
+        const auto& first = run.front();
+        if (clip_rows && detail::score_coherent_shifts({tile.clipped_real, tile.clipped_imag}, first,
+                schedules[first.first_tone / tones].tones, profile.tone_samples(), tones_per_hop,
+                bounded_matrix_ready ? bounded_matrix_norm : 0.f, results))
+            return;
+        for (std::size_t index = 0; index < run.size(); ++index)
+            results[index] = score_host_coherent(run[index], tones_per_hop);
+    }
+
+    // Scores the coarse energy and coherent searches of one tile as a single
+    // round. The host lanes and every ready scoring adapter draw from the
+    // same queues of shift runs, so the split follows their actual speeds on
+    // this tile and no stage waits for another to finish.
+    void score_coarse(std::span<const Hypothesis> hypotheses, const detail::ScoreBatch& narrow,
+                      const detail::ScoreBatch& wide, std::span<detail::Maximum> narrow_results,
+                      std::span<detail::Maximum> wide_results, std::span<detail::CoherentMaximum> coherent,
+                      unsigned tones_per_hop, std::stop_token stop) {
+        namespace assign = detail::assignment;
         const auto started = Clock::now();
-        const auto cpu_result = [&](std::size_t index) {
-            return score_host_coherent(hypotheses[index], tones_per_hop);
+        const auto runs = detail::shift_runs(hypotheses, detail::coherent_shift_limit);
+        std::size_t longest = 1;
+        for (const auto& run : runs) longest = std::max(longest, run.count);
+        const auto units = std::uint32_t(runs.size());
+        const auto range_hypotheses = [&](assign::Units range) {
+            const auto& last = runs[range.first + range.count - 1];
+            return last.first + last.count - runs[range.first].first;
         };
-        const auto cpu_all = [&] {
-            energy_search.parallel(hypotheses.size(), stop,
-                                   [&](std::size_t index) { results[index] = cpu_result(index); });
-            ++stats.host_coherent_assignments;
-        };
-        const bool forced = search.coherent_compute == StageCompute::accelerator;
-        const bool eligible = tones <= detail::coherent_device_tone_limit &&
+
+        detail::EnergySearch::validate(narrow);
+        if (search.spread) detail::EnergySearch::validate(wide);
+        const bool energy_forced = search.compute == Compute::gpu;
+        const bool coherent_forced = search.coherent_compute == StageCompute::accelerator;
+        const bool coherent_eligible = tones <= detail::coherent_device_tone_limit &&
             (!tones_per_hop || tones_per_hop == 2);
-        if (forced && !eligible)
+        if (coherent_forced && !coherent_eligible)
             throw Error("Matrix Vulkan coherent scoring needs a supported schedule within its tone limit.");
-        const bool automatic = search.compute != Compute::cpu && search.coherent_compute == StageCompute::automatic;
-        const detail::StrategyCosts::Shape shape{hypotheses.size(), tones, profile.cells_per_tone, tile.stride};
-        if (eligible && automatic && coherent_device_usable && coherent_cpu_time >= .15)
-            energy_search.request_accelerator();
-        const bool ready = automatic && eligible && coherent_device_usable && energy_search.coherent_ready();
-        const auto route = forced || independent_jobs || prefer_device ?
-            detail::StrategyCosts::Selection{detail::Strategy::vulkan, false} :
-            coarse_coherent_costs.choose(shape, ready, false, routing_pressure(), false,
-                                         workers > 1 && hypotheses.size() >= 32);
-        stats.coherent_route = "CPU direct";
-        if (route.strategy == detail::Strategy::vulkan || route.strategy == detail::Strategy::mixed) {
-            const auto device_count = route.strategy == detail::Strategy::mixed
-                ? std::clamp<std::size_t>(std::llround(hypotheses.size() *
-                    coarse_coherent_costs.device_share(shape, detail::Strategy::vulkan)), 1, hypotheses.size() - 1)
-                : hypotheses.size();
-            bool success = false;
-            std::string error;
-            const auto cpu_count = hypotheses.size() - device_count;
-            const auto gpu_lanes = energy_search.device_lanes(true);
-            coherent_with_prefetch(cpu_count + independent_jobs, stop, [&](std::size_t i) {
-                if (i < cpu_count) results[device_count + i] = cpu_result(device_count + i);
-                else independent_score(i - cpu_count);
-            }, [&] {
-                success = energy_search.score_coherent({tile.complex, maps, phase_map,
-                    hypotheses.first(device_count), tones, profile.cells_per_tone, map_bank,
-                    bounded_matrix_ready ? bounded_matrix_norm : 0.f, tones_per_hop},
-                    results.first(device_count), stats, stop, error, gpu_lanes, routing_pressure());
-            }, gpu_lanes);
-            if (device_count < hypotheses.size()) ++stats.host_coherent_assignments;
-            if (success) {
-                finish_device_coherent(shape, route, results, device_count, cpu_result, cpu_all, started, stop,
-                                       independent_jobs != 0);
-                return;
-            }
-            if (forced) throw Error("Matrix Vulkan coherent scoring failed: " + error);
-            coherent_device_usable = false;
-            stats.coherent_status = error;
+        // A lone lane cannot overlap a device with host scoring.
+        const bool energy_shared = search.compute == Compute::automatic && workers > 1;
+        const bool coherent_shared = search.compute != Compute::cpu && coherent_eligible && workers > 1 &&
+            search.coherent_compute == StageCompute::automatic;
+        if ((energy_shared || coherent_shared) && host_scoring_seconds >= .15) energy_search.request_accelerator();
+        const auto scorers = energy_search.scorers();
+        const auto devices = unsigned(std::min<std::size_t>(scorers.size(), assign::device_limit));
+        const auto every = devices ? (1u << devices) - 1u : 0u;
+        const auto pull = [&runs, longest](const assign::Claim& claim) {
+            return detail::HypothesisClaim([&runs, longest, &claim](std::size_t capacity) -> detail::HypothesisRange {
+                const auto taken = claim(std::uint32_t(std::clamp<std::size_t>(
+                    capacity / longest, 1, std::numeric_limits<std::uint32_t>::max())));
+                if (!taken.count) return {};
+                const auto& last = runs[taken.first + taken.count - 1];
+                return {runs[taken.first].first, last.first + last.count - runs[taken.first].first};
+            });
+        };
+
+        constexpr std::uint32_t audit_slots = 8;
+        // Largest differences the audits of this round found. The round
+        // compares them on this thread after its lanes have finished.
+        float energy_difference = 0.f, coherent_difference = 0.f;
+        std::array<assign::Job, 3> jobs;
+        std::array<std::array<detail::DeviceScore, assign::device_limit>, 3> receipts{};
+        std::vector<detail::Maximum> energy_reference(2 * audit_slots * longest);
+        std::vector<detail::CoherentMaximum> coherent_reference(audit_slots * longest);
+        unsigned job_count = 0;
+        const auto add_energy = [&](const detail::ScoreBatch& batch, std::span<detail::Maximum> results) {
+            const auto index = job_count++;
+            auto& job = jobs[index];
+            job.kind = assign::Kind::energy;
+            job.units = units;
+            job.host = !energy_forced;
+            job.devices = energy_forced || energy_shared ? every : 0u;
+            job.score = [&runs, batch, results](std::uint32_t unit) {
+                const auto run = runs[unit];
+                detail::score_cpu_shifts(batch, batch.hypotheses.subspan(run.first, run.count),
+                                         results.subspan(run.first, run.count));
+            };
+            job.session = [&, batch, results, index](unsigned device, const assign::Claim& claim, std::string& error) {
+                return scorers[device]->score(batch, results, receipts[index][device], error, pull(claim));
+            };
+            const auto reference = std::span(energy_reference).subspan(index * audit_slots * longest,
+                                                                       audit_slots * longest);
+            job.audit_slots = audit_slots;
+            job.reference = [&runs, batch, reference, longest](std::uint32_t unit, std::uint32_t slot) {
+                const auto run = runs[unit];
+                detail::score_cpu_shifts(batch, batch.hypotheses.subspan(run.first, run.count),
+                                         reference.subspan(slot * longest, run.count));
+            };
+            job.agrees = [&runs, &energy_difference, results, reference, longest](std::uint32_t unit,
+                                                                                  std::uint32_t slot) {
+                const auto run = runs[unit];
+                float worst = 0.f;
+                for (std::size_t index = 0; index < run.count; ++index)
+                    worst = std::max(worst, energy_comparison_difference(reference[slot * longest + index],
+                                                                         results[run.first + index]));
+                energy_difference = std::max(energy_difference, worst);
+                return worst <= energy_dispatch_guard;
+            };
+        };
+        add_energy(narrow, narrow_results);
+        if (search.spread) add_energy(wide, wide_results);
+        const auto coherent_index = job_count++;
+        const detail::CoherentScoreBatch coherent_batch{tile.complex, maps, phase_map, hypotheses, tones,
+            profile.cells_per_tone, map_bank, bounded_matrix_ready ? bounded_matrix_norm : 0.f, tones_per_hop};
+        {
+            auto& job = jobs[coherent_index];
+            job.kind = assign::Kind::coherent;
+            job.units = units;
+            job.host = !coherent_forced;
+            job.devices = coherent_forced || coherent_shared ? every : 0u;
+            job.score = [&](std::uint32_t unit) {
+                const auto run = runs[unit];
+                score_host_coherent_run(hypotheses.subspan(run.first, run.count),
+                                        coherent.subspan(run.first, run.count), tones_per_hop);
+            };
+            job.session = [&](unsigned device, const assign::Claim& claim, std::string& error) {
+                return scorers[device]->score_coherent(coherent_batch, coherent, receipts[coherent_index][device],
+                                                       error, pull(claim));
+            };
+            job.audit_slots = audit_slots;
+            job.reference = [&](std::uint32_t unit, std::uint32_t slot) {
+                const auto run = runs[unit];
+                score_host_coherent_run(hypotheses.subspan(run.first, run.count),
+                    std::span(coherent_reference).subspan(slot * longest, run.count), tones_per_hop);
+            };
+            job.agrees = [&](std::uint32_t unit, std::uint32_t slot) {
+                const auto run = runs[unit];
+                bool matches = true;
+                for (std::size_t index = 0; index < run.count; ++index) {
+                    const auto& host = coherent_reference[slot * longest + index];
+                    const auto& device = coherent[run.first + index];
+                    const float difference = std::abs(host.score - device.score);
+                    coherent_difference = std::max(coherent_difference,
+                        std::isfinite(difference) ? difference : std::numeric_limits<float>::infinity());
+                    matches = matches && coherent_comparison_matches(host, device);
+                }
+                return matches;
+            };
         }
-        const auto cpu_started = Clock::now();
-        const bool overlapped = score_with_device_prefetch(hypotheses.size(), stop, [&](std::size_t i) {
-            results[i] = cpu_result(i);
-        }, coarse_coherent_costs.measured_seconds(shape, detail::Strategy::cpu));
-        if (overlapped) ++stats.host_coherent_assignments;
-        else cpu_all();
-        const auto cpu_seconds = seconds(cpu_started);
-        coherent_cpu_time += cpu_seconds;
-        if (!overlapped) coarse_coherent_costs.record(shape, detail::Strategy::cpu, cpu_seconds);
-        record(stats.coherent, started, hypotheses.size() * words);
+
+        auto& knowledge = scoring_ledger.find({tones, profile.cells_per_tone, tones_per_hop, tile.stride,
+            std::uint32_t(longest), bounded_matrix_ready ? 1u : 0u});
+        const auto lanes = workers > 1 ? energy_search.available_coordinators() : 1u;
+        assign::Round round(scoring_ledger, knowledge, std::span<const assign::Job>(jobs.data(), job_count),
+                            lanes, devices, stop);
+        // Lanes left waiting for a device tile project apertures the next
+        // group will need. A device with nothing to score transforms them.
+        HostLookahead host_ahead;
+        const double host_round_seconds = knowledge.round_seconds;
+        auto device_ahead = plan_device_lookahead(host_round_seconds);
+        if (!device_ahead.coordinates.empty()) {
+            round.idle_device([&] { run_device_lookahead(device_ahead); });
+        } else if (devices && round.lanes() > 1) {
+            host_ahead.coordinates = plan_prefetch(projected_group_start, projected_group_count, tile_affine);
+            host_ahead.generated.resize(host_ahead.coordinates.size() * projection_bins);
+            host_ahead.finished.assign(host_ahead.coordinates.size(), 0);
+            round.background(std::uint32_t(host_ahead.coordinates.size()),
+                             [&](std::uint32_t row) { project_ahead(host_ahead, row, stop); });
+        }
+        energy_search.parallel(round.lanes(), stop, [&](std::size_t lane) { round.lane(lane); });
+        const auto report = round.finish();
+        commit_ahead(host_ahead);
+        commit_device_lookahead(device_ahead, report.seconds, host_round_seconds);
+        stats.scoring_audits += report.audited;
+        stats.scoring_audit_failures += report.disagreed;
+        stats.scoring_audit_energy_difference = std::max(stats.scoring_audit_energy_difference, energy_difference);
+        stats.scoring_audit_coherent_difference =
+            std::max(stats.scoring_audit_coherent_difference, coherent_difference);
+
+        for (unsigned index = 0; index < job_count; ++index) {
+            if (!report.jobs[index].failed) continue;
+            throw Error((index == coherent_index ? "Matrix Vulkan coherent scoring failed: "
+                                                 : "Matrix GPU scoring failed: ") + report.jobs[index].error);
+        }
+        // Results withdrawn by an audit are scored again with the host arithmetic.
+        if (!report.repair.empty())
+            energy_search.parallel(report.repair.size(), stop, [&](std::size_t index) {
+                jobs[report.repair[index].first].score(report.repair[index].second);
+            });
+        const auto& ledger_health = scoring_ledger.health;
+        const auto withdrawn = [&](unsigned device, assign::Kind kind) {
+            return !ledger_health[device][std::size_t(kind)].usable;
+        };
+        // Near admission, use the original host arithmetic. Quiet tiles with
+        // no such candidates do not need to wake the worker pool.
+        std::vector<std::size_t> confirmation;
+        for (unsigned device = 0; device < devices; ++device) {
+            if (withdrawn(device, assign::Kind::coherent)) continue;
+            for (const auto range : report.jobs[coherent_index].device[device].ranges) {
+                const auto first = runs[range.first].first;
+                for (auto index = first; index < first + range_hypotheses(range); ++index)
+                    if (coherent_cpu_confirmation(coherent[index])) confirmation.push_back(index);
+            }
+        }
+        if (!confirmation.empty())
+            energy_search.parallel(confirmation.size(), stop, [&](std::size_t index) {
+                const auto hypothesis = confirmation[index];
+                coherent[hypothesis] = score_host_coherent(hypotheses[hypothesis], tones_per_hop);
+            });
+
+        // Each stage is charged its share of the round's lane time. Device
+        // sessions overlap those totals and are reported at their wall time.
+        const double lane_share = 1. / report.lanes;
+        std::size_t host_energy = 0, device_energy = 0, device_coherent = 0, most = 0;
+        double host_energy_seconds = 0., device_energy_seconds = 0., device_coherent_seconds = 0.;
+        int busiest = -1;
+        for (unsigned index = 0; index < job_count; ++index) {
+            const auto& job = report.jobs[index];
+            const bool is_coherent = index == coherent_index;
+            std::size_t on_devices = 0;
+            for (unsigned device = 0; device < devices; ++device) {
+                const auto& work = job.device[device];
+                if (!work.sessions) continue;
+                std::size_t scored = 0;
+                for (const auto range : work.ranges) scored += range_hypotheses(range);
+                on_devices += scored;
+                const auto& receipt = receipts[index][device];
+                stats.gpu_map_bytes_total += receipt.map_bytes;
+                if (!scored) continue;
+                if (const auto uuid = scorers[device]->uuid())
+                    record_adapter(*uuid, scorers[device]->name(),
+                                   is_coherent ? &AdapterWork::coherent : &AdapterWork::energy,
+                                   scored * (is_coherent ? words : 1), work.seconds);
+                if (is_coherent) {
+                    add_work(stats.coherent_vulkan, scored * words, work.seconds);
+                    device_coherent_seconds += work.seconds;
+                } else {
+                    add_work(stats.gpu, scored, work.seconds);
+                    device_energy_seconds += work.seconds;
+                    stats.row_bytes = receipt.row_bytes;
+                    stats.map_bytes = receipt.map_bytes;
+                    stats.result_bytes = receipt.result_bytes;
+                    stats.upload_seconds = receipt.upload_seconds;
+                    stats.command_seconds = receipt.command_seconds;
+                    stats.readback_seconds = receipt.readback_seconds;
+                    stats.refine_seconds = receipt.refine_seconds;
+                }
+                if (scored > most || (scored && scorers[device]->uuid() == stats.device_uuid)) {
+                    most = scorers[device]->uuid() == stats.device_uuid ? hypotheses.size() + 1 : scored;
+                    busiest = int(device);
+                }
+            }
+            if (is_coherent) {
+                device_coherent = on_devices;
+            } else {
+                device_energy += on_devices;
+                host_energy += hypotheses.size() - on_devices;
+                host_energy_seconds += job.host_lane_seconds * lane_share;
+            }
+        }
+        const auto energy_total = hypotheses.size() * (search.spread ? 2 : 1);
+        if (host_energy) add_work(stats.cpu, host_energy, host_energy_seconds);
+        const auto status_of = [&](assign::Kind kind) -> std::string {
+            for (unsigned device = 0; device < devices; ++device)
+                if (const auto& health = ledger_health[device][std::size_t(kind)]; !health.status.empty())
+                    return health.status;
+            return {};
+        };
+        const auto energy_status = status_of(assign::Kind::energy);
+        stats.route = !device_energy ? (energy_status.empty() ? "CPU" : "CPU fallback")
+            : device_energy == energy_total ? "GPU" : "CPU + GPU";
+        stats.device_status = devices ? energy_status : energy_search.device_status();
+        const auto host_coherent = hypotheses.size() - device_coherent;
+        if (host_coherent || !confirmation.empty()) ++stats.host_coherent_assignments;
+        stats.coherent_route = !device_coherent ? "CPU direct"
+            : host_coherent ? "CPU direct + Vulkan FP32" : "Vulkan FP32 direct";
+        stats.coherent_status = status_of(assign::Kind::coherent);
+        add_work(stats.coherent, hypotheses.size() * words,
+                 (report.jobs[coherent_index].host_lane_seconds + device_coherent_seconds) * lane_share);
+        if (busiest >= 0 || (devices && stats.adapters.empty())) {
+            const auto& scorer = *scorers[busiest >= 0 ? unsigned(busiest) : 0u];
+            stats.device = scorer.name();
+            stats.device_uuid = scorer.uuid();
+            stats.device_pci_address = scorer.pci_address();
+        }
+        if (device_energy + device_coherent && host_energy + host_coherent)
+            record(stats.scoring_overlap, started, energy_total + hypotheses.size() * words);
+        if (!(device_energy + device_coherent)) host_scoring_seconds += report.seconds;
+        (void)device_energy_seconds;
     }
 
     SearchPeaks score_tile(std::uint64_t start, unsigned count, std::stop_token stop, Affine affine,
@@ -1338,92 +1551,9 @@ struct Receiver::Impl {
                 if (ratio(peak) > ratio(best)) best = peak;
             }
         };
-        const detail::StrategyCosts::Shape score_shape{families, tones, profile.cells_per_tone, tile.stride};
-        const detail::StrategyCosts::Shape overlap_shape{families, tones, tile.stride,
-            2u * profile.cells_per_tone + search.spread};
-        const bool overlap_allowed = workers > 1 && families >= 32 && search.compute == Compute::automatic &&
-            search.coherent_compute != StageCompute::accelerator;
-        if (overlap_allowed && coherent_cpu_time >= .15) energy_search.request_accelerator();
-        const bool serial_calibrated = overlap_allowed && energy_search.coherent_ready() &&
-            energy_search.energy_comparison_ready(narrow);
-        const bool device_coherent = serial_calibrated && (!tones_per_hop || tones_per_hop == 2) &&
-            search.coherent_compute == StageCompute::automatic && coherent_device_usable &&
-            coarse_coherent_costs.measured(score_shape, detail::Strategy::vulkan);
-        const bool pressure = routing_pressure();
-        const auto scoring_route = scoring_overlap_costs.choose_scoring(overlap_shape, device_coherent,
-            serial_calibrated, pressure, coarse_coherent_costs.measured_seconds(score_shape, detail::Strategy::cpu));
-        const auto scoring_started = Clock::now();
         const auto narrow_results = std::span(results).first(families);
         const auto wide_results = std::span(results).subspan(families);
-        const auto score_device_energy = [&](unsigned lanes, bool& narrow_done, bool& wide_done) {
-            narrow_done = energy_search.score_energy_device(narrow, narrow_results, stats, stop, lanes, pressure);
-            if (narrow_done && search.spread)
-                wide_done = energy_search.score_energy_device(wide, wide_results, stats, stop, lanes, pressure);
-        };
-        const auto score_unfinished_energy = [&](bool narrow_done, bool wide_done) {
-            if (!narrow_done) energy_search.score(narrow, narrow_results, stats, stop, pressure);
-            if (!wide_done) energy_search.score(wide, wide_results, stats, stop, pressure);
-        };
-        if (scoring_route == detail::Strategy::vulkan) {
-            Clock::time_point energy_started, energy_completed;
-            std::once_flag first_energy_job;
-            std::atomic<std::size_t> finished{};
-            const auto vulkan_before = stats.coherent_vulkan.assignments;
-            score_coarse_coherent(hypotheses, coherent, tones_per_hop, stop, energy_jobs, [&](std::size_t i) {
-                std::call_once(first_energy_job, [&] { energy_started = Clock::now(); });
-                const auto& batch = i < families ? narrow : wide;
-                results[i] = detail::score_cpu(batch, hypotheses[i % families]);
-                if (finished.fetch_add(1, std::memory_order_relaxed) + 1 == energy_jobs)
-                    energy_completed = Clock::now();
-            });
-            const auto elapsed = std::chrono::duration<double>(energy_completed - energy_started).count();
-            ++stats.cpu.assignments;
-            stats.cpu.units += energy_jobs;
-            stats.cpu.last_seconds = elapsed;
-            stats.cpu.total_seconds += elapsed;
-            if (stats.coherent_vulkan.assignments > vulkan_before) {
-                stats.route = "CPU energy + Vulkan coherent";
-                record(stats.scoring_overlap, scoring_started, energy_jobs + families * words);
-            }
-        } else if (scoring_route == detail::Strategy::scoring_device_energy) {
-            Clock::time_point coherent_started, coherent_completed;
-            std::once_flag first_coherent_job;
-            std::atomic<std::size_t> finished{};
-            const auto gpu_lanes = energy_search.device_lanes(true);
-            bool narrow_done = false, wide_done = !search.spread;
-            energy_search.parallel_during(families, stop, [&](std::size_t i) {
-                std::call_once(first_coherent_job, [&] { coherent_started = Clock::now(); });
-                coherent[i] = score_host_coherent(hypotheses[i], tones_per_hop);
-                if (finished.fetch_add(1, std::memory_order_relaxed) + 1 == families)
-                    coherent_completed = Clock::now();
-            }, [&] {
-                score_device_energy(gpu_lanes, narrow_done, wide_done);
-            }, gpu_lanes);
-            const double elapsed = std::chrono::duration<double>(coherent_completed - coherent_started).count();
-            ++stats.host_coherent_assignments;
-            ++stats.coherent.assignments;
-            stats.coherent.units += families * words;
-            stats.coherent.last_seconds = elapsed;
-            stats.coherent.total_seconds += elapsed;
-            stats.coherent_route = "CPU direct";
-            score_unfinished_energy(narrow_done, wide_done);
-            if (narrow_done && wide_done) {
-                stats.route = "Vulkan energy + CPU coherent";
-                record(stats.scoring_overlap, scoring_started, energy_jobs + families * words);
-            }
-        } else if (scoring_route == detail::Strategy::scoring_device_serial) {
-            bool narrow_done = false, wide_done = !search.spread;
-            score_device_energy(energy_search.device_lanes(false), narrow_done, wide_done);
-            score_unfinished_energy(narrow_done, wide_done);
-            const auto vulkan_before = stats.coherent_vulkan.assignments;
-            score_coarse_coherent(hypotheses, coherent, tones_per_hop, stop, 0, {}, true);
-            if (narrow_done && wide_done && stats.coherent_vulkan.assignments > vulkan_before)
-                stats.route = "Vulkan energy + Vulkan coherent";
-        } else {
-            score_unfinished_energy(false, !search.spread);
-            score_coarse_coherent(hypotheses, coherent, tones_per_hop, stop);
-        }
-        scoring_overlap_costs.record(overlap_shape, scoring_route, seconds(scoring_started));
+        score_coarse(hypotheses, narrow, wide, narrow_results, wide_results, coherent, tones_per_hop, stop);
         consume_energy(narrow_results, false);
         if (search.spread) consume_energy(wide_results, true);
         auto& independent = output.front().coherent;
@@ -2100,7 +2230,7 @@ struct Receiver::Impl {
             const auto addresses = aligned ? 1u : search.ordinal_count;
             const auto coarse_tones = std::size_t(batch_groups ? 2 * count : count) * addresses *
                 (1 + 2 * shift_count) * tones;
-            if (search.coherent_compute == StageCompute::automatic && coherent_device_usable &&
+            if (search.coherent_compute == StageCompute::automatic &&
                 tones <= detail::coherent_device_tone_limit && routing_pressure() &&
                 coarse_tones / workers >= startup_tones_per_worker)
                 energy_search.request_accelerator();

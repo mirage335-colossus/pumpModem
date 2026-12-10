@@ -19,6 +19,7 @@
 #include <vector>
 
 #if defined(__linux__) && !defined(DATAPUMP_EXECUTION_FIBERS)
+#include <fcntl.h>
 #include <pthread.h>
 #include <sched.h>
 #include <unistd.h>
@@ -91,10 +92,11 @@ struct LinuxCapacity {
     std::optional<std::uint64_t> available;
     std::optional<double> cpu_cgroup_quota;
     std::optional<MemoryUsage> usage;
+    std::vector<std::filesystem::path> quota_statistics; // Of each group with a CPU quota.
 };
 
 LinuxCapacity linux_capacity(unsigned cpus, bool automatic_memory, bool diagnostics = false) {
-    LinuxCapacity result{cpus, {}, {}, {}};
+    LinuxCapacity result{cpus, {}, {}, {}, {}};
     if (automatic_memory) {
         std::uint64_t total = 0;
         std::ifstream meminfo("/proc/meminfo");
@@ -163,6 +165,7 @@ LinuxCapacity linux_capacity(unsigned cpus, bool automatic_memory, bool diagnost
                         period = read_limit(directory/"cpu.cfs_period_us");
                     }
                     if (!amount.empty() && amount!="max" && amount!="-1") {
+                        result.quota_statistics.push_back(directory/"cpu.stat");
                         const auto divisor = positive_or_zero(period);
                         if (!divisor) throw Error("Invalid Execution cgroup CPU period");
                         const auto quota = positive_or_zero(amount);
@@ -231,9 +234,11 @@ std::optional<unsigned> affinity_threads() {
 
 HostResources host_resources(bool include_memory) {
     auto cpus = std::max(1U, concurrency());
+    unsigned concurrent = 0;
     std::optional<std::uint64_t> available;
 #if defined(__linux__) && !defined(DATAPUMP_EXECUTION_FIBERS)
-    const auto capacity = linux_capacity(affinity_threads().value_or(cpus), include_memory);
+    concurrent = affinity_threads().value_or(cpus);
+    const auto capacity = linux_capacity(concurrent, include_memory);
     cpus = capacity.cpus;
     available = capacity.available;
 #elif defined(_WIN32)
@@ -248,6 +253,7 @@ HostResources host_resources(bool include_memory) {
     if (group_count==1 &&
         GetProcessAffinityMask(GetCurrentProcess(), &process_mask, &system_mask) && process_mask)
         cpus = static_cast<unsigned>(std::popcount(process_mask));
+    concurrent = cpus;
     JOBOBJECT_CPU_RATE_CONTROL_INFORMATION quota{};
     if (QueryInformationJobObject(nullptr, JobObjectCpuRateControlInformation, &quota, sizeof(quota), nullptr) &&
         (quota.ControlFlags & JOB_OBJECT_CPU_RATE_CONTROL_ENABLE)) {
@@ -274,7 +280,44 @@ HostResources host_resources(bool include_memory) {
         mach_port_deallocate(mach_task_self(), host);
     }
 #endif
-    return {cpus, available};
+    return {cpus, available, concurrent ? concurrent : cpus};
+}
+
+std::optional<std::uint64_t> quota_throttle_count() {
+#if defined(__linux__) && !defined(DATAPUMP_EXECUTION_FIBERS)
+    // The groups whose quota applies are found once. Their counters are then
+    // read in place, which costs a few microseconds.
+    static const std::vector<int> files = [] {
+        std::vector<int> opened;
+        try {
+            for (const auto& file : linux_capacity(1, false).quota_statistics) {
+                const int descriptor = ::open(file.c_str(), O_RDONLY | O_CLOEXEC);
+                if (descriptor >= 0) opened.push_back(descriptor);
+            }
+        } catch (const std::exception&) {
+            opened.clear();
+        }
+        return opened;
+    }();
+    if (files.empty()) return {};
+    constexpr std::string_view name = "nr_throttled ";
+    std::uint64_t total = 0;
+    for (const int descriptor : files) {
+        char text[1024];
+        const auto size = ::pread(descriptor, text, sizeof(text), 0);
+        if (size <= 0) return {};
+        const std::string_view view(text, static_cast<std::size_t>(size));
+        auto at = view.find(name);
+        if (at == view.npos) return {};
+        std::uint64_t count = 0;
+        for (at += name.size(); at < view.size() && view[at] >= '0' && view[at] <= '9'; ++at)
+            count = count*10 + static_cast<std::uint64_t>(view[at]-'0');
+        total += count;
+    }
+    return total;
+#else
+    return {};
+#endif
 }
 
 ResourceUsage resource_usage() {

@@ -705,6 +705,10 @@ struct Context {
     std::size_t allocated = 0, peak_allocated = 0;
     std::size_t allocation_limit, lease = 0;
     bool active = false, half_storage = false, direct_dot = false, packed_direct = false, timed_direct = false;
+    // A submission made by submit and not yet waited for by finish.
+    bool submitted = false;
+    BulkReceipt submitted_receipt;
+    Clock::time_point submitted_at{};
     std::uint64_t age = 0;
     BulkReceipt local;
     std::map<FftKey, std::unique_ptr<FftPlan>> plans;
@@ -745,6 +749,7 @@ struct Context {
     }
     ~Context() { release(); }
     void release() noexcept {
+        settle();
         plans.clear(); peaks.reset(); quadratic.reset(); products.reset(); rotate.reset();
         segment_finish.reset(); segment_ranks.reset(); segment_product.reset(); segment_column.reset();
         if (timestamps) vkDestroyQueryPool(shared->device, timestamps, nullptr);
@@ -926,6 +931,14 @@ struct Context {
         }
     }
     template<class Record> void run(std::stop_token stop, Record record) {
+        submit(stop, record);
+        finish(stop);
+    }
+    // The two halves of run, for a caller with host work to do while the
+    // device executes. Between them the caller records and submits nothing
+    // else here, and leaves alone every buffer the commands read or write.
+    template<class Record> void submit(std::stop_token stop, Record record) {
+        require(!submitted, "Robust Vulkan submission is still pending");
         cancelled(stop);
         check(vkResetFences(shared->device, 1, &fence), "fence reset");
         check(vkResetCommandBuffer(command, 0), "command reset");
@@ -956,11 +969,20 @@ struct Context {
             cancelled(stop);
             check(vkQueueSubmit(shared->queue, 1, &submit, fence), "queue submit");
         }
+        submitted = true;
+        submitted_receipt = std::move(delta);
+        submitted_at = began;
+    }
+    void finish(std::stop_token stop) {
+        require(submitted, "Robust Vulkan has no submission to finish");
         VkResult waited;
         do { waited = vkWaitForFences(shared->device, 1, &fence, VK_TRUE, 100'000'000); }
         while (waited == VK_TIMEOUT);
         if (waited != VK_SUCCESS && waited != VK_ERROR_DEVICE_LOST) drain_submission();
+        submitted = false;
         check(waited, "fence wait");
+        BulkReceipt delta = std::move(submitted_receipt);
+        const auto began = submitted_at;
         if (stage) {
             auto& receipt = vulkan_stage_receipt(delta, *stage);
             receipt.submissions = 1;
@@ -974,6 +996,19 @@ struct Context {
         account(delta);
         // Cancellation never releases buffers still referenced by a submission.
         cancelled(stop);
+    }
+    // Waits out a submission whose results are no longer wanted, so that
+    // its buffers can be released or reused.
+    void settle() noexcept {
+        if (!submitted) return;
+        try {
+            VkResult waited;
+            do { waited = vkWaitForFences(shared->device, 1, &fence, VK_TRUE, 100'000'000); }
+            while (waited == VK_TIMEOUT);
+            if (waited != VK_SUCCESS && waited != VK_ERROR_DEVICE_LOST) drain_submission();
+        } catch (...) {
+        }
+        submitted = false;
     }
     Pipeline& pipeline(std::unique_ptr<Pipeline>& slot, ShaderKind kind,
                        std::uint32_t bindings, std::uint32_t push_bytes, bool storage_shader = true,

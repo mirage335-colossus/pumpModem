@@ -11,12 +11,22 @@ namespace datapump::execution {
 struct HostResources {
     unsigned hardware_threads;
     std::optional<std::uint64_t> available_memory_bytes;
+    // Threads that can run at the same instant. It follows affinity and not
+    // a CPU time quota, which pauses a group's threads together and leaves
+    // each its own processor while they run.
+    unsigned concurrent_threads = 0;
 };
 
 // False omits memory detection; CPU limits are always inspected. A malformed
 // or inaccessible visible resource limit fails rather than silently widening
 // the allocation. Unknown available memory remains absent.
 HostResources host_resources(bool include_memory = true);
+
+// Periods in which the kernel has stopped this process's threads for having
+// spent its CPU time quota, where the host counts them. Two readings that
+// differ mean the threads stood still for a time in between. Absent where
+// no quota applies or the count cannot be read.
+std::optional<std::uint64_t> quota_throttle_count();
 
 struct MemoryUsage {
     std::uint64_t used_bytes, capacity_bytes;

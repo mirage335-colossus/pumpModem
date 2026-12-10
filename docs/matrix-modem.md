@@ -354,38 +354,283 @@ search geometry.
 
 The receiver starts with CPU work and learns from bounded timing history for
 comparable work shapes. Timings include host preparation and finishing work,
-transfers and device completion. Coarse energy and coherent scoring can split
-disjoint hypotheses between the CPU and Vulkan. On the same projection tile,
-the receiver compares CPU energy with Vulkan coherent, Vulkan energy with
-CPU coherent, and sequential Vulkan scoring where both stages are supported.
-The second overlap direction also covers hopping. Eligible fine-phase batches
-can split disjoint trials between the CPU and CUDA. A processor that takes
-longer alone can still finish a useful shard while the other processor works.
-The scheduler compares the completion time of the whole ready assignment.
-It refreshes the sequential scoring comparison periodically under backlog so
-initial CPU or device setup timings cannot lock in an old placement. A broad
-ready coarse search can start Vulkan setup alongside schedule generation and
-projection. When a measured fully device-based assignment is keeping up under
-backlog, Automatic can defer a complementary route whose CPU step alone takes
-more than twice as long. It revisits that route when caught up.
+transfers and device completion. Eligible fine-phase batches can split
+disjoint trials between the CPU and CUDA. A processor that takes longer alone
+can still finish a useful shard while the other processor works.
+
+#### Coarse scoring rounds
+
+Coarse scoring of one projection tile is one round, shared by the host lanes
+and every open Vulkan adapter. A round holds the narrow-row energy job, the
+wide-row energy job and the coherent job. Each job is a queue of units. A
+unit is one run of up to 32 hypotheses that differ only in timing shift. The
+CPU scores a run in one pass over its tones, and its results are bit-identical
+to scoring each hypothesis alone.
+
+The round assigns nothing ahead of the work. One host lane per adapter
+coordinates that device. Inside one device session per job, it claims
+dispatch tiles from the front of a queue. The other lanes take single units
+from the back. The two meet wherever their actual speeds put them. No
+processor holds a share that another could have finished sooner, and a device
+that slows during a round costs at most the tile it holds. Every round
+therefore rebalances between the CPU and the GPUs, among adapters, and between
+the energy and coherent strategies. Each device first takes the job where its
+measured advantage over a host lane is largest, and the host lanes take the
+jobs in the opposite order. With few host lanes a fast device ends up with
+the coherent job and most of the energy jobs. With many lanes it keeps most of
+the coherent job and the lanes keep the energy jobs.
+
+A device sizes each tile so that it and the other processors would finish
+together. Its cost model has a dispatch cost and a cost per unit, fitted from
+the tiles after a session's first. The first tile also carries the session's
+uploads, kept as a separate overhead. That overhead is the smallest of the
+last three sessions, so one stalled start does not change it and a lasting
+increase is adopted after three. A device joins a job only when its share
+would save more host lane time than its coordinating lane spends waiting.
+
+The equal-finish share treats the host's remaining work as divisible among
+its lanes. Units are not divisible. A unit left to the host takes one
+host-unit time however many lanes are free, so near the end of a job the
+share is too small. A device therefore also takes every unit that it would
+finish within one host-unit time, and its tile is the larger of the two
+shares. The host lanes follow the same rule from their side. A lane does
+not begin a unit of a job while a device in session on that job is expected
+to finish everything left in it sooner than the lane would finish that one
+unit. The lane waits for the device's next claim and takes units again if
+the device then leaves some. The test counts the device's remaining work
+twice. A round cannot end before the tile in flight returns, so waiting on
+a device that turns out late costs at most that remaining work, and the
+lane waits only where the expected saving is at least as large. Where the
+device then declines the units after all, the wait cost one host-unit
+time. Lanes still take units at the start of a round, before any session
+has published when its tile is due.
+
+A Vulkan energy tile returns a maximum, moments and a candidate summary for
+each hypothesis, and the coordinating lane then resolves the candidates in
+the host's addition order. That host work overlaps the device's next run.
+The lane reads a tile back, checks its summaries, submits the next tile and
+only then resolves the one it read. A claimed range also runs in up to four
+pieces, so that most of its own host work overlaps as well. The number of
+pieces is the square root of the overlapping time over the time one
+submission takes beyond the device's run. All three are measured on that
+adapter, and a range stays whole while one is unmeasured or the device
+reports no timestamps. The host work on a session's last piece has nothing
+to overlap. The round measures that ending per unit, as the middle of the
+last three sessions, and adds it to the cost of a unit wherever it sizes a
+tile, ranks a job or decides whether a session repays. The round counts a
+range as scored one claim later, or when its session ends well.
+
+Another device in session counts as the host lanes that would score the
+remaining work in the time that device needs for it. That work is the rest
+of its present job and the jobs it has not yet opened, each at the device's
+own rate for that job. Its rate on the job it happens to be in is not used
+for the others. A device that scores coherent units a hundred times faster
+than a lane, and energy units ten times faster, is not a hundred lanes of
+energy work. Among jobs it gains the same on, a device opens one that no
+other device is in, so each device opens fewer jobs and pays for fewer
+uploads.
+
+A device whose tiles keep to their estimates takes its whole equal-finish
+share in one tile. The round tracks the fraction by which each device's
+tiles outlast their estimates. A late tile holds units that the host lanes
+could have scored. Where that loss exceeds the cost of one more dispatch,
+the device takes 0.8 of its share and decides the remainder when the tile
+returns. A device with a costly dispatch, or one that carries most of a
+round, therefore pays for one dispatch per session.
+
+A device and job without a cost model are measured in tiles of 4, 4 and 16
+units. Later tiles grow up to fourfold while each one repays its lane. A
+measuring tile never exceeds what would fit in the round if all of the last
+tile's time had been a cost of its units. A device that does not repay is
+left out and measured again after 4 rounds. That interval doubles up to 64
+rounds while measurements keep confirming the result. A measurement expected
+to take over half of the round waits until it fits in 2% of the time since
+the device's last session. The fit keeps both costs non-negative. Time that
+does not grow with tile size therefore counts as dispatch cost, which a
+larger tile repays. A new measurement outweighs older history, and three
+tiles in succession that surprise in the same direction replace it: all
+past twice their estimate, or all below half. A stalled tile, a tile that
+a pause lengthened and an ordinary tile that the inflated estimate then
+makes look quick are three surprises and no changed device. Until then a
+fit of at least five tiles counts a tile that ran past twice its estimate
+as twice. One stalled tile, counted whole, would outweigh every tile on
+record and leave the device out until it is measured again.
+
+Tiles of one size cannot separate the dispatch cost from the cost of a
+unit. A record that has never held two sizes, and whose typical tile is
+below 16 units, therefore decides nothing. Sizing by it would keep every
+later tile at the same small size and confirm it. The device is measured
+again, and its first timed tile is at least 16 units and at least four
+times the typical one. A record that has separated the two costs keeps its
+dispatch cost when later tiles are of one size again, and those tiles move
+the cost of a unit.
+
+Tile timing cannot show a device that slows the host lanes through shared
+memory traffic, a power limit or its own coordinating lane. Each work shape
+therefore starts with one host-only round. The receiver repeats that round
+every 16 to 128 rounds while devices score less than half of the work. The
+baseline is kept as processor time for a unit. Lanes that outnumber the
+processors take turns, so a round with fewer lanes, as during device setup,
+measures the same baseline. A
+device whose shared rounds run slower than this baseline is tried only at
+its measurement interval, one such device per round. Shared rounds are
+averaged by their time over the rounds on record, up to 16. An average of
+speed ratios would let several quick rounds hide one that stalled for longer
+than they saved. A device therefore leaves normal sharing once a stall has
+cost more than its rounds on record saved, and the trials needed to resume
+grow with the stall's length. A stall that the record has already repaid
+changes nothing, and neither do stalls that keep costing less than the
+rounds between them return. Two rounds in a row that each ran slower than
+the host alone are a changed device and count as much as the whole record,
+so a device that has turned slower than the host is left at its second such
+round. A trial counts the same way. A trial that itself loses to the host
+doubles the interval. A trial that gains while the average is still below
+one keeps it, so a few trials repay one stall. A fall below one within twice
+the interval of rounds since the last losing round also doubles it, and as
+many good rounds in a row halve it. A device whose stalls outweigh its
+rounds is tried less and less often.
+
+A pause of the host is not a device's stall. A processor time quota stops
+the lanes that were spending it, and a suspended process stops all of them.
+A scoring lane finishes a unit or an audit every moment, and lanes that only
+share too few processors finish them in turn. A stretch in which lanes were
+scoring and none finished anything, longer than a millisecond plus four
+times the longest unit, is therefore taken as a pause. A lane that only
+waits spends no processor time, so a quota does not stop it. One host lane
+and each coordinating lane that has turned to host work wait in steps of
+half a millisecond. Those waits count only while no lane scores, where they
+still show a suspended process. Pauses are left out of the device's tile timings and of
+the comparison with the host-only baseline. Nothing is judged before the
+host's unit costs are known. Nothing is judged either where no processor is
+left for a host lane while every coordinating lane is busy, because silence
+among the host lanes could then be a device's own preparation.
+
+A quota can also stop the process where only a device's coordinating lane
+was at work, and no host lane shows that. On Linux the receiver reads the
+kernel's count of such stops before and after each round. It is the
+`nr_throttled` field of every control group whose CPU quota applies. A
+round during which the count moved judges no device. At most three shared
+rounds in a row are left out in this way, so a host that is stopped in
+every round still judges every fourth. A tile that ran past twice its
+estimate while the count moved is not timed either: it adds nothing to the
+device's tile costs, its lateness or its session overhead. The kernel adds
+to the count when a period ends, so the count has moved by the time such a
+tile returns. Other systems report no count, and only the measured pauses
+are left out there. The standing-aside share is
+the one decision that counts stopped rounds whole, as described below.
+
+The default software worker count stays at twice the hardware threads, so a
+device's coordinating lane shares its processors with the scoring lanes.
+While a device session runs, a share of the host lanes stands aside for it.
+The share starts where the lanes still running, with one coordinating lane
+per device, number the processors that can run at the same instant within
+the visible affinity. A coordinating lane that drives a fast device returns
+far more units per processor second than a scoring lane. A processor time
+quota is not counted in that start. It stops all lanes together and delays
+no lane more than another, and lanes that burst inside an unused quota
+finish a round sooner. The share starts again when the number of open
+devices changes. From there it moves in eighths of the host lanes by
+measurement. The receiver compares blocks of four rounds by their
+gain over the host-only baseline. It adopts a share whose median is more
+than 5% better and ends a trial at the first round 20% below the held
+median. The interval between trials starts at 8 rounds and doubles up to
+128 after each rejection. Projection that idle
+lanes finish for the next group is credited to the round, so a share cannot
+win by postponing that work. A round that the host scores alone for its
+baseline is no part of a comparison. Rounds without a device session and
+every other stage use all lanes.
+
+Waking a lane must not cost more with more lanes. Every lane of a round,
+and every lane of the worker pool behind projection and scoring, waits at
+a place of its own with its own lock. A wake-up of many lanes spreads as a
+tree: the waker wakes four lanes, each of those four more, and a lane that
+is not waiting is passed over by whoever reached it. The pool's wake-up
+stops where every job of the section is already claimed. A host lane with
+nothing left to take leaves its round at once. It stays only while a
+coordinating lane could still bring it work, which is an audit of a
+claimed tile or a range that a failed session returns. One lane stays
+while a device works, for the half-millisecond waits that show a pause.
+The other waiting lanes sleep until they are woken, with 20 ms as the
+bound on a wake-up that went missing.
+
+A processor time quota changes what that comparison can see. Fewer running
+lanes spend a quota more slowly, and the rounds that a spent quota stops are
+the ones left out of the gain. Where a stop has fallen in a shared round
+lately, the receiver therefore compares shares by whole rounds, stops
+included. It runs 16 rounds at the held share, 32 at the other share and 16
+at the held share again. It adopts the other share when the host-only time
+over the whole round time is more than 5% better in its 32 rounds than in
+the 32 around them. Rounds on both sides cancel a steady change in the
+devices' own part, such as their first rounds after setup. A share that is
+20% behind the 16 rounds before it at a quarter of its length is given up
+there, and so is one that is 5% behind at half. Two judged rounds in a row
+that each fall 20% below the held median also end it. One such round does
+not, because a comparison of 32 rounds meets one in 30% to 77% of cases at
+the rates measured on the quota host. A comparison
+by whole rounds that changes nothing waits at least 64 rounds for the next.
+One stop keeps this comparison in use for about 180 rounds, and a stop
+inside a four-round comparison begins it again as the longer one. Hosts
+without stops keep the four-round comparison.
+
+When a device first scores a kind of work, 16 units are also scored by the
+CPU reference. Each later session has one such unit. The receiver compares
+them after the round, before it uses any device result. After a
+disagreement it rescores that device's units for the job on the CPU and stops
+using the device for that kind of scoring. The receipts `scoring_audits`,
+`scoring_audit_failures`, `scoring_audit_energy_difference` and
+`scoring_audit_coherent_difference` report the counts and the largest
+differences seen. The guards are 0.05 on keyed energy contrast and 0.25 on
+coherent score. A session that fails on a device returns its last two
+ranges to their queue for another device or the host lanes, because the
+host work on the earlier one may be unfinished. That device rests for 16
+rounds, doubling up to 1,024. Coherent trials near the admission cutoff are
+confirmed by the CPU as before.
+
+A forced device route removes the host lanes from that job, and a failure
+there is reported. Automatic requests Vulkan setup at once for a broad ready
+search with backlog, and otherwise after 0.15 s of host scoring. Setup runs
+in the background, and a search that requested it waits for it to settle
+before the search is destroyed. With twice as many lanes as processors,
+setup would get half a processor while the host alone scores every round.
+The lanes that score therefore leave it one processor of those within
+affinity and quota, for at most two seconds per requested adapter. After
+that one lane stays back, as it does throughout on a host with spare
+processors. Lanes that would wait for a device tile
+project apertures for the next group. The design and its sources are in the
+[rebalancing notes](../_ref/algorithms-matrixModem/fsk-gpu-routing.md#claimed-rounds-instead-of-planned-splits).
+Measured service, the remaining idle GPU time and the conditions that would
+change these choices are in the
+[Blackwell results](#coarse-scoring-rounds-on-blackwell).
 
 Vulkan scoring can open up to four physical adapters with distinct UUIDs.
 The initial candidate order favors discrete adapters and then local memory
-capacity. For each recurring shape, Matrix times solo routes and progressively
-wider combinations ranked by measured service. It refreshes the ranking after
-another round of solo measurements. Timings include staging and output merge.
-Repeat assignments shift work toward the earlier finishers.
-A failed scoring shard is retried on a surviving adapter, followed by CPU
-fallback in Automatic if required. Results are consumed in public hypothesis
-order. `--vulkan-adapters N` limits the native simulator's Vulkan pools to one
-through four adapters per stage. Per-UUID receipts attribute completed work,
-while the Console utilization indicator follows one active device.
+capacity. Each adapter has its own coordinating lane, sessions and cost
+models, and claims work in the same way. Results are consumed in public
+hypothesis order. `--vulkan-adapters N` limits the native simulator's Vulkan
+pools to one through four adapters per stage. Per-UUID receipts attribute
+completed work, while the Console utilization indicator follows one active
+device.
 
 Cold Vulkan and CUDA FFT setup wait until recurring CPU projection has spent
 0.35 s or 0.10 s respectively and at least 128 apertures are ready. The
 setup budget accrues during backlog as well as ordinary reception. These
 are scheduling heuristics based on the observed startup costs. Forced device
-routes initialize immediately. A measured split can run disjoint CPU and
+routes initialize immediately. A projection route that is not the best for
+a shape of ready work is tried again when the receiver is not behind. The
+visits between two trials are what keeps a trial's extra cost at 2% of the
+best route's time: a route measured at fifty times the best is tried
+again after 2,450 visits, and never sooner than after 24. A route's first
+measurement may have held its setup, so it says what a second trial could
+cost and not how the route compares. The second trial waits until the best
+route has taken as long as the first trial did, and the shorter of the two
+measurements is kept. Trying sooner could cost many times what the wait
+can. Shapes of one kind of work that differ in their rows share a route's
+costs, one for the call and one for each row. A route's time in another
+such shape therefore says what a trial in a new one would cost at least,
+in proportion where the new shape has fewer rows. Where that is above the
+best route already measured in the new shape, the route's first trial
+there waits: as a repeat trial where the other time is settled, and as a
+second trial where it is a single measurement. A measured split can run disjoint CPU and
 GPU FFT rows within one staging-fit assignment. Vulkan compares solo adapters
 and splits of whole VkFFT row batches across physical adapters, within the
 current coordinator and workspace budgets. It takes more measurements before
@@ -401,8 +646,8 @@ measures reuse against projecting each row independently. Aggregate ring
 workspace is capped at 8 MiB.
 
 Calendar tracking and receipt commit stay ordered on the host. Idle CPU lanes
-can project already received apertures for later work during a Vulkan
-coherent assignment. During sustained CPU scoring, Automatic can measure
+can project already received apertures for later work during a shared
+scoring round. During sustained CPU scoring, Automatic can measure
 whether a Vulkan FFT prepares those apertures in parallel. The planner covers
 acquisition and aligned windows, including held cells and hopping when a
 compatible processor assignment is available. It caches at most 128 raw FFT
@@ -430,8 +675,8 @@ group boundaries.
 | Stage | Native strategies | Scope |
 | --- | --- | --- |
 | Aperture projection | CPU FFT, CPU sliding recurrence, batched Vulkan FFT, CUDA cuFFT, disjoint CPU and device FFT, compensated and bounded CUDA matrix DFT | Sliding reseeds from a full FFT on each eligible one-sample fine-phase tile. Exact held-cell projections on the same grid can share normalized CPU FFTs. Automatic keeps affine interpolation and FFTs together on the CPU where device staging slowed service. The compensated FP16 route remains explicit. The bounded INT8 route can compare against exact routes for eligible warm one-cell groups. It accepts certified negative results and replays other results using the reference FFT and complete scoring pipeline. See the [conditioning and decision bounds](../_ref/algorithms-matrixModem/fsk-gpu-routing.md#conditioning-a-tensor-core-projection). |
-| Coarse energy | CPU FP32 gather with AVX2 and scalar routes, Vulkan FP32 gather, or a disjoint split | Vulkan shares strided projection rows and keyed maps across hypotheses. Position and quarter-turn phase are packed into one resident map bank, reused only while its map-bank identity and spans match. Each hypothesis returns a 20-byte maximum, moments and candidate summary. The host resolves candidates in the original FP32 addition and tie order. |
-| Coarse coherent search | CPU and Vulkan direct sums, disjoint splits and complementary energy/coherent assignments | Nonhopping schedules of up to 2,048 tones use dyadic sums. With two tones per hop each scorer sums coherent pairs, then adds power across hops, including any final singleton at its actual exposure. Energy and coherent Vulkan scoring share packed position-and-phase maps. Large ordinal menus are split into banks of complete schedules that share the projection grid. |
+| Coarse energy | CPU FP32 gather with AVX2 and scalar routes, scored in exact shift runs; Vulkan FP32 gather; both within one shared round | Vulkan shares strided projection rows and keyed maps across hypotheses. Position and quarter-turn phase are packed into one resident map bank, reused only while its map-bank identity and spans match. Each hypothesis returns a 20-byte maximum, moments and candidate summary. The host resolves candidates in the original FP32 addition and tie order, while the device runs its next tile. |
+| Coarse coherent search | CPU direct sums in exact shift runs and Vulkan direct sums, sharing one round with the energy jobs | Nonhopping schedules of up to 2,048 tones use dyadic sums. With two tones per hop each scorer sums coherent pairs, then adds power across hops, including any final singleton at its actual exposure. Energy and coherent Vulkan scoring share packed position-and-phase maps. Large ordinal menus are split into banks of complete schedules that share the projection grid. |
 | Fine-phase coherent search | CPU direct and shared keyed gathers, optional CUDA FP16 operands with FP32 matrix accumulation | CUDA batches compatible residuals within the same timing, ordinal and nearest FFT bin. Pair-only GEMM forms adjacent-tone sums, then a bounded device epilogue reconstructs the dyadic windows, including the final partial exposure. It requires a nonhopping schedule of up to 128 tones and at least eight residual trials per arrival. The CUDA pool can split complete arrival groups across devices when a batch has enough groups. CPU scoring covers other trials, including short residual groups. |
 
 The affine clock interpolator keeps a double-precision resampled bank capped at
@@ -883,6 +1128,10 @@ while the compensated route remains an explicit comparison.
 
 ### Ready work on two Blackwell adapters and a restricted host
 
+The Automatic column below is from the earlier planned splits. The claimed
+rounds that replaced them are measured under
+[coarse scoring rounds on Blackwell](#coarse-scoring-rounds-on-blackwell).
+
 A December 9 RunPod run used two full RTX PRO 6000 Blackwell Server Edition
 devices with 97,887 MiB each, driver 595.112.07 and CUDA 13.2. The native
 receiver source starts at `8eeae53e1b3f` plus the ready-work overlay. CPU
@@ -920,6 +1169,265 @@ with a 128 KiB peak, before both arms closed on the same quiet slot. The
 cache peaked at 1 MiB on the larger fixture. Both short captures took
 roughly the same in-push time with and without lookahead. A push ending
 exactly at a block boundary exposed no future samples for lookahead.
+
+### Coarse scoring rounds on Blackwell
+
+Twelve bounded RunPod sessions on 9 and 10 December 2026 (UTC) measured the
+[claimed rounds](#coarse-scoring-rounds). The first server had one full RTX
+PRO 6000 Blackwell Server Edition device and the others two, with 97,887 MiB
+each (drivers 595.112.07 and 595.112.13, CUDA toolkit 12.8, GCC 13.3.0,
+Release build with Vulkan scoring and CUDA projection). The first tables
+are from the fourth and fifth sessions, and
+[the later sessions](#later-sessions-of-the-coarse-scoring-rounds) follow
+them. The third to tenth sessions ran on an AMD
+EPYC 9335 with 128 logical processors visible and a container quota of 27.2
+processors per 100 ms, which gives 54 software workers. The first two ran
+on EPYC 9655 and EPYC 9575F servers, the second with a quota of 62.25
+processors. The eleventh and twelfth
+ran on two Intel Xeon 6952P with 384 logical processors visible, a quota of
+81.6 processors and the `powersave` frequency governor, which gives 162
+workers. No desktop, laptop or integrated GPU ran this
+scheduler.
+
+The workload is the native simulator's unsuccessful acquisition on a quiet
+capture: `matrix_simulation --quiet --search-radius 31.25 --ordinals 16
+--no-detector --quiet-advance N`, flat and with `--hopping`, for 8, 32 and
+120 s of capture. Times are `complete_wall_seconds` of the whole run,
+device setup included. A 120 s capture is 189 scoring rounds. Affinity and
+`--workers` give the smaller hosts: 8 processors with 16 workers, 2 with 4,
+and 1 with 2. Base is commit `81d38d90f3c8`, which planned its splits ahead.
+"Earlier" is the claimed rounds as first measured (source archive SHA-256
+`8e4eed6e961f43fa`). "Final" adds the processor for setup, the per-processor
+baseline, the quota stop count, the scoring-lane pause rule and the trial
+rule (source archive `fcb87d0c8652fca4`, simulator binary
+`066b1fc81911b9e1`). All device results are FP32 Vulkan scoring. Final
+Automatic runs wrote one trace line per round, except in the one-processor
+hopping row. Every timed run passed except the false admissions noted
+below.
+
+Medians in seconds for the 120 s capture, fourth session. Automatic is the
+earlier claimed rounds, with 9 runs on the quota host, 6 there with two
+adapters and 3 elsewhere. The other columns have 1 to 3 runs.
+
+| Host, capture | CPU only | Base Automatic | Automatic | All on devices |
+| --- | ---: | ---: | ---: | ---: |
+| Quota, flat, one adapter | 4.85 | 7.98 | 2.90 | 7.46 |
+| Quota, flat, two adapters | | 6.13 | 2.96 | 4.56 |
+| Quota, hopping, one adapter | 6.74 | 8.61 | 3.88 | 6.85 |
+| Quota, hopping, two adapters | | 6.22 | 3.58 | 5.15 |
+| 8 processors, flat, one adapter | 10.64 | 9.71 | 3.44 | 6.63 |
+| 8 processors, flat, two adapters | | 7.87 | 2.89 | 4.07 |
+| 8 processors, hopping, one adapter | 16.36 | 9.92 | 5.18 | 7.48 |
+| 8 processors, hopping, two adapters | | 8.34 | 4.81 | 4.23 |
+| 2 processors, flat, one adapter | 35.67 | 21.99 | 4.82 | 6.01 |
+| 2 processors, flat, two adapters | | 19.61 | 3.98 | 3.19 |
+| 2 processors, hopping, one adapter | 62.01 | 23.03 | 9.49 | 8.43 |
+| 2 processors, hopping, two adapters | | 20.81 | 8.04 | 6.35 |
+
+The same measurement with the final rules, fifth session. The quota rows
+have 12 seeds per build, alternating in one session. The other rows have 2
+to 8 runs for Automatic and one for the forced route.
+
+| Host, capture | Earlier, median (range) | Final, median (range) | All on devices |
+| --- | ---: | ---: | ---: |
+| Quota, flat, one adapter | 2.76 (2.46 to 3.86) | 2.58 (2.38 to 2.82) | 4.83 |
+| Quota, flat, two adapters | 2.43 (2.12 to 2.76) | 2.08 (1.78 to 2.58) | 3.41 |
+| Quota, hopping, one adapter | 3.54 (3.10 to 4.84) | 3.23 (2.73 to 3.42) | 6.15 |
+| Quota, hopping, two adapters | 2.91 (2.76 to 4.84) | 2.61 (2.42 to 3.01) | 3.89 |
+| 8 processors, flat, one adapter | 3.28 | 3.13 | 4.82 |
+| 8 processors, flat, two adapters | 2.56 | 2.41 | 2.96 |
+| 8 processors, hopping, one adapter | 4.69 | 4.58 | 5.53 |
+| 8 processors, hopping, two adapters | 3.63 (3.51 to 4.37) | 3.97 (3.81 to 4.16) | 3.91 |
+| 2 processors, flat, one adapter | 4.87 | 4.68 | 4.69 |
+| 2 processors, flat, two adapters | 3.46 | 3.34 | 2.92 |
+| 2 processors, hopping, one adapter | 8.83 | 8.34 | 8.63 |
+| 2 processors, hopping, two adapters | 7.34 | 7.34 | 5.95 to 6.19 |
+| 1 processor, flat | 5.69 | 5.23 | 4.97 |
+| 1 processor, hopping | 11.87 (11.78 to 12.03) | 11.90 (11.90 to 11.91) | 8.55 to 9.19 |
+
+Eight traced runs of the one-processor hopping row took 10.84 to 12.66 s in
+two groups. The groups differ in the projection stage's Vulkan time, 1.4 or
+2.7 s, and their rounds took 6.47 to 6.63 s in every run.
+
+CPU only took 4.03 s flat and 6.37 s hopping on the quota host in that
+session. Shorter captures, one run each, as final Automatic, earlier
+Automatic and CPU only:
+
+| Host, capture | 32 s flat | 32 s hopping | 8 s flat | 8 s hopping |
+| --- | ---: | ---: | ---: | ---: |
+| Quota | 0.99, 1.24, 1.43 | 1.21, 1.82, 1.70 | 0.68, 0.73, 0.41 | 0.79, 0.80, 0.47 |
+| 8 processors | 1.22, 1.25, 2.83 | 1.82, 1.83, 4.44 | 0.58, 0.73, 0.75 | 0.66, 0.78, 1.16 |
+| 2 processors | 1.66, 1.87, 9.43 | 2.99, 2.67, 16.47 | 0.68, 0.90, 2.48 | 1.25, 1.09, 4.33 |
+
+What the runs show:
+
+- **Against the base.** Claimed rounds took 0.20 to 0.58 of the base
+  scheduler's time in the rows of the first table. On the quota host the
+  base was slower than CPU only, and about as slow as forcing all work onto
+  one device.
+- **Slow runs on the quota are gone.** With the earlier rules about one run
+  in eight took up to 1.7 times the median, as
+  [the notes](../_ref/algorithms-matrixModem/fsk-gpu-routing.md#claimed-rounds-instead-of-planned-splits)
+  explain under defects 8 to 10. With the final rules the slowest of each
+  row's 12 runs took 1.06 to 1.24 times the row's median, against 1.14 to
+  1.66 for the earlier build, and each median fell by 7% to 14%. The kernel
+  count moved in 668 of 9,013 traced rounds, and 521 of
+  those judged no device. After a device first scored coherent work, the
+  host scored that job alone for at most 16 rounds of about 160, against
+  141 of 157 in the earlier worst case.
+- **Setup with a processor of its own.** In paired runs the change alone
+  was 2% to 34% faster in all 24 pairs on 2 and 8 processors, and faster in
+  13 of 16 pairs on the quota host, by medians of 1% to 16%.
+- **Eight processors, two adapters, hopping.** The final build's rounds
+  took 2.38 to 2.57 s in total where the earlier ones took 2.9 to 3.8 s in
+  the fourth session. Its runs still read longer in the second table,
+  because the projection stage tried its Vulkan route in all eight of them:
+  about 3,000 projection units in 0.34 to 0.61 s, once. The earlier build
+  made that trial in 3 of 7 runs. The route is a candidate only while the
+  Vulkan device is ready, which is the likely reason: setup now settles
+  sooner. Runs that made the trial took 4.07 to 4.37 s earlier and 3.81 to
+  4.16 s finally. Without it the earlier build took 3.51 to 3.63 s. Two
+  runs of a variant of the final build went without it and took 3.36 and
+  3.37 s. The variant differs only in the pause rule and measured no pause
+  there.
+- **One or two processors with devices twenty to forty times faster.**
+  Forcing all work onto the devices is then faster: by 13% to 19% on two
+  processors with two adapters, and on one processor by 5% flat and 23% to
+  28% hopping. With one adapter on two processors Automatic is level or
+  ahead. A steady hopping round took 12.9 ms on two devices alone, 14.6 ms
+  in Automatic and 13.6 ms without the audits (22.2, 23.7 and 22.7 ms on
+  one processor with one device). The rest is paid once.
+  The host-only rounds during setup and for each baseline took 0.65, 0.16
+  and 0.30 s on two processors, and 0.97, 0.32 and 0.63 s on one. On eight
+  processors and more, Automatic is the faster route in every row of the
+  second table but one, where the two are level. The forced route has no
+  host lane to finish the work if a device fails.
+- **Devices mostly idle.** Sampled every 100 ms, each device was busy 14%
+  to 33% of a run on average, with peaks of 35% to 60%, in Automatic and in
+  the forced route alike. What holds the devices back was not separated.
+  Candidates are the host's preparation of each group, the one tile at a
+  time that a coordinating lane dispatches and waits for, and FP32 scoring
+  that leaves the Tensor Cores unused. This is unrealized hardware benefit
+  and no ceiling of the devices.
+- **Exit.** The base binary crashed once at exit (signal 11) in the fourth
+  session. Thirty further runs of the claimed rounds in each of the last
+  two sessions, with one and two adapters, all exited cleanly.
+- **False admissions.** Seven of 1,804 retained quiet captures reported
+  DATA, with coherent maxima of 20.19 to 20.67 against the cutoff of 20.
+  Two were CPU-only runs, and the others came from both claimed-rounds
+  builds. They belong to this fixture with its detector off and not to an
+  assignment. In the fifth session the flat maximum had a median of 17.7
+  and a 90th percentile of 18.9 over 80 runs, and the hopping maximum
+  stayed below 9.1 over 80 runs. The noise differs between runs with the
+  same fixture seed.
+
+<a id="later-sessions-of-the-coarse-scoring-rounds"></a>
+**Later sessions.** The sixth to twelfth sessions found and removed further
+defects. The
+[notes](../_ref/algorithms-matrixModem/fsk-gpu-routing.md#claimed-rounds-instead-of-planned-splits)
+number them 12 to 22 and give each one's trace and measurement.
+
+- **Sixth to ninth sessions, quota host.** The host's part of a device
+  session now overlaps the device's next run, a session's ending is
+  costed, and one stalled tile no longer outweighs a steady record. With
+  an energy tile held for 250 ms on eight processors, no later round was
+  host-only in 12 of 12 runs, where the earlier rules scored 4 to 7 of the
+  next twelve rounds on the host alone in 11 of 12.
+- **Ninth and tenth sessions, quota host.** Comparing standing-aside
+  shares by whole rounds made the one-adapter hopping row 5% shorter, 2.97
+  against 3.11 and 3.12 s for the two builds before it, in 7 of 10 pairs.
+  The two-adapter rows read 1.5% and 2.4% longer than the build before,
+  winning 9 and 7 of 22 pairs, which the sample does not separate from no
+  difference. Rows on hosts without a quota did not change. Over half of
+  those comparisons were ended by one slow round, and in 3 of 70 runs a
+  record of one tile size left the second device on energy work alone.
+  Both have rules now. Neither rule was measured on a quota host
+  afterwards, because the later host's devices hardly score beside its
+  processors.
+- **Eleventh and twelfth sessions, 384 processors.** Waking lanes cost
+  more with more lanes, in the worker pool and in the rounds, and the
+  projection chooser repeated trials of routes that were 5 to 36 times
+  slower than the best. Fewer lanes than the default ran faster there
+  until those were removed. The default was kept. The table has medians
+  in seconds for the 120 s capture in the twelfth session, which rebuilt
+  the ninth session's final build ("before", 2 seeds) and the eleventh's final
+  build ("dispatch", 4 to 6 seeds) beside its own ("waits and tail", 4 to
+  6 seeds), with seeds alternating. The 27-processor rows are the same
+  host restricted by affinity, with the default 54 workers.
+
+  | Host, capture | Before | Dispatch | Waits and tail |
+  | --- | ---: | ---: | ---: |
+  | Whole host, flat, one adapter | 8.83 | 3.02 (2.76 to 3.29) | 3.04 (2.95 to 3.12) |
+  | Whole host, flat, two adapters | 7.89 | 3.01 (2.65 to 3.12) | 3.09 (2.97 to 3.12) |
+  | Whole host, hopping, one adapter | 20.12 | 4.83 (4.40 to 5.94) | 5.61 (5.37 to 5.71) |
+  | Whole host, hopping, two adapters | 14.96 | 5.79 (4.87 to 6.21) | 5.24 (4.85 to 5.61) |
+  | 27 processors, flat, one adapter | 4.42 | 3.37 (3.24 to 3.54) | 3.24 (3.18 to 3.28) |
+  | 27 processors, flat, two adapters | 4.48 | 3.47 (3.32 to 3.50) | 2.86 (2.84 to 2.93) |
+  | 27 processors, hopping, one adapter | 14.15 | 5.00 (4.45 to 5.19) | 4.81 (4.37 to 4.94) |
+  | 27 processors, hopping, two adapters | 10.66 | 4.46 (3.72 to 5.08) | 3.39 (3.28 to 4.71) |
+
+  The last column adds a waiting place for each lane of a round, the rule
+  for the last units of a job on both sides, and the rules for surprising
+  tiles. With two adapters on 27 processors a traced round's median fell
+  from 12.3 to 8.6 ms flat and from 10.7 and 11.6 ms to 8.7 and 8.4 ms
+  hopping. The three were not separated. Hopping rows hold the projection
+  stage's first trials, which differ by a second between runs. A last
+  build spaced a route's second trial, and its first trial in another
+  shape, by what a trial costs. Over 8 seeds against the build of the last
+  column, hopping on the whole host took 4.39 s (4.01 to 4.80) against
+  5.34 s (4.38 to 5.70) with two adapters and 4.49 s (3.89 to 5.06)
+  against 5.17 s (4.64 to 5.67) with one, shorter in 16 of 16 pairs. On 27
+  processors it was level, 3.39 against 3.32 s, as was the flat capture,
+  which makes no such trial (3.04 against 2.89 s, 2 of 8 pairs). After
+  the session the estimate across shapes was reduced to the rows alone.
+  The measured build also scaled it by the starts, which changes no trial
+  in these runs. The twelfth session's builds are the ninth session's
+  source archive `b5e60e774bc4206c` with overlays whose hashes are in
+  `run30/hashes.txt` of the evidence directory, simulator binaries
+  `ebf2e90a4de95689`, `3313406744005d28` and `1671bc760a74288f`.
+- **What the whole host shows about devices.** With 162 lanes a round
+  takes 6 to 8 ms, a coherent session's uploads took 6.4 ms, and the
+  devices scored 0 to 6 of 508 coherent units a round. Automatic then runs
+  as CPU only does: 2.74 and 2.96 s against 2.86 and 2.87 s hopping with
+  CPU projection. Forcing all scoring onto the devices took 4.65 to
+  4.76 s. On 27 of the same processors the devices scored every coherent
+  unit. Hopping in Automatic stays about 1.5 s above CPU only on the whole
+  host in a 120 s capture. That is device setup and the first trial of
+  each projection route, 0.65 to 1.00 s for CUDA FFT and 0.75 to 0.95 s
+  for Vulkan against 4.2 ms for an assignment on the processors. A
+  reception pays them once.
+- **Lanes on the whole host.** In the last two builds CPU-only hopping
+  took 2.86 and 2.87 s with the default 162 workers, 2.79 and 3.08 s with
+  54, 5.86 and 5.75 s with 16, and 4.37 and 4.28 s with 324, which is four
+  times the quota.
+  Before the dispatch defects were removed the same sweep read 8.39 s at
+  the default, 5.59 s at 54 and 20.66 s at 324.
+- **Checks.** The assignment test passed 4 of 5 runs on the twelfth
+  session's host. The failing run had a compiler beside it, and the notes
+  describe the block. The simulation test and the Vulkan parity test on
+  both devices passed. Eight runs of each of the last two builds exited
+  cleanly, as did 18 in the eleventh session. With the fortieth energy
+  tile held for 250 ms a run passed in 4.43 s. Retained quiet captures
+  that reported DATA: 4 of 581 in the ninth session and 1 of 411 in the
+  tenth, with coherent maxima of 20.02 to 20.90 against the cutoff of 20,
+  and none of 141 and 246 in the eleventh and twelfth.
+
+Limits. Four server types were measured, three of them under a known
+quota. Shorter rows
+have one to three runs, and single runs on these servers differ by a tenth,
+and by more on the 384-processor host. The
+captures hold no signal, so these are unsuccessful acquisitions. Reception
+probability was not measured. The 8 s quota row shows that Automatic costs
+0.3 s more than CPU only where the whole search takes 0.4 s, because device
+setup is not repaid. The rules for comparing shares under a quota, for a
+record of one tile size and for a tile that spans a quota stop have
+stand-in tests and no run on a host where they come into play. Open
+candidates are in
+[the notes](../_ref/algorithms-matrixModem/fsk-gpu-routing.md#claimed-rounds-instead-of-planned-splits).
+The traces and tables behind this section are in ignored
+`local-evidence/matrix-assignment-2026-12-09/`. Remove that directory once
+this change is reviewed and committed, or when a later measurement of the
+rounds replaces these tables.
 
 ### Bounded Tensor Core DFT qualification
 

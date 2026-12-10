@@ -248,7 +248,7 @@ include(cmake/TriadNvfp4.cmake)
 include(cmake/TriadVulkan.cmake)
 add_library(datapump_matrix STATIC EXCLUDE_FROM_ALL
   src/matrix/modem.cpp src/matrix/receiver.cpp src/matrix/link_plan.cpp src/matrix/coherent.cpp src/matrix/statistical.cpp src/matrix/helper.cpp
-  src/matrix/energy_search.cpp src/matrix/adapter_scorer.cpp src/matrix/scoring_vulkan.cpp src/matrix/projection_vulkan.cpp
+  src/matrix/energy_search.cpp src/matrix/assignment.cpp src/matrix/scoring_vulkan.cpp src/matrix/projection_vulkan.cpp
   src/matrix/coherent_tensor.cpp src/matrix/preview.cpp
   src/matrix/simulation.cpp src/matrix/audio.cpp src/matrix/message.cpp)
 target_include_directories(datapump_matrix PUBLIC include PRIVATE src)
@@ -323,6 +323,10 @@ if(NOT DATAPUMP_BUILD_WASM)
     add_executable(test_matrix_simulation tests/test_matrix_simulation.cpp)
     target_link_libraries(test_matrix_simulation PRIVATE datapump_matrix)
     add_test(NAME matrix_simulation COMMAND test_matrix_simulation)
+    add_executable(test_matrix_assignment tests/test_matrix_assignment.cpp)
+    target_link_libraries(test_matrix_assignment PRIVATE datapump_matrix)
+    target_include_directories(test_matrix_assignment PRIVATE src)
+    add_test(NAME matrix_assignment COMMAND test_matrix_assignment)
     add_executable(test_matrix_audio tests/test_matrix_audio.cpp)
     target_link_libraries(test_matrix_audio PRIVATE datapump_matrix)
     add_test(NAME matrix_audio COMMAND test_matrix_audio)
