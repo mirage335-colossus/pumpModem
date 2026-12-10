@@ -309,6 +309,10 @@ std::string_view waveform_id(Waveform waveform) {
     case Waveform::fast_31: return "31.25";
     case Waveform::fast_62: return "62.5";
     case Waveform::wide_125: return "15.625/125";
+    case Waveform::mid_15: return "15.625";
+    case Waveform::mid_15_31: return "15.625-31.25";
+    case Waveform::mid_15_62: return "15.625-62.5";
+    case Waveform::fast_31_62: return "31.25-62.5";
     }
     throw std::invalid_argument("Matrix waveform profile is unsupported");
 }
@@ -319,12 +323,16 @@ std::string_view waveform_label(Waveform waveform) {
     case Waveform::fast_31: return "31.25 Hz rate / 31.25 Hz spacing";
     case Waveform::fast_62: return "62.5 Hz rate / 62.5 Hz spacing";
     case Waveform::wide_125: return "15.625 Hz rate / 125 Hz spacing";
+    case Waveform::mid_15: return "15.625 Hz rate / 15.625 Hz spacing";
+    case Waveform::mid_15_31: return "15.625 Hz rate / 31.25 Hz spacing";
+    case Waveform::mid_15_62: return "15.625 Hz rate / 62.5 Hz spacing";
+    case Waveform::fast_31_62: return "31.25 Hz rate / 62.5 Hz spacing";
     }
     throw std::invalid_argument("Matrix waveform profile is unsupported");
 }
 
 Waveform parse_waveform(std::string_view id) {
-    for (auto waveform : {Waveform::standard, Waveform::fast_31, Waveform::fast_62, Waveform::wide_125})
+    for (auto waveform : supported_waveforms)
         if (id == waveform_id(waveform)) return waveform;
     throw std::invalid_argument("Matrix waveform profile is unsupported");
 }
@@ -389,7 +397,7 @@ UtcAddressRange utc_candidate_openings(UtcTime first_capture_start, UtcTime last
 void Profile::validate() const {
     if (address_mode != AddressMode::ordinal && address_mode != AddressMode::utc)
         throw std::invalid_argument("Matrix address mode is unsupported");
-    if (waveform > Waveform::wide_125)
+    if (std::ranges::find(supported_waveforms, waveform) == supported_waveforms.end())
         throw std::invalid_argument("Matrix waveform profile is unsupported");
     if (copies == 0 || copies > 64) throw std::invalid_argument("Matrix copies must be from 1 through 64");
     if (cells_per_tone == 0 || cells_per_tone > 32) throw std::invalid_argument("Matrix tone hold must be from 1 through 32 cells");

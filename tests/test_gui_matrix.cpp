@@ -1,15 +1,18 @@
 #include "../src/gui/application.hpp"
+#include "../src/gui/launch_command.hpp"
 #include "../src/gui/matrix/activity_window.hpp"
 #include "../src/gui/matrix/controller.hpp"
 #include "../src/gui/matrix/message_history.hpp"
 #include "../src/gui/matrix/tone_scope.hpp"
 #include "../src/gui/matrix/waterfall.hpp"
+#include "datapump/matrix/link_plan.hpp"
 #include "datapump/tuning.hpp"
 #include "fixture_keyfile.hpp"
 
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <iostream>
 #include <memory>
@@ -1748,6 +1751,16 @@ void matrix_console_applies_only_supported_plans() {
     check(has_option(F::matrix_link_spread,datapump::tuning::fast_acoustic_worst_spread.id)&&
           app.field(F::matrix_link_spread).options.size()==datapump::tuning::spread_presets().size()+2,
           "Matrix omitted a Fast spread declaration or offered a duplicate");
+    const auto& waveform_options=app.field(F::matrix_profile).options;
+    check(waveform_options.front().id=="auto"&&
+          waveform_options.size()==matrix::supported_waveforms.size()+1,
+          "Matrix omitted a waveform profile from its selector");
+    for(std::size_t i=0;i<matrix::supported_waveforms.size();++i) {
+        const auto profile=matrix::supported_waveforms[i];
+        check(waveform_options[i+1].id==matrix::waveform_id(profile)&&
+              waveform_options[i+1].label==matrix::waveform_label(profile),
+              "Matrix waveform menu did not preserve the catalog's rates and spacing");
+    }
 
     using namespace std::chrono_literals;
     const auto& power = matrix_console_field(F::matrix_radio_fsk);
@@ -1795,7 +1808,7 @@ void matrix_console_applies_only_supported_plans() {
           "Matrix did not acknowledge an accepted command while showing its settings");
     settle();
     check(app.field(F::matrix_link_status).text=="Accepted"&&app.field(F::matrix_radio_fsk).text=="40"&&
-          app.field(F::matrix_radio_fsk_unit).selected=="w"&&app.field(F::matrix_copies).selected=="1"&&
+          app.field(F::matrix_radio_fsk_unit).selected=="w"&&
           app.field(F::matrix_link_command).text.find("--tx-power 40W")!=std::string::npos,
           "Matrix failed to load and normalize a complete valid link command");
     const auto accepted_radius=app.field(F::matrix_carrier_radius).text;
@@ -1824,7 +1837,7 @@ void matrix_console_applies_only_supported_plans() {
     app.activate(load);
     settle();
     check(app.field(F::matrix_link_status).text=="Accepted"&&
-          app.field(F::matrix_profile).options.front().label=="Auto · 15.625 Hz rate / 125 Hz spacing"&&
+          app.field(F::matrix_profile).options.front().label=="Auto · receiver headroom · 15.625 Hz rate / 125 Hz spacing"&&
           app.field(F::matrix_console_status).text.find("15.625 Hz rate / 125 Hz spacing")!=std::string::npos,
           "Matrix did not choose and show the 125 Hz waveform for Aurora worst");
     const auto aurora_command=app.field(F::matrix_link_command).text;
@@ -1834,11 +1847,12 @@ void matrix_console_applies_only_supported_plans() {
           app.field(F::matrix_link_command).text==aurora_command&&
           app.field(F::matrix_console_status).text.find("15.625 Hz rate / 125 Hz spacing")!=std::string::npos,
           "Incompatible forced Matrix waveform replaced the accepted Aurora waveform");
-    app.edit(command,"--spread-preset hf-best --waveform 31.25");
+    app.edit(command,"--spread-preset hf-best --waveform 15.625-31.25");
     app.activate(load);
     settle();
-    check(app.field(F::matrix_link_status).text=="Accepted"&&app.field(F::matrix_profile).selected=="31.25"&&
-          app.field(F::matrix_link_command).text.find("--waveform 31.25")!=std::string::npos,
+    check(app.field(F::matrix_link_status).text=="Accepted"&&app.field(F::matrix_profile).selected=="15.625-31.25"&&
+          app.field(F::matrix_link_command).text.find("--waveform 15.625-31.25")!=std::string::npos&&
+          app.field(F::matrix_console_status).text.find("15.625 Hz rate / 31.25 Hz spacing")!=std::string::npos,
           "Matrix did not round-trip a compatible explicit waveform command");
     app.select(F::matrix_profile,"auto");
     settle();
@@ -1879,12 +1893,21 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
     app.select(F::matrix_compute,"cpu");
     check(app.field(F::matrix_link_status).text=="Accepted",
           "Matrix did not apply the default link before the simulation fixture");
-    // Exercise an automatically selected fast waveform through the same
+    // Exercise an automatically selected waveform through the same
     // simulation startup, physical completion, and replay as live settings.
     app.select(F::matrix_link_spread,"none");
     app.select(F::matrix_link_baseband,"off");
     app.edit(F::matrix_radio_fsk,"40000");
     app.edit(F::matrix_arrival,"0.037");
+    matrix::Profile geometry;
+    geometry.address_mode=matrix::AddressMode::utc;
+    const auto automatic=matrix::plan_link({.transmit_dbm=10.*std::log10(40.)+30.,
+        .baseband_oscillator="off",.spread="none"},geometry);
+    check(automatic.fits,"Matrix GUI Auto fixture does not fit the modeled link");
+    const auto waveform=launch_command::format_number(automatic.profile.fsk_rate_hz())+
+        " Hz rate / "+launch_command::format_number(automatic.profile.tone_spacing_hz())+" Hz spacing";
+    const auto starts="UTC start grid "+launch_command::format_number(
+        std::chrono::duration<double>(automatic.profile.utc_opening_period()).count())+" s";
 
     const auto finish_computation=[&] {
         const auto deadline=std::chrono::steady_clock::now()+15s;
@@ -1898,7 +1921,9 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
     finish_computation();
     check(app.field(F::matrix_status).text=="Simulation replay playing"&&
           app.field(F::matrix_console_status).text.starts_with("Sim 2/2 words · closed")&&
-          app.field(F::matrix_console_status).text.find("62.5 Hz rate / 62.5 Hz spacing")!=std::string::npos,
+          app.field(F::matrix_console_status).text.find(waveform)!=std::string::npos&&
+          app.field(F::matrix_link_plan).text.find(starts)!=std::string::npos&&
+          app.field(F::matrix_link_plan).text.find("Receive work ")!=std::string::npos,
           "Matrix hid or missed the declared-link decode and its physical closure during paced replay");
     app.select_page(ui::Page::matrix_simulation);
     const auto& preview_action=matrix_page_action(C::matrix_preview,ui::Page::matrix_simulation);

@@ -1,6 +1,6 @@
 # Matrix Modem FSK specification
 
-Current draft design contract for a standalone modem, reconciled through November 29, 2026. Its requirements govern where later decisions refine the [original brief](matrixModem.md). Named reference profiles and receiver rules apply within their stated scope. Prototype implementation choices and measured results are documented separately; alternative processing routes require qualification against the same reception, search-coverage and resource requirements.
+Current draft design contract for a standalone modem. Its requirements govern where later decisions refine the [original brief](matrixModem.md). Named reference profiles and receiver rules apply within their stated scope. Prototype implementation choices and measured results are documented separately. Alternative processing routes require qualification against the same reception, search-coverage and resource requirements.
 
 The native ten-bit HF experiments include configured-calendar comparisons and a bounded receiver that acquires DATA timing and ordinal from noisy IQ with Helper off or on. Hopping is off in these experiments. Wire interoperability, field sensitivity and sustained service for the full search remain open. [Native reference](algorithms-matrixModem/block-reception/README.md#implementation-status) · [Blind acquisition and current limits](algorithms-matrixModem/detector-ui/README.md#blind-fsk-acquisition) · [Research and measured limits](../_ref/algorithms-matrixModem/fsk-reconciliation.md)
 
@@ -18,9 +18,9 @@ Give credible theoretical failure cases the same design attention as observed fa
 
 **Prioritize getting the first ten-bit word through on the weakest intended links.** A word can carry enough information for the operators to arrange a faster link. When a single attempt can take hours, size it for the required first-attempt delivery probability before minimizing airtime.
 
-1. **Choose spacing and tone rate for the link.** Select the FSK spacing for the expected spread and usable band, then select the tone rate for the energy and phase coherence the receiver can use. [Waveform settings](#choose-spacing-and-tone-rate)
-2. **Size the copies and interleaver.** Use the ten-bit word of the existing code and the fewest copies that meet the delivery target at the expected received power and loss pattern. Compare qualified tone and hop settings if another geometry can deliver the word sooner. Configure the chosen profile at both ends in advance. [Interleaver and loss targets](#interleaver-span-and-lost-hops)
-3. **Use the shortest qualified schedule.** Require the missed-word, wrong-word and quiet false-admission targets, plus complete receiver service within the deadline and workspace limits. Once a schedule under 10 s meets those targets, use it without extending it just to increase interleaver span. A resend uses a new public ordinal. A fully obscured block needs another reception opportunity. [Short-word sizing and qualification](../_ref/algorithms-matrixModem/fsk-reconciliation.md#short-word-airtime)
+1. **Choose spacing and tone rate for the link.** Evaluate compatible pairs for usable band, Doppler spread, differential delay, and receiver headroom. [Waveform settings](#choose-spacing-and-tone-rate)
+2. **Size the copies and interleaver.** Use the ten-bit word of the existing code. Evaluate copy counts against the delivery target, received power, loss pattern, and the complete receiver work including the UTC schedule. Configure the chosen profile at both ends in advance. [Interleaver and loss targets](#interleaver-span-and-lost-hops)
+3. **Prioritize complete receiver capacity.** Require the missed-word, wrong-word, and quiet false-admission targets, plus complete receiver service within the deadline and workspace limits. Prefer shorter airtime where estimated receiver work is comparable. A resend uses a new public ordinal. A fully obscured block needs another reception opportunity. [Short-word sizing and qualification](../_ref/algorithms-matrixModem/fsk-reconciliation.md#short-word-airtime)
 
 | One ten-bit word | Scheduled airtime | From block start through two quiet blocks (historical comparison) |
 | --- | ---: | ---: |
@@ -36,9 +36,9 @@ A word can be admitted at its block decision. The completion column preserves th
 | Term | Matrix FSK meaning |
 | --- | --- |
 | **Tone** | One FSK beep at one assigned frequency position, held for `C` cells. A **held tone** uses `C > 1`. |
-| **Cell** | Base time unit `T`. For spacing `Δf` in Hz, a cell lasts `1000/Δf` ms. At one cell per tone, that is also `1000 / tone rate` ms. |
+| **Cell** | Base time unit `T`, the reciprocal of the analysis-bin spacing for the 512-sample transform. A one-cell tone lasts `T`. |
 | **Row** | One cell of observations in the aligned HF reference waterfall. Its FFT uses 512 samples at 3,200 complex samples/s, spanning 160 ms. A tone in the format drawing spans `C` cell rows. |
-| **Position** | One allowed tone centre. Positions are spaced `Δf = 1/T` apart when `T` is in seconds. |
+| **Position** | One allowed tone centre. Consecutive positions use an integer stride on the analysis grid, so spacing is `Δf = stride/T` when `T` is in seconds. |
 | **Block** | The full waterfall rectangle for one scheduled word, including all rows and any hop guards or unused slots. |
 | **Hop** | With frequency-hopping spread spectrum (FHSS), one stay at a temporary shift frequency, including its quiet edges. A hop can hold several tones. |
 | **Payload** | The useful message bits. A short command can carry a single bit. |
@@ -136,27 +136,35 @@ Over-the-horizon radar can leave corrupted evidence as well as flagged erasures.
 
 ### Choose spacing and tone rate
 
-**Production selection.** Use the complete Fast spread catalog. The automatic
-planner considers the 6.25/6.25, 31.25/31.25, 62.5/62.5 and 15.625/125 Hz
-rate/spacing pairs. Require tone spacing at least twice the declared Doppler
-width and flat tone duration at least four times the declared differential
-delay. Among eligible pairs, choose the shortest word that meets the modeled
-link margin. Reject declarations for which the available geometry cannot meet
-both spread conditions. The compact 15.625/125 Hz geometry places tones on
-every eighth analysis bin. The 62.5/62.5 Hz geometry with affine search
-requires explicit selection under the current automatic capacity policy.
-[Matrix planner and current limits](../docs/matrix-modem.md#choose-a-waveform-from-the-declared-spread)
+**Production selection.** Use the complete Fast spread catalog. Prefer the
+6.25, 15.625, 31.25 and 62.5 Hz values for rate and spacing. These are independent
+choices. Require tone spacing at least twice the declared Doppler width or
+deviation, and flat tone duration at least four times the declared differential
+delay. Use the 125 Hz spacing at 15.625 symbols/s when the preferred spacings
+cannot meet the link requirements, as with Aurora Worst. Wider spacing
+separates frequency choices. Temporal coherence still depends on Doppler and
+the observation duration. [ITU-R F.1487 spread convention](https://www.itu.int/dms_pubrec/itu-r/rec/f/R-REC-F.1487-0-200005-I%21%21PDF-E.pdf#page=11) · [Coherence and spread](https://web.stanford.edu/~dntse/papers/main.pdf#page=51)
 
-**Configure FSK spacing `Δf` and flat-interval tone rate `r`.** In the draft preset family, `j = log₂(6.25 Hz / Δf)` is derived from the chosen spacing. The receiver derives the cell duration `T = 1/Δf` and the whole-cell hold `C = Δf/r`. Choose a rate that gives integer `C ≥ 1`.
+Among geometries meeting the modeled margin and the receiver search constraints,
+choose for sustained receiver headroom. Account for full acquisition, including
+timing rows, UTC candidates, carrier and clock hypotheses, projections and
+scoring. Choose the shorter word among plans within 15% of the minimum modeled
+work. Make the waveform and UTC choice deterministic from shared link settings.
+Both stations use that geometry while their CPU and GPU assignments adapt
+locally. The estimate ranks candidates. Actual realtime capacity requires
+complete-receiver measurements. The 62.5/62.5 Hz geometry with affine search
+currently requires explicit selection. [Matrix planner and current limits](../docs/matrix-modem.md#choose-a-waveform-from-the-declared-spread)
+
+**Configure FSK spacing `Δf` and flat-interval tone rate `r`.** With analysis-bin spacing `1/T`, set the frequency stride to an integer `Δf T` and the whole-cell hold to an integer `C = 1/(rT) ≥ 1`. The mixed 31.25/62.5 Hz profile uses 16 kHz I/Q, stride two, and a 32 ms cell. Its tone frequencies match the existing 62.5/62.5 Hz profile. A two-cell hold on the latter would keep its denser timing lattice.
 
 | Control | Effect and selection |
 | --- | --- |
-| **FSK spacing `Δf`** | Pick a position grid for expected Doppler spread, offset uncertainty and usable passband. The draft spacings are 6.25 Hz and successive halvings. A tighter grid fits more choices into a narrow band. A wider grid spacing separates adjacent alternatives under spread. |
-| **FSK tone rate `Δf/C`** | At a fixed spacing, choose `Δf`, `Δf/2`, `Δf/3`, … tones/s by holding each tone for `C` whole cells. At 6.25 Hz spacing, 160 ms tones give 6.25 tones/s and 320 ms tones give 3.125 tones/s. These are rates during the flat interval. |
+| **FSK spacing `Δf`** | Pick a position grid for expected Doppler spread, offset uncertainty and usable passband. A tighter grid fits more choices into a narrow band. A wider grid spacing separates adjacent alternatives under spread. |
+| **FSK tone rate `1/(CT)`** | Choose cell duration and hold for available energy, maximum differential delay, temporal coherence, and receiver work. For example, two 160 ms cells give a 320 ms tone. |
 | **Grid origin `f₀` and position count `N`** | Use `N ≥ 2` centres `f₀ + nΔf` for `n = 0 … N−1`. At fixed spacing, `N` changes the total grid span and the number of distinct labels a slot can carry. Budget passband for offset, spread and filter transitions. |
 | **Copies per symbol `L`** | More copies add tones and airtime at the same FSK rate. Size them for received power, loss duration, diversity and deadline. |
 
-Choose spacing for the channel, then set the tone rate. A slower rate on the same grid collects more energy per tone at fixed power. Faster phase variation can favor shorter observation windows, even inside a held tone. The reciprocal cell duration aligns positions with rectangular FFT bins. Where the passband permits, the spacing presets allow a 512-sample transform at the corresponding decimated rate. [Lattice and sample rates](../_ref/algorithms-matrixModem/fsk-design-study.md#3-lattice) · [Tone length comparisons](../_ref/algorithms-matrixModem/fsk-reconciliation.md#choosing-tone-length-and-power-constraints)
+A slower rate on the same frequency grid collects more energy per tone at fixed power. Faster phase variation can favor shorter observation windows, even inside a held tone. Use the corresponding decimated sample rate for the 512-sample transform and the integer stride to align tone positions with its bins. [Lattice and sample rates](../_ref/algorithms-matrixModem/fsk-design-study.md#3-lattice) · [Tone length comparisons](../_ref/algorithms-matrixModem/fsk-reconciliation.md#choosing-tone-length-and-power-constraints)
 
 Spacing measures adjacent grid positions. Successive tones can skip bins or repeat the same position. A wider-spaced placement pool at the same cell duration is also a candidate for strong spread. It gives up frequency choices in a fixed passband, so check the surviving codewords and receiver sensitivity for that pool. [Adjacent and spaced-bin comparisons](../_ref/algorithms-matrixModem/fsk-lattice-validity.md#adjacent-tones-under-diffuse-doppler)
 
@@ -217,7 +225,7 @@ Estimate observer detection probability at a stated false-alarm probability, lis
 
 ## Keys and addressing
 
-Before coding, XOR the payload with AES-256-CTR and Serpent-256-CTR keystreams, preserving bit count. Use separate AES-256 purposes for symbol order, matrices, masks, placement, hops and phase. Keep DATA words contiguous. The 6.25 Hz profile keys its even-second opening by that exact time and each continuation by its full-word UTC bucket. Compact profiles prefer a 2.048-second opening period or a nearby compatible one. They key each word by its exact scheduled point on the grid given by the greatest common divisor of the opening period and word duration. A geometry that cannot keep a sufficiently wide key interval on those grids retains the 2.000-second opening and its previous UTC bucket calendar. Each address context binds the epoch namespace, waveform geometry and operator-configured nominal shift rounded to the configured multiple of 10 Hz. Every hop and receiver correction uses that same nominal shift for the key address. Explicit ordinal-addressed experiments use a separate context. [Production UTC calendar](../docs/matrix-modem.md#utc-addressing-and-acquisition) · [Prior key interface and wire research](../_ref/algorithms-matrixModem/fsk-reconciliation.md#integration-and-profile-selection)
+Before coding, XOR the payload with AES-256-CTR and Serpent-256-CTR keystreams, preserving bit count. Use separate AES-256 purposes for symbol order, matrices, masks, placement, hops and phase. Keep DATA words contiguous. The 6.25 Hz profile keys its even-second opening by that exact time and each continuation by its full-word UTC bucket. The link planner admits launch periods up to 2.048 seconds. Compact profiles prefer an exact grid when its key interval is wide enough for efficient acquisition. Derive the interval from the greatest common divisor of the launch period and full word duration. Use the 2.000-second bucket calendar where no eligible exact grid preserves address density. Longer grids remain available in explicitly provisioned native compatibility profiles. The receiver dates each possible word onset from capture time and searches the full ±6-second allowance. The launch period controls the arrival schedule and the wait for a launch point. Each address context binds the epoch namespace, waveform geometry and operator-configured nominal shift rounded to the configured multiple of 10 Hz. Every hop and receiver correction uses that same nominal shift for the key address. Explicit ordinal-addressed experiments use a separate context. [Production UTC calendar](../docs/matrix-modem.md#utc-addressing-and-acquisition) · [Prior key interface and wire research](../_ref/algorithms-matrixModem/fsk-reconciliation.md#integration-and-profile-selection)
 
 ## Receiver search
 
@@ -232,6 +240,8 @@ Preserve the independent DATA frequency correction and scoring path when evaluat
 ### Projection and evidence
 
 An **aperture** is the receiver's sample interval for one projection. The aligned reference plot uses one cell per aperture. A held tone can use both cell-length and longer apertures. For each timing hypothesis, compatible scoring paths reuse complex frequency projections with equivalent sample support, preprocessing and normalization.
+
+When using shared evidence to skip scoring, bound every active admission branch under the declared search. Include narrow and spread-weighted energy, each coherent window, and any statistical or aided branch, with normalization, clipping and arithmetic error accounted for. Score unresolved candidates with the qualified full path. Preserve the observations required for a physical quiet decision. Evaluate complete work on fresh quiet, near-threshold DATA, blockers, and diffuse or delayed captures before enabling a screen. [Existing bounded projection evidence](../_ref/algorithms-matrixModem/fsk-gpu-routing.md)
 
 | What can happen to the transmitted marks | Receiver response |
 | --- | --- |

@@ -126,56 +126,89 @@ void spread_selection_plan() {
     using namespace datapump::matrix;
     LinkInputs link;
     link.path_loss_db = 100;
+    constexpr Profile automatic{.address_mode = AddressMode::utc};
+    constexpr Profile peer_previous{.copies = 8, .address_mode = AddressMode::utc, .waveform = Waveform::wide_125};
     struct Expected {
         std::string_view spread;
-        Waveform waveform;
         double doppler_hz, delay_ms;
     };
     constexpr std::array declarations{
-        Expected{"none", Waveform::fast_62, 0, 0},
-        Expected{"acoustic-worst", Waveform::standard, .5, 35},
-        Expected{"sub9-best", Waveform::fast_31, .001, .005},
-        Expected{"sub9-moderate", Waveform::fast_31, .005, .05},
-        Expected{"sub9-worst", Waveform::fast_31, .05, 5},
-        Expected{"hf-best", Waveform::fast_31, .1, .5},
-        Expected{"hf-midlatitude-moderate", Waveform::fast_31, .5, 1},
-        Expected{"ft8-disturbed", Waveform::fast_31, 1, 2},
-        Expected{"hf-moderate", Waveform::fast_31, 10, 6},
-        Expected{"hf-worst", Waveform::wide_125, 30, 7},
-        Expected{"aurora-best", Waveform::fast_31, 10, 3},
-        Expected{"aurora-worst", Waveform::wide_125, 55, 11},
-        Expected{"eme-focused", Waveform::fast_31, 6, .5},
+        Expected{"none", 0, 0},
+        Expected{"acoustic-worst", .5, 35},
+        Expected{"sub9-best", .001, .005},
+        Expected{"sub9-moderate", .005, .05},
+        Expected{"sub9-worst", .05, 5},
+        Expected{"hf-best", .1, .5},
+        Expected{"hf-midlatitude-moderate", .5, 1},
+        Expected{"ft8-disturbed", 1, 2},
+        Expected{"hf-moderate", 10, 6},
+        Expected{"hf-worst", 30, 7},
+        Expected{"aurora-best", 10, 3},
+        Expected{"aurora-worst", 55, 11},
+        Expected{"eme-focused", 6, .5},
     };
     for (const auto& expected : declarations) {
         link.spread = expected.spread;
-        const auto plan = plan_link(link);
-        require(plan.fits && plan.profile.waveform == expected.waveform && plan.profile.copies == 1 &&
-                    plan.doppler_hz == expected.doppler_hz && plan.delay_ms == expected.delay_ms,
-                "Matrix did not choose the shortest compatible waveform for " + std::string(expected.spread));
-        if (expected.spread == "none")
-            require(plan.search.clock_trial_ppm == 0. && plan.declared_clock_error_ppm == 100.,
-                    "Matrix flat fast profile lost its declared clock allowance or ran redundant clock trials");
+        const auto plan = plan_link(link, automatic);
+        const auto& profile = plan.profile;
+        const auto name = std::string(expected.spread);
+        require(plan.fits && profile.address_mode == AddressMode::utc &&
+                    plan.doppler_hz == expected.doppler_hz && plan.delay_ms == expected.delay_ms &&
+                    profile.tone_spacing_hz() >= 2. * expected.doppler_hz &&
+                    1000. / profile.fsk_rate_hz() >= 4. * expected.delay_ms &&
+                    profile.utc_opening_period() <= std::chrono::milliseconds(2048),
+                "Matrix selected incompatible automatic geometry for " + name);
+        require(plan.declared_clock_error_ppm == 100. &&
+                    (expected.spread == "none" || plan.search.clock_trial_ppm == 100.) &&
+                    plan.estimated_receiver_work > 0. && plan.estimated_word_scores_per_second > 0. &&
+                    std::abs(plan.block_en0_db - (plan.cn0_db_hz + 10. * std::log10(plan.word_seconds))) < 1.e-6 &&
+                    std::abs(plan.margin_db - (plan.block_en0_db - plan.required_en0_db)) < 1.e-6 &&
+                    plan.margin_db >= link.reserve_db,
+                "Matrix lost clock coverage, work or energy accounting for " + name);
+        const auto peer = plan_link(link, peer_previous);
+        require(peer.fits && peer.profile.waveform == profile.waveform && peer.profile.copies == profile.copies &&
+                    peer.profile.cells_per_tone == profile.cells_per_tone &&
+                    peer.profile.utc_key_slot() == profile.utc_key_slot() &&
+                    peer.search.clock_trial_ppm == plan.search.clock_trial_ppm &&
+                    peer.estimated_receiver_work == plan.estimated_receiver_work,
+                "Matrix endpoints disagreed on the automatic wire profile for " + name);
     }
+
+    link.spread = "none";
+    const auto flat_fast = plan_link(link, automatic, Waveform::fast_62);
+    require(flat_fast.fits && flat_fast.profile.copies == 1 && flat_fast.search.clock_trial_ppm == 0. &&
+                flat_fast.declared_clock_error_ppm == 100.,
+            "Matrix flat fast profile lost its declared clock allowance or ran redundant clock trials");
+
     link.spread = "hf-midlatitude-moderate";
-    const auto typical = plan_link(link);
-    const auto peer = plan_link(link, Profile{.address_mode = AddressMode::utc, .waveform = Waveform::wide_125});
-    const auto explicit_fast = plan_link(link, {}, Waveform::fast_62);
-    require(typical.profile.waveform == Waveform::fast_31 && typical.search.clock_trial_ppm == 100. &&
-                peer.fits && peer.profile.waveform == typical.profile.waveform &&
-                peer.profile.copies == typical.profile.copies && peer.search.clock_trial_ppm == 100. &&
-                explicit_fast.fits && explicit_fast.profile.waveform == Waveform::fast_62 &&
-                explicit_fast.search.clock_trial_ppm == 100.,
-            "Matrix automatic service policy lost clock coverage or disabled explicit fast search");
+    const auto typical = plan_link(link, automatic);
+    for (const auto waveform : {Waveform::fast_31, Waveform::fast_31_62, Waveform::fast_62}) {
+        const auto explicit_fast = plan_link(link, automatic, waveform);
+        require(explicit_fast.fits && explicit_fast.profile.waveform == waveform &&
+                    explicit_fast.search.clock_trial_ppm == 100. &&
+                    typical.estimated_receiver_work <= explicit_fast.estimated_receiver_work &&
+                    (waveform != Waveform::fast_62 ||
+                        typical.estimated_receiver_work < explicit_fast.estimated_receiver_work),
+                "Matrix automatic service cost did not improve on explicit fast " + std::string(waveform_id(waveform)));
+    }
+
+    link.spread = "hf-worst";
+    const auto hf = plan_link(link, automatic);
+    require(hf.fits && hf.profile.waveform == Waveform::mid_15_62 &&
+                hf.profile.tone_spacing_hz() == 62.5 && hf.profile.fsk_rate_hz() == 15.625,
+            "Matrix did not choose the mixed 15.625/62.5 Hz waveform for HF Worst");
 
     link.spread = "aurora-worst";
-    const auto aurora = plan_link(link);
+    const auto aurora = plan_link(link, automatic);
     require(aurora.fits && aurora.profile.waveform == Waveform::wide_125 &&
                 aurora.profile.tone_spacing_hz() == 125. && aurora.profile.fsk_rate_hz() == 15.625 &&
                 aurora.doppler_hz == 55. && aurora.delay_ms == 11.,
             "Matrix did not choose the wide-spaced waveform for the worst Aurora declaration");
-    const auto incompatible = plan_link(link, {}, Waveform::standard);
-    require(!incompatible.fits && !incompatible.limit.empty(),
-            "Matrix accepted a manually selected waveform incompatible with the declared spread");
+    for (const auto waveform : {Waveform::standard, Waveform::mid_15_62}) {
+        const auto incompatible = plan_link(link, automatic, waveform);
+        require(!incompatible.fits && !incompatible.limit.empty(),
+                "Matrix accepted a manually selected waveform incompatible with the declared spread");
+    }
 }
 
 void utc_calendar_reacquires_from_capture() {
@@ -1201,16 +1234,21 @@ void waveform_spread_reception() {
         Waveform waveform;
         Channel channel;
         double doppler_hz, delay_ms;
-        milliseconds clock_error;
+        milliseconds capture_clock_offset;
         unsigned copies;
         milliseconds opening_period;
         bool exact;
+        double block_en0_db = 83.;
+        float clock_ppm = 0.f;
+        bool check_wrong_key = false;
     };
     constexpr std::array cases{
-        Case{Waveform::fast_31, Channel::two_ray, 10., 6., milliseconds{5990}, 1, 2048ms, true},
-        Case{Waveform::fast_62, Channel::flat, 0., 0., milliseconds{-5990}, 1, 2048ms, true},
-        Case{Waveform::wide_125, Channel::diffuse, 55., 11., milliseconds{5800}, 2, 2048ms, true},
-        Case{Waveform::fast_62, Channel::flat, 0., 0., milliseconds{-5990}, 7, 2s, false},
+        Case{Waveform::fast_31, Channel::two_ray, 10., 6., 5990ms, 1, 2048ms, true, 83., 100.f},
+        Case{Waveform::fast_31_62, Channel::two_ray, 10., 6., 5990ms, 1, 2048ms, true, 44., 100.f},
+        Case{Waveform::mid_15_62, Channel::diffuse, 30., 7., -5990ms, 1, 2048ms, true, 47., 100.f, true},
+        Case{Waveform::fast_62, Channel::flat, 0., 0., -5990ms, 1, 2048ms, true},
+        Case{Waveform::wide_125, Channel::diffuse, 55., 11., 5800ms, 2, 2048ms, true},
+        Case{Waveform::fast_62, Channel::flat, 0., 0., -5990ms, 7, 2s, false},
     };
     for (const auto& fixture : cases) {
         const Profile profile{.copies = fixture.copies, .address_mode = AddressMode::utc,
@@ -1221,7 +1259,7 @@ void waveform_spread_reception() {
         constexpr double arrival = .003;
         const auto iq_rate = profile.iq_rate();
         const auto onset = std::uint64_t(std::llround(arrival * iq_rate));
-        const float declared_clock_ppm = fixture.waveform == Waveform::fast_31 ? 100.f : 0.f;
+        const float declared_clock_ppm = std::abs(fixture.clock_ppm);
         // A small declared drift also exercises reuse of the interpolation
         // bank, giving a deterministic counter for the clock work.
         const float declared_drift = declared_clock_ppm > 0 ? .05f : 0.f;
@@ -1231,27 +1269,30 @@ void waveform_spread_reception() {
             .acquisition_window_samples = unsigned(onset + 256 +
                 std::ceil(fixture.delay_ms * iq_rate / 1000.)),
             .clock_trial_ppm = declared_clock_ppm, .drift_trial_hz_per_second = declared_drift};
-        Simulation channel{.channel = fixture.channel, .block_en0_db = 83,
+        Simulation channel{.channel = fixture.channel, .block_en0_db = fixture.block_en0_db,
             .carrier_hz = 0, .drift_hz_per_second = declared_drift,
-            .clock_ppm = declared_clock_ppm, .arrival_seconds = arrival,
+            .clock_ppm = fixture.clock_ppm, .arrival_seconds = arrival,
             .delay_ms = fixture.delay_ms, .spread_hz = fixture.doppler_hz};
         channel.scheduled_data_utc = UtcTime{seconds{1'800'000'000}} + milliseconds{29};
-        channel.capture_clock_offset = fixture.clock_error;
+        channel.capture_clock_offset = fixture.capture_clock_offset;
         const UtcTime first_data_utc{seconds{1'800'000'000} + fixture.opening_period};
         require(profile.utc_opening_period() == fixture.opening_period && profile.utc_exact_calendar() == fixture.exact,
                 "Matrix compact waveform used the wrong opening period or key calendar");
         const auto first = utc_transmit_word_address(profile, first_data_utc, 0);
         std::vector<Receipt> events;
-        const auto processing = simulate(profile, key, search, payloads, channel, [&](SessionUpdate update) {
+        const auto record_receipts = [&](SessionUpdate update) {
             for (auto& receipt : update.receipts)
                 if (receipt.decision == Decision::data || receipt.decision == Decision::complete)
                     events.push_back(std::move(receipt));
-        });
+        };
+        const auto processing = simulate(profile, key, search, payloads, channel, record_receipts);
         const std::string name(waveform_id(profile.waveform));
         require(declared_clock_ppm == 0. || (processing.projection_clock.units > 0 &&
                     processing.projection_clock_reused_cells > 0),
                 name + " Matrix UTC search did not execute the declared clock trials");
-        require(events.size() == payloads.size() + 1, name + " Matrix waveform missed DATA or the physical quiet slot");
+        require(events.size() == payloads.size() + 1,
+                name + " Matrix waveform expected " + std::to_string(payloads.size() + 1) +
+                " DATA and completion receipts, got " + std::to_string(events.size()));
         for (std::size_t i = 0; i < payloads.size(); ++i) {
             const auto& receipt = events[i];
             const auto address_step = i == 0 ? profile.address_step() : receipt.ordinal - events[i - 1].ordinal;
@@ -1288,6 +1329,14 @@ void waveform_spread_reception() {
         const auto frequency = preview.first_hz + double(peak) * preview.bin_spacing_hz;
         require(std::abs(frequency - grid_center_hz - profile.position_hz(position)) < 1.e-9,
                 name + " Matrix preview peak disagrees with the frequency of the scheduled first tone");
+
+        if (fixture.check_wrong_key) {
+            events.clear();
+            channel.wrong_key_control = true;
+            const auto wrong_key = simulate(profile, key, search, payloads, channel, record_receipts);
+            require(wrong_key.acquisition_exhausted && events.empty(),
+                    name + " Matrix acquired a wrong-key transmission or counted it as quiet completion");
+        }
     }
 }
 

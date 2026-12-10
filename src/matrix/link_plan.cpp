@@ -8,6 +8,8 @@
 #include <limits>
 #include <numbers>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 
 namespace datapump::matrix {
 namespace {
@@ -15,8 +17,8 @@ namespace {
 constexpr double nominal_required_en0_db = 26.;
 constexpr double reference_cells = 64.;
 constexpr double nominal_clock_loss_limit_db = 1.;
+constexpr double comparable_receive_work = 1.15;
 constexpr std::array<unsigned, 7> copy_options{1, 2, 4, 8, 16, 32, 64};
-constexpr std::array waveforms{Waveform::standard, Waveform::fast_31, Waveform::fast_62, Waveform::wide_125};
 
 void validate_input(const LinkInputs& inputs) {
     const auto finite = [](double value) { return std::isfinite(value); };
@@ -116,6 +118,46 @@ double nominal_clock_loss(double seconds, double tone_duration, double maximum_h
     return amplitude > 0. ? -20. * std::log10(amplitude) : std::numeric_limits<double>::infinity();
 }
 
+struct ReceiveWork {
+    double relative, word_scores;
+};
+
+ReceiveWork estimate_receive_work(const Profile& profile, const Search& search) {
+    constexpr double apertures_per_cell = 8.;
+    const double starts = apertures_per_cell * profile.bin_spacing_hz();
+    const double utc_span = 2. * (utc_search_radius.count() + 1. / starts);
+    const double key_interval = std::chrono::duration<double>(profile.utc_key_slot()).count();
+    const double addresses = (profile.utc_exact_calendar() ? std::floor(utc_span / key_interval) :
+        std::ceil(utc_span / key_interval)) + 1. +
+        (profile.utc_uniform_calendar() ? 0. : std::floor(utc_span / utc_data_start_period.count()) + 1.);
+    const double carrier_bins = 1. + 2. * std::ceil(search.carrier_radius_hz / (profile.bin_spacing_hz() / 2.));
+    const double trials = (search.clock_trial_ppm ? 3. : 1.) * (search.drift_trial_hz_per_second ? 3. : 1.);
+    const double tones = profile.tone_count();
+    const double families = starts * addresses * carrier_bins * trials;
+
+    // Match the coarse projection lattice. Consecutive nominal groups can
+    // retain their overlapping rows when no affine trial replaces the tile.
+    const double group = std::clamp(std::size_t(1024) / profile.tone_count(), std::size_t(1), std::size_t(16));
+    const double stride = apertures_per_cell * profile.cells_per_tone;
+    const double nominal_rows = trials == 1. && group >= stride ? 1. :
+        1. + (tones - 1.) * std::min(group, stride) / group;
+    const double projections = starts * (nominal_rows + (trials - 1.) * tones) * profile.cells_per_tone;
+    // Relative FFT/interpolation cost from local full-clock versus nominal
+    // 62.5 Hz replay. This ranks plans and makes no hardware capacity promise.
+    constexpr double projection_weight = 12.;
+    constexpr double reference = 500. * (24. * 3. * 32. + projection_weight);
+    return {(families * tones + projection_weight * projections) / reference, families * words};
+}
+
+bool prefer_airtime(const LinkPlan& left, const LinkPlan& right) {
+    if (left.word_seconds != right.word_seconds) return left.word_seconds < right.word_seconds;
+    if (left.estimated_receiver_work != right.estimated_receiver_work)
+        return left.estimated_receiver_work < right.estimated_receiver_work;
+    if (left.profile.tone_spacing_hz() != right.profile.tone_spacing_hz())
+        return left.profile.tone_spacing_hz() < right.profile.tone_spacing_hz();
+    return left.margin_db > right.margin_db;
+}
+
 } // namespace
 
 bool spread_compatible(const Profile& profile, std::string_view spread_id) {
@@ -155,11 +197,13 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
     result.delay_ms = channel.delay_ms;
     result.declared_clock_error_ppm = baseband.clock_error_ppm;
 
+    const auto base = result;
+    std::vector<LinkPlan> viable;
     bool have_compatible = false, have_candidate = false;
     bool limited_by_drift = false, limited_by_fast_search = false;
     const auto transmit_watts = std::pow(10., (inputs.transmit_dbm - 30.) / 10.);
     const auto minimum_copies = profile.copies;
-    for (const auto geometry : waveforms) {
+    for (const auto geometry : supported_waveforms) {
         if (waveform && geometry != *waveform) continue;
         if (geometry != Waveform::standard && profile.position_pool != PositionPool::hf_wide_352) continue;
         profile.waveform = geometry;
@@ -174,7 +218,7 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
             if (copies < minimum_copies) continue;
             profile.copies = copies;
             const auto seconds = static_cast<double>(profile.block_samples()) / profile.iq_rate();
-            if (result.fits && seconds > result.word_seconds) break;
+            if (profile.utc_opening_period() > max_automatic_utc_opening_period) continue;
             // The nearest of {−b, 0, b} leaves a centered residual sweep of ±b*T/4.
             const auto residual_sweep = inputs.drift_hz_per_second * seconds / 4.;
             if (residual_sweep > bin_spacing / 2.) {
@@ -210,27 +254,40 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
             const auto required = required_energy(profile, channel) +
                 drift_projection_loss(residual_sweep, bin_spacing) + clock_loss;
             const auto margin = available - required;
-            const bool fits = margin >= inputs.reserve_db;
-            const bool prefer = !have_candidate ||
-                (fits && (!result.fits || seconds < result.word_seconds)) ||
-                (fits == result.fits && (!fits || seconds == result.word_seconds) && margin > result.margin_db);
-            if (prefer) {
-                have_candidate = true;
-                result.fits = fits;
-                result.profile = profile;
-                result.search = candidate_search;
-                result.word_seconds = seconds;
-                result.block_en0_db = available;
-                result.required_en0_db = required;
-                result.margin_db = margin;
-                result.carrier_error_hz = carrier_error;
-                result.tx_joules_per_bit = transmit_watts * seconds / 10.;
+            const auto work = estimate_receive_work(profile, candidate_search);
+            auto candidate = base;
+            candidate.profile = profile;
+            candidate.search = candidate_search;
+            candidate.fits = margin >= inputs.reserve_db;
+            candidate.word_seconds = seconds;
+            candidate.block_en0_db = available;
+            candidate.required_en0_db = required;
+            candidate.margin_db = margin;
+            candidate.carrier_error_hz = carrier_error;
+            candidate.tx_joules_per_bit = transmit_watts * seconds / 10.;
+            candidate.estimated_receiver_work = work.relative;
+            candidate.estimated_word_scores_per_second = work.word_scores;
+            if (candidate.fits) {
+                if (waveform) return candidate;
+                viable.push_back(std::move(candidate));
+            } else if (!have_candidate || margin > result.margin_db) {
+                result = std::move(candidate);
             }
-            if (fits) break;
+            have_candidate = true;
         }
     }
 
-    if (result.fits) return result;
+    if (!viable.empty()) {
+        if (std::ranges::any_of(viable, [](const auto& plan) { return plan.profile.waveform != Waveform::wide_125; }))
+            std::erase_if(viable, [](const auto& plan) { return plan.profile.waveform == Waveform::wide_125; });
+        const auto lowest = std::ranges::min_element(viable, {}, &LinkPlan::estimated_receiver_work);
+        const auto ceiling = lowest->estimated_receiver_work * comparable_receive_work;
+        auto best = lowest;
+        for (auto candidate = viable.begin(); candidate != viable.end(); ++candidate)
+            if (candidate->estimated_receiver_work <= ceiling && prefer_airtime(*candidate, *best))
+                best = candidate;
+        return std::move(*best);
+    }
     if (!have_compatible) {
         result.limit = "No available Matrix waveform for the selected settings meets the declared spread. "
             "Tone spacing must be at least twice the Doppler width and tone duration at least four times the delay.";

@@ -164,8 +164,8 @@ struct Controller::Impl {
         choice(fields[index(Field::matrix_helper_sim_assist)],"off",{{"off","Off"},{"on","On · guarded receiver assistance"}});
         choice(fields[index(Field::matrix_helper_live_tx)],"off",{{"off","Off"},{"on","On · calibrated Helper composite"}});
         auto& waveform=fields[index(Field::matrix_profile)];
-        choice(waveform,"auto",{{"auto","Auto · from declared spread and link budget"}});
-        for(const auto variant:{Waveform::standard,Waveform::fast_31,Waveform::fast_62,Waveform::wide_125})
+        choice(waveform,"auto",{{"auto","Auto · receiver headroom"}});
+        for(const auto variant:datapump::matrix::supported_waveforms)
             waveform.options.push_back({std::string(datapump::matrix::waveform_id(variant)),
                                         std::string(datapump::matrix::waveform_label(variant))});
         choice(fields[index(Field::matrix_position_pool)],"wide",{{"wide","Standard position pool"},{"guarded","HF guarded · 128 positions"}});
@@ -689,7 +689,7 @@ struct Controller::Impl {
     }
     void refresh_waveform_label() {
         auto& automatic=fields[index(Field::matrix_profile)].options.front();
-        try {automatic.label="Auto · "+waveform_description(profile());}
+        try {automatic.label="Auto · receiver headroom · "+waveform_description(profile());}
         catch(const std::exception&) {}
     }
     void refresh_link_plan() {
@@ -716,6 +716,10 @@ struct Controller::Impl {
                     <<plan.profile.copies<<" copies · "<<plan.word_seconds<<" s per 10-bit word · "
                     <<plan.word_seconds/10.<<" s per bit · "<<std::scientific<<plan.tx_joules_per_bit
                     <<" J/bit at transmitter\n"<<std::fixed
+                    <<"UTC start grid "<<launch_command::format_number(
+                        std::chrono::duration<double>(plan.profile.utc_opening_period()).count())
+                    <<" s · Receive work "<<std::defaultfloat<<std::setprecision(3)<<plan.estimated_receiver_work
+                    <<"× reference\n"<<std::fixed<<std::setprecision(2)
                     <<"Block E/N₀ "<<plan.block_en0_db<<" dB · provisional target "<<plan.required_en0_db
                     <<" dB · estimated margin "<<plan.margin_db<<" dB · requested "<<*settings.reserve_db<<" dB\n"
                     <<"Search ±"<<plan.search.carrier_radius_hz<<" Hz · ±"<<plan.search.clock_trial_ppm

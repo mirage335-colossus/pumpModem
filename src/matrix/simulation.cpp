@@ -237,12 +237,16 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     const auto iq_rate = profile.iq_rate();
     const auto delay_samples = settings.delay_ms * iq_rate / 1000.0;
     const double clock_scale = 1.0 + settings.clock_ppm * 1e-6;
-    // Cover the final aperture, tracking/acquisition steps, delayed echo and
-    // finite sinc support. This guard grows with held tones.
+    // The final quiet aperture needs future fit and tracking support. Blind
+    // DATA tracking can also place that aperture one local fit neighborhood
+    // later than the nominal simulation schedule. Keep sampling the channel
+    // past both neighborhoods so the receiver can score the physical quiet.
+    const auto timing_support = profile.tone_samples() + 4 * (cell_samples / 8);
+    const auto timing_guard = requested.configured_start ? timing_support : 2 * timing_support;
     const auto clock_margin_ppm = std::abs(settings.clock_ppm) + requested.clock_trial_ppm;
     const auto clock_margin = static_cast<std::size_t>(
         std::ceil(4 * profile.block_samples() * clock_margin_ppm * 1.001e-6));
-    const auto tail_samples = profile.tone_samples() + 4 * 64 + clock_margin +
+    const auto tail_samples = timing_guard + clock_margin +
         static_cast<std::size_t>(std::ceil(delay_samples)) + 2 * detail::fractional_support_samples;
     const double arrival = settings.arrival_seconds * iq_rate;
     const double output_samples = std::ceil((arrival + source.horizon + tail_samples) / clock_scale);

@@ -155,12 +155,13 @@ lasts `W` seconds, each continuation uses `floor(scheduled word start / W)`.
 The compact profiles normally launch every **2.048 seconds** from the Unix
 epoch. All DATA use the exact start time divided by the greatest common
 divisor of `W` and the launch period. At 62.5 symbols/s with one copy, each
-word lasts 0.512 s. Four contiguous words fill one launch period. Repeated or
-held tones may use 1.536, 2.560 or 3.072 seconds instead to avoid expanding the
-blind menu. For example, three copies at 62.5 symbols/s use a 1.536-second
-period and address step of one. If none of those periods keeps the key
-spacing at least as wide as before, the profile retains the 2.000-second
-opening and prior bucket format. The calendar adds no on-air bits.
+word lasts 0.512 s. Four contiguous words fill one launch period. The link
+planner limits the launch period to **2.048 seconds**. Explicitly provisioned
+native compatibility profiles can retain their 2.560- or 3.072-second periods.
+One compact example, 62.5 symbols/s with three copies, uses a 1.536-second
+period and address step of one. A 2.000-second bucket calendar remains available
+for geometries where nearby exact periods expand the blind menu. The calendar
+adds no on-air bits.
 
 During blind acquisition the receiver dates its sample apertures from the
 capture clock. For each possible DATA onset it searches from six seconds early
@@ -322,32 +323,50 @@ channel fades and search trials still need statistical qualification.
 ### Choose a waveform from the declared spread
 
 Matrix offers the full set of Fast spread declarations. **Auto** considers
-the installed waveform profiles and picks the shortest DATA duration that
-meets the requested modeled margin, using power-of-two copy counts from
-1 through 64 where the position pool permits.
+the installed waveform profiles and ranks the configurations that meet the
+requested modeled margin by estimated continuous UTC acquisition work. It
+uses power-of-two copy counts from 1 through 64 where the position pool
+permits and launch periods up to 2.048 seconds. Within 15% of the lowest
+estimated work it prefers the shorter airtime. The 15% window reflects the
+timing variation seen in brief matched replays on the same CPU.
 
 | FSK rate (Hz) | Tone spacing (Hz) | One-copy DATA airtime |
 | ---: | ---: | ---: |
 | 6.25 | 6.25 | 5.120 s |
-| 31.25 | 31.25 | 1.024 s |
-| 62.5 | 62.5 | 0.512 s |
+| 15.625 | 15.625 | 2.048 s |
+| 15.625 | 31.25 | 2.048 s |
+| 15.625 | 62.5 | 2.048 s |
 | 15.625 | 125 | 2.048 s |
+| 31.25 | 31.25 | 1.024 s |
+| 31.25 | 62.5 | 1.024 s |
+| 62.5 | 62.5 | 0.512 s |
 
-Tone spacing must be at least twice the declared Doppler width B. For the
-Gaussian model with B = 2σ, the midpoint between neighboring tone positions
-is then at least two standard deviations from either center. Tone duration
-must be at least four times the differential delay, leaving at least three
-quarters of the tone beyond that delay. For example, Aurora Worst declares
-55 Hz and 11 ms. The 15.625 Hz rate and 125 Hz spacing supply a 64 ms tone and
-clear both conditions. These are engineering limits for geometry selection.
-The achievable margin and probability of reception remain receiver and channel
-questions. [ITU-R F.1487 spread convention](https://www.itu.int/dms_pubrec/itu-r/rec/f/R-REC-F.1487-0-200005-I%21%21PDF-E.pdf#page=11) · [Matrix tone-spacing analysis](../_ref/algorithms-matrixModem/fsk-lattice-validity.md#adjacent-tones-under-diffuse-doppler)
+Tone spacing must be at least twice the declared Doppler value. For Gaussian
+spread B = 2σ, the midpoint is at least two standard deviations from either
+tone center. For a bounded deviation, the declared extent can reach the
+midpoint at equality. Tone duration must be at least four times the
+differential delay, leaving at least three quarters of a tone beyond that
+delay. Temporal coherence can degrade even when the tone positions are well
+separated. HF Worst declares 30 Hz and 7 ms, so 15.625 Hz rate with 62.5 Hz
+spacing is eligible. Aurora Worst declares 55 Hz and 11 ms, so it needs the
+125 Hz spacing and still benefits from short coherent windows and spread
+combining. Auto uses 125 Hz when the preferred spacings cannot meet the link
+requirements. These are engineering limits for geometry selection. [ITU-R F.1487 spread convention](https://www.itu.int/dms_pubrec/itu-r/rec/F/R-REC-F.1487-0-200005-I%21%21PDF-E.pdf#page=11) · [Coherence and spread](https://web.stanford.edu/~dntse/papers/main.pdf#page=51) · [Matrix tone-spacing analysis](../_ref/algorithms-matrixModem/fsk-lattice-validity.md#adjacent-tones-under-diffuse-doppler)
 
 Selecting a waveform explicitly restricts the plan to that geometry. The
 planner rejects a spread where no available geometry meets both conditions.
 The guarded position pool, Helper and hopping belong to the 6.25 Hz waveform.
-The compact profiles use position pools of 64, 32 and 16 tones, respectively.
+The compact profiles use position pools of 128, 64, 32 or 16 tones.
 All profiles preserve the 1,024 payload hypotheses.
+
+The work estimate includes coarse arrival rows per second, UTC candidates in
+the clock window, coarse carrier bins, clock and drift trials, and tones per
+word. It also accounts for projection reuse on the rolling nominal grid and
+for affine projections. The displayed **Receive work** index is relative to
+nominal one-copy 62.5 Hz operation. The same link declarations select the
+same geometry on both peers. Local scheduling still selects CPU and GPU
+strategies independently. The estimate ranks profiles and cannot certify
+sustained realtime capacity on a given processor.
 
 The planner sets carrier search from oscillator error, clock trials at zero
 and their signed endpoints, and the spread energy aperture from the declared
@@ -364,11 +383,43 @@ trials use the full selected clock search.
 The 62.5 Hz waveform is eligible for Auto with a nominal clock and no signed
 drift trials. Its affine search requires explicit waveform selection. This
 qualification limit addresses the measured CPU backlog without changing
-geometry based on the hardware at either station. For example, Auto can
-choose 31.25 Hz for HF Typical at 0.5 Hz / 1 ms and keep the full clock search.
-Explicit 62.5 Hz with the same search remains available when both stations
-can sustain it. New end-to-end device measurements can inform broader
-automatic eligibility.
+geometry based on the hardware at either station. The 31.25/62.5 Hz pair uses
+the same physical tone frequencies as 62.5/62.5 Hz and half its I/Q rate.
+It halves both coarse arrival density and the one-copy UTC address density
+while retaining 62.5 Hz tone spacing. Carrier bins can multiply differently
+when using the same physical search radius. Explicit 62.5/62.5 Hz with full
+trials remains available when both stations can sustain it.
+
+An abbreviated native CPU replay used a Ryzen 5 PRO 5650U, 24 software
+workers, 20 ms ingress, a 15 Hz carrier radius and the full ±100 ppm clock
+search. The three cases below used a 10 Hz Doppler setting for the spread
+aperture. The replay measured two half-second continuations after filling
+the receiver. Each profile used a rate-matched, energy-normalized capture
+derived from the same fresh-noise source. None admitted DATA.
+
+| One-copy rate / spacing (Hz) | Processing seconds per input second |
+| ---: | ---: |
+| 62.5 / 62.5 | 1.41–1.45 |
+| 31.25 / 62.5 | 0.36–0.38 |
+| 15.625 / 62.5 | 0.16 |
+
+The 31.25 Hz rate used four times fewer coherent word scores at the same
+62.5 Hz spacing. The 15.625 Hz rate used 9.4 times fewer scores. Its narrower
+analysis bins required five carrier trials instead of three. In the 30 Hz
+HF Worst control the 62.5 Hz and 125 Hz spacings at 15.625 Hz rate both took
+about 0.17 seconds per input second. For HF Typical, the 6.25 Hz waveform
+selected at a strong link budget averaged 0.15 seconds per input second
+versus 0.37 at the old 31.25 Hz choice, with 5.12 s versus 1.024 s DATA
+airtime per word. These CPU windows measure blind work under the stated
+search. They give neither sustained capacity nor a receive threshold.
+
+Strong native simulations recovered both DATA words and scored physical
+quiet at 31.25/62.5 Hz with 10 Hz Doppler, 6 ms differential delay and 44 dB
+block E/N₀, and at 15.625/62.5 Hz with 30 Hz Doppler, 7 ms delay and 47 dB.
+Both used the full ±100 ppm clock trials and a capture date near a six-second
+search limit. A wrong-key control at 15.625/62.5 Hz produced no admissions.
+This checks geometry and the full receive path at those energies. Near-limit
+sensitivity and the false-admission probability remain separate checks.
 
 In a bounded native CPU check, the 125 Hz profile recovered and closed three
 one-copy DATA runs at 37 dB block E/N₀ under simulated 55 Hz Gaussian width,
@@ -378,7 +429,7 @@ geometry. Those samples provide smoke coverage at the planned scale. They
 used ±100 ppm clock trials, a 0.25 s acquisition window, an eight-address
 explicit ordinal menu and fresh background noise.
 
-On the Ryzen 5 PRO 5650U with 24 software workers, two 0.4 s continued quiet
+In earlier checks on the Ryzen 5 PRO 5650U with 24 software workers, two 0.4 s continued quiet
 intervals at 62.5 Hz rate took 0.60–0.65 s of receiver processing per input
 second with the flat nominal-clock plan. Enabling ±100 ppm trials for the same
 one-copy geometry took 2.04–2.15 s/s. A one-copy 31.25 Hz comparison using the

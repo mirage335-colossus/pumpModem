@@ -37,8 +37,8 @@ struct Simulation {
     // Headless calibration control: render with a fixed unrelated sender
     // fixture while the receiver continues to use its configured key.
     bool wrong_key_control = false;
-    // UTC mode rounds first DATA up to an even Unix UTC second. It uses a fixed
-    // synthetic date when no start is requested. Helper may begin earlier.
+    // UTC mode rounds first DATA up to a legal launch for the waveform profile.
+    // Without a requested start it uses a fixed synthetic date. Helper may begin earlier.
     std::optional<UtcTime> scheduled_data_utc;
     // Positive values make the receiver's capture clock read later.
     std::chrono::nanoseconds capture_clock_offset{};

@@ -231,12 +231,13 @@ const std::vector<Control>& screen() {
             auto control=readout(Field::matrix_link_plan,"Link estimate and selected settings",Page::matrix_setup,0);
             control.unslotted_height=140;
             control.scrollable=true;
+            control.help="Receive work is a model relative to one-copy 62.5 Hz rate / 62.5 Hz spacing UTC acquisition.";
             return control;
         }(),
         matrix_page(Kind::choice, Field::matrix_source, Command::none, Page::matrix_setup, 3,
                     "Operation", "Live uses the configured audio device. Simulation renders a continuous noisy receiver input."),
         matrix_page(Kind::choice, Field::matrix_profile, Command::none, Page::matrix_setup, 3,
-                    "Waveform profile", "Options show symbol rate and tone spacing in Hz. Auto selects a waveform that fits the Console's Doppler, delay and link budget. Match the accepted waveform at both ends."),
+                    "Waveform profile", "Options show symbol rate and tone spacing in Hz. Auto fits the declared link, favors lower receiver work, then compares airtime among similarly demanding choices. Match the accepted waveform at both ends."),
         matrix_page(Kind::choice, Field::matrix_position_pool, Command::none, Page::matrix_setup, 3,
                     "Frequency position pool", "Standard uses the selected waveform's tone grid. HF guarded reserves 128 positions from 1475 through 2268.75 Hz before nominal shift and requires the 6.25 Hz rate / 6.25 Hz spacing waveform."),
         matrix_page(Kind::choice, Field::matrix_compute, Command::none, Page::matrix_setup, 4,

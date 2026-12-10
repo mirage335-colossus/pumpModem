@@ -36,9 +36,12 @@ struct LinkPlan {
     double delay_ms = 0;
     double carrier_error_hz = 0;
     double declared_clock_error_ppm = 0;
+    double estimated_receiver_work = 0; // Relative to nominal one-copy 62.5 Hz UTC acquisition.
+    double estimated_word_scores_per_second = 0;
 };
 
-// Returns a theoretical energy estimate and a receiver search proposal.
+// Returns a theoretical energy estimate and a receiver search proposal ranked
+// by relative continuous acquisition work. The shared plan is hardware-independent.
 // `fits` means the estimate has the requested reserve within this profile and
 // search configuration. It does not claim a measured delivery probability.
 // With an explicit waveform, only that base geometry is planned.

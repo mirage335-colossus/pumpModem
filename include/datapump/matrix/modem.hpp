@@ -33,7 +33,14 @@ inline constexpr int hop_flat_offset = hop_quiet_samples + hop_ramp_samples;
 
 enum class PositionPool : std::uint8_t { hf_wide_352, hf_guarded_128 };
 enum class AddressMode : std::uint8_t { ordinal, utc };
-enum class Waveform : std::uint8_t { standard, fast_31, fast_62, wide_125 };
+enum class Waveform : std::uint8_t {
+    standard, fast_31, fast_62, wide_125, mid_15, mid_15_31, mid_15_62, fast_31_62
+};
+
+inline constexpr std::array supported_waveforms{
+    Waveform::standard, Waveform::mid_15, Waveform::mid_15_31, Waveform::mid_15_62, Waveform::wide_125,
+    Waveform::fast_31, Waveform::fast_31_62, Waveform::fast_62
+};
 
 std::string_view waveform_id(Waveform);
 std::string_view waveform_label(Waveform);
@@ -44,6 +51,7 @@ Waveform parse_waveform(std::string_view);
 // on a lattice commensurate with their opening and word durations.
 using UtcTime = std::chrono::sys_time<std::chrono::nanoseconds>;
 inline constexpr auto utc_data_start_period = std::chrono::seconds(2);
+inline constexpr std::chrono::nanoseconds max_automatic_utc_opening_period = std::chrono::milliseconds(2048);
 inline constexpr auto utc_search_radius = std::chrono::seconds(6);
 inline constexpr unsigned max_utc_candidates = 32;
 inline constexpr unsigned max_utc_opening_candidates = 8;
@@ -85,14 +93,26 @@ struct Profile {
     constexpr int iq_rate() const {
         switch (waveform) {
         case Waveform::standard: return sample_rate;
-        case Waveform::fast_31: return 16000;
+        case Waveform::fast_31:
+        case Waveform::fast_31_62: return 16000;
         case Waveform::fast_62: return 32000;
+        case Waveform::mid_15:
+        case Waveform::mid_15_31:
+        case Waveform::mid_15_62:
         case Waveform::wide_125: return 8000;
         }
         return sample_rate;
     }
     constexpr double bin_spacing_hz() const { return double(iq_rate()) / cell_samples; }
-    constexpr std::size_t position_stride() const { return waveform == Waveform::wide_125 ? 8 : 1; }
+    constexpr std::size_t position_stride() const {
+        switch (waveform) {
+        case Waveform::mid_15_31:
+        case Waveform::fast_31_62: return 2;
+        case Waveform::mid_15_62: return 4;
+        case Waveform::wide_125: return 8;
+        default: return 1;
+        }
+    }
     constexpr double tone_spacing_hz() const { return bin_spacing_hz() * position_stride(); }
     constexpr double fsk_rate_hz() const { return double(iq_rate()) / tone_samples(); }
     constexpr std::uint32_t spacing_interval_samples() const { return cell_samples / position_stride(); }
@@ -104,7 +124,11 @@ struct Profile {
     constexpr std::size_t position_count() const {
         switch (waveform) {
         case Waveform::standard: return position_pool == PositionPool::hf_guarded_128 ? 128 : grid_positions;
-        case Waveform::fast_31: return 64;
+        case Waveform::mid_15: return 128;
+        case Waveform::fast_31:
+        case Waveform::mid_15_31: return 64;
+        case Waveform::mid_15_62:
+        case Waveform::fast_31_62:
         case Waveform::fast_62: return 32;
         case Waveform::wide_125: return 16;
         }
@@ -157,10 +181,9 @@ private:
             word_duration >= one_second ? one_second : std::chrono::milliseconds(500);
         // Prefer the common 2.048 s grid when it preserves the cold-search
         // address density. The compatible alternatives are ordered by period.
-        constexpr std::array periods{std::chrono::milliseconds(2048), std::chrono::milliseconds(1536),
-                                     std::chrono::milliseconds(2560), std::chrono::milliseconds(3072)};
-        for (const auto period : periods) {
-            const auto period_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(period);
+        constexpr std::array<std::chrono::nanoseconds, 4> periods{max_automatic_utc_opening_period,
+            std::chrono::milliseconds(1536), std::chrono::milliseconds(2560), std::chrono::milliseconds(3072)};
+        for (const auto period_ns : periods) {
             const auto slot = std::chrono::nanoseconds(std::gcd(word_duration.count(), period_ns.count()));
             if (slot >= minimum_slot) return {period_ns, slot};
         }

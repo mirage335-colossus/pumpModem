@@ -6,6 +6,7 @@
 #include <array>
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <cstdint>
 #include <iostream>
 #include <numbers>
@@ -461,7 +462,8 @@ void check_utc_compatible_periods(const datapump::Crypto& key) {
     check_vector(v6, key, utc_opening_address(start, fallback.utc_opening_period()));
     check_vector(v6, key);
 
-    for (const auto waveform : {Waveform::fast_31, Waveform::fast_62, Waveform::wide_125}) {
+    for (const auto waveform : supported_waveforms) {
+        if (waveform == Waveform::standard) continue;
         for (unsigned copies = 1; copies <= 64; ++copies) {
             for (unsigned hold = 1; hold <= 32; ++hold) {
                 const Profile profile{.copies = copies, .cells_per_tone = hold,
@@ -472,6 +474,9 @@ void check_utc_compatible_periods(const datapump::Crypto& key) {
                 const auto base_slot = duration >= 2s ? 2s : duration >= 1s ? 1s : 500ms;
                 require(slot >= base_slot && slot <= duration,
                         "Matrix compatible calendar increased the key density or skipped a physical word");
+                if (hold == 1 && (copies & (copies - 1)) == 0)
+                    require(period <= max_automatic_utc_opening_period,
+                            "Matrix automatic profile exceeds the opening-period limit");
                 if (profile.utc_exact_calendar()) {
                     require(period % slot == 0ns && duration % slot == 0ns &&
                             profile.address_step() * slot == duration,
@@ -499,7 +504,7 @@ void check_waveform_profiles(const datapump::Crypto& key) {
         std::chrono::nanoseconds word_duration, key_slot;
         std::size_t positions;
     };
-    const std::array<Geometry, 3> geometries{{
+    const std::array<Geometry, supported_waveforms.size() - 1> geometries{{
         {{"31.25 Hz UTC", utc_profile(Waveform::fast_31), 878'906'251, 0x16d,
           0xb841ad57U, 0x14aa2fb5f3c936b7ULL, 0x0198, {0, 1, 7, 16, 31, 63},
           {207, 162, 146, 179, 153, 161}, {29, 15, 23, 21, 5, 31}, {1, 1, 2, 2, 2, 1}},
@@ -512,6 +517,22 @@ void check_waveform_profiles(const datapump::Crypto& key) {
           0x430515a6U, 0x92a60571f073b1e6ULL, 0x01a9, {0, 1, 7, 16, 31, 63},
           {168, 208, 184, 200, 168, 144}, {24, 24, 7, 11, 7, 27}, {3, 3, 1, 1, 3, 1}},
          8000, 15.625, 125., 4096ms, 2048ms, 16},
+        {{"15.625 Hz UTC", utc_profile(Waveform::mid_15), 878'906'251, 0x16d,
+          0x369f4603U, 0x41ae305da6df6ac3ULL, 0x02bc, {0, 1, 7, 16, 31, 63},
+          {238, 154, 148, 239, 214, 114}, {20, 14, 10, 0, 9, 22}, {2, 1, 3, 1, 0, 1}},
+         8000, 15.625, 15.625, 4096ms, 2048ms, 128},
+        {{"15.625/31.25 Hz UTC", utc_profile(Waveform::mid_15_31), 878'906'251, 0x16d,
+          0x0f6872f2U, 0xbbdb983706ec2712ULL, 0x0291, {0, 1, 7, 16, 31, 63},
+          {154, 182, 128, 166, 120, 174}, {25, 10, 3, 20, 16, 0}, {1, 3, 3, 1, 2, 1}},
+         8000, 15.625, 31.25, 4096ms, 2048ms, 64},
+        {{"15.625/62.5 Hz UTC", utc_profile(Waveform::mid_15_62), 878'906'251, 0x16d,
+          0x240acb07U, 0x3cfd00252cd2d7c7ULL, 0x0098, {0, 1, 7, 16, 31, 63},
+          {180, 156, 140, 132, 140, 144}, {17, 24, 15, 4, 18, 10}, {3, 1, 0, 3, 1, 2}},
+         8000, 15.625, 62.5, 4096ms, 2048ms, 32},
+        {{"31.25/62.5 Hz UTC", utc_profile(Waveform::fast_31_62), 878'906'251, 0x16d,
+          0xb48ccbdeU, 0x2b64c41f67ea1b1eULL, 0x01d5, {0, 1, 7, 16, 31, 63},
+          {196, 184, 206, 160, 168, 192}, {11, 12, 0, 25, 9, 16}, {0, 2, 3, 1, 2, 3}},
+         16000, 31.25, 62.5, 2048ms, 2048ms, 32},
     }};
     for (const auto& geometry : geometries) {
         const auto& test = geometry.wire;
@@ -552,17 +573,30 @@ void check_waveform_profiles(const datapump::Crypto& key) {
         const auto frames_per_tone = static_cast<std::size_t>(audio_rate / geometry.rate);
         require(pcm.size() == frames_per_tone * symbols * profile.copies,
                 "Matrix waveform PCM duration does not match its symbol rate");
+        const auto iq = modulate(profile, schedule, test.payload);
         constexpr auto tau = 2 * std::numbers::pi_v<double>;
         for (std::size_t i = 0; i < test.selected_tone_indices.size(); ++i) {
-            const auto first = test.selected_tone_indices[i] * frames_per_tone;
-            const auto baseband = (int(test.expected_positions[i]) + first_bin) * double(geometry.iq_rate) / cell_samples;
+            const auto tone_index = test.selected_tone_indices[i];
+            const auto first = tone_index * frames_per_tone;
+            const auto bin = int(test.expected_positions[i]) + first_bin;
+            const auto baseband = bin * double(geometry.iq_rate) / cell_samples;
+            const auto phase = test.expected_phases[i] / 4.;
             for (const auto local : {std::size_t{0}, frames_per_tone / 3, frames_per_tone - 1}) {
                 const double cycles = ((grid_center_hz + profile.nominal_shift_hz) * double(first + local) +
                                       baseband * double(local)) / audio_rate;
-                const double intended = std::cos(tau * (cycles + test.expected_phases[i] / 4.));
+                const double intended = std::cos(tau * (cycles + phase));
                 require(std::abs(pcm[first + local] - intended) < 1.e-6,
                         "Matrix waveform PCM did not contain the scheduled physical tone");
             }
+            std::complex<double> signal = 0., adjacent = 0.;
+            for (std::size_t sample = 0; sample < cell_samples; ++sample) {
+                const auto value = std::complex<double>(iq[tone_index * cell_samples + sample]);
+                signal += value * std::polar(1., -tau * bin * sample / cell_samples);
+                adjacent += value * std::polar(1., -tau * (bin + 1) * sample / cell_samples);
+            }
+            require(std::abs(signal / double(cell_samples) - std::polar(1., tau * phase)) < 1.e-4 &&
+                    std::abs(adjacent / double(cell_samples)) < 1.e-4,
+                    "Matrix waveform I/Q did not agree with its scheduled frequency bin and phase");
         }
     }
 }

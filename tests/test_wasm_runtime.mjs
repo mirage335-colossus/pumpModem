@@ -388,8 +388,11 @@ assert.match(control('Receiver processing').text,/0 samples · 0 GPU \/ 0 CPU as
 // acknowledging the device's frames in place of a physical output device.
 await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Modem').id);
 const matrixProfiles=control('Waveform profile').options;
-assert.deepEqual(matrixProfiles.map(option=>option.id),['auto','6.25','31.25','62.5','15.625/125']);
+assert.deepEqual(matrixProfiles.map(option=>option.id),
+    ['auto','6.25','15.625','15.625-31.25','15.625-62.5','15.625/125','31.25','31.25-62.5','62.5']);
+assert.match(matrixProfiles[0].label,/^Auto · receiver headroom/);
 assert.equal(matrixProfiles.find(option=>option.id==='6.25').label,'6.25 Hz rate / 6.25 Hz spacing');
+assert.equal(matrixProfiles.find(option=>option.id==='15.625-62.5').label,'15.625 Hz rate / 62.5 Hz spacing');
 await act(11,matrixConsoleTab.id);
 await act(1,control('Link command').id,'--modem matrix --path-loss-db 100 --spread-preset none --waveform 62.5');
 await act(4,control('Load').id);

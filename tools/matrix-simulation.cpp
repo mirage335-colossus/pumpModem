@@ -94,7 +94,7 @@ Options parse(int argc, char** argv) {
         if (flag == "--help") {
             std::cout << "matrix_simulation [--compute automatic|cpu|gpu] [--workers N] "
                          "[--channel flat|two-ray|diffuse] [--seed N] [--trials N] [--jobs N] "
-                         "[--waveform 6.25|31.25|62.5|15.625/125] "
+                         "[--waveform ID] "
                          "[--copies N] [--hold CELLS] [--position-pool wide|guarded] [--spread HZ] [--delay MS] "
                          "[--spread-bins N] "
                          "[--helper-db DB] [--helper-lead SECONDS] [--helper-tail SECONDS] "
@@ -113,7 +113,10 @@ Options parse(int argc, char** argv) {
                          "[--covariance-width HZ] [--covariance-delay MS] "
                          "[--quiet] [--quiet-advance SECONDS] [--no-detector]\n"
                          "--arrival is the first transmitted sample; with Helper enabled it is the Helper lead start.\n"
-                         "--seed sets the propagation realization. Every trial uses fresh cryptographic background noise.\n";
+                         "--seed sets the propagation realization. Every trial uses fresh cryptographic background noise.\n"
+                         "Supported --waveform IDs\n";
+            for (auto waveform : supported_waveforms)
+                std::cout << "  " << waveform_id(waveform) << "  " << waveform_label(waveform) << '\n';
             std::exit(0);
         }
         if (flag == "--configured-start") {

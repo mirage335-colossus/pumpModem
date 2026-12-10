@@ -2,6 +2,7 @@
 #include "launch_command.hpp"
 #include "datapump/tuning.hpp"
 #include "datapump/clock_sync.hpp"
+#include "datapump/matrix/modem.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -479,14 +480,17 @@ void matrix_link_commands() {
           !partial.path_loss_db&&!partial.shift_oscillator&&!partial.waveform&&
           parse_matrix_link(format_matrix_link(partial))==partial,
           "A partial Matrix command replaced omitted fields or lost the dBm declaration");
-    for(const auto* id:{"auto","31.25","62.5","15.625/125"}) {
-        const auto explicit_waveform=parse_matrix_link(std::string("--waveform ")+id);
+    const auto check_waveform=[&](std::string_view id) {
+        const auto explicit_waveform=parse_matrix_link(std::string("--waveform ").append(id));
         check(explicit_waveform.waveform==id&&parse_matrix_link(format_matrix_link(explicit_waveform))==explicit_waveform,
               "Matrix waveform command did not round trip");
-    }
+    };
+    check_waveform("auto");
+    for(const auto waveform:datapump::matrix::supported_waveforms)
+        check_waveform(datapump::matrix::waveform_id(waveform));
     for(const auto bad:{"--tx-power -1W","--tx-power 0mW","--tx-power 1","--noise-dbm-hz nan",
                         "--modem robust --tx-power 1W","--shift --path-loss-db 5","--oscillator baseband-clock",
-                        "--spread-preset 'unknown'","--waveform 15.625","--path-loss-db 150;echo","--rate 3600"})
+                        "--spread-preset 'unknown'","--waveform 15.625-22","--path-loss-db 150;echo","--rate 3600"})
         rejects([&]{(void)parse_matrix_link(bad);},std::string("Malformed Matrix command accepted: ")+bad);
     rejects([]{(void)format_matrix_link({.transmit_power=MatrixPower{1,"kW"}});},
             "Unsupported Matrix programmatic power unit accepted");
