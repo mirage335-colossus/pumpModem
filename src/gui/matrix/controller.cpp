@@ -35,6 +35,7 @@ namespace {
 using namespace ui;
 using datapump::matrix::Waveform;
 constexpr std::size_t field_count=static_cast<std::size_t>(Field::count);
+constexpr std::string_view live_status_prefix="Live - ";
 std::size_t index(Field field) { return static_cast<std::size_t>(field); }
 void choice(FieldState& state,std::string selected,std::initializer_list<std::pair<const char*,const char*>> options) {
     state.selected=std::move(selected);
@@ -258,7 +259,7 @@ struct Controller::Impl {
     std::optional<datapump::matrix::LinkPlan> draft_link, applied_link;
     std::optional<double> applied_fsk_watts;
     struct ConsoleLink {
-        std::string waveform;
+        datapump::matrix::Profile profile;
         std::optional<double> margin_db;
     };
     std::optional<ConsoleLink> operation_console_link, replay_console_link;
@@ -803,7 +804,7 @@ struct Controller::Impl {
     }
 
     ConsoleLink console_link(const datapump::matrix::Profile& profile) const {
-        return {waveform_description(profile), applied_link ? std::optional(applied_link->margin_db) : std::nullopt};
+        return {profile, applied_link ? std::optional(applied_link->margin_db) : std::nullopt};
     }
 
     void refresh_console_status() {
@@ -820,19 +821,23 @@ struct Controller::Impl {
 
         // Put both frequencies ahead of details that may clip on narrow consoles.
         std::ostringstream console;
-        constexpr std::string_view live_prefix="Live · ";
-        if(status.starts_with(live_prefix)) {
-            console<<live_prefix;
-            status.remove_prefix(live_prefix.size());
+        const bool live_progress=status.starts_with(live_status_prefix);
+        const auto separator=live_progress?" - ":" · ";
+        if(live_progress) {
+            status.remove_prefix(live_status_prefix.size());
+            console<<live_status_prefix<<"FSK "<<launch_command::format_number(link.profile.fsk_rate_hz())
+                <<"Hz/"<<launch_command::format_number(link.profile.tone_spacing_hz())<<"Hz rate/spacing";
+        } else {
+            console<<"FSK "<<waveform_description(link.profile);
         }
-        console<<"FSK "<<link.waveform;
-        if(!status.empty())console<<" · "<<status;
+        if(!status.empty())console<<separator<<status;
         if(link.margin_db) {
-            console<<" · ";
+            console<<separator;
             if(simulation)console<<"Link ";
-            console<<std::fixed<<std::showpos<<std::setprecision(1)<<*link.margin_db<<" dB est";
+            console<<std::fixed<<std::showpos<<std::setprecision(1)<<*link.margin_db
+                <<(live_progress?"dB":" dB est");
         }
-        if(link_apply_at)console<<" · applying";
+        if(link_apply_at)console<<separator<<"applying";
         fields[index(Field::matrix_console_status)].text=console.str();
     }
 
@@ -1434,16 +1439,16 @@ void Controller::poll() {
         }
         ++impl_->revision;
     }
-    if(impl_->running&&impl_->live_ready&&impl_->captured_through&&!impl_->queued_transmit&&
+    if(impl_->running&&impl_->live_ready&&!impl_->queued_transmit&&
        Impl::ReplayClock::now()>=impl_->notice_until) {
-        const auto rate=static_cast<double>(impl_->waterfall.iq_rate());
+        const auto rate=static_cast<std::uint64_t>(impl_->waterfall.iq_rate());
+        // The receiver may see samples before the waterfall publishes a full row.
+        const auto captured=std::max(impl_->captured_through,impl_->processing.received);
         std::ostringstream progress;
-        progress<<std::fixed<<std::setprecision(1)<<"Live · "
-            <<static_cast<double>(impl_->captured_through)/rate<<" s captured · "
-            <<static_cast<double>(impl_->processing.scored_through)/rate<<" s scored";
+        progress<<live_status_prefix<<impl_->processing.scored_through/rate<<"s/"<<captured/rate<<"s scored";
         const auto now=Impl::ReplayClock::now();
         if(now<impl_->transmit_after)
-            progress<<" · TX quiet "<<std::chrono::ceil<std::chrono::seconds>(impl_->transmit_after-now).count()<<" s";
+            progress<<" - TX quiet "<<std::chrono::ceil<std::chrono::seconds>(impl_->transmit_after-now).count()<<"s";
         auto& status=impl_->fields[index(Field::matrix_status)].text;
         const auto text=progress.str();
         if(status!=text){status=text;++impl_->revision;}

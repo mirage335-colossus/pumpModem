@@ -219,7 +219,7 @@ const matrixScope=()=>snapshot.controls.find(item=>item.kind==='bitmap'&&['Obser
 const matrixWaterfall=()=>snapshot.controls.find(item=>item.kind==='bitmap'&&['Detector waterfall','TX waterfall'].includes(item.label));
 const matrixPhase=()=>snapshot.controls.find(item=>item.kind==='bitmap'&&item.label==='Phase by tone');
 const matrixDecision=()=>snapshot.controls.find(item=>item.kind==='text'&&item.label==='Receiver decision');
-const matrixStatus=()=>snapshot.controls.find(item=>item.kind==='label'&&/^(?:Live · )?FSK /.test(item.text));
+const matrixStatus=()=>snapshot.controls.find(item=>item.kind==='label'&&/^(?:Live - )?FSK /.test(item.text));
 const matrixScroll=()=>snapshot.controls.find(item=>item.kind==='scrollbar'&&item.label==='Waterfall history');
 const matrixTransmitBits=()=>snapshot.controls.find(item=>item.kind==='text'&&item.label.startsWith('Transmit bits'));
 const matrixMessageText=()=>snapshot.controls.find(item=>item.kind==='text'&&item.label.startsWith('Message text'));
@@ -267,6 +267,30 @@ assert.match(control('Link command').text,/--modem matrix.*--tx-power/,'Matrix d
 assert.equal(control('Apply link settings'),undefined);
 assert.equal(control('Play'),undefined);
 assert.equal(control('Pause'),undefined);
+
+// One second of capture is enough to show progress, and too short to score a
+// word with the default waveform. Exercise the shared footer through real PCM.
+await send(encodeAudio({kind:'configure',generation:1,rate:48000}));
+const firstLiveMessage=received.length;
+await act(2,control('Operation').id,'live');
+const matrixCapture=()=>received.slice(firstLiveMessage).filter(message=>message.type===102)
+    .map(message=>decodeFrame(frame(102,message.bytes)).event).find(event=>event.kind===0);
+await wait(()=>matrixCapture());
+const {generation,stream,rate,requestCaptureUtc}=matrixCapture();
+assert.equal(rate,48000);
+assert(requestCaptureUtc,'Matrix live audio did not request UTC capture time');
+const firstCaptureUtc=Date.now()/1000;
+const captureSamples=new Float32Array(4096);
+for(let block=0;block<15;block++){
+    const position=block*captureSamples.length;
+    await send(encodeAudio({kind:'capture',generation,stream,position,samples:captureSamples,
+        firstFrameUtc:firstCaptureUtc+position/rate}));
+    await tick();
+}
+await wait(()=>matrixStatus()?.text.includes('0s/1s scored'));
+assert.equal(matrixStatus().text,'Live - FSK 6.25Hz/6.25Hz rate/spacing - 0s/1s scored - +4.0dB');
+await act(2,control('Operation').id,'simulation');
+
 await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Modem').id);
 assert.equal(control('Operation').selected,'simulation');
 assert.equal(control('Waveform profile').selected,'auto','Matrix did not default to Auto waveform selection');
@@ -408,7 +432,6 @@ assert.equal(fastClosingAddress,fastReceivedAddress+1,
     'Matrix compact acquisition did not physically score the next quiet slot');
 assert.match(matrixStatus()?.text??'',/^FSK 62\.5 Hz rate \/ 62\.5 Hz spacing · Sim 1\/1 words · closed/,
     'Matrix browser footer did not show the replay waveform and physical result');
-await send(encodeAudio({kind:'configure',generation:1,rate:48000}));
 await act(2,control('Operation').id,'live');
 assert.equal(control('TX Volume').selected,'50','Matrix TX Volume changed when returning to Live audio');
 const firstAudio=received.length;

@@ -40,7 +40,9 @@ selected observation. Zooming out stops at the normal scale. After three
 seconds without inspection gestures, the plots resume live follow at normal
 scale. The compact scope selector sits at the top of the right sidebar. Visualization
 controls are below the plots, with replay, live status and **TX Volume** in the
-bottom row. The volume sets software output gain for the next live transmission.
+bottom row. The live status shows active FSK rate and tone spacing, whole
+seconds scored out of capture, and the estimated link margin when available.
+The volume sets software output gain for the next live transmission.
 Auto shows bracketed decoded tones where available in the visible interval
 and otherwise shows captured I/Q. The decoded-tone scope downmixes measured
 samples to twice the waveform profile's tone spacing while preserving each
