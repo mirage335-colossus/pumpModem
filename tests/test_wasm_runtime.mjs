@@ -297,12 +297,13 @@ assert.equal(control('Waveform profile').selected,'auto','Matrix did not default
 await act(2,control('Waveform profile').id,'6.25');
 await act(2,control('Copies per word').id,'1');
 await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Simulation').id);
-await act(2,control('Channel profile').id,'flat');
+await act(2,control('Manual channel').id,'flat');
 await act(2,control('Search mode').id,'blind');
 await act(1,control('Simulation words').id,'173');
 await act(1,control('Block E/N0 (dB)').id,'50');
 await act(1,control('Arrival offset (s)').id,'0.037');
-for(const label of ['Carrier error (Hz)','Drift (Hz/s)','Clock error (ppm)','Carrier radius (Hz)','Receiver ±clock trial (ppm)'])
+for(const label of ['Manual carrier error (Hz)','Manual drift (Hz/s)','Manual clock error (ppm)',
+    'Carrier radius (Hz)','Receiver ±clock trial (ppm)'])
     await act(1,control(label).id,'0');
 await act(11,matrixConsoleTab.id);
 assert.equal(control('Quiet slots').selected,'1');
@@ -394,7 +395,8 @@ assert.match(matrixWaterfall().caption,/Simulated TX source.*FFT bin power/);
 assert.equal(control('Received messages').records.length,1);
 const matrixProcessingTab=snapshot.tabs.find(tab=>tab.label==='Matrix Processing');
 await act(11,matrixProcessingTab.id);
-assert.match(control('Receiver processing').text,/CPU · 2 workers/);
+assert.match(control('Receiver processing').text,/^Automatic · 2 workers · /);
+assert.match(control('Receiver processing').text,/Simulation rendered samples · CPU [1-9]\d* \/ GPU 0\b/);
 assert.match(control('Receiver processing').text,/without Vulkan scoring/);
 await act(11,matrixConsoleTab.id);
 await act(2,control('Scope view').id,'input');
@@ -407,12 +409,25 @@ await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Simulation').id);
 assert(snapshot.controls.some(item=>item.kind==='bitmap'&&item.label==='Expected emitted composite · TX preview only'),
     'Standalone TX preview is missing from Matrix Simulation');
 await act(11,matrixProcessingTab.id);
-assert.match(control('Receiver processing').text,/0 samples · 0 GPU \/ 0 CPU assignments/,
-    'Matrix Clear left stale input or scoring assignments');
+assert.match(control('Receiver processing').text,/ · 0 samples · /,'Matrix Clear left stale input samples');
+assert.match(control('Receiver processing').text,/Energy scoring: 0 CPU \/ 0 GPU assignments/,
+    'Matrix Clear left stale scoring assignments');
+
+// WebAssembly has no physical GPU scorer. An explicit GPU-only run must show
+// that failure while retaining the applied choice in Processing.
+const matrixSetupTab=snapshot.tabs.find(tab=>tab.label==='Matrix Modem');
+await act(11,matrixSetupTab.id);
+await act(2,control('Compute').id,'gpu');
+await act(11,matrixConsoleTab.id);
+await act(4,control('Run simulation').id);
+await wait(()=>matrixStatus()?.text.includes('GPU scoring was required but is unavailable'));
+await act(11,matrixProcessingTab.id);
+assert.match(control('Receiver processing').text,/^GPU only · .* · 0 samples · /);
+await act(11,matrixSetupTab.id);
+await act(2,control('Compute').id,'automatic');
 
 // Send one live word through the actual hosted playback path, with the test
 // acknowledging the device's frames in place of a physical output device.
-await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Modem').id);
 const matrixProfiles=control('Waveform profile').options;
 assert.deepEqual(matrixProfiles.map(option=>option.id),
     ['auto','6.25','15.625','15.625-31.25','15.625-62.5','15.625/125','31.25','31.25-62.5','62.5']);

@@ -188,6 +188,8 @@ Round::Choice Round::choose(unsigned device, const std::array<bool, job_limit>& 
         double rank = 0.;
         bool exploring = false, trial = false;
         if (!job.host) {
+            const auto& health = ledger_.health[device][kind];
+            if (job.audit_device_only && (!health.usable || health.rest)) continue;
             rank = 4e30; // Required on a device.
         } else if (solo_) {
             continue;
@@ -316,7 +318,8 @@ void Round::recover_device_only() {
         if (!work_left()) continue;
         for (unsigned device = 0; device < devices_ && !halted(); ++device) {
             const auto& health = ledger_.health[device][std::size_t(job.kind)];
-            if (!(job.devices >> device & 1u) || (failed_device_jobs_[device] >> j & 1u) || !health.usable)
+            if (!(job.devices >> device & 1u) || (failed_device_jobs_[device] >> j & 1u) || !health.usable ||
+                (job.audit_device_only && health.rest))
                 continue;
             run_session(device, {int(j)});
             if (!work_left()) break;
@@ -558,7 +561,7 @@ void Round::plan_audits(unsigned device, Units taken) {
     const auto& session = sessions_[device];
     const auto j = unsigned(session.job);
     const auto& job = jobs_[j];
-    if (!job.host || !job.audit_slots || !job.reference || !job.agrees) return;
+    if ((!job.host && !job.audit_device_only) || !job.audit_slots || !job.reference || !job.agrees) return;
     const auto& cost = knowledge_.device[device][std::size_t(job.kind)];
     // A new shape is checked at both ends of its first tiles. Afterwards one
     // unit of each session is checked, at a position that moves every round.
@@ -1049,6 +1052,10 @@ Report Round::finish(const std::function<double(const Report&)>& finalize) {
         for (unsigned device = 0; device < device_limit; ++device) {
             device_units[device][kind] += device_work_[j][device].units;
             job.device[device] = std::move(device_work_[j][device]);
+            // A survivor can finish an older returned range after its own
+            // newer ranges. Order these before looking up audited units.
+            if (jobs_[j].audit_device_only && !jobs_[j].host)
+                std::ranges::sort(job.device[device].ranges, {}, &Units::first);
         }
         host_seconds[kind] += job.host_lane_seconds;
         host_units[kind] += job.host_units;
@@ -1057,8 +1064,8 @@ Report Round::finish(const std::function<double(const Report&)>& finalize) {
     std::array<std::array<bool, kind_count>, device_limit> withdrawn{};
     for (const auto& audit : audits_) {
         if (halted() || !audit.scored) continue;
-        // Only shared jobs schedule audits. Their device claims advance in
-        // order, and ranges returned to the host never reach this list.
+        // Count an audit only where this device completed the range. An
+        // uncompleted range can instead belong to a surviving adapter.
         const auto& ranges = report.jobs[audit.job].device[audit.device].ranges;
         const auto after = std::ranges::upper_bound(ranges, audit.unit, {}, &Units::first);
         if (after == ranges.begin()) continue;

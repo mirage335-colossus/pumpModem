@@ -9,7 +9,7 @@
 
 namespace datapump::gui::matrix_ui {
 
-// Counts completed receiver assignments when progress is published to the GUI.
+// Counts completed work when progress is published to the GUI.
 // Coalescing within a tenth of a second bounds history during fast replay.
 class ActivityWindow {
 public:
@@ -17,6 +17,13 @@ public:
     using Counts = std::array<std::uint64_t, 2>;
 
     void begin_session() { previous_ = {}; }
+
+    void reset() {
+        buckets_.clear();
+        previous_ = {};
+        recent_ = {};
+        ++revision_;
+    }
 
     void update(Counts cumulative, Clock::time_point now) {
         const auto current = std::chrono::floor<Resolution>(now);

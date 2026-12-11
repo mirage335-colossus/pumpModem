@@ -2164,12 +2164,28 @@ void rolling_stationary_gpu_reception() {
             "Matrix Vulkan stationary long hold changed DATA or its scored support");
     std::ranges::fill(input, Sample{});
     const auto host_quiet = host.push(input);
-    const auto device_quiet = device->push(input);
+    const auto gpu_cells = [](const Processing& stats) {
+        return stats.projection_vulkan.units + stats.projection_matrix_dft.units;
+    };
+    const auto checkpoint = profile.acquisition_step_samples();
+    const auto half_checkpoint = checkpoint / 2;
+    const auto before_quiet = gpu_cells(device->processing());
+    const auto quiet = std::span<const Sample>(input);
+    require(device->push(quiet.first(half_checkpoint)).empty() &&
+                device->processing().rolling_pending_samples == half_checkpoint &&
+                gpu_cells(device->processing()) == before_quiet,
+            "Matrix GPU only published an incomplete quiet checkpoint");
+    require(device->push(quiet.subspan(half_checkpoint, half_checkpoint)).empty() &&
+                device->processing().rolling_pending_samples == 0 &&
+                gpu_cells(device->processing()) == before_quiet + checkpoint / cell_samples,
+            "Matrix GPU only failed to project a completed checkpoint split across capture pushes");
+    const auto device_quiet = device->push(quiet.subspan(checkpoint));
     const auto stats = device->processing();
     require(host_quiet.size() == 1 && device_quiet.size() == 1 &&
             host_quiet[0].decision == Decision::complete && device_quiet[0].decision == Decision::complete &&
             host_quiet[0].scored_through == device_quiet[0].scored_through && stats.gpu.units > 0 &&
-            stats.coherent.units == 0 && stats.projection_route == "CPU rolling power",
+            stats.coherent.units == 0 && stats.compute == Compute::gpu && stats.rolling_projection &&
+            gpu_cells(stats) - before_quiet == input.size() / cell_samples,
             "Matrix Vulkan stationary long hold changed quiet closure or misreported its backend");
 }
 

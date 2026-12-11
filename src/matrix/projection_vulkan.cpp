@@ -432,6 +432,8 @@ ProjectionPool::~ProjectionPool() = default;
 
 bool ProjectionPool::ready() const noexcept { return impl_->active != 0; }
 
+bool ProjectionPool::has_rolling_fft_adapter() const noexcept { return impl_->long_adapters(false) != 0; }
+
 bool ProjectionPool::has_rolling_tensor_adapter() const noexcept { return impl_->long_adapters(true) != 0; }
 
 void ProjectionPool::retire_rolling_tensor(const std::array<std::uint8_t, 16>& uuid) {
@@ -740,6 +742,7 @@ struct ProjectionPool::Impl {};
 ProjectionPool::ProjectionPool(unsigned) {}
 ProjectionPool::~ProjectionPool() = default;
 bool ProjectionPool::ready() const noexcept { return false; }
+bool ProjectionPool::has_rolling_fft_adapter() const noexcept { return false; }
 bool ProjectionPool::has_rolling_tensor_adapter() const noexcept { return false; }
 void ProjectionPool::retire_rolling_tensor(const std::array<std::uint8_t, 16>&) {}
 

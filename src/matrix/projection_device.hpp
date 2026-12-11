@@ -64,6 +64,7 @@ public:
     ProjectionPool& operator=(const ProjectionPool&) = delete;
 
     bool ready() const noexcept;
+    bool has_rolling_fft_adapter() const noexcept;
     bool has_rolling_tensor_adapter() const noexcept;
     void retire_rolling_tensor(const std::array<std::uint8_t, 16>& uuid);
     // On failure, discard all apertures. A device can fail after replacing

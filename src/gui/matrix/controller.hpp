@@ -45,7 +45,7 @@ public:
     std::string bitmap_caption(ui::Bitmap, unsigned width = 640) const;
     std::string bitmap_title(ui::Bitmap) const;
     const datapump::matrix::Processing& processing() const;
-    const std::array<std::uint64_t, 2>& recent_assignments() const;
+    const std::array<std::uint64_t, 2>& recent_processing_work() const;
     std::uint64_t activity_revision() const;
 private:
     void apply_pending_link(bool immediate = false);

@@ -233,7 +233,7 @@ struct SimulationWork {
     double phase_overlap_seconds = 0;
     unsigned render_lanes = 1;
     std::size_t peak_buffer_bytes = 0;
-    Work render_vulkan;
+    Work render_cpu, render_vulkan;
     std::vector<SimulationAdapterWork> render_adapters;
     std::string render_status;
 };
@@ -267,6 +267,9 @@ struct Processing {
            projection_readback_seconds = 0.;
     std::uint64_t host_projection_assignments = 0, host_coherent_assignments = 0;
     unsigned workers = 1;
+    Compute compute = Compute::automatic;
+    bool rolling_projection = false;
+    std::uint64_t rolling_pending_samples = 0;
     std::string route = "CPU";
     std::string device, device_status;
     std::vector<AdapterWork> adapters;

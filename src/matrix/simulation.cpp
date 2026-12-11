@@ -1064,7 +1064,9 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         : detail::SimulationVulkanChannel::flat;
     const detail::SimulationVulkanChannel render_channel{double(iq_rate), arrival, delay_samples, support_end,
         noise_variance, render_model, static_direct, static_delayed};
-    if (search.compute != Compute::cpu && use_batches && source.long_source && output_count >= 3 * buffer_samples) {
+    const bool gpu_required = search.compute == Compute::gpu;
+    if (search.compute != Compute::cpu && use_batches && source.long_source &&
+        (gpu_required || output_count >= 3 * buffer_samples)) {
         if (settings.channel == Channel::bounded_rays || !path_levels.empty() || !impulse_levels.empty()) {
             work.render_status = "CPU renderer for the selected channel effects";
         } else if (source.physical_end <= std::numeric_limits<std::uint32_t>::max() - detail::fractional_support_samples &&
@@ -1084,9 +1086,13 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                 }
                 vulkan_lanes.emplace_back(std::move(device), adapter, settings, noise_config);
             }
-            if (vulkan_lanes.empty()) work.render_status = error;
+            if (vulkan_lanes.empty()) work.render_status = "CPU render fallback: " + error;
             work.render_seconds += elapsed(setup_started);
+        } else if (gpu_required) {
+            work.render_status = "CPU renderer for this capture length";
         }
+    } else if (gpu_required) {
+        work.render_status = "CPU renderer for this simulation model";
     }
     // Successful renderer measurements are separate for DATA and physical
     // quiet. During quiet the shader evaluates just the background noise.
@@ -1107,6 +1113,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         const auto render_started = Clock::now();
         double exclusive_phase_seconds = 0;
         const auto render_cpu = [&](unsigned begin, unsigned end) {
+            const auto started_cpu = Clock::now();
             const auto active = std::min({end - begin, max_lanes, detail::SimulationPreparation::lanes(receiver)});
             work.render_lanes = std::max(work.render_lanes, active);
             const auto render_lane = [&](std::size_t lane) {
@@ -1119,14 +1126,19 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             };
             if (active == 1) render_lane(0);
             else detail::SimulationPreparation::run(receiver, active, stop, render_lane);
+            if (!stop.stop_requested()) {
+                const auto samples = std::min(count, end * input_chunk) - begin * input_chunk;
+                record_render(work.render_cpu, samples, elapsed(started_cpu));
+            }
         };
 
         const auto quiet = std::size_t(prepared.front().source_finished);
         auto& cost = render_costs[quiet];
         const auto available_lanes = detail::SimulationPreparation::lanes(receiver);
-        const auto gpu_capacity = std::min(available_lanes, blocks / minimum_gpu_blocks);
+        const auto gpu_capacity = std::min(available_lanes,
+            std::max(gpu_required ? 1u : 0u, blocks / minimum_gpu_blocks));
         std::array<SimulationVulkanJob, maximum_gpu_lanes> jobs{};
-        const auto mask = cost.choose(vulkan_lanes, gpu_capacity, quiet, search.compute != Compute::gpu);
+        const auto mask = cost.choose(vulkan_lanes, gpu_capacity, quiet, !gpu_required);
         const auto gpu_jobs = assign_vulkan_jobs(vulkan_lanes, mask, blocks, quiet, jobs);
         if (!gpu_jobs) {
             render_cpu(0, blocks);
@@ -1192,7 +1204,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                 auto& lane = vulkan_lanes[job.lane];
                 if (!job.success) {
                     complete = false;
-                    work.render_status = job.error.empty() ? "Vulkan render failed; using CPU" : std::move(job.error);
+                    work.render_status = job.error.empty() ? "Vulkan render failed; using CPU" :
+                        "CPU render fallback: " + job.error;
                     lane.device.reset();
                     render_cpu(job.first_block, job.block_end);
                     continue;

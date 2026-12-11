@@ -74,6 +74,98 @@ void rolling_power_checkpoints_match_across_batches() {
     }
 }
 
+void gpu_rolling_projection_assembles_fragmented_checkpoints() {
+    constexpr std::size_t checkpoint = LongPower::checkpoint_samples;
+    constexpr auto cells = LongPower::cells_per_checkpoint;
+    constexpr std::uint64_t origin = 37;
+    std::vector<Sample> samples(3 * checkpoint + checkpoint / 2);
+    std::mt19937 random(87901);
+    std::normal_distribution<float> noise;
+    for (auto& sample : samples) sample = {noise(random), noise(random)};
+
+    LongPower host(samples.size()), gpu(samples.size(), true);
+    host.reset(origin);
+    gpu.reset(origin);
+    EnergySearch workers(Compute::cpu, 1);
+    host.push(samples, workers);
+
+    auto source = std::span<const Sample>(samples);
+    std::size_t submitted = 0;
+    bool declined_batch = false;
+    const LongPower::BatchProjector project = [&](std::span<const Sample> input,
+                                                 std::span<std::uint32_t> increments) {
+        const auto count = input.size() / checkpoint;
+        require(count && input.size() % checkpoint == 0 && increments.size() == count * projection_bins,
+                "Matrix GPU rolling projection received an incomplete checkpoint");
+        require(input.size() <= source.size() - submitted &&
+                    std::ranges::equal(input, source.subspan(submitted, input.size())),
+                "Matrix GPU rolling projection changed the order of fragmented IQ");
+        constexpr auto guarded_sample = 2 * checkpoint;
+        const bool use_reference = !declined_batch && submitted <= guarded_sample &&
+            submitted + input.size() > guarded_sample;
+        submitted += input.size();
+        if (use_reference) {
+            declined_batch = true;
+            std::ranges::fill(increments, 0xfeedfaceu);
+            return false;
+        }
+        for (std::size_t i = 0; i < count; ++i) {
+            host.reference_checkpoint(input.subspan(i * checkpoint).first<checkpoint>(),
+                                      increments.subspan(i * projection_bins).first<projection_bins>(), {});
+        }
+        return true;
+    };
+
+    std::array<float, projection_bins> expected, actual;
+    const auto require_pending_invisible = [&](std::uint64_t next_checkpoint) {
+        try {
+            gpu.row(next_checkpoint, cells, actual);
+        } catch (const std::out_of_range&) {
+            return;
+        }
+        require(false, "Matrix GPU rolling projection published a pending checkpoint");
+    };
+    std::size_t consumed = 0;
+    const std::array<std::size_t, 6> fragments{1, checkpoint / 2, checkpoint / 2 - 2,
+                                               checkpoint + 1, checkpoint + 37, checkpoint / 2 - 37};
+    for (const auto fragment : fragments) {
+        const auto completed_before = consumed / checkpoint;
+        const auto projected = gpu.push(source.subspan(consumed, fragment), workers, {}, project);
+        consumed += fragment;
+        const auto completed = consumed / checkpoint;
+        require(projected == (completed - completed_before) * cells && submitted == completed * checkpoint &&
+                    gpu.buffered_samples() == consumed % checkpoint,
+                "Matrix GPU rolling projection did not submit each completed checkpoint immediately");
+        require_pending_invisible(origin + submitted);
+    }
+    require(consumed == source.size() && declined_batch,
+            "Matrix GPU rolling fixture omitted its final tail or CPU fallback");
+    for (unsigned i = 0; i < 3; ++i) {
+        const auto first = origin + i * checkpoint;
+        const auto length = (3 - i) * cells;
+        host.row(first, length, expected);
+        gpu.row(first, length, actual);
+        require(same_bits(expected, actual),
+                "Matrix rolling checkpoint differs from CPU power after fragmented GPU or fallback processing");
+    }
+
+    const auto new_origin = origin + consumed + 73;
+    host.reset(new_origin);
+    gpu.reset(new_origin);
+    source = std::span<const Sample>(samples).subspan(checkpoint, checkpoint);
+    submitted = 0;
+    require(gpu.buffered_samples() == 0 && gpu.push(source.first(checkpoint - 1), workers, {}, project) == 0 &&
+                submitted == 0,
+            "Matrix GPU rolling projection reused pending IQ after a gap");
+    require_pending_invisible(new_origin);
+    require(gpu.push(source.last(1), workers, {}, project) == cells && gpu.buffered_samples() == 0,
+            "Matrix GPU rolling projection did not complete the first new checkpoint after a gap");
+    host.push(source, workers);
+    host.row(new_origin, cells, expected);
+    gpu.row(new_origin, cells, actual);
+    require(same_bits(expected, actual), "Matrix GPU rolling projection mixed samples across a gap");
+}
+
 // Complex rows with ordinary noise, strong bins beyond the radial clip and
 // exact zeros, so every branch of the clip gain appears at keyed positions.
 std::vector<Sample> noisy_rows(std::size_t rows, std::mt19937_64& random) {
@@ -1662,6 +1754,7 @@ void late_device_only_failure_restores_both_ranges() {
         std::atomic<bool> first_device_ready{false}, survivor_closed{false};
         std::array<unsigned, 2> sessions{};
         std::array<unsigned, 3> scored{};
+        std::array<unsigned, 3> compared{};
         Units first_claim, second_claim;
         const std::array jobs{Job{
             .kind = Kind::coherent,
@@ -1691,6 +1784,13 @@ void late_device_only_failure_restores_both_ranges() {
                 }
                 return true;
             },
+            .audit_slots = 8,
+            .audit_device_only = true,
+            .reference = [](std::uint32_t, std::uint32_t) {},
+            .agrees = [&](std::uint32_t unit, std::uint32_t) {
+                ++compared[unit];
+                return true;
+            },
         }};
         Round round(ledger, knowledge, jobs, 2, 2, {});
         std::jthread first([&] { round.lane(0); });
@@ -1707,12 +1807,66 @@ void late_device_only_failure_restores_both_ranges() {
         require(sessions == std::array{1u, 2u} && work.host_units == 0 && work.device[0].units == 0,
                 "Matrix late-device recovery did not retry exclusively on the survivor");
         if (survivor_fails)
-            require(work.failed && work.error == "late scoring failure" && work.device[1].units == 1,
+            require(work.failed && work.error == "late scoring failure" && work.device[1].units == 1 &&
+                        compared == std::array{0u, 0u, 1u} && report.audited == 1,
                     "Matrix late-device recovery hid an unrecoverable failure");
         else
-            require(!work.failed && scored == std::array{1u, 1u, 1u} && work.device[1].units == 3,
-                    "Matrix late-device recovery lost or repeated a range");
+            require(!work.failed && scored == std::array{1u, 1u, 1u} && work.device[1].units == 3 &&
+                        compared == std::array{1u, 1u, 1u} && report.audited == 3,
+                    "Matrix late-device recovery lost or repeated a range or its audit");
     }
+}
+
+void required_coherent_audits_preserve_device_ownership() {
+    using namespace assignment;
+    Ledger ledger;
+    auto& knowledge = ledger.find({6});
+    auto& cost = knowledge.device[0][std::size_t(Kind::coherent)];
+    auto& health = ledger.health[0][std::size_t(Kind::coherent)];
+    constexpr std::uint32_t units = 8;
+    std::array<std::uint32_t, units> results{}, reference{};
+    unsigned host_primary = 0;
+    bool disagree = false;
+    const std::array jobs{Job{
+        .kind = Kind::coherent,
+        .units = units,
+        .host = false,
+        .devices = 1,
+        .score = [&](std::uint32_t) { ++host_primary; },
+        .session = [&](unsigned, const Claim& claim, std::string&) {
+            for (auto range = claim(2); range.count; range = claim(2))
+                for (auto unit = range.first; unit < range.first + range.count; ++unit)
+                    results[unit] = unit + 2u + unsigned(disagree);
+            return true;
+        },
+        .audit_slots = units,
+        .audit_device_only = true,
+        .reference = [&](std::uint32_t unit, std::uint32_t slot) { reference[slot] = unit + 2; },
+        .agrees = [&](std::uint32_t unit, std::uint32_t slot) { return results[unit] == reference[slot]; },
+    }};
+    for (unsigned attempt = 0; attempt < 2; ++attempt) {
+        const auto report = run(ledger, knowledge, jobs, 1, 1);
+        require(!report.jobs[0].failed && report.jobs[0].device[0].units == units &&
+                    !host_primary && report.jobs[0].host_units == 0 && report.audited == units &&
+                    report.disagreed == 0 && report.repair.empty(),
+                "Matrix required coherent scoring skipped its first-use audit or assigned principal work to CPU");
+    }
+    require(cost.audits_owed == 0, "Matrix required coherent scoring did not finish its first-use audits");
+    health.rest = 1;
+    const auto resting = run(ledger, knowledge, jobs, 1, 1);
+    require(resting.jobs[0].failed && resting.jobs[0].device[0].sessions == 0 && health.rest == 0 && !host_primary,
+            "Matrix required coherent scoring used a device before its recovery interval elapsed");
+    const auto recurring = run(ledger, knowledge, jobs, 1, 1);
+    require(recurring.audited == 1 && recurring.repair.empty(),
+            "Matrix required coherent scoring omitted its recurring audit");
+    disagree = true;
+    const auto rejected = run(ledger, knowledge, jobs, 1, 1);
+    require(rejected.audited == 1 && rejected.disagreed == 1 && rejected.repair.size() == units &&
+                !health.usable && !host_primary,
+            "Matrix required coherent scoring retained results of a device that failed its numeric audit");
+    const auto retired = run(ledger, knowledge, jobs, 1, 1);
+    require(retired.jobs[0].failed && retired.jobs[0].device[0].sessions == 0 && !host_primary,
+            "Matrix required coherent scoring retried the quarantined device");
 }
 
 void failed_device_audits_only_count_committed_results() {
@@ -2125,12 +2279,14 @@ int main() {
         narrower_scoring_shape_reuses_measured_host_estimates();
         mandatory_job_preserves_optional_calibration();
         late_device_only_failure_restores_both_ranges();
+        required_coherent_audits_preserve_device_ownership();
         failed_device_audits_only_count_committed_results();
         busy_device_preserves_host_service_and_calibration();
         energy_shift_runs_match_host_scores();
         coherent_shift_runs_match_host_scores();
         clock_aperture_matches_scalar_interpolation();
         rolling_power_checkpoints_match_across_batches();
+        gpu_rolling_projection_assembles_fragmented_checkpoints();
         std::cout << "Matrix assignment tests passed\n";
         return 0;
     } catch (const std::exception& error) {

@@ -29,9 +29,10 @@ public:
     static constexpr std::size_t maximum_batch_samples = 16 * checkpoint_samples;
     using BatchProjector = std::function<bool(std::span<const Sample>, std::span<std::uint32_t>)>;
 
-    explicit LongPower(std::size_t history_samples)
+    explicit LongPower(std::size_t history_samples, bool buffer_gpu_checkpoints = false)
         : rows_(checked_rows(history_samples)),
-          prefix_(std::make_unique_for_overwrite<Prefix[]>(rows_)) {
+          prefix_(std::make_unique_for_overwrite<Prefix[]>(rows_)),
+          buffer_gpu_checkpoints_(buffer_gpu_checkpoints) {
         reset(0);
     }
 
@@ -48,6 +49,7 @@ public:
     // search and this lattice together before samples resume.
     std::size_t push(std::span<const Sample> input, EnergySearch& workers, std::stop_token stop = {},
                      const BatchProjector& device = {}) {
+        if (buffer_gpu_checkpoints_) return push_gpu_checkpoints(input, workers, stop, device);
         std::size_t work = 0;
         while (!input.empty()) {
             if (stop.stop_requested()) throw Error("Matrix long power projection interrupted");
@@ -80,6 +82,8 @@ public:
         }
         return work;
     }
+
+    std::size_t buffered_samples() const noexcept { return buffer_gpu_checkpoints_ ? filled_ : 0; }
 
     void row(std::uint64_t first_sample, std::size_t cell_count,
              std::span<float, projection_bins> result) const {
@@ -171,6 +175,36 @@ private:
         return static_cast<std::uint32_t>(std::lround(power * fraction_scale));
     }
 
+    std::size_t push_gpu_checkpoints(std::span<const Sample> input, EnergySearch& workers,
+                                     std::stop_token stop, const BatchProjector& device) {
+        std::size_t work = 0;
+        while (!input.empty()) {
+            if (stop.stop_requested()) throw Error("Matrix long power projection interrupted");
+            const auto available = filled_ + std::min(input.size(), maximum_batch_samples - filled_);
+            const auto count = available / checkpoint_samples;
+            const auto complete = count * checkpoint_samples;
+            if (!filled_ && count) {
+                project_checkpoints(input.first(complete), count, workers, stop, device);
+                input = input.subspan(complete);
+            } else {
+                // Preserve a split checkpoint across capture timestamps. When
+                // possible, submit it with the new whole checkpoints at once.
+                if (!gpu_staging_) gpu_staging_ = std::make_unique_for_overwrite<Sample[]>(maximum_batch_samples);
+                const auto copied = (count ? complete : available) - filled_;
+                std::ranges::copy(input.first(copied), gpu_staging_.get() + filled_);
+                input = input.subspan(copied);
+                if (!count) {
+                    filled_ = available;
+                    break;
+                }
+                project_checkpoints(std::span(gpu_staging_.get(), complete), count, workers, stop, device);
+                filled_ = 0;
+            }
+            work += count * cells_per_checkpoint;
+        }
+        return work;
+    }
+
     void project_checkpoints(std::span<const Sample> input, std::size_t count, EnergySearch& workers,
                              std::stop_token stop, const BatchProjector& device) {
         std::array<std::uint32_t, (maximum_batch_samples / checkpoint_samples) * projection_bins> increments;
@@ -201,6 +235,8 @@ private:
 
     std::size_t rows_;
     std::unique_ptr<Prefix[]> prefix_;
+    bool buffer_gpu_checkpoints_;
+    std::unique_ptr<Sample[]> gpu_staging_;
     modem::detail::search_fft::FloatPlan fft_plan_{projection_bins};
     std::array<Sample, cell_samples> cell_{};
     PowerSum pending_power_{};

@@ -34,9 +34,24 @@
 namespace datapump::gui::matrix_ui {
 namespace {
 using namespace ui;
+using datapump::matrix::Compute;
 using datapump::matrix::Waveform;
 constexpr std::size_t field_count=static_cast<std::size_t>(Field::count);
 constexpr std::string_view live_status_prefix="Live - ";
+std::string_view compute_name(Compute compute) {
+    switch(compute) {
+    case Compute::cpu:return "CPU only";
+    case Compute::gpu:return "GPU only";
+    case Compute::automatic:return "Automatic";
+    }
+    return "Automatic";
+}
+ActivityWindow::Counts rolling_cell_counts(const datapump::matrix::Processing& processing) {
+    const auto total=processing.projection.units;
+    const auto gpu_fft=std::min(total,processing.projection_vulkan.units);
+    const auto gpu_tensor=std::min(total-gpu_fft,processing.projection_matrix_dft.units);
+    return {total-gpu_fft-gpu_tensor,gpu_fft+gpu_tensor};
+}
 std::size_t index(Field field) { return static_cast<std::size_t>(field); }
 void choice(FieldState& state,std::string selected,std::initializer_list<std::pair<const char*,const char*>> options) {
     state.selected=std::move(selected);
@@ -84,9 +99,8 @@ std::string simulation_description(const datapump::matrix::Simulation& simulatio
     if(search.long_carrier_wander_hz>0) {
         text+=(automatic_acquisition?" · Automatic carrier trajectories ±":" · Diagnostic carrier trajectories ±")+
             number(search.long_carrier_wander_hz)+" Hz";
-        text+=search.compute==datapump::matrix::Compute::cpu?" · CPU scoring":
-            search.compute==datapump::matrix::Compute::gpu?" · Vulkan scoring required":" · Automatic scoring";
     }
+    text+=" · ";text+=compute_name(search.compute);
     if(const auto& model=simulation.oscillators) {
         const auto phase=model->phase_rad_sqrt_s*180./std::numbers::pi;
         text+="\nClock ±"+number(model->clock_bound_ppm)+" ppm";
@@ -833,7 +847,7 @@ struct Controller::Impl {
                     display<<"Nominal clock trial · ±"<<plan.declared_clock_error_ppm<<" ppm budgeted for flat tones\n";
                 if(plan.block_en0_db>100)display<<"Simulated block E/N₀ caps at 100 dB.\n";
                 if(plan.profile.long_tone_energy()) {
-                    display<<"Long-tone CPU power search · "<<static_cast<double>(plan.profile.acquisition_step_samples())/
+                    display<<"Long-tone rolling power search · "<<static_cast<double>(plan.profile.acquisition_step_samples())/
                         plan.profile.iq_rate()<<" s acquisition step\n";
                     if(plan.search.long_carrier_wander_hz>0)
                         display<<"Automatic carrier trajectories ±"<<plan.search.long_carrier_wander_hz<<" Hz\n";
@@ -950,8 +964,10 @@ struct Controller::Impl {
             console<<"FSK "<<waveform_description(link.profile);
         }
         if(!status.empty())console<<separator<<status;
-        if(simulation&&replay_result&&processing.total_gpu_assignments())
-            console<<separator<<processing.total_gpu_assignments()<<" GPU total";
+        if(simulation&&replay_result) {
+            const auto gpu_work=processing.rolling_projection?rolling_cell_counts(processing)[1]:processing.total_gpu_assignments();
+            if(gpu_work)console<<separator<<gpu_work<<(processing.rolling_projection?" GPU cells":" GPU jobs");
+        }
         if(link.margin_db) {
             console<<separator;
             if(simulation)console<<"Link ";
@@ -1079,13 +1095,26 @@ struct Controller::Impl {
     Command console_operation() const {
         return live_selected()?Command::matrix_transmit:Command::matrix_start;
     }
+    void begin_processing(Compute compute,bool rolling_projection) {
+        if(processing.compute!=compute||processing.rolling_projection!=rolling_projection)
+            assignment_activity.reset();
+        else assignment_activity.begin_session();
+        processing={};
+        processing.compute=compute;
+        processing.rolling_projection=rolling_projection;
+    }
     void refresh_processing() {
         std::ostringstream text;
-        text<<processing.route<<" · "<<processing.workers<<" workers · "<<processing.received<<" samples · "
-            <<processing.gpu_assignments()<<" GPU / "<<processing.cpu_assignments()<<" CPU assignments · "
+        text<<compute_name(processing.compute)<<" · "<<processing.workers<<" workers · "<<processing.received<<" samples · "
             <<std::fixed<<std::setprecision(3)<<processing.elapsed_seconds<<" s";
         if(processing.process_cpu_percent)
             text<<" · process CPU avg "<<std::setprecision(1)<<*processing.process_cpu_percent<<'%'<<std::setprecision(3);
+        if(processing.rolling_projection) {
+            const auto [cpu,gpu]=rolling_cell_counts(processing);
+            text<<"\nRolling cells · CPU "<<cpu<<" / GPU "<<gpu;
+            if(processing.rolling_pending_samples)
+                text<<" · "<<processing.rolling_pending_samples<<" IQ samples awaiting a checkpoint";
+        }
         if(const auto& work=processing.simulation_work) {
             text<<"\nSimulation wall time · phase "<<work->phase_seconds<<" s · channel and noise "
                 <<work->render_seconds<<" s · receiver "<<work->receiver_seconds<<" s · display callbacks "
@@ -1093,9 +1122,7 @@ struct Controller::Impl {
                 <<static_cast<double>(work->peak_buffer_bytes)/(1024*1024)<<" MiB buffered";
             if(work->phase_overlap_seconds>0)
                 text<<" · "<<work->phase_overlap_seconds<<" s phase/render overlap";
-            if(work->render_vulkan.assignments)
-                text<<"\nSimulation Vulkan render · "<<work->render_vulkan.assignments<<" assignments / "
-                    <<work->render_vulkan.units<<" samples";
+            text<<"\nSimulation rendered samples · CPU "<<work->render_cpu.units<<" / GPU "<<work->render_vulkan.units;
             if(!work->render_status.empty())text<<" · "<<work->render_status;
             unsigned renderer=0;
             for(const auto& adapter:work->render_adapters)
@@ -1103,7 +1130,8 @@ struct Controller::Impl {
                     <<adapter.render.assignments<<" assignments / "<<adapter.render.units<<" samples";
         }
         text<<"\nEnergy scoring: "<<processing.cpu.assignments<<" CPU / "
-            <<processing.gpu.assignments<<" GPU assignments · CPU "<<processing.cpu.total_seconds
+            <<processing.gpu.assignments<<" GPU assignments · "<<processing.cpu.units<<" CPU / "
+            <<processing.gpu.units<<" GPU assigned hypotheses · CPU "<<processing.cpu.total_seconds
             <<" s · GPU "<<processing.gpu.total_seconds<<" s";
         text<<" · coherent "<<processing.coherent.assignments<<" assignments / "
             <<processing.coherent.units<<" units / "<<processing.coherent.total_seconds<<" s";
@@ -1121,8 +1149,9 @@ struct Controller::Impl {
                 <<processing.helper.units<<" observations / "<<processing.helper.total_seconds<<" s";
         text<<"\nSchedule "<<processing.schedule.total_seconds<<" s · projection "
             <<processing.projection.total_seconds<<" s · arrival fit "<<processing.timing.total_seconds<<" s";
-        text<<"\nProjection: "<<(processing.projection_route.empty()?"unreported":processing.projection_route)
-            <<" · "<<processing.projection.assignments<<" assignments / "<<processing.projection.units<<" units";
+        text<<"\nProjection: "<<(processing.projection_route.empty()?"unreported":processing.projection_route);
+        if(!processing.rolling_projection)
+            text<<" · "<<processing.projection.assignments<<" assignments / "<<processing.projection.units<<" units";
         if(processing.projection_vulkan.assignments)
             text<<" · Vulkan "<<processing.projection_vulkan.assignments<<" assignments / "
                 <<processing.projection_vulkan.units<<" units";
@@ -1263,8 +1292,7 @@ struct Controller::Impl {
         pending.clear();
         pending_capture.clear();
         pending_preview.reset();
-        processing={};
-        assignment_activity.begin_session();
+        begin_processing(processing.compute,processing.rolling_projection);
         captured_through=0;
         refresh_processing();
         open_message_ordinal.reset();
@@ -1379,7 +1407,7 @@ Controller::Controller(std::function<bool()> acquire,
 }
 Controller::~Controller() { close(); }
 const datapump::matrix::Processing& Controller::processing() const { return impl_->processing; }
-const std::array<std::uint64_t, 2>& Controller::recent_assignments() const { return impl_->assignment_activity.recent(); }
+const std::array<std::uint64_t, 2>& Controller::recent_processing_work() const { return impl_->assignment_activity.recent(); }
 std::uint64_t Controller::activity_revision() const { return impl_->assignment_activity.revision(); }
 void Controller::selected(bool value) {
     if(impl_->selected==value)return;
@@ -1542,6 +1570,12 @@ void Controller::poll() {
         }
         if(!impl_->simulation_run&&update.processing.input_gaps>impl_->processing.input_gaps)
             impl_->messages.gap(impl_->signals(),impl_->signal_detail());
+        // The first simulation update can contain only expected capture length.
+        // Keep the active policy and activity unit from the operation start.
+        if(!update.processing.received&&update.processing.elapsed_seconds==0.) {
+            update.processing.compute=impl_->processing.compute;
+            update.processing.rolling_projection=impl_->processing.rolling_projection;
+        }
         impl_->processing=update.processing;
         if(impl_->simulation_run)
             impl_->computed_search_observation=update.processing.acquisition_observation;
@@ -1564,8 +1598,9 @@ void Controller::poll() {
     }
     impl_->pending.clear();
     const auto activity_revision=impl_->assignment_activity.revision();
-    impl_->assignment_activity.update({impl_->processing.cpu_assignments(),impl_->processing.total_gpu_assignments()},
-        Impl::ReplayClock::now());
+    const auto counts=impl_->processing.rolling_projection?rolling_cell_counts(impl_->processing):
+        ActivityWindow::Counts{impl_->processing.cpu_assignments(),impl_->processing.gpu_assignments()};
+    impl_->assignment_activity.update(counts,Impl::ReplayClock::now());
     if(impl_->assignment_activity.revision()!=activity_revision)++impl_->revision;
     bool terminal_was_transmit=false;
     if(!impl_->terminal_status.empty()) {
@@ -2304,12 +2339,12 @@ void Controller::activate(Command command) {
             impl_->open_message_ordinal.reset();
             impl_->pending_capture.clear();
             impl_->captured_through=0;
-            impl_->processing={};
-            impl_->assignment_activity.begin_session();
+            impl_->begin_processing(search.compute,long_tone);
             impl_->waterfall.clear();
             impl_->waterfall.set_follow(true);
             impl_->move_history(0);
             impl_->waterfall.configure_profile(profile);
+            impl_->refresh_processing();
             ++impl_->bitmap_revision;
             if(source=="simulation") {
                 impl_->messages.reset_history(impl_->signals(),impl_->signal_detail());

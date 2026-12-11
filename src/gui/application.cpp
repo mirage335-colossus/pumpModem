@@ -734,14 +734,14 @@ BitmapPresentation Application::bitmap(const ui::Control& control,unsigned width
     if(control.bitmap==ui::Bitmap::matrix_cpu_activity || control.bitmap==ui::Bitmap::matrix_gpu_activity) {
         const auto history=impl_->resources.history();
         const auto& processing=impl_->matrix_controller.processing();
-        const auto& counts=impl_->matrix_controller.recent_assignments();
+        const auto& counts=impl_->matrix_controller.recent_processing_work();
         const bool cpu=control.bitmap==ui::Bitmap::matrix_cpu_activity;
         const bool known_device=!processing.device.empty()||processing.device_uuid||
             processing.device_pci_address||processing.gpu.assignments;
         std::optional<GpuIdentity> active_gpu;
         if(!cpu&&known_device)active_gpu=GpuIdentity{processing.device_uuid,processing.device_pci_address};
         const auto plot=plots::PlotSnapshot::resource_activity(cpu?ResourceMetric::cpu:ResourceMetric::gpu,
-            history,active_gpu,counts[cpu?0:1]);
+            history,active_gpu,counts[cpu?0:1],processing.rolling_projection);
         BitmapPresentation view;view.source=plot;view.title=control.label;
         view.revision=(history?history->revision:0)+impl_->matrix_controller.activity_revision();
         return view;

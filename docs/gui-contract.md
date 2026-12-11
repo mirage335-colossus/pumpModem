@@ -42,10 +42,12 @@ scale. The compact scope selector sits at the top of the right sidebar. Visualiz
 controls are below the plots, with replay, live status and **TX Volume** in the
 bottom row. The live status shows active FSK rate and tone spacing, whole
 seconds scored out of capture, and the estimated link margin when available.
-The GPU footer counts assignments published in the last ten seconds. Its trace
-uses the selected scoring adapter's utilization or the highest reported GPU
-utilization per sample before Matrix selects an adapter. Matrix Processing
-retains the run's totals and lists completed assignments by adapter.
+The CPU and GPU footer counts cover the last ten seconds. For long holds,
+they count completed rolling projection cells. Other profiles show job
+counts. The traces still show utilization. The GPU trace uses the selected
+adapter or the highest reported GPU utilization before Matrix selects one.
+Matrix Processing shows the active mode and the run's stage totals, CPU
+reference checks and per-adapter work.
 The volume sets software output gain for the next live transmission.
 Auto shows bracketed decoded tones where available in the visible interval
 and otherwise shows captured I/Q. The decoded-tone scope downmixes measured

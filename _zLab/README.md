@@ -400,8 +400,10 @@ receiver diagnostics give the reason. The relay's `--require-gpu` option selects
 Robust and requires its accelerator.
 
 For Matrix, **GPU** enables automatic assignment. **Matrix Processing** shows
-completed assignments and the reason for deferred initialization or fallback.
-Use **Matrix Modem → Compute → GPU only** to require Vulkan energy scoring.
+the active mode, work completed by stage and any fallback. Use
+**Matrix Modem → Compute → GPU only** to require Vulkan energy scoring and
+send supported projection and coherent scoring work to the GPUs. Host
+preparation, reference checks and unsupported trials run on the CPU.
 See the [hosted Matrix GPU check](../docs/matrix-modem.md#hosted-matrix-gpu-check)
 for a broad-search simulation and its measured workload.
 

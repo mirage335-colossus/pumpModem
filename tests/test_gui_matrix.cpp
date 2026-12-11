@@ -1515,6 +1515,12 @@ void simulation_through_application() {
     app.activate(action);
     check(app.field(F::matrix_status).text == "Matrix simulation running"&&!app.control(action).enabled,
           "Matrix simulation did not start through Application");
+    app.select_page(ui::Page::matrix_setup);
+    app.select(matrix_control(F::matrix_compute),"gpu");
+    check(app.field(F::matrix_compute).selected=="gpu"&&
+          app.field(F::matrix_processing).text.starts_with("CPU only · "),
+          "Selecting GPU only mid-run changed the applied compute mode of the CPU simulation");
+    app.select_page(ui::Page::console);
 
     const auto& waterfall = matrix_bitmap(ui::Bitmap::matrix_waterfall);
     const auto& scope = matrix_bitmap(ui::Bitmap::matrix_scope);
@@ -1575,12 +1581,17 @@ void simulation_through_application() {
           "Matrix Console did not receive the edited raw message and its final zero padding");
     check(app.field(F::matrix_decision).text.starts_with("Message complete\nUTC address "),
           "Matrix Console did not show the latest completion receipt after one quiet slot");
-    check(app.field(F::matrix_processing).text.find("CPU assignments") != std::string::npos &&
-          app.field(F::matrix_processing).text.find("workers") != std::string::npos &&
-          app.field(F::matrix_processing).text.find("samples") != std::string::npos &&
-          app.field(F::matrix_processing).text.find("Simulation wall time") != std::string::npos &&
-          app.field(F::matrix_processing).text.find("channel and noise") != std::string::npos,
-          "Matrix processing summary did not publish CPU assignments and simulation stage timings");
+    const auto& summary=app.field(F::matrix_processing).text;
+    check(summary.starts_with("CPU only · ") && summary.find("workers") != std::string::npos &&
+          summary.find("samples") != std::string::npos &&
+          summary.find("Simulation rendered samples · CPU ") != std::string::npos &&
+          summary.find("Energy scoring: ") != std::string::npos &&
+          summary.find("Simulation wall time") != std::string::npos &&
+          summary.find("channel and noise") != std::string::npos,
+          "Matrix processing summary did not publish the applied CPU mode, scoped work and stage timings");
+    app.select_page(ui::Page::matrix_setup);
+    app.select(matrix_control(F::matrix_compute),"cpu");
+    app.select_page(ui::Page::console);
 
     check(observed_decision && observed_data && observed_data->revision > 0,
           "Matrix simulation did not publish detector rows to the waterfall");
@@ -1701,7 +1712,8 @@ void simulation_through_application() {
     app.activate(clear);
     check(app.field(F::matrix_signals).records.empty()&&app.field(F::matrix_signal_detail).text.empty()&&
           app.field(F::matrix_history_scroll).scroll.maximum==0&&!app.enabled(C::matrix_replay)&&
-          app.field(F::matrix_processing).text.find("0 samples · 0 GPU / 0 CPU assignments")!=std::string::npos&&
+          app.field(F::matrix_processing).text.find(" · 0 samples · ")!=std::string::npos&&
+          app.field(F::matrix_processing).text.find("Energy scoring: 0 CPU / 0 GPU assignments")!=std::string::npos&&
           !app.control(clear).enabled,"Matrix Clear received left records, plot history or a replay");
 
     const auto received = app.field(F::matrix_results).text;
@@ -1975,11 +1987,11 @@ void matrix_console_applies_only_supported_plans() {
     }
     const auto& processing=app.field(F::matrix_processing).text;
     check(app.field(F::matrix_console_status).text.find(accumulating)!=std::string::npos&&
-          processing.find("0 GPU / ")!=std::string::npos&&
-          processing.find("0 GPU / 0 CPU assignments")==std::string::npos&&
+          processing.find("Rolling cells · CPU ")!=std::string::npos&&
+          processing.find("Rolling cells · CPU 0 /")==std::string::npos&&
           processing.find("Energy scoring: 0 CPU / 0 GPU assignments")!=std::string::npos&&
           processing.find("Scored 0.000 s")!=std::string::npos,
-          "Matrix did not report rolling CPU work before the first long-tone decision");
+          "Matrix did not report rolling CPU cells separately from initial energy scoring");
     cancel_run();
     const auto total=long_plan.profile.cells_per_tone*long_plan.profile.copies;
     for(const auto visits:{1U,2U,4U}) {
@@ -2068,6 +2080,13 @@ void matrix_receiver_assignments_expire_by_wall_time() {
           "Matrix did not age old CPU and GPU assignments out of the footer");
     activity.update({1,1},start+13s);
     check(activity.recent()==ActivityWindow::Counts{},"Matrix counted assignments outside the last ten seconds");
+    activity.update({4,2},start+14s);
+    const auto before_reset=activity.revision();
+    activity.reset();
+    check(activity.recent()==ActivityWindow::Counts{}&&activity.revision()>before_reset,
+          "Matrix kept recent work after changing the activity scope");
+    activity.update({1,3},start+15s);
+    check(activity.recent()==ActivityWindow::Counts{1,3},"Matrix reused the prior activity baseline after a scope change");
 }
 
 void matrix_applied_link_simulation_reports_scored_outcome() {

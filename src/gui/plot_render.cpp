@@ -57,7 +57,8 @@ struct ResourceActivity {
     ResourceMetric metric;
     std::shared_ptr<const ResourceHistory> history;
     std::optional<GpuIdentity> active_gpu;
-    std::uint64_t recent_assignments;
+    std::uint64_t recent_work;
+    bool rolling_cells;
 };
 using Rgb = theme::Rgb;
 Rgb gray(unsigned char value) { return {value, value, value}; }
@@ -226,6 +227,8 @@ std::array<unsigned char,7> activity_glyph(char ch) {
     case '6':return {14,16,16,30,17,17,14}; case '7':return {31,1,2,4,8,8,8};
     case '8':return {14,17,17,14,17,17,14}; case '9':return {14,17,17,15,1,1,14};
     case 'N':return {17,25,21,19,17,17,17}; case 'A':return {14,17,17,31,17,17,17};
+    case 'J':return {7,2,2,2,18,18,12}; case 'K':return {17,18,20,24,20,18,17};
+    case 'M':return {17,27,21,21,17,17,17}; case '.':return {0,0,0,0,0,12,12};
     case '/':return {1,1,2,4,8,16,16};
     default:return {};
     }
@@ -326,8 +329,8 @@ PlotSnapshot PlotSnapshot::resource_history(ResourceMetric metric, std::shared_p
     return PlotSnapshot(std::make_shared<Data>(ResourceChart{metric,std::move(history),active_gpu,receiver_workers}));
 }
 PlotSnapshot PlotSnapshot::resource_activity(ResourceMetric metric,std::shared_ptr<const ResourceHistory> history,
-        std::optional<GpuIdentity> active_gpu,std::uint64_t recent_assignments) {
-    return PlotSnapshot(std::make_shared<Data>(ResourceActivity{metric,std::move(history),active_gpu,recent_assignments}));
+        std::optional<GpuIdentity> active_gpu,std::uint64_t recent_work,bool rolling_cells) {
+    return PlotSnapshot(std::make_shared<Data>(ResourceActivity{metric,std::move(history),active_gpu,recent_work,rolling_cells}));
 }
 
 void PlotSnapshot::paint(const BitmapRequest& request, const BitmapSink& sink, bool color_enabled) const {
@@ -686,7 +689,17 @@ void PlotSnapshot::paint(const BitmapRequest& request, const BitmapSink& sink, b
         } else if constexpr (std::is_same_v<Type, ResourceActivity>) {
             const bool cpu=data.metric==ResourceMetric::cpu;
             std::string label=cpu?"CPU ":"GPU ";
-            label+=std::to_string(data.recent_assignments);
+            const auto scale=data.recent_work>=1'000'000?1'000'000U:data.recent_work>=10'000?1'000U:1U;
+            label+=std::to_string(data.recent_work/scale);
+            if(scale>1) {
+                const auto tenth=data.recent_work%scale/(scale/10);
+                if(tenth) {
+                    label+='.';
+                    label+=std::to_string(tenth);
+                }
+                label+=scale==1'000'000?'M':'K';
+            }
+            label+=data.rolling_cells?'C':'J';
             std::vector<std::pair<int,int>> trace(width,{height,-1});
             const auto add=[&](int x,int y) {
                 if(x<0 || x>=width || y<0 || y>=height)return;

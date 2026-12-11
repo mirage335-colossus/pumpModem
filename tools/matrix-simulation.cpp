@@ -902,6 +902,7 @@ int main(int argc, char** argv) {
                           << " simulation_phase_overlap_seconds=" << work->phase_overlap_seconds
                           << " simulation_render_lanes=" << work->render_lanes
                           << " simulation_peak_buffer_bytes=" << work->peak_buffer_bytes;
+                print_work("simulation_render_cpu", work->render_cpu);
                 print_work("simulation_render_vulkan", work->render_vulkan);
                 for (const auto& adapter : work->render_adapters) {
                     std::cout << " simulation_adapter_uuid=";
@@ -942,6 +943,7 @@ int main(int argc, char** argv) {
                       << " projection_matrix_fft_fallbacks=" << result.processing.projection_matrix_fft_fallbacks
                       << " projection_bounded_quiet_tiles=" << result.processing.projection_bounded_quiet_tiles
                       << " rolling_projection_reference_batches=" << result.processing.rolling_projection_reference_batches
+                      << " rolling_pending_samples=" << result.processing.rolling_pending_samples
                       << " projection_prefetch_hits=" << result.processing.projection_prefetch_hits
                       << " projection_prefetch_unused=" << result.processing.projection_prefetch_unused
                       << " projection_prefetch_peak_bytes=" << result.processing.projection_prefetch_peak_bytes

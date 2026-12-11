@@ -52,9 +52,10 @@ public:
 
     Selection choose_projection(const Shape& shape, bool vulkan, bool sliding,
                                 bool cuda_fft, bool under_pressure, bool allow_split = false,
-                                bool bounded_matrix = false) {
+                                bool bounded_matrix = false, bool gpu_only = false) {
         const auto& entry = find(shape);
-        std::array<bool, route_count> available{true, vulkan, false, sliding, false, cuda_fft};
+        std::array<bool, route_count> available{!gpu_only, vulkan, false, sliding && !gpu_only, false, cuda_fft};
+        allow_split &= !gpu_only;
         available[static_cast<std::size_t>(Strategy::matrix_bounded)] = bounded_matrix;
         const auto best = best_projection_seconds(entry, available, allow_split);
         for (const auto route : {Strategy::vulkan, Strategy::cuda_fft, Strategy::matrix_bounded}) {
@@ -134,9 +135,10 @@ public:
         return select(find(shape), available, under_pressure).strategy;
     }
 
-    Strategy choose_rolling_projection(const Shape& shape, bool fft, bool tensor, bool under_pressure) {
+    Strategy choose_rolling_projection(const Shape& shape, bool fft, bool tensor, bool under_pressure,
+                                       bool gpu_only = false) {
         std::array<bool, route_count> available{};
-        available[static_cast<std::size_t>(Strategy::cpu)] = true;
+        available[static_cast<std::size_t>(Strategy::cpu)] = !gpu_only;
         available[static_cast<std::size_t>(Strategy::vulkan)] = fft;
         available[static_cast<std::size_t>(Strategy::tensor)] = tensor;
         return select(find(shape), available, under_pressure).strategy;
@@ -245,10 +247,9 @@ private:
                 best_seconds = entry.routes[i].seconds;
             }
         }
-        // Establish a CPU reference and sample each eligible alternative once,
-        // even when the stream is already behind. Defer repeat probes until
-        // the receiver catches up.
-        if (entry.routes[0].seconds > 0) {
+        // Establish a CPU timing when it can compete, then sample each
+        // eligible alternative once. Defer repeat probes until caught up.
+        if (!available[0] || entry.routes[0].seconds > 0) {
             for (std::size_t i = 1; i < available.size(); ++i) {
                 const auto& route = entry.routes[i];
                 if (available[i] && !route.seconds)

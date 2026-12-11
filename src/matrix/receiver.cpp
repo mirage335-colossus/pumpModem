@@ -401,12 +401,17 @@ struct Receiver::Impl {
           next(left_support), ordinal(s.first_ordinal),
           aligned(s.configured_start), fixed_timing(s.configured_start) {
         stats.workers = workers;
+        stats.compute = search.compute;
         if (profile.long_tone_energy()) {
             // Retain a word and the full left/right tracking support. One
             // ingest chunk may finish several checkpoints before scoring.
             long_power = std::make_unique<detail::LongPower>(block + fit_radius +
-                (2 * track_steps + 1) * aperture_step + detail::LongPower::maximum_batch_samples);
+                (2 * track_steps + 1) * aperture_step + detail::LongPower::maximum_batch_samples,
+                s.compute == Compute::gpu && s.projection_compute != StageCompute::cpu);
+            stats.rolling_projection = true;
             stats.projection_route = "CPU rolling power";
+            if (s.compute == Compute::gpu && s.projection_compute == StageCompute::cpu)
+                stats.projection_status = "CPU rolling projection selected";
             stats.route = "CPU";
             if (search.long_carrier_wander_hz > 0) prepare_long_wander();
             if (long_wander && search.compute == Compute::automatic && workers > 1)
@@ -1221,6 +1226,7 @@ struct Receiver::Impl {
         [[maybe_unused]] double split_device_share = 0.;
         const auto requested = require_exact ? StageCompute::cpu : search.projection_compute;
         const bool forced = requested != StageCompute::automatic && requested != StageCompute::cpu;
+        const bool gpu_projection = search.compute == Compute::gpu && requested == StageCompute::automatic;
         if (forced && remaining) {
             switch (requested) {
             case StageCompute::accelerator:
@@ -1242,19 +1248,19 @@ struct Receiver::Impl {
                 break;
             default: break;
             }
-        } else if (requested == StageCompute::automatic && remaining && affine == Affine{}) {
+        } else if (requested == StageCompute::automatic && remaining && (gpu_projection || affine == Affine{})) {
             // Affine trials measured worse complete service when staging their
             // quiet acquisitions on the accelerators. Their exact interpolation
             // and FFT remain together on the CPU in the automatic route.
             const auto apertures = remaining * cells;
-            const bool vulkan_candidate = vulkan_available && detail::projection_can_probe(
-                detail::Strategy::vulkan, projection_device.ready(), apertures, cpu_projection_seconds);
+            const bool vulkan_candidate = vulkan_available && (gpu_projection || detail::projection_can_probe(
+                detail::Strategy::vulkan, projection_device.ready(), apertures, cpu_projection_seconds));
             bool cuda_warm = false;
 #ifdef DATAPUMP_MATRIX_CUDA_PROJECTION
             cuda_warm = cuda_projection_warm;
 #endif
-            const bool cuda_candidate = cuda_fft_available && detail::projection_can_probe(
-                detail::Strategy::cuda_fft, cuda_warm, apertures, cpu_projection_seconds);
+            const bool cuda_candidate = cuda_fft_available && (gpu_projection || detail::projection_can_probe(
+                detail::Strategy::cuda_fft, cuda_warm, apertures, cpu_projection_seconds));
             constexpr std::size_t split_minimum_apertures = 256;
             const bool allow_split = workers > 1 && remaining >= split_minimum_apertures &&
                                      apertures <= max_apertures;
@@ -1267,10 +1273,12 @@ struct Receiver::Impl {
 #endif
                                            !reused && apertures >= 128;
             const auto choice = projection_costs.choose_projection(shape, vulkan_candidate,
-                sliding_available, cuda_candidate, routing_pressure(), allow_split, bounded_candidate);
+                sliding_available, cuda_candidate, routing_pressure(), allow_split, bounded_candidate, gpu_projection);
             strategy = choice.strategy;
             split_accelerator = choice.accelerator;
             split_device_share = choice.device_share;
+            if (gpu_projection && device_geometry && strategy == detail::Strategy::cpu)
+                throw Error("Matrix GPU projection was required but is unavailable.");
         }
 
         // A matching aperture is reusable with either arithmetic. Keep track
@@ -1282,15 +1290,17 @@ struct Receiver::Impl {
         bounded_matrix_shape = shape;
         std::string failure;
 #if defined(DATAPUMP_MATRIX_VULKAN) || defined(DATAPUMP_MATRIX_CUDA_PROJECTION)
-        const bool mixed = strategy == detail::Strategy::mixed;
-        const auto accelerator_strategy = mixed ? split_accelerator : strategy;
-        const bool gpu = mixed || strategy == detail::Strategy::vulkan || strategy == detail::Strategy::cuda_fft ||
-                         strategy == detail::Strategy::matrix_dft || bounded_matrix;
-        if (gpu) {
+        bool tried_vulkan = false, tried_cuda_fft = false;
+        for (;;) {
+            const bool mixed = strategy == detail::Strategy::mixed;
+            const auto accelerator_strategy = mixed ? split_accelerator : strategy;
+            const bool gpu = mixed || strategy == detail::Strategy::vulkan || strategy == detail::Strategy::cuda_fft ||
+                             strategy == detail::Strategy::matrix_dft || bounded_matrix;
+            if (!gpu) break;
+            tried_vulkan |= accelerator_strategy == detail::Strategy::vulkan;
+            tried_cuda_fft |= accelerator_strategy == detail::Strategy::cuda_fft;
             const auto started_gpu = Clock::now();
             try {
-#ifdef DATAPUMP_MATRIX_VULKAN
-#endif
                 const bool matrix = accelerator_strategy == detail::Strategy::matrix_dft || bounded_matrix;
                 bool matrix_approximated = false;
                 const auto rows_per_chunk = max_apertures / cells;
@@ -1309,15 +1319,28 @@ struct Receiver::Impl {
                             prepare_cell(sample, tone + std::size_t(cell) * cell_samples, row_window(offset, cell), affine,
                                          cached_clock_cell(row, cell));
                     };
-                    if (use_workers) energy_search.parallel(active_rows, stop, prepare);
-                    else for (std::size_t offset = 0; offset < active_rows; ++offset) prepare(offset);
+                    const auto prepare_inputs = [&] {
+                        if (use_workers) energy_search.parallel(active_rows, stop, prepare);
+                        else for (std::size_t offset = 0; offset < active_rows; ++offset) prepare(offset);
+                    };
+                    prepare_inputs();
 
                     bool complete_spectrum = !matrix;
                     if (accelerator_strategy == detail::Strategy::vulkan) {
 #ifdef DATAPUMP_MATRIX_VULKAN
                         std::vector<detail::ProjectionAssignment> assignments;
-                        if (!projection_device.project(apertures, stats.projection_device, failure, assignments,
-                                                       use_workers ? energy_search.available_coordinators() : 1))
+                        const auto project = [&] {
+                            return projection_device.project(apertures, stats.projection_device, failure, assignments,
+                                use_workers ? energy_search.available_coordinators() : 1);
+                        };
+                        bool completed = project();
+                        if (!completed && gpu_projection && projection_device.ready() && !stop.stop_requested()) {
+                            // The pool retired failing shards. Rebuild the
+                            // partially transformed apertures before retrying.
+                            prepare_inputs();
+                            completed = project();
+                        }
+                        if (!completed)
                             throw Error(failure.empty() ? "Matrix Vulkan projection failed." : failure);
                         record_projection_adapters(assignments);
 #endif
@@ -1421,6 +1444,7 @@ struct Receiver::Impl {
                     stats.projection_route = "CUDA compensated matrix DFT";
                 }
                 if (!mixed) record(*work, started_gpu, remaining * cells);
+                break;
             } catch (const std::exception& error) {
                 failure = error.what();
                 if (stop.stop_requested() || forced) throw;
@@ -1433,8 +1457,18 @@ struct Receiver::Impl {
                 if (bounded_matrix) bounded_device_usable = false;
 #endif
                 bounded_matrix = bounded_matrix_ready = false;
+                if (gpu_projection) {
+                    // Compiled backends can still fail device discovery or
+                    // resource admission. Retry on another device backend
+                    // using the original samples before rejecting GPU-only.
+                    if (vulkan_available && !tried_vulkan) strategy = detail::Strategy::vulkan;
+                    else if (cuda_fft_available && !tried_cuda_fft) strategy = detail::Strategy::cuda_fft;
+                    else throw;
+                    continue;
+                }
                 stats.projection_status = "Accelerator projection unavailable; CPU fallback: " + failure;
                 strategy = detail::Strategy::cpu;
+                break;
             }
         }
 #endif
@@ -1452,7 +1486,10 @@ struct Receiver::Impl {
                 cpu_projection_seconds += seconds(started_cpu);
             stats.projection_route = "CPU FFT";
             stats.projection_device.clear();
-            if (failure.empty()) stats.projection_status = "CPU projection active";
+            if (failure.empty()) {
+                stats.projection_status = require_exact ? "CPU reference projection" :
+                    gpu_projection ? "CPU projection for unsupported GPU geometry" : "CPU projection active";
+            }
         }
         // Worker threads only record coordinates in their own row slots. Mark
         // shared cache entries after all projection work has joined.
@@ -1558,11 +1595,13 @@ struct Receiver::Impl {
         if (search.spread) detail::EnergySearch::validate(wide);
         const bool energy_forced = search.compute == Compute::gpu;
         const bool score_coherence = !coherent.empty();
-        const bool coherent_forced = score_coherence && search.coherent_compute == StageCompute::accelerator;
+        const bool coherent_required = score_coherence && search.coherent_compute == StageCompute::accelerator;
         const bool coherent_eligible = score_coherence && tones <= detail::coherent_device_tone_limit &&
             (!tones_per_hop || tones_per_hop == 2);
-        if (coherent_forced && !coherent_eligible)
+        if (coherent_required && !coherent_eligible)
             throw Error("Matrix Vulkan coherent scoring needs a supported schedule within its tone limit.");
+        const bool prefer_gpu_coherence = score_coherence && energy_forced &&
+            search.coherent_compute == StageCompute::automatic;
         // A lone lane cannot overlap a device with host scoring.
         const bool energy_shared = search.compute == Compute::automatic && workers > 1;
         const bool coherent_shared = search.compute != Compute::cpu && coherent_eligible &&
@@ -1573,6 +1612,17 @@ struct Receiver::Impl {
         const auto devices = unsigned(std::min<std::size_t>(scorers.size(), assign::device_limit));
         const auto every = devices ? (1u << devices) - 1u : 0u;
         const auto available_lanes = energy_search.available_coordinators();
+        unsigned coherent_devices = every;
+        bool coherent_device_ready = false;
+        if (prefer_gpu_coherence) {
+            for (unsigned i = 0; i < std::min(devices, available_lanes); ++i) {
+                const auto& health = scoring_ledger.health[i][std::size_t(assign::Kind::coherent)];
+                if (!health.usable) coherent_devices &= ~(1u << i);
+                else if (!health.rest) coherent_device_ready = true;
+            }
+        }
+        const bool coherent_gpu_only = prefer_gpu_coherence && coherent_eligible && coherent_device_ready;
+        const bool coherent_forced = coherent_required || coherent_gpu_only;
         auto runs = detail::shift_runs(hypotheses, detail::coherent_shift_limit);
         std::size_t longest = 1;
         for (const auto& run : runs) longest = std::max(longest, run.count);
@@ -1678,7 +1728,8 @@ struct Receiver::Impl {
             job.kind = assign::Kind::coherent;
             job.units = units;
             job.host = !coherent_forced;
-            job.devices = coherent_forced || coherent_shared ? every : 0u;
+            job.devices = coherent_forced || coherent_shared ? coherent_devices : 0u;
+            job.audit_device_only = coherent_gpu_only;
             job.score = [&](std::uint32_t unit) {
                 const auto run = runs[unit];
                 score_host_coherent_run(hypotheses.subspan(run.first, run.count),
@@ -1731,7 +1782,7 @@ struct Receiver::Impl {
         auto device_ahead = score_coherence ? plan_device_lookahead(host_round_seconds) : DeviceLookahead{};
         if (!device_ahead.coordinates.empty()) {
             round.idle_device([&] { run_device_lookahead(device_ahead); });
-        } else if (score_coherence && devices && round.lanes() > 1) {
+        } else if (!energy_forced && score_coherence && devices && round.lanes() > 1) {
             host_ahead.coordinates = plan_prefetch(projected_group_start, projected_group_count, tile_affine);
             host_ahead.generated.resize(host_ahead.coordinates.size() * projection_bins);
             host_ahead.finished.assign(host_ahead.coordinates.size(), 0);
@@ -1746,17 +1797,23 @@ struct Receiver::Impl {
         double repair_energy_seconds = 0., repair_coherent_seconds = 0.;
         bool confirmed_coherent = false;
         std::size_t confirmed_energy = 0;
+        std::optional<std::string> coherent_device_failure;
         const auto finalize = [&](const assign::Report& scored) {
             const auto finalize_started = Clock::now();
             commit_ahead(host_ahead);
             commit_device_lookahead(device_ahead, scored.seconds, host_round_seconds);
             for (unsigned index = 0; index < job_count; ++index) {
                 if (!scored.jobs[index].failed) continue;
+                if (index == coherent_index && coherent_gpu_only && !stop.stop_requested()) {
+                    coherent_device_failure = scored.jobs[index].error;
+                    continue;
+                }
                 throw Error((index == coherent_index ? "Matrix Vulkan coherent scoring failed: "
                                                      : "Matrix GPU scoring failed: ") + scored.jobs[index].error);
             }
-            // Results withdrawn by an audit are scored again with the host arithmetic.
-            if (!scored.repair.empty()) {
+            // A whole coherent replay also replaces its withdrawn trials.
+            // Forced energy jobs do not participate in this audit.
+            if (!coherent_device_failure && !scored.repair.empty()) {
                 const auto repair_started = Clock::now();
                 energy_search.parallel(scored.repair.size(), stop, [&](std::size_t index) {
                     jobs[scored.repair[index].first].score(scored.repair[index].second);
@@ -1769,7 +1826,11 @@ struct Receiver::Impl {
             }
             // Recheck possible admissions in the host arithmetic; continue
             // using the device moments for candidates well below the cutoff.
-            if (score_coherence) {
+            if (coherent_device_failure) {
+                const auto repair_started = Clock::now();
+                energy_search.parallel(units, stop, [&](std::size_t unit) { jobs[coherent_index].score(unit); });
+                repair_coherent_seconds += seconds(repair_started);
+            } else if (score_coherence) {
                 std::vector<std::size_t> confirmation;
                 for (unsigned device = 0; device < devices; ++device) {
                     if (withdrawn(device, assign::Kind::coherent)) continue;
@@ -1838,7 +1899,8 @@ struct Receiver::Impl {
                 if (!work.sessions) continue;
                 std::size_t scored = 0;
                 for (const auto range : work.ranges) scored += range_hypotheses(range);
-                const bool accepted = !withdrawn(device, is_coherent ? assign::Kind::coherent : assign::Kind::energy);
+                const bool accepted = !(is_coherent && coherent_device_failure) &&
+                    !withdrawn(device, is_coherent ? assign::Kind::coherent : assign::Kind::energy);
                 const auto accepted_units = accepted ? scored : 0;
                 on_devices += accepted_units;
                 const auto& receipt = receipts[index][device];
@@ -1894,6 +1956,12 @@ struct Receiver::Impl {
         if (score_coherence) {
             if (host_coherent || confirmed_coherent) ++stats.host_coherent_assignments;
             stats.coherent_status = status_of(assign::Kind::coherent);
+            if (coherent_device_failure)
+                stats.coherent_status = "Vulkan coherent scoring failed; CPU fallback: " + *coherent_device_failure;
+            else if (prefer_gpu_coherence && !coherent_eligible)
+                stats.coherent_status = "CPU coherent scoring for unsupported GPU geometry";
+            else if (prefer_gpu_coherence && !coherent_gpu_only && stats.coherent_status.empty())
+                stats.coherent_status = "Vulkan coherent scoring unavailable; CPU fallback";
             stats.coherent_route = !device_coherent
                 ? (stats.coherent_status.empty() ? "CPU direct" : "CPU fallback")
                 : host_coherent ? "CPU direct + Vulkan FP32" : "Vulkan FP32 direct";
@@ -1981,6 +2049,7 @@ struct Receiver::Impl {
         std::optional<detail::Strategy> guarded_strategy;
         const auto requested = search.projection_compute;
         const bool forced = requested == StageCompute::accelerator || requested == StageCompute::matrix_dft;
+        const bool gpu_only = search.compute == Compute::gpu && requested == StageCompute::automatic;
         if (search.compute != Compute::cpu && requested != StageCompute::cpu) {
             projector = [&](std::span<const Sample> samples, std::span<std::uint32_t> increments) {
                 using detail::Strategy;
@@ -1989,22 +2058,36 @@ struct Receiver::Impl {
                 const bool available = !rolling_retry_batches &&
                     (projection_device.ready() || rolling_cpu_seconds >= cold_cpu_seconds);
                 if (rolling_retry_batches) --rolling_retry_batches;
-                const auto strategy = requested == StageCompute::matrix_dft ? Strategy::tensor :
+                const bool tensor_available = projection_device.has_rolling_tensor_adapter();
+                const bool fft_candidate = gpu_only ? projection_device.has_rolling_fft_adapter() || !tensor_available : available;
+                auto strategy = requested == StageCompute::matrix_dft ? Strategy::tensor :
                     forced ? Strategy::vulkan : rolling_projection_costs.choose_rolling_projection(shape,
-                        available, available && projection_device.has_rolling_tensor_adapter(), routing_pressure());
+                        fft_candidate, (gpu_only || available) && tensor_available, routing_pressure(), gpu_only);
                 if (strategy == Strategy::cpu) {
                     host_shape = shape;
                     return false;
                 }
                 const auto started_device = Clock::now();
-                const bool tensor = strategy == Strategy::tensor;
                 std::vector<detail::ProjectionAssignment> assignments;
                 std::string device, failure;
                 bool requires_reference = false;
-                if (!projection_device.project_long(samples, increments, tensor, device, failure,
-                                                   assignments, energy_search.available_coordinators(),
-                                                   &requires_reference)) {
-                    if (!requires_reference && forced) throw Error("Matrix Vulkan rolling projection: " + failure);
+                const auto project = [&] {
+                    if (stop.stop_requested()) throw Error("Matrix long power projection interrupted");
+                    return projection_device.project_long(samples, increments, strategy == Strategy::tensor,
+                        device, failure, assignments, energy_search.available_coordinators(), &requires_reference);
+                };
+                bool completed = project();
+                if (!completed && !requires_reference && gpu_only) {
+                    // A failed adapter is quarantined by the pool. Try a
+                    // surviving FFT adapter or the other GPU arithmetic.
+                    strategy = !projection_device.has_rolling_fft_adapter() && projection_device.has_rolling_tensor_adapter()
+                        ? Strategy::tensor : Strategy::vulkan;
+                    completed = project();
+                }
+                const bool tensor = strategy == Strategy::tensor;
+                if (!completed) {
+                    if (!requires_reference && (forced || gpu_only))
+                        throw Error("Matrix Vulkan rolling projection: " + failure);
                     if (requires_reference) {
                         ++stats.rolling_projection_reference_batches;
                         guarded_strategy = strategy;
@@ -2037,7 +2120,8 @@ struct Receiver::Impl {
                 stats.projection_input_bytes += samples.size_bytes();
                 stats.projection_output_bytes += increments.size_bytes();
                 stats.projection_device = std::move(device);
-                stats.projection_route = tensor ? "Vulkan Tensor Core rolling power" : "CPU + Vulkan FFT rolling power";
+                stats.projection_route = tensor ? "Vulkan Tensor Core rolling power" :
+                    gpu_only ? "Vulkan FFT rolling power" : "CPU + Vulkan FFT rolling power";
                 stats.projection_status = "Vulkan rolling projection completed";
                 return true;
             };
@@ -2652,11 +2736,19 @@ struct Receiver::Impl {
             constexpr bool tensor_available = false;
 #endif
             stats.tensor_route = "CPU direct";
+            const bool prefer_gpu_tensor = search.compute == Compute::gpu &&
+                search.tensor_compute == StageCompute::automatic;
+            if (prefer_gpu_tensor && !tensor_available)
+                stats.tensor_status = tensor_geometry ? "CUDA Tensor coherent scoring unavailable; CPU fallback" :
+                    "CPU fine scoring for unsupported GPU geometry";
             const auto started_fine = Clock::now();
             for (std::size_t first = 0; first < jobs; first += fine.size()) {
                 const auto tile_jobs = std::min(jobs - first, fine.size());
                 const detail::StrategyCosts::Shape shape{tile_jobs, tones, frequencies, jobs_per_start};
-                const auto choice = tensor_required ? detail::StrategyCosts::Selection{detail::Strategy::tensor, false} :
+                const bool gpu_tensor = prefer_gpu_tensor && tensor_available && tensor_device_usable;
+                const bool verify_gpu_shape = gpu_tensor && !fine_coherent_costs.measured(shape, detail::Strategy::tensor);
+                const auto choice = tensor_required || gpu_tensor
+                    ? detail::StrategyCosts::Selection{detail::Strategy::tensor, false} :
                     fine_coherent_costs.choose(shape, false, tensor_available && tensor_device_usable,
                                                routing_pressure(), false, workers > 1 && tile_jobs >= 8);
                 const bool tensor_probe = choice.strategy == detail::Strategy::tensor && choice.probe;
@@ -2707,7 +2799,8 @@ struct Receiver::Impl {
                             if (!tensor_workspace.score(gathered, schedules[address].tones,
                                 profile.tone_samples(), bank, device_results, stats.tensor_device,
                                 stats.tensor_status, stop, tensor_coordinators, assignments, routing_pressure())) {
-                                if (tensor_required) throw Error("Matrix Tensor scoring failed: " + stats.tensor_status);
+                                if (tensor_required || (prefer_gpu_tensor && stop.stop_requested()))
+                                    throw Error("Matrix Tensor scoring failed: " + stats.tensor_status);
                                 tensor_device_usable = false;
                                 return false;
                             }
@@ -2774,7 +2867,10 @@ struct Receiver::Impl {
                             if (!tensor_device_usable || stop.stop_requested()) break;
                             // Reuse the already initialized workspace for the rate sample.
                             if (tensor_probe) tensor_seconds = 0.;
-                            if (run_job(i, true, tensor_probe)) {
+                            // Check both of a new shape's first two eligible
+                            // GPU groups against the complete CPU reference.
+                            const bool verify = tensor_probe || (verify_gpu_shape && device_jobs < 2);
+                            if (run_job(i, true, verify)) {
                                 ++device_jobs;
                                 done[i] = 1;
                                 if (tensor_probe && device_jobs == 2) break;
@@ -2815,6 +2911,8 @@ struct Receiver::Impl {
                     }
                     if (device_jobs) {
                         stats.tensor_route = device_jobs == tile_jobs ? "CUDA FP16 Tensor" : "CUDA FP16 Tensor + CPU direct";
+                        if (prefer_gpu_tensor && tensor_device_usable && device_jobs < tile_jobs)
+                            stats.tensor_status = "CPU fine scoring for unsupported residual groups";
                         fine_coherent_costs.record(shape, choice.strategy, seconds(tile_started));
                     } else {
                         fine_coherent_costs.record(shape, detail::Strategy::cpu, seconds(tile_started));
@@ -3531,9 +3629,11 @@ Processing Receiver::processing() const {
     auto result = impl_->stats;
     result.received = impl_->received;
     result.elapsed_seconds = seconds(impl_->started);
-    if (impl_->long_power && result.route == "CPU" &&
-        (result.projection_vulkan.assignments || result.projection_matrix_dft.assignments))
-        result.route = "CPU + GPU";
+    if (impl_->long_power) {
+        result.rolling_pending_samples = impl_->long_power->buffered_samples();
+        if (result.route == "CPU" && (result.projection_vulkan.assignments || result.projection_matrix_dft.assignments))
+            result.route = result.compute == Compute::gpu && !result.rolling_projection_reference_batches ? "GPU" : "CPU + GPU";
+    }
     const auto now_cpu = execution::process_cpu_seconds();
     if (now_cpu && impl_->initial_cpu && impl_->cpu_capacity && *impl_->cpu_capacity > 0 && result.elapsed_seconds > 0)
         result.process_cpu_percent = 100 * (*now_cpu - *impl_->initial_cpu) /

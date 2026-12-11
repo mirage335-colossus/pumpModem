@@ -507,6 +507,9 @@ struct Job {
     // arithmetic into a private slot; agrees compares that slot with the
     // device result once both exist.
     std::uint32_t audit_slots = 0;
+    // Require the same audits and honor their device quarantine even when
+    // only device lanes may claim the job's primary work.
+    bool audit_device_only = false;
     std::function<void(std::uint32_t unit, std::uint32_t slot)> reference;
     std::function<bool(std::uint32_t unit, std::uint32_t slot)> agrees;
 };

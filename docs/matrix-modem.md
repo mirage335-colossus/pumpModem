@@ -137,9 +137,11 @@ Use **Console** to declare the link and see its application state.
 audio device, address namespace and compute policy. GPU is enabled by default.
 **Default (fastest)** compares the eligible CPU and accelerator strategies as
 work repeats. **CPU only** or turning GPU off uses host processing. **GPU only**
-requires Vulkan for coarse energy scoring. CPU preparation, confirmation and
-stages without a device implementation can still run on the host.
-Matrix Processing identifies the executed routes and any fallback.
+requires Vulkan for coarse energy scoring and sends supported projection and
+coherent scoring work to devices. The host prepares work, checks device results
+against the CPU reference and handles unsupported trials and numerical fallback.
+Matrix Processing shows the active mode, work counts by stage and any fallback.
+A running simulation retains the settings it started with.
 Agree on the address namespace (epoch), key, waveform, nominal shift, copies,
 tone hold, hopping and position pool at both ends. Keep both clocks
 synchronized to UTC.
@@ -483,13 +485,19 @@ then commits their power history in order. Automatic compares the CPU,
 Vulkan FFT and eligible Vulkan cooperative-matrix projection on warmed
 adapters. The device computes clipped, parity-centered power and returns
 only 1,024 integer increments per checkpoint. Small live captures continue
-immediately on the CPU. The explicit `matrix-dft` projection selects the
+immediately on the CPU in Automatic. In GPU-only operation, split input
+chunks are staged until a whole checkpoint is ready and then sent to a GPU.
+The staging buffer can hold one submission of up to 16 checkpoints, and
+only an incomplete checkpoint is retained between input pushes. A gap
+discards that tail. This does not delay scoring because decisions already
+require complete checkpoints. The explicit `matrix-dft` projection selects the
 long-hold Vulkan cooperative-matrix FFT where the device supports FP16
 inputs and FP32 accumulation. Both device routes return strong-interference
 batches to the CPU reference before any checkpoint is committed. The guard
 compares the spectral peak with the median-derived floor and is an empirical
-conditioning limit. In Automatic, each new Tensor adapter and every 64th
-subsequent assignment on it also get a CPU checkpoint comparison. A failed
+conditioning limit. In Automatic and GPU only, each new automatically
+selected Tensor adapter and every 64th subsequent assignment on it get a
+CPU checkpoint comparison. A failed
 comparison sends the uncommitted batch to the CPU and withdraws that
 adapter's Tensor route while keeping its FFT eligible.
 
@@ -497,8 +505,9 @@ Once a full word is available, CPU trajectory workers claim whole paths as
 they finish, within the receiver worker budget. Automatic warms the Vulkan
 trajectory scorers during accumulation, then assigns carrier paths using
 measured completion times. Matrix Processing reports simulation wall time,
-average process CPU use, and actual work completed per scoring and projection
-route. The assignment totals cover the full run, including earlier groups.
+average process CPU use, projection cells and scored hypotheses by processor,
+and the CPU and GPU shares of simulation rendering in samples. The totals
+cover the full run, including earlier groups.
 
 At a ready onset the CPU prepares the common section spectra once. Each
 Vulkan adapter claims a bounded batch of up to eight carrier paths and
@@ -863,9 +872,9 @@ At the 47.6-core quota (94 workers), two interleaved runs per mode took
 respective receiver intervals were 4.53–4.96 s and 12.16–13.15 s. GPU only
 rendered every sample and sent all 208,320 carrier trajectories to Vulkan.
 The trajectory stage took 6.90–6.96 s versus 0.16–0.18 s on the CPU.
-The Console's GPU-only mode continued to select rolling projection by
-measured cost. Every run recovered DATA and scored physical quiet with
-identical sample, rolling-cell and hypothesis counts.
+At this revision, the Console's GPU-only mode still admitted CPU rolling
+projection based on measured cost. Every run recovered DATA and scored
+physical quiet with identical sample, rolling-cell and hypothesis counts.
 
 Pinning the worker to one hardware thread on each of three physical cores
 on that host gave 86.32 s on CPU only and 28.05 s on GPU only. The receiver
@@ -883,6 +892,33 @@ checkpoint batches. Host oscillator and entropy preparation and receiver
 checks still ran on the CPU. The FFT and Tensor projection stages took
 4.33 s and 4.49 s respectively, so the whole-run difference does not
 measure a speed advantage of the Tensor projection kernel.
+
+#### GPU-only placement in zLab
+
+A separate hosted zLab witness on 11 December 2026 used the same 180 dB
+Console simulation of `t`, fresh noise, and a native worker built from
+`f28df5cf` with GPU-only checkpoint staging. On an EPYC 9554 pod with a
+54.4-core quota and two full RTX PRO 6000 Blackwell Server Edition GPUs
+(driver 595.112.07), both adapters processed work. They rendered all
+839,383,125 simulated samples and committed all 1,639,408 complete rolling
+cells on the GPUs (1,142,272 Vulkan FFT and 497,136 Tensor). The remaining
+6,229 IQ samples did not fill a checkpoint. Vulkan scored all 208,320
+carrier trajectories. The CPU performed 69 sampled Tensor checks and
+needed no reference replay. The worker recovered `t`, scored physical quiet,
+and recorded zero input gaps. The single run took 24.85 s from Run, with
+11.36 s in the receiver. It verifies placement on this hardware and profile.
+
+The 154 dB Console simulation of `t` also verified short-profile routing
+at 6.25 symbols/s and 6.25 Hz spacing. The updated worker ran CPU only and
+GPU only on the same EPYC 9355 pod with a 27.2-core quota (54 workers) and two
+full RTX PRO 6000 Blackwell Server Edition GPUs with driver 595.112.07. Both
+runs received `t` and scored quiet with 68,332 samples, no gaps, 17,262
+energy hypotheses and 8,838,144 coherent word scores. GPU only processed
+all 5,905 projected FFT rows on Vulkan and assigned all energy and coherent
+scores to both GPUs. It checked 12 results on the CPU and withdrew none.
+CPU only projected 6,346 rows. Each run used fresh noise, and the arrival
+fit changed projection work. The short simulator rendered on the CPU in
+both runs. This fixture exercised coarse scoring. It had no CUDA fine search.
 
 ### Choose a waveform from the declared spread
 
