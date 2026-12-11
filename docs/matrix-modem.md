@@ -403,7 +403,7 @@ much quieter channel than HF Typical. [Matched prototype test](../_appraisal/alg
 
 For the 180 dB example above, Auto keeps the declared crystal and IC-7100
 at 30 MHz and HF Typical spread. Both Live and the default Declared
-simulation use the CPU carrier-trajectory search. All 352 frequency
+simulation use the bounded carrier-trajectory search. All 352 frequency
 positions remain available at 6.25 Hz spacing. Auto can divide each
 logical tone's 25,600 receive cells across four physical visits of 6,400
 cells (1,024 seconds, or 0.0009765625 visits per second). The modeled
@@ -460,9 +460,26 @@ history. [Interruption and noise model](../_ref/algorithms-matrixModem/fsk-long-
 The Console can show `Sim · RX accumulating` before a long word is ready
 to score. Its CPU assignment count includes the rolling projection batches.
 The CPU utilization graph also includes sample generation, channel and noise
-simulation, and display work. The rolling projection and carrier trajectories
-currently execute on the CPU, including in zLab. GPU assignment counts remain
-zero when no receiver stage executes on a GPU.
+simulation, and display work. Rolling projection runs on the CPU. Once the
+full word is available, the fixed-carrier and trajectory energy searches can
+share ready work between CPU lanes and Vulkan adapters. Automatic warms the
+trajectory scorers during accumulation on supported systems, then balances
+work using measured completion times. The GPU can remain idle until the
+first scoring window. The Console graphs count recent assignments and
+Matrix Processing shows cumulative stage and per-adapter totals. A completed
+simulation also shows the total GPU assignments in its Console result.
+
+At a ready onset the CPU prepares the common section spectra once. Each
+Vulkan adapter claims a bounded batch of up to eight carrier paths and
+stages their corrected fixed-bin and spread power rows. For 128 tone visits
+that is at most 8 MiB of power rows per adapter per batch. The keyed maps
+can remain resident across batches. The existing scoring ledger compares
+completion costs, audits device output against host scores and repairs
+withdrawn work on the CPU in Automatic. Near-admission scores use the
+host arithmetic. GPU-only requires Vulkan energy scoring while keeping CPU
+rolling projection and host decision checks. A zLab session continues to
+use its deployed worker revision. Restart with a rebuilt checkout worker
+or a matching package to use the new routing.
 
 For sampled-IQ stress tests, `matrix_simulation` accepts repeatable
 `--path-gain START_S:DURATION_S:DB` (or `off`) and
@@ -654,6 +671,47 @@ depends on stable short-term channel statistics and must be qualified with
 a blind search and representative carrier wander. [Long-duration findings](../_ref/algorithms-matrixModem/fsk-long-duration.md) ·
 [Post-detection integration](https://www.sciencedirect.com/science/article/abs/pii/S0165168423002694) ·
 [Finite-energy fading-channel analysis](https://arxiv.org/abs/1507.03843)
+
+#### Long-hold Vulkan scoring checks
+
+A native zLab build ran on two full RTX PRO 6000 Blackwell Server Edition
+GPUs with driver 595.112.07 and an EPYC 9554 host. A forced Vulkan run of
+the compact 4 × 400 moving profile scored all 9,920 trajectory hypotheses
+and recovered the same DATA and physical quiet as the CPU control. The
+compact run took 6.64 s with Vulkan and 5.18 s on the CPU.
+
+The exact 180 dB profile at reserve (−9 dB-Hz), with four worker lanes,
+matched all 1,291,584 trajectory hypotheses across CPU, Auto with one
+adapter and Auto with two adapters. Each quiet capture advanced both
+20.48-second windows completely with no gaps or admissions. Auto with one
+adapter scored 9,928 trajectory hypotheses on the GPU. Auto with two
+scored 28,912 and each adapter contributed. All 36 dual-adapter host
+audits agreed. The dual Auto windows took 0.122–0.123 receiver seconds per
+input second versus 0.172–0.174 with the direct CPU route. The single
+adapter run had similar window times, including a window with no GPU
+trajectory work. The timing comparison also changes CPU path scheduling
+and uses fresh noise, so it does not isolate a GPU speedup. Peak RSS was
+370 MiB for CPU and 495 MiB for dual Auto on this host.
+Forcing the same energy search onto both devices scored all 1,291,584
+trajectory hypotheses and all 1,299,396 energy hypotheses without gaps or
+admissions. The forced Vulkan windows took 0.317–0.318 s/s, slower than
+the direct CPU route on this host.
+
+Unrestricted Auto at the same reserve, with propagation seed 47117,
+3.17-second arrival and −5.75-second capture UTC mismatch, recovered DATA
+and scored physical quiet in 171 s wall time. It evaluated all 270,816
+trajectory hypotheses for the observed decisions. Vulkan scored 1,112
+of those hypotheses. The two adapters completed 628 and 652 energy
+hypotheses overall, including the stationary search, and all 12 host
+audits agreed.
+
+The sandboxed zLab worker also ran the Console at the declared nominal
+power with text `t`. It displayed `Sim 1/1 words · closed · 2 GPU total`.
+Matrix Processing showed 1,112 of 208,320 trajectory hypotheses on Vulkan,
+with one scoring assignment from each physical adapter. These physical
+tests used an explicit Vulkan deployment. The combined CUDA and Vulkan
+selection in automatic deployment was verified by the deployment shell
+checks.
 
 ### Choose a waveform from the declared spread
 

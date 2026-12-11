@@ -363,13 +363,14 @@ python3 _zLab/deploy.py --host POD_HOST --port POD_PORT --user root \
 
 The RunPod GUI uses the same GPU-capable deployment for CPU and GPU pods. The deployer checks whether
 CUDA can discover the device inside the worker's socket restrictions. With
-compatible CUDA and LibTorch prerequisites and a passing probe it builds the
-CUDA worker. If CUDA is unavailable there, it builds the native Vulkan worker
-and configures a private NVIDIA EGL driver manifest for headless operation when
-the host exposes an NVIDIA Vulkan ICD. Generic `--mode gpu` builds may omit that
-NVIDIA manifest. The Vulkan build works without a device or CUDA toolkit, and
-the worker discovers devices when GPU processing is selected. Explicit `--mode vulkan` remains strict and requires
-the NVIDIA manifest.
+compatible CUDA and LibTorch prerequisites and a passing probe, automatic mode
+builds CUDA and also prepares Vulkan for Matrix energy scoring. If optional
+Vulkan preparation or configuration fails, zLab retains CUDA and records why
+Vulkan is unavailable in the deployment receipt. If CUDA is unavailable,
+automatic mode builds the native Vulkan worker. Vulkan preparation configures a
+private NVIDIA EGL driver manifest for headless operation when the host supplies
+an NVIDIA Vulkan ICD. Automatic builds can omit that manifest and discover a
+device at runtime. Explicit `--mode vulkan` requires the NVIDIA manifest.
 On the supported Ubuntu 24.04 amd64 image the deployer installs missing
 Vulkan build dependencies from signed Ubuntu packages. If the main archive
 cannot supply its indices, deployment tries the signed Ubuntu security archive.

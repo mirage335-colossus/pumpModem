@@ -224,7 +224,7 @@ const std::vector<Control>& screen() {
             c.bitmap=Bitmap::matrix_cpu_activity;c.slot=Slot::matrix_cpu_activity;c.hide_label=true;
             c.bitmap_caption=BitmapCaption::overlay_error;return c;}(),
         [] {auto c=matrix_page(Kind::bitmap,Field::count,Command::none,Page::console,3,"GPU assignments",
-                    "Completed GPU receiver assignments over ten seconds. The trace shows the selected adapter's utilization, or the busiest monitored GPU before Matrix selects an adapter. Matrix Processing shows stage totals.");
+                    "Completed GPU receiver assignments over ten seconds. Long-tone scoring starts after a full DATA word is available. The trace shows adapter utilization. Matrix Processing shows totals.");
             c.bitmap=Bitmap::matrix_gpu_activity;c.slot=Slot::matrix_gpu_activity;c.hide_label=true;
             c.bitmap_caption=BitmapCaption::overlay_error;return c;}(),
         [] {
@@ -251,7 +251,7 @@ const std::vector<Control>& screen() {
         matrix_page(Kind::choice, Field::matrix_start_mode, Command::none, Page::matrix_simulation, 0,
                     "Search mode", "Blind uses capture UTC and searches both directions for clock mismatch. Aligned is a diagnostic with known timing and zero arrival, carrier, drift, and clock errors."),
         matrix_page(Kind::choice, Field::matrix_search_kind, Command::none, Page::matrix_simulation, 0,
-                    "Acquisition", "Automatic uses the accepted link's search. Coarse, Fine phase and Carrier trajectories are simulation diagnostics. Fine needs one-cell tones and a blind arrival window. Trajectory search uses the CPU and requires extended holds."),
+                    "Acquisition", "Automatic uses the accepted link's search. Coarse, Fine phase and Carrier trajectories are simulation diagnostics. Fine needs one-cell tones and a blind arrival window. Trajectory scoring requires extended holds and uses the selected compute mode."),
         matrix_page(Kind::text, Field::matrix_shift, Command::none, Page::matrix_setup, 6, "Nominal shift (Hz)",
                     "Small audio-grid translation included in Matrix addressing. RF shift is declared separately above for oscillator calculations."),
         matrix_page(Kind::choice, Field::matrix_copies, Command::none, Page::matrix_setup, 7,

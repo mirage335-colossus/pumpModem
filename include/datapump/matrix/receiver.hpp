@@ -268,7 +268,8 @@ struct Processing {
     // Latest bounded search snapshot for inspection only. It is never
     // returned as a public slot receipt or consumed by the decision rule.
     std::shared_ptr<const Receipt> acquisition_observation;
-    Work long_wander; // Subset of CPU work for optional carrier trajectory scoring.
+    Work long_wander; // Full carrier-trajectory stage, including accelerator work.
+    Work long_wander_vulkan; // Carrier-trajectory subset of GPU work.
     double long_wander_peak_group_seconds = 0.; // Trajectory stage only.
     std::optional<float> long_wander_maximum;
 

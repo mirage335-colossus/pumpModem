@@ -217,6 +217,12 @@ public:
         if (!lock) return std::nullopt;
         return scorer_->score_coherent(batch, output, receipt, error, claim);
     }
+    std::optional<bool> energy_session(bool wait, const std::function<bool(DeviceScorer&)>& work) override {
+        std::unique_lock lock(session_, std::defer_lock);
+        if (wait) lock.lock();
+        else if (!lock.try_lock()) return std::nullopt;
+        return work(*scorer_);
+    }
     std::string name() const override { return scorer_->name(); }
     std::optional<std::array<std::uint8_t, 16>> uuid() const override { return scorer_->uuid(); }
     std::optional<execution::PciAddress> pci_address() const override { return scorer_->pci_address(); }

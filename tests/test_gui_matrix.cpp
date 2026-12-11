@@ -1962,7 +1962,7 @@ void matrix_console_applies_only_supported_plans() {
     app.activate(run);
     check(app.field(F::matrix_status).text=="Matrix simulation running"&&
           app.field(F::matrix_simulation_applied).text.starts_with("Declared · Gaussian rays · 0.5 Hz / 1 ms")&&
-          app.field(F::matrix_simulation_applied).text.find("Automatic CPU carrier trajectories")!=std::string::npos,
+          app.field(F::matrix_simulation_applied).text.find("Automatic carrier trajectories")!=std::string::npos,
           "Matrix automatic simulation did not run the declared trajectory plan");
     constexpr std::string_view accumulating="Sim · RX accumulating";
     const auto activity_deadline=std::chrono::steady_clock::now()+5s;

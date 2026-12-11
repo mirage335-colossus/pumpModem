@@ -122,34 +122,48 @@ if [ "$mode" = cuda ] || [ "$mode" = gpu ]; then
     printf 'Selected GPU backend: %s\n' "$mode"
   fi
 fi
-if [ "$mode" = cuda ]; then
-  python3 -c 'import torch; assert torch.cuda.is_available() and torch.compiled_with_cxx11_abi(); print(torch.__version__, torch.version.cuda, torch.cuda.get_device_name())'
-  torch_prefix=$(python3 -c 'from torch.utils import cmake_prefix_path; print(cmake_prefix_path)')
-  native_sm=$(python3 -c 'import torch; print("".join(map(str,torch.cuda.get_device_capability())))')
-  export TORCH_CUDA_ARCH_LIST="$(python3 -c 'import torch; print(".".join(map(str,torch.cuda.get_device_capability())))')"
-  set -- "$@" -DDATAPUMP_TRIAD_TENSOR=ON -DDATAPUMP_TRIAD_TENSOR_REQUIRE_CUDA=ON -DDATAPUMP_TRIAD_VULKAN=OFF \
-    "-DCMAKE_CUDA_COMPILER=$nvcc" "-DCUDAToolkit_ROOT=$cuda_root" "-DCUDA_TOOLKIT_ROOT_DIR=$cuda_root" \
-    "-DCMAKE_PREFIX_PATH=$torch_prefix" "-DCMAKE_CUDA_ARCHITECTURES=$native_sm"
-elif [ "$mode" = vulkan ] || [ "$mode" = gpu ]; then
-  # Only automatic GPU mode may lack a host NVIDIA driver: the compiled
-  # Vulkan backend remains optional at runtime and other GPUs may be visible.
-  # Explicit Vulkan mode still requires the NVIDIA headless manifest.
-  unset PUMP_LAB_OPTIONAL_NVIDIA_ICD
+vulkan=OFF
+require_vulkan=OFF
+vulkan_status='not selected'
+if [ "$mode" = vulkan ]; then
+  # Explicit Vulkan requires the private headless NVIDIA manifest. Automatic
+  # deployments may discover devices without a deployment-specific override.
+  printf 'PUMP_LAB_STAGE=dependencies\n'
   if [ "${requested_mode:-}" = gpu ]; then
     export PUMP_LAB_OPTIONAL_NVIDIA_ICD=1
   fi
   timeout -k 10 480 sh _zLab/prepare_vulkan.sh
   unset PUMP_LAB_OPTIONAL_NVIDIA_ICD
-  set -- "$@" -DDATAPUMP_TRIAD_TENSOR=OFF -DDATAPUMP_TRIAD_VULKAN=ON -DDATAPUMP_TRIAD_VULKAN_REQUIRE_DEVICE=ON
+  vulkan=ON
+  require_vulkan=ON
+elif [ "$mode" = cuda ] && [ "$requested_mode" = gpu ]; then
+  # CUDA discovery selects the primary backend, but Matrix also needs the
+  # Vulkan scorer. A CUDA-capable worker remains usable if those extras fail.
+  printf 'PUMP_LAB_STAGE=dependencies\n'
+  if PUMP_LAB_OPTIONAL_NVIDIA_ICD=1 timeout -k 10 480 sh _zLab/prepare_vulkan.sh; then
+    vulkan=ON
+  else
+    vulkan_status='unavailable: optional Vulkan preparation failed'
+    printf 'PUMP_LAB_VULKAN=%s\n' "$vulkan_status"
+  fi
+fi
+if [ "$mode" = cuda ]; then
+  python3 -c 'import torch; assert torch.cuda.is_available() and torch.compiled_with_cxx11_abi(); print(torch.__version__, torch.version.cuda, torch.cuda.get_device_name())'
+  torch_prefix=$(python3 -c 'from torch.utils import cmake_prefix_path; print(cmake_prefix_path)')
+  native_sm=$(python3 -c 'import torch; print("".join(map(str,torch.cuda.get_device_capability())))')
+  export TORCH_CUDA_ARCH_LIST="$(python3 -c 'import torch; print(".".join(map(str,torch.cuda.get_device_capability())))')"
+  set -- "$@" -DDATAPUMP_TRIAD_TENSOR=ON -DDATAPUMP_TRIAD_TENSOR_REQUIRE_CUDA=ON \
+    "-DCMAKE_CUDA_COMPILER=$nvcc" "-DCUDAToolkit_ROOT=$cuda_root" "-DCUDA_TOOLKIT_ROOT_DIR=$cuda_root" \
+    "-DCMAKE_PREFIX_PATH=$torch_prefix" "-DCMAKE_CUDA_ARCHITECTURES=$native_sm"
+else
+  set -- "$@" -DDATAPUMP_TRIAD_TENSOR=OFF
+fi
+opencl_loader=
+if [ "$vulkan" = ON ]; then
   opencl_loader=/usr/lib/x86_64-linux-gnu/libOpenCL.so.1
   if [ ! -r "$opencl_loader" ] || [ "$(dpkg-query -W -f='${db:Status-Status}' ocl-icd-libopencl1:amd64 2>/dev/null || true)" != installed ]; then
     opencl_loader=
   fi
-  set -- "$@" "-DDATAPUMP_TRIAD_OPENCL_LOADER_PATH=$opencl_loader"
-else
-  # Linode's native CPU profile avoids GPU toolkit, Vulkan package and runtime
-  # discovery on the fresh Ubuntu image.
-  set -- "$@" -DDATAPUMP_TRIAD_TENSOR=OFF -DDATAPUMP_TRIAD_VULKAN=OFF
 fi
 worker=datapump-worker
 if [ "$profile" = live ]; then
@@ -184,7 +198,24 @@ print('PUMP_LAB_MEASURE=' + stage +
 raise SystemExit(result.returncode)
 PUMP_LAB_MEASURE_EOF
 }
-measure_stage configure cmake -S . -B build/lab "$@"
+printf 'PUMP_LAB_STAGE=configure\n'
+configure() {
+  measure_stage configure cmake -S . -B build/lab "$@" \
+    "-DDATAPUMP_TRIAD_VULKAN=$vulkan" "-DDATAPUMP_TRIAD_VULKAN_REQUIRE_DEVICE=$require_vulkan" \
+    "-DDATAPUMP_TRIAD_OPENCL_LOADER_PATH=$opencl_loader"
+}
+configure "$@" || {
+  status=$?
+  if [ "$mode:$vulkan" != cuda:ON ]; then exit "$status"; fi
+  vulkan=OFF
+  opencl_loader=
+  vulkan_status='unavailable: combined CUDA and Vulkan configuration failed'
+  printf 'PUMP_LAB_VULKAN=%s\n' "$vulkan_status"
+  configure "$@"
+}
+if [ "$vulkan" = ON ]; then
+  vulkan_status='compiled; device discovery pending'
+fi
 cache_value() {
   sed -n "s/^$1:[^=]*=//p" build/lab/CMakeCache.txt | sed -n '1p'
 }
@@ -219,6 +250,7 @@ fi
 "build/lab/$worker" --self-check
 printf 'PUMP_LAB_PROFILE=%s\n' "$profile"
 printf 'PUMP_LAB_MODE=%s\n' "$mode"
+printf 'PUMP_LAB_VULKAN=%s\n' "$vulkan_status"
 if [ "$mode" = cuda ]; then
   python3 -c 'import torch; print("PUMP_LAB_DEVICE=" + str(torch.cuda.get_device_name())); print("PUMP_LAB_TORCH=" + str(torch.__version__)); print("PUMP_LAB_CUDA=" + str(torch.version.cuda))'
 else
@@ -658,8 +690,6 @@ reported_build = BUILD.replace("printf 'PUMP_LAB_STAGE=build-plan\\n'\n", '')
 for stage, command in (
     ('unpack', 'tar --extract --gzip '),
     ('environment', 'cuda_root=${CUDAToolkit_ROOT:-${CUDA_HOME:-${CUDA_PATH:-}}}\n'),
-    ('dependencies', '  timeout -k 10 480 sh _zLab/prepare_vulkan.sh\n'),
-    ('configure', 'measure_stage configure cmake -S . -B build/lab '),
     ('build-plan', 'build_jobs=$(python3 -B tools/build_capacity.py --runpod '),
     ('compile', 'measure_stage compile cmake --build build/lab '),
     ('check', '"build/lab/$worker" --self-check\n'),
@@ -672,7 +702,7 @@ reported_build = reported_build.replace(
 prefixes = (b'PUMP_LAB_BUILD_JOBS=', b'PUMP_LAB_BUILD_GENERATOR=',
             b'PUMP_LAB_MEASURE=configure ', b'PUMP_LAB_MEASURE=compile ',
             b'PUMP_LAB_PROFILE=', b'PUMP_LAB_MODE=', b'PUMP_LAB_DEVICE=', b'PUMP_LAB_TORCH=',
-            b'PUMP_LAB_CUDA=', b'PUMP_LAB_WORKER_SHA256=', b'PUMP_LAB_CXX_COMPILER=',
+            b'PUMP_LAB_CUDA=', b'PUMP_LAB_VULKAN=', b'PUMP_LAB_WORKER_SHA256=', b'PUMP_LAB_CXX_COMPILER=',
             b'PUMP_LAB_PROBE_SHA256=',
             b'PUMP_LAB_CXX_COMPILER_ID=', b'PUMP_LAB_CXX_COMPILER_VERSION=',
             b'PUMP_LAB_COMPILER_CACHE=')

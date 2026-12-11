@@ -19,6 +19,7 @@
 #include <iterator>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <random>
 #include <stdexcept>
 #include <string_view>
@@ -2088,6 +2089,44 @@ void rolling_long_tone_utc_reception() {
             "Matrix configured long hold lost its oldest power history during a large push");
 }
 
+void rolling_stationary_gpu_reception() {
+    using namespace datapump::matrix;
+    const Profile profile{.copies = 1, .cells_per_tone = 400};
+    const auto key = datapump::Crypto::amateur();
+    Search search{.ordinal_count = 1, .carrier_radius_hz = 9.375f, .workers = 2,
+        .compute = Compute::gpu, .keep_detector = false, .configured_start = true};
+    std::optional<Receiver> device;
+    try {
+        device.emplace(profile, key, search);
+    } catch (const datapump::Error& error) {
+        require(std::string_view(error.what()).find("GPU scoring was required but is unavailable") != std::string_view::npos,
+                "Matrix long hold rejected GPU scoring for a reason other than device unavailability");
+        return;
+    }
+    search.compute = Compute::cpu;
+    Receiver host(profile, key, search);
+    constexpr std::uint16_t payload = 173;
+    std::vector<Sample> input(profile.block_samples());
+    modulate_into(profile, make_schedule(profile, key, search.first_ordinal), payload, input);
+    const auto host_data = host.push(input);
+    const auto device_data = device->push(input);
+    require(host_data.size() == 1 && device_data.size() == 1 &&
+            host_data[0].decision == Decision::data && device_data[0].decision == Decision::data &&
+            host_data[0].payload == payload && device_data[0].payload == payload &&
+            host_data[0].score == device_data[0].score &&
+            host_data[0].scored_through == device_data[0].scored_through,
+            "Matrix Vulkan stationary long hold changed DATA or its scored support");
+    std::ranges::fill(input, Sample{});
+    const auto host_quiet = host.push(input);
+    const auto device_quiet = device->push(input);
+    const auto stats = device->processing();
+    require(host_quiet.size() == 1 && device_quiet.size() == 1 &&
+            host_quiet[0].decision == Decision::complete && device_quiet[0].decision == Decision::complete &&
+            host_quiet[0].scored_through == device_quiet[0].scored_through && stats.gpu.units > 0 &&
+            stats.coherent.units == 0 && stats.projection_route == "CPU rolling power",
+            "Matrix Vulkan stationary long hold changed quiet closure or misreported its backend");
+}
+
 void rolling_interleaved_tone_reception() {
     using namespace datapump::matrix;
     const Profile profile{.copies = 4, .cells_per_tone = 400};
@@ -2433,6 +2472,7 @@ int main() {
         automatic_link_plan();
         declared_channel_simulation();
         rolling_long_tone_utc_reception();
+        rolling_stationary_gpu_reception();
         rolling_interleaved_tone_reception();
         spread_selection_plan();
         cover_geometry();

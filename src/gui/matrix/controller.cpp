@@ -81,9 +81,12 @@ std::string simulation_description(const datapump::matrix::Simulation& simulatio
     text+=" · ";text+=law;
     text+=" · "+number(simulation.spread_hz)+" Hz / "+number(simulation.delay_ms)+" ms";
     text+=" · E/N₀ "+number(simulation.block_en0_db)+" dB";
-    if(search.long_carrier_wander_hz>0)
-        text+=(automatic_acquisition?" · Automatic CPU carrier trajectories ±":" · Diagnostic CPU carrier trajectories ±")+
+    if(search.long_carrier_wander_hz>0) {
+        text+=(automatic_acquisition?" · Automatic carrier trajectories ±":" · Diagnostic carrier trajectories ±")+
             number(search.long_carrier_wander_hz)+" Hz";
+        text+=search.compute==datapump::matrix::Compute::cpu?" · CPU scoring":
+            search.compute==datapump::matrix::Compute::gpu?" · Vulkan scoring required":" · Automatic scoring";
+    }
     if(const auto& model=simulation.oscillators) {
         const auto phase=model->phase_rad_sqrt_s*180./std::numbers::pi;
         text+="\nClock ±"+number(model->clock_bound_ppm)+" ppm";
@@ -947,6 +950,8 @@ struct Controller::Impl {
             console<<"FSK "<<waveform_description(link.profile);
         }
         if(!status.empty())console<<separator<<status;
+        if(simulation&&replay_result&&processing.gpu_assignments())
+            console<<separator<<processing.gpu_assignments()<<" GPU total";
         if(link.margin_db) {
             console<<separator;
             if(simulation)console<<"Link ";
@@ -1087,6 +1092,9 @@ struct Controller::Impl {
         if(processing.timing.assignments)
             text<<" · affine timing "<<processing.timing.assignments<<" assignments / "
                 <<processing.timing.total_seconds<<" s";
+        if(processing.long_wander.assignments)
+            text<<"\nCarrier trajectories: "<<processing.long_wander.units<<" hypotheses · "
+                <<processing.long_wander_vulkan.units<<" on Vulkan · "<<processing.long_wander.total_seconds<<" s";
         if(processing.statistical.assignments)
             text<<" · diffuse covariance "<<processing.statistical.assignments<<" assignments / "
                 <<processing.statistical.total_seconds<<" s";
@@ -1928,10 +1936,6 @@ void Controller::activate(Command command) {
         route=="cpu"?datapump::matrix::Compute::cpu:datapump::matrix::Compute::automatic;
     search.quiet_slots=impl_->fields[index(Field::matrix_quiet_slots)].selected=="1"?1:2;
     const bool preview=command==Command::matrix_preview;
-    if(long_tone&&command==Command::matrix_start&&search.compute==datapump::matrix::Compute::gpu) {
-        report_error("Long-tone acquisition uses CPU processing. Select Default (fastest) or CPU only.");
-        return;
-    }
     if(impl_->simulation_only&&source=="live"&&!preview) {
         impl_->fields[index(Field::matrix_status)].text="Live audio is unavailable in simulation-only mode";
         ++impl_->revision;return;

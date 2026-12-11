@@ -150,10 +150,16 @@ struct LongWanderLane {
 };
 
 struct LongWanderSearch {
+    struct DeviceTile {
+        std::vector<float> rows;
+        std::vector<Hypothesis> hypotheses;
+    };
     detail::CarrierTrajectoryGeometry geometry;
     std::vector<LongWanderLane> lanes;
     std::vector<std::array<double, projection_bins>> means;
     std::vector<float> subrows;
+    std::array<DeviceTile, detail::assignment::device_limit> devices;
+    detail::assignment::Ledger ledger;
 };
 
 struct SearchPeaks { Peak energy, coherent, statistical, wander; };
@@ -398,6 +404,8 @@ struct Receiver::Impl {
             stats.projection_route = "CPU rolling power";
             stats.route = "CPU";
             if (search.long_carrier_wander_hz > 0) prepare_long_wander();
+            if (long_wander && search.compute == Compute::automatic && workers > 1)
+                energy_search.request_accelerator();
         }
         scoring_ledger.processors = execution::host_resources(false).concurrent_threads;
         scoring_ledger.throttles = &execution::quota_throttle_count;
@@ -1488,6 +1496,13 @@ struct Receiver::Impl {
             value.score >= search.coherent_cutoff - coherent_dispatch_guard;
     }
 
+    bool long_energy_cpu_confirmation(const detail::Maximum& value, bool spread, float cutoff) const {
+        const float scale = std::sqrt(float(profile.cells_per_tone) / float(tones));
+        const float support = (value.score - float(tones)) * scale * (spread ? spread_support_gain : 1.f);
+        const float score = keyed_energy_score(value, support);
+        return !std::isfinite(score) || score >= cutoff - energy_dispatch_guard;
+    }
+
     bool coherent_comparison_matches(const detail::CoherentMaximum& cpu,
                                      const detail::CoherentMaximum& device) const {
         return std::isfinite(device.score) && std::abs(cpu.score - device.score) <= coherent_dispatch_guard &&
@@ -1531,14 +1546,15 @@ struct Receiver::Impl {
     void score_coarse(std::span<const Hypothesis> hypotheses, const detail::ScoreBatch& narrow,
                       const detail::ScoreBatch& wide, std::span<detail::Maximum> narrow_results,
                       std::span<detail::Maximum> wide_results, std::span<detail::CoherentMaximum> coherent,
-                      unsigned tones_per_hop, std::stop_token stop) {
+                      unsigned tones_per_hop, std::stop_token stop, float long_energy_cutoff = 0.f) {
         namespace assign = detail::assignment;
         const auto started = Clock::now();
         detail::EnergySearch::validate(narrow);
         if (search.spread) detail::EnergySearch::validate(wide);
         const bool energy_forced = search.compute == Compute::gpu;
-        const bool coherent_forced = search.coherent_compute == StageCompute::accelerator;
-        const bool coherent_eligible = tones <= detail::coherent_device_tone_limit &&
+        const bool score_coherence = !coherent.empty();
+        const bool coherent_forced = score_coherence && search.coherent_compute == StageCompute::accelerator;
+        const bool coherent_eligible = score_coherence && tones <= detail::coherent_device_tone_limit &&
             (!tones_per_hop || tones_per_hop == 2);
         if (coherent_forced && !coherent_eligible)
             throw Error("Matrix Vulkan coherent scoring needs a supported schedule within its tone limit.");
@@ -1603,7 +1619,7 @@ struct Receiver::Impl {
             total.refine_seconds += receipt.refine_seconds;
         };
         std::vector<detail::Maximum> energy_reference(2 * audit_slots * longest);
-        std::vector<detail::CoherentMaximum> coherent_reference(audit_slots * longest);
+        std::vector<detail::CoherentMaximum> coherent_reference(score_coherence ? audit_slots * longest : 0);
         unsigned job_count = 0;
         const auto add_energy = [&](const detail::ScoreBatch& batch, std::span<detail::Maximum> results) {
             const auto index = job_count++;
@@ -1647,11 +1663,12 @@ struct Receiver::Impl {
         };
         add_energy(narrow, narrow_results);
         if (search.spread) add_energy(wide, wide_results);
-        const auto coherent_index = job_count++;
+        const auto coherent_index = job_count;
         const detail::CoherentScoreBatch coherent_batch{tile.complex, maps, phase_map, hypotheses, tones,
             profile.cells_per_tone, map_bank, bounded_matrix_ready ? bounded_matrix_norm : 0.f, tones_per_hop,
             search.coherent_cutoff};
-        {
+        if (score_coherence) {
+            ++job_count;
             auto& job = jobs[coherent_index];
             job.kind = assign::Kind::coherent;
             job.units = units;
@@ -1706,10 +1723,10 @@ struct Receiver::Impl {
         // group will need. A device with nothing to score transforms them.
         HostLookahead host_ahead;
         const double host_round_seconds = knowledge.round_seconds;
-        auto device_ahead = plan_device_lookahead(host_round_seconds);
+        auto device_ahead = score_coherence ? plan_device_lookahead(host_round_seconds) : DeviceLookahead{};
         if (!device_ahead.coordinates.empty()) {
             round.idle_device([&] { run_device_lookahead(device_ahead); });
-        } else if (devices && round.lanes() > 1) {
+        } else if (score_coherence && devices && round.lanes() > 1) {
             host_ahead.coordinates = plan_prefetch(projected_group_start, projected_group_count, tile_affine);
             host_ahead.generated.resize(host_ahead.coordinates.size() * projection_bins);
             host_ahead.finished.assign(host_ahead.coordinates.size(), 0);
@@ -1723,6 +1740,7 @@ struct Receiver::Impl {
         };
         double repair_energy_seconds = 0., repair_coherent_seconds = 0.;
         bool confirmed_coherent = false;
+        std::size_t confirmed_energy = 0;
         const auto finalize = [&](const assign::Report& scored) {
             const auto finalize_started = Clock::now();
             commit_ahead(host_ahead);
@@ -1744,25 +1762,52 @@ struct Receiver::Impl {
                 repair_coherent_seconds = elapsed * coherent_repairs / scored.repair.size();
                 repair_energy_seconds = elapsed - repair_coherent_seconds;
             }
-            // Near admission, use the original host arithmetic. Quiet tiles with
-            // no such candidates do not need to wake the worker pool.
-            std::vector<std::size_t> confirmation;
-            for (unsigned device = 0; device < devices; ++device) {
-                if (withdrawn(device, assign::Kind::coherent)) continue;
-                for (const auto range : scored.jobs[coherent_index].device[device].ranges) {
-                    const auto first = runs[range.first].first;
-                    for (auto index = first; index < first + range_hypotheses(range); ++index)
-                        if (coherent_cpu_confirmation(coherent[index])) confirmation.push_back(index);
+            // Recheck possible admissions in the host arithmetic; continue
+            // using the device moments for candidates well below the cutoff.
+            if (score_coherence) {
+                std::vector<std::size_t> confirmation;
+                for (unsigned device = 0; device < devices; ++device) {
+                    if (withdrawn(device, assign::Kind::coherent)) continue;
+                    for (const auto range : scored.jobs[coherent_index].device[device].ranges) {
+                        const auto first = runs[range.first].first;
+                        for (auto index = first; index < first + range_hypotheses(range); ++index)
+                            if (coherent_cpu_confirmation(coherent[index])) confirmation.push_back(index);
+                    }
                 }
-            }
-            if (!confirmation.empty()) {
-                confirmed_coherent = true;
-                const auto confirmation_started = Clock::now();
-                energy_search.parallel(confirmation.size(), stop, [&](std::size_t index) {
-                    const auto hypothesis = confirmation[index];
-                    coherent[hypothesis] = score_host_coherent(hypotheses[hypothesis], tones_per_hop);
-                });
-                repair_coherent_seconds += seconds(confirmation_started);
+                if (!confirmation.empty()) {
+                    confirmed_coherent = true;
+                    const auto confirmation_started = Clock::now();
+                    energy_search.parallel(confirmation.size(), stop, [&](std::size_t index) {
+                        const auto hypothesis = confirmation[index];
+                        coherent[hypothesis] = score_host_coherent(hypotheses[hypothesis], tones_per_hop);
+                    });
+                    repair_coherent_seconds += seconds(confirmation_started);
+                }
+            } else if (long_energy_cutoff > 0.f) {
+                std::vector<std::pair<bool, std::size_t>> confirmation;
+                for (unsigned device = 0; device < devices; ++device) {
+                    if (withdrawn(device, assign::Kind::energy)) continue;
+                    for (unsigned job = 0; job < job_count; ++job) {
+                        const auto results = job ? wide_results : narrow_results;
+                        for (const auto range : scored.jobs[job].device[device].ranges) {
+                            const auto first = runs[range.first].first;
+                            for (auto index = first; index < first + range_hypotheses(range); ++index)
+                                if (long_energy_cpu_confirmation(results[index], bool(job), long_energy_cutoff))
+                                    confirmation.emplace_back(bool(job), index);
+                        }
+                    }
+                }
+                if (!confirmation.empty()) {
+                    const auto confirmation_started = Clock::now();
+                    energy_search.parallel(confirmation.size(), stop, [&](std::size_t item) {
+                        const auto [spread, hypothesis] = confirmation[item];
+                        const auto& batch = spread ? wide : narrow;
+                        const auto results = spread ? wide_results : narrow_results;
+                        results[hypothesis] = detail::score_cpu(batch, hypotheses[hypothesis]);
+                    });
+                    confirmed_energy = confirmation.size();
+                    repair_energy_seconds += seconds(confirmation_started);
+                }
             }
             return seconds(finalize_started);
         };
@@ -1827,7 +1872,8 @@ struct Receiver::Impl {
             }
         }
         const auto energy_total = hypotheses.size() * (search.spread ? 2 : 1);
-        if (host_energy || host_energy_seconds > 0.) add_work(stats.cpu, host_energy, host_energy_seconds);
+        if (host_energy || confirmed_energy || host_energy_seconds > 0.)
+            add_work(stats.cpu, host_energy + confirmed_energy, host_energy_seconds);
         const auto status_of = [&](assign::Kind kind) -> std::string {
             for (unsigned device = 0; device < devices; ++device)
                 if (const auto& health = ledger_health[device][std::size_t(kind)]; !health.status.empty())
@@ -1838,16 +1884,18 @@ struct Receiver::Impl {
         stats.route = !device_energy ? (energy_status.empty() ? "CPU" : "CPU fallback")
             : device_energy == energy_total ? "GPU" : "CPU + GPU";
         stats.device_status = devices ? energy_status : energy_search.device_status();
-        const auto host_coherent = hypotheses.size() - device_coherent;
-        if (host_coherent || confirmed_coherent) ++stats.host_coherent_assignments;
-        stats.coherent_status = status_of(assign::Kind::coherent);
-        stats.coherent_route = !device_coherent
-            ? (stats.coherent_status.empty() ? "CPU direct" : "CPU fallback")
-            : host_coherent ? "CPU direct + Vulkan FP32" : "Vulkan FP32 direct";
-        add_work(stats.coherent, hypotheses.size() * words,
-                 (report.jobs[coherent_index].host_lane_seconds + report.jobs[coherent_index].audit_lane_seconds +
-                  device_coherent_seconds) * lane_share +
-                     repair_coherent_seconds);
+        const auto host_coherent = score_coherence ? hypotheses.size() - device_coherent : 0;
+        const auto coherent_total = score_coherence ? hypotheses.size() * words : 0;
+        if (score_coherence) {
+            if (host_coherent || confirmed_coherent) ++stats.host_coherent_assignments;
+            stats.coherent_status = status_of(assign::Kind::coherent);
+            stats.coherent_route = !device_coherent
+                ? (stats.coherent_status.empty() ? "CPU direct" : "CPU fallback")
+                : host_coherent ? "CPU direct + Vulkan FP32" : "Vulkan FP32 direct";
+            add_work(stats.coherent, coherent_total,
+                     (report.jobs[coherent_index].host_lane_seconds + report.jobs[coherent_index].audit_lane_seconds +
+                      device_coherent_seconds) * lane_share + repair_coherent_seconds);
+        }
         if (busiest >= 0 || (devices && stats.adapters.empty())) {
             const auto& scorer = *scorers[busiest >= 0 ? unsigned(busiest) : 0u];
             stats.device = scorer.name();
@@ -1855,7 +1903,7 @@ struct Receiver::Impl {
             stats.device_pci_address = scorer.pci_address();
         }
         if (device_energy + device_coherent && host_energy + host_coherent)
-            record(stats.scoring_overlap, started, energy_total + hypotheses.size() * words);
+            record(stats.scoring_overlap, started, energy_total + coherent_total);
         if (!(device_energy + device_coherent)) host_scoring_seconds += report.seconds;
         if (compare_shift_layouts)
             coarse_shift_costs.record(shift_shape, shift_strategy, seconds(started));
@@ -1873,6 +1921,8 @@ struct Receiver::Impl {
             lane.energy.resize(tones * projection_bins);
             if (search.spread) lane.spread.resize(lane.energy.size());
         }
+        bank.ledger.processors = execution::host_resources(false).concurrent_threads;
+        bank.ledger.throttles = &execution::quota_throttle_count;
     }
 
     void project_long(std::uint64_t start, unsigned count, std::stop_token stop) {
@@ -1937,11 +1987,12 @@ struct Receiver::Impl {
         });
     }
 
-    void correct_long_wander(const detail::CarrierTrajectoryPath& path, LongWanderLane& lane) {
+    void correct_long_wander(const detail::CarrierTrajectoryPath& path, std::span<float> energy,
+                            std::span<float> wide) const {
         const auto& subrows = long_wander->subrows;
         const auto sections = long_wander->geometry.sections_per_tone;
         for (unsigned slot = 0; slot < tones; ++slot) {
-            auto* power = lane.energy.data() + slot * projection_bins;
+            auto* power = energy.data() + slot * projection_bins;
             std::fill_n(power, projection_bins, 1.f);
             for (unsigned part = 0; part < sections; ++part) {
                 const auto row = slot * sections + part;
@@ -1953,8 +2004,8 @@ struct Receiver::Impl {
             }
             for (unsigned bin = 0; bin < projection_bins; ++bin)
                 power[bin] = std::clamp(power[bin], 0.f, power_cap);
-            if (!search.spread) continue;
-            auto* spread = lane.spread.data() + slot * projection_bins;
+            if (wide.empty()) continue;
+            auto* spread = wide.data() + slot * projection_bins;
             for (unsigned bin = 0; bin < projection_bins; ++bin) {
                 const auto left = (bin + projection_bins - 2) % projection_bins;
                 const auto right = (bin + 2) % projection_bins;
@@ -1963,65 +2014,273 @@ struct Receiver::Impl {
         }
     }
 
+    template<class Consume>
+    void score_host_wander_path(const detail::CarrierTrajectoryPath& path, std::span<const StartAddress> addresses,
+                                LongWanderLane& lane, const Consume& consume) {
+        correct_long_wander(path, lane.energy, lane.spread);
+        const unsigned shifts = path.last_shift - path.first_shift + 1;
+        std::array<Hypothesis, 32> hypotheses;
+        std::array<detail::Maximum, hypotheses.size()> results;
+        const auto run = std::span(hypotheses).first(shifts);
+        const auto maxima = std::span(results).first(shifts);
+        for (const auto [row, address] : addresses) {
+            for (unsigned k = 0; k < shifts; ++k)
+                run[k] = {0, address * tones, path.first_shift + int(k), 1};
+            const auto score = [&](std::span<const float> values, bool spread) {
+                detail::score_cpu_shifts({values, maps, run, tones, phase_map, map_bank}, run, maxima);
+                consume(address, spread, path.first_shift, maxima);
+            };
+            score(lane.energy, false);
+            if (search.spread) score(lane.spread, true);
+        }
+    }
+
+    void consume_wander_scores(std::span<const detail::Maximum> values, unsigned path, unsigned address,
+                               bool spread, int first_shift, float scale, float cutoff,
+                               std::uint64_t onset, Peak& best) const {
+        const float gain = spread ? spread_support_gain : 1.f;
+        for (std::size_t k = 0; k < values.size(); ++k) {
+            const auto& result = values[k];
+            const float support = (result.score - float(tones)) * scale * gain;
+            const auto z = keyed_energy_score(result, support);
+            if (z > best.score)
+                best = Peak{.start = onset, .schedule = address, .word = result.word,
+                    .frequency = (first_shift + int(k)) * double(bin_hz), .score = z,
+                    .cutoff = cutoff, .spread = spread, .affine = {}, .long_wander_path = path + 1};
+        }
+    }
+
+    std::pair<Peak, std::size_t> score_shared_wander(std::uint64_t onset, std::span<const StartAddress> addresses,
+            std::span<const std::shared_ptr<detail::DeviceScorer>> scorers, unsigned lanes,
+            float scale, float cutoff, std::stop_token stop) {
+        namespace assign = detail::assignment;
+        auto& bank = *long_wander;
+        const bool forced = search.compute == Compute::gpu;
+        const unsigned apertures = search.spread ? 2 : 1;
+        const auto& paths = bank.geometry.paths;
+        std::vector<std::size_t> offsets(paths.size() + 1);
+        std::size_t most_scores = 0;
+        for (std::size_t path = 0; path < paths.size(); ++path) {
+            const auto count = addresses.size() * apertures * (paths[path].last_shift - paths[path].first_shift + 1);
+            offsets[path + 1] = offsets[path] + count;
+            most_scores = std::max(most_scores, count);
+        }
+        std::vector<detail::Maximum> results(offsets.back());
+        const auto path_scores = [&](std::size_t path) {
+            return std::span(results).subspan(offsets[path], offsets[path + 1] - offsets[path]);
+        };
+        const auto host_path = [&](unsigned path, LongWanderLane& lane, std::span<detail::Maximum> output) {
+            score_host_wander_path(paths[path], addresses, lane,
+                [&](unsigned, bool, int, std::span<const detail::Maximum> values) {
+                    std::ranges::copy(values, output.begin());
+                    output = output.subspan(values.size());
+                });
+        };
+        // Bound staging at 8 MiB per adapter for the largest long profile.
+        // Each lease prepares only its claims, and narrow and wide rows
+        // share the map upload and device session.
+        constexpr unsigned tile_paths = 8;
+        constexpr unsigned audit_slots = 8;
+        std::vector<detail::Maximum> audit(audit_slots * most_scores);
+        std::array<detail::DeviceScore, assign::device_limit> receipts;
+        // Round callbacks borrow the scratch of their active pool lane.
+        static thread_local unsigned lane_index = 0;
+        float difference = 0.f;
+        const assign::Job job{
+            .kind = assign::Kind::energy,
+            .units = static_cast<unsigned>(paths.size()),
+            .host = !forced,
+            .devices = (1u << scorers.size()) - 1u,
+            .score = [&](std::uint32_t path) { host_path(path, bank.lanes[lane_index], path_scores(path)); },
+            .session = [&](unsigned adapter, const assign::Claim& claim, std::string& error) {
+                return scorers[adapter]->energy_session(forced, [&](detail::DeviceScorer& device) {
+                    const auto row_stride = std::size_t(tones) * projection_bins;
+                    auto& tile = bank.devices[adapter];
+                    for (auto range = claim(tile_paths); range.count; range = claim(tile_paths)) {
+                        tile.rows.reserve(tile_paths * apertures * row_stride);
+                        tile.rows.resize(std::size_t(range.count) * apertures * row_stride);
+                        auto output = std::span(results).subspan(offsets[range.first],
+                            offsets[range.first + range.count] - offsets[range.first]);
+                        tile.hypotheses.clear();
+                        tile.hypotheses.reserve(output.size());
+                        for (unsigned i = 0; i < range.count; ++i) {
+                            const auto& path = paths[range.first + i];
+                            const auto first_row = i * apertures * tones;
+                            auto rows = std::span(tile.rows).subspan(std::size_t(i) * apertures * row_stride,
+                                                                    apertures * row_stride);
+                            correct_long_wander(path, rows.first(row_stride), rows.subspan(row_stride));
+                            for (const auto [row, address] : addresses)
+                                for (unsigned aperture = 0; aperture < apertures; ++aperture)
+                                    for (int shift = path.first_shift; shift <= path.last_shift; ++shift)
+                                        tile.hypotheses.push_back({first_row + aperture * tones, address * tones, shift, 1});
+                        }
+                        const detail::ScoreBatch batch{tile.rows, maps, tile.hypotheses, tones, phase_map, map_bank};
+                        detail::DeviceScore receipt;
+                        if (!device.score(batch, output, receipt, error)) return false;
+                        auto& total = receipts[adapter];
+                        total.row_bytes += receipt.row_bytes;
+                        total.map_bytes += receipt.map_bytes;
+                        total.result_bytes += receipt.result_bytes;
+                        total.upload_seconds += receipt.upload_seconds;
+                        total.command_seconds += receipt.command_seconds;
+                        total.readback_seconds += receipt.readback_seconds;
+                        total.refine_seconds += receipt.refine_seconds;
+                        // Resolve near-admission cases with the CPU's word moments.
+                        const auto confirmation_started = Clock::now();
+                        for (std::size_t i = 0; i < output.size(); ++i) {
+                            const auto& hypothesis = tile.hypotheses[i];
+                            const bool spread = (hypothesis.first_row / tones) % apertures != 0;
+                            if (long_energy_cpu_confirmation(output[i], spread, cutoff))
+                                output[i] = detail::score_cpu(batch, hypothesis);
+                        }
+                        total.refine_seconds += seconds(confirmation_started);
+                    }
+                    return true;
+                });
+            },
+            .audit_slots = audit_slots,
+            .reference = [&](std::uint32_t path, std::uint32_t slot) {
+                host_path(path, bank.lanes[lane_index], std::span(audit).subspan(slot * most_scores,
+                    offsets[path + 1] - offsets[path]));
+            },
+            .agrees = [&](std::uint32_t path, std::uint32_t slot) {
+                const auto actual = path_scores(path);
+                const auto expected = std::span(audit).subspan(slot * most_scores, actual.size());
+                float worst = 0.f;
+                for (std::size_t i = 0; i < actual.size(); ++i)
+                    worst = std::max(worst, energy_comparison_difference(expected[i], actual[i]));
+                difference = std::max(difference, worst);
+                return worst <= energy_dispatch_guard;
+            },
+        };
+        auto& knowledge = bank.ledger.find({tones, profile.cells_per_tone, 0,
+            static_cast<unsigned>(addresses.size()), static_cast<unsigned>(paths.size()), apertures});
+        assign::Round round(bank.ledger, knowledge, std::span(&job, 1), lanes,
+                            static_cast<unsigned>(scorers.size()), stop);
+        energy_search.parallel_admitted(round.lanes(), stop, [&](std::size_t lane) {
+            lane_index = static_cast<unsigned>(lane);
+            round.lane(lane);
+        });
+        double repair_seconds = 0.;
+        const auto report = round.finish([&](const assign::Report& scored) {
+            if (scored.jobs[0].failed)
+                throw Error("Matrix Vulkan carrier trajectory scoring failed: " + scored.jobs[0].error);
+            if (scored.repair.empty()) return 0.;
+            const auto started = Clock::now();
+            const auto helpers = std::min(bank.lanes.size(), scored.repair.size());
+            energy_search.parallel(helpers, stop, [&](std::size_t lane) {
+                for (auto item = lane; item < scored.repair.size(); item += helpers) {
+                    const auto path = scored.repair[item].second;
+                    host_path(path, bank.lanes[lane], path_scores(path));
+                }
+            });
+            repair_seconds = seconds(started);
+            return repair_seconds;
+        });
+        stats.scoring_audits += report.audited;
+        stats.scoring_audit_failures += report.disagreed;
+        stats.scoring_audit_energy_difference = std::max(stats.scoring_audit_energy_difference, difference);
+        const auto& work = report.jobs[0];
+        std::size_t device_units = 0, busiest_units = 0;
+        for (unsigned adapter = 0; adapter < scorers.size(); ++adapter) {
+            const auto& health = bank.ledger.health[adapter][std::size_t(assign::Kind::energy)];
+            if (!health.status.empty()) stats.device_status = health.status;
+            const auto& device_work = work.device[adapter];
+            const auto& receipt = receipts[adapter];
+            stats.gpu_map_bytes_total += receipt.map_bytes;
+            if (!health.usable || device_work.ranges.empty()) continue;
+            std::size_t completed = 0;
+            for (const auto range : device_work.ranges)
+                completed += offsets[range.first + range.count] - offsets[range.first];
+            device_units += completed;
+            add_work(stats.gpu, completed, device_work.seconds);
+            add_work(stats.long_wander_vulkan, completed, device_work.seconds);
+            if (const auto uuid = scorers[adapter]->uuid())
+                record_adapter(*uuid, scorers[adapter]->name(), &AdapterWork::energy, completed, device_work.seconds);
+            if (completed <= busiest_units) continue;
+            busiest_units = completed;
+            stats.device = scorers[adapter]->name();
+            stats.device_uuid = scorers[adapter]->uuid();
+            stats.device_pci_address = scorers[adapter]->pci_address();
+            stats.row_bytes = receipt.row_bytes;
+            stats.map_bytes = receipt.map_bytes;
+            stats.result_bytes = receipt.result_bytes;
+            stats.upload_seconds = receipt.upload_seconds;
+            stats.command_seconds = receipt.command_seconds;
+            stats.readback_seconds = receipt.readback_seconds;
+            stats.refine_seconds = receipt.refine_seconds;
+        }
+        const auto host_units = results.size() - device_units;
+        const auto host_seconds = (work.host_lane_seconds + work.audit_lane_seconds) / report.lanes + repair_seconds;
+        if (host_units || host_seconds > 0.) add_work(stats.cpu, host_units, host_seconds);
+        if (device_units && host_units) add_work(stats.scoring_overlap, results.size(), report.seconds);
+        if (device_units && (host_units || stats.route != "GPU")) stats.route = "CPU + GPU";
+        if (host_units && stats.route == "GPU") stats.route = "CPU + GPU";
+
+        Peak best;
+        for (unsigned index = 0; index < paths.size(); ++index) {
+            const auto& path = paths[index];
+            const unsigned shifts = path.last_shift - path.first_shift + 1;
+            auto values = path_scores(index);
+            for (const auto [row, address] : addresses)
+                for (unsigned aperture = 0; aperture < apertures; ++aperture) {
+                    consume_wander_scores(values.first(shifts), index, address, aperture != 0,
+                        path.first_shift, scale, cutoff, onset, best);
+                    values = values.subspan(shifts);
+                }
+        }
+        return {best, results.size()};
+    }
+
     Peak score_long_wander(std::uint64_t start, unsigned count, std::span<const StartAddress> pairs,
                            float stationary_cutoff, std::stop_token stop) {
         auto& bank = *long_wander;
         const float cutoff = detail::carrier_trajectory_cutoff(stationary_cutoff, bank.geometry.paths.size());
         const float scale = std::sqrt(float(profile.cells_per_tone) / float(tones));
-        std::size_t units = 0;
+        std::size_t units = 0, direct_host = 0;
         Peak best;
         const auto started = Clock::now();
+        const auto lanes = std::min<unsigned>(static_cast<unsigned>(bank.lanes.size()),
+                                               energy_search.available_coordinators());
+        const auto devices = search.compute != Compute::cpu && (lanes > 1 || search.compute == Compute::gpu)
+            ? energy_search.scorers() : std::span<const std::shared_ptr<detail::DeviceScorer>>{};
+        const auto scorers = devices.first(std::min<std::size_t>(devices.size(), lanes));
         for (unsigned timing = 0; timing < count; ++timing) {
             const auto addresses = std::ranges::equal_range(pairs, timing, {}, &StartAddress::row);
             if (addresses.empty()) continue;
             const auto onset = start + std::uint64_t(timing) * aperture_step;
             collect_long_wander_rows(onset, timing, stop);
+            if (!scorers.empty()) {
+                const auto [peak, scored] = score_shared_wander(onset, addresses, scorers, lanes, scale, cutoff, stop);
+                units += scored;
+                if (peak.score > best.score) best = peak;
+                continue;
+            }
             energy_search.parallel(bank.lanes.size(), stop, [&](std::size_t index) {
                 auto& lane = bank.lanes[index];
                 lane.peak = {};
                 lane.units = 0;
                 const auto first_path = index * bank.geometry.paths.size() / bank.lanes.size();
                 const auto last_path = (index + 1) * bank.geometry.paths.size() / bank.lanes.size();
-                std::array<Hypothesis, 32> hypotheses;
-                std::array<detail::Maximum, hypotheses.size()> results;
                 for (auto i = first_path; i < last_path; ++i) {
                     if (stop.stop_requested()) return;
-                    const auto& path = bank.geometry.paths[i];
-                    correct_long_wander(path, lane);
-                    const auto shifts = path.last_shift - path.first_shift + 1;
-                    const auto run = std::span(hypotheses).first(shifts);
-                    const auto maxima = std::span(results).first(shifts);
-                    for (const auto [row, address] : addresses) {
-                        for (int k = 0; k < shifts; ++k)
-                            run[k] = {0, address * tones, path.first_shift + k, 1};
-                        const auto score = [&](std::span<const float> values, bool spread) {
-                            detail::score_cpu_shifts({values, maps, run, tones, phase_map, map_bank}, run, maxima);
-                            lane.units += shifts;
-                            for (int k = 0; k < shifts; ++k) {
-                                const auto& result = maxima[k];
-                                const float support = (result.score - float(tones)) * scale * (spread ? spread_support_gain : 1.f);
-                                const auto z = keyed_energy_score(result, support);
-                                if (z > lane.peak.score) {
-                                    lane.peak = Peak{.start = onset, .schedule = address, .word = result.word,
-                                        .frequency = (path.first_shift + k) * double(bin_hz), .score = z,
-                                        .cutoff = cutoff, .spread = spread, .affine = {},
-                                        .long_wander_path = unsigned(i + 1)};
-                                }
-                            }
-                        };
-                        score(lane.energy, false);
-                        if (search.spread) score(lane.spread, true);
-                    }
+                    score_host_wander_path(bank.geometry.paths[i], addresses, lane,
+                        [&](unsigned address, bool spread, int first_shift, std::span<const detail::Maximum> values) {
+                            lane.units += values.size();
+                            consume_wander_scores(values, static_cast<unsigned>(i), address, spread, first_shift,
+                                scale, cutoff, onset, lane.peak);
+                        });
                 }
             });
             for (const auto& lane : bank.lanes) {
-                units += lane.units;
+                direct_host += lane.units;
                 if (lane.peak.score > best.score) best = lane.peak;
             }
         }
+        units += direct_host;
         if (units) {
             const auto elapsed = seconds(started);
-            add_work(stats.cpu, units, elapsed);
+            if (direct_host) add_work(stats.cpu, direct_host, elapsed);
             add_work(stats.long_wander, units, elapsed);
             stats.long_wander_peak_group_seconds = std::max(stats.long_wander_peak_group_seconds, elapsed);
         }
@@ -2076,7 +2335,6 @@ struct Receiver::Impl {
         const auto families = hypotheses.size();
         const auto energy_jobs = families * (search.spread ? 2 : 1);
         std::vector<detail::Maximum> results(energy_jobs);
-        std::vector<detail::CoherentMaximum> coherent(families);
         const unsigned tones_per_hop = profile.hopping ? 2u : 0u;
         const detail::ScoreBatch narrow{tile.energy, maps, hypotheses, tones, phase_map, map_bank};
         const detail::ScoreBatch wide{tile.spread, maps, hypotheses, tones, phase_map, map_bank};
@@ -2110,20 +2368,31 @@ struct Receiver::Impl {
         const auto narrow_results = std::span(results).first(families);
         const auto wide_results = std::span(results).subspan(families);
         if (long_power) {
-            const auto started = Clock::now();
-            const auto runs = detail::shift_runs(hypotheses);
-            energy_search.parallel(runs.size(), stop, [&](std::size_t i) {
-                const auto [first, size] = runs[i];
-                const auto run = std::span(hypotheses).subspan(first, size);
-                detail::score_cpu_shifts(narrow, run, narrow_results.subspan(first, size));
-                if (search.spread) detail::score_cpu_shifts(wide, run, wide_results.subspan(first, size));
-            });
-            record(stats.cpu, started, energy_jobs);
+            const bool shared = search.compute == Compute::automatic && workers > 1;
+            if (shared && host_scoring_seconds >= .15) energy_search.request_accelerator();
+            if (search.compute == Compute::gpu || (shared && !energy_search.scorers().empty())) {
+                score_coarse(hypotheses, narrow, wide, narrow_results, wide_results, {}, 0, stop, energy_cutoff);
+            } else {
+                const auto started = Clock::now();
+                const auto runs = detail::shift_runs(hypotheses);
+                energy_search.parallel(runs.size(), stop, [&](std::size_t i) {
+                    const auto [first, size] = runs[i];
+                    const auto run = std::span(hypotheses).subspan(first, size);
+                    detail::score_cpu_shifts(narrow, run, narrow_results.subspan(first, size));
+                    if (search.spread) detail::score_cpu_shifts(wide, run, wide_results.subspan(first, size));
+                });
+                const auto elapsed = seconds(started);
+                if (energy_jobs) add_work(stats.cpu, energy_jobs, elapsed);
+                host_scoring_seconds += elapsed;
+                stats.route = "CPU";
+                if (shared) stats.device_status = energy_search.device_status();
+            }
             consume_energy(narrow_results, false);
             if (search.spread) consume_energy(wide_results, true);
             if (long_wander) output.front().wander = score_long_wander(start, count, pairs, energy_cutoff, stop);
             return output.front();
         }
+        std::vector<detail::CoherentMaximum> coherent(families);
         score_coarse(hypotheses, narrow, wide, narrow_results, wide_results, coherent, tones_per_hop, stop);
         consume_energy(narrow_results, false);
         if (search.spread) consume_energy(wide_results, true);
@@ -2704,7 +2973,8 @@ struct Receiver::Impl {
             if (winner.long_wander_path) {
                 const auto timing = unsigned((winner.start - projected_group_start) / projected_start_step);
                 collect_long_wander_rows(winner.start, timing, stop);
-                correct_long_wander(long_wander->geometry.paths[winner.long_wander_path - 1], long_wander->lanes.front());
+                auto& lane = long_wander->lanes.front();
+                correct_long_wander(long_wander->geometry.paths[winner.long_wander_path - 1], lane.energy, lane.spread);
             }
             receipt.detector = detector(winner, stop);
             return;
@@ -2997,9 +3267,9 @@ Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
     if (profile.long_tone_energy() &&
         (search.clock_trial_ppm || search.drift_trial_hz_per_second || search.fine_phase_search ||
          search.diffuse_covariance_hz || search.helper_assistance || search.spread_bins != 1 ||
-         search.compute == Compute::gpu || search.projection_compute > StageCompute::cpu ||
+         search.projection_compute > StageCompute::cpu ||
          search.coherent_compute > StageCompute::cpu || search.tensor_compute > StageCompute::cpu))
-        throw Error("Matrix long holds use CPU power accumulation without affine, phase, covariance or Helper trials.");
+        throw Error("Matrix long holds require CPU power accumulation without affine, phase, covariance or Helper trials.");
     if (search.configured_utc_opening &&
         (profile.address_mode != AddressMode::utc || !search.configured_start ||
          utc_address_for(utc_opening_time(*search.configured_utc_opening, profile.utc_opening_period()),

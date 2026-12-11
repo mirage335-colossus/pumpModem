@@ -164,6 +164,11 @@ public:
                                                    const HypothesisClaim& claim) {
         return score_coherent(batch, out, receipt, error, claim);
     }
+    // A session with changing row inputs leases the adapter before claiming
+    // work, then scores each bounded batch against the leased device.
+    virtual std::optional<bool> energy_session(bool, const std::function<bool(DeviceScorer&)>& work) {
+        return work(*this);
+    }
     virtual std::string name() const = 0;
     virtual std::optional<std::array<std::uint8_t, 16>> uuid() const { return {}; }
     virtual std::optional<execution::PciAddress> pci_address() const { return {}; }

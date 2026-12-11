@@ -433,7 +433,7 @@ struct QuietWindow {
     std::uint64_t samples = 0, scored_samples = 0, input_gaps = 0;
     double push_seconds = 0.;
     bool acquisition_exhausted = false;
-    Work cpu, gpu, coherent, projection, projection_clock;
+    Work cpu, gpu, coherent, projection, projection_clock, long_wander_vulkan;
 };
 
 struct Trial {
@@ -689,6 +689,7 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
                     window.coherent = work_delta(before.coherent, after.coherent);
                     window.projection = work_delta(before.projection, after.projection);
                     window.projection_clock = work_delta(before.projection_clock, after.projection_clock);
+                    window.long_wander_vulkan = work_delta(before.long_wander_vulkan, after.long_wander_vulkan);
                 }
             } else {
                 if (profile.long_tone_energy()) {
@@ -894,6 +895,8 @@ int main(int argc, char** argv) {
                           << " long_wander_peak_group_seconds=" << result.processing.long_wander_peak_group_seconds;
             print_work("cpu", result.processing.cpu);
             print_work("long_wander", result.processing.long_wander);
+            if (result.search.long_carrier_wander_hz > 0)
+                print_work("long_wander_vulkan", result.processing.long_wander_vulkan);
             if (result.processing.long_wander_maximum)
                 std::cout << " long_wander_max=" << *result.processing.long_wander_maximum;
             print_work("gpu", result.processing.gpu);
@@ -981,6 +984,8 @@ int main(int argc, char** argv) {
                     print_work("coherent", window.coherent);
                     print_work("projection", window.projection);
                     print_work("projection_clock", window.projection_clock);
+                    if (result.search.long_carrier_wander_hz > 0)
+                        print_work("long_wander_vulkan", window.long_wander_vulkan);
                     std::cout << '\n';
                 }
             }

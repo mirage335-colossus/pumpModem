@@ -1164,7 +1164,8 @@ def deploy_selected(pod, record, known_hosts, identity, secret='', deploy_func=N
     lines.append('Hosted assets SHA-256: ' + asset_digest.hexdigest())
     for line in '\n'.join(output).splitlines():
         if line.startswith(('PUMP_LAB_PROFILE=', 'PUMP_LAB_MODE=', 'PUMP_LAB_DEVICE=', 'PUMP_LAB_TORCH=',
-                            'PUMP_LAB_CUDA=', 'PUMP_LAB_WORKER_SHA256=', 'PUMP_LAB_PROBE_SHA256=', 'PUMP_LAB_CPU_MODEL=',
+                            'PUMP_LAB_CUDA=', 'PUMP_LAB_VULKAN=', 'PUMP_LAB_WORKER_SHA256=',
+                            'PUMP_LAB_PROBE_SHA256=', 'PUMP_LAB_CPU_MODEL=',
                             'PUMP_LAB_CPU_AFFINITY_LOGICAL=', 'PUMP_LAB_CGROUP_MEMORY_LIMIT_BYTES=',
                             'PUMP_LAB_CGROUP_CPU_QUOTA_CORES=', 'PUMP_LAB_CPU_MODEL_SCOPE=',
                             'PUMP_LAB_CGROUP_SCOPE=', 'PUMP_LAB_KERNEL_MEMORY_TOTAL_BYTES=',

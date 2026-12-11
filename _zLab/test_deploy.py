@@ -166,7 +166,7 @@ raise SystemExit(1)
     def test_quiet_remote_configure_failure_reports_cmake_signal_without_probe_output(self):
         # Reuse the deployer's measured subprocess code and remote wrapper.
         # The fixture stops a local stand-in for CMake after verbose probes.
-        measure = deploy.REMOTE_BUILD.partition('measure_stage() {')[2].partition('\nmeasure_stage configure')[0]
+        measure = deploy.REMOTE_BUILD.partition('measure_stage() {')[2].partition("\nprintf 'PUMP_LAB_STAGE=configure")[0]
         source = (
             "import os, signal, sys;"
             "print('-- Performing Test HAVE_COMPILER_OPTION_-Wflexible-array-extensions - Failed\\n' * 100, end='');"
@@ -347,10 +347,16 @@ echo PUMP_LAB_MODE=vulkan
         for requested, profile, generator_case in (*cases, ('native-cpu', 'simulation', 'ninja'),
                                                     ('cuda-unavailable', 'simulation', 'ninja'),
                                                     ('gpu-no-icd-or-toolkit', 'simulation', 'ninja'),
-                                                    ('gpu-no-icd-or-toolkit', 'live', 'ninja')):
+                                                    ('gpu-no-icd-or-toolkit', 'live', 'ninja'),
+                                                    ('gpu-cuda-no-icd', 'live', 'ninja'),
+                                                    ('gpu-cuda-preparation-fails', 'live', 'ninja'),
+                                                    ('gpu-cuda-configure-fails', 'live', 'ninja')):
             cuda_unavailable = requested == 'cuda-unavailable'
-            no_nvidia_icd = requested == 'gpu-no-icd-or-toolkit'
-            mode = 'cuda' if cuda_unavailable else 'gpu' if no_nvidia_icd else requested
+            no_toolkit = requested == 'gpu-no-icd-or-toolkit'
+            no_nvidia_icd = no_toolkit or requested == 'gpu-cuda-no-icd'
+            preparation_fails = requested == 'gpu-cuda-preparation-fails'
+            configure_fails = requested == 'gpu-cuda-configure-fails'
+            mode = 'cuda' if cuda_unavailable else 'gpu' if requested.startswith('gpu-') else requested
             with self.subTest(mode=requested, profile=profile, generator=generator_case):
                 home = self.root / (requested + '-' + profile + '-' + generator_case)
                 home.mkdir(mode=0o700)
@@ -364,6 +370,9 @@ echo PUMP_LAB_MODE=vulkan
                 cmake.write_text('''#!/bin/sh
 printf '%s\\n' "$*" >> "$CMAKE_LOG"
 if [ "$1" = -S ]; then
+  case "${FAIL_DUAL:-}: $* " in
+    1:*" -DDATAPUMP_TRIAD_VULKAN=ON "*) exit 46 ;;
+  esac
   mkdir -p build/lab
   generator="Unix Makefiles"
   previous=$(sed -n 's/^CMAKE_GENERATOR:INTERNAL=//p' build/lab/CMakeCache.txt 2>/dev/null | sed -n '1p')
@@ -437,14 +446,15 @@ fi
                     (bin_dir / 'ninja').unlink()
                 env = {**os.environ, 'PATH': str(bin_dir),
                        'PYTHONPATH': str(home), 'CMAKE_LOG': str(log),
-                       'APT_LOG': str(home / 'apt.log'), 'FAKE_GENERATOR': generator_case}
+                       'APT_LOG': str(home / 'apt.log'), 'FAKE_GENERATOR': generator_case,
+                       'FAIL_DUAL': '1' if configure_fails else '0'}
                 toolkit = home / 'toolkit'
                 nvcc = toolkit / 'bin' / 'nvcc'
                 for key in ('CUDACXX', 'CUDA_HOME', 'CUDA_PATH', 'CUDAToolkit_ROOT'):
                     env.pop(key, None)
                 # The ordinary deployment must also work without a CUDA
                 # toolkit or a private NVIDIA ICD on either worker profile.
-                has_toolkit = not no_nvidia_icd and not (mode == 'vulkan' and generator_case == 'make')
+                has_toolkit = not no_toolkit and not (mode == 'vulkan' and generator_case == 'make')
                 if has_toolkit:
                     nvcc.parent.mkdir(parents=True)
                     nvcc.touch(mode=0o755)
@@ -452,6 +462,7 @@ fi
                         env['CUDACXX'] = str(nvcc)
                 cuda_probe_unavailable = mode == 'gpu' and profile == 'simulation'
                 vulkan = mode == 'vulkan' or (mode == 'gpu' and (not has_toolkit or cuda_probe_unavailable))
+                prepare_vulkan = vulkan or mode == 'gpu'
                 if has_toolkit:
                     # Stand in for the compiled CUDA probe. Its discovery result
                     # decides the branch; building the worker is still simulated.
@@ -461,12 +472,12 @@ fi
                                         'chmod +x "$output"\n')
                     compiler.chmod(0o755)
                     env['PROBE_STATUS'] = '2' if cuda_probe_unavailable or cuda_unavailable else '0'
-                if vulkan:
+                if prepare_vulkan:
                     source = home / 'nvidia_icd.json'
                     alternate_source = home / 'nvidia_icd_alternate.json'
                     if not no_nvidia_icd:
-                        source.write_text(json.dumps({'ICD': {'library_path': 'libGLX_nvidia.so.0',
-                                                                'api_version': '1.4.312'}}))
+                        source.write_text('invalid' if preparation_fails else json.dumps({
+                            'ICD': {'library_path': 'libGLX_nvidia.so.0', 'api_version': '1.4.312'}}))
                     prepare = (Path(deploy.__file__).parent / 'prepare_vulkan.sh').read_text()
                     prepare = prepare.replace('/etc/os-release', '/dev/null')
                     prepare = prepare.replace(
@@ -485,7 +496,7 @@ for arg do package=$arg; done
                 script = deploy.REMOTE_BUILD
                 # Model the image layout in the test's private directory.
                 script = script.replace('/usr/local/cuda/bin/nvcc', shlex.quote(str(nvcc)))
-                if vulkan:
+                if prepare_vulkan:
                     script = script.replace('/usr/lib/x86_64-linux-gnu/libOpenCL.so.1', shlex.quote(str(loader)))
                 destination = home / 'managed'
                 data = fixture_archive(files)
@@ -504,7 +515,7 @@ for arg do package=$arg; done
                     continue
                 self.assertEqual(run.returncode, 0, output)
                 expected_stages = ['upload', 'unpack', 'environment']
-                if vulkan or mode == 'native-cpu':
+                if prepare_vulkan or mode == 'native-cpu':
                     expected_stages.append('dependencies')
                 expected_stages.extend(('configure', 'build-plan', 'compile', 'check'))
                 self.assertEqual([line.partition('=')[2] for line in output.splitlines()
@@ -584,6 +595,24 @@ for arg do package=$arg; done
                     self.assertIn('-DCMAKE_CUDA_COMPILER=' + str(nvcc), flags)
                     self.assertIn('-DCUDA_TOOLKIT_ROOT_DIR=' + str(toolkit), flags)
                     self.assertIn('-DCUDAToolkit_ROOT=' + str(toolkit), flags)
+                    configure_commands = [line for line in flags.splitlines() if line.startswith('-S ')]
+                    self.assertEqual(len(configure_commands), 2 if configure_fails else 1)
+                    expected_vulkan = mode == 'gpu' and not (preparation_fails or configure_fails)
+                    self.assertIn('-DDATAPUMP_TRIAD_VULKAN=' + ('ON' if expected_vulkan else 'OFF'),
+                                  configure_commands[-1])
+                    self.assertIn('-DDATAPUMP_TRIAD_VULKAN_REQUIRE_DEVICE=OFF', configure_commands[-1])
+                    if configure_fails:
+                        self.assertIn('-DDATAPUMP_TRIAD_VULKAN=ON', configure_commands[0])
+                    status = ('compiled; device discovery pending' if expected_vulkan else
+                              'unavailable: optional Vulkan preparation failed' if preparation_fails else
+                              'unavailable: combined CUDA and Vulkan configuration failed' if configure_fails else
+                              'not selected')
+                    self.assertIn(f'PUMP_LAB_VULKAN={status}', receipt['text'].splitlines())
+                    manifest = revision / 'build/lab/nvidia-headless-icd.json'
+                    self.assertEqual(manifest.exists(), mode == 'gpu' and not (no_nvidia_icd or preparation_fails))
+                    if expected_vulkan and not no_nvidia_icd:
+                        self.assertEqual(manifest.stat().st_mode & 0o777, 0o600)
+                        self.assertEqual(json.loads(manifest.read_text())['ICD']['library_path'], 'libEGL_nvidia.so.0')
                 else:
                     self.assertIn('-DDATAPUMP_TRIAD_TENSOR=OFF', flags)
                     if backend == 'cpu':
@@ -595,7 +624,7 @@ for arg do package=$arg; done
                         self.assertNotIn('-DDATAPUMP_TRIAD_VULKAN=OFF', flags)
                         self.assertIn('PUMP_LAB_DEVICE=Vulkan support compiled (runtime device selection pending)', output)
                         expected_loader = str(loader) if has_toolkit and generator_case == 'ninja' else ''
-                        self.assertIn('-DDATAPUMP_TRIAD_OPENCL_LOADER_PATH=' + expected_loader + ' ', flags)
+                        self.assertIn('-DDATAPUMP_TRIAD_OPENCL_LOADER_PATH=' + expected_loader, flags.split())
                         manifest = revision / 'build/lab/nvidia-headless-icd.json'
                         vendors = manifest.parent / 'nvidia-opencl-vendors'
                         if no_nvidia_icd:
