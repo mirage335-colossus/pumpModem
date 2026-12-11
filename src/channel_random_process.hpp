@@ -49,6 +49,7 @@ class FixedGaussianProcess {
     long double clock_, origin_;
     std::array<double, taps> kernel_{};
     std::array<double, 4> covariance_{};
+    double variance_quadratic_, variance_cubic_;
     std::array<Cached, cache_size> innovations_{};
     std::array<Cached, 4> knots_{};
 
@@ -92,6 +93,13 @@ public:
         for (std::size_t lag = 0; lag < covariance_.size(); ++lag)
             for (std::size_t k = 0; k + lag < kernel_.size(); ++k)
                 covariance_[lag] += kernel_[k] * kernel_[k + lag];
+        // The Catmull-Rom weights give a symmetric variance w^T C w.
+        // For t = u(1-u), its nonconstant terms are quadratic and cubic in t.
+        const auto lag1 = covariance_[1] - covariance_[0];
+        const auto lag2 = covariance_[2] - covariance_[0];
+        const auto lag3 = covariance_[3] - covariance_[0];
+        variance_quadratic_ = 1.5 * (4 * lag1 - lag2);
+        variance_cubic_ = .5 * (15 * lag1 - 6 * lag2 + lag3);
     }
     double value(long double seconds) {
         const auto position = coordinate(seconds);
@@ -101,10 +109,11 @@ public:
         const std::array<double, 4> w{-.5*u + u*u - .5*u*u*u,
             1 - 2.5*u*u + 1.5*u*u*u, .5*u + 2*u*u - 1.5*u*u*u,
             -.5*u*u + .5*u*u*u};
-        double result = 0, variance = 0;
+        const auto t = u * (1 - u);
+        const auto variance = covariance_[0] + t * t * (variance_quadratic_ + t * variance_cubic_);
+        double result = 0;
         for (int i = 0; i < 4; ++i) {
             result += w[i] * knot(index + i - 1);
-            for (int j = 0; j < 4; ++j) variance += w[i] * w[j] * covariance_[std::abs(i-j)];
         }
         return result / std::sqrt(variance);
     }

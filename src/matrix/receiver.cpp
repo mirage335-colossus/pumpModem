@@ -158,6 +158,7 @@ struct LongWanderSearch {
     std::vector<LongWanderLane> lanes;
     std::vector<std::array<double, projection_bins>> means;
     std::vector<float> subrows;
+    std::vector<std::uint32_t> bin_offsets;
     std::array<DeviceTile, detail::assignment::device_limit> devices;
     detail::assignment::Ledger ledger;
 };
@@ -1989,6 +1990,12 @@ struct Receiver::Impl {
         auto& bank = *long_wander;
         bank.geometry = std::move(geometry);
         bank.subrows.resize(carrier_trajectory_rows * projection_bins);
+        if (search.compute != Compute::cpu && bank.geometry.sections_per_tone == 1) {
+            bank.bin_offsets.reserve(bank.geometry.paths.size() * tones);
+            for (const auto& path : bank.geometry.paths)
+                for (unsigned tone = 0; tone < tones; ++tone)
+                    bank.bin_offsets.push_back(unsigned(path.offsets[tone]) & (projection_bins - 1));
+        }
         // Admit the actual receiver budget up to the number of ready paths.
         // Allocate scratch only for lanes that prepare a path or an audit.
         bank.lanes.resize(std::min(std::size_t(workers), bank.geometry.paths.size()));
@@ -2294,10 +2301,22 @@ struct Receiver::Impl {
                     output = output.subspan(values.size());
                 });
         };
-        // Bound staging at 8 MiB per adapter for the largest long profile.
-        // Each lease prepares only its claims, and narrow and wide rows
-        // share the map upload and device session.
-        constexpr unsigned tile_paths = 8;
+        // With one section per tone, correction is just a circular shift of
+        // the same clipped power row. Spread smoothing commutes with that
+        // shift, so both rows can stay on the device for this entire onset.
+        const auto row_stride = std::size_t(tones) * projection_bins;
+        std::vector<float> shared_rows;
+        std::shared_ptr<const detail::RollingPowerStamp> shared_power;
+        if (!bank.bin_offsets.empty()) {
+            shared_rows.resize(apertures * row_stride);
+            auto rows = std::span(shared_rows);
+            correct_long_wander({}, rows.first(row_stride), rows.subspan(row_stride));
+            shared_power = std::make_shared<detail::RollingPowerStamp>();
+        }
+        // Keep dense fallback staging within the same 8 MiB per adapter.
+        // A shared-row claim carries only hypotheses and reuses all rows.
+        constexpr unsigned dense_paths = 8;
+        constexpr unsigned shared_paths = 64;
         constexpr unsigned audit_slots = 8;
         std::vector<detail::Maximum> audit(audit_slots * most_scores);
         std::array<detail::DeviceScore, assign::device_limit> receipts;
@@ -2312,27 +2331,36 @@ struct Receiver::Impl {
             .score = [&](std::uint32_t path) { host_path(path, long_wander_lane(lane_index), path_scores(path)); },
             .session = [&](unsigned adapter, const assign::Claim& claim, std::string& error) {
                 return scorers[adapter]->energy_session(forced, [&](detail::DeviceScorer& device) {
-                    const auto row_stride = std::size_t(tones) * projection_bins;
                     auto& tile = bank.devices[adapter];
-                    for (auto range = claim(tile_paths); range.count; range = claim(tile_paths)) {
-                        tile.rows.reserve(tile_paths * apertures * row_stride);
-                        tile.rows.resize(std::size_t(range.count) * apertures * row_stride);
+                    const auto score_range = [&](assign::Units range, bool shared) {
+                        if (!shared) {
+                            tile.rows.reserve(dense_paths * apertures * row_stride);
+                            tile.rows.resize(std::size_t(range.count) * apertures * row_stride);
+                        }
                         auto output = std::span(results).subspan(offsets[range.first],
                             offsets[range.first + range.count] - offsets[range.first]);
                         tile.hypotheses.clear();
                         tile.hypotheses.reserve(output.size());
                         for (unsigned i = 0; i < range.count; ++i) {
                             const auto& path = paths[range.first + i];
-                            const auto first_row = i * apertures * tones;
-                            auto rows = std::span(tile.rows).subspan(std::size_t(i) * apertures * row_stride,
-                                                                    apertures * row_stride);
-                            correct_long_wander(path, rows.first(row_stride), rows.subspan(row_stride));
+                            const auto first_row = shared ? 0u : i * apertures * tones;
+                            if (!shared) {
+                                auto rows = std::span(tile.rows).subspan(std::size_t(i) * apertures * row_stride,
+                                                                        apertures * row_stride);
+                                correct_long_wander(path, rows.first(row_stride), rows.subspan(row_stride));
+                            }
+                            const auto path_offset = shared ? (range.first + i) * tones : 0u;
                             for (const auto [row, address] : addresses)
                                 for (unsigned aperture = 0; aperture < apertures; ++aperture)
                                     for (int shift = path.first_shift; shift <= path.last_shift; ++shift)
-                                        tile.hypotheses.push_back({first_row + aperture * tones, address * tones, shift, 1});
+                                        tile.hypotheses.push_back({
+                                            first_row + aperture * tones, address * tones, shift, 1, path_offset});
                         }
-                        const detail::ScoreBatch batch{tile.rows, maps, tile.hypotheses, tones, phase_map, map_bank};
+                        const detail::ScoreBatch batch{
+                            shared ? std::span<const float>(shared_rows) : std::span<const float>(tile.rows),
+                            maps, tile.hypotheses, tones, phase_map, map_bank,
+                            shared ? std::span<const std::uint32_t>(bank.bin_offsets) : std::span<const std::uint32_t>{},
+                            shared ? shared_power : nullptr};
                         detail::DeviceScore receipt;
                         if (!device.score(batch, output, receipt, error)) return false;
                         auto& total = receipts[adapter];
@@ -2352,6 +2380,20 @@ struct Receiver::Impl {
                                 output[i] = detail::score_cpu(batch, hypothesis);
                         }
                         total.refine_seconds += seconds(confirmation_started);
+                        return true;
+                    };
+                    bool shared = bool(shared_power);
+                    for (auto range = claim(shared ? shared_paths : dense_paths); range.count;
+                         range = claim(shared ? shared_paths : dense_paths)) {
+                        if (shared && score_range(range, true)) continue;
+                        shared = false;
+                        // A device that cannot admit the shared table still
+                        // has the original exact, bounded dense route.
+                        for (unsigned first = range.first, end = first + range.count; first < end;) {
+                            const auto count = std::min(dense_paths, end - first);
+                            if (!score_range({first, count}, false)) return false;
+                            first += count;
+                        }
                     }
                     return true;
                 });

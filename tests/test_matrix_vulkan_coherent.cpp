@@ -323,6 +323,47 @@ void check_banked(DeviceScorer& scorer) {
     }
 }
 
+void check_shared_rolling_energy(DeviceScorer& scorer) {
+    constexpr unsigned tones = 4;
+    const std::array<std::uint32_t, 2 * tones> offsets{0, 1, 1023, 6, 1023, 2047, 512, 511};
+    const std::array<Hypothesis, 4> shifted{{{0, 0, -511, 1, 0}, {0, 0, -510, 1, tones},
+                                              {tones, 0, 1, 1, 0}, {tones, 0, 2, 1, tones}}};
+    std::vector<float> rows(2 * tones * projection_bins, 1.f);
+    std::vector<std::uint32_t> maps(tones * words);
+    std::mt19937 rng(6431);
+    for (auto& row : std::span(rows).first(tones * projection_bins))
+        row = float(rng() % 512) / 64.f;
+    for (auto& bin : maps) bin = std::uint32_t(rng() % grid_positions);
+
+    // The second set of constant rows forces the full CPU tie refinement.
+    auto stamp = std::make_shared<RollingPowerStamp>();
+    ScoreBatch batch{rows, maps, shifted, tones, {}, {}, offsets, stamp};
+    std::array<Maximum, shifted.size()> result{};
+    DeviceScore work;
+    std::string error;
+    const auto score = [&](std::size_t row_bytes) {
+        if (!scorer.score(batch, result, work, error))
+            throw std::runtime_error("Matrix shared rolling device energy failed: " + error);
+        require(work.row_bytes == row_bytes, "Matrix shared rolling device row residency was incorrect");
+        for (std::size_t i = 0; i < result.size(); ++i) {
+            const auto host = score_cpu(batch, shifted[i]);
+            require(result[i].word == host.word && result[i].score == host.score &&
+                    std::abs(result[i].mean - host.mean) < .002f &&
+                    std::abs(result[i].deviation - host.deviation) < .002f,
+                    "Matrix shared rolling device energy differed from the CPU reference");
+        }
+    };
+    const auto upload = rows.size() * sizeof(float) + offsets.size() * sizeof(std::uint32_t);
+    score(upload);
+    score(0);
+    // Ordinary input uses the same buffer and must invalidate the stamp.
+    auto ordinary = batch;
+    ordinary.bin_offsets = {};
+    ordinary.rolling_power.reset();
+    require(scorer.score(ordinary, result, work, error), "Matrix ordinary energy overwrite failed");
+    score(upload);
+}
+
 void check_cached_geometry(DeviceScorer& scorer) {
     std::vector<float> powers(2 * projection_bins, 1.f);
     const std::vector<Sample> complex_rows(powers.size(), Sample{1.f, 0.f});
@@ -561,6 +602,7 @@ int main(int argc, char** argv) {
         check_hops(*scorer, 9, false, true);
         check_near_flat_confirmation(*scorer);
         check_energy(*scorer);
+        check_shared_rolling_energy(*scorer);
         check_cached_geometry(*scorer);
         check_banked(*scorer);
         std::cout << "Matrix hop-local and energy Vulkan parity passed on " << scorer->name() << '\n';

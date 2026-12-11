@@ -1362,9 +1362,14 @@ void parallel_long_simulation_preserves_channel() {
                     values.points[i] = row.iq[std::min<std::size_t>(i * 64, row.sample_count - 1)];
                 saved.push_back(values);
             });
+        constexpr std::size_t mib = 1024 * 1024;
+        const auto buffered_limit = workers == 1 ? 16 * mib : 25 * mib;
         require(result.simulation_work && result.simulation_work->render_lanes == workers &&
-                result.simulation_work->peak_buffer_bytes <= 16u * 1024 * 1024 && !result.input_gaps,
+                result.simulation_work->peak_buffer_bytes <= buffered_limit && !result.input_gaps,
                 "Matrix long replay did not use bounded render lanes or preserve capture continuity");
+        if (workers > 1)
+            require(result.simulation_work->peak_buffer_bytes > 16 * mib,
+                    "Matrix parallel replay did not stage the next oscillator slab");
         return saved;
     };
     const auto serial = capture(1);

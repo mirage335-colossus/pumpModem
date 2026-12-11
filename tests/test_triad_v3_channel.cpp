@@ -560,6 +560,39 @@ void gaussian_stream_matches_the_distribution(){
         }
     }
 }
+
+void fixed_gaussian_variance_matches_covariance() {
+    namespace d = v::detail;
+    for (const double width : {0x1p-500, .5, 0x1p+500}) {
+        d::FixedGaussianProcess process(width, 0x179567a7);
+        const auto rate = process.knot_rate_hz();
+        std::vector<double> storage;
+        for (const int interval : {-7, 0, 11}) {
+            const auto window = process.knot_window((interval - 1.L) / rate, (interval + 2.L) / rate, 16, storage);
+            for (unsigned part = 0; part <= 128; ++part) {
+                const auto seconds = (interval + part / 128.L - window.origin) / rate;
+                const auto coordinate = seconds * rate + window.origin;
+                const auto whole = std::floor(coordinate);
+                const auto u = static_cast<double>(coordinate - whole);
+                const auto u2 = u * u, u3 = u2 * u;
+                const std::array<double, 4> weights{-.5 * u + u2 - .5 * u3,
+                    1 - 2.5 * u2 + 1.5 * u3, .5 * u + 2 * u2 - 1.5 * u3, -.5 * u2 + .5 * u3};
+                const auto first = static_cast<std::int64_t>(whole) - 1 - window.first;
+                check(first >= 0 && static_cast<std::size_t>(first) + weights.size() <= window.knots.size(),
+                      "fixed Gaussian fixture lacks its interpolation knots");
+                double value = 0, variance = 0;
+                for (int i = 0; i < 4; ++i) {
+                    value += weights[i] * window.knots[first + i];
+                    for (int j = 0; j < 4; ++j) variance += weights[i] * weights[j] * window.covariance[std::abs(i - j)];
+                }
+                const auto expected = value / std::sqrt(variance);
+                check(std::abs(process.value(seconds) - expected) <= 8e-15 * std::max(1., std::abs(expected)),
+                      "fixed Gaussian interpolation changed its finite-kernel variance");
+            }
+        }
+    }
+}
+
 // Oscillator spectra on both oscillators, thermal noise, FHSS hops and
 // small rings: a channel with lanes stages its receiver and transmit
 // oscillators and its noise, and reproduces the lone reader at every read
@@ -697,4 +730,4 @@ void bounds(){
     rejects([&]{v::StreamingChannel channel(source(),cfg);});
 }
 }
-int main(){try{exact_bypass();chunk_state_and_tails();spacing_floor_keeps_the_selective_channel();bounded_spread_evolves_and_streams();bounded_spread_fixed_powers();combined_doppler_reports_simultaneous_physical_trajectory();bounded_spread_phase_integrates_frequency();common_doppler_wander_is_bounded_and_continuous();effects_and_erasures();lanes_reproduce_the_lone_reader();source_failure_reaches_the_reader_in_order();readers_reproduce_the_lone_reader();emission_sources_reproduce_the_lone_reader();gaussian_stream_matches_the_distribution();staged_chains_reproduce_the_lone_reader();coordinate_forms_match_the_standard_ones();bounds();std::cout<<"triad streaming channel invariants passed\n";return 0;}catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}}
+int main(){try{exact_bypass();chunk_state_and_tails();spacing_floor_keeps_the_selective_channel();bounded_spread_evolves_and_streams();bounded_spread_fixed_powers();combined_doppler_reports_simultaneous_physical_trajectory();bounded_spread_phase_integrates_frequency();common_doppler_wander_is_bounded_and_continuous();effects_and_erasures();lanes_reproduce_the_lone_reader();source_failure_reaches_the_reader_in_order();readers_reproduce_the_lone_reader();emission_sources_reproduce_the_lone_reader();gaussian_stream_matches_the_distribution();fixed_gaussian_variance_matches_covariance();staged_chains_reproduce_the_lone_reader();coordinate_forms_match_the_standard_ones();bounds();std::cout<<"triad streaming channel invariants passed\n";return 0;}catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}}

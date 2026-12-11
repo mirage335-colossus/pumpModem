@@ -75,6 +75,25 @@ Wine does not provide adequate features to test this. Also it is expected MSWind
 
 
 
+Improve Parallelism to, As a Demonstration, Achieve the Appropriately Disproportionately Faster Simulation Processing of Powerful Servers vs Local Computers
+============================================================================================================================================================
+
+Regarding improvements made recently regarding this, did the disparity between the CPU and GPU resources of the local computer, versus the powerful server instance, become represented in the simulation compute time being much shorter or not on the more powerful computer system?
+
+If not, please establish an explanation why the more capable server processing cannot proportionately perform vastly faster.
+
+What was so single threaded as not to benefit from such available parallelism?
+
+Is this theoretically infeasible to parallelize?
+
+If practical, please improve.
+
+
+
+
+
+
+
 Higher Throughput Audio Cable
 =======================================
 

@@ -334,6 +334,49 @@ void energy_shift_runs_match_host_scores() {
                 "Matrix energy scoring of a broken run differs from the host score");
 }
 
+void shared_rolling_band_matches_shifted_rows() {
+    constexpr unsigned tones = 8, paths = 2;
+    std::vector<float> shared(tones * projection_bins);
+    std::vector<float> dense(paths * shared.size());
+    std::vector<std::uint32_t> offsets(paths * tones);
+    std::vector<std::uint32_t> maps(tones * words);
+    std::mt19937 random(0x4d415458u);
+    for (auto& value : shared) value = float(random() % 512) / 64.f;
+    for (auto& value : maps) value = std::uint32_t(random() % grid_positions);
+    for (unsigned path = 0; path < paths; ++path) {
+        for (unsigned tone = 0; tone < tones; ++tone) {
+            constexpr std::array<int, tones> steps{0, 1, -1, 11, -12, 511, -512, 378};
+            const int signed_shift = steps[tone] + 331 * int(path);
+            offsets[path * tones + tone] = unsigned(signed_shift) & (projection_bins - 1);
+            for (unsigned bin = 0; bin < projection_bins; ++bin) {
+                const auto shifted = (bin + unsigned(signed_shift)) & (projection_bins - 1);
+                dense[(path * tones + tone) * projection_bins + bin] = shared[tone * projection_bins + shifted];
+            }
+        }
+    }
+    std::vector<Hypothesis> shifted, ordinary;
+    for (unsigned path = 0; path < paths; ++path) {
+        const auto first = -512 + 9 * int(path);
+        for (int bin = first; bin < first + 9; ++bin) {
+            shifted.push_back({0, 0, bin, 1, path * tones});
+            ordinary.push_back({path * tones, 0, bin, 1});
+        }
+    }
+    const ScoreBatch compact{shared, maps, shifted, tones, {}, {}, offsets};
+    const ScoreBatch reference{dense, maps, ordinary, tones};
+    const auto runs = shift_runs(shifted);
+    require(runs.size() == paths, "Matrix combined shift runs from different rolling trajectories");
+    std::vector<Maximum> results(shifted.size());
+    for (const auto run : runs)
+        score_cpu_shifts(compact, std::span(shifted).subspan(run.first, run.count),
+                         std::span(results).subspan(run.first, run.count));
+    for (std::size_t i = 0; i < results.size(); ++i) {
+        const auto expected = score_cpu(reference, ordinary[i]);
+        require(same_bits(expected, score_cpu(compact, shifted[i])) && same_bits(expected, results[i]),
+                "Matrix shared rolling rows changed the exact trajectory score");
+    }
+}
+
 void clock_aperture_matches_scalar_interpolation() {
     std::mt19937_64 random(0x4d6174726978436cull);
     const auto source = noisy_rows(2, random);
@@ -2283,6 +2326,7 @@ int main() {
         failed_device_audits_only_count_committed_results();
         busy_device_preserves_host_service_and_calibration();
         energy_shift_runs_match_host_scores();
+        shared_rolling_band_matches_shifted_rows();
         coherent_shift_runs_match_host_scores();
         clock_aperture_matches_scalar_interpolation();
         rolling_power_checkpoints_match_across_batches();

@@ -42,6 +42,7 @@ void validate_batch(const ScoreBatch& batch) {
         throw Error("Matrix position map exceeds its configured tone grid.");
     for (const auto& hypothesis : batch.hypotheses) {
         if (!hypothesis.row_stride || std::abs(std::int64_t(hypothesis.shift)) > projection_bins / 2 ||
+            !valid_bin_offsets(batch, hypothesis) ||
             hypothesis.first_tone > batch.positions.size() / words ||
             batch.tone_count > batch.positions.size() / words - hypothesis.first_tone ||
             hypothesis.first_row >= row_count ||
@@ -81,7 +82,7 @@ Maximum score_cpu_avx2(const ScoreBatch& batch, const Hypothesis& hypothesis) {
         const auto map_index = (std::size_t(hypothesis.first_tone) + tone) * words;
         const auto* row = rows + row_index * projection_bins;
         const auto* map = positions + map_index;
-        const auto offset = _mm256_set1_epi32(2 * first_bin + hypothesis.shift);
+        const auto offset = _mm256_set1_epi32(2 * first_bin + hypothesis.shift + int(bin_offset(batch, hypothesis, tone)));
         for (std::size_t word = 0; word < words; word += 8) {
             const auto position = _mm256_loadu_si256(
                 reinterpret_cast<const __m256i*>(map + word));
@@ -128,10 +129,11 @@ DATAPUMP_MATRIX_LANE_INLINE void score_cpu_shifts_body(const ScoreBatch& batch, 
             const auto* row = rows + tone * row_step;
             const auto* map = maps + tone * words + first_word;
             auto* tile = scores + std::size_t(first_word) * Lanes;
+            const auto shifted = base + bin_offset(batch, first, tone);
             for (unsigned word = 0; word < shift_word_tile; ++word, tile += Lanes) {
                 // The lanes are consecutive bins from the first shift's bin.
                 // Only a window that crosses zero frequency leaves the row.
-                const auto bin = (base + 2 * map[word]) & (projection_bins - 1);
+                const auto bin = (shifted + 2 * map[word]) & (projection_bins - 1);
                 if (bin + Lanes <= projection_bins) [[likely]] {
                     lanes::add<Lanes>(tile, row + bin);
                 } else {
@@ -340,6 +342,7 @@ Maximum score_cpu(const ScoreBatch& batch, const Hypothesis& hypothesis) {
     if (batch.tone_count == 0) throw Error("Matrix score has no tones.");
     const auto row_count = batch.rows.size() / projection_bins;
     if (batch.rows.size() % projection_bins || !hypothesis.row_stride ||
+        !valid_bin_offsets(batch, hypothesis) ||
         std::abs(std::int64_t(hypothesis.shift)) > projection_bins / 2 ||
         hypothesis.first_row >= row_count ||
         batch.tone_count - 1 > (row_count - 1 - hypothesis.first_row) / hypothesis.row_stride ||
@@ -359,9 +362,10 @@ Maximum score_cpu(const ScoreBatch& batch, const Hypothesis& hypothesis) {
         const auto row = std::size_t(hypothesis.first_row) + tone * hypothesis.row_stride;
         const auto map = (std::size_t(hypothesis.first_tone) + tone) * words;
         const auto base = row * projection_bins;
+        const auto shift = hypothesis.shift + int(bin_offset(batch, hypothesis, tone));
         for (std::size_t word = 0; word < words; ++word) {
             const auto signed_bin = 2 * (first_bin + std::int64_t(batch.positions[map + word])) +
-                                    hypothesis.shift;
+                                    shift;
             const auto index = static_cast<std::size_t>((signed_bin % projection_bins +
                                                          projection_bins) % projection_bins);
             scores[word] += batch.rows[base + index];
@@ -378,6 +382,7 @@ static std::size_t shift_run_length(std::span<const Hypothesis> hypotheses, std:
         const auto& next = hypotheses[first + length];
         if (next.first_row != head.first_row || next.first_tone != head.first_tone ||
             next.row_stride != head.row_stride ||
+            next.first_bin_offset != head.first_bin_offset ||
             std::int64_t(next.shift) != std::int64_t(head.shift) + std::int64_t(length))
             break;
         ++length;
@@ -401,6 +406,7 @@ void score_cpu_shifts(const ScoreBatch& batch, std::span<const Hypothesis> run, 
     const auto& first = run.front();
     const auto row_count = batch.rows.size() / projection_bins;
     if (batch.tone_count == 0 || batch.rows.size() % projection_bins || !first.row_stride ||
+        !valid_bin_offsets(batch, first) ||
         first.first_row >= row_count ||
         batch.tone_count - 1 > (row_count - 1 - first.first_row) / first.row_stride ||
         first.first_tone > batch.positions.size() / words ||

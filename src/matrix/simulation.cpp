@@ -1111,10 +1111,71 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         if (stop.stop_requested()) break;
 
         const auto render_started = Clock::now();
+        const auto quiet = std::size_t(prepared.front().source_finished);
+        const auto available_lanes = detail::SimulationPreparation::lanes(receiver);
+        const auto next_offset = offset + count;
+        const bool can_prepare_ahead = use_batches && blocks > 1 && available_lanes > 1 &&
+            !quiet && next_offset < output_count &&
+            !current_phase->diffusion.empty();
         double exclusive_phase_seconds = 0;
-        const auto render_cpu = [&](unsigned begin, unsigned end) {
+        const auto run_renderers = [&](unsigned jobs, bool prepare_next, const auto& render_job) {
+            const auto render_without_overlap = [&] {
+                if (jobs == 1) render_job(0);
+                else detail::SimulationPreparation::run(receiver, jobs, stop, render_job);
+            };
+            if (!prepare_next) {
+                render_without_overlap();
+                return;
+            }
+            if (!ahead_buffer) {
+                ahead_buffer = std::make_unique<SimulationPhaseSlab>(current_phase->diffusion.size());
+                next_phase = ahead_buffer.get();
+            }
+            using Interval = std::pair<Clock::time_point, Clock::time_point>;
+            std::array<Interval, batch_blocks> render_intervals;
+            Interval ahead;
+            const auto ahead_count = std::min(buffer_samples, output_count - next_offset);
+            const auto prepare_next_phase = [&] {
+                ahead.first = Clock::now();
+                prepare_slab(*next_phase, next_offset, ahead_count);
+                ahead.second = Clock::now();
+            };
+            Clock::duration overlap{};
+            // One lane advances the RNG and phase in their original order.
+            // Every renderer reads the current slab while that lane writes the next one.
+            if (jobs < available_lanes) {
+                detail::SimulationPreparation::run(receiver, jobs + 1, stop, [&](std::size_t index) {
+                    if (!index) {
+                        prepare_next_phase();
+                        return;
+                    }
+                    auto& interval = render_intervals[index - 1];
+                    interval.first = Clock::now();
+                    render_job(index - 1);
+                    interval.second = Clock::now();
+                });
+                if (stop.stop_requested()) return;
+                const auto dispatched = std::span(render_intervals).first(jobs);
+                const auto first = std::ranges::min_element(dispatched, {}, &Interval::first)->first;
+                const auto last = std::ranges::max_element(dispatched, {}, &Interval::second)->second;
+                overlap = std::max(Clock::duration::zero(), std::min(ahead.second, last) - std::max(ahead.first, first));
+            } else {
+                render_without_overlap();
+                if (stop.stop_requested()) return;
+                // Charge serialized preparation to the route that used every lane.
+                prepare_next_phase();
+                if (stop.stop_requested()) return;
+            }
+            const auto ahead_seconds = std::chrono::duration<double>(ahead.second - ahead.first).count();
+            const auto overlap_seconds = std::chrono::duration<double>(overlap).count();
+            exclusive_phase_seconds = ahead_seconds - overlap_seconds;
+            work.phase_seconds += exclusive_phase_seconds;
+            work.phase_overlap_seconds += overlap_seconds;
+            phase_ready = true;
+        };
+        const auto render_cpu = [&](unsigned begin, unsigned end, bool overlap_phase) {
             const auto started_cpu = Clock::now();
-            const auto active = std::min({end - begin, max_lanes, detail::SimulationPreparation::lanes(receiver)});
+            const auto active = std::min({end - begin, max_lanes, available_lanes - unsigned(overlap_phase)});
             work.render_lanes = std::max(work.render_lanes, active);
             const auto render_lane = [&](std::size_t lane) {
                 for (auto block = begin + lane; block < end && !stop.stop_requested(); block += active) {
@@ -1124,24 +1185,23 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                            prepared[block], lanes[lane]);
                 }
             };
-            if (active == 1) render_lane(0);
-            else detail::SimulationPreparation::run(receiver, active, stop, render_lane);
+            run_renderers(active, overlap_phase, render_lane);
             if (!stop.stop_requested()) {
                 const auto samples = std::min(count, end * input_chunk) - begin * input_chunk;
-                record_render(work.render_cpu, samples, elapsed(started_cpu));
+                record_render(work.render_cpu, samples, elapsed(started_cpu) -
+                    (overlap_phase ? exclusive_phase_seconds : 0.));
             }
         };
 
-        const auto quiet = std::size_t(prepared.front().source_finished);
         auto& cost = render_costs[quiet];
-        const auto available_lanes = detail::SimulationPreparation::lanes(receiver);
         const auto gpu_capacity = std::min(available_lanes,
             std::max(gpu_required ? 1u : 0u, blocks / minimum_gpu_blocks));
         std::array<SimulationVulkanJob, maximum_gpu_lanes> jobs{};
         const auto mask = cost.choose(vulkan_lanes, gpu_capacity, quiet, !gpu_required);
         const auto gpu_jobs = assign_vulkan_jobs(vulkan_lanes, mask, blocks, quiet, jobs);
         if (!gpu_jobs) {
-            render_cpu(0, blocks);
+            render_cpu(0, blocks, can_prepare_ahead);
+            if (stop.stop_requested()) break;
             cost.record(0, count, elapsed(render_started));
         } else {
             const auto run_gpu = [&](std::size_t index) {
@@ -1159,44 +1219,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                 }
                 job.finish = Clock::now();
             };
-            double total_ahead_seconds = 0;
-            const auto next_offset = offset + count;
-            if (available_lanes > gpu_jobs && quiet == 0 && next_offset < output_count && !current_phase->diffusion.empty()) {
-                if (!ahead_buffer) {
-                    ahead_buffer = std::make_unique<SimulationPhaseSlab>(current_phase->diffusion.size());
-                    next_phase = ahead_buffer.get();
-                }
-                Clock::time_point ahead_start, ahead_finish;
-                const auto ahead_count = std::min(buffer_samples, output_count - next_offset);
-                // There is exactly one phase producer, so the random stream
-                // and each accumulation advance in the original order. The
-                // other lanes read only the current slab until they finish.
-                detail::SimulationPreparation::run(receiver, gpu_jobs + 1, stop, [&](std::size_t index) {
-                    if (index) run_gpu(index - 1);
-                    else {
-                        ahead_start = Clock::now();
-                        prepare_slab(*next_phase, next_offset, ahead_count);
-                        ahead_finish = Clock::now();
-                    }
-                });
-                if (stop.stop_requested()) break;
-                const auto dispatched = std::span(jobs).first(gpu_jobs);
-                const auto gpu_start = std::ranges::min_element(dispatched, {}, &SimulationVulkanJob::start)->start;
-                const auto gpu_finish = std::ranges::max_element(dispatched, {}, &SimulationVulkanJob::finish)->finish;
-                const auto overlap = std::max(Clock::duration::zero(),
-                    std::min(ahead_finish, gpu_finish) - std::max(ahead_start, gpu_start));
-                total_ahead_seconds = std::chrono::duration<double>(ahead_finish - ahead_start).count();
-                const auto overlap_seconds = std::chrono::duration<double>(overlap).count();
-                exclusive_phase_seconds = total_ahead_seconds - overlap_seconds;
-                work.phase_seconds += exclusive_phase_seconds;
-                work.phase_overlap_seconds += overlap_seconds;
-                phase_ready = true;
-            } else if (gpu_jobs == 1) run_gpu(0);
-            else detail::SimulationPreparation::run(receiver, gpu_jobs, stop, run_gpu);
-            const auto ahead_bytes = ahead_buffer ? ahead_buffer->diffusion.capacity() * sizeof(double) +
-                sizeof(ahead_buffer->blocks) : 0;
-            work.peak_buffer_bytes = std::max(work.peak_buffer_bytes, std::accumulate(vulkan_lanes.begin(), vulkan_lanes.end(),
-                base_buffer_bytes + ahead_bytes, [](std::size_t sum, const auto& lane) { return sum + lane.staging_bytes(); }));
+            run_renderers(gpu_jobs, can_prepare_ahead, run_gpu);
             if (stop.stop_requested()) break;
 
             bool complete = true;
@@ -1207,7 +1230,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                     work.render_status = job.error.empty() ? "Vulkan render failed; using CPU" :
                         "CPU render fallback: " + job.error;
                     lane.device.reset();
-                    render_cpu(job.first_block, job.block_end);
+                    render_cpu(job.first_block, job.block_end, false);
                     continue;
                 }
                 const auto samples = std::min(count, job.block_end * input_chunk) - job.first_block * input_chunk;
@@ -1216,9 +1239,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                 record_render(lane.work.render, samples, seconds);
                 record_render(work.render_vulkan, samples, seconds);
             }
-            // The next slab needs its phase regardless of renderer. Compare
-            // the extra wall time this route adds beyond that required work.
-            if (complete) cost.record(mask, count, std::max(1.e-9, elapsed(render_started) - total_ahead_seconds));
+            // Compare wall time with the same next-phase work on both routes.
+            if (complete) cost.record(mask, count, elapsed(render_started));
             for (const auto& lane : vulkan_lanes) {
                 if (!lane.work.render.assignments) continue;
                 auto at = std::ranges::find(work.render_adapters, lane.work.uuid, &SimulationAdapterWork::uuid);
@@ -1226,6 +1248,10 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                 else work.render_adapters.push_back(lane.work);
             }
         }
+        const auto ahead_bytes = ahead_buffer ? ahead_buffer->diffusion.capacity() * sizeof(double) +
+            sizeof(ahead_buffer->blocks) : 0;
+        work.peak_buffer_bytes = std::max(work.peak_buffer_bytes, std::accumulate(vulkan_lanes.begin(), vulkan_lanes.end(),
+            base_buffer_bytes + ahead_bytes, [](std::size_t sum, const auto& lane) { return sum + lane.staging_bytes(); }));
         work.render_seconds += elapsed(render_started) - exclusive_phase_seconds;
         for (std::size_t first = 0; first < count && !stop.stop_requested();) {
             const auto absolute = offset + first;

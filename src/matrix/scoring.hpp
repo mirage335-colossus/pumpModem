@@ -28,11 +28,14 @@ struct Hypothesis {
     std::uint32_t first_tone;  // Consecutive tone_count maps, 1024 words each.
     std::int32_t shift;
     std::uint32_t row_stride = 1; // First row plus slot times this stride.
+    std::uint32_t first_bin_offset = 0;
 };
 
 // The receiver replaces this token before mutating its prepared position or
 // phase spans. Other callers leave it empty and use exact content comparison.
 struct MapBankStamp {};
+// One immutable rolling-power table and its bin offsets for an onset.
+struct RollingPowerStamp {};
 
 struct ScoreBatch {
     std::span<const float> rows;
@@ -43,7 +46,22 @@ struct ScoreBatch {
     // span means every tone has phase zero.
     std::span<const std::uint32_t> phases{};
     std::shared_ptr<const MapBankStamp> map_bank;
+    // Optional circular shifts of the shared power row at each tone. The
+    // hypothesis chooses a contiguous tone_count span from this table.
+    std::span<const std::uint32_t> bin_offsets{};
+    std::shared_ptr<const RollingPowerStamp> rolling_power{};
 };
+
+inline bool valid_bin_offsets(const ScoreBatch& batch, const Hypothesis& hypothesis) noexcept {
+    return batch.bin_offsets.empty() ||
+        (hypothesis.first_bin_offset <= batch.bin_offsets.size() &&
+         batch.tone_count <= batch.bin_offsets.size() - hypothesis.first_bin_offset);
+}
+
+inline unsigned bin_offset(const ScoreBatch& batch, const Hypothesis& hypothesis, std::size_t tone) noexcept {
+    return batch.bin_offsets.empty() ? 0 :
+        batch.bin_offsets[std::size_t(hypothesis.first_bin_offset) + tone] & (projection_bins - 1);
+}
 
 struct Maximum {
     float score = 0;

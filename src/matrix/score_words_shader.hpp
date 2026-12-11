@@ -5,7 +5,11 @@
 namespace datapump::matrix::detail {
 inline constexpr std::string_view score_words_shader = R"glsl(#version 450
 layout(local_size_x = 128) in;
+#ifdef MATRIX_SHIFTED_ROWS
+layout(std430, binding = 0) readonly buffer PowerRows { uint row_bits[]; };
+#else
 layout(std430, binding = 0) readonly buffer PowerRows { float power[]; };
+#endif
 layout(std430, binding = 1) readonly buffer TonePositions { uint positions[]; };
 struct Hypothesis {
     uint row_offset;
@@ -48,7 +52,14 @@ void main() {
         for (uint tone = 0; tone < batch.tone_count; ++tone) {
             uint position = map_entry(hypothesis.map_offset + tone * 1024 + word) & 511u;
             uint bin = uint(2 * (int(position) - 176) + hypothesis.shift) & 1023;
+#ifdef MATRIX_SHIFTED_ROWS
+            // The descriptor's fourth field points to this path's offsets
+            // after the contiguous shared power rows in the same buffer.
+            bin = (bin + row_bits[hypothesis.row_stride + tone]) & 1023u;
+            sum = sum + uintBitsToFloat(row_bits[hypothesis.row_offset + tone * 1024 + bin]);
+#else
             sum = sum + power[hypothesis.row_offset + tone * hypothesis.row_stride * 1024 + bin];
+#endif
         }
         word_scores[word] = sum;
         lane_max = max(lane_max, sum);

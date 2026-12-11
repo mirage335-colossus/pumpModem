@@ -105,6 +105,12 @@ const vk::Spirv& energy_shader_binary() {
     return binary;
 }
 
+const vk::Spirv& shifted_energy_shader_binary() {
+    static const auto binary = compile_vulkan_shader("#version 450\n#define MATRIX_SHIFTED_ROWS 1\n" +
+        std::string(score_words_shader.substr(score_words_shader.find('\n') + 1)));
+    return binary;
+}
+
 const vk::Spirv& coherent_shader_binary(bool hopping) {
     if (hopping) {
         static const auto binary = compile_vulkan_shader("#version 450\n#define MATRIX_HOPPING 1\n" +
@@ -216,6 +222,7 @@ struct VulkanScorer final : DeviceScorer {
     const std::optional<execution::PciAddress> physical_address;
     vk::Context context;
     vk::Pipeline pipeline;
+    std::optional<vk::Pipeline> shifted_pipeline;
     vk::Pipeline coherent_pipeline;
     std::optional<vk::Pipeline> coherent_hop_pipeline;
     std::array<std::unique_ptr<vk::Buffer>, 4> buffers;
@@ -224,6 +231,7 @@ struct VulkanScorer final : DeviceScorer {
     // This shadow is capped independently of the device workspace.
     std::vector<std::uint32_t> resident_full_map_shadow;
     std::weak_ptr<const MapBankStamp> resident_bank;
+    std::weak_ptr<const RollingPowerStamp> resident_power;
     std::span<const std::uint32_t> resident_positions, resident_phases;
     bool resident_coherent_map = false;
     // All claimed ranges and schedule banks of one score call view the same
@@ -270,14 +278,32 @@ struct VulkanScorer final : DeviceScorer {
         for (std::size_t i = keep_rows ? 1 : 0; i < buffers.size(); ++i) buffers[i].reset();
         inputs.rows_resident = keep_rows;
         invalidate_map();
+        resident_power.reset();
     }
 
     template<class Row>
     void upload_rows(std::span<const Row> rows, SessionInputs& inputs, DeviceScore& receipt) {
         if (inputs.rows_resident) return;
+        resident_power.reset();
         if (!rows.empty()) std::memcpy(buffers[0]->mapped, rows.data(), rows.size_bytes());
         receipt.row_bytes += rows.size_bytes();
         inputs.rows_resident = true;
+    }
+
+    void upload_energy_rows(const ScoreBatch& batch, SessionInputs& inputs, DeviceScore& receipt) {
+        if (batch.bin_offsets.empty()) {
+            upload_rows(batch.rows, inputs, receipt);
+            return;
+        }
+        if (inputs.rows_resident || (batch.rolling_power && resident_power.lock() == batch.rolling_power)) {
+            inputs.rows_resident = true;
+            return;
+        }
+        upload_rows(batch.rows, inputs, receipt);
+        auto* offset_storage = static_cast<std::byte*>(buffers[0]->mapped) + batch.rows.size_bytes();
+        std::memcpy(offset_storage, batch.bin_offsets.data(), batch.bin_offsets.size_bytes());
+        receipt.row_bytes += batch.bin_offsets.size_bytes();
+        resident_power = batch.rolling_power;
     }
 
     template<class Batch>
@@ -318,7 +344,7 @@ struct VulkanScorer final : DeviceScorer {
                                            .workspace_bytes = workspace_limit,
                                            .coarse_precision = triad::VulkanCoarsePrecision::fp32}, !physical_index)),
           physical_address(physical_pci_address(shared->physical)),
-          context(shared, vk::DescriptorPoolShape{3, 12}),
+          context(shared, vk::DescriptorPoolShape{4, 16}),
           pipeline(context, energy_shader_binary(), 4, sizeof(PushConstants)),
           coherent_pipeline(context, coherent_shader_binary(false), 4, sizeof(CoherentPushConstants)) {}
 
@@ -536,7 +562,8 @@ struct VulkanScorer final : DeviceScorer {
                 inputs.validated = true;
             };
 
-            const auto full_row_bytes = batch.rows.size_bytes();
+            const bool shifted_rows = !batch.bin_offsets.empty();
+            const auto full_row_bytes = vk::add(batch.rows.size_bytes(), batch.bin_offsets.size_bytes());
             const auto full_map_bytes = packed_map_bytes(batch.positions.size());
             const auto shared_bytes = vk::add(full_row_bytes, full_map_bytes);
             const bool share_full_inputs = vk::add(shared_bytes, sizeof(HypothesisDescriptor) +
@@ -556,6 +583,11 @@ struct VulkanScorer final : DeviceScorer {
                         return score_energy(bank, results, work, failure, inputs);
                     }))
                 return true;
+            if (shifted_rows && !share_full_inputs)
+                throw triad::ReceiverWorkspaceError("Matrix shared rolling-power table exceeds the Vulkan workspace bound");
+            if (shifted_rows && !shifted_pipeline)
+                shifted_pipeline.emplace(context, shifted_energy_shader_binary(), 4, sizeof(PushConstants));
+            auto& score_pipeline = shifted_rows ? *shifted_pipeline : pipeline;
 
             const auto initial_device_seconds = context.local.vulkan_device_command_seconds;
             double submission_wall_seconds = 0;
@@ -631,7 +663,7 @@ struct VulkanScorer final : DeviceScorer {
                 if (const auto tile = next_tile(); tile.count) {
                     if (host_results.empty()) {
                         validate_inputs();
-                        ensure_buffers(required_sizes(rows_bytes, maps_bytes, tile_capacity), pipeline, inputs);
+                        ensure_buffers(required_sizes(rows_bytes, maps_bytes, tile_capacity), score_pipeline, inputs);
                         host_results.resize(tile_capacity);
                     }
                     const auto first = tile.first, count = tile.count;
@@ -641,12 +673,13 @@ struct VulkanScorer final : DeviceScorer {
 
                     const auto upload_started = vk::Clock::now();
                     if (share_full_inputs && !uploaded) {
-                        upload_rows(batch.rows, inputs, receipt);
+                        upload_energy_rows(batch, inputs, receipt);
                         receipt.map_bytes += upload_full_map(batch, device_maps);
                         uploaded = true;
                     }
                     if (!share_full_inputs) {
                         inputs.rows_resident = false;
+                        resident_power.reset();
                         invalidate_map();
                     }
                     for (std::size_t index = 0; index < count; ++index) {
@@ -656,11 +689,14 @@ struct VulkanScorer final : DeviceScorer {
                         const auto row_end = vk::add(row_offset,
                             vk::mul(vk::add(vk::mul(batch.tone_count - 1, hypothesis.row_stride), 1), projection_bins));
                         const auto map_end = vk::add(map_offset, vk::mul(batch.tone_count, words_per_hypothesis));
-                        if (row_end > batch.rows.size() || map_end > batch.positions.size())
+                        if (!hypothesis.row_stride || row_end > batch.rows.size() || map_end > batch.positions.size() ||
+                            !valid_bin_offsets(batch, hypothesis) || (shifted_rows && hypothesis.row_stride != 1))
                             throw Error("Matrix Vulkan hypothesis exceeds the supplied row or position table");
                         if (share_full_inputs) {
                             descriptors[index] = {vk::narrow(row_offset), vk::narrow(map_offset),
-                                                  hypothesis.shift, hypothesis.row_stride};
+                                hypothesis.shift, shifted_rows
+                                    ? vk::narrow(batch.rows.size() + hypothesis.first_bin_offset)
+                                    : hypothesis.row_stride};
                         } else {
                             auto* packed_maps = device_maps + index * batch.tone_count *
                                 (words_per_hypothesis / 2);
@@ -695,7 +731,7 @@ struct VulkanScorer final : DeviceScorer {
                     device_before = context.local.vulkan_device_command_seconds;
                     overlapped = false;
                     context.submit({}, [&](auto& delta) {
-                        context.dispatch_rows(pipeline, push, 1, count, delta);
+                        context.dispatch_rows(score_pipeline, push, 1, count, delta);
                     });
                     flying = tile;
                 }
@@ -724,7 +760,8 @@ struct VulkanScorer final : DeviceScorer {
                             float exact = 0;
                             for (unsigned tone = 0; tone < batch.tone_count; ++tone) {
                                 const auto position = batch.positions[map_offset + tone * words_per_hypothesis + word];
-                                const auto bin = (2 * (static_cast<int>(position) - 176) + hypothesis.shift) & 1023;
+                                const auto bin = (unsigned(2 * (int(position) - 176) + hypothesis.shift) +
+                                    bin_offset(batch, hypothesis, tone)) & (projection_bins - 1);
                                 const auto row = batch.rows.data() + row_offset +
                                     vk::mul(vk::mul(tone, hypothesis.row_stride), projection_bins);
                                 exact += row[bin];
@@ -908,7 +945,10 @@ struct VulkanScorer final : DeviceScorer {
             try {
                 for (std::size_t i = 0; i < buffers.size(); ++i) {
                     if (!buffers[i] || buffers[i]->bytes < required[i]) {
-                        if (i == 0) inputs.rows_resident = false;
+                        if (i == 0) {
+                            inputs.rows_resident = false;
+                            resident_power.reset();
+                        }
                         if (i == 1) invalidate_map();
                         buffers[i] = std::make_unique<vk::Buffer>(context, required[i], i == 3);
                     }
@@ -937,6 +977,7 @@ struct VulkanScorer final : DeviceScorer {
                 }
                 if (!shared_inputs) {
                     inputs.rows_resident = false;
+                    resident_power.reset();
                     invalidate_map();
                 }
                 for (std::size_t i = 0; i < count; ++i) {

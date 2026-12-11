@@ -509,11 +509,17 @@ average process CPU use, projection cells and scored hypotheses by processor,
 and the CPU and GPU shares of simulation rendering in samples. The totals
 cover the full run, including earlier groups.
 
-At a ready onset the CPU prepares the common section spectra once. Each
-Vulkan adapter claims a bounded batch of up to eight carrier paths and
-stages their corrected fixed-bin and spread power rows. For 128 tone visits
-that is at most 8 MiB of power rows per adapter per batch. The keyed maps
-can remain resident across batches. The existing scoring ledger compares
+At a ready onset the CPU prepares the common section spectra once. With one
+section per tone, each path's corrected power is a circular shift of the same
+row. The spread filter commutes with this shift. A Vulkan adapter uploads
+the common fixed-bin and spread rows and the per-tone path offsets once per
+onset. It reuses them for claims of up to 64 paths. For the 460-path,
+128-visit geometry, that is about 1.22 MiB of power rows and offsets per
+participating adapter per onset, excluding maps, descriptors and results.
+The dense route remains available for more than one section per tone or a
+rejected device workspace. It stages up to eight paths per claim, at most
+8 MiB of power rows per adapter for 128 tone visits. The keyed maps can
+remain resident across batches. The scoring ledger compares
 completion costs, audits device output against host scores and repairs
 withdrawn work on the CPU in Automatic. Near-admission scores use the
 host arithmetic. GPU-only requires Vulkan energy scoring and keeps the
@@ -919,6 +925,56 @@ scores to both GPUs. It checked 12 results on the CPU and withdrew none.
 CPU only projected 6,346 rows. Each run used fresh noise, and the arrival
 fit changed projection work. The short simulator rendered on the CPU in
 both runs. This fixture exercised coarse scoring. It had no CUDA fine search.
+
+#### Simulator scaling on the 180 dB Console case
+
+The updated simulator prepares the next multi-block phase slab while the
+current slab renders on the CPU or GPU. One producer still generates seeded
+oscillator phase in capture order. Automatic compares whole slab service,
+including any phase preparation the renderer could not overlap. CPU fading
+evaluates the original Catmull–Rom covariance normalization as a precomputed
+polynomial. The sample clock, delay support and fresh cryptographic background
+noise are unchanged.
+
+On the Ryzen 5 PRO 5650U with 12 logical threads and no compatible GPU exposed
+to the worker, the Console's 180 dB `t` run went from 35.37 s to 27.87 s in
+CPU only and from 36.12 s to 28.35 s in Automatic. The CPU-only phase time
+outside rendering went from 8.50 s to 1.34 s. Staging one next phase slab
+raised peak simulation buffering from 16.00 MiB to 24.02 MiB. Both modes
+received `t` and closed on physical quiet, with 839,383,125 samples, 208,320
+carrier trajectory hypotheses and no input gaps in each run.
+
+On one EPYC 9554 RunPod host with a 54.4-core quota, 108 software workers and
+two full RTX PRO 6000 Blackwell Server Edition GPUs (driver 595.112.07),
+two fresh-noise runs per mode compared the `72e0a3a1` worker with these
+changes. Times run from pressing **Run simulation** to the computed result.
+
+| Compute | Baseline (s) | Updated (s) |
+| --- | ---: | ---: |
+| CPU only | 24.45–25.60 | 22.19–22.36 |
+| Default (fastest) | 18.33–18.63 | 17.23–18.66 |
+| GPU only | 23.68–25.16 | 20.38–24.40 |
+
+GPU-only carrier scoring fell from 6.05–6.16 s to 2.30–2.36 s, with all
+208,320 carrier hypotheses on Vulkan in both revisions. Its complete receiver
+averaged 10.36 s before and 7.36 s after. GPU render times varied from
+8.23–8.98 s before to 8.60–12.31 s after, so the full GPU-only ranges overlap.
+Default stayed fastest on this host, with overlapping baseline and updated
+ranges. Default scored 912 of 208,320 carrier hypotheses on Vulkan in each
+run. The full CPU carrier search took 0.21–0.26 s, so this stage still favored
+the CPU on that allocation. All 12 runs processed 839,383,125 samples,
+evaluated 209,580 total assigned energy hypotheses and received `t` with
+physical quiet and no gaps.
+The timing differences measure this profile on the tested hardware.
+
+The same pod also ran one pair per mode pinned to three distinct physical
+cores on one NUMA node (six software workers). CPU only went from 64.56 s
+to 52.90 s, Default from 17.50 s to 18.11 s, and GPU only from 21.77 s to
+17.28 s. GPU-only carrier scoring changed from 6.82 s to 2.25 s. Both
+Default runs rendered 837,285,973 of 839,383,125 samples on the GPUs.
+All six runs preserved the same search coverage, `t` payload and physical
+quiet completion. This allocation check is one fresh-noise run per revision
+and mode.
 
 ### Choose a waveform from the declared spread
 
