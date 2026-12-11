@@ -1343,7 +1343,7 @@ baseband crystal and an IC-7100 RF oscillator. **HF GPSDO - All Spreads**
 uses GPSDO XO with a shared baseband and RF reference. Each case uses the
 highest planner-accepted loss in 0.1 dB steps, with a 190 dB cap for HF GPSDO.
 Accepted loss can differ on platforms with a smaller supported sample range.
-**All Test Suites** runs HF followed by HF GPSDO and keeps both result sets.
+**All Test Suites** queues both suites and groups the results by suite.
 
 Both suites use 1 mW TX power, −174 dBm/Hz noise density, a 3 dB planning
 reserve, a 30 MHz RF shift, and Auto waveform selection. The reserve determines
@@ -1354,8 +1354,28 @@ A pass requires the correct DATA at the scheduled address and completion
 after one scored quiet slot, with no extra DATA or input gaps. Results include
 selected loss, DATA airtime, and observed receiver work. The run uses the
 selected Compute mode, pauses live capture during the run, and keeps Console
-settings and received history. **Cancel** stops the remaining tests and keeps
-the results so far. Each row is one simulated trial.
+settings and received history. Native builds start up to three cases together
+and admit more while sampled CPU or GPU utilization leaves room and host and
+device memory permit. Cases share the available receiver worker budget.
+The browser-only build runs one case at a time on its cooperative thread.
+**Cancel** stops active and queued tests and keeps the results so far.
+
+The CPU and GPU indicators count render and receive assignments completed in
+the last ten seconds. The CPU trace shows Data Pump process utilization and the
+GPU trace averages utilization across reporting devices. A device can be idle
+when a case has no eligible GPU work. The graph shows unavailable utilization
+as **N/A**. Each result row is one simulated trial.
+
+A bounded CPU-only check on a Ryzen 5 PRO 5650U used four shortened
+rolling-tone cases (None, Acoustic Worst, HF Typical, HF Common), 3,200 cells
+per logical tone, and 70 dB block E/N₀. All four recovered DATA and scored
+quiet in both execution modes. On 12 logical CPUs, elapsed time fell from
+18.13 s serial to 16.40 s with overlap, and average process utilization rose
+from 81.3% to 84.7%. Peak resident memory rose from 114 to 252 MiB. With
+affinity restricted to three logical CPUs, the two-case start took 35.95 s
+versus 36.94 s serial, with average utilization of 97.8% versus 93.2% and
+peak RSS of 148 versus 92 MiB. These comparisons match case geometry and use
+fresh noise. Physical GPU throughput and saturation remain unmeasured.
 
 **Clear received** discards received messages, plots, replay and queued DSP
 work. Active live capture reopens with a fresh receiver and acquires new DATA

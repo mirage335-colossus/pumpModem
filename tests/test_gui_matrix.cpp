@@ -6,6 +6,7 @@
 #include "../src/gui/matrix/test_suite.hpp"
 #include "../src/gui/matrix/tone_scope.hpp"
 #include "../src/gui/matrix/waterfall.hpp"
+#include "datapump/execution_resources.hpp"
 #include "datapump/matrix/link_plan.hpp"
 #include "datapump/tuning.hpp"
 #include "fixture_keyfile.hpp"
@@ -2501,10 +2502,18 @@ void matrix_test_suite_checks_data_and_scored_quiet() {
     check(plan.fits,"Conventional HF test suite success fixture did not fit the link");
     plan.search.workers=1;
     const matrix_ui::SuiteCase test{inputs.spread,"None",inputs.path_loss_db,std::move(plan),suite};
+    std::uint64_t cpu_assignments=0, gpu_assignments=0;
+    unsigned last_progress=0;
     const auto result=matrix_ui::simulate_suite_case(test,matrix::Compute::cpu,0x65a733f24b180027ull,
-        matrix::UtcTime{1'800'000'000s},[](unsigned) {},{});
+        matrix::UtcTime{1'800'000'000s},[&](unsigned progress,const matrix::Processing& processing) {
+            cpu_assignments=processing.cpu_assignments();
+            gpu_assignments=processing.total_gpu_assignments();
+            last_progress=progress;
+        },{});
     check(result.passed&&result.detail.starts_with("Passed · DATA 1/1 · scored quiet"),
           result.detail.c_str());
+    check(last_progress==100&&cpu_assignments>0&&gpu_assignments==0,
+          "Completed CPU suite simulation did not publish its actual work totals");
 }
 
 void matrix_test_suite_runs_the_accepted_spread_plans() {
@@ -2514,10 +2523,14 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     using namespace std::chrono_literals;
     constexpr auto page=ui::Page::matrix_test_suite;
     const auto check_last_tab=[&](const Application& app, bool expect_transmission) {
-        const auto tabs=app.tab_layout(1100,760);
+        const auto sizing=app.window_sizing();
+        const auto tabs=app.tab_layout(sizing.min_width,sizing.min_height);
         const auto last=std::find_if(tabs.rbegin(),tabs.rend(),[](const auto& tab){return tab.visible;});
-        check(last!=tabs.rend()&&last->page==page&&last->frame.x+last->frame.w<=1100,
+        check(last!=tabs.rend()&&last->page==page&&last->frame.x+last->frame.w<=sizing.min_width,
               "Test Suites is not the last visible Matrix tab");
+        check(std::ranges::all_of(tabs,[&](const auto& tab) {
+                  return !tab.visible||tab.page==page||tab.frame.x+tab.frame.w<=last->frame.x;
+              }),"Test Suites is not at the right end of the Matrix tab row");
         check(std::ranges::any_of(tabs,[](const auto& tab) {
                   return tab.page==ui::Page::matrix_transmission&&tab.visible;
               })==expect_transmission,"Matrix test fixture did not cover the intended transmission-tab layout");
@@ -2551,6 +2564,9 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     const auto& cancel=matrix_page_action(C::matrix_cancel_suite,page);
     const auto& status=matrix_page_control(F::matrix_suite_status,page);
     const auto& results=matrix_page_control(F::matrix_suite_results,page);
+    const auto& cpu_activity=matrix_page_bitmap(ui::Bitmap::matrix_suite_cpu_activity,page);
+    const auto& gpu_activity=matrix_page_bitmap(ui::Bitmap::matrix_suite_gpu_activity,page);
+    const auto& console_cpu_activity=matrix_bitmap(ui::Bitmap::matrix_cpu_activity);
     const auto runs_enabled=[&](bool enabled) {
         return app.control(run_hf).enabled==enabled&&app.control(run_gpsdo).enabled==enabled&&
                app.control(run_all).enabled==enabled;
@@ -2561,6 +2577,39 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
           "Matrix Test Suites did not show idle run actions and scrollable results");
     check(app.control(run_hf).label=="HF - All Spreads"&&app.control(run_gpsdo).label=="HF GPSDO - All Spreads"&&
           app.control(run_all).label=="All Test Suites","Matrix suite action labels did not identify the three runs");
+    const auto sizing=app.window_sizing();
+    const auto controls=ui::console_screen();
+    const auto cpu_layout=app.control_layout(cpu_activity,sizing.min_width,sizing.min_height,controls);
+    const auto gpu_layout=app.control_layout(gpu_activity,sizing.min_width,sizing.min_height,controls);
+    check(cpu_layout.widget.y==gpu_layout.widget.y&&cpu_layout.widget.h==gpu_layout.widget.h&&
+          cpu_layout.widget.x+cpu_layout.widget.w<=gpu_layout.widget.x&&
+          gpu_layout.widget.x+gpu_layout.widget.w<=sizing.min_width,
+          "Test Suites compact activity graphs are misaligned or overlap");
+    for(const auto [graph,layout]:{std::pair{&cpu_activity,cpu_layout},std::pair{&gpu_activity,gpu_layout}}) {
+        check(app.control(*graph).visible&&layout.widget.h>0&&layout.widget.h<=32&&layout.widget.w>0&&
+              !layout.has_label,"Test Suites is missing a compact activity graph");
+        const auto width=static_cast<unsigned>(layout.widget.w);
+        const auto height=static_cast<unsigned>(layout.widget.h);
+        BitmapImage pixels(width,height);
+        app.bitmap(*graph,width).source.paint(full_bitmap_request(width,height,false,true),
+            [&](unsigned x,unsigned y,PixelBlock block){pixels.blit(x,y,block);});
+        check(std::ranges::any_of(pixels.pixels(),[](unsigned char pixel){return pixel>32;}),
+              "Test Suites activity graph did not paint its indicator");
+    }
+    const auto cpu_label=[&](const ui::Control& graph) {
+        // Compare the CPU label through its first digit, above the trace and
+        // before the indication that utilization telemetry is unavailable.
+        auto request=full_bitmap_request(120,28,false,true);
+        request.damage.width=31;
+        request.damage.height=8;
+        BitmapImage pixels(request.damage.width,request.damage.height);
+        app.bitmap(graph,request.width).source.paint(request,
+            [&](unsigned x,unsigned y,PixelBlock block){pixels.blit(x,y,block);});
+        return pixels.pixels();
+    };
+    const auto initial_cpu_label=cpu_label(console_cpu_activity);
+    check(cpu_label(cpu_activity)==initial_cpu_label,
+          "Fresh Test Suites and idle Console did not begin with equal CPU counts");
 
     const auto cases=matrix_ui::plan_spread_test_suite(Suite::all);
     const auto& spreads=app.field(F::matrix_link_spread).options;
@@ -2601,6 +2650,9 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     }
     check(found_at_cap&&found_below_cap,"Matrix GPSDO suite fixture did not cover both loss-selection branches");
 
+    const auto host=execution::host_resources();
+    constexpr std::uint64_t overlap_memory=4ULL*1024*1024*1024;
+    const bool require_overlap=host.hardware_threads>=3&&host.available_memory_bytes.value_or(0)>=overlap_memory;
     const auto poll_until=[&](auto done) {
         const auto deadline=std::chrono::steady_clock::now()+15s;
         while(!done()&&std::chrono::steady_clock::now()<deadline) {
@@ -2615,8 +2667,12 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
               "Matrix Test Suites did not interlock Console operations and allow cancellation");
         check(poll_until([&] {
             const auto& log=app.field(F::matrix_suite_results).text;
-            return log.find(expected.back().label)!=std::string::npos&&log.find("Running")!=std::string::npos;
-        }),"Matrix Test Suites did not resolve the plans and start a native simulation");
+            constexpr std::string_view running=" · Running";
+            const auto first=log.find(running);
+            return log.find(expected.back().label)!=std::string::npos&&first!=std::string::npos&&
+                (!require_overlap||log.find(running,first+running.size())!=std::string::npos);
+        }),require_overlap?"Matrix Test Suites did not overlap native simulations with spare resources":
+            "Matrix Test Suites did not resolve the plans and start a native simulation");
         const auto log="\n"+app.field(F::matrix_suite_results).text;
         const auto heading=[](Suite suite) {return "\n"+std::string(matrix_ui::spread_test_suite_name(suite))+"\n";};
         check((log.find(heading(Suite::hf))!=std::string::npos)==(expected.front().suite==Suite::hf)&&
@@ -2637,6 +2693,11 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             const auto loss=std::to_string(tenths/10)+"."+std::to_string(tenths%10)+" dB loss";
             check(log.substr(label,search_from-label).find(loss)!=std::string::npos,
                   "Matrix Test Suites displayed a different loss from the accepted plan");
+        }
+        if(run.command==C::matrix_run_hf_suite&&require_overlap) {
+            check(poll_until([&] {return cpu_label(cpu_activity)!=initial_cpu_label;})&&
+                  cpu_label(console_cpu_activity)==initial_cpu_label,
+                  "Active suite work did not update its CPU graph independently of Console");
         }
         app.activate(cancel);
         check(poll_until([&] { return runs_enabled(true)&&!app.control(cancel).enabled; }),

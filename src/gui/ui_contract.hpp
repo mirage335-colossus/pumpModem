@@ -82,7 +82,7 @@ enum class Bitmap {
     pattern_evidence, payload_alphabet, reference_alphabet, fast_waveform, fast_waterfall, fast_constellation, fast_qr,
     legacy_waterfall, matrix_scope, matrix_search_observation, matrix_waterfall, matrix_tx_preview, waterfall_detail, waterfall_helper_detail,
     cpu_utilization, ram_usage, gpu_utilization, vram_usage, matrix_detector_phase,
-    matrix_cpu_activity, matrix_gpu_activity
+    matrix_cpu_activity, matrix_gpu_activity, matrix_suite_cpu_activity, matrix_suite_gpu_activity
 };
 enum class ScreenScope { regular, fast, matrix, legacy, shared };
 enum class Kind { label, action, toggle, choice, text, list, bitmap, scrollbar };

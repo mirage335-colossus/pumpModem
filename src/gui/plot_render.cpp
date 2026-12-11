@@ -58,7 +58,7 @@ struct ResourceActivity {
     std::shared_ptr<const ResourceHistory> history;
     std::optional<GpuIdentity> active_gpu;
     std::uint64_t recent_work;
-    bool rolling_cells;
+    bool rolling_cells, mean_gpu;
 };
 using Rgb = theme::Rgb;
 Rgb gray(unsigned char value) { return {value, value, value}; }
@@ -215,6 +215,21 @@ const GpuUsage* activity_gpu_usage(const ResourceActivity& chart, const Resource
     return nullptr;
 }
 
+std::optional<double> activity_gpu_percent(const ResourceActivity& chart, const ResourceSample& sample) {
+    if(!chart.mean_gpu) {
+        if(const auto* gpu=activity_gpu_usage(chart,sample);gpu&&gpu->busy_percent)return *gpu->busy_percent;
+        return {};
+    }
+    double total=0.;
+    unsigned reporting=0;
+    for(const auto& gpu:sample.gpus)if(gpu.busy_percent) {
+        total+=*gpu.busy_percent;
+        ++reporting;
+    }
+    if(reporting)return total/reporting;
+    return {};
+}
+
 // Compact 5x7 glyphs keep the activity identity and count inside the plot
 // itself, including on monochrome displays with the caption row hidden.
 std::array<unsigned char,7> activity_glyph(char ch) {
@@ -329,8 +344,9 @@ PlotSnapshot PlotSnapshot::resource_history(ResourceMetric metric, std::shared_p
     return PlotSnapshot(std::make_shared<Data>(ResourceChart{metric,std::move(history),active_gpu,receiver_workers}));
 }
 PlotSnapshot PlotSnapshot::resource_activity(ResourceMetric metric,std::shared_ptr<const ResourceHistory> history,
-        std::optional<GpuIdentity> active_gpu,std::uint64_t recent_work,bool rolling_cells) {
-    return PlotSnapshot(std::make_shared<Data>(ResourceActivity{metric,std::move(history),active_gpu,recent_work,rolling_cells}));
+        std::optional<GpuIdentity> active_gpu,std::uint64_t recent_work,bool rolling_cells,bool mean_gpu) {
+    return PlotSnapshot(std::make_shared<Data>(ResourceActivity{
+        metric,std::move(history),active_gpu,recent_work,rolling_cells,mean_gpu}));
 }
 
 void PlotSnapshot::paint(const BitmapRequest& request, const BitmapSink& sink, bool color_enabled) const {
@@ -717,9 +733,7 @@ void PlotSnapshot::paint(const BitmapRequest& request, const BitmapSink& sink, b
                     const auto& sample=samples[i];
                     const auto age=std::chrono::duration<double>(newest-sample.observed_at).count();
                     if(age<0 || age>10.) {previous.reset();continue;}
-                    std::optional<double> value;
-                    if(cpu)value=sample.cpu_busy_percent;
-                    else if(const auto* gpu=activity_gpu_usage(data,sample))value=gpu->busy_percent;
+                    const auto value=cpu?sample.cpu_busy_percent:activity_gpu_percent(data,sample);
                     if(!value || !std::isfinite(*value)) {previous.reset();continue;}
                     have_reading=true;
                     const auto x=static_cast<int>(std::lround((10.-age)*std::max(0,width-1)/10.));

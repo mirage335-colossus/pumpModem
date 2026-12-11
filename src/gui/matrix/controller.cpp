@@ -5,7 +5,7 @@
 #include "activity_window.hpp"
 #include "message_history.hpp"
 #include "screen.hpp"
-#include "test_suite.hpp"
+#include "test_suite_batch.hpp"
 #include "waterfall.hpp"
 #include "tone_scope.hpp"
 #include "datapump/crypto.hpp"
@@ -29,7 +29,6 @@
 #include <limits>
 #include <mutex>
 #include <numbers>
-#include <random>
 #include <sstream>
 #include <utility>
 
@@ -232,8 +231,8 @@ std::string radio_report_text(const datapump::matrix::RadioPower& power,
 
 struct Controller::Impl {
     using ReplayClock=std::chrono::steady_clock;
-    explicit Impl(std::function<bool()> acquire,bool simulationOnly):
-        acquire_audio(std::move(acquire)),simulation_only(simulationOnly) {
+    explicit Impl(std::function<bool()> acquire,bool simulationOnly,SuiteResources resources):
+        acquire_audio(std::move(acquire)),resource_history(std::move(resources)),simulation_only(simulationOnly) {
         choice(fields[index(Field::matrix_source)],simulationOnly?"simulation":"live",{{"simulation","Simulation"},{"live","Live audio"}});
         if(simulation_only)fields[index(Field::matrix_source)].options[1].enabled=false;
         choice(fields[index(Field::matrix_editor_mode)],"text",{{"text","Text"},{"bits","Raw bits"}});
@@ -357,9 +356,10 @@ struct Controller::Impl {
     }
     std::function<bool()> acquire_audio;
     std::function<std::optional<datapump::Crypto>()> selected_key;
+    SuiteResources resource_history;
     bool simulation_only=false;
     std::array<FieldState,field_count> fields{};
-    ActivityWindow assignment_activity;
+    ActivityWindow assignment_activity, suite_assignment_activity;
     std::optional<datapump::matrix::LinkPlan> draft_link, applied_link;
     std::optional<double> applied_fsk_watts;
     struct ConsoleLink {
@@ -389,6 +389,7 @@ struct Controller::Impl {
     std::optional<SuiteRequest> requested_suite;
     bool suite_running=false, suite_cancelling=false;
     std::optional<std::string> pending_suite_status, pending_suite_results;
+    ActivityWindow::Counts suite_work_total{};
     bool live_listener=false, live_start_pending=false, live_ready=false;
     bool transmit_worker=false;
     bool live_ready_event=false;
@@ -1104,80 +1105,42 @@ struct Controller::Impl {
     }
     void run_suite(SuiteRequest request,std::stop_token stop) {
         const auto cases=plan_spread_test_suite(request.suite);
-        std::vector<std::string> outcomes;
-        outcomes.reserve(cases.size());
-        std::size_t passed=0,failed=0,skipped=0,cancelled=0;
-        for(const auto& test:cases) {
-            if(test.plan.fits)outcomes.emplace_back("Queued");
-            else {
-                ++skipped;
-                outcomes.push_back("Skipped · "+test.plan.limit);
-            }
-        }
-        const auto publish=[&](std::string status,bool results,bool finished=false) {
-            std::optional<std::string> log;
-            if(results) {
-                std::ostringstream out;
-                out.imbue(std::locale::classic());
-                out<<"0101010101 · 1 quiet slot · nominal link SNR · "<<compute_name(request.compute)<<'\n';
-                for(std::size_t i=0;i<cases.size();++i) {
-                    const auto& test=cases[i];
-                    if(i==0||test.suite!=cases[i-1].suite)out<<'\n'<<spread_test_suite_name(test.suite);
-                    out<<'\n'<<test.label<<" · "<<std::fixed<<std::setprecision(1)<<test.path_loss_db<<" dB loss";
-                    if(test.plan.fits) {
-                        out<<" · DATA ";
-                        write_airtime(out,test.plan.word_seconds);
-                    }
-                    out<<" · "<<outcomes[i];
+        run_suite_batch(cases,request.compute,resource_history,[&](std::span<const SuiteRow> rows,bool finished) {
+            std::ostringstream out;
+            out.imbue(std::locale::classic());
+            out<<"0101010101 · 1 quiet slot · nominal link SNR · "<<compute_name(request.compute)<<'\n';
+            ActivityWindow::Counts assignments{};
+            for(std::size_t i=0;i<cases.size();++i) {
+                const auto& test=cases[i];
+                const auto& row=rows[i];
+                if(i==0||test.suite!=cases[i-1].suite)out<<'\n'<<spread_test_suite_name(test.suite);
+                out<<'\n'<<test.label<<" · "<<std::fixed<<std::setprecision(1)<<test.path_loss_db<<" dB loss";
+                if(test.plan.fits) {
+                    out<<" · DATA ";
+                    write_airtime(out,test.plan.word_seconds);
                 }
-                log=out.str();
+                out<<" · ";
+                if(row.phase==SuitePhase::running)out<<"Running · "<<row.percent<<'%';
+                else if(row.phase==SuitePhase::queued)out<<"Queued";
+                else out<<row.detail;
+                for(std::size_t processor=0;processor<assignments.size();++processor)
+                    assignments[processor]+=row.assignments[processor];
             }
+            const auto count=[&](SuitePhase phase) {
+                return std::to_string(std::ranges::count(rows,phase,&SuiteRow::phase));
+            };
+            const auto cancelled=std::ranges::count(rows,SuitePhase::cancelled,&SuiteRow::phase);
+            std::string status=finished?(cancelled?"Cancelled":"Finished"):
+                count(SuitePhase::running)+" running · "+count(SuitePhase::queued)+" queued";
+            status+=" · "+count(SuitePhase::passed)+" passed · "+count(SuitePhase::failed)+" failed · "+
+                count(SuitePhase::skipped)+" skipped";
+            if(cancelled)status+=" · "+std::to_string(cancelled)+" cancelled";
             std::lock_guard lock(mutex);
+            suite_work_total=assignments;
             pending_suite_status=std::move(status);
-            if(log)pending_suite_results=std::move(log);
+            pending_suite_results=std::move(out).str();
             if(finished)running.store(false);
-        };
-        std::random_device entropy;
-        std::mt19937_64 seeds((std::uint64_t(entropy())<<32)^entropy());
-        for(std::size_t i=0;i<cases.size();++i) {
-            const auto& test=cases[i];
-            if(!test.plan.fits)continue;
-            if(stop.stop_requested()) {
-                outcomes[i]="Cancelled";
-                ++cancelled;
-                continue;
-            }
-            const auto prefix="Running "+std::to_string(i+1)+"/"+std::to_string(cases.size())+" · "+
-                std::string(spread_test_suite_name(test.suite))+" · "+std::string(test.label)+" · ";
-            outcomes[i]="Running";
-            publish(prefix+"0%",true);
-            const auto seed=seeds();
-            const auto utc=std::chrono::time_point_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now());
-            try {
-                auto result=simulate_suite_case(test,request.compute,seed,utc,[&](unsigned percent) {
-                    publish(prefix+std::to_string(std::min(percent,99u))+"%",false);
-                },stop);
-                outcomes[i]=std::move(result.detail);
-                if(result.passed)++passed;
-                else if(stop.stop_requested()) {
-                    outcomes[i]="Cancelled";
-                    ++cancelled;
-                }
-                else ++failed;
-            } catch(const std::exception& error) {
-                if(stop.stop_requested()) {
-                    outcomes[i]="Cancelled";
-                    ++cancelled;
-                } else {
-                    outcomes[i]=std::string("Failed · ")+error.what();
-                    ++failed;
-                }
-            }
-            outcomes[i]+=" · seed "+std::to_string(seed);
-        }
-        publish(std::string(cancelled?"Cancelled":"Finished")+" · "+std::to_string(passed)+" passed · "+
-                std::to_string(failed)+" failed · "+std::to_string(skipped)+" skipped"+
-                (cancelled?" · "+std::to_string(cancelled)+" cancelled":""),true,true);
+        },stop);
     }
     void start_suite(SuiteRequest request) {
         suite_running=true;
@@ -1510,14 +1473,16 @@ struct Controller::Impl {
 
 Controller::Controller(std::function<bool()> acquire,
                        std::function<std::optional<datapump::Crypto>()> selected_key,
-                       bool simulation_only)
-    :impl_(std::make_unique<Impl>(std::move(acquire),simulation_only)) {
+                       bool simulation_only,SuiteResources resources)
+    :impl_(std::make_unique<Impl>(std::move(acquire),simulation_only,std::move(resources))) {
     impl_->selected_key=std::move(selected_key);
 }
 Controller::~Controller() { close(); }
 const datapump::matrix::Processing& Controller::processing() const { return impl_->processing; }
 const std::array<std::uint64_t, 2>& Controller::recent_processing_work() const { return impl_->assignment_activity.recent(); }
 std::uint64_t Controller::activity_revision() const { return impl_->assignment_activity.revision(); }
+const std::array<std::uint64_t, 2>& Controller::recent_suite_work() const { return impl_->suite_assignment_activity.recent(); }
+std::uint64_t Controller::suite_activity_revision() const { return impl_->suite_assignment_activity.revision(); }
 void Controller::selected(bool value) {
     if(impl_->selected==value)return;
     impl_->selected=value;
@@ -1622,9 +1587,12 @@ void Controller::poll() {
     std::unique_lock lock(impl_->mutex);
     const auto publish_suite_field=[&](Field field,std::optional<std::string>& pending) {
         if(!pending)return;
-        impl_->fields[index(field)].text=std::move(*pending);
+        auto& text=impl_->fields[index(field)].text;
+        if(text!=*pending) {
+            text=std::move(*pending);
+            ++impl_->revision;
+        }
         pending.reset();
-        ++impl_->revision;
     };
     if(!impl_->suite_cancelling||!impl_->running)
         publish_suite_field(Field::matrix_suite_status,impl_->pending_suite_status);
@@ -1723,6 +1691,9 @@ void Controller::poll() {
         ActivityWindow::Counts{impl_->processing.cpu_assignments(),impl_->processing.gpu_assignments()};
     impl_->assignment_activity.update(counts,Impl::ReplayClock::now());
     if(impl_->assignment_activity.revision()!=activity_revision)++impl_->revision;
+    const auto suite_activity_revision=impl_->suite_assignment_activity.revision();
+    impl_->suite_assignment_activity.update(impl_->suite_work_total,Impl::ReplayClock::now());
+    if(impl_->suite_assignment_activity.revision()!=suite_activity_revision)++impl_->revision;
     bool terminal_was_transmit=false;
     if(!impl_->terminal_status.empty()) {
         const auto terminal=std::move(impl_->terminal_status);
@@ -2020,6 +1991,8 @@ void Controller::activate(Command command) {
     if(const auto suite=selected_suite(command)) {
         if(!enabled(command))return;
         impl_->requested_suite=Impl::SuiteRequest{*suite,impl_->configured_compute()};
+        impl_->suite_assignment_activity.reset();
+        impl_->suite_work_total={};
         impl_->fields[index(Field::matrix_suite_status)].text="Preparing spread tests…";
         impl_->fields[index(Field::matrix_suite_results)].text.clear();
         if(impl_->live_listener) {

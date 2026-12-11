@@ -24,12 +24,14 @@ struct SuiteResult {
 
 inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute compute, std::uint64_t seed,
                                      matrix::UtcTime requested_start,
-                                     const std::function<void(unsigned)>& progress, std::stop_token stop) {
+                                     const std::function<void(unsigned, const matrix::Processing&)>& progress,
+                                     std::stop_token stop, unsigned workers = 0) {
     using namespace matrix;
     const auto& plan = test.plan;
     const auto& profile = plan.profile;
     auto search = plan.search;
     search.compute = compute;
+    if (workers) search.workers = workers;
     search.keep_detector = false;
     search.keep_tone_scope = false;
     search.quiet_slots = 1;
@@ -43,7 +45,7 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
     const auto quiet_address = utc_transmit_word_address(profile, *channel.scheduled_data_utc, 1);
     const auto quiet_tolerance = profile.utc_uniform_calendar() && !profile.utc_exact_calendar() ? 1u : 0u;
     bool matched = false, closed = false;
-    unsigned unexpected = 0, completions = 0, last_percent = 0;
+    unsigned unexpected = 0, completions = 0;
     const auto started = std::chrono::steady_clock::now();
     const auto processing = simulate(profile, Crypto::amateur(), search, std::array{suite_payload}, channel,
         [&](SessionUpdate update) {
@@ -60,10 +62,7 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
             if (!update.input_frames_total) return;
             const auto percent = unsigned(std::clamp(100. * double(update.input_frames_processed) /
                 double(update.input_frames_total), 0., 100.));
-            if (percent != last_percent) {
-                last_percent = percent;
-                progress(percent);
-            }
+            progress(percent, update.processing);
         }, stop);
     if (stop.stop_requested()) return {false, "Cancelled"};
 

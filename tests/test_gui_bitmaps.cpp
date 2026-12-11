@@ -98,16 +98,16 @@ void resource_activity_timeline() {
         history->samples.push_back(std::move(sample));
     }
     const auto request=full_bitmap_request(101,26);
-    const auto activity=PlotSnapshot::resource_activity(ResourceMetric::cpu,history,{},10);
+    const auto activity=PlotSnapshot::resource_activity(ResourceMetric::cpu,history,{},10,false);
     const auto frame=render(activity,request,false);
     const auto background=red(frame,0,17);
     check(red(frame,80,17)>background && red(frame,92,17)>background,
           "activity plot moved samples away from their captured time anchor");
     check(red(frame,85,17)==background && red(frame,100,17)==background,
           "activity plot filled a missing sample with invented utilization");
-    check(red(frame,43,1)==red(frame,0,1),"activity label flashed N/A on a missed latest sample");
-    const auto missing=render(PlotSnapshot::resource_activity(ResourceMetric::cpu,{}, {},10),request,false);
-    check(red(missing,43,1)>red(missing,0,1),"activity label concealed missing telemetry");
+    check(red(frame,49,1)==red(frame,0,1),"activity label flashed N/A on a missed latest sample");
+    const auto missing=render(PlotSnapshot::resource_activity(ResourceMetric::cpu,{}, {},10,false),request,false);
+    check(red(missing,49,1)>red(missing,0,1),"activity label concealed missing telemetry");
 
     BitmapImage tiled(request.width,request.height);
     for(const unsigned x:{0,51}) {
@@ -135,8 +135,8 @@ void gpu_activity_uses_selected_device() {
 
     const auto request=full_bitmap_request(101,26);
     const auto plot=[&](std::shared_ptr<const ResourceHistory> samples,
-                        std::optional<GpuIdentity> active = {}, unsigned count = 3) {
-        return render(PlotSnapshot::resource_activity(ResourceMetric::gpu,std::move(samples),active,count),request,false);
+                        std::optional<GpuIdentity> active = {}, unsigned count = 3, bool mean = false) {
+        return render(PlotSnapshot::resource_activity(ResourceMetric::gpu,std::move(samples),active,count,false,mean),request,false);
     };
     const auto idle=plot(history,{},0);
     const auto selected=plot(history,active_amd);
@@ -155,6 +155,9 @@ void gpu_activity_uses_selected_device() {
     const auto nvidia=plot(mixed,GpuIdentity{nvidia_vulkan_uuid,nvidia_address});
     check(plot(mixed).pixels()==nvidia.pixels(),
           "Activity without a receiver-selected GPU must show the busiest monitored adapter");
+    const auto mean=plot(mixed,{},3,true);
+    check(red(mean,100,14)>background && red(mean,100,11)==background && red(mean,100,17)==background,
+          "Suite GPU activity did not average both reporting adapters");
     check(plot(mixed,active_amd).pixels()==selected.pixels() &&
           nvidia.pixels()==plot(mixed,GpuIdentity{nvidia_nvml_uuid,{}}).pixels(),
           "PCI fallback did not pick the same adapter as its exact UUID");
@@ -172,6 +175,9 @@ void gpu_activity_uses_selected_device() {
     check(red(gap,95,17)>background && red(gap,100,17)==background &&
           red(gap,100,11)==red(unavailable,100,11),
           "Temporarily missing AMD telemetry erased history or filled the gap with NVIDIA activity");
+    const auto mean_with_gap=plot(missing,{},3,true);
+    check(red(mean_with_gap,95,14)>background && red(mean_with_gap,100,11)>background,
+          "Suite GPU activity included a missing adapter sample in its average");
     for(auto& frame:mixed->samples)frame.gpus.back().pci_address=amd_address;
     check(plot(mixed,active_amd).pixels()==unavailable.pixels(),
           "Ambiguous PCI identity guessed between multiple monitored devices");

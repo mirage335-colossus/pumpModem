@@ -298,9 +298,15 @@ assert.equal(matrixStatus().text,'Live - FSK 6.25Hz/6.25Hz rate/spacing - 0s/1s 
 
 const matrixSuiteTab=snapshot.tabs.at(-1);
 assert.equal(matrixSuiteTab?.label,'Test Suites','Test Suites is not the last Matrix tab in the browser runtime');
+assert(snapshot.tabs.slice(0,-1).every(tab=>tab.frame.x+tab.frame.w<=matrixSuiteTab.frame.x),
+    'Test Suites is not at the right end of the Matrix tab row');
 await act(11,matrixSuiteTab.id);
 const suiteResults=()=>control('Spread results')?.text;
 assert.equal(control('Spread results')?.readOnly,true);
+const suiteGraphs=['CPU activity','GPU activity'].map(label=>control(label));
+assert(suiteGraphs.every(graph=>graph?.kind==='bitmap'&&graph.bitmap?.width>0&&graph.bitmap?.height>0&&
+    graph.geometry.widget.h<=32),'Test Suites did not publish two compact activity graphs');
+assert.equal(suiteGraphs[0].geometry.widget.y,suiteGraphs[1].geometry.widget.y);
 const suiteActions=['HF - All Spreads','HF GPSDO - All Spreads','All Test Suites'];
 assert(suiteActions.every(label=>control(label)?.enabled),'A Matrix test suite action is unavailable');
 assert.equal(control('Cancel')?.enabled,false);

@@ -11,13 +11,15 @@
 #include <memory>
 
 namespace datapump::gui::launch_command { struct MatrixLinkPatch; }
+namespace datapump::gui { struct ResourceHistory; }
 
 namespace datapump::gui::matrix_ui {
 class Controller {
 public:
     Controller(std::function<bool()> acquire_audio,
                std::function<std::optional<datapump::Crypto>()> selected_key = {},
-               bool simulation_only = false);
+               bool simulation_only = false,
+               std::function<std::shared_ptr<const ResourceHistory>()> resource_history = {});
     ~Controller();
     void selected(bool);
     void restart_live();
@@ -47,6 +49,8 @@ public:
     const datapump::matrix::Processing& processing() const;
     const std::array<std::uint64_t, 2>& recent_processing_work() const;
     std::uint64_t activity_revision() const;
+    const std::array<std::uint64_t, 2>& recent_suite_work() const;
+    std::uint64_t suite_activity_revision() const;
 private:
     void apply_pending_link(bool immediate = false);
     struct Impl;

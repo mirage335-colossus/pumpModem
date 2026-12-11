@@ -57,7 +57,7 @@ struct Application::Impl {
         }),matrix_controller([this] {
             if(fast_controller.active()||legacy_controller.active())return false;
             audio_suspended=true;return controller.try_suspend_capture();
-        },[this] {return controller.selected_matrix_key();},launch.simulation_only) {
+        },[this] {return controller.selected_matrix_key();},launch.simulation_only,[this] {return resources.history();}) {
         if(launch.simulation)matrix_controller.select(ui::Field::matrix_source,"simulation");
         if(launch.matrix_link)matrix_controller.load_link_settings(*launch.matrix_link);
     }
@@ -66,11 +66,11 @@ struct Application::Impl {
     Controller controller;
     fast_ui::Controller fast_controller;
     legacy_ui::Controller legacy_controller;
+    ResourceMonitor resources;
     matrix_ui::Controller matrix_controller;
     bool audio_suspended=false;
     std::size_t device_count=0;
     BitmapSources bitmaps;
-    ResourceMonitor resources;
     Clock::time_point next=Clock::now(),next_presentation=next,started=next,completed=next;
     std::unique_ptr<Smoke> smoke;
     bool started_session=false,passed=false;
@@ -462,6 +462,10 @@ ui::Rect Application::tabs_bounds(int width,int height) const {
 }
 std::vector<ui::TabLayout> Application::tab_layout(int width,int height) const {
     auto result=ui::tab_layout(width,height,ui::pages());
+    if(impl_->matrix_selected()) {
+        const auto suite=std::ranges::find(result,ui::Page::matrix_test_suite,&ui::TabLayout::page);
+        if(suite!=result.end())std::rotate(suite,suite+1,result.end());
+    }
     const auto bounds=tabs_bounds(width,height);
     int x=bounds.x;
     for(auto& tab:result) {
@@ -731,19 +735,23 @@ void Application::activate_record(const ui::Control& control,const std::string& 
     if(field(control.field).selected==id&&enabled(control.activate_record))activate(control.activate_record);
 }
 BitmapPresentation Application::bitmap(const ui::Control& control,unsigned width) const {
-    if(control.bitmap==ui::Bitmap::matrix_cpu_activity || control.bitmap==ui::Bitmap::matrix_gpu_activity) {
+    const bool suite_activity=control.bitmap==ui::Bitmap::matrix_suite_cpu_activity ||
+        control.bitmap==ui::Bitmap::matrix_suite_gpu_activity;
+    if(suite_activity || control.bitmap==ui::Bitmap::matrix_cpu_activity || control.bitmap==ui::Bitmap::matrix_gpu_activity) {
         const auto history=impl_->resources.history();
         const auto& processing=impl_->matrix_controller.processing();
-        const auto& counts=impl_->matrix_controller.recent_processing_work();
-        const bool cpu=control.bitmap==ui::Bitmap::matrix_cpu_activity;
+        const auto& counts=suite_activity?impl_->matrix_controller.recent_suite_work():
+            impl_->matrix_controller.recent_processing_work();
+        const bool cpu=control.bitmap==ui::Bitmap::matrix_cpu_activity || control.bitmap==ui::Bitmap::matrix_suite_cpu_activity;
         const bool known_device=!processing.device.empty()||processing.device_uuid||
             processing.device_pci_address||processing.gpu.assignments;
         std::optional<GpuIdentity> active_gpu;
-        if(!cpu&&known_device)active_gpu=GpuIdentity{processing.device_uuid,processing.device_pci_address};
+        if(!cpu&&!suite_activity&&known_device)active_gpu=GpuIdentity{processing.device_uuid,processing.device_pci_address};
         const auto plot=plots::PlotSnapshot::resource_activity(cpu?ResourceMetric::cpu:ResourceMetric::gpu,
-            history,active_gpu,counts[cpu?0:1],processing.rolling_projection);
+            history,active_gpu,counts[cpu?0:1],!suite_activity&&processing.rolling_projection,suite_activity);
         BitmapPresentation view;view.source=plot;view.title=control.label;
-        view.revision=(history?history->revision:0)+impl_->matrix_controller.activity_revision();
+        view.revision=(history?history->revision:0)+(suite_activity?impl_->matrix_controller.suite_activity_revision():
+            impl_->matrix_controller.activity_revision());
         return view;
     }
     const auto metric=[&]() -> std::optional<ResourceMetric> {

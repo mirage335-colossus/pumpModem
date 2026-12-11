@@ -106,6 +106,14 @@ Control suite_action(Command command,const char* label,unsigned stretch,const ch
     value.stretch=stretch;
     return value;
 }
+Control suite_activity(Bitmap bitmap,const char* label,const char* help) {
+    auto value=control(Kind::bitmap,Field::count,Command::none,bitmap,Page::matrix_test_suite,2,label,help);
+    value.stretch=3;
+    value.unslotted_height=unslotted_height;
+    value.hide_label=true;
+    value.bitmap_caption=BitmapCaption::overlay_error;
+    return value;
+}
 }
 bool owns(Field field) {
     return (field>=Field::matrix_source&&field<=Field::matrix_processing)||
@@ -354,13 +362,17 @@ const std::vector<Control>& screen() {
                      "Run each declared spread at the highest accepted loss using the free-running crystal and IC-7100 oscillator models."),
         suite_action(Command::matrix_run_suite,"HF GPSDO - All Spreads",5,
                      "Run each declared spread at the highest accepted loss up to 190 dB using a GPSDO XO and shared RF reference."),
-        suite_action(Command::matrix_run_all_suites,"All Test Suites",4,"Run the HF and HF GPSDO suites in order."),
+        suite_action(Command::matrix_run_all_suites,"All Test Suites",4,"Queue all HF and HF GPSDO cases and group the results by suite."),
         suite_action(Command::matrix_cancel_suite,"Cancel",2),
         [] {
             auto value=matrix_page(Kind::label,Field::matrix_suite_status,Command::none,Page::matrix_test_suite,2,"");
             value.stretch=9;
             return value;
         }(),
+        suite_activity(Bitmap::matrix_suite_cpu_activity,"CPU activity",
+            "Suite CPU assignments completed over ten seconds. The trace shows Data Pump's CPU utilization."),
+        suite_activity(Bitmap::matrix_suite_gpu_activity,"GPU activity",
+            "Suite GPU assignments completed over ten seconds. The trace shows mean utilization across reporting adapters."),
         [] {
             auto value=readout(Field::matrix_suite_results,"Spread results",Page::matrix_test_suite,3);
             value.unslotted_height=500;
