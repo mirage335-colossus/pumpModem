@@ -12,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace datapump::gui::matrix_ui {
@@ -38,10 +39,9 @@ public:
     };
 
     void push(std::shared_ptr<const datapump::matrix::Receipt>);
-    // Raw input observations advance the live waterfall before the receiver
-    // has completed a scored block. The ring is bounded independently of
-    // receipt ownership.
+    // Raw input observations advance the waterfall before scoring is done.
     void push_live(datapump::matrix::CaptureRow);
+    void push_live(std::shared_ptr<const datapump::matrix::CaptureRow>);
     // Follow a paced capture using its sample clock. Manual inspection still
     // follows the selected capture row and its original detector aperture.
     void set_replay_position(std::uint64_t through) { replay_through_ = through; }
@@ -71,6 +71,7 @@ public:
     std::string inspector_text() const;
     std::string decision_text() const;
     std::string band_caption() const;
+    std::string_view view_title() const;
     std::string live_caption() const;
     std::string scope_caption() const;
     BitmapSource scope_source(unsigned width = 640, unsigned height = 112) const;
@@ -93,7 +94,6 @@ private:
         std::shared_ptr<const datapump::matrix::CaptureRow> capture;
         std::shared_ptr<const datapump::matrix::Receipt> receipt;
         std::size_t detector_index = 0;
-        std::optional<float> replay_noise_db;
     };
     struct LiveSeek {
         std::uint64_t sample;
@@ -105,9 +105,15 @@ private:
     };
     void reset_iq_summary();
     void append_iq_summary(const datapump::matrix::CaptureRow&);
+    std::size_t observation_capacity() const;
     std::size_t normal_scope_window_samples() const;
+    std::uint64_t waterfall_window_samples() const;
+    std::uint64_t waterfall_row_samples() const;
     double position_hz(std::size_t position) const;
     std::pair<std::uint64_t, std::uint64_t> row_interval(const RowRef&) const;
+    std::pair<std::uint64_t, std::uint64_t> detector_interval(const RowRef&) const;
+    std::string latest_score_caption(const RowRef&) const;
+    bool has_visible_detector() const;
     ToneTimeline tone_timeline() const;
 
     const datapump::matrix::DetectorRow* selected() const;

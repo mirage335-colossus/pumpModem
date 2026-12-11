@@ -83,7 +83,8 @@ std::string_view channel_id(datapump::matrix::Channel channel) {
     return "flat";
 }
 std::string simulation_description(const datapump::matrix::Simulation& simulation,
-                                   const datapump::matrix::Search& search,bool automatic_acquisition) {
+                                   const datapump::matrix::Search& search,std::string_view acquisition,
+                                   bool receiver_overrides) {
     const auto law=simulation.channel==datapump::matrix::Channel::flat?"flat":
         simulation.channel==datapump::matrix::Channel::diffuse?"Gaussian rays":
         simulation.channel==datapump::matrix::Channel::bounded_rays?"bounded rays":"two-ray";
@@ -96,10 +97,14 @@ std::string simulation_description(const datapump::matrix::Simulation& simulatio
     text+=" · ";text+=law;
     text+=" · "+number(simulation.spread_hz)+" Hz / "+number(simulation.delay_ms)+" ms";
     text+=" · E/N₀ "+number(simulation.block_en0_db)+" dB";
+    if(search.configured_start)text+=" · Aligned diagnostic";
+    if(acquisition=="coarse")text+=" · Coarse acquisition diagnostic";
+    if(search.fine_phase_search)text+=" · Fine-phase acquisition diagnostic";
     if(search.long_carrier_wander_hz>0) {
-        text+=(automatic_acquisition?" · Automatic carrier trajectories ±":" · Diagnostic carrier trajectories ±")+
+        text+=(acquisition=="trajectories"?" · Diagnostic carrier trajectories ±":" · Automatic carrier trajectories ±")+
             number(search.long_carrier_wander_hz)+" Hz";
     }
+    if(receiver_overrides)text+=" · Receiver overrides active";
     text+=" · ";text+=compute_name(search.compute);
     if(const auto& model=simulation.oscillators) {
         const auto phase=model->phase_rad_sqrt_s*180./std::numbers::pi;
@@ -275,7 +280,6 @@ struct Controller::Impl {
         choice(fields[index(Field::matrix_key)],"amateur",{{"amateur","Public Amateur"}});
         fields[index(Field::matrix_shift)].text="0";
         fields[index(Field::matrix_epoch)].text="0";
-        fields[index(Field::matrix_words)].text="173, 487";
         fields[index(Field::matrix_arrival)].text="0.37";
         fields[index(Field::matrix_carrier)].text="0";
         fields[index(Field::matrix_drift)].text="0";
@@ -324,7 +328,7 @@ struct Controller::Impl {
         fields[index(Field::matrix_helper_high_db)].text="20";
         fields[index(Field::matrix_helper_aux_db)].text="0";
         fields[index(Field::matrix_helper_stray_limit)].text="-30";
-        choice(fields[index(Field::matrix_view)],"detector",{{"detector","Receiver detector"},{"fft","FFT bin power"},{"evidence","Per-tone evidence"}});
+        choice(fields[index(Field::matrix_view)],"detector",{{"detector","Receiver detector"},{"fft","Captured FFT"},{"evidence","Per-tone evidence"}});
         choice(fields[index(Field::matrix_track)],"automatic",{{"automatic","Automatic"},{"energy","Per-tone maximum"},{"coherent","Coherent maximum"}});
         choice(fields[index(Field::matrix_phase)],"corrected",{{"corrected","Corrected"},{"raw","Raw projection"}});
         choice(fields[index(Field::matrix_playback)],"fit3",{{"fit3","3 s"},{"fit30","30 s"},{"0.2","0.20×"},{"1","1×"},{"5","5×"}});
@@ -430,7 +434,7 @@ struct Controller::Impl {
     datapump::matrix::Processing processing;
     std::vector<datapump::matrix::SessionUpdate> pending;
     std::string terminal_status;
-    std::deque<datapump::matrix::CaptureRow> replay_captures;
+    std::deque<std::shared_ptr<const datapump::matrix::CaptureRow>> replay_captures;
     std::size_t replay_index=0,replay_capture_index=0;
     std::uint64_t replay_end_sample=0;
     double replay_position_seconds=0;
@@ -490,29 +494,8 @@ struct Controller::Impl {
     }
     std::vector<std::uint16_t> compose_message() const {
         if(!draft_error.empty())throw datapump::Error(draft_error);
-        if(draft_words.empty())throw datapump::Error("Enter a Matrix message to transmit");
+        if(draft_words.empty())throw datapump::Error("Enter message text or transmit bits on Console");
         return draft_words;
-    }
-    bool draft_empty() const {return draft_words.empty()&&draft_error.empty();}
-    std::vector<std::uint16_t> simulation_fixture_words() const {
-        std::vector<std::uint16_t> words;
-        std::stringstream parse(fields[index(Field::matrix_words)].text);
-        std::string part;
-        while(std::getline(parse,part,',')) {
-            const auto first=part.find_first_not_of(" \t\r\n");
-            const auto last=part.find_last_not_of(" \t\r\n");
-            const auto value_text=first==std::string::npos?std::string_view(part).substr(0,0):
-                std::string_view(part).substr(first,last-first+1);
-            unsigned value=0;
-            const auto result=std::from_chars(value_text.data(),value_text.data()+value_text.size(),value);
-            if(value_text.empty()||result.ec!=std::errc{}||result.ptr!=value_text.data()+value_text.size()||value>1023)
-                throw std::invalid_argument("Simulation words must be comma-separated integers from 0 through 1023");
-            if(words.size()>=datapump::matrix::message_word_limit())
-                throw std::invalid_argument("Too many Matrix Simulation words");
-            words.push_back(static_cast<std::uint16_t>(value));
-        }
-        if(words.empty())throw std::invalid_argument("Enter Simulation words or a Console message");
-        return words;
     }
     ui::FieldState& signals() {return fields[index(Field::matrix_signals)];}
     ui::FieldState& signal_detail() {return fields[index(Field::matrix_signal_detail)];}
@@ -1009,14 +992,14 @@ struct Controller::Impl {
             if(last_simulation_seconds)label<<" · "<<*last_simulation_seconds<<" s compute";
         } else if(!live_selected()) {
             try {
-                const auto words=draft_empty()?simulation_fixture_words().size():draft_words.size();
-                const auto geometry=profile();
-                const auto signal=static_cast<double>(geometry.block_samples())*(words+quiet_slots)/geometry.iq_rate();
-                if(words) {
+                if(!draft_words.empty()) {
+                    const auto geometry=profile();
+                    const auto signal=static_cast<double>(geometry.block_samples())*
+                        (draft_words.size()+quiet_slots)/geometry.iq_rate();
                     label<<"Sim ~";
                     write_airtime(label,signal);
                     label<<" signal";
-                }
+                } else if(draft_error.empty())label<<"Enter message text or transmit bits";
                 if(last_simulation_seconds)label<<" · last "<<*last_simulation_seconds<<" s compute";
             } catch(const std::exception&) {} // The operation reports invalid input when invoked.
         } else if(!draft_words.empty()) {
@@ -1351,7 +1334,7 @@ struct Controller::Impl {
     void prepare_playback() {
         replay_end_sample=computed_receipts.empty()?0:computed_receipts.back()->scored_through;
         if(!replay_captures.empty()) {
-            const auto& row=replay_captures.back();
+            const auto& row=*replay_captures.back();
             replay_end_sample=std::max(replay_end_sample,row.first_sample+row.sample_count);
         }
         replay_duration_seconds=static_cast<double>(replay_end_sample)/waterfall.iq_rate();
@@ -1372,7 +1355,7 @@ struct Controller::Impl {
         bool updated=false;
         while(replay_capture_index<replay_captures.size()) {
             const auto& row=replay_captures[replay_capture_index];
-            if(row.first_sample+row.sample_count>through)break;
+            if(row->first_sample+row->sample_count>through)break;
             waterfall.push_live(row);
             ++replay_capture_index;
             updated=true;
@@ -2259,7 +2242,7 @@ void Controller::activate(Command command) {
         if(command==Command::matrix_transmit)
             words=impl_->queued_words.empty()?impl_->compose_message():std::exchange(impl_->queued_words,{});
         else if(preview||source=="simulation")
-            words=impl_->draft_empty()?impl_->simulation_fixture_words():impl_->compose_message();
+            words=impl_->compose_message();
     } catch(const std::exception& error) {report_error(error.what());return;}
     std::vector<Impl::ExpectedSimulationWord> expected_words;
     std::uint64_t expected_closure=0;
@@ -2309,8 +2292,8 @@ void Controller::activate(Command command) {
         impl_->clear_replay();
         impl_->simulation_run=source=="simulation"&&command==Command::matrix_start;
         if(impl_->simulation_run) {
-            impl_->applied_simulation_description=simulation_description(simulation,search,
-                automatic_acquisition&&!impl_->simulation_search_edited);
+            impl_->applied_simulation_description=simulation_description(simulation,search,acquisition,
+                impl_->simulation_search_edited||impl_->fields[index(Field::matrix_covariance_mode)].selected=="on");
             impl_->fields[index(Field::matrix_simulation_applied)].text=impl_->applied_simulation_description;
             impl_->simulation_words=std::move(expected_words);
             impl_->simulation_closing_address=expected_closure;
@@ -2437,7 +2420,8 @@ void Controller::activate(Command command) {
                     if(!state->discard_receive_output)enqueue_update(state->pending,std::move(update));
                 },stop,observe_transmit,observe_tones,[state](datapump::matrix::CaptureRow row) {
                     std::lock_guard lock(state->mutex);
-                    if(!state->discard_receive_output)state->replay_captures.push_back(std::move(row));
+                    if(!state->discard_receive_output)
+                        state->replay_captures.push_back(std::make_shared<const datapump::matrix::CaptureRow>(std::move(row)));
                 });
             } else {
                 datapump::matrix::listen(profile,key,search,device,[state](datapump::matrix::SessionUpdate update) {
@@ -2553,7 +2537,8 @@ std::string Controller::bitmap_caption(Bitmap bitmap,unsigned) const {
     return {};
 }
 std::string Controller::bitmap_title(Bitmap bitmap) const {
-    if(bitmap==Bitmap::matrix_waterfall)return impl_->showing_transmit()?"TX waterfall":"Detector waterfall";
+    if(bitmap==Bitmap::matrix_waterfall)
+        return impl_->showing_transmit()?"TX waterfall":std::string(impl_->waterfall.view_title());
     if(bitmap==Bitmap::matrix_detector_phase)
         return impl_->fields[index(Field::matrix_phase)].selected=="raw"?"Raw tone phase":"Corrected tone phase";
     if(bitmap==Bitmap::matrix_tx_preview)return "Expected emitted composite · TX preview only";

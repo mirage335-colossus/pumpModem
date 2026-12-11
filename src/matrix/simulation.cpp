@@ -26,6 +26,7 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace datapump::matrix {
 
@@ -621,7 +622,7 @@ void observe_transmitted_tail(RenderedSource& source, const Profile& profile, co
             CaptureRow row;
             row.first_sample = index * row_step;
             row.sample_count = std::min<std::size_t>(cell_samples, source.physical_end - row.first_sample);
-            row.gap_before = long_hold && row.first_sample != 0;
+            if (long_hold) row.snapshot_step_samples = row_step;
             if (long_hold) {
                 for (unsigned i = 0; i < row.sample_count; ++i)
                     row.iq[i] = Sample(source.sample(double(row.first_sample + i)));
@@ -836,15 +837,16 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
 
     // Keep measured rows throughout the receive timeline, including the first
     // and last cell. Long profiles skip whole rows and preserve sample offsets.
-    constexpr std::size_t replay_row_limit = 2048;
     const auto capture_cells = 1 + (output_count - 1) / cell_samples;
-    const auto capture_stride = std::max<std::size_t>(1, (capture_cells + replay_row_limit - 3) / (replay_row_limit - 1));
+    const auto capture_stride = std::max<std::size_t>(1,
+        (capture_cells + simulation_capture_row_limit - 3) / (simulation_capture_row_limit - 1));
     std::optional<modem::detail::search_fft::FloatPlan> capture_plan;
     if (observe_received) {
         try { capture_plan.emplace(cell_samples, stop); }
         catch (...) { /* Display preparation is optional. */ }
     }
-    std::size_t last_capture_end = 0;
+    std::size_t last_capture_input_end = 0;
+    bool capture_gap = false;
 
     auto search = requested;
     if (utc_opening && search.configured_start) {
@@ -993,6 +995,10 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         if (capture_plan && !stop.stop_requested()) {
             const auto observer_started = Clock::now();
             try {
+                // A discontinuity in input is different from a skipped FFT
+                // snapshot. Keep a gap pending until the next observed row.
+                capture_gap |= offset != last_capture_input_end;
+                last_capture_input_end = offset + count;
                 for (std::size_t first = 0; first < count && !stop.stop_requested(); first += cell_samples) {
                     const auto absolute = offset + first;
                     const auto samples = std::min<std::size_t>(cell_samples, count - first);
@@ -1001,11 +1007,15 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                     CaptureRow row;
                     row.first_sample = absolute;
                     row.sample_count = samples;
-                    row.gap_before = absolute != last_capture_end;
+                    row.gap_before = std::exchange(capture_gap, false);
+                    if (capture_stride > 1) row.snapshot_step_samples = capture_stride * cell_samples;
+                    // A unit-normalized FFT averages independent complex
+                    // samples, making expected bin power variance / samples.
+                    if (noise_variance > 0)
+                        row.noise_reference_db = static_cast<float>(10 * std::log10(noise_variance / double(samples)));
                     std::copy_n(chunk.begin() + first, samples, row.iq.begin());
                     detail::measure_capture_row(row, *capture_plan);
                     observe_received(std::move(row));
-                    last_capture_end = absolute + samples;
                 }
             } catch (...) {
                 // An optional observer must not stop post-channel scoring.

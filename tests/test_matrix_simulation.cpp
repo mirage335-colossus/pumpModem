@@ -1326,7 +1326,8 @@ void simulation_interleaved_transmit_source() {
                 std::array<Sample, cell_samples> expected;
                 detail::long_tone_cell(schedules[word], payloads[word], slot, expected);
                 exact &= row.first_sample == visits * profile.tone_samples() &&
-                    row.sample_count == cell_samples && row.iq == expected;
+                    row.sample_count == cell_samples && row.iq == expected &&
+                    row.snapshot_step_samples == profile.tone_samples() && !row.gap_before && !row.noise_reference_db;
                 if (++visits == expected_rows) stop.request_stop();
             });
     } catch (const std::runtime_error& error) {
@@ -1349,15 +1350,22 @@ void parallel_long_simulation_preserves_channel() {
     channel.path_gains = {{{50., 36.}, -5.}, {{330., 41.}, std::nullopt}};
     struct Row {
         std::uint64_t offset;
+        std::size_t samples;
+        std::uint64_t step;
         std::array<Sample, 8> points;
     };
+    const double variance = profile.block_samples() * 1e-10;
     const auto capture = [&](unsigned workers) {
         const Search search{.ordinal_count = 1, .carrier_radius_hz = 31.25f, .workers = workers,
             .compute = Compute::cpu, .keep_detector = false, .acquisition_window_samples = 0};
         std::vector<Row> saved;
+        bool valid_metadata = true;
         const auto result = simulate(profile, key, search, payloads, channel, [](SessionUpdate) {}, {}, {}, {},
             [&](CaptureRow row) {
-                Row values{row.first_sample, {}};
+                const auto expected_noise_db = 10 * std::log10(variance / double(row.sample_count));
+                valid_metadata &= !row.gap_before && row.noise_reference_db &&
+                    std::abs(*row.noise_reference_db - expected_noise_db) < 1e-4;
+                Row values{row.first_sample, row.sample_count, row.snapshot_step_samples, {}};
                 for (unsigned i = 0; i < values.points.size(); ++i)
                     values.points[i] = row.iq[std::min<std::size_t>(i * 64, row.sample_count - 1)];
                 saved.push_back(values);
@@ -1370,6 +1378,16 @@ void parallel_long_simulation_preserves_channel() {
         if (workers > 1)
             require(result.simulation_work->peak_buffer_bytes > 16 * mib,
                     "Matrix parallel replay did not stage the next oscillator slab");
+        require(valid_metadata && saved.size() > 1 && saved.size() <= simulation_capture_row_limit &&
+                saved.front().offset == 0 && saved.front().step > cell_samples &&
+                saved.back().offset + saved.back().samples == result.received,
+                "Matrix sparse replay lost its fixed noise reference or capture endpoints");
+        for (std::size_t i = 1; i < saved.size(); ++i) {
+            const auto distance = saved[i].offset - saved[i - 1].offset;
+            require(saved[i].step == saved.front().step && distance > 0 &&
+                    (i + 1 < saved.size() ? distance == saved[i].step : distance <= saved[i].step),
+                    "Matrix replay presented sparse snapshots at the wrong cadence");
+        }
         return saved;
     };
     const auto serial = capture(1);
@@ -1381,7 +1399,6 @@ void parallel_long_simulation_preserves_channel() {
         for (std::size_t j = 0; j < serial[i].points.size(); ++j)
             error += std::norm(serial[i].points[j] - parallel[i].points[j]);
     }
-    const double variance = profile.block_samples() * 1e-10;
     const double mean_error = error / (serial.size() * serial.front().points.size());
     require(mean_error > 1.5 * variance && mean_error < 2.5 * variance,
             "Matrix parallel replay changed the channel or lost independent background noise");
@@ -1822,9 +1839,14 @@ void run() {
             "Matrix simulation omitted the active word or physical quiet observations");
     require(result.received == observed_samples, "Matrix simulation processing report has stale sample count");
     std::uint64_t rx_end=0;
+    const auto rx_noise_variance = double(short_word.block_samples()) / std::pow(10., configured.block_en0_db / 10.);
     for (const auto& row:rx_rows) {
         require(row.first_sample==rx_end && row.sample_count>0 && row.sample_count<=cell_samples && !row.gap_before,
                 "Short Matrix simulation lost or reordered a measured capture row");
+        const auto expected_noise_db = 10 * std::log10(rx_noise_variance / double(row.sample_count));
+        require(!row.snapshot_step_samples && row.noise_reference_db &&
+                    std::abs(*row.noise_reference_db - expected_noise_db) < 1e-4,
+                "Short Matrix simulation reported sparse capture or inconsistent FFT noise");
         rx_end+=row.sample_count;
     }
     require(rx_end==progress_total && progress_frames==progress_total && rx_rows.size()>tx_rows.size() &&
@@ -1843,6 +1865,7 @@ void run() {
             const auto absolute = i * expected.size() + offset;
             const auto& row = tx_rows[absolute / cell_samples];
             require(row.first_sample == absolute && row.sample_count == cell_samples &&
+                    !row.snapshot_step_samples && !row.gap_before && !row.noise_reference_db &&
                     std::ranges::equal(row.iq, std::span(expected).subspan(offset, cell_samples)),
                     "Matrix simulated TX scope did not observe the consecutive pre-channel words");
         }
@@ -2231,6 +2254,20 @@ void rolling_interleaved_tone_reception() {
             receipts[0].detector.size() == profile.tone_count() &&
             receipts[1].decision == Decision::complete && receipts[1].scored_through >= 2 * profile.block_samples(),
             "Matrix interleaved rolling receiver missed its moving DATA, detector rows or physical quiet");
+    // The narrow power plane and the scored evidence must use the same
+    // trajectory. The spread aperture averages the adjacent narrow bins.
+    const auto& data = receipts.front();
+    constexpr float power_cap = 8.f;
+    for (const auto& row : data.detector) {
+        std::array<float, grid_positions> power;
+        std::ranges::transform(row.power_db, power.begin(), [](float db) { return std::pow(10.f, db / 10.f); });
+        for (std::size_t position = 1; position + 1 < power.size(); ++position) {
+            const auto expected = data.spread ? .5f * power[position] +
+                .25f * (power[position - 1] + power[position + 1]) : power[position];
+            require(std::abs(expected - power_cap * row.evidence[position]) < 1.e-5f,
+                    "Matrix rolling detector power and evidence used different carrier trajectories");
+        }
+    }
     require(processing.long_wander.units > 0 && processing.input_gaps == 0 && processing.gpu_assignments() == 0,
             "Matrix interleaved trajectory fixture did not execute its complete CPU search");
 }

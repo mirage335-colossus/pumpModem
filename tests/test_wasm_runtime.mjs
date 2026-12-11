@@ -216,11 +216,14 @@ assert.equal(control('TX Volume').selected,'100','Matrix TX Volume did not defau
 await act(2,control('TX Volume').id,'50');
 assert.equal(control('TX Volume').selected,'50','Matrix TX Volume selection did not reach its GUI state');
 const matrixScope=()=>snapshot.controls.find(item=>item.kind==='bitmap'&&['Observed IQ trace','TX tone trace'].includes(item.label));
-const matrixWaterfall=()=>snapshot.controls.find(item=>item.kind==='bitmap'&&['Detector waterfall','TX waterfall'].includes(item.label));
+const matrixWaterfall=()=>snapshot.controls.find(item=>item.kind==='bitmap'&&
+    ['Detector waterfall','Detector evidence waterfall','Captured FFT waterfall','TX waterfall'].includes(item.label));
 const matrixPhase=()=>snapshot.controls.find(item=>item.kind==='bitmap'&&item.label==='Phase by tone');
 const matrixDecision=()=>snapshot.controls.find(item=>item.kind==='text'&&item.label==='Receiver decision');
 const matrixStatus=()=>snapshot.controls.find(item=>item.kind==='label'&&/^(?:Live - )?FSK /.test(item.text));
 const matrixScroll=()=>snapshot.controls.find(item=>item.kind==='scrollbar'&&item.label==='Waterfall history');
+const matrixReplayComplete=()=>matrixStatus()?.text.includes(' · Sim 1/1 words · closed')&&
+    control('Cancel')?.enabled===false&&control('Received messages')?.records.length===1;
 const matrixTransmitBits=()=>snapshot.controls.find(item=>item.kind==='text'&&item.label.startsWith('Transmit bits'));
 const matrixMessageText=()=>snapshot.controls.find(item=>item.kind==='text'&&item.label.startsWith('Message text'));
 const matrixLayout=()=>{
@@ -249,8 +252,11 @@ const matrixLayout=()=>{
         volume.frame.x+volume.frame.w===snapshot.layout.width-24&&volume.frame.y+volume.frame.h===snapshot.layout.height-16,
         'Matrix TX Volume is not at the lower right of the Console footer');
     assert(text.y+text.h<=history.y&&history.y+history.h<=scope.y,'Matrix editors, received browser and scope are out of order');
-    assert(remove.x+remove.w<=clear.x&&clear.x+clear.w===history.x+history.w&&clear.y+clear.h<=history.y,
-        'Matrix message actions are not in the browser’s upper-right header');
+    assert(remove.x+remove.w===history.x+history.w&&remove.y+remove.h<=history.y,
+        'Matrix Delete message is not in the browser’s upper-right header');
+    assert(control('Clear received').persistent&&clear.y===12&&clear.x+clear.w===snapshot.layout.width-16&&
+        snapshot.controls.filter(item=>item.kind==='action'&&item.label==='Clear received').length===1,
+        'Matrix Clear received is not the sole action in the standard application header slot');
     assert(waterfall.x+waterfall.w<=phase.x,'Matrix phase inspector is not beside the waterfall');
     assert(scroll.w>0&&scroll.h>0&&waterfall.x+waterfall.w<=scroll.x&&scroll.x+scroll.w<=phase.x,
         'Matrix scrollbar is missing or overlaps another control');
@@ -292,19 +298,23 @@ assert.equal(matrixStatus().text,'Live - FSK 6.25Hz/6.25Hz rate/spacing - 0s/1s 
 await act(2,control('Operation').id,'simulation');
 
 await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Modem').id);
-assert.equal(control('Operation').selected,'simulation');
+assert.equal(control('Operation'),undefined,'Matrix setup duplicated the Console operation selector');
 assert.equal(control('Waveform profile').selected,'auto','Matrix did not default to Auto waveform selection');
 await act(2,control('Waveform profile').id,'6.25');
 await act(2,control('Copies per word').id,'1');
 await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Simulation').id);
+assert.equal(control('Simulation words'),undefined,'Matrix Simulation still offers a separate payload');
+assert.equal(control('Search mode'),undefined,'Matrix Simulation showed diagnostics without Developer mode');
+assert.equal(control('Acquisition'),undefined,'Matrix Simulation showed search overrides without Developer mode');
+await act(3,control('Developer mode').id,'',1);
 await act(2,control('Manual channel').id,'flat');
 await act(2,control('Search mode').id,'blind');
-await act(1,control('Simulation words').id,'173');
 await act(1,control('Block E/N0 (dB)').id,'50');
 await act(1,control('Arrival offset (s)').id,'0.037');
 for(const label of ['Manual carrier error (Hz)','Manual drift (Hz/s)','Manual clock error (ppm)',
     'Carrier radius (Hz)','Receiver ±clock trial (ppm)'])
     await act(1,control(label).id,'0');
+await act(3,control('Developer mode').id,'',0);
 await act(11,matrixConsoleTab.id);
 assert.equal(control('Quiet slots').selected,'1');
 assert.equal(control('Message format'),undefined);
@@ -324,9 +334,23 @@ assert.equal(control('Scope view').selected,'auto');
 await act(2,control('Scope view').id,'transmit');
 await act(4,control('Run simulation').id);
 await wait(()=>matrixDecision()?.text.includes('DATA accepted · word 173'),15000);
+await wait(matrixReplayComplete,15000);
 assert.equal(control('Scope view').selected,'auto','Matrix did not restore the saved receive scope when TX finished');
+assert.match(control('Selected message · exact bits').text,/0010101101/,'Matrix raw message detail lost exact bits');
+assert(matrixScroll().scroll.maximum>0);
+assert.equal(matrixScroll().scroll.position,matrixScroll().scroll.maximum);
+const tailDecision=matrixDecision().text;
+assert.match(tailDecision,/^Message complete\nUTC address .* · latest scored at [\d.]+ s/,
+    'Replay did not keep the last published decision and its score time visible');
+const receivedMessage=control('Received messages').records[0].id;
+await act(2,control('Received messages').id,receivedMessage);
+const matrixMessagePosition=matrixScroll().scroll.position;
+assert(matrixMessagePosition>0&&matrixMessagePosition<matrixScroll().scroll.maximum);
+assert.match(matrixDecision().text,/^DATA accepted · word 173/);
 const receivedAddress = Number(matrixDecision().text.match(/UTC address (\d+)/)?.[1]);
 assert(receivedAddress > 0,'Matrix decision panel omitted the scored UTC address');
+assert(control('Received words and closure').text.includes(`DATA UTC address ${receivedAddress} · word 173`));
+assert.doesNotMatch(control('Received words and closure').text,/MESSAGE COMPLETE/);
 assert(matrixWaterfall().caption.includes('Position '),'Matrix Console waterfall has no received tone evidence');
 assert.match(matrixScope().caption,/coherence \d+%.*12\.5 Hz downmix/,'Matrix Auto scope did not show the common-frequency trace');
 assert.equal(matrixScope().wideBitmap,true);
@@ -337,20 +361,22 @@ await act(2,control('Scope view').id,'tones');
 assert.match(matrixScope().caption,/coherence \d+%.*12\.5 Hz downmix/,'Matrix browser scope did not show measured tone coherence');
 await act(2,control('Scope view').id,'input');
 assert.match(matrixScope().caption,/6\.14 s window · configured word 5\.12 s/,'Matrix Console scope does not show a fixed window around a complete word');
-await wait(()=>control('Received words and closure')?.text.includes('MESSAGE COMPLETE'),15000);
-assert(control('Received words and closure').text.includes(`DATA UTC address ${receivedAddress} · word 173`));
+// Eight captured FFT rows advance 1.28 s from the last DATA tone into quiet.
+await act(16,matrixScroll().id,'',0,matrixMessagePosition+8);
+assert(matrixDecision().text.startsWith(`Message complete\nUTC address ${receivedAddress+1} ·`));
 assert.match(control('Received words and closure').text,/MESSAGE COMPLETE.*1 scored quiet slot/);
-assert.match(control('Selected message · exact bits').text,/0010101101/,'Matrix raw message detail lost exact bits');
-await wait(()=>matrixDecision()?.text.startsWith(`Message complete\nUTC address ${receivedAddress+1} ·`));
-assert(control('Received words and closure'),'Matrix received words are missing from Console');
-assert(matrixScroll().scroll.maximum>0);
-assert.equal(matrixScroll().scroll.position,matrixScroll().scroll.maximum);
-const receivedMessage=control('Received messages').records[0].id;
 await act(2,control('Received messages').id,receivedMessage);
-const matrixMessagePosition=matrixScroll().scroll.position;
-assert(matrixMessagePosition>0&&matrixMessagePosition<matrixScroll().scroll.maximum);
-assert.match(matrixDecision().text,/^DATA accepted · word 173/);
-assert.doesNotMatch(control('Received words and closure').text,/MESSAGE COMPLETE/);
+assert.equal(matrixScroll().scroll.position,matrixMessagePosition);
+await act(2,control('Waterfall plane').id,'fft');
+assert.equal(matrixWaterfall().label,'Captured FFT waterfall');
+assert.match(matrixWaterfall().caption,/Hz audio · tune .*Measured FFT · sample \d+ · peak .* dB above modeled bin noise/);
+assert.equal(matrixScroll().scroll.position,matrixMessagePosition);
+await act(2,control('Waterfall plane').id,'evidence');
+assert.equal(matrixWaterfall().label,'Detector evidence waterfall');
+assert.match(matrixWaterfall().caption,/corrected detector grid.*Position /);
+assert.equal(matrixScroll().scroll.position,matrixMessagePosition);
+await act(2,control('Waterfall plane').id,'detector');
+assert.equal(matrixWaterfall().label,'Detector waterfall');
 await act(2,control('Scope view').id,'tones');
 assert.equal(matrixScroll().scroll.position,matrixMessagePosition);
 assert.match(matrixScope().caption,/^Tone 32/);
@@ -370,7 +396,7 @@ assert.match(matrixScope().caption,/6\.14 s window/);
 await ctrlWheel(matrixWaterfall,1);
 await wait(()=>matrixScroll().scroll.position===matrixScroll().scroll.maximum&&
     matrixScroll().scroll.page===normalScrollPage,6000);
-assert.match(matrixDecision().text,/^Message complete/,'Matrix zoom idle did not resume live follow at normal scale');
+assert.equal(matrixDecision().text,tailDecision,'Matrix zoom idle did not restore the latest replay observation');
 await act(2,control('Scope view').id,'input');
 await act(16,matrixScroll().id,'',1,0);
 assert.equal(matrixScroll().scroll.position,0);
@@ -398,9 +424,15 @@ await act(11,matrixProcessingTab.id);
 assert.match(control('Receiver processing').text,/^Automatic · 2 workers · /);
 assert.match(control('Receiver processing').text,/Simulation rendered samples · CPU [1-9]\d* \/ GPU 0\b/);
 assert.match(control('Receiver processing').text,/without Vulkan scoring/);
+await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Simulation').id);
+assert.equal(control('Carrier radius (Hz)'),undefined,'Simulation still shows receiver overrides with Developer mode off');
+assert.match(control('Applied simulation model').text,/Receiver overrides active/);
 await act(11,matrixConsoleTab.id);
 await act(2,control('Scope view').id,'input');
+await act(11,matrixProcessingTab.id);
+assert.equal(control('Clear received').enabled,true,'Matrix Processing lost the shared Clear received action');
 await act(4,control('Clear received').id);
+await act(11,matrixConsoleTab.id);
 assert.equal(control('Received messages').records.length,0);
 assert.equal(control('Selected message · exact bits').text,'');
 assert.equal(matrixScroll().scroll.maximum,0,'Matrix Clear left replay plot history');
@@ -438,11 +470,16 @@ await act(11,matrixConsoleTab.id);
 await act(1,control('Link command').id,'--modem matrix --path-loss-db 100 --spread-preset none --waveform 62.5');
 await act(4,control('Load').id);
 await act(4,control('Run simulation').id);
-await wait(()=>matrixDecision()?.text.startsWith('DATA accepted · word 173\nUTC address '),15000);
+await wait(()=>matrixDecision()?.text.includes('DATA accepted · word 173'),15000);
+await wait(matrixReplayComplete,15000);
+const fastMessage=control('Received messages').records[0].id;
+await act(2,control('Received messages').id,fastMessage);
+assert.match(matrixDecision().text,/^DATA accepted · word 173\nUTC address /);
 const fastReceivedAddress=Number(matrixDecision().text.match(/UTC address (\d+)/)?.[1]);
 assert(fastReceivedAddress>0,'Matrix compact DATA omitted its UTC key address');
-await wait(()=>matrixDecision()?.text.startsWith('Message complete\nUTC address '),15000);
-const fastClosingAddress=Number(matrixDecision().text.match(/UTC address (\d+)/)?.[1]);
+const fastAddressRange=control('Selected message · exact bits').text.match(/UTC addresses (\d+)–(\d+)/);
+assert.equal(Number(fastAddressRange?.[1]),fastReceivedAddress);
+const fastClosingAddress=Number(fastAddressRange?.[2]);
 assert.equal(fastClosingAddress,fastReceivedAddress+1,
     'Matrix compact acquisition did not physically score the next quiet slot');
 assert.match(matrixStatus()?.text??'',/^FSK 62\.5 Hz rate \/ 62\.5 Hz spacing · Sim 1\/1 words · closed/,

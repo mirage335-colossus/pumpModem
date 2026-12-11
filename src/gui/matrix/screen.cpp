@@ -21,6 +21,11 @@ Control matrix_page(Kind kind, Field field, Command command, Page page,
                     unsigned row, const char* label, const char* help = "") {
     return control(kind, field, command, Bitmap::none, page, row, label, help);
 }
+Control simulation_diagnostic(Kind kind, Field field, unsigned row, const char* label, const char* help) {
+    auto value=matrix_page(kind,field,Command::none,Page::matrix_simulation,row,label,help);
+    value.developer_only=true;
+    return value;
+}
 Control search_observation_control(Page page,unsigned row) {
     auto result=control(Kind::bitmap,Field::count,Command::none,Bitmap::matrix_search_observation,page,row,
                         "Raw acquisition aperture",
@@ -173,6 +178,9 @@ const std::vector<Control>& screen() {
         [] {auto value=matrix_page(Kind::toggle,Field::matrix_gpu,Command::none,Page::console,0,"GPU",
                     "Off assigns Matrix processing to CPU only. On enables continuously rebalanced CPU and GPU assignments, subject to the Compute choice.");
             value.slot=Slot::gpu;value.persistent=true;return value;}(),
+        [] {auto value=matrix_page(Kind::action,Field::count,Command::matrix_clear_received,Page::console,0,
+                    "Clear received","Discard received messages, plots, and queued receiver work.");
+            value.slot=Slot::clear;value.persistent=true;return value;}(),
         console_message_editor(Field::matrix_message_text,"Message text"),
         console_header_action(Command::matrix_use_text_draft,Slot::matrix_use_text_draft,"Use text",
                               "Send the saved text draft."),
@@ -184,8 +192,6 @@ const std::vector<Control>& screen() {
         console_signals(),
         console_header_action(Command::matrix_delete_signal,Slot::matrix_delete_signal,"Delete message",
                               "Delete the selected received message, including a provisional message."),
-        console_header_action(Command::matrix_clear_received,Slot::matrix_clear_received,"Clear received",
-                              "Discard received messages, plots, and queued receiver work."),
         console_readout(Field::matrix_signal_detail,Slot::matrix_signal_detail,"Selected message · exact bits"),
         [] {auto value=console_plot(Bitmap::matrix_scope,Slot::matrix_scope,"Observed IQ trace",
                     "Captured I/Q or narrowband tone measurements. Ctrl+wheel zooms in or out. Live follow and normal zoom resume after three seconds.");
@@ -234,8 +240,6 @@ const std::vector<Control>& screen() {
             control.help="Receive work is a model relative to one-copy 62.5 Hz rate / 62.5 Hz spacing UTC acquisition.";
             return control;
         }(),
-        matrix_page(Kind::choice, Field::matrix_source, Command::none, Page::matrix_setup, 3,
-                    "Operation", "Live uses the configured audio device. Simulation renders a continuous noisy receiver input."),
         matrix_page(Kind::choice, Field::matrix_profile, Command::none, Page::matrix_setup, 3,
                     "Waveform profile", "Auto fits the declared link, favors lower receiver work, then compares airtime among similarly demanding choices. The Console footer shows the active symbol rate and tone spacing in Hz. Match the accepted waveform at both ends."),
         matrix_page(Kind::choice, Field::matrix_position_pool, Command::none, Page::matrix_setup, 3,
@@ -248,10 +252,10 @@ const std::vector<Control>& screen() {
                     "Simulation model", "Declared applies the link's oscillator and spread settings, including a synthetic slow oscillator excursion. Stationary control retains the declarations without that excursion. Manual uses the values below."),
         matrix_page(Kind::choice, Field::matrix_channel, Command::none, Page::matrix_simulation, 0,
                     "Manual channel", "Changing this field selects Manual. Flat forces zero excess delay and Doppler width."),
-        matrix_page(Kind::choice, Field::matrix_start_mode, Command::none, Page::matrix_simulation, 0,
-                    "Search mode", "Blind uses capture UTC and searches both directions for clock mismatch. Aligned is a diagnostic with known timing and zero arrival, carrier, drift, and clock errors."),
-        matrix_page(Kind::choice, Field::matrix_search_kind, Command::none, Page::matrix_simulation, 0,
-                    "Acquisition", "Automatic uses the accepted link's search. Coarse, Fine phase and Carrier trajectories are simulation diagnostics. Fine needs one-cell tones and a blind arrival window. Trajectory scoring requires extended holds and uses the selected compute mode."),
+        simulation_diagnostic(Kind::choice,Field::matrix_start_mode,0,
+                              "Search mode","Blind uses capture UTC and searches both directions for clock mismatch. Aligned is a diagnostic with known timing and zero arrival, carrier, drift, and clock errors."),
+        simulation_diagnostic(Kind::choice,Field::matrix_search_kind,0,
+                              "Acquisition","Automatic uses the accepted link's search. Coarse, Fine phase and Carrier trajectories are simulation diagnostics. Fine needs one-cell tones and a blind arrival window. Trajectory scoring requires extended holds and uses the selected compute mode."),
         matrix_page(Kind::text, Field::matrix_shift, Command::none, Page::matrix_setup, 6, "Nominal shift (Hz)",
                     "Small audio-grid translation included in Matrix addressing. RF shift is declared separately above for oscillator calculations."),
         matrix_page(Kind::choice, Field::matrix_copies, Command::none, Page::matrix_setup, 7,
@@ -262,20 +266,18 @@ const std::vector<Control>& screen() {
                     "Tone hopping", "Experimental 0.4 s two-tone hopping requires the 6.25 Hz rate / 6.25 Hz spacing waveform, one cell per tone, and the standard position pool."),
         matrix_page(Kind::text, Field::matrix_epoch, Command::none, Page::matrix_setup, 9,
                     "Address epoch", "Use the same address epoch at both stations. Scheduled UTC sets the waveform address for each transmission."),
-        matrix_page(Kind::text, Field::matrix_words, Command::none, Page::matrix_simulation, 1,
-                    "Simulation words", "Comma-separated ten-bit integers, transmitted in consecutive word slots."),
         matrix_page(Kind::text, Field::matrix_en0, Command::none, Page::matrix_simulation, 1,
-                    "Block E/N0 (dB)", "Received energy per ten-bit word divided by the receiver noise spectral density."),
+                    "Block E/N0 (dB)", "Received energy per ten-bit word divided by receiver noise spectral density. The accepted link sets the starting value. Edits set the simulation and TX preview noise reference."),
         matrix_page(Kind::text, Field::matrix_seed, Command::none, Page::matrix_simulation, 1,
                     "Channel seed", "Nonnegative integer for repeatable propagation and oscillator effects. Every simulation draws fresh background noise."),
-        matrix_page(Kind::text, Field::matrix_carrier_radius, Command::none, Page::matrix_simulation, 1,
-                    "Carrier radius (Hz)", "Search radius is 0–31.25 Hz. Fine phase acquire covers the declared radius around coarse-bin residuals; larger radii cost more work."),
-        matrix_page(Kind::text, Field::matrix_start_window, Command::none, Page::matrix_simulation, 1,
-                    "Start search window (ms)", "Fine blind acquisition searches local start offsets through this window, up to 20000 ms. Independent of simulated arrival offset."),
-        matrix_page(Kind::text, Field::matrix_clock_trial, Command::none, Page::matrix_simulation, 4,
-                    "Receiver ±clock trial (ppm)", "Optional discrete affine receiver trials; independent of the simulated clock error."),
-        matrix_page(Kind::text, Field::matrix_drift_trial, Command::none, Page::matrix_simulation, 4,
-                    "Receiver ±drift trial (Hz/s)", "Optional discrete affine receiver trials; independent of the simulated drift."),
+        simulation_diagnostic(Kind::text,Field::matrix_carrier_radius,1,
+                              "Carrier radius (Hz)","Search radius is 0–31.25 Hz. Fine phase acquire covers the declared radius around coarse-bin residuals. Larger radii cost more work."),
+        simulation_diagnostic(Kind::text,Field::matrix_start_window,1,
+                              "Start search window (ms)","Fine blind acquisition searches local start offsets through this window, up to 20000 ms. Independent of simulated arrival offset."),
+        simulation_diagnostic(Kind::text,Field::matrix_clock_trial,4,
+                              "Receiver ±clock trial (ppm)","Optional discrete affine receiver trials, independent of the simulated clock error."),
+        simulation_diagnostic(Kind::text,Field::matrix_drift_trial,4,
+                              "Receiver ±drift trial (Hz/s)","Optional discrete affine receiver trials, independent of the simulated drift."),
         [] {
             auto value=readout(Field::matrix_simulation_applied,"Applied simulation model",Page::matrix_simulation,4);
             value.stretch=3;
@@ -283,12 +285,12 @@ const std::vector<Control>& screen() {
             value.scrollable=true;
             return value;
         }(),
-        matrix_page(Kind::choice, Field::matrix_covariance_mode, Command::none, Page::matrix_simulation, 5,
-                    "Diffuse covariance model", "Optional receiver-side two-ray covariance model, independent of the simulated channel effects."),
-        matrix_page(Kind::text, Field::matrix_covariance_width, Command::none, Page::matrix_simulation, 5,
-                    "Covariance Doppler width (Hz)", "Used only when Diffuse covariance model is On; supported range is 0–100 Hz."),
-        matrix_page(Kind::text, Field::matrix_covariance_delay, Command::none, Page::matrix_simulation, 5,
-                    "Covariance delay (ms)", "Used only when Diffuse covariance model is On; supported range is 0–500 ms."),
+        simulation_diagnostic(Kind::choice,Field::matrix_covariance_mode,5,
+                              "Diffuse covariance model","Optional receiver-side two-ray covariance model, independent of the simulated channel effects."),
+        simulation_diagnostic(Kind::text,Field::matrix_covariance_width,5,
+                              "Covariance Doppler width (Hz)","Used when Diffuse covariance model is On. Supported range is 0–100 Hz."),
+        simulation_diagnostic(Kind::text,Field::matrix_covariance_delay,5,
+                              "Covariance delay (ms)","Used when Diffuse covariance model is On. Supported range is 0–500 ms."),
         matrix_page(Kind::text, Field::matrix_cover_ratio, Command::none, Page::matrix_simulation, 5,
                     "Cover power ratio (linear)", "Simulation-only integrated shaped-cover power relative to unit DATA FSK power. 0 is exact Off; range is 0–16."),
         matrix_page(Kind::text, Field::matrix_arrival, Command::none, Page::matrix_simulation, 1,
@@ -301,9 +303,8 @@ const std::vector<Control>& screen() {
                     "Manual clock error (ppm)", "Changing this value selects Manual."),
         matrix_page(Kind::text, Field::matrix_spread, Command::none, Page::matrix_simulation, 3,
                     "Manual Doppler width (Hz)", "Changing this value selects Manual."),
-        matrix_page(Kind::text, Field::matrix_energy_aperture, Command::none, Page::matrix_simulation, 3,
-                    "Energy aperture ±bins",
-                    "Receiver-side wider per-tone energy aperture in the waveform's analysis bins. These bins can be closer together than the available tones. Independent of injected Doppler width."),
+        simulation_diagnostic(Kind::text,Field::matrix_energy_aperture,3,"Energy aperture ±bins",
+                              "Receiver-side wider per-tone energy aperture in the waveform's analysis bins. These bins can be closer together than the available tones. Independent of injected Doppler width."),
         matrix_page(Kind::text, Field::matrix_delay, Command::none, Page::matrix_simulation, 3,
                     "Manual excess delay (ms)", "Changing this value selects Manual."),
         matrix_page(Kind::choice,Field::matrix_helper_live_assist,Command::none,Page::matrix_setup,10,
@@ -322,7 +323,7 @@ const std::vector<Control>& screen() {
         search_observation_control(Page::matrix_processing,5),
         matrix_page(Kind::action,Field::count,Command::matrix_preview,Page::matrix_simulation,8,
                     "Generate emitted TX waterfall preview",
-                    "Renders expected transmitter composite with its stated AWGN reference. This is not a receiver receipt and contains no propagation channel effects."),
+                    "Renders the first word of the active Console draft as an expected transmitter composite with its stated AWGN reference."),
         {.kind=Kind::bitmap,.bitmap=Bitmap::matrix_tx_preview,.page=Page::matrix_simulation,.row=9,
          .label="Expected emitted composite · TX preview only",.slot=Slot::matrix_tx_preview,
          .help="Source-side preview at an example UTC address, with an explicit noise reference.",

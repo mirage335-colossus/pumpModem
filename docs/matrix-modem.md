@@ -57,8 +57,9 @@ marker. Both text peers need the same framing version.
 
 Choose one or two scored quiet slots on Console. One is the default, and both
 peers must use the same count. A possible text interpretation is previewed after its
-first scored quiet slot when the selected count is two. **Delete message** and
-**Clear received** are in the browser header. Both hide a removed incoming
+first scored quiet slot when the selected count is two. **Delete message**
+is in the browser header. Use the standard top-right **Clear received** to
+clear the list, plots and queued receive work. Both hide a removed incoming
 entry through its scored closure while reception continues. Use the
 scrollbar, wheel on any plot, **Previous row** or **Next row** to inspect
 history. Moving through scored events updates the plots, receiver decisions
@@ -94,6 +95,19 @@ source time before device buffering. At the end of transmission, both plots
 return to receive follow and the previous receive scope view. Select
 **Transmit output** to inspect the retained TX tones or the simulated signal
 before the channel.
+
+The **Captured FFT** plane shows measured spectra on the audio grid. Long
+simulations keep up to 2,048 FFT snapshots across the replay. Their spacing
+and measured FFT duration appear in the caption where capture is sparse.
+Receive simulation FFT levels share a modeled bin-noise reference. The
+detector plane shows the receiver's normalized power on its corrected grid,
+including the winning carrier trajectory when applicable. These views let
+the same replay show a weak detector observation even when its tone is
+submerged in the individual capture spectra. Follow keeps the latest scored
+decision available while the plots continue along the capture timeline.
+In the 1 mW, 180 dB HF moderate Console check, each regular FFT measured
+0.16 s and snapshots were spaced 128.16 s apart. All 2,048 snapshots remained
+available after quiet closure, and selecting `t` returned to its DATA tones.
 
 Select **Decoded tones** under **Scope view** to inspect a word after the
 receiver accepts it. The trace uses the fitted timing and carrier to mix each
@@ -1179,9 +1193,14 @@ HF measurements show that those can vary with path, local time and solar
 conditions. [ITU-R F.1487](https://www.itu.int/dms_pubrec/itu-r/rec/f/R-REC-F.1487-0-200005-I%21%21PDF-E.pdf#page=12) ·
 [Grape HF Doppler observations](https://essd.copernicus.org/articles/15/1403/2023/essd-15-1403-2023.html#section4)
 
-A run uses the active Console message or bits. With an empty draft, it uses
-the **Simulation words** field. The TX preview renders the first DATA word
-from the same source. Each new simulation draws fresh Gaussian
+A run uses the active message text or transmit bits on Console. The TX
+preview renders the first DATA word from the same draft. Both operations
+require a valid draft. Developer mode exposes diagnostic search and
+receiver overrides in Matrix Simulation. The applied-model readout identifies
+diagnostic settings used for the run, including overrides that remain active
+when Developer mode is hidden. The accepted link supplies the
+initial block E/N₀, and editing that value sets the simulation and TX
+preview noise reference. Each new simulation draws fresh Gaussian
 background noise from an OS-seeded cryptographic generator. The propagation
 seed repeats the fading and modeled oscillator parameters. Replay uses the original simulation's
 captured observations. The ordinary simulation dates synthetic capture and
@@ -2838,7 +2857,8 @@ GPUs.
 
 For the broader case from the default Matrix settings, load
 `--modem matrix --path-loss-db 100 --spread-preset none --waveform 62.5`
-in Console and enter `fox`. In Matrix Simulation choose Flat, Blind and Coarse.
+in Console and enter `fox`. Enable Developer mode, then choose Flat, Blind
+and Coarse in Matrix Simulation.
 Set arrival offset to 18.037 s and block E/N₀ to 43 dB. Use a 31.25 Hz carrier
 search radius, ±100 ppm receiver clock trials and ±0.08 Hz/s drift trials.
 The injected errors were 17.2 Hz carrier, 50 ppm clock and 0.04 Hz/s drift.

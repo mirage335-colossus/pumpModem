@@ -29,10 +29,14 @@ Waterfall intensity rises from dim blue to white. Thin amber brackets sit
 beside detected tones, leaving the tone pixels visible.
 The draft editors sit above the received browser, which sits above the
 I/Q scope and waterfall. The draft selected for transmission has a trailing
-arrow. The browser's top-right actions delete
-one message or clear the list, including any incoming entry through closure.
-History keeps 512 rows, with the newest 128 shown during live follow. The
-waterfall scrollbar's down arrow returns to live. Selecting a received message
+arrow. **Delete message** stays in the browser header. The standard top-right
+**Clear received** clears Matrix messages, plots and queued receiver work.
+Live history keeps 512 rows, with the newest 128 shown during live follow.
+Simulation replay retains its bounded FFT snapshots at their capture times.
+The captured FFT shows measured intervals and labels the cadence when it
+samples long captures. The detector uses its own scored time intervals and
+frequency grid. The waterfall scrollbar's down arrow returns to live.
+Selecting a received message
 seeks to its last observed DATA tone while those samples are retained. Plot
 navigation moves the scope, waterfall, phase plot, receiver decisions and
 message selection together. Ctrl+wheel on a plot zooms the time window at the

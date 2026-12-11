@@ -5,12 +5,15 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace datapump::matrix {
 
-// One 160 ms live capture interval. power_db is the normalized, unwindowed
-// 512-point complex FFT magnitude in dBFS, ordered by Matrix grid position
-// (-1100 Hz through +1093.75 Hz relative to the configured center).
+inline constexpr std::size_t simulation_capture_row_limit = 2048;
+
+// One measured capture cell. power_db is the normalized, unwindowed 512-point
+// complex FFT in dBFS, ordered by Matrix grid position relative to the tuned
+// center at the active IQ rate.
 struct CaptureRow {
     std::uint64_t first_sample = 0;
     std::array<float, grid_positions> power_db{};
@@ -18,6 +21,12 @@ struct CaptureRow {
     bool gap_before = false;
     // A finite output stream can end partway through a cell.
     std::size_t sample_count = cell_samples;
+    // Spacing of deliberately sparse capture snapshots, zero for a dense stream.
+    // This does not extend the actual interval measured by this row's FFT.
+    std::uint64_t snapshot_step_samples = 0;
+    // Expected simulated background noise per unwindowed FFT bin. An absent
+    // value leaves the spectrum on its dBFS reference.
+    std::optional<float> noise_reference_db{};
 };
 
 } // namespace datapump::matrix

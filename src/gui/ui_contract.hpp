@@ -30,7 +30,7 @@ enum class Field {
     legacy_profile, legacy_carrier, legacy_squelch, legacy_transcript, legacy_text, legacy_status, legacy_device, legacy_volume, legacy_exclusive, legacy_mono,
     matrix_source, matrix_profile, matrix_compute, matrix_simulation_model, matrix_simulation_applied,
     matrix_channel, matrix_device, matrix_shift, matrix_copies, matrix_hold,
-    matrix_key, matrix_epoch, matrix_ordinal, matrix_words, matrix_arrival, matrix_carrier, matrix_drift, matrix_spread,
+    matrix_key, matrix_epoch, matrix_ordinal, matrix_arrival, matrix_carrier, matrix_drift, matrix_spread,
     matrix_start_mode, matrix_en0, matrix_delay, matrix_clock, matrix_seed,
     matrix_hopping, matrix_search_kind, matrix_carrier_radius, matrix_start_window,
     matrix_clock_trial, matrix_drift_trial, matrix_covariance_mode, matrix_covariance_width, matrix_covariance_delay,

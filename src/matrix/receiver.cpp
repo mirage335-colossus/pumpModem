@@ -3145,20 +3145,22 @@ struct Receiver::Impl {
         const auto& schedule = schedules[peak.schedule];
         const auto start_row = (peak.start - projected_group_start) / projected_start_step;
         const int shift = static_cast<int>(std::lround(peak.frequency / bin_hz));
+        // Both planes must use the winning trajectory's corrected bins. The
+        // power display keeps the narrow projection, while evidence uses the
+        // aperture (narrow or spread) that supplied the decision.
+        const auto* moving = peak.long_wander_path ? &long_wander->lanes.front() : nullptr;
+        const auto& power = moving ? moving->energy : (long_power ? tile.energy : tile.observed);
+        const auto& evidence = moving ? (peak.spread ? moving->spread : moving->energy)
+                                      : (peak.spread ? tile.spread : tile.energy);
         energy_search.parallel(rows.size(), stop, [&](std::size_t index) {
             const auto slot = index + tones - rows.size();
             const auto offset = (start_row + slot * tile.stride) * projection_bins;
+            const auto display_offset = moving ? slot * projection_bins : offset;
             auto& display = rows[index];
             for (unsigned p = 0; p < grid_positions; ++p) {
-                const auto bin = fft_bin(p, shift);
-                const auto observed = long_power ? tile.energy[offset + bin] : tile.observed[offset + bin];
-                display.power_db[p] = 10.f * std::log10(std::max(1.e-8f, observed));
-                if (peak.long_wander_path) {
-                    const auto& lane = long_wander->lanes.front();
-                    display.evidence[p] = (peak.spread ? lane.spread : lane.energy)[slot * projection_bins + bin] / power_cap;
-                } else {
-                    display.evidence[p] = (peak.spread ? tile.spread[offset + bin] : tile.energy[offset + bin]) / power_cap;
-                }
+                const auto bin = display_offset + fft_bin(p, shift);
+                display.power_db[p] = 10.f * std::log10(std::max(1.e-8f, power[bin]));
+                display.evidence[p] = evidence[bin] / power_cap;
             }
             const auto& tone = schedule.tones[slot];
             display.position = tone.position[peak.word];

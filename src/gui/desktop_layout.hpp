@@ -47,7 +47,7 @@ enum class Slot {
     symbol_burst, symbol_burst_random, wrong_key_admission,
     matrix_scope, matrix_waterfall, matrix_decision, matrix_phase, matrix_results, matrix_tx_preview,
     matrix_signals, matrix_message_editor, matrix_signal_detail, matrix_message_bits, matrix_history_scroll,
-    matrix_delete_signal, matrix_clear_received, matrix_use_text_draft, matrix_use_bits_draft, matrix_scope_view,
+    matrix_delete_signal, matrix_use_text_draft, matrix_use_bits_draft, matrix_scope_view,
     matrix_view, matrix_track, matrix_phase_reference, matrix_follow, matrix_previous, matrix_next,
     matrix_playback, matrix_replay, matrix_quiet_slots, matrix_status,
     matrix_link_power, matrix_link_power_unit, matrix_link_loss, matrix_link_noise, matrix_link_margin,
@@ -127,8 +127,7 @@ struct DesktopLayout {
         const int matrix_signals_y=matrix_browser_header_y+23;
         const int matrix_signals_height=matrix_height(36,82);
         const int matrix_browser_action_width=std::min(112,matrix_waterfall_width/4);
-        const int matrix_clear_received_x=matrix_inset+matrix_waterfall_width-matrix_browser_action_width;
-        const int matrix_delete_signal_x=matrix_clear_received_x-matrix_browser_action_width-std::min(6,matrix_waterfall_width/8);
+        const int matrix_delete_signal_x=matrix_inset+matrix_waterfall_width-matrix_browser_action_width;
         const int matrix_scope_frame_h=matrix_height(45,84);
         constexpr int matrix_scope_selector_height=22,matrix_scope_selector_width=124;
         const int matrix_scope_y=matrix_signals_y+matrix_signals_height+6;
@@ -209,8 +208,6 @@ struct DesktopLayout {
             matrix_scope_view_width,matrix_scope_selector_height};
         out[Slot::matrix_signals]={matrix_inset,matrix_signals_y,matrix_waterfall_width,matrix_signals_height};
         out[Slot::matrix_delete_signal]={matrix_delete_signal_x,matrix_browser_header_y+1,
-            matrix_browser_action_width,compact_action_height};
-        out[Slot::matrix_clear_received]={matrix_clear_received_x,matrix_browser_header_y+1,
             matrix_browser_action_width,compact_action_height};
         const int matrix_text_width=matrix_columns/2;
         const int matrix_bits_width=matrix_columns-matrix_text_width;

@@ -332,6 +332,208 @@ void waterfall_palette_preserves_fixed_power_scales() {
           "Matrix zoom or selection hid the saturated received tone");
 }
 
+void sparse_waterfall_preserves_elapsed_time_and_plane() {
+    using namespace matrix;
+    using namespace matrix_ui;
+    constexpr unsigned width=grid_positions,height=8,bin=21;
+    constexpr std::array<unsigned char,3> blank{12,16,22},gap{95,75,52},white{255,255,255};
+    Waterfall waterfall;
+    waterfall.set_replay_position(0);
+    waterfall.set_view(WaterfallView::fft_power);
+    waterfall.set_zoom(6); // Two sparse cadence intervals fit in this window.
+    const auto capture=[&](unsigned cell,float db,bool lost_input) {
+        auto row=std::make_shared<CaptureRow>();
+        row->first_sample=cell*cell_samples;
+        row->snapshot_step_samples=4*cell_samples;
+        row->noise_reference_db=-65.f;
+        row->gap_before=lost_input;
+        row->power_db.fill(db);
+        waterfall.push_live(std::move(row));
+    };
+    capture(0,-47.f,false);
+    capture(4,-65.f,true);
+    capture(6,-65.f,false); // The last retained step is shorter.
+    waterfall.set_replay_position(8*cell_samples);
+    const auto raw=paint_waterfall(waterfall,width,height);
+    check(waterfall_pixel(raw,bin,0)==white&&waterfall_pixel(raw,bin,1)==blank&&
+          waterfall_pixel(raw,bin,4)!=white&&waterfall_pixel(raw,bin,4)!=blank&&
+          waterfall_pixel(raw,bin,4)==waterfall_pixel(raw,bin,6)&&
+          waterfall_pixel(raw,bin,5)==blank&&waterfall_pixel(raw,bin,7)==blank&&
+          waterfall_pixel(raw,0,4)==gap&&waterfall_pixel(raw,0,6)!=gap,
+          "Matrix sparse FFTs lost their clock spacing, common power scale, or true gap marker");
+    check(waterfall.view_title()=="Captured FFT waterfall"&&
+          waterfall.band_caption().find("0.16 s FFT snapshots every 0.64 s")!=std::string::npos&&
+          waterfall.band_caption().find("1.28 s window")!=std::string::npos,
+          "Matrix sampled FFT did not identify the aperture, cadence, and elapsed window");
+
+    auto score=std::make_shared<Receipt>();
+    score->decision=Decision::data;
+    score->payload=173;
+    score->scored_through=3*cell_samples;
+    score->detector.resize(1);
+    score->detector.front().power_db.fill(18.f);
+    score->detector.front().evidence.fill(1.f);
+    score->alternate.emplace();
+    score->alternate->rows=score->detector;
+    score->alternate->first_sample=6*cell_samples;
+    score->alternate->coherent_window=1;
+    waterfall.set_replay_position(2*cell_samples);
+    waterfall.push(score);
+    check(!waterfall.cursor().receipt,"Matrix replay disclosed DATA before the score frontier");
+    waterfall.set_replay_position(8*cell_samples);
+    const auto data_decision=waterfall.decision_text();
+    check(waterfall.cursor().receipt==score && waterfall.cursor().end==8*cell_samples &&
+          data_decision.starts_with("DATA accepted · word 173\nOrdinal ")&&
+          data_decision.find(" · latest scored at 0.48 s")!=std::string::npos,
+          "Matrix replay lost its latest disclosed DATA or moved the elapsed cursor to an older score");
+    check(paint_waterfall(waterfall,width,height).pixels()==raw.pixels(),
+          "Matrix captured FFT inherited unrelated detector power");
+    for(const auto view:{WaterfallView::detector,WaterfallView::evidence}) {
+        waterfall.set_view(view);
+        const auto scored=paint_waterfall(waterfall,width,height);
+        check(waterfall_pixel(scored,bin,0)==white&&waterfall_pixel(scored,bin,4)==blank&&
+              waterfall.band_caption().find("corrected detector grid")!=std::string::npos,
+              "Matrix mixed measured FFT power into the corrected detector frame");
+    }
+    waterfall.set_track(WaterfallTrack::coherent_maximum);
+    const auto alternate=paint_waterfall(waterfall,width,height);
+    check(waterfall_pixel(alternate,bin,0)==blank&&waterfall_pixel(alternate,bin,6)==white,
+          "Matrix alternate detector branch used the primary branch's sample position");
+
+    auto closure=std::make_shared<Receipt>();
+    closure->decision=Decision::complete;
+    closure->score_first_sample=5*cell_samples;
+    closure->scored_through=9*cell_samples;
+    closure->detector.resize(1);
+    waterfall.push(closure);
+    check(waterfall.cursor().receipt==score,"Matrix replay displaced DATA with undisclosed closure");
+    waterfall.set_replay_position(10*cell_samples);
+    const auto quiet_decision=waterfall.decision_text();
+    check(waterfall.cursor().receipt==closure&&waterfall.cursor().end==10*cell_samples&&
+          quiet_decision.starts_with("Message complete\nOrdinal ")&&
+          quiet_decision.find(" · latest scored at 1.44 s")!=std::string::npos,
+          "Matrix replay lost quiet completion after an elapsed-time jump past its frontier");
+}
+
+void waterfall_newest_row_and_physical_marker() {
+    using namespace matrix;
+    using namespace matrix_ui;
+    constexpr unsigned width=grid_positions,height=100,position=21;
+    constexpr std::array<unsigned char,3> amber{216,191,112},white{255,255,255};
+    Waterfall waterfall;
+    waterfall.set_view(WaterfallView::fft_power);
+    for(std::size_t cell=0;cell<Waterfall::live_viewport_rows;++cell) {
+        CaptureRow capture;
+        capture.first_sample=cell*cell_samples;
+        capture.power_db.fill(-100.f);
+        if(cell+1==Waterfall::live_viewport_rows)capture.power_db[position+2]=-20.f;
+        waterfall.push_live(std::move(capture));
+    }
+    auto score=std::make_shared<Receipt>();
+    score->decision=Decision::data;
+    score->score_first_sample=(Waterfall::live_viewport_rows-1)*cell_samples;
+    score->carrier_hz=2*spacing_hz;
+    score->detector.resize(1);
+    score->detector.front().position=position;
+    score->detector.front().power_db[position]=18.f;
+    waterfall.push(score);
+    const auto last=paint_waterfall(waterfall,width,height);
+    check(waterfall_pixel(last,position+2,height-1)==white&&waterfall_pixel(last,position+3,height-1)==amber&&
+          waterfall_pixel(last,position-1,height-1)!=amber,
+          "Matrix short raster lost the newest row or marked a corrected bin on the physical FFT");
+    waterfall.set_view(WaterfallView::detector);
+    const auto corrected=paint_waterfall(waterfall,width,height);
+    check(waterfall_pixel(corrected,position,height-1)==white&&
+          waterfall_pixel(corrected,position-1,height-1)==amber&&
+          waterfall_pixel(corrected,position+3,height-1)!=amber,
+          "Matrix detector marker was shifted from its corrected grid when the carrier fit was nonzero");
+}
+
+void waterfall_uses_each_detector_clock_fit() {
+    using namespace matrix;
+    using namespace matrix_ui;
+    constexpr unsigned width=64,height=cell_samples,bin=21;
+    constexpr std::uint64_t start=10*cell_samples;
+    constexpr std::array<unsigned char,3> blank{12,16,22},white{255,255,255};
+    Profile profile;
+    profile.copies=1;
+    profile.cells_per_tone=64;
+    const auto offset=profile.tone_offset(profile.tone_count()-1);
+    Waterfall waterfall;
+    waterfall.configure_profile(profile);
+    waterfall.set_zoom(7); // One captured FFT interval yields one sample per pixel.
+
+    auto receipt=std::make_shared<Receipt>();
+    receipt->decision=Decision::data;
+    receipt->score_first_sample=start;
+    receipt->clock_ppm=100;
+    receipt->detector.resize(1);
+    receipt->detector.front().power_db.fill(18.f);
+    receipt->alternate.emplace();
+    receipt->alternate->first_sample=start+32;
+    receipt->alternate->clock_ppm=-100;
+    receipt->alternate->coherent_window=1;
+    receipt->alternate->rows=receipt->detector;
+    waterfall.push(receipt);
+
+    const auto capture=[&](std::uint64_t edge) {
+        CaptureRow row;
+        row.first_sample=edge-cell_samples/2;
+        waterfall.push_live(std::move(row));
+    };
+    const auto check_edge=[&](WaterfallTrack track,unsigned y,bool beginning) {
+        waterfall.set_track(track);
+        const auto image=paint_waterfall(waterfall,width,height);
+        check(waterfall_pixel(image,bin,y-1)==(beginning?blank:white)&&
+              waterfall_pixel(image,bin,y)==(beginning?white:blank),
+              "Matrix waterfall did not apply the branch's affine clock fit to a half-open detector edge");
+    };
+    // The last tone starts 1,015,808 nominal samples after the receipt's
+    // origin. Positive clock fit moves the first physical sample 101 back;
+    // negative fit moves it 102 forward before the alternate origin shift.
+    capture(start+offset);
+    check_edge(WaterfallTrack::automatic,256-101,true);
+    check_edge(WaterfallTrack::coherent_maximum,256+32+102,true);
+    capture(start+offset+profile.tone_samples());
+    check_edge(WaterfallTrack::automatic,256-104,false);
+    check_edge(WaterfallTrack::coherent_maximum,256+32+105,false);
+
+    CaptureRow after;
+    after.first_sample=start+offset+profile.tone_samples()-104;
+    after.sample_count=1;
+    waterfall.push_live(std::move(after));
+    check(!waterfall.cursor().receipt,"Matrix raw capture inherited a receipt beyond its fitted exclusive end");
+}
+
+void sampled_replay_keeps_captures_for_message_seek() {
+    using namespace matrix;
+    using namespace matrix_ui;
+    constexpr auto replay_samples=simulation_capture_row_limit*4*cell_samples;
+    constexpr auto data_first=64*cell_samples;
+    Waterfall waterfall;
+    waterfall.set_replay_position(0);
+    for(std::size_t i=0;i<simulation_capture_row_limit;++i) {
+        auto row=std::make_shared<CaptureRow>();
+        row->first_sample=i*4*cell_samples;
+        row->snapshot_step_samples=4*cell_samples;
+        waterfall.push_live(std::move(row));
+    }
+    auto receipt=std::make_shared<Receipt>();
+    receipt->decision=Decision::data;
+    receipt->score_first_sample=data_first;
+    receipt->scored_through=data_first+cell_samples;
+    receipt->detector.resize(1);
+    waterfall.push(receipt);
+    waterfall.set_replay_position(replay_samples);
+    check(waterfall.history_size()==simulation_capture_row_limit&&waterfall.cursor().receipt==receipt,
+          "Matrix replay lost the last scored decision after retaining the full capture");
+    waterfall.select_row(0);
+    check(!waterfall.cursor().receipt&&
+          waterfall.seek_data(data_first+cell_samples-1,0)&&waterfall.cursor().receipt==receipt&&
+          waterfall.cursor().end==data_first+cell_samples,
+          "Matrix bounded replay discarded its early DATA when the operator selected a received message");
+}
+
 void messages_and_waterfall_share_event_coordinates() {
     using namespace matrix;
     matrix_ui::MessageHistory messages;
@@ -1310,6 +1512,9 @@ void console_detector_layout(Application& app) {
     const auto& browser=matrix_console_field(ui::Field::matrix_signals);
     const auto& remove=matrix_console_command(ui::Command::matrix_delete_signal);
     const auto& clear=matrix_console_command(ui::Command::matrix_clear_received);
+    check(clear.slot==ui::Slot::clear&&clear.persistent&&std::ranges::count_if(controls,[&](const auto& control) {
+        return control.kind==ui::Kind::action&&std::string_view(control.label)=="Clear received"&&app.control(control).visible;
+    })==1,"Matrix does not show one standard Clear received action");
     check(std::ranges::none_of(ui::matrix_screen(),[](const auto& control) {
         return control.field==ui::Field::matrix_editor_mode;
     }),"Matrix still declares a message format dropdown");
@@ -1378,9 +1583,10 @@ void console_detector_layout(Application& app) {
         check(text_frame.y+text_frame.h<=browser_frame.y && bits_frame.y+bits_frame.h<=browser_frame.y &&
               browser_frame.y+browser_frame.h<=scope_frame.y,
               "Matrix transmit editors, received browser and scope are out of order");
-        check(remove_frame.y==clear_frame.y && remove_frame.y+remove_frame.h<=browser_frame.y &&
-              remove_frame.x+remove_frame.w<=clear_frame.x && clear_frame.x+clear_frame.w==browser_frame.x+browser_frame.w,
-              "Matrix history actions are not in the upper-right browser header");
+        check(remove_frame.y+remove_frame.h<=browser_frame.y && remove_frame.x+remove_frame.w==browser_frame.x+browser_frame.w,
+              "Matrix Delete message is not in the upper-right browser header");
+        check(clear_frame==ui::DesktopLayout(width,height)[ui::Slot::clear]&&clear_frame.y+clear_frame.h<=app.tabs_bounds(width,height).y,
+              "Matrix Clear received is outside its shared application header slot");
         check(decision_frame.x >= phase_frame.x && decision_frame.h>0 && phase_frame.h>30 && results_frame.h>0 &&
               decision_frame.y > waterfall_frame.y &&
               phase_frame.y >= decision_frame.y + decision_frame.h,
@@ -1431,13 +1637,13 @@ void simulation_through_application() {
         return option.id == "live" && option.enabled;
     }), "Simulation-only frontend offered Matrix live audio on Console");
 
-    const auto& setup = matrix_control(F::matrix_source);
-    const auto setup_view = app.control(setup);
-    check(setup_view.visible && setup_view.state.selected == "simulation",
-          "Matrix setup operation is not selected and visible");
+    check(std::ranges::count(ui::matrix_screen(),F::matrix_source,&ui::Control::field)==1 &&
+          std::ranges::none_of(ui::matrix_screen(),[](const auto& control) {
+              return std::string_view(control.label)=="Simulation words";
+          }), "Matrix still offers duplicate operation or payload controls");
     check(app.field(F::matrix_profile).selected == "auto" &&
           app.field(F::matrix_key).selected == "key:WARNING-Amateur" &&
-          app.field(F::matrix_words).text == "173, 487" &&
+          app.field(F::matrix_message_text).text.empty()&&app.field(F::matrix_message_bits).text.empty()&&
           app.field(F::matrix_compute).selected == "automatic",
           "Matrix declared defaults changed unexpectedly");
     const auto& volume=matrix_console_field(F::matrix_volume);
@@ -1468,8 +1674,14 @@ void simulation_through_application() {
     app.select(F::matrix_copies, "1");
 
     app.select_page(ui::Page::matrix_simulation);
+    const auto& acquisition=matrix_page_control(F::matrix_search_kind,ui::Page::matrix_simulation);
+    check(!app.control(acquisition).visible&&app.control(matrix_page_control(
+          F::matrix_simulation_model,ui::Page::matrix_simulation)).visible,
+          "Matrix mixed diagnostic search overrides into the ordinary simulation controls");
+    app.toggle(F::developer_mode,true);
+    check(app.control(acquisition).visible,"Matrix developer controls lost diagnostic acquisition options");
+    app.toggle(F::developer_mode,false);
     app.select(F::matrix_channel, "flat");
-    app.edit(F::matrix_words, "173");
     app.edit(F::matrix_en0, "50");
     app.edit(F::matrix_arrival, "0");
     app.edit(F::matrix_carrier, "0");
@@ -1488,6 +1700,9 @@ void simulation_through_application() {
     const auto& bits_editor=matrix_console_field(F::matrix_message_bits);
     check(app.control(bits_editor).visible && app.field(F::matrix_quiet_slots).selected=="1",
           "Matrix Console should show the editable transmit bits and default to one quiet slot");
+    app.activate(matrix_console_command(C::matrix_run_operation));
+    check(app.field(F::matrix_status).text=="Enter message text or transmit bits on Console"&&
+          !app.enabled(C::matrix_cancel),"Matrix simulation started with an empty Console draft");
     app.edit(text_editor,"A");
     check(app.field(F::matrix_message_bits).text=="1111101000 0011111111"&&
           app.control(text_editor).label.ends_with(" →")&&!app.control(bits_editor).label.ends_with(" →"),
@@ -1677,7 +1892,7 @@ void simulation_through_application() {
           "Matrix waterfall down arrow did not return to newest immediately");
     const auto& phase = matrix_bitmap(ui::Bitmap::matrix_detector_phase);
     const auto quiet_phase = app.bitmap(phase, 256);
-    check(quiet_phase.caption == "Scored absence",
+    check(quiet_phase.caption.starts_with("Scored absence"),
           "Matrix Console phase plot did not follow the quiet completion receipt");
     BitmapImage data_phase_image(256, 96), quiet_phase_image(256, 96);
     observed_phase->source.paint(full_bitmap_request(256, 96, false, true),
@@ -1759,7 +1974,7 @@ void simulation_through_application() {
     app.select(F::fast_mode, "robust");
     check(app.field(F::fast_mode).selected == "robust" &&
           !app.control(waterfall).visible &&
-          app.field(F::matrix_words).text == "173",
+          app.field(F::matrix_message_bits).text == "00101011 0",
           "Switching away from Matrix did not hide its surface or retain its draft");
     app.close();
 }
@@ -1941,6 +2156,7 @@ void matrix_console_applies_only_supported_plans() {
           app.field(F::matrix_console_status).text.starts_with(matrix_fsk_prefix(weak_plan.profile)),
           "Matrix did not apply and show the declared automatic plan at 170 dB");
     const auto& run=matrix_console_command(C::matrix_run_operation);
+    app.edit(F::matrix_message_text,"t");
     app.select(F::matrix_hold,"2");
     app.select(F::matrix_search_kind,"trajectories");
     app.activate(run);
@@ -1972,7 +2188,6 @@ void matrix_console_applies_only_supported_plans() {
         }
         check(app.enabled(C::matrix_run_operation),"Matrix simulation fixture did not cancel");
     };
-    app.edit(F::matrix_message_text,"t");
     app.activate(run);
     check(app.field(F::matrix_status).text=="Matrix simulation running"&&
           app.field(F::matrix_simulation_applied).text.starts_with("Declared · Gaussian rays · 0.5 Hz / 1 ms")&&
@@ -2123,6 +2338,7 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
             std::this_thread::sleep_for(10ms);
         }
     };
+    app.edit(F::matrix_message_bits,"0010101101 0111100111");
     app.activate(matrix_console_command(C::matrix_run_operation));
     finish_computation();
     check(app.field(F::matrix_status).text=="Simulation replay playing"&&
@@ -2139,10 +2355,10 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
           "Matrix did not apply the declared Off oscillator and flat-channel controls");
     app.select_page(ui::Page::matrix_simulation);
     const auto& preview_action=matrix_page_action(C::matrix_preview,ui::Page::matrix_simulation);
-    app.edit(F::matrix_words,"");
+    app.edit(F::matrix_message_bits,"");
     app.activate(preview_action);
-    check(app.field(F::matrix_status).text=="Enter Simulation words or a Console message",
-          "Matrix preview substituted a hidden default word when both inputs were empty");
+    check(app.field(F::matrix_status).text=="Enter message text or transmit bits on Console",
+          "Matrix preview substituted a hidden default word for the empty draft");
     app.edit(F::matrix_message_text,"t");
     app.activate(preview_action);
     const auto& preview_status=app.field(F::matrix_console_status).text;
@@ -2157,9 +2373,8 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
         std::this_thread::sleep_for(10ms);
     }
     check(app.field(F::matrix_status).text.starts_with("Expected TX preview generated"),
-          "Matrix preview could not use the Console draft with empty Simulation words");
-    app.edit(F::matrix_message_text,"");
-    app.edit(F::matrix_words,"173, 487");
+          "Matrix preview could not use the active Console text draft");
+    app.edit(F::matrix_message_bits,"0010101101 0111100111");
     app.select_page(ui::Page::console);
     app.activate(matrix_console_command(C::matrix_replay));
     matrix::Profile replacement_profile;
@@ -2204,8 +2419,11 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
     app.select_page(ui::Page::console);
     const auto& run=matrix_console_command(C::matrix_run_operation);
     app.activate(run);
-    check(app.control(clear).enabled,"Matrix Clear was disabled while DSP work was pending");
+    app.select_page(ui::Page::matrix_processing);
+    check(app.control(clear).visible&&app.control(clear).enabled,
+          "Matrix Clear was unavailable from Matrix Processing while DSP work was pending");
     app.activate(clear);
+    app.select_page(ui::Page::console);
     const auto clear_deadline=std::chrono::steady_clock::now()+5s;
     do {
         app.tick();
@@ -2217,10 +2435,14 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
           app.field(F::matrix_history_scroll).scroll.maximum==0&&!app.enabled(C::matrix_replay),
           "Discarded Matrix simulation work repopulated Clear received");
     app.edit(F::matrix_message_text,"t");
+    app.activate(matrix_console_command(C::matrix_use_text_draft));
+    check(app.field(F::matrix_message_bits).text=="0101111111",
+          "Matrix did not restore the saved Console text draft for the next simulation");
     app.activate(run);
     finish_computation();
-    check(app.field(F::matrix_console_status).text.find("Sim 1/1 words · closed")!=std::string::npos,
-          "Matrix did not send and close one DATA word for t after Clear received");
+    const auto& outcome=app.field(F::matrix_console_status).text;
+    if(outcome.find("Sim 1/1 words · closed")==std::string::npos)
+        throw std::runtime_error("Matrix did not send and close one DATA word for t after Clear received: "+outcome);
     const auto replay_deadline=std::chrono::steady_clock::now()+6s;
     constexpr auto text_detail="Possible text · t\nBits: 0101111111\n";
     while(!app.field(F::matrix_signal_detail).text.starts_with(text_detail)&&
@@ -2268,6 +2490,10 @@ int main() {
         fast_waveform_history_and_axes();
         guarded_waterfall_marks_received_tone();
         waterfall_palette_preserves_fixed_power_scales();
+        sparse_waterfall_preserves_elapsed_time_and_plane();
+        waterfall_newest_row_and_physical_marker();
+        waterfall_uses_each_detector_clock_fit();
+        sampled_replay_keeps_captures_for_message_seek();
         messages_and_waterfall_share_event_coordinates();
         message_seek_inside_live_capture_row();
         live_capture_timeline();
