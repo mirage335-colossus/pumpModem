@@ -32,16 +32,23 @@ inline constexpr int hop_quiet_samples = 64;
 inline constexpr int hop_ramp_samples = 64;
 inline constexpr int hop_flat_offset = hop_quiet_samples + hop_ramp_samples;
 // Each hold is the total number of energy cells per logical tone, across its visits.
-inline constexpr std::array<unsigned, 8> long_tone_holds{400, 800, 1600, 3200, 6400, 12800, 16000, 25600};
+inline constexpr unsigned max_unmerged_long_tone_cells = 25600;
+inline constexpr std::array<unsigned, 11> long_tone_holds{
+    400, 800, 1600, 3200, 6400, 12800, 16000, max_unmerged_long_tone_cells, 51200, 102400, 204800};
 inline constexpr unsigned long_tone_checkpoint_cells = 16;
+
+constexpr unsigned long_tone_checkpoint_factor(unsigned total_cells) {
+    return total_cells > max_unmerged_long_tone_cells ? total_cells / max_unmerged_long_tone_cells : 1u;
+}
 
 constexpr bool valid_long_tone_hold(unsigned copies, unsigned cells_per_tone) {
     if ((copies != 1 && copies != 2 && copies != 4) ||
         cells_per_tone < long_tone_holds.front() ||
-        cells_per_tone > long_tone_holds.back() / copies ||
-        cells_per_tone % long_tone_checkpoint_cells != 0)
+        cells_per_tone > long_tone_holds.back() / copies)
         return false;
     const unsigned total = copies * cells_per_tone;
+    const unsigned checkpoint = long_tone_checkpoint_cells * long_tone_checkpoint_factor(total);
+    if (cells_per_tone % checkpoint != 0) return false;
     for (const auto hold : long_tone_holds)
         if (total == hold) return true;
     return false;
@@ -179,8 +186,11 @@ struct Profile {
         return std::chrono::nanoseconds(std::int64_t(block_samples()) * (1'000'000'000 / iq_rate()));
     }
     constexpr bool long_tone_energy() const { return cells_per_tone >= long_tone_holds.front(); }
+    constexpr unsigned long_checkpoint_factor() const {
+        return long_tone_checkpoint_factor(copies * cells_per_tone);
+    }
     constexpr unsigned acquisition_step_samples() const {
-        return long_tone_energy() ? long_tone_checkpoint_cells * cell_samples : cell_samples / 8;
+        return long_tone_energy() ? long_tone_checkpoint_cells * long_checkpoint_factor() * cell_samples : cell_samples / 8;
     }
     constexpr bool utc_uniform_calendar() const { return waveform != Waveform::standard || long_tone_energy(); }
     constexpr bool utc_exact_calendar() const { return utc_opening_period() != utc_data_start_period; }

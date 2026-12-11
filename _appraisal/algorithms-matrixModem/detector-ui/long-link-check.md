@@ -1,5 +1,139 @@
 # Native long-duration Matrix FSK qualification
 
+## Production deep-hold replays
+
+The production receiver was checked with 1 mW transmit power, −174 dBm/Hz
+input density, 3 dB reserve, a crystal baseband, an IC-7100 at 30 MHz and
+HF Typical (0.5 Hz full two-sigma Gaussian spread and 1 ms differential
+delay). Blind acquisition used the native UTC calendar and trajectory
+search. Each run used fresh cryptographic background noise. The deepest
+profile retained all 352 frequency positions with four keyed visits per
+logical tone and 1,048,576 seconds of DATA airtime.
+
+The former 131,072-second profile decoded at −9 dB-Hz with propagation seed
+58111, 3.17 seconds of arrival and +5.75 seconds of UTC error. At −16 dB-Hz
+with the same model realization, acquisition exhausted without DATA. Its
+best moving score was 4.12 with a cutoff of about 8.01. The deeper profile
+decoded at −13 dB-Hz on the same realization and closed on scored quiet.
+The CPU-only run used eight workers on a Ryzen 5 PRO 5650U and processed
+6.715 billion I/Q samples in 275 seconds, including 39.5 seconds in the
+receiver. This run preceded the extra blind-address acquisition allowance.
+
+The charged 184 dB reserve run also decoded and closed on scored quiet
+using two RTX PRO 6000 Blackwell Server Edition adapters in native Auto.
+The independent model realization used seed 42886721, 3.17 seconds of
+arrival and −5.75 seconds of UTC error. It processed 6.715 billion samples
+in 136.5 seconds, including 48.7 seconds of receive work. The largest
+trajectory group took 0.198 seconds. GPU projection included 1,555,808
+cells through Vulkan FFT and 1,464,848 through cooperative Tensor Core
+projection. Both GPUs also rendered simulation samples. These timings
+describe their individual runs with different hardware and model realizations.
+
+On the same deepest waveform the hosted −16 dB-Hz nominal 190 dB control
+used seed 81420863, 3.17 seconds of arrival and −5.75 seconds of UTC error.
+Its largest moving score was 6.94 and its stationary maximum was 3.14.
+The blind cutoff was about 7.48 before the carrier-path allowance. The
+bounded search exhausted without DATA, incorrect words or false closure.
+
+The charged 182 dB CPU reserve run at −11 dB-Hz used the middle deep
+profile with 524,288 seconds of DATA airtime. Seed 249613, 8.25 seconds
+of arrival and −5.75 seconds of UTC error recovered one correct DATA word
+and completed after two scored quiet slots in 173.2 seconds wall time.
+
+The deepest CPU noise-only trial filled its history, then processed two
+successive 61.44-second intervals. Receiver ingest took 0.0668 and 0.0678
+seconds per input second and advanced scoring through both intervals.
+There were zero DATA admissions, false completions or input gaps. This
+control used the earlier lower cutoff and tests a bounded post-fill
+interval. Longer false-admission exposure and real multi-day HF delivery
+need separate qualification.
+
+Run the hosted reserve geometry and input fixture with the native
+`matrix_simulation` target.
+
+```sh
+build/dev/matrix_simulation --link-auto --tx-dbm 0 --path-loss-db 184 \
+  --noise-dbm-hz -174 --extra-margin-db 3 --oscillator crystal \
+  --rf-oscillator ic-7100 --shift 3e7 --spread-preset hf-midlatitude-moderate \
+  --seed 42886721 --arrival 3.17 --arrival-window 10.24 --utc-clock-offset -5.75 --at-reserve
+```
+
+The nominal 190 dB control replaces `--at-reserve` with `--cn0 -16` and
+uses seed 81420863 to keep the accepted geometry while setting the weaker
+signal level. The seed fixes the channel and oscillator realization. Each
+invocation draws fresh background noise.
+
+### Bounded cost of a finer carrier bank
+
+A native probe measured the existing dense row correction and scorer shape
+as a candidate for using correlation within a hold. It used 128 visits,
+100 sections per visit at 81.92 seconds each, 26 production-keyed UTC
+address maps and all 1,024 words per map. Fine frequency shifts were
+partitioned into fractional-bin planes. Each plane retained the native
+1,024-column scorer interface. Candidate maxima agreed with independent
+direct fine-bin indexing for the tested integer shifts and word maps.
+
+| Subdivisions of a 3.125 Hz bin | Worst combined residual | Moving paths | Path-center pairs | Dense prefix | Transient section rows |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 8 | 0.395 Hz | 26,452 | 1,415,532 | 1.56 GiB | 400 MiB |
+| 16 | 0.298 Hz | 103,918 | 11,392,234 | 3.13 GiB | 800 MiB |
+
+On the Ryzen 5650U, the eight-plane host correction and packing stage
+reached 157–161 paths/s using eight lanes in two warmed trials. Extrapolating
+that stage across its bank gives 165–168 seconds of work for each 20.48-second
+acquisition interval. Scoring, projection and capture are additional work.
+The sixteen-plane trial sampled one path shape and used the exact bank counts
+for its workspace calculation. This is a dense staged design with already
+available fine spectral rows. Sharing trajectory work or constructing rows
+on the device would change its cost. The [conditional covariance experiment](../../../_ref/algorithms-matrixModem/fsk-long-duration.md#covariance-gain-with-conditional-carrier-correction)
+reports the corresponding effect of carrier residual on the signal statistic.
+
+On a separate full RTX PRO 6000 Blackwell Server Edition host, the probe
+submitted one path per native Vulkan scorer round and reused the published
+map bank. CPU and device results agreed. The eight-plane trial uploaded
+4 MiB of row data per path. At 75 carrier centers it measured 8.33 ms of
+scorer wall time, including 1.67 ms of device commands and overlapping host
+refinement. Across six legal path sizes, scorer wall time ranged from 1.02 to
+14.84 ms, and correction and packing took 24.6 to 35.3 ms per path on the
+host. Weighting the measured shapes by the complete candidate bank gave
+about 164 seconds of one-adapter scorer time per 20.48-second arrival step,
+plus about 750 CPU-seconds of single-lane preparation. At the host's
+27.2-core quota, ideal preparation scaling alone would need about 27.6
+seconds per step. The sixteen-plane probe sampled a 147-center path at
+8 MiB uploaded per round, 14.63 ms scorer wall time and 57.0 ms preparation.
+These are projections for the sampled one-path submission layout. They
+leave fused or shared device correction and batched scheduling open.
+
+### Narrower hopping pools
+
+A second native probe cropped the fine spectral rows to 128 and 64 centered
+positions at 6.25 Hz spacing, with the full ±30.264 Hz carrier allowance and a
+fine bin of rounding guard. It retained all paths, centers, 26 UTC maps and
+1,024 words. The maps reused native address assignments remapped to these
+smaller pools. The exact scorer agreed with direct indexing for all 1,024
+words at the tested centers of the first address. At 100 ppm the narrower
+bands reduced the tone-edge residual after center correction from 0.110 Hz
+to 0.040 and 0.020 Hz. Per-tone white-noise bandwidth stayed fixed.
+
+| Fine subdivisions | Pool | Dense prefix | Transient rows | Estimated eight-lane host preparation per 20.48 s step | Estimated single-lane native scoring per step |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 8 | 128 | 428 MiB | 107 MiB | 37.7–38.6 s | 894 s |
+| 8 | 64 | 228 MiB | 57 MiB | 20.1–20.2 s | 1,069–1,070 s |
+| 16 | 128 | 855 MiB | 214 MiB | 324.6 s | 7,165 s |
+| 16 | 64 | 455 MiB | 114 MiB | 157.9 s | 8,448 s |
+
+These Ryzen 5650U estimates extrapolate measured correction, packing and
+scoring of synthetic fine rows across each complete candidate bank. The
+64-position eight-plane case used essentially the whole interval for host
+preparation alone. Neither narrower pool made its unchanged word-scoring
+work faster in this layout. Capture, production normalization and fine
+projection or covariance are additional costs. The cropping test leaves
+device-resident correction, a compatible narrow waveform, full-stream
+reception and interception performance unqualified. Auto retains the full
+pool on deep holds.
+
+## Configured-calendar prototype
+
 The harness feeds calibrated complex IQ into the native configured-calendar
 receiver in bounded chunks. It renders the keyed transmitter with the same
 native tone scheduler and passes the public ordinal to the receiver. A word

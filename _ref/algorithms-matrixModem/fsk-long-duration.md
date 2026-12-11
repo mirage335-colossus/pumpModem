@@ -357,6 +357,148 @@ the fixed-carrier comparison was 0.78559758, giving a required normalized
 power of 0.65343161 after the 0.8 dB allowance. The separate time quadrature
 allowance was 0.00802427.
 
+### Extended trajectory sections and deeper link bounds
+
+The native deep-hold geometry keeps 6,400 cells, or 1,024 s, in a
+carrier-trajectory section. Longer words add sections of the same
+duration. An exact
+comparison of this stress bank found identical physical section boundaries,
+allowed integer center ranges and carrier offsets with one, two or four
+visits per label for every hold in the table. The projected-power proof
+therefore applies to those interleaves. Their timing-boundary support,
+coded contrast and path availability still require separate treatment.
+
+The same continuous-box calculation, with the original bias, amplitude
+and phase box and the same 0.5 Hz Gaussian spectrum, proves a 1.0 dB
+additional trajectory allowance for the following deeper geometries. A
+1.0 dB allowance requires at least 0.62402234 relative to unit ideal power,
+using the same 0.78559758 fixed-carrier reference. The time quadrature
+allowance stays at 0.00802427.
+
+| Total cells per logical tone | Word duration | Trajectory sections | Lower projected power | Covered boxes |
+| ---: | ---: | ---: | ---: | ---: |
+| 51,200 | 262,144 s | 256 | 0.62402335 | 27,674 |
+| 102,400 | 524,288 s | 512 | 0.62402422 | 27,586 |
+| 204,800 | 1,048,576 s | 1,024 | 0.62402473 | 27,600 |
+
+Run the three extended proofs using the same executable as before.
+
+```sh
+for hold in 51200 102400 204800; do
+    /tmp/matrix-fsk-trajectory-power --hold "$hold" --allowance-db 1.0
+done
+```
+
+The power bound is for the simulated daily frequency trajectory and
+declared uncertainty box. Long-search admission, multi-day skywave
+reception, delay spread and changes in fading require separate evidence.
+GPS discipline can shrink the oscillator part of the search while
+propagation still has its own coherence time.
+[Fernandes et al., 2026](https://www.frontiersin.org/journals/astronomy-and-space-sciences/articles/10.3389/fspas.2026.1713968/full) ·
+[Aricoche et al., 2026](https://www.frontiersin.org/journals/astronomy-and-space-sciences/articles/10.3389/fspas.2026.1848834/full) ·
+[High-fidelity HF model applicability](../highFidelity-triple_Robust_Modem/Fable-5.2/33-hf-channel-models-and-simulators.md) ·
+[Recorded-inference limits](../../_appraisal/highFidelity-triple_Robust_Modem/hf-inference-and-propagation.md#research-reconciliation-and-limits)
+
+As a separate necessary-time calculation, the 1 mW, −174 dBm/Hz link
+gives `C/N₀ = 174 − L` dB-Hz at net loss `L`. Substituting this and the
+0.5 Hz full two-sigma Gaussian model into the finite-word converse above
+gives these lower bounds. Both columns require 90% correct delivery of
+ten bits. The second false-admission budget is the specification's
+provisional whole-opportunity target.
+
+| Net loss | C/N₀ | Ideal diffuse time at PFA 1/64 | Ideal diffuse time at PFA 10⁻⁴ |
+| ---: | ---: | ---: | ---: |
+| 190 dB | −16 dB-Hz | 7.53 h | 11.08 h |
+| 195 dB | −21 dB-Hz | 75.33 h | 110.79 h |
+| 200 dB | −26 dB-Hz | 753.29 h | 1,107.95 h |
+
+These are ideal stationary diffuse bounds with a timing- and model-informed
+receiver, peak-limited transmit power, and white Gaussian noise at the
+declared density. The waveform catalogue, complete search throughput,
+outages and quiet-slot closure can require substantially more time.
+[Sethuraman and Hajek](https://hajek.ece.illinois.edu/Papers/SethuramanHajek05.pdf) ·
+[Finite-message energy and hypothesis testing](https://people.lids.mit.edu/yp/homepage/data/journal_eneff.pdf)
+
+### Fine projections from adjacent FFT bins
+
+A 0.64 or 1.28 s projection can reuse the native 160 ms FFTs. Rotate each
+short-cell bin to the aperture midpoint, transform each bin's sequence of
+four or eight cells in slow time, and combine the adjacent coarse bins with
+weights normalized by their white-noise covariance. The calculation compares
+every fine bin, including wrapped negative frequencies, with a direct long
+FFT on 24 paired complex-white-noise records per aperture. Coarse-grid anchors
+agree to about `10⁻⁶` in noise-normalized amplitude. Reconstructed marginal
+noise power agrees within 0.031%, while the RMS sample difference is about
+8%. A separate Gaussian Doppler integration puts the reconstructed signal
+power at 99.07% or more of the direct long-FFT power over the sampled grid.
+[Reproducer](fsk-slow-time-projection.cpp) · [Native FFT](../../src/search_fft.cpp)
+
+At the declared 0.5 Hz full two-sigma spread, the 1.28 s aperture gains about
+2.93 dB at the same observation time after accounting for half a fine bin
+and the 0.1097 Hz audio-band clock allowance. An added 0.10 Hz of carrier
+trajectory error reduces the gain to 1.82 dB. A literal fine-grid expansion
+for the current 30.264 Hz stress estimates about 26,452 carrier trajectories
+and 1.42 million trajectory/center combinations, versus 460 and 3,472 on the
+coarse grid. Readily reusable short FFTs therefore address only the projection
+cost. Joint noise covariance, false admissions, search throughput and
+sensitivity require independent blind trials with time-varying paths and
+oscillator motion. [Finite covariance memory](#sensitivity-cost-of-finite-covariance-memory) ·
+[Measured HF Doppler changes](https://www.frontiersin.org/journals/astronomy-and-space-sciences/articles/10.3389/fspas.2026.1713968/full)
+
+Run the conditional calculation from the repository root.
+
+```sh
+c++ -O3 -std=c++20 -ffp-contract=off -Iinclude -Isrc \
+    _ref/algorithms-matrixModem/fsk-slow-time-projection.cpp src/search_fft.cpp \
+    -o /tmp/matrix-fsk-slow-time-projection
+/tmp/matrix-fsk-slow-time-projection
+```
+
+### Covariance gain with conditional carrier correction
+
+A projected-data comparison pairs the independent-power and Gaussian
+covariance scores on 80,000 draws per condition. It integrates a 0.5 Hz full
+two-sigma Doppler spectrum through contiguous 160 ms rectangular apertures
+at −16 dB-Hz C/N₀. It generates correlated proper complex Gaussian signal
+vectors with that covariance and adds independent proper complex Gaussian
+noise. Opposite-sign signal pairs share the noise realization to estimate
+the mean score shift accurately. The gain is `10 log₁₀` of the ratio of
+signal mean shifts per noise-only standard deviation, relative to the
+independent-power score at the same residual frequency.
+[Reproducer](fsk-conditional-covariance.cpp) · [Finite covariance memory](#sensitivity-cost-of-finite-covariance-memory)
+
+| Residual carrier | Covariance weights | 8 looks, 1.28 s | 16 looks, 2.56 s |
+| ---: | --- | ---: | ---: |
+| 0 Hz | Centered | +3.53 dB | +3.92 dB |
+| 0.10 Hz | Centered | +3.42 dB | +3.78 dB |
+| 0.20 Hz | Centered | +3.11 dB | +3.35 dB |
+| 0.30 Hz | Centered | +2.59 dB | +2.64 dB |
+| 0.40 Hz | Centered | +1.86 dB | +1.66 dB |
+| 1.66 Hz | Centered | −12.35 dB | −15.69 dB |
+| 1.66 Hz | Matched to the true residual | +3.56 dB | +3.93 dB |
+
+Matching the weights can recover the covariance gain over independent power
+at a known offset. Both scores still lose projected signal power at that
+offset. This calculation starts with projected samples for a single fixed
+residual. A blind receiver still needs a bounded way to infer and follow the
+carrier, qualify candidate and wrong-key admissions, and test physical quiet
+closure and throughput under changing RF paths.
+
+For the 30 MHz declaration, using 81.92-second trajectory sections leaves
+up to 0.090 Hz of midpoint motion at the full carrier envelope. Add about
+0.110 Hz from the sample-clock error across the tone band. Dividing the
+3.125 Hz carrier bin into eight or sixteen places then adds up to 0.195 Hz
+or 0.098 Hz of bin error, respectively. With all three errors acting in the
+same direction the residuals reach about 0.40 Hz and 0.30 Hz. The high-gain
+0.10 Hz condition requires a tighter clock or trajectory estimate as well
+as a fine carrier grid.
+
+```sh
+c++ -O3 -std=c++20 -ffp-contract=off \
+    _ref/algorithms-matrixModem/fsk-conditional-covariance.cpp -o /tmp/matrix-fsk-conditional-covariance
+/tmp/matrix-fsk-conditional-covariance
+```
+
 ## Receiver implications
 
 - **Keep work and state independent of total airtime.** One day at 3,200

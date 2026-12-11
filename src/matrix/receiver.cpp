@@ -35,7 +35,6 @@ namespace datapump::matrix {
 namespace {
 
 using Clock = std::chrono::steady_clock;
-using detail::carrier_trajectory_rows;
 using detail::Hypothesis;
 using detail::projection_bins;
 using modem::detail::search_fft::FloatPlan;
@@ -320,6 +319,19 @@ unsigned Search::tracking_radius_steps(const Profile& profile) const {
     return radius;
 }
 
+float Search::energy_cutoff_for(const Profile& profile, bool acquiring) const {
+    const auto tracked = profile.long_tone_energy() ? std::max(energy_cutoff, long_acquisition_energy_cutoff) :
+        energy_cutoff;
+    if (!acquiring) return tracked;
+    // A partial DATA aperture can admit the wrong word before its true
+    // onset, particularly with a compact tone alphabet.
+    const auto fallback = profile.waveform == Waveform::standard ? tracked :
+        std::max(tracked, compact_acquisition_energy_cutoff);
+    const auto initial = acquisition_energy_cutoff.value_or(fallback);
+    return profile.long_tone_energy() ? detail::long_utc_acquisition_cutoff(profile,
+        std::max(initial, long_acquisition_energy_cutoff)) : initial;
+}
+
 struct Receiver::Impl {
     Profile profile;
     Crypto key;
@@ -461,7 +473,8 @@ struct Receiver::Impl {
             const auto retention = block + fit_radius + (2 * track_steps + 1) * aperture_step +
                                    detail::LongPower::maximum_batch_samples;
             long_power = std::make_unique<detail::LongPower>(retention,
-                s.compute == Compute::gpu && s.projection_compute != StageCompute::cpu);
+                s.compute == Compute::gpu && s.projection_compute != StageCompute::cpu,
+                profile.long_checkpoint_factor());
             if (s.keep_detector && s.keep_tone_scope)
                 long_scope.emplace(profile, retention);
             stats.rolling_projection = true;
@@ -2044,7 +2057,7 @@ struct Receiver::Impl {
         long_wander.emplace();
         auto& bank = *long_wander;
         bank.geometry = std::move(geometry);
-        bank.subrows.resize(carrier_trajectory_rows * projection_bins);
+        bank.subrows.resize(bank.geometry.rows() * projection_bins);
         if (search.compute != Compute::cpu && bank.geometry.sections_per_tone == 1) {
             bank.bin_offsets.reserve(bank.geometry.paths.size() * tones);
             for (const auto& path : bank.geometry.paths)
@@ -2251,7 +2264,7 @@ struct Receiver::Impl {
         auto& bank = *long_wander;
         const auto& mean = bank.means[timing];
         const auto sections = bank.geometry.sections_per_tone;
-        energy_search.parallel(carrier_trajectory_rows, stop, [&](std::size_t row) {
+        energy_search.parallel(bank.geometry.rows(), stop, [&](std::size_t row) {
             const auto tone = row / sections;
             const auto part = row % sections;
             const auto first = bank.geometry.cell_edges[part];
@@ -2277,7 +2290,9 @@ struct Receiver::Impl {
             for (unsigned part = 0; part < sections; ++part) {
                 const auto row = slot * sections + part;
                 const auto* physical = subrows.data() + row * projection_bins;
-                const auto shift = unsigned(path.offsets[row]) & (projection_bins - 1);
+                // The shared single-section GPU table passes an empty path
+                // and applies the offsets on the device.
+                const auto shift = path.offsets.empty() ? 0u : unsigned(path.offsets[row]) & (projection_bins - 1);
                 const auto first = projection_bins - shift;
                 std::transform(power, power + first, physical + shift, power, std::plus<>{});
                 std::transform(power + first, power + projection_bins, physical, power + first, std::plus<>{});
@@ -2639,15 +2654,7 @@ struct Receiver::Impl {
 
     SearchPeaks score_tile(std::uint64_t start, unsigned count, std::stop_token stop, Affine affine,
                            bool require_exact_projection = false, CoarseGroups groups = {}) {
-        float energy_cutoff = long_power ? std::max(search.energy_cutoff, long_acquisition_energy_cutoff) : search.energy_cutoff;
-        if (!aligned) {
-            // Partially overlapping DATA can look like a different word
-            // before the true onset, particularly with smaller tone alphabets.
-            const auto acquisition_default = profile.waveform == Waveform::standard ? energy_cutoff :
-                std::max(energy_cutoff, compact_acquisition_energy_cutoff);
-            energy_cutoff = search.acquisition_energy_cutoff.value_or(acquisition_default);
-            if (long_power) energy_cutoff = std::max(energy_cutoff, long_acquisition_energy_cutoff);
-        }
+        const auto energy_cutoff = search.energy_cutoff_for(profile, !aligned);
         const auto started_tile = Clock::now();
         if (long_power) project_long(start, count, stop);
         else project(start, count, stop, affine, require_exact_projection, groups.calendar_step);
@@ -3350,11 +3357,12 @@ struct Receiver::Impl {
         // Integrate the same piecewise carrier corrections used for scoring.
         // This keeps a single mixer phase reference through the word, even
         // though rolling power cannot verify the received phase alignment.
-        std::array<double, detail::carrier_trajectory_rows> shift_area{};
+        std::vector<double> shift_area;
         if (path) {
             const auto sections = geometry->sections_per_tone;
+            shift_area.resize(geometry->rows());
             double area = 0.;
-            for (std::size_t row = 0; row < schedule.tones.size() * sections; ++row) {
+            for (std::size_t row = 0; row < shift_area.size(); ++row) {
                 const auto part = row % sections;
                 const auto length = (geometry->cell_edges[part + 1] - geometry->cell_edges[part]) * cell_samples;
                 shift_area[row] = area;
@@ -3373,7 +3381,7 @@ struct Receiver::Impl {
             auto carrier = receipt.scope_carrier_hz;
             double carrier_phase_offset = 0.;
             if (path) {
-                const auto edges = std::span(geometry->cell_edges).first(geometry->sections_per_tone + 1);
+                const auto& edges = geometry->cell_edges;
                 const auto cell = (clip_offset + excerpt->captured / 2) / cell_samples;
                 const auto part = std::ranges::upper_bound(edges, cell) - edges.begin() - 1;
                 const auto row = slot * geometry->sections_per_tone + part;

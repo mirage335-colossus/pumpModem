@@ -816,15 +816,8 @@ int main(int argc, char** argv) {
             std::chrono::steady_clock::now() - whole_start).count();
 
         const auto& search = results.front().search;
-        auto energy_cutoff = search.energy_cutoff;
-        if (profile.long_tone_energy()) energy_cutoff = std::max(energy_cutoff, long_acquisition_energy_cutoff);
-        auto acquisition_cutoff = energy_cutoff;
-        if (!search.configured_start) {
-            const auto default_cutoff = profile.waveform == Waveform::standard ? energy_cutoff :
-                std::max(energy_cutoff, compact_acquisition_energy_cutoff);
-            acquisition_cutoff = search.acquisition_energy_cutoff.value_or(default_cutoff);
-            if (profile.long_tone_energy()) acquisition_cutoff = std::max(acquisition_cutoff, long_acquisition_energy_cutoff);
-        }
+        const auto energy_cutoff = search.energy_cutoff_for(profile, false);
+        const auto acquisition_cutoff = search.energy_cutoff_for(profile, !search.configured_start);
 
         bool success = true;
         std::uint64_t samples = 0, gpu_units = 0, cpu_units = 0, coherent_units = 0, projection_units = 0;

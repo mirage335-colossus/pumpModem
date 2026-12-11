@@ -460,6 +460,43 @@ planning reports the shortfall for the declared equipment and identifies
 the unavailable long waveform. The hosted native worker uses 64-bit sample
 indices.
 
+For links that fall below the 36.4-hour profile's estimated reserve, native
+Auto can try rolling holds of 262,144, 524,288 or 1,048,576 seconds per word.
+The receiver still projects each 160 ms cell once. It merges 2, 4 or 8 base
+checkpoints into one stored row so the longest history stays near 200 MiB,
+within the existing 256 MiB prefix budget. The carrier bank grows from 128
+to 256, 512 or 1,024 sections so each section still spans at most 1,024
+seconds. More states are evaluated per onset, and the work estimate counts
+them. The 2.048-second transmit grid and the ±6-second UTC search remain in
+use. The deepest profile scores every 20.48 seconds during acquisition and
+includes every opening within that larger timing aperture. It uses at most
+26 UTC candidate addresses per onset and charges a provisional Gaussian-tail
+allowance for the larger blind search. It falls within the tracked timing
+limit with one or two quiet slots at 100 ppm. [Carrier coverage and arithmetic](../_ref/algorithms-matrixModem/fsk-long-duration.md#extended-trajectory-sections-and-deeper-link-bounds)
+
+At 184 dB loss on the same declarations, Auto estimates a 3.23 dB margin
+with four visits per tone and about 12.14 days of DATA airtime per ten-bit
+word. Each required quiet slot takes the same elapsed time. Auto retains all
+352 positions in this case. Fewer positions would leave the matched bandwidth
+of each tone unchanged in white noise. A fine-carrier bench check with 64
+positions used nearly the whole acquisition interval for row preparation
+before scoring. [Narrower pool measurements](../_appraisal/algorithms-matrixModem/detector-ui/long-link-check.md#narrower-hopping-pools)
+
+The modeled 190 dB link has −16 dB-Hz
+C/N₀ and still falls about 5.79 dB short of the requested 3 dB reserve. With
+the present power detector, extrapolating to that reserve would take about
+175 days of DATA per word. The estimate assumes stable detector losses over
+that duration. An ideal stationary diffuse detector would need at least 11.08
+hours at 190 dB under the specification's provisional correct-word and
+false-admission targets. Shorter coherent projections with finer carrier
+hypotheses can use more of the available evidence within the channel's
+coherence time. [Diffuse lower bound and projection outlook](../_ref/algorithms-matrixModem/fsk-long-duration.md#extended-trajectory-sections-and-deeper-link-bounds)
+
+The native receiver decoded the 184 dB reserve case on both a local CPU
+and a dual-Blackwell host under separate simulated channel realizations.
+The hosted 190 dB nominal control on the same waveform exhausted its
+blind search. [Production deep-hold tests](../_appraisal/algorithms-matrixModem/detector-ui/long-link-check.md#production-deep-hold-replays)
+
 An extended word supports one, two or four visits per logical tone, with
 at least 400 cells in each visit and the existing checkpoint-aligned total
 per logical tone. Each of the 32 coded labels appears once per round in a

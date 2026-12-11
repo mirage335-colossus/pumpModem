@@ -18,19 +18,20 @@
 
 namespace datapump::matrix::detail {
 
-// A single nominal time lattice for extended standard-grid holds. Each
-// short-cell power is evaluated once. Retain a bounded ring of cumulative
-// spectra instead of keeping and reprojecting the raw IQ of a whole word.
+// Extended standard-grid holds evaluate each short-cell power once. Longer
+// holds merge adjacent projection checkpoints before storing their bounded
+// cumulative spectra.
 class LongPower {
 public:
     static constexpr unsigned cells_per_checkpoint = 16;
     static constexpr unsigned checkpoint_samples = cells_per_checkpoint * cell_samples;
-    static constexpr unsigned maximum_hold_cells = long_tone_holds.back();
     static constexpr std::size_t maximum_batch_samples = 16 * checkpoint_samples;
     using BatchProjector = std::function<bool(std::span<const Sample>, std::span<std::uint32_t>)>;
 
-    explicit LongPower(std::size_t history_samples, bool buffer_gpu_checkpoints = false)
-        : rows_(checked_rows(history_samples)),
+    explicit LongPower(std::size_t history_samples, bool buffer_gpu_checkpoints = false,
+                       unsigned merge_checkpoints = 1)
+        : merge_checkpoints_(checked_merge(merge_checkpoints)),
+          rows_(checked_rows(history_samples, merge_checkpoints_ * checkpoint_samples)),
           prefix_(std::make_unique_for_overwrite<Prefix[]>(rows_)),
           buffer_gpu_checkpoints_(buffer_gpu_checkpoints) {
         reset(0);
@@ -41,7 +42,9 @@ public:
         checkpoints_ = 0;
         filled_ = 0;
         pending_cells_ = 0;
+        pending_checkpoints_ = 0;
         pending_power_.fill(0.);
+        merged_increment_.fill(0);
         prefix_[0].fill(0);
     }
 
@@ -87,18 +90,20 @@ public:
 
     void row(std::uint64_t first_sample, std::size_t cell_count,
              std::span<float, projection_bins> result) const {
-        if (first_sample < origin_ || (first_sample - origin_) % checkpoint_samples ||
-            !cell_count || cell_count % cells_per_checkpoint || cell_count > maximum_hold_cells) {
+        const auto merged_samples = merge_checkpoints_ * checkpoint_samples;
+        const auto merged_cells = merge_checkpoints_ * cells_per_checkpoint;
+        if (first_sample < origin_ || (first_sample - origin_) % merged_samples ||
+            !cell_count || cell_count % merged_cells || cell_count > max_unmerged_long_tone_cells * merge_checkpoints_) {
             throw std::out_of_range("Matrix long power aperture is outside its checkpoint geometry");
         }
-        const auto first = (first_sample - origin_) / checkpoint_samples;
-        const auto last = first + cell_count / cells_per_checkpoint;
+        const auto first = (first_sample - origin_) / merged_samples;
+        const auto last = first + cell_count / merged_cells;
         if (last > checkpoints_ || checkpoints_ - first >= rows_) {
             throw std::out_of_range("Matrix long power aperture is outside retained history");
         }
         const auto& before = prefix_[first % rows_];
         const auto& after = prefix_[last % rows_];
-        const auto scale = 1. / (fraction_scale * double(cell_count));
+        const auto scale = 1. / ((fraction_scale / merge_checkpoints_) * double(cell_count));
         for (unsigned i = 0; i < projection_bins; ++i) {
             // Unsigned subtraction undoes prior wraps. The difference over
             // a supported hold is in the signed 32-bit half-range.
@@ -121,21 +126,31 @@ private:
     using PowerSum = std::array<double, projection_bins>;
     static constexpr unsigned fraction_scale = 4096;
     static constexpr double power_cap = 8.;
+    static constexpr unsigned maximum_merge_checkpoints = 8;
     // Small live pushes retain the immediate serial path. A ready batch
     // supplies enough independent FFT and normalization work to wake lanes.
     static constexpr std::size_t minimum_parallel_samples = 4 * checkpoint_samples;
     static constexpr std::size_t maximum_history_bytes = 256u * 1024u * 1024u;
-    // Per-cell power minus its parity mean lies in [-8,8]. Include one
-    // unit per checkpoint for rounding. A longer history can wrap freely.
-    static_assert(maximum_hold_cells * std::uint64_t(power_cap * fraction_scale + 1) <
+    // Each centered base cell contributes at most 8·Q12 in either direction.
+    // A stored checkpoint divides the base sums by its merge factor, so the
+    // worst magnitude over a supported hold stays constant. Allow two units
+    // per base-scale cell for both rounding stages. The prefix may wrap.
+    static_assert(max_unmerged_long_tone_cells * std::uint64_t(power_cap * fraction_scale + 2) <
                   std::uint64_t(std::numeric_limits<std::int32_t>::max()));
+    static_assert(long_tone_holds.back() == max_unmerged_long_tone_cells * maximum_merge_checkpoints);
+    static_assert(fraction_scale % maximum_merge_checkpoints == 0);
     static_assert(Profile{.cells_per_tone = long_tone_holds.front()}.acquisition_step_samples() == checkpoint_samples);
     static_assert(std::ranges::all_of(long_tone_holds, [](auto hold) { return hold % cells_per_checkpoint == 0; }));
     static_assert(cell_samples * 2 == projection_bins);
 
-    static std::size_t checked_rows(std::size_t history_samples) {
-        const auto rows = history_samples / checkpoint_samples +
-                          (history_samples % checkpoint_samples != 0) + 1;
+    static unsigned checked_merge(unsigned merge_checkpoints) {
+        if (!std::has_single_bit(merge_checkpoints) || merge_checkpoints > maximum_merge_checkpoints)
+            throw std::invalid_argument("Matrix rolling power checkpoint merge must be one, two, four or eight");
+        return merge_checkpoints;
+    }
+
+    static std::size_t checked_rows(std::size_t history_samples, unsigned merged_samples) {
+        const auto rows = history_samples / merged_samples + (history_samples % merged_samples != 0) + 1;
         if (!history_samples || rows > maximum_history_bytes / sizeof(Prefix)) {
             throw std::length_error("Matrix long power history exceeds its bounded workspace");
         }
@@ -224,15 +239,38 @@ private:
     }
 
     void append_checkpoint(const auto& increment) {
-        if (checkpoints_ == (std::numeric_limits<std::uint64_t>::max() - origin_) / checkpoint_samples) {
+        const auto maximum = (std::numeric_limits<std::uint64_t>::max() - origin_) / checkpoint_samples;
+        if (checkpoints_ * merge_checkpoints_ + pending_checkpoints_ >= maximum) {
             throw Error("Matrix long power sample position overflow");
         }
+        if (merge_checkpoints_ == 1) {
+            publish_checkpoint(increment);
+            return;
+        }
+        for (unsigned bin = 0; bin < projection_bins; ++bin)
+            merged_increment_[bin] += std::bit_cast<std::int32_t>(increment(bin));
+        if (++pending_checkpoints_ < merge_checkpoints_) return;
+
+        // Requantize complete groups with ties away from zero, regardless
+        // of whether their base increments came from the CPU or an adapter.
+        const auto divisor = static_cast<std::int64_t>(merge_checkpoints_);
+        publish_checkpoint([&](unsigned bin) {
+            const auto total = merged_increment_[bin];
+            merged_increment_[bin] = 0;
+            const auto half = divisor / 2;
+            return static_cast<std::uint32_t>((total + (total < 0 ? -half : half)) / divisor);
+        });
+        pending_checkpoints_ = 0;
+    }
+
+    void publish_checkpoint(const auto& increment) {
         const auto& previous = prefix_[checkpoints_ % rows_];
         auto& next = prefix_[(checkpoints_ + 1) % rows_];
         for (unsigned i = 0; i < projection_bins; ++i) next[i] = previous[i] + increment(i);
         ++checkpoints_;
     }
 
+    const unsigned merge_checkpoints_;
     std::size_t rows_;
     std::unique_ptr<Prefix[]> prefix_;
     bool buffer_gpu_checkpoints_;
@@ -244,6 +282,8 @@ private:
     std::uint64_t checkpoints_ = 0;
     std::size_t filled_ = 0;
     unsigned pending_cells_ = 0;
+    unsigned pending_checkpoints_ = 0;
+    std::array<std::int64_t, projection_bins> merged_increment_{};
 };
 
 } // namespace datapump::matrix::detail

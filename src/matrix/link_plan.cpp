@@ -155,7 +155,9 @@ double held_energy_target(const Profile& profile, const tuning::SpreadPreset& ch
     // as fast as lost sample support. Charge that loss at every tone.
     const auto dwell = tone_seconds(profile);
     auto time_support = 1. - 2. * boundary / dwell;
-    const auto acquisition = profile.long_tone_energy() ? long_acquisition_energy_cutoff / Search{}.energy_cutoff : 1.;
+    const Search defaults;
+    const auto acquisition = profile.long_tone_energy() ?
+        defaults.energy_cutoff_for(profile, true) / defaults.energy_cutoff : 1.;
     // The rolling scorer subtracts the across-tone mean of each bin to
     // reject stationary lines. A wanted tone contributes to that mean.
     auto keyed_tone_fraction = profile.long_tone_energy() ? 1. - 1. / symbols : 1.;
@@ -210,12 +212,12 @@ struct ReceiveWork {
 };
 
 struct TrajectoryWork {
-    std::size_t paths = 0, centers = 0;
+    std::size_t paths = 0, centers = 0, rows = 0;
 };
 
 TrajectoryWork trajectory_work(const Profile& profile, const Search& search) {
     const auto geometry = detail::carrier_trajectories(profile, search);
-    TrajectoryWork work{.paths = geometry.paths.size()};
+    TrajectoryWork work{.paths = geometry.paths.size(), .rows = geometry.rows()};
     for (const auto& path : geometry.paths) work.centers += path.last_shift - path.first_shift + 1;
     return work;
 }
@@ -224,12 +226,14 @@ double trajectory_projection_allowance(const Profile& profile, double rf_clock_e
     // The projected-power sweep supports a tighter allowance where an
     // RF reference dominates a swing covering at least nine half-bins.
     // Elsewhere, keep extra room for both amplitude and center quantization.
-    return rf_clock_error >= 9. * profile.bin_spacing_hz() / 2. ? .8 : wider_trajectory_projection_loss_db;
+    return profile.long_checkpoint_factor() == 1 && rf_clock_error >= 9. * profile.bin_spacing_hz() / 2. ?
+        .8 : wider_trajectory_projection_loss_db;
 }
 
-double trajectory_motion_loss(double projection_allowance, std::size_t path_count) {
-    const auto cutoff = detail::carrier_trajectory_cutoff(long_acquisition_energy_cutoff, path_count);
-    return projection_allowance + 10. * std::log10(cutoff / long_acquisition_energy_cutoff);
+double trajectory_motion_loss(const Profile& profile, double projection_allowance, std::size_t path_count) {
+    const auto acquisition = Search{}.energy_cutoff_for(profile, true);
+    const auto cutoff = detail::carrier_trajectory_cutoff(acquisition, path_count);
+    return projection_allowance + 10. * std::log10(cutoff / acquisition);
 }
 
 ReceiveWork estimate_receive_work(const Profile& profile, const Search& search, TrajectoryWork trajectory) {
@@ -253,7 +257,7 @@ ReceiveWork estimate_receive_work(const Profile& profile, const Search& search, 
         // share the same energy history, and each tone is a range query.
         const auto energy_families = (families + starts * addresses * trajectory.centers) * (search.spread ? 2. : 1.);
         const auto projection_work = projection_weight * profile.bin_spacing_hz() +
-            starts * trajectory.paths * (symbols * detail::carrier_trajectory_sections + tones);
+            starts * trajectory.paths * (trajectory.rows + tones);
         return {(energy_families * tones + projection_work) / reference,
                 energy_families * words};
     }
@@ -330,7 +334,7 @@ Search plan_search_for_profile(const LinkInputs& inputs, const Profile& profile)
             held_carrier_residual(profile, baseband.clock_error_ppm));
         const auto projection_allowance = trajectory_projection_allowance(profile, rf_clock_error);
         const auto trajectory = fixed_loss > projection_allowance ? trajectory_work(profile, search) : TrajectoryWork{};
-        if (!trajectory.paths || trajectory_motion_loss(projection_allowance, trajectory.paths) >= fixed_loss)
+        if (!trajectory.paths || trajectory_motion_loss(profile, projection_allowance, trajectory.paths) >= fixed_loss)
             search.long_carrier_wander_hz = 0.f;
     }
     search.validate(profile.iq_rate());
@@ -489,7 +493,6 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
         // continue to use their previous waveform candidates.
         profile.waveform = Waveform::standard;
         const auto carrier_error = rf_clock_error + baseband.clock_error_ppm * 1.e-6 * maximum_audio_frequency(profile);
-        const auto projection_loss = trajectory_projection_allowance(profile, rf_clock_error);
         if (carrier_error <= 31.25) {
             auto held_search = base.search;
             held_search.carrier_radius_hz = std::max(profile.bin_spacing_hz() / 4., carrier_error);
@@ -511,6 +514,10 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
                 auto long_search = held_search;
                 long_search.acquisition_energy_cutoff = long_acquisition_energy_cutoff;
                 for (const auto cells : long_tone_holds) {
+                    // Exhaust the established tier before adding airtime.
+                    // The deeper tiers preserve the size of the rolling power
+                    // history and the seconds per carrier section.
+                    if (cells > max_unmerged_long_tone_cells && !viable.empty()) break;
                     profile.copies = 1;
                     profile.cells_per_tone = cells;
                     if (!profile.audio_samples_fit(profile.block_samples())) {
@@ -519,6 +526,7 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
                     }
                     profile.validate();
                     (void)long_search.tracking_radius_steps(profile);
+                    const auto projection_loss = trajectory_projection_allowance(profile, rf_clock_error);
                     const auto required = held_energy_target(profile, channel, baseband.clock_error_ppm) + phase_loss(profile);
                     const auto fixed_loss = stationary_motion_loss(profile, motion_amplitude(carrier_error),
                         held_carrier_residual(profile, baseband.clock_error_ppm));
@@ -530,7 +538,7 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
                     moving.long_carrier_wander_hz = static_cast<float>(carrier_error);
                     const auto trajectory = trajectory_work(profile, moving);
                     if (!trajectory.paths) continue;
-                    const auto motion_loss = trajectory_motion_loss(projection_loss, trajectory.paths);
+                    const auto motion_loss = trajectory_motion_loss(profile, projection_loss, trajectory.paths);
                     if (motion_loss >= fixed_loss) continue;
                     consider(quote(profile, moving, required + motion_loss, carrier_error, motion_loss, trajectory));
                 }
@@ -595,6 +603,12 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
            << " dB short of the requested " << inputs.reserve_db << " dB reserve in the provisional sensitivity model. "
            << result.cn0_db_hz << " dB-Hz C/N0 and " << result.profile.copies << " copies ("
            << result.word_seconds << " s per 10-bit DATA word) give " << result.margin_db << " dB estimated margin.";
+    if (result.profile.long_tone_energy()) {
+        const auto extrapolated_days = result.word_seconds / 86400. * std::pow(10., result.margin_shortfall_db / 5.);
+        detail << " At the same detector losses, power accumulation alone would require about "
+               << std::setprecision(1) << extrapolated_days << " days of DATA per word. "
+               << "This is an extrapolation beyond the eligible profile.";
+    }
     result.limit = detail.str();
     return result;
 }

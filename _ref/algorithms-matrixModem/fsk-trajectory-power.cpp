@@ -1,62 +1,93 @@
-// Idealized lower bound on mean projected signal power for the 25,600-cell
-// oscillator stress. Uses the native bank's geometry without linking the modem.
+// Idealized lower bound on projected power for the declared oscillator stress.
+// Uses the installed native trajectory geometry without linking the modem.
 #include "matrix/carrier_trajectory.hpp"
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <iomanip>
 #include <iostream>
 #include <numbers>
 #include <numeric>
+#include <optional>
+#include <stdexcept>
+#include <string_view>
 #include <vector>
 
 namespace {
 using namespace datapump::matrix;
 using namespace datapump::matrix::detail;
 
-constexpr Profile profile{.copies = 1, .cells_per_tone = 25600};
+constexpr Profile legacy_profile{.copies = 1, .cells_per_tone = 25600};
 constexpr double tau = 2 * std::numbers::pi;
-constexpr double spacing = profile.bin_spacing_hz();
+constexpr double spacing = legacy_profile.bin_spacing_hz();
 constexpr double search_bin = spacing / 2;
 constexpr double rf_bound = 30.;
 constexpr double clock_ppm = 100.;
 constexpr double relative_clock = clock_ppm / 1.e6;
-constexpr double audio_edge = profile.position_hz(grid_positions - 1) + grid_center_hz;
+constexpr double audio_edge = legacy_profile.position_hz(grid_positions - 1) + grid_center_hz;
 constexpr double radius = rf_bound + relative_clock * audio_edge;
 constexpr double audio_center_error = relative_clock * grid_center_hz;
 constexpr double audio_grid_error = relative_clock / (1 - relative_clock) * (grid_positions - 1) * spacing / 2;
 constexpr double minimum_amplitude = declared_wander_fraction * (rf_bound - audio_center_error);
 constexpr double maximum_amplitude = declared_wander_fraction * radius;
 constexpr double maximum_bias = (1 - declared_wander_fraction) * radius;
-constexpr double word_seconds = double(profile.block_samples()) / profile.iq_rate();
-constexpr double phase_per_word = tau * word_seconds / carrier_wander_period_seconds;
-constexpr unsigned section_count = symbols * carrier_trajectory_sections;
 constexpr unsigned time_points = 20;
 constexpr unsigned lag_points = 128;
 constexpr unsigned millihertz_per_hertz = 1000;
 constexpr double gain_slope_limit = tau / (3 * spacing);
 constexpr int table_radius = int(radius / search_bin) + 4;
-constexpr double target_gain = .655;
+constexpr double legacy_target_gain = .655;
 
 struct Section {
     double start;
     double length;
 };
 
-using Sections = std::array<Section, section_count>;
+using Powers = std::array<double, 2 * table_radius + 1>;
 
-Sections sections(const CarrierTrajectoryGeometry& bank) {
-    Sections result{};
-    for (unsigned tone = 0; tone < symbols; ++tone) {
-        for (unsigned part = 0; part < carrier_trajectory_sections; ++part) {
+std::vector<Section> sections(const Profile& profile, const CarrierTrajectoryGeometry& bank) {
+    std::vector<Section> result;
+    result.reserve(profile.tone_count() * bank.sections_per_tone);
+    for (unsigned tone = 0; tone < profile.tone_count(); ++tone) {
+        for (unsigned part = 0; part < bank.sections_per_tone; ++part) {
             const auto start = profile.tone_offset(tone) + bank.cell_edges[part] * cell_samples;
             const auto length = (bank.cell_edges[part + 1] - bank.cell_edges[part]) * cell_samples;
-            result[tone * carrier_trajectory_sections + part] =
-                {double(start) / profile.block_samples(), double(length) / profile.block_samples()};
+            result.push_back({double(start) / profile.block_samples(), double(length) / profile.block_samples()});
         }
     }
+    return result;
+}
+
+struct Options {
+    unsigned hold = legacy_profile.cells_per_tone;
+    std::optional<double> allowance_db;
+};
+
+template <typename Value>
+Value number(std::string_view input) {
+    Value value{};
+    const auto end = input.data() + input.size();
+    const auto parsed = std::from_chars(input.data(), end, value);
+    if (parsed.ec != std::errc{} || parsed.ptr != end) throw std::invalid_argument("Invalid numeric argument");
+    return value;
+}
+
+Options options(int argc, char** argv) {
+    Options result;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view name = argv[i];
+        if (i + 1 == argc) throw std::invalid_argument("Missing option value");
+        if (name == "--hold") result.hold = number<unsigned>(argv[++i]);
+        else if (name == "--allowance-db") result.allowance_db = number<double>(argv[++i]);
+        else throw std::invalid_argument("Unknown option");
+    }
+    if (result.allowance_db && (!std::isfinite(*result.allowance_db) || *result.allowance_db <= 0))
+        throw std::invalid_argument("Allowance must be positive and finite");
+    if (!valid_long_tone_hold(1, result.hold))
+        throw std::invalid_argument("Hold is outside the installed one-visit extended waveform geometry");
     return result;
 }
 
@@ -95,10 +126,10 @@ struct Carrier {
     double amplitude, bias, phase;
 };
 
-double midpoint_gain(const Carrier& carrier, const Sections& time,
-                     const CarrierTrajectoryGeometry& bank, const GaussianCellGain& gain) {
-    std::array<std::array<double, 2 * table_radius + 1>, section_count> powers{};
-    for (unsigned row = 0; row < time.size(); ++row) {
+double midpoint_gain(const Carrier& carrier, const std::vector<Section>& time, double phase_per_word,
+                     const CarrierTrajectoryGeometry& bank, const GaussianCellGain& gain, std::vector<Powers>& powers) {
+    for (std::size_t row = 0; row < time.size(); ++row) {
+        powers[row].fill(0.);
         const auto [start, length] = time[row];
         const auto step = length / time_points;
         for (unsigned point = 0; point < time_points; ++point) {
@@ -123,7 +154,7 @@ double midpoint_gain(const Carrier& carrier, const Sections& time,
         const auto last = std::min(path.last_shift, bias_center + 2);
         for (auto center = first; center <= last; ++center) {
             double power = 0.;
-            for (unsigned row = 0; row < time.size(); ++row) {
+            for (std::size_t row = 0; row < time.size(); ++row) {
                 power += powers[row][center + path.offsets[row] + table_radius];
             }
             best = std::max(best, power);
@@ -143,14 +174,27 @@ struct ParameterBox {
 };
 } // namespace
 
-int main() {
+int main(int argc, char** argv) try {
+    const auto input = options(argc, argv);
+    auto profile = legacy_profile;
+    profile.cells_per_tone = input.hold;
+    const auto word_seconds = double(profile.block_samples()) / profile.iq_rate();
+    const auto phase_per_word = tau * word_seconds / carrier_wander_period_seconds;
+    const auto static_phase = std::numbers::pi * (.25 + audio_grid_error / spacing);
+    const auto static_gain = std::pow(std::sin(static_phase) / static_phase, 2);
+    const bool legacy_threshold = !input.allowance_db && input.hold == legacy_profile.cells_per_tone;
+    const auto allowance = input.allowance_db.value_or(legacy_threshold ? .8 : 1.);
+    const auto required_gain = static_gain * std::pow(10., -allowance / 10);
+    const auto target_gain = legacy_threshold ? legacy_target_gain : required_gain;
     const auto started = std::chrono::steady_clock::now();
     Search search;
     search.carrier_radius_hz = float(radius);
     search.long_carrier_wander_hz = float(radius);
     const auto bank = carrier_trajectories(profile, search);
-    const auto time = sections(bank);
-    const auto time_error = std::accumulate(time.begin(), time.end(), 0., [](double error, const Section& section) {
+    if (bank.paths.empty()) throw std::invalid_argument("No installed trajectory bank for the requested hold");
+    const auto time = sections(profile, bank);
+    std::vector<Powers> powers(time.size());
+    const auto time_error = std::accumulate(time.begin(), time.end(), 0., [&](double error, const Section& section) {
         return error + section.length * section.length * maximum_amplitude * phase_per_word * gain_slope_limit /
                        (4 * time_points);
     });
@@ -166,7 +210,7 @@ int main() {
         const auto amplitude_error = box.last.amplitude - middle.amplitude;
         const auto bias_error = box.last.bias - middle.bias;
         const auto phase_error = 2 * box.last.amplitude * std::sin((box.last.phase - box.first.phase) / 4);
-        const auto lower = midpoint_gain(middle, time, bank, gain) - time_error -
+        const auto lower = midpoint_gain(middle, time, phase_per_word, bank, gain, powers) - time_error -
                            gain_slope_limit * (amplitude_error + bias_error + phase_error);
         greatest_depth = std::max(greatest_depth, box.depth);
         if (lower >= target_gain) {
@@ -192,11 +236,17 @@ int main() {
         pending.push_back(upper);
     }
     const auto seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
-    const auto static_phase = std::numbers::pi * (.25 + audio_grid_error / spacing);
-    const auto static_gain = std::pow(std::sin(static_phase) / static_phase, 2);
-    std::cout << std::setprecision(8) << "Projected gain >= " << lowest_bound << " across " << covered
+    std::cout << std::setprecision(8);
+    if (!legacy_threshold) {
+        std::cout << "One visit per label, " << input.hold << " cells per visit, " << word_seconds
+                  << " s per word and " << time.size() << " trajectory sections\n";
+    }
+    std::cout << "Projected gain >= " << lowest_bound << " across " << covered
               << " boxes (maximum depth " << greatest_depth << ")\n"
-              << "Static gain " << static_gain << ", required after 0.8 dB allowance "
-              << static_gain * std::pow(10., -.8 / 10) << '\n'
+              << "Static gain " << static_gain << ", required after " << allowance << " dB allowance "
+              << required_gain << '\n'
               << "Time quadrature allowance " << time_error << ", elapsed " << seconds << " s\n";
+} catch (const std::invalid_argument& error) {
+    std::cerr << error.what() << "\nUsage: fsk-trajectory-power [--hold CELLS] [--allowance-db DB]\n";
+    return 2;
 }

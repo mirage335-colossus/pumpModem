@@ -86,6 +86,8 @@ struct Search {
     float long_carrier_wander_hz = 0;
     void validate(std::uint32_t iq_rate = sample_rate) const;
     unsigned tracking_radius_steps(const Profile&) const;
+    // The stationary energy threshold before any carrier-trajectory allowance.
+    float energy_cutoff_for(const Profile&, bool acquiring) const;
 };
 
 struct DetectorRow {

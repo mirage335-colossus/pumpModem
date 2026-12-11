@@ -8,6 +8,7 @@
 #include "../src/matrix/carrier_trajectory.hpp"
 #include "../src/matrix/cover.hpp"
 #include "../src/matrix/fractional.hpp"
+#include "matrix/long_power.hpp"
 #include "../src/matrix/strategy_costs.hpp"
 #include "../src/matrix/tone_observation.hpp"
 
@@ -249,7 +250,30 @@ void automatic_link_plan() {
     require(!spread_limited.fits && spread_limited.doppler_hz == 10. && spread_limited.delay_ms == 6. &&
             !spread_limited.profile.long_tone_energy(),
             "Matrix accepted the low-spread long-tone configuration for a wider declared channel");
-    weak.path_loss_db = 185.;
+    weak.path_loss_db = 184.;
+    const Profile largest{.copies = 1, .cells_per_tone = long_tone_holds.back(), .address_mode = AddressMode::utc};
+    const auto deeper = plan_link(weak, largest);
+    if (largest.audio_samples_fit(largest.block_samples())) {
+        const auto& profile = deeper.profile;
+        auto two_quiet = deeper.search;
+        two_quiet.quiet_slots = 2;
+        const auto geometry = detail::carrier_trajectories(profile, deeper.search);
+        require(deeper.fits && deeper.cn0_db_hz == -10. && deeper.word_seconds == 1048576. &&
+                profile.long_checkpoint_factor() == 8 && profile.position_count() == grid_positions &&
+                profile.utc_opening_period() == largest.utc_opening_period() &&
+                deeper.search.carrier_radius_hz > 30 && deeper.search.clock_tolerance_ppm == 100 &&
+                deeper.search.energy_cutoff_for(profile, true) > deeper.search.energy_cutoff_for(profile, false) &&
+                !deeper.search.helper_assistance && two_quiet.tracking_radius_steps(profile) == 12 &&
+                geometry.rows() == 1024,
+                "Matrix deep Auto plan lost its actual declared channel, UTC search or receiver geometry");
+        for (unsigned part = 0; part < geometry.sections_per_tone; ++part)
+            require(geometry.cell_edges[part + 1] - geometry.cell_edges[part] == 6400,
+                    "Matrix deep plan reduced the physical resolution of its carrier search");
+    } else {
+        require(!deeper.fits && deeper.limit.find("platform audio sample range") != std::string::npos,
+                "Matrix deep planning omitted the platform audio index limit");
+    }
+    weak.path_loss_db = 190.;
     const auto rejected = plan_link(weak);
     require(!rejected.fits && rejected.margin_shortfall_db > 0. && rejected.limit.find("dB short") != std::string::npos,
             "Matrix reported enough reserve outside its bounded weak-link envelope");
@@ -2067,6 +2091,87 @@ void held_quiet_batch_parity() {
     }
 }
 
+void deep_utc_acquisition() {
+    using namespace datapump::matrix;
+    using namespace std::chrono;
+    constexpr UtcTime capture{seconds{1'800'000'000}};
+    const Search search{.acquisition_energy_cutoff = 9.25f};
+    constexpr std::array<unsigned, 4> factors{1, 2, 4, 8};
+    constexpr std::array<unsigned, 4> expected_maximum{9, 11, 16, 26};
+    for (std::size_t index = 0; index < factors.size(); ++index) {
+        const auto factor = factors[index];
+        Profile profile{.copies = 1, .cells_per_tone = max_unmerged_long_tone_cells * factor,
+                        .address_mode = AddressMode::utc};
+        const auto slot = profile.utc_key_slot();
+        const auto step = nanoseconds{(1'000'000'000 / profile.iq_rate()) *
+                                      std::int64_t(profile.acquisition_step_samples())};
+        const auto allowance = step + utc_search_radius;
+        const auto cutoff = search.energy_cutoff_for(profile, true);
+        const auto expected_cutoff = std::sqrt(9.25 * 9.25 + 2. * std::log(double(factor)));
+        require(std::abs(cutoff - expected_cutoff) < 1.e-5 &&
+                search.energy_cutoff_for(profile, false) == long_acquisition_energy_cutoff,
+                "Matrix deep UTC search did not charge the wider blind address family independently of tracking");
+        unsigned maximum = 0;
+        for (auto offset = milliseconds{0}; offset < slot; offset += milliseconds{1}) {
+            const auto center = capture + offset;
+            const auto candidates = utc_candidate_word_points(center - step, center + step, slot);
+            const auto legacy = utc_candidate_word_points(center - step / factor, center + step / factor, slot);
+            const auto first = utc_address_for(center - allowance + slot - nanoseconds{1}, slot);
+            const auto last = utc_address_for(center + allowance, slot);
+            require(candidates.first == first && candidates.count == last - first + 1 &&
+                    candidates.count <= legacy.count * factor,
+                    "Matrix deep UTC search dropped a clock endpoint or exceeded its acquisition allowance");
+            maximum = std::max(maximum, candidates.count);
+        }
+        require(maximum == expected_maximum[index], "Matrix deep UTC search altered the exact opening lattice");
+        profile.address_mode = AddressMode::ordinal;
+        require(search.energy_cutoff_for(profile, true) == *search.acquisition_energy_cutoff,
+                "Matrix charged UTC candidates to an ordinal search");
+    }
+}
+
+void merged_rolling_power() {
+    using namespace datapump::matrix;
+    using namespace datapump::matrix::detail;
+    constexpr auto stride = LongPower::checkpoint_samples;
+    constexpr auto cells = LongPower::cells_per_checkpoint;
+    constexpr std::size_t count = 16;
+    constexpr std::uint64_t origin = 107;
+    std::vector<Sample> samples(stride * count);
+    std::mt19937 random(487);
+    std::normal_distribution<float> noise;
+    for (auto& sample : samples) sample = {noise(random), noise(random)};
+    EnergySearch workers(Compute::cpu, 2);
+    LongPower reference(samples.size());
+    reference.reset(origin);
+    reference.push(samples, workers);
+    for (const unsigned factor : {2u, 4u, 8u}) {
+        LongPower grouped(samples.size(), false, factor);
+        LongPower buffered(samples.size(), true, factor);
+        grouped.reset(origin);
+        buffered.reset(origin);
+        const auto first = std::span(samples).first(factor * stride - 23);
+        grouped.push(first, workers);
+        std::array<float, projection_bins> want{}, actual{}, contiguous{};
+        bool premature = false;
+        try { grouped.row(origin, cells * factor, actual); premature = true; }
+        catch (const std::out_of_range&) {}
+        require(!premature, "Matrix published rolling power before a merged checkpoint finished");
+        grouped.push(std::span(samples).subspan(first.size()), workers);
+        buffered.push(samples, workers);
+        for (const auto start : {0u, factor}) {
+            const auto sample = origin + std::uint64_t(start) * stride;
+            const auto length = (count - start) * cells;
+            reference.row(sample, length, want);
+            grouped.row(sample, length, actual);
+            buffered.row(sample, length, contiguous);
+            require(actual == contiguous && std::ranges::equal(actual, want, [](float a, float b) {
+                return std::abs(a - b) <= 8.e-6f;
+            }), "Matrix merged checkpoints changed rolling power beyond the fixed-point rounding bound");
+        }
+    }
+}
+
 void rolling_long_tone_utc_reception() {
     using namespace datapump::matrix;
     using namespace std::chrono;
@@ -2609,6 +2714,8 @@ int main() {
     try {
         automatic_link_plan();
         declared_channel_simulation();
+        deep_utc_acquisition();
+        merged_rolling_power();
         rolling_long_tone_utc_reception();
         rolling_stationary_gpu_reception();
         rolling_interleaved_tone_reception();

@@ -32,6 +32,10 @@ constexpr std::string_view hop_domain = "datapump/matrix-fsk/hop-shift/v1";
 constexpr std::string_view narrow_profile_suffix = "/hf128-experimental-v1";
 constexpr double tau = 2.0 * std::numbers::pi_v<double>;
 constexpr auto max_utc_time = std::chrono::nanoseconds::max().count();
+// The platform can reject the larger audio frame count only after the
+// underlying IQ word length has been computed without wrapping.
+static_assert(std::uint64_t(symbols) * long_tone_holds.back() * cell_samples <=
+              std::numeric_limits<std::size_t>::max());
 
 auto utc_interval_nanoseconds(std::chrono::nanoseconds interval) {
     if (interval.count() <= 0) throw std::invalid_argument("Matrix UTC interval must be positive.");

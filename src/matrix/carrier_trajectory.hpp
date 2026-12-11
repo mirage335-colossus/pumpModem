@@ -4,22 +4,21 @@
 #include "scoring.hpp"
 
 #include <algorithm>
-#include <array>
 #include <bit>
 #include <cmath>
 #include <cstddef>
 #include <numbers>
+#include <utility>
 #include <vector>
 
 namespace datapump::matrix::detail {
 
 inline constexpr unsigned carrier_trajectory_sections = 4;
-inline constexpr unsigned carrier_trajectory_rows = symbols * carrier_trajectory_sections;
 inline constexpr double carrier_wander_period_seconds = 86400.;
 inline constexpr double declared_wander_fraction = .85;
 
 struct CarrierTrajectoryPath {
-    std::array<int, carrier_trajectory_rows> offsets{};
+    std::vector<int> offsets{};
     int first_shift = 0, last_shift = 0;
     double amplitude_hz = 0, phase = 0;
     double drift_hz_per_second = 0;
@@ -28,7 +27,8 @@ struct CarrierTrajectoryPath {
 struct CarrierTrajectoryGeometry {
     std::vector<CarrierTrajectoryPath> paths;
     unsigned sections_per_tone = 0;
-    std::array<unsigned, carrier_trajectory_sections + 1> cell_edges{};
+    std::vector<unsigned> cell_edges;
+    std::size_t rows() const { return paths.empty() ? 0 : paths.front().offsets.size(); }
 };
 
 // Supported long holds use the standard sample grid. Form the exact bank
@@ -42,13 +42,15 @@ inline CarrierTrajectoryGeometry carrier_trajectories(const Profile& profile, co
     constexpr float bin_hz = float(sample_rate) / projection_bins;
     const auto shift_count = int(std::ceil(search.carrier_radius_hz / bin_hz));
     const auto block = profile.block_samples();
-    const auto checkpoints = profile.cells_per_tone / long_tone_checkpoint_cells;
-    // Each visit contributes one or more sections. Keep the full-word
-    // trajectory resolution and history cost independent of the interleave.
-    bank.sections_per_tone = carrier_trajectory_sections / profile.copies;
+    const auto checkpoint_cells = profile.acquisition_step_samples() / cell_samples;
+    const auto checkpoints = profile.cells_per_tone / checkpoint_cells;
+    // Longer words add sections instead of increasing the time covered by
+    // a single midpoint. The section count is independent of the interleave.
+    bank.sections_per_tone = carrier_trajectory_sections * profile.long_checkpoint_factor() / profile.copies;
+    bank.cell_edges.resize(bank.sections_per_tone + 1);
     for (unsigned part = 0; part <= bank.sections_per_tone; ++part)
-        bank.cell_edges[part] = (checkpoints * part / bank.sections_per_tone) * long_tone_checkpoint_cells;
-    std::array<double, carrier_trajectory_rows> midpoints;
+        bank.cell_edges[part] = (checkpoints * part / bank.sections_per_tone) * checkpoint_cells;
+    std::vector<double> midpoints(profile.tone_count() * bank.sections_per_tone);
     for (unsigned tone = 0; tone < profile.tone_count(); ++tone) {
         for (unsigned part = 0; part < bank.sections_per_tone; ++part) {
             const auto midpoint = profile.tone_offset(tone) +
@@ -68,11 +70,12 @@ inline CarrierTrajectoryGeometry carrier_trajectories(const Profile& profile, co
         path.first_shift = std::max(-shift_count, int(std::ceil((-radius - low) / bin_hz)));
         path.last_shift = std::min(shift_count, int(std::floor((radius - high) / bin_hz)));
         if (path.first_shift > path.last_shift) return;
+        path.offsets.resize(midpoints.size());
         for (std::size_t row = 0; row < midpoints.size(); ++row)
             path.offsets[row] = int(std::lround(offset_at(midpoints[row]) / bin_hz));
         // A constant integer correction is in the ordinary center search.
         if (std::ranges::all_of(path.offsets, [&](int offset) { return offset == path.offsets.front(); })) return;
-        bank.paths.push_back(path);
+        bank.paths.push_back(std::move(path));
     };
     for (unsigned step = 1; step <= amplitude_count; ++step) {
         const auto amplitude = std::min(double(bin_hz) * step, maximum_amplitude);
@@ -103,6 +106,15 @@ inline CarrierTrajectoryGeometry carrier_trajectories(const Profile& profile, co
 // This is a provisional cutoff and has no calibrated false-admission rate.
 inline float carrier_trajectory_cutoff(float stationary_cutoff, std::size_t path_count) {
     return std::sqrt(stationary_cutoff * stationary_cutoff + 2.f * std::log1p(float(path_count)));
+}
+
+// The coarser blind aperture increases the number of UTC addresses per
+// onset by at most its checkpoint factor. Use the same provisional
+// Gaussian-tail allowance as for the additional carrier paths.
+inline float long_utc_acquisition_cutoff(const Profile& profile, float cutoff) {
+    const auto factor = profile.long_checkpoint_factor();
+    return profile.address_mode == AddressMode::utc && factor > 1 ?
+        carrier_trajectory_cutoff(cutoff, factor - 1) : cutoff;
 }
 
 } // namespace datapump::matrix::detail
