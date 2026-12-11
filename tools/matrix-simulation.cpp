@@ -893,6 +893,15 @@ int main(int argc, char** argv) {
                           << " data_wander_hz=" << result.data_wander_hz
                           << " data_drift_hz_per_second=" << result.data_drift_hz_per_second
                           << " long_wander_peak_group_seconds=" << result.processing.long_wander_peak_group_seconds;
+            if (const auto& work = result.processing.simulation_work)
+                std::cout << " simulation_phase_seconds=" << work->phase_seconds
+                          << " simulation_render_seconds=" << work->render_seconds
+                          << " simulation_receiver_seconds=" << work->receiver_seconds
+                          << " simulation_observer_seconds=" << work->observer_seconds
+                          << " simulation_render_lanes=" << work->render_lanes
+                          << " simulation_peak_buffer_bytes=" << work->peak_buffer_bytes;
+            if (result.processing.process_cpu_percent)
+                std::cout << " process_cpu_percent=" << *result.processing.process_cpu_percent;
             print_work("cpu", result.processing.cpu);
             print_work("long_wander", result.processing.long_wander);
             if (result.search.long_carrier_wander_hz > 0)

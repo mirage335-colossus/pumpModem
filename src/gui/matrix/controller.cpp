@@ -1084,6 +1084,13 @@ struct Controller::Impl {
         text<<processing.route<<" · "<<processing.workers<<" workers · "<<processing.received<<" samples · "
             <<processing.gpu_assignments()<<" GPU / "<<processing.cpu_assignments()<<" CPU assignments · "
             <<std::fixed<<std::setprecision(3)<<processing.elapsed_seconds<<" s";
+        if(processing.process_cpu_percent)
+            text<<" · process CPU avg "<<std::setprecision(1)<<*processing.process_cpu_percent<<'%'<<std::setprecision(3);
+        if(const auto& work=processing.simulation_work)
+            text<<"\nSimulation wall time · phase "<<work->phase_seconds<<" s · channel and noise "
+                <<work->render_seconds<<" s · receiver "<<work->receiver_seconds<<" s · display callbacks "
+                <<work->observer_seconds<<" s · "<<work->render_lanes<<" render lanes · "
+                <<static_cast<double>(work->peak_buffer_bytes)/(1024*1024)<<" MiB buffered";
         text<<"\nEnergy scoring: "<<processing.cpu.assignments<<" CPU / "
             <<processing.gpu.assignments<<" GPU assignments · CPU "<<processing.cpu.total_seconds
             <<" s · GPU "<<processing.gpu.total_seconds<<" s";
@@ -1157,7 +1164,6 @@ struct Controller::Impl {
         if(processing.command_seconds>0)text<<" · device "<<processing.command_seconds<<" s";
         if(processing.upload_seconds+processing.readback_seconds>0)
             text<<" · transfer "<<processing.upload_seconds+processing.readback_seconds<<" s";
-        if(processing.process_cpu_percent)text<<" · process CPU "<<*processing.process_cpu_percent<<"%";
         if(processing.acquisition_exhausted)text<<" · acquisition exhausted: no candidate within the start window";
         if(processing.helper_carrier_hz)
             text<<" · measured Helper carrier "<<*processing.helper_carrier_hz<<" Hz through "

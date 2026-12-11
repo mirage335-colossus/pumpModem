@@ -146,7 +146,6 @@ struct Peak {
 struct LongWanderLane {
     std::vector<float> energy, spread;
     Peak peak;
-    std::size_t units = 0;
 };
 
 struct LongWanderSearch {
@@ -155,6 +154,7 @@ struct LongWanderSearch {
         std::vector<Hypothesis> hypotheses;
     };
     detail::CarrierTrajectoryGeometry geometry;
+    std::size_t centers = 0;
     std::vector<LongWanderLane> lanes;
     std::vector<std::array<double, projection_bins>> means;
     std::vector<float> subrows;
@@ -400,7 +400,7 @@ struct Receiver::Impl {
             // Retain a word and the full left/right tracking support. One
             // ingest chunk may finish several checkpoints before scoring.
             long_power = std::make_unique<detail::LongPower>(block + fit_radius +
-                (2 * track_steps + 1) * aperture_step + receive_chunk_samples);
+                (2 * track_steps + 1) * aperture_step + detail::LongPower::maximum_batch_samples);
             stats.projection_route = "CPU rolling power";
             stats.route = "CPU";
             if (search.long_carrier_wander_hz > 0) prepare_long_wander();
@@ -540,7 +540,7 @@ struct Receiver::Impl {
         // Keep the predecessor of the oldest onset that can still be scored.
         // A new timestamp cannot date an hours-old onset at the nominal
         // sample rate to within the UTC search when the sample clock slips.
-        const auto reach = block + (2 * track_steps + 4) * aperture_step + receive_chunk_samples;
+        const auto reach = block + (2 * track_steps + 4) * aperture_step + detail::LongPower::maximum_batch_samples;
         const auto oldest = received - std::min<std::uint64_t>(received, reach);
         const auto after = std::ranges::upper_bound(long_capture_history, oldest, {}, &CaptureAnchor::sample);
         if (after != long_capture_history.begin())
@@ -1916,13 +1916,20 @@ struct Receiver::Impl {
         auto& bank = *long_wander;
         bank.geometry = std::move(geometry);
         bank.subrows.resize(carrier_trajectory_rows * projection_bins);
-        bank.lanes.resize(std::min({std::size_t(workers), bank.geometry.paths.size(), std::size_t{16}}));
-        for (auto& lane : bank.lanes) {
-            lane.energy.resize(tones * projection_bins);
-            if (search.spread) lane.spread.resize(lane.energy.size());
-        }
+        // Admit the actual receiver budget up to the number of ready paths.
+        // Allocate scratch only for lanes that prepare a path or an audit.
+        bank.lanes.resize(std::min(std::size_t(workers), bank.geometry.paths.size()));
+        for (const auto& path : bank.geometry.paths)
+            bank.centers += path.last_shift - path.first_shift + 1;
         bank.ledger.processors = execution::host_resources(false).concurrent_threads;
         bank.ledger.throttles = &execution::quota_throttle_count;
+    }
+
+    LongWanderLane& long_wander_lane(std::size_t index) {
+        auto& lane = long_wander->lanes[index];
+        lane.energy.resize(tones * projection_bins);
+        if (search.spread) lane.spread.resize(lane.energy.size());
+        return lane;
     }
 
     void project_long(std::uint64_t start, unsigned count, std::stop_token stop) {
@@ -2091,7 +2098,7 @@ struct Receiver::Impl {
             .units = static_cast<unsigned>(paths.size()),
             .host = !forced,
             .devices = (1u << scorers.size()) - 1u,
-            .score = [&](std::uint32_t path) { host_path(path, bank.lanes[lane_index], path_scores(path)); },
+            .score = [&](std::uint32_t path) { host_path(path, long_wander_lane(lane_index), path_scores(path)); },
             .session = [&](unsigned adapter, const assign::Claim& claim, std::string& error) {
                 return scorers[adapter]->energy_session(forced, [&](detail::DeviceScorer& device) {
                     const auto row_stride = std::size_t(tones) * projection_bins;
@@ -2140,7 +2147,7 @@ struct Receiver::Impl {
             },
             .audit_slots = audit_slots,
             .reference = [&](std::uint32_t path, std::uint32_t slot) {
-                host_path(path, bank.lanes[lane_index], std::span(audit).subspan(slot * most_scores,
+                host_path(path, long_wander_lane(lane_index), std::span(audit).subspan(slot * most_scores,
                     offsets[path + 1] - offsets[path]));
             },
             .agrees = [&](std::uint32_t path, std::uint32_t slot) {
@@ -2167,11 +2174,15 @@ struct Receiver::Impl {
                 throw Error("Matrix Vulkan carrier trajectory scoring failed: " + scored.jobs[0].error);
             if (scored.repair.empty()) return 0.;
             const auto started = Clock::now();
-            const auto helpers = std::min(bank.lanes.size(), scored.repair.size());
-            energy_search.parallel(helpers, stop, [&](std::size_t lane) {
-                for (auto item = lane; item < scored.repair.size(); item += helpers) {
+            const auto helpers = static_cast<unsigned>(std::min<std::size_t>(lanes, scored.repair.size()));
+            std::atomic<std::size_t> next{0};
+            energy_search.parallel_admitted(helpers, stop, [&](std::size_t index) {
+                auto& lane = long_wander_lane(index);
+                while (!stop.stop_requested()) {
+                    const auto item = next.fetch_add(1, std::memory_order_relaxed);
+                    if (item >= scored.repair.size()) break;
                     const auto path = scored.repair[item].second;
-                    host_path(path, bank.lanes[lane], path_scores(path));
+                    host_path(path, lane, path_scores(path));
                 }
             });
             repair_seconds = seconds(started);
@@ -2232,6 +2243,54 @@ struct Receiver::Impl {
         return {best, results.size()};
     }
 
+    Peak score_direct_wander(std::uint64_t onset, std::span<const StartAddress> addresses,
+                            unsigned lanes, float scale, float cutoff, std::stop_token stop) {
+        auto& bank = *long_wander;
+        const auto& paths = bank.geometry.paths;
+        const auto score_path = [&](std::size_t path, LongWanderLane& lane) {
+            score_host_wander_path(paths[path], addresses, lane,
+                [&](unsigned address, bool spread, int first_shift, std::span<const detail::Maximum> values) {
+                    consume_wander_scores(values, static_cast<unsigned>(path), address, spread,
+                        first_shift, scale, cutoff, onset, lane.peak);
+                });
+        };
+        if (lanes == 1) {
+            auto& lane = long_wander_lane(0);
+            lane.peak = {};
+            for (std::size_t path = 0; path < paths.size(); ++path) {
+                execution::checkpoint();
+                if (stop.stop_requested()) break;
+                score_path(path, lane);
+            }
+            if (stop.stop_requested()) throw Error("Matrix scoring was cancelled.");
+            return lane.peak;
+        }
+
+        // Paths admit different numbers of carrier centers. Claim a path
+        // when a lane finishes rather than pinning an equal path count to it.
+        std::atomic<std::size_t> next{0};
+        energy_search.parallel_admitted(lanes, stop, [&](std::size_t index) {
+            auto& lane = bank.lanes[index];
+            lane.peak = {};
+            auto path = next.fetch_add(1, std::memory_order_relaxed);
+            if (path >= paths.size()) return;
+            long_wander_lane(index);
+            while (path < paths.size() && !stop.stop_requested()) {
+                score_path(path, lane);
+                path = next.fetch_add(1, std::memory_order_relaxed);
+            }
+        });
+        Peak best;
+        for (const auto& lane : std::span(bank.lanes).first(lanes)) {
+            // Each lane visits its paths in order. Merge equal maxima by
+            // path number to preserve the public order across lanes as well.
+            if (lane.peak.score > best.score || (lane.peak.score == best.score &&
+                lane.peak.long_wander_path < best.long_wander_path))
+                best = lane.peak;
+        }
+        return best;
+    }
+
     Peak score_long_wander(std::uint64_t start, unsigned count, std::span<const StartAddress> pairs,
                            float stationary_cutoff, std::stop_token stop) {
         auto& bank = *long_wander;
@@ -2256,26 +2315,9 @@ struct Receiver::Impl {
                 if (peak.score > best.score) best = peak;
                 continue;
             }
-            energy_search.parallel(bank.lanes.size(), stop, [&](std::size_t index) {
-                auto& lane = bank.lanes[index];
-                lane.peak = {};
-                lane.units = 0;
-                const auto first_path = index * bank.geometry.paths.size() / bank.lanes.size();
-                const auto last_path = (index + 1) * bank.geometry.paths.size() / bank.lanes.size();
-                for (auto i = first_path; i < last_path; ++i) {
-                    if (stop.stop_requested()) return;
-                    score_host_wander_path(bank.geometry.paths[i], addresses, lane,
-                        [&](unsigned address, bool spread, int first_shift, std::span<const detail::Maximum> values) {
-                            lane.units += values.size();
-                            consume_wander_scores(values, static_cast<unsigned>(i), address, spread, first_shift,
-                                scale, cutoff, onset, lane.peak);
-                        });
-                }
-            });
-            for (const auto& lane : bank.lanes) {
-                direct_host += lane.units;
-                if (lane.peak.score > best.score) best = lane.peak;
-            }
+            const auto peak = score_direct_wander(onset, addresses, lanes, scale, cutoff, stop);
+            direct_host += bank.centers * addresses.size() * (search.spread ? 2 : 1);
+            if (peak.score > best.score) best = peak;
         }
         units += direct_host;
         if (units) {
@@ -2973,7 +3015,7 @@ struct Receiver::Impl {
             if (winner.long_wander_path) {
                 const auto timing = unsigned((winner.start - projected_group_start) / projected_start_step);
                 collect_long_wander_rows(winner.start, timing, stop);
-                auto& lane = long_wander->lanes.front();
+                auto& lane = long_wander_lane(0);
                 correct_long_wander(long_wander->geometry.paths[winner.long_wander_path - 1], lane.energy, lane.spread);
             }
             receipt.detector = detector(winner, stop);
@@ -3284,6 +3326,15 @@ Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
 
 Receiver::~Receiver() = default;
 
+unsigned Receiver::simulation_lanes() const {
+    return impl_->energy_search.available_coordinators();
+}
+
+void Receiver::prepare_simulation(unsigned jobs, std::stop_token stop,
+                                  const std::function<void(std::size_t)>& work) {
+    impl_->energy_search.parallel(jobs, stop, work);
+}
+
 std::vector<Receipt> Receiver::push(std::span<const Sample> samples, std::stop_token stop,
                                     std::size_t pending_capture_samples) {
     if (!samples.empty() && impl_->profile.address_mode == AddressMode::utc && !impl_->capture_utc)
@@ -3292,8 +3343,9 @@ std::vector<Receipt> Receiver::push(std::span<const Sample> samples, std::stop_t
     impl_->pending_capture_samples = pending_capture_samples;
     while (!samples.empty()) {
         constexpr std::size_t fixed_calendar_chunk_limit = 131072;
-        const auto chunk_size = impl_->fixed_timing && impl_->coarse_group_geometry()
-            ? std::clamp(2 * impl_->block, receive_chunk_samples, fixed_calendar_chunk_limit) : receive_chunk_samples;
+        const auto chunk_size = impl_->long_power ? detail::LongPower::maximum_batch_samples :
+            impl_->fixed_timing && impl_->coarse_group_geometry()
+                ? std::clamp(2 * impl_->block, receive_chunk_samples, fixed_calendar_chunk_limit) : receive_chunk_samples;
         const auto part = samples.first(std::min(samples.size(), chunk_size));
         samples = samples.subspan(part.size());
         if (stop.stop_requested()) throw Error("Matrix reception stopped.");
@@ -3311,7 +3363,7 @@ std::vector<Receipt> Receiver::push(std::span<const Sample> samples, std::stop_t
                 if (impl_->long_power) {
                     if (!impl_->stats.acquisition_exhausted) {
                         const auto started = Clock::now();
-                        const auto cells = impl_->long_power->push(std::span(first, last), stop);
+                        const auto cells = impl_->long_power->push(std::span(first, last), impl_->energy_search, stop);
                         if (cells) {
                             record(impl_->stats.projection, started, cells);
                             ++impl_->stats.host_projection_assignments;

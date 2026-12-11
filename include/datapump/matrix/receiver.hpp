@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <functional>
 #include <memory>
 #include <limits>
 #include <optional>
@@ -13,6 +14,8 @@
 #include <vector>
 
 namespace datapump::matrix {
+
+namespace detail { struct SimulationPreparation; }
 
 enum class Compute { automatic, cpu, gpu };
 enum class StageCompute { automatic, cpu, accelerator, cuda_fft, matrix_dft, bounded_matrix_dft };
@@ -217,6 +220,13 @@ struct AdapterWork {
     Work energy, coherent, projection, tensor;
 };
 
+struct SimulationWork {
+    // Disjoint wall intervals for simulation work. Receiver timing includes its DSP stages below.
+    double phase_seconds = 0, render_seconds = 0, receiver_seconds = 0, observer_seconds = 0;
+    unsigned render_lanes = 1;
+    std::size_t peak_buffer_bytes = 0;
+};
+
 struct Processing {
     Work schedule, projection, cpu, gpu, coherent, statistical, timing, helper;
     // Accelerator work overlaps these stage totals, rather than adding to them.
@@ -258,6 +268,7 @@ struct Processing {
     double upload_seconds = 0, command_seconds = 0, readback_seconds = 0;
     double refine_seconds = 0, elapsed_seconds = 0;
     std::optional<double> process_cpu_percent;
+    std::optional<SimulationWork> simulation_work = {};
     std::optional<float> energy_maximum, coherent_maximum, statistical_maximum;
     std::optional<double> helper_carrier_hz;
     std::uint64_t helper_observed_through = 0;
@@ -305,6 +316,9 @@ public:
     Processing processing() const;
 
 private:
+    friend struct detail::SimulationPreparation;
+    unsigned simulation_lanes() const;
+    void prepare_simulation(unsigned jobs, std::stop_token, const std::function<void(std::size_t)>&);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

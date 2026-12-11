@@ -2,6 +2,7 @@
 #include "matrix/coherent.hpp"
 #include "matrix/energy_search.hpp"
 #include "matrix/fractional.hpp"
+#include "matrix/long_power.hpp"
 #include "matrix/scoring.hpp"
 
 #include <algorithm>
@@ -32,6 +33,45 @@ void require(bool condition, std::string_view message) {
 template <class Value>
 bool same_bits(const Value& left, const Value& right) {
     return std::memcmp(&left, &right, sizeof(Value)) == 0;
+}
+
+void rolling_power_checkpoints_match_across_batches() {
+    constexpr auto checkpoint = LongPower::checkpoint_samples;
+    constexpr auto sample_count = 2 * LongPower::maximum_batch_samples + 271;
+    constexpr std::uint64_t origin = 37;
+    std::vector<Sample> samples(sample_count);
+    std::mt19937 random(47117);
+    std::normal_distribution<float> noise;
+    for (auto& sample : samples) sample = {noise(random), noise(random)};
+
+    LongPower serial(sample_count), parallel(sample_count);
+    serial.reset(origin);
+    parallel.reset(origin);
+    EnergySearch one_worker(Compute::cpu, 1), four_workers(Compute::cpu, 4);
+    std::size_t serial_cells = 0;
+    auto input = std::span<const Sample>(samples);
+    while (!input.empty()) {
+        const auto part = input.first(std::min<std::size_t>(2491, input.size()));
+        serial_cells += serial.push(part, one_worker);
+        input = input.subspan(part.size());
+    }
+    // Start with a partial cell and a partial checkpoint. Subsequent full
+    // checkpoints are ready together, with another partial cell at the end.
+    constexpr auto first = 2 * cell_samples + 73;
+    auto parallel_cells = parallel.push(std::span(samples).first(first), four_workers);
+    parallel_cells += parallel.push(std::span(samples).subspan(first), four_workers);
+    require(serial_cells == parallel_cells && serial_cells == sample_count / cell_samples,
+            "Matrix parallel rolling projection changed the complete cell count");
+    std::array<float, projection_bins> expected, actual;
+    constexpr auto checkpoints = sample_count / checkpoint;
+    for (unsigned i = 0; i < checkpoints; ++i) {
+        const auto sample = origin + i * checkpoint;
+        for (const auto length : {1u, unsigned(checkpoints - i)}) {
+            serial.row(sample, length * LongPower::cells_per_checkpoint, expected);
+            parallel.row(sample, length * LongPower::cells_per_checkpoint, actual);
+            require(same_bits(expected, actual), "Matrix parallel rolling projection changed checkpoint power");
+        }
+    }
 }
 
 // Complex rows with ordinary noise, strong bins beyond the radial clip and
@@ -2090,6 +2130,7 @@ int main() {
         energy_shift_runs_match_host_scores();
         coherent_shift_runs_match_host_scores();
         clock_aperture_matches_scalar_interpolation();
+        rolling_power_checkpoints_match_across_batches();
         std::cout << "Matrix assignment tests passed\n";
         return 0;
     } catch (const std::exception& error) {

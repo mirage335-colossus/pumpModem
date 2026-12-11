@@ -469,6 +469,28 @@ first scoring window. The Console graphs count recent assignments and
 Matrix Processing shows cumulative stage and per-adapter totals. A completed
 simulation also shows the total GPU assignments in its Console result.
 
+Large simulated captures with declared oscillators and extended holds
+render waveform, propagation and fresh cryptographic noise in parallel.
+The render jobs use the receiver's existing worker pool. The source shares
+its bounded keyed tone table, and each render lane owns an independent
+noise stream and fading cache. Oscillator phase diffusion retains the seeded
+sample-order recurrence and the original 4,096-sample clock interpolation
+intervals. After the source and delayed tail end, the simulator supplies
+fresh background through the physical quiet opportunity. Manual carrier
+and two-ray simulation retain their ordered stateful sample paths.
+
+The simulator buffers up to 16 MiB of IQ and phase data and delivers IQ
+in capture order with the same periodic UTC anchors. On large ready
+inputs the receiver projects independent 16-cell checkpoints in parallel,
+then commits their power history in order. Small live captures continue
+immediately. CPU trajectory workers claim whole paths as they finish, up to
+the receiver worker budget and number of ready paths. Vulkan uses the
+same adaptive assignments and accepted-hypothesis accounting as below.
+Matrix Processing reports simulation stage wall intervals and average
+process CPU use. The current-usage graph can fall to idle after completion.
+The route label describes the latest scoring group. The assignment totals
+and per-adapter totals cover the full run, including GPU work in earlier groups.
+
 At a ready onset the CPU prepares the common section spectra once. Each
 Vulkan adapter claims a bounded batch of up to eight carrier paths and
 stages their corrected fixed-bin and spread power rows. For 128 tone visits
@@ -712,6 +734,47 @@ with one scoring assignment from each physical adapter. These physical
 tests used an explicit Vulkan deployment. The combined CUDA and Vulkan
 selection in automatic deployment was verified by the deployment shell
 checks.
+
+#### Parallel long simulation checks
+
+On a Ryzen 5 PRO 5650U, the same nominal 180 dB capture with seed 47117,
+3.17 s arrival, −5.75 s capture-clock mismatch and the default 24-worker
+budget went from 160.90 s to 34.87 s. Both runs consumed 839,404,523
+samples, evaluated 270,816 trajectory and 272,454 total energy hypotheses,
+recovered DATA and completed one physical quiet slot. Whole-process CPU
+use averaged 1.09 cores before and 7.72 after. Rolling projection wall
+time went from 11.79 s to 3.27 s. Trajectory wall time was 1.80 s before
+and 2.11 s after in that pair. In the new run serial phase preparation took
+8.82 s, parallel rendering 19.94 s and all receiver pushes 6.06 s.
+These intervals describe the simulator. They do not require a faster
+capture clock or change the live acquisition or waveform budget.
+
+The same zLab host ran both revisions on an EPYC 9335 with a 27.2-core
+quota, a default budget of 54 receiver workers and two RTX PRO 6000
+Blackwell Server Edition GPUs. The hosted Console's nominal 180 dB `t`
+simulation went from 130.97 s to 17.40 s. Average process CPU use rose
+from 1.06 to 9.70 cores. Both runs recovered and closed one word, projected
+1,639,420 cells and scored 208,320 carrier trajectories. Both GPUs
+completed three scoring assignments in each run. The 250 ms device samples
+were at most 3% utilization. Carrier-trajectory scoring was 0.366 s before
+and 0.204 s after.
+
+The matched native nominal run went from 128.10 s to 14.85 s. Both runs
+recovered DATA and scored physical quiet over 839,404,523 samples with
+270,816 trajectories and 272,454 energy hypotheses. The new run averaged
+11.49 CPU cores, compared with 1.06 before. It took 7.96 s to prepare the
+seeded phase stream, 3.66 s for parallel rendering and 2.94 s for receiver
+pushes. Projection accounted for 2.10 s of receiver time, down from 11.11 s.
+Serial phase preparation is now the largest interval in this native run.
+The unrestricted reserve test at −9 dB-Hz, limited to four workers on
+the same host, recovered DATA and quiet in both revisions with the same
+search coverage. Its wall time went from 129.45 s to 39.52 s.
+A separate 54-worker noise-only run preserved its 1,291,584 trajectory
+hypotheses and advanced both scored windows without gaps or DATA admissions.
+The measured receiver time over those windows was 0.027–0.028 seconds
+per capture second, compared with 0.030–0.031 before. That quiet probe
+feeds the receiver with its own noise generator and excludes noise creation
+from the measured continuation windows.
 
 ### Choose a waveform from the declared spread
 

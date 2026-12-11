@@ -1,6 +1,6 @@
 #pragma once
 
-#include "matrix/scoring.hpp"
+#include "matrix/energy_search.hpp"
 #include "search_fft.hpp"
 
 #include <algorithm>
@@ -25,6 +25,7 @@ public:
     static constexpr unsigned cells_per_checkpoint = 16;
     static constexpr unsigned checkpoint_samples = cells_per_checkpoint * cell_samples;
     static constexpr unsigned maximum_hold_cells = long_tone_holds.back();
+    static constexpr std::size_t maximum_batch_samples = 16 * checkpoint_samples;
 
     explicit LongPower(std::size_t history_samples)
         : rows_(checked_rows(history_samples)),
@@ -43,19 +44,36 @@ public:
 
     // Input is contiguous, validated IQ. A physical gap resets the caller's
     // search and this lattice together before samples resume.
-    std::size_t push(std::span<const Sample> input, std::stop_token stop = {}) {
+    std::size_t push(std::span<const Sample> input, EnergySearch& workers, std::stop_token stop = {}) {
         std::size_t work = 0;
         while (!input.empty()) {
             if (stop.stop_requested()) throw Error("Matrix long power projection interrupted");
-            const auto count = std::min(input.size(), cell_.size() - filled_);
-            std::copy_n(input.begin(), count, cell_.begin() + filled_);
-            input = input.subspan(count);
-            filled_ += count;
-            if (filled_ != cell_.size()) continue;
-            accumulate_cell(stop);
-            filled_ = 0;
+            if (!filled_ && !pending_cells_ && input.size() >= minimum_parallel_samples &&
+                workers.available_coordinators() > 1) {
+                const auto count = std::min(input.size(), maximum_batch_samples) / checkpoint_samples;
+                project_checkpoints(input, count, workers, stop);
+                input = input.subspan(count * checkpoint_samples);
+                work += count * cells_per_checkpoint;
+                continue;
+            }
+            if (!filled_ && input.size() >= cell_samples) {
+                project_cell(input.first<cell_samples>(), pending_power_, stop);
+                input = input.subspan(cell_samples);
+            } else {
+                const auto count = std::min(input.size(), cell_.size() - filled_);
+                std::copy_n(input.begin(), count, cell_.begin() + filled_);
+                input = input.subspan(count);
+                filled_ += count;
+                if (filled_ != cell_.size()) continue;
+                project_cell(cell_, pending_power_, stop);
+                filled_ = 0;
+            }
             ++work;
-            if (++pending_cells_ == cells_per_checkpoint) checkpoint();
+            if (++pending_cells_ == cells_per_checkpoint) {
+                append_checkpoint([&](unsigned bin) { return quantize(pending_power_[bin]); });
+                pending_cells_ = 0;
+                pending_power_.fill(0.);
+            }
         }
         return work;
     }
@@ -85,8 +103,12 @@ public:
 
 private:
     using Prefix = std::array<std::uint32_t, projection_bins>;
+    using PowerSum = std::array<double, projection_bins>;
     static constexpr unsigned fraction_scale = 4096;
     static constexpr double power_cap = 8.;
+    // Small live pushes retain the immediate serial path. A ready batch
+    // supplies enough independent FFT and normalization work to wake lanes.
+    static constexpr std::size_t minimum_parallel_samples = 4 * checkpoint_samples;
     static constexpr std::size_t maximum_history_bytes = 256u * 1024u * 1024u;
     // Per-cell power minus its parity mean lies in [-8,8]. Include one
     // unit per checkpoint for rounding. A longer history can wrap freely.
@@ -105,9 +127,9 @@ private:
         return rows;
     }
 
-    void accumulate_cell(std::stop_token stop) {
+    void project_cell(std::span<const Sample, cell_samples> cell, PowerSum& sum, std::stop_token stop) const {
         std::array<Sample, projection_bins> spectrum{};
-        std::copy(cell_.begin(), cell_.end(), spectrum.begin());
+        std::copy(cell.begin(), cell.end(), spectrum.begin());
         modem::detail::search_fft::fft(spectrum, false, fft_plan_, stop);
 
         std::array<float, projection_bins> power;
@@ -131,29 +153,46 @@ private:
             mean[1] += power[bin(p) + 1];
         }
         for (auto& value : mean) value /= grid_positions;
-        for (unsigned i = 0; i < projection_bins; ++i) pending_power_[i] += power[i] - mean[i & 1u];
+        for (unsigned i = 0; i < projection_bins; ++i) sum[i] += power[i] - mean[i & 1u];
     }
 
-    void checkpoint() {
+    static std::uint32_t quantize(double power) {
+        return static_cast<std::uint32_t>(std::lround(power * fraction_scale));
+    }
+
+    void project_checkpoints(std::span<const Sample> input, std::size_t count, EnergySearch& workers,
+                             std::stop_token stop) {
+        std::array<Prefix, maximum_batch_samples / checkpoint_samples> increments;
+        workers.parallel(count, stop, [&](std::size_t index) {
+            PowerSum sum{};
+            auto samples = input.subspan(index * checkpoint_samples, checkpoint_samples);
+            while (!samples.empty()) {
+                project_cell(samples.first<cell_samples>(), sum, stop);
+                samples = samples.subspan(cell_samples);
+            }
+            std::ranges::transform(sum, increments[index].begin(), quantize);
+        });
+        // Floating sums and rounding are identical to the in-order path.
+        // Only the integer prefix addition depends on the prior checkpoint.
+        for (std::size_t index = 0; index < count; ++index)
+            append_checkpoint([&](unsigned bin) { return increments[index][bin]; });
+    }
+
+    void append_checkpoint(const auto& increment) {
         if (checkpoints_ == (std::numeric_limits<std::uint64_t>::max() - origin_) / checkpoint_samples) {
             throw Error("Matrix long power sample position overflow");
         }
         const auto& previous = prefix_[checkpoints_ % rows_];
         auto& next = prefix_[(checkpoints_ + 1) % rows_];
-        for (unsigned i = 0; i < projection_bins; ++i) {
-            const auto update = std::lround(pending_power_[i] * fraction_scale);
-            next[i] = previous[i] + static_cast<std::uint32_t>(update);
-        }
+        for (unsigned i = 0; i < projection_bins; ++i) next[i] = previous[i] + increment(i);
         ++checkpoints_;
-        pending_cells_ = 0;
-        pending_power_.fill(0.);
     }
 
     std::size_t rows_;
     std::unique_ptr<Prefix[]> prefix_;
     modem::detail::search_fft::FloatPlan fft_plan_{projection_bins};
     std::array<Sample, cell_samples> cell_{};
-    std::array<double, projection_bins> pending_power_{};
+    PowerSum pending_power_{};
     std::uint64_t origin_ = 0;
     std::uint64_t checkpoints_ = 0;
     std::size_t filled_ = 0;

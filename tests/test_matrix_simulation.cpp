@@ -1336,6 +1336,52 @@ void simulation_interleaved_transmit_source() {
             "Matrix simulated source lost an interleaved visit or used the wrong word address");
 }
 
+void parallel_long_simulation_preserves_channel() {
+    using namespace datapump::matrix;
+    const Profile profile{.copies = 1, .cells_per_tone = 400, .address_mode = AddressMode::utc};
+    constexpr std::array<std::uint16_t, 1> payloads{173};
+    auto key = datapump::Crypto::amateur();
+    Simulation channel{.channel = Channel::diffuse, .block_en0_db = 100, .seed = 6719,
+        .arrival_seconds = 3.17, .delay_ms = 1., .spread_hz = .5};
+    channel.capture_clock_offset = std::chrono::milliseconds(-5750);
+    channel.oscillators = SimulationOscillators{.clock_bound_ppm = 100, .rf_bound_ppm = 1,
+        .shift_hz = 30e6, .phase_rad_sqrt_s = .04};
+    channel.path_gains = {{{50., 36.}, -5.}, {{330., 41.}, std::nullopt}};
+    struct Row {
+        std::uint64_t offset;
+        std::array<Sample, 8> points;
+    };
+    const auto capture = [&](unsigned workers) {
+        const Search search{.ordinal_count = 1, .carrier_radius_hz = 31.25f, .workers = workers,
+            .compute = Compute::cpu, .keep_detector = false, .acquisition_window_samples = 0};
+        std::vector<Row> saved;
+        const auto result = simulate(profile, key, search, payloads, channel, [](SessionUpdate) {}, {}, {}, {},
+            [&](CaptureRow row) {
+                Row values{row.first_sample, {}};
+                for (unsigned i = 0; i < values.points.size(); ++i)
+                    values.points[i] = row.iq[std::min<std::size_t>(i * 64, row.sample_count - 1)];
+                saved.push_back(values);
+            });
+        require(result.simulation_work && result.simulation_work->render_lanes == workers &&
+                result.simulation_work->peak_buffer_bytes <= 16u * 1024 * 1024 && !result.input_gaps,
+                "Matrix long replay did not use bounded render lanes or preserve capture continuity");
+        return saved;
+    };
+    const auto serial = capture(1);
+    const auto parallel = capture(4);
+    require(!serial.empty() && serial.size() == parallel.size(), "Matrix long replay lost captured rows");
+    double error = 0.;
+    for (std::size_t i = 0; i < serial.size(); ++i) {
+        require(serial[i].offset == parallel[i].offset, "Matrix parallel capture reordered replay rows");
+        for (std::size_t j = 0; j < serial[i].points.size(); ++j)
+            error += std::norm(serial[i].points[j] - parallel[i].points[j]);
+    }
+    const double variance = profile.block_samples() * 1e-10;
+    const double mean_error = error / (serial.size() * serial.front().points.size());
+    require(mean_error > 1.5 * variance && mean_error < 2.5 * variance,
+            "Matrix parallel replay changed the channel or lost independent background noise");
+}
+
 void simulated_path_gain_and_impulses() {
     using namespace datapump::matrix;
     const auto key = datapump::Crypto::amateur();
@@ -2480,6 +2526,7 @@ int main() {
         simulated_tx_scope_bound();
         simulation_uses_fresh_gaussian_background();
         simulation_interleaved_transmit_source();
+        parallel_long_simulation_preserves_channel();
         simulated_path_gain_and_impulses();
         utc_simulation_clocks();
         waveform_spread_reception();

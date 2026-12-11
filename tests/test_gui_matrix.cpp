@@ -1577,8 +1577,10 @@ void simulation_through_application() {
           "Matrix Console did not show the latest completion receipt after one quiet slot");
     check(app.field(F::matrix_processing).text.find("CPU assignments") != std::string::npos &&
           app.field(F::matrix_processing).text.find("workers") != std::string::npos &&
-          app.field(F::matrix_processing).text.find("samples") != std::string::npos,
-          "Matrix processing summary did not publish CPU assignment work");
+          app.field(F::matrix_processing).text.find("samples") != std::string::npos &&
+          app.field(F::matrix_processing).text.find("Simulation wall time") != std::string::npos &&
+          app.field(F::matrix_processing).text.find("channel and noise") != std::string::npos,
+          "Matrix processing summary did not publish CPU assignments and simulation stage timings");
 
     check(observed_decision && observed_data && observed_data->revision > 0,
           "Matrix simulation did not publish detector rows to the waterfall");

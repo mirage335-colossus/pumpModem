@@ -14,7 +14,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -27,7 +26,22 @@
 #include <string>
 
 namespace datapump::matrix {
+
+struct detail::SimulationPreparation {
+    static unsigned lanes(const Receiver& receiver) { return receiver.simulation_lanes(); }
+    static void run(Receiver& receiver, unsigned jobs, std::stop_token stop,
+                    const std::function<void(std::size_t)>& work) {
+        receiver.prepare_simulation(jobs, stop, work);
+    }
+};
+
 namespace {
+
+using Clock = std::chrono::steady_clock;
+
+double elapsed(Clock::time_point started) {
+    return std::chrono::duration<double>(Clock::now() - started).count();
+}
 
 constexpr std::size_t input_chunk = 4096;
 static_assert(input_chunk % cell_samples == 0);
@@ -229,15 +243,25 @@ const auto& long_tone_interpolation() {
 class LongSource {
 public:
     LongSource(const Profile& profile, const Crypto& key, std::uint64_t first_ordinal,
-               std::optional<std::uint64_t> utc_opening, std::span<const std::uint16_t> payloads)
-        : profile_(profile), key_(key), first_ordinal_(first_ordinal), utc_opening_(utc_opening),
-          payloads_(payloads), extent_(profile.block_samples() * payloads.size()),
-          tone_samples_(profile.tone_samples()), tones_per_word_(profile.tone_count()),
-          word_shift_(std::countr_zero(profile.tone_count())),
+               std::optional<std::uint64_t> utc_opening, std::span<const std::uint16_t> payloads, std::stop_token stop)
+        : extent_(profile.block_samples() * payloads.size()), tone_samples_(profile.tone_samples()),
           phases_(detail::iq_grid_phases()),
-          response_(long_tone_interpolation()) {}
+          response_(long_tone_interpolation()) {
+        // The bounded message needs only one selected tone per physical
+        // visit. Share this small immutable table instead of re-deriving the
+        // full keyed codebook independently on each render lane.
+        tones_.reserve(profile.tone_count() * payloads.size());
+        for (std::size_t word = 0; word < payloads.size(); ++word) {
+            execution::checkpoint();
+            if (stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");
+            const auto schedule = detail::transmission_word_schedule(profile, key, first_ordinal, word, utc_opening);
+            const auto selected = payloads[word] ^ schedule.word_mask;
+            for (const auto& tone : schedule.tones)
+                tones_.push_back({tone.position[selected], tone.phase_quarters});
+        }
+    }
 
-    std::complex<double> sample(double index) {
+    std::complex<double> sample(double index) const {
         if (index < 0 || index >= extent_ + detail::fractional_support_samples) return {};
         auto center = static_cast<std::uint64_t>(index);
         const auto fraction = index - static_cast<double>(center);
@@ -265,26 +289,7 @@ public:
 
 private:
     struct PlacedTone { std::uint16_t position; std::uint8_t phase; };
-    struct Word {
-        std::size_t number = std::numeric_limits<std::size_t>::max();
-        std::vector<PlacedTone> tones;
-    };
-
-    PlacedTone tone_at(std::uint64_t sample) {
-        const auto tone = sample / tone_samples_;
-        // Long geometry has 32, 64, or 128 physical visits per word.
-        const auto word = std::size_t(tone >> word_shift_);
-        auto& cached = words_[word % words_.size()];
-        if (cached.number != word) {
-            const auto schedule = detail::transmission_word_schedule(profile_, key_, first_ordinal_, word, utc_opening_);
-            const auto selected = payloads_[word] ^ schedule.word_mask;
-            cached.tones.resize(tones_per_word_);
-            for (std::size_t i = 0; i < cached.tones.size(); ++i)
-                cached.tones[i] = {schedule.tones[i].position[selected], schedule.tones[i].phase_quarters};
-            cached.number = word;
-        }
-        return cached.tones[tone & (tones_per_word_ - 1)];
-    }
+    PlacedTone tone_at(std::uint64_t sample) const { return tones_[sample / tone_samples_]; }
 
     std::complex<double> oscillator(PlacedTone tone, std::uint64_t sample) const {
         // Each hold starts on a cell boundary, so its first oscillator index
@@ -294,21 +299,14 @@ private:
         return phases_[phase_index];
     }
 
-    std::complex<double> integer_sample(std::uint64_t coordinate) {
+    std::complex<double> integer_sample(std::uint64_t coordinate) const {
         return coordinate < extent_ ? oscillator(tone_at(coordinate), coordinate) : std::complex<double>{};
     }
 
-    const Profile& profile_;
-    const Crypto& key_;
-    std::uint64_t first_ordinal_;
-    std::optional<std::uint64_t> utc_opening_;
-    std::span<const std::uint16_t> payloads_;
-    std::uint64_t extent_, tone_samples_, tones_per_word_;
-    unsigned word_shift_;
+    std::uint64_t extent_, tone_samples_;
     const std::array<std::complex<double>, cell_samples>& phases_;
     const std::vector<std::array<std::complex<double>, detail::interpolation_phases>>& response_;
-    // Direct and echoed samples can fall in two adjacent DATA words.
-    std::array<Word, 2> words_{};
+    std::vector<PlacedTone> tones_;
 };
 
 struct RenderedSource {
@@ -318,10 +316,33 @@ struct RenderedSource {
     std::size_t physical_end = 0;
     std::size_t horizon = 0; // Includes logical DATA quiet slots, not stored zeros.
 
-    std::complex<double> sample(double index) {
+    std::complex<double> sample(double index) const {
         if (long_source) return long_source->sample(index);
         return detail::sample_bandlimited(samples, index);
     }
+};
+
+// Every lane owns its fading and noise caches. The waveform is shared read-only.
+struct SimulationLane {
+    std::optional<channel_model::detail::FixedGaussianRay> direct, delayed;
+    background_noise::Generator noise;
+    std::optional<background_noise::Generator> impulse;
+    std::size_t path_interval = 0, impulse_interval = 0;
+
+    SimulationLane(const Simulation& settings, const background_noise::Config& config, bool has_impulses)
+        : noise(config) {
+        if (settings.channel == Channel::diffuse && settings.spread_hz > 0) {
+            direct.emplace(settings.spread_hz, settings.seed ^ 0x4d41545249584431ULL);
+            delayed.emplace(settings.spread_hz, settings.seed ^ 0x4d41545249584432ULL);
+        }
+        if (has_impulses) impulse.emplace(config);
+    }
+
+};
+
+struct SimulationBlock {
+    IntegratedChunk clock, carrier;
+    bool source_finished = false;
 };
 
 struct SourceSchedule {
@@ -455,7 +476,7 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
     rendered.physical_end = physical_end;
     rendered.horizon = data_end + trailing;
     if (profile.long_tone_energy()) {
-        rendered.long_source.emplace(profile, key, first_ordinal, utc_opening, payloads);
+        rendered.long_source.emplace(profile, key, first_ordinal, utc_opening, payloads, stop);
         observe_transmitted_tail(rendered, profile, key, first_ordinal, utc_opening, payloads, data_start,
                                  observe, observe_tone, stop);
         return rendered;
@@ -561,8 +582,11 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     std::optional<Crypto> wrong_sender;
     if (settings.wrong_key_control) wrong_sender.emplace(wrong_key_fixture());
     const auto& tx_key = wrong_sender ? *wrong_sender : key;
+    SimulationWork work;
+    const auto source_started = Clock::now();
     auto source = render_source(profile, tx_key, schedule.first_ordinal, utc_opening, payloads,
                                 requested.quiet_slots, settings, stop, observe, observe_tone);
+    work.render_seconds += elapsed(source_started);
     if (stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");
     const auto iq_rate = profile.iq_rate();
     const auto delay_samples = settings.delay_ms * iq_rate / 1000.0;
@@ -638,12 +662,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                                              elapsed_capture(output_count - 1));
         receiver.set_capture_utc(*capture_utc);
     }
-    std::optional<channel_model::detail::FixedGaussianRay> direct, delayed;
     std::optional<modem::detail::SpreadRay> two_ray;
-    if (settings.channel == Channel::diffuse && settings.spread_hz > 0) {
-        direct.emplace(settings.spread_hz, settings.seed ^ 0x4d41545249584431ULL);
-        delayed.emplace(settings.spread_hz, settings.seed ^ 0x4d41545249584432ULL);
-    } else if (settings.channel == Channel::two_ray) {
+    if (settings.channel == Channel::two_ray) {
         two_ray.emplace(iq_rate, settings.spread_hz, settings.seed ^ 0x4d41545249585452ULL);
     }
     std::complex<double> bounded_echo_phase{1, 0};
@@ -663,47 +683,51 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                                 std::pow(10.0, settings.block_en0_db / 10.0);
     const background_noise::Config noise_config{.mode = background_noise::Mode::RelativeWatts,
         .value = noise_variance, .reference_mean_square = 1., .reference_watts = 1.};
-    background_noise::Generator channel_noise(noise_config);
-    std::optional<background_noise::Generator> impulse_noise;
-    if (!impulse_levels.empty()) impulse_noise.emplace(noise_config);
-    std::size_t next_path_level = 0, next_impulse_level = 0;
     double phase = 0;
     double previous_frequency = 0;
     const auto nominal_diffusion = declared ? declared->settings.phase_rad_sqrt_s / std::sqrt(iq_rate) : 0.;
     std::mt19937_64 phase_random(settings.seed ^ 0xf9d7e8fc076f3714ULL);
     std::normal_distribution<double> phase_noise;
-    using Clock = std::chrono::steady_clock;
     constexpr auto progress_interval = std::chrono::milliseconds(250);
     auto next_progress = Clock::now() + progress_interval;
     const auto channel_end = profile.long_tone_energy() ? source.physical_end : source.horizon;
-    const auto refresh_samples = std::size_t{60} * iq_rate;
-    std::size_t capture_refresh = 0;
-    std::array<Sample, input_chunk> input;
-    for (std::size_t offset = 0; offset < output_count; offset += input_chunk) {
-        if (stop.stop_requested()) break;
-        const auto count = std::min(input_chunk, output_count - offset);
-        const auto chunk = std::span(input).first(count);
-        IntegratedChunk sample_clock, carrier_phase;
-        if (declared) {
-            sample_clock = integrated_chunk(declared->clock, offset, count, iq_rate, iq_rate * fraction_per_ppm);
-            carrier_phase = integrated_chunk(declared->carrier, offset, count, iq_rate, tau);
+    const auto support_end = channel_end + delay_samples + detail::fractional_support_samples;
+
+    const auto prepare = [&](std::size_t offset, std::size_t count, std::span<double> diffusion) {
+        SimulationBlock block;
+        if (!declared) return block;
+        block.clock = integrated_chunk(declared->clock, offset, count, iq_rate, iq_rate * fraction_per_ppm);
+        // The source time is strictly increasing. No later sample needs the
+        // oscillator once the entire declared source and delay support ended.
+        block.source_finished = profile.long_tone_energy() && double(offset) + block.clock.initial - arrival >= support_end;
+        if (block.source_finished) return block;
+        block.carrier = integrated_chunk(declared->carrier, offset, count, iq_rate, tau);
+        if (!diffusion.empty()) {
+            const auto sigma = nominal_diffusion * std::sqrt(1. + block.clock.step);
+            for (std::size_t i = 0; i < count; ++i) {
+                if (sigma > 0 && offset + i) {
+                    phase += sigma * phase_noise(phase_random);
+                    if (std::abs(phase) >= tau) phase = std::remainder(phase, tau);
+                }
+                diffusion[i] = phase;
+            }
         }
-        const auto diffusion_sigma = nominal_diffusion * std::sqrt(1. + sample_clock.step);
+        return block;
+    };
+
+    const auto render = [&](std::size_t offset, std::span<Sample> chunk, std::span<const double> diffusion,
+                            const SimulationBlock& block, SimulationLane& lane) {
         const auto propagated = [&](std::size_t i) {
+            if (block.source_finished) return std::complex<double>{};
             const auto absolute = offset + i;
-            const double tx_index = declared ? double(absolute) + sample_clock.at(double(i)) - arrival :
+            const double tx_index = declared ? double(absolute) + block.clock.at(double(i)) - arrival :
                 double(absolute) * clock_scale - arrival;
             const double tx_seconds = tx_index / iq_rate;
-            if (diffusion_sigma > 0 && absolute) {
-                phase += diffusion_sigma * phase_noise(phase_random);
-                if (std::abs(phase) >= tau) phase = std::remainder(phase, tau);
-            }
             auto value = source.sample(tx_index);
-            if (tx_index >= 0 &&
-                tx_index < channel_end + delay_samples + detail::fractional_support_samples) {
-                if (direct && delayed) {
-                    const auto d = direct->value(tx_seconds);
-                    const auto r = delayed->value(tx_seconds);
+            if (tx_index >= 0 && tx_index < support_end) {
+                if (lane.direct) {
+                    const auto d = lane.direct->value(tx_seconds);
+                    const auto r = lane.delayed->value(tx_seconds);
                     const auto echo = source.sample(tx_index - delay_samples);
                     value = (value * d + echo * r) * .7071067811865475244;
                 } else if (settings.channel == Channel::diffuse) {
@@ -718,7 +742,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                     value = (value * std::conj(rotation) + echo * bounded_echo_phase * rotation) * .7071067811865475244;
                 }
                 if (declared) {
-                    value *= std::polar(1., phase + carrier_phase.at(double(i)));
+                    const auto offset_phase = diffusion.empty() ? 0. : diffusion[i];
+                    value *= std::polar(1., offset_phase + block.carrier.at(double(i)));
                 } else {
                     const double frequency = settings.carrier_hz + settings.drift_hz_per_second * tx_seconds;
                     phase += tau * (previous_frequency + frequency) * .5 / iq_rate;
@@ -732,23 +757,41 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             chunk[i] = {static_cast<float>(value.real()), static_cast<float>(value.imag())};
         };
         if (path_levels.empty() && impulse_levels.empty()) {
-            for (std::size_t i = 0; i < count; ++i)
-                store(i, propagated(i) + channel_noise.gaussian_complex());
+            if (block.source_finished) {
+                for (auto& sample : chunk) sample = Sample(lane.noise.gaussian_complex());
+            } else {
+                for (std::size_t i = 0; i < chunk.size(); ++i)
+                    store(i, propagated(i) + lane.noise.gaussian_complex());
+            }
         } else {
-            for (std::size_t first = offset, after; first < offset + count; first = after) {
-                after = offset + count;
-                const auto gain = capture_level_at(path_levels, next_path_level, first, after, 1.);
-                const auto impulse = capture_level_at(impulse_levels, next_impulse_level, first, after, 0.);
+            for (std::size_t first = offset, after; first < offset + chunk.size(); first = after) {
+                after = offset + chunk.size();
+                const auto gain = capture_level_at(path_levels, lane.path_interval, first, after, 1.);
+                const auto impulse = capture_level_at(impulse_levels, lane.impulse_interval, first, after, 0.);
                 for (std::size_t i = first - offset; i < after - offset; ++i) {
-                    auto value = propagated(i) * gain + channel_noise.gaussian_complex();
-                    if (impulse != 0) value += impulse_noise->gaussian_complex() * impulse;
+                    auto value = propagated(i) * gain + lane.noise.gaussian_complex();
+                    if (impulse != 0) value += lane.impulse->gaussian_complex() * impulse;
                     store(i, value);
                 }
             }
         }
+    };
+
+    // Keep capture dates on the original 4096-sample boundaries. The
+    // receiver must see each anchor before the samples dated by it.
+    const auto refresh_period = ((std::size_t{60} * iq_rate + input_chunk - 1) / input_chunk) * input_chunk;
+    const bool dated = capture_utc.has_value() && (profile.long_tone_energy() || declared);
+    const auto snapshot = [&] {
+        auto report = receiver.processing();
+        report.simulation_work = work;
+        return report;
+    };
+    const auto consume = [&](std::size_t offset, std::span<const Sample> chunk) {
+        const auto count = chunk.size();
         if (capture_plan && !stop.stop_requested()) {
+            const auto observer_started = Clock::now();
             try {
-                for (std::size_t first = 0; first < count; first += cell_samples) {
+                for (std::size_t first = 0; first < count && !stop.stop_requested(); first += cell_samples) {
                     const auto absolute = offset + first;
                     const auto samples = std::min<std::size_t>(cell_samples, count - first);
                     if ((absolute / cell_samples) % capture_stride != 0 && absolute + samples != output_count)
@@ -766,23 +809,81 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                 // An optional observer must not stop post-channel scoring.
                 capture_plan.reset();
             }
+            work.observer_seconds += elapsed(observer_started);
         }
-        if ((profile.long_tone_energy() || declared) && capture_utc && offset - capture_refresh >= refresh_samples) {
+        const auto receiver_started = Clock::now();
+        if (dated && offset && offset % refresh_period == 0) {
             // Refresh as a dated live input would, following the actual
             // simulated device clock instead of the nominal IQ period.
             const auto elapsed = std::chrono::duration<long double>{elapsed_capture(offset)};
             receiver.set_capture_utc(*capture_utc + std::chrono::round<std::chrono::nanoseconds>(elapsed));
-            capture_refresh = offset;
         }
         auto receipts = receiver.push(chunk, stop);
+        work.receiver_seconds += elapsed(receiver_started);
         const auto now = Clock::now();
         if (!receipts.empty() || now >= next_progress) {
-            update({std::move(receipts), receiver.processing(), offset + count, output_count});
+            const auto observer_started = Clock::now();
+            update({std::move(receipts), snapshot(), offset + count, output_count});
+            work.observer_seconds += elapsed(observer_started);
             next_progress = now + progress_interval;
         }
+    };
+
+    // The random-access long waveform and declared clocks support independent
+    // rendering. Manual carrier and two-ray recurrences stay on their ordered
+    // lane. Both paths use the same sample renderer and receiver executor.
+    constexpr unsigned batch_blocks = 256;
+    const auto use_batches = profile.long_tone_energy() && declared && !two_ray;
+    const auto batches = use_batches ? batch_blocks : 1u;
+    const auto buffer_samples = std::min(output_count, std::size_t(batches) * input_chunk);
+    const unsigned max_lanes = std::min(batches, receiver.processing().workers);
+    std::vector<SimulationLane> lanes;
+    lanes.reserve(max_lanes);
+    for (unsigned i = 0; i < max_lanes; ++i)
+        lanes.emplace_back(settings, noise_config, !impulse_levels.empty());
+    std::vector<Sample> input(buffer_samples);
+    std::vector<double> phase_history(nominal_diffusion > 0 ? buffer_samples : 0);
+    std::array<SimulationBlock, batch_blocks> prepared;
+    work.peak_buffer_bytes = input.size() * sizeof(Sample) + phase_history.size() * sizeof(double);
+    for (std::size_t offset = 0; offset < output_count && !stop.stop_requested();) {
+        const auto count = std::min(input.size(), output_count - offset);
+        const auto blocks = unsigned(1 + (count - 1) / input_chunk);
+        const auto chunk = std::span(input).first(count);
+        const auto phases = [&](std::size_t first, std::size_t size) {
+            return phase_history.empty() ? std::span<double>{} : std::span(phase_history).subspan(first, size);
+        };
+        const auto phase_started = Clock::now();
+        for (unsigned block = 0; block < blocks && !stop.stop_requested(); ++block) {
+            const auto first = std::size_t(block) * input_chunk;
+            const auto size = std::min(input_chunk, count - first);
+            prepared[block] = prepare(offset + first, size, phases(first, size));
+        }
+        work.phase_seconds += elapsed(phase_started);
+        if (stop.stop_requested()) break;
+
+        const auto active = std::min({blocks, max_lanes, detail::SimulationPreparation::lanes(receiver)});
+        work.render_lanes = std::max(work.render_lanes, active);
+        const auto render_started = Clock::now();
+        const auto render_lane = [&](std::size_t lane) {
+            for (auto block = lane; block < blocks && !stop.stop_requested(); block += active) {
+                const auto first = block * input_chunk;
+                const auto size = std::min(input_chunk, count - first);
+                render(offset + first, chunk.subspan(first, size), phases(first, size), prepared[block], lanes[lane]);
+            }
+        };
+        if (active == 1) render_lane(0);
+        else detail::SimulationPreparation::run(receiver, active, stop, render_lane);
+        work.render_seconds += elapsed(render_started);
+        for (std::size_t first = 0; first < count && !stop.stop_requested();) {
+            const auto absolute = offset + first;
+            const auto size = dated ? std::min(count - first, refresh_period - absolute % refresh_period) : count - first;
+            consume(absolute, chunk.subspan(first, size));
+            first += size;
+        }
+        offset += count;
     }
     if (stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");
-    auto result = receiver.processing();
+    auto result = snapshot();
     update({{}, result, output_count, output_count,
             declared ? std::optional{declared->report(output_count, iq_rate)} : std::nullopt});
     return result;
