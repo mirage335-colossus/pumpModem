@@ -14,7 +14,7 @@ from reportlab.platypus import (
     Spacer, Table, TableStyle,
 )
 
-from figures import architecture, crossover
+from figures import architecture, crossover, rebalancing
 from manuscript import PAGES, REFERENCES, REPOSITORY, SUBTITLE, TITLE
 
 
@@ -29,7 +29,7 @@ TEAL = colors.HexColor("#16616b")
 GRAY = colors.HexColor("#52616b")
 RULE = colors.HexColor("#bdc8cd")
 PALE = colors.HexColor("#f0f4f5")
-FIGURES = {"architecture": architecture, "crossover": crossover}
+FIGURES = {"architecture": architecture, "crossover": crossover, "rebalancing": rebalancing}
 CITATION = re.compile(r"\[(\d+(?:[-, ]+\d+)*)\]")
 
 
@@ -101,7 +101,7 @@ def bibliography(styles):
 
 
 def render_table(caption, widths, headings, rows, styles):
-    numeric = caption.startswith(("Table 2.", "Table 3."))
+    numeric = caption.startswith(("Table 2.", "Table 3.", "Table 4."))
     data = [[Paragraph(heading, styles["th"]) for heading in headings]]
     for row in rows:
         data.append([Paragraph(value, styles["number" if numeric and index else "td"])
@@ -129,7 +129,7 @@ def running_page(canvas, document):
     canvas.line(LEFT, 37, PAGE_WIDTH - LEFT, 37)
     canvas.setFillColor(GRAY)
     canvas.setFont("Sans", 8.0)
-    canvas.drawString(LEFT, 25, "Matrix Modem  /  Runtime CPU/GPU assignment")
+    canvas.drawString(LEFT, 25, "Matrix Modem  /  Runtime rebalancing")
     canvas.drawRightString(PAGE_WIDTH - LEFT, 25, str(document.page))
     canvas.restoreState()
 

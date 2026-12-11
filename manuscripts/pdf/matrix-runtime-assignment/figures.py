@@ -47,45 +47,123 @@ def _arrow(drawing, x1, y1, x2, y2, color=MUTED):
     ))
 
 
+def _dashed_outline(drawing, x, y, width, height, color=ORANGE, dash=5, gap=3):
+    """Draw a compact dashed rectangle for a proposed, not yet general route."""
+    for x1, y1, x2, y2 in (
+        (x, y + height, x + width, y + height),
+        (x + width, y + height, x + width, y),
+        (x + width, y, x, y),
+        (x, y, x, y + height),
+    ):
+        length = math.hypot(x2 - x1, y2 - y1)
+        dx, dy = (x2 - x1) / length, (y2 - y1) / length
+        offset = 0
+        while offset < length:
+            stop = min(offset + dash, length)
+            drawing.add(Line(x1 + dx * offset, y1 + dy * offset,
+                             x1 + dx * stop, y1 + dy * stop,
+                             strokeColor=color, strokeWidth=0.9))
+            offset += dash + gap
+
+
 def architecture():
-    """Show projection selection and scoring rebalancing as distinct loops."""
-    drawing = Drawing(480, 205)
+    """Render the FSK pipeline and identify proposed scoring routes."""
+    drawing = Drawing(480, 410)
 
-    _text(drawing, 0, 197, "PROJECTION ROUTE SELECTION", 8.5, MUTED, anchor="start", bold=True)
-    _box(drawing, 0, 145, 76, 42, "Input", ["received I/Q"])
-    _box(drawing, 95, 141, 175, 50, "Projection chooser", [
-        "CPU FFT / reuse; Vulkan or CUDA FFT",
-        "eligible bounded CUDA DFT",
-    ])
-    _box(drawing, 290, 145, 100, 42, "Route measurement", ["shape-specific cost"])
-    _box(drawing, 420, 145, 60, 42, "Fourier", ["rows"])
-    _arrow(drawing, 76, 166, 95, 166)
-    _arrow(drawing, 270, 166, 290, 166)
-    _arrow(drawing, 390, 166, 420, 166)
+    _text(drawing, 0, 398, "READY SAMPLES  /  BATCH OF ALIGNED APERTURES",
+          8.5, MUTED, anchor="start", bold=True)
+    _box(drawing, 162, 350, 156, 37, "Ready sample apertures", ["aligned batch"])
+    route_y, route_h, route_w = 282, 43, 144
+    route_x = [0, 168, 336]
+    for x, title, lines in (
+        (route_x[0], "CPU FFT", ["regular transform grid"]),
+        (route_x[1], "GPU FFT", ["Vulkan or CUDA route"]),
+        (route_x[2], "GPU matrix DFT", ["Tensor Cores when eligible"]),
+    ):
+        _box(drawing, x, route_y, route_w, route_h, title, lines)
+    drawing.add(Line(240, 350, 240, 342, strokeColor=MUTED, strokeWidth=0.9))
+    drawing.add(Line(72, 342, 408, 342, strokeColor=MUTED, strokeWidth=0.9))
+    for center in (72, 240, 408):
+        _arrow(drawing, center, 342, center, 326)
 
-    # Shape-specific measurements feed the projection chooser for later work.
-    _arrow(drawing, 340, 145, 340, 130, ORANGE)
-    drawing.add(Line(340, 130, 180, 130, strokeColor=ORANGE, strokeWidth=0.9))
-    _arrow(drawing, 180, 130, 180, 141, ORANGE)
-    _text(drawing, 260, 117, "Measured shape cost includes setup, staging and join", 8.5, MUTED)
+    _box(drawing, 162, 224, 156, 37, "Reusable complex bins", ["shared by matching hypotheses"])
+    for center in (72, 240, 408):
+        drawing.add(Line(center, route_y, center, 271, strokeColor=MUTED, strokeWidth=0.9))
+    drawing.add(Line(72, 271, 408, 271, strokeColor=MUTED, strokeWidth=0.9))
+    _arrow(drawing, 240, 271, 240, 261)
+    _box(drawing, 0, 160, 226, 39, "Energy evidence", ["per-tone tables by timing and spread hypothesis"])
+    _box(drawing, 254, 160, 226, 39, "Coherent search", ["gather tone sums for a tile of words"])
+    _arrow(drawing, 187, 224, 113, 199)
+    _arrow(drawing, 293, 224, 367, 199)
 
-    _text(drawing, 0, 101, "ORDERED COARSE SCORING AND DECISIONS", 8.5, MUTED, anchor="start", bold=True)
-    _box(drawing, 394, 39, 86, 49, "Ready hypotheses", ["energy and coherent", "units"])
-    _box(drawing, 290, 36, 90, 55, "Concurrent claims", ["host lanes + GPU", "disjoint unstarted work"])
-    _box(drawing, 162, 39, 108, 49, "Confirmed scores", ["host checks", "and round cost"])
-    _box(drawing, 0, 39, 132, 49, "Ordered output", ["DATA / scored quiet"])
+    _box(drawing, 0, 98, 226, 49, "Table lookup", ["CPU or GPU route", "Walsh-Hadamard where qualified *"])
+    _box(drawing, 244, 98, 108, 49, "Small bank", ["offset and drift", "direct scoring"])
+    drawing.add(Rect(365, 98, 115, 49, fillColor=PALE, strokeColor=None))
+    _dashed_outline(drawing, 365, 98, 115, 49)
+    _text(drawing, 422.5, 137, "Broad offset/drift", 9, ORANGE, bold=True)
+    _text(drawing, 422.5, 125, "dechirp, then CPU/GPU FFT", 8.5)
+    _text(drawing, 422.5, 113, "or GPU matrix DFT", 8.5)
+    _text(drawing, 422.5, 102, "Tensor Cores", 8.5)
+    _arrow(drawing, 113, 160, 113, 147)
+    _arrow(drawing, 330, 160, 298, 147)
+    _arrow(drawing, 405, 160, 422, 147)
 
-    # Projected rows feed the next ready public hypotheses.
-    _arrow(drawing, 450, 145, 450, 88)
-    _arrow(drawing, 394, 63, 380, 63)
-    _arrow(drawing, 290, 63, 270, 63)
-    _arrow(drawing, 162, 63, 132, 63)
+    _box(drawing, 144, 35, 192, 43, "Finish both searched maxima", ["apply cutoffs; commit in order"])
+    for source_x, target_x in ((113, 180), (298, 240), (422, 300)):
+        _arrow(drawing, source_x, 98, target_x, 78)
 
-    # Rebalanced parameters return to the ready queue for subsequent claims.
-    _arrow(drawing, 216, 39, 216, 24, ORANGE)
-    drawing.add(Line(216, 24, 450, 24, strokeColor=ORANGE, strokeWidth=0.9))
-    _arrow(drawing, 450, 24, 450, 39, ORANGE)
-    _text(drawing, 333, 7, "Measured round cost adjusts tile size and sharing", 8.5, MUTED)
+    _text(drawing, 0, 13, "* Walsh-Hadamard and dashed broad-bank transform routes are specification candidates.",
+          8.5, MUTED, anchor="start")
+    _text(drawing, 0, 2, "Each projection and scoring route requires its own complete-work qualification.",
+          8.5, MUTED, anchor="start")
+    return drawing
+
+
+def rebalancing():
+    """Emphasize separate projection and within-round scoring feedback loops."""
+    drawing = Drawing(480, 228)
+    _text(drawing, 0, 218, "MEASURED REBALANCING DURING RECEIVER WORK",
+          9, INK, anchor="start", bold=True)
+
+    _text(drawing, 0, 193, "PROJECTION  ·  CHOICE BETWEEN READY BATCHES",
+          8.5, MUTED, anchor="start", bold=True)
+    py, ph = 139, 43
+    projection_boxes = [
+        (0, 104, "Ready shape", ["inputs + workspace"]),
+        (123, 111, "Eligible route", ["trial when due"]),
+        (253, 102, "Timed batch", ["preparation to join"]),
+        (375, 105, "Update costs", ["choose next route"]),
+    ]
+    for x, width, title, lines in projection_boxes:
+        _box(drawing, x, py, width, ph, title, lines)
+    _arrow(drawing, 104, 160, 123, 160)
+    _arrow(drawing, 234, 160, 253, 160)
+    _arrow(drawing, 355, 160, 375, 160)
+    _arrow(drawing, 427, py, 427, 128, ORANGE)
+    drawing.add(Line(427, 128, 178, 128, strokeColor=ORANGE, strokeWidth=0.9))
+    _arrow(drawing, 178, 128, 178, py, ORANGE)
+    _text(drawing, 302, 115, "Revisit losing eligible routes as slack allows",
+          8.5, MUTED)
+
+    _text(drawing, 0, 96, "COARSE SCORING  ·  CLAIMS WITHIN EACH ROUND",
+          8.5, MUTED, anchor="start", bold=True)
+    sy, sh = 38, 46
+    scoring_boxes = [
+        (0, 104, "Ready queues", ["energy + coherent units"]),
+        (123, 111, "Open routes", ["device chooses job"]),
+        (253, 102, "Concurrent claims", ["CPU units + GPU tiles"]),
+        (375, 105, "Measure round", ["checks + useful work"]),
+    ]
+    for x, width, title, lines in scoring_boxes:
+        _box(drawing, x, sy, width, sh, title, lines)
+    _arrow(drawing, 104, 61, 123, 61)
+    _arrow(drawing, 234, 61, 253, 61)
+    _arrow(drawing, 355, 61, 375, 61)
+    _arrow(drawing, 427, sy, 427, 26, ORANGE)
+    drawing.add(Line(427, 26, 178, 26, strokeColor=ORANGE, strokeWidth=0.9))
+    _arrow(drawing, 178, 26, 178, sy, ORANGE)
+    _text(drawing, 302, 13, "Refresh device participation and host sharing across rounds",
+          8.5, MUTED)
     return drawing
 
 

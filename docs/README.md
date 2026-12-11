@@ -41,9 +41,10 @@ cover shared-input reuse, resident maps, bounded workspace and transfer-aware
 assignment. The [bandwidth record](../_appraisal/algorithms-matrixModem/detector-ui/README.md#bandwidth-and-mapped-memory)
 separates logical bytes and measured PCIe traffic from unmeasured DRAM bandwidth,
 with [routing rationale and literature](../_ref/algorithms-matrixModem/fsk-gpu-routing.md#rows-maps-and-readback-bandwidth).
-The [runtime CPU/GPU assignment manuscript](../manuscripts/pdf/matrix-runtime-assignment/matrix-runtime-assignment.pdf)
-describes how Matrix measures Fourier projection alternatives and rebalances
-coarse scoring, with archived transform timings and matched receiver replays.
+The [runtime rebalancing manuscript](../manuscripts/pdf/matrix-runtime-assignment/matrix-runtime-assignment.pdf)
+explains how measurements revise CPU/GPU allocation, numerical strategy, tile
+size and host sharing. It illustrates the specification's candidate pipeline
+and compares historical allocation experiments with native receiver replays.
 The [receiver design review](../_ref/algorithms-matrixModem/fsk-reconciliation.md)
 links decisions to measurements, calculations and known limits. The
 [coding-gain and rate study](../_ref/algorithms-matrixModem/fsk-coding-gain.md)
