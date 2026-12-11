@@ -36,8 +36,14 @@ struct Options {
     Compute compute = Compute::automatic;
     Channel channel = Channel::diffuse;
     std::optional<LinkInputs> declaration;
+    bool link_auto = false;
+    bool at_reserve = false;
+    bool link_budget_explicit = false;
+    bool geometry_explicit = false;
     bool oscillator_wander = true;
     bool manual_channel = false;
+    bool compute_explicit = false;
+    bool vulkan_adapters_explicit = false;
     bool search_radius_explicit = false;
     bool clock_search_explicit = false;
     bool spread_bins_explicit = false;
@@ -69,6 +75,7 @@ struct Options {
     std::uint64_t seed = 1;
     bool configured_start = false;
     bool quiet = false;
+    std::optional<unsigned> quiet_slots;
     double quiet_advance = 0;
     std::optional<double> quiet_window;
     bool detector = true;
@@ -86,8 +93,9 @@ struct Options {
     double carrier = .7;
     double clock_ppm = 30;
     double drift = .0002;
-    float clock_trial = 0, clock_tolerance = 0, drift_trial = 0;
-    float long_carrier_wander_hz = 0;
+    float clock_trial = 0, clock_tolerance = 0;
+    std::optional<float> drift_trial;
+    std::optional<float> long_carrier_wander_hz;
     std::optional<float> covariance_width;
     float covariance_delay = 0;
     float search_radius = 18.75f;
@@ -110,6 +118,7 @@ Options parse(int argc, char** argv) {
         if (flag == "--help") {
             std::cout << "matrix_simulation [--compute automatic|cpu|gpu] [--workers N] "
                          "[--channel flat|two-ray|diffuse|bounded-rays] [--seed N] [--trials N] [--jobs N] "
+                         "[--link-auto [--tx-dbm DBM --path-loss-db DB --noise-dbm-hz DBM_HZ --extra-margin-db DB] [--at-reserve]] "
                          "[--oscillator ID --rf-oscillator ID --shift HZ --spread-preset ID] "
                          "[--oscillator-motion daily|stationary] "
                          "[--long-carrier-wander-hz HZ] "
@@ -131,7 +140,9 @@ Options parse(int argc, char** argv) {
                          "[--clock-ppm PPM] [--clock-trial PPM] [--clock-tolerance-ppm PPM] "
                          "[--drift HZ_PER_S] [--drift-trial HZ_PER_S] "
                          "[--covariance-width HZ] [--covariance-delay MS] "
-                         "[--quiet] [--quiet-advance SECONDS] [--quiet-window-seconds SECONDS] [--no-detector]\n"
+                         "[--quiet-slots 1|2] [--quiet] [--quiet-advance SECONDS] [--quiet-window-seconds SECONDS] [--no-detector]\n"
+                         "--link-auto applies the declared link's waveform and receiver search on the UTC calendar.\n"
+                         "--at-reserve subtracts the requested margin from the link C/N0 for the test.\n"
                          "--quiet-window-seconds times two consecutive receiver pushes after the first scored group.\n"
                          "With this option --quiet-advance supplies extra warm-up before timing.\n"
                          "--arrival is the first transmitted sample; with Helper enabled it is the Helper lead start.\n"
@@ -156,6 +167,15 @@ Options parse(int argc, char** argv) {
             options.quiet = true;
             continue;
         }
+        if (flag == "--link-auto") {
+            options.link_auto = true;
+            if (!options.declaration) options.declaration.emplace();
+            continue;
+        }
+        if (flag == "--at-reserve") {
+            options.at_reserve = true;
+            continue;
+        }
         if (flag == "--no-detector") {
             options.detector = false;
             continue;
@@ -174,6 +194,7 @@ Options parse(int argc, char** argv) {
         }
         if (flag == "--hopping") {
             options.hopping = true;
+            options.geometry_explicit = true;
             continue;
         }
         if (flag == "--helper-assist") {
@@ -188,8 +209,13 @@ Options parse(int argc, char** argv) {
         const std::string_view value(argv[++i]);
         if (flag == "--carrier" || flag == "--clock-ppm" || flag == "--drift" || flag == "--channel" ||
             flag == "--spread" || flag == "--delay") options.manual_channel = true;
+        if (flag == "--waveform" || flag == "--copies" || flag == "--hold" || flag == "--position-pool")
+            options.geometry_explicit = true;
+        const bool budget_field = flag == "--tx-dbm" || flag == "--path-loss-db" || flag == "--noise-dbm-hz" ||
+            flag == "--extra-margin-db";
+        if (budget_field) options.link_budget_explicit = true;
         if (flag == "--oscillator" || flag == "--rf-oscillator" || flag == "--shift" ||
-            flag == "--spread-preset" || flag == "--oscillator-motion") {
+            flag == "--spread-preset" || flag == "--oscillator-motion" || budget_field) {
             if (!options.declaration) options.declaration.emplace();
         }
         if (flag == "--workers") options.workers = number<unsigned>(value, flag);
@@ -199,6 +225,10 @@ Options parse(int argc, char** argv) {
         else if (flag == "--seed") options.seed = number<std::uint64_t>(value, flag);
         else if (flag == "--en0") { options.en0 = number<double>(value, flag); options.en0_explicit = true; }
         else if (flag == "--cn0") options.cn0_db_hz = number<double>(value, flag);
+        else if (flag == "--tx-dbm") options.declaration->transmit_dbm = number<double>(value, flag);
+        else if (flag == "--path-loss-db") options.declaration->path_loss_db = number<double>(value, flag);
+        else if (flag == "--noise-dbm-hz") options.declaration->noise_dbm_hz = number<double>(value, flag);
+        else if (flag == "--extra-margin-db") options.declaration->reserve_db = number<double>(value, flag);
         else if (flag == "--oscillator") options.declaration->baseband_oscillator = value;
         else if (flag == "--rf-oscillator") options.declaration->shift_oscillator = value;
         else if (flag == "--shift") options.declaration->shift_hz = number<double>(value, flag);
@@ -235,6 +265,7 @@ Options parse(int argc, char** argv) {
         else if (flag == "--ordinals") options.ordinals = number<unsigned>(value, flag);
         else if (flag == "--spread-bins") { options.spread_bins = number<unsigned>(value, flag); options.spread_bins_explicit = true; }
         else if (flag == "--hold") options.hold = number<unsigned>(value, flag);
+        else if (flag == "--quiet-slots") options.quiet_slots = number<unsigned>(value, flag);
         else if (flag == "--quiet-advance") options.quiet_advance = number<double>(value, flag);
         else if (flag == "--quiet-window-seconds") options.quiet_window = number<double>(value, flag);
         else if (flag == "--arrival-window") options.arrival_window = number<double>(value, flag);
@@ -248,6 +279,7 @@ Options parse(int argc, char** argv) {
         else if (flag == "--covariance-width") options.covariance_width = number<float>(value, flag);
         else if (flag == "--covariance-delay") options.covariance_delay = number<float>(value, flag);
         else if (flag == "--compute") {
+            options.compute_explicit = true;
             if (value == "automatic") options.compute = Compute::automatic;
             else if (value == "cpu") options.compute = Compute::cpu;
             else if (value == "gpu") options.compute = Compute::gpu;
@@ -256,6 +288,7 @@ Options parse(int argc, char** argv) {
             if (value != "1" && value != "2" && value != "3" && value != "4")
                 throw std::invalid_argument("Vulkan adapter limit must be between one and four");
             options.vulkan_adapters = static_cast<unsigned>(value[0] - '0');
+            options.vulkan_adapters_explicit = true;
         } else if (flag == "--projection") {
             if (value == "automatic") options.projection = StageCompute::automatic;
             else if (value == "cpu") options.projection = StageCompute::cpu;
@@ -290,6 +323,14 @@ Options parse(int argc, char** argv) {
         throw std::invalid_argument("An explicit worker budget must cover all concurrent trial jobs");
     if (options.copies == 0 || options.copies > 64)
         throw std::invalid_argument("Copies must be from 1 through 64");
+    if (!options.link_auto && (options.link_budget_explicit || options.at_reserve))
+        throw std::invalid_argument("Link budget options and --at-reserve require --link-auto");
+    if (options.link_auto && options.geometry_explicit)
+        throw std::invalid_argument("--link-auto chooses the waveform, copies, hold, position pool and hopping");
+    if (options.link_auto && (options.ordinals || options.ordinal_offset))
+        throw std::invalid_argument("--link-auto uses the UTC calendar instead of ordinal controls");
+    if (options.at_reserve && (options.cn0_db_hz || options.en0_explicit))
+        throw std::invalid_argument("--at-reserve cannot be combined with --cn0 or --en0");
     if (options.declaration && options.manual_channel)
         throw std::invalid_argument("Declared simulation cannot be combined with manual oscillator, channel, spread or delay settings");
     if (!std::isfinite(options.en0) || options.en0 < -40 || options.en0 > 100)
@@ -300,6 +341,8 @@ Options parse(int argc, char** argv) {
         throw std::invalid_argument("--cn0 is not supported with hopping; use block E/N0 explicitly");
     if (options.wrong_key && options.quiet)
         throw std::invalid_argument("--wrong-key cannot be combined with --quiet");
+    if (options.quiet_slots && *options.quiet_slots != 1 && *options.quiet_slots != 2)
+        throw std::invalid_argument("--quiet-slots must be one or two");
     if ((options.energy_cutoff && !std::isfinite(*options.energy_cutoff)) ||
         (options.coherent_cutoff && !std::isfinite(*options.coherent_cutoff)))
         throw std::invalid_argument("Decision cutoffs must be finite");
@@ -329,15 +372,6 @@ Options parse(int argc, char** argv) {
         options.ordinal_offset.value_or(0) != 0 || options.clock_ppm != 0 || options.drift != 0 ||
         options.utc_clock_offset.value_or(0) != 0))
         throw std::invalid_argument("Configured start requires zero arrival, carrier, clock, drift and address offsets");
-    double quiet_limit = 120.;
-    if (std::ranges::find(long_tone_holds, options.hold) != long_tone_holds.end()) {
-        const Profile geometry{.copies = 1, .cells_per_tone = options.hold};
-        quiet_limit = double(geometry.block_samples()) / geometry.iq_rate();
-    }
-    if (!(options.quiet_advance >= 0 && options.quiet_advance <= quiet_limit) ||
-        (options.quiet_advance > 0 && !options.quiet))
-        throw std::invalid_argument("Quiet advance needs --quiet and must be between zero and " +
-                                    std::to_string(quiet_limit) + " seconds");
     if (options.quiet_window && (!options.quiet ||
         !(*options.quiet_window > 0 && *options.quiet_window <= 120)))
         throw std::invalid_argument("Quiet timing window needs --quiet and must be greater than zero and at most 120 seconds");
@@ -347,7 +381,7 @@ Options parse(int argc, char** argv) {
         (!std::isfinite(*options.utc_clock_offset) || std::abs(*options.utc_clock_offset) > 60 ||
          options.ordinals || options.ordinal_offset))
         throw std::invalid_argument("--utc-clock-offset must be between -60 and +60 seconds and replaces ordinal controls");
-    if (options.utc_clock_offset && (!(options.arrival >= 0 && options.arrival <= 20) ||
+    if ((options.link_auto || options.utc_clock_offset) && (!(options.arrival >= 0 && options.arrival <= 20) ||
         !std::isfinite(options.clock_ppm) || std::abs(options.clock_ppm) > 1000))
         throw std::invalid_argument("UTC capture requires arrival between 0 and 20 seconds and clock offset within 1000 ppm");
     const auto ordinals = options.ordinals.value_or(8);
@@ -382,6 +416,7 @@ struct Trial {
     unsigned completion_count = 0;
     std::uint64_t samples = 0;
     double block_en0_db = 0;
+    Search search;
     std::optional<double> helper_carrier_hz;
     std::uint64_t helper_observed_through = 0;
     std::uint64_t quiet_warmup_samples = 0;
@@ -409,56 +444,53 @@ std::string_view channel_id(Channel channel) {
     return "unknown";
 }
 
-Trial run_trial(const Options& options, unsigned trial, unsigned workers) {
+Trial run_trial(const Options& options, const Profile& profile, const std::optional<LinkPlan>& planned,
+                std::optional<double> cn0_db_hz, unsigned trial, unsigned workers) {
     Trial result;
     try {
-        Profile profile;
-        profile.copies = options.copies;
-        profile.cells_per_tone = options.hold;
-        profile.hopping = options.hopping;
-        profile.position_pool = options.position_pool;
-        profile.waveform = options.waveform;
-        if (options.utc_clock_offset) profile.address_mode = AddressMode::utc;
         profile.validate();
         const auto iq_rate = profile.iq_rate();
-        const double block_en0 = options.cn0_db_hz
-            ? *options.cn0_db_hz + 10.0 * std::log10(double(profile.block_samples()) / iq_rate)
+        const double block_en0 = cn0_db_hz
+            ? *cn0_db_hz + 10.0 * std::log10(double(profile.block_samples()) / iq_rate)
             : options.en0;
         if (!std::isfinite(block_en0) || block_en0 < -40 || block_en0 > 100)
             throw std::invalid_argument("Converted block E/N0 from --cn0 must be between -40 and 100 dB");
         result.block_en0_db = block_en0;
-        Search search;
-        search.first_ordinal = profile.epoch;
-        search.ordinal_count = options.utc_clock_offset ? 1u : options.ordinals.value_or(8);
-        search.spread_bins = options.spread_bins;
-        search.carrier_radius_hz = options.search_radius;
+        Search search = planned ? planned->search : Search{};
+        if (!planned) {
+            search.first_ordinal = profile.epoch;
+            search.ordinal_count = options.utc_clock_offset ? 1u : options.ordinals.value_or(8);
+        }
+        if (!planned || options.spread_bins_explicit) search.spread_bins = options.spread_bins;
+        if (!planned || options.search_radius_explicit) search.carrier_radius_hz = options.search_radius;
         search.workers = workers;
-        search.vulkan_adapter_limit = options.vulkan_adapters;
-        search.compute = options.compute;
-        search.configured_start = options.configured_start;
-        search.keep_detector = options.detector;
-        search.fine_phase_search = options.fine_phase;
-        search.projection_compute = options.projection;
-        search.projection_lookahead = !options.serial_projection;
-        search.coarse_group_batching = !options.serial_groups;
-        search.coherent_compute = options.coherent;
-        search.tensor_compute = options.fine_search;
-        search.helper_assistance = options.helper_assist;
+        if (!planned || options.vulkan_adapters_explicit) search.vulkan_adapter_limit = options.vulkan_adapters;
+        if (!planned || options.compute_explicit) search.compute = options.compute;
+        if (options.quiet_slots) search.quiet_slots = *options.quiet_slots;
+        if (options.configured_start) search.configured_start = true;
+        if (!options.detector) search.keep_detector = false;
+        if (options.fine_phase) search.fine_phase_search = true;
+        if (options.projection != StageCompute::automatic) search.projection_compute = options.projection;
+        if (options.serial_projection) search.projection_lookahead = false;
+        if (options.serial_groups) search.coarse_group_batching = false;
+        if (options.coherent != StageCompute::automatic) search.coherent_compute = options.coherent;
+        if (options.fine_search != StageCompute::automatic) search.tensor_compute = options.fine_search;
+        if (options.helper_assist) search.helper_assistance = true;
         if (options.energy_cutoff) {
             search.energy_cutoff = *options.energy_cutoff;
             search.acquisition_energy_cutoff = *options.energy_cutoff;
         }
         if (options.coherent_cutoff) search.coherent_cutoff = *options.coherent_cutoff;
-        search.clock_trial_ppm = options.clock_trial;
-        search.clock_tolerance_ppm = options.clock_tolerance;
-        search.drift_trial_hz_per_second = options.drift_trial;
-        search.long_carrier_wander_hz = options.long_carrier_wander_hz;
-        search.diffuse_covariance_hz = options.covariance_width;
-        search.covariance_delay_ms = options.covariance_delay;
+        if (!planned || options.clock_search_explicit) {
+            search.clock_trial_ppm = options.clock_trial;
+            search.clock_tolerance_ppm = options.clock_tolerance;
+        }
+        if (options.drift_trial) search.drift_trial_hz_per_second = *options.drift_trial;
+        if (options.long_carrier_wander_hz) search.long_carrier_wander_hz = *options.long_carrier_wander_hz;
+        if (options.covariance_width) search.diffuse_covariance_hz = options.covariance_width;
+        if (!planned || options.covariance_delay != 0.) search.covariance_delay_ms = options.covariance_delay;
         if (options.arrival_window)
             search.acquisition_window_samples = unsigned(std::ceil(*options.arrival_window * iq_rate));
-        search.spread = true;
-
         Simulation channel;
         channel.channel = options.channel;
         channel.block_en0_db = block_en0;
@@ -471,7 +503,9 @@ Trial run_trial(const Options& options, unsigned trial, unsigned workers) {
         channel.clock_ppm = options.clock_ppm;
         channel.delay_ms = options.delay_ms.value_or(options.channel == Channel::flat ? 0.0 : 1.0);
         channel.spread_hz = options.spread_hz.value_or(options.channel == Channel::flat ? 0.0 : .5);
-        if (options.declaration) {
+        if (planned) {
+            apply_declared_simulation(channel, *planned, options.oscillator_wander);
+        } else if (options.declaration) {
             const auto& inputs = *options.declaration;
             if (!spread_compatible(profile, inputs.spread))
                 throw std::invalid_argument("Declared spread is incompatible with the selected waveform geometry");
@@ -487,14 +521,15 @@ Trial run_trial(const Options& options, unsigned trial, unsigned workers) {
                     search.clock_trial_ppm = static_cast<float>(plan.declared_oscillators.clock_bound_ppm);
             }
         }
+        result.search = search;
         result.simulation_channel = channel.channel;
         result.spread_hz = channel.spread_hz;
         result.delay_ms = channel.delay_ms;
         channel.cover_power_ratio = options.cover_ratio;
-        if (options.utc_clock_offset) {
+        if (profile.address_mode == AddressMode::utc) {
             channel.scheduled_data_utc = synthetic_utc_start;
             channel.capture_clock_offset = std::chrono::round<std::chrono::nanoseconds>(
-                std::chrono::duration<double>{*options.utc_clock_offset});
+                std::chrono::duration<double>{options.utc_clock_offset.value_or(0.)});
         }
         if (options.cover_fixture_seed)
             channel.cover_fixture_seed = *options.cover_fixture_seed + std::uint64_t(trial) * 0x9e3779b97f4a7c15ULL;
@@ -525,7 +560,7 @@ Trial run_trial(const Options& options, unsigned trial, unsigned workers) {
                     if (receipt.helper_aided) ++result.helper_aided_count;
                     const bool correct = receipt.payload && *receipt.payload == payloads.front();
                     if (correct && (receipt.carrier_wander_hz != 0. ||
-                                    (options.long_carrier_wander_hz > 0 && receipt.drift_hz_per_second != 0.))) {
+                                    (search.long_carrier_wander_hz > 0 && receipt.drift_hz_per_second != 0.))) {
                         ++result.correct_wander_words;
                         result.data_wander_hz = receipt.carrier_wander_hz;
                         result.data_drift_hz_per_second = receipt.drift_hz_per_second;
@@ -549,8 +584,9 @@ Trial run_trial(const Options& options, unsigned trial, unsigned workers) {
             if (channel.scheduled_data_utc) {
                 const auto start = utc_data_start_at_or_after(*channel.scheduled_data_utc, profile.utc_opening_period());
                 const double helper_lead = channel.helper ? double(channel.helper->lead_samples()) / iq_rate : 0.;
+                const double clock_rate = planned ? 1. : 1. + options.clock_ppm * 1.e-6;
                 const auto arrival = std::chrono::round<std::chrono::nanoseconds>(std::chrono::duration<double>{
-                    (helper_lead + options.arrival) / (1. + options.clock_ppm * 1.e-6)});
+                    (helper_lead + options.arrival) / clock_rate});
                 capture_utc = start + channel.capture_clock_offset - arrival;
                 if (search.configured_start) {
                     search.first_ordinal = utc_transmit_word_address(profile, start, 0);
@@ -680,17 +716,51 @@ std::optional<std::uint64_t> peak_process_rss_kib() {
 int main(int argc, char** argv) {
     try {
         const auto options = parse(argc, argv);
-        auto energy_cutoff = options.energy_cutoff.value_or(Search{}.energy_cutoff);
-        if (Profile{.cells_per_tone = options.hold}.long_tone_energy())
-            energy_cutoff = std::max(energy_cutoff, long_acquisition_energy_cutoff);
-        auto acquisition_cutoff = energy_cutoff;
-        if (!options.configured_start && !options.energy_cutoff && options.waveform != Waveform::standard)
-            acquisition_cutoff = std::max(energy_cutoff, compact_acquisition_energy_cutoff);
+        Profile profile;
+        profile.copies = options.copies;
+        profile.cells_per_tone = options.hold;
+        profile.hopping = options.hopping;
+        profile.position_pool = options.position_pool;
+        profile.waveform = options.waveform;
+        if (options.link_auto || options.utc_clock_offset) profile.address_mode = AddressMode::utc;
+
+        auto cn0_db_hz = options.cn0_db_hz;
+        std::optional<LinkPlan> planned;
+        if (options.link_auto) {
+            const auto& inputs = options.declaration.value();
+            planned = plan_link(inputs, profile);
+            if (!planned->fits) throw std::invalid_argument("Matrix Auto rejected link. " + planned->limit);
+            profile = planned->profile;
+            if (!cn0_db_hz && !options.en0_explicit)
+                cn0_db_hz = planned->cn0_db_hz - (options.at_reserve ? inputs.reserve_db : 0.);
+        }
+        double quiet_limit = 120.;
+        if (std::ranges::find(long_tone_holds, profile.cells_per_tone) != long_tone_holds.end()) {
+            const Profile geometry{.copies = 1, .cells_per_tone = profile.cells_per_tone};
+            quiet_limit = double(geometry.block_samples()) / geometry.iq_rate();
+        }
+        if (!(options.quiet_advance >= 0 && options.quiet_advance <= quiet_limit) ||
+            (options.quiet_advance > 0 && !options.quiet))
+            throw std::invalid_argument("Quiet advance needs --quiet and must be between zero and " +
+                                        std::to_string(quiet_limit) + " seconds");
         const auto host = datapump::execution::host_resources(false);
         const auto total_workers = options.workers ? options.workers : std::max(1u, 2 * host.hardware_threads);
         if (options.jobs > total_workers)
             throw std::invalid_argument("Concurrent trial jobs exceed the resolved native worker budget");
         const auto per_trial_workers = std::max(1u, total_workers / options.jobs);
+        if (planned) {
+            const auto& inputs = options.declaration.value();
+            std::cout << "link_auto=1 plan_fits=1 waveform=" << waveform_id(profile.waveform)
+                      << " copies=" << profile.copies << " hold=" << profile.cells_per_tone
+                      << " word_seconds=" << planned->word_seconds
+                      << " plan_cn0_db_hz=" << planned->cn0_db_hz << " estimated_margin_db=" << planned->margin_db
+                      << " requested_margin_db=" << inputs.reserve_db << " at_reserve=" << options.at_reserve
+                      << " oscillator_motion_loss_db=" << planned->oscillator_motion_loss_db
+                      << " estimated_receiver_work=" << planned->estimated_receiver_work
+                      << " estimated_word_scores_per_second=" << planned->estimated_word_scores_per_second
+                      << " planned_carrier_radius_hz=" << planned->search.carrier_radius_hz
+                      << " planned_carrier_wander_hz=" << planned->search.long_carrier_wander_hz << '\n' << std::flush;
+        }
         std::vector<Trial> results(options.trials);
         std::atomic<unsigned> next{0};
         std::vector<std::jthread> jobs;
@@ -701,13 +771,24 @@ int main(int argc, char** argv) {
                 while (true) {
                     const auto trial = next.fetch_add(1);
                     if (trial >= options.trials) return;
-                    results[trial] = run_trial(options, trial, per_trial_workers);
+                    results[trial] = run_trial(options, profile, planned, cn0_db_hz, trial, per_trial_workers);
                 }
             });
         }
         for (auto& job : jobs) job.join();
         const auto whole_elapsed = std::chrono::duration<double>(
             std::chrono::steady_clock::now() - whole_start).count();
+
+        const auto& search = results.front().search;
+        auto energy_cutoff = search.energy_cutoff;
+        if (profile.long_tone_energy()) energy_cutoff = std::max(energy_cutoff, long_acquisition_energy_cutoff);
+        auto acquisition_cutoff = energy_cutoff;
+        if (!search.configured_start) {
+            const auto default_cutoff = profile.waveform == Waveform::standard ? energy_cutoff :
+                std::max(energy_cutoff, compact_acquisition_energy_cutoff);
+            acquisition_cutoff = search.acquisition_energy_cutoff.value_or(default_cutoff);
+            if (profile.long_tone_energy()) acquisition_cutoff = std::max(acquisition_cutoff, long_acquisition_energy_cutoff);
+        }
 
         bool success = true;
         std::uint64_t samples = 0, gpu_units = 0, cpu_units = 0, coherent_units = 0, projection_units = 0;
@@ -724,10 +805,15 @@ int main(int argc, char** argv) {
                       << " data=" << result.data << " quiet_complete=" << result.complete
                       << " wrong_data=" << result.wrong_data << " quiet_input=" << options.quiet
                       << " wrong_key_input=" << options.wrong_key;
-            if (options.utc_clock_offset)
-                std::cout << " utc_clock_offset_seconds=" << *options.utc_clock_offset;
-            if (options.clock_tolerance)
-                std::cout << " clock_tolerance_ppm=" << options.clock_tolerance;
+            if (profile.address_mode == AddressMode::utc)
+                std::cout << " utc_clock_offset_seconds=" << options.utc_clock_offset.value_or(0.);
+            if (result.search.clock_tolerance_ppm)
+                std::cout << " clock_tolerance_ppm=" << result.search.clock_tolerance_ppm;
+            if (planned)
+                std::cout << " carrier_radius_hz=" << result.search.carrier_radius_hz
+                          << " carrier_wander_search_hz=" << result.search.long_carrier_wander_hz
+                          << " clock_trial_ppm=" << result.search.clock_trial_ppm
+                          << " quiet_slots=" << result.search.quiet_slots;
             if (result.simulation_channel)
                 std::cout << " channel=" << channel_id(*result.simulation_channel)
                           << " spread_hz=" << result.spread_hz << " delay_ms=" << result.delay_ms;
@@ -751,7 +837,7 @@ int main(int argc, char** argv) {
                       << " coherent_words=" << result.coherent_count << " statistical_words=" << result.statistical_count
                       << " helper_aided_words=" << result.helper_aided_count
                       << " energy_cutoff=" << energy_cutoff << " acquisition_energy_cutoff=" << acquisition_cutoff
-                      << " coherent_cutoff=" << options.coherent_cutoff.value_or(20.0f)
+                      << " coherent_cutoff=" << result.search.coherent_cutoff
                       << " block_en0_db=" << result.block_en0_db
                       << " acquisition_exhausted=" << result.processing.acquisition_exhausted
                       << " projection_route=" << (result.processing.projection_route.empty() ? "unreported" : result.processing.projection_route)
@@ -767,10 +853,11 @@ int main(int argc, char** argv) {
                       << " samples=" << result.samples << " route=" << result.processing.route
                       << " device=" << (result.processing.device.empty() ? "unavailable" : result.processing.device)
                       << " device_status=" << (result.processing.device_status.empty() ? "none" : result.processing.device_status);
-            if (options.long_carrier_wander_hz > 0)
+            if (result.search.long_carrier_wander_hz > 0)
                 std::cout << " correct_wander_words=" << result.correct_wander_words
                           << " data_wander_hz=" << result.data_wander_hz
-                          << " data_drift_hz_per_second=" << result.data_drift_hz_per_second;
+                          << " data_drift_hz_per_second=" << result.data_drift_hz_per_second
+                          << " long_wander_peak_group_seconds=" << result.processing.long_wander_peak_group_seconds;
             print_work("cpu", result.processing.cpu);
             print_work("long_wander", result.processing.long_wander);
             if (result.processing.long_wander_maximum)
@@ -840,7 +927,7 @@ int main(int argc, char** argv) {
             if (!result.error.empty()) std::cout << " error=" << result.error;
             std::cout << '\n';
             if (options.quiet_window && result.quiet_warmup_samples > 0) {
-                const auto rate = Profile{.waveform = options.waveform}.iq_rate();
+                const auto rate = profile.iq_rate();
                 std::cout << "quiet_warmup_trial=" << trial << " samples=" << result.quiet_warmup_samples
                           << " push_seconds=" << result.quiet_warmup_push_seconds << '\n';
                 for (std::size_t i = 0; i < result.quiet_windows.size(); ++i) {
@@ -868,13 +955,13 @@ int main(int argc, char** argv) {
             if (const auto rss = peak_process_rss_kib()) std::cout << "quiet_peak_process_rss_kib=" << *rss << '\n';
         }
         std::cout << "trials=" << options.trials << " jobs=" << options.jobs
-                  << " waveform=" << waveform_id(options.waveform)
-                  << " iq_rate=" << Profile{.waveform = options.waveform}.iq_rate()
+                  << " waveform=" << waveform_id(profile.waveform) << " iq_rate=" << profile.iq_rate()
+                  << " copies=" << profile.copies << " hold=" << profile.cells_per_tone
                   << " background_noise=fresh_cryptographic"
                   << " cover_power_ratio=" << options.cover_ratio
                   << " cover_seed=" << (options.cover_fixture_seed ? "fixture" : "fresh")
-                  << " cn0_db_hz=" << (options.cn0_db_hz ? std::to_string(*options.cn0_db_hz) : "not_set")
-                  << " position_pool=" << (options.position_pool == PositionPool::hf_guarded_128 ? "guarded" : "wide")
+                  << " cn0_db_hz=" << (cn0_db_hz ? std::to_string(*cn0_db_hz) : "not_set")
+                  << " position_pool=" << (profile.position_pool == PositionPool::hf_guarded_128 ? "guarded" : "wide")
                   << " helper_tx=" << (options.helper_db ? "on" : "off")
                   << " helper_db=" << (options.helper_db ? std::to_string(*options.helper_db) : "not_set")
                   << " helper_aux_db=" << (options.helper_aux_db ? std::to_string(*options.helper_aux_db) : "off")
@@ -892,7 +979,7 @@ int main(int argc, char** argv) {
                   << " fine_search_request=" << (options.fine_search == StageCompute::cpu ? "cpu" : options.fine_search == StageCompute::accelerator ? "tensor" : "automatic")
                   << " fine_phase=" << options.fine_phase
                   << " energy_cutoff=" << energy_cutoff << " acquisition_energy_cutoff=" << acquisition_cutoff
-                  << " coherent_cutoff=" << options.coherent_cutoff.value_or(20.0f)
+                  << " coherent_cutoff=" << search.coherent_cutoff
                   << " workers_per_job=" << per_trial_workers << " samples=" << samples
                   << " complete_wall_seconds=" << whole_elapsed
                   << " samples_per_second=" << (whole_elapsed > 0 ? samples / whole_elapsed : 0)

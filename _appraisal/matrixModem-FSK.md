@@ -18,6 +18,8 @@ For weak links that require hours of observation, share short-aperture evidence 
 
 Apply the declared clocks and spread to the simulated samples as well as the receiver search. Preserve shared-reference correlation and continuous time and phase across sample chunks. State the provenance and range of any independent slow drift, diffuse Doppler, phase-noise or outage law. A bounded frequency specification alone does not determine its time trajectory or a delivery probability. Keep physical controls and mismatched-trajectory evidence with the reported results. [Declared oscillator stresses](../docs/matrix-modem.md#declared-day-scale-oscillator-stress)
 
+Automatic planning must use the declared operating model to select the waveform and receiver settings. Charge modeled oscillator motion, spread, timing, and any additional search trials before quoting the reserve. Apply the accepted search in ordinary live reception and the default declared simulation. Mark diagnostic overrides separately, and report a shortfall when the declared case requires more capacity or support than an available configuration provides. [Automatic weak-link setup](../docs/matrix-modem.md#automatic-weak-link-planning)
+
 ## Short-word airtime
 
 **Prioritize getting the first ten-bit word through on the weakest intended links.** A word can carry enough information for the operators to arrange a faster link. When a single attempt can take hours, size it for the required first-attempt delivery probability before minimizing airtime.

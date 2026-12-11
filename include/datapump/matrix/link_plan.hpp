@@ -39,6 +39,7 @@ struct LinkPlan {
     double declared_clock_error_ppm = 0;
     double estimated_receiver_work = 0; // Relative to nominal one-copy 62.5 Hz UTC acquisition.
     double estimated_word_scores_per_second = 0;
+    double oscillator_motion_loss_db = 0; // Additional power charged for motion and its search trials.
     SimulationOscillators declared_oscillators;
     Channel simulation_channel = Channel::flat;
 };
@@ -50,6 +51,10 @@ struct LinkPlan {
 // With an explicit waveform, only that base geometry is planned.
 LinkPlan plan_link(const LinkInputs& inputs, Profile profile = {},
                    std::optional<Waveform> waveform = {});
+
+// Uses the declared channel and oscillators for an explicitly chosen wire
+// geometry. This selects receive work without quoting a link margin.
+Search plan_search_for_profile(const LinkInputs&, const Profile&);
 
 // Evaluate the declared spread against the actual rate and spacing, including hold.
 bool spread_compatible(const Profile&, std::string_view spread_id);

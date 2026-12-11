@@ -340,7 +340,12 @@ temporary workspace. These bounds reflect the current tested geometries.
 The held-tone estimate uses the receiver's 9.5 reference-unit absolute
 energy support and `sqrt(number of cells)` scaling. It charges losses for
 the residual carrier bin, sample-clock frequency spread across the occupied
-band, cumulative timing slip, differential delay and Doppler width. The
+band, cumulative timing slip, differential delay and Doppler width. Fixed
+carrier candidates also charge for the variation about the word's mean
+frequency under the declared slow oscillator stress. The charge grows with
+the squared maximum slope times squared observation duration while the
+observation is short compared with the wander period. Phase diffusion
+applies over each short projection cell. The
 receive decision still requires keyed contrast and applies the existing
 cutoffs. For static clock tolerance the detector evaluates power on
 nominal cells and expands the tracked timing window for the worst declared
@@ -396,13 +401,15 @@ much quieter channel than HF Typical. [Matched prototype test](../_appraisal/alg
 
 #### Long-duration power accumulation
 
-The previous minute-scale profiles fell about 8.35 dB short of the
-requested reserve at 180 dB for the settings above. Auto now accepts that
-link with a modeled +3.27 dB margin. It keeps all 352 frequency positions,
-uses 6.25 Hz spacing, and holds each of 32 tones for 2,560 seconds. A 10-bit
-word takes 81,920 seconds (22 h 45 min 20 s), and each scored quiet slot
-takes the same time. The 2.048-second UTC launch grid permits an opening
-without waiting a word length. Both peers need the same profile. The
+For the 180 dB example above, Auto keeps the declared crystal and IC-7100
+at 30 MHz and HF Typical spread. It selects a 25,600-cell hold and a CPU
+carrier-trajectory search for both Live and the default Declared
+simulation. The resulting modeled margin is +3.03 dB. All 352 frequency
+positions remain available at 6.25 Hz spacing, and each of 32 tones lasts
+4,096 seconds. A 10-bit word takes 131,072 seconds (36 h 24 min 32 s),
+followed by an equally long slot for each required quiet decision. The
+2.048-second UTC launch grid permits an opening without waiting a word
+length. Both peers need the same profile. The
 launcher uses UTC and the receiver checks at least ±6 seconds of capture
 clock mismatch. Sparse capture timestamps stay with the power history so
 audio-clock slip between opening and decision does not displace the UTC
@@ -410,7 +417,7 @@ search. DATA still establishes the continuation alignment.
 
 The receiver evaluates each 160 ms FFT once, then uses differences of
 cumulative spectra stored every 2.56 seconds to score each candidate onset.
-It retains 125 MiB of checkpoint spectra for this word, plus tracking
+It retains about 200 MiB of checkpoint spectra for this word, plus tracking
 guards and scorer workspace. It checks all 1,024 payload candidates and
 the allowed carrier bins and UTC addresses. Across-tone subtraction
 suppresses fixed spectral lines, and adjacent-bin combining also tests
@@ -419,21 +426,24 @@ in chunks. The Console can show detector power and a bounded transmit
 preview. Phase-resolved receive scope data is unavailable on this profile.
 Native playback can stream multiword messages. Browser-local playback
 keeps its existing 32-bit frame limit, which can rule out multiword runs
-and the longest single-word profiles. The hosted native worker uses
-64-bit sample indices.
+and the longest single-word profiles. On a platform with that limit,
+planning reports the shortfall for the declared equipment and identifies
+the unavailable long waveform. The hosted native worker uses 64-bit sample
+indices.
 
 This profile uses one copy and no hopping, Helper, transmitted cover or
 affine search. The planner allows up to 0.5 Hz declared Doppler spread,
 1 ms differential delay, a ±100 ppm sample clock, and a carrier location
-within ±31.25 Hz. The standard acquisition path uses one carrier bin
-hypothesis for the whole word. The modeled +3.27 dB margin uses this
-fixed-offset case. The long individual tone dwells increase
+within ±31.25 Hz. A fixed-offset search remains part of the trajectory
+receiver and can run alone when the declared movement budget allows it.
+The long individual tone dwells increase
 exposure to narrowband interference and make individual tones easier to
 observe even though the full keyed position pool remains available.
 
-Native simulations of the 180 dB settings at the requested reserve used
+Earlier fixed-offset diagnostics of the 180 dB settings at the requested reserve used
 −9 dB-Hz, fresh cryptographic background noise, 0.5 Hz diffuse Doppler
-and 1 ms delay. Two blind trials with opposite signed capture UTC
+and 1 ms delay. The earlier 16,000-cell quote had +3.27 dB for a fixed
+carrier. Two blind trials with opposite signed capture UTC
 offsets (±5.75 s), carriers (±29 Hz), and sample clocks (±100 ppm)
 recovered the word and scored one physical quiet slot while renewing
 capture timestamps against the simulated sample clock. Each processed
@@ -477,15 +487,21 @@ an independently specified linear −15 to +15 Hz carrier sweep also
 missed with a best score of 4.27. Both kept the HF Typical fading and
 used fresh cryptographic noise.
 
-**Carrier trajectories** is an experimental acquisition option for
-extended holds. It preserves the standard scorer and searches additional
+**Automatic** selects the carrier-trajectory receiver when the extended
+hold requires it. The **Carrier trajectories** choice also remains an
+explicit Simulation diagnostic. The receiver preserves the standard scorer and searches additional
 24-hour sinusoids with unknown phase and signed linear ramps, using the
 configured carrier radius. It uses four short-section power sums per held
 tone from the existing FFT history. Each candidate shifts the sections
 before combining. The receiver uses the public bounds and neither the
 simulator seed nor its realized trajectory. The added branch has a separate
-provisional cutoff that charges for the extra trials. It remains off in
-automatic live acquisition.
+provisional cutoff that charges for the extra trials. For the 180 dB plan,
+the additional charge is 1.26 dB. It combines 0.46 dB for the installed
+460 trajectories and 0.8 dB for the approximation of the RF-dominated
+motion by the search grid and section shifts. In the same model the
+16,000-cell hold falls short of 3 dB. Auto charges up to 1 dB for the
+approximation at other radii and uses the bank's actual number of legal
+carrier centers in the work estimate. [Trajectory power calculation](../_ref/algorithms-matrixModem/fsk-long-duration.md#projected-power-under-the-declared-oscillator-stress)
 
 With the trajectory option, two initial 180 dB daily simulations at
 −9 dB-Hz recovered one word and confirmed physical quiet. They used
@@ -495,8 +511,8 @@ combined bank, one fresh-noise repeat recovered at 8.24 and another
 missed at 7.67 below the trajectory cutoff. The separate linear
 −15 to +15 Hz stress recovered with a trajectory score of 8.87 and
 confirmed physical quiet. These outcomes show improved coverage with
-some remaining misses at the modeled reserve. The experiments leave the
-fixed-carrier link estimate in place.
+some remaining misses on the earlier 16,000-cell geometry at the requested
+reserve.
 The same oscillator and propagation realization as the miss, with fresh
 background noise and the existing 25,600-cell hold, recovered at 12.02
 and confirmed quiet. That one check used 36 h 24 min 32 s of DATA per
@@ -514,12 +530,33 @@ work per second of input. These bounded checks provide service evidence.
 A false-admission rate over a day of independent opportunities remains
 unmeasured.
 
+The automatic 25,600-cell plan recovered DATA and scored physical quiet in
+three further native reserve simulations with seeds `47113`, `47117` and
+`47221`. The first two used unlimited blind acquisition with respective
+capture-clock errors of +5.75 and −5.75 seconds. The third used +4.75
+seconds and a 15-second blind arrival window. All selected a 25 Hz
+trajectory. Their trajectory scores were 9.56, 11.24 and 10.44 against
+8.0067. An unrelated-key control with seed `47323` and a 10.24-second
+arrival window admitted no DATA or completion, and a noise-only control
+scored 217 starts with no admissions or gaps. The exact 25,600-cell
+geometry also scored two 20.48-second quiet windows with one CPU worker and
+the detector on at 0.119–0.126 receiver seconds per input second when run
+alone on the Ryzen 5 PRO 5650U. A 217-start check alongside four concurrent
+simulations sustained 0.515–0.568 s/s in its final measured windows. These
+are bounded service and delivery checks over fresh background noise. A
+separate one-worker run at reserve with seed `47113` also decoded through
+two quiet slots. Its largest trajectory-scoring group took 2.07 seconds,
+and the process peaked at about 197 MiB of resident memory. This group
+timing measures trajectory scoring, including the tracked timing search.
+The exact Console configuration at nominal receive power decoded `t` and
+closed on quiet with **Automatic** acquisition selected throughout.
+
 ```sh
-build/dev/matrix_simulation --copies 1 --hold 16000 --cn0 -9 \
+build/dev/matrix_simulation --link-auto --tx-dbm 0 --path-loss-db 180 \
+  --noise-dbm-hz -174 --extra-margin-db 3 --at-reserve \
   --oscillator crystal --rf-oscillator ic-7100 --shift 3e+07 \
-  --spread-preset hf-midlatitude-moderate --seed 47109 \
-  --arrival 3.17 --utc-clock-offset 5.75 --arrival-window 10.24 \
-  --long-carrier-wander-hz 30 --workers 4 --no-detector
+  --spread-preset hf-midlatitude-moderate --seed 47117 \
+  --arrival 3.17 --utc-clock-offset -5.75 --workers 4 --no-detector
 ```
 
 These tests cover two explicitly bounded families of carrier motion with

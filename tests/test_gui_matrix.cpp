@@ -1196,6 +1196,10 @@ void live_is_the_default() {
     receiver.poll();
     check(acquire_attempts==1&&receiver.field(F::matrix_status).text.find("Waiting for the audio device")!=std::string::npos,
           "Selecting Matrix did not try to acquire live audio automatically");
+    receiver.select(F::matrix_search_kind,"fine");
+    receiver.select(F::matrix_start_mode,"aligned");
+    receiver.poll();
+    check(acquire_attempts==1,"Changing Matrix simulation diagnostics restarted live reception");
     receiver.activate(C::matrix_run_operation);
     check(acquire_attempts==1,"Matrix attempted transmission without a message");
     receiver.edit(F::matrix_message_text,"t");
@@ -1908,12 +1912,14 @@ void matrix_console_applies_only_supported_plans() {
           "Matrix did not accept the 160 dB HF link used to check weak-link feedback");
     app.edit(F::matrix_link_loss,"170");
     settle();
-    check(app.field(F::matrix_link_status).text=="Accepted"&&
-          app.field(F::matrix_hold).selected=="64"&&app.field(F::matrix_copies).selected=="2"&&
-          app.field(F::matrix_console_status).text.starts_with("FSK 0.09765625 Hz rate / 6.25 Hz spacing")&&
-          app.field(F::matrix_link_plan).text.find("Held-tone power search")!=std::string::npos,
-          "Matrix did not apply and show the automatic held-tone plan at 170 dB");
+    const auto weak_plan=matrix::plan_link({.path_loss_db=170.,.shift_hz=30.e6,.shift_oscillator="ic-7100"},geometry);
+    check(weak_plan.fits&&app.field(F::matrix_link_status).text=="Accepted"&&
+          app.field(F::matrix_hold).selected==std::to_string(weak_plan.profile.cells_per_tone)&&
+          app.field(F::matrix_copies).selected==std::to_string(weak_plan.profile.copies)&&
+          app.field(F::matrix_console_status).text.starts_with(matrix_fsk_prefix(weak_plan.profile)),
+          "Matrix did not apply and show the declared automatic plan at 170 dB");
     const auto& run=matrix_console_command(C::matrix_run_operation);
+    app.select(F::matrix_hold,"2");
     app.select(F::matrix_search_kind,"trajectories");
     app.activate(run);
     check(!app.enabled(C::matrix_cancel)&&
@@ -1921,16 +1927,35 @@ void matrix_console_applies_only_supported_plans() {
           "Matrix carrier trajectories did not reject an ordinary held waveform");
     app.edit(F::matrix_link_loss,"180");
     settle();
-    const matrix::Profile long_hold{.copies=1,.cells_per_tone=16000,.address_mode=matrix::AddressMode::utc};
+    const auto long_plan=matrix::plan_link({.path_loss_db=180.,.shift_hz=30.e6,.shift_oscillator="ic-7100"},geometry);
+    check(long_plan.fits&&long_plan.profile.long_tone_energy()&&long_plan.search.long_carrier_wander_hz>0,
+          "The declared 180 dB case has no automatic long-tone trajectory plan");
+    const auto planned_hold=std::to_string(long_plan.profile.cells_per_tone);
     check(app.field(F::matrix_link_status).text=="Accepted"&&
-          app.field(F::matrix_hold).selected=="16000"&&app.field(F::matrix_copies).selected=="1"&&
-          app.field(F::matrix_console_status).text.starts_with(matrix_fsk_prefix(long_hold))&&
+          app.field(F::matrix_hold).selected==planned_hold&&app.field(F::matrix_copies).selected=="1"&&
+          app.field(F::matrix_console_status).text.starts_with(matrix_fsk_prefix(long_plan.profile))&&
           app.field(F::matrix_link_command).text.find("--path-loss-db 180")!=std::string::npos&&
-          app.field(F::matrix_link_plan).text.find("22.76 h per 10-bit word")!=std::string::npos&&
-          app.field(F::matrix_link_plan).text.find("Long-tone CPU power search")!=std::string::npos,
+          app.field(F::matrix_link_plan).text.find("Automatic carrier trajectories")!=std::string::npos&&
+          app.field(F::matrix_link_plan).text.find("Oscillator motion adds")!=std::string::npos,
           "Matrix did not apply and show the long-tone plan at 180 dB");
-    check(app.field(F::matrix_search_kind).selected=="coarse",
-          "Matrix enabled experimental carrier trajectories by default");
+    check(app.field(F::matrix_search_kind).selected=="automatic",
+          "Matrix replaced automatic acquisition with a diagnostic override");
+    const auto cancel_run=[&] {
+        app.activate(matrix_console_command(C::matrix_cancel));
+        const auto deadline=std::chrono::steady_clock::now()+5s;
+        while(!app.enabled(C::matrix_run_operation)&&std::chrono::steady_clock::now()<deadline) {
+            app.tick();
+            std::this_thread::sleep_for(10ms);
+        }
+        check(app.enabled(C::matrix_run_operation),"Matrix simulation fixture did not cancel");
+    };
+    app.edit(F::matrix_message_text,"t");
+    app.activate(run);
+    check(app.field(F::matrix_status).text=="Matrix simulation running"&&
+          app.field(F::matrix_simulation_applied).text.starts_with("Declared · Gaussian rays · 0.5 Hz / 1 ms")&&
+          app.field(F::matrix_simulation_applied).text.find("Automatic CPU carrier trajectories")!=std::string::npos,
+          "Matrix automatic simulation did not run the declared trajectory plan");
+    cancel_run();
     app.select(F::matrix_search_kind,"trajectories");
     check(app.field(F::matrix_search_kind).selected=="trajectories",
           "Matrix did not offer carrier trajectories for the extended plan");
@@ -1940,8 +1965,22 @@ void matrix_console_applies_only_supported_plans() {
     check(!app.enabled(C::matrix_cancel)&&
           app.field(F::matrix_status).text.find("carrier radius greater than 0 Hz")!=std::string::npos,
           "Matrix carrier trajectories did not reject a zero carrier radius");
+    app.select(F::matrix_search_kind,"automatic");
+    check(app.field(F::matrix_carrier_radius).text==planned_radius,
+          "Selecting Matrix Automatic did not restore the planned carrier radius");
+    app.edit(F::matrix_carrier_radius,"0");
+    app.activate(run);
+    check(!app.enabled(C::matrix_cancel)&&
+          app.field(F::matrix_status).text.find("below the automatic trajectory allowance")!=std::string::npos,
+          "Matrix silently weakened automatic acquisition when the radius was narrowed");
     app.edit(F::matrix_carrier_radius,planned_radius);
     app.select(F::matrix_search_kind,"coarse");
+    app.activate(run);
+    check(app.field(F::matrix_status).text=="Matrix simulation running"&&
+          app.field(F::matrix_simulation_applied).text.find("carrier trajectories")==std::string::npos&&
+          app.field(F::matrix_link_plan).text.find("Automatic carrier trajectories")!=std::string::npos,
+          "Matrix coarse simulation changed the accepted automatic trajectory plan");
+    cancel_run();
     const auto hf_command=app.field(F::matrix_link_command).text;
     const auto hf_status=app.field(F::matrix_console_status).text;
     app.edit(F::matrix_link_loss,"185");
@@ -1949,12 +1988,19 @@ void matrix_console_applies_only_supported_plans() {
     check(app.field(F::matrix_link_status).text.starts_with("Rejected · ")&&
           app.field(F::matrix_link_command).text==hf_command&&
           app.field(F::matrix_console_status).text==hf_status&&
-          app.field(F::matrix_copies).selected=="1"&&app.field(F::matrix_hold).selected=="16000",
+          app.field(F::matrix_copies).selected=="1"&&app.field(F::matrix_hold).selected==planned_hold,
           "Matrix omitted the modeled HF link shortfall or changed the active plan after rejection");
     app.activate(run);
     check(!app.enabled(C::matrix_cancel)&&app.field(F::matrix_status).text.find("dB short")!=std::string::npos,
           "A rejected Matrix draft simulated the previous accepted link or hid the rejection reason");
+    app.select(F::matrix_search_kind,"automatic");
     app.select(F::matrix_hold,"2");
+    app.activate(run);
+    check(app.field(F::matrix_status).text=="Matrix simulation running"&&
+          app.field(F::matrix_simulation_applied).text.find("carrier trajectories")==std::string::npos&&
+          app.field(F::matrix_simulation_applied).text.find("Clock ±100 ppm")!=std::string::npos,
+          "The manual waveform carried stale trajectory search or discarded the oscillator declaration");
+    cancel_run();
     app.edit(F::matrix_en0,"");
     app.activate(run);
     check(app.field(F::matrix_status).text=="Simulation channel settings must be numeric",

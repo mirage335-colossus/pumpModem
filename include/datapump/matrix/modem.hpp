@@ -5,6 +5,7 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <numeric>
 #include <optional>
 #include <span>
@@ -145,6 +146,11 @@ struct Profile {
         // Cell and word boundaries map to exact integer frames at 48 kHz.
         const auto rate = std::size_t(iq_rate());
         return iq_samples / rate * audio_rate + (iq_samples % rate) * audio_rate / rate;
+    }
+    constexpr bool audio_samples_fit(std::size_t iq_samples) const {
+        const auto rate = std::size_t(iq_rate());
+        const auto remainder = (iq_samples % rate) * audio_rate / rate;
+        return iq_samples / rate <= (std::numeric_limits<std::size_t>::max() - remainder) / audio_rate;
     }
     constexpr std::size_t tone_count() const { return symbols * std::size_t(copies); }
     constexpr std::size_t tone_samples() const { return cell_samples * std::size_t(cells_per_tone); }

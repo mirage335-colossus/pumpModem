@@ -431,8 +431,7 @@ void Profile::validate() const {
     if (!long_hold && block_samples() > std::size_t(symbols) * 64 * cell_samples * 32) {
         throw std::invalid_argument("Matrix block exceeds the configured waveform bound");
     }
-    if (long_hold && std::uint64_t(block_samples()) * (audio_rate / sample_rate) >
-            std::numeric_limits<std::size_t>::max()) {
+    if (long_hold && !audio_samples_fit(block_samples())) {
         throw std::invalid_argument("Matrix long waveform exceeds the platform audio sample range");
     }
 }

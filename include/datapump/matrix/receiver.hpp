@@ -269,6 +269,7 @@ struct Processing {
     // returned as a public slot receipt or consumed by the decision rule.
     std::shared_ptr<const Receipt> acquisition_observation;
     Work long_wander; // Subset of CPU work for optional carrier trajectory scoring.
+    double long_wander_peak_group_seconds = 0.; // Trajectory stage only.
     std::optional<float> long_wander_maximum;
 
     std::uint64_t cpu_assignments() const {

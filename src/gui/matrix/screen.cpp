@@ -251,7 +251,7 @@ const std::vector<Control>& screen() {
         matrix_page(Kind::choice, Field::matrix_start_mode, Command::none, Page::matrix_simulation, 0,
                     "Search mode", "Blind uses capture UTC and searches both directions for clock mismatch. Aligned is a diagnostic with known timing and zero arrival, carrier, drift, and clock errors."),
         matrix_page(Kind::choice, Field::matrix_search_kind, Command::none, Page::matrix_simulation, 0,
-                    "Acquisition", "Coarse is the default. Fine phase requires one-cell tones and a blind arrival window. Carrier trajectories is an experimental CPU search for extended holds. It searches 24-hour sinusoids and linear ramps independently of the simulated motion."),
+                    "Acquisition", "Automatic uses the accepted link's search. Coarse, Fine phase and Carrier trajectories are simulation diagnostics. Fine needs one-cell tones and a blind arrival window. Trajectory search uses the CPU and requires extended holds."),
         matrix_page(Kind::text, Field::matrix_shift, Command::none, Page::matrix_setup, 6, "Nominal shift (Hz)",
                     "Small audio-grid translation included in Matrix addressing. RF shift is declared separately above for oscillator calculations."),
         matrix_page(Kind::choice, Field::matrix_copies, Command::none, Page::matrix_setup, 7,

@@ -4,6 +4,7 @@
 #include "datapump/execution_resources.hpp"
 #include "datapump/matrix/helper.hpp"
 #include "matrix/assignment.hpp"
+#include "matrix/carrier_trajectory.hpp"
 #include "matrix/coherent.hpp"
 #include "matrix/coherent_tensor.hpp"
 #include "matrix/energy_search.hpp"
@@ -21,7 +22,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <bit>
 #include <chrono>
 #include <cmath>
 #include <limits>
@@ -34,6 +34,7 @@ namespace datapump::matrix {
 namespace {
 
 using Clock = std::chrono::steady_clock;
+using detail::carrier_trajectory_sections;
 using detail::Hypothesis;
 using detail::projection_bins;
 using modem::detail::search_fft::FloatPlan;
@@ -51,8 +52,6 @@ constexpr float energy_reference = 6.7f;
 constexpr float aided_coherent_cutoff = 22.f;
 constexpr float statistical_cutoff = 10.f;
 constexpr float power_cap = 8.f;
-constexpr unsigned wander_subrows = 4;
-constexpr double wander_period_seconds = 86400.;
 // For K >= 32, a projection error E <= median / (16 sqrt(K)) gives
 // sqrt(K) * (sqrt(ln 2) + sqrt(8)) * E / (median - E) < 0.232
 // after median scaling and radial clipping. Leave room for FP32 arithmetic.
@@ -144,13 +143,6 @@ struct Peak {
     unsigned long_wander_path = 0; // One-based; zero selects the stationary projection.
 };
 
-struct LongWanderPath {
-    std::array<int, symbols * wander_subrows> offsets{};
-    int first_shift = 0, last_shift = 0;
-    double amplitude_hz = 0, phase = 0;
-    double drift_hz_per_second = 0;
-};
-
 struct LongWanderLane {
     std::vector<float> energy, spread;
     Peak peak;
@@ -158,11 +150,10 @@ struct LongWanderLane {
 };
 
 struct LongWanderSearch {
-    std::vector<LongWanderPath> paths;
+    detail::CarrierTrajectoryGeometry geometry;
     std::vector<LongWanderLane> lanes;
     std::vector<std::array<double, projection_bins>> means;
     std::vector<float> subrows;
-    std::array<unsigned, wander_subrows + 1> cell_edges{};
 };
 
 struct SearchPeaks { Peak energy, coherent, statistical, wander; };
@@ -1871,65 +1862,13 @@ struct Receiver::Impl {
     }
 
     void prepare_long_wander() {
+        auto geometry = detail::carrier_trajectories(profile, search);
+        if (geometry.paths.empty()) return;
         long_wander.emplace();
         auto& bank = *long_wander;
-        const auto checkpoints = profile.cells_per_tone / detail::LongPower::cells_per_checkpoint;
-        for (unsigned part = 0; part <= wander_subrows; ++part)
-            bank.cell_edges[part] = (checkpoints * part / wander_subrows) * detail::LongPower::cells_per_checkpoint;
-        std::array<double, symbols * wander_subrows> midpoints;
-        for (unsigned tone = 0; tone < symbols; ++tone) {
-            for (unsigned part = 0; part < wander_subrows; ++part) {
-                const auto midpoint = profile.tone_offset(tone) +
-                    .5 * cell_samples * (bank.cell_edges[part] + bank.cell_edges[part + 1]);
-                midpoints[tone * wander_subrows + part] = midpoint / block;
-            }
-        }
-
-        const auto word_seconds = double(block) / profile.iq_rate();
-        const auto aperture_phase = tau * word_seconds / wander_period_seconds;
-        const auto maximum_amplitude = double(search.long_carrier_wander_hz);
-        const auto amplitude_count = unsigned(std::ceil(maximum_amplitude / bin_hz));
-        // Compare the complete continuous path to the physical capture
-        // radius, allowing half a bin to round the unknown center.
-        const auto radius = search.carrier_radius_hz + .5 * bin_hz;
-        const auto add_path = [&](LongWanderPath path, double low, double high, const auto& offset_at) {
-            path.first_shift = std::max(-shift_count, int(std::ceil((-radius - low) / bin_hz)));
-            path.last_shift = std::min(shift_count, int(std::floor((radius - high) / bin_hz)));
-            if (path.first_shift > path.last_shift) return;
-            for (std::size_t row = 0; row < midpoints.size(); ++row)
-                path.offsets[row] = int(std::lround(offset_at(midpoints[row]) / bin_hz));
-            // A constant integer correction is in the ordinary center search.
-            if (std::ranges::all_of(path.offsets, [&](int offset) { return offset == path.offsets.front(); })) return;
-            bank.paths.push_back(path);
-        };
-        for (unsigned step = 1; step <= amplitude_count; ++step) {
-            const auto amplitude = std::min(double(bin_hz) * step, maximum_amplitude);
-            for (int direction : {-1, 1}) {
-                const auto signed_amplitude = direction * amplitude;
-                add_path(LongWanderPath{.drift_hz_per_second = 2 * signed_amplitude / word_seconds},
-                         -amplitude, amplitude, [=](double t) { return signed_amplitude * (2 * t - 1); });
-            }
-            const auto phase_count = std::max(8u, std::bit_ceil(unsigned(std::ceil(tau * amplitude / bin_hz))));
-            for (unsigned trial = 0; trial < phase_count; ++trial) {
-                const auto phase = tau * trial / phase_count;
-                const auto final_phase = phase + aperture_phase;
-                const auto contains = [&](double extremum) {
-                    return extremum + std::ceil((phase - extremum) / tau) * tau <= final_phase;
-                };
-                const auto first_value = std::sin(phase);
-                const auto last_value = std::sin(final_phase);
-                const auto low = amplitude * (contains(-tau / 4) ? -1. : std::min(first_value, last_value));
-                const auto high = amplitude * (contains(tau / 4) ? 1. : std::max(first_value, last_value));
-                add_path(LongWanderPath{.amplitude_hz = amplitude, .phase = phase}, low, high,
-                         [=](double t) { return amplitude * std::sin(phase + aperture_phase * t); });
-            }
-        }
-        if (bank.paths.empty()) {
-            long_wander.reset();
-            return;
-        }
-        bank.subrows.resize(symbols * wander_subrows * projection_bins);
-        bank.lanes.resize(std::min({std::size_t(workers), bank.paths.size(), std::size_t{16}}));
+        bank.geometry = std::move(geometry);
+        bank.subrows.resize(symbols * carrier_trajectory_sections * projection_bins);
+        bank.lanes.resize(std::min({std::size_t(workers), bank.geometry.paths.size(), std::size_t{16}}));
         for (auto& lane : bank.lanes) {
             lane.energy.resize(symbols * projection_bins);
             if (search.spread) lane.spread.resize(lane.energy.size());
@@ -1981,11 +1920,11 @@ struct Receiver::Impl {
     void collect_long_wander_rows(std::uint64_t onset, unsigned timing, std::stop_token stop) {
         auto& bank = *long_wander;
         const auto& mean = bank.means[timing];
-        energy_search.parallel(symbols * wander_subrows, stop, [&](std::size_t row) {
-            const auto tone = row / wander_subrows;
-            const auto part = row % wander_subrows;
-            const auto first = bank.cell_edges[part];
-            const auto length = bank.cell_edges[part + 1] - first;
+        energy_search.parallel(symbols * carrier_trajectory_sections, stop, [&](std::size_t row) {
+            const auto tone = row / carrier_trajectory_sections;
+            const auto part = row % carrier_trajectory_sections;
+            const auto first = bank.geometry.cell_edges[part];
+            const auto length = bank.geometry.cell_edges[part + 1] - first;
             const auto weight = float(length) / profile.cells_per_tone;
             const std::span<float, projection_bins> values(bank.subrows.data() + row * projection_bins, projection_bins);
             long_power->row(onset + profile.tone_offset(tone) + std::uint64_t(first) * cell_samples, length, values);
@@ -1997,13 +1936,13 @@ struct Receiver::Impl {
         });
     }
 
-    void correct_long_wander(const LongWanderPath& path, LongWanderLane& lane) {
+    void correct_long_wander(const detail::CarrierTrajectoryPath& path, LongWanderLane& lane) {
         const auto& subrows = long_wander->subrows;
         for (unsigned slot = 0; slot < symbols; ++slot) {
             auto* power = lane.energy.data() + slot * projection_bins;
             std::fill_n(power, projection_bins, 1.f);
-            for (unsigned part = 0; part < wander_subrows; ++part) {
-                const auto row = slot * wander_subrows + part;
+            for (unsigned part = 0; part < carrier_trajectory_sections; ++part) {
+                const auto row = slot * carrier_trajectory_sections + part;
                 const auto* physical = subrows.data() + row * projection_bins;
                 const auto shift = unsigned(path.offsets[row]) & (projection_bins - 1);
                 const auto first = projection_bins - shift;
@@ -2025,9 +1964,7 @@ struct Receiver::Impl {
     Peak score_long_wander(std::uint64_t start, unsigned count, std::span<const StartAddress> pairs,
                            float stationary_cutoff, std::stop_token stop) {
         auto& bank = *long_wander;
-        // Charge the extra trajectory trials using a Gaussian-tail union
-        // approximation. This is an experimental gate, not a calibrated rate.
-        const float cutoff = std::sqrt(stationary_cutoff * stationary_cutoff + 2.f * std::log1p(float(bank.paths.size())));
+        const float cutoff = detail::carrier_trajectory_cutoff(stationary_cutoff, bank.geometry.paths.size());
         const float scale = std::sqrt(float(profile.cells_per_tone) / float(tones));
         std::size_t units = 0;
         Peak best;
@@ -2041,13 +1978,13 @@ struct Receiver::Impl {
                 auto& lane = bank.lanes[index];
                 lane.peak = {};
                 lane.units = 0;
-                const auto first_path = index * bank.paths.size() / bank.lanes.size();
-                const auto last_path = (index + 1) * bank.paths.size() / bank.lanes.size();
+                const auto first_path = index * bank.geometry.paths.size() / bank.lanes.size();
+                const auto last_path = (index + 1) * bank.geometry.paths.size() / bank.lanes.size();
                 std::array<Hypothesis, 32> hypotheses;
                 std::array<detail::Maximum, hypotheses.size()> results;
                 for (auto i = first_path; i < last_path; ++i) {
                     if (stop.stop_requested()) return;
-                    const auto& path = bank.paths[i];
+                    const auto& path = bank.geometry.paths[i];
                     correct_long_wander(path, lane);
                     const auto shifts = path.last_shift - path.first_shift + 1;
                     const auto run = std::span(hypotheses).first(shifts);
@@ -2084,6 +2021,7 @@ struct Receiver::Impl {
             const auto elapsed = seconds(started);
             add_work(stats.cpu, units, elapsed);
             add_work(stats.long_wander, units, elapsed);
+            stats.long_wander_peak_group_seconds = std::max(stats.long_wander_peak_group_seconds, elapsed);
         }
         return best;
     }
@@ -2764,7 +2702,7 @@ struct Receiver::Impl {
             if (winner.long_wander_path) {
                 const auto timing = unsigned((winner.start - projected_group_start) / projected_start_step);
                 collect_long_wander_rows(winner.start, timing, stop);
-                correct_long_wander(long_wander->paths[winner.long_wander_path - 1], long_wander->lanes.front());
+                correct_long_wander(long_wander->geometry.paths[winner.long_wander_path - 1], long_wander->lanes.front());
             }
             receipt.detector = detector(winner, stop);
             return;
@@ -2853,7 +2791,7 @@ struct Receiver::Impl {
         receipt.carrier_hz = physical_frequency(winner.frequency);
         receipt.drift_hz_per_second = physical_drift(winner.affine.drift);
         if (winner.long_wander_path) {
-            const auto& path = long_wander->paths[winner.long_wander_path - 1];
+            const auto& path = long_wander->geometry.paths[winner.long_wander_path - 1];
             receipt.carrier_wander_hz = physical_frequency(path.amplitude_hz);
             receipt.carrier_wander_phase_radians = path.phase;
             if (path.drift_hz_per_second) {

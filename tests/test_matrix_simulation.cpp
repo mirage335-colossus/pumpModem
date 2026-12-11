@@ -182,6 +182,7 @@ void automatic_link_plan() {
             held.profile.position_count() == grid_positions && !held.search.helper_assistance &&
             held.search.clock_tolerance_ppm == 100 && held.search.clock_trial_ppm == 0 &&
             held.search.carrier_radius_hz > 30 && held.margin_db >= weak.reserve_db &&
+            held.oscillator_motion_loss_db > 0. && held.search.long_carrier_wander_hz == 0.f &&
             !one_cell.fits && held.estimated_receiver_work < one_cell.estimated_receiver_work,
             "Matrix did not automatically plan a bounded wide-pool held waveform at 170 dB loss");
     auto different_peer = held.profile;
@@ -207,13 +208,40 @@ void automatic_link_plan() {
     }
     weak.path_loss_db = 180.;
     const auto long_hold = plan_link(weak);
-    require(long_hold.fits && long_hold.cn0_db_hz == -6. &&
-            long_hold.profile.long_tone_energy() && long_hold.profile.cells_per_tone == 16000 &&
-            long_hold.profile.copies == 1 && long_hold.word_seconds == 81920. &&
-            long_hold.profile.position_count() == grid_positions && !long_hold.search.helper_assistance &&
-            long_hold.search.clock_tolerance_ppm == 100 && long_hold.search.clock_trial_ppm == 0 &&
-            long_hold.search.carrier_radius_hz > 30 && long_hold.margin_db >= weak.reserve_db,
-            "Matrix did not plan the 180 dB wide-pool link using bounded long-tone search");
+    const Profile longest{.copies = 1, .cells_per_tone = 25600};
+    if (longest.audio_samples_fit(longest.block_samples())) {
+        require(long_hold.fits && long_hold.cn0_db_hz == -6. &&
+                long_hold.profile.long_tone_energy() && long_hold.profile.cells_per_tone == 25600 &&
+                long_hold.profile.copies == 1 && long_hold.word_seconds == 131072. &&
+                long_hold.profile.position_count() == grid_positions && !long_hold.search.helper_assistance &&
+                long_hold.search.clock_tolerance_ppm == 100 && long_hold.search.clock_trial_ppm == 0 &&
+                long_hold.search.carrier_radius_hz > 30 &&
+                long_hold.search.long_carrier_wander_hz == long_hold.search.carrier_radius_hz &&
+                long_hold.oscillator_motion_loss_db > 1. && long_hold.margin_db >= weak.reserve_db,
+                "Matrix did not plan the 180 dB link with the declared motion and trajectory receiver");
+        const auto manual = plan_search_for_profile(weak, longest);
+        require(manual.carrier_radius_hz == long_hold.search.carrier_radius_hz &&
+                manual.long_carrier_wander_hz == long_hold.search.long_carrier_wander_hz &&
+                manual.clock_tolerance_ppm == long_hold.search.clock_tolerance_ppm,
+                "Matrix lost the declared motion search on the explicitly chosen long geometry");
+    } else {
+        require(!long_hold.fits && long_hold.limit.find("platform audio sample range") != std::string::npos,
+                "Matrix accepted the insufficient shorter profile or omitted the platform size limit");
+    }
+    auto stable = weak;
+    stable.baseband_oscillator = "off";
+    stable.shift_oscillator = "off";
+    const auto stationary = plan_link(stable);
+    require(stationary.fits && stationary.profile.cells_per_tone == 16000 && stationary.word_seconds == 81920. &&
+            stationary.oscillator_motion_loss_db == 0. && stationary.search.long_carrier_wander_hz == 0.f &&
+            stationary.estimated_receiver_work < long_hold.estimated_receiver_work,
+            "Matrix charged unnecessary trajectory work or failed to distinguish declared oscillator quality");
+    auto wider_spread = weak;
+    wider_spread.spread = "hf-moderate";
+    const auto spread_limited = plan_link(wider_spread);
+    require(!spread_limited.fits && spread_limited.doppler_hz == 10. && spread_limited.delay_ms == 6. &&
+            !spread_limited.profile.long_tone_energy(),
+            "Matrix accepted the low-spread long-tone configuration for a wider declared channel");
     weak.path_loss_db = 185.;
     const auto rejected = plan_link(weak);
     require(!rejected.fits && rejected.margin_shortfall_db > 0. && rejected.limit.find("dB short") != std::string::npos,

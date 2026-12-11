@@ -230,6 +230,83 @@ Reproduce the airtime and lag calculations from the repository root.
 python3 _appraisal/algorithms-matrixModem/block-reception/long-bounds.py
 ```
 
+## Projected power under the declared oscillator stress
+
+The automatic plan accounts for carrier variation over a whole word, while
+the rolling receiver still projects short rectangular cells. With cell
+spacing `W`, the ideal flat-channel power response `g(e)` at residual frequency
+`e` is `sinc²(πe/W)`. This response can also be written as the integral of
+`2(1−u) cos(2πeu/W)` over `0 ≤ u ≤ 1`. The integral gives
+`|g″(e)|/2 ≤ π²/(3W²)`. Let `f` be the carrier on a uniformly timed word of
+duration `T`, let `S` bound its slope, and let `A` bound its sinusoidal
+amplitude. The fixed trial nearest the word's mean carrier leaves motion
+with zero mean and `Var(f) ≤ min(A², (ST)²/12)`. The slope bound follows
+from `Var(f) = E[(f(t)−f(s))²]/2 ≤ S² E[(t−s)²]/2` for independent uniform
+`s` and `t`. In the flat cell model, the mean response around a fixed residual
+`e₀` is then at least `g(e₀) − π² Var(f)/(3W²)`. The planner uses this
+relative to its existing fixed-carrier allowance for the trial grid and
+audio-band clock error.
+
+For the trajectory allowance, a focused theoretical check models a single
+10-bit word with 32 tones, 25,600 cells per tone, 160 ms cells, and 6.25 Hz
+spacing. It uses the actual installed quantized trajectory bank. The stress
+has 0.5 Hz Gaussian full two-sigma Doppler width, a 30 Hz pairwise RF
+frequency envelope from the IC-7100 declaration at 30 MHz, a default
+1,550 Hz audio center, and a 100 ppm sample-clock allowance. The trial
+radius is 30.264375 Hz. With the daily amplitude share of 0.85, the check
+covers amplitudes between `0.85 × (30 − 0.155)` and `0.85 × 30.264375` Hz,
+biases up to `±0.15 × 30.264375` Hz, and every onset phase. This box covers
+the combined daily curve from both declared clocks at the default audio
+center. The check separately allows up to 0.109699 Hz of sample-clock
+residual at the edge of the audio tone grid.
+
+The Gaussian projected-power kernel multiplies the flat integral's
+integrand by `exp[−(πDu/W)²/2]` for full two-sigma width `D`. The kernel has
+Lipschitz constant `2π/(3W)`. The calculation subtracts the gain at `e = W`
+and clips the lower function outside the first lobe. It also subtracts the
+audio-edge allowance and 0.0008 for numerical integration and lookup
+rounding. Using 128 midpoint lag intervals at `|e| ≤ W`, the two kernel
+integrations and rounding to 0.001 Hz cost less than 0.0008 by the bound on
+the second lag derivative and the Lipschitz constant. The gain integral
+uses 20 time midpoints per trajectory section with a separate Lipschitz
+allowance for their spacing. For each parameter box, the program chooses a
+legal path at its midpoint and bounds the projected-power decrease of that
+same path throughout the box. It subdivides any box whose lower bound falls
+below 0.655. Exhaustive coverage by these boxes checks the continuous
+parameter box rather than just the sampled midpoints.
+
+The modeled fixed-carrier gain is about 0.7856. A 0.8 dB additional
+trajectory power allowance requires about 0.6535 in the same units. The
+lower bound of 0.655 supports that allowance for this idealized declaration
+and geometry. A wider sampled comparison covered 408 distinct hold and radius pairs
+across all eight extended holds and radii up to 31.25 Hz. It found up to
+0.817 dB excess loss for the daily curve at 25,600 cells and 14 Hz radius,
+and up to 0.518 dB for linear ramps under the sampled projection estimator.
+The 14 Hz result motivates a larger modeling allowance outside the directly
+qualified geometry. The continuous-box result applies to the stated
+30.264375 Hz daily case. The other cases remain sampled checks.
+
+This calculation addresses projected mean signal power. The receiver's
+normalization, colored noise, delay transients, trajectory admission cost,
+and capture-wide false-admission probability require separate allowances
+or validation. A frequency-error envelope alone supplies no measured drift
+statistics. The daily waveform is a bounded engineering stress, and this
+result establishes no field delivery probability.
+[Automatic weak-link planning](../../docs/matrix-modem.md#automatic-weak-link-planning)
+
+Reproduce the continuous-box calculation from the repository root.
+
+```sh
+c++ -O3 -std=c++20 -Iinclude -Isrc _ref/algorithms-matrixModem/fsk-trajectory-power.cpp -o /tmp/matrix-fsk-trajectory-power
+/tmp/matrix-fsk-trajectory-power
+```
+
+The local replay covered 57,518 boxes to a maximum subdivision depth of 22
+in about 14 seconds. Its lowest projected-power bound was 0.65500061 and
+the fixed-carrier comparison was 0.78559758, giving a required normalized
+power of 0.65343161 after the 0.8 dB allowance. The separate time quadrature
+allowance was 0.00802427.
+
 ## Receiver implications
 
 - **Keep work and state independent of total airtime.** One day at 3,200

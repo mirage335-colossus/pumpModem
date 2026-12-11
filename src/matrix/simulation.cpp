@@ -7,6 +7,7 @@
 #include "channel_random_process.hpp"
 #include "channel_spread.hpp"
 #include "matrix/cover.hpp"
+#include "matrix/carrier_trajectory.hpp"
 #include "matrix/fractional.hpp"
 #include "matrix/observation.hpp"
 #include "matrix/tone_observation.hpp"
@@ -31,7 +32,7 @@ constexpr std::size_t input_chunk = 4096;
 static_assert(input_chunk % cell_samples == 0);
 constexpr double tau = 2 * std::numbers::pi;
 constexpr double fraction_per_ppm = 1e-6;
-constexpr double daily_angular_rate = tau / 86400.;
+constexpr double daily_angular_rate = tau / detail::carrier_wander_period_seconds;
 
 // Relative frequency as a function of nominal capture time. Use a bounded
 // daily engineering stress when the declaration has no measured wander law.
@@ -77,7 +78,7 @@ DailyCurve oscillator_curve(double bound, bool wander, std::uint64_t seed) {
     const auto static_error = bound * (tx - rx);
     if (!wander) return {static_error};
     const auto angle = tau * std::generate_canonical<double, 53>(random);
-    constexpr double swing = .85;
+    constexpr double swing = detail::declared_wander_fraction;
     return {static_error * (1 - swing), bound * swing * std::cos(angle), bound * swing * std::sin(angle)};
 }
 
