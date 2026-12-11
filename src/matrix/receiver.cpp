@@ -34,7 +34,7 @@ namespace datapump::matrix {
 namespace {
 
 using Clock = std::chrono::steady_clock;
-using detail::carrier_trajectory_sections;
+using detail::carrier_trajectory_rows;
 using detail::Hypothesis;
 using detail::projection_bins;
 using modem::detail::search_fft::FloatPlan;
@@ -1867,10 +1867,10 @@ struct Receiver::Impl {
         long_wander.emplace();
         auto& bank = *long_wander;
         bank.geometry = std::move(geometry);
-        bank.subrows.resize(symbols * carrier_trajectory_sections * projection_bins);
+        bank.subrows.resize(carrier_trajectory_rows * projection_bins);
         bank.lanes.resize(std::min({std::size_t(workers), bank.geometry.paths.size(), std::size_t{16}}));
         for (auto& lane : bank.lanes) {
-            lane.energy.resize(symbols * projection_bins);
+            lane.energy.resize(tones * projection_bins);
             if (search.spread) lane.spread.resize(lane.energy.size());
         }
     }
@@ -1920,9 +1920,10 @@ struct Receiver::Impl {
     void collect_long_wander_rows(std::uint64_t onset, unsigned timing, std::stop_token stop) {
         auto& bank = *long_wander;
         const auto& mean = bank.means[timing];
-        energy_search.parallel(symbols * carrier_trajectory_sections, stop, [&](std::size_t row) {
-            const auto tone = row / carrier_trajectory_sections;
-            const auto part = row % carrier_trajectory_sections;
+        const auto sections = bank.geometry.sections_per_tone;
+        energy_search.parallel(carrier_trajectory_rows, stop, [&](std::size_t row) {
+            const auto tone = row / sections;
+            const auto part = row % sections;
             const auto first = bank.geometry.cell_edges[part];
             const auto length = bank.geometry.cell_edges[part + 1] - first;
             const auto weight = float(length) / profile.cells_per_tone;
@@ -1938,11 +1939,12 @@ struct Receiver::Impl {
 
     void correct_long_wander(const detail::CarrierTrajectoryPath& path, LongWanderLane& lane) {
         const auto& subrows = long_wander->subrows;
-        for (unsigned slot = 0; slot < symbols; ++slot) {
+        const auto sections = long_wander->geometry.sections_per_tone;
+        for (unsigned slot = 0; slot < tones; ++slot) {
             auto* power = lane.energy.data() + slot * projection_bins;
             std::fill_n(power, projection_bins, 1.f);
-            for (unsigned part = 0; part < carrier_trajectory_sections; ++part) {
-                const auto row = slot * carrier_trajectory_sections + part;
+            for (unsigned part = 0; part < sections; ++part) {
+                const auto row = slot * sections + part;
                 const auto* physical = subrows.data() + row * projection_bins;
                 const auto shift = unsigned(path.offsets[row]) & (projection_bins - 1);
                 const auto first = projection_bins - shift;
@@ -3040,7 +3042,10 @@ std::vector<Receipt> Receiver::push(std::span<const Sample> samples, std::stop_t
                     if (!impl_->stats.acquisition_exhausted) {
                         const auto started = Clock::now();
                         const auto cells = impl_->long_power->push(std::span(first, last), stop);
-                        if (cells) record(impl_->stats.projection, started, cells);
+                        if (cells) {
+                            record(impl_->stats.projection, started, cells);
+                            ++impl_->stats.host_projection_assignments;
+                        }
                     }
                 } else {
                     impl_->input.insert(impl_->input.end(), first, last);

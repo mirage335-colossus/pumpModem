@@ -402,11 +402,10 @@ void Profile::validate() const {
     if (copies == 0 || copies > 64) throw std::invalid_argument("Matrix copies must be from 1 through 64");
     const bool extended_hold = cells_per_tone == 64 && waveform == Waveform::standard &&
                                position_pool == PositionPool::hf_wide_352 && copies <= 4;
-    const bool long_hold = long_tone_energy() && waveform == Waveform::standard &&
-                           position_pool == PositionPool::hf_wide_352 && copies == 1 && !hopping &&
-                           std::ranges::find(long_tone_holds, cells_per_tone) != long_tone_holds.end();
+    const bool long_hold = waveform == Waveform::standard && position_pool == PositionPool::hf_wide_352 &&
+                           !hopping && valid_long_tone_hold(copies, cells_per_tone);
     if (!cells_per_tone || (cells_per_tone > 32 && !extended_hold && !long_hold)) {
-        throw std::invalid_argument("Matrix tone hold exceeds the supported geometry. Long holds require the standard wide-pool profile, one copy and hopping off.");
+        throw std::invalid_argument("Matrix tone hold exceeds the supported geometry. Long holds require the standard wide-pool profile, hopping off, and a supported total hold over one, two or four visits.");
     }
     if (waveform != Waveform::standard && (hopping || position_pool == PositionPool::hf_guarded_128))
         throw std::invalid_argument("Matrix hopping and the guarded position pool require the 6.25 Hz profile");
@@ -494,20 +493,24 @@ Schedule make_addressed_schedule(const Profile& profile, const Crypto& key, std:
 
     std::vector<int> order(active_tones);
     RandomStream ordering(key, source, order_domain);
-    if (profile.hopping) {
+    if (profile.hopping || (profile.long_tone_energy() && profile.copies > 1)) {
+        // Repeat the long-tone order so successive visits are one full round
+        // apart. Frequency and phase still come from each physical slot.
+        std::array<int, symbols> round{};
         for (unsigned copy = 0; copy < profile.copies; ++copy) {
-            std::array<int, symbols> round{};
-            for (std::size_t symbol = 0; symbol < symbols; ++symbol) round[symbol] = static_cast<int>(symbol);
-            shuffle(round, ordering);
+            if (copy == 0 || profile.hopping) {
+                for (std::size_t symbol = 0; symbol < symbols; ++symbol) round[symbol] = static_cast<int>(symbol);
+                shuffle(round, ordering);
+            }
             std::copy(round.begin(), round.end(), order.begin() + static_cast<std::ptrdiff_t>(copy * symbols));
-        }
-        for (std::size_t hop = 0; hop < schedule.hop_shift_bins.size(); ++hop) {
-            RandomStream shift(key, source, hop_domain, static_cast<std::uint32_t>(hop));
-            schedule.hop_shift_bins[hop] = static_cast<std::int8_t>(static_cast<int>(shift.uniform(13)) - 6);
         }
     } else {
         for (std::size_t i = 0; i < active_tones; ++i) order[i] = static_cast<int>(i % symbols);
         shuffle(order, ordering);
+    }
+    for (std::size_t hop = 0; hop < schedule.hop_shift_bins.size(); ++hop) {
+        RandomStream shift(key, source, hop_domain, static_cast<std::uint32_t>(hop));
+        schedule.hop_shift_bins[hop] = static_cast<std::int8_t>(static_cast<int>(shift.uniform(13)) - 6);
     }
 
     for (std::size_t tone_index = 0; tone_index < active_tones; ++tone_index) {

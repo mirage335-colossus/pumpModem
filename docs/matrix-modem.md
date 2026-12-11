@@ -402,11 +402,12 @@ much quieter channel than HF Typical. [Matched prototype test](../_appraisal/alg
 #### Long-duration power accumulation
 
 For the 180 dB example above, Auto keeps the declared crystal and IC-7100
-at 30 MHz and HF Typical spread. It selects a 25,600-cell hold and a CPU
-carrier-trajectory search for both Live and the default Declared
-simulation. The resulting modeled margin is +3.03 dB. All 352 frequency
-positions remain available at 6.25 Hz spacing, and each of 32 tones lasts
-4,096 seconds. A 10-bit word takes 131,072 seconds (36 h 24 min 32 s),
+at 30 MHz and HF Typical spread. Both Live and the default Declared
+simulation use the CPU carrier-trajectory search. All 352 frequency
+positions remain available at 6.25 Hz spacing. Auto can divide each
+logical tone's 25,600 receive cells across four physical visits of 6,400
+cells (1,024 seconds, or 0.0009765625 visits per second). The modeled
+margin is +3.05 dB. A 10-bit word takes 131,072 seconds (36 h 24 min 32 s),
 followed by an equally long slot for each required quiet decision. The
 2.048-second UTC launch grid permits an opening without waiting a word
 length. Both peers need the same profile. The
@@ -431,14 +432,47 @@ planning reports the shortfall for the declared equipment and identifies
 the unavailable long waveform. The hosted native worker uses 64-bit sample
 indices.
 
-This profile uses one copy and no hopping, Helper, transmitted cover or
-affine search. The planner allows up to 0.5 Hz declared Doppler spread,
+An extended word supports one, two or four visits per logical tone, with
+at least 400 cells in each visit and the existing checkpoint-aligned total
+per logical tone. Each of the 32 coded labels appears once per round in a
+keyed order. A label's visits are one round apart, with frequency and phase
+chosen independently for each physical slot. A repeated word uses the same
+UTC address and quiet timing as its one-visit equal-airtime counterpart.
+Auto considers a shorter visit within the selected long waveform only at
+the same airtime and energy, with sufficient modeled reserve and bounded
+extra receiver work. Explicit visit count remains available on Matrix Modem.
+Use the same visit schedule at both ends. Extended profiles use the standard
+wide pool with optional hopping, Helper, transmitted cover and affine search
+disabled. The planner allows up to 0.5 Hz declared Doppler spread,
 1 ms differential delay, a ±100 ppm sample clock, and a carrier location
 within ±31.25 Hz. A fixed-offset search remains part of the trajectory
 receiver and can run alone when the declared movement budget allows it.
-The long individual tone dwells increase
-exposure to narrowband interference and make individual tones easier to
-observe even though the full keyed position pool remains available.
+The receiver combines power from short cells, so phase continuity over a
+visit is unnecessary. An RF fade removes wanted energy while noise and
+capture continue. Spaced visits distribute a contiguous outage across the
+word and can retain evidence for each label through a single long fade.
+The energy removed still counts against sensitivity. Per-cell noise
+normalization and a bin-power cap limit isolated broadband transients.
+Sustained, colored interference and interruptions in captured audio have
+different effects. Missing input samples reset the affected receiver
+history. [Interruption and noise model](../_ref/algorithms-matrixModem/fsk-long-duration.md#interruptions-and-interleaved-visits)
+
+The Console can show `Sim · RX accumulating` before a long word is ready
+to score. Its CPU assignment count includes the rolling projection batches.
+The CPU utilization graph also includes sample generation, channel and noise
+simulation, and display work. The rolling projection and carrier trajectories
+currently execute on the CPU, including in zLab. GPU assignment counts remain
+zero when no receiver stage executes on a GPU.
+
+For sampled-IQ stress tests, `matrix_simulation` accepts repeatable
+`--path-gain START_S:DURATION_S:DB` (or `off`) and
+`--impulse START_S:DURATION_S:DB`. Times are measured from the first
+capture sample. Path gain multiplies the propagated signal, including any
+delayed component present. `--impulse` adds independent broadband noise
+at the given excess power relative to the background during that interval.
+Background noise remains fresh and present throughout, and the receiver
+gets no information about these events. These options exercise blind
+reception and physical quiet in the sampled model.
 
 Earlier fixed-offset diagnostics of the 180 dB settings at the requested reserve used
 −9 dB-Hz, fresh cryptographic background noise, 0.5 Hz diffuse Doppler
@@ -491,8 +525,9 @@ used fresh cryptographic noise.
 hold requires it. The **Carrier trajectories** choice also remains an
 explicit Simulation diagnostic. The receiver preserves the standard scorer and searches additional
 24-hour sinusoids with unknown phase and signed linear ramps, using the
-configured carrier radius. It uses four short-section power sums per held
-tone from the existing FFT history. Each candidate shifts the sections
+configured carrier radius. It uses 128 section power sums per word from
+the existing FFT history, divided evenly across the physical visits.
+Each candidate shifts the sections
 before combining. The receiver uses the public bounds and neither the
 simulator seed nor its realized trajectory. The added branch has a separate
 provisional cutoff that charges for the extra trials. For the 180 dB plan,
@@ -530,7 +565,7 @@ work per second of input. These bounded checks provide service evidence.
 A false-admission rate over a day of independent opportunities remains
 unmeasured.
 
-The automatic 25,600-cell plan recovered DATA and scored physical quiet in
+The earlier one-visit 25,600-cell plan recovered DATA and scored physical quiet in
 three further native reserve simulations with seeds `47113`, `47117` and
 `47221`. The first two used unlimited blind acquisition with respective
 capture-clock errors of +5.75 and −5.75 seconds. The third used +4.75
@@ -552,8 +587,8 @@ The exact Console configuration at nominal receive power decoded `t` and
 closed on quiet with **Automatic** acquisition selected throughout.
 
 ```sh
-build/dev/matrix_simulation --link-auto --tx-dbm 0 --path-loss-db 180 \
-  --noise-dbm-hz -174 --extra-margin-db 3 --at-reserve \
+build/dev/matrix_simulation --copies 1 --hold 25600 --cn0 -9 \
+  --search-radius 30.264375 --long-carrier-wander-hz 30.264375 \
   --oscillator crystal --rf-oscillator ic-7100 --shift 3e+07 \
   --spread-preset hf-midlatitude-moderate --seed 47117 \
   --arrival 3.17 --utc-clock-offset -5.75 --workers 4 --no-detector
@@ -565,6 +600,49 @@ day-long propagation changes, and field delivery probability unqualified.
 Time variation in strong and weak periods changes the evidence accumulated
 at a given average receive power. Field qualification needs the joint
 power, noise, delay and Doppler history of the link. [Nonstationary diffuse limits](../_ref/algorithms-matrixModem/fsk-long-duration.md#changing-propagation-and-other-bands)
+
+#### Equal-airtime interleaving checks
+
+At the 180 dB reserve point (−9 dB-Hz), one-, two- and four-visit geometry
+all recovered DATA and confirmed one scored quiet slot for propagation
+seed `58111` at +5.75 s UTC clock mismatch. The four-visit Auto geometry
+and the one-visit control also recovered and closed with seed `58121` at
+−5.75 s. That case blacked out 4,096 seconds of DATA, doubled signal
+power for another 4,096 seconds and added three broadband bursts of
+30–80 ms at +45 to +55 dB above the background, including one in the
+quiet interval. These runs matched the declared channel and oscillator
+models and used independent fresh background noise. The arrival was
+3.17 seconds in a 10.24-second blind arrival window. Both passing
+geometries are evidence of tolerance to this specific combination.
+An unrelated-key run with the same impairment schedule and seed `58151`
+admitted no DATA or completion within the bounded arrival window.
+An unrestricted Auto run with seed `47117` and −5.75 s UTC mismatch
+recovered DATA at the reserve and closed on physical quiet.
+
+On a Ryzen 5 PRO 5650U, the impaired four-visit simulation took 199 s wall
+time. Rolling projection and trajectory scoring accounted for about 14 s
+and 3 s respectively. A separate detector-on, one-worker noise capture
+scored both 20.48-second continuation windows without gaps at 0.55–0.79
+receiver seconds per input second while other jobs were running. It
+admitted no DATA and peaked at 215 MiB resident memory. A repeat on one
+pinned logical CPU at the opposite capture clock offset scored the windows
+at 0.545 and 0.601 s/s without gaps, at 227 MiB peak resident memory.
+This distinguishes blind continuous service after the first aperture fills from total
+accelerated simulation time. The planner caps interleaving at 3.0 on its
+hardware-independent work scale (relative to nominal 62.5 Hz reference).
+The 180 dB example quotes 2.75 on that scale. Model estimates and bounded
+native trials do not establish field sensitivity equivalence, storm
+tolerance or a full-day false-admission rate.
+
+```sh
+build/dev/matrix_simulation --link-auto --path-loss-db 180 --at-reserve \
+  --oscillator crystal --rf-oscillator ic-7100 --shift 30000000 \
+  --spread-preset hf-midlatitude-moderate --seed 58121 \
+  --arrival 3.17 --utc-clock-offset -5.75 --arrival-window 10.24 \
+  --workers 4 --compute cpu --no-detector \
+  --path-gain 4099.17:4096:off --path-gain 65539.17:4096:3.01029995664 \
+  --impulse 4050.2:0.03:45 --impulse 70050.4:0.08:55 --impulse 131095.6:0.05:50
+```
 
 The earlier day-scale prototype used 2 mW, 180 dB loss and −160 dBm/Hz,
 with supplied timing, aligned carrier and stationary 0.1 Hz spread. It

@@ -61,6 +61,8 @@ struct Options {
     std::optional<std::uint64_t> cover_fixture_seed;
     std::optional<double> spread_hz;
     std::optional<double> delay_ms;
+    std::vector<SimulationPathGain> path_gains;
+    std::vector<SimulationImpulse> impulses;
     std::optional<double> helper_db;
     double helper_lead = .64;
     double helper_tail = 0;
@@ -111,6 +113,21 @@ T number(std::string_view value, std::string_view flag) {
     return result;
 }
 
+struct IntervalArgument {
+    SimulationInterval interval;
+    std::string_view level;
+};
+
+IntervalArgument interval_argument(std::string_view value, std::string_view flag) {
+    const auto first = value.find(':');
+    const auto second = first == value.npos ? value.npos : value.find(':', first + 1);
+    if (second == value.npos)
+        throw std::invalid_argument("Expected START_S:DURATION_S:LEVEL for " + std::string(flag));
+    const auto start = number<double>(value.substr(0, first), flag);
+    const auto duration = number<double>(value.substr(first + 1, second - first - 1), flag);
+    return {{start, duration}, value.substr(second + 1)};
+}
+
 Options parse(int argc, char** argv) {
     Options options;
     for (int i = 1; i < argc; ++i) {
@@ -124,6 +141,7 @@ Options parse(int argc, char** argv) {
                          "[--long-carrier-wander-hz HZ] "
                          "[--waveform ID] "
                          "[--copies N] [--hold CELLS] [--position-pool wide|guarded] [--spread HZ] [--delay MS] "
+                         "[--path-gain START_S:DURATION_S:DB|off] [--impulse START_S:DURATION_S:DB] "
                          "[--spread-bins N] "
                          "[--helper-db DB] [--helper-lead SECONDS] [--helper-tail SECONDS] "
                          "[--helper-aux-db DB|off] [--helper-assist] "
@@ -149,6 +167,8 @@ Options parse(int argc, char** argv) {
                          "--utc-clock-offset selects the UTC calendar instead of ordinal controls. A positive value makes\n"
                          "the receiver clock read later. The test input range is -60 to +60 seconds.\n"
                          "--clock-tolerance-ppm allows tracked timing slip without resampling in blind held-tone search.\n"
+                         "--path-gain changes received signal power (off for blackout). --impulse adds broadband noise\n"
+                         "power relative to the background. Both are repeatable and timed from the first capture sample.\n"
                          "--seed sets the propagation realization. Every trial uses fresh cryptographic background noise.\n"
                          "Supported --waveform IDs\n";
             for (auto waveform : supported_waveforms)
@@ -245,6 +265,19 @@ Options parse(int argc, char** argv) {
         else if (flag == "--waveform") options.waveform = parse_waveform(value);
         else if (flag == "--spread") options.spread_hz = number<double>(value, flag);
         else if (flag == "--delay") options.delay_ms = number<double>(value, flag);
+        else if (flag == "--path-gain") {
+            const auto [interval, level] = interval_argument(value, flag);
+            if (options.path_gains.size() == simulation_interval_limit)
+                throw std::invalid_argument("Too many --path-gain intervals");
+            options.path_gains.push_back({interval, level == "off" ? std::nullopt :
+                std::optional<double>{number<double>(level, flag)}});
+        }
+        else if (flag == "--impulse") {
+            const auto [interval, level] = interval_argument(value, flag);
+            if (options.impulses.size() == simulation_interval_limit)
+                throw std::invalid_argument("Too many --impulse intervals");
+            options.impulses.push_back({interval, number<double>(level, flag)});
+        }
         else if (flag == "--helper-db") { options.helper_db = number<double>(value, flag); options.helper_tx_option_seen = true; }
         else if (flag == "--helper-lead") { options.helper_lead = number<double>(value, flag); options.helper_tx_option_seen = true; }
         else if (flag == "--helper-tail") { options.helper_tail = number<double>(value, flag); options.helper_tx_option_seen = true; }
@@ -341,6 +374,8 @@ Options parse(int argc, char** argv) {
         throw std::invalid_argument("--cn0 is not supported with hopping; use block E/N0 explicitly");
     if (options.wrong_key && options.quiet)
         throw std::invalid_argument("--wrong-key cannot be combined with --quiet");
+    if (options.quiet && (!options.path_gains.empty() || !options.impulses.empty()))
+        throw std::invalid_argument("Capture stress intervals require transmitted DATA; --quiet times the receiver alone");
     if (options.quiet_slots && *options.quiet_slots != 1 && *options.quiet_slots != 2)
         throw std::invalid_argument("--quiet-slots must be one or two");
     if ((options.energy_cutoff && !std::isfinite(*options.energy_cutoff)) ||
@@ -503,6 +538,8 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
         channel.clock_ppm = options.clock_ppm;
         channel.delay_ms = options.delay_ms.value_or(options.channel == Channel::flat ? 0.0 : 1.0);
         channel.spread_hz = options.spread_hz.value_or(options.channel == Channel::flat ? 0.0 : .5);
+        channel.path_gains = options.path_gains;
+        channel.impulses = options.impulses;
         if (planned) {
             apply_declared_simulation(channel, *planned, options.oscillator_wander);
         } else if (options.declaration) {
@@ -734,11 +771,8 @@ int main(int argc, char** argv) {
             if (!cn0_db_hz && !options.en0_explicit)
                 cn0_db_hz = planned->cn0_db_hz - (options.at_reserve ? inputs.reserve_db : 0.);
         }
-        double quiet_limit = 120.;
-        if (std::ranges::find(long_tone_holds, profile.cells_per_tone) != long_tone_holds.end()) {
-            const Profile geometry{.copies = 1, .cells_per_tone = profile.cells_per_tone};
-            quiet_limit = double(geometry.block_samples()) / geometry.iq_rate();
-        }
+        profile.validate();
+        const auto quiet_limit = profile.long_tone_energy() ? double(profile.block_samples()) / profile.iq_rate() : 120.;
         if (!(options.quiet_advance >= 0 && options.quiet_advance <= quiet_limit) ||
             (options.quiet_advance > 0 && !options.quiet))
             throw std::invalid_argument("Quiet advance needs --quiet and must be between zero and " +
@@ -958,6 +992,8 @@ int main(int argc, char** argv) {
                   << " waveform=" << waveform_id(profile.waveform) << " iq_rate=" << profile.iq_rate()
                   << " copies=" << profile.copies << " hold=" << profile.cells_per_tone
                   << " background_noise=fresh_cryptographic"
+                  << " path_gain_intervals=" << options.path_gains.size()
+                  << " impulse_intervals=" << options.impulses.size()
                   << " cover_power_ratio=" << options.cover_ratio
                   << " cover_seed=" << (options.cover_fixture_seed ? "fixture" : "fresh")
                   << " cn0_db_hz=" << (cn0_db_hz ? std::to_string(*cn0_db_hz) : "not_set")

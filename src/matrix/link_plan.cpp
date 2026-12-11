@@ -25,6 +25,10 @@ constexpr double comparable_receive_work = 1.15;
 constexpr double long_max_doppler_hz = .5;
 constexpr double long_max_delay_ms = 1.;
 constexpr double wider_trajectory_projection_loss_db = 1.;
+// Cap interleaving near the complete-search work of the full 180 dB case.
+// Like the other work estimates, this is hardware-independent and nominal.
+constexpr double max_long_interleaved_work = 3.;
+constexpr std::array long_interleave_options{2u, 4u};
 constexpr std::array<unsigned, 7> copy_options{1, 2, 4, 8, 16, 32, 64};
 constexpr std::array held_shapes{
     std::pair{2u, 8u}, std::pair{4u, 8u}, std::pair{2u, 16u}, std::pair{4u, 16u},
@@ -145,14 +149,32 @@ double held_energy_target(const Profile& profile, const tuning::SpreadPreset& ch
     const auto matched = rectangular_cell_power(held_carrier_residual(profile, clock_ppm), profile.bin_spacing_hz());
     const auto word_seconds = static_cast<double>(profile.block_samples()) / profile.iq_rate();
     const auto timing_error = .5 * profile.acquisition_step_samples() / profile.iq_rate();
-    const auto boundary = word_seconds * scale + channel.delay_ms / 1000. + timing_error;
+    const auto delay_seconds = channel.delay_ms / 1000.;
+    const auto boundary = word_seconds * scale + delay_seconds + timing_error;
     // Crossing a tone boundary can reduce squared aperture amplitude twice
     // as fast as lost sample support. Charge that loss at every tone.
-    const auto time_support = 1. - 2. * boundary / tone_seconds(profile);
+    const auto dwell = tone_seconds(profile);
+    auto time_support = 1. - 2. * boundary / dwell;
     const auto acquisition = profile.long_tone_energy() ? long_acquisition_energy_cutoff / Search{}.energy_cutoff : 1.;
     // The rolling scorer subtracts the across-tone mean of each bin to
     // reject stationary lines. A wanted tone contributes to that mean.
-    const auto keyed_tone_fraction = profile.long_tone_energy() ? 1. - 1. / symbols : 1.;
+    auto keyed_tone_fraction = profile.long_tone_energy() ? 1. - 1. / symbols : 1.;
+    if (profile.long_tone_energy() && profile.copies > 1) {
+        // Credit only wholly supported cells. With a bounded sample
+        // clock, equal-sign endpoint errors lose support at one edge. If the
+        // signs differ their magnitudes sum to at most one dwell's rate error,
+        // already covered by the word-wide bound.
+        // Allow one cell of rounding at each edge of the surviving interval.
+        const auto cell_seconds = static_cast<double>(cell_samples) / profile.iq_rate();
+        time_support = 1. - (boundary + 2. * cell_seconds) / dwell;
+
+        // Independently placed visits usually share fewer wanted cells with
+        // the across-visit mean than the legacy one-copy allowance assumes.
+        // In the expected model charge the visit itself twice and a uniform
+        // position collision for the others, retaining room for bin leakage.
+        keyed_tone_fraction = std::max(keyed_tone_fraction,
+            1. - 2. / profile.tone_count() - 1. / profile.position_count());
+    }
     const auto required = wide_energy_support_cutoff * acquisition * std::sqrt(cells) *
         std::sqrt(1. + spread_ratio * spread_ratio);
     return 10. * std::log10(required / (matched * time_support * keyed_tone_fraction));
@@ -231,7 +253,7 @@ ReceiveWork estimate_receive_work(const Profile& profile, const Search& search, 
         // share the same energy history, and each tone is a range query.
         const auto energy_families = (families + starts * addresses * trajectory.centers) * (search.spread ? 2. : 1.);
         const auto projection_work = projection_weight * profile.bin_spacing_hz() +
-            starts * trajectory.paths * tones * detail::carrier_trajectory_sections;
+            starts * trajectory.paths * (symbols * detail::carrier_trajectory_sections + tones);
         return {(energy_families * tones + projection_work) / reference,
                 energy_families * words};
     }
@@ -486,11 +508,11 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
                 // The rolling power path supports longer holds without
                 // storing a complete word of raw IQ. Evaluate both carrier
                 // routes with the same declared oscillator motion.
-                profile.copies = 1;
                 auto long_search = held_search;
                 long_search.keep_tone_scope = false;
                 long_search.acquisition_energy_cutoff = long_acquisition_energy_cutoff;
                 for (const auto cells : long_tone_holds) {
+                    profile.copies = 1;
                     profile.cells_per_tone = cells;
                     if (!profile.audio_samples_fit(profile.block_samples())) {
                         limited_by_platform = true;
@@ -530,6 +552,27 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
             if (candidate->estimated_receiver_work <= ceiling &&
                 (compare_held ? prefer_held_plan(*candidate, *best) : prefer_airtime(*candidate, *best)))
                 best = candidate;
+        if (best->profile.long_tone_energy()) {
+            // Keep the selected energy, UTC calendar and carrier route.
+            // More visits share the same FFT history and trajectory sections.
+            // Bound the extra keyed scoring at an absolute search-work limit.
+            const auto baseline = *best;
+            auto interleaved = baseline;
+            for (const auto copies : long_interleave_options) {
+                auto geometry = baseline.profile;
+                const auto cells = geometry.cells_per_tone / copies;
+                if (!valid_long_tone_hold(copies, cells)) continue;
+                geometry.copies = copies;
+                geometry.cells_per_tone = cells;
+                const auto trajectory = trajectory_work(geometry, baseline.search);
+                const auto required = held_energy_target(geometry, channel, baseband.clock_error_ppm) + phase_loss(geometry);
+                auto candidate = quote(geometry, baseline.search, required + baseline.oscillator_motion_loss_db,
+                    baseline.carrier_error_hz, baseline.oscillator_motion_loss_db, trajectory);
+                if (candidate.fits && candidate.estimated_receiver_work <= max_long_interleaved_work)
+                    interleaved = std::move(candidate);
+            }
+            return interleaved;
+        }
         return std::move(*best);
     }
     if (!have_compatible) {

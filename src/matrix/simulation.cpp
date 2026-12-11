@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -152,6 +153,54 @@ Crypto wrong_key_fixture() {
     return Crypto::from_independent_roots(serpent, aes);
 }
 
+struct CaptureLevel {
+    std::size_t first, after;
+    double scale;
+};
+
+template<class Event, class Scale>
+std::vector<CaptureLevel> capture_levels(const std::vector<Event>& events, unsigned rate,
+                                         std::size_t samples, Scale scale) {
+    if (events.size() > simulation_interval_limit)
+        throw std::invalid_argument("Too many Matrix simulation stress intervals");
+    std::vector<CaptureLevel> levels;
+    levels.reserve(events.size());
+    for (const auto& event : events) {
+        const auto [start, duration] = event.interval;
+        const auto first = std::ceil(start * rate);
+        const auto after = std::ceil((start + duration) * rate);
+        if (!(start >= 0 && duration > 0 && first < after &&
+              static_cast<long double>(after) <= static_cast<long double>(samples)))
+            throw std::invalid_argument("Matrix simulation stress interval must cover at least one sample inside the capture");
+        levels.push_back({static_cast<std::size_t>(first), static_cast<std::size_t>(after), scale(event)});
+    }
+    std::ranges::sort(levels, {}, &CaptureLevel::first);
+    for (std::size_t i = 1; i < levels.size(); ++i) {
+        if (levels[i - 1].after > levels[i].first)
+            throw std::invalid_argument("Matrix simulation stress intervals of the same kind overlap");
+    }
+    return levels;
+}
+
+double capture_level_at(const std::vector<CaptureLevel>& levels, std::size_t& next,
+                        std::size_t first, std::size_t& after, double baseline) {
+    while (next < levels.size() && levels[next].after <= first) ++next;
+    if (next == levels.size()) return baseline;
+    const auto& level = levels[next];
+    if (first < level.first) {
+        after = std::min(after, level.first);
+        return baseline;
+    }
+    after = std::min(after, level.after);
+    return level.scale;
+}
+
+double amplitude_scale(double level_db) {
+    if (!(level_db >= -100 && level_db <= 100))
+        throw std::invalid_argument("Matrix simulation stress level must be finite and between -100 and 100 dB");
+    return std::pow(10., level_db / 20.);
+}
+
 // The long DATA source is piecewise periodic with an integer tone bin and a
 // keyed phase. For each fractional interpolation phase, cache the response
 // of the native sinc interpolator to those sinusoids. Only the short overlap
@@ -183,7 +232,9 @@ public:
                std::optional<std::uint64_t> utc_opening, std::span<const std::uint16_t> payloads)
         : profile_(profile), key_(key), first_ordinal_(first_ordinal), utc_opening_(utc_opening),
           payloads_(payloads), extent_(profile.block_samples() * payloads.size()),
-          tone_samples_(profile.tone_samples()), phases_(detail::iq_grid_phases()),
+          tone_samples_(profile.tone_samples()), tones_per_word_(profile.tone_count()),
+          word_shift_(std::countr_zero(profile.tone_count())),
+          phases_(detail::iq_grid_phases()),
           response_(long_tone_interpolation()) {}
 
     std::complex<double> sample(double index) {
@@ -216,21 +267,23 @@ private:
     struct PlacedTone { std::uint16_t position; std::uint8_t phase; };
     struct Word {
         std::size_t number = std::numeric_limits<std::size_t>::max();
-        std::array<PlacedTone, symbols> tones{};
+        std::vector<PlacedTone> tones;
     };
 
     PlacedTone tone_at(std::uint64_t sample) {
         const auto tone = sample / tone_samples_;
-        const auto word = std::size_t(tone / symbols);
+        // Long geometry has 32, 64, or 128 physical visits per word.
+        const auto word = std::size_t(tone >> word_shift_);
         auto& cached = words_[word % words_.size()];
         if (cached.number != word) {
             const auto schedule = detail::transmission_word_schedule(profile_, key_, first_ordinal_, word, utc_opening_);
             const auto selected = payloads_[word] ^ schedule.word_mask;
+            cached.tones.resize(tones_per_word_);
             for (std::size_t i = 0; i < cached.tones.size(); ++i)
                 cached.tones[i] = {schedule.tones[i].position[selected], schedule.tones[i].phase_quarters};
             cached.number = word;
         }
-        return cached.tones[tone % symbols];
+        return cached.tones[tone & (tones_per_word_ - 1)];
     }
 
     std::complex<double> oscillator(PlacedTone tone, std::uint64_t sample) const {
@@ -250,7 +303,8 @@ private:
     std::uint64_t first_ordinal_;
     std::optional<std::uint64_t> utc_opening_;
     std::span<const std::uint16_t> payloads_;
-    std::uint64_t extent_, tone_samples_;
+    std::uint64_t extent_, tone_samples_, tones_per_word_;
+    unsigned word_shift_;
     const std::array<std::complex<double>, cell_samples>& phases_;
     const std::vector<std::array<std::complex<double>, detail::interpolation_phases>>& response_;
     // Direct and echoed samples can fall in two adjacent DATA words.
@@ -546,6 +600,12 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             else output_count = middle;
         }
     }
+    const auto path_levels = capture_levels(settings.path_gains, iq_rate, output_count, [](const auto& event) {
+        return event.gain_db ? amplitude_scale(*event.gain_db) : 0.;
+    });
+    const auto impulse_levels = capture_levels(settings.impulses, iq_rate, output_count, [](const auto& event) {
+        return amplitude_scale(event.excess_db);
+    });
     update({{}, {}, 0, output_count, declared ? std::optional{declared->report(0, iq_rate)} : std::nullopt});
 
     // Keep measured rows throughout the receive timeline, including the first
@@ -601,8 +661,12 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     }
     const auto noise_variance = static_cast<double>(profile.block_samples()) /
                                 std::pow(10.0, settings.block_en0_db / 10.0);
-    background_noise::Generator channel_noise({.mode = background_noise::Mode::RelativeWatts,
-        .value = noise_variance, .reference_mean_square = 1., .reference_watts = 1.});
+    const background_noise::Config noise_config{.mode = background_noise::Mode::RelativeWatts,
+        .value = noise_variance, .reference_mean_square = 1., .reference_watts = 1.};
+    background_noise::Generator channel_noise(noise_config);
+    std::optional<background_noise::Generator> impulse_noise;
+    if (!impulse_levels.empty()) impulse_noise.emplace(noise_config);
+    std::size_t next_path_level = 0, next_impulse_level = 0;
     double phase = 0;
     double previous_frequency = 0;
     const auto nominal_diffusion = declared ? declared->settings.phase_rad_sqrt_s / std::sqrt(iq_rate) : 0.;
@@ -625,7 +689,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             carrier_phase = integrated_chunk(declared->carrier, offset, count, iq_rate, tau);
         }
         const auto diffusion_sigma = nominal_diffusion * std::sqrt(1. + sample_clock.step);
-        for (std::size_t i = 0; i < count; ++i) {
+        const auto propagated = [&](std::size_t i) {
             const auto absolute = offset + i;
             const double tx_index = declared ? double(absolute) + sample_clock.at(double(i)) - arrival :
                 double(absolute) * clock_scale - arrival;
@@ -662,8 +726,25 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                     value *= std::polar(1., phase);
                 }
             }
-            value += channel_noise.gaussian_complex();
+            return value;
+        };
+        const auto store = [&](std::size_t i, std::complex<double> value) {
             chunk[i] = {static_cast<float>(value.real()), static_cast<float>(value.imag())};
+        };
+        if (path_levels.empty() && impulse_levels.empty()) {
+            for (std::size_t i = 0; i < count; ++i)
+                store(i, propagated(i) + channel_noise.gaussian_complex());
+        } else {
+            for (std::size_t first = offset, after; first < offset + count; first = after) {
+                after = offset + count;
+                const auto gain = capture_level_at(path_levels, next_path_level, first, after, 1.);
+                const auto impulse = capture_level_at(impulse_levels, next_impulse_level, first, after, 0.);
+                for (std::size_t i = first - offset; i < after - offset; ++i) {
+                    auto value = propagated(i) * gain + channel_noise.gaussian_complex();
+                    if (impulse != 0) value += impulse_noise->gaussian_complex() * impulse;
+                    store(i, value);
+                }
+            }
         }
         if (capture_plan && !stop.stop_requested()) {
             try {

@@ -9,7 +9,7 @@
 
 namespace datapump::gui::matrix_ui {
 
-// Counts receiver scoring assignments when progress is published to the GUI.
+// Counts completed receiver assignments when progress is published to the GUI.
 // Coalescing within a tenth of a second bounds history during fast replay.
 class ActivityWindow {
 public:

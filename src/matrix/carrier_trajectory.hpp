@@ -1,7 +1,7 @@
 #pragma once
 
 #include "datapump/matrix/receiver.hpp"
-#include "matrix/long_power.hpp"
+#include "scoring.hpp"
 
 #include <algorithm>
 #include <array>
@@ -14,11 +14,12 @@
 namespace datapump::matrix::detail {
 
 inline constexpr unsigned carrier_trajectory_sections = 4;
+inline constexpr unsigned carrier_trajectory_rows = symbols * carrier_trajectory_sections;
 inline constexpr double carrier_wander_period_seconds = 86400.;
 inline constexpr double declared_wander_fraction = .85;
 
 struct CarrierTrajectoryPath {
-    std::array<int, symbols * carrier_trajectory_sections> offsets{};
+    std::array<int, carrier_trajectory_rows> offsets{};
     int first_shift = 0, last_shift = 0;
     double amplitude_hz = 0, phase = 0;
     double drift_hz_per_second = 0;
@@ -26,6 +27,7 @@ struct CarrierTrajectoryPath {
 
 struct CarrierTrajectoryGeometry {
     std::vector<CarrierTrajectoryPath> paths;
+    unsigned sections_per_tone = 0;
     std::array<unsigned, carrier_trajectory_sections + 1> cell_edges{};
 };
 
@@ -33,21 +35,25 @@ struct CarrierTrajectoryGeometry {
 // shared by the planner's work estimate and the receiver's scoring path.
 inline CarrierTrajectoryGeometry carrier_trajectories(const Profile& profile, const Search& search) {
     CarrierTrajectoryGeometry bank;
-    if (!profile.long_tone_energy() || !(search.long_carrier_wander_hz > 0)) return bank;
+    if (!valid_long_tone_hold(profile.copies, profile.cells_per_tone) ||
+        !(search.long_carrier_wander_hz > 0)) return bank;
 
     constexpr double tau = 2 * std::numbers::pi;
     constexpr float bin_hz = float(sample_rate) / projection_bins;
     const auto shift_count = int(std::ceil(search.carrier_radius_hz / bin_hz));
     const auto block = profile.block_samples();
-    const auto checkpoints = profile.cells_per_tone / LongPower::cells_per_checkpoint;
-    for (unsigned part = 0; part <= carrier_trajectory_sections; ++part)
-        bank.cell_edges[part] = (checkpoints * part / carrier_trajectory_sections) * LongPower::cells_per_checkpoint;
-    std::array<double, symbols * carrier_trajectory_sections> midpoints;
-    for (unsigned tone = 0; tone < symbols; ++tone) {
-        for (unsigned part = 0; part < carrier_trajectory_sections; ++part) {
+    const auto checkpoints = profile.cells_per_tone / long_tone_checkpoint_cells;
+    // Each visit contributes one or more sections. Keep the full-word
+    // trajectory resolution and history cost independent of the interleave.
+    bank.sections_per_tone = carrier_trajectory_sections / profile.copies;
+    for (unsigned part = 0; part <= bank.sections_per_tone; ++part)
+        bank.cell_edges[part] = (checkpoints * part / bank.sections_per_tone) * long_tone_checkpoint_cells;
+    std::array<double, carrier_trajectory_rows> midpoints;
+    for (unsigned tone = 0; tone < profile.tone_count(); ++tone) {
+        for (unsigned part = 0; part < bank.sections_per_tone; ++part) {
             const auto midpoint = profile.tone_offset(tone) +
                 .5 * cell_samples * (bank.cell_edges[part] + bank.cell_edges[part + 1]);
-            midpoints[tone * carrier_trajectory_sections + part] = midpoint / block;
+            midpoints[tone * bank.sections_per_tone + part] = midpoint / block;
         }
     }
 

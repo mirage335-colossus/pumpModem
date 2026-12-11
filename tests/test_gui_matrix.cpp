@@ -1781,6 +1781,14 @@ void matrix_console_applies_only_supported_plans() {
               waveform_options[i+1].label==matrix::waveform_label(profile),
               "Matrix waveform menu did not preserve the catalog's rates and spacing");
     }
+    for(const auto total:matrix::long_tone_holds) {
+        for(const auto visits:{1U,2U,4U}) {
+            const auto cells=total/visits;
+            if(total%visits==0&&matrix::valid_long_tone_hold(visits,cells))
+                check(has_option(F::matrix_hold,std::to_string(cells)),
+                      "Matrix omitted a supported long-tone hold per visit from the setup choices");
+        }
+    }
 
     using namespace std::chrono_literals;
     const auto& power = matrix_console_field(F::matrix_radio_fsk);
@@ -1931,8 +1939,9 @@ void matrix_console_applies_only_supported_plans() {
     check(long_plan.fits&&long_plan.profile.long_tone_energy()&&long_plan.search.long_carrier_wander_hz>0,
           "The declared 180 dB case has no automatic long-tone trajectory plan");
     const auto planned_hold=std::to_string(long_plan.profile.cells_per_tone);
+    const auto planned_copies=std::to_string(long_plan.profile.copies);
     check(app.field(F::matrix_link_status).text=="Accepted"&&
-          app.field(F::matrix_hold).selected==planned_hold&&app.field(F::matrix_copies).selected=="1"&&
+          app.field(F::matrix_hold).selected==planned_hold&&app.field(F::matrix_copies).selected==planned_copies&&
           app.field(F::matrix_console_status).text.starts_with(matrix_fsk_prefix(long_plan.profile))&&
           app.field(F::matrix_link_command).text.find("--path-loss-db 180")!=std::string::npos&&
           app.field(F::matrix_link_plan).text.find("Automatic carrier trajectories")!=std::string::npos&&
@@ -1955,7 +1964,39 @@ void matrix_console_applies_only_supported_plans() {
           app.field(F::matrix_simulation_applied).text.starts_with("Declared · Gaussian rays · 0.5 Hz / 1 ms")&&
           app.field(F::matrix_simulation_applied).text.find("Automatic CPU carrier trajectories")!=std::string::npos,
           "Matrix automatic simulation did not run the declared trajectory plan");
+    constexpr std::string_view accumulating="Sim · RX accumulating";
+    const auto activity_deadline=std::chrono::steady_clock::now()+5s;
+    while(app.field(F::matrix_console_status).text.find(accumulating)==std::string::npos&&
+          std::chrono::steady_clock::now()<activity_deadline) {
+        app.tick();
+        std::this_thread::sleep_for(10ms);
+    }
+    const auto& processing=app.field(F::matrix_processing).text;
+    check(app.field(F::matrix_console_status).text.find(accumulating)!=std::string::npos&&
+          processing.find("0 GPU / ")!=std::string::npos&&
+          processing.find("0 GPU / 0 CPU assignments")==std::string::npos&&
+          processing.find("Energy scoring: 0 CPU / 0 GPU assignments")!=std::string::npos&&
+          processing.find("Scored 0.000 s")!=std::string::npos,
+          "Matrix did not report rolling CPU work before the first long-tone decision");
     cancel_run();
+    const auto total=long_plan.profile.cells_per_tone*long_plan.profile.copies;
+    for(const auto visits:{1U,2U,4U}) {
+        const auto cells=total/visits;
+        check(matrix::valid_long_tone_hold(visits,cells),"The long link fixture must support all three visit shapes");
+        app.select(F::matrix_copies,std::to_string(visits));
+        check(app.field(F::matrix_copies).selected==std::to_string(visits)&&
+              app.field(F::matrix_hold).selected==std::to_string(cells),
+              "Changing extended Matrix copies did not keep the original energy and airtime");
+    }
+    app.select(F::matrix_copies,"8");
+    check(app.field(F::matrix_copies).selected=="4"&&
+          app.field(F::matrix_hold).selected==std::to_string(total/4),
+          "Rejecting an unsupported Matrix visit count left one of the controls changed");
+    app.activate(load);
+    settle();
+    check(app.field(F::matrix_link_status).text=="Accepted"&&
+          app.field(F::matrix_copies).selected==planned_copies&&app.field(F::matrix_hold).selected==planned_hold,
+          "Matrix did not restore the automatic visit shape when reloading its link command");
     app.select(F::matrix_search_kind,"trajectories");
     check(app.field(F::matrix_search_kind).selected=="trajectories",
           "Matrix did not offer carrier trajectories for the extended plan");
@@ -1988,7 +2029,7 @@ void matrix_console_applies_only_supported_plans() {
     check(app.field(F::matrix_link_status).text.starts_with("Rejected · ")&&
           app.field(F::matrix_link_command).text==hf_command&&
           app.field(F::matrix_console_status).text==hf_status&&
-          app.field(F::matrix_copies).selected=="1"&&app.field(F::matrix_hold).selected==planned_hold,
+          app.field(F::matrix_copies).selected==planned_copies&&app.field(F::matrix_hold).selected==planned_hold,
           "Matrix omitted the modeled HF link shortfall or changed the active plan after rejection");
     app.activate(run);
     check(!app.enabled(C::matrix_cancel)&&app.field(F::matrix_status).text.find("dB short")!=std::string::npos,
@@ -2008,7 +2049,7 @@ void matrix_console_applies_only_supported_plans() {
     app.close();
 }
 
-void matrix_scoring_assignments_expire_by_wall_time() {
+void matrix_receiver_assignments_expire_by_wall_time() {
     using namespace std::chrono_literals;
     using matrix_ui::ActivityWindow;
     ActivityWindow activity;
@@ -2217,7 +2258,7 @@ int main() {
         live_is_the_default();
         matrix_console_key_workflow();
         matrix_console_applies_only_supported_plans();
-        matrix_scoring_assignments_expire_by_wall_time();
+        matrix_receiver_assignments_expire_by_wall_time();
         matrix_applied_link_simulation_reports_scored_outcome();
         simulation_through_application();
         std::cout << "Matrix GUI Application checks passed\n";

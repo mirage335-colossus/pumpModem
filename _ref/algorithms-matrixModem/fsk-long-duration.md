@@ -117,6 +117,56 @@ power to clear the one-day flat converse. This is a conditional calculation
 for a known component. Unknown specular phase, phase wandering,
 uncorrelated receive diversity, and waveform peak power need their own models.
 
+## Interruptions and interleaved visits
+
+An extended DATA word still has 32 logical labels. Dividing each label's
+dwell by `L` and repeating the keyed logical order in `L` rounds preserves
+its total transmitted energy and aperture length. Each visit receives a
+separate keyed physical frequency and phase. For `L` equal rounds, an
+outage of exactly one round removes the same fraction `1/L` of each
+label's nominal exposure wherever that interval lies within DATA. A
+shorter single outage can overlap parts of two visits of a label, but can
+cover at most one visit's worth of exposure. These are exposure statements
+for equal visits. They do not assert survival for arbitrary recurring
+outages, independently varying channel weights, or too little total
+received energy. The same total energy at the receiver does not guarantee
+identical scores, since the phase, path, keyed contrast and noise can
+vary across observations. [Loss and information targets](../../_appraisal/matrixModem-FSK.md#interleaver-span-and-lost-hops)
+
+The native rolling detector still normalizes 160 ms squared magnitudes,
+caps normalized spectral bins and subtracts a word-wide per-bin mean.
+It does not depend on coherent phase across a visit. In the independent
+cell model, an RF-only outage of fraction `f` reduces the wanted mean
+power sum by `1 − f`, or `−10 log10(1 − f)` dB of required received power
+when the original support and noise floor are retained. If capture itself
+has a sample discontinuity, the old rolling history is invalidated and
+that calculation does not apply.
+
+The total number and boundaries of the carrier-trajectory sections stay
+fixed when making two or four visits from a one-visit geometry. The
+receiver changes the grouping of the same 128 checkpoint-aligned
+sections. The calculated grid mismatch for their carrier offsets is
+therefore unchanged. The timing allowance for a repeated visit credits
+only wholly supported cells. Equal-sign timing errors at the two ends
+lose support at one edge. With opposite signs, the sum of the distances
+is bounded by the clock slip over that visit. The word-wide slip plus the
+onset lattice allowance covers either case. Charge the declared delay and
+one short cell of rounding at each end. The power centering model charges
+up to two self-visit contributions and one uniform position-collision
+fraction, or the existing one-copy allowance when that is smaller. This
+last component estimates expected contrast and is not a bound for a
+particular key or interference pattern.
+
+Measured HF lightning emissions include isolated transients and longer
+sequences whose spectral shapes vary with the path. A short flat-spectrum
+impulse can affect only one or a few cells. A cluster with a colored
+spectrum can bias several normalized bins above the wanted excess even
+after the per-cell cap. ADC saturation and analog ringing can extend
+contamination. A timed in-band noise burst is a synthetic sensitivity
+test for the sampled path. Measured captures and separate analog stress
+are needed to establish lightning tolerance. [Pu et al., 2025](https://doi.org/10.1029/2025GL116075) ·
+[ITU-R P.372-18 radio noise](https://www.itu.int/rec/R-REC-P.372-18-202609-I/en)
+
 ## Changing propagation and other bands
 
 For nonstationary proper Gaussian paths in Gaussian noise, whiten at the

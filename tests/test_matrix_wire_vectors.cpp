@@ -490,6 +490,57 @@ void check_utc_compatible_periods(const datapump::Crypto& key) {
     }
 }
 
+void check_long_tone_visits(const datapump::Crypto& key) {
+    using namespace std::chrono_literals;
+    constexpr auto instant = UtcTime{std::chrono::milliseconds{1'800'000'000'000LL}};
+    constexpr Profile single{.copies = 1, .cells_per_tone = 6400, .address_mode = AddressMode::utc};
+    constexpr auto period = single.utc_opening_period();
+    const auto start = utc_data_start_at_or_after(instant, period);
+    const auto opening = utc_opening_address(start, period);
+    const auto first = utc_transmit_word_address(single, start, 0);
+    const auto next = utc_transmit_word_address(single, start, 1);
+
+    static_assert(valid_long_tone_hold(2, 8000) && valid_long_tone_hold(4, 4000) &&
+                  !valid_long_tone_hold(0, 400) && !valid_long_tone_hold(3, 400) &&
+                  !valid_long_tone_hold(4, 200) && !valid_long_tone_hold(2, 416) &&
+                  !valid_long_tone_hold(2, 8001));
+    constexpr std::array<Fingerprints, 3> expected{{
+        {0x497bb5ccU, 0x70f6e56a1145c14cULL},
+        {0x2327b0c8U, 0x66e9e795bfc73c88ULL},
+        {0xbe590a83U, 0x7a7bdf51aeb53823ULL},
+    }};
+    for (std::size_t index = 0; index < expected.size(); ++index) {
+        const unsigned copies = 1u << index;
+        auto profile = single;
+        profile.copies = copies;
+        profile.cells_per_tone /= copies;
+        profile.validate();
+        require(profile.block_samples() == single.block_samples() &&
+                profile.utc_opening_period() == period && profile.utc_key_slot() == single.utc_key_slot() &&
+                utc_transmit_word_address(profile, start, 0) == first &&
+                utc_transmit_word_address(profile, start, 1) == next,
+                "Matrix long visits changed the word duration or UTC cadence");
+        const auto schedule = make_utc_opening_schedule(profile, key, opening);
+        const auto address_schedule = make_schedule(profile, key, first);
+        const auto actual = fingerprint(profile, schedule);
+        require(schedule.tones.size() == copies * symbols && schedule.hop_shift_bins.empty() &&
+                schedule.ordinal == first && !schedule.utc_opening &&
+                actual.fnv32 == expected[index].fnv32 && actual.fnv64 == expected[index].fnv64 &&
+                actual.fnv64 == fingerprint(profile, address_schedule).fnv64,
+                "Matrix long visits did not preserve the keyed UTC schedule");
+        for (unsigned round = 0; round < copies; ++round) {
+            const auto visit = std::span(schedule.tones).subspan(round * symbols, symbols);
+            std::array<bool, symbols> seen{};
+            for (unsigned i = 0; i < symbols; ++i) {
+                const auto symbol = visit[i].symbol;
+                require(symbol < symbols && !seen[symbol] && symbol == schedule.tones[i].symbol,
+                        "Matrix long visits did not space each symbol exactly one round apart");
+                seen[symbol] = true;
+            }
+        }
+    }
+}
+
 void check_waveform_profiles(const datapump::Crypto& key) {
     using namespace std::chrono_literals;
     constexpr auto unix_time = UtcTime{std::chrono::milliseconds{1'800'000'000'000LL}};
@@ -655,6 +706,7 @@ int main() {
     check_utc_opening(key);
     check_utc_uniform_cadence(key);
     check_utc_compatible_periods(key);
+    check_long_tone_visits(key);
     check_waveform_profiles(key);
     std::cout << "Matrix experimental wire vectors passed\n";
 }

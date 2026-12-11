@@ -241,7 +241,17 @@ struct Controller::Impl {
         choice(fields[index(Field::matrix_copies)],"2",{{"1","1"},{"2","2"},{"4","4"},{"8","8"},{"16","16"},{"32","32"},{"64","64"}});
         choice(fields[index(Field::matrix_hold)],"1",{{"1","1 cell"},{"2","2 cells"},{"4","4 cells"},
             {"8","8 cells"},{"16","16 cells"},{"32","32 cells"},{"64","64 cells"}});
-        for(const auto cells:datapump::matrix::long_tone_holds) {
+        std::vector<unsigned> long_visits;
+        for(const auto total:datapump::matrix::long_tone_holds) {
+            for(const auto visits:{1U,2U,4U}) {
+                const auto cells=total/visits;
+                if(total%visits==0&&datapump::matrix::valid_long_tone_hold(visits,cells))
+                    long_visits.push_back(cells);
+            }
+        }
+        std::sort(long_visits.begin(),long_visits.end());
+        long_visits.erase(std::unique(long_visits.begin(),long_visits.end()),long_visits.end());
+        for(const auto cells:long_visits) {
             const auto count=std::to_string(cells);
             fields[index(Field::matrix_hold)].options.push_back({count,count+" cells"});
         }
@@ -780,16 +790,25 @@ struct Controller::Impl {
             const auto configured=profile();
             draft_link=plan_for(settings,configured);
             const auto& plan=*draft_link;
-            if(!applied_link||link_draft_changed)
-                display<<"Active waveform · "<<waveform_description(configured)<<'\n';
+            if(!applied_link||link_draft_changed) {
+                display<<"Active waveform · "<<waveform_description(configured);
+                if(configured.long_tone_energy())
+                    display<<" · "<<configured.copies<<(configured.copies==1?" visit":" visits")<<" per tone · "
+                        <<configured.cells_per_tone<<" cells per visit";
+                display<<'\n';
+            }
             display<<"Received "<<plan.received_dbm<<" dBm · C/N₀ "<<plan.cn0_db_hz<<" dB-Hz\n";
             if(!plan.fits) {link_error=plan.limit;display<<link_error<<'\n';}
             if(plan.carrier_error_hz>31.25)
                 display<<"Declared oscillator allowance ±"<<plan.carrier_error_hz
                     <<" Hz · receiver limit ±31.25 Hz\n";
             if(plan.word_seconds>0) {
-                display<<waveform_description(plan.profile)<<'\n'
-                    <<plan.profile.copies<<" copies · "<<plan.profile.cells_per_tone<<" cells per tone · ";
+                display<<waveform_description(plan.profile)<<'\n';
+                if(plan.profile.long_tone_energy())
+                    display<<plan.profile.copies<<(plan.profile.copies==1?" visit":" visits")<<" per tone · "
+                        <<plan.profile.cells_per_tone<<" cells per visit · ";
+                else
+                    display<<plan.profile.copies<<" copies · "<<plan.profile.cells_per_tone<<" cells per tone · ";
                 write_airtime(display,plan.word_seconds);
                 display<<" per 10-bit word · ";
                 write_airtime(display,plan.word_seconds/10.);
@@ -912,6 +931,9 @@ struct Controller::Impl {
             if(simulation&&replay_console_link&&(replay_result||replay_playing))return *replay_console_link;
             return console_link(configured_waveform());
         }();
+        if(simulation&&status=="Matrix simulation running"&&link.profile.long_tone_energy()&&
+           processing.projection.assignments&&!processing.scored_through)
+            status="Sim · RX accumulating";
 
         // Put both frequencies ahead of details that may clip on narrow consoles.
         std::ostringstream console;
@@ -1694,10 +1716,18 @@ void Controller::select(Field field,std::string value) {
                 impl_->effective_waveform=Waveform::standard;
                 if(guarded&&field==Field::matrix_position_pool&&copies=="1")copies="2";
             }
-            const auto proposed=impl_->profile();
+            auto proposed=impl_->profile();
+            const bool split_hold=field==Field::matrix_copies&&proposed.long_tone_energy();
+            if(split_hold) {
+                const auto total=proposed.cells_per_tone*static_cast<unsigned>(std::stoul(previous_copies));
+                proposed.cells_per_tone=total/proposed.copies;
+                if(total%proposed.copies||!datapump::matrix::valid_long_tone_hold(proposed.copies,proposed.cells_per_tone))
+                    throw std::invalid_argument("The current long-tone hold cannot be divided into that many supported visits. Change the cells per tone visit first.");
+            }
             proposed.validate();
             if(!datapump::matrix::spread_compatible(proposed,impl_->accepted_link_settings.spread.value_or("none")))
                 throw std::invalid_argument("Waveform is incompatible with the accepted Doppler / delay declaration.");
+            if(split_hold)impl_->fields[index(Field::matrix_hold)].selected=std::to_string(proposed.cells_per_tone);
             if(field==Field::matrix_hold&&proposed.long_tone_energy())impl_->prepare_long_tone_fields();
         } catch(const std::exception& error) {
             state.selected=previous;

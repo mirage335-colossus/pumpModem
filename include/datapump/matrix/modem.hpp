@@ -31,7 +31,21 @@ inline constexpr int hop_samples = 1280;
 inline constexpr int hop_quiet_samples = 64;
 inline constexpr int hop_ramp_samples = 64;
 inline constexpr int hop_flat_offset = hop_quiet_samples + hop_ramp_samples;
+// Each hold is the total number of energy cells per logical tone, across its visits.
 inline constexpr std::array<unsigned, 8> long_tone_holds{400, 800, 1600, 3200, 6400, 12800, 16000, 25600};
+inline constexpr unsigned long_tone_checkpoint_cells = 16;
+
+constexpr bool valid_long_tone_hold(unsigned copies, unsigned cells_per_tone) {
+    if ((copies != 1 && copies != 2 && copies != 4) ||
+        cells_per_tone < long_tone_holds.front() ||
+        cells_per_tone > long_tone_holds.back() / copies ||
+        cells_per_tone % long_tone_checkpoint_cells != 0)
+        return false;
+    const unsigned total = copies * cells_per_tone;
+    for (const auto hold : long_tone_holds)
+        if (total == hold) return true;
+    return false;
+}
 
 enum class PositionPool : std::uint8_t { hf_wide_352, hf_guarded_128 };
 enum class AddressMode : std::uint8_t { ordinal, utc };
@@ -166,7 +180,7 @@ struct Profile {
     }
     constexpr bool long_tone_energy() const { return cells_per_tone >= long_tone_holds.front(); }
     constexpr unsigned acquisition_step_samples() const {
-        return long_tone_energy() ? 16 * cell_samples : cell_samples / 8;
+        return long_tone_energy() ? long_tone_checkpoint_cells * cell_samples : cell_samples / 8;
     }
     constexpr bool utc_uniform_calendar() const { return waveform != Waveform::standard || long_tone_energy(); }
     constexpr bool utc_exact_calendar() const { return utc_opening_period() != utc_data_start_period; }

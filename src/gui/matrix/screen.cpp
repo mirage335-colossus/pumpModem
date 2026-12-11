@@ -220,11 +220,11 @@ const std::vector<Control>& screen() {
         console_bottom_control(Kind::choice,Field::matrix_volume,Command::none,Slot::matrix_volume,"TX Volume",
             "Output gain for the next Live transmission. 100% preserves the existing Matrix audio level. Above 100% can clip. Independent of declared link power and Simulation."),
         [] {auto c=matrix_page(Kind::bitmap,Field::count,Command::none,Page::console,3,"CPU assignments",
-                    "Scored CPU assignments over ten seconds. The trace shows Data Pump's CPU utilization relative to its available CPU capacity.");
+                    "Completed CPU receiver assignments over ten seconds, including rolling power projection. The trace shows Data Pump's CPU utilization, including simulation and display.");
             c.bitmap=Bitmap::matrix_cpu_activity;c.slot=Slot::matrix_cpu_activity;c.hide_label=true;
             c.bitmap_caption=BitmapCaption::overlay_error;return c;}(),
         [] {auto c=matrix_page(Kind::bitmap,Field::count,Command::none,Page::console,3,"GPU assignments",
-                    "Scoring assignments over ten seconds. The trace shows the selected adapter's utilization, or the busiest monitored GPU before Matrix selects an adapter. Matrix Processing shows totals.");
+                    "Completed GPU receiver assignments over ten seconds. The trace shows the selected adapter's utilization, or the busiest monitored GPU before Matrix selects an adapter. Matrix Processing shows stage totals.");
             c.bitmap=Bitmap::matrix_gpu_activity;c.slot=Slot::matrix_gpu_activity;c.hide_label=true;
             c.bitmap_caption=BitmapCaption::overlay_error;return c;}(),
         [] {
@@ -255,9 +255,9 @@ const std::vector<Control>& screen() {
         matrix_page(Kind::text, Field::matrix_shift, Command::none, Page::matrix_setup, 6, "Nominal shift (Hz)",
                     "Small audio-grid translation included in Matrix addressing. RF shift is declared separately above for oscillator calculations."),
         matrix_page(Kind::choice, Field::matrix_copies, Command::none, Page::matrix_setup, 7,
-                    "Copies per word", "More copies increase airtime and energy while spreading coded evidence."),
+                    "Copies per word", "Ordinary copies add airtime and energy. For extended holds, one, two or four visits per tone share the existing airtime and energy budget."),
         matrix_page(Kind::choice, Field::matrix_hold, Command::none, Page::matrix_setup, 7,
-                    "Cells per tone", "Holding a tone lowers the profile's symbol rate by the hold factor. The tone spacing stays fixed."),
+                    "Cells per tone visit", "More cells in a visit lower the symbol rate. The tone spacing stays fixed."),
         matrix_page(Kind::choice, Field::matrix_hopping, Command::none, Page::matrix_setup, 7,
                     "Tone hopping", "Experimental 0.4 s two-tone hopping requires the 6.25 Hz rate / 6.25 Hz spacing waveform, one cell per tone, and the standard position pool."),
         matrix_page(Kind::text, Field::matrix_epoch, Command::none, Page::matrix_setup, 9,

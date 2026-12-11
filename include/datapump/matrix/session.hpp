@@ -10,6 +10,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <vector>
 
 namespace datapump::matrix {
 
@@ -31,6 +32,23 @@ struct SimulationOscillatorReport {
     double minimum_carrier_hz = 0, maximum_carrier_hz = 0;
     std::uint64_t observed_samples = 0;
 };
+
+struct SimulationInterval {
+    // Nominal receive time measured from the first IQ sample.
+    double start_seconds = 0, duration_seconds = 0;
+};
+
+struct SimulationPathGain {
+    SimulationInterval interval;
+    std::optional<double> gain_db; // An empty value is a complete RF blackout.
+};
+
+struct SimulationImpulse {
+    SimulationInterval interval;
+    double excess_db = 0; // Added broadband power relative to the background.
+};
+
+constexpr std::size_t simulation_interval_limit = 64;
 
 struct Simulation {
     Channel channel = Channel::diffuse;
@@ -62,6 +80,9 @@ struct Simulation {
     // A declared oscillator model replaces carrier_hz, drift_hz_per_second
     // and clock_ppm. Slow wander is a bounded 24-hour engineering stress.
     std::optional<SimulationOscillators> oscillators;
+    // Optional capture-domain stress controls, independent of the modem search.
+    std::vector<SimulationPathGain> path_gains = {};
+    std::vector<SimulationImpulse> impulses = {};
 };
 
 struct SessionUpdate {
