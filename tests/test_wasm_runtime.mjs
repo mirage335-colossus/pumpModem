@@ -295,6 +295,34 @@ for(let block=0;block<15;block++){
 }
 await wait(()=>matrixStatus()?.text.includes('0s/1s scored'));
 assert.equal(matrixStatus().text,'Live - FSK 6.25Hz/6.25Hz rate/spacing - 0s/1s scored - +4.0dB');
+
+const matrixSuiteTab=snapshot.tabs.at(-1);
+assert.equal(matrixSuiteTab?.label,'Test Suites','Test Suites is not the last Matrix tab in the browser runtime');
+await act(11,matrixSuiteTab.id);
+const suiteResults=()=>control('Spread results')?.text;
+assert.equal(control('Spread results')?.readOnly,true);
+const suiteActions=['HF - All Spreads','HF GPSDO - All Spreads','All Test Suites'];
+assert(suiteActions.every(label=>control(label)?.enabled),'A Matrix test suite action is unavailable');
+assert.equal(control('Cancel')?.enabled,false);
+const suiteStart=received.length;
+await act(4,control('All Test Suites').id);
+await wait(()=>suiteResults()?.includes('\nHF GPSDO\n')&&suiteResults()?.includes('Running'));
+const [hfResults,gpsdoResults]=suiteResults().split('\nHF GPSDO\n');
+const suiteLosses=results=>[...results.matchAll(/(\d+\.\d) dB loss/g)].map(match=>Number(match[1]));
+assert.match(hfResults,/(?:^|\n)HF\n/);
+assert.equal(suiteLosses(hfResults).length,13,'Conventional HF suite omitted a declared spread');
+const gpsdoLosses=suiteLosses(gpsdoResults);
+assert.equal(gpsdoLosses.length,13,'GPSDO HF suite omitted a declared spread');
+assert(gpsdoLosses.every(loss=>loss<=190)&&gpsdoLosses.some(loss=>loss<190),'GPSDO HF suite ignored the loss ceiling');
+assert(suiteActions.every(label=>!control(label).enabled),'Matrix allowed another suite while one was running');
+await act(4,control('Cancel').id);
+await wait(()=>suiteActions.every(label=>control(label)?.enabled)&&suiteResults()?.includes('Cancelled'));
+assert(!suiteResults().includes('Queued'),'Cancellation left a subsequent Matrix test suite queued');
+await wait(()=>received.slice(suiteStart).filter(message=>message.type===102)
+    .map(message=>decodeFrame(frame(102,message.bytes)).event)
+    .some(event=>event.kind===0&&event.stream!==stream));
+await act(11,matrixConsoleTab.id);
+assert.equal(control('Operation').selected,'live','Matrix suite changed the Console operation');
 await act(2,control('Operation').id,'simulation');
 
 await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Modem').id);

@@ -239,7 +239,8 @@ const std::vector<PageDefinition>& pages() {
         {Page::matrix_setup,"matrix-setup","Matrix Modem",false,138},
         {Page::matrix_simulation,"matrix-simulation","Matrix Simulation",false,156},
         {Page::matrix_processing,"matrix-processing","Matrix Processing",false,164},
-        {Page::matrix_transmission,"matrix-transmission","Matrix Transmission",false,178}
+        {Page::matrix_transmission,"matrix-transmission","Matrix Transmission",false,178},
+        {Page::matrix_test_suite,"matrix-test-suite","Test Suites",false,112}
     };
     return definitions;
 }

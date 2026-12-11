@@ -5,6 +5,7 @@
 #include "activity_window.hpp"
 #include "message_history.hpp"
 #include "screen.hpp"
+#include "test_suite.hpp"
 #include "waterfall.hpp"
 #include "tone_scope.hpp"
 #include "datapump/crypto.hpp"
@@ -28,6 +29,7 @@
 #include <limits>
 #include <mutex>
 #include <numbers>
+#include <random>
 #include <sstream>
 #include <utility>
 
@@ -45,6 +47,14 @@ std::string_view compute_name(Compute compute) {
     case Compute::automatic:return "Automatic";
     }
     return "Automatic";
+}
+std::optional<SpreadTestSuite> selected_suite(Command command) {
+    switch(command) {
+    case Command::matrix_run_hf_suite:return SpreadTestSuite::hf;
+    case Command::matrix_run_suite:return SpreadTestSuite::hf_gpsdo;
+    case Command::matrix_run_all_suites:return SpreadTestSuite::all;
+    default:return std::nullopt;
+    }
 }
 ActivityWindow::Counts rolling_cell_counts(const datapump::matrix::Processing& processing) {
     const auto total=processing.projection.units;
@@ -317,14 +327,8 @@ struct Controller::Impl {
             shift.options.push_back(option);
         }
         spread.selected="hf-midlatitude-moderate";
-        const auto add_spread=[&](const tuning::SpreadPreset& preset) {
+        for(const auto& preset:matrix_spread_options())
             spread.options.push_back({std::string(preset.id),std::string(preset.name)});
-        };
-        for(const auto& preset:tuning::spread_presets()) {
-            add_spread(preset);
-            if(preset.id=="none")add_spread(tuning::fast_acoustic_worst_spread);
-            if(preset.id=="hf-midlatitude-moderate")add_spread(tuning::fast_hf_common_spread);
-        }
         fields[index(Field::matrix_helper_lead)].text="0.64";
         fields[index(Field::matrix_helper_tail)].text="0";
         fields[index(Field::matrix_helper_high_db)].text="20";
@@ -340,6 +344,7 @@ struct Controller::Impl {
             Field::matrix_copies,Field::matrix_hold,Field::matrix_key,Field::matrix_view,Field::matrix_track,
             Field::matrix_phase}) fields[index(field)].enabled=true;
         fields[index(Field::matrix_status)].text="Ready";
+        fields[index(Field::matrix_suite_status)].text="Ready";
         fields[index(Field::matrix_decision)].text="Waiting for a scored Matrix receipt";
         fields[index(Field::matrix_processing)].text="No Matrix assignments yet";
         fields[index(Field::matrix_results)].text="No recovered words or completion receipts";
@@ -377,6 +382,13 @@ struct Controller::Impl {
     datapump::execution::Task worker;
     bool selected=false, closing=false;
     std::atomic_bool running=false;
+    struct SuiteRequest {
+        SpreadTestSuite suite;
+        Compute compute;
+    };
+    std::optional<SuiteRequest> requested_suite;
+    bool suite_running=false, suite_cancelling=false;
+    std::optional<std::string> pending_suite_status, pending_suite_results;
     bool live_listener=false, live_start_pending=false, live_ready=false;
     bool transmit_worker=false;
     bool live_ready_event=false;
@@ -985,7 +997,7 @@ struct Controller::Impl {
                 <<static_cast<double>(total)/datapump::matrix::audio_rate<<" s total";
         } else if(running&&preview_run&&!discard_receive_output) {
             label<<"Preparing TX preview…";
-        } else if(running&&simulation_run&&!discard_receive_output) {
+        } else if(running&&!suite_running&&simulation_run&&!discard_receive_output) {
             if(!simulation_total_frames||!simulated_frames)label<<"Sim 0% · estimating…";
             else {
                 const auto fraction=std::min(1.,static_cast<double>(simulated_frames)/simulation_total_frames);
@@ -1083,6 +1095,108 @@ struct Controller::Impl {
     void request_stop(bool restart) {
         stop_for_restart=restart;
         if(worker.joinable())worker.request_stop();
+    }
+    bool suite_active() const { return requested_suite.has_value()||suite_running; }
+    Compute configured_compute() const {
+        if(!fields[index(Field::matrix_gpu)].checked)return Compute::cpu;
+        const auto& route=fields[index(Field::matrix_compute)].selected;
+        return route=="gpu"?Compute::gpu:route=="cpu"?Compute::cpu:Compute::automatic;
+    }
+    void run_suite(SuiteRequest request,std::stop_token stop) {
+        const auto cases=plan_spread_test_suite(request.suite);
+        std::vector<std::string> outcomes;
+        outcomes.reserve(cases.size());
+        std::size_t passed=0,failed=0,skipped=0,cancelled=0;
+        for(const auto& test:cases) {
+            if(test.plan.fits)outcomes.emplace_back("Queued");
+            else {
+                ++skipped;
+                outcomes.push_back("Skipped · "+test.plan.limit);
+            }
+        }
+        const auto publish=[&](std::string status,bool results,bool finished=false) {
+            std::optional<std::string> log;
+            if(results) {
+                std::ostringstream out;
+                out.imbue(std::locale::classic());
+                out<<"0101010101 · 1 quiet slot · nominal link SNR · "<<compute_name(request.compute)<<'\n';
+                for(std::size_t i=0;i<cases.size();++i) {
+                    const auto& test=cases[i];
+                    if(i==0||test.suite!=cases[i-1].suite)out<<'\n'<<spread_test_suite_name(test.suite);
+                    out<<'\n'<<test.label<<" · "<<std::fixed<<std::setprecision(1)<<test.path_loss_db<<" dB loss";
+                    if(test.plan.fits) {
+                        out<<" · DATA ";
+                        write_airtime(out,test.plan.word_seconds);
+                    }
+                    out<<" · "<<outcomes[i];
+                }
+                log=out.str();
+            }
+            std::lock_guard lock(mutex);
+            pending_suite_status=std::move(status);
+            if(log)pending_suite_results=std::move(log);
+            if(finished)running.store(false);
+        };
+        std::random_device entropy;
+        std::mt19937_64 seeds((std::uint64_t(entropy())<<32)^entropy());
+        for(std::size_t i=0;i<cases.size();++i) {
+            const auto& test=cases[i];
+            if(!test.plan.fits)continue;
+            if(stop.stop_requested()) {
+                outcomes[i]="Cancelled";
+                ++cancelled;
+                continue;
+            }
+            const auto prefix="Running "+std::to_string(i+1)+"/"+std::to_string(cases.size())+" · "+
+                std::string(spread_test_suite_name(test.suite))+" · "+std::string(test.label)+" · ";
+            outcomes[i]="Running";
+            publish(prefix+"0%",true);
+            const auto seed=seeds();
+            const auto utc=std::chrono::time_point_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now());
+            try {
+                auto result=simulate_suite_case(test,request.compute,seed,utc,[&](unsigned percent) {
+                    publish(prefix+std::to_string(std::min(percent,99u))+"%",false);
+                },stop);
+                outcomes[i]=std::move(result.detail);
+                if(result.passed)++passed;
+                else if(stop.stop_requested()) {
+                    outcomes[i]="Cancelled";
+                    ++cancelled;
+                }
+                else ++failed;
+            } catch(const std::exception& error) {
+                if(stop.stop_requested()) {
+                    outcomes[i]="Cancelled";
+                    ++cancelled;
+                } else {
+                    outcomes[i]=std::string("Failed · ")+error.what();
+                    ++failed;
+                }
+            }
+            outcomes[i]+=" · seed "+std::to_string(seed);
+        }
+        publish(std::string(cancelled?"Cancelled":"Finished")+" · "+std::to_string(passed)+" passed · "+
+                std::to_string(failed)+" failed · "+std::to_string(skipped)+" skipped"+
+                (cancelled?" · "+std::to_string(cancelled)+" cancelled":""),true,true);
+    }
+    void start_suite(SuiteRequest request) {
+        suite_running=true;
+        running.store(true);
+        try {
+            worker=datapump::execution::Task([this,request](std::stop_token stop) {
+                try {
+                    run_suite(request,stop);
+                } catch(const std::exception& error) {
+                    std::lock_guard lock(mutex);
+                    pending_suite_status=stop.stop_requested()?"Cancelled":std::string("Test suite failed · ")+error.what();
+                    running.store(false);
+                }
+            });
+        } catch(const std::exception& error) {
+            running.store(false);
+            fields[index(Field::matrix_suite_status)].text=std::string("Could not start test suite · ")+error.what();
+            ++revision;
+        }
     }
     bool live_selected() const {
         return !simulation_only&&fields[index(Field::matrix_source)].selected=="live";
@@ -1266,10 +1380,10 @@ struct Controller::Impl {
     void reset_receive_display(bool entering_simulation) {
         std::unique_lock lock(mutex);
         const bool keep_transmit_plots=transmit_worker&&!entering_simulation;
-        if(worker.joinable()&&!keep_transmit_plots&&
+        if(worker.joinable()&&!suite_running&&!keep_transmit_plots&&
            (entering_simulation||live_listener||simulation_run||preview_run))
             discard_receive_output=true;
-        const bool stop_receive=discard_receive_output&&running&&!transmit_worker;
+        const bool stop_receive=discard_receive_output&&running&&!suite_running&&!transmit_worker;
         if(stop_receive) {
             live_ready=false;
             live_ready_event=false;
@@ -1410,6 +1524,9 @@ void Controller::selected(bool value) {
     if(!value) {
         impl_->move_history(0);
         impl_->live_start_pending=false;
+        if(std::exchange(impl_->requested_suite,std::nullopt))
+            impl_->fields[index(Field::matrix_suite_status)].text="Cancelled";
+        impl_->suite_cancelling=impl_->suite_running;
         impl_->queued_transmit=false;
         impl_->queued_words.clear();
         impl_->request_stop(false);
@@ -1450,7 +1567,7 @@ void Controller::apply_pending_link(bool immediate) {
         ++impl_->revision;
         return;
     }
-    if(impl_->queued_transmit||(impl_->running&&!impl_->live_listener))return;
+    if(impl_->queued_transmit||impl_->suite_active()||(impl_->running&&!impl_->live_listener))return;
     impl_->apply_link_plan();
     restart_live();
     ++impl_->revision;
@@ -1503,6 +1620,15 @@ void Controller::set_devices(const std::vector<audio::Device>& devices) {
 }
 void Controller::poll() {
     std::unique_lock lock(impl_->mutex);
+    const auto publish_suite_field=[&](Field field,std::optional<std::string>& pending) {
+        if(!pending)return;
+        impl_->fields[index(field)].text=std::move(*pending);
+        pending.reset();
+        ++impl_->revision;
+    };
+    if(!impl_->suite_cancelling||!impl_->running)
+        publish_suite_field(Field::matrix_suite_status,impl_->pending_suite_status);
+    publish_suite_field(Field::matrix_suite_results,impl_->pending_suite_results);
     if(impl_->follow_after&&Impl::ReplayClock::now()>=*impl_->follow_after)impl_->move_history(0);
     if(impl_->pending_preview) {
         impl_->waterfall.set_transmit_preview(std::move(impl_->pending_preview));
@@ -1675,6 +1801,19 @@ void Controller::poll() {
         if(impl_->worker.joinable())impl_->worker.join();
         impl_->live_listener=false;
         impl_->live_ready=false;
+        if(std::exchange(impl_->suite_running,false)) {
+            impl_->suite_cancelling=false;
+            if(impl_->selected&&impl_->live_selected()&&!impl_->closing) {
+                impl_->preserve_history_next_start=true;
+                impl_->live_start_pending=true;
+                impl_->retry_live_at=Impl::ReplayClock::now();
+            }
+            ++impl_->revision;
+        }
+        if(const auto request=std::exchange(impl_->requested_suite,std::nullopt)) {
+            impl_->start_suite(*request);
+            return;
+        }
         if(impl_->queued_transmit) {
             impl_->queued_transmit=false;
             impl_->preserve_history_next_start=true;
@@ -1701,16 +1840,17 @@ void Controller::poll() {
 void Controller::close() {
     if(!impl_||impl_->closing)return;
     impl_->closing=true;
+    impl_->requested_suite.reset();
     impl_->stop();
 }
 bool Controller::ready_to_close() const { return !impl_->running; }
-bool Controller::active() const { return impl_->running; }
+bool Controller::active() const { return impl_->running||impl_->requested_suite.has_value(); }
 ui::SimulationStartup Controller::simulation_startup() const {
-    if(impl_->running)return {};
+    if(active())return {};
     return {true,{}};
 }
 void Controller::edit(Field field,std::string value) {
-    if(!owns(field))return;
+    if(!owns(field)||field==Field::matrix_suite_status||field==Field::matrix_suite_results)return;
     auto& state=impl_->fields[index(field)];
     if(state.text==value)return;
     state.text=std::move(value);++impl_->revision;
@@ -1877,6 +2017,34 @@ void Controller::end_history_drag() {
     if(impl_->history_dragging)impl_->move_history(impl_->plot_history().selected_row());
 }
 void Controller::activate(Command command) {
+    if(const auto suite=selected_suite(command)) {
+        if(!enabled(command))return;
+        impl_->requested_suite=Impl::SuiteRequest{*suite,impl_->configured_compute()};
+        impl_->fields[index(Field::matrix_suite_status)].text="Preparing spread tests…";
+        impl_->fields[index(Field::matrix_suite_results)].text.clear();
+        if(impl_->live_listener) {
+            impl_->live_start_pending=true;
+            impl_->preserve_history_next_start=true;
+            impl_->retry_live_at=Impl::ReplayClock::now();
+            impl_->request_stop(false);
+        }
+        ++impl_->revision;
+        return;
+    }
+    if(command==Command::matrix_cancel_suite) {
+        if(!enabled(command))return;
+        auto& status=impl_->fields[index(Field::matrix_suite_status)].text;
+        if(std::exchange(impl_->requested_suite,std::nullopt))status="Cancelled";
+        else {
+            impl_->suite_cancelling=true;
+            impl_->request_stop(false);
+            status="Cancelling…";
+        }
+        ++impl_->revision;
+        return;
+    }
+    if(impl_->suite_active()&&(command==Command::matrix_start||command==Command::matrix_transmit||
+       command==Command::matrix_preview||command==Command::matrix_replay||command==Command::matrix_cancel))return;
     if(command==Command::matrix_run_operation) {
         command=impl_->console_operation();
         if(!enabled(command))return;
@@ -1980,10 +2148,7 @@ void Controller::activate(Command command) {
     }
     const auto source=impl_->fields[index(Field::matrix_source)].selected;
     const bool long_tone=profile.long_tone_energy();
-    const auto route=impl_->fields[index(Field::matrix_gpu)].checked?
-        impl_->fields[index(Field::matrix_compute)].selected:"cpu";
-    search.compute=route=="gpu"?datapump::matrix::Compute::gpu:
-        route=="cpu"?datapump::matrix::Compute::cpu:datapump::matrix::Compute::automatic;
+    search.compute=impl_->configured_compute();
     search.quiet_slots=impl_->fields[index(Field::matrix_quiet_slots)].selected=="1"?1:2;
     const bool preview=command==Command::matrix_preview;
     if(impl_->simulation_only&&source=="live"&&!preview) {
@@ -2480,26 +2645,30 @@ void Controller::activate(Command command) {
 }
 bool Controller::enabled(Command command) const {
     if(command==Command::matrix_run_operation)return enabled(impl_->console_operation());
+    if(selected_suite(command))return impl_->selected&&!impl_->closing&&!impl_->suite_active()&&
+        !impl_->queued_transmit&&(!impl_->running||impl_->live_listener);
+    if(command==Command::matrix_cancel_suite)return impl_->requested_suite.has_value()||
+        (impl_->suite_running&&impl_->running&&!impl_->suite_cancelling);
     if(command==Command::matrix_load_link_command)
         return !impl_->fields[index(Field::matrix_link_command)].text.empty();
     if(command==Command::matrix_delete_signal)return !impl_->fields[index(Field::matrix_signals)].selected.empty();
     if(command==Command::matrix_clear_received)return !impl_->fields[index(Field::matrix_signals)].records.empty()||
         impl_->waterfall.history_size()||impl_->simulation_ready||
-        (impl_->running&&(impl_->live_listener||impl_->simulation_run)&&!impl_->discard_receive_output);
+        (impl_->running&&!impl_->suite_running&&(impl_->live_listener||impl_->simulation_run)&&!impl_->discard_receive_output);
     if(command==Command::matrix_use_text_draft)return impl_->message_kind()==datapump::matrix::MessageKind::raw_bits&&
         !impl_->fields[index(Field::matrix_message_text)].text.empty();
     if(command==Command::matrix_use_bits_draft)return impl_->message_kind()==datapump::matrix::MessageKind::text&&
         impl_->raw_draft&&!impl_->raw_draft->empty();
-    if(command==Command::matrix_cancel)return impl_->queued_transmit||impl_->replay_playing||
-        (impl_->running&&!impl_->live_listener);
-    const bool idle=!impl_->running&&!impl_->worker.joinable();
+    if(command==Command::matrix_cancel)return !impl_->suite_active()&&(impl_->queued_transmit||impl_->replay_playing||
+        (impl_->running&&!impl_->live_listener));
+    const bool idle=!impl_->running&&!impl_->worker.joinable()&&!impl_->suite_active();
     if(command==Command::matrix_start)return idle;
     if(command==Command::matrix_transmit)
-        return (idle||(impl_->running&&impl_->live_listener))&&!impl_->simulation_only&&!impl_->queued_transmit&&
+        return (idle||(impl_->running&&impl_->live_listener&&!impl_->suite_active()))&&!impl_->simulation_only&&!impl_->queued_transmit&&
             !impl_->draft_words.empty()&&Impl::ReplayClock::now()>=impl_->transmit_after&&
             impl_->fields[index(Field::matrix_source)].selected=="live";
     if(command==Command::matrix_preview)return idle;
-    if(command==Command::matrix_replay)return impl_->simulation_ready&&!impl_->running;
+    if(command==Command::matrix_replay)return impl_->simulation_ready&&!impl_->running&&!impl_->suite_active();
     if(command==Command::matrix_zoom_in||command==Command::matrix_zoom_out)
         return impl_->plot_history().history_size()>0;
     return command==Command::matrix_follow||command==Command::matrix_previous||command==Command::matrix_next;

@@ -38,7 +38,7 @@ constexpr std::array held_shapes{
 void validate_input(const LinkInputs& inputs) {
     const auto finite = [](double value) { return std::isfinite(value); };
     if (!finite(inputs.transmit_dbm) || inputs.transmit_dbm < -300 || inputs.transmit_dbm > 300 ||
-        !finite(inputs.path_loss_db) || inputs.path_loss_db < 0 || inputs.path_loss_db > 600 ||
+        !finite(inputs.path_loss_db) || inputs.path_loss_db < 0 || inputs.path_loss_db > max_link_path_loss_db ||
         !finite(inputs.noise_dbm_hz) || inputs.noise_dbm_hz < -300 || inputs.noise_dbm_hz > 50 ||
         !finite(inputs.reserve_db) || inputs.reserve_db < 0 || inputs.reserve_db > 100 ||
         !finite(inputs.shift_hz) || std::abs(inputs.shift_hz) > 300.e9 ||

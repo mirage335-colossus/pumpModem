@@ -101,16 +101,24 @@ Control console_bottom_control(Kind kind,Field field,Command command,Slot slot,c
     value.open_upward=kind==Kind::choice;
     return value;
 }
+Control suite_action(Command command,const char* label,unsigned stretch,const char* help="") {
+    auto value=matrix_page(Kind::action,Field::count,command,Page::matrix_test_suite,2,label,help);
+    value.stretch=stretch;
+    return value;
+}
 }
 bool owns(Field field) {
     return (field>=Field::matrix_source&&field<=Field::matrix_processing)||
-           (field>=Field::matrix_decision&&field<=Field::matrix_operation_status)||field==Field::matrix_volume;
+           (field>=Field::matrix_decision&&field<=Field::matrix_operation_status)||field==Field::matrix_volume||
+           field==Field::matrix_suite_status||field==Field::matrix_suite_results;
 }
 bool owns(Command command) {
     return (command >= Command::matrix_start && command <= Command::matrix_next)||
            (command >= Command::matrix_delete_signal && command <= Command::matrix_use_bits_draft)||
            command==Command::matrix_load_link_command||command==Command::matrix_run_operation||
-           command==Command::matrix_zoom_in||command==Command::matrix_zoom_out;
+           command==Command::matrix_zoom_in||command==Command::matrix_zoom_out||
+           command==Command::matrix_run_suite||command==Command::matrix_cancel_suite||
+           command==Command::matrix_run_hf_suite||command==Command::matrix_run_all_suites;
 }
 
 const std::vector<Control>& screen() {
@@ -338,6 +346,27 @@ const std::vector<Control>& screen() {
         matrix_page(Kind::text,Field::matrix_helper_high_db,Command::none,Page::matrix_simulation,7,"High pilot / DATA (dB)"),
         matrix_page(Kind::choice,Field::matrix_helper_aux_mode,Command::none,Page::matrix_simulation,7,"Auxiliary tone"),
         matrix_page(Kind::text,Field::matrix_helper_aux_db,Command::none,Page::matrix_simulation,7,"Auxiliary / DATA (dB)"),
+        matrix_page(Kind::label,Field::count,Command::none,Page::matrix_test_suite,0,
+                    "1 mW TX · −174 dBm/Hz noise · 3 dB reserve · 30 MHz shift · Auto waveform"),
+        matrix_page(Kind::label,Field::count,Command::none,Page::matrix_test_suite,1,
+                    "HF uses a free-running crystal and IC-7100. HF GPSDO uses a GPSDO XO and shared RF reference."),
+        suite_action(Command::matrix_run_hf_suite,"HF - All Spreads",4,
+                     "Run each declared spread at the highest accepted loss using the free-running crystal and IC-7100 oscillator models."),
+        suite_action(Command::matrix_run_suite,"HF GPSDO - All Spreads",5,
+                     "Run each declared spread at the highest accepted loss up to 190 dB using a GPSDO XO and shared RF reference."),
+        suite_action(Command::matrix_run_all_suites,"All Test Suites",4,"Run the HF and HF GPSDO suites in order."),
+        suite_action(Command::matrix_cancel_suite,"Cancel",2),
+        [] {
+            auto value=matrix_page(Kind::label,Field::matrix_suite_status,Command::none,Page::matrix_test_suite,2,"");
+            value.stretch=9;
+            return value;
+        }(),
+        [] {
+            auto value=readout(Field::matrix_suite_results,"Spread results",Page::matrix_test_suite,3);
+            value.unslotted_height=500;
+            value.scrollable=true;
+            return value;
+        }(),
         matrix_page(Kind::choice,Field::matrix_radio_mode,Command::none,Page::matrix_transmission,0,
                      "Radio calibration","Off retains the previous 0.7 normalized amplitude transmit path. Calibrated mode is live-only and estimates output PEP/drive; it does not set hardware gain. Live Helper requires Calibrated mode."),
         matrix_page(Kind::choice,Field::matrix_helper_live_tx,Command::none,Page::matrix_transmission,0,

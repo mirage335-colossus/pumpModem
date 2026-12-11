@@ -8,7 +8,7 @@
 #include <vector>
 
 namespace datapump::gui::ui {
-enum class Page { console, compression, flow, transmission, planner, fast_modem, fast_simulation, matrix_setup, matrix_simulation, matrix_processing, matrix_transmission, fhss, robust_setup, count };
+enum class Page { console, compression, flow, transmission, planner, fast_modem, fast_simulation, matrix_setup, matrix_simulation, matrix_processing, matrix_transmission, fhss, robust_setup, matrix_test_suite, count };
 enum class Field {
     callsign, grid, repeatable, helper_power, helper_ratio_limit, helper_callsign, simulation, link_power, link_loss, link_noise,
     simulation_oscillator, simulation_oscillator_detail, rf_oscillator, rf_shift, spread_preset, selective_perturbation, search_margin, oscillator_reference, oscillator_sideband,
@@ -52,7 +52,8 @@ enum class Field {
     matrix_editor_mode, matrix_message_text, matrix_message_bits,
     matrix_signals, matrix_signal_detail, matrix_gpu, matrix_quiet_slots, matrix_scope_view,
     matrix_console_status, matrix_link_status, matrix_link_command, matrix_operation_status,
-    matrix_security, matrix_key_status, matrix_volume, count
+    matrix_security, matrix_key_status, matrix_volume,
+    matrix_suite_status, matrix_suite_results, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -73,7 +74,8 @@ enum class Command {
     toggle_waterfall_expanded, toggle_helper_waterfall_expanded, load_amateur, replay_simulation,
     new_calendar_anchor, recalibrate_live_noise, planner_sample, matrix_delete_signal, matrix_clear_received,
     matrix_use_text_draft, matrix_use_bits_draft, matrix_zoom_in, matrix_zoom_out,
-    matrix_load_link_command, matrix_run_operation
+    matrix_load_link_command, matrix_run_operation,
+    matrix_run_suite, matrix_cancel_suite, matrix_run_hf_suite, matrix_run_all_suites
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,

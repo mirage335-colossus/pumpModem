@@ -8,6 +8,8 @@
 
 namespace datapump::matrix {
 
+inline constexpr double max_link_path_loss_db = 600.;
+
 struct LinkInputs {
     double transmit_dbm = 0;
     double path_loss_db = 154;

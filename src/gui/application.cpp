@@ -34,7 +34,7 @@ using Clock=std::chrono::steady_clock;
 namespace {
 bool is_matrix_page(ui::Page page) {
     return page==ui::Page::matrix_setup||page==ui::Page::matrix_simulation||
-           page==ui::Page::matrix_processing||page==ui::Page::matrix_transmission;
+           page==ui::Page::matrix_processing||page==ui::Page::matrix_transmission||page==ui::Page::matrix_test_suite;
 }
 bool starts_in_matrix(const Launch& launch) {
     return !launch.require_gpu&&!launch.finite_duplex&&!launch.smoke&&

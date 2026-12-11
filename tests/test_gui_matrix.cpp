@@ -3,6 +3,7 @@
 #include "../src/gui/matrix/activity_window.hpp"
 #include "../src/gui/matrix/controller.hpp"
 #include "../src/gui/matrix/message_history.hpp"
+#include "../src/gui/matrix/test_suite.hpp"
 #include "../src/gui/matrix/tone_scope.hpp"
 #include "../src/gui/matrix/waterfall.hpp"
 #include "datapump/matrix/link_plan.hpp"
@@ -18,6 +19,7 @@
 #include <memory>
 #include <numbers>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <thread>
 
@@ -2490,6 +2492,174 @@ void matrix_receiver_assignments_expire_by_wall_time() {
     check(activity.recent()==ActivityWindow::Counts{1,3},"Matrix reused the prior activity baseline after a scope change");
 }
 
+void matrix_test_suite_checks_data_and_scored_quiet() {
+    using namespace std::chrono_literals;
+    constexpr auto suite=matrix_ui::SpreadTestSuite::hf;
+    const matrix::Profile geometry{.address_mode=matrix::AddressMode::utc};
+    const auto inputs=matrix_ui::spread_test_suite_link_inputs(suite,"none",120.);
+    auto plan=matrix::plan_link(inputs,geometry);
+    check(plan.fits,"Conventional HF test suite success fixture did not fit the link");
+    plan.search.workers=1;
+    const matrix_ui::SuiteCase test{inputs.spread,"None",inputs.path_loss_db,std::move(plan),suite};
+    const auto result=matrix_ui::simulate_suite_case(test,matrix::Compute::cpu,0x65a733f24b180027ull,
+        matrix::UtcTime{1'800'000'000s},[](unsigned) {},{});
+    check(result.passed&&result.detail.starts_with("Passed · DATA 1/1 · scored quiet"),
+          result.detail.c_str());
+}
+
+void matrix_test_suite_runs_the_accepted_spread_plans() {
+    using F=ui::Field;
+    using C=ui::Command;
+    using Suite=matrix_ui::SpreadTestSuite;
+    using namespace std::chrono_literals;
+    constexpr auto page=ui::Page::matrix_test_suite;
+    const auto check_last_tab=[&](const Application& app, bool expect_transmission) {
+        const auto tabs=app.tab_layout(1100,760);
+        const auto last=std::find_if(tabs.rbegin(),tabs.rend(),[](const auto& tab){return tab.visible;});
+        check(last!=tabs.rend()&&last->page==page&&last->frame.x+last->frame.w<=1100,
+              "Test Suites is not the last visible Matrix tab");
+        check(std::ranges::any_of(tabs,[](const auto& tab) {
+                  return tab.page==ui::Page::matrix_transmission&&tab.visible;
+              })==expect_transmission,"Matrix test fixture did not cover the intended transmission-tab layout");
+    };
+    {
+        Application desktop({});
+        desktop.select(F::fast_mode,"matrix");
+        check_last_tab(desktop,true);
+    }
+
+    Application app({.simulation_only=true});
+    app.select(F::fast_mode,"matrix");
+    app.start();
+    app.select(F::matrix_compute,"cpu");
+    app.edit(F::matrix_message_bits,"1010100101");
+    app.select(F::matrix_quiet_slots,"2");
+    const auto console_command=app.field(F::matrix_link_command).text;
+    const auto console_spread=app.field(F::matrix_link_spread).selected;
+    const auto console_loss=app.field(F::matrix_link_loss).text;
+    const auto console_payload=app.field(F::matrix_message_bits).text;
+    check(!console_payload.empty(),"Matrix test suite did not capture the Console preservation fixture");
+
+    const auto tab_is_visible=[&] {
+        return std::ranges::any_of(app.tab_layout(1100,760),[](const auto& tab) {return tab.page==page&&tab.visible;});
+    };
+    check_last_tab(app,false);
+    app.select_page(page);
+    const auto& run_hf=matrix_page_action(C::matrix_run_hf_suite,page);
+    const auto& run_gpsdo=matrix_page_action(C::matrix_run_suite,page);
+    const auto& run_all=matrix_page_action(C::matrix_run_all_suites,page);
+    const auto& cancel=matrix_page_action(C::matrix_cancel_suite,page);
+    const auto& status=matrix_page_control(F::matrix_suite_status,page);
+    const auto& results=matrix_page_control(F::matrix_suite_results,page);
+    const auto runs_enabled=[&](bool enabled) {
+        return app.control(run_hf).enabled==enabled&&app.control(run_gpsdo).enabled==enabled&&
+               app.control(run_all).enabled==enabled;
+    };
+    check(app.page()==page&&app.control(status).visible&&app.control(results).visible&&results.read_only&&
+          results.multiline&&results.scrollable&&runs_enabled(true)&&!app.control(cancel).enabled&&
+          app.field(F::matrix_suite_status).text.starts_with("Ready"),
+          "Matrix Test Suites did not show idle run actions and scrollable results");
+    check(app.control(run_hf).label=="HF - All Spreads"&&app.control(run_gpsdo).label=="HF GPSDO - All Spreads"&&
+          app.control(run_all).label=="All Test Suites","Matrix suite action labels did not identify the three runs");
+
+    const auto cases=matrix_ui::plan_spread_test_suite(Suite::all);
+    const auto& spreads=app.field(F::matrix_link_spread).options;
+    check(!spreads.empty()&&cases.size()==2*spreads.size(),"Matrix did not plan every declared spread for both suites");
+    const auto hf=std::span(cases).first(spreads.size());
+    const auto gpsdo=std::span(cases).last(spreads.size());
+    matrix::Profile geometry;
+    geometry.address_mode=matrix::AddressMode::utc;
+    bool found_below_cap=false;
+    bool found_at_cap=false;
+    for(std::size_t i=0;i<cases.size();++i) {
+        const auto& test_case=cases[i];
+        const auto& spread=spreads[i%spreads.size()];
+        const bool gpsdo_case=i>=spreads.size();
+        const auto suite=gpsdo_case?Suite::hf_gpsdo:Suite::hf;
+        const auto inputs=matrix_ui::spread_test_suite_link_inputs(suite,test_case.spread_id,test_case.path_loss_db);
+        check(test_case.suite==suite&&test_case.spread_id==spread.id&&test_case.label==spread.label&&
+              inputs.transmit_dbm==0.&&inputs.noise_dbm_hz==-174.&&inputs.reserve_db==3.&&
+              inputs.baseband_oscillator==(gpsdo_case?"gpsdo-xo":"crystal")&&
+              inputs.shift_oscillator==(gpsdo_case?"baseband-clock":"ic-7100")&&
+              inputs.shift_hz==30.e6&&inputs.drift_hz_per_second==0.&&inputs.spread==test_case.spread_id,
+              "A Matrix test suite lost a spread or changed the fixed link assumptions");
+        const auto direct=matrix::plan_link(inputs,geometry);
+        check(test_case.plan.fits&&direct.fits&&test_case.plan.margin_db>=inputs.reserve_db&&
+              direct.profile.waveform==test_case.plan.profile.waveform&&
+              direct.profile.copies==test_case.plan.profile.copies&&
+              direct.profile.cells_per_tone==test_case.plan.profile.cells_per_tone&&
+              (!gpsdo_case||test_case.path_loss_db<=190.)&&test_case.plan.cn0_db_hz==direct.cn0_db_hz,
+              "A Matrix test suite selected a different or rejected native link configuration");
+        if(gpsdo_case&&test_case.path_loss_db==190.) found_at_cap=true;
+        else {
+            found_below_cap|=gpsdo_case;
+            const auto next=matrix_ui::spread_test_suite_link_inputs(suite,test_case.spread_id,
+                (std::lround(test_case.path_loss_db*10.)+1)/10.);
+            check(!matrix::plan_link(next,geometry).fits,
+                  "A Matrix test suite skipped the next acceptable tenth of a dB");
+        }
+    }
+    check(found_at_cap&&found_below_cap,"Matrix GPSDO suite fixture did not cover both loss-selection branches");
+
+    const auto poll_until=[&](auto done) {
+        const auto deadline=std::chrono::steady_clock::now()+15s;
+        while(!done()&&std::chrono::steady_clock::now()<deadline) {
+            app.tick();
+            std::this_thread::sleep_for(10ms);
+        }
+        return done();
+    };
+    const auto run_and_cancel=[&](const ui::Control& run, std::span<const matrix_ui::SuiteCase> expected) {
+        app.activate(run);
+        check(runs_enabled(false)&&app.control(cancel).enabled&&!app.enabled(C::matrix_run_operation),
+              "Matrix Test Suites did not interlock Console operations and allow cancellation");
+        check(poll_until([&] {
+            const auto& log=app.field(F::matrix_suite_results).text;
+            return log.find(expected.back().label)!=std::string::npos&&log.find("Running")!=std::string::npos;
+        }),"Matrix Test Suites did not resolve the plans and start a native simulation");
+        const auto log="\n"+app.field(F::matrix_suite_results).text;
+        const auto heading=[](Suite suite) {return "\n"+std::string(matrix_ui::spread_test_suite_name(suite))+"\n";};
+        check((log.find(heading(Suite::hf))!=std::string::npos)==(expected.front().suite==Suite::hf)&&
+              (log.find(heading(Suite::hf_gpsdo))!=std::string::npos)==(expected.back().suite==Suite::hf_gpsdo),
+              "A Matrix Test Suites action included or omitted the wrong suite");
+        std::size_t search_from=0;
+        std::optional<Suite> suite;
+        for(const auto& test_case:expected) {
+            if(suite!=test_case.suite) {
+                suite=test_case.suite;
+                search_from=log.find(heading(*suite),search_from);
+                check(search_from!=std::string::npos,"Matrix Test Suites displayed suites out of order");
+            }
+            const auto label=log.find("\n"+std::string(test_case.label)+" · ",search_from);
+            check(label!=std::string::npos,"Matrix Test Suites results omitted a planned spread");
+            search_from=log.find('\n',label+1);
+            const auto tenths=std::lround(test_case.path_loss_db*10.);
+            const auto loss=std::to_string(tenths/10)+"."+std::to_string(tenths%10)+" dB loss";
+            check(log.substr(label,search_from-label).find(loss)!=std::string::npos,
+                  "Matrix Test Suites displayed a different loss from the accepted plan");
+        }
+        app.activate(cancel);
+        check(poll_until([&] { return runs_enabled(true)&&!app.control(cancel).enabled; }),
+              "Matrix Test Suites did not stop after cancellation");
+        const auto& cancelled=app.field(F::matrix_suite_results).text;
+        check(app.field(F::matrix_suite_status).text.find("Cancelled")!=std::string::npos&&
+              cancelled.find("Cancelled")!=std::string::npos&&cancelled.find("Queued")==std::string::npos&&
+              cancelled.find(expected.back().label)!=std::string::npos,
+              "Matrix Test Suites lost the results or left work queued after cancellation");
+    };
+    run_and_cancel(run_hf,hf);
+    run_and_cancel(run_gpsdo,gpsdo);
+    run_and_cancel(run_all,cases);
+    check(app.field(F::matrix_source).selected=="simulation"&&app.field(F::matrix_compute).selected=="cpu"&&
+          app.field(F::matrix_link_command).text==console_command&&app.field(F::matrix_link_spread).selected==console_spread&&
+          app.field(F::matrix_link_loss).text==console_loss&&app.field(F::matrix_message_bits).text==console_payload&&
+          app.field(F::matrix_quiet_slots).selected=="2"&&app.field(F::matrix_signals).records.empty(),
+          "Matrix Test Suite changed the Console settings, draft or received messages");
+    app.select(F::fast_mode,"fast");
+    check(!tab_is_visible()&&!app.control(run_all).visible,"Matrix Test Suites remained visible outside Matrix Modem");
+    app.close();
+}
+
 void matrix_applied_link_simulation_reports_scored_outcome() {
     using F=ui::Field;
     using C=ui::Command;
@@ -2693,6 +2863,8 @@ int main() {
         matrix_console_key_workflow();
         matrix_console_applies_only_supported_plans();
         matrix_receiver_assignments_expire_by_wall_time();
+        matrix_test_suite_checks_data_and_scored_quiet();
+        matrix_test_suite_runs_the_accepted_spread_plans();
         matrix_applied_link_simulation_reports_scored_outcome();
         simulation_through_application();
         std::cout << "Matrix GUI Application checks passed\n";
