@@ -161,6 +161,7 @@ Options parse(int argc, char** argv) {
                          "[--quiet-slots 1|2] [--quiet] [--quiet-advance SECONDS] [--quiet-window-seconds SECONDS] [--no-detector]\n"
                          "--link-auto applies the declared link's waveform and receiver search on the UTC calendar.\n"
                          "--at-reserve subtracts the requested margin from the link C/N0 for the test.\n"
+                         "For rolling long holds, vulkan selects GPU FFT and matrix-dft selects Vulkan Tensor projection.\n"
                          "--quiet-window-seconds times two consecutive receiver pushes after the first scored group.\n"
                          "With this option --quiet-advance supplies extra warm-up before timing.\n"
                          "--arrival is the first transmitted sample; with Helper enabled it is the Helper lead start.\n"
@@ -893,13 +894,22 @@ int main(int argc, char** argv) {
                           << " data_wander_hz=" << result.data_wander_hz
                           << " data_drift_hz_per_second=" << result.data_drift_hz_per_second
                           << " long_wander_peak_group_seconds=" << result.processing.long_wander_peak_group_seconds;
-            if (const auto& work = result.processing.simulation_work)
+            if (const auto& work = result.processing.simulation_work) {
                 std::cout << " simulation_phase_seconds=" << work->phase_seconds
                           << " simulation_render_seconds=" << work->render_seconds
                           << " simulation_receiver_seconds=" << work->receiver_seconds
                           << " simulation_observer_seconds=" << work->observer_seconds
+                          << " simulation_phase_overlap_seconds=" << work->phase_overlap_seconds
                           << " simulation_render_lanes=" << work->render_lanes
                           << " simulation_peak_buffer_bytes=" << work->peak_buffer_bytes;
+                print_work("simulation_render_vulkan", work->render_vulkan);
+                for (const auto& adapter : work->render_adapters) {
+                    std::cout << " simulation_adapter_uuid=";
+                    constexpr std::string_view hex = "0123456789abcdef";
+                    for (const auto byte : adapter.uuid) std::cout << hex[byte >> 4] << hex[byte & 15];
+                    print_work("simulation_adapter_render", adapter.render);
+                }
+            }
             if (result.processing.process_cpu_percent)
                 std::cout << " process_cpu_percent=" << *result.processing.process_cpu_percent;
             print_work("cpu", result.processing.cpu);
@@ -931,6 +941,7 @@ int main(int argc, char** argv) {
                       << " projection_matrix_confirmations=" << result.processing.projection_matrix_confirmations
                       << " projection_matrix_fft_fallbacks=" << result.processing.projection_matrix_fft_fallbacks
                       << " projection_bounded_quiet_tiles=" << result.processing.projection_bounded_quiet_tiles
+                      << " rolling_projection_reference_batches=" << result.processing.rolling_projection_reference_batches
                       << " projection_prefetch_hits=" << result.processing.projection_prefetch_hits
                       << " projection_prefetch_unused=" << result.processing.projection_prefetch_unused
                       << " projection_prefetch_peak_bytes=" << result.processing.projection_prefetch_peak_bytes

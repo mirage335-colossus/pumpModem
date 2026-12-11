@@ -134,6 +134,14 @@ public:
         return select(find(shape), available, under_pressure).strategy;
     }
 
+    Strategy choose_rolling_projection(const Shape& shape, bool fft, bool tensor, bool under_pressure) {
+        std::array<bool, route_count> available{};
+        available[static_cast<std::size_t>(Strategy::cpu)] = true;
+        available[static_cast<std::size_t>(Strategy::vulkan)] = fft;
+        available[static_cast<std::size_t>(Strategy::tensor)] = tensor;
+        return select(find(shape), available, under_pressure).strategy;
+    }
+
     Strategy choose_coarse_shifts(const Shape& shape, bool under_pressure) {
         std::array<bool, route_count> available{};
         available[static_cast<std::size_t>(Strategy::cpu)] = true;

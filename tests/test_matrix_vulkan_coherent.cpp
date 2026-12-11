@@ -1,12 +1,18 @@
 #include "matrix/coherent.hpp"
+#include "matrix/long_power.hpp"
+#include "matrix/projection_device.hpp"
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <charconv>
 #include <cmath>
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <numbers>
+#include <optional>
+#include <random>
 #include <stdexcept>
 #include <span>
 #include <string>
@@ -350,19 +356,201 @@ void check_cached_geometry(DeviceScorer& scorer) {
             "The energy scorer admitted an invalid input without a claim");
 }
 
+namespace {
+void check_long_projection(unsigned index, bool tensor) {
+    constexpr auto checkpoint = LongPower::checkpoint_samples;
+    constexpr auto cells = LongPower::cells_per_checkpoint;
+    constexpr auto checkpoint_count = LongPower::maximum_batch_samples / checkpoint;
+    static_assert(checkpoint_count == 16);
+    // Convert the signed modular differences using LongPower's Q12 scale.
+    constexpr float quantum = 1.f / (4096 * cells);
+    constexpr int blocker_bin = -155, weak_bin = 47;
+    constexpr unsigned weak_fft_bin = 2 * weak_bin;
+    constexpr unsigned reference_bin = weak_fft_bin + 10;
+    constexpr std::uint64_t origin = 37;
+
+    std::vector<Sample> capture(checkpoint_count * checkpoint);
+    std::mt19937 random(47117);
+    std::normal_distribution<float> gaussian;
+    const auto tone = [](int bin, std::size_t sample) {
+        const double phase = 2 * std::numbers::pi * bin * double(sample % cell_samples) / cell_samples;
+        return Sample{float(std::cos(phase)), float(std::sin(phase))};
+    };
+    // Silence, ordinary noise, high and subfloor power, then a weak tone
+    // beside a moderate on-grid blocker. Alternate the blocker phase between
+    // cells so the checkpoint cannot pass on one convenient cancellation.
+    for (std::size_t i = checkpoint; i < capture.size(); ++i) {
+        const auto block = i / checkpoint;
+        auto sample = Sample{gaussian(random), gaussian(random)};
+        if (block == 2) sample *= 1.e8f;
+        if (block == 3) sample *= 1.e-16f;
+        if (block >= 4) {
+            const float sign = i / cell_samples % 2 ? -1.f : 1.f;
+            sample += 3.f * sign * tone(blocker_bin, i) + .12f * tone(weak_bin, i);
+        }
+        capture[i] = sample;
+    }
+
+    EnergySearch workers(Compute::cpu, 1);
+    LongPower cpu(capture.size());
+    cpu.reset(origin);
+    std::size_t projected = 0;
+    auto remaining = std::span<const Sample>(capture);
+    while (!remaining.empty()) {
+        const auto part = remaining.first(std::min<std::size_t>(2491, remaining.size()));
+        projected += cpu.push(part, workers);
+        remaining = remaining.subspan(part.size());
+    }
+    require(projected == checkpoint_count * cells, "CPU reference omitted complete long-power cells");
+    std::array<float, projection_bins> cpu_blocker;
+    cpu.row(origin + 4 * checkpoint, (checkpoint_count - 4) * cells, cpu_blocker);
+    require(cpu_blocker[weak_fft_bin] - cpu_blocker[reference_bin] > .5f,
+            "CPU reference did not retain the fixture's accumulated weak tone");
+
+    std::string error;
+    const auto device = make_projection_device(error, index);
+    if (!device) throw std::runtime_error("Cannot open physical Vulkan long projection: " + error);
+    std::string route;
+    const std::string_view expected_route = tensor ? "Vulkan long Tensor Core FFT" : "Vulkan long rolling FFT";
+    const auto dispatch = [&](std::span<const Sample> input, std::span<std::uint32_t> result) {
+        bool requires_reference = true;
+        if (!device->project_long(input, result, tensor, route, error, &requires_reference))
+            throw std::runtime_error(std::string(expected_route) + " did not execute: " + error);
+        require(!requires_reference && route.find(expected_route) != std::string::npos,
+                "Long-power fixture executed a different backend");
+    };
+    std::vector<std::uint32_t> increments(checkpoint_count * projection_bins);
+    bool requires_reference = true;
+    require(!device->project_long(std::span(capture).first(checkpoint - 1),
+                                  std::span(increments).first(projection_bins), tensor, route, error,
+                                  &requires_reference) && !requires_reference && !error.empty() && route.empty(),
+            "Vulkan long projection misclassified a partial checkpoint");
+    dispatch(capture, increments);
+
+    // The guard must leave even the first good checkpoint uncommitted when
+    // the second contains a high-dynamic-range interferer. The next valid
+    // call below verifies that the previous guard does not leave stale state.
+    constexpr std::uint32_t untouched = 0xfeedfaceu;
+    std::vector<Sample> concentrated(capture.begin(), capture.begin() + 2 * checkpoint);
+    for (std::size_t i = checkpoint; i < concentrated.size(); ++i)
+        concentrated[i] += 128.f * tone(blocker_bin, i);
+    std::vector<std::uint32_t> guarded(2 * projection_bins, untouched);
+    require(!device->project_long(concentrated, guarded, tensor, route, error, &requires_reference) &&
+            requires_reference && !error.empty() && route.empty(),
+            "Vulkan long projection did not request CPU projection for a severe blocker");
+    require(std::ranges::all_of(guarded, [=](std::uint32_t value) { return value == untouched; }),
+            "Vulkan long projection changed its output while requesting a CPU reference");
+
+    std::vector<std::uint32_t> split(increments.size());
+    std::size_t first = 0;
+    for (const std::size_t count : {1, 3, 8, 4}) {
+        dispatch(std::span(capture).subspan(first * checkpoint, count * checkpoint),
+                 std::span(split).subspan(first * projection_bins, count * projection_bins));
+        first += count;
+    }
+    require(first == checkpoint_count, "Fixture did not replay every long checkpoint");
+    std::int64_t fragmented_delta = 0;
+    std::size_t fragmentation_index = 0;
+    for (std::size_t i = 0; i < split.size(); ++i) {
+        const std::int64_t signed_delta = std::bit_cast<std::int32_t>(split[i] - increments[i]);
+        if (std::abs(signed_delta) > fragmented_delta) {
+            fragmented_delta = std::abs(signed_delta);
+            fragmentation_index = i;
+        }
+    }
+    // VkFFT plans for smaller batches may choose different arithmetic.
+    // The Tensor shader performs the same workgroup FFT at either size.
+    if (fragmented_delta > (tensor ? 0 : 4)) {
+        throw std::runtime_error("Full and split Vulkan checkpoint differ at checkpoint " +
+            std::to_string(fragmentation_index / projection_bins) + " bin " +
+            std::to_string(fragmentation_index % projection_bins) + " by " + std::to_string(fragmented_delta));
+    }
+    const auto check_floor_bin = [&](unsigned checkpoint_index, unsigned bin, std::int32_t expected) {
+        const auto index = checkpoint_index * projection_bins + bin;
+        const auto full_delta = std::bit_cast<std::int32_t>(increments[index]);
+        const auto split_delta = std::bit_cast<std::int32_t>(split[index]);
+        if (full_delta != expected || split_delta != expected) {
+            throw std::runtime_error("Vulkan floor normalization differs at checkpoint " +
+                std::to_string(checkpoint_index) + " bin " + std::to_string(bin) + " CPU " +
+                std::to_string(expected) + " full " + std::to_string(full_delta) + " split " +
+                std::to_string(split_delta));
+        }
+    };
+    // The floor is a divisor, so small nonzero input can still leave a
+    // quantized checkpoint difference. At this scale, reconstructing Q12
+    // differences around one from the CPU's normalized float row is exact.
+    std::array<float, projection_bins> subfloor;
+    cpu.row(origin + 3 * checkpoint, cells, subfloor);
+    unsigned nonzero_subfloor = 0;
+    for (unsigned bin = 0; bin < projection_bins; ++bin) {
+        check_floor_bin(0, bin, 0);
+        const auto expected = static_cast<std::int32_t>(std::lround((subfloor[bin] - 1.f) / quantum));
+        nonzero_subfloor += expected != 0;
+        check_floor_bin(3, bin, expected);
+    }
+    require(nonzero_subfloor > 0, "Subfloor fixture did not retain any CPU checkpoint differences");
+
+    const auto gpu_power = [&](std::size_t start, std::size_t count, unsigned bin) {
+        std::uint32_t sum = 0;
+        for (auto block = start; block < start + count; ++block)
+            sum += increments[block * projection_bins + bin];
+        return std::clamp(1.f + float(std::bit_cast<std::int32_t>(sum)) * (quantum / count), 0.f, 8.f);
+    };
+    const auto max_error = [&](std::size_t start, std::size_t count) {
+        std::array<float, projection_bins> expected;
+        cpu.row(origin + start * checkpoint, count * cells, expected);
+        float maximum = 0.f;
+        for (unsigned bin = 0; bin < projection_bins; ++bin)
+            maximum = std::max(maximum, std::abs(expected[bin] - gpu_power(start, count, bin)));
+        return maximum;
+    };
+    float ordinary_error = 0.f, blocker_error = 0.f;
+    for (std::size_t block = 0; block < checkpoint_count; ++block) {
+        auto& maximum = block < 4 ? ordinary_error : blocker_error;
+        maximum = std::max(maximum, max_error(block, 1));
+    }
+    const float accumulated_error = max_error(4, checkpoint_count - 4);
+    const float weak_support = gpu_power(4, checkpoint_count - 4, weak_fft_bin) -
+                               gpu_power(4, checkpoint_count - 4, reference_bin);
+    std::cout << route << " checkpoints=" << checkpoint_count << " ordinary_error=" << ordinary_error
+              << " blocker_error=" << blocker_error << " accumulated_error=" << accumulated_error
+              << " fragmented_delta=" << fragmented_delta << " weak_support=" << weak_support
+              << " nonzero_subfloor_bins=" << nonzero_subfloor << " severe_blocker=cpu_reference\n";
+    require(ordinary_error <= (tensor ? 32 : 2) * quantum &&
+            blocker_error <= (tensor ? 128 : 4) * quantum &&
+            accumulated_error <= (tensor ? 64 : 4) * quantum,
+            "Vulkan long checkpoint power diverged from CPU beyond the fixture tolerance");
+    require(weak_support > .5f, "Vulkan long projection lost the fixture's accumulated weak tone");
+}
+} // namespace
+
 int main(int argc, char** argv) {
     try {
         std::string error;
-        unsigned index = 0;
-        if (argc == 3 && std::string_view(argv[1]) == "--device-index") {
-            const std::string_view argument(argv[2]);
-            const auto parsed = std::from_chars(argument.begin(), argument.end(), index);
-            require(parsed.ec == std::errc{} && parsed.ptr == argument.end(), "Invalid Vulkan device index");
-        } else {
-            require(argc == 1, "Usage: test_matrix_vulkan_coherent [--device-index N]");
+        std::optional<unsigned> index;
+        enum class Check { coherent, long_fft, long_tensor } check = Check::coherent;
+        for (int i = 1; i < argc; ++i) {
+            const std::string_view option(argv[i]);
+            if (option == "--device-index" && !index && i + 1 < argc) {
+                const std::string_view argument(argv[++i]);
+                unsigned parsed_index = 0;
+                const auto parsed = std::from_chars(argument.begin(), argument.end(), parsed_index);
+                require(parsed.ec == std::errc{} && parsed.ptr == argument.end(), "Invalid Vulkan device index");
+                index = parsed_index;
+            } else if ((option == "--long-fft" || option == "--long-tensor") && check == Check::coherent) {
+                check = option == "--long-fft" ? Check::long_fft : Check::long_tensor;
+            } else {
+                throw std::runtime_error("Usage: test_matrix_vulkan_coherent [--device-index N] [--long-fft | --long-tensor]");
+            }
+        }
+        if (!index) {
             const auto devices = matrix_vulkan_adapters(error);
             if (devices.empty()) throw std::runtime_error("No physical Matrix Vulkan adapter: " + error);
             index = devices.front().index;
+        }
+        if (check != Check::coherent) {
+            check_long_projection(*index, check == Check::long_tensor);
+            return 0;
         }
         const auto scorer = make_device_scorer(error, index);
         if (!scorer) throw std::runtime_error("Cannot open selected Vulkan adapter: " + error);

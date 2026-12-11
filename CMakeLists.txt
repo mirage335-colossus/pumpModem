@@ -250,7 +250,7 @@ add_library(datapump_matrix STATIC EXCLUDE_FROM_ALL
   src/matrix/modem.cpp src/matrix/receiver.cpp src/matrix/link_plan.cpp src/matrix/coherent.cpp src/matrix/statistical.cpp src/matrix/helper.cpp
   src/matrix/energy_search.cpp src/matrix/assignment.cpp src/matrix/scoring_vulkan.cpp src/matrix/projection_vulkan.cpp
   src/matrix/coherent_tensor.cpp src/matrix/preview.cpp
-  src/matrix/simulation.cpp src/matrix/audio.cpp src/matrix/message.cpp)
+  src/matrix/simulation.cpp src/matrix/simulation_vulkan.cpp src/matrix/audio.cpp src/matrix/message.cpp)
 target_include_directories(datapump_matrix PUBLIC include PRIVATE src)
 target_link_libraries(datapump_matrix PUBLIC datapump PRIVATE datapump_fft datapump_helper)
 if(DATAPUMP_TRIAD_VULKAN_ENABLED)
@@ -322,6 +322,9 @@ if(NOT DATAPUMP_BUILD_WASM)
       add_executable(test_matrix_vulkan_coherent EXCLUDE_FROM_ALL tests/test_matrix_vulkan_coherent.cpp)
       target_link_libraries(test_matrix_vulkan_coherent PRIVATE datapump_matrix)
       target_include_directories(test_matrix_vulkan_coherent PRIVATE src)
+      add_executable(test_matrix_simulation_vulkan EXCLUDE_FROM_ALL tests/test_matrix_simulation_vulkan.cpp)
+      target_link_libraries(test_matrix_simulation_vulkan PRIVATE datapump_matrix)
+      target_include_directories(test_matrix_simulation_vulkan PRIVATE src)
     endif()
     add_executable(test_matrix_simulation tests/test_matrix_simulation.cpp)
     target_link_libraries(test_matrix_simulation PRIVATE datapump_matrix)

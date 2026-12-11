@@ -5,13 +5,7 @@
 #include "score_words_shader.hpp"
 #include "score_coherent_shader.hpp"
 
-#include <glslang_c_interface.h>
-#include <glslang/build_info.h>
-#if __has_include(<glslang/Public/resource_limits_c.h>)
-#include <glslang/Public/resource_limits_c.h>
-#else
-extern "C" const glslang_resource_t* glslang_default_resource();
-#endif
+#include "vulkan_shader.hpp"
 
 #include <algorithm>
 #include <array>
@@ -106,57 +100,18 @@ static_assert(sizeof(CoherentDescriptor) == 16 && sizeof(CoherentResult) == size
 static_assert(sizeof(CoherentPushConstants) == 20);
 static_assert(sizeof(PushConstants) == 4);
 
-vk::Spirv compile_shader(std::string_view source_view, bool hopping = false) {
-    static const bool initialized = glslang_initialize_process() != 0;
-    if (!initialized) throw triad::VulkanBackendUnavailable("Matrix Vulkan shader compiler initialization failed");
-    const auto messages = static_cast<glslang_messages_t>(GLSLANG_MSG_SPV_RULES_BIT | GLSLANG_MSG_VULKAN_RULES_BIT);
-    glslang_input_t input{};
-    input.language = GLSLANG_SOURCE_GLSL;
-    input.stage = GLSLANG_STAGE_COMPUTE;
-    input.client = GLSLANG_CLIENT_VULKAN;
-    input.client_version = GLSLANG_TARGET_VULKAN_1_2;
-    input.target_language = GLSLANG_TARGET_SPV;
-    input.target_language_version = GLSLANG_TARGET_SPV_1_5;
-    const std::string source = hopping ? "#version 450\n#define MATRIX_HOPPING 1\n" +
-        std::string(source_view.substr(source_view.find('\n') + 1)) : std::string(source_view);
-    input.code = source.c_str();
-    input.default_version = 450;
-    input.default_profile = GLSLANG_NO_PROFILE;
-    input.messages = messages;
-    input.resource = glslang_default_resource();
-    std::unique_ptr<glslang_shader_t, decltype(&glslang_shader_delete)> shader(
-        glslang_shader_create(&input), glslang_shader_delete);
-    if (!shader) throw triad::VulkanBackendUnavailable("Matrix Vulkan shader object creation failed");
-    if (!glslang_shader_preprocess(shader.get(), &input) || !glslang_shader_parse(shader.get(), &input))
-        throw triad::VulkanBackendUnavailable(std::string("Matrix Vulkan shader compile failed: ") +
-                                              glslang_shader_get_info_log(shader.get()));
-    std::unique_ptr<glslang_program_t, decltype(&glslang_program_delete)> program(
-        glslang_program_create(), glslang_program_delete);
-    if (!program) throw triad::VulkanBackendUnavailable("Matrix Vulkan shader program creation failed");
-    glslang_program_add_shader(program.get(), shader.get());
-    if (!glslang_program_link(program.get(), messages))
-        throw triad::VulkanBackendUnavailable(std::string("Matrix Vulkan shader link failed: ") +
-                                              glslang_program_get_info_log(program.get()));
-    glslang_program_SPIRV_generate(program.get(), GLSLANG_STAGE_COMPUTE);
-    const auto count = glslang_program_SPIRV_get_size(program.get());
-    if (!count || count > 1024 * 1024)
-        throw triad::VulkanBackendUnavailable("Matrix Vulkan SPIR-V exceeds its bound");
-    vk::Spirv binary(count);
-    glslang_program_SPIRV_get(program.get(), binary.data());
-    return binary;
-}
-
 const vk::Spirv& energy_shader_binary() {
-    static const auto binary = compile_shader(score_words_shader);
+    static const auto binary = compile_vulkan_shader(score_words_shader);
     return binary;
 }
 
 const vk::Spirv& coherent_shader_binary(bool hopping) {
     if (hopping) {
-        static const auto binary = compile_shader(score_coherent_shader, true);
+        static const auto binary = compile_vulkan_shader("#version 450\n#define MATRIX_HOPPING 1\n" +
+            std::string(score_coherent_shader.substr(score_coherent_shader.find('\n') + 1)));
         return binary;
     }
-    static const auto binary = compile_shader(score_coherent_shader);
+    static const auto binary = compile_vulkan_shader(score_coherent_shader);
     return binary;
 }
 

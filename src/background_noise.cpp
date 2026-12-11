@@ -20,6 +20,10 @@ namespace {
 constexpr std::size_t kKeyBytes = 32;
 constexpr std::size_t kIvBytes = 16;
 constexpr std::size_t kBufferBytes = 4096;
+constexpr std::size_t kAesBlockBytes = 16;
+constexpr std::size_t kGaussianEntropyBytes = 2 * sizeof(std::uint64_t);
+constexpr std::size_t kMaxUpdateBytes =
+    static_cast<std::size_t>(std::numeric_limits<int>::max()) / kAesBlockBytes * kAesBlockBytes;
 using CipherContext = std::unique_ptr<EVP_CIPHER_CTX, decltype(&EVP_CIPHER_CTX_free)>;
 
 void check(bool ok, const char* message) {
@@ -138,20 +142,45 @@ struct Generator::Impl {
         OPENSSL_cleanse(buffer.data(), buffer.size());
     }
 
-    void refill() {
-        if (!context) return;
-        if (blocks > std::numeric_limits<std::uint64_t>::max() - kBufferBytes / 16)
+    void encrypt_zero_blocks(std::span<std::uint8_t> output) {
+        if (!context) throw std::runtime_error("OpenSSL AES-256-CTR generator is unavailable");
+        const auto count = output.size() / kAesBlockBytes;
+        if (blocks > std::numeric_limits<std::uint64_t>::max() - count)
             throw std::runtime_error("AES-CTR per-transmission counter exhausted");
-        std::array<std::uint8_t, kBufferBytes> zeros{};
+        const auto length = static_cast<int>(output.size());
+        std::ranges::fill(output, 0);
         int produced = 0;
-        if (EVP_EncryptUpdate(context.get(), buffer.data(), &produced, zeros.data(),
-                              static_cast<int>(zeros.size())) != 1 ||
-            produced != static_cast<int>(buffer.size())) {
-            OPENSSL_cleanse(buffer.data(), buffer.size());
+        if (EVP_EncryptUpdate(context.get(), output.data(), &produced, output.data(), length) != 1 ||
+            produced != length) {
+            OPENSSL_cleanse(output.data(), output.size());
+            context.reset();
             throw std::runtime_error("OpenSSL AES-256-CTR generation failed");
         }
-        blocks += kBufferBytes / 16;
+        blocks += count;
+    }
+
+    void refill() {
+        encrypt_zero_blocks(buffer);
         cursor = 0;
+    }
+
+    void fill_entropy(std::span<std::uint8_t> output) {
+        // Drain the bytes already generated before bypassing the scalar cache.
+        const auto cached = std::min(output.size(), buffer.size() - cursor);
+        std::copy_n(buffer.data() + cursor, cached, output.data());
+        cursor += cached;
+        output = output.subspan(cached);
+        while (output.size() >= kAesBlockBytes) {
+            const auto whole = output.size() / kAesBlockBytes * kAesBlockBytes;
+            const auto count = std::min(whole, kMaxUpdateBytes);
+            encrypt_zero_blocks(output.first(count));
+            output = output.subspan(count);
+        }
+        if (!output.empty()) {
+            refill();
+            std::copy_n(buffer.data(), output.size(), output.data());
+            cursor = output.size();
+        }
     }
 
     std::uint8_t byte() {
@@ -223,6 +252,16 @@ std::complex<double> Generator::gaussian_complex() {
     const double radius = std::sqrt(-impl_->level.variance * std::log1p(-impl_->uniform01()));
     const double angle = 2 * std::numbers::pi * impl_->uniform01();
     return std::polar(radius, angle);
+}
+void Generator::fill_gaussian_entropy(std::span<std::uint8_t> bytes) {
+    if (bytes.size() % kGaussianEntropyBytes)
+        throw std::invalid_argument("Gaussian entropy must contain whole 16-byte samples");
+    if (bytes.empty()) return;
+    if (!impl_ || !impl_->level.enabled || impl_->level.variance == 0) {
+        std::ranges::fill(bytes, 0);
+        return;
+    }
+    impl_->fill_entropy(bytes);
 }
 std::int32_t Generator::s16_noise() {
     if (!impl_ || !impl_->level.enabled || impl_->level.variance == 0) return 0;

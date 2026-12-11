@@ -224,8 +224,10 @@ inline void add_stage_work(BulkReceipt& to, const BulkReceipt& from) {
 struct Shared {
     VulkanReceiverOptions options;
     const bool automatic_workspace;
+    const bool request_tensor_matrix;
     bool automatic_half_device = false, automatic_direct_device = false;
     bool host_scoring = false;
+    bool tensor_matrix = false;
     // Set once by the backend before any session: the OpenCL NVFP4 route
     // matched this GPU by UUID, which requires NVIDIA SM 12.0.
     bool opencl_sm120 = false;
@@ -255,8 +257,9 @@ struct Shared {
     CacheBounds cache = coarse_cache_bounds;
     BulkReceipt total;
 
-    explicit Shared(const VulkanReceiverOptions& requested, bool automatic_device = false)
-        : options(requested), automatic_workspace(automatic_device) {
+    explicit Shared(const VulkanReceiverOptions& requested, bool automatic_device = false,
+                    bool request_tensor = false)
+        : options(requested), automatic_workspace(automatic_device), request_tensor_matrix(request_tensor) {
         require(options.workspace_bytes >= mib || (automatic_workspace && !options.workspace_bytes),
                 "Robust Vulkan requires an explicit workspace of at least 1 MiB");
         require(options.coarse_precision == VulkanCoarsePrecision::automatic ||

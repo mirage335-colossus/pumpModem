@@ -88,6 +88,46 @@ Spirv compile_spirv(const ShaderKey& key) {
     return spirv;
 }
 
+#if defined(VK_KHR_cooperative_matrix)
+namespace {
+
+bool supports_tensor_matrix(VkInstance instance, VkPhysicalDevice physical) {
+    std::uint32_t extension_count = 0;
+    if (vkEnumerateDeviceExtensionProperties(physical, nullptr, &extension_count, nullptr) != VK_SUCCESS)
+        return false;
+    std::vector<VkExtensionProperties> extensions(extension_count);
+    if (vkEnumerateDeviceExtensionProperties(physical, nullptr, &extension_count, extensions.data()) != VK_SUCCESS ||
+        std::ranges::none_of(extensions, [](const auto& extension) {
+            return std::string_view(extension.extensionName) == VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME;
+        }))
+        return false;
+    VkPhysicalDeviceCooperativeMatrixFeaturesKHR matrix{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR};
+    VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+    features.pNext = &matrix;
+    vkGetPhysicalDeviceFeatures2(physical, &features);
+    if (!matrix.cooperativeMatrix) return false;
+    VkPhysicalDeviceCooperativeMatrixPropertiesKHR matrix_props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_PROPERTIES_KHR};
+    VkPhysicalDeviceProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+    props.pNext = &matrix_props;
+    vkGetPhysicalDeviceProperties2(physical, &props);
+    if (!(matrix_props.cooperativeMatrixSupportedStages & VK_SHADER_STAGE_COMPUTE_BIT)) return false;
+    const auto query = reinterpret_cast<PFN_vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR>(
+        vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR"));
+    std::uint32_t count = 0;
+    if (!query || query(physical, &count, nullptr) != VK_SUCCESS || !count) return false;
+    std::vector<VkCooperativeMatrixPropertiesKHR> shapes(count, {VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_KHR});
+    if (query(physical, &count, shapes.data()) != VK_SUCCESS) return false;
+    return std::ranges::any_of(std::span(shapes).first(count), [](const auto& shape) {
+        return shape.scope == VK_SCOPE_SUBGROUP_KHR && shape.MSize == 16 && shape.NSize == 16 &&
+            shape.KSize == 16 && shape.AType == VK_COMPONENT_TYPE_FLOAT16_KHR &&
+            shape.BType == VK_COMPONENT_TYPE_FLOAT16_KHR && shape.CType == VK_COMPONENT_TYPE_FLOAT32_KHR &&
+            shape.ResultType == VK_COMPONENT_TYPE_FLOAT32_KHR && !shape.saturatingAccumulation;
+    });
+}
+
+} // namespace
+#endif
+
 void Shared::initialize(bool automatic_device) {
     loader::initialize();
     static const bool compiler_ready = glslang_initialize_process() != 0;
@@ -153,6 +193,7 @@ void Shared::initialize(bool automatic_device) {
 
 void Shared::initialize_device(VkPhysicalDevice selected) {
     physical = selected;
+    tensor_matrix = false;
     VkPhysicalDeviceSubgroupProperties subgroup{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
     VkPhysicalDeviceDriverProperties driver{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
     VkPhysicalDeviceMaintenance3Properties allocation{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_3_PROPERTIES};
@@ -246,8 +287,40 @@ void Shared::initialize_device(VkPhysicalDevice selected) {
         enable_eleven.storageBuffer16BitAccess = VK_TRUE;
         info.pNext = &enable_eleven;
     }
+#if defined(VK_KHR_cooperative_matrix)
+    const auto base_info = info;
+    const auto base_float16 = enable_twelve.shaderFloat16;
+    const auto base_twelve = enable_eleven.pNext;
+    VkPhysicalDeviceCooperativeMatrixFeaturesKHR enable_matrix{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR};
+    const char* matrix_extension = VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME;
+    tensor_matrix = request_tensor_matrix && subgroup_compute && subgroup.subgroupSize == 32 &&
+        properties.limits.maxComputeSharedMemorySize >= 26 * 1024 && twelve.shaderFloat16 &&
+        twelve.vulkanMemoryModel && supports_tensor_matrix(instance, physical);
+    if (tensor_matrix) {
+        enable_matrix.cooperativeMatrix = VK_TRUE;
+        enable_twelve.shaderFloat16 = VK_TRUE;
+        enable_twelve.vulkanMemoryModel = VK_TRUE;
+        enable_twelve.pNext = &enable_matrix;
+        enable_eleven.pNext = &enable_twelve;
+        info.pNext = &enable_eleven;
+        info.enabledExtensionCount = 1;
+        info.ppEnabledExtensionNames = &matrix_extension;
+    }
+#endif
     VkDevice created = VK_NULL_HANDLE;
-    const auto status = vkCreateDevice(physical, &info, nullptr, &created);
+    auto status = vkCreateDevice(physical, &info, nullptr, &created);
+#if defined(VK_KHR_cooperative_matrix)
+    if (status != VK_SUCCESS && tensor_matrix) {
+        // An optional matrix route should not cost this adapter its FFT route.
+        tensor_matrix = false;
+        enable_eleven.pNext = base_twelve;
+        enable_twelve.pNext = nullptr;
+        enable_twelve.shaderFloat16 = base_float16;
+        enable_twelve.vulkanMemoryModel = VK_FALSE;
+        status = vkCreateDevice(physical, &base_info, nullptr, &created);
+    }
+#endif
     if (status != VK_SUCCESS)
         throw VulkanBackendUnavailable("Vulkan device initialization failed (" + std::to_string(status) + ")");
     device = created;

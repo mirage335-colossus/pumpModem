@@ -9,6 +9,8 @@
 #include <cstdint>
 #include <limits>
 #include <numbers>
+#include <span>
+#include <vector>
 
 namespace datapump::channel_model::detail {
 
@@ -22,6 +24,13 @@ inline double random_process_uniform(std::uint64_t seed, std::int64_t index) {
     const auto bits = random_process_mix(seed ^ random_process_mix(static_cast<std::uint64_t>(index)));
     return (static_cast<double>(bits >> 11) + .5) / 9007199254740992.;
 }
+
+struct FixedGaussianKnotWindow {
+    double origin, rate;
+    std::int64_t first;
+    std::array<double, 4> covariance;
+    std::span<const double> knots;
+};
 
 // fixed-grid-gaussian-v1: a random field in physical seconds, never in receiver
 // sample indices. B=2 sigma of the target Gaussian Doppler PSD. A stationary
@@ -61,6 +70,12 @@ class FixedGaussianProcess {
         }
         return cached.value;
     }
+    long double coordinate(long double seconds) const {
+        const auto position = seconds * clock_ + origin_;
+        if (!(std::isfinite(position) && position > INT64_MIN + 64.L && position < INT64_MAX - 64.L))
+            throw Error("fixed-time Gaussian process coordinate overflow");
+        return position;
+    }
 public:
     FixedGaussianProcess(double width_hz, std::uint64_t seed)
         : seed_(seed), clock_(16.L * width_hz),
@@ -79,11 +94,9 @@ public:
                 covariance_[lag] += kernel_[k] * kernel_[k + lag];
     }
     double value(long double seconds) {
-        const auto coordinate = seconds * clock_ + origin_;
-        if (!(std::isfinite(coordinate) && coordinate > INT64_MIN + 64.L && coordinate < INT64_MAX - 64.L))
-            throw Error("fixed-time Gaussian process coordinate overflow");
-        const auto [floor, index] = floor_whole(coordinate);
-        const double u = static_cast<double>(coordinate - floor);
+        const auto position = coordinate(seconds);
+        const auto [floor, index] = floor_whole(position);
+        const double u = static_cast<double>(position - floor);
         // Catmull-Rom cardinal cubic, continuous first derivative at knots.
         const std::array<double, 4> w{-.5*u + u*u - .5*u*u*u,
             1 - 2.5*u*u + 1.5*u*u*u, .5*u + 2*u*u - 1.5*u*u*u,
@@ -94,6 +107,19 @@ public:
             for (int j = 0; j < 4; ++j) variance += w[i] * w[j] * covariance_[std::abs(i-j)];
         }
         return result / std::sqrt(variance);
+    }
+    FixedGaussianKnotWindow knot_window(long double first_seconds, long double last_seconds,
+                                        std::size_t maximum_knots, std::vector<double>& storage) {
+        if (!(first_seconds <= last_seconds)) throw Error("fixed-time Gaussian window is reversed");
+        // Cubic support is [-1, 2] relative to the floor. Include one more
+        // knot at either end for an accelerator evaluating the index in FP64.
+        const auto first = floor_whole(coordinate(first_seconds)).index - 2;
+        const auto last = floor_whole(coordinate(last_seconds)).index + 3;
+        const auto difference = static_cast<std::uint64_t>(last) - static_cast<std::uint64_t>(first);
+        if (difference >= maximum_knots) throw Error("fixed-time Gaussian window exceeds its knot budget");
+        storage.resize(static_cast<std::size_t>(difference) + 1);
+        for (std::size_t i = 0; i < storage.size(); ++i) storage[i] = knot(first + static_cast<std::int64_t>(i));
+        return {double(origin_), double(clock_), first, covariance_, storage};
     }
     double bounded_value(long double seconds) {
         // Phi(g)*2-1: exactly uniform[-1,1] marginal for this unit Gaussian.
@@ -115,6 +141,11 @@ public:
     std::complex<double> value(long double seconds) {
         constexpr double scale = .7071067811865475244;
         return scale * std::complex<double>{real_.value(seconds), imag_.value(seconds)};
+    }
+    std::array<FixedGaussianKnotWindow, 2> knot_windows(long double first_seconds, long double last_seconds,
+            std::size_t maximum_knots, std::span<std::vector<double>, 2> storage) {
+        return {real_.knot_window(first_seconds, last_seconds, maximum_knots, storage[0]),
+                imag_.knot_window(first_seconds, last_seconds, maximum_knots, storage[1])};
     }
 };
 

@@ -23,6 +23,15 @@ public:
     ProjectionDevice& operator=(const ProjectionDevice&) = delete;
 
     bool project(std::span<Sample> apertures, std::string& route_device, std::string& error);
+    // One to sixteen complete 16-cell checkpoints. Each cell has 512 raw
+    // samples. Return exactly 1024 modular power deltas per checkpoint.
+    // The raw input and output remain unchanged if the assignment fails.
+    // requires_reference distinguishes data-dependent conditioning from a
+    // failed or unavailable adapter. The next assignment remains eligible.
+    bool project_long(std::span<const Sample> input, std::span<std::uint32_t> increments,
+                      bool tensor, std::string& route_device, std::string& error,
+                      bool* requires_reference = nullptr);
+    bool supports_long_tensor() const noexcept;
     std::optional<std::array<std::uint8_t, 16>> device_uuid() const;
 
 private:
@@ -55,10 +64,18 @@ public:
     ProjectionPool& operator=(const ProjectionPool&) = delete;
 
     bool ready() const noexcept;
+    bool has_rolling_tensor_adapter() const noexcept;
+    void retire_rolling_tensor(const std::array<std::uint8_t, 16>& uuid);
     // On failure, discard all apertures. A device can fail after replacing
     // some rows, so retries need the caller's original samples.
     bool project(std::span<Sample> apertures, std::string& route_device, std::string& error,
                  std::vector<ProjectionAssignment>& assignments, unsigned coordinators);
+    // Shard samples and results only on complete checkpoints. False means
+    // every candidate increment must be discarded before retrying on CPU.
+    bool project_long(std::span<const Sample> input, std::span<std::uint32_t> increments,
+                      bool tensor, std::string& route_device, std::string& error,
+                      std::vector<ProjectionAssignment>& assignments, unsigned coordinators,
+                      bool* requires_reference = nullptr);
 
 private:
     struct Impl;

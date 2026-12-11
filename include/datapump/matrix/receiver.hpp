@@ -220,11 +220,22 @@ struct AdapterWork {
     Work energy, coherent, projection, tensor;
 };
 
+struct SimulationAdapterWork {
+    std::array<std::uint8_t, 16> uuid{};
+    std::string name;
+    Work render;
+};
+
 struct SimulationWork {
     // Disjoint wall intervals for simulation work. Receiver timing includes its DSP stages below.
     double phase_seconds = 0, render_seconds = 0, receiver_seconds = 0, observer_seconds = 0;
+    // Overlap already included in render_seconds, not added to the wall total.
+    double phase_overlap_seconds = 0;
     unsigned render_lanes = 1;
     std::size_t peak_buffer_bytes = 0;
+    Work render_vulkan;
+    std::vector<SimulationAdapterWork> render_adapters;
+    std::string render_status;
 };
 
 struct Processing {
@@ -235,6 +246,7 @@ struct Processing {
     std::uint64_t projection_matrix_confirmations = 0;
     std::uint64_t projection_matrix_fft_fallbacks = 0;
     std::uint64_t projection_bounded_quiet_tiles = 0;
+    std::uint64_t rolling_projection_reference_batches = 0;
     Work projection_prefetch, projection_prefetch_gpu;
     Work projection_clock;
     Work scoring_overlap; // Coarse scoring rounds shared by host lanes and devices.
@@ -291,6 +303,9 @@ struct Processing {
         return gpu.assignments + projection_vulkan.assignments + coherent_vulkan.assignments +
                coherent_tensor.assignments + projection_cuda_fft.assignments + projection_matrix_dft.assignments +
                projection_bounded_matrix.assignments + projection_prefetch_gpu.assignments;
+    }
+    std::uint64_t total_gpu_assignments() const {
+        return gpu_assignments() + (simulation_work ? simulation_work->render_vulkan.assignments : 0);
     }
 };
 

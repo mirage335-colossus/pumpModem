@@ -8,6 +8,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -26,6 +27,7 @@ public:
     static constexpr unsigned checkpoint_samples = cells_per_checkpoint * cell_samples;
     static constexpr unsigned maximum_hold_cells = long_tone_holds.back();
     static constexpr std::size_t maximum_batch_samples = 16 * checkpoint_samples;
+    using BatchProjector = std::function<bool(std::span<const Sample>, std::span<std::uint32_t>)>;
 
     explicit LongPower(std::size_t history_samples)
         : rows_(checked_rows(history_samples)),
@@ -44,14 +46,15 @@ public:
 
     // Input is contiguous, validated IQ. A physical gap resets the caller's
     // search and this lattice together before samples resume.
-    std::size_t push(std::span<const Sample> input, EnergySearch& workers, std::stop_token stop = {}) {
+    std::size_t push(std::span<const Sample> input, EnergySearch& workers, std::stop_token stop = {},
+                     const BatchProjector& device = {}) {
         std::size_t work = 0;
         while (!input.empty()) {
             if (stop.stop_requested()) throw Error("Matrix long power projection interrupted");
             if (!filled_ && !pending_cells_ && input.size() >= minimum_parallel_samples &&
-                workers.available_coordinators() > 1) {
+                (device || workers.available_coordinators() > 1)) {
                 const auto count = std::min(input.size(), maximum_batch_samples) / checkpoint_samples;
-                project_checkpoints(input, count, workers, stop);
+                project_checkpoints(input.first(count * checkpoint_samples), count, workers, stop, device);
                 input = input.subspan(count * checkpoint_samples);
                 work += count * cells_per_checkpoint;
                 continue;
@@ -99,6 +102,14 @@ public:
             const auto excess = std::bit_cast<std::int32_t>(difference);
             result[i] = float(std::clamp(1. + excess * scale, 0., power_cap));
         }
+    }
+
+    void reference_checkpoint(std::span<const Sample, checkpoint_samples> input,
+                              std::span<std::uint32_t, projection_bins> deltas, std::stop_token stop) const {
+        PowerSum sum{};
+        for (std::size_t offset = 0; offset < input.size(); offset += cell_samples)
+            project_cell(std::span<const Sample, cell_samples>(input.data() + offset, cell_samples), sum, stop);
+        std::ranges::transform(sum, deltas.begin(), quantize);
     }
 
 private:
@@ -161,21 +172,21 @@ private:
     }
 
     void project_checkpoints(std::span<const Sample> input, std::size_t count, EnergySearch& workers,
-                             std::stop_token stop) {
-        std::array<Prefix, maximum_batch_samples / checkpoint_samples> increments;
-        workers.parallel(count, stop, [&](std::size_t index) {
-            PowerSum sum{};
-            auto samples = input.subspan(index * checkpoint_samples, checkpoint_samples);
-            while (!samples.empty()) {
-                project_cell(samples.first<cell_samples>(), sum, stop);
-                samples = samples.subspan(cell_samples);
-            }
-            std::ranges::transform(sum, increments[index].begin(), quantize);
-        });
-        // Floating sums and rounding are identical to the in-order path.
-        // Only the integer prefix addition depends on the prior checkpoint.
+                             std::stop_token stop, const BatchProjector& device) {
+        std::array<std::uint32_t, (maximum_batch_samples / checkpoint_samples) * projection_bins> increments;
+        if (!device || !device(input, std::span(increments).first(count * projection_bins))) {
+            workers.parallel(count, stop, [&](std::size_t index) {
+                reference_checkpoint(std::span<const Sample, checkpoint_samples>(
+                    input.data() + index * checkpoint_samples, checkpoint_samples),
+                    std::span<std::uint32_t, projection_bins>(increments.data() + index * projection_bins, projection_bins),
+                    stop);
+            });
+        }
+        // Publish only complete increments, in chronological order. The
+        // integer prefix addition is independent of the projection route.
+        if (stop.stop_requested()) throw Error("Matrix long power projection interrupted");
         for (std::size_t index = 0; index < count; ++index)
-            append_checkpoint([&](unsigned bin) { return increments[index][bin]; });
+            append_checkpoint([&](unsigned bin) { return increments[index * projection_bins + bin]; });
     }
 
     void append_checkpoint(const auto& increment) {

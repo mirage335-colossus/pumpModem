@@ -950,8 +950,8 @@ struct Controller::Impl {
             console<<"FSK "<<waveform_description(link.profile);
         }
         if(!status.empty())console<<separator<<status;
-        if(simulation&&replay_result&&processing.gpu_assignments())
-            console<<separator<<processing.gpu_assignments()<<" GPU total";
+        if(simulation&&replay_result&&processing.total_gpu_assignments())
+            console<<separator<<processing.total_gpu_assignments()<<" GPU total";
         if(link.margin_db) {
             console<<separator;
             if(simulation)console<<"Link ";
@@ -1086,11 +1086,22 @@ struct Controller::Impl {
             <<std::fixed<<std::setprecision(3)<<processing.elapsed_seconds<<" s";
         if(processing.process_cpu_percent)
             text<<" · process CPU avg "<<std::setprecision(1)<<*processing.process_cpu_percent<<'%'<<std::setprecision(3);
-        if(const auto& work=processing.simulation_work)
+        if(const auto& work=processing.simulation_work) {
             text<<"\nSimulation wall time · phase "<<work->phase_seconds<<" s · channel and noise "
                 <<work->render_seconds<<" s · receiver "<<work->receiver_seconds<<" s · display callbacks "
                 <<work->observer_seconds<<" s · "<<work->render_lanes<<" render lanes · "
                 <<static_cast<double>(work->peak_buffer_bytes)/(1024*1024)<<" MiB buffered";
+            if(work->phase_overlap_seconds>0)
+                text<<" · "<<work->phase_overlap_seconds<<" s phase/render overlap";
+            if(work->render_vulkan.assignments)
+                text<<"\nSimulation Vulkan render · "<<work->render_vulkan.assignments<<" assignments / "
+                    <<work->render_vulkan.units<<" samples";
+            if(!work->render_status.empty())text<<" · "<<work->render_status;
+            unsigned renderer=0;
+            for(const auto& adapter:work->render_adapters)
+                text<<"\nSimulation GPU "<<++renderer<<" · "<<adapter.name<<" · "
+                    <<adapter.render.assignments<<" assignments / "<<adapter.render.units<<" samples";
+        }
         text<<"\nEnergy scoring: "<<processing.cpu.assignments<<" CPU / "
             <<processing.gpu.assignments<<" GPU assignments · CPU "<<processing.cpu.total_seconds
             <<" s · GPU "<<processing.gpu.total_seconds<<" s";
@@ -1123,6 +1134,8 @@ struct Controller::Impl {
                 <<processing.projection_matrix_dft.units<<" units"
                 <<" ("<<processing.projection_matrix_fft_fallbacks<<" FFT fallback, "
                 <<processing.projection_matrix_confirmations<<" confirmed)";
+        if(processing.rolling_projection_reference_batches)
+            text<<" · "<<processing.rolling_projection_reference_batches<<" rolling CPU reference batches";
         if(processing.projection_prefetch.assignments||processing.projection_prefetch_hits||
            processing.projection_prefetch_unused)
             text<<" · queue "<<processing.projection_prefetch_hits<<" hits / "
@@ -1551,7 +1564,7 @@ void Controller::poll() {
     }
     impl_->pending.clear();
     const auto activity_revision=impl_->assignment_activity.revision();
-    impl_->assignment_activity.update({impl_->processing.cpu_assignments(),impl_->processing.gpu_assignments()},
+    impl_->assignment_activity.update({impl_->processing.cpu_assignments(),impl_->processing.total_gpu_assignments()},
         Impl::ReplayClock::now());
     if(impl_->assignment_activity.revision()!=activity_revision)++impl_->revision;
     bool terminal_was_transmit=false;

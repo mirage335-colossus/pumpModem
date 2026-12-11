@@ -298,6 +298,11 @@ struct Receiver::Impl {
     detail::StrategyCosts projection_costs, held_projection_costs, coarse_shift_costs;
     double cpu_projection_seconds = 0.;
     detail::ProjectionPool projection_device;
+#if defined(DATAPUMP_MATRIX_VULKAN)
+    detail::StrategyCosts rolling_projection_costs;
+    double rolling_cpu_seconds = 0.;
+    unsigned rolling_retry_batches = 0;
+#endif
 #if defined(DATAPUMP_MATRIX_CUDA_PROJECTION)
     detail::CudaProjectionDevice cuda_projection;
     bool cuda_fft_usable = true, cuda_projection_warm = false, bounded_device_usable = true;
@@ -1932,6 +1937,128 @@ struct Receiver::Impl {
         return lane;
     }
 
+#if defined(DATAPUMP_MATRIX_VULKAN)
+    bool audit_rolling_tensor(std::span<const Sample> samples, std::span<const std::uint32_t> increments,
+                              std::span<const detail::ProjectionAssignment> assignments, std::stop_token stop) {
+        constexpr unsigned audit_interval = 64;
+        constexpr int checkpoint_tolerance = 4; // Signed increments at the rolling Q12 scale.
+        constexpr auto checkpoint = detail::LongPower::checkpoint_samples;
+        constexpr auto cells_per_checkpoint = detail::LongPower::cells_per_checkpoint;
+        std::size_t offset = 0;
+        for (const auto& assignment : assignments) {
+            const auto found = std::ranges::find(stats.adapters, assignment.uuid, &AdapterWork::uuid);
+            const auto previous = found == stats.adapters.end() ? 0 : found->tensor.assignments;
+            const auto count = assignment.rows / cells_per_checkpoint;
+            if (previous % audit_interval == 0) {
+                // Audit a new device before committing its first batch, then
+                // rotate the sampled checkpoint within later batches.
+                const auto index = offset + previous / audit_interval % count;
+                std::array<std::uint32_t, projection_bins> cpu{};
+                long_power->reference_checkpoint(samples.subspan(index * checkpoint, checkpoint).first<checkpoint>(),
+                                                 cpu, stop);
+                const auto gpu = increments.subspan(index * projection_bins, projection_bins);
+                if (!std::ranges::equal(cpu, gpu, [](std::uint32_t left, std::uint32_t right) {
+                        const auto delta = std::bit_cast<std::int32_t>(left - right);
+                        return delta >= -checkpoint_tolerance && delta <= checkpoint_tolerance;
+                    })) {
+                    projection_device.retire_rolling_tensor(assignment.uuid);
+                    return false;
+                }
+                ++stats.projection_matrix_confirmations;
+            }
+            offset += count;
+        }
+        return true;
+    }
+#endif
+
+    void accumulate_rolling_power(std::span<const Sample> input, std::stop_token stop) {
+        const auto started_projection = Clock::now();
+        std::size_t device_cells = 0;
+        detail::LongPower::BatchProjector projector;
+#if defined(DATAPUMP_MATRIX_VULKAN)
+        std::optional<detail::StrategyCosts::Shape> host_shape;
+        std::optional<detail::Strategy> guarded_strategy;
+        const auto requested = search.projection_compute;
+        const bool forced = requested == StageCompute::accelerator || requested == StageCompute::matrix_dft;
+        if (search.compute != Compute::cpu && requested != StageCompute::cpu) {
+            projector = [&](std::span<const Sample> samples, std::span<std::uint32_t> increments) {
+                using detail::Strategy;
+                const detail::StrategyCosts::Shape shape{1, 0, samples.size() / cell_samples, 0};
+                constexpr auto cold_cpu_seconds = .035;
+                const bool available = !rolling_retry_batches &&
+                    (projection_device.ready() || rolling_cpu_seconds >= cold_cpu_seconds);
+                if (rolling_retry_batches) --rolling_retry_batches;
+                const auto strategy = requested == StageCompute::matrix_dft ? Strategy::tensor :
+                    forced ? Strategy::vulkan : rolling_projection_costs.choose_rolling_projection(shape,
+                        available, available && projection_device.has_rolling_tensor_adapter(), routing_pressure());
+                if (strategy == Strategy::cpu) {
+                    host_shape = shape;
+                    return false;
+                }
+                const auto started_device = Clock::now();
+                const bool tensor = strategy == Strategy::tensor;
+                std::vector<detail::ProjectionAssignment> assignments;
+                std::string device, failure;
+                bool requires_reference = false;
+                if (!projection_device.project_long(samples, increments, tensor, device, failure,
+                                                   assignments, energy_search.available_coordinators(),
+                                                   &requires_reference)) {
+                    if (!requires_reference && forced) throw Error("Matrix Vulkan rolling projection: " + failure);
+                    if (requires_reference) {
+                        ++stats.rolling_projection_reference_batches;
+                        guarded_strategy = strategy;
+                        stats.projection_status = "CPU reference for high-dynamic-range rolling input";
+                    } else {
+                        // The pool retires a failing shard independently. A
+                        // later batch can still use another physical adapter.
+                        if (!tensor) rolling_retry_batches = projection_device.ready() ? 16 : 256;
+                        stats.projection_status = "Vulkan rolling projection unavailable; CPU fallback: " + failure;
+                    }
+                    host_shape = shape;
+                    return false;
+                }
+                if (stop.stop_requested()) throw Error("Matrix long power projection interrupted");
+                if (tensor && !forced && !audit_rolling_tensor(samples, increments, assignments, stop)) {
+                    ++stats.rolling_projection_reference_batches;
+                    guarded_strategy = strategy;
+                    host_shape = shape;
+                    stats.projection_status = "Vulkan Tensor rolling checkpoint disagreed with CPU reference";
+                    return false;
+                }
+                auto& work = tensor ? stats.projection_matrix_dft : stats.projection_vulkan;
+                for (const auto& assignment : assignments) {
+                    add_work(work, assignment.rows, assignment.seconds);
+                    record_adapter(assignment.uuid, assignment.name,
+                        tensor ? &AdapterWork::tensor : &AdapterWork::projection, assignment.rows, assignment.seconds);
+                    device_cells += assignment.rows;
+                }
+                rolling_projection_costs.record(shape, strategy, seconds(started_device));
+                stats.projection_input_bytes += samples.size_bytes();
+                stats.projection_output_bytes += increments.size_bytes();
+                stats.projection_device = std::move(device);
+                stats.projection_route = tensor ? "Vulkan Tensor Core rolling power" : "CPU + Vulkan FFT rolling power";
+                stats.projection_status = "Vulkan rolling projection completed";
+                return true;
+            };
+        }
+#endif
+        const auto cells = long_power->push(input, energy_search, stop, projector);
+        if (!cells) return;
+        record(stats.projection, started_projection, cells);
+        if (cells > device_cells) ++stats.host_projection_assignments;
+#if defined(DATAPUMP_MATRIX_VULKAN)
+        if (host_shape && guarded_strategy) {
+            // Measure the route that withdrew the batch with its CPU replay.
+            rolling_projection_costs.record(*host_shape, *guarded_strategy, stats.projection.last_seconds);
+        } else if (host_shape) {
+            const auto elapsed = stats.projection.last_seconds;
+            rolling_cpu_seconds += elapsed;
+            rolling_projection_costs.record(*host_shape, detail::Strategy::cpu, elapsed);
+        }
+#endif
+    }
+
     void project_long(std::uint64_t start, unsigned count, std::stop_token stop) {
         const auto rows = std::size_t(count) * tones;
         tile.stride = count;
@@ -3309,9 +3436,13 @@ Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
     if (profile.long_tone_energy() &&
         (search.clock_trial_ppm || search.drift_trial_hz_per_second || search.fine_phase_search ||
          search.diffuse_covariance_hz || search.helper_assistance || search.spread_bins != 1 ||
-         search.projection_compute > StageCompute::cpu ||
+         search.projection_compute == StageCompute::cuda_fft || search.projection_compute == StageCompute::bounded_matrix_dft ||
          search.coherent_compute > StageCompute::cpu || search.tensor_compute > StageCompute::cpu))
-        throw Error("Matrix long holds require CPU power accumulation without affine, phase, covariance or Helper trials.");
+        throw Error("Matrix long holds use rolling power without affine, phase, covariance or Helper trials.");
+#if !defined(DATAPUMP_MATRIX_VULKAN)
+    if (profile.long_tone_energy() && search.projection_compute > StageCompute::cpu)
+        throw Error("Matrix Vulkan rolling projection is unavailable in this CPU-only build.");
+#endif
     if (search.configured_utc_opening &&
         (profile.address_mode != AddressMode::utc || !search.configured_start ||
          utc_address_for(utc_opening_time(*search.configured_utc_opening, profile.utc_opening_period()),
@@ -3361,14 +3492,8 @@ std::vector<Receipt> Receiver::push(std::span<const Sample> samples, std::stop_t
             impl_->received += static_cast<std::uint64_t>(last - first);
             if (valid) {
                 if (impl_->long_power) {
-                    if (!impl_->stats.acquisition_exhausted) {
-                        const auto started = Clock::now();
-                        const auto cells = impl_->long_power->push(std::span(first, last), impl_->energy_search, stop);
-                        if (cells) {
-                            record(impl_->stats.projection, started, cells);
-                            ++impl_->stats.host_projection_assignments;
-                        }
-                    }
+                    if (!impl_->stats.acquisition_exhausted)
+                        impl_->accumulate_rolling_power(std::span(first, last), stop);
                 } else {
                     impl_->input.insert(impl_->input.end(), first, last);
                 }
@@ -3406,6 +3531,9 @@ Processing Receiver::processing() const {
     auto result = impl_->stats;
     result.received = impl_->received;
     result.elapsed_seconds = seconds(impl_->started);
+    if (impl_->long_power && result.route == "CPU" &&
+        (result.projection_vulkan.assignments || result.projection_matrix_dft.assignments))
+        result.route = "CPU + GPU";
     const auto now_cpu = execution::process_cpu_seconds();
     if (now_cpu && impl_->initial_cpu && impl_->cpu_capacity && *impl_->cpu_capacity > 0 && result.elapsed_seconds > 0)
         result.process_cpu_percent = 100 * (*now_cpu - *impl_->initial_cpu) /

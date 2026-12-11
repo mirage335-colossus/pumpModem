@@ -1,0 +1,229 @@
+#include "channel_random_process.hpp"
+#include "matrix/simulation_vulkan.hpp"
+
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <cmath>
+#include <iostream>
+#include <limits>
+#include <numbers>
+#include <random>
+#include <stdexcept>
+#include <string_view>
+#include <vector>
+
+namespace {
+using namespace datapump::matrix;
+using namespace datapump::matrix::detail;
+using datapump::channel_model::detail::FixedGaussianRay;
+using Complex = std::complex<double>;
+
+constexpr double tau = 2 * std::numbers::pi;
+constexpr double ray_scale = .7071067811865475244;
+constexpr std::size_t block = simulation_vulkan_block_samples;
+constexpr double arrival = 31.1875;
+constexpr double delay = 3.46875;
+constexpr double iq_rate = 3200.;
+constexpr unsigned position_a = 7, position_b = grid_positions - 4;
+
+struct ToneFixture {
+    static constexpr std::uint64_t tone_samples = 1u << 22;
+    static constexpr std::uint64_t late_boundary = 64 * tone_samples;
+    static constexpr std::uint64_t extent = late_boundary + tone_samples;
+    std::array<Complex, cell_samples> phases;
+    std::array<std::uint32_t, extent / tone_samples> tones;
+    std::vector<std::array<Complex, interpolation_phases>> response{grid_positions};
+
+    ToneFixture() {
+        for (std::size_t i = 0; i < phases.size(); ++i)
+            phases[i] = std::polar(1., tau * static_cast<double>(i) / phases.size());
+        for (std::size_t i = 0; i < tones.size(); ++i)
+            tones[i] = (i % 2 ? position_b : position_a) | (std::uint32_t((3 * i + 1) % 4) << 9);
+        const auto& taps = interpolation_table();
+        for (auto position : {position_a, position_b}) {
+            const auto bin = first_bin + int(position);
+            for (std::size_t phase = 0; phase < taps.size(); ++phase) {
+                for (std::size_t tap = 0; tap < taps[phase].size(); ++tap) {
+                    const double angle = tau * bin * (int(tap) - interpolation_left) / cell_samples;
+                    response[position][phase] += std::polar(1., angle) * taps[phase][tap];
+                }
+            }
+        }
+    }
+
+    SimulationVulkanSource source() const { return {extent, tone_samples, tones, phases, response}; }
+
+    Complex integer_sample(std::int64_t sample) const {
+        if (sample < 0 || std::uint64_t(sample) >= extent) return {};
+        const auto tone = tones[std::uint64_t(sample) / tone_samples];
+        const auto phase = (first_bin + int(tone & 511u)) * (sample % cell_samples) +
+            (tone >> 9) * (cell_samples / 4);
+        return std::polar(1., tau * static_cast<double>(phase) / cell_samples);
+    }
+
+    // Reference every fractional sample by summing the zero-extended waveform.
+    // The device's resident short-tone response has a separate derivation above.
+    Complex sample(double coordinate) const {
+        if (coordinate < 0 || coordinate >= extent + fractional_support_samples) return {};
+        auto center = static_cast<std::int64_t>(coordinate);
+        const auto fraction = coordinate - static_cast<double>(center);
+        if (fraction == 0) return integer_sample(center);
+        auto phase = static_cast<std::size_t>(std::lround(fraction * interpolation_phases));
+        if (phase == interpolation_phases) {
+            phase = 0;
+            ++center;
+        }
+        Complex result{};
+        for (std::size_t tap = 0; tap < interpolation_taps; ++tap)
+            result += interpolation_table()[phase][tap] * integer_sample(center + int(tap) - interpolation_left);
+        return result;
+    }
+};
+
+double polynomial(const std::array<double, 4>& c, double index) {
+    return c[0] + index * (c[1] + index * (c[2] + index * c[3]));
+}
+
+constexpr double uniform53(std::uint64_t random) {
+    return static_cast<double>(random >> 11) * 0x1p-53;
+}
+
+struct EntropyFixture {
+    std::vector<std::array<std::uint64_t, 2>> words;
+    std::vector<std::uint8_t> bytes;
+
+    explicit EntropyFixture(std::size_t count) : words(count), bytes(count * 16) {
+        constexpr auto maximum = std::numeric_limits<std::uint64_t>::max();
+        std::mt19937_64 random(46937);
+        for (auto& sample : words) sample = {random(), random()};
+        words[0] = {0, maximum};
+        words[1] = {maximum, std::uint64_t{1} << 62}; // Radius near 6.06 sigma, quarter turn.
+        words[2] = {1u << 11, maximum}; // Smallest positive radius draw.
+        words[3] = {std::uint64_t{1} << 54, std::uint64_t{3} << 62};
+        for (std::size_t i = 0; i < words.size(); ++i)
+            for (unsigned word = 0; word < 2; ++word)
+                for (unsigned byte = 0; byte < 8; ++byte)
+                    bytes[16 * i + 8 * word + byte] = static_cast<std::uint8_t>(words[i][word] >> (56 - 8 * byte));
+    }
+
+    Complex noise(std::size_t i, double variance) const {
+        return std::polar(std::sqrt(-variance * std::log1p(-uniform53(words[i][0]))),
+            tau * uniform53(words[i][1]));
+    }
+};
+
+void compare_capture(unsigned device_index, const ToneFixture& tones, double noise_variance) {
+    const SimulationVulkanChannel channel{.iq_rate = iq_rate, .arrival = arrival, .delay_samples = delay,
+        .support_end = ToneFixture::extent + delay + fractional_support_samples, .noise_variance = noise_variance,
+        .model = SimulationVulkanChannel::diffuse};
+    std::string error;
+    auto device = make_simulation_vulkan_device(device_index, tones.source(), channel, error);
+    if (!device || !device->device_uuid()) throw std::runtime_error("Physical Vulkan simulation unavailable: " + error);
+    FixedGaussianRay direct(.5, 17), echo(.5, 44929);
+    double worst_error = 0;
+    const auto run = [&](std::size_t first_sample, std::size_t count, bool finished) {
+        const EntropyFixture entropy(count);
+        std::vector<SimulationVulkanBlock> blocks((count + block - 1) / block);
+        std::vector<double> phase(count);
+        for (std::size_t b = 0; b < blocks.size(); ++b) {
+            blocks[b] = {{.2361 + .078125 * b, 71.e-6, -1.4e-9, 4.3e-14},
+                         {14'401'777.125 + 72.23 * b, .0168, 1.3e-8, -1.6e-13},
+                         static_cast<std::uint32_t>(finished)};
+        }
+        for (std::size_t i = 0; i < phase.size(); ++i) phase[i] = .18 * std::sin(.1073 * i);
+
+        std::array<SimulationVulkanRay, 4> rays;
+        std::array<std::vector<double>, 4> knots;
+        if (!finished) {
+            const auto start = (double(first_sample) - arrival - 2) / iq_rate;
+            const auto end = (double(first_sample + count) - arrival + 2) / iq_rate;
+            const auto direct_knots = direct.knot_windows(start, end, simulation_vulkan_maximum_ray_knots,
+                std::span(knots).first<2>());
+            const auto echo_knots = echo.knot_windows(start, end, simulation_vulkan_maximum_ray_knots,
+                std::span(knots).last<2>());
+            for (unsigned r = 0; r < rays.size(); ++r) {
+                const auto& window = r < 2 ? direct_knots[r] : echo_knots[r - 2];
+                rays[r] = {window.origin, window.rate, window.first, window.covariance, window.knots};
+            }
+        }
+        const SimulationVulkanBatch batch{first_sample, blocks, finished ? std::span<const double>{} : phase,
+                                          rays, entropy.bytes};
+        std::vector<Sample> output(count);
+        if (!device->render(batch, output, {}, error)) throw std::runtime_error("Vulkan render failed: " + error);
+        const auto expect_no_commit = [&](const auto& rejected, std::stop_token stop, const char* message) {
+            constexpr Sample sentinel{1001, -2002};
+            std::ranges::fill(output, sentinel);
+            if (device->render(rejected, output, stop, error) || error.empty() ||
+                !std::ranges::all_of(output, [sentinel](Sample s) { return s == sentinel; }))
+                throw std::runtime_error(message);
+        };
+
+        double signal_power = 0;
+        for (std::size_t i = 0; i < output.size(); ++i) {
+            const auto& coefficients = blocks[i / block];
+            const double local = static_cast<double>(i % block);
+            const double coordinate = double(first_sample + i) + polynomial(coefficients.clock, local) - arrival;
+            Complex signal{};
+            if (!finished && coordinate >= 0 && coordinate < channel.support_end) {
+                const auto time = coordinate / iq_rate;
+                signal = ray_scale * (tones.sample(coordinate) * direct.value(time) +
+                    tones.sample(coordinate - delay) * echo.value(time)) *
+                    std::polar(1., polynomial(coefficients.carrier, local) + phase[i]);
+            }
+            signal_power += std::norm(signal);
+            const auto noise = entropy.noise(i, noise_variance);
+            const auto delta = std::abs(Complex(output[i]) - (signal + noise));
+            // Bound rounded interpolation/rays plus the float log near one,
+            // where rounding the uniform complement most affects amplitude.
+            const auto tolerance = 1.25e-5 * (1 + std::abs(signal)) +
+                8e-6 * std::sqrt(noise_variance) + 3e-6 * std::abs(noise);
+            worst_error = std::max(worst_error, delta);
+            if (!(delta <= tolerance))
+                throw std::runtime_error("Vulkan simulation exceeded IQ tolerance at capture sample " +
+                    std::to_string(first_sample + i) + " (error " + std::to_string(delta) + ")");
+        }
+        if (!finished && signal_power < 1.) throw std::runtime_error("Active fixture produced no useful signal");
+        if (first_sample == 0 && noise_variance == 0) {
+            auto missing_knots = batch;
+            missing_knots.rays[0].first += 100;
+            expect_no_commit(missing_knots, {}, "A device render with missing ray knots committed output");
+        }
+        if (finished && noise_variance > 0) {
+            if (output[0] != Sample{} || std::abs(output[1]) < 6 * std::sqrt(noise_variance) ||
+                std::abs(Complex(output[2]) - entropy.noise(2, noise_variance)) > 4.e-6 *
+                    std::abs(entropy.noise(2, noise_variance)))
+                throw std::runtime_error("Boundary AES words lost their Gaussian zero or tail behavior");
+            std::stop_source cancel;
+            cancel.request_stop();
+            expect_no_commit(batch, cancel.get_token(), "A cancelled device render committed partial output");
+        }
+    };
+
+    run(0, block + 137, false);
+    run(ToneFixture::late_boundary - 170, block + 137, false);
+    run(ToneFixture::extent - 100, block + 137, false);
+    run(ToneFixture::extent + 8192, 37, true);
+    std::cout << "Vulkan Gaussian simulation variance=" << noise_variance << " max_iq_error=" << worst_error << '\n';
+}
+} // namespace
+
+int main(int argc, char** argv) {
+    try {
+        unsigned index = 0;
+        if (argc != 1) {
+            if (argc != 3 || std::string_view(argv[1]) != "--device-index")
+                throw std::runtime_error("Usage: test_matrix_simulation_vulkan [--device-index N]");
+            const std::string_view value(argv[2]);
+            const auto [end, error] = std::from_chars(value.begin(), value.end(), index);
+            if (end != value.end() || error != std::errc{}) throw std::runtime_error("Invalid Vulkan device index");
+        }
+        const ToneFixture tones;
+        compare_capture(index, tones, 0.);
+        compare_capture(index, tones, 1.e4);
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

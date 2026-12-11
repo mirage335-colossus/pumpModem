@@ -55,6 +55,7 @@
     X(vkFreeMemory) \
     X(vkGetBufferMemoryRequirements) \
     X(vkGetDeviceQueue) \
+    X(vkGetInstanceProcAddr) \
     X(vkGetPhysicalDeviceFeatures2) \
     X(vkGetPhysicalDeviceMemoryProperties) \
     X(vkGetPhysicalDeviceMemoryProperties2) \

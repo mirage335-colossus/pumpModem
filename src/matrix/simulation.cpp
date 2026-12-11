@@ -10,6 +10,8 @@
 #include "matrix/carrier_trajectory.hpp"
 #include "matrix/fractional.hpp"
 #include "matrix/observation.hpp"
+#include "matrix/scoring.hpp"
+#include "matrix/simulation_vulkan.hpp"
 #include "matrix/tone_observation.hpp"
 
 #include <algorithm>
@@ -45,9 +47,15 @@ double elapsed(Clock::time_point started) {
 
 constexpr std::size_t input_chunk = 4096;
 static_assert(input_chunk % cell_samples == 0);
+static_assert(input_chunk == detail::simulation_vulkan_block_samples);
 constexpr double tau = 2 * std::numbers::pi;
 constexpr double fraction_per_ppm = 1e-6;
 constexpr double daily_angular_rate = tau / detail::carrier_wander_period_seconds;
+constexpr std::uint64_t direct_seed_mask = 0x4d41545249584431ULL;
+constexpr std::uint64_t delayed_seed_mask = 0x4d41545249584432ULL;
+constexpr unsigned maximum_gpu_lanes = 4;
+constexpr unsigned minimum_gpu_blocks = 16;
+constexpr unsigned batch_blocks = detail::simulation_vulkan_maximum_samples / input_chunk;
 
 // Relative frequency as a function of nominal capture time. Use a bounded
 // daily engineering stress when the declaration has no measured wander law.
@@ -257,7 +265,7 @@ public:
             const auto schedule = detail::transmission_word_schedule(profile, key, first_ordinal, word, utc_opening);
             const auto selected = payloads[word] ^ schedule.word_mask;
             for (const auto& tone : schedule.tones)
-                tones_.push_back({tone.position[selected], tone.phase_quarters});
+                tones_.push_back(tone.position[selected] | (std::uint32_t(tone.phase_quarters) << tone_phase_shift));
         }
     }
 
@@ -275,7 +283,7 @@ public:
         if (center < extent_ && local >= detail::interpolation_left &&
             tone_samples_ - local > detail::interpolation_taps - detail::interpolation_left - 1) {
             const auto tone = tone_at(center);
-            return oscillator(tone, center) * response_[tone.position][phase];
+            return oscillator(tone, center) * response_[tone & tone_position_mask][phase];
         }
         std::complex<double> value{};
         const auto& weights = detail::interpolation_table()[phase];
@@ -287,15 +295,21 @@ public:
         return value;
     }
 
-private:
-    struct PlacedTone { std::uint16_t position; std::uint8_t phase; };
-    PlacedTone tone_at(std::uint64_t sample) const { return tones_[sample / tone_samples_]; }
+    detail::SimulationVulkanSource device_source() const {
+        return {extent_, tone_samples_, tones_, phases_, response_};
+    }
 
-    std::complex<double> oscillator(PlacedTone tone, std::uint64_t sample) const {
+private:
+    static constexpr unsigned tone_phase_shift = 9;
+    static constexpr std::uint32_t tone_position_mask = (1u << tone_phase_shift) - 1u;
+    static_assert(grid_positions <= tone_position_mask + 1);
+    std::uint32_t tone_at(std::uint64_t sample) const { return tones_[sample / tone_samples_]; }
+
+    std::complex<double> oscillator(std::uint32_t tone, std::uint64_t sample) const {
         // Each hold starts on a cell boundary, so its first oscillator index
         // in the integer-grid phase table is the keyed quarter turn.
-        const auto phase_index = (unsigned(first_bin + int(tone.position)) * unsigned(sample) +
-                                 tone.phase * (cell_samples / 4u)) & (cell_samples - 1u);
+        const auto phase_index = (unsigned(first_bin + int(tone & tone_position_mask)) * unsigned(sample) +
+                                 (tone >> tone_phase_shift) * (cell_samples / 4u)) & (cell_samples - 1u);
         return phases_[phase_index];
     }
 
@@ -306,7 +320,7 @@ private:
     std::uint64_t extent_, tone_samples_;
     const std::array<std::complex<double>, cell_samples>& phases_;
     const std::vector<std::array<std::complex<double>, detail::interpolation_phases>>& response_;
-    std::vector<PlacedTone> tones_;
+    std::vector<std::uint32_t> tones_;
 };
 
 struct RenderedSource {
@@ -332,8 +346,8 @@ struct SimulationLane {
     SimulationLane(const Simulation& settings, const background_noise::Config& config, bool has_impulses)
         : noise(config) {
         if (settings.channel == Channel::diffuse && settings.spread_hz > 0) {
-            direct.emplace(settings.spread_hz, settings.seed ^ 0x4d41545249584431ULL);
-            delayed.emplace(settings.spread_hz, settings.seed ^ 0x4d41545249584432ULL);
+            direct.emplace(settings.spread_hz, settings.seed ^ direct_seed_mask);
+            delayed.emplace(settings.spread_hz, settings.seed ^ delayed_seed_mask);
         }
         if (has_impulses) impulse.emplace(config);
     }
@@ -344,6 +358,194 @@ struct SimulationBlock {
     IntegratedChunk clock, carrier;
     bool source_finished = false;
 };
+
+struct SimulationPhaseSlab {
+    explicit SimulationPhaseSlab(std::size_t phase_count) : diffusion(phase_count) {}
+
+    std::span<double> phase(std::size_t first, std::size_t size) {
+        return diffusion.empty() ? std::span<double>{} : std::span(diffusion).subspan(first, size);
+    }
+
+    std::array<SimulationBlock, batch_blocks> blocks;
+    std::vector<double> diffusion;
+};
+
+struct SimulationVulkanLane {
+    std::unique_ptr<detail::SimulationVulkanDevice> device;
+    SimulationAdapterWork work;
+    SimulationLane stochastic;
+    std::vector<std::uint8_t> entropy;
+    std::vector<detail::SimulationVulkanBlock> blocks;
+    std::array<std::vector<double>, 4> knots;
+    std::array<double, 2> seconds_per_sample{};
+
+    SimulationVulkanLane(std::unique_ptr<detail::SimulationVulkanDevice> ready,
+                         const detail::MatrixVulkanAdapter& adapter,
+                         const Simulation& settings, const background_noise::Config& config)
+        : device(std::move(ready)), work{adapter.uuid, adapter.name, {}}, stochastic(settings, config, false) {}
+
+    std::size_t staging_bytes() const {
+        auto bytes = entropy.capacity() + blocks.capacity() * sizeof(detail::SimulationVulkanBlock);
+        for (const auto& window : knots) bytes += window.capacity() * sizeof(double);
+        return bytes;
+    }
+
+    bool render(std::size_t first, std::span<const SimulationBlock> prepared, std::span<const double> diffusion,
+                const detail::SimulationVulkanChannel& channel, std::span<Sample> output,
+                std::stop_token stop, std::string& error) {
+        const auto coefficients = [](const IntegratedChunk& state) -> std::array<double, 4> {
+            return {state.initial, state.step, state.quadratic, state.cubic};
+        };
+        blocks.clear();
+        for (const auto& block : prepared)
+            blocks.push_back({coefficients(block.clock), coefficients(block.carrier), block.source_finished});
+
+        detail::SimulationVulkanBatch batch{first, blocks, diffusion, {}, {}};
+        if (stochastic.direct && !prepared.front().source_finished) {
+            const auto active = std::ranges::find(prepared, true, &SimulationBlock::source_finished) - prepared.begin();
+            const auto last = std::min(output.size(), std::size_t(active) * input_chunk) - 1;
+            const auto tx_seconds = [&](std::size_t i) {
+                const auto& block = prepared[i / input_chunk];
+                const auto tx = double(first + i) + block.clock.at(double(i % input_chunk)) - channel.arrival;
+                return std::clamp(tx, 0., channel.support_end) / channel.iq_rate;
+            };
+            // The declared sample clock is monotone. Host-built knots use
+            // the same realization as the CPU, at the transmitter's time.
+            const auto begin = tx_seconds(0);
+            const auto end = tx_seconds(last);
+            const auto direct = stochastic.direct->knot_windows(begin, end, detail::simulation_vulkan_maximum_ray_knots,
+                                                                std::span(knots).first<2>());
+            const auto delayed = stochastic.delayed->knot_windows(begin, end, detail::simulation_vulkan_maximum_ray_knots,
+                                                                  std::span(knots).last<2>());
+            const auto view = [](const auto& window) -> detail::SimulationVulkanRay {
+                return {window.origin, window.rate, window.first, window.covariance, window.knots};
+            };
+            batch.rays = {view(direct[0]), view(direct[1]), view(delayed[0]), view(delayed[1])};
+        }
+
+        if (stop.stop_requested()) return false;
+        entropy.resize(output.size() * 16);
+        stochastic.noise.fill_gaussian_entropy(entropy);
+        batch.entropy = entropy;
+        return device->render(batch, output, stop, error);
+    }
+};
+
+struct SimulationVulkanJob {
+    std::size_t lane;
+    unsigned first_block, block_end;
+    bool success = false;
+    Clock::time_point start, finish;
+    std::string error;
+};
+
+unsigned assign_vulkan_jobs(std::span<const SimulationVulkanLane> lanes, unsigned mask,
+                           unsigned blocks, std::size_t quiet,
+                           std::span<SimulationVulkanJob> jobs) {
+    unsigned used = 0;
+    for (std::size_t i = 0; i < lanes.size(); ++i)
+        if (mask & (1u << i)) jobs[used++].lane = i;
+    if (!used) return 0;
+
+    const auto measured = [&](unsigned i) { return lanes[jobs[i].lane].seconds_per_sample[quiet]; };
+    double average = 0;
+    unsigned observations = 0;
+    for (unsigned i = 0; i < used; ++i) {
+        if (const auto time = measured(i); time > 0) {
+            average += time;
+            ++observations;
+        }
+    }
+    average = observations ? average / observations : 1.;
+    std::array<double, maximum_gpu_lanes> speeds{};
+    for (unsigned i = 0; i < used; ++i) speeds[i] = average / (measured(i) > 0 ? measured(i) : average);
+    auto total_speed = std::accumulate(speeds.begin(), speeds.end(), 0.);
+    unsigned first = 0;
+    for (unsigned i = 0; i < used; ++i) {
+        const auto remaining = blocks - first;
+        const auto maximum = remaining - (used - i - 1) * minimum_gpu_blocks;
+        const auto assigned = i + 1 == used ? remaining :
+            std::clamp(unsigned(std::lround(remaining * speeds[i] / total_speed)), minimum_gpu_blocks, maximum);
+        jobs[i].first_block = first;
+        first += assigned;
+        jobs[i].block_end = first;
+        total_speed -= speeds[i];
+    }
+    return used;
+}
+
+// The physical adapter mask identifies comparable whole-slab routes. A slow
+// adapter in a shared run cannot hide a faster solo route, and retiring an
+// adapter does not discard the other devices' existing measurements.
+struct SimulationRenderCosts {
+    unsigned choose(std::span<const SimulationVulkanLane> lanes, unsigned width, std::size_t quiet, bool use_cpu) const {
+        if (!width) return 0;
+        std::array<unsigned, maximum_gpu_lanes> ranking{};
+        unsigned healthy = 0;
+        for (unsigned i = 0; i < lanes.size(); ++i)
+            if (lanes[i].device) ranking[healthy++] = i;
+        if (!healthy) return 0;
+        const auto ranked = std::span(ranking).first(healthy);
+        std::ranges::stable_sort(ranked, {}, [&](unsigned i) { return lanes[i].seconds_per_sample[quiet]; });
+
+        std::array<unsigned, 2 * maximum_gpu_lanes> routes{};
+        unsigned count = 0;
+        if (use_cpu) routes[count++] = 0;
+        // Sample every solo adapter and progressively wider groups of the
+        // measured ranking. This never needs all possible device subsets.
+        for (const auto i : ranked) routes[count++] = 1u << i;
+        auto mask = 1u << ranked.front();
+        for (const auto i : ranked.first(std::min(width, healthy)).subspan(1)) {
+            mask |= 1u << i;
+            routes[count++] = mask;
+        }
+        const auto available = std::span(routes).first(count);
+        const auto time = [&](unsigned route) { return measurements[route].seconds_per_sample; };
+        for (const auto route : available)
+            if (!time(route)) return route;
+        const auto fastest = *std::ranges::min_element(available, {}, time);
+        for (const auto route : available) {
+            if (route == fastest) continue;
+            const auto& sample = measurements[route];
+            // Share a roughly two percent recurring calibration budget
+            // across alternatives, with a minimum gap between cheap trials.
+            const auto budget = 50. * double(available.size() - 1);
+            const auto spacing = std::clamp((time(route) / time(fastest) - 1.) * budget, 64., 1.e9);
+            if (visits - sample.last_visit >= static_cast<std::uint64_t>(spacing)) return route;
+        }
+        return fastest;
+    }
+
+    void record(unsigned mask, std::size_t samples, double seconds) {
+        auto& route = measurements[mask];
+        const auto latest = seconds / samples;
+        if (route.samples == 1) route.seconds_per_sample = std::min(route.seconds_per_sample, latest);
+        else update(route.seconds_per_sample, samples, seconds);
+        if (route.samples < 2) ++route.samples;
+        route.last_visit = ++visits;
+    }
+
+    static void update(double& cost, std::size_t samples, double seconds) {
+        const auto latest = seconds / samples;
+        cost = cost == 0 ? latest : .75 * cost + .25 * latest;
+    }
+
+private:
+    struct Measurement {
+        double seconds_per_sample = 0;
+        std::uint64_t last_visit = 0;
+        unsigned samples = 0;
+    };
+    std::array<Measurement, 1u << maximum_gpu_lanes> measurements{};
+    std::uint64_t visits = 0;
+};
+
+void record_render(Work& work, std::size_t samples, double seconds) {
+    ++work.assignments;
+    work.units += samples;
+    work.last_seconds = seconds;
+    work.total_seconds += seconds;
+}
 
 struct SourceSchedule {
     std::uint64_t first_ordinal;
@@ -832,7 +1034,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     // The random-access long waveform and declared clocks support independent
     // rendering. Manual carrier and two-ray recurrences stay on their ordered
     // lane. Both paths use the same sample renderer and receiver executor.
-    constexpr unsigned batch_blocks = 256;
+    static_assert(batch_blocks * input_chunk == detail::simulation_vulkan_maximum_samples);
     const auto use_batches = profile.long_tone_energy() && declared && !two_ray;
     const auto batches = use_batches ? batch_blocks : 1u;
     const auto buffer_samples = std::min(output_count, std::size_t(batches) * input_chunk);
@@ -842,44 +1044,183 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     for (unsigned i = 0; i < max_lanes; ++i)
         lanes.emplace_back(settings, noise_config, !impulse_levels.empty());
     std::vector<Sample> input(buffer_samples);
-    std::vector<double> phase_history(nominal_diffusion > 0 ? buffer_samples : 0);
-    std::array<SimulationBlock, batch_blocks> prepared;
-    work.peak_buffer_bytes = input.size() * sizeof(Sample) + phase_history.size() * sizeof(double);
+    SimulationPhaseSlab phase_buffer(nominal_diffusion > 0 ? buffer_samples : 0);
+    std::unique_ptr<SimulationPhaseSlab> ahead_buffer;
+    auto* current_phase = &phase_buffer;
+    SimulationPhaseSlab* next_phase = nullptr;
+    bool phase_ready = false;
+    const auto base_buffer_bytes = input.capacity() * sizeof(Sample) + phase_buffer.diffusion.capacity() * sizeof(double);
+    work.peak_buffer_bytes = base_buffer_bytes;
+    const auto prepare_slab = [&](SimulationPhaseSlab& slab, std::size_t first, std::size_t count) {
+        for (std::size_t position = 0; position < count && !stop.stop_requested(); position += input_chunk) {
+            const auto size = std::min(input_chunk, count - position);
+            slab.blocks[position / input_chunk] = prepare(first + position, size, slab.phase(position, size));
+        }
+    };
+
+    std::vector<SimulationVulkanLane> vulkan_lanes;
+    const auto render_model = settings.channel == Channel::diffuse
+        ? (settings.spread_hz > 0 ? detail::SimulationVulkanChannel::diffuse : detail::SimulationVulkanChannel::diffuse_static)
+        : detail::SimulationVulkanChannel::flat;
+    const detail::SimulationVulkanChannel render_channel{double(iq_rate), arrival, delay_samples, support_end,
+        noise_variance, render_model, static_direct, static_delayed};
+    if (search.compute != Compute::cpu && use_batches && source.long_source && output_count >= 3 * buffer_samples) {
+        if (settings.channel == Channel::bounded_rays || !path_levels.empty() || !impulse_levels.empty()) {
+            work.render_status = "CPU renderer for the selected channel effects";
+        } else if (source.physical_end <= std::numeric_limits<std::uint32_t>::max() - detail::fractional_support_samples &&
+                   static_cast<long double>(output_count) <= 0x1p53L) {
+            const auto setup_started = Clock::now();
+            const auto capacity = std::min({maximum_gpu_lanes, max_lanes, search.vulkan_adapter_limit});
+            vulkan_lanes.reserve(capacity);
+            const auto device_source = source.long_source->device_source();
+            std::string error;
+            for (const auto& adapter : detail::matrix_vulkan_adapters(error)) {
+                if (vulkan_lanes.size() == capacity || stop.stop_requested()) break;
+                auto device = detail::make_simulation_vulkan_device(adapter.index, device_source, render_channel, error);
+                if (!device) continue;
+                if (device->device_uuid() != adapter.uuid) {
+                    error = "Vulkan simulation adapter identity changed during setup";
+                    continue;
+                }
+                vulkan_lanes.emplace_back(std::move(device), adapter, settings, noise_config);
+            }
+            if (vulkan_lanes.empty()) work.render_status = error;
+            work.render_seconds += elapsed(setup_started);
+        }
+    }
+    // Successful renderer measurements are separate for DATA and physical
+    // quiet. During quiet the shader evaluates just the background noise.
+    std::array<SimulationRenderCosts, 2> render_costs{};
     for (std::size_t offset = 0; offset < output_count && !stop.stop_requested();) {
         const auto count = std::min(input.size(), output_count - offset);
         const auto blocks = unsigned(1 + (count - 1) / input_chunk);
         const auto chunk = std::span(input).first(count);
-        const auto phases = [&](std::size_t first, std::size_t size) {
-            return phase_history.empty() ? std::span<double>{} : std::span(phase_history).subspan(first, size);
-        };
-        const auto phase_started = Clock::now();
-        for (unsigned block = 0; block < blocks && !stop.stop_requested(); ++block) {
-            const auto first = std::size_t(block) * input_chunk;
-            const auto size = std::min(input_chunk, count - first);
-            prepared[block] = prepare(offset + first, size, phases(first, size));
+        const auto& prepared = current_phase->blocks;
+        if (!phase_ready) {
+            const auto phase_started = Clock::now();
+            prepare_slab(*current_phase, offset, count);
+            work.phase_seconds += elapsed(phase_started);
         }
-        work.phase_seconds += elapsed(phase_started);
+        phase_ready = false;
         if (stop.stop_requested()) break;
 
-        const auto active = std::min({blocks, max_lanes, detail::SimulationPreparation::lanes(receiver)});
-        work.render_lanes = std::max(work.render_lanes, active);
         const auto render_started = Clock::now();
-        const auto render_lane = [&](std::size_t lane) {
-            for (auto block = lane; block < blocks && !stop.stop_requested(); block += active) {
-                const auto first = block * input_chunk;
-                const auto size = std::min(input_chunk, count - first);
-                render(offset + first, chunk.subspan(first, size), phases(first, size), prepared[block], lanes[lane]);
-            }
+        double exclusive_phase_seconds = 0;
+        const auto render_cpu = [&](unsigned begin, unsigned end) {
+            const auto active = std::min({end - begin, max_lanes, detail::SimulationPreparation::lanes(receiver)});
+            work.render_lanes = std::max(work.render_lanes, active);
+            const auto render_lane = [&](std::size_t lane) {
+                for (auto block = begin + lane; block < end && !stop.stop_requested(); block += active) {
+                    const auto first = block * input_chunk;
+                    const auto size = std::min(input_chunk, count - first);
+                    render(offset + first, chunk.subspan(first, size), current_phase->phase(first, size),
+                           prepared[block], lanes[lane]);
+                }
+            };
+            if (active == 1) render_lane(0);
+            else detail::SimulationPreparation::run(receiver, active, stop, render_lane);
         };
-        if (active == 1) render_lane(0);
-        else detail::SimulationPreparation::run(receiver, active, stop, render_lane);
-        work.render_seconds += elapsed(render_started);
+
+        const auto quiet = std::size_t(prepared.front().source_finished);
+        auto& cost = render_costs[quiet];
+        const auto available_lanes = detail::SimulationPreparation::lanes(receiver);
+        const auto gpu_capacity = std::min(available_lanes, blocks / minimum_gpu_blocks);
+        std::array<SimulationVulkanJob, maximum_gpu_lanes> jobs{};
+        const auto mask = cost.choose(vulkan_lanes, gpu_capacity, quiet, search.compute != Compute::gpu);
+        const auto gpu_jobs = assign_vulkan_jobs(vulkan_lanes, mask, blocks, quiet, jobs);
+        if (!gpu_jobs) {
+            render_cpu(0, blocks);
+            cost.record(0, count, elapsed(render_started));
+        } else {
+            const auto run_gpu = [&](std::size_t index) {
+                auto& job = jobs[index];
+                auto& lane = vulkan_lanes[job.lane];
+                const auto first = job.first_block * input_chunk;
+                const auto size = std::min(count, job.block_end * input_chunk) - first;
+                const auto batch = std::span(prepared).subspan(job.first_block, job.block_end - job.first_block);
+                job.start = Clock::now();
+                try {
+                    job.success = lane.render(offset + first, batch, current_phase->phase(first, size), render_channel,
+                                              chunk.subspan(first, size), stop, job.error);
+                } catch (const std::exception& failure) {
+                    job.error = failure.what();
+                }
+                job.finish = Clock::now();
+            };
+            double total_ahead_seconds = 0;
+            const auto next_offset = offset + count;
+            if (available_lanes > gpu_jobs && quiet == 0 && next_offset < output_count && !current_phase->diffusion.empty()) {
+                if (!ahead_buffer) {
+                    ahead_buffer = std::make_unique<SimulationPhaseSlab>(current_phase->diffusion.size());
+                    next_phase = ahead_buffer.get();
+                }
+                Clock::time_point ahead_start, ahead_finish;
+                const auto ahead_count = std::min(buffer_samples, output_count - next_offset);
+                // There is exactly one phase producer, so the random stream
+                // and each accumulation advance in the original order. The
+                // other lanes read only the current slab until they finish.
+                detail::SimulationPreparation::run(receiver, gpu_jobs + 1, stop, [&](std::size_t index) {
+                    if (index) run_gpu(index - 1);
+                    else {
+                        ahead_start = Clock::now();
+                        prepare_slab(*next_phase, next_offset, ahead_count);
+                        ahead_finish = Clock::now();
+                    }
+                });
+                if (stop.stop_requested()) break;
+                const auto dispatched = std::span(jobs).first(gpu_jobs);
+                const auto gpu_start = std::ranges::min_element(dispatched, {}, &SimulationVulkanJob::start)->start;
+                const auto gpu_finish = std::ranges::max_element(dispatched, {}, &SimulationVulkanJob::finish)->finish;
+                const auto overlap = std::max(Clock::duration::zero(),
+                    std::min(ahead_finish, gpu_finish) - std::max(ahead_start, gpu_start));
+                total_ahead_seconds = std::chrono::duration<double>(ahead_finish - ahead_start).count();
+                const auto overlap_seconds = std::chrono::duration<double>(overlap).count();
+                exclusive_phase_seconds = total_ahead_seconds - overlap_seconds;
+                work.phase_seconds += exclusive_phase_seconds;
+                work.phase_overlap_seconds += overlap_seconds;
+                phase_ready = true;
+            } else if (gpu_jobs == 1) run_gpu(0);
+            else detail::SimulationPreparation::run(receiver, gpu_jobs, stop, run_gpu);
+            const auto ahead_bytes = ahead_buffer ? ahead_buffer->diffusion.capacity() * sizeof(double) +
+                sizeof(ahead_buffer->blocks) : 0;
+            work.peak_buffer_bytes = std::max(work.peak_buffer_bytes, std::accumulate(vulkan_lanes.begin(), vulkan_lanes.end(),
+                base_buffer_bytes + ahead_bytes, [](std::size_t sum, const auto& lane) { return sum + lane.staging_bytes(); }));
+            if (stop.stop_requested()) break;
+
+            bool complete = true;
+            for (auto& job : std::span(jobs).first(gpu_jobs)) {
+                auto& lane = vulkan_lanes[job.lane];
+                if (!job.success) {
+                    complete = false;
+                    work.render_status = job.error.empty() ? "Vulkan render failed; using CPU" : std::move(job.error);
+                    lane.device.reset();
+                    render_cpu(job.first_block, job.block_end);
+                    continue;
+                }
+                const auto samples = std::min(count, job.block_end * input_chunk) - job.first_block * input_chunk;
+                const auto seconds = std::chrono::duration<double>(job.finish - job.start).count();
+                SimulationRenderCosts::update(lane.seconds_per_sample[quiet], samples, seconds);
+                record_render(lane.work.render, samples, seconds);
+                record_render(work.render_vulkan, samples, seconds);
+            }
+            // The next slab needs its phase regardless of renderer. Compare
+            // the extra wall time this route adds beyond that required work.
+            if (complete) cost.record(mask, count, std::max(1.e-9, elapsed(render_started) - total_ahead_seconds));
+            for (const auto& lane : vulkan_lanes) {
+                if (!lane.work.render.assignments) continue;
+                auto at = std::ranges::find(work.render_adapters, lane.work.uuid, &SimulationAdapterWork::uuid);
+                if (at != work.render_adapters.end()) *at = lane.work;
+                else work.render_adapters.push_back(lane.work);
+            }
+        }
+        work.render_seconds += elapsed(render_started) - exclusive_phase_seconds;
         for (std::size_t first = 0; first < count && !stop.stop_requested();) {
             const auto absolute = offset + first;
             const auto size = dated ? std::min(count - first, refresh_period - absolute % refresh_period) : count - first;
             consume(absolute, chunk.subspan(first, size));
             first += size;
         }
+        if (phase_ready) std::swap(current_phase, next_phase);
         offset += count;
     }
     if (stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");

@@ -44,6 +44,11 @@ public:
     std::complex<double> complex();
     // Circular white Gaussian noise with the same complex mean-square power.
     std::complex<double> gaussian_complex();
+    // Draw two consecutive big-endian uniform words for each complex sample.
+    // Each word uses its high 53 bits, radius first and angle second, as in
+    // gaussian_complex(). The buffer size must be a multiple of 16 bytes.
+    // A disabled or zero-variance generator fills the buffer with zeros.
+    void fill_gaussian_entropy(std::span<std::uint8_t> bytes);
     // Quantization-aware S16_LE additive noise. Its integer distribution is a
     // mixture of neighboring symmetric uniforms with exactly the requested
     // second moment, including floors smaller than one output code.

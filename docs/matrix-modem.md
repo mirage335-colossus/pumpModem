@@ -458,38 +458,47 @@ different effects. Missing input samples reset the affected receiver
 history. [Interruption and noise model](../_ref/algorithms-matrixModem/fsk-long-duration.md#interruptions-and-interleaved-visits)
 
 The Console can show `Sim · RX accumulating` before a long word is ready
-to score. Its CPU assignment count includes the rolling projection batches.
-The CPU utilization graph also includes sample generation, channel and noise
-simulation, and display work. Rolling projection runs on the CPU. Once the
-full word is available, the fixed-carrier and trajectory energy searches can
-share ready work between CPU lanes and Vulkan adapters. Automatic warms the
-trajectory scorers during accumulation on supported systems, then balances
-work using measured completion times. The GPU can remain idle until the
-first scoring window. The Console graphs count recent assignments and
-Matrix Processing shows cumulative stage and per-adapter totals. A completed
-simulation also shows the total GPU assignments in its Console result.
+to score. The Console graphs count recent assignments across rendering and
+reception, and Matrix Processing shows stage and per-adapter totals for each.
+Utilization covers the whole process, including sample generation and display
+work. The completed Console result shows the total GPU assignments.
 
 Large simulated captures with declared oscillators and extended holds
-render waveform, propagation and fresh cryptographic noise in parallel.
-The render jobs use the receiver's existing worker pool. The source shares
-its bounded keyed tone table, and each render lane owns an independent
-noise stream and fading cache. Oscillator phase diffusion retains the seeded
-sample-order recurrence and the original 4,096-sample clock interpolation
-intervals. After the source and delayed tail end, the simulator supplies
-fresh background through the physical quiet opportunity. Manual carrier
-and two-ray simulation retain their ordered stateful sample paths.
+render waveform, propagation and fresh cryptographic noise in independent
+slabs. On eligible flat and diffuse channels, Automatic compares CPU render
+and Vulkan render wall time, including entropy generation and transfers.
+Each Vulkan device renders a bounded portion using the shared emitted tone
+table, the declared clock/carrier coefficients and the same covariance-normalized
+Gaussian ray field. AES-256-CTR runs in native host code, supplying random
+words for GPU Box–Muller conversion. Its keys stay on the host. Oscillator
+phase diffusion retains the seeded sample-order recurrence and the 4,096-sample
+clock interpolation intervals. After the delayed tail ends, the noise kernel
+supplies fresh background through the physical quiet opportunity. Manual
+carrier, bounded two-ray, stateful two-ray and explicit path-gain or impulse
+tests use the CPU render path. All rendered IQ enters the same receiver in
+capture order with the periodic UTC anchors.
 
-The simulator buffers up to 16 MiB of IQ and phase data and delivers IQ
-in capture order with the same periodic UTC anchors. On large ready
-inputs the receiver projects independent 16-cell checkpoints in parallel,
-then commits their power history in order. Small live captures continue
-immediately. CPU trajectory workers claim whole paths as they finish, up to
-the receiver worker budget and number of ready paths. Vulkan uses the
-same adaptive assignments and accepted-hypothesis accounting as below.
-Matrix Processing reports simulation stage wall intervals and average
-process CPU use. The current-usage graph can fall to idle after completion.
-The route label describes the latest scoring group. The assignment totals
-and per-adapter totals cover the full run, including GPU work in earlier groups.
+The receiver projects large ready inputs in independent 16-cell checkpoints,
+then commits their power history in order. Automatic compares the CPU,
+Vulkan FFT and eligible Vulkan cooperative-matrix projection on warmed
+adapters. The device computes clipped, parity-centered power and returns
+only 1,024 integer increments per checkpoint. Small live captures continue
+immediately on the CPU. The explicit `matrix-dft` projection selects the
+long-hold Vulkan cooperative-matrix FFT where the device supports FP16
+inputs and FP32 accumulation. Both device routes return strong-interference
+batches to the CPU reference before any checkpoint is committed. The guard
+compares the spectral peak with the median-derived floor and is an empirical
+conditioning limit. In Automatic, each new Tensor adapter and every 64th
+subsequent assignment on it also get a CPU checkpoint comparison. A failed
+comparison sends the uncommitted batch to the CPU and withdraws that
+adapter's Tensor route while keeping its FFT eligible.
+
+Once a full word is available, CPU trajectory workers claim whole paths as
+they finish, within the receiver worker budget. Automatic warms the Vulkan
+trajectory scorers during accumulation, then assigns carrier paths using
+measured completion times. Matrix Processing reports simulation wall time,
+average process CPU use, and actual work completed per scoring and projection
+route. The assignment totals cover the full run, including earlier groups.
 
 At a ready onset the CPU prepares the common section spectra once. Each
 Vulkan adapter claims a bounded batch of up to eight carrier paths and
@@ -498,8 +507,8 @@ that is at most 8 MiB of power rows per adapter per batch. The keyed maps
 can remain resident across batches. The existing scoring ledger compares
 completion costs, audits device output against host scores and repairs
 withdrawn work on the CPU in Automatic. Near-admission scores use the
-host arithmetic. GPU-only requires Vulkan energy scoring while keeping CPU
-rolling projection and host decision checks. A zLab session continues to
+host arithmetic. GPU-only requires Vulkan energy scoring and keeps the
+host decision checks. A zLab session continues to
 use its deployed worker revision. Restart with a rebuilt checkout worker
 or a matching package to use the new routing.
 
@@ -775,6 +784,74 @@ The measured receiver time over those windows was 0.027–0.028 seconds
 per capture second, compared with 0.030–0.031 before. That quiet probe
 feeds the receiver with its own noise generator and excludes noise creation
 from the measured continuation windows.
+
+#### Dual Blackwell simulator and rolling projection
+
+A matched zLab trial used two full RTX PRO 6000 Blackwell Server Edition
+GPUs, NVIDIA driver 595.112.07 and an EPYC host with a 54.4-core quota.
+The three-core worker was pinned to one hardware thread on each of three
+physical cores on one NUMA node. The nominal 180 dB Console replay of `t`
+ran in 72.14 s before GPU rendering. Batched GPU rendering reduced it to
+25.95 s. Comparing solo and multiple adapters and overlapping the next
+slab's phase preparation brought two fresh-noise runs to 21.74–21.94 s.
+The full-quota comparison went from 24.31 s to 19.18 s. On three cores,
+the CPU-only control was 72.60 s before and 72.31 s after the first
+acceleration change. The GPU renderers completed 834,140,245 of the
+839,383,125 received samples in each overlap run. Each run recovered DATA
+and scored physical quiet, with the same 1,639,420 projected cells,
+208,320 trajectory hypotheses and zero input gaps. One three-core overlap
+run averaged 16.4% and 17.3% graphics/compute engine activity across the
+two devices, with one-second peaks of 30% and 31%. The matched baseline
+reported 0% whole-percent samples on both devices.
+
+The matched forced Vulkan FFT projection took 4.39 s in the first native
+180 dB replay and 3.35 s after introducing the subgroup median shader and
+the overlapped renderer. The ordinary sort remains available on compatible
+Vulkan devices without suitable subgroup shuffle support.
+Strict deterministic checkpoints on both cards matched the CPU power to
+within one Q12 unit on the ordinary and moderate-blocker fixtures. Exact
+silence stayed zero and subfloor noise agreed with the CPU divisor rule.
+A severe blocker caused the entire checkpoint batch to return to the CPU
+before committing any increments. The wider acquisition tests and real HF
+delivery rates are still separate from these device checks.
+
+For the cooperative shader, the first two floating conversion splits
+produced results on these Blackwells that matched an uncompensated FP16
+emulation, with maximum moderate-blocker error 0.00326538 in normalized
+checkpoint power. Explicit integer-bit rounding in the FP16 split restored
+the correction. The fixed shader matched the Vulkan FFT's maximum ordinary
+and moderate-blocker error of 1.52588e-5 against the CPU on both cards and
+kept the subfloor, severe-blocker and fragmented-batch checks. Vendor
+matrix arithmetic need not follow a CPU emulation in its accumulation
+and rounding. [Blackwell numerical models](https://arxiv.org/abs/2512.07004)
+· [Compensated matrix arithmetic](https://doi.org/10.1177/10943420221090256)
+
+On a second dual Blackwell pod, three-core native 180 dB runs with the same
+propagation seed and fresh background took 21.80 s with forced Vulkan FFT
+and 20.72 s with forced Tensor projection. Projection took 7.47 s and
+6.32 s respectively, and each device route committed 1,561,008 rolling
+cells. Both runs searched 270,816 carrier trajectories, recovered DATA and
+scored physical quiet. Across 80 complete 250 ms samples per card, the
+native NVML Tensor counter averaged 0.00101% and 0.00674%, peaking at
+0.00854% and 0.02796% with Tensor projection. Forced FFT read 0% in 84
+samples per card. These are activity measurements across the entire
+simulation. Whole-percent `nvidia-smi dmon` displayed zero for these loads.
+[NVML device metrics](https://docs.nvidia.com/deploy/nvml-api/620/api/group__nvmlGpmEnums.html)
+
+The final guarded Automatic worker ran two nominal Console trials on a
+third dual Blackwell pod, with one hardware thread per selected physical
+core. They took 19.89 s and 19.15 s. Each recovered `t` and scored physical
+quiet with the same input length, rolling cell count and trajectory
+coverage as the original hosted trials. Automatic committed 172,800 and
+166,464 Tensor-projected cells across both adapters, with 19 and 17
+successful sampled CPU checks. Both runs also used ordinary Vulkan FFT.
+The nominal runs' largest Tensor activity sample was 0.00424%. The native
+fresh-noise reserve trial at −9 dB-Hz also recovered DATA and one physical
+quiet slot in 19.88 s. It committed 137,968 Tensor cells, passed 14 CPU
+checks and admitted no wrong DATA. None of these three trials needed a
+rolling CPU reference replay or withdrew a device result. The 19-second
+trials ran on a different host from the same-host 72.14 versus 21.74–21.94 s
+comparison.
 
 ### Choose a waveform from the declared spread
 

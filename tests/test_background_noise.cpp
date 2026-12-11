@@ -1,5 +1,6 @@
 #include "datapump/background_noise.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -52,6 +53,43 @@ void deterministic_aes() {
     std::array<std::uint8_t,16> actual{};
     testing_aes_ctr_bytes(key, iv, actual);
     check(actual == expected, "AES-256-CTR stream differs from the NIST test vector");
+}
+
+void bulk_gaussian_entropy() {
+    const std::array<std::uint8_t, 32> key{};
+    const std::array<std::uint8_t, 16> iv{};
+    const Config config{Mode::SuppressionDb, 30};
+    auto bulk = testing_generator(config, key, iv);
+    auto scalar = testing_generator(config, key, iv);
+    check(bulk.real() == scalar.real(), "bulk stream fixture failed to reach the same scalar offset");
+
+    std::array<std::uint8_t, 16> invalid{};
+    rejects([&] { bulk.fill_gaussian_entropy(std::span(invalid).first(15)); },
+            "partial Gaussian entropy sample accepted");
+    bulk.fill_gaussian_entropy({});
+
+    // Start at an eight-byte offset and cross the scalar cache boundary.
+    std::array<std::uint8_t, 4112> bytes{};
+    std::array<std::uint8_t, 8 + bytes.size()> expected{};
+    testing_aes_ctr_bytes(key, iv, expected);
+    bulk.fill_gaussian_entropy(bytes);
+    check(std::ranges::equal(bytes, std::span(expected).subspan(8)),
+          "bulk Gaussian entropy changed CTR bytes at the cache boundary");
+    for (std::size_t i = 0; i < bytes.size() / 16; ++i) scalar.gaussian_complex();
+    check(bulk.gaussian_complex() == scalar.gaussian_complex(),
+          "scalar Gaussian draw after bulk entropy advanced the wrong number of bytes");
+
+    // Start on the now-populated cache, then resume scalar consumption.
+    bulk.fill_gaussian_entropy(invalid);
+    scalar.gaussian_complex();
+    check(bulk.gaussian_complex() == scalar.gaussian_complex(), "short bulk entropy skipped cached AES bytes");
+    for (const auto& disabled : {Config{}, Config{Mode::RelativeWatts, 0, 1, 1, 1}}) {
+        Generator off(disabled);
+        invalid.fill(1);
+        off.fill_gaussian_entropy(invalid);
+        check(std::ranges::all_of(invalid, [](auto byte) { return byte == 0; }),
+              "disabled Gaussian entropy did not clear the whole buffer");
+    }
 }
 
 void statistics_and_lifecycle() {
@@ -118,7 +156,7 @@ void chunk_identity_and_off() {
 } // namespace
 
 int main() {
-    try { units(); deterministic_aes(); statistics_and_lifecycle(); chunk_identity_and_off(); }
+    try { units(); deterministic_aes(); bulk_gaussian_entropy(); statistics_and_lifecycle(); chunk_identity_and_off(); }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
     std::cout << "background noise checks passed\n";
 }
