@@ -55,10 +55,14 @@ reference checks and per-adapter work.
 The volume sets software output gain for the next live transmission.
 Auto shows bracketed decoded tones where available in the visible interval
 and otherwise shows captured I/Q. The decoded-tone scope downmixes measured
-samples to twice the waveform profile's tone spacing while preserving each
-tone's duration. The filtered sampling cadence follows that frequency. Where
-the cycles can be resolved, a thin blue sine follows the candidate's keyed phase
-on the same time axis. The caption flags unverified receive phase alignment.
+samples to twice the waveform profile's tone spacing. The filtered sampling
+cadence follows that frequency. Extended holds retain short measured excerpts
+at their original times. At broad zoom the main scope shows recent excerpts
+side by side with gaps between them. Zooming in magnifies the excerpts and
+returns to elapsed time when the scope window fits within one excerpt. The
+waterfall and shared cursor use capture time throughout. A thin blue sine
+follows the candidate's keyed phase. The caption flags unverified receive
+phase alignment.
 The fill between the traces shifts from amber beside the blue reference to red
 farther away. Fill and tone-bracket brightness indicate measured tone strength.
 The measured red trace stays substantially brighter than the fill.

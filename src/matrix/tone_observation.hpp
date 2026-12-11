@@ -22,6 +22,7 @@ struct ToneReference {
     double clock_scale = 1;
     double carrier_hz = 0;
     double drift_hz_per_second = 0;
+    double carrier_phase_offset_cycles = 0;
 };
 
 constexpr float keyed_phase_radians(std::uint8_t quarters) {
@@ -56,7 +57,8 @@ inline std::complex<double> project_scope_tone(ScopeTone& tone, std::span<const 
     // Start the tone oscillator at its onset and keep one carrier and drift
     // reference across the word. The observed keyed phase is left intact.
     auto rotation = std::polar(1., -tau * (tone_hz * reference.samples_after_onset * reference.clock_scale / iq_rate +
-        reference.carrier_hz * elapsed * reference.clock_scale + .5 * drift * elapsed * elapsed));
+        reference.carrier_hz * elapsed * reference.clock_scale + .5 * drift * elapsed * elapsed +
+        reference.carrier_phase_offset_cycles));
     auto step = std::polar(1., -tau * ((tone_hz + reference.carrier_hz) * reference.clock_scale +
         drift * (elapsed + .5 * sample_seconds)) * sample_seconds);
     const auto step_change = std::polar(1., -tau * drift * sample_seconds * sample_seconds);
@@ -197,7 +199,7 @@ public:
         const auto tone_length = profile_.tone_samples();
         // Show a measured onset cell for an extended hold. Retaining its
         // entire duration would delay the scope and allocate up to 100 MiB.
-        const auto scope_length = profile_.long_tone_energy() ? std::size_t(cell_samples) : tone_length;
+        const auto scope_length = profile_.long_tone_energy() ? profile_.spacing_interval_samples() : tone_length;
         const auto slots = std::views::iota(std::size_t{0}, profile_.tone_count());
         auto used = row.first_sample < data_start_ ?
             static_cast<std::size_t>(std::min<std::uint64_t>(row_size, data_start_ - row.first_sample)) : 0;
@@ -269,6 +271,7 @@ private:
         tone.expected_phase = keyed_phase_radians(planned.phase_quarters);
         tone.phase_correction = phase_correction_;
         tone.phase_alignment_verified = true;
+        tone.sampled_excerpt = samples_.size() < profile_.tone_samples();
         observe_(std::move(tone));
     }
 

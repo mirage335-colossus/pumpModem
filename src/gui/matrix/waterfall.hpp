@@ -98,6 +98,7 @@ private:
     struct LiveSeek {
         std::uint64_t sample;
         RowRef data;
+        bool sampled_excerpt = false;
     };
     struct ToneTimeline {
         std::uint64_t end = 0, duration = 0;

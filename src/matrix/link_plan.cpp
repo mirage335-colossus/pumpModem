@@ -316,7 +316,7 @@ Search plan_search_for_profile(const LinkInputs& inputs, const Profile& profile)
         throw std::invalid_argument("Extended Matrix holds require the bounded trajectory search for carrier motion.");
 
     Search search;
-    search.keep_tone_scope = !profile.long_tone_energy();
+    search.keep_tone_scope = true;
     search.carrier_radius_hz = static_cast<float>(std::max(profile.bin_spacing_hz() / 4., radius));
     search.spread_bins = std::clamp(static_cast<unsigned>(std::ceil(channel.doppler_hz / profile.bin_spacing_hz())), 1u, 16u);
     search.drift_trial_hz_per_second = static_cast<float>(inputs.drift_hz_per_second);
@@ -509,7 +509,6 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
                 // storing a complete word of raw IQ. Evaluate both carrier
                 // routes with the same declared oscillator motion.
                 auto long_search = held_search;
-                long_search.keep_tone_scope = false;
                 long_search.acquisition_energy_cutoff = long_acquisition_energy_cutoff;
                 for (const auto cells : long_tone_holds) {
                     profile.copies = 1;

@@ -194,7 +194,7 @@ const std::vector<Control>& screen() {
                               "Delete the selected received message, including a provisional message."),
         console_readout(Field::matrix_signal_detail,Slot::matrix_signal_detail,"Selected message · exact bits"),
         [] {auto value=console_plot(Bitmap::matrix_scope,Slot::matrix_scope,"Observed IQ trace",
-                    "Captured I/Q or narrowband tone measurements. Ctrl+wheel zooms in or out. Live follow and normal zoom resume after three seconds.");
+                    "Captured I/Q or narrowband tone measurements. Long-hold excerpts are shown side by side when the elapsed-time scale is too wide. Ctrl+wheel zooms in or out. Live follow and normal zoom resume after three seconds.");
             value.hide_label=true;value.wide_bitmap=true;return value;}(),
         [] {auto value=matrix_page(Kind::choice,Field::matrix_scope_view,Command::none,Page::console,3,
                     "Scope view","Auto shows decoded tones within the receive window and captured I/Q while waiting for tones. The tone scope mixes observed samples to twice the profile's tone spacing and opens automatically during transmission.");

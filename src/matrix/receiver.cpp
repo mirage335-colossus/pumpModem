@@ -24,6 +24,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <deque>
 #include <limits>
 #include <mutex>
 #include <numbers>
@@ -58,6 +59,56 @@ constexpr float power_cap = 8.f;
 constexpr float bounded_matrix_norm = .24f;
 constexpr double tau = 2 * std::numbers::pi;
 constexpr std::array<Sample, 4> undo_phase{{{1,0}, {0,-1}, {-1,0}, {0,1}}};
+
+class LongScopeCapture {
+public:
+    struct Excerpt {
+        std::uint64_t first_sample;
+        std::array<Sample, cell_samples> samples{};
+        std::size_t captured = 0;
+    };
+
+    LongScopeCapture(const Profile& profile, std::size_t retention)
+        : stride_(profile.tone_samples() / 2), length_(profile.spacing_interval_samples()),
+          retention_(retention), next_(stride_ / 2) {}
+
+    void reset(std::uint64_t origin) {
+        excerpts_.clear();
+        next_ = origin + stride_ / 2;
+    }
+
+    // Valid input is contiguous until reset. Copy only the intersections
+    // with the scheduled apertures, including ones split across pushes.
+    void push(std::uint64_t first, std::span<const Sample> samples) {
+        const auto end = first + samples.size();
+        while (next_ < end) {
+            if (excerpts_.empty() || excerpts_.back().first_sample != next_)
+                excerpts_.emplace_back(next_);
+            auto& excerpt = excerpts_.back();
+            const auto offset = excerpt.first_sample + excerpt.captured - first;
+            const auto count = std::min<std::uint64_t>(samples.size() - offset, length_ - excerpt.captured);
+            std::ranges::copy(samples.subspan(offset, count), excerpt.samples.begin() + excerpt.captured);
+            excerpt.captured += count;
+            if (excerpt.captured != length_) break;
+            next_ += stride_;
+        }
+        while (!excerpts_.empty() && end - excerpts_.front().first_sample > retention_)
+            excerpts_.pop_front();
+    }
+
+    const Excerpt* latest(std::uint64_t first, std::uint64_t end) const {
+        if (end - first < length_) return nullptr;
+        const auto after = std::ranges::upper_bound(excerpts_, end - length_, {}, &Excerpt::first_sample);
+        if (after == excerpts_.begin()) return nullptr;
+        const auto& excerpt = *std::prev(after);
+        return excerpt.first_sample >= first && excerpt.captured == length_ ? &excerpt : nullptr;
+    }
+
+private:
+    const std::size_t stride_, length_, retention_;
+    std::uint64_t next_;
+    std::deque<Excerpt> excerpts_;
+};
 
 unsigned fft_bin(unsigned position, int shift = 0) {
     return unsigned(2 * (first_bin + int(position)) + shift) & (projection_bins - 1);
@@ -294,6 +345,7 @@ struct Receiver::Impl {
     const std::optional<double> cpu_capacity = execution::resource_usage().cpu_capacity;
     detail::EnergySearch energy_search;
     std::unique_ptr<detail::LongPower> long_power;
+    std::optional<LongScopeCapture> long_scope;
     std::optional<LongWanderSearch> long_wander;
     FloatPlan fft_plan{projection_bins};
     detail::StrategyCosts projection_costs, held_projection_costs, coarse_shift_costs;
@@ -406,9 +458,12 @@ struct Receiver::Impl {
         if (profile.long_tone_energy()) {
             // Retain a word and the full left/right tracking support. One
             // ingest chunk may finish several checkpoints before scoring.
-            long_power = std::make_unique<detail::LongPower>(block + fit_radius +
-                (2 * track_steps + 1) * aperture_step + detail::LongPower::maximum_batch_samples,
+            const auto retention = block + fit_radius + (2 * track_steps + 1) * aperture_step +
+                                   detail::LongPower::maximum_batch_samples;
+            long_power = std::make_unique<detail::LongPower>(retention,
                 s.compute == Compute::gpu && s.projection_compute != StageCompute::cpu);
+            if (s.keep_detector && s.keep_tone_scope)
+                long_scope.emplace(profile, retention);
             stats.rolling_projection = true;
             stats.projection_route = "CPU rolling power";
             if (s.compute == Compute::gpu && s.projection_compute == StageCompute::cpu)
@@ -3278,6 +3333,74 @@ struct Receiver::Impl {
         }
     }
 
+    void capture_long_tone_scope(Receipt& receipt, const Peak& peak, std::stop_token stop) {
+        const auto& schedule = schedules[peak.schedule];
+        const auto timebase = ScopeTimebase::from_profile(profile);
+        const auto tone_samples = profile.tone_samples();
+        // Keep snapshots away from the uncertain edges of a scored tone.
+        // Leave more than a half-visit interval for the periodic apertures.
+        const auto clock_slip = double(block) * search.clock_tolerance_ppm /
+                                (1.e6 - search.clock_tolerance_ppm);
+        const auto edge = std::min(tone_samples / 8, aperture_step + std::size_t(std::ceil(clock_slip)));
+        receipt.scope_carrier_hz = physical_frequency(peak.frequency);
+        receipt.scope_tones.reserve(schedule.tones.size());
+
+        const auto* geometry = peak.long_wander_path ? &long_wander->geometry : nullptr;
+        const auto* path = geometry ? &geometry->paths[peak.long_wander_path - 1] : nullptr;
+        // Integrate the same piecewise carrier corrections used for scoring.
+        // This keeps a single mixer phase reference through the word, even
+        // though rolling power cannot verify the received phase alignment.
+        std::array<double, detail::carrier_trajectory_rows> shift_area{};
+        if (path) {
+            const auto sections = geometry->sections_per_tone;
+            double area = 0.;
+            for (std::size_t row = 0; row < schedule.tones.size() * sections; ++row) {
+                const auto part = row % sections;
+                const auto length = (geometry->cell_edges[part + 1] - geometry->cell_edges[part]) * cell_samples;
+                shift_area[row] = area;
+                area += double(path->offsets[row]) * length;
+            }
+        }
+        for (std::size_t slot = 0; slot < schedule.tones.size() && !stop.stop_requested(); ++slot) {
+            const auto tone_offset = profile.tone_offset(slot);
+            const auto onset = peak.start + tone_offset;
+            const auto end = std::min(onset + tone_samples - edge, receipt.scored_through);
+            if (end <= onset + edge) break;
+            const auto* excerpt = long_scope->latest(onset + edge, end);
+            if (!excerpt) continue;
+
+            const auto clip_offset = excerpt->first_sample - onset;
+            auto carrier = receipt.scope_carrier_hz;
+            double carrier_phase_offset = 0.;
+            if (path) {
+                const auto edges = std::span(geometry->cell_edges).first(geometry->sections_per_tone + 1);
+                const auto cell = (clip_offset + excerpt->captured / 2) / cell_samples;
+                const auto part = std::ranges::upper_bound(edges, cell) - edges.begin() - 1;
+                const auto row = slot * geometry->sections_per_tone + part;
+                const auto shift = path->offsets[row];
+                const auto section_start = tone_offset + std::size_t(edges[part]) * cell_samples;
+                const auto physical_bin_hz = physical_frequency(bin_hz);
+                carrier += shift * physical_bin_hz;
+                carrier_phase_offset = (shift_area[row] - double(shift) * section_start) * physical_bin_hz /
+                                       profile.iq_rate();
+            }
+
+            const auto& scheduled = schedule.tones[slot];
+            auto& tone = receipt.scope_tones.emplace_back();
+            tone.first_sample = excerpt->first_sample;
+            tone.end_sample = excerpt->first_sample + excerpt->captured;
+            tone.slot = static_cast<unsigned>(slot);
+            tone.position = scheduled.position[peak.word];
+            tone.expected_phase = detail::keyed_phase_radians(scheduled.phase_quarters);
+            tone.if_timebase = timebase;
+            tone.sampled_excerpt = true;
+            tone.excerpt_carrier_hz = carrier;
+            detail::project_scope_tone(tone, std::span(excerpt->samples).first(excerpt->captured),
+                {.samples_after_onset = double(clip_offset), .samples_since_word = double(tone_offset + clip_offset),
+                 .carrier_hz = carrier, .carrier_phase_offset_cycles = carrier_phase_offset});
+        }
+    }
+
     void capture_detector(Receipt& receipt, const Peak& winner, const Peak& alternate,
                           std::uint64_t start, unsigned count, std::stop_token stop) {
         if (long_power) {
@@ -3426,8 +3549,10 @@ struct Receiver::Impl {
         }
         if (bucket_calendar) commit_bucket_address(receipt);
         if (search.keep_detector) capture_detector(receipt, winner, alternate, start, count, stop);
-        if (admitted && !long_power && search.keep_detector && search.keep_tone_scope)
-            capture_tone_scope(receipt, peak, stop);
+        if (admitted && search.keep_detector && search.keep_tone_scope) {
+            if (long_scope) capture_long_tone_scope(receipt, peak, stop);
+            else capture_tone_scope(receipt, peak, stop);
+        }
         if (stop.stop_requested()) throw Error("Matrix reception stopped.");
         if (!bucket_calendar) {
             if (schedule.ordinal > std::numeric_limits<std::uint64_t>::max() - receipt.address_step)
@@ -3556,6 +3681,7 @@ struct Receiver::Impl {
         origin = acquisition_origin = received;
         long_capture_history.clear();
         if (long_power) long_power->reset(received);
+        if (long_scope) long_scope->reset(received);
         next = received + left_support;
         aligned = false;
         fixed_timing = false;
@@ -3634,8 +3760,10 @@ std::vector<Receipt> Receiver::push(std::span<const Sample> samples, std::stop_t
             impl_->received += static_cast<std::uint64_t>(last - first);
             if (valid) {
                 if (impl_->long_power) {
-                    if (!impl_->stats.acquisition_exhausted)
+                    if (!impl_->stats.acquisition_exhausted) {
+                        if (impl_->long_scope) impl_->long_scope->push(start, std::span(first, last));
                         impl_->accumulate_rolling_power(std::span(first, last), stop);
+                    }
                 } else {
                     impl_->input.insert(impl_->input.end(), first, last);
                 }

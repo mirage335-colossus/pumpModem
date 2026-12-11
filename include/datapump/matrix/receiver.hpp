@@ -165,6 +165,9 @@ struct ScopeTone {
     double if_sample_offset(std::size_t index) const {
         return static_cast<double>(if_sample_center(index));
     }
+    // A short measured interval within an extended tone visit.
+    bool sampled_excerpt = false;
+    double excerpt_carrier_hz = 0;
 };
 
 struct Receipt {

@@ -525,7 +525,7 @@ struct Controller::Impl {
         const auto tones=visible_transmit_tones();
         return transmit_tone_scope_source(std::vector(tones.begin(),tones.end()),
             transmit_waterfall.selected_capture_end(),transmit_waterfall.scope_window_samples(),
-            640,112,transmit_waterfall.zoom()!=0);
+            640,112,transmit_waterfall.zoom()!=0,transmit_waterfall.zoom());
     }
 
     std::string transmit_scope_caption() const {
@@ -538,6 +538,8 @@ struct Controller::Impl {
             text<<"Tone "<<tone.slot+1<<" · coherence ";
             if(std::isfinite(tone.coherence))text<<std::fixed<<std::setprecision(0)<<tone.coherence*100<<'%';
             else text<<"unavailable";
+            if(tone.sampled_excerpt)text<<" · "<<std::fixed<<std::setprecision(2)
+                <<(tone.end_sample-tone.first_sample)/double(tone.if_timebase.iq_rate)<<" s sampled I/Q per tone";
         } else text<<"Waiting for a full output tone in view";
         const auto timebase=tones.empty()?transmit_waterfall.scope_timebase():tones.back()->if_timebase;
         text<<" · ending at sample "<<end<<" · "<<std::fixed<<std::setprecision(2)

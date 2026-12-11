@@ -219,6 +219,7 @@ void automatic_link_plan() {
                 long_hold.profile.utc_key_slot() == longest.utc_key_slot() &&
                 long_hold.profile.utc_opening_period() == longest.utc_opening_period() &&
                 long_hold.profile.position_count() == grid_positions && !long_hold.search.helper_assistance &&
+                long_hold.search.keep_tone_scope &&
                 long_hold.search.clock_tolerance_ppm == 100 && long_hold.search.clock_trial_ppm == 0 &&
                 long_hold.search.carrier_radius_hz > 30 &&
                 long_hold.search.long_carrier_wander_hz == long_hold.search.carrier_radius_hz &&
@@ -227,8 +228,8 @@ void automatic_link_plan() {
         const auto manual = plan_search_for_profile(weak, long_hold.profile);
         require(manual.carrier_radius_hz == long_hold.search.carrier_radius_hz &&
                 manual.long_carrier_wander_hz == long_hold.search.long_carrier_wander_hz &&
-                manual.clock_tolerance_ppm == long_hold.search.clock_tolerance_ppm,
-                "Matrix lost the declared motion search on the explicitly chosen long geometry");
+                manual.clock_tolerance_ppm == long_hold.search.clock_tolerance_ppm && manual.keep_tone_scope,
+                "Matrix lost the declared motion search or measured scope on the explicitly chosen long geometry");
     } else {
         require(!long_hold.fits && long_hold.limit.find("platform audio sample range") != std::string::npos,
                 "Matrix accepted the insufficient shorter profile or omitted the platform size limit");
@@ -1316,6 +1317,7 @@ void simulation_interleaved_transmit_source() {
                                make_schedule(profile, key, search.first_ordinal + 1)};
     const auto expected_rows = payloads.size() * profile.tone_count();
     std::size_t visits = 0;
+    std::size_t excerpts = 0;
     std::stop_source stop;
     bool exact = true, cancelled = false;
     try {
@@ -1329,12 +1331,17 @@ void simulation_interleaved_transmit_source() {
                     row.sample_count == cell_samples && row.iq == expected &&
                     row.snapshot_step_samples == profile.tone_samples() && !row.gap_before && !row.noise_reference_db;
                 if (++visits == expected_rows) stop.request_stop();
+            }, [&](ScopeTone tone) {
+                exact &= tone.sampled_excerpt && tone.phase_alignment_verified &&
+                    tone.first_sample == excerpts * profile.tone_samples() &&
+                    tone.end_sample - tone.first_sample == profile.spacing_interval_samples();
+                ++excerpts;
             });
     } catch (const std::runtime_error& error) {
         cancelled = std::string_view(error.what()) == "Matrix simulation cancelled";
     }
-    require(exact && cancelled && visits == expected_rows,
-            "Matrix simulated source lost an interleaved visit or used the wrong word address");
+    require(exact && cancelled && visits == expected_rows && excerpts == expected_rows,
+            "Matrix simulated source lost an interleaved visit, used the wrong address or misdated a scope excerpt");
 }
 
 void parallel_long_simulation_preserves_channel() {
@@ -2076,12 +2083,15 @@ void rolling_long_tone_utc_reception() {
             utc_transmit_word_address(profile, opening, 2) == first + 2000,
             "Matrix extended hold did not use an exact UTC opening and continuation calendar");
 
-    const Search search{.carrier_radius_hz = 0.f, .workers = 2, .compute = Compute::cpu,
-        .keep_detector = false, .acquisition_window_samples = 4 * step, .clock_tolerance_ppm = 100};
+    Search search{.carrier_radius_hz = 0.f, .workers = 2, .compute = Compute::cpu,
+        .acquisition_window_samples = 4 * step, .clock_tolerance_ppm = 100};
+    search.keep_tone_scope = true;
     const auto tail = (search.tracking_radius_steps(profile) + 2) * step;
     Receiver receiver(profile, key, search);
     const Sample interference{.5f, 0.f};
     constexpr std::array<std::uint16_t, 2> words{173, 991};
+    constexpr unsigned impulse_slot = 11;
+    const auto impulse_offset = profile.tone_offset(impulse_slot) + 3 * profile.tone_samples() / 4 + 123;
     std::vector<Sample> input(block);
     const auto transmit = [&](std::size_t index) {
         modulate_into(profile, make_schedule(profile, key, first + index * profile.address_step()),
@@ -2089,6 +2099,7 @@ void rolling_long_tone_utc_reception() {
         for (auto& sample : input) sample += interference;
     };
     transmit(0);
+    input[impulse_offset] *= 16.f;
     receiver.set_capture_utc(opening - hours{1});
     require(receiver.push(std::span(input).first(2 * step + 37)).empty(),
             "Matrix long hold made a receipt from an unscored prefix");
@@ -2115,6 +2126,25 @@ void rolling_long_tone_utc_reception() {
     require(receipts.size() == 1 && receipts[0].decision == Decision::data &&
             receipts[0].payload == words[0] && receipts[0].ordinal == first && receipts[0].acquired,
             "Matrix rolling power missed the first DATA after a discontinuity");
+    const auto& data = receipts.front();
+    const auto schedule = make_schedule(profile, key, data.ordinal);
+    const auto masked = *data.payload ^ schedule.word_mask;
+    const auto impulse_sample = 2 * step + 37 + impulse_offset;
+    require(data.scope_tones.size() == profile.tone_count(), "Matrix rolling DATA lost its receive scope excerpts");
+    for (std::size_t slot = 0; slot < data.scope_tones.size(); ++slot) {
+        const auto& tone = data.scope_tones[slot];
+        const auto start = data.first_sample + profile.tone_offset(slot);
+        require(tone.slot == slot && tone.sampled_excerpt && tone.first_sample >= start &&
+                tone.end_sample <= start + profile.tone_samples() && tone.end_sample <= data.scored_through &&
+                tone.end_sample - tone.first_sample == profile.spacing_interval_samples() &&
+                tone.position == schedule.tones[slot].position[masked] && !tone.phase_alignment_verified &&
+                !tone.if_samples.empty() && tone.if_timebase.frequency_hz() == 12.5,
+                "Matrix rolling scope lost scored geometry, tuned samples or capture time");
+    }
+    const auto& impulsive = data.scope_tones[impulse_slot];
+    require(std::ranges::any_of(impulsive.impulses, [&](const auto& peak) {
+                return peak.crest > 5.f && impulsive.first_sample + peak.sample_offset == impulse_sample;
+            }), "Matrix rolling scope lost or moved an impulse from the received samples");
     // Feed a new episode just before the old local nominal quiet end.
     // The full-length geometry can accumulate this scale of timing error
     // across DATA and quiet even with a bounded sample clock.
@@ -2135,7 +2165,7 @@ void rolling_long_tone_utc_reception() {
     push(std::span(input).first(tail + advance));
     require(receipts.size() == 3 && receipts[2].decision == Decision::complete &&
             receipts[2].ordinal == first + 2 * profile.address_step() &&
-            receipts[2].scored_through >= 3 * block + 2 * step + 37,
+            receipts[2].scored_through >= 3 * block + 2 * step + 37 && receipts[2].scope_tones.empty(),
             "Matrix rolling power did not treat the persistent narrowband blocker as physical DATA absence");
     push(std::span(input).subspan(tail + advance));
     std::ranges::fill(input, interference);
@@ -2222,8 +2252,9 @@ void rolling_interleaved_tone_reception() {
     const Profile profile{.copies = 4, .cells_per_tone = 400};
     const double seconds = double(profile.block_samples()) / profile.iq_rate();
     const auto key = datapump::Crypto::amateur();
-    const Search search{.ordinal_count = 1, .carrier_radius_hz = 12.5f, .workers = 2,
+    Search search{.ordinal_count = 1, .carrier_radius_hz = 12.5f, .workers = 2,
         .compute = Compute::cpu, .acquisition_window_samples = 0, .long_carrier_wander_hz = 12.5f};
+    search.keep_tone_scope = true;
     const auto reference = detail::carrier_trajectories(Profile{.copies = 1, .cells_per_tone = 1600}, search);
     for (const auto copies : {2u, 4u}) {
         const auto bank = detail::carrier_trajectories(Profile{.copies = copies, .cells_per_tone = 1600 / copies}, search);
@@ -2257,6 +2288,9 @@ void rolling_interleaved_tone_reception() {
     // The narrow power plane and the scored evidence must use the same
     // trajectory. The spread aperture averages the adjacent narrow bins.
     const auto& data = receipts.front();
+    require(data.scope_tones.size() == profile.tone_count() && receipts[1].scope_tones.empty() &&
+            data.scope_tones.back().excerpt_carrier_hz > data.scope_tones.front().excerpt_carrier_hz,
+            "Matrix rolling scope did not use the accepted carrier trajectory for each excerpt");
     constexpr float power_cap = 8.f;
     for (const auto& row : data.detector) {
         std::array<float, grid_positions> power;

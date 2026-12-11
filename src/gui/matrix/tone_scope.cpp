@@ -89,8 +89,8 @@ struct Layout {
     int label_lanes;
 };
 
-Layout layout(unsigned height) {
-    const int lanes=height>=48?2:height>=24?1:0;
+Layout layout(unsigned height, bool staggered_labels = true) {
+    const int lanes=staggered_labels&&height>=48?2:height>=24?1:0;
     const int bracket=lanes?10*lanes+1:height>=8?0:-1;
     const int trace_top = bracket >= 0 ? bracket + 4 : 0;
     const int trace_bottom = static_cast<int>(height) - 1;
@@ -169,7 +169,7 @@ struct ToneInterval {
 };
 
 struct VisibleTone {
-    const matrix::ScopeTone& tone;
+    const matrix::ScopeTone* tone;
     ToneInterval interval;
     float strength;
 };
@@ -399,8 +399,9 @@ void paint_rows(const BitmapRequest& request, const BitmapSink& sink, bool color
 
 template<typename EachTone>
 BitmapSource raster_tone_scope(EachTone each_tone, std::uint64_t end_sample, std::uint64_t window_samples,
-                               unsigned requested_width, unsigned requested_height, bool allow_partial_end) {
-    return BitmapSource([each_tone = std::move(each_tone), end_sample, window_samples, allow_partial_end]
+                               unsigned requested_width, unsigned requested_height, bool allow_partial_end,
+                               unsigned excerpt_zoom) {
+    return BitmapSource([each_tone = std::move(each_tone), end_sample, window_samples, allow_partial_end, excerpt_zoom]
         (const BitmapRequest& request, const BitmapSink& sink, bool color_enabled) {
         constexpr unsigned maximum_dimension = 16384;
         if (request.width > maximum_dimension || request.height > maximum_dimension)
@@ -408,7 +409,7 @@ BitmapSource raster_tone_scope(EachTone each_tone, std::uint64_t end_sample, std
         if (!request.damage.width || !request.damage.height ||
             request.damage.x >= request.width || request.damage.y >= request.height) return;
 
-        const auto bounds = layout(request.height);
+        auto bounds = layout(request.height);
         std::vector<Column> columns(request.width);
         ToneDetail detail;
         if (window_samples) {
@@ -431,20 +432,59 @@ BitmapSource raster_tone_scope(EachTone each_tone, std::uint64_t end_sample, std
                 return ToneInterval{left,right,visible_right,measured_points_through(tone,end)};
             };
             std::vector<VisibleTone> visible_tones;
-            std::vector<float> representative_levels;
             each_tone([&](const matrix::ScopeTone& tone, float strength) {
                 if (!tone.if_timebase.spacing_samples || tone.first_sample >= std::min(tone.end_sample, end_sample) ||
                     (!allow_partial_end && tone.end_sample > end_sample) || tone.end_sample <= first_sample) return;
-                const auto visible = interval(tone,end_sample,window_samples,request.width);
-                visible_tones.push_back({tone, visible, strength});
-                const auto points = visible.measured_points;
+                visible_tones.push_back({&tone, interval(tone,end_sample,window_samples,request.width), strength});
+            });
+
+            // Lay out the measured intervals with empty columns between them.
+            // Keep this layout as the cells grow under zoom, then restore the
+            // time axis once it fits within a single excerpt. Switching as
+            // soon as the cycles resolve could shrink a viewport-wide trace.
+            const auto starts_in_window = [&](const VisibleTone& visible) {
+                return visible.tone->first_sample >= first_sample;
+            };
+            const bool strip = columns.size() >= 2 * minimum_columns_per_cycle &&
+                std::ranges::all_of(visible_tones, [&](const VisibleTone& visible) {
+                    const auto& tone = *visible.tone;
+                    return tone.sampled_excerpt && window_samples > tone.end_sample - tone.first_sample;
+                }) && std::ranges::any_of(visible_tones, starts_in_window);
+            if (strip) {
+                constexpr std::size_t excerpt_width = 80, gap = 6;
+                const auto width = columns.size();
+                auto tone_width = std::min(excerpt_width, width);
+                for (unsigned step = 0; step < excerpt_zoom && tone_width < width; ++step)
+                    tone_width = std::min(tone_width * 2, width);
+                const auto pitch = tone_width + gap;
+                const auto capacity = (width + gap) / pitch;
+                std::erase_if(visible_tones, [&](const VisibleTone& visible) { return !starts_in_window(visible); });
+                std::ranges::sort(visible_tones, {}, [](const VisibleTone& visible) { return visible.tone->first_sample; });
+                if (visible_tones.size() > capacity)
+                    visible_tones.erase(visible_tones.begin(), visible_tones.end() - capacity);
+                bounds = layout(request.height, false);
+                for (std::size_t index = 0; index < visible_tones.size(); ++index) {
+                    auto& visible = visible_tones[index];
+                    const auto& tone = *visible.tone;
+                    const auto fraction = static_cast<long double>(std::min(tone.end_sample, end_sample) - tone.first_sample) /
+                        (tone.end_sample - tone.first_sample);
+                    auto& clip = visible.interval;
+                    clip.left = static_cast<long double>(index * pitch);
+                    clip.right = clip.left + tone_width;
+                    clip.visible_right = std::lerp(clip.left, clip.right, fraction);
+                }
+            }
+
+            std::vector<float> representative_levels;
+            for (const auto& visible : visible_tones) {
+                const auto points = visible.interval.measured_points;
                 const auto count = std::min<std::size_t>(points,16);
                 for (std::size_t i = 0; i < count; ++i) {
                     const auto sample = (2 * i + 1) * points / (2 * count);
-                    const auto magnitude = std::abs(tone.if_samples[sample]);
+                    const auto magnitude = std::abs(visible.tone->if_samples[sample]);
                     if (std::isfinite(magnitude)) representative_levels.push_back(magnitude);
                 }
-            });
+            }
             // One level for the whole view. A short fade or impulse should
             // remain local in the comparison, without scaling every tone.
             float scale = 1.e-20f;
@@ -456,20 +496,20 @@ BitmapSource raster_tone_scope(EachTone each_tone, std::uint64_t end_sample, std
             }
             const VisibleTone* newest = nullptr;
             for (const auto& visible : visible_tones) {
-                plot_tone(columns,visible.tone,visible.interval,bounds,scale,
-                          visible.strength,resolve_waveform(visible.tone));
-                if (!newest || visible.tone.end_sample > newest->tone.end_sample) newest = &visible;
+                plot_tone(columns,*visible.tone,visible.interval,bounds,scale,
+                          visible.strength,strip || resolve_waveform(*visible.tone));
+                if (!newest || visible.tone->end_sample > newest->tone->end_sample) newest = &visible;
             }
             const int width = static_cast<int>(request.width);
             const int detail_width = std::min(144, width / 3);
-            if (newest && !resolve_waveform(newest->tone) && bounds.label_lanes && detail_width >= 48) {
+            if (!strip && newest && !resolve_waveform(*newest->tone) && bounds.label_lanes && detail_width >= 48) {
                 detail.left = width - detail_width;
                 detail.bottom = 10 * bounds.label_lanes;
                 detail.bounds = {detail.bottom / 2, detail.bottom / 2 - 2, -1, 0};
                 detail.columns.resize(detail_width);
                 auto inset = std::span(detail.columns).subspan(2, detail.columns.size() - 4);
                 // The detail spans two IF cycles, one nominal bin interval.
-                const auto& tone = newest->tone;
+                const auto& tone = *newest->tone;
                 const auto inset_window = tone.if_timebase.spacing_samples;
                 const auto inset_end = std::min(tone.end_sample,end_sample);
                 const auto visible = interval(tone,inset_end,inset_window,static_cast<unsigned>(inset.size()));
@@ -485,7 +525,8 @@ BitmapSource raster_tone_scope(EachTone each_tone, std::uint64_t end_sample, std
 
 BitmapSource tone_scope_source(std::vector<std::shared_ptr<const matrix::Receipt>> receipts,
                                std::uint64_t end_sample, std::uint64_t window_samples,
-                               unsigned requested_width, unsigned requested_height, bool allow_partial_end) {
+                               unsigned requested_width, unsigned requested_height, bool allow_partial_end,
+                               unsigned excerpt_zoom) {
     return raster_tone_scope([receipts = std::move(receipts), end_sample, allow_partial_end](const auto& observe) {
         std::vector<float> levels;
         for (const auto& receipt : receipts) {
@@ -503,16 +544,17 @@ BitmapSource tone_scope_source(std::vector<std::shared_ptr<const matrix::Receipt
             for (std::size_t i = 0; i < levels.size(); ++i)
                 observe(receipt->scope_tones[i], strongest > 0 ? levels[i] / strongest : 0.f);
         }
-    }, end_sample, window_samples, requested_width, requested_height, allow_partial_end);
+    }, end_sample, window_samples, requested_width, requested_height, allow_partial_end, excerpt_zoom);
 }
 
 BitmapSource transmit_tone_scope_source(std::vector<std::shared_ptr<const matrix::ScopeTone>> tones,
                                        std::uint64_t end_sample, std::uint64_t window_samples,
-                                       unsigned requested_width, unsigned requested_height, bool allow_partial_end) {
+                                       unsigned requested_width, unsigned requested_height, bool allow_partial_end,
+                                       unsigned excerpt_zoom) {
     return raster_tone_scope([tones = std::move(tones), end_sample](const auto& observe) {
         for (const auto& tone : tones)
             if (tone) observe(*tone, std::min(1.f, typical_tone_level(*tone, end_sample)));
-    }, end_sample, window_samples, requested_width, requested_height, allow_partial_end);
+    }, end_sample, window_samples, requested_width, requested_height, allow_partial_end, excerpt_zoom);
 }
 
 } // namespace datapump::gui::matrix_ui

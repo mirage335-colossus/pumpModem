@@ -660,6 +660,151 @@ void message_seek_inside_live_capture_row() {
           "Matrix retained a pinned DATA cursor after the underlying capture row was evicted");
 }
 
+void decoded_excerpts_share_the_long_detector_timeline() {
+    using namespace matrix;
+    matrix_ui::Waterfall plots;
+    matrix_ui::MessageHistory messages;
+    ui::FieldState signals, detail;
+    Profile profile;
+    profile.copies=1;
+    profile.cells_per_tone=long_tone_holds.front();
+    plots.configure_profile(profile);
+
+    auto data=std::make_shared<Receipt>();
+    data->decision=Decision::data;
+    data->payload=0x17f;
+    data->scored_through=profile.block_samples();
+    data->detector.resize(profile.tone_count());
+    const auto last=profile.tone_count()-1;
+    for(auto slot=last-5;slot<=last;++slot) {
+        auto& tone=data->scope_tones.emplace_back();
+        tone.slot=static_cast<unsigned>(slot);
+        tone.position=176;
+        tone.first_sample=profile.tone_offset(slot)+profile.tone_samples()/2;
+        tone.if_timebase=ScopeTimebase::from_profile(profile);
+        tone.end_sample=tone.first_sample+tone.if_timebase.spacing_samples;
+        tone.coherence=.75f;
+        tone.expected_phase=0;
+        tone.if_sample_stride=16;
+        tone.sampled_excerpt=true;
+        tone.excerpt_carrier_hz=3.125;
+        for(unsigned i=0;i<tone.if_timebase.spacing_samples/tone.if_sample_stride;++i) {
+            const auto phase=2*std::numbers::pi*(tone.if_timebase.cycles_at(tone.first_sample)+
+                tone.if_sample_offset(i)/tone.if_timebase.period_samples());
+            tone.if_samples.push_back(Sample(std::polar(.8,phase+.5)));
+        }
+    }
+    data->detector.back().position=176;
+    plots.push(data);
+    messages.accept(*data,signals,detail);
+    const auto& final=data->scope_tones.back();
+    check(!signals.records.empty(),"Matrix long DATA did not populate message history");
+    const auto anchor=messages.latest_data(signals.records.front().id);
+    check(anchor&&anchor->sample+1==final.end_sample&&plots.seek_data(anchor->sample,anchor->ordinal)&&
+          plots.cursor().end==final.end_sample,
+          "Matrix detector-only history did not seek to the actual measured excerpt");
+
+    CaptureRow later;
+    later.first_sample=final.end_sample+cell_samples;
+    plots.push_live(later);
+    plots.select_row(0);
+    check(plots.cursor().receipt==data&&plots.tone_caption().starts_with("Tone 32"),
+          "A sampled scope excerpt shrank the associated long detector interval");
+    check(plots.seek_data(anchor->sample,anchor->ordinal)&&plots.cursor().receipt==data&&
+          plots.cursor().first==profile.tone_offset(last)&&plots.cursor().end==final.end_sample,
+          "Matrix lost the measured excerpt when only newer raw snapshots were retained");
+    check(plots.tone_caption(true)==plots.tone_caption(false)&&
+          plots.tone_caption().find("Phase alignment unverified")!=std::string::npos&&
+          plots.tone_caption().find("0.16 s sampled I/Q")!=std::string::npos,
+          "Matrix Auto did not show the measured scope or identify it as sampled and unaligned");
+
+    constexpr unsigned width=640,height=60;
+    const auto paint=[](const matrix_ui::Waterfall& view,bool auto_mode,unsigned plot_height) {
+        BitmapImage image(width,plot_height);
+        view.tone_source(width,plot_height,auto_mode).paint(full_bitmap_request(width,plot_height,false,true),
+            [&](unsigned x,unsigned y,PixelBlock block){image.blit(x,y,block);});
+        return image;
+    };
+    const auto measured=paint(plots,false,height);
+    check(measured.pixels()==paint(plots,true,height).pixels(),"Matrix Auto used a different scope raster at sampled DATA");
+    const auto pixel=[](const BitmapImage& image,unsigned x,unsigned y) {
+        const auto offset=3*(y*width+x);
+        const auto& pixels=image.pixels();
+        return std::array{pixels[offset],pixels[offset+1],pixels[offset+2]};
+    };
+    const auto has_traces=[&](const BitmapImage& image,unsigned left,unsigned right,unsigned top,unsigned bottom) {
+        bool blue=false,red=false;
+        for(unsigned y=top;y<bottom;++y)for(unsigned x=left;x<right;++x) {
+            const auto rgb=pixel(image,x,y);
+            blue|=rgb==std::array<unsigned char,3>{108,174,255};
+            red|=rgb==std::array<unsigned char,3>{255,78,82};
+        }
+        return blue&&red;
+    };
+    constexpr unsigned compact_height=30;
+    const auto compact=paint(plots,false,compact_height);
+    for(unsigned first:{0u,172u,344u}) {
+        check(has_traces(compact,first,first+80,15,compact_height)&&
+              has_traces(measured,first,first+80,15,height),
+              "Matrix long receive view failed to show several measured waveforms in its main trace");
+    }
+    const auto blank_gap=[&](const BitmapImage& raster,unsigned x,unsigned plot_height) {
+        for(unsigned y=0;y<plot_height;++y) {
+            const auto rgb=pixel(raster,x,y);
+            if(rgb!=std::array<unsigned char,3>{12,16,22}&&rgb!=std::array<unsigned char,3>{45,54,64})return false;
+        }
+        return true;
+    };
+    check(blank_gap(compact,82,compact_height)&&blank_gap(measured,168,height),
+          "Matrix long scope joined waveforms across unmeasured time");
+    plots.set_zoom(1);
+    const auto magnified=paint(plots,true,height);
+    check(plots.cursor().end==final.end_sample&&has_traces(magnified,85,156,15,height)&&
+          blank_gap(magnified,162,height),"Matrix first zoom step did not magnify measured excerpts at the same cursor");
+    plots.set_zoom(plots.maximum_zoom());
+    check(plots.cursor().end==final.end_sample&&has_traces(paint(plots,true,height),0,width,24,height),
+          "Matrix zoom moved the sampled cursor or lost its resolved waveform");
+    plots.set_zoom(0);
+
+    plots.set_view(matrix_ui::WaterfallView::fft_power);
+    check(plots.inspector_text()=="No captured FFT samples in view"&&
+          plots.scope_caption().find("0.00 s history")!=std::string::npos,
+          "Matrix exact tone seek exposed newer raw samples or underflowed its captured span");
+    plots.set_follow(true);
+    check(plots.cursor().end==later.first_sample+later.sample_count,
+          "Matrix Follow did not release the exact sampled tone cursor");
+
+    auto quiet=std::make_shared<Receipt>();
+    quiet->decision=Decision::complete;
+    quiet->first_sample=quiet->score_first_sample=profile.block_samples();
+    quiet->scored_through=2*profile.block_samples();
+    quiet->detector.resize(profile.tone_count());
+    plots.push(quiet);
+    CaptureRow quiet_capture;
+    quiet_capture.first_sample=quiet->first_sample+cell_samples;
+    plots.push_live(quiet_capture);
+    plots.select_row(0);
+    const auto timing=plots.tone_caption();
+    check(plots.cursor().receipt==quiet&&timing.find("excerpt through 2016.16 s")!=std::string::npos&&
+          timing.find("cursor 2048.32 s")!=std::string::npos,
+          "Matrix scope confused an earlier excerpt time with the quiet row's capture time");
+
+    matrix_ui::Waterfall partial;
+    partial.configure_profile(profile);
+    partial.push(data);
+    CaptureRow partial_capture;
+    partial_capture.first_sample=final.first_sample;
+    partial_capture.sample_count=final.if_timebase.spacing_samples/2;
+    const auto partial_end=partial_capture.first_sample+partial_capture.sample_count;
+    partial.push_live(partial_capture);
+    partial.select_row(0);
+    partial.set_zoom(1);
+    const auto cropped=paint(partial,true,height);
+    check(partial.cursor().end==partial_end&&partial.tone_caption().starts_with("Tone 32")&&
+          has_traces(cropped,332,412,15,height)&&blank_gap(cropped,413,height),
+          "Matrix scope omitted a partial excerpt named by its caption or drew it past the cursor");
+}
+
 void live_capture_timeline() {
     using namespace matrix;
     Profile profile;
@@ -2496,6 +2641,7 @@ int main() {
         sampled_replay_keeps_captures_for_message_seek();
         messages_and_waterfall_share_event_coordinates();
         message_seek_inside_live_capture_row();
+        decoded_excerpts_share_the_long_detector_timeline();
         live_capture_timeline();
         long_live_iq_history();
         plot_zoom_keeps_the_inspected_capture_time();

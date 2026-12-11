@@ -107,7 +107,9 @@ submerged in the individual capture spectra. Follow keeps the latest scored
 decision available while the plots continue along the capture timeline.
 In the 1 mW, 180 dB HF moderate Console check, each regular FFT measured
 0.16 s and snapshots were spaced 128.16 s apart. All 2,048 snapshots remained
-available after quiet closure, and selecting `t` returned to its DATA tones.
+available after quiet closure. Selecting `t` showed the same 13 DATA excerpts
+in Auto and Decoded tones at a 1,138-pixel scope width. Each measured 0.16 s
+and was mixed to 12.5 Hz.
 
 Select **Decoded tones** under **Scope view** to inspect a word after the
 receiver accepts it. The trace uses the fitted timing and carrier to mix each
@@ -129,12 +131,21 @@ with the strongest typical level in the same scored word through the cursor,
 including tones outside the zoomed view. Transmit brightness uses the output
 sample scale. Bright red spikes mark brief high-crest samples within the
 observed tone intervals. Each bracket marks an observed flat tone interval.
-When the brackets are too narrow
-to resolve the cycles, the overview shows a neutral amplitude envelope and
-the detail trace shows the newest visible tone. Zooming preserves the sample
-times and phase of both traces.
+With extended holds, the receiver retains brief I/Q excerpts and places them
+at their original capture times. At broad zoom the main scope displays the
+latest available excerpts side by side and separates them with blank columns
+for the omitted portions of the holds. The detector waterfall shows the full
+scored tone intervals. Select a received message to inspect its last DATA
+excerpts. The caption distinguishes the latest shown excerpt from a later
+inspection cursor. Coherence and impulse indicators describe the excerpt, and
+phase alignment remains unverified because the detector combines power across
+the hold. Ctrl+wheel magnifies the excerpts and restores elapsed-time spacing
+when the scope window fits within one excerpt. For ordinary tones that are
+too narrow to resolve, the scope draws their measured amplitude envelope
+with a detail trace of the newest visible tone.
 On TX, the observer uses the submitted waveform's known tone schedule and
-measures the generated samples in each full flat interval.
+measures the generated samples in each flat interval, taking only a brief
+excerpt for extended holds.
 The native observer filters and downsamples the mixed waveform, targeting
 about 16 retained points per scope cycle. The per-tone storage bound can
 reduce that density on long holds. Each recorded tone retains its timebase,
@@ -439,8 +450,9 @@ guards and scorer workspace. It checks all 1,024 payload candidates and
 the allowed carrier bins and UTC addresses. Across-tone subtraction
 suppresses fixed spectral lines, and adjacent-bin combining also tests
 spread tone energy. The native transmitter and simulator produce samples
-in chunks. The Console can show detector power and a bounded transmit
-preview. Phase-resolved receive scope data is unavailable on this profile.
+in chunks. The Console shows detector power, a bounded transmit preview and
+short measured receive excerpts on accepted DATA. A 160 ms excerpt may look
+noisy even when power accumulated over the full hold admits the word.
 Native playback can stream multiword messages. Browser-local playback
 keeps its existing 32-bit frame limit, which can rule out multiword runs
 and the longest single-word profiles. On a platform with that limit,

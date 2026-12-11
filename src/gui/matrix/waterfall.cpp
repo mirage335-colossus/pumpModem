@@ -343,7 +343,14 @@ void Waterfall::push(std::shared_ptr<const matrix::Receipt> receipt) {
     for (std::size_t index = append_start; index < receipt->detector.size(); ++index)
         rows_.push_back({primary, index});
     const auto excess = rows_.size() > capacity ? rows_.size() - capacity : 0;
-    if (excess) rows_.erase(rows_.begin(), rows_.begin() + static_cast<std::ptrdiff_t>(excess));
+    if (excess) {
+        const auto retained = rows_.begin() + static_cast<std::ptrdiff_t>(excess);
+        if (live_seek_ && live_seek_->sampled_excerpt &&
+            std::ranges::any_of(rows_.begin(), retained, [&](const RowRef& row) {
+                return row.receipt == live_seek_->data.receipt && row.index == live_seek_->data.index;
+            })) live_seek_.reset();
+        rows_.erase(rows_.begin(), retained);
+    }
     if (!live_rows_.empty()) {
         // The live capture timeline owns selection while present.
     } else if (follow_) selected_row_ = 0;
@@ -483,7 +490,7 @@ void Waterfall::push_live(std::shared_ptr<const matrix::CaptureRow> capture) {
         if (anchor == live_rows_.end() || anchor->capture->first_sample != selected_sample_) {
             anchor = live_rows_.begin();
             selected_sample_ = anchor->capture->first_sample;
-            live_seek_.reset();
+            if (live_seek_ && !live_seek_->sampled_excerpt) live_seek_.reset();
         }
         selected_row_ = static_cast<std::size_t>(live_rows_.end() - anchor - 1);
     }
@@ -576,7 +583,8 @@ std::pair<std::uint64_t,std::uint64_t> Waterfall::row_interval(const RowRef& row
     if(profile_&&receipt.detector.size()<=profile_->tone_count()) {
         const auto slot=profile_->tone_count()-receipt.detector.size()+row.index;
         const auto tone=std::ranges::lower_bound(receipt.scope_tones,slot,{},&matrix::ScopeTone::slot);
-        if(tone!=receipt.scope_tones.end()&&tone->slot==slot)
+        // Sparse scope excerpts occupy only part of the scored detector row.
+        if(tone!=receipt.scope_tones.end()&&tone->slot==slot&&!tone->sampled_excerpt)
             return {tone->first_sample,tone->end_sample};
     }
     if(row.index+1==receipt.detector.size()&&receipt.scope_sample_count)
@@ -611,6 +619,10 @@ Waterfall::Cursor Waterfall::cursor() const {
         const auto first = live_rows_.empty() ? 0 : live_rows_.back().capture->first_sample;
         return {first, *replay_through_, reference ? reference->receipt : nullptr};
     }
+    if (live_seek_ && live_seek_->sampled_excerpt) {
+        const auto& row = live_seek_->data;
+        return {row_interval(row).first, live_seek_->sample + 1, row.receipt};
+    }
     if(!live_rows_.empty()) {
         const auto& row=live_rows_[live_rows_.size()-1-selected_row_];
         const auto& capture=*row.capture;
@@ -630,20 +642,27 @@ bool Waterfall::seek_data(std::uint64_t sample,std::uint64_t ordinal) {
         if(row.receipt->decision!=matrix::Decision::data||row.receipt->ordinal!=ordinal)continue;
         const auto [first,end]=row_interval(row);
         if(sample<first||sample>=end)continue;
+        const auto& tones=row.receipt->scope_tones;
+        const auto excerpt=std::ranges::upper_bound(tones,sample,{},&matrix::ScopeTone::end_sample);
+        const bool retained_excerpt=excerpt!=tones.end()&&excerpt->sampled_excerpt&&excerpt->first_sample<=sample;
         if(live_rows_.empty()) {
             select_row(age);
+            if(retained_excerpt)live_seek_=LiveSeek{sample,row,true};
             return true;
         }
         const auto after=std::ranges::upper_bound(live_rows_,sample,{},
             [](const LiveRow& live){return live.capture->first_sample;});
-        if(after==live_rows_.begin())return false;
-        const auto& capture=*(after-1)->capture;
-        if(sample>=capture.first_sample+capture.sample_count&&(!replay_through_||sample>=*replay_through_))
-            return false;
-        // A live FFT row can straddle DATA and quiet. Use the exact DATA
-        // aperture when replay uses the nearest retained capture row as well.
-        select_row(static_cast<std::size_t>(live_rows_.end()-after));
-        live_seek_=LiveSeek{sample,row};
+        if(!retained_excerpt) {
+            if(after==live_rows_.begin())return false;
+            const auto& capture=*(after-1)->capture;
+            if(sample>=capture.first_sample+capture.sample_count&&(!replay_through_||sample>=*replay_through_))
+                return false;
+        }
+        // The stored tone excerpt can outlast the raw FFT row at its time.
+        const auto raw_age=after==live_rows_.begin() ? live_rows_.size()-1 :
+            static_cast<std::size_t>(live_rows_.end()-after);
+        select_row(raw_age);
+        live_seek_=LiveSeek{sample,row,retained_excerpt};
         return true;
     }
     return false;
@@ -695,7 +714,7 @@ std::string Waterfall::inspector_text() const {
         const auto& capture = *live_rows_[live_rows_.size() - 1 - selected_row_].capture;
         const auto end=selected_capture_end();
         const auto duration=waterfall_window_samples();
-        if(end>duration&&capture.first_sample+capture.sample_count<=end-duration)
+        if(capture.first_sample>=end||(end>duration&&capture.first_sample+capture.sample_count<=end-duration))
             return "No captured FFT samples in view";
         float peak=-std::numeric_limits<float>::infinity();
         for (const auto value : std::span(capture.power_db).subspan(position_begin_, position_count_))
@@ -996,8 +1015,8 @@ std::string Waterfall::scope_caption() const {
         const auto requested_first=end>desired?end-desired:0;
         const auto available_first=live_iq_summary_enabled_&&!live_iq_summary_.empty() ?
             live_iq_summary_.front().first_sample : live_rows_.front().capture->first_sample;
-        const auto first=std::max(available_first,requested_first);
-        const auto actual=std::min<std::uint64_t>(end-first,desired);
+        const auto first=std::clamp(available_first,requested_first,end);
+        const auto actual=end-first;
         std::size_t gaps=0;
         const auto raw_first=live_rows_.front().capture->first_sample;
         auto summary_end=first;
@@ -1084,7 +1103,7 @@ BitmapSource Waterfall::scope_source(unsigned requested_width,unsigned requested
                 {live_seek_->data.receipt});
         const auto available_first=live_iq_summary_enabled_&&!live_iq_summary_.empty() ?
             live_iq_summary_.front().first_sample : live_rows_.front().capture->first_sample;
-        const auto first=std::max(available_first,requested_first);
+        const auto first=std::clamp(available_first,requested_first,end);
         const auto raw_first=live_rows_.front().capture->first_sample;
         std::vector<IQSummaryBucket> summaries;
         auto summary_end=first;
@@ -1156,7 +1175,7 @@ Waterfall::ToneTimeline Waterfall::tone_timeline() const {
 BitmapSource Waterfall::tone_source(unsigned width,unsigned height,bool fallback_to_iq) const {
     auto timeline=tone_timeline();
     if(fallback_to_iq&&timeline.receipts.empty())return scope_source(width,height);
-    return tone_scope_source(std::move(timeline.receipts),timeline.end,timeline.duration,width,height,zoom_!=0);
+    return tone_scope_source(std::move(timeline.receipts),timeline.end,timeline.duration,width,height,zoom_!=0,zoom_);
 }
 
 std::string Waterfall::tone_caption(bool fallback_to_iq) const {
@@ -1177,16 +1196,27 @@ std::string Waterfall::tone_caption(bool fallback_to_iq) const {
         const auto& tone=*(upper-1);
         if(tone.end_sample<=first)continue;
         const auto& receipt=**row;
-        const auto elapsed=(tone.first_sample-receipt.first_sample+(tone.end_sample-tone.first_sample)/2.)/rate;
         const auto tone_offset=position_hz(static_cast<std::size_t>(tone.position));
-        const auto fitted_audio=matrix::grid_center_hz+receipt.nominal_shift_hz+
-            (tone_offset+receipt.scope_carrier_hz)*(1.+receipt.clock_ppm*1.e-6)+
-            receipt.drift_hz_per_second*elapsed;
+        const auto audio_center=matrix::grid_center_hz+receipt.nominal_shift_hz;
+        const auto samples=tone.end_sample-tone.first_sample;
+        auto fitted_audio=audio_center+tone_offset+tone.excerpt_carrier_hz;
+        if(!tone.sampled_excerpt) {
+            const auto offset=static_cast<double>(tone.first_sample-receipt.first_sample);
+            const auto elapsed=(offset+samples/2.)/rate;
+            fitted_audio=audio_center+(tone_offset+receipt.scope_carrier_hz)*(1.+receipt.clock_ppm*1.e-6)+
+                receipt.drift_hz_per_second*elapsed;
+        }
+        const auto frequency=number(fitted_audio,2)+(tone.sampled_excerpt?" Hz mixer · ":" Hz · ");
+        auto time=number(timeline.end/rate,2)+" s end · "+span;
+        if(tone.sampled_excerpt) {
+            const auto shown=std::min(tone.end_sample,timeline.end);
+            time=number(samples/rate,2)+" s sampled I/Q per tone · excerpt through "+number(shown/rate,2)+" s";
+            if(shown!=timeline.end)time+=" · cursor "+number(timeline.end/rate,2)+" s";
+        }
         const auto coherence=std::isfinite(tone.coherence)?number(tone.coherence*100,0)+"%":"unavailable";
         return "Tone "+std::to_string(tone.slot+1)+" · coherence "+coherence+" · "+
-            (unverified_alignment?"Phase alignment unverified · ":"")+
-            number(fitted_audio,2)+" Hz · "+number(timeline.end/rate,2)+
-            " s end · "+span+" · "+number(tone.if_timebase.frequency_hz(),1)+" Hz downmix · "+
+            (unverified_alignment?"Phase alignment unverified · ":"")+frequency+time+
+            " · "+number(tone.if_timebase.frequency_hz(),1)+" Hz downmix · "+
             (std::isfinite(tone.expected_phase)?"Blue reference · red measured":
                 "Gray measured trace · reference unavailable")+" · impulse spikes";
     }
