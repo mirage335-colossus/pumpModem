@@ -113,6 +113,11 @@ use the full configured Doppler width, B = 2σ, with the selected sole nominal
 differential delay between them. Receiver admission retains its conservative diffuse
 envelope. The approximation does not claim to cover every possible realization
 or a universal worst case.
+Matrix uses the same declaration convention for simulated captures. Its
+two independent Gaussian paths continue to draw innovations across render
+chunks. The declared differential delay also applies to the delayed tail.
+The fixed-amplitude bounded-ray comparison remains a manual diagnostic.
+[Matrix spread and sensitivity](../_ref/algorithms-matrixModem/fsk-long-duration.md#diffuse-bounds-across-spread-declarations)
 The published high-latitude-moderate FT8 comparison point at 10 Hz / 3 ms is no
 longer a Fast preset. Its Doppler width was B = 2σ and delay was the stated
 differential delay. These labels describe example conditions, not a complete

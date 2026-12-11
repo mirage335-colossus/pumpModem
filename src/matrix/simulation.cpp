@@ -724,7 +724,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         !std::isfinite(settings.arrival_seconds) ||
         settings.arrival_seconds < 0 || settings.arrival_seconds > 20 ||
         !std::isfinite(settings.delay_ms) || settings.delay_ms < 0 || settings.delay_ms > 500 ||
-        !std::isfinite(settings.spread_hz) || settings.spread_hz < 0 || settings.spread_hz > 100)
+        !std::isfinite(settings.spread_hz) || settings.spread_hz < 0 || settings.spread_hz > 100 ||
+        !std::isfinite(settings.common_doppler_hz) || std::abs(settings.common_doppler_hz) > 31.25)
         throw std::invalid_argument("Invalid Matrix simulation channel settings");
     if (!settings.oscillators && (!std::isfinite(settings.carrier_hz) ||
         !std::isfinite(settings.drift_hz_per_second) || !std::isfinite(settings.clock_ppm) ||
@@ -742,7 +743,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             !std::isfinite(model.phase_rad_sqrt_s) || model.phase_rad_sqrt_s < 0)
             throw std::invalid_argument("Invalid declared Matrix oscillator settings");
         declared.emplace(model, profile, settings.seed);
-        const auto curve = declared->carrier;
+        auto curve = declared->carrier;
+        curve.bias += settings.common_doppler_hz;
         const auto excursion = std::abs(curve.bias) + std::hypot(curve.sine, curve.cosine);
         const auto first = profile.position_begin();
         const auto last = first + profile.position_extent() - 1;
@@ -763,6 +765,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         throw std::invalid_argument("Flat Matrix simulation cannot add delay or Doppler spread");
     if (!update) throw std::invalid_argument("Matrix simulation needs a result observer");
     const auto has_oscillator_effect = [&] {
+        if (settings.common_doppler_hz != 0.) return true;
         if (!declared) return settings.carrier_hz != 0 || settings.drift_hz_per_second != 0 || settings.clock_ppm != 0;
         const auto& model = declared->settings;
         return model.clock_bound_ppm != 0 || (model.shift_hz != 0 && model.rf_bound_ppm != 0 &&
@@ -896,6 +899,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     auto next_progress = Clock::now() + progress_interval;
     const auto channel_end = profile.long_tone_energy() ? source.physical_end : source.horizon;
     const auto support_end = channel_end + delay_samples + detail::fractional_support_samples;
+    auto render_carrier = declared ? declared->carrier : DailyCurve{};
+    render_carrier.bias += settings.common_doppler_hz;
 
     const auto prepare = [&](std::size_t offset, std::size_t count, std::span<double> diffusion) {
         SimulationBlock block;
@@ -905,7 +910,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         // oscillator once the entire declared source and delay support ended.
         block.source_finished = profile.long_tone_energy() && double(offset) + block.clock.initial - arrival >= support_end;
         if (block.source_finished) return block;
-        block.carrier = integrated_chunk(declared->carrier, offset, count, iq_rate, tau);
+        block.carrier = integrated_chunk(render_carrier, offset, count, iq_rate, tau);
         if (!diffusion.empty()) {
             const auto sigma = nominal_diffusion * std::sqrt(1. + block.clock.step);
             for (std::size_t i = 0; i < count; ++i) {
@@ -949,7 +954,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                     const auto offset_phase = diffusion.empty() ? 0. : diffusion[i];
                     value *= std::polar(1., offset_phase + block.carrier.at(double(i)));
                 } else {
-                    const double frequency = settings.carrier_hz + settings.drift_hz_per_second * tx_seconds;
+                    const double frequency = settings.carrier_hz + settings.common_doppler_hz +
+                        settings.drift_hz_per_second * tx_seconds;
                     phase += tau * (previous_frequency + frequency) * .5 / iq_rate;
                     previous_frequency = frequency;
                     value *= std::polar(1., phase);
@@ -1098,7 +1104,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             }
             if (vulkan_lanes.empty()) work.render_status = "CPU render fallback: " + error;
             work.render_seconds += elapsed(setup_started);
-        } else if (gpu_required) {
+        } else {
             work.render_status = "CPU renderer for this capture length";
         }
     } else if (gpu_required) {

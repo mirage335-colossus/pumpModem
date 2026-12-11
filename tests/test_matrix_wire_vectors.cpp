@@ -9,6 +9,7 @@
 #include <complex>
 #include <cstdint>
 #include <iostream>
+#include <limits>
 #include <numbers>
 #include <optional>
 #include <span>
@@ -499,6 +500,19 @@ void check_long_tone_visits(const datapump::Crypto& key) {
     const auto opening = utc_opening_address(start, period);
     const auto first = utc_transmit_word_address(single, start, 0);
     const auto next = utc_transmit_word_address(single, start, 1);
+    const Profile extended{.copies = 4, .cells_per_tone = 81920, .address_mode = AddressMode::utc};
+    if (std::numeric_limits<std::size_t>::max() <= std::numeric_limits<std::uint32_t>::max()) {
+        require(!extended.long_waveform_samples_fit(), "Matrix truncated a native long waveform on a 32-bit platform");
+        bool rejected = false;
+        try { extended.validate(); }
+        catch (const std::invalid_argument&) { rejected = true; }
+        require(rejected, "Matrix admitted a native-only waveform before checking its sample ranges");
+    } else {
+        extended.validate();
+        require(extended.long_waveform_samples_fit() && extended.address_step() == 819200 &&
+                extended.utc_opening_period() == period,
+            "Matrix changed the native long waveform calendar at 64-bit sample lengths");
+    }
 
     static_assert(valid_long_tone_hold(2, 8000) && valid_long_tone_hold(4, 4000) &&
                   !valid_long_tone_hold(0, 400) && !valid_long_tone_hold(3, 400) &&

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <complex>
@@ -33,21 +34,28 @@ inline constexpr int hop_ramp_samples = 64;
 inline constexpr int hop_flat_offset = hop_quiet_samples + hop_ramp_samples;
 // Each hold is the total number of energy cells per logical tone, across its visits.
 inline constexpr unsigned max_unmerged_long_tone_cells = 25600;
-inline constexpr std::array<unsigned, 11> long_tone_holds{
-    400, 800, 1600, 3200, 6400, 12800, 16000, max_unmerged_long_tone_cells, 51200, 102400, 204800};
+inline constexpr unsigned legacy_max_long_tone_cells = 204800;
+inline constexpr unsigned max_long_checkpoint_factor = 16;
+inline constexpr std::array<unsigned, 13> long_tone_holds{
+    400, 800, 1600, 3200, 6400, 12800, 16000, max_unmerged_long_tone_cells, 51200, 102400,
+    legacy_max_long_tone_cells, 327680, 409600};
 inline constexpr unsigned long_tone_checkpoint_cells = 16;
 
-constexpr unsigned long_tone_checkpoint_factor(unsigned total_cells) {
-    return total_cells > max_unmerged_long_tone_cells ? total_cells / max_unmerged_long_tone_cells : 1u;
+constexpr unsigned long_tone_checkpoint_factor(unsigned total_cells, int iq_rate = sample_rate) {
+    if (total_cells > legacy_max_long_tone_cells) return max_long_checkpoint_factor;
+    // Keep a 2.048-second minimum acquisition step at 8 kHz so tracking
+    // can cover the full UTC uncertainty interval.
+    const auto timing_factor = iq_rate == 8000 ? 2u : 1u;
+    return std::max(timing_factor, total_cells / max_unmerged_long_tone_cells);
 }
 
-constexpr bool valid_long_tone_hold(unsigned copies, unsigned cells_per_tone) {
-    if ((copies != 1 && copies != 2 && copies != 4) ||
+constexpr bool valid_long_tone_hold(unsigned copies, unsigned cells_per_tone, int iq_rate = sample_rate) {
+    if ((iq_rate != sample_rate && iq_rate != 8000) || (copies != 1 && copies != 2 && copies != 4) ||
         cells_per_tone < long_tone_holds.front() ||
         cells_per_tone > long_tone_holds.back() / copies)
         return false;
     const unsigned total = copies * cells_per_tone;
-    const unsigned checkpoint = long_tone_checkpoint_cells * long_tone_checkpoint_factor(total);
+    const unsigned checkpoint = long_tone_checkpoint_cells * long_tone_checkpoint_factor(total, iq_rate);
     if (cells_per_tone % checkpoint != 0) return false;
     for (const auto hold : long_tone_holds)
         if (total == hold) return true;
@@ -77,6 +85,8 @@ inline constexpr auto utc_data_start_period = std::chrono::seconds(2);
 inline constexpr std::chrono::nanoseconds max_automatic_utc_opening_period = std::chrono::milliseconds(2048);
 inline constexpr auto utc_search_radius = std::chrono::seconds(6);
 inline constexpr unsigned max_utc_candidates = 32;
+// A 40.96 s aperture step on each side plus the two 6 s clock guards.
+inline constexpr unsigned max_long_utc_candidates = 46;
 inline constexpr unsigned max_utc_opening_candidates = 8;
 inline constexpr unsigned max_utc_menu = max_utc_candidates + max_utc_opening_candidates;
 
@@ -98,7 +108,7 @@ UtcAddressRange utc_candidate_addresses(UtcTime first_capture_start, UtcTime las
                                         std::chrono::nanoseconds word_duration);
 // Exact DATA starts inside the inclusive clock uncertainty interval.
 UtcAddressRange utc_candidate_word_points(UtcTime first_capture_start, UtcTime last_capture_start,
-                                          std::chrono::nanoseconds slot);
+                                          std::chrono::nanoseconds slot, unsigned candidate_limit = max_utc_candidates);
 // The even UTC starts inside the same inclusive clock uncertainty interval.
 UtcAddressRange utc_candidate_openings(UtcTime first_capture_start, UtcTime last_capture_start);
 
@@ -182,12 +192,18 @@ struct Profile {
     constexpr std::size_t block_samples() const {
         return hopping ? tone_count() / 2 * hop_samples : tone_count() * tone_samples();
     }
+    // Long, non-hopped words can exceed a platform's IQ or PCM index range.
+    constexpr bool long_waveform_samples_fit() const {
+        const auto iq_per_visit = std::uint64_t(symbols) * cell_samples * cells_per_tone;
+        return copies && iq_per_visit <= std::numeric_limits<std::size_t>::max() / copies &&
+            audio_samples_fit(static_cast<std::size_t>(iq_per_visit * copies));
+    }
     constexpr std::chrono::nanoseconds utc_slot() const {
         return std::chrono::nanoseconds(std::int64_t(block_samples()) * (1'000'000'000 / iq_rate()));
     }
     constexpr bool long_tone_energy() const { return cells_per_tone >= long_tone_holds.front(); }
     constexpr unsigned long_checkpoint_factor() const {
-        return long_tone_checkpoint_factor(copies * cells_per_tone);
+        return long_tone_checkpoint_factor(copies * cells_per_tone, iq_rate());
     }
     constexpr unsigned acquisition_step_samples() const {
         return long_tone_energy() ? long_tone_checkpoint_cells * long_checkpoint_factor() * cell_samples : cell_samples / 8;

@@ -358,8 +358,9 @@ opening grid and all 352 keyed positions while holding each transmitted
 tone across multiple 160 ms receive cells. The receiver sums short-cell
 power with a separate coherent scorer. Each keyed word hypothesis therefore
 visits fewer tone rows while retaining energy from all the cells. The
-extended candidates cover Doppler up to 0.5 Hz, delay up to 1 ms, a static
-sample-clock allowance up to 100 ppm and no declared affine drift. The
+extended candidates require sufficient separation for the declared Doppler
+and sufficient dwell for the declared delay. They cover a static sample-clock
+allowance up to 100 ppm and no declared affine drift. The
 planner caps them at 256 scored tones and 8,192 receive cells. That is
 32 MiB of raw IQ for the largest word, before projection, keyed maps and
 temporary workspace. These bounds reflect the current tested geometries.
@@ -497,6 +498,74 @@ and a dual-Blackwell host under separate simulated channel realizations.
 The hosted 190 dB nominal control on the same waveform exhausted its
 blind search. [Production deep-hold tests](../_appraisal/algorithms-matrixModem/detector-ui/long-link-check.md#production-deep-hold-replays)
 
+#### Long holds with a disciplined carrier
+
+Auto can use a Doppler-weighted FFT when the equipment limits carrier error
+to ±0.01 Hz and sample-clock error to ±0.0001 ppm. A GPSDO driving baseband
+and the 30 MHz RF shift gives a ±3.0003 mHz equipment envelope. The planner
+uses the oscillator's declared phase diffusion and the channel's Doppler
+width to select an aperture and spectral weights. The receiver shares each
+checkpoint across every UTC address and all 1,024 payloads. HF Typical
+keeps its qualified 2.56-second, three-bin projection. Other declarations
+can select a different aperture or number of bins. The projection uses
+CPU. A forced GPU-only request reports the unavailable route.
+[Projection model](../_ref/algorithms-matrixModem/fsk-long-duration.md#shared-doppler-bins-for-a-disciplined-carrier)
+
+For a wider spread, Auto selects the lowest-rate compatible grid and keeps
+the greatest number of positions available at that rate. The 6.25 Hz grid
+keeps all 352 positions. The 8 kHz IQ profiles use 15.625, 31.25, 62.5 or
+125 Hz tone separation, with 128, 64, 32 or 16 positions in the audio
+passband, respectively. Wider spacing is needed for these declarations.
+Reducing the total pool alone does not confer white-noise sensitivity.
+The narrower keyed choices have separate diversity and interception costs.
+At 6 Hz spread and above, the 8 kHz projection can cover up to one quarter
+of the declared spread in carrier displacement and up to ±100 ppm of
+sample-clock error. It charges the whole carrier envelope in the spectral
+response and includes clock slip in its timing support. A GPSDO is optional
+when the declared equipment stays within those bounds.
+
+The two additional native hold lengths use 327,680 or 409,600 cells per
+logical tone. Sixteen base checkpoints share each stored row, so the
+two histories are about 160 and 200 MiB before map and capture workspace.
+The transmit grid remains 2.048 seconds. The blind receiver evaluates
+up to 40.96-second timing intervals at 3.2 kHz or 16.384 seconds at 8 kHz.
+It keeps the ±6-second UTC clock allowance and checks all eligible exact
+addresses, up to 46 per onset. These profiles exceed
+the 32-bit browser's sample range. Native simulation renders IQ on the CPU
+when its source exceeds the Vulkan renderer's index range. Native audio
+transmission streams bounded chunks without allocating a whole word.
+
+At 1 mW with −174 dBm/Hz input noise and a requested 3 dB reserve, the
+declared GPSDO OCXO and shared 30 MHz shift on HF Typical give estimated
+margins of 3.13 dB at 190 dB loss and 3.10 dB at 191 dB loss with three carrier
+hypotheses. DATA airtime
+is 12.14 and 19.42 days per 10-bit word respectively, and each quiet slot
+adds one word duration. At 192 dB the deepest 24.27-day profile falls
+0.39 dB short of reserve. [GPSDO replay evidence](../_appraisal/algorithms-matrixModem/detector-ui/long-link-check.md#gpsdo-and-a-shared-shift-reference)
+
+At the same power, noise and reserve with GPSDO XO, the provisional planner
+accepts 190 dB for Sub9 Best, Moderate and Worst, HF Best, HF Typical, HF Common
+and Acoustic Worst. HF Best takes 6.07 days of DATA per word and HF Common
+takes 24.27 days. The wider 6–55 Hz declarations have compatible rolling
+waveforms at stronger signal levels. Their 8 kHz catalogue ends at 9.71 days
+of DATA per word. At 190 dB and the full reserve even an ideal stationary
+Gaussian detector needs about 22 days at 6 Hz, 37 at 10 Hz, 110 at 30 Hz and
+200 at 55 Hz, given the stated reliability targets. Real reception can
+require more time. [Finite diffuse bounds](../_ref/algorithms-matrixModem/fsk-long-duration.md#diffuse-bounds-across-spread-declarations)
+
+The margin model assumes the declared Gaussian spread is centered. A
+shared station clock does not remove common ionospheric Doppler shift,
+nonstationary fading, or outages. Multi-day RF delivery and interception
+performance need field qualification. [Channel-model limits](../_ref/algorithms-matrixModem/fsk-long-duration.md#shared-doppler-bins-for-a-disciplined-carrier)
+
+On HF Typical, Auto can search three carrier hypotheses with one
+FFT when their scoring allowance fits the original waveform and reserve.
+The bank includes zero and ±0.390625 Hz, covering some common-Doppler
+conditions outside the oscillator bound. The estimate still describes the
+centered channel. A constant-shift diagnostic, `--common-doppler-hz`, applies
+the same shift to simulated propagation without changing the declaration or
+giving the receiver the shift. [Bank and limits](../_ref/algorithms-matrixModem/fsk-long-duration.md#bounded-common-doppler-search-for-hf-typical)
+
 An extended word supports one, two or four visits per logical tone, with
 at least 400 cells in each visit and the existing checkpoint-aligned total
 per logical tone. Each of the 32 coded labels appears once per round in a
@@ -506,11 +575,11 @@ UTC address and quiet timing as its one-visit equal-airtime counterpart.
 Auto considers a shorter visit within the selected long waveform only at
 the same airtime and energy, with sufficient modeled reserve and bounded
 extra receiver work. Explicit visit count remains available on Matrix Modem.
-Use the same visit schedule at both ends. Extended profiles use the standard
-wide pool with optional hopping, Helper, transmitted cover and affine search
-disabled. The planner allows up to 0.5 Hz declared Doppler spread,
-1 ms differential delay, a ±100 ppm sample clock, and a carrier location
-within ±31.25 Hz. A fixed-offset search remains part of the trajectory
+Use the same visit schedule at both ends. Extended profiles disable optional
+hopping, Helper, transmitted cover and affine search. The standard rolling
+power route retains a ±100 ppm sample clock and a carrier location within
+±31.25 Hz when its trajectory and tracking limits are met. Wider-spacing
+rolling holds use the Doppler-weighted route. A fixed-offset search is part of the trajectory
 receiver and can run alone when the declared movement budget allows it.
 The receiver combines power from short cells, so phase continuity over a
 visit is unnecessary. An RF fade removes wanted energy while noise and

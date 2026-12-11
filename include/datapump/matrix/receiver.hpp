@@ -28,6 +28,17 @@ inline constexpr float wide_energy_support_cutoff = 9.5f;
 // Provisional energy margin for blind acquisition on compact tone alphabets.
 inline constexpr float compact_acquisition_energy_cutoff = 8.5f;
 inline constexpr float long_acquisition_energy_cutoff = 7.2f;
+inline constexpr float long_diffuse_max_carrier_hz = .01f;
+inline constexpr float long_diffuse_max_clock_ppm = .0001f;
+inline constexpr float long_diffuse_max_doppler_hz = 55.f;
+
+// Wide spectra tolerate a bounded carrier displacement without another
+// trajectory bank. The projection charges that full envelope in its gain.
+constexpr bool long_diffuse_envelope(unsigned iq_rate, float doppler_hz, float carrier_hz, float clock_ppm) {
+    if ((iq_rate == sample_rate || iq_rate == 8000) &&
+        carrier_hz <= long_diffuse_max_carrier_hz && clock_ppm <= long_diffuse_max_clock_ppm) return true;
+    return iq_rate == 8000 && doppler_hz >= 6.f && carrier_hz <= doppler_hz / 4.f && clock_ppm <= 100.f;
+}
 
 struct Search {
     // Explicit ordinal mode uses this opening menu. A configured-start UTC
@@ -84,6 +95,16 @@ struct Search {
     // Maximum frequency excursion in physical Hz about an unknown center.
     // Zero preserves the stationary search.
     float long_carrier_wander_hz = 0;
+    // Use a longer Doppler-weighted projection when the declared oscillator
+    // envelope fits the nominal carrier. The on-air waveform is unchanged.
+    bool long_diffuse_projection = false;
+    // Full two-sigma Gaussian Doppler width in physical Hz and relative
+    // oscillator phase diffusion in radians per square root of a second.
+    float long_diffuse_doppler_hz = .5f;
+    float long_diffuse_phase_rad_sqrt_s = 0.f;
+    // Share the checkpoint FFT across three carrier centers to cover a
+    // common propagation Doppler shift under the stable 0.5 Hz declaration.
+    bool long_diffuse_translations = false;
     void validate(std::uint32_t iq_rate = sample_rate) const;
     unsigned tracking_radius_steps(const Profile&) const;
     // The stationary energy threshold before any carrier-trajectory allowance.

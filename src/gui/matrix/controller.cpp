@@ -100,6 +100,8 @@ std::string simulation_description(const datapump::matrix::Simulation& simulatio
     if(search.configured_start)text+=" · Aligned diagnostic";
     if(acquisition=="coarse")text+=" · Coarse acquisition diagnostic";
     if(search.fine_phase_search)text+=" · Fine-phase acquisition diagnostic";
+    if(search.long_diffuse_projection)text+=" · Doppler-weighted FFT";
+    if(search.long_diffuse_translations)text+=" · 3 carrier trials";
     if(search.long_carrier_wander_hz>0) {
         text+=(acquisition=="trajectories"?" · Diagnostic carrier trajectories ±":" · Automatic carrier trajectories ±")+
             number(search.long_carrier_wander_hz)+" Hz";
@@ -821,10 +823,18 @@ struct Controller::Impl {
                     <<" s · Receive work "<<std::defaultfloat<<std::setprecision(3)<<plan.estimated_receiver_work
                     <<"× reference\n"<<std::fixed<<std::setprecision(2)
                     <<"Block E/N₀ "<<plan.block_en0_db<<" dB · provisional target "<<plan.required_en0_db
-                    <<" dB · estimated margin "<<plan.margin_db<<" dB · requested "<<*settings.reserve_db<<" dB\n"
-                    <<"Search ±"<<plan.search.carrier_radius_hz<<" Hz · ±"<<plan.search.clock_trial_ppm
-                    <<" ppm clock · ±"<<plan.search.spread_bins
-                    <<" spread bins\n";
+                    <<" dB · estimated margin "<<plan.margin_db<<" dB · requested "<<*settings.reserve_db<<" dB\n";
+                if(plan.search.long_diffuse_projection) {
+                    const bool millihertz=plan.search.carrier_radius_hz<1.f;
+                    display<<"Doppler-weighted FFT · "<<launch_command::format_number(plan.doppler_hz)
+                        <<" Hz Doppler · ±"<<std::setprecision(1)
+                        <<(millihertz?1000.:1.)*plan.search.carrier_radius_hz
+                        <<(millihertz?" mHz":" Hz")<<" declared carrier envelope\n"<<std::setprecision(2);
+                    if(plan.search.long_diffuse_translations)
+                        display<<"Common Doppler search · 3 carrier trials\n";
+                } else
+                    display<<"Search ±"<<plan.search.carrier_radius_hz<<" Hz · ±"<<plan.search.clock_trial_ppm
+                        <<" ppm clock · ±"<<plan.search.spread_bins<<" spread bins\n";
                 if(plan.search.clock_tolerance_ppm>0.)
                     display<<"Held-tone power search · ±"<<plan.search.clock_tolerance_ppm
                         <<" ppm sample-clock allowance\n";
@@ -1768,7 +1778,8 @@ void Controller::select(Field field,std::string value) {
             if(split_hold) {
                 const auto total=proposed.cells_per_tone*static_cast<unsigned>(std::stoul(previous_copies));
                 proposed.cells_per_tone=total/proposed.copies;
-                if(total%proposed.copies||!datapump::matrix::valid_long_tone_hold(proposed.copies,proposed.cells_per_tone))
+                if(total%proposed.copies||!datapump::matrix::valid_long_tone_hold(
+                    proposed.copies,proposed.cells_per_tone,proposed.iq_rate()))
                     throw std::invalid_argument("The current long-tone hold cannot be divided into that many supported visits. Change the cells per tone visit first.");
             }
             proposed.validate();
@@ -2029,6 +2040,13 @@ void Controller::activate(Command command) {
         if(search.long_carrier_wander_hz>search.carrier_radius_hz) {
             report_error("Carrier radius is below the automatic trajectory allowance. Restore the planned radius or choose a diagnostic acquisition mode.");
             return;
+        }
+        if(search.long_diffuse_projection&&(acquisition=="trajectories"||
+           !datapump::matrix::long_diffuse_envelope(profile.iq_rate(),search.long_diffuse_doppler_hz,
+               search.carrier_radius_hz,search.clock_tolerance_ppm))) {
+            search.long_diffuse_projection=false;
+            search.long_diffuse_translations=false;
+            search.spread=true;
         }
         try {
             const auto& aperture=impl_->fields[index(Field::matrix_energy_aperture)].text;

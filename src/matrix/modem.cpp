@@ -32,10 +32,6 @@ constexpr std::string_view hop_domain = "datapump/matrix-fsk/hop-shift/v1";
 constexpr std::string_view narrow_profile_suffix = "/hf128-experimental-v1";
 constexpr double tau = 2.0 * std::numbers::pi_v<double>;
 constexpr auto max_utc_time = std::chrono::nanoseconds::max().count();
-// The platform can reject the larger audio frame count only after the
-// underlying IQ word length has been computed without wrapping.
-static_assert(std::uint64_t(symbols) * long_tone_holds.back() * cell_samples <=
-              std::numeric_limits<std::size_t>::max());
 
 auto utc_interval_nanoseconds(std::chrono::nanoseconds interval) {
     if (interval.count() <= 0) throw std::invalid_argument("Matrix UTC interval must be positive.");
@@ -389,8 +385,10 @@ UtcAddressRange utc_candidate_addresses(UtcTime first_capture_start, UtcTime las
 }
 
 UtcAddressRange utc_candidate_word_points(UtcTime first_capture_start, UtcTime last_capture_start,
-                                          std::chrono::nanoseconds slot) {
-    return utc_candidate_points(first_capture_start, last_capture_start, slot, max_utc_candidates);
+                                          std::chrono::nanoseconds slot, unsigned candidate_limit) {
+    if (!candidate_limit || candidate_limit > max_long_utc_candidates)
+        throw std::invalid_argument("Matrix UTC word point limit exceeds the supported menu.");
+    return utc_candidate_points(first_capture_start, last_capture_start, slot, candidate_limit);
 }
 
 UtcAddressRange utc_candidate_openings(UtcTime first_capture_start, UtcTime last_capture_start) {
@@ -406,10 +404,10 @@ void Profile::validate() const {
     if (copies == 0 || copies > 64) throw std::invalid_argument("Matrix copies must be from 1 through 64");
     const bool extended_hold = cells_per_tone == 64 && waveform == Waveform::standard &&
                                position_pool == PositionPool::hf_wide_352 && copies <= 4;
-    const bool long_hold = waveform == Waveform::standard && position_pool == PositionPool::hf_wide_352 &&
-                           !hopping && valid_long_tone_hold(copies, cells_per_tone);
+    const bool long_hold = position_pool == PositionPool::hf_wide_352 && !hopping &&
+                           valid_long_tone_hold(copies, cells_per_tone, iq_rate());
     if (!cells_per_tone || (cells_per_tone > 32 && !extended_hold && !long_hold)) {
-        throw std::invalid_argument("Matrix tone hold exceeds the supported geometry. Long holds require the standard wide-pool profile, hopping off, and a supported total hold over one, two or four visits.");
+        throw std::invalid_argument("Matrix tone hold exceeds the supported geometry. Long holds require hopping off and a checkpoint-aligned hold over one, two or four visits.");
     }
     if (waveform != Waveform::standard && (hopping || position_pool == PositionPool::hf_guarded_128))
         throw std::invalid_argument("Matrix hopping and the guarded position pool require the 6.25 Hz profile");
@@ -434,7 +432,7 @@ void Profile::validate() const {
     if (!long_hold && block_samples() > std::size_t(symbols) * 64 * cell_samples * 32) {
         throw std::invalid_argument("Matrix block exceeds the configured waveform bound");
     }
-    if (long_hold && !audio_samples_fit(block_samples())) {
+    if (long_hold && !long_waveform_samples_fit()) {
         throw std::invalid_argument("Matrix long waveform exceeds the platform audio sample range");
     }
 }

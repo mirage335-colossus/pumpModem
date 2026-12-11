@@ -52,6 +52,7 @@ constexpr float energy_reference = 6.7f;
 constexpr float aided_coherent_cutoff = 22.f;
 constexpr float statistical_cutoff = 10.f;
 constexpr float power_cap = 8.f;
+constexpr unsigned long_diffuse_nominal_plane = 1;
 // For K >= 32, a projection error E <= median / (16 sqrt(K)) gives
 // sqrt(K) * (sqrt(ln 2) + sqrt(8)) * E / (median - E) < 0.232
 // after median scaling and radial clipping. Leave room for FP32 arithmetic.
@@ -191,6 +192,7 @@ struct Peak {
     bool statistical = false;
     bool helper_aided = false;
     unsigned long_wander_path = 0; // One-based; zero selects the stationary projection.
+    unsigned long_diffuse_plane = long_diffuse_nominal_plane;
 };
 
 struct LongWanderLane {
@@ -275,6 +277,21 @@ void Search::validate(std::uint32_t iq_rate) const {
         throw Error("Matrix spread aperture requires 1–16 bins on each side of the center.");
     if (!(long_carrier_wander_hz >= 0 && long_carrier_wander_hz <= carrier_radius_hz))
         throw Error("Matrix long carrier wander must be between zero and the carrier radius.");
+    if (long_diffuse_translations && (!long_diffuse_projection || iq_rate != sample_rate ||
+        long_diffuse_doppler_hz != .5f || carrier_radius_hz > long_diffuse_max_carrier_hz ||
+        clock_tolerance_ppm > long_diffuse_max_clock_ppm))
+        throw Error("Matrix common Doppler search requires the stable-carrier 0.5 Hz diffuse projection on the standard grid.");
+    if (long_diffuse_projection) {
+        if (!long_diffuse_envelope(iq_rate, long_diffuse_doppler_hz, carrier_radius_hz, clock_tolerance_ppm) ||
+            long_carrier_wander_hz || spread)
+            throw Error("Matrix long diffuse projection exceeds its carrier, clock or Doppler bounds.");
+        if (!(long_diffuse_doppler_hz >= 0 && long_diffuse_doppler_hz <= long_diffuse_max_doppler_hz) ||
+            !(std::isfinite(long_diffuse_phase_rad_sqrt_s) && long_diffuse_phase_rad_sqrt_s >= 0))
+            throw Error("Matrix long diffuse projection needs a Gaussian Doppler width of 0–55 Hz and finite phase diffusion.");
+        if (projection_compute > StageCompute::cpu ||
+            (compute == Compute::gpu && projection_compute == StageCompute::automatic))
+            throw Error("Matrix long diffuse projection is unavailable on the GPU. Select Auto or CPU processing.");
+    }
     if (!std::isfinite(energy_cutoff) || energy_cutoff <= 0 ||
         !std::isfinite(coherent_cutoff) || coherent_cutoff <= 0)
         throw Error("Matrix energy and coherent cutoffs must be finite and positive.");
@@ -322,14 +339,20 @@ unsigned Search::tracking_radius_steps(const Profile& profile) const {
 float Search::energy_cutoff_for(const Profile& profile, bool acquiring) const {
     const auto tracked = profile.long_tone_energy() ? std::max(energy_cutoff, long_acquisition_energy_cutoff) :
         energy_cutoff;
-    if (!acquiring) return tracked;
+    const auto charge_translations = [&](float cutoff) {
+        return long_diffuse_translations ?
+            detail::carrier_trajectory_cutoff(cutoff, detail::LongDiffuse::translated_planes - 1) : cutoff;
+    };
+    if (!acquiring) return charge_translations(tracked);
     // A partial DATA aperture can admit the wrong word before its true
     // onset, particularly with a compact tone alphabet.
     const auto fallback = profile.waveform == Waveform::standard ? tracked :
         std::max(tracked, compact_acquisition_energy_cutoff);
     const auto initial = acquisition_energy_cutoff.value_or(fallback);
-    return profile.long_tone_energy() ? detail::long_utc_acquisition_cutoff(profile,
-        std::max(initial, long_acquisition_energy_cutoff)) : initial;
+    if (!profile.long_tone_energy()) return initial;
+    const auto minimum = profile.waveform == Waveform::standard ? long_acquisition_energy_cutoff :
+        compact_acquisition_energy_cutoff;
+    return charge_translations(detail::long_utc_acquisition_cutoff(profile, std::max(initial, minimum)));
 }
 
 struct Receiver::Impl {
@@ -343,6 +366,7 @@ struct Receiver::Impl {
     const std::chrono::nanoseconds key_quantum;
     const std::uint64_t address_stride;
     const bool exact_calendar, bucket_calendar;
+    const unsigned exact_address_limit;
     const std::size_t fit_radius;
     const std::uint64_t clock_support;
     const std::uint64_t left_support;
@@ -413,6 +437,7 @@ struct Receiver::Impl {
     std::uint64_t projected_group_start = 0;
     unsigned projected_group_count = 0;
     std::size_t projected_start_step = 0;
+    unsigned projected_diffuse_plane = long_diffuse_nominal_plane;
     bool accelerator_prefetch_measured = false;
     unsigned accelerator_prefetch_skips = 0;
     double accelerator_prefetch_penalty = 0.;
@@ -445,6 +470,8 @@ struct Receiver::Impl {
           tones(static_cast<unsigned>(p.tone_count())), block(p.block_samples()),
           key_quantum(p.utc_key_slot()), address_stride(p.address_step()), exact_calendar(p.utc_exact_calendar()),
           bucket_calendar(p.address_mode == AddressMode::utc && p.utc_uniform_calendar() && !exact_calendar),
+          exact_address_limit(p.long_checkpoint_factor() == max_long_checkpoint_factor ?
+              max_long_utc_candidates : max_utc_candidates),
           fit_radius(p.long_tone_energy() ? p.acquisition_step_samples() : p.tone_samples()),
           clock_support(s.clock_trial_ppm ? detail::fractional_support_samples + 1 +
               std::uint64_t(std::ceil(block * s.clock_trial_ppm / (1.e6 - s.clock_trial_ppm))) : 0),
@@ -452,7 +479,7 @@ struct Receiver::Impl {
           track_steps(s.tracking_radius_steps(p)),
           group_starts(p.long_tone_energy() ? 1u : std::min(max_starts, std::max(1u, 1024u / tones))),
           aperture_step(s.fine_phase_search ? 1u : p.acquisition_step_samples()),
-          shift_count(int(std::ceil(search.carrier_radius_hz / bin_hz))),
+          shift_count(s.long_diffuse_projection ? 0 : int(std::ceil(search.carrier_radius_hz / bin_hz))),
           clip_rows(std::size_t(1 + 2 * shift_count) >= detail::coherent_shift_minimum &&
                     s.coherent_compute != StageCompute::accelerator),
           spread_support_gain([&] {
@@ -472,14 +499,21 @@ struct Receiver::Impl {
             // ingest chunk may finish several checkpoints before scoring.
             const auto retention = block + fit_radius + (2 * track_steps + 1) * aperture_step +
                                    detail::LongPower::maximum_batch_samples;
+            std::optional<detail::LongDiffuse> diffuse;
+            if (s.long_diffuse_projection)
+                diffuse.emplace(profile, s.long_diffuse_doppler_hz, s.carrier_radius_hz, s.long_diffuse_phase_rad_sqrt_s);
             long_power = std::make_unique<detail::LongPower>(retention,
                 s.compute == Compute::gpu && s.projection_compute != StageCompute::cpu,
-                profile.long_checkpoint_factor());
+                profile.long_checkpoint_factor(), std::move(diffuse), s.long_diffuse_translations);
             if (s.keep_detector && s.keep_tone_scope)
                 long_scope.emplace(profile, retention);
             stats.rolling_projection = true;
-            stats.projection_route = "CPU rolling power";
-            if (s.compute == Compute::gpu && s.projection_compute == StageCompute::cpu)
+            stats.projection_route = s.long_diffuse_projection ? "CPU rolling diffuse projection" : "CPU rolling power";
+            if (s.long_diffuse_translations)
+                stats.projection_status = "Doppler-weighted FFT with three shared carrier centers";
+            else if (s.long_diffuse_projection)
+                stats.projection_status = "Doppler-weighted FFT with declared carrier envelope";
+            else if (s.compute == Compute::gpu && s.projection_compute == StageCompute::cpu)
                 stats.projection_status = "CPU rolling projection selected";
             stats.route = "CPU";
             if (search.long_carrier_wander_hz > 0) prepare_long_wander();
@@ -558,7 +592,8 @@ struct Receiver::Impl {
 
     void prepare(AddressMenu menu, std::stop_token stop = {}) {
         const auto count = menu.size();
-        const auto address_limit = profile.address_mode == AddressMode::utc ? max_utc_menu : 16u;
+        const auto address_limit = profile.address_mode == AddressMode::utc ?
+            (exact_calendar ? exact_address_limit : max_utc_menu) : 16u;
         const auto last_offset = menu.continuations.count ? menu.continuations.count - 1 : 0;
         if (!count || count > address_limit ||
             last_offset > (std::numeric_limits<std::uint64_t>::max() - menu.continuations.first) / menu.step)
@@ -655,7 +690,7 @@ struct Receiver::Impl {
         const auto earliest = capture_time(first >= aperture_step ? first - aperture_step : 0, anchor);
         const auto latest = capture_time(last + aperture_step, anchor);
         if (exact_calendar)
-            return {utc_candidate_word_points(earliest, latest, key_quantum), {}};
+            return {utc_candidate_word_points(earliest, latest, key_quantum, exact_address_limit), {}};
         return {utc_candidate_addresses(earliest, latest, key_quantum),
                 profile.utc_uniform_calendar() ? UtcAddressRange{} : utc_candidate_openings(earliest, latest)};
     }
@@ -2125,7 +2160,7 @@ struct Receiver::Impl {
         const auto requested = search.projection_compute;
         const bool forced = requested == StageCompute::accelerator || requested == StageCompute::matrix_dft;
         const bool gpu_only = search.compute == Compute::gpu && requested == StageCompute::automatic;
-        if (search.compute != Compute::cpu && requested != StageCompute::cpu) {
+        if (!search.long_diffuse_projection && search.compute != Compute::cpu && requested != StageCompute::cpu) {
             projector = [&](std::span<const Sample> samples, std::span<std::uint32_t> increments) {
                 using detail::Strategy;
                 const detail::StrategyCosts::Shape shape{1, 0, samples.size() / cell_samples, 0};
@@ -2218,7 +2253,8 @@ struct Receiver::Impl {
 #endif
     }
 
-    void project_long(std::uint64_t start, unsigned count, std::stop_token stop) {
+    void project_long(std::uint64_t start, unsigned count, std::stop_token stop,
+                      unsigned diffuse_plane = long_diffuse_nominal_plane) {
         const auto rows = std::size_t(count) * tones;
         tile.stride = count;
         tile.energy.resize(rows * projection_bins);
@@ -2228,7 +2264,7 @@ struct Receiver::Impl {
             const auto slot = row / count;
             const auto onset = start + (row % count) * aperture_step + profile.tone_offset(slot);
             const auto values = std::span(tile.energy).subspan(row * projection_bins, projection_bins);
-            long_power->row(onset, profile.cells_per_tone, std::span<float, projection_bins>(values));
+            long_power->row(onset, profile.cells_per_tone, std::span<float, projection_bins>(values), diffuse_plane);
         });
         // Remove stationary spectral structure from the whole candidate
         // word. At this accumulation depth even a weak constant line or
@@ -2258,6 +2294,7 @@ struct Receiver::Impl {
         projected_group_start = start;
         projected_group_count = count;
         projected_start_step = aperture_step;
+        projected_diffuse_plane = diffuse_plane;
     }
 
     void collect_long_wander_rows(std::uint64_t onset, unsigned timing, std::stop_token stop) {
@@ -2701,7 +2738,10 @@ struct Receiver::Impl {
         // since its positive weights sum to one at every tone.
         const double additions = (tones + 16) * (std::numeric_limits<float>::epsilon() / 2.);
         const double energy_roundoff = additions / (1. - additions);
-        const auto consume_energy = [&](std::span<const detail::Maximum> energies, bool spread) {
+        const auto consume_energy = [&](std::span<const detail::Maximum> energies, bool spread,
+                                        unsigned diffuse_plane = long_diffuse_nominal_plane) {
+            const double translated_hz = search.long_diffuse_translations ?
+                (int(diffuse_plane) - int(long_diffuse_nominal_plane)) * detail::LongDiffuse::translated_step_hz : 0.;
             for (std::size_t index = 0; index < hypotheses.size(); ++index) {
                 const auto& hypothesis = hypotheses[index];
                 const auto& result = energies[index];
@@ -2716,8 +2756,9 @@ struct Receiver::Impl {
                     upper_energy = std::max(upper_energy, upper_support * energy_reference / wide_energy_support_cutoff);
                 }
                 const float z = keyed_energy_score(result, support);
-                const Peak peak{start + hypothesis.first_row * sample_step, hypothesis.first_tone / tones,
-                    result.word, 0, hypothesis.shift * double(bin_hz), z, energy_cutoff, spread, 0, affine};
+                Peak peak{start + hypothesis.first_row * sample_step, hypothesis.first_tone / tones,
+                    result.word, 0, hypothesis.shift * double(bin_hz) + translated_hz, z, energy_cutoff, spread, 0, affine};
+                peak.long_diffuse_plane = diffuse_plane;
                 auto& best = output[hypothesis.first_row / starts_per_group].energy;
                 if (ratio(peak) > ratio(best)) best = peak;
             }
@@ -2727,25 +2768,37 @@ struct Receiver::Impl {
         if (long_power) {
             const bool shared = search.compute == Compute::automatic && workers > 1;
             if (shared && host_scoring_seconds >= .15) energy_search.request_accelerator();
-            if (search.compute == Compute::gpu || (shared && !energy_search.scorers().empty())) {
-                score_coarse(hypotheses, narrow, wide, narrow_results, wide_results, {}, 0, stop, energy_cutoff);
-            } else {
-                const auto started = Clock::now();
-                const auto runs = detail::shift_runs(hypotheses);
-                energy_search.parallel(runs.size(), stop, [&](std::size_t i) {
-                    const auto [first, size] = runs[i];
-                    const auto run = std::span(hypotheses).subspan(first, size);
-                    detail::score_cpu_shifts(narrow, run, narrow_results.subspan(first, size));
-                    if (search.spread) detail::score_cpu_shifts(wide, run, wide_results.subspan(first, size));
-                });
-                const auto elapsed = seconds(started);
-                if (energy_jobs) add_work(stats.cpu, energy_jobs, elapsed);
-                host_scoring_seconds += elapsed;
-                stats.route = "CPU";
-                if (shared) stats.device_status = energy_search.device_status();
+            const bool device_scoring = search.compute == Compute::gpu || (shared && !energy_search.scorers().empty());
+            std::vector<detail::ShiftRun> runs;
+            const auto score_long_plane = [&](const detail::ScoreBatch& plane, unsigned plane_index) {
+                if (device_scoring) {
+                    score_coarse(hypotheses, plane, wide, narrow_results, wide_results, {}, 0, stop, energy_cutoff);
+                } else {
+                    const auto started = Clock::now();
+                    if (runs.empty()) runs = detail::shift_runs(hypotheses);
+                    energy_search.parallel(runs.size(), stop, [&](std::size_t i) {
+                        const auto [first, size] = runs[i];
+                        const auto run = std::span(hypotheses).subspan(first, size);
+                        detail::score_cpu_shifts(plane, run, narrow_results.subspan(first, size));
+                        if (search.spread) detail::score_cpu_shifts(wide, run, wide_results.subspan(first, size));
+                    });
+                    const auto elapsed = seconds(started);
+                    if (energy_jobs) add_work(stats.cpu, energy_jobs, elapsed);
+                    host_scoring_seconds += elapsed;
+                    stats.route = "CPU";
+                    if (shared) stats.device_status = energy_search.device_status();
+                }
+                consume_energy(narrow_results, false, plane_index);
+                if (search.spread) consume_energy(wide_results, true);
+            };
+            score_long_plane(narrow, long_diffuse_nominal_plane);
+            if (search.long_diffuse_translations) {
+                for (unsigned plane = 0; plane < detail::LongDiffuse::translated_planes; ++plane) {
+                    if (plane == long_diffuse_nominal_plane) continue;
+                    project_long(start, count, stop, plane);
+                    score_long_plane({tile.energy, maps, hypotheses, tones, phase_map, map_bank}, plane);
+                }
             }
-            consume_energy(narrow_results, false);
-            if (search.spread) consume_energy(wide_results, true);
             if (long_wander) output.front().wander = score_long_wander(start, count, pairs, energy_cutoff, stop);
             return output.front();
         }
@@ -3206,7 +3259,7 @@ struct Receiver::Impl {
         std::vector<DetectorRow> rows(std::min(tones, 512u));
         const auto& schedule = schedules[peak.schedule];
         const auto start_row = (peak.start - projected_group_start) / projected_start_step;
-        const int shift = static_cast<int>(std::lround(peak.frequency / bin_hz));
+        const int shift = search.long_diffuse_translations ? 0 : static_cast<int>(std::lround(peak.frequency / bin_hz));
         // Both planes must use the winning trajectory's corrected bins. The
         // power display keeps the narrow projection, while evidence uses the
         // aperture (narrow or spread) that supplied the decision.
@@ -3412,6 +3465,8 @@ struct Receiver::Impl {
     void capture_detector(Receipt& receipt, const Peak& winner, const Peak& alternate,
                           std::uint64_t start, unsigned count, std::stop_token stop) {
         if (long_power) {
+            if (projected_diffuse_plane != winner.long_diffuse_plane)
+                project_long(start, count, stop, winner.long_diffuse_plane);
             if (winner.long_wander_path) {
                 const auto timing = unsigned((winner.start - projected_group_start) / projected_start_step);
                 collect_long_wander_rows(winner.start, timing, stop);
@@ -3709,9 +3764,20 @@ Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
     search.validate(profile.iq_rate());
     if (search.long_carrier_wander_hz > 0 && !profile.long_tone_energy())
         throw Error("Matrix carrier trajectory search requires extended rolling-power holds.");
+    if (search.long_diffuse_projection && !profile.long_tone_energy())
+        throw Error("Matrix long diffuse projection requires extended rolling-power holds.");
+    if (search.long_diffuse_translations && profile.waveform != Waveform::standard)
+        throw Error("Matrix common Doppler search requires the standard waveform.");
+    if (search.long_diffuse_projection && 2. * search.long_diffuse_doppler_hz > profile.tone_spacing_hz())
+        throw Error("Matrix long diffuse projection requires tone spacing of at least twice the declared Doppler width.");
+    if (profile.long_tone_energy() && profile.waveform != Waveform::standard && !search.long_diffuse_projection)
+        throw Error("Matrix compact long holds require the stable-carrier diffuse projection.");
+    if (profile.cells_per_tone * profile.copies > legacy_max_long_tone_cells && !search.long_diffuse_projection)
+        throw Error("The deepest Matrix holds require the stable-carrier diffuse projection.");
     if (profile.long_tone_energy() &&
         (search.clock_trial_ppm || search.drift_trial_hz_per_second || search.fine_phase_search ||
-         search.diffuse_covariance_hz || search.helper_assistance || search.spread_bins != 1 ||
+         search.diffuse_covariance_hz || search.helper_assistance ||
+         (!search.long_diffuse_projection && search.spread_bins != 1) ||
          search.projection_compute == StageCompute::cuda_fft || search.projection_compute == StageCompute::bounded_matrix_dft ||
          search.coherent_compute > StageCompute::cpu || search.tensor_compute > StageCompute::cpu))
         throw Error("Matrix long holds use rolling power without affine, phase, covariance or Helper trials.");
@@ -3813,6 +3879,8 @@ Processing Receiver::processing() const {
         result.rolling_pending_samples = impl_->long_power->buffered_samples();
         if (result.route == "CPU" && (result.projection_vulkan.assignments || result.projection_matrix_dft.assignments))
             result.route = result.compute == Compute::gpu && !result.rolling_projection_reference_batches ? "GPU" : "CPU + GPU";
+        if (impl_->search.long_diffuse_projection && result.gpu.assignments && result.host_projection_assignments)
+            result.route = "CPU + GPU";
     }
     const auto now_cpu = execution::process_cpu_seconds();
     if (now_cpu && impl_->initial_cpu && impl_->cpu_capacity && *impl_->cpu_capacity > 0 && result.elapsed_seconds > 0)

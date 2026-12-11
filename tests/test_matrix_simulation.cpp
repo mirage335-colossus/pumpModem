@@ -5,6 +5,7 @@
 #include "datapump/matrix/session.hpp"
 #include "datapump/tuning.hpp"
 #include "datapump/types.hpp"
+#include "channel_random_process.hpp"
 #include "../src/matrix/carrier_trajectory.hpp"
 #include "../src/matrix/cover.hpp"
 #include "../src/matrix/fractional.hpp"
@@ -51,8 +52,7 @@ void declared_channel_simulation() {
     const auto verify_spread = [&](const SpreadPreset& preset) {
         inputs.spread = preset.id;
         apply_declared_simulation(simulation, plan_link(inputs));
-        const auto expected = preset.delay_ms == 0. && preset.doppler_hz == 0. ? Channel::flat :
-            preset.doppler_law == SpreadPreset::DopplerLaw::gaussian_rays ? Channel::diffuse : Channel::bounded_rays;
+        const auto expected = preset.delay_ms == 0. && preset.doppler_hz == 0. ? Channel::flat : Channel::diffuse;
         require(simulation.channel == expected && simulation.delay_ms == preset.delay_ms &&
                 simulation.spread_hz == preset.doppler_hz,
                 "Matrix did not preserve a declared spread's channel law and numeric parameters");
@@ -100,6 +100,90 @@ void declared_channel_simulation() {
     require(off.phase_rad_sqrt_s == 0. && off.minimum_clock_ppm == 0. && off.maximum_clock_ppm == 0. &&
             off.minimum_carrier_hz == 0. && off.maximum_carrier_hz == 0.,
             "Matrix Off oscillator controls injected a clock or RF impairment");
+}
+
+void diffuse_channel_realization() {
+    using namespace datapump::matrix;
+    using datapump::channel_model::detail::FixedGaussianRay;
+    constexpr std::uint64_t seed = 0x44b007381ULL;
+
+    // Physically separated points have disjoint innovation neighborhoods.
+    // Query after two million seconds and use a real IQ time lattice for
+    // the pairs, rather than testing only the generator's exact knot times.
+    constexpr unsigned trials = 4096;
+    constexpr double rate = sample_rate;
+    for (const double width : {.001, .005, .05, .1, .5, 1., 6., 10., 30., 55.}) {
+        FixedGaussianRay ray(width, seed), echo(width, seed + 24), fresh_cache(width, seed);
+        std::complex<double> mean{}, pseudo_covariance{}, lag_covariance{}, far_covariance{}, cross_covariance{};
+        double mean_power = 0., fourth_moment = 0.;
+        const auto lag_samples = std::llround(.4 * rate / width);
+        const auto far_samples = std::llround(4. * rate / width);
+        const auto normalized_lag = std::numbers::pi * lag_samples / rate * width;
+        const auto expected_lag = std::exp(-normalized_lag * normalized_lag / 2.);
+        for (unsigned trial = 0; trial < trials; ++trial) {
+            const auto first = std::llround((2e6 + (trial * 5. + trial % 31 / 137.) / width) * rate);
+            const auto seconds = first / static_cast<long double>(rate);
+            const auto value = ray.value(seconds);
+            const auto power = std::norm(value);
+            mean += value;
+            mean_power += power;
+            fourth_moment += power * power;
+            pseudo_covariance += value * value;
+            lag_covariance += ray.value((first + lag_samples) / static_cast<long double>(rate)) * std::conj(value);
+            far_covariance += ray.value((first + far_samples) / static_cast<long double>(rate)) * std::conj(value);
+            cross_covariance += echo.value(seconds) * std::conj(value);
+        }
+        require(std::abs(mean / double(trials)) < .055 && std::abs(mean_power / trials - 1.) < .08 &&
+                std::abs(fourth_moment / trials - 2.) < .19 &&
+                std::abs(pseudo_covariance / double(trials)) < .085 &&
+                std::abs(cross_covariance / double(trials)) < .055 &&
+                std::abs(far_covariance / double(trials)) < .055 &&
+                std::abs(lag_covariance / double(trials) - expected_lag) < .08,
+            "Matrix diffuse paths lost their centered proper-Gaussian power or declared Doppler covariance");
+        constexpr long double restart_time = 2179841.24125L;
+        require(ray.value(restart_time) == fresh_cache.value(restart_time),
+            "Matrix diffuse path changes when sampled from a new render lane at a long capture offset");
+    }
+
+    // Check the sampled Matrix route itself against two independent taps
+    // on both the narrowest and widest declaration, including the echo tail.
+    const auto key = datapump::Crypto::amateur();
+    constexpr std::array<std::uint16_t, 1> payloads{173};
+    const Search search{.ordinal_count = 1, .carrier_radius_hz = 0.f, .workers = 1, .compute = Compute::cpu,
+        .keep_detector = false, .configured_start = true};
+    for (const auto& [spread_id, waveform] : {std::pair{"sub9-best", Waveform::standard},
+                                             std::pair{"aurora-worst", Waveform::wide_125}}) {
+        const Profile profile{.copies = 1, .waveform = waveform};
+        const auto plan = plan_link({.baseband_oscillator = "off", .shift_oscillator = "off", .spread = spread_id},
+                                    profile, waveform);
+        Simulation settings{.block_en0_db = 100., .seed = seed, .arrival_seconds = 0.};
+        apply_declared_simulation(settings, plan);
+        require(settings.channel == Channel::diffuse && settings.spread_hz > 0. && settings.delay_ms > 0.,
+            "Matrix substituted a deterministic signal for a declared diffuse channel");
+        const auto source = modulate(profile, make_schedule(profile, key, search.first_ordinal), payloads[0]);
+        const auto delayed = settings.delay_ms * profile.iq_rate() / 1000.;
+        const auto end = source.size() + std::size_t(std::ceil(delayed));
+        FixedGaussianRay direct_ray(settings.spread_hz, seed ^ 0x4d41545249584431ULL);
+        FixedGaussianRay delayed_ray(settings.spread_hz, seed ^ 0x4d41545249584432ULL);
+        double squared_error = 0., tail_power = 0.;
+        std::size_t samples = 0;
+        (void)simulate(profile, key, search, payloads, settings, [](SessionUpdate) {}, {}, {}, {}, [&](CaptureRow row) {
+            for (std::size_t sample = 0; sample < row.sample_count && row.first_sample + sample < end; ++sample) {
+                const auto index = row.first_sample + sample;
+                const auto time = double(index) / profile.iq_rate();
+                const auto signal = detail::sample_bandlimited(source, double(index));
+                const auto echo = detail::sample_bandlimited(source, double(index) - delayed);
+                const auto expected = (signal * direct_ray.value(time) + echo * delayed_ray.value(time)) * std::numbers::sqrt2 / 2.;
+                squared_error += std::norm(std::complex<double>(row.iq[sample]) - expected);
+                if (index >= source.size()) tail_power += std::norm(row.iq[sample]);
+                ++samples;
+            }
+        });
+        const auto noise_power = profile.block_samples() * 1e-10;
+        require(samples == end && squared_error / samples > .85 * noise_power &&
+                squared_error / samples < 1.15 * noise_power && (delayed < 1. || tail_power > .001),
+            "Matrix diffuse simulation changed path powers, delayed support, or independent thermal noise");
+    }
 }
 
 void automatic_link_plan() {
@@ -239,8 +323,8 @@ void automatic_link_plan() {
     stable.baseband_oscillator = "off";
     stable.shift_oscillator = "off";
     const auto stationary = plan_link(stable);
-    require(stationary.fits && stationary.profile.cells_per_tone == 4000 && stationary.profile.copies == 4 &&
-            stationary.word_seconds == 81920. &&
+    require(stationary.fits && stationary.profile.long_tone_energy() && stationary.search.long_diffuse_projection &&
+            stationary.word_seconds < 81920. &&
             stationary.oscillator_motion_loss_db == 0. && stationary.search.long_carrier_wander_hz == 0.f &&
             stationary.estimated_receiver_work < long_hold.estimated_receiver_work,
             "Matrix charged unnecessary trajectory work or failed to distinguish declared oscillator quality");
@@ -251,7 +335,7 @@ void automatic_link_plan() {
             !spread_limited.profile.long_tone_energy(),
             "Matrix accepted the low-spread long-tone configuration for a wider declared channel");
     weak.path_loss_db = 184.;
-    const Profile largest{.copies = 1, .cells_per_tone = long_tone_holds.back(), .address_mode = AddressMode::utc};
+    const Profile largest{.copies = 1, .cells_per_tone = legacy_max_long_tone_cells, .address_mode = AddressMode::utc};
     const auto deeper = plan_link(weak, largest);
     if (largest.audio_samples_fit(largest.block_samples())) {
         const auto& profile = deeper.profile;
@@ -2096,12 +2180,13 @@ void deep_utc_acquisition() {
     using namespace std::chrono;
     constexpr UtcTime capture{seconds{1'800'000'000}};
     const Search search{.acquisition_energy_cutoff = 9.25f};
-    constexpr std::array<unsigned, 4> factors{1, 2, 4, 8};
-    constexpr std::array<unsigned, 4> expected_maximum{9, 11, 16, 26};
+    constexpr std::array<unsigned, 5> factors{1, 2, 4, 8, max_long_checkpoint_factor};
+    constexpr std::array<unsigned, 5> expected_maximum{9, 11, 16, 26, max_long_utc_candidates};
     for (std::size_t index = 0; index < factors.size(); ++index) {
         const auto factor = factors[index];
         Profile profile{.copies = 1, .cells_per_tone = max_unmerged_long_tone_cells * factor,
                         .address_mode = AddressMode::utc};
+        if (factor == max_long_checkpoint_factor && !profile.long_waveform_samples_fit()) continue;
         const auto slot = profile.utc_key_slot();
         const auto step = nanoseconds{(1'000'000'000 / profile.iq_rate()) *
                                       std::int64_t(profile.acquisition_step_samples())};
@@ -2114,7 +2199,8 @@ void deep_utc_acquisition() {
         unsigned maximum = 0;
         for (auto offset = milliseconds{0}; offset < slot; offset += milliseconds{1}) {
             const auto center = capture + offset;
-            const auto candidates = utc_candidate_word_points(center - step, center + step, slot);
+            const auto candidates = utc_candidate_word_points(center - step, center + step, slot,
+                factor == max_long_checkpoint_factor ? max_long_utc_candidates : max_utc_candidates);
             const auto legacy = utc_candidate_word_points(center - step / factor, center + step / factor, slot);
             const auto first = utc_address_for(center - allowance + slot - nanoseconds{1}, slot);
             const auto last = utc_address_for(center + allowance, slot);
@@ -2127,6 +2213,197 @@ void deep_utc_acquisition() {
         profile.address_mode = AddressMode::ordinal;
         require(search.energy_cutoff_for(profile, true) == *search.acquisition_energy_cutoff,
                 "Matrix charged UTC candidates to an ordinal search");
+    }
+}
+
+void gpsdo_diffuse_link_plan() {
+    using namespace datapump::matrix;
+    LinkInputs link{.path_loss_db = 190., .shift_hz = 30.e6,
+        .baseband_oscillator = "gpsdo-ocxo", .shift_oscillator = "baseband-clock"};
+    const Profile deepest{.copies = 1, .cells_per_tone = legacy_max_long_tone_cells, .address_mode = AddressMode::utc};
+    const auto plan = plan_link(link, deepest);
+    if (!deepest.audio_samples_fit(deepest.block_samples())) {
+        require(!plan.fits && plan.limit.find("platform audio sample range") != std::string::npos,
+            "Matrix GPSDO plan exceeded the platform's PCM range");
+        return;
+    }
+
+    require(plan.fits && plan.cn0_db_hz == -16. && plan.margin_db >= link.reserve_db &&
+            plan.profile.block_samples() == deepest.block_samples() && plan.profile.position_count() == grid_positions &&
+            plan.profile.utc_opening_period() == std::chrono::milliseconds{2048} &&
+            plan.search.long_diffuse_projection && !plan.search.spread && !plan.search.long_carrier_wander_hz &&
+            !plan.search.helper_assistance && plan.search.carrier_radius_hz > .003f && plan.search.carrier_radius_hz < .00301f &&
+            plan.declared_oscillators.shared_reference && plan.search.clock_tolerance_ppm == .0001f,
+        "Matrix Auto did not select the precise-reference diffuse search at the requested reserve");
+    const auto manual = plan_search_for_profile(link, plan.profile);
+    require(manual.long_diffuse_projection && manual.carrier_radius_hz == plan.search.carrier_radius_hz,
+        "Matrix manual receive geometry lost the declared GPSDO search");
+
+    link.path_loss_db = 191.;
+    const auto longer = plan_link(link, deepest);
+    require(longer.fits && longer.search.long_diffuse_projection && longer.profile.long_checkpoint_factor() == 16 &&
+            longer.profile.block_samples() > std::numeric_limits<std::uint32_t>::max() &&
+            longer.profile.utc_opening_period() == plan.profile.utc_opening_period() &&
+            longer.word_seconds == 1677721.6,
+        "Matrix GPSDO plan did not fit the next path-loss tier within its UTC and history geometry");
+    const auto key = datapump::Crypto::amateur();
+    const AudioWaveform audio(longer.profile, make_schedule(longer.profile, key, 57314), 53);
+    std::array<float, 257> before{}, after{};
+    const auto cell_frames = longer.profile.audio_samples(cell_samples);
+    const auto end = audio.size_samples();
+    require(audio.render(before, end - 2 * cell_frames) == before.size() &&
+            audio.render(after, end - cell_frames) == after.size() && before == after &&
+            audio.render(after, end) == 0,
+        "Matrix lost precise streaming audio coordinates in a native hold beyond 32-bit frame counts");
+
+    link.path_loss_db = 180.;
+    const auto shorter = plan_link(link, deepest);
+    require(shorter.fits && shorter.word_seconds < plan.word_seconds,
+        "Matrix GPSDO Auto inflated airtime on the previously accepted link");
+    link.path_loss_db = 190.;
+    link.shift_oscillator = "ic-7100";
+    const auto independent_rf = plan_link(link, deepest);
+    require(!independent_rf.fits && !independent_rf.search.long_diffuse_projection && independent_rf.carrier_error_hz >= 30.,
+        "Matrix GPSDO search escaped the declared shift oscillator's carrier envelope");
+}
+
+void diffuse_rolling_checkpoint() {
+    using namespace datapump::matrix;
+    using namespace datapump::matrix::detail;
+    constexpr unsigned stride = LongPower::checkpoint_samples;
+    constexpr unsigned cells = LongPower::cells_per_checkpoint;
+    constexpr unsigned factor = 2;
+    constexpr unsigned blocks = 8;
+    constexpr unsigned tone_bin = projection_bins - 20;
+    std::vector<Sample> input(blocks * stride);
+    std::mt19937 random(1745);
+    std::normal_distribution<float> noise(0.f, .1f);
+    for (unsigned index = 0; index < input.size(); ++index)
+        input[index] = std::polar(1.f, float(2. * std::numbers::pi * tone_bin * (index % projection_bins) / projection_bins)) +
+            Sample{noise(random), noise(random)};
+
+    LongPower contiguous(input.size(), false, factor, true);
+    LongPower split(input.size(), false, factor, true);
+    EnergySearch workers(Compute::cpu, 2);
+    require(split.push(std::span(input).first(stride - 13), workers) == 0 && split.buffered_samples() == stride - 13,
+        "Matrix diffuse projection published a partial checkpoint");
+    for (auto remaining = std::span(input).subspan(stride - 13); !remaining.empty();) {
+        const auto part = remaining.first(std::min<std::size_t>(remaining.size(), stride + 43));
+        split.push(part, workers);
+        remaining = remaining.subspan(part.size());
+    }
+    contiguous.push(input, workers);
+    std::array<float, projection_bins> expected{}, actual{};
+    contiguous.row(0, blocks * cells, expected);
+    split.row(0, blocks * cells, actual);
+    require(expected == actual && split.buffered_samples() == 0 &&
+            std::ranges::max_element(actual) == actual.begin() + tone_bin && actual[tone_bin] > 2.f,
+        "Matrix diffuse checkpoint lost its spectral peak or depended on capture chunking");
+    split.reset(123);
+    std::fill(input.begin(), input.end(), Sample{});
+    split.push(input, workers);
+    split.row(123, blocks * cells, actual);
+    require(std::ranges::all_of(actual, [](auto value) { return value == 1.f; }),
+        "Matrix diffuse checkpoint retained evidence across a capture discontinuity");
+}
+
+void declared_spread_weak_link_planning() {
+    using namespace datapump::matrix;
+    LinkInputs link{.path_loss_db = 190., .shift_hz = 30.e6,
+        .baseband_oscillator = "gpsdo-xo", .shift_oscillator = "baseband-clock"};
+    const Profile geometry{.address_mode = AddressMode::utc};
+    for (const auto label : {"sub9-best", "sub9-moderate", "sub9-worst", "hf-best",
+                             "hf-midlatitude-moderate", "ft8-disturbed", "acoustic-worst"}) {
+        link.spread = label;
+        const auto plan = plan_link(link, geometry);
+        require(plan.fits && plan.profile.waveform == Waveform::standard && plan.search.long_diffuse_projection &&
+                plan.simulation_channel == Channel::diffuse && plan.search.long_diffuse_doppler_hz == float(plan.doppler_hz) &&
+                std::abs(plan.search.long_diffuse_phase_rad_sqrt_s - .5 * std::numbers::pi / 180.) < 1.e-9,
+                "Matrix lost a feasible narrow diffuse preset or its GPSDO XO phase declaration");
+    }
+    const std::array broad{
+        std::pair{"eme-focused", Waveform::mid_15}, std::pair{"hf-moderate", Waveform::mid_15_31},
+        std::pair{"aurora-best", Waveform::mid_15_31}, std::pair{"hf-worst", Waveform::mid_15_62},
+        std::pair{"aurora-worst", Waveform::wide_125}};
+    for (const auto& [label, waveform] : broad) {
+        link.spread = label;
+        link.path_loss_db = 190.;
+        const auto below_reserve = plan_link(link, geometry);
+        require(!below_reserve.fits && below_reserve.profile.long_tone_energy() &&
+                below_reserve.profile.waveform == waveform && below_reserve.margin_shortfall_db > 0.,
+                "Matrix omitted the compatible broad profile when estimating an infeasible 190 dB link");
+        link.path_loss_db = 174.;
+        const auto plan = plan_link(link, geometry);
+        require(plan.fits && plan.profile.iq_rate() == 8000 && plan.profile.waveform == waveform &&
+                plan.profile.long_tone_energy() && plan.search.long_diffuse_projection &&
+                plan.profile.utc_opening_period() == std::chrono::milliseconds{2048} &&
+                plan.simulation_channel == Channel::diffuse &&
+                plan.search.energy_cutoff_for(plan.profile, true) >= compact_acquisition_energy_cutoff,
+                "Matrix long diffuse search lost a compatible fast sample grid, UTC cadence or compact acquisition cutoff");
+        const auto configured = plan_search_for_profile(link, plan.profile);
+        require(configured.long_diffuse_projection && configured.long_diffuse_doppler_hz == float(plan.doppler_hz),
+                "Matrix manual geometry discarded the declared Doppler model");
+    }
+    link.path_loss_db = 172.;
+    link.baseband_oscillator = "crystal";
+    link.shift_oscillator = "ic-7100";
+    link.shift_hz = 10.e6;
+    const auto independent_rf = plan_link(link, geometry);
+    require(independent_rf.fits && independent_rf.profile.waveform == Waveform::wide_125 &&
+            independent_rf.search.long_diffuse_projection && independent_rf.search.clock_tolerance_ppm == 100.f &&
+            independent_rf.search.carrier_radius_hz > 10.f && independent_rf.search.carrier_radius_hz < 13.75f,
+            "Matrix did not plan for bounded carrier motion and clock slip on a wide diffuse link without GPSDO");
+    link.shift_hz = 30.e6;
+    const auto beyond_envelope = plan_link(link, geometry);
+    require(!beyond_envelope.fits && beyond_envelope.limit.find("rolling projection's envelope") != std::string::npos,
+        "Matrix silently reduced the broad link's declared carrier range");
+}
+
+void held_common_doppler_acquisition() {
+    using namespace datapump::matrix;
+    using namespace std::chrono_literals;
+    const Profile profile{.copies = 1, .cells_per_tone = 400, .address_mode = AddressMode::utc};
+    const LinkInputs inputs{.shift_hz = 30.e6, .baseband_oscillator = "gpsdo-xo",
+        .shift_oscillator = "baseband-clock"};
+    auto search = plan_search_for_profile(inputs, profile);
+    const auto ordinary_cutoff = search.energy_cutoff_for(profile, true);
+    search.long_diffuse_translations = true;
+    search.compute = Compute::cpu;
+    search.workers = 2;
+    search.keep_detector = false;
+    search.acquisition_window_samples = 3 * profile.acquisition_step_samples();
+    const auto translated_cutoff = search.energy_cutoff_for(profile, true);
+    require(std::abs(translated_cutoff - std::sqrt(ordinary_cutoff * ordinary_cutoff + 2.f * std::log(3.f))) < 1.e-5,
+        "Matrix carrier translations did not charge their extra blind hypotheses");
+
+    const auto key = datapump::Crypto::amateur();
+    constexpr std::array<std::uint16_t, 1> payloads{173};
+    Simulation channel;
+    apply_declared_simulation(channel, plan_link(inputs));
+    channel.block_en0_db = 10. * std::log10(double(profile.block_samples()) / profile.iq_rate());
+    channel.seed = 69814197;
+    channel.arrival_seconds = 2.23;
+    for (const auto offset : {-.70, .70}) {
+        channel.common_doppler_hz = offset;
+        channel.capture_clock_offset = offset < 0. ? 5750ms : -5750ms;
+        std::vector<Receipt> receipts;
+        const auto stats = simulate(profile, key, search, payloads, channel, [&](SessionUpdate update) {
+            std::ranges::move(update.receipts, std::back_inserter(receipts));
+        });
+        std::vector<std::uint16_t> received;
+        unsigned completed = 0;
+        double carrier = 0.;
+        for (const auto& receipt : receipts) {
+            if (receipt.decision == Decision::data && receipt.payload) {
+                received.push_back(*receipt.payload);
+                carrier = receipt.carrier_hz;
+            }
+            if (receipt.decision == Decision::complete) ++completed;
+        }
+        if (received != std::vector{payloads[0]} || completed != 1 || carrier * offset <= 0. || stats.input_gaps)
+            throw std::runtime_error("Matrix common-Doppler trial failed at " + std::to_string(offset) +
+                " Hz, DATA " + std::to_string(received.size()) + ", closure " + std::to_string(completed) +
+                ", reported carrier " + std::to_string(carrier) + ", gaps " + std::to_string(stats.input_gaps));
     }
 }
 
@@ -2145,7 +2422,7 @@ void merged_rolling_power() {
     LongPower reference(samples.size());
     reference.reset(origin);
     reference.push(samples, workers);
-    for (const unsigned factor : {2u, 4u, 8u}) {
+    for (const unsigned factor : {2u, 4u, 8u, max_long_checkpoint_factor}) {
         LongPower grouped(samples.size(), false, factor);
         LongPower buffered(samples.size(), true, factor);
         grouped.reset(origin);
@@ -2160,6 +2437,7 @@ void merged_rolling_power() {
         grouped.push(std::span(samples).subspan(first.size()), workers);
         buffered.push(samples, workers);
         for (const auto start : {0u, factor}) {
+            if (start == count) continue;
             const auto sample = origin + std::uint64_t(start) * stride;
             const auto length = (count - start) * cells;
             reference.row(sample, length, want);
@@ -2714,7 +2992,12 @@ int main() {
     try {
         automatic_link_plan();
         declared_channel_simulation();
+        diffuse_channel_realization();
         deep_utc_acquisition();
+        gpsdo_diffuse_link_plan();
+        diffuse_rolling_checkpoint();
+        declared_spread_weak_link_planning();
+        held_common_doppler_acquisition();
         merged_rolling_power();
         rolling_long_tone_utc_reception();
         rolling_stationary_gpu_reception();

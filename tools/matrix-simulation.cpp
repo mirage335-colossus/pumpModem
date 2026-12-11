@@ -61,6 +61,7 @@ struct Options {
     std::optional<std::uint64_t> cover_fixture_seed;
     std::optional<double> spread_hz;
     std::optional<double> delay_ms;
+    double common_doppler_hz = 0.;
     std::vector<SimulationPathGain> path_gains;
     std::vector<SimulationImpulse> impulses;
     std::optional<double> helper_db;
@@ -141,7 +142,7 @@ Options parse(int argc, char** argv) {
                          "[--long-carrier-wander-hz HZ] "
                          "[--waveform ID] "
                          "[--copies N] [--hold CELLS] [--position-pool wide|guarded] [--spread HZ] [--delay MS] "
-                         "[--path-gain START_S:DURATION_S:DB|off] [--impulse START_S:DURATION_S:DB] "
+                         "[--path-gain START_S:DURATION_S:DB|off] [--impulse START_S:DURATION_S:DB] [--common-doppler-hz HZ] "
                          "[--spread-bins N] "
                          "[--helper-db DB] [--helper-lead SECONDS] [--helper-tail SECONDS] "
                          "[--helper-aux-db DB|off] [--helper-assist] "
@@ -294,6 +295,7 @@ Options parse(int argc, char** argv) {
         }
         else if (flag == "--arrival") options.arrival = number<double>(value, flag);
         else if (flag == "--carrier") options.carrier = number<double>(value, flag);
+        else if (flag == "--common-doppler-hz") options.common_doppler_hz = number<double>(value, flag);
         else if (flag == "--ordinal-offset") options.ordinal_offset = number<unsigned>(value, flag);
         else if (flag == "--search-radius") { options.search_radius = number<float>(value, flag); options.search_radius_explicit = true; }
         else if (flag == "--ordinals") options.ordinals = number<unsigned>(value, flag);
@@ -534,6 +536,7 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
         channel.seed = options.seed + std::uint64_t(trial) * 0x9e3779b97f4a7c15ULL;
         channel.source_ordinal_offset = options.ordinal_offset.value_or(0);
         channel.carrier_hz = options.carrier;
+        channel.common_doppler_hz = options.common_doppler_hz;
         channel.arrival_seconds = options.arrival;
         channel.drift_hz_per_second = options.drift;
         channel.clock_ppm = options.clock_ppm;
@@ -550,13 +553,22 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
             const auto plan = plan_link(inputs, profile, profile.waveform);
             if (!plan.word_seconds) throw std::invalid_argument(plan.limit);
             apply_declared_simulation(channel, plan, options.oscillator_wander);
-            if (!options.search_radius_explicit) search.carrier_radius_hz = plan.search.carrier_radius_hz;
+            const auto declared_search = profile.long_tone_energy() ? plan_search_for_profile(inputs, profile) : plan.search;
+            if (!options.search_radius_explicit) search.carrier_radius_hz = declared_search.carrier_radius_hz;
             if (!options.spread_bins_explicit) search.spread_bins = plan.search.spread_bins;
             if (!options.clock_search_explicit && !options.configured_start) {
                 if (profile.cells_per_tone > 1)
                     search.clock_tolerance_ppm = static_cast<float>(plan.declared_oscillators.clock_bound_ppm);
                 else
                     search.clock_trial_ppm = static_cast<float>(plan.declared_oscillators.clock_bound_ppm);
+            }
+            if (declared_search.long_diffuse_projection && !search.long_carrier_wander_hz &&
+                long_diffuse_envelope(iq_rate, declared_search.long_diffuse_doppler_hz,
+                    search.carrier_radius_hz, search.clock_tolerance_ppm)) {
+                search.long_diffuse_projection = true;
+                search.long_diffuse_doppler_hz = declared_search.long_diffuse_doppler_hz;
+                search.long_diffuse_phase_rad_sqrt_s = declared_search.long_diffuse_phase_rad_sqrt_s;
+                search.spread = false;
             }
         }
         result.search = search;
@@ -795,7 +807,9 @@ int main(int argc, char** argv) {
                       << " estimated_receiver_work=" << planned->estimated_receiver_work
                       << " estimated_word_scores_per_second=" << planned->estimated_word_scores_per_second
                       << " planned_carrier_radius_hz=" << planned->search.carrier_radius_hz
-                      << " planned_carrier_wander_hz=" << planned->search.long_carrier_wander_hz << '\n' << std::flush;
+                      << " planned_carrier_wander_hz=" << planned->search.long_carrier_wander_hz
+                      << " planned_diffuse_projection=" << planned->search.long_diffuse_projection
+                      << " planned_diffuse_translations=" << planned->search.long_diffuse_translations << '\n' << std::flush;
         }
         std::vector<Trial> results(options.trials);
         std::atomic<unsigned> next{0};
@@ -838,6 +852,10 @@ int main(int argc, char** argv) {
                 std::cout << " utc_clock_offset_seconds=" << options.utc_clock_offset.value_or(0.);
             if (result.search.clock_tolerance_ppm)
                 std::cout << " clock_tolerance_ppm=" << result.search.clock_tolerance_ppm;
+            if (result.search.long_diffuse_projection)
+                std::cout << " diffuse_projection_width_hz=" << result.search.long_diffuse_doppler_hz;
+            if (options.common_doppler_hz != 0.)
+                std::cout << " common_doppler_hz=" << options.common_doppler_hz;
             if (planned)
                 std::cout << " carrier_radius_hz=" << result.search.carrier_radius_hz
                           << " carrier_wander_search_hz=" << result.search.long_carrier_wander_hz
@@ -897,6 +915,8 @@ int main(int argc, char** argv) {
                           << " simulation_peak_buffer_bytes=" << work->peak_buffer_bytes;
                 print_work("simulation_render_cpu", work->render_cpu);
                 print_work("simulation_render_vulkan", work->render_vulkan);
+                if (!work->render_status.empty())
+                    std::cout << " simulation_render_status=" << std::quoted(work->render_status);
                 for (const auto& adapter : work->render_adapters) {
                     std::cout << " simulation_adapter_uuid=";
                     constexpr std::string_view hex = "0123456789abcdef";

@@ -1,6 +1,7 @@
 #include "datapump/audio.hpp"
 #include "datapump/audio_output.hpp"
 #include "datapump/crypto.hpp"
+#include "datapump/matrix/link_plan.hpp"
 #include "datapump/matrix/preview.hpp"
 #include "datapump/matrix/session.hpp"
 #include "datapump/matrix/radio.hpp"
@@ -14,6 +15,7 @@
 #include <complex>
 #include <cstdint>
 #include <exception>
+#include <functional>
 #include <iostream>
 #include <limits>
 #include <numbers>
@@ -33,6 +35,11 @@ std::vector<double> playback_epochs;
 bool reject_utc_playback = false;
 double playback_schedule_lead = .5;
 std::vector<float> captured;
+struct StreamingCaptureFixture {
+    std::size_t frames;
+    std::function<void(std::span<float>, std::size_t)> fill;
+};
+std::optional<StreamingCaptureFixture> streaming_capture;
 struct CaptureFixtureSegment {
     std::size_t first_frame;
     std::optional<datapump::matrix::UtcTime> utc;
@@ -208,12 +215,14 @@ void capture(std::uint32_t logical_rate, const std::string&,
     const bool dated_fixture = !capture_segments.empty();
     if (options.request_capture_timing != dated_fixture || options.request_host_capture_timing != dated_fixture)
         throw datapump::Error("Matrix requested capture dates for the wrong waveform mode");
+    const auto total_frames = streaming_capture ? streaming_capture->frames : captured.size();
     std::size_t cursor = 0;
     std::size_t segment_index = 0;
     constexpr std::size_t chunk_size = rate / 20;
-    while (cursor < captured.size()) {
+    std::array<float, chunk_size> storage;
+    while (cursor < total_frames) {
         if (stop.stop_requested()) throw datapump::Error("fixture capture cancelled");
-        auto count = std::min(chunk_size, captured.size() - cursor);
+        auto count = std::min(chunk_size, total_frames - cursor);
         const CaptureFixtureSegment* segment = nullptr;
         if (!capture_segments.empty()) {
             if (segment_index + 1 < capture_segments.size() &&
@@ -244,9 +253,15 @@ void capture(std::uint32_t logical_rate, const std::string&,
                 options.capture_discontinuity();
             }
         }
-        if (!on_chunk(std::span(captured).subspan(cursor, count))) return;
+        if (streaming_capture) {
+            const auto pcm = std::span(storage).first(count);
+            streaming_capture->fill(pcm, cursor);
+            if (!on_chunk(pcm)) return;
+        } else {
+            if (!on_chunk(std::span(captured).subspan(cursor, count))) return;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
         cursor += count;
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 }
 }
@@ -602,12 +617,90 @@ void require_extended_calibrated_transmit() {
     if (preview.first_hz + peak * preview.bin_spacing_hz != grid_center_hz + profile.position_hz(last_position))
         throw std::runtime_error("Extended Matrix preview lost the scheduled frequency of the final tone.");
 }
+
+void require_wide_long_audio_capture() {
+    using namespace std::chrono;
+    using namespace datapump;
+    using namespace datapump::matrix;
+    const Profile profile{.copies = 1, .cells_per_tone = 800, .address_mode = AddressMode::utc,
+                          .waveform = Waveform::wide_125};
+    const auto key = Crypto::amateur();
+    auto search = plan_search_for_profile({.shift_hz = 30.e6, .baseband_oscillator = "gpsdo-xo",
+        .shift_oscillator = "baseband-clock", .spread = "aurora-worst"}, profile);
+    search.compute = Compute::cpu;
+    search.keep_detector = false;
+    search.workers = 2;
+    if (!search.long_diffuse_projection || search.long_diffuse_doppler_hz != 55.f)
+        throw std::runtime_error("Matrix wide audio fixture did not select the declared diffuse search");
+
+    const auto data_start = utc_data_start_at_or_after(UtcTime{seconds{1'800'000'000}}, profile.utc_opening_period());
+    const auto expected_address = utc_transmit_word_address(profile, data_start, 0);
+    constexpr std::uint16_t payload = 713;
+    const AudioWaveform tx(profile, expected_utc_schedule(profile, key, data_start, 0), payload, .15f);
+    constexpr std::size_t lead = 137;
+    const auto lead_time = duration_cast<nanoseconds>(duration<long double>(static_cast<long double>(lead) / rate));
+    const auto tail = profile.audio_samples(2 * (search.tracking_radius_steps(profile) + 1) *
+        profile.acquisition_step_samples()) + rate;
+    std::mt19937 random(846117);
+    std::normal_distribution<float> noise(0.f, .015f);
+    float previous_noise = 0.f;
+    streaming_capture.emplace(StreamingCaptureFixture{lead + 2 * tx.size_samples() + tail,
+        [&](std::span<float> pcm, std::size_t first_frame) {
+            std::ranges::fill(pcm, 0.f);
+            const auto begin = std::max(first_frame, lead);
+            const auto end = std::min(first_frame + pcm.size(), lead + tx.size_samples());
+            if (end > begin)
+                tx.render(pcm.subspan(begin - first_frame, end - begin), begin - lead);
+            // Real colored noise runs through the same downmix and bandpass
+            // on both DATA and the physical quiet interval.
+            for (auto& sample : pcm) {
+                const auto innovation = noise(random);
+                sample += innovation + .5f * previous_noise;
+                previous_noise = innovation;
+            }
+        }});
+    capture_segments = {{0, data_start + milliseconds(5750) - lead_time}};
+    fixture_iq_rate = profile.iq_rate();
+    processed_iq_samples.store(0);
+    std::vector<std::uint16_t> words;
+    unsigned closures = 0;
+    listen(profile, key, search, "fixture", [&](SessionUpdate update) {
+        processed_iq_samples.store(update.processing.received);
+        if (update.processing.input_gaps)
+            throw std::runtime_error("Matrix wide audio fixture lost capture continuity");
+        for (const auto& receipt : update.receipts) {
+            if (receipt.decision == Decision::data && receipt.payload) {
+                if (receipt.ordinal != expected_address || !receipt.acquired ||
+                    update.processing.capture_utc_source != CaptureUtcSource::provider_timestamp)
+                    throw std::runtime_error("Matrix wide audio lost blind UTC acquisition");
+                words.push_back(*receipt.payload);
+            }
+            if (receipt.decision == Decision::complete) {
+                if (receipt.ordinal != utc_transmit_word_address(profile, data_start, 1) ||
+                    receipt.scored_through < 2 * profile.block_samples())
+                    throw std::runtime_error("Matrix wide audio completed before scoring physical quiet");
+                ++closures;
+            }
+        }
+    });
+    streaming_capture.reset();
+    capture_segments.clear();
+    fixture_iq_rate = sample_rate;
+    if (words != std::vector{payload} || closures != 1)
+        throw std::runtime_error("Matrix wide long waveform did not round-trip over PCM and close on scored quiet");
+}
 }
 
-int main() {
+int main(int argc, char* argv[]) {
     using namespace datapump;
     using namespace datapump::matrix;
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--wide-long") {
+            require_wide_long_audio_capture();
+            std::cout << "Matrix wide long audio round-trip and physical quiet completion passed.\n";
+            return 0;
+        }
+        if (argc != 1) throw std::invalid_argument("Usage: test_matrix_audio [--wide-long]");
         transmitted.clear();
         Profile profile;
         profile.copies = 1;

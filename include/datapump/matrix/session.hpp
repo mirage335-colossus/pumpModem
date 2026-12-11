@@ -83,6 +83,7 @@ struct Simulation {
     // Optional capture-domain stress controls, independent of the modem search.
     std::vector<SimulationPathGain> path_gains = {};
     std::vector<SimulationImpulse> impulses = {};
+    double common_doppler_hz = 0; // Separate constant propagation offset, in received Hz.
 };
 
 struct SessionUpdate {

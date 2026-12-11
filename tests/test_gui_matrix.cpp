@@ -2420,6 +2420,47 @@ void matrix_console_applies_only_supported_plans() {
     app.activate(run);
     check(app.field(F::matrix_status).text=="Simulation channel settings must be numeric",
           "A rejected Matrix link still blocked deliberately selected manual simulation settings");
+    struct DiffuseLink {
+        int loss;
+        const char* oscillator;
+        const char* spread;
+        const char* channel;
+        int iq_rate;
+    };
+    for(const auto& [loss,oscillator,spread,channel,iq_rate]:std::array{
+        DiffuseLink{190,"gpsdo-ocxo","hf-midlatitude-moderate","Declared · Gaussian rays · 0.5 Hz / 1 ms",3200},
+        DiffuseLink{191,"gpsdo-ocxo","hf-midlatitude-moderate","Declared · Gaussian rays · 0.5 Hz / 1 ms",3200},
+        DiffuseLink{190,"gpsdo-xo","hf-best","Declared · Gaussian rays · 0.1 Hz / 0.5 ms",3200},
+        DiffuseLink{170,"gpsdo-xo","hf-moderate","Declared · Gaussian rays · 10 Hz / 6 ms",8000}}) {
+        const auto plan=matrix::plan_link({.path_loss_db=double(loss),.shift_hz=30.e6,
+            .baseband_oscillator=oscillator,.shift_oscillator="baseband-clock",.spread=spread},geometry);
+        app.edit(command,"--tx-power 1mW --path-loss-db "+std::to_string(loss)+
+            " --noise-dbm-hz -174 --extra-margin-db 3 --oscillator "+oscillator+
+            " --rf-oscillator baseband-clock --spread-preset "+spread+" --waveform auto --shift 3e7");
+        app.activate(load);
+        settle();
+        check(plan.fits&&plan.search.long_diffuse_projection&&app.field(F::matrix_link_status).text=="Accepted"&&
+              plan.profile.iq_rate()==iq_rate&&has_option(F::matrix_hold,std::to_string(plan.profile.cells_per_tone))&&
+              app.field(F::matrix_hold).selected==std::to_string(plan.profile.cells_per_tone)&&
+              app.field(F::matrix_copies).selected==std::to_string(plan.profile.copies)&&
+              app.field(F::matrix_console_status).text.starts_with(matrix_fsk_prefix(plan.profile))&&
+              app.field(F::matrix_link_plan).text.find("3.0 mHz declared carrier envelope")!=std::string::npos,
+              "Matrix did not apply the loaded GPSDO long link plan");
+        app.activate(run);
+        check(app.field(F::matrix_status).text=="Matrix simulation running"&&
+              app.field(F::matrix_simulation_applied).text.starts_with(channel)&&
+              app.field(F::matrix_simulation_applied).text.find("Doppler-weighted FFT")!=std::string::npos,
+              "Matrix lost the declared diffuse projection on simulation startup");
+        const auto projection_deadline=std::chrono::steady_clock::now()+5s;
+        while(app.field(F::matrix_processing).text.find("CPU rolling diffuse projection")==std::string::npos&&
+              std::chrono::steady_clock::now()<projection_deadline) {
+            app.tick();
+            std::this_thread::sleep_for(10ms);
+        }
+        check(app.field(F::matrix_processing).text.find("CPU rolling diffuse projection")!=std::string::npos,
+              "Matrix did not run the declared diffuse projection from the Console");
+        cancel_run();
+    }
     app.close();
 }
 
