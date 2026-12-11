@@ -120,50 +120,61 @@ def architecture():
 
 
 def rebalancing():
-    """Emphasize separate projection and within-round scoring feedback loops."""
-    drawing = Drawing(480, 228)
-    _text(drawing, 0, 218, "MEASURED REBALANCING DURING RECEIVER WORK",
-          9, INK, anchor="start", bold=True)
+    """Show the full-stream policy with an explicit assignment-change loop."""
+    drawing = Drawing(480, 420)
 
-    _text(drawing, 0, 193, "PROJECTION  ·  CHOICE BETWEEN READY BATCHES",
-          8.5, MUTED, anchor="start", bold=True)
-    py, ph = 139, 43
-    projection_boxes = [
-        (0, 104, "Ready shape", ["inputs + workspace"]),
-        (123, 111, "Eligible route", ["trial when due"]),
-        (253, 102, "Timed batch", ["preparation to join"]),
-        (375, 105, "Update costs", ["choose next route"]),
-    ]
-    for x, width, title, lines in projection_boxes:
-        _box(drawing, x, py, width, ph, title, lines)
-    _arrow(drawing, 104, 160, 123, 160)
-    _arrow(drawing, 234, 160, 253, 160)
-    _arrow(drawing, 355, 160, 375, 160)
-    _arrow(drawing, 427, py, 427, 128, ORANGE)
-    drawing.add(Line(427, 128, 178, 128, strokeColor=ORANGE, strokeWidth=0.9))
-    _arrow(drawing, 178, 128, 178, py, ORANGE)
-    _text(drawing, 302, 115, "Revisit losing eligible routes as slack allows",
-          8.5, MUTED)
+    def node(x, y, width, height, title, lines=(), accent=TEAL):
+        drawing.add(Rect(x, y, width, height, rx=4, ry=4,
+                         fillColor=PALE, strokeColor=accent, strokeWidth=1.1))
+        _text(drawing, x + width / 2, y + height - 16, title, 11, accent, bold=True)
+        for i, line in enumerate(lines):
+            _text(drawing, x + width / 2, y + height - 31 - i * 13,
+                  line, 10)
 
-    _text(drawing, 0, 96, "COARSE SCORING  ·  CLAIMS WITHIN EACH ROUND",
-          8.5, MUTED, anchor="start", bold=True)
-    sy, sh = 38, 46
-    scoring_boxes = [
-        (0, 104, "Ready queues", ["energy + coherent units"]),
-        (123, 111, "Open routes", ["device chooses job"]),
-        (253, 102, "Concurrent claims", ["CPU units + GPU tiles"]),
-        (375, 105, "Measure round", ["checks + useful work"]),
-    ]
-    for x, width, title, lines in scoring_boxes:
-        _box(drawing, x, sy, width, sh, title, lines)
-    _arrow(drawing, 104, 61, 123, 61)
-    _arrow(drawing, 234, 61, 253, 61)
-    _arrow(drawing, 355, 61, 375, 61)
-    _arrow(drawing, 427, sy, 427, 26, ORANGE)
-    drawing.add(Line(427, 26, 178, 26, strokeColor=ORANGE, strokeWidth=0.9))
-    _arrow(drawing, 178, 26, 178, sy, ORANGE)
-    _text(drawing, 302, 13, "Refresh device participation and host sharing across rounds",
-          8.5, MUTED)
+    node(110, 372, 260, 44, "Oldest ready portions",
+         ["Inputs and workspace available"])
+    node(110, 302, 260, 48, "Assign CPU and GPU work",
+         ["Use measured cost and input location"])
+    node(100, 232, 280, 48, "Finish portion and release dependent work",
+         ["Measure elapsed cost and backlog"])
+    _arrow(drawing, 240, 372, 240, 350)
+    _arrow(drawing, 240, 302, 240, 280)
+    _arrow(drawing, 240, 232, 240, 195)
+
+    # Conditional full-stream assessment, as in the specification's flowchart.
+    drawing.add(Polygon([240, 195, 345, 158, 240, 121, 135, 158],
+                        fillColor=PALE, strokeColor=TEAL, strokeWidth=1.1))
+    _text(drawing, 240, 161, "How is the full stream", 10.5, TEAL, bold=True)
+    _text(drawing, 240, 147, "keeping up?", 10.5, TEAL, bold=True)
+
+    # Expected service keeps the current assignment; this is the inner loop.
+    drawing.add(Line(135, 158, 52, 158, strokeColor=MUTED, strokeWidth=1.1))
+    drawing.add(Line(52, 158, 52, 394, strokeColor=MUTED, strokeWidth=1.1))
+    _arrow(drawing, 52, 394, 110, 394)
+    _text(drawing, 93, 170, "As predicted", 9.5, MUTED)
+
+    # A persistent mismatch triggers a qualified comparison and revised work.
+    _text(drawing, 240, 104, "Persistent timing mismatch", 9.5, ORANGE, bold=True)
+    _arrow(drawing, 240, 121, 240, 113, ORANGE)
+    _arrow(drawing, 240, 99, 240, 90, ORANGE)
+    node(100, 32, 270, 58, "Compare qualified assignments",
+         ["as slack permits", "Keep the one that clears backlog faster"], ORANGE)
+    drawing.add(Line(100, 61, 20, 61, strokeColor=ORANGE, strokeWidth=1.8))
+    drawing.add(Line(20, 61, 20, 405, strokeColor=ORANGE, strokeWidth=1.8))
+    _arrow(drawing, 20, 405, 110, 405, ORANGE)
+    _text(drawing, 59, 113, "REBALANCE", 10, ORANGE, bold=True)
+    _text(drawing, 59, 99, "Apply revised", 9, ORANGE)
+    _text(drawing, 59, 87, "CPU/GPU", 9, ORANGE)
+    _text(drawing, 59, 75, "allocation", 9, ORANGE)
+
+    # Overload is terminal here: a slower partial search cannot satisfy the policy.
+    drawing.add(Line(345, 158, 433, 158, strokeColor=MUTED, strokeWidth=1.1))
+    _arrow(drawing, 433, 158, 433, 82)
+    _text(drawing, 423, 183, "Fastest full search", 9.5, MUTED)
+    _text(drawing, 423, 170, "falls behind", 9.5, MUTED)
+    drawing.add(Rect(385, 47, 95, 35, rx=4, ry=4, fillColor=PALE,
+                     strokeColor=MUTED, strokeWidth=1.1))
+    _text(drawing, 432.5, 61, "Report overload", 10, INK, bold=True)
     return drawing
 
 

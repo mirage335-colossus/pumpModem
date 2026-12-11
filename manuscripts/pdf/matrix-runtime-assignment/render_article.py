@@ -2,7 +2,10 @@
 
 from pathlib import Path
 import re
+import subprocess
+from tempfile import TemporaryDirectory
 
+from reportlab.graphics import renderPDF
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_RIGHT
 from reportlab.lib.pagesizes import A4
@@ -160,6 +163,14 @@ def render():
                     flow.append(Paragraph("Abstract", styles["abstract_head"]))
                 flow.append(Paragraph(cite(content[0]), styles[kind]))
     document.build(flow)
+    # Keep the central diagram directly viewable outside the PDF reader.
+    with TemporaryDirectory(prefix="matrix-rebalancing-") as temporary:
+        figure_pdf = Path(temporary) / "rebalancing.pdf"
+        renderPDF.drawToFile(rebalancing(), str(figure_pdf))
+        subprocess.run([
+            "pdftoppm", "-singlefile", "-r", "180", "-png",
+            str(figure_pdf), str(HERE / "rebalancing"),
+        ], check=True)
 
 
 if __name__ == "__main__":

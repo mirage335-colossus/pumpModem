@@ -1,18 +1,18 @@
 # Runtime Rebalancing in Matrix Modem
 
-Read the [manuscript PDF](matrix-runtime-assignment.pdf). The article is a computer systems case study of runtime CPU/GPU rebalancing in Matrix Modem. It explains how measurements change numerical strategy, pending-work allocation, device participation, tile size, and host activity. Three vector figures show the feedback loops, the specification's candidate pipeline, and the observed GPU FFT and matrix DFT timings.
+Read the [manuscript PDF](matrix-runtime-assignment.pdf). The article is a computer systems case study of runtime CPU/GPU rebalancing in Matrix Modem. It explains how measurements change numerical strategy, pending-work allocation, device participation, tile size, and host activity. Three vector figures show the specification's full-stream rebalancing loop, its candidate pipeline, and the observed GPU FFT and matrix DFT timings.
 
-The pipeline adapts the Matrix FSK specification's diagram. Its Walsh-Hadamard and broad dechirp/transform branches are identified as specification candidates requiring qualification. A separate historical scheduling experiment reports workload-dependent allocation counts and the cost of exploring alternatives. The article identifies that experiment's scope alongside the current native receiver evidence.
+The [rebalancing diagram](rebalancing.png), shown as Figure 1 on page 2, follows the specification's measured-assignment, backlog, retesting, and overload branches. Its highlighted outer loop applies the revised CPU/GPU allocation to subsequent ready work. The article distinguishes that full-stream objective from the implemented stage policies. The supporting pipeline also adapts the specification. Its Walsh-Hadamard and broad dechirp/transform branches are identified as specification candidates requiring qualification. A separate historical scheduling experiment reports workload-dependent allocation counts and the cost of exploring alternatives. The article identifies that experiment's scope alongside the current native receiver evidence.
 
 ## Rebuild the article
 
-Use Python 3.12 or later with ReportLab and the Liberation Serif and Sans fonts. From the repository root, run:
+Use Python 3.12 or later with ReportLab, Poppler (`pdftoppm`), and the Liberation Serif and Sans fonts. From the repository root, run:
 
 ```sh
 python3 -B manuscripts/pdf/matrix-runtime-assignment/render_article.py
 ```
 
-[manuscript.py](manuscript.py) contains the editable article, tables, and references. [figures.py](figures.py) generates the three vector figures. [render_article.py](render_article.py) produces the PDF. The rebuild does not run the modem.
+[manuscript.py](manuscript.py) contains the editable article, tables, and references. [figures.py](figures.py) generates the three vector figures. [render_article.py](render_article.py) produces the PDF and a PNG of the leading diagram for direct viewing. The rebuild does not run the modem.
 
 ## Evidence
 
