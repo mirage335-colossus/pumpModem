@@ -307,22 +307,47 @@ const suiteGraphs=['CPU activity','GPU activity'].map(label=>control(label));
 assert(suiteGraphs.every(graph=>graph?.kind==='bitmap'&&graph.bitmap?.width>0&&graph.bitmap?.height>0&&
     graph.geometry.widget.h<=32),'Test Suites did not publish two compact activity graphs');
 assert.equal(suiteGraphs[0].geometry.widget.y,suiteGraphs[1].geometry.widget.y);
-const suiteActions=['HF - All Spreads','HF GPSDO - All Spreads','All Test Suites'];
+const hfSuiteActions=['HF IC-7100 All Spreads','HF GPSDO - All Spreads','HF Mediocre - All Spreads',
+    'HF Free-Running Crystal - All Spreads'];
+const suiteActions=[...hfSuiteActions,'All Test Suites'];
+const suiteHeadings=['HF IC-7100','HF GPSDO','HF Mediocre','HF Free-Running Crystal'];
 assert(suiteActions.every(label=>control(label)?.enabled),'A Matrix test suite action is unavailable');
 assert.equal(control('Cancel')?.enabled,false);
+const groupFrame=snapshot.controls.find(item=>item.kind==='label'&&!item.label&&item.geometry.border)?.geometry.frame;
+assert(groupFrame,'The browser did not publish an outlined HF Test Suites group');
+const suiteSettings='1 mW TX · −174 dBm/Hz noise · 3 dB reserve · 30 MHz shift · Auto waveform · Up to 210 dB path loss';
+const insideGroup=item=>{
+    const box=item?.geometry.frame;
+    return box&&box.x>groupFrame.x&&box.y>groupFrame.y&&
+        box.x+box.w<groupFrame.x+groupFrame.w&&box.y+box.h<groupFrame.y+groupFrame.h;
+};
+assert(['HF Test Suites',suiteSettings,...hfSuiteActions].every(label=>insideGroup(control(label))),
+    'The boxed HF group omitted a suite action, title, or the shared link configuration');
+assert(['All Test Suites','Cancel',...suiteGraphs.map(graph=>graph.label)].every(label=>
+    control(label).geometry.frame.y>=groupFrame.y+groupFrame.h),'A global control is inside the HF group');
 const suiteStart=received.length;
 await act(4,control('All Test Suites').id);
-await wait(()=>suiteResults()?.includes('\nHF GPSDO\n')&&suiteResults()?.includes('Running'));
+await wait(()=>suiteResults()?.includes('\nHF Free-Running Crystal\n')&&suiteResults()?.includes('Running'));
 assert.equal([...suiteResults().matchAll(/ · Running\b/g)].length,1,'Browser suite admitted more than one simulation');
 assert(snapshot.controls.some(item=>item.kind==='label'&&item.text?.includes('Browser runs one case at a time')),
     'Browser suite did not explain why the other cases are queued');
-const [hfResults,gpsdoResults]=suiteResults().split('\nHF GPSDO\n');
+const combinedReport=suiteResults();
+const suiteOffsets=suiteHeadings.map(heading=>combinedReport.indexOf(`\n${heading}\n`));
+assert(suiteOffsets.every((offset,index)=>offset>=0&&(index===0||offset>suiteOffsets[index-1])),
+    'The combined cases omitted a suite or displayed the suite headings out of order');
+const sections=suiteOffsets.map((start,index)=>combinedReport.slice(start,suiteOffsets[index+1]??combinedReport.length));
 const suiteLosses=results=>[...results.matchAll(/(\d+\.\d) dB loss/g)].map(match=>Number(match[1]));
-assert.match(hfResults,/(?:^|\n)HF\n/);
-assert.equal(suiteLosses(hfResults).length,13,'Conventional HF suite omitted a declared spread');
-const gpsdoLosses=suiteLosses(gpsdoResults);
-assert.equal(gpsdoLosses.length,13,'GPSDO HF suite omitted a declared spread');
-assert(gpsdoLosses.every(loss=>loss<=190)&&gpsdoLosses.some(loss=>loss<190),'GPSDO HF suite ignored the loss ceiling');
+for(const section of sections.slice(0,2)) {
+    const losses=suiteLosses(section);
+    assert.equal(losses.length,13,'An accepted HF suite omitted a declared spread');
+    assert(losses.every(loss=>loss<=210)&&losses.some(loss=>loss<210),'An HF suite ignored the loss ceiling');
+}
+const checkSkipped=section=>{
+    assert.equal([...section.matchAll(/ · Skipped\b/g)].length,13,'An unsupported HF suite omitted a declared spread');
+    assert.equal([...section.matchAll(/carrier search/g)].length,13,'An unsupported case omitted the receiver limit');
+    assert.equal(suiteLosses(section).length,0,'An unsupported HF case displayed an accepted loss');
+};
+for(const section of sections.slice(2))checkSkipped(section);
 assert(suiteActions.every(label=>!control(label).enabled),'Matrix allowed another suite while one was running');
 await act(4,control('Cancel').id);
 await wait(()=>suiteActions.every(label=>control(label)?.enabled)&&suiteResults()?.includes('Cancelled'));
@@ -333,6 +358,16 @@ await wait(()=>received.slice(suiteStart).filter(message=>message.type===102)
 await act(11,matrixConsoleTab.id);
 assert.equal(control('Operation').selected,'live','Matrix suite changed the Console operation');
 await act(2,control('Operation').id,'simulation');
+await act(11,matrixSuiteTab.id);
+for(const index of [2,3]) {
+    await act(4,control(hfSuiteActions[index]).id);
+    await wait(()=>suiteActions.every(label=>control(label)?.enabled)&&suiteResults()?.includes(`\n${suiteHeadings[index]}\n`));
+    const report=suiteResults();
+    assert(!suiteHeadings.some((heading,other)=>other!==index&&report.includes(`\n${heading}\n`)),
+        'An individual HF action ran a different suite');
+    checkSkipped(report);
+    assert(!report.includes(' · Running')&&!control('Cancel').enabled,'Planner rejection left HF work active');
+}
 
 await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Modem').id);
 assert.equal(control('Operation'),undefined,'Matrix setup duplicated the Console operation selector');

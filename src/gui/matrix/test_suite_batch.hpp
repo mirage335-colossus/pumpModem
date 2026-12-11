@@ -45,6 +45,11 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
         rows[i].phase = SuitePhase::skipped;
         rows[i].detail = "Skipped · " + cases[i].plan.limit;
     }
+    const auto queued = unsigned(std::ranges::count(rows, SuitePhase::queued, &SuiteRow::phase));
+    if (!queued) {
+        observe(rows, true, {});
+        return;
+    }
     const auto host = execution::host_resources();
     const auto worker_budget = 2u * std::clamp(host.hardware_threads, 1u, 2048u);
     const auto stack = execution::worker_stack_bytes();
@@ -54,7 +59,6 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
     const auto initial_resident = execution::process_resident_bytes();
     auto sampled_memory = host.available_memory_bytes;
     auto sampled_resident = initial_resident;
-    const auto queued = unsigned(std::ranges::count(rows, SuitePhase::queued, &SuiteRow::phase));
     auto case_limit = std::max(1u, std::min(queued, worker_budget / 2));
 #ifdef DATAPUMP_EXECUTION_FIBERS
     // The wasm host schedules cooperative tasks on one browser thread.

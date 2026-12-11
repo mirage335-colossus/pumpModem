@@ -1337,17 +1337,26 @@ appear at their scored sample times. Long episodes sample the display rows
 across the episode and retain exact diagnostics for scored receipts. **Cancel**
 stops computation or replay, and **Replay** starts the retained episode again.
 
-The last Matrix tab, **Test Suites**, compares all Console Doppler / delay
-declarations, including None. **HF - All Spreads** uses a free-running
-baseband crystal and an IC-7100 RF oscillator. **HF GPSDO - All Spreads**
-uses GPSDO XO with a shared baseband and RF reference. Each case uses the
-highest planner-accepted loss in 0.1 dB steps, with a 190 dB cap for HF GPSDO.
-Accepted loss can differ on platforms with a smaller supported sample range.
-**All Test Suites** queues both suites and groups the results by suite.
+The last Matrix tab, **Test Suites**, has an **HF Test Suites** group. Each
+button covers every Console Doppler / delay declaration, including None.
 
-Both suites use 1 mW TX power, −174 dBm/Hz noise density, a 3 dB planning
-reserve, a 30 MHz RF shift, and Auto waveform selection. The reserve determines
-eligibility. Simulation runs at the selected loss using
+| HF suite | Baseband clock | RF shift oscillator |
+| --- | --- | --- |
+| IC-7100 | Free-running crystal | IC-7100, ±0.5 ppm per radio |
+| GPSDO | GPSDO XO | Shared baseband reference |
+| Mediocre | Free-running crystal | CB SSB / ATS Mini V4 SSB, ±20 ppm per radio |
+| Free-Running Crystal | Free-running crystal | Independent free-running crystal |
+
+The HF group uses 1 mW TX power, −174 dBm/Hz noise density, a 3 dB planning
+reserve, a 30 MHz RF shift, and Auto waveform selection. Each case chooses
+the highest accepted path loss at or below 210 dB in 0.1 dB steps. Accepted
+loss can differ with the platform's supported sample range. **All Test
+Suites** queues every suite and groups the results by suite.
+
+At a 30 MHz shift, the Mediocre and Free-Running Crystal RF declarations
+allow pairwise errors of 1,200 Hz and 3,000 Hz. Both exceed the current
+±31.25 Hz Matrix search. Those cases are listed as skipped with the planner's
+reason. Accepted cases run at the selected loss using
 the declared propagation and oscillator models with fresh background noise.
 Each case uses the public Amateur key and sends `0101010101` in simulation.
 A pass requires the correct DATA at the scheduled address and completion
@@ -1386,7 +1395,7 @@ peak RSS of 148 versus 92 MiB. These comparisons match case geometry and use
 fresh noise. Physical GPU throughput and saturation remain unmeasured.
 
 On the same 12-logical-CPU host, a native worker running the original weak
-HF cases in Automatic reproduced a one-case stall while the monitor reported
+IC-7100 cases in Automatic reproduced a one-case stall while the monitor reported
 about 37 MiB free in the integrated GPU's dedicated aperture. The worker
 could access only software Vulkan. With compatible-device admission, nine
 cases made progress within the matched 12-second startup window. A separate

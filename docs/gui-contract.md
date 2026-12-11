@@ -78,10 +78,10 @@ Console holds Security, the named key entry selector, and the keyfile open
 and generation actions. Matrix Setup holds calendar, audio and compute settings.
 Matrix Simulation holds channel and receiver settings plus the emitted
 composite preview. Matrix Processing holds processing details and the raw
-acquisition aperture diagnostic. Test Suites is the last Matrix tab. It runs
-the HF and HF GPSDO spread suites together or individually at their highest
-accepted loss, with a 190 dB cap for HF GPSDO. It shows its own CPU and GPU
-activity and admits concurrent cases on native builds. [Matrix operation](matrix-modem.md#operation)
+acquisition aperture diagnostic. Test Suites is the last Matrix tab. The boxed
+HF group shows the link settings and 210 dB ceiling shared by its four
+oscillator suites. The tab runs suites together or individually, shows CPU and
+GPU activity, and admits concurrent cases on native builds. [Matrix operation](matrix-modem.md#operation)
 
 A new modem declares its simulation capability and startup state in
 the shared C++ application alongside its normal controller. The desktop and

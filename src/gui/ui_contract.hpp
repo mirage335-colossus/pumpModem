@@ -75,7 +75,8 @@ enum class Command {
     new_calendar_anchor, recalibrate_live_noise, planner_sample, matrix_delete_signal, matrix_clear_received,
     matrix_use_text_draft, matrix_use_bits_draft, matrix_zoom_in, matrix_zoom_out,
     matrix_load_link_command, matrix_run_operation,
-    matrix_run_suite, matrix_cancel_suite, matrix_run_hf_suite, matrix_run_all_suites
+    matrix_run_suite, matrix_cancel_suite, matrix_run_hf_suite, matrix_run_all_suites,
+    matrix_run_hf_mediocre_suite, matrix_run_hf_crystal_suite
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,

@@ -55,7 +55,10 @@ enum class Slot {
     matrix_link_status, matrix_link_command, matrix_load_link_command,
     matrix_security, matrix_key_entry, matrix_open_keyfile, matrix_generate_keyfile, matrix_key_status, matrix_resume_key,
     matrix_operation, matrix_run_operation, matrix_cancel, matrix_operation_status,
-    matrix_cpu_activity, matrix_gpu_activity, matrix_volume, count
+    matrix_cpu_activity, matrix_gpu_activity, matrix_volume,
+    matrix_hf_suite_frame, matrix_hf_suite_title, matrix_hf_suite_settings,
+    matrix_hf_suite_ic7100, matrix_hf_suite_gpsdo, matrix_hf_suite_mediocre, matrix_hf_suite_crystal,
+    count
 };
 inline constexpr bool persistent_slot(Slot slot) {
     switch (slot) {
@@ -102,6 +105,27 @@ struct DesktopLayout {
         out[Slot::developer_mode] = {width - 463, 12, 150, 28};
         out[Slot::shellcode_mode] = {width - 313, 12, 150, 28};
         out[Slot::clear] = {width - 153, 12, 137, 28};
+        // The HF settings and actions sit above the global Test Suites row.
+        constexpr int matrix_suite_pad=12,matrix_suite_gap=8;
+        constexpr int matrix_suite_y=fast_page_top+matrix_suite_pad;
+        constexpr int matrix_suite_x=margin+matrix_suite_pad;
+        constexpr int matrix_suite_title_y=matrix_suite_y+matrix_suite_pad;
+        constexpr int matrix_suite_settings_y=matrix_suite_title_y+22;
+        constexpr int matrix_suite_actions_y=matrix_suite_settings_y+30;
+        constexpr int matrix_suite_bottom=matrix_suite_actions_y+action_height+matrix_suite_pad;
+        const int matrix_suite_width=std::max(0,width-2*matrix_suite_x);
+        const int matrix_suite_action_space=std::max(0,matrix_suite_width-3*matrix_suite_gap);
+        // Leave the most width for the Free-Running Crystal label.
+        const int matrix_suite_action_width=23*matrix_suite_action_space/100;
+        const int matrix_suite_stride=matrix_suite_action_width+matrix_suite_gap;
+        out[Slot::matrix_hf_suite_frame]={margin,matrix_suite_y,std::max(0,width-2*margin),matrix_suite_bottom-matrix_suite_y};
+        out[Slot::matrix_hf_suite_title]={matrix_suite_x,matrix_suite_title_y,matrix_suite_width,20};
+        out[Slot::matrix_hf_suite_settings]={matrix_suite_x,matrix_suite_settings_y,matrix_suite_width,20};
+        out[Slot::matrix_hf_suite_ic7100]={matrix_suite_x,matrix_suite_actions_y,matrix_suite_action_width,action_height};
+        out[Slot::matrix_hf_suite_gpsdo]={matrix_suite_x+matrix_suite_stride,matrix_suite_actions_y,matrix_suite_action_width,action_height};
+        out[Slot::matrix_hf_suite_mediocre]={matrix_suite_x+2*matrix_suite_stride,matrix_suite_actions_y,matrix_suite_action_width,action_height};
+        out[Slot::matrix_hf_suite_crystal]={matrix_suite_x+3*matrix_suite_stride,matrix_suite_actions_y,
+            matrix_suite_action_space-3*matrix_suite_action_width,action_height};
         // Matrix's Console gives the receiver plots the full tab body.
         constexpr int matrix_inset=margin+8,matrix_gap=12,matrix_label_gap=26;
         const int matrix_width=std::max(0,width-2*matrix_inset);

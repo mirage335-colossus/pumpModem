@@ -101,6 +101,16 @@ Control console_bottom_control(Kind kind,Field field,Command command,Slot slot,c
     value.open_upward=kind==Kind::choice;
     return value;
 }
+Control hf_suite_control(Kind kind,Slot slot,Command command,const char* label,const char* help="") {
+    auto value=matrix_page(kind,Field::count,command,Page::matrix_test_suite,0,label,help);
+    value.slot=slot;
+    value.panel=Slot::matrix_hf_suite_frame;
+    if(kind==Kind::label) {
+        value.purpose=ControlPurpose::presentation;
+        value.instance=static_cast<unsigned>(slot);
+    }
+    return value;
+}
 Control suite_action(Command command,const char* label,unsigned stretch,const char* help="") {
     auto value=matrix_page(Kind::action,Field::count,command,Page::matrix_test_suite,2,label,help);
     value.stretch=stretch;
@@ -126,7 +136,8 @@ bool owns(Command command) {
            command==Command::matrix_load_link_command||command==Command::matrix_run_operation||
            command==Command::matrix_zoom_in||command==Command::matrix_zoom_out||
            command==Command::matrix_run_suite||command==Command::matrix_cancel_suite||
-           command==Command::matrix_run_hf_suite||command==Command::matrix_run_all_suites;
+           command==Command::matrix_run_hf_suite||command==Command::matrix_run_all_suites||
+           command==Command::matrix_run_hf_mediocre_suite||command==Command::matrix_run_hf_crystal_suite;
 }
 
 const std::vector<Control>& screen() {
@@ -354,15 +365,20 @@ const std::vector<Control>& screen() {
         matrix_page(Kind::text,Field::matrix_helper_high_db,Command::none,Page::matrix_simulation,7,"High pilot / DATA (dB)"),
         matrix_page(Kind::choice,Field::matrix_helper_aux_mode,Command::none,Page::matrix_simulation,7,"Auxiliary tone"),
         matrix_page(Kind::text,Field::matrix_helper_aux_db,Command::none,Page::matrix_simulation,7,"Auxiliary / DATA (dB)"),
-        matrix_page(Kind::label,Field::count,Command::none,Page::matrix_test_suite,0,
-                    "1 mW TX · −174 dBm/Hz noise · 3 dB reserve · 30 MHz shift · Auto waveform"),
-        matrix_page(Kind::label,Field::count,Command::none,Page::matrix_test_suite,1,
-                    "HF uses a free-running crystal and IC-7100. HF GPSDO uses a GPSDO XO and shared RF reference."),
-        suite_action(Command::matrix_run_hf_suite,"HF - All Spreads",4,
-                     "Run each declared spread at the highest accepted loss using the free-running crystal and IC-7100 oscillator models."),
-        suite_action(Command::matrix_run_suite,"HF GPSDO - All Spreads",5,
-                     "Run each declared spread at the highest accepted loss up to 190 dB using a GPSDO XO and shared RF reference."),
-        suite_action(Command::matrix_run_all_suites,"All Test Suites",4,"Queue all HF and HF GPSDO cases and group the results by suite."),
+        hf_suite_control(Kind::label,Slot::matrix_hf_suite_frame,Command::none,""),
+        hf_suite_control(Kind::label,Slot::matrix_hf_suite_title,Command::none,"HF Test Suites"),
+        hf_suite_control(Kind::label,Slot::matrix_hf_suite_settings,Command::none,
+            "1 mW TX · −174 dBm/Hz noise · 3 dB reserve · 30 MHz shift · Auto waveform · Up to 210 dB path loss"),
+        hf_suite_control(Kind::action,Slot::matrix_hf_suite_ic7100,Command::matrix_run_hf_suite,"HF IC-7100 All Spreads",
+            "Run each declared spread at its highest accepted loss using a free-running crystal baseband and IC-7100 RF oscillator."),
+        hf_suite_control(Kind::action,Slot::matrix_hf_suite_gpsdo,Command::matrix_run_suite,"HF GPSDO - All Spreads",
+            "Run each declared spread at its highest accepted loss using the GPSDO XO model and its shared RF reference."),
+        hf_suite_control(Kind::action,Slot::matrix_hf_suite_mediocre,Command::matrix_run_hf_mediocre_suite,"HF Mediocre - All Spreads",
+            "Run each declared spread at its highest accepted loss using a free-running crystal baseband and CB / SSB, ATS Mini V4 RF model (±20 ppm per radio)."),
+        hf_suite_control(Kind::action,Slot::matrix_hf_suite_crystal,Command::matrix_run_hf_crystal_suite,"HF Free-Running Crystal - All Spreads",
+            "Run each declared spread at its highest accepted loss using independent free-running crystal baseband and RF oscillators."),
+        suite_action(Command::matrix_run_all_suites,"All Test Suites",4,
+                     "Queue every test suite and group the results by suite."),
         suite_action(Command::matrix_cancel_suite,"Cancel",2),
         [] {
             auto value=matrix_page(Kind::label,Field::matrix_suite_status,Command::none,Page::matrix_test_suite,2,"");

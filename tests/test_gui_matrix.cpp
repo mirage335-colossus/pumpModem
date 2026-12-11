@@ -2664,6 +2664,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     app.select_page(page);
     const auto& run_hf=matrix_page_action(C::matrix_run_hf_suite,page);
     const auto& run_gpsdo=matrix_page_action(C::matrix_run_suite,page);
+    const auto& run_mediocre=matrix_page_action(C::matrix_run_hf_mediocre_suite,page);
+    const auto& run_crystal=matrix_page_action(C::matrix_run_hf_crystal_suite,page);
     const auto& run_all=matrix_page_action(C::matrix_run_all_suites,page);
     const auto& cancel=matrix_page_action(C::matrix_cancel_suite,page);
     const auto& status=matrix_page_control(F::matrix_suite_status,page);
@@ -2671,23 +2673,64 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     const auto& cpu_activity=matrix_page_bitmap(ui::Bitmap::matrix_suite_cpu_activity,page);
     const auto& gpu_activity=matrix_page_bitmap(ui::Bitmap::matrix_suite_gpu_activity,page);
     const auto& console_cpu_activity=matrix_bitmap(ui::Bitmap::matrix_cpu_activity);
+    struct SuiteFixture {
+        Suite suite;
+        std::string_view heading, button, baseband, rf;
+        const ui::Control* action;
+        bool accepted;
+    };
+    const std::array suites{
+        SuiteFixture{Suite::hf,"HF IC-7100","HF IC-7100 All Spreads","crystal","ic-7100",&run_hf,true},
+        SuiteFixture{Suite::hf_gpsdo,"HF GPSDO","HF GPSDO - All Spreads","gpsdo-xo","baseband-clock",&run_gpsdo,true},
+        SuiteFixture{Suite::hf_mediocre,"HF Mediocre","HF Mediocre - All Spreads","crystal","cb-ssb",&run_mediocre,false},
+        SuiteFixture{Suite::hf_crystal,"HF Free-Running Crystal","HF Free-Running Crystal - All Spreads","crystal","crystal",
+                     &run_crystal,false},
+    };
     const auto runs_enabled=[&](bool enabled) {
-        return app.control(run_hf).enabled==enabled&&app.control(run_gpsdo).enabled==enabled&&
-               app.control(run_all).enabled==enabled;
+        return app.control(run_all).enabled==enabled&&std::ranges::all_of(suites,[&](const auto& suite) {
+            return app.control(*suite.action).enabled==enabled;
+        });
     };
     check(app.page()==page&&app.control(status).visible&&app.control(results).visible&&results.read_only&&
           results.multiline&&results.scrollable&&runs_enabled(true)&&!app.control(cancel).enabled&&
           app.field(F::matrix_suite_status).text.starts_with("Ready"),
           "Matrix Test Suites did not show idle run actions and scrollable results");
-    check(app.control(run_hf).label=="HF - All Spreads"&&app.control(run_gpsdo).label=="HF GPSDO - All Spreads"&&
-          app.control(run_all).label=="All Test Suites","Matrix suite action labels did not identify the three runs");
+    check(app.control(run_all).visible&&app.control(run_all).label=="All Test Suites"&&std::ranges::all_of(suites,[&](const auto& suite) {
+        const auto action=app.control(*suite.action);
+        return action.visible&&action.label==suite.button&&matrix_ui::spread_test_suite_name(suite.suite)==suite.heading;
+    }),"Matrix suite action labels did not identify the four HF runs and global run");
     const auto sizing=app.window_sizing();
-    const auto controls=ui::console_screen();
+    const auto& controls=ui::console_screen();
+    const auto frame=std::ranges::find_if(controls,[&](const auto& item) {
+        return item.page==page&&ui::panel_frame(item)&&item.slot==ui::Slot::matrix_hf_suite_frame;
+    });
+    check(frame!=controls.end()&&app.control(*frame).visible,"Matrix Test Suites did not expose the boxed HF group");
+    const auto layout_of=[&](const ui::Control& item) {
+        return app.control_layout(item,sizing.min_width,sizing.min_height,controls);
+    };
+    const auto panel=layout_of(*frame);
+    const auto in_panel=[&](const ui::Control& item) {
+        const auto bounds=layout_of(item).frame;
+        return panel.frame.x<bounds.x&&panel.frame.y<bounds.y&&
+               bounds.x+bounds.w<panel.frame.x+panel.frame.w&&bounds.y+bounds.h<panel.frame.y+panel.frame.h;
+    };
+    for(const auto label:{"HF Test Suites","1 mW TX · −174 dBm/Hz noise · 3 dB reserve · 30 MHz shift · Auto waveform · Up to 210 dB path loss"}) {
+        const auto item=std::ranges::find_if(controls,[&](const auto& entry) {
+            return entry.page==page&&entry.kind==ui::Kind::label&&app.control(entry).label==label;
+        });
+        check(item!=controls.end()&&app.control(*item).visible&&in_panel(*item),
+              "HF title or link configuration was missing from the boxed group");
+    }
+    check(panel.border&&std::ranges::all_of(suites,[&](const auto& suite) {return in_panel(*suite.action);})&&
+          layout_of(run_all).frame.y>=panel.frame.y+panel.frame.h&&
+          layout_of(cancel).frame.y>=panel.frame.y+panel.frame.h&&
+          layout_of(status).frame.y>=panel.frame.y+panel.frame.h,
+          "HF suite controls did not fit in their own group at the minimum window size");
     const auto cpu_layout=app.control_layout(cpu_activity,sizing.min_width,sizing.min_height,controls);
     const auto gpu_layout=app.control_layout(gpu_activity,sizing.min_width,sizing.min_height,controls);
     check(cpu_layout.widget.y==gpu_layout.widget.y&&cpu_layout.widget.h==gpu_layout.widget.h&&
           cpu_layout.widget.x+cpu_layout.widget.w<=gpu_layout.widget.x&&
-          gpu_layout.widget.x+gpu_layout.widget.w<=sizing.min_width,
+          gpu_layout.widget.x+gpu_layout.widget.w<=sizing.min_width&&cpu_layout.frame.y>=panel.frame.y+panel.frame.h,
           "Test Suites compact activity graphs are misaligned or overlap");
     for(const auto [graph,layout]:{std::pair{&cpu_activity,cpu_layout},std::pair{&gpu_activity,gpu_layout}}) {
         check(app.control(*graph).visible&&layout.widget.h>0&&layout.widget.h<=32&&layout.widget.w>0&&
@@ -2717,42 +2760,50 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
 
     const auto cases=matrix_ui::plan_spread_test_suite(Suite::all);
     const auto& spreads=app.field(F::matrix_link_spread).options;
-    check(!spreads.empty()&&cases.size()==2*spreads.size(),"Matrix did not plan every declared spread for both suites");
-    const auto hf=std::span(cases).first(spreads.size());
-    const auto gpsdo=std::span(cases).last(spreads.size());
+    const auto spread_count=spreads.size();
+    check(spread_count==13&&cases.size()==suites.size()*spread_count,
+          "Matrix did not plan all thirteen declared spreads for each of the four HF suites");
     matrix::Profile geometry;
     geometry.address_mode=matrix::AddressMode::utc;
-    bool found_below_cap=false;
-    bool found_at_cap=false;
+    check(matrix_ui::hf_suite_loss_ceiling_db==210.,"Matrix HF suites did not adopt the 210 dB ceiling");
+    bool gpsdo_above_former_cap=false;
     for(std::size_t i=0;i<cases.size();++i) {
         const auto& test_case=cases[i];
-        const auto& spread=spreads[i%spreads.size()];
-        const bool gpsdo_case=i>=spreads.size();
-        const auto suite=gpsdo_case?Suite::hf_gpsdo:Suite::hf;
-        const auto inputs=matrix_ui::spread_test_suite_link_inputs(suite,test_case.spread_id,test_case.path_loss_db);
-        check(test_case.suite==suite&&test_case.spread_id==spread.id&&test_case.label==spread.label&&
+        const auto& spread=spreads[i%spread_count];
+        const auto& suite=suites[i/spread_count];
+        auto inputs=matrix_ui::spread_test_suite_link_inputs(suite.suite,test_case.spread_id,test_case.path_loss_db);
+        check(test_case.suite==suite.suite&&test_case.spread_id==spread.id&&test_case.label==spread.label&&
               inputs.transmit_dbm==0.&&inputs.noise_dbm_hz==-174.&&inputs.reserve_db==3.&&
-              inputs.baseband_oscillator==(gpsdo_case?"gpsdo-xo":"crystal")&&
-              inputs.shift_oscillator==(gpsdo_case?"baseband-clock":"ic-7100")&&
+              inputs.baseband_oscillator==suite.baseband&&inputs.shift_oscillator==suite.rf&&
               inputs.shift_hz==30.e6&&inputs.drift_hz_per_second==0.&&inputs.spread==test_case.spread_id,
               "A Matrix test suite lost a spread or changed the fixed link assumptions");
         const auto direct=matrix::plan_link(inputs,geometry);
-        check(test_case.plan.fits&&direct.fits&&test_case.plan.margin_db>=inputs.reserve_db&&
+        check(test_case.path_loss_db<=matrix_ui::hf_suite_loss_ceiling_db&&
+              test_case.plan.fits==suite.accepted&&direct.fits==test_case.plan.fits,
+              "A Matrix HF suite exceeded the ceiling or misreported planner acceptance");
+        if(!test_case.plan.fits) {
+            check(test_case.plan.word_seconds==0.&&direct.limit==test_case.plan.limit&&
+                  direct.limit.find("carrier search")!=std::string::npos,
+                  "An unsupported Matrix HF oscillator did not report the carrier coverage limit");
+            inputs.path_loss_db=0.;
+            check(!matrix::plan_link(inputs,geometry).fits,
+                  "A skipped oscillator and spread became acceptable at lower path loss");
+            continue;
+        }
+        check(test_case.plan.margin_db>=inputs.reserve_db&&
               direct.profile.waveform==test_case.plan.profile.waveform&&
               direct.profile.copies==test_case.plan.profile.copies&&
               direct.profile.cells_per_tone==test_case.plan.profile.cells_per_tone&&
-              (!gpsdo_case||test_case.path_loss_db<=190.)&&test_case.plan.cn0_db_hz==direct.cn0_db_hz,
+              test_case.plan.cn0_db_hz==direct.cn0_db_hz,
               "A Matrix test suite selected a different or rejected native link configuration");
-        if(gpsdo_case&&test_case.path_loss_db==190.) found_at_cap=true;
-        else {
-            found_below_cap|=gpsdo_case;
-            const auto next=matrix_ui::spread_test_suite_link_inputs(suite,test_case.spread_id,
-                (std::lround(test_case.path_loss_db*10.)+1)/10.);
-            check(!matrix::plan_link(next,geometry).fits,
-                  "A Matrix test suite skipped the next acceptable tenth of a dB");
+        gpsdo_above_former_cap|=suite.suite==Suite::hf_gpsdo&&test_case.path_loss_db>190.;
+        if(test_case.path_loss_db<matrix_ui::hf_suite_loss_ceiling_db) {
+            inputs.path_loss_db=(std::lround(test_case.path_loss_db*10.)+1)/10.;
+            check(!matrix::plan_link(inputs,geometry).fits,"A Matrix test suite skipped the next acceptable tenth of a dB");
         }
     }
-    check(found_at_cap&&found_below_cap,"Matrix GPSDO suite fixture did not cover both loss-selection branches");
+    if(sizeof(std::size_t)>4)
+        check(gpsdo_above_former_cap,"The native GPSDO suite remained capped at 190 dB");
 
     const auto host=execution::host_resources();
     constexpr std::uint64_t overlap_memory=4ULL*1024*1024*1024;
@@ -2765,23 +2816,14 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
         }
         return done();
     };
-    const auto run_and_cancel=[&](const ui::Control& run, std::span<const matrix_ui::SuiteCase> expected) {
-        app.activate(run);
-        check(runs_enabled(false)&&app.control(cancel).enabled&&!app.enabled(C::matrix_run_operation),
-              "Matrix Test Suites did not interlock Console operations and allow cancellation");
-        check(poll_until([&] {
-            const auto& log=app.field(F::matrix_suite_results).text;
-            constexpr std::string_view running=" · Running";
-            const auto first=log.find(running);
-            return log.find(expected.back().label)!=std::string::npos&&first!=std::string::npos&&
-                (!require_overlap||log.find(running,first+running.size())!=std::string::npos);
-        }),require_overlap?"Matrix Test Suites did not overlap native simulations with spare resources":
-            "Matrix Test Suites did not resolve the plans and start a native simulation");
+    const auto heading=[](Suite suite) {return "\n"+std::string(matrix_ui::spread_test_suite_name(suite))+"\n";};
+    const auto check_report=[&](std::span<const matrix_ui::SuiteCase> expected) {
         const auto log="\n"+app.field(F::matrix_suite_results).text;
-        const auto heading=[](Suite suite) {return "\n"+std::string(matrix_ui::spread_test_suite_name(suite))+"\n";};
-        check((log.find(heading(Suite::hf))!=std::string::npos)==(expected.front().suite==Suite::hf)&&
-              (log.find(heading(Suite::hf_gpsdo))!=std::string::npos)==(expected.back().suite==Suite::hf_gpsdo),
-              "A Matrix Test Suites action included or omitted the wrong suite");
+        for(const auto& suite:suites) {
+            const bool expected_heading=std::ranges::any_of(expected,[&](const auto& test) {return test.suite==suite.suite;});
+            check((log.find(heading(suite.suite))!=std::string::npos)==expected_heading,
+                  "A Matrix Test Suites action included or omitted the wrong suite");
+        }
         std::size_t search_from=0;
         std::optional<Suite> suite;
         for(const auto& test_case:expected) {
@@ -2793,11 +2835,31 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             const auto label=log.find("\n"+std::string(test_case.label)+" · ",search_from);
             check(label!=std::string::npos,"Matrix Test Suites results omitted a planned spread");
             search_from=log.find('\n',label+1);
-            const auto tenths=std::lround(test_case.path_loss_db*10.);
-            const auto loss=std::to_string(tenths/10)+"."+std::to_string(tenths%10)+" dB loss";
-            check(log.substr(label,search_from-label).find(loss)!=std::string::npos,
-                  "Matrix Test Suites displayed a different loss from the accepted plan");
+            const auto line=log.substr(label,search_from-label);
+            if(test_case.plan.fits) {
+                const auto tenths=std::lround(test_case.path_loss_db*10.);
+                const auto loss=std::to_string(tenths/10)+"."+std::to_string(tenths%10)+" dB loss";
+                check(line.find(loss)!=std::string::npos,"Matrix Test Suites displayed a different loss from the accepted plan");
+            } else {
+                check(line.find(" · Skipped")!=std::string::npos&&line.find(test_case.plan.limit)!=std::string::npos&&
+                      line.find(" dB loss")==std::string::npos,
+                      "Matrix Test Suites presented an unsupported case as an accepted path loss");
+            }
         }
+    };
+    const auto run_and_cancel=[&](const ui::Control& run, std::span<const matrix_ui::SuiteCase> expected) {
+        app.activate(run);
+        check(runs_enabled(false)&&app.control(cancel).enabled&&!app.enabled(C::matrix_run_operation),
+              "Matrix Test Suites did not interlock Console operations and allow cancellation");
+        check(poll_until([&] {
+            const auto& log=app.field(F::matrix_suite_results).text;
+            constexpr std::string_view running=" · Running";
+            const auto first=log.find(running);
+            return log.find(heading(expected.back().suite))!=std::string::npos&&first!=std::string::npos&&
+                (!require_overlap||log.find(running,first+running.size())!=std::string::npos);
+        }),require_overlap?"Matrix Test Suites did not overlap native simulations with spare resources":
+            "Matrix Test Suites did not resolve the plans and start a native simulation");
+        check_report(expected);
         if(run.command==C::matrix_run_hf_suite&&require_overlap) {
             check(poll_until([&] {return cpu_label(cpu_activity)!=initial_cpu_label;})&&
                   cpu_label(console_cpu_activity)==initial_cpu_label,
@@ -2812,8 +2874,23 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
               cancelled.find(expected.back().label)!=std::string::npos,
               "Matrix Test Suites lost the results or left work queued after cancellation");
     };
-    run_and_cancel(run_hf,hf);
-    run_and_cancel(run_gpsdo,gpsdo);
+    for(std::size_t i=0;i<suites.size();++i) {
+        const auto& suite=suites[i];
+        const auto expected=std::span(cases).subspan(i*spread_count,spread_count);
+        if(suite.accepted)run_and_cancel(*suite.action,expected);
+        else {
+            app.activate(*suite.action);
+            bool started=false;
+            check(poll_until([&] {
+                started|=app.field(F::matrix_suite_results).text.find(" · Running")!=std::string::npos;
+                return runs_enabled(true)&&app.field(F::matrix_suite_status).text.starts_with("Finished");
+            }),"An unsupported HF suite did not end after planner rejection");
+            check(!started&&!app.control(cancel).enabled&&
+                  app.field(F::matrix_suite_status).text.find("13 skipped")!=std::string::npos,
+                  "An unsupported HF suite ran simulations or failed to account for all thirteen cases");
+            check_report(expected);
+        }
+    }
     run_and_cancel(run_all,cases);
     check(app.field(F::matrix_source).selected=="simulation"&&app.field(F::matrix_compute).selected=="cpu"&&
           app.field(F::matrix_link_command).text==console_command&&app.field(F::matrix_link_spread).selected==console_spread&&

@@ -51,6 +51,8 @@ std::optional<SpreadTestSuite> selected_suite(Command command) {
     switch(command) {
     case Command::matrix_run_hf_suite:return SpreadTestSuite::hf;
     case Command::matrix_run_suite:return SpreadTestSuite::hf_gpsdo;
+    case Command::matrix_run_hf_mediocre_suite:return SpreadTestSuite::hf_mediocre;
+    case Command::matrix_run_hf_crystal_suite:return SpreadTestSuite::hf_crystal;
     case Command::matrix_run_all_suites:return SpreadTestSuite::all;
     default:return std::nullopt;
     }
@@ -1110,7 +1112,7 @@ struct Controller::Impl {
             std::ostringstream out;
             out.imbue(std::locale::classic());
             out<<"0101010101 · 1 quiet slot · nominal link SNR · "<<compute_name(request.compute);
-            if(request.compute!=Compute::cpu) {
+            if(request.compute!=Compute::cpu&&batch.worker_budget) {
                 if(batch.accelerators)out<<" · "<<batch.accelerators<<" compatible GPU devices";
                 else out<<" · No compatible Matrix GPU";
             }
@@ -1121,9 +1123,9 @@ struct Controller::Impl {
                 const auto& test=cases[i];
                 const auto& row=rows[i];
                 if(i==0||test.suite!=cases[i-1].suite)out<<'\n'<<spread_test_suite_name(test.suite);
-                out<<'\n'<<test.label<<" · "<<std::fixed<<std::setprecision(1)<<test.path_loss_db<<" dB loss";
+                out<<'\n'<<test.label;
                 if(test.plan.fits) {
-                    out<<" · DATA ";
+                    out<<" · "<<std::fixed<<std::setprecision(1)<<test.path_loss_db<<" dB loss · DATA ";
                     write_airtime(out,test.plan.word_seconds);
                 }
                 out<<" · ";

@@ -4,7 +4,9 @@
 #include "datapump/tuning.hpp"
 
 #include <algorithm>
+#include <array>
 #include <iterator>
+#include <stdexcept>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -25,25 +27,37 @@ inline std::vector<tuning::SpreadPreset> matrix_spread_options() {
     return spreads;
 }
 
-enum class SpreadTestSuite { hf, hf_gpsdo, all };
+enum class SpreadTestSuite { hf, hf_gpsdo, hf_mediocre, hf_crystal, all };
 
-inline constexpr double gpsdo_suite_loss_ceiling_db = 190.;
+inline constexpr double hf_suite_loss_ceiling_db = 210.;
+inline constexpr std::array hf_spread_test_suites{SpreadTestSuite::hf, SpreadTestSuite::hf_gpsdo,
+    SpreadTestSuite::hf_mediocre, SpreadTestSuite::hf_crystal};
 
-inline std::string_view spread_test_suite_name(SpreadTestSuite suite) {
+struct HfSpreadTestSettings {
+    std::string_view name, baseband_oscillator, shift_oscillator;
+};
+
+inline constexpr HfSpreadTestSettings hf_spread_test_settings(SpreadTestSuite suite) {
     switch (suite) {
-    case SpreadTestSuite::hf: return "HF";
-    case SpreadTestSuite::hf_gpsdo: return "HF GPSDO";
-    case SpreadTestSuite::all: return "All Test Suites";
+    case SpreadTestSuite::hf: return {"HF IC-7100", "crystal", "ic-7100"};
+    case SpreadTestSuite::hf_gpsdo: return {"HF GPSDO", "gpsdo-xo", "baseband-clock"};
+    case SpreadTestSuite::hf_mediocre: return {"HF Mediocre", "crystal", "cb-ssb"};
+    case SpreadTestSuite::hf_crystal: return {"HF Free-Running Crystal", "crystal", "crystal"};
+    case SpreadTestSuite::all: break;
     }
-    return {};
+    throw std::invalid_argument("Select an individual Matrix HF test suite");
+}
+
+inline constexpr std::string_view spread_test_suite_name(SpreadTestSuite suite) {
+    return suite == SpreadTestSuite::all ? "All Test Suites" : hf_spread_test_settings(suite).name;
 }
 
 inline matrix::LinkInputs spread_test_suite_link_inputs(SpreadTestSuite suite, std::string_view spread,
                                                       double path_loss_db) {
-    const bool gpsdo = suite == SpreadTestSuite::hf_gpsdo;
+    const auto settings = hf_spread_test_settings(suite);
     return {.transmit_dbm = 0., .path_loss_db = path_loss_db, .noise_dbm_hz = -174., .reserve_db = 3.,
-        .shift_hz = 30.e6, .baseband_oscillator = gpsdo ? "gpsdo-xo" : "crystal",
-        .shift_oscillator = gpsdo ? "baseband-clock" : "ic-7100", .spread = spread};
+        .shift_hz = 30.e6, .baseband_oscillator = settings.baseband_oscillator,
+        .shift_oscillator = settings.shift_oscillator, .spread = spread};
 }
 
 struct SuiteCase {
@@ -58,12 +72,11 @@ inline std::vector<SuiteCase> plan_spread_test_suite(SpreadTestSuite selected) {
     const matrix::Profile geometry{.address_mode = matrix::AddressMode::utc};
     const auto spreads = matrix_spread_options();
     std::vector<SuiteCase> cases;
-    cases.reserve(spreads.size() * (selected == SpreadTestSuite::all ? 2 : 1));
-    for (const auto suite : {SpreadTestSuite::hf, SpreadTestSuite::hf_gpsdo}) {
+    cases.reserve(spreads.size() * (selected == SpreadTestSuite::all ? hf_spread_test_suites.size() : 1));
+    for (const auto suite : hf_spread_test_suites) {
         if (selected != suite && selected != SpreadTestSuite::all) continue;
-        const auto ceiling = suite == SpreadTestSuite::hf ? matrix::max_link_path_loss_db : gpsdo_suite_loss_ceiling_db;
         for (const auto& spread : spreads) {
-            int loss = static_cast<int>(ceiling * tenths_per_db);
+            int loss = static_cast<int>(hf_suite_loss_ceiling_db * tenths_per_db);
             for (;;) {
                 const auto path_loss_db = double(loss) / tenths_per_db;
                 auto plan = matrix::plan_link(spread_test_suite_link_inputs(suite, spread.id, path_loss_db), geometry);
