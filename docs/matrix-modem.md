@@ -853,6 +853,37 @@ rolling CPU reference replay or withdrew a device result. The 19-second
 trials ran on a different host from the same-host 72.14 versus 21.74–21.94 s
 comparison.
 
+#### CPU-only and GPU-only on the same host
+
+On 11 December 2026, the nominal 180 dB Console simulation of `t` at
+revision `07ae6b64` ran on one EPYC 9554 host with two full RTX PRO 6000
+Blackwell Server Edition GPUs (driver 595.112.07).
+At the 47.6-core quota (94 workers), two interleaved runs per mode took
+19.23–19.69 s in **CPU only** and 26.36–28.49 s in **GPU only**. The
+respective receiver intervals were 4.53–4.96 s and 12.16–13.15 s. GPU only
+rendered every sample and sent all 208,320 carrier trajectories to Vulkan.
+The trajectory stage took 6.90–6.96 s versus 0.16–0.18 s on the CPU.
+The Console's GPU-only mode continued to select rolling projection by
+measured cost. Every run recovered DATA and scored physical quiet with
+identical sample, rolling-cell and hypothesis counts.
+
+Pinning the worker to one hardware thread on each of three physical cores
+on that host gave 86.32 s on CPU only and 28.05 s on GPU only. The receiver
+took 11.60 s and 13.83 s respectively. Channel and noise rendering took
+65.67 s and 8.59 s, which accounts for the whole-simulation gain with
+three cores. These were single trials at each setting with fresh noise.
+
+A separate matched full-quota native simulator comparison used transmit word
+173 and propagation seed 1, with fresh noise for each run. CPU only
+took 18.95 s, forced GPU FFT took 31.31 s, and forced GPU Tensor projection
+took 24.79 s. Both GPU routes rendered all samples, scored all trajectories
+on the devices, and projected 1,560,912 of 1,639,420 rolling cells on the
+specified GPU backend. The remaining 78,508 cells were outside eligible
+checkpoint batches. Host oscillator and entropy preparation and receiver
+checks still ran on the CPU. The FFT and Tensor projection stages took
+4.33 s and 4.49 s respectively, so the whole-run difference does not
+measure a speed advantage of the Tensor projection kernel.
+
 ### Choose a waveform from the declared spread
 
 Matrix offers the full set of Fast spread declarations. **Auto** considers
