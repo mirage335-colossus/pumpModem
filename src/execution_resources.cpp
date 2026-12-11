@@ -394,38 +394,51 @@ std::optional<double> process_cpu_seconds() {
 #endif
 }
 
-std::size_t process_footprint_bytes() {
+namespace {
+std::optional<std::uint64_t> measured_process_memory(bool include_nonresident) {
 #if defined(__linux__) && !defined(DATAPUMP_EXECUTION_FIBERS)
     std::ifstream status("/proc/self/status");
     std::optional<std::uint64_t> resident, swapped;
     for (std::string line; std::getline(status, line);) {
-        if (!line.starts_with("VmRSS:") && !line.starts_with("VmSwap:")) continue;
+        const bool rss = line.starts_with("VmRSS:");
+        if (!rss && (!include_nonresident || !line.starts_with("VmSwap:"))) continue;
         const auto colon = line.find(':');
         std::istringstream entry(line.substr(colon+1));
         std::uint64_t kib = 0;
         if (!(entry >> kib)) break;
-        (line.starts_with("VmRSS:") ? resident : swapped) = kib;
-        if (resident && swapped) break;
+        (rss ? resident : swapped) = kib;
+        if (resident && (!include_nonresident || swapped)) break;
     }
     // Heap pages displaced to swap still belong to this process. They do not
     // increase available physical RAM or make an owned buffer cheaper.
     constexpr auto maximum_kib = std::numeric_limits<std::uint64_t>::max()/1024;
     if (resident && *resident<=maximum_kib && swapped.value_or(0)<=maximum_kib-*resident)
-        return as_size((*resident+swapped.value_or(0))*1024);
+        return (*resident+swapped.value_or(0))*1024;
 #elif defined(_WIN32)
     PROCESS_MEMORY_COUNTERS_EX report{};
     report.cb = sizeof(report);
     if (K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&report), sizeof(report)))
-        return std::max(report.WorkingSetSize, report.PrivateUsage);
+        return include_nonresident ? std::max(report.WorkingSetSize, report.PrivateUsage) : report.WorkingSetSize;
 #elif defined(__APPLE__)
+    (void)include_nonresident;
     mach_task_basic_info_data_t info{};
     mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
     if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, reinterpret_cast<task_info_t>(&info), &count)==KERN_SUCCESS)
-        return as_size(info.resident_size);
+        return info.resident_size;
 #elif defined(DATAPUMP_EXECUTION_FIBERS)
     // Cooperative tasks are charged by their explicit bounded stacks below.
-    return 0;
+    if (include_nonresident) return 0;
+#else
+    (void)include_nonresident;
 #endif
+    return {};
+}
+} // namespace
+
+std::optional<std::uint64_t> process_resident_bytes() { return measured_process_memory(false); }
+
+std::size_t process_footprint_bytes() {
+    if (const auto bytes = measured_process_memory(true)) return as_size(*bytes);
     throw Error("Process memory footprint is unavailable");
 }
 

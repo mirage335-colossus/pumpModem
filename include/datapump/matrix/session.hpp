@@ -5,6 +5,7 @@
 #include "datapump/matrix/helper.hpp"
 #include "datapump/matrix/observation.hpp"
 
+#include <array>
 #include <chrono>
 #include <functional>
 #include <optional>
@@ -15,6 +16,18 @@
 namespace datapump::matrix {
 
 enum class Channel { flat, two_ray, diffuse, bounded_rays };
+
+struct SimulationAdapter {
+    std::array<std::uint8_t, 16> uuid{};
+    std::optional<execution::PciAddress> pci;
+    bool integrated = false;
+    bool renders = false;
+};
+
+// Detect physical devices for native Matrix simulation or receive processing
+// without creating a DSP workspace. Per-case geometry and workspace checks
+// still determine whether the simulator can dispatch a given job.
+std::vector<SimulationAdapter> simulation_adapters();
 
 struct SimulationOscillators {
     // Pairwise TX/RX frequency limits. A shared RF reference uses clock_bound_ppm.

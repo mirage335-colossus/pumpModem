@@ -162,6 +162,7 @@ void host_resource_observations() {
           "memory discovery changed effective CPU availability");
     check(!cpu_only.available_memory_bytes, "CPU-only discovery unexpectedly queried memory");
     check(ex::worker_stack_bytes()>0, "native worker stack charge is unavailable");
+    check(ex::process_resident_bytes().value_or(0)>0, "native resident working set is unavailable");
     check(ex::process_footprint_bytes()>0, "native process footprint is unavailable");
 }
 #endif

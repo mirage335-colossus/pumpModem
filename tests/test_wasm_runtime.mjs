@@ -313,6 +313,9 @@ assert.equal(control('Cancel')?.enabled,false);
 const suiteStart=received.length;
 await act(4,control('All Test Suites').id);
 await wait(()=>suiteResults()?.includes('\nHF GPSDO\n')&&suiteResults()?.includes('Running'));
+assert.equal([...suiteResults().matchAll(/ · Running\b/g)].length,1,'Browser suite admitted more than one simulation');
+assert(snapshot.controls.some(item=>item.kind==='label'&&item.text?.includes('Browser runs one case at a time')),
+    'Browser suite did not explain why the other cases are queued');
 const [hfResults,gpsdoResults]=suiteResults().split('\nHF GPSDO\n');
 const suiteLosses=results=>[...results.matchAll(/(\d+\.\d) dB loss/g)].map(match=>Number(match[1]));
 assert.match(hfResults,/(?:^|\n)HF\n/);

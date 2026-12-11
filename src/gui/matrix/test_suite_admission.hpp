@@ -2,6 +2,7 @@
 
 #include "../resource_monitor.hpp"
 #include "test_suite_plan.hpp"
+#include "datapump/matrix/session.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -10,6 +11,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <span>
 
 namespace datapump::gui::matrix_ui {
 
@@ -20,7 +22,7 @@ inline constexpr std::uint64_t suite_gpu_case_memory = 128ull * 1024 * 1024;
 // vectors and allocator growth. GPU drivers and host-page residency prevent
 // this estimate from being an exact process memory ceiling.
 inline std::uint64_t suite_case_memory(const SuiteCase& test, unsigned workers, std::size_t worker_stack_bytes,
-                                       matrix::Compute compute = matrix::Compute::automatic) {
+                                       unsigned renderer_adapters) {
     constexpr std::uint64_t mib = 1024 * 1024;
     constexpr auto bins = 2 * matrix::cell_samples;
     const auto& profile = test.plan.profile;
@@ -49,8 +51,8 @@ inline std::uint64_t suite_case_memory(const SuiteCase& test, unsigned workers, 
         if (search.long_carrier_wander_hz > 0)
             bytes += (2 * tones * bins * sizeof(float)) * workers;
         // A renderer can keep per-adapter ray/entropy staging and host-visible Vulkan buffers.
-        if (compute != matrix::Compute::cpu && samples <= std::numeric_limits<std::uint32_t>::max())
-            bytes += 96 * mib * std::min(workers, search.vulkan_adapter_limit);
+        if (samples <= std::numeric_limits<std::uint32_t>::max())
+            bytes += 96 * mib * std::min({workers, search.vulkan_adapter_limit, renderer_adapters});
     } else {
         // One stored source word and receiver IQ with growth room. Quiet is streamed.
         bytes += 3 * samples * sizeof(matrix::Sample);
@@ -62,10 +64,18 @@ inline std::uint64_t suite_case_memory(const SuiteCase& test, unsigned workers, 
 
 struct SuiteHeadroom {
     std::optional<double> cpu_busy, gpu_busy;
-    std::optional<std::uint64_t> ram_available, vram_available;
+    std::optional<std::uint64_t> ram_available, resident_memory_bytes, vram_available;
+    std::chrono::steady_clock::time_point observed_at{};
 };
 
+inline bool suite_gpu_matches(const GpuUsage& sample, const matrix::SimulationAdapter& adapter) {
+    return (sample.uuid && *sample.uuid == adapter.uuid &&
+            std::ranges::any_of(adapter.uuid, [](auto byte) { return byte != 0; })) ||
+           (sample.pci_address && adapter.pci && sample.pci_address == adapter.pci);
+}
+
 inline SuiteHeadroom suite_headroom(const ResourceHistory* history, matrix::Compute compute,
+                                  std::span<const matrix::SimulationAdapter> adapters,
                                   std::chrono::steady_clock::time_point now) {
     SuiteHeadroom result;
     if (!history || history->samples.empty()) return result;
@@ -77,13 +87,25 @@ inline SuiteHeadroom suite_headroom(const ResourceHistory* history, matrix::Comp
     const auto available = [](const execution::MemoryUsage& usage) {
         return usage.capacity_bytes - std::min(usage.capacity_bytes, usage.used_bytes);
     };
+    result.observed_at = latest.observed_at;
     if (latest.ram && latest.ram->capacity_bytes) result.ram_available = available(*latest.ram);
-    if (compute != matrix::Compute::cpu)
-        for (const auto& gpu : latest.gpus) {
-            if (!gpu.vram || !gpu.vram->capacity_bytes) continue;
-            const auto free = available(*gpu.vram);
-            if (!result.vram_available || free < *result.vram_available) result.vram_available = free;
+    result.resident_memory_bytes = latest.resident_memory_bytes;
+    // Only required GPU jobs wait for device headroom. An integrated card's
+    // carved-out VRAM is not its complete workspace budget; an unreported
+    // compatible adapter may also still have usable memory. The accelerators
+    // enforce their own buffer admission when a case uses them.
+    if (compute == matrix::Compute::gpu) {
+        for (const auto& adapter : adapters) {
+            const auto gpu = std::ranges::find_if(latest.gpus, [&](const auto& value) {
+                return suite_gpu_matches(value, adapter);
+            });
+            if (adapter.integrated || gpu == latest.gpus.end() || !gpu->vram || !gpu->vram->capacity_bytes) {
+                result.vram_available.reset();
+                break;
+            }
+            result.vram_available = std::max(result.vram_available.value_or(0), available(*gpu->vram));
         }
+    }
 
     unsigned cpu_samples = 0, gpu_samples = 0, visited = 0;
     double cpu_busy = 0, gpu_busy = 0;
@@ -96,7 +118,8 @@ inline SuiteHeadroom suite_headroom(const ResourceHistory* history, matrix::Comp
         if (compute == matrix::Compute::cpu) continue;
         unsigned devices = 0, utilization = 0;
         for (const auto& gpu : at->gpus) {
-            if (!gpu.busy_percent || *gpu.busy_percent > 100) continue;
+            if (!gpu.busy_percent || *gpu.busy_percent > 100 ||
+                std::ranges::none_of(adapters, [&](const auto& adapter) { return suite_gpu_matches(gpu, adapter); })) continue;
             utilization += *gpu.busy_percent;
             ++devices;
         }
@@ -108,6 +131,20 @@ inline SuiteHeadroom suite_headroom(const ResourceHistory* history, matrix::Comp
     if (cpu_samples) result.cpu_busy = cpu_busy / cpu_samples;
     if (gpu_samples) result.gpu_busy = gpu_busy / gpu_samples;
     return result;
+}
+
+// The live free-RAM reading already excludes resident pages. Charge the
+// outstanding part of each lease, using only matched host/process samples
+// for that credit. A missing footprint keeps the estimate conservative.
+inline std::uint64_t suite_additional_ram(std::optional<std::uint64_t> available,
+        std::optional<std::uint64_t> initial_resident, std::optional<std::uint64_t> current_resident,
+        std::uint64_t reserved) {
+    constexpr std::uint64_t margin = 128ULL * 1024 * 1024;
+    const auto free = available.value_or(0);
+    const auto resident = initial_resident && current_resident && *current_resident > *initial_resident ?
+        std::min(reserved, *current_resident - *initial_resident) : 0;
+    const auto usable = free - std::min(free, margin);
+    return usable - std::min(usable, reserved - resident);
 }
 
 } // namespace datapump::gui::matrix_ui

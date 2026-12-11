@@ -51,6 +51,8 @@ struct ResourceUsage {
 // RAM reflects the narrowest visible hard cap, or physical host RAM.
 ResourceUsage resource_usage();
 std::optional<double> process_cpu_seconds();
+// Working-set bytes currently resident in RAM, when the OS exposes them.
+std::optional<std::uint64_t> process_resident_bytes();
 
 // Current owned process memory and the native default stack plus its guard.
 // The footprint includes swapped heap pages where the OS exposes them.

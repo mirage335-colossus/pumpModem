@@ -1355,16 +1355,24 @@ after one scored quiet slot, with no extra DATA or input gaps. Results include
 selected loss, DATA airtime, and observed receiver work. The run uses the
 selected Compute mode, pauses live capture during the run, and keeps Console
 settings and received history. Native builds start up to three cases together
-and admit more while sampled CPU or GPU utilization leaves room and host and
-device memory permit. Cases share the available receiver worker budget.
-The browser-only build runs one case at a time on its cooperative thread.
+and admit more while CPU or compatible-device utilization and memory leave
+room. Cases share the receiver worker budget. When memory limits the suite
+to one case, it keeps workers available for the queue, and checks for headroom
+again while that case runs. The status shows why cases are queued. GPU-only
+admission uses available memory on compatible discrete adapters when their
+telemetry is available. Automatic mode can keep admitting CPU work as the
+native GPU backends manage their own memory and fallback. The browser-only
+build runs one case at a time on its cooperative thread.
 **Cancel** stops active and queued tests and keeps the results so far.
 
 The CPU and GPU indicators count render and receive assignments completed in
 the last ten seconds. The CPU trace shows Data Pump process utilization and the
-GPU trace averages utilization across reporting devices. A device can be idle
-when a case has no eligible GPU work. The graph shows unavailable utilization
-as **N/A**. Each result row is one simulated trial.
+GPU trace averages utilization across reporting devices. The result header
+identifies the available Matrix accelerators. Each result row shows simulated
+samples rendered by CPU and GPU plus renderer fallback details when available.
+A GPU render assignment can cover a larger batch than a CPU receive assignment.
+The graph shows unavailable utilization as **N/A**. Each result row is one
+simulated trial.
 
 A bounded CPU-only check on a Ryzen 5 PRO 5650U used four shortened
 rolling-tone cases (None, Acoustic Worst, HF Typical, HF Common), 3,200 cells
@@ -1376,6 +1384,17 @@ affinity restricted to three logical CPUs, the two-case start took 35.95 s
 versus 36.94 s serial, with average utilization of 97.8% versus 93.2% and
 peak RSS of 148 versus 92 MiB. These comparisons match case geometry and use
 fresh noise. Physical GPU throughput and saturation remain unmeasured.
+
+On the same 12-logical-CPU host, a native worker running the original weak
+HF cases in Automatic reproduced a one-case stall while the monitor reported
+about 37 MiB free in the integrated GPU's dedicated aperture. The worker
+could access only software Vulkan. With compatible-device admission, nine
+cases made progress within the matched 12-second startup window. A separate
+28-second run reached ten active cases and used 96.1% of the CPU allocation
+over its final twelve seconds, with 20 of 24 worker lanes leased. The worker
+reported no compatible GPU. These bounded checks verify queue behavior and
+CPU occupancy through startup, and leave reception outcomes and physical GPU
+throughput outside their scope.
 
 **Clear received** discards received messages, plots, replay and queued DSP
 work. Active live capture reopens with a fresh receiver and acquires new DATA

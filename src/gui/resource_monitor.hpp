@@ -36,6 +36,7 @@ struct ResourceSample {
     std::optional<unsigned> cpu_affinity_threads;
     std::optional<double> cpu_cgroup_quota;
     std::chrono::steady_clock::time_point observed_at{};
+    std::optional<std::uint64_t> resident_memory_bytes;
 };
 
 struct ResourceHistory {

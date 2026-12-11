@@ -28,6 +28,11 @@
 #include <string>
 #include <utility>
 
+#if defined(DATAPUMP_MATRIX_CUDA)
+#include <cstdio>
+#include <cuda_runtime_api.h>
+#endif
+
 namespace datapump::matrix {
 
 struct detail::SimulationPreparation {
@@ -708,6 +713,53 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
 }
 
 } // namespace
+
+std::vector<SimulationAdapter> simulation_adapters() {
+    std::vector<SimulationAdapter> adapters;
+    const auto add = [&](SimulationAdapter candidate) {
+        auto prior = std::ranges::find_if(adapters, [&](const auto& adapter) {
+            return adapter.uuid == candidate.uuid || (candidate.pci && adapter.pci == candidate.pci);
+        });
+        if (prior == adapters.end()) {
+            adapters.push_back(candidate);
+        } else {
+            prior->renders |= candidate.renders;
+            if (!prior->pci) prior->pci = candidate.pci;
+        }
+    };
+    std::string unavailable;
+    for (const auto& vulkan : detail::matrix_vulkan_adapters(unavailable))
+        add({vulkan.uuid, vulkan.pci, vulkan.integrated, vulkan.renderer_capable});
+#if defined(DATAPUMP_MATRIX_CUDA)
+    int count = 0;
+    if (cudaGetDeviceCount(&count) != cudaSuccess || !count) return adapters;
+    // The FFT path uses the current device. The coherent pool can additionally
+    // use other visible GPUs with FP16 Tensor Core hardware (SM 7 or later).
+    int fft_device = -1;
+#if defined(DATAPUMP_MATRIX_CUDA_PROJECTION)
+    if (cudaGetDevice(&fft_device) != cudaSuccess) fft_device = -1;
+#endif
+    for (int index = 0; index < count; ++index) {
+        cudaDeviceProp properties{};
+        if (cudaGetDeviceProperties(&properties, index) != cudaSuccess ||
+            properties.computeMode == cudaComputeModeProhibited || (properties.major < 7 && index != fft_device))
+            continue;
+        SimulationAdapter cuda;
+        std::copy_n(properties.uuid.bytes, cuda.uuid.size(), cuda.uuid.begin());
+        if (std::ranges::all_of(cuda.uuid, [](auto byte) { return byte == 0; })) continue;
+        cuda.integrated = properties.integrated != 0;
+        std::array<char, 32> address{};
+        unsigned domain = 0, bus = 0, device = 0, function = 0;
+        char trailing{};
+        if (cudaDeviceGetPCIBusId(address.data(), static_cast<int>(address.size()), index) == cudaSuccess &&
+            std::sscanf(address.data(), "%8x:%2x:%2x.%1x%c", &domain, &bus, &device, &function, &trailing) == 4 &&
+            device <= 31 && function <= 7)
+            cuda.pci = execution::PciAddress{domain, bus, device, function};
+        add(cuda);
+    }
+#endif
+    return adapters;
+}
 
 Processing simulate(const Profile& profile, const Crypto& key, const Search& requested,
                     std::span<const std::uint16_t> payloads, const Simulation& settings,

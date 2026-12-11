@@ -1105,10 +1105,17 @@ struct Controller::Impl {
     }
     void run_suite(SuiteRequest request,std::stop_token stop) {
         const auto cases=plan_spread_test_suite(request.suite);
-        run_suite_batch(cases,request.compute,resource_history,[&](std::span<const SuiteRow> rows,bool finished) {
+        run_suite_batch(cases,request.compute,resource_history,[&](std::span<const SuiteRow> rows,bool finished,
+                                                                  const SuiteBatchStatus& batch) {
             std::ostringstream out;
             out.imbue(std::locale::classic());
-            out<<"0101010101 · 1 quiet slot · nominal link SNR · "<<compute_name(request.compute)<<'\n';
+            out<<"0101010101 · 1 quiet slot · nominal link SNR · "<<compute_name(request.compute);
+            if(request.compute!=Compute::cpu) {
+                if(batch.accelerators)out<<" · "<<batch.accelerators<<" compatible GPU devices";
+                else out<<" · No compatible Matrix GPU";
+            }
+            if(!finished)out<<" · "<<batch.workers_leased<<'/'<<batch.worker_budget<<" worker lanes leased";
+            out<<'\n';
             ActivityWindow::Counts assignments{};
             for(std::size_t i=0;i<cases.size();++i) {
                 const auto& test=cases[i];
@@ -1123,6 +1130,9 @@ struct Controller::Impl {
                 if(row.phase==SuitePhase::running)out<<"Running · "<<row.percent<<'%';
                 else if(row.phase==SuitePhase::queued)out<<"Queued";
                 else out<<row.detail;
+                if(row.rendered_samples[0]||row.rendered_samples[1])
+                    out<<" · Rendered samples "<<row.rendered_samples[0]<<" CPU / "<<row.rendered_samples[1]<<" GPU";
+                if(!row.render_status.empty())out<<" · "<<row.render_status;
                 for(std::size_t processor=0;processor<assignments.size();++processor)
                     assignments[processor]+=row.assignments[processor];
             }
@@ -1132,6 +1142,14 @@ struct Controller::Impl {
             const auto cancelled=std::ranges::count(rows,SuitePhase::cancelled,&SuiteRow::phase);
             std::string status=finished?(cancelled?"Cancelled":"Finished"):
                 count(SuitePhase::running)+" running · "+count(SuitePhase::queued)+" queued";
+            switch(batch.wait_reason) {
+            case SuiteWaitReason::none:break;
+            case SuiteWaitReason::browser:status+=" · Browser runs one case at a time";break;
+            case SuiteWaitReason::cpu_workers:status+=" · Waiting for CPU workers";break;
+            case SuiteWaitReason::ram:status+=" · Waiting for RAM headroom";break;
+            case SuiteWaitReason::vram:status+=" · Waiting for GPU memory";break;
+            case SuiteWaitReason::utilization:status+=" · Balancing load";break;
+            }
             status+=" · "+count(SuitePhase::passed)+" passed · "+count(SuitePhase::failed)+" failed · "+
                 count(SuitePhase::skipped)+" skipped";
             if(cancelled)status+=" · "+std::to_string(cancelled)+" cancelled";

@@ -195,6 +195,9 @@ std::vector<MatrixVulkanAdapter> enumerate_matrix_adapters(std::string& error) {
             })) continue;
         VkPhysicalDeviceMemoryProperties memory{};
         vkGetPhysicalDeviceMemoryProperties(physical[i], &memory);
+        VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        vkGetPhysicalDeviceFeatures2(physical[i], &features);
+        constexpr auto coherent = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
         MatrixVulkanAdapter adapter;
         adapter.index = i;
         std::copy_n(identity.deviceUUID, adapter.uuid.size(), adapter.uuid.begin());
@@ -202,6 +205,12 @@ std::vector<MatrixVulkanAdapter> enumerate_matrix_adapters(std::string& error) {
         adapter.pci = physical_pci_address(physical[i]);
         adapter.integrated = integrated;
         adapter.local_bytes = vk::device_local_bytes(memory);
+        // Match the simulation context's wide coordinate arithmetic and
+        // host-visible coherent memory requirements without making a device.
+        adapter.renderer_capable = features.features.shaderFloat64 && features.features.shaderInt64 &&
+            std::ranges::any_of(std::span(memory.memoryTypes).first(memory.memoryTypeCount), [](const auto& type) {
+                return (type.propertyFlags & coherent) == coherent;
+            });
         adapters.push_back(std::move(adapter));
     }
     // Collapse aliases by stable device identity before ordering. Keep the

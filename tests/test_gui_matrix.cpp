@@ -3,7 +3,7 @@
 #include "../src/gui/matrix/activity_window.hpp"
 #include "../src/gui/matrix/controller.hpp"
 #include "../src/gui/matrix/message_history.hpp"
-#include "../src/gui/matrix/test_suite.hpp"
+#include "../src/gui/matrix/test_suite_batch.hpp"
 #include "../src/gui/matrix/tone_scope.hpp"
 #include "../src/gui/matrix/waterfall.hpp"
 #include "datapump/execution_resources.hpp"
@@ -15,9 +15,11 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <filesystem>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <numbers>
 #include <optional>
 #include <span>
@@ -2516,6 +2518,108 @@ void matrix_test_suite_checks_data_and_scored_quiet() {
           "Completed CPU suite simulation did not publish its actual work totals");
 }
 
+void matrix_test_suite_admits_long_cases_with_headroom() {
+    using namespace matrix_ui;
+    using namespace std::chrono_literals;
+    constexpr std::uint64_t mib=1024*1024;
+    const auto now=std::chrono::steady_clock::now();
+    const execution::PciAddress unrelated{0xabcd,0xfe,0x1f,7}, eligible{0,1,0,0};
+    ResourceHistory gpu_history;
+    auto& gpu_sample=gpu_history.samples.emplace_back();
+    gpu_sample.observed_at=now;
+    gpu_sample.gpus={
+        {.index=0,.busy_percent=0,.vram=execution::MemoryUsage{32*mib,64*mib},
+         .vendor=GpuVendor::amd,.pci_address=unrelated},
+        {.index=1,.busy_percent=80,.vram=execution::MemoryUsage{512*mib,1024*mib},.pci_address=eligible},
+    };
+    const std::array<matrix::SimulationAdapter,1> gpu_only_adapters{{{.pci=eligible,.renders=true}}};
+    const auto required=suite_headroom(&gpu_history,matrix::Compute::gpu,gpu_only_adapters,now);
+    check(required.vram_available==512*mib&&required.gpu_busy==80.,
+          "An unrelated adapter changed the required GPU work's device headroom");
+    const auto automatic=suite_headroom(&gpu_history,matrix::Compute::automatic,gpu_only_adapters,now);
+    check(!automatic.vram_available&&automatic.gpu_busy==80.,
+          "Automatic CPU fallback was restricted by the eligible GPU's memory telemetry");
+    check(suite_additional_ram(900*mib,128*mib,384*mib,512*mib)==516*mib&&
+          suite_additional_ram(900*mib,128*mib,std::nullopt,512*mib)==260*mib&&
+          suite_additional_ram(900*mib,128*mib,900*mib,512*mib)==772*mib,
+          "HF suite double-charged resident RAM, credited an unknown working set or exceeded the lease");
+
+    const auto host=execution::host_resources();
+    const auto available=host.available_memory_bytes.value_or(0);
+    if(host.hardware_threads<3||available<4096*mib)return;
+
+    const auto planned=plan_spread_test_suite(SpreadTestSuite::hf);
+    check(planned.size()>=3,"HF suite memory fixture needs three planned cases");
+    // Use accepted weak-signal configurations with the original long holds.
+    // A quick strong-signal case could finish before we observe the cap lift.
+    const auto cases=std::span(planned).first(3);
+    check(std::ranges::all_of(cases,[](const auto& test) {
+        return test.plan.fits&&test.plan.profile.long_tone_energy();
+    }),"HF suite memory fixture did not select the long DATA profiles");
+
+    for(bool unrelated_gpu:{false,true}) {
+        std::stop_source cancellation;
+        std::jthread watchdog([&](std::stop_token stop) {
+            std::mutex mutex;
+            std::condition_variable_any wake;
+            std::unique_lock lock(mutex);
+            wake.wait_for(lock,stop,12s,[]{return false;});
+            if(!stop.stop_requested())cancellation.request_stop();
+        });
+        std::optional<std::size_t> initial_case;
+        bool saw_ram_wait=false, spared_workers=false, started_extra_under_pressure=false;
+        bool overlapped=false, cancelled_all=false, invalid_worker_totals=false;
+        const SuiteResources resources=[&]() -> std::shared_ptr<const ResourceHistory> {
+            auto history=std::make_shared<ResourceHistory>();
+            auto& sample=history->samples.emplace_back();
+            sample.cpu_busy_percent=25.;
+            sample.ram=execution::MemoryUsage{0,initial_case||unrelated_gpu?available:64*mib,true};
+            if(unrelated_gpu) {
+                sample.gpus.push_back({.index=0,.busy_percent=0,.vram=execution::MemoryUsage{32*mib,64*mib},
+                    .vendor=GpuVendor::amd,.pci_address=unrelated});
+            }
+            sample.observed_at=std::chrono::steady_clock::now();
+            return history;
+        };
+        const auto compute=unrelated_gpu?matrix::Compute::automatic:matrix::Compute::cpu;
+        run_suite_batch(cases,compute,resources,[&](std::span<const SuiteRow> rows,bool finished,
+                                                    const SuiteBatchStatus& status) {
+            const auto active=static_cast<unsigned>(std::ranges::count(rows,SuitePhase::running,&SuiteRow::phase));
+            invalid_worker_totals|=status.workers_leased>status.worker_budget||status.workers_leased<active;
+            if(finished) {
+                cancelled_all=status.workers_leased==0&&
+                    std::ranges::all_of(rows,[](const auto& row) {return row.phase==SuitePhase::cancelled;});
+                return;
+            }
+            const auto making_progress=[](const auto& row) {
+                return row.phase==SuitePhase::running&&(row.assignments[0]||row.assignments[1]);
+            };
+            if(!unrelated_gpu&&!initial_case) {
+                if(active==1&&status.wait_reason==SuiteWaitReason::ram) {
+                    saw_ram_wait=true;
+                    spared_workers|=status.workers_leased<=status.worker_budget&&
+                        status.worker_budget-status.workers_leased>=2;
+                }
+                started_extra_under_pressure|=active>1;
+                const auto running=std::ranges::find_if(rows,making_progress);
+                if(running!=rows.end())initial_case=static_cast<std::size_t>(running-rows.begin());
+            }
+            if((unrelated_gpu||(initial_case&&making_progress(rows[*initial_case])))&&
+               std::ranges::count_if(rows,making_progress)>1) {
+                overlapped=true;
+                cancellation.request_stop();
+            }
+        },cancellation.get_token());
+        if(!unrelated_gpu)check(initial_case&&saw_ram_wait&&!started_extra_under_pressure,
+                                "HF suite bypassed or failed to disclose the initial low-RAM admission limit");
+        if(!unrelated_gpu)check(spared_workers,"The first HF case took all worker capacity while RAM pressure queued other cases");
+        check(!invalid_worker_totals,"Concurrent HF worker leases exceeded their budget");
+        check(overlapped,unrelated_gpu?"An unrelated low-VRAM adapter serialized the HF suite":
+            "HF suite kept other cases queued after RAM returned while the first case was still running");
+        check(cancelled_all,"Cancelling the overlapping long HF cases did not retire the whole queue");
+    }
+}
+
 void matrix_test_suite_runs_the_accepted_spread_plans() {
     using F=ui::Field;
     using C=ui::Command;
@@ -2925,6 +3029,7 @@ int main() {
         matrix_console_applies_only_supported_plans();
         matrix_receiver_assignments_expire_by_wall_time();
         matrix_test_suite_checks_data_and_scored_quiet();
+        matrix_test_suite_admits_long_cases_with_headroom();
         matrix_test_suite_runs_the_accepted_spread_plans();
         matrix_applied_link_simulation_reports_scored_outcome();
         simulation_through_application();

@@ -200,6 +200,7 @@ struct MatrixVulkanAdapter {
     std::optional<execution::PciAddress> pci;
     bool integrated = false;
     std::uint64_t local_bytes = 0;
+    bool renderer_capable = false;
 };
 
 // Lists physically compatible Matrix Vulkan devices in preferred order.
