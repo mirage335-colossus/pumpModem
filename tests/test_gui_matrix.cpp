@@ -1896,6 +1896,69 @@ void matrix_console_applies_only_supported_plans() {
     settle();
     check(app.field(F::matrix_link_status).text=="Manual waveform",
           "A manual Matrix waveform change was still labeled as an automatic plan");
+
+    app.select(F::matrix_position_pool,"wide");
+    app.edit(command,"--tx-power 1mW --path-loss-db 160 --noise-dbm-hz -174 --extra-margin-db 3 "
+                     "--oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-midlatitude-moderate "
+                     "--waveform auto --shift 3e+07");
+    app.activate(load);
+    settle();
+    check(app.field(F::matrix_link_status).text=="Accepted"&&
+          app.field(F::matrix_link_loss).text=="160",
+          "Matrix did not accept the 160 dB HF link used to check weak-link feedback");
+    app.edit(F::matrix_link_loss,"170");
+    settle();
+    check(app.field(F::matrix_link_status).text=="Accepted"&&
+          app.field(F::matrix_hold).selected=="64"&&app.field(F::matrix_copies).selected=="2"&&
+          app.field(F::matrix_console_status).text.starts_with("FSK 0.09765625 Hz rate / 6.25 Hz spacing")&&
+          app.field(F::matrix_link_plan).text.find("Held-tone power search")!=std::string::npos,
+          "Matrix did not apply and show the automatic held-tone plan at 170 dB");
+    const auto& run=matrix_console_command(C::matrix_run_operation);
+    app.select(F::matrix_search_kind,"trajectories");
+    app.activate(run);
+    check(!app.enabled(C::matrix_cancel)&&
+          app.field(F::matrix_status).text.find("Carrier trajectories require an extended tone hold")!=std::string::npos,
+          "Matrix carrier trajectories did not reject an ordinary held waveform");
+    app.edit(F::matrix_link_loss,"180");
+    settle();
+    const matrix::Profile long_hold{.copies=1,.cells_per_tone=16000,.address_mode=matrix::AddressMode::utc};
+    check(app.field(F::matrix_link_status).text=="Accepted"&&
+          app.field(F::matrix_hold).selected=="16000"&&app.field(F::matrix_copies).selected=="1"&&
+          app.field(F::matrix_console_status).text.starts_with(matrix_fsk_prefix(long_hold))&&
+          app.field(F::matrix_link_command).text.find("--path-loss-db 180")!=std::string::npos&&
+          app.field(F::matrix_link_plan).text.find("22.76 h per 10-bit word")!=std::string::npos&&
+          app.field(F::matrix_link_plan).text.find("Long-tone CPU power search")!=std::string::npos,
+          "Matrix did not apply and show the long-tone plan at 180 dB");
+    check(app.field(F::matrix_search_kind).selected=="coarse",
+          "Matrix enabled experimental carrier trajectories by default");
+    app.select(F::matrix_search_kind,"trajectories");
+    check(app.field(F::matrix_search_kind).selected=="trajectories",
+          "Matrix did not offer carrier trajectories for the extended plan");
+    const auto planned_radius=app.field(F::matrix_carrier_radius).text;
+    app.edit(F::matrix_carrier_radius,"0");
+    app.activate(run);
+    check(!app.enabled(C::matrix_cancel)&&
+          app.field(F::matrix_status).text.find("carrier radius greater than 0 Hz")!=std::string::npos,
+          "Matrix carrier trajectories did not reject a zero carrier radius");
+    app.edit(F::matrix_carrier_radius,planned_radius);
+    app.select(F::matrix_search_kind,"coarse");
+    const auto hf_command=app.field(F::matrix_link_command).text;
+    const auto hf_status=app.field(F::matrix_console_status).text;
+    app.edit(F::matrix_link_loss,"185");
+    settle();
+    check(app.field(F::matrix_link_status).text.starts_with("Rejected · ")&&
+          app.field(F::matrix_link_command).text==hf_command&&
+          app.field(F::matrix_console_status).text==hf_status&&
+          app.field(F::matrix_copies).selected=="1"&&app.field(F::matrix_hold).selected=="16000",
+          "Matrix omitted the modeled HF link shortfall or changed the active plan after rejection");
+    app.activate(run);
+    check(!app.enabled(C::matrix_cancel)&&app.field(F::matrix_status).text.find("dB short")!=std::string::npos,
+          "A rejected Matrix draft simulated the previous accepted link or hid the rejection reason");
+    app.select(F::matrix_hold,"2");
+    app.edit(F::matrix_en0,"");
+    app.activate(run);
+    check(app.field(F::matrix_status).text=="Simulation channel settings must be numeric",
+          "A rejected Matrix link still blocked deliberately selected manual simulation settings");
     app.close();
 }
 
@@ -1960,6 +2023,12 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
           app.field(F::matrix_link_plan).text.find(starts)!=std::string::npos&&
           app.field(F::matrix_link_plan).text.find("Receive work ")!=std::string::npos,
           "Matrix hid or missed the declared-link decode and its physical closure during paced replay");
+    const auto& model=app.field(F::matrix_simulation_applied).text;
+    check(app.field(F::matrix_simulation_model).selected=="declared"&&
+          model.starts_with("Declared · flat · 0 Hz / 0 ms")&&
+          model.find("Clock ±0 ppm")!=std::string::npos&&
+          model.find("Observed carrier center 0 to 0 Hz")!=std::string::npos,
+          "Matrix did not apply the declared Off oscillator and flat-channel controls");
     app.select_page(ui::Page::matrix_simulation);
     const auto& preview_action=matrix_page_action(C::matrix_preview,ui::Page::matrix_simulation);
     app.edit(F::matrix_words,"");
@@ -2012,6 +2081,8 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
     // Retain the narrow receiver search when checking its rejection of 9 Hz.
     app.select(F::matrix_profile,"6.25");
     app.edit(F::matrix_carrier,"9");
+    check(app.field(F::matrix_simulation_model).selected=="manual",
+          "Editing simulation carrier did not select Manual");
     app.select_page(ui::Page::console);
     app.edit(F::matrix_link_loss,"153.5");
     app.activate(matrix_console_command(C::matrix_run_operation));
@@ -2066,6 +2137,18 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
     check(app.field(F::matrix_history_scroll).scroll.maximum==0&&
           app.bitmap(matrix_bitmap(ui::Bitmap::matrix_scope),256).caption.find("ending at sample 0")!=std::string::npos,
           "Switching to Matrix Simulation retained stale transmit plots");
+    app.select(F::matrix_link_shift_oscillator,"ic-7100");
+    app.edit(F::matrix_link_rf_shift,"30000000");
+    app.select(F::matrix_link_spread,"hf-midlatitude-moderate");
+    app.select(F::matrix_simulation_model,"stationary");
+    app.activate(run);
+    finish_computation();
+    const auto& stationary=app.field(F::matrix_simulation_applied).text;
+    check(stationary.starts_with("Stationary control · Gaussian rays · 0.5 Hz / 1 ms")&&
+          stationary.find("±1 ppm independent")!=std::string::npos&&
+          stationary.find("Observed carrier center ")!=std::string::npos&&
+          app.field(F::matrix_console_status).text.find("Sim 1/1 words · closed")!=std::string::npos,
+          "Matrix stationary simulation did not use and report the accepted RF oscillator and HF spread");
     app.close();
 }
 }

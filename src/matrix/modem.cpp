@@ -400,7 +400,14 @@ void Profile::validate() const {
     if (std::ranges::find(supported_waveforms, waveform) == supported_waveforms.end())
         throw std::invalid_argument("Matrix waveform profile is unsupported");
     if (copies == 0 || copies > 64) throw std::invalid_argument("Matrix copies must be from 1 through 64");
-    if (cells_per_tone == 0 || cells_per_tone > 32) throw std::invalid_argument("Matrix tone hold must be from 1 through 32 cells");
+    const bool extended_hold = cells_per_tone == 64 && waveform == Waveform::standard &&
+                               position_pool == PositionPool::hf_wide_352 && copies <= 4;
+    const bool long_hold = long_tone_energy() && waveform == Waveform::standard &&
+                           position_pool == PositionPool::hf_wide_352 && copies == 1 && !hopping &&
+                           std::ranges::find(long_tone_holds, cells_per_tone) != long_tone_holds.end();
+    if (!cells_per_tone || (cells_per_tone > 32 && !extended_hold && !long_hold)) {
+        throw std::invalid_argument("Matrix tone hold exceeds the supported geometry. Long holds require the standard wide-pool profile, one copy and hopping off.");
+    }
     if (waveform != Waveform::standard && (hopping || position_pool == PositionPool::hf_guarded_128))
         throw std::invalid_argument("Matrix hopping and the guarded position pool require the 6.25 Hz profile");
     if (hopping && cells_per_tone != 1) throw std::invalid_argument("The 0.4-second Matrix hop profile requires one-cell tones");
@@ -421,8 +428,12 @@ void Profile::validate() const {
     if (low - hop_extent <= 0.0 || high + hop_extent >= static_cast<double>(audio_rate) / 2.0) {
         throw std::invalid_argument("Matrix FSK allocation exceeds the non-aliased audio band");
     }
-    if (block_samples() > std::size_t(symbols) * 64 * cell_samples * 32) {
+    if (!long_hold && block_samples() > std::size_t(symbols) * 64 * cell_samples * 32) {
         throw std::invalid_argument("Matrix block exceeds the configured waveform bound");
+    }
+    if (long_hold && std::uint64_t(block_samples()) * (audio_rate / sample_rate) >
+            std::numeric_limits<std::size_t>::max()) {
+        throw std::invalid_argument("Matrix long waveform exceeds the platform audio sample range");
     }
 }
 
@@ -545,6 +556,28 @@ Schedule make_utc_opening_schedule(const Profile& profile, const Crypto& key, st
     return make_addressed_schedule(profile, key, ordinal, opening);
 }
 
+const std::array<std::complex<double>, cell_samples>& detail::iq_grid_phases() {
+    static_assert(std::has_single_bit(unsigned(cell_samples)) && cell_samples % 4 == 0);
+    static const auto phases = [] {
+        std::array<std::complex<double>, cell_samples> values;
+        for (std::size_t index = 0; index < values.size(); ++index)
+            values[index] = std::polar(1., tau * double(index) / cell_samples);
+        return values;
+    }();
+    return phases;
+}
+
+void detail::long_tone_cell(const Schedule& schedule, std::uint16_t payload, std::size_t slot,
+                            std::span<Sample, cell_samples> destination, float amplitude) {
+    const auto& tone = schedule.tones[slot];
+    const auto bin = static_cast<int>(tone.position[payload ^ schedule.word_mask]) + first_bin;
+    const auto& phases = iq_grid_phases();
+    for (unsigned offset = 0; offset < cell_samples; ++offset) {
+        const auto phase = (unsigned(bin) * offset + tone.phase_quarters * (cell_samples / 4u)) & (cell_samples - 1u);
+        destination[offset] = Sample(phases[phase]) * amplitude;
+    }
+}
+
 void modulate_into(const Profile& profile, const Schedule& schedule, std::uint16_t payload,
                    std::span<Sample> output, float amplitude) {
     profile.validate();
@@ -579,13 +612,22 @@ void modulate_into(const Profile& profile, const Schedule& schedule, std::uint16
     for (std::size_t tone_index = 0; tone_index < schedule.tones.size(); ++tone_index) {
         const auto& tone = schedule.tones[tone_index];
         const auto bin = static_cast<int>(tone.position[word]) + first_bin;
-        render_iq_tone(output.subspan(tone_index * tone_samples, tone_samples), bin, tone.phase_quarters, amplitude);
+        auto destination = output.subspan(tone_index * tone_samples, tone_samples);
+        if (!profile.long_tone_energy()) {
+            render_iq_tone(destination, bin, tone.phase_quarters, amplitude);
+            continue;
+        }
+        detail::long_tone_cell(schedule, payload, tone_index, destination.first<cell_samples>(), amplitude);
+        for (std::size_t offset = cell_samples; offset < destination.size(); offset += cell_samples)
+            std::copy_n(destination.begin(), cell_samples, destination.begin() + offset);
     }
 }
 
 std::vector<Sample> modulate(const Profile& profile, const Schedule& schedule,
                              std::uint16_t payload, float amplitude) {
     profile.validate();
+    if (profile.long_tone_energy())
+        throw std::invalid_argument("Long Matrix DATA requires streaming waveform generation");
     std::vector<Sample> output(profile.block_samples());
     modulate_into(profile, schedule, payload, output, amplitude);
     return output;
@@ -658,6 +700,8 @@ std::size_t AudioWaveform::render(std::span<float> output, std::size_t first_fra
 
 std::vector<float> modulate_audio(const Profile& profile, const Schedule& schedule,
                                  std::uint16_t payload, float amplitude) {
+    if (profile.long_tone_energy())
+        throw std::invalid_argument("Long Matrix DATA requires streaming audio rendering");
     AudioWaveform waveform(profile, schedule, payload, amplitude);
     std::vector<float> output(waveform.size_samples());
     waveform.render(output, 0);

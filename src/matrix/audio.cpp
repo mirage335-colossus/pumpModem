@@ -1097,8 +1097,8 @@ struct RadioMeasures {
     double reconstructed_pep_watts = 0;
 };
 
-template<class F>
-void for_each_upsampled(std::span<const Sample> source, std::uint32_t iq_rate, std::stop_token stop, F&& visit) {
+template<class Read, class Visit>
+void for_each_upsampled(std::size_t source_size, std::uint32_t iq_rate, std::stop_token stop, Read&& read, Visit&& visit) {
     audio::Resampler real(iq_rate, audio_sample_rate);
     audio::Resampler imag(iq_rate, audio_sample_rate);
     std::size_t consumed_real = 0, consumed_imag = 0;
@@ -1111,18 +1111,18 @@ void for_each_upsampled(std::span<const Sample> source, std::uint32_t iq_rate, s
         // Complex interpolation is performed by the shared streaming audio
         // converter, separately on I and Q, with identical finite boundaries.
         std::vector<float> real_input, imag_input;
-        if (consumed_real < source.size()) {
-            const auto count = std::min<std::size_t>(4096, source.size() - consumed_real);
+        if (consumed_real < source_size) {
+            const auto count = std::min<std::size_t>(4096, source_size - consumed_real);
             real_input.resize(count);
-            for (std::size_t i = 0; i < count; ++i) real_input[i] = source[consumed_real + i].real();
+            for (std::size_t i = 0; i < count; ++i) real_input[i] = read(consumed_real + i).real();
         }
-        if (consumed_imag < source.size()) {
-            const auto count = std::min<std::size_t>(4096, source.size() - consumed_imag);
+        if (consumed_imag < source_size) {
+            const auto count = std::min<std::size_t>(4096, source_size - consumed_imag);
             imag_input.resize(count);
-            for (std::size_t i = 0; i < count; ++i) imag_input[i] = source[consumed_imag + i].imag();
+            for (std::size_t i = 0; i < count; ++i) imag_input[i] = read(consumed_imag + i).imag();
         }
-        const bool real_end = consumed_real + real_input.size() == source.size();
-        const bool imag_end = consumed_imag + imag_input.size() == source.size();
+        const bool real_end = consumed_real + real_input.size() == source_size;
+        const bool imag_end = consumed_imag + imag_input.size() == source_size;
         const auto rp = real.process(real_input, real_output, real_end);
         const auto ip = imag.process(imag_input, imag_output, imag_end);
         if (rp.consumed != ip.consumed || rp.produced != ip.produced)
@@ -1138,7 +1138,8 @@ void for_each_upsampled(std::span<const Sample> source, std::uint32_t iq_rate, s
     }
 }
 
-RadioMeasures measure_radio_waveform(std::span<const Sample> source, const Profile& profile, std::stop_token stop) {
+RadioMeasures measure_radio_waveform(std::span<const Sample> source, const Profile& profile, std::stop_token stop,
+                                     std::size_t measured_tone_cells = 1) {
     if (source.empty()) throw Error("Matrix radio waveform is empty");
     RadioMeasures measures;
     long double power_sum = 0;
@@ -1147,13 +1148,28 @@ RadioMeasures measure_radio_waveform(std::span<const Sample> source, const Profi
         if (!std::isfinite(power)) throw Error("Matrix radio waveform contains a nonfinite sample");
         measures.sampled_peak_watts = std::max(measures.sampled_peak_watts, power);
     }
-    for_each_upsampled(source, profile.iq_rate(), stop, [&](Sample sample, std::uint64_t) {
+    const bool long_hold = profile.long_tone_energy();
+    const auto measured_samples = long_hold ? source.size() * measured_tone_cells : source.size();
+    const auto total_samples = long_hold ? source.size() * profile.cells_per_tone : source.size();
+    const auto cell_frames = profile.audio_samples(cell_samples);
+    const auto tone_frames = measured_tone_cells * cell_frames;
+    const auto stationary_cell_start = (measured_tone_cells / 2) * cell_frames;
+    const auto read = [&](std::size_t index) {
+        if (long_hold) index = index / (measured_tone_cells * cell_samples) * cell_samples + index % cell_samples;
+        return source[index];
+    };
+    for_each_upsampled(measured_samples, profile.iq_rate(), stop, read, [&](Sample sample, std::uint64_t frame) {
         const auto power = std::norm(std::complex<double>(sample)) / 2;
         if (!std::isfinite(power)) throw Error("Matrix reconstructed radio waveform is nonfinite");
         power_sum += power;
+        if (long_hold) {
+            const auto in_tone = frame % tone_frames;
+            if (in_tone >= stationary_cell_start && in_tone < stationary_cell_start + cell_frames)
+                power_sum += static_cast<long double>(power) * (profile.cells_per_tone - measured_tone_cells);
+        }
         measures.reconstructed_pep_watts = std::max(measures.reconstructed_pep_watts, power);
     });
-    measures.mean_watts = static_cast<double>(power_sum / profile.audio_samples(source.size()));
+    measures.mean_watts = static_cast<double>(power_sum / profile.audio_samples(total_samples));
     return measures;
 }
 }
@@ -1181,9 +1197,6 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
     options.transmit_gain = playback_gain;
     audio::validate_option_values(options);
     const auto data_sample_count = payloads.size() * profile.block_samples();
-    const auto calibrated_bound = std::max(calibrated_iq_sample_limit, profile.block_samples());
-    if (data_sample_count > calibrated_bound)
-        throw Error("Calibrated Matrix transmission exceeds its 8388608-sample DATA workspace bound.");
     if (!std::isfinite(power.fsk_watts) || power.fsk_watts <= 0 ||
         !std::isfinite(power.cover_watts) || power.cover_watts < 0 ||
         !std::isfinite(power.calibrated_pep_watts) || power.calibrated_pep_watts <= 0)
@@ -1198,10 +1211,30 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
     }
     if (profile.hopping && cover_ratio > 0)
         throw Error("Matrix radio cover with FHSS requires a separately qualified retune and ramp spectrum.");
+    const bool long_hold = profile.long_tone_energy();
+    if (long_hold && (power.helper || cover_ratio > 0))
+        throw Error("Extended weak-signal calibrated Matrix transmission supports DATA without Helper or cover.");
 
     const auto physical_scale = static_cast<float>(std::sqrt(2.) * std::sqrt(power.fsk_watts));
     if (!std::isfinite(physical_scale) || physical_scale < std::numeric_limits<float>::min())
         throw Error("The requested Matrix FSK power exceeds the supported numeric range.");
+
+    // The extended waveform repeats a native IQ cell. Keep enough cells on
+    // both sides of a stationary cell to cover the reconstruction filter.
+    // Each transition sees its real neighbors and the fixed-ratio filter
+    // phase repeats at cell boundaries. All deleted cells match the center.
+    std::size_t measured_tone_cells = 1;
+    if (long_hold) {
+        const auto support = audio::Resampler::source_support_seconds(profile.iq_rate(), audio_sample_rate, false);
+        const auto halo_cells = static_cast<std::size_t>(std::ceil(support * profile.iq_rate() / cell_samples));
+        if (audio_sample_rate % profile.iq_rate() || halo_cells >= profile.cells_per_tone / 2)
+            throw Error("Extended Matrix DATA cannot use bounded reconstruction at this IQ rate.");
+        measured_tone_cells = 2 * halo_cells + 1;
+    }
+    const auto stored_data_samples = long_hold
+        ? payloads.size() * profile.tone_count() * cell_samples : data_sample_count;
+    if (stored_data_samples > std::max(calibrated_iq_sample_limit, long_hold ? std::size_t{0} : profile.block_samples()))
+        throw Error("Calibrated Matrix transmission exceeds its 8388608-sample DATA workspace bound.");
 
     std::vector<Sample> helper_iq;
     std::size_t helper_lead = 0;
@@ -1236,9 +1269,8 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
         }
     }
 
-    std::vector<Sample> iq(power.helper ? helper_iq.size() : data_sample_count);
-    std::optional<PlaybackMonitor> monitor;
-    const auto prepare = [&](std::uint64_t address, std::optional<std::uint64_t> opening_address = {}) {
+    std::vector<Sample> iq(power.helper ? helper_iq.size() : stored_data_samples);
+    const auto fill_regular = [&](std::uint64_t address, std::optional<std::uint64_t> opening_address) {
         auto data = std::span(iq).subspan(helper_lead, data_sample_count);
         const auto block = profile.block_samples();
         for (std::size_t i = 0; i < payloads.size(); ++i) {
@@ -1269,8 +1301,26 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
             std::copy(helper_iq.begin() + data_end, helper_iq.end(), iq.begin() + data_end);
         }
         for (auto& sample : iq) sample *= physical_scale;
+    };
+    const auto fill_long = [&](std::uint64_t address, std::optional<std::uint64_t> opening_address) {
+        for (std::size_t word = 0; word < payloads.size(); ++word) {
+            if (stop.stop_requested()) throw Error("Matrix calibrated transmission stopped");
+            const auto schedule = detail::transmission_word_schedule(profile, key, address, word, opening_address);
+            for (std::size_t tone = 0; tone < profile.tone_count(); ++tone) {
+                auto cell = std::span(iq).subspan((word * profile.tone_count() + tone) * cell_samples)
+                    .first<cell_samples>();
+                // Apply RF power after generating the unit-amplitude cell.
+                detail::long_tone_cell(schedule, payloads[word], tone, cell);
+                for (auto& sample : cell) sample *= physical_scale;
+            }
+        }
+    };
+    std::optional<PlaybackMonitor> monitor;
+    const auto prepare = [&](std::uint64_t address, std::optional<std::uint64_t> opening_address = {}) {
+        if (long_hold) fill_long(address, opening_address);
+        else fill_regular(address, opening_address);
 
-        const auto measured = measure_radio_waveform(iq, profile, stop);
+        const auto measured = measure_radio_waveform(iq, profile, stop, measured_tone_cells);
         report.composite_mean_watts = measured.mean_watts;
         report.sampled_peak_watts = measured.sampled_peak_watts;
         report.reconstructed_pep_watts = measured.reconstructed_pep_watts;
@@ -1288,8 +1338,12 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
             throw Error(report.status);
         }
 
-        report.status = power.helper ? "Matrix FSK, cover and Helper fit the modeled stray-power and calibrated PEP limits." :
-                                       "Matrix FSK and cover fit the calibrated PEP reference.";
+        if (power.helper)
+            report.status = "Matrix FSK, cover and Helper fit the modeled stray-power and calibrated PEP limits.";
+        else if (cover_ratio > 0)
+            report.status = "Matrix FSK and cover fit the calibrated PEP reference.";
+        else
+            report.status = "Matrix FSK fits the calibrated PEP reference.";
         monitor.emplace(profile, key, address, payloads, helper_lead, stop, observe, observe_tone, false, opening_address);
     };
     if (!use_utc) {
@@ -1304,7 +1358,8 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
     const double phase_step = 2 * std::numbers::pi *
         (grid_center_hz + profile.nominal_shift_hz) / audio_sample_rate;
     const double drive = std::sqrt(.5) / std::sqrt(power.calibrated_pep_watts);
-    PlaybackProgressReporter progress(observe_progress, profile.audio_samples(iq.size()));
+    const auto source_size = long_hold ? data_sample_count : iq.size();
+    PlaybackProgressReporter progress(observe_progress, profile.audio_samples(source_size));
     audio::playback(audio_sample_rate, std::string(device),
         [&](std::span<float> output) {
             if (!monitor) throw Error("Matrix audio playback did not report its negotiated format");
@@ -1312,12 +1367,15 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
             std::array<float, 4096> real_input{}, imag_input{};
             std::array<float, 4096> real_output{}, imag_output{};
             while (produced < output.size() && !real.finished()) {
-                const auto count = std::min<std::size_t>(4096, iq.size() - source_index);
+                const auto count = std::min<std::size_t>(4096, source_size - source_index);
                 for (std::size_t i = 0; i < count; ++i) {
-                    real_input[i] = iq[source_index + i].real();
-                    imag_input[i] = iq[source_index + i].imag();
+                    const auto index = source_index + i;
+                    const auto stored = long_hold
+                        ? index / profile.tone_samples() * cell_samples + index % cell_samples : index;
+                    real_input[i] = iq[stored].real();
+                    imag_input[i] = iq[stored].imag();
                 }
-                const bool end = source_index + count == iq.size();
+                const bool end = source_index + count == source_size;
                 const auto rp = real.process(std::span(real_input).first(count), std::span(real_output).first(
                     std::min(real_output.size(), output.size() - produced)), end);
                 const auto ip = imag.process(std::span(imag_input).first(count), std::span(imag_output).first(

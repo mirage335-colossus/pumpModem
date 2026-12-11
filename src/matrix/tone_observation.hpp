@@ -195,6 +195,9 @@ public:
         const auto row_size = std::min(row.sample_count, row.iq.size());
         const auto block = profile_.block_samples();
         const auto tone_length = profile_.tone_samples();
+        // Show a measured onset cell for an extended hold. Retaining its
+        // entire duration would delay the scope and allocate up to 100 MiB.
+        const auto scope_length = profile_.long_tone_energy() ? std::size_t(cell_samples) : tone_length;
         const auto slots = std::views::iota(std::size_t{0}, profile_.tone_count());
         auto used = row.first_sample < data_start_ ?
             static_cast<std::size_t>(std::min<std::uint64_t>(row_size, data_start_ - row.first_sample)) : 0;
@@ -217,15 +220,19 @@ public:
                 continue;
             }
             const auto tone_offset = in_word - in_word_first;
+            if (tone_offset >= scope_length) {
+                used += std::min(row_size - used, tone_length - tone_offset);
+                continue;
+            }
             const auto first = sample - tone_offset;
-            const auto count = std::min(row_size - used, tone_length - tone_offset);
+            const auto count = std::min(row_size - used, scope_length - tone_offset);
             if (!tone_offset) {
                 samples_.clear();
                 tone_first_ = first;
             }
             if (first == tone_first_ && samples_.size() == tone_offset) {
                 samples_.insert(samples_.end(), row.iq.begin() + used, row.iq.begin() + used + count);
-                if (samples_.size() == tone_length) {
+                if (samples_.size() == scope_length) {
                     emit(static_cast<std::size_t>(word), *slot, first);
                     samples_.clear();
                 }

@@ -20,8 +20,11 @@ enum class Decision { data, quiet, uncertain, complete };
 enum class CaptureUtcSource { unavailable, provider_timestamp, ingress_estimate };
 
 inline constexpr unsigned default_quiet_slots = 1;
+// Minimum excess energy above the estimated noise floor, in reference units.
+inline constexpr float wide_energy_support_cutoff = 9.5f;
 // Provisional energy margin for blind acquisition on compact tone alphabets.
 inline constexpr float compact_acquisition_energy_cutoff = 8.5f;
+inline constexpr float long_acquisition_energy_cutoff = 7.2f;
 
 struct Search {
     // Explicit ordinal mode uses this opening menu. A configured-start UTC
@@ -55,6 +58,9 @@ struct Search {
     // hypothesis. These are discrete trial settings, in received units.
     float clock_trial_ppm = 0;
     float drift_trial_hz_per_second = 0;
+    // Static sample-clock allowance for held-tone power search on nominal
+    // samples. This expands tracked timing support without resampling.
+    float clock_tolerance_ppm = 0;
     // Optional locally declared two-ray covariance, independent of the
     // receiver's per-tone and coherent searches.
     std::optional<float> diffuse_covariance_hz;
@@ -71,7 +77,12 @@ struct Search {
     // Optional explicit energy cutoff for blind acquisition only. By default,
     // compact profiles use at least compact_acquisition_energy_cutoff.
     std::optional<float> acquisition_energy_cutoff;
+    // Experimental 24-hour and linear carrier trajectories for extended holds.
+    // Maximum frequency excursion in physical Hz about an unknown center.
+    // Zero preserves the stationary search.
+    float long_carrier_wander_hz = 0;
     void validate(std::uint32_t iq_rate = sample_rate) const;
+    unsigned tracking_radius_steps(const Profile&) const;
 };
 
 struct DetectorRow {
@@ -185,6 +196,10 @@ struct Receipt {
     // Refined carrier reference in physical Hz under the clock fit, separate
     // from the detector tile's carrier_hz.
     double scope_carrier_hz = 0;
+    // If nonzero, carrier_hz is the mean of this experimental daily path.
+    // The phase is relative to the scored aperture's start.
+    double carrier_wander_hz = 0;
+    double carrier_wander_phase_radians = 0;
     std::uint64_t address_step = 1; // Address difference from the preceding tracked opportunity.
     // This DATA independently established a UTC receive alignment.
     bool acquired = false;
@@ -253,6 +268,8 @@ struct Processing {
     // Latest bounded search snapshot for inspection only. It is never
     // returned as a public slot receipt or consumed by the decision rule.
     std::shared_ptr<const Receipt> acquisition_observation;
+    Work long_wander; // Subset of CPU work for optional carrier trajectory scoring.
+    std::optional<float> long_wander_maximum;
 
     std::uint64_t cpu_assignments() const {
         return cpu.assignments + host_projection_assignments + host_coherent_assignments;
@@ -278,6 +295,7 @@ public:
                               std::size_t pending_capture_samples = 0);
     // Dates the next IQ sample using the capture clock. A continuous update
     // refreshes the UTC search prior without changing a DATA-established lock.
+    // Long power reception also retains sparse dates near historical onsets.
     void set_capture_utc(UtcTime);
     // A physical input discontinuity drops uncommitted support and any
     // pending quiet count. A subsequent complete DATA block can reacquire.

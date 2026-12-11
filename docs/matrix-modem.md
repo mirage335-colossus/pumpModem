@@ -292,8 +292,9 @@ receiver noise figure and site noise as appropriate. Spread, baseband oscillator
 and shift oscillator use the same declarations as Fast. RF shift is the
 physical translation frequency used to calculate oscillator error. The smaller
 nominal audio shift still addresses and places the keyed Matrix tones. The
-oscillator presets supply relative static ppm figures, and the spread preset
-supplies Doppler width and path delay. Constant radial motion shifts the
+oscillator presets supply pairwise ppm allowances and illustrative phase
+diffusion parameters. The spread preset supplies the Doppler law, width and
+path delay. Constant radial motion shifts the
 carrier. A deterministic rate of change requires separate information about
 motion or the oscillator, so routine link setup uses no linear drift trial.
 Matrix Simulation retains independent actual drift and receiver drift trials
@@ -305,7 +306,7 @@ energy over noise density adds `10 log10(word seconds)` to C/N₀. The displayed
 seconds and transmitter joules per bit divide the DATA duration and energy by
 ten. Message completion adds the configured number of full quiet slots.
 
-The provisional noncoherent model starts at 26 dB block E/N₀ for 64 flat
+The provisional single-cell model starts at 26 dB block E/N₀ for 64 flat
 cells, near the existing scoped flat off-grid checks. An independent energy
 sum's noise standard deviation scales with the square root of its cell count,
 so the target changes by `5 log10(cells/64)`. A bandwidth allowance models
@@ -322,6 +323,222 @@ native planning API.
 The displayed margin is available energy minus this provisional target. It
 is a planning estimate for the selected waveform. Receiver admission,
 channel fades and search trials still need statistical qualification.
+
+#### Automatic weak-link planning
+
+At low received C/N₀, Auto can retain the 6.25 Hz spacing, two-second UTC
+opening grid and all 352 keyed positions while holding each transmitted
+tone across multiple 160 ms receive cells. The receiver sums short-cell
+power with a separate coherent scorer. Each keyed word hypothesis therefore
+visits fewer tone rows while retaining energy from all the cells. The
+extended candidates cover Doppler up to 0.5 Hz, delay up to 1 ms, a static
+sample-clock allowance up to 100 ppm and no declared affine drift. The
+planner caps them at 256 scored tones and 8,192 receive cells. That is
+32 MiB of raw IQ for the largest word, before projection, keyed maps and
+temporary workspace. These bounds reflect the current tested geometries.
+
+The held-tone estimate uses the receiver's 9.5 reference-unit absolute
+energy support and `sqrt(number of cells)` scaling. It charges losses for
+the residual carrier bin, sample-clock frequency spread across the occupied
+band, cumulative timing slip, differential delay and Doppler width. The
+receive decision still requires keyed contrast and applies the existing
+cutoffs. For static clock tolerance the detector evaluates power on
+nominal cells and expands the tracked timing window for the worst declared
+slip, including a second quiet word when configured. DATA timing refinement
+uses summed short-cell energy through the held tone. Explicit affine
+searches still evaluate their configured signed trials.
+
+For 1 mW DATA, −174 dBm/Hz input noise, a 3 dB reserve, HF Typical, a
+crystal baseband clock and an IC-7100 at 30 MHz RF shift, Auto plans
+2 copies with 64 cells per tone and 655.36 seconds per 10-bit word at
+170 dB loss. At 171 dB it plans 4 copies and 1,310.72 seconds. Both peers
+need a version supporting the 64-cell hold. The 64-cell geometry is limited
+to the standard wide position pool and at most four copies. Each quiet
+slot adds one word duration. The Console shows the
+effective FSK rate, while Matrix Modem shows copies, cells per tone and
+clock allowance. When these held profiles fall short, Auto considers the
+long-duration power profile below. Rejected links report their best modeled
+margin and airtime. Use measured input-referred noise for real links. For example,
+−160 dBm/Hz instead of −174 dBm/Hz lowers C/N₀ at 170 dB to −10 dB-Hz.
+[NTIA HF site-noise measurements](https://its.ntia.gov/publications/details?pub=4563)
+
+Running a simulation with a rejected draft reports that rejection. Enter a
+link that meets the estimate or edit Copies or Tone hold to switch to a
+manual waveform. Set the channel parameters on Matrix Simulation to test
+the weak signal directly.
+
+Helper and a GPS-disciplined oscillator are optional. The declared RF
+GPSDO cuts the initial carrier range in this example from about ±30.26 Hz
+to ±0.27 Hz, with the crystal baseband unchanged. This makes the search
+smaller. A receivable
+Helper can supply a carrier hypothesis and consumes its own RF energy. DATA
+establishes time and address. A disciplined oscillator or an estimate of
+carrier center still leaves the path's diffuse Doppler and multipath phase
+to the DATA detector. A 2026 GPS-disciplined HF beacon study still observed
+spreading and identified carrier and delay changes within one minute as a
+possible contributor. This motivates testing both diffuse spread and a
+changing carrier center in long simulations. [Helper and DATA](../_ref/algorithms-matrixModem/fsk-blind-helper-acquisition.md) ·
+[ITU-R HF delay and Doppler model](https://www.itu.int/dms_pubrec/itu-r/rec/bs/R-REC-BS.1615-3-202311-I%21%21PDF-E.pdf#page=16) ·
+[Aricoche et al., GPS-disciplined HF beacon measurements](https://www.frontiersin.org/journals/astronomy-and-space-sciences/articles/10.3389/fspas.2026.1848834/full)
+
+Select tone spacing for the declared Doppler and choose the position pool
+for the available passband, interference and frequency diversity. In white
+noise a smaller position pool leaves the matched bandwidth and energy of
+each tone unchanged for the same dwell. A narrower passband can exclude
+strong interferers and reduce projection work. It can also make wrong words
+share more tones and put more of a word in one fade or notch. In a prototype
+trial with known timing and 0.01 Hz Doppler spread, longer dwell and closer
+spacing reduced the band from 2,200 to 220 Hz while keeping all 352 positions.
+Clean closure improved from 1/4 to 3/4, and the narrow case admitted 1/4
+silent controls. This tests the combination of dwell and spacing under a
+much quieter channel than HF Typical. [Matched prototype test](../_appraisal/algorithms-matrixModem/detector-ui/long-link-check.md) ·
+[Tone separation and diversity](../_ref/algorithms-matrixModem/fsk-lattice-validity.md)
+
+#### Long-duration power accumulation
+
+The previous minute-scale profiles fell about 8.35 dB short of the
+requested reserve at 180 dB for the settings above. Auto now accepts that
+link with a modeled +3.27 dB margin. It keeps all 352 frequency positions,
+uses 6.25 Hz spacing, and holds each of 32 tones for 2,560 seconds. A 10-bit
+word takes 81,920 seconds (22 h 45 min 20 s), and each scored quiet slot
+takes the same time. The 2.048-second UTC launch grid permits an opening
+without waiting a word length. Both peers need the same profile. The
+launcher uses UTC and the receiver checks at least ±6 seconds of capture
+clock mismatch. Sparse capture timestamps stay with the power history so
+audio-clock slip between opening and decision does not displace the UTC
+search. DATA still establishes the continuation alignment.
+
+The receiver evaluates each 160 ms FFT once, then uses differences of
+cumulative spectra stored every 2.56 seconds to score each candidate onset.
+It retains 125 MiB of checkpoint spectra for this word, plus tracking
+guards and scorer workspace. It checks all 1,024 payload candidates and
+the allowed carrier bins and UTC addresses. Across-tone subtraction
+suppresses fixed spectral lines, and adjacent-bin combining also tests
+spread tone energy. The native transmitter and simulator produce samples
+in chunks. The Console can show detector power and a bounded transmit
+preview. Phase-resolved receive scope data is unavailable on this profile.
+Native playback can stream multiword messages. Browser-local playback
+keeps its existing 32-bit frame limit, which can rule out multiword runs
+and the longest single-word profiles. The hosted native worker uses
+64-bit sample indices.
+
+This profile uses one copy and no hopping, Helper, transmitted cover or
+affine search. The planner allows up to 0.5 Hz declared Doppler spread,
+1 ms differential delay, a ±100 ppm sample clock, and a carrier location
+within ±31.25 Hz. The standard acquisition path uses one carrier bin
+hypothesis for the whole word. The modeled +3.27 dB margin uses this
+fixed-offset case. The long individual tone dwells increase
+exposure to narrowband interference and make individual tones easier to
+observe even though the full keyed position pool remains available.
+
+Native simulations of the 180 dB settings at the requested reserve used
+−9 dB-Hz, fresh cryptographic background noise, 0.5 Hz diffuse Doppler
+and 1 ms delay. Two blind trials with opposite signed capture UTC
+offsets (±5.75 s), carriers (±29 Hz), and sample clocks (±100 ppm)
+recovered the word and scored one physical quiet slot while renewing
+capture timestamps against the simulated sample clock. Each processed
+about 525 million IQ samples in under two minutes on a Ryzen 5 PRO
+5650U with four requested workers, at about 142 MiB peak process memory.
+A third capture used an unrelated transmit key and checked all starts
+in a 10.24-second arrival aperture. A noise-only capture searched 32,003
+starts, slightly more than one complete 81,920-second opportunity after
+the initial aperture filled. Neither control admitted DATA or completion.
+Two 2.56-second windows at the end of the quiet replay took 1.1–1.8 ms of
+receiver work per second of input and each advanced scoring by 2.56 seconds
+without input gaps. These trials exercise the receiver at the declared
+boundary. Delivery and false-admission probabilities remain unmeasured.
+An end-to-end native Console run at the nominal −6 dB-Hz setting decoded
+the one-word text `t`, confirmed physical quiet, and started replay in the
+earlier fixed-offset simulator.
+
+The positive-offset trial uses this native command. The negative-offset
+trial reverses the three offsets and uses propagation seed `47110`.
+The propagation seed leaves the cryptographic background noise fresh.
+
+```sh
+build/dev/matrix_simulation --copies 1 --hold 16000 --cn0 -9 \
+  --channel diffuse --spread .5 --delay 1 --drift 0 --arrival 3.17 \
+  --carrier 29 --search-radius 30.265 --clock-ppm 100 \
+  --clock-tolerance-ppm 100 --utc-clock-offset 5.75 --seed 47109 \
+  --workers 4 --no-detector
+```
+
+#### Declared day-scale oscillator stress
+
+The same 180 dB conditions at the requested reserve of −9 dB-Hz were
+repeated with the declared crystal and IC-7100 at 30 MHz. With stationary
+offsets and phase diffusion, the standard receiver recovered DATA and
+physical quiet. With the day-scale stress enabled, the modeled center
+traversed −26.55 to +24.62 Hz and the sample clock −94.79 to +75.21 ppm.
+The standard receiver missed the word despite the carrier staying inside
+the declared static radius. Its best score was 3.35 against a 7.2 cutoff
+over the 10.24-second search window. A separate full-start search with
+an independently specified linear −15 to +15 Hz carrier sweep also
+missed with a best score of 4.27. Both kept the HF Typical fading and
+used fresh cryptographic noise.
+
+**Carrier trajectories** is an experimental acquisition option for
+extended holds. It preserves the standard scorer and searches additional
+24-hour sinusoids with unknown phase and signed linear ramps, using the
+configured carrier radius. It uses four short-section power sums per held
+tone from the existing FFT history. Each candidate shifts the sections
+before combining. The receiver uses the public bounds and neither the
+simulator seed nor its realized trajectory. The added branch has a separate
+provisional cutoff that charges for the extra trials. It remains off in
+automatic live acquisition.
+
+With the trajectory option, two initial 180 dB daily simulations at
+−9 dB-Hz recovered one word and confirmed physical quiet. They used
+different oscillator and propagation seeds, opposite ±5.75-second
+capture UTC biases and a 10.24-second blind arrival window. With the
+combined bank, one fresh-noise repeat recovered at 8.24 and another
+missed at 7.67 below the trajectory cutoff. The separate linear
+−15 to +15 Hz stress recovered with a trajectory score of 8.87 and
+confirmed physical quiet. These outcomes show improved coverage with
+some remaining misses at the modeled reserve. The experiments leave the
+fixed-carrier link estimate in place.
+The same oscillator and propagation realization as the miss, with fresh
+background noise and the existing 25,600-cell hold, recovered at 12.02
+and confirmed quiet. That one check used 36 h 24 min 32 s of DATA per
+word, an equally long quiet slot, and about 193 MiB peak process memory.
+At the nominal −6 dB-Hz level, a native Console run with Declared and
+Carrier trajectories enabled also decoded `t`, completed a quiet slot,
+and displayed the realized carrier and sample-clock ranges during replay.
+
+An unrelated-key run in the 10.24-second arrival window and a pure-noise
+run across 217 starts admitted no DATA or completion. On a Ryzen 5 PRO
+5650U with four requested workers and about 141 MiB peak process memory,
+each of the last two 20.48-second noise windows advanced the score
+frontier by 20.48 seconds, with no gaps, at 0.057–0.059 seconds of receiver
+work per second of input. These bounded checks provide service evidence.
+A false-admission rate over a day of independent opportunities remains
+unmeasured.
+
+```sh
+build/dev/matrix_simulation --copies 1 --hold 16000 --cn0 -9 \
+  --oscillator crystal --rf-oscillator ic-7100 --shift 3e+07 \
+  --spread-preset hf-midlatitude-moderate --seed 47109 \
+  --arrival 3.17 --utc-clock-offset 5.75 --arrival-window 10.24 \
+  --long-carrier-wander-hz 30 --workers 4 --no-detector
+```
+
+These tests cover two explicitly bounded families of carrier motion with
+stationary Gaussian fading. They leave arbitrary oscillator trajectories,
+day-long propagation changes, and field delivery probability unqualified.
+Time variation in strong and weak periods changes the evidence accumulated
+at a given average receive power. Field qualification needs the joint
+power, noise, delay and Doppler history of the link. [Nonstationary diffuse limits](../_ref/algorithms-matrixModem/fsk-long-duration.md#changing-propagation-and-other-bands)
+
+The earlier day-scale prototype used 2 mW, 180 dB loss and −160 dBm/Hz,
+with supplied timing, aligned carrier and stationary 0.1 Hz spread. It
+illustrated bounded accumulation under different conditions. Deep diffuse
+fades can make required airtime grow roughly as the inverse square of
+received power at low SNR. Weighted accumulation over short coherent
+sections remains a candidate for reducing the current airtime. The gain
+depends on stable short-term channel statistics and must be qualified with
+a blind search and representative carrier wander. [Long-duration findings](../_ref/algorithms-matrixModem/fsk-long-duration.md) ·
+[Post-detection integration](https://www.sciencedirect.com/science/article/abs/pii/S0165168423002694) ·
+[Finite-energy fading-channel analysis](https://arxiv.org/abs/1507.03843)
 
 ### Choose a waveform from the declared spread
 
@@ -369,7 +586,18 @@ for affine projections. The displayed **Receive work** index is relative to
 nominal one-copy 62.5 Hz operation. The same link declarations select the
 same geometry on both peers. Local scheduling still selects CPU and GPU
 strategies independently. The estimate ranks profiles and cannot certify
-sustained realtime capacity on a given processor.
+sustained real-time capacity on a given processor. For competing weak-link
+plans within the same work band, favor shorter individual tone dwell as a
+limited proxy for reduced exposure to a frequency-selective observer. Then
+favor less airtime. The weak-link path retains the wide pool and does not
+enable Helper or cover. An observer's detection probability needs its own
+measured signal, noise, observation length and decision model.
+A 64-cell hold gives an observer with a stable channel and a correctly
+placed matched aperture 18.06 dB more energy in one tone than a one-cell
+hold at the same power. At equal word airtime it gives the same observer
+3.01 dB more energy per tone than a 32-cell hold.
+The position pool, fading and the observer's time-frequency uncertainty
+also affect activity detection. [Observer trade-offs in wideband signaling](https://weizmann.elsevierpure.com/en/publications/interception-probability-versus-capacity-in-wideband-systems-the-/)
 
 The planner sets carrier search from oscillator error, clock trials at zero
 and their signed endpoints, and the spread energy aperture from the declared
@@ -466,7 +694,8 @@ apart. A cell lasts 160 ms. The profile sends one keyed, constant-amplitude
 tone at a time with one phase assignment throughout each held tone. Label
 copies change the number of tone slots and hold changes their duration. With
 two copies and single-cell tones the DATA block lasts 10.24 s. Hold supports
-1 through 32 cells. Standard live output renders audio in chunks, so longer
+1 through 32 cells, plus 64 cells on the standard wide grid with at most
+four copies. Standard live output renders audio in chunks, so longer
 durations do not require a full PCM tape in memory. The optional
 0.4 s hopping schedule uses two one-cell tones per hop and takes 12.8 s for the
 same word. Each hop has 20 ms quiet and 20 ms of raised-cosine ramp at each
@@ -478,12 +707,47 @@ completion. Capture interruptions leave the interrupted episode incomplete,
 and EOF supplies no quiet evidence. Following closure or loss of capture, the
 receiver again searches UTC addresses from the observation timestamps.
 
-In **Matrix Simulation**, set the modeled channel and receiver settings.
+**Matrix Simulation** defaults to **Declared**, using the accepted link's
+oscillator and spread settings. The sample-clock error changes source time
+and the audio frequencies. RF error scales with the declared RF shift.
+A shared reference uses the same relative error for both, with no second
+independent phase-noise contribution. Off contributes exactly zero. The
+transmit sample grid is the time reference. The relative sample-rate error
+warps the simulated capture timeline and determines its sample dates.
+Capture UTC bias is a separate diagnostic setting in the native probe.
+
+Declared mode exercises a seeded bounded 24-hour sinusoidal excursion.
+Its amplitude is 85% of the pairwise ppm allowance, plus a seeded constant
+bias restricted to the remaining 15%. The rate error and carrier are
+integrated through the samples. Phase diffusion uses the separate preset
+coefficient. **Stationary control** keeps the seeded relative frequency
+offsets and phase diffusion with no slow excursion. **Manual** keeps the
+explicit channel, clock, carrier and drift controls. Editing any of those
+controls selects Manual. The page reports the applied model, spread and
+observed clock and carrier extrema. As a reference, Icom specifies the
+IC-7100's ±0.5 ppm at 430 MHz over 0–50 °C. Applying that figure at 30 MHz
+and applying this trajectory are engineering assumptions. The preset
+contains no measured warm-up or thermal trajectory. [Icom specifications](https://www.icomjapan.com/lineup/products/IC-7100EUR/) ·
+[NIST frequency-stability handbook](https://www.nist.gov/publications/handbook-frequency-stability-analysis)
+
+For Gaussian spread declarations the native simulator uses two independent
+equal-mean-power Gaussian rays separated by the declared excess delay.
+HF Typical gives 0 and 1 ms taps with 0.5 Hz full 2σ power-spectrum width.
+The declared bounded profiles use two equal-power rays at the declared
+delay and at opposite Doppler edges, separated by the declared width. This
+is a fixed edge test. Manual **Gaussian rays** and **Two-ray** keep the
+former diagnostic paths available. None is flat. The propagation
+declarations do not describe diurnal changes in total path loss, outages,
+interference or slow motion of the ionospheric carrier center. Multi-hour
+HF measurements show that those can vary with path, local time and solar
+conditions. [ITU-R F.1487](https://www.itu.int/dms_pubrec/itu-r/rec/f/R-REC-F.1487-0-200005-I%21%21PDF-E.pdf#page=12) ·
+[Grape HF Doppler observations](https://essd.copernicus.org/articles/15/1403/2023/essd-15-1403-2023.html#section4)
+
 A run uses the active Console message or bits. With an empty draft, it uses
 the **Simulation words** field. The TX preview renders the first DATA word
 from the same source. Each new simulation draws fresh Gaussian
 background noise from an OS-seeded cryptographic generator. The propagation
-seed repeats the fading parameters. Replay uses the original simulation's
+seed repeats the fading and modeled oscillator parameters. Replay uses the original simulation's
 captured observations. The ordinary simulation dates synthetic capture and
 runs the same independent DATA search as live reception. The separately
 labeled aligned comparison supplies the modeled DATA timing and address.
@@ -1038,8 +1302,10 @@ The nominal input power from 2 mW through 180 dB of net path loss is
 `2 × 10⁻²¹ W`. With ideal 290 K thermal noise alone, approximately 317 s
 of DATA exposure is needed to accumulate 22 dB block E/N₀. This is an
 energy accounting example at the chosen E/N₀. Each additional 10 dB in
-input-referred noise or net path loss multiplies the time by ten. Actual
-decoding also depends on timing, fading, spread and missed coverage.
+input-referred noise or net path loss multiplies the time to accumulate that
+same E/N₀ by ten. If longer integration adds independent noncoherent looks,
+the required E/N₀ also grows in the planner's model. Actual decoding also
+depends on timing, fading, spread and missed coverage.
 [Weak-link calculations](../_ref/algorithms-matrixModem/fsk-weak-link-sensitivity.md) ·
 [ITU-R P.372-18 radio noise](https://www.itu.int/rec/R-REC-P.372-18-202609-I/en)
 
@@ -1144,6 +1410,154 @@ midpoint (seed 307005). That forced setup falls outside the planner's
 conservative residual-drift domain. A longer forced 64-copy pair at 14.2
 dB-Hz and ±0.18 Hz/s had no trial reports before its 65-second command
 limits. These checks do not establish a physical drift cutoff.
+
+At the 170 dB example's 4 dB-Hz, the native receiver recovered a correct
+10-bit word and scored the following quiet slot without Helper. The screen
+used a 0.42 s onset window, eight candidate addresses, 0.371 s actual
+arrival, +14.2 Hz with a ±31.25 Hz carrier search, +30 ppm with 0 and
+±100 ppm trials, and +0.0002 Hz/s actual drift. The simulation used diffuse
+0.5 Hz/1 ms fading, propagation seed 29401 and fresh cryptographic noise.
+One AWGN-only capture per geometry scored no DATA through the full 0.42 s
+window. These runs used the native Release CPU receiver, four workers on
+a Ryzen 5 PRO 5650U, energy cutoff 6.7 and coherent cutoff 20.
+
+| Geometry, both 327.68 s | Wanted closure | Silent admissions | Wall time, wanted / quiet | Peak process RSS, wanted / quiet |
+| --- | ---: | ---: | ---: | ---: |
+| 64 copies, one cell per tone | 1/1 | 0/1 | 19.07 / 16.06 s | 689 / 169 MiB |
+| 8 copies, eight cells per tone | 1/1 | 0/1 | 1.15 / 1.58 s | 104 / 59 MiB |
+
+The two silent searches each scored 10,838,016 coherent word hypotheses.
+The held profile used fewer tone rows at an effective 0.78125 Hz rate with
+6.25 Hz spacing. It is a manual waveform and this small test gives no
+delivery probability or sustained-service result. The timings include IQ
+generation and receiver initial fill. This screen establishes reception
+feasibility with limited onset uncertainty. The wider search, rare false
+admissions and field conditions require separate qualification.
+
+The headless simulator can exercise the production UTC address search with
+a signed capture-clock offset at the same C/N₀. The following uses the
+default 6.25 Hz rate and spacing and bounds the physical onset search to
+0.42 s. The UTC clock bias and sample-clock rate error are separate.
+
+```sh
+build/dev/matrix_simulation --compute cpu --workers 4 --channel diffuse \
+  --spread .5 --delay 1 --cn0 4 --seed 29401 --copies 64 --hold 1 \
+  --utc-clock-offset 5.75 --arrival .371 --arrival-window .42 \
+  --carrier 14.2 --search-radius 31.25 --clock-ppm 30 --clock-trial 100 \
+  --drift 0 --no-detector
+```
+
+At +5.75 s and −5.75 s capture-clock bias, the standard profile recovered
+one correct DATA word and one physical completion in each wanted episode.
+A silent episode at +5.75 s (`--quiet --quiet-advance .42`) and an
+alternate-key episode at −5.75 s (`--wrong-key`) admitted no DATA. The held
+profile (`--copies 8 --hold 8`) closed one wanted episode at −5.75 s and
+admitted no DATA in a silent episode at +5.75 s. The two wanted standard
+episodes shared one propagation seed and had independent background noise.
+The standard UTC episodes took 14.3–17.2 s, and the held episodes took
+1.36–1.44 s, including simulation and initial fill. The executable SHA-256
+was `3d5f140bf3d3163208f594bff5dc711834be617e14e02f52e3ed8def5d5c54a7`.
+The UTC results exercise address acquisition near both ends of the ±6 s
+clock range. Sustained blind listening and deployment sensitivity remain open.
+
+A separate CPU check measured continuous quiet search after initial fill.
+Each geometry used one native receiver with unrestricted onset search, the
+UTC address menu, ±31.25 Hz carrier search, 0 and ±100 ppm trials and a
+one-bin spread aperture on either side. With the detector display disabled,
+the four-worker Ryzen 5 PRO 5650U received exactly enough fresh AWGN to
+score one initial group, then two consecutive 1,536-sample inputs.
+
+| Geometry | Compute s per second of new input | Peak receiver process RSS |
+| --- | ---: | ---: |
+| 64 copies, one cell per tone | 34.53, 35.62 | 228 MiB |
+| 8 copies, eight cells per tone | 3.33, 3.22 | 74 MiB |
+
+Each push advanced the receiver by the full 0.48 s and neither geometry
+issued a public receipt. Each geometry scored 10,967,040 then 10,838,016
+coherent word hypotheses. Wall time excludes initial fill and noise
+generation. The held profile made the same search cheaper by evaluating
+fewer tone rows per word. Both profiles exceeded real-time cost in these
+brief quiet windows on the stated allocation. GPU and other CPU allocations
+require separate measurement.
+
+#### Automatic held-tone checks
+
+On the Ryzen 5 PRO 5650U, the detector-on native benchmark filled one
+receiver up to its first scored group, then fed two successive 4,096-sample
+quiet intervals. Each interval advanced the entire 1.28 seconds, with
+9,676,800 coherent word hypotheses, no gaps and no public admissions.
+Timing excludes noise generation and initial fill. The executable SHA-256
+was `cb56bba6b5ad8696bd865de1861919f9e42a406b2da232614cde6c7eefa83a5a`.
+
+| Geometry | CPU workers | Compute s per scored second | Peak process RSS |
+| --- | ---: | ---: | ---: |
+| 4 copies × 32 cells | 4 | 0.49–0.54 | 104 MiB |
+| 4 copies × 32 cells | 24 (default) | 0.34–0.39 | 121 MiB |
+| 8 copies × 32 cells | 4 | 0.96–1.06 | 195 MiB |
+| 8 copies × 32 cells | 24 (default) | 0.75–0.82 | 213 MiB |
+
+```sh
+build/dev/matrix_simulation --copies 4 --hold 32 --clock-tolerance-ppm 100 \
+  --search-radius 30.265 --utc-clock-offset 5.75 --drift 0 --compute cpu \
+  --channel diffuse --spread .5 --delay 1 --cn0 4 \
+  --quiet --quiet-window-seconds 1.28
+```
+
+Two fresh-noise wanted episodes per geometry used a 3.17 s leading
+interval, unrestricted onset search, ±5.75 s opposing UTC offsets,
+±29 Hz carrier offsets, ±100 ppm sample-clock errors and no Helper. All
+four recovered the correct DATA and closed on physical quiet. Use
+`--arrival 3.17 --carrier 29 --clock-ppm 100 --cn0 1 --seed 29516 --no-detector`
+in place of the quiet options and `--cn0 4` for the first 4×32 wanted case.
+For the opposite sign, use −5.75 s, −29 Hz, −100 ppm and seed 29517. The
+8×32 pair used 0 dB-Hz and seeds 29518–29519. These C/N₀ values deduct
+the requested 3 dB reserve from the declared link. A further detector-on
+8×32 wanted episode (negative offsets, seed 29521) also recovered and closed,
+with 308 MiB peak process RSS. One 8×32 alternate-key capture passed with a
+3.9 s onset limit at 3 dB-Hz. An unrestricted 4×32 wrong-key run reached its
+70-second command limit before reporting. These checks establish feasibility,
+with separate qualification needed for whole-opportunity false admissions,
+long-duration time variation, live audio scheduling and field reliability.
+Short projections with differential terms are a candidate for recovering
+more evidence from a hold under carrier error. [Differential post-detection integration](https://www.sciencedirect.com/science/article/abs/pii/S0165168423002694)
+
+One scoped RunPod test used a full RTX PRO 6000 Blackwell Server Edition
+with 97,887 MiB, driver 595.112.07, and four software CPU workers. With an
+earlier snapshot of the held receiver and detector disabled, the 4×32 CPU
+route used 0.38–0.43 compute seconds per scored second over two 0.48 s
+continuations (242 MiB peak process RSS). Standard 64×1 Automatic with
+signed clock trials used 10.29–11.33 (587 MiB peak) and performed native
+Vulkan scoring and CUDA FFT work during the episode. These profiles score
+different numbers of tone rows and affine projections. These timings cover
+the short quiet path on the stated allocation. The remote executable
+SHA-256 was `f63f05902dab02dad12f5357b61da8c95f27a6a769534d997c40e1816fe4fa3c`.
+The pod was deleted and RunPod showed no remaining pod or queued request.
+
+At equal word airtime, a matched-geometry screen compared 32-cell holds
+with 64-cell holds using the same four-worker Ryzen and two 1.28 s
+post-fill quiet intervals with the detector active. The 64-cell receiver
+passed at both modeled reserve points with ±5.75 s UTC, ±100 ppm and
+±29 Hz carrier offsets, 3.17 s lead and a fresh diffuse/noise realization
+per sign. Both profiles retain the same raw IQ capacity for a given
+airtime. Fewer tone rows reduce projection workspace and keyed scoring.
+
+| Copies × cells | DATA seconds | Compute s per scored second | Peak process RSS |
+| --- | ---: | ---: | ---: |
+| 4 × 32 | 655.36 | 0.48–0.53 | 103 MiB |
+| 2 × 64 | 655.36 | 0.29–0.40 | 96 MiB |
+| 8 × 32 | 1,310.72 | 0.96–1.06 | 195 MiB |
+| 4 × 64 | 1,310.72 | 0.71–0.80 | 119 MiB |
+
+These four comparison rows used a private build that expanded the validation
+cap for the experiment. The production validator admits the 64-cell
+geometry only in the tested wide-pool envelope. The production build
+repeated the four-worker quiet tests at 0.27–0.39 s/s and 99 MiB for 2×64,
+and 0.70–0.78 s/s and 116 MiB for 4×64. Fresh wanted episodes on that build
+at the two reserve points recovered DATA and scored physical closure at
+opposite ±5.75 s UTC biases, ±100 ppm and ±29 Hz. A separate production
+diffuse capture at 1 dB-Hz with zero actual/declared sample-clock error
+also decoded and closed using the short-cell timing fit. The production
+executable SHA-256 was `ba150ea44d032d1291750ae2f8184bc525f97134350780d178e265f23fc73c56`.
 
 ### Bounded admission calibration
 

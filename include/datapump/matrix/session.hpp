@@ -13,12 +13,29 @@
 
 namespace datapump::matrix {
 
-enum class Channel { flat, two_ray, diffuse };
+enum class Channel { flat, two_ray, diffuse, bounded_rays };
+
+struct SimulationOscillators {
+    // Pairwise TX/RX frequency limits. A shared RF reference uses clock_bound_ppm.
+    double clock_bound_ppm = 0, rf_bound_ppm = 0, shift_hz = 0, phase_rad_sqrt_s = 0;
+    bool shared_reference = false, wander = true;
+};
+
+struct SimulationOscillatorReport {
+    double clock_bound_ppm = 0, rf_bound_ppm = 0, shift_hz = 0, phase_rad_sqrt_s = 0;
+    bool shared_reference = false, wander = true;
+    // Excursions over the processed capture. Carrier includes the audio-clock
+    // contribution at the band center, excluding propagation and phase diffusion.
+    double minimum_clock_ppm = 0, maximum_clock_ppm = 0;
+    double minimum_rf_hz = 0, maximum_rf_hz = 0;
+    double minimum_carrier_hz = 0, maximum_carrier_hz = 0;
+    std::uint64_t observed_samples = 0;
+};
 
 struct Simulation {
     Channel channel = Channel::diffuse;
     double block_en0_db = 32;
-    std::uint64_t seed = 1; // Propagation realization only. Background noise is always freshly randomized.
+    std::uint64_t seed = 1; // Channel and oscillator realization. Background noise is always fresh.
     unsigned source_ordinal_offset = 0;
     double carrier_hz = 0.7;
     double drift_hz_per_second = 0.0002;
@@ -42,12 +59,17 @@ struct Simulation {
     std::optional<UtcTime> scheduled_data_utc;
     // Positive values make the receiver's capture clock read later.
     std::chrono::nanoseconds capture_clock_offset{};
+    // A declared oscillator model replaces carrier_hz, drift_hz_per_second
+    // and clock_ppm. Slow wander is a bounded 24-hour engineering stress.
+    std::optional<SimulationOscillators> oscillators;
 };
 
 struct SessionUpdate {
     std::vector<Receipt> receipts;
     Processing processing;
     std::uint64_t input_frames_processed=0, input_frames_total=0;
+    // Present on the first and last update for declared-oscillator simulations.
+    std::optional<SimulationOscillatorReport> oscillators = {};
 };
 
 using Update = std::function<void(SessionUpdate)>;

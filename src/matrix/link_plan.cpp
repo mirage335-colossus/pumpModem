@@ -5,8 +5,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <iomanip>
 #include <limits>
+#include <locale>
 #include <numbers>
+#include <sstream>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -18,7 +21,12 @@ constexpr double nominal_required_en0_db = 26.;
 constexpr double reference_cells = 64.;
 constexpr double nominal_clock_loss_limit_db = 1.;
 constexpr double comparable_receive_work = 1.15;
+constexpr double long_max_doppler_hz = .5;
+constexpr double long_max_delay_ms = 1.;
 constexpr std::array<unsigned, 7> copy_options{1, 2, 4, 8, 16, 32, 64};
+constexpr std::array held_shapes{
+    std::pair{2u, 8u}, std::pair{4u, 8u}, std::pair{2u, 16u}, std::pair{4u, 16u},
+    std::pair{2u, 32u}, std::pair{4u, 32u}, std::pair{8u, 32u}, std::pair{2u, 64u}, std::pair{4u, 64u}};
 
 void validate_input(const LinkInputs& inputs) {
     const auto finite = [](double value) { return std::isfinite(value); };
@@ -61,6 +69,8 @@ double tone_seconds(const Profile& profile) {
 }
 
 bool compatible(const Profile& profile, const tuning::SpreadPreset& channel) {
+    if (profile.long_tone_energy() && (channel.doppler_hz > long_max_doppler_hz ||
+                                       channel.delay_ms > long_max_delay_ms)) return false;
     // Fast declares the full 2-sigma Doppler width and differential delay.
     // The adjacent-tone midpoint is at least two standard deviations away,
     // and the maximum delay leaves at least three quarters of a tone settled.
@@ -85,6 +95,34 @@ double required_energy(const Profile& profile, const tuning::SpreadPreset& chann
     const auto acquisition = profile.waveform == Waveform::standard ? 0. :
         10. * std::log10(compact_acquisition_energy_cutoff / Search{}.energy_cutoff);
     return nominal_required_en0_db + integration + occupied_width + transition + shared_tones + acquisition;
+}
+
+double held_energy_target(const Profile& profile, const tuning::SpreadPreset& channel, double clock_ppm) {
+    // Match the short-cell absolute support gate of the wide-pool detector.
+    // The independent cell powers are averaged inside each tone, so their
+    // number remains the physical time-bandwidth product, even during a hold.
+    const auto cells = static_cast<double>(profile.tone_count() * profile.cells_per_tone);
+    const auto scale = clock_ppm / (1.e6 - clock_ppm);
+    const auto spread_ratio = channel.doppler_hz / profile.bin_spacing_hz();
+    // A carrier trial absorbs the common offset. Charge for the remaining
+    // rate-dependent error from band centre to its furthest tone, and for
+    // half a coarse carrier bin of residual.
+    const auto half_band = (profile.position_extent() - 1) * profile.bin_spacing_hz() / 2.;
+    const auto residual = std::numbers::pi * (.25 + scale * half_band / profile.bin_spacing_hz());
+    const auto matched = std::pow(std::sin(residual) / residual, 2.);
+    const auto word_seconds = static_cast<double>(profile.block_samples()) / profile.iq_rate();
+    const auto timing_error = .5 * profile.acquisition_step_samples() / profile.iq_rate();
+    const auto boundary = word_seconds * scale + channel.delay_ms / 1000. + timing_error;
+    // Crossing a tone boundary can reduce squared aperture amplitude twice
+    // as fast as lost sample support. Charge that loss at every tone.
+    const auto time_support = 1. - 2. * boundary / tone_seconds(profile);
+    const auto acquisition = profile.long_tone_energy() ? long_acquisition_energy_cutoff / Search{}.energy_cutoff : 1.;
+    // The rolling scorer subtracts the across-tone mean of each bin to
+    // reject stationary lines. A wanted tone contributes to that mean.
+    const auto keyed_tone_fraction = profile.long_tone_energy() ? 1. - 1. / symbols : 1.;
+    const auto required = wide_energy_support_cutoff * acquisition * std::sqrt(cells) *
+        std::sqrt(1. + spread_ratio * spread_ratio);
+    return 10. * std::log10(required / (matched * time_support * keyed_tone_fraction));
 }
 
 double drift_projection_loss(double residual_sweep_hz, double bin_spacing_hz) {
@@ -124,7 +162,7 @@ struct ReceiveWork {
 
 ReceiveWork estimate_receive_work(const Profile& profile, const Search& search) {
     constexpr double apertures_per_cell = 8.;
-    const double starts = apertures_per_cell * profile.bin_spacing_hz();
+    const double starts = double(profile.iq_rate()) / profile.acquisition_step_samples();
     const double utc_span = 2. * (utc_search_radius.count() + 1. / starts);
     const double key_interval = std::chrono::duration<double>(profile.utc_key_slot()).count();
     const double addresses = (profile.utc_exact_calendar() ? std::floor(utc_span / key_interval) :
@@ -134,6 +172,17 @@ ReceiveWork estimate_receive_work(const Profile& profile, const Search& search) 
     const double trials = (search.clock_trial_ppm ? 3. : 1.) * (search.drift_trial_hz_per_second ? 3. : 1.);
     const double tones = profile.tone_count();
     const double families = starts * addresses * carrier_bins * trials;
+    // Relative FFT/interpolation cost from local full-clock versus nominal
+    // 62.5 Hz replay. This ranks plans and makes no hardware capacity promise.
+    constexpr double projection_weight = 12.;
+    constexpr double reference = 500. * (24. * 3. * 32. + projection_weight);
+    if (profile.long_tone_energy()) {
+        // Every short cell is projected once. All starts and word addresses
+        // share the same energy history, and each tone is a range query.
+        const auto energy_families = families * (search.spread ? 2. : 1.);
+        return {(energy_families * tones + projection_weight * profile.bin_spacing_hz()) / reference,
+                energy_families * words};
+    }
 
     // Match the coarse projection lattice. Consecutive nominal groups can
     // retain their overlapping rows when no affine trial replaces the tile.
@@ -141,11 +190,10 @@ ReceiveWork estimate_receive_work(const Profile& profile, const Search& search) 
     const double stride = apertures_per_cell * profile.cells_per_tone;
     const double nominal_rows = trials == 1. && group >= stride ? 1. :
         1. + (tones - 1.) * std::min(group, stride) / group;
-    const double projections = starts * (nominal_rows + (trials - 1.) * tones) * profile.cells_per_tone;
-    // Relative FFT/interpolation cost from local full-clock versus nominal
-    // 62.5 Hz replay. This ranks plans and makes no hardware capacity promise.
-    constexpr double projection_weight = 12.;
-    constexpr double reference = 500. * (24. * 3. * 32. + projection_weight);
+    const auto nominal_group = profile.cells_per_tone >= 16 && trials == 1. ? std::max(16., group) : group;
+    const double cell_work = profile.cells_per_tone > 1 ?
+        tones * profile.cells_per_tone * std::min(nominal_group, apertures_per_cell) / nominal_group : nominal_rows;
+    const double projections = starts * (cell_work + (trials - 1.) * tones * profile.cells_per_tone);
     return {(families * tones + projection_weight * projections) / reference, families * words};
 }
 
@@ -156,6 +204,15 @@ bool prefer_airtime(const LinkPlan& left, const LinkPlan& right) {
     if (left.profile.tone_spacing_hz() != right.profile.tone_spacing_hz())
         return left.profile.tone_spacing_hz() < right.profile.tone_spacing_hz();
     return left.margin_db > right.margin_db;
+}
+
+bool prefer_held_plan(const LinkPlan& left, const LinkPlan& right) {
+    // When processing costs are comparable, use shorter emissions on any
+    // individual tone. Both plans retain the wide keyed position pool.
+    const auto left_dwell = tone_seconds(left.profile);
+    const auto right_dwell = tone_seconds(right.profile);
+    if (left_dwell != right_dwell) return left_dwell < right_dwell;
+    return prefer_airtime(left, right);
 }
 
 } // namespace
@@ -196,12 +253,50 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
     result.doppler_hz = channel.doppler_hz;
     result.delay_ms = channel.delay_ms;
     result.declared_clock_error_ppm = baseband.clock_error_ppm;
+    const bool shared_reference = inputs.shift_oscillator == "baseband-clock";
+    const auto rf_phase = inputs.shift_hz == 0. || shared_reference ? 0. :
+        shift_oscillator.phase_noise_degrees_per_sqrt_second;
+    result.declared_oscillators = {
+        .clock_bound_ppm = baseband.clock_error_ppm,
+        .rf_bound_ppm = inputs.shift_hz == 0. ? 0. : shift_clock_ppm,
+        .shift_hz = inputs.shift_hz,
+        .phase_rad_sqrt_s = std::hypot(baseband.phase_noise_degrees_per_sqrt_second, rf_phase) *
+            std::numbers::pi / 180.,
+        .shared_reference = shared_reference && inputs.shift_hz != 0.
+    };
+    if (channel.doppler_hz != 0. || channel.delay_ms != 0.) {
+        result.simulation_channel = channel.doppler_law == tuning::SpreadPreset::DopplerLaw::gaussian_rays ?
+            Channel::diffuse : Channel::bounded_rays;
+    }
 
     const auto base = result;
     std::vector<LinkPlan> viable;
     bool have_compatible = false, have_candidate = false;
     bool limited_by_drift = false, limited_by_fast_search = false;
     const auto transmit_watts = std::pow(10., (inputs.transmit_dbm - 30.) / 10.);
+    const auto quote = [&](const Profile& geometry, const Search& candidate_search, double required, double carrier_error) {
+        const auto seconds = static_cast<double>(geometry.block_samples()) / geometry.iq_rate();
+        const auto available = base.cn0_db_hz + 10. * std::log10(seconds);
+        const auto work = estimate_receive_work(geometry, candidate_search);
+        auto candidate = base;
+        candidate.profile = geometry;
+        candidate.search = candidate_search;
+        candidate.word_seconds = seconds;
+        candidate.block_en0_db = available;
+        candidate.required_en0_db = required;
+        candidate.margin_db = available - required;
+        candidate.fits = candidate.margin_db >= inputs.reserve_db;
+        candidate.carrier_error_hz = carrier_error;
+        candidate.tx_joules_per_bit = transmit_watts * seconds / 10.;
+        candidate.estimated_receiver_work = work.relative;
+        candidate.estimated_word_scores_per_second = work.word_scores;
+        return candidate;
+    };
+    const auto consider = [&](LinkPlan candidate) {
+        if (candidate.fits) viable.push_back(std::move(candidate));
+        else if (!have_candidate || candidate.margin_db > result.margin_db) result = std::move(candidate);
+        have_candidate = true;
+    };
     const auto minimum_copies = profile.copies;
     for (const auto geometry : supported_waveforms) {
         if (waveform && geometry != *waveform) continue;
@@ -250,30 +345,54 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
                 break;
             }
             candidate_search.validate(profile.iq_rate());
-            const auto available = result.cn0_db_hz + 10. * std::log10(seconds);
             const auto required = required_energy(profile, channel) +
                 drift_projection_loss(residual_sweep, bin_spacing) + clock_loss;
-            const auto margin = available - required;
-            const auto work = estimate_receive_work(profile, candidate_search);
-            auto candidate = base;
-            candidate.profile = profile;
-            candidate.search = candidate_search;
-            candidate.fits = margin >= inputs.reserve_db;
-            candidate.word_seconds = seconds;
-            candidate.block_en0_db = available;
-            candidate.required_en0_db = required;
-            candidate.margin_db = margin;
-            candidate.carrier_error_hz = carrier_error;
-            candidate.tx_joules_per_bit = transmit_watts * seconds / 10.;
-            candidate.estimated_receiver_work = work.relative;
-            candidate.estimated_word_scores_per_second = work.word_scores;
-            if (candidate.fits) {
-                if (waveform) return candidate;
-                viable.push_back(std::move(candidate));
-            } else if (!have_candidate || margin > result.margin_db) {
-                result = std::move(candidate);
+            auto candidate = quote(profile, candidate_search, required, carrier_error);
+            if (candidate.fits && waveform) return candidate;
+            consider(std::move(candidate));
+        }
+    }
+
+    const bool long_wide_eligible = !waveform && profile.position_pool == PositionPool::hf_wide_352 &&
+        channel.doppler_hz <= long_max_doppler_hz && channel.delay_ms <= long_max_delay_ms && !inputs.drift_hz_per_second &&
+        baseband.clock_error_ppm <= 100 && result.cn0_db_hz <= 14.;
+    if (long_wide_eligible) {
+        // This tier keeps the same UTC grid and 352 keyed positions. Cap the
+        // profile at 256 scored tones and 8192 short noise cells (32 MiB of
+        // raw IQ). Stronger, wider-spread and deliberate affine-drift links
+        // continue to use their previous waveform candidates.
+        profile.waveform = Waveform::standard;
+        const auto carrier_error = rf_clock_error + baseband.clock_error_ppm * 1.e-6 * maximum_audio_frequency(profile);
+        if (carrier_error <= 31.25) {
+            auto held_search = base.search;
+            held_search.carrier_radius_hz = std::max(profile.bin_spacing_hz() / 4., carrier_error);
+            held_search.clock_trial_ppm = 0.;
+            held_search.clock_tolerance_ppm = static_cast<float>(baseband.clock_error_ppm);
+            held_search.validate(profile.iq_rate());
+            for (const auto& [copies, cells] : held_shapes) {
+                profile.cells_per_tone = cells;
+                profile.copies = copies;
+                const auto required = held_energy_target(profile, channel, baseband.clock_error_ppm);
+                consider(quote(profile, held_search, required, carrier_error));
             }
-            have_candidate = true;
+            if (viable.empty()) {
+                // Preserve previously eligible plans. Only the streaming
+                // power path can use these holds without retaining raw IQ
+                // for the entire word. Its search cost is independent of
+                // hold duration, so use the shortest eligible hold.
+                profile.copies = 1;
+                auto long_search = held_search;
+                long_search.keep_tone_scope = false;
+                long_search.acquisition_energy_cutoff = long_acquisition_energy_cutoff;
+                for (const auto cells : long_tone_holds) {
+                    profile.cells_per_tone = cells;
+                    profile.validate();
+                    (void)long_search.tracking_radius_steps(profile);
+                    const auto required = held_energy_target(profile, channel, baseband.clock_error_ppm);
+                    consider(quote(profile, long_search, required, carrier_error));
+                    if (!viable.empty()) break;
+                }
+            }
         }
     }
 
@@ -283,8 +402,12 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
         const auto lowest = std::ranges::min_element(viable, {}, &LinkPlan::estimated_receiver_work);
         const auto ceiling = lowest->estimated_receiver_work * comparable_receive_work;
         auto best = lowest;
+        const bool compare_held = std::ranges::any_of(viable, [ceiling](const auto& candidate) {
+            return candidate.profile.cells_per_tone > 1 && candidate.estimated_receiver_work <= ceiling;
+        });
         for (auto candidate = viable.begin(); candidate != viable.end(); ++candidate)
-            if (candidate->estimated_receiver_work <= ceiling && prefer_airtime(*candidate, *best))
+            if (candidate->estimated_receiver_work <= ceiling &&
+                (compare_held ? prefer_held_plan(*candidate, *best) : prefer_airtime(*candidate, *best)))
                 best = candidate;
         return std::move(*best);
     }
@@ -299,10 +422,25 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
             "No supported Matrix waveform covers the declared oscillator and drift within the ±31.25 Hz carrier search.";
         return result;
     }
-    result.limit = limited_by_drift ?
-        "Longer profiles exceed the automatic drift limit before reaching the requested margin." :
-        "Best eligible profile is below the requested margin in the provisional sensitivity model.";
+    result.margin_shortfall_db = inputs.reserve_db - result.margin_db;
+    std::ostringstream detail;
+    detail.imbue(std::locale::classic());
+    if (limited_by_drift) detail << "The automatic drift limit excludes some longer profiles. ";
+    detail << std::fixed << std::setprecision(2)
+           << "Best eligible Matrix profile is " << result.margin_shortfall_db
+           << " dB short of the requested " << inputs.reserve_db << " dB reserve in the provisional sensitivity model. "
+           << result.cn0_db_hz << " dB-Hz C/N0 and " << result.profile.copies << " copies ("
+           << result.word_seconds << " s per 10-bit DATA word) give " << result.margin_db << " dB estimated margin.";
+    result.limit = detail.str();
     return result;
+}
+
+void apply_declared_simulation(Simulation& simulation, const LinkPlan& plan, bool wander) {
+    simulation.oscillators = plan.declared_oscillators;
+    simulation.oscillators->wander = wander;
+    simulation.channel = plan.simulation_channel;
+    simulation.spread_hz = plan.doppler_hz;
+    simulation.delay_ms = plan.delay_ms;
 }
 
 } // namespace datapump::matrix

@@ -64,6 +64,25 @@ std::vector<Tone> keyed_tones(std::size_t count, std::mt19937_64& random) {
 void coherent_shift_runs_match_host_scores() {
     std::mt19937_64 random(0x4d6174726978ull);
     unsigned compared = 0;
+    const auto compare = [&](std::span<const Sample> spectra, const ClippedRows& clipped,
+            const Hypothesis& first, std::span<const Tone> tones, std::size_t length,
+            unsigned cells, unsigned hop, float norm) {
+        std::vector<CoherentMaximum> batched(length);
+        require(score_coherent_shifts(clipped, first, tones, cells * cell_samples, hop, norm, batched),
+                "Matrix shift-batched coherent scoring declined a supported run");
+        for (std::size_t lane = 0; lane < length; ++lane) {
+            auto hypothesis = first;
+            hypothesis.shift += int(lane);
+            const auto host = score_coherent(spectra, hypothesis, tones,
+                cells * cell_samples, {0, 0, hop}, {}, {}, nullptr, norm);
+            require(same_bits(host.score, batched[lane].score) &&
+                    host.word == batched[lane].word && host.window == batched[lane].window &&
+                    same_bits(host.matrix_support_upper, batched[lane].matrix_support_upper) &&
+                    host.matrix_scored == batched[lane].matrix_scored,
+                    "Matrix shift-batched coherent score differs from the host score");
+            ++compared;
+        }
+    };
     for (const unsigned count : {2u, 3u, 5u, 8u, 17u, 32u, 61u}) {
         for (const unsigned stride : {1u, 3u}) {
             const std::uint32_t first_row = 2;
@@ -82,28 +101,23 @@ void coherent_shift_runs_match_host_scores() {
                         for (const unsigned hop : {0u, 2u}) {
                             for (const float norm : {0.f, .24f}) {
                                 const Hypothesis first{first_row, 0, first_shift, stride};
-                                std::vector<CoherentMaximum> batched(length);
-                                require(score_coherent_shifts({real, imag}, first, tones, cells * cell_samples,
-                                                              hop, norm, batched),
-                                        "Matrix shift-batched coherent scoring declined a supported run");
-                                for (std::size_t lane = 0; lane < length; ++lane) {
-                                    auto hypothesis = first;
-                                    hypothesis.shift += int(lane);
-                                    const auto host = score_coherent(spectra, hypothesis, tones,
-                                        cells * cell_samples, {0, 0, hop}, {}, {}, nullptr, norm);
-                                    require(same_bits(host.score, batched[lane].score) &&
-                                            host.word == batched[lane].word && host.window == batched[lane].window &&
-                                            same_bits(host.matrix_support_upper, batched[lane].matrix_support_upper) &&
-                                            host.matrix_scored == batched[lane].matrix_scored,
-                                            "Matrix shift-batched coherent score differs from the host score");
-                                    ++compared;
-                                }
+                                compare(spectra, {real, imag}, first, tones, length, cells, hop, norm);
                             }
                         }
                     }
                 }
             }
         }
+    }
+    // Long schedules with a complete tree, a one-tone shortfall, and a suffix
+    // that combines several unequal left children before its final rung.
+    for (const unsigned count : {1057u, 2047u, 2048u}) {
+        const auto spectra = noisy_rows(count, random);
+        std::vector<float> real(spectra.size()), imag(spectra.size());
+        for (std::size_t row = 0; row < count; ++row)
+            clip_coherent_row(std::span(spectra).subspan(row * projection_bins, projection_bins),
+                              real.data() + row * projection_bins, imag.data() + row * projection_bins);
+        compare(spectra, {real, imag}, {0, 0, -13, 1}, keyed_tones(count, random), 21, 1, 0, .24f);
     }
     require(compared > 10000, "Matrix coherent exactness comparison covered too few hypotheses");
 

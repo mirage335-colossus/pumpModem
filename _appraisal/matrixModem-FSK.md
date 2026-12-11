@@ -14,6 +14,10 @@ State input-referred noise density, antenna and path-loss accounting, payload, p
 
 Give credible theoretical failure cases the same design attention as observed failures. Modest additional work, lower throughput or reduced efficiency is acceptable when it avoids a serious sensitivity loss or receiver backlog on a supported difficult case. Qualify the full acquisition, unsuccessful search, tracking and completion workload. Retain per-tone energy, coherent and appropriate statistical combining paths so loss of phase coherence can use the surviving energy. Baseline sensitivity with Helper and transmitted cover off has priority. Optional assistance must preserve a usable independent DATA path. [Receiver search](#receiver-search) · [Processing limits](#processing-limits)
 
+For weak links that require hours of observation, share short-aperture evidence across candidate onsets, carrier bins, UTC addresses, and words. Bound retained samples, projection history, and per-onset work. Quote DATA and physical quiet airtime separately. Treat absolute carrier uncertainty, long-term carrier motion, diffuse Doppler, and sample-clock slip as different limits. A stationary diffuse channel qualifies the stationary model, while a claim covering hours of variable HF propagation needs long captures or a validated time-varying model. The current native fallback and its narrower limits are in the operating guide. [Long-duration power accumulation](../docs/matrix-modem.md#long-duration-power-accumulation)
+
+Apply the declared clocks and spread to the simulated samples as well as the receiver search. Preserve shared-reference correlation and continuous time and phase across sample chunks. State the provenance and range of any independent slow drift, diffuse Doppler, phase-noise or outage law. A bounded frequency specification alone does not determine its time trajectory or a delivery probability. Keep physical controls and mismatched-trajectory evidence with the reported results. [Declared oscillator stresses](../docs/matrix-modem.md#declared-day-scale-oscillator-stress)
+
 ## Short-word airtime
 
 **Prioritize getting the first ten-bit word through on the weakest intended links.** A word can carry enough information for the operators to arrange a faster link. When a single attempt can take hours, size it for the required first-attempt delivery probability before minimizing airtime.
@@ -222,6 +226,30 @@ Receive DATA with the cover present, using keyed tone-energy accumulation and co
 **Low-Probability-of-Intercept** concerns an observer detecting activity. **Low-Perception-of-Interference** concerns nearby receivers and listeners, including false lock, clicks, squelch behavior, audible tone annoyance and degradation of another wanted signal. Report intended keyed DATA delivery alongside those outcomes. An observer missing FSK activity is desirable only when the intended receiver still communicates at the required reliability.
 
 Estimate observer detection probability at a stated false-alarm probability, listening duration, received energy, bandwidth, background and knowledge of key, schedule and waveform. Separately estimate detection of the beacon, of FSK activity within that beacon, and recovery of the payload. A noise-to-tone ratio alone cannot establish an observer disadvantage. Evaluate FHSS with optional cover against these same endpoints, including an unkeyed observer that searches across frequency. Many-decibel observer disadvantage and reduced audible interference are objectives requiring their own evidence. [Observer models](../_ref/algorithms-matrixModem/fsk-keyed-noise-cover.md#observer-implications-and-literature) · [FHSS and interference](../_ref/algorithms-matrixModem/fsk-fhss-interference.md)
+
+### Automatic weak-link configuration
+
+At the requested sensitivity, prioritize continuous receiver service and bounded
+DSP workspace. Among configurations with comparable service, preserve practical
+interception resistance, then minimize transmission time and energy. Rank by
+useful complete-search work and bound the selected geometry's retained IQ,
+scoring and projection state. Report measured computation separately from
+modeled RF margin. Both peers must obtain compatible waveform geometry from
+shared declarations irrespective of their local devices or worker budget.
+
+Use the preferred base rates and spacings for ordinary links. A weak-link
+profile may extend dwell across several short receive cells while keeping the
+base tone spacing compatible with Doppler. Such a profile must cover its
+declared sample-clock error at acquisition and through physical quiet closure,
+including when the receiver combines nominal short-cell powers without
+resampling. Preserve the full public UTC and payload search and the ability to
+operate with Helper off and without a GPS-disciplined oscillator. Keep
+interception claims separate from dwell, bandwidth and airtime proxies. A
+narrower pool is useful only when its service or interference benefit offsets
+the lost diversity and greater wrong-word overlap under the intended noise,
+delay and fading conditions. [Production selection and limits](../docs/matrix-modem.md#automatic-weak-link-planning) ·
+[Noncoherent FSK under residual Doppler](https://doi.org/10.1109/JSAC.2024.3365881) ·
+[Observer trade-offs in wideband signaling](https://doi.org/10.1109/ACCESS.2023.3255181)
 
 ## Keys and addressing
 

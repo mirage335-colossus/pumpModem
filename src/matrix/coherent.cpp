@@ -344,7 +344,10 @@ DATAPUMP_MATRIX_LANE_INLINE void score_coherent_shifts_body(const ShiftPass& pas
     const std::size_t extent = std::size_t(pass.tile) * Lanes;
     const unsigned pairs = (count + 1) / 2;
     for (unsigned first_word = 0; first_word < words; first_word += pass.tile) {
-        // The two-tone rung reads the rows directly.
+        auto* first_power = pass.power + std::size_t(first_word) * Lanes;
+        // Keep one unfinished group per rung. A pair that completes several
+        // rungs starts in the highest one and consumes the lower left children.
+        // Each rung still adds its window powers in ascending tone order.
         for (unsigned group = 0; group < pairs; ++group) {
             const unsigned slot = 2 * group;
             const bool paired = slot + 1 < count;
@@ -361,9 +364,9 @@ DATAPUMP_MATRIX_LANE_INLINE void score_coherent_shifts_body(const ShiftPass& pas
             const auto* right_rows_imag = (right_swap ? pass.row_real : pass.row_imag) + right_slot * pass.row_step;
             const auto* left_positions = left.position.data() + first_word;
             const auto* right_positions = right.position.data() + first_word;
-            auto* out_real = pass.sums_real + group * extent;
-            auto* out_imag = pass.sums_imag + group * extent;
-            auto* rung_power = pass.power + std::size_t(first_word) * Lanes;
+            const auto carry = pass.rung_count == 1 ? 0u : unsigned(std::countr_zero(group + 1));
+            auto* out_real = pass.sums_real + carry * extent;
+            auto* out_imag = pass.sums_imag + carry * extent;
             for (unsigned word = 0; word < pass.tile; ++word) {
                 float wrapped[4][Lanes];
                 const auto locate = [&](unsigned position, const float* real_rows, const float* imag_rows,
@@ -386,7 +389,7 @@ DATAPUMP_MATRIX_LANE_INLINE void score_coherent_shifts_body(const ShiftPass& pas
                 locate(left_positions[word], left_rows_real, left_rows_imag, wrapped[0], wrapped[1], a_real, a_imag);
                 auto* target_real = out_real + std::size_t(word) * Lanes;
                 auto* target_imag = out_imag + std::size_t(word) * Lanes;
-                auto* target_power = rung_power + std::size_t(word) * Lanes;
+                auto* target_power = first_power + std::size_t(word) * Lanes;
                 if (paired) {
                     const float *b_real, *b_imag;
                     locate(right_positions[word], right_rows_real, right_rows_imag, wrapped[2], wrapped[3],
@@ -399,19 +402,27 @@ DATAPUMP_MATRIX_LANE_INLINE void score_coherent_shifts_body(const ShiftPass& pas
                                               target_real, target_imag, target_power);
                 }
             }
-        }
-        // Longer windows reuse each child sum once, as in score_coherent.
-        for (unsigned rung = 1, window = 4; rung < pass.rung_count; ++rung, window *= 2) {
-            const auto groups = (count + window - 1) / window;
-            auto* rung_power = pass.power + rung * rung_extent + std::size_t(first_word) * Lanes;
-            for (unsigned group = 0; group < groups; ++group) {
-                const auto exposure = std::min(window, count - group * window);
-                const auto* left_real = pass.sums_real + 2 * std::size_t(group) * extent;
-                const auto* left_imag = pass.sums_imag + 2 * std::size_t(group) * extent;
-                lanes::fold_children<Lanes == 4 ? 4 : 8>(pass.sums_real + group * extent,
-                    pass.sums_imag + group * extent, left_real, left_imag, left_real + extent,
-                    left_imag + extent, rung_power, extent, 1. / exposure, exposure > window / 2);
+            for (unsigned rung = 1; rung <= carry; ++rung) {
+                const auto left_offset = (rung - 1) * extent;
+                const auto exposure = (2u << rung) - unsigned(!paired);
+                lanes::fold_children<Lanes == 4 ? 4 : 8>(out_real, out_imag,
+                    pass.sums_real + left_offset, pass.sums_imag + left_offset,
+                    out_real, out_imag, first_power + rung * rung_extent, extent, 1. / exposure, true);
             }
+        }
+        // For a short final window, the pending group at each larger rung is
+        // its left child. Fold in that order to preserve the tree's rounding.
+        const auto tail_rung = unsigned(std::countr_zero(pairs));
+        for (unsigned rung = tail_rung + 1; rung < pass.rung_count; ++rung) {
+            const auto window = 2u << rung;
+            const auto exposure = count % window;
+            const bool has_left = exposure > window / 2;
+            const auto left_offset = (has_left ? rung - 1 : tail_rung) * extent;
+            auto* tail_real = pass.sums_real + tail_rung * extent;
+            auto* tail_imag = pass.sums_imag + tail_rung * extent;
+            lanes::fold_children<Lanes == 4 ? 4 : 8>(tail_real, tail_imag,
+                pass.sums_real + left_offset, pass.sums_imag + left_offset,
+                tail_real, tail_imag, first_power + rung * rung_extent, extent, 1. / exposure, has_left);
         }
     }
 }
@@ -749,8 +760,8 @@ bool score_coherent_shifts(const ClippedRows& rows, const Hypothesis& first, std
     const unsigned rung_count = hopping ? 1u : unsigned(std::bit_width(count - 1));
     const unsigned pairs = (count + 1) / 2;
     // Every word keeps one double per rung and lane until its statistics
-    // are final. Target cache-sized passes and word tiles. Long schedules
-    // can exceed the targets at the shortest pass or one-word minimum.
+    // are final. The streaming complex sums need only one tile per rung.
+    // Target cache-sized passes and word tiles.
     constexpr std::size_t power_budget = 448u * 1024u, sum_budget = 160u * 1024u;
     const auto lane_capacity = power_budget / (std::size_t(rung_count) * words * sizeof(double));
     const auto pass_lanes = unsigned(std::clamp<std::size_t>(lane_capacity & ~std::size_t(7), 8, coherent_shift_limit));
@@ -764,8 +775,8 @@ bool score_coherent_shifts(const ClippedRows& rows, const Hypothesis& first, std
         const auto active = std::min<std::size_t>(pass_lanes, output.size() - done);
         const auto lanes = active <= 4 ? 4u : unsigned((active + 7u) & ~std::size_t(7));
         unsigned tile = 64;
-        while (tile > 1 && std::size_t(pairs) * tile * lanes * 2 * sizeof(float) > sum_budget) tile /= 2;
-        const auto sum_extent = std::size_t(pairs) * tile * lanes;
+        while (tile > 1 && std::size_t(rung_count) * tile * lanes * 2 * sizeof(float) > sum_budget) tile /= 2;
+        const auto sum_extent = std::size_t(rung_count) * tile * lanes;
         if (sums.size() < 2 * sum_extent) sums.resize(2 * sum_extent);
         const auto power_extent = std::size_t(rung_count) * words * lanes;
         if (power.size() < power_extent) power.resize(power_extent);

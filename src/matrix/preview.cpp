@@ -34,6 +34,9 @@ TransmitPreview preview_transmission(const Profile& profile, const Crypto& key,
     if (!std::isfinite(options.block_en0_db) || options.block_en0_db < -40 ||
         options.block_en0_db > 100)
         throw Error("Matrix preview block E/N0 must be between -40 and 100 dB.");
+    const bool long_hold = profile.long_tone_energy();
+    if (long_hold && (options.helper || options.cover_ratio > 0))
+        throw Error("Extended weak-signal Matrix preview supports DATA-only waveforms.");
     if (options.helper) {
         options.helper->validate();
         if (profile.position_pool != PositionPool::hf_guarded_128 ||
@@ -44,14 +47,24 @@ TransmitPreview preview_transmission(const Profile& profile, const Crypto& key,
     const std::size_t lead = options.helper ? options.helper->lead_samples() : 0;
     const std::size_t tail = options.helper ? options.helper->tail_samples() : 0;
     const auto data_samples = profile.block_samples();
-    if (data_samples > maximum_preview_samples ||
+    if (!long_hold && (data_samples > maximum_preview_samples ||
         lead > maximum_preview_samples - data_samples ||
-        tail > maximum_preview_samples - data_samples - lead)
+        tail > maximum_preview_samples - data_samples - lead))
         throw Error("Matrix transmit preview exceeds its bounded source capacity.");
     const auto schedule = options.utc_opening ? make_utc_opening_schedule(profile, key, *options.utc_opening) :
         make_schedule(profile, key, ordinal);
     if (schedule.ordinal != ordinal) throw Error("Matrix preview UTC opening does not match the DATA word address.");
-    auto waveform = modulate(profile, schedule, word);
+    std::vector<Sample> waveform;
+    if (long_hold) {
+        // The extended DATA waveform repeats an identical I/Q cell during
+        // each hold. Retain one actual keyed cell per tone for the FFT rows.
+        waveform.resize(profile.tone_count() * cell_samples);
+        for (std::size_t tone = 0; tone < profile.tone_count(); ++tone)
+            detail::long_tone_cell(schedule, word, tone,
+                std::span(waveform).subspan(tone * cell_samples).first<cell_samples>());
+    } else {
+        waveform = modulate(profile, schedule, word);
+    }
     if (options.cover_ratio > 0) {
         // The preview repeats the same private shaped-cover realization. This
         // deterministic fixture is only a display aid, not a transmit key.
@@ -72,7 +85,7 @@ TransmitPreview preview_transmission(const Profile& profile, const Crypto& key,
     if (options.helper)
         mix_helper(composite, profile, data_start, data_end, *options.helper, stop);
 
-    const auto total_rows = (composite.size() + cell_samples - 1) / cell_samples;
+    const auto total_rows = ((long_hold ? data_samples : composite.size()) + cell_samples - 1) / cell_samples;
     const auto row_count = std::min(maximum_preview_rows, total_rows);
     const double noise_power = double(profile.block_samples()) /
         (std::pow(10.0, options.block_en0_db / 10.0) * cell_samples);
@@ -94,9 +107,10 @@ TransmitPreview preview_transmission(const Profile& profile, const Crypto& key,
         const auto source_row = std::min(total_rows - 1,
             static_cast<std::size_t>(std::floor(row_index * row_stride)));
         const auto first_sample = source_row * cell_samples;
-        const auto available = std::min<std::size_t>(cell_samples, composite.size() - first_sample);
+        const auto stored_sample = long_hold ? (source_row / profile.cells_per_tone) * cell_samples : first_sample;
+        const auto available = std::min<std::size_t>(cell_samples, composite.size() - stored_sample);
         spectrum.fill({});
-        std::copy_n(composite.begin() + static_cast<std::ptrdiff_t>(first_sample),
+        std::copy_n(composite.begin() + static_cast<std::ptrdiff_t>(stored_sample),
                     available, spectrum.begin());
         fft(spectrum, false, plan, stop);
         auto& output = result.rows[row_index];

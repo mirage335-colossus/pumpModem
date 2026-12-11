@@ -30,6 +30,7 @@ inline constexpr int hop_samples = 1280;
 inline constexpr int hop_quiet_samples = 64;
 inline constexpr int hop_ramp_samples = 64;
 inline constexpr int hop_flat_offset = hop_quiet_samples + hop_ramp_samples;
+inline constexpr std::array<unsigned, 8> long_tone_holds{400, 800, 1600, 3200, 6400, 12800, 16000, 25600};
 
 enum class PositionPool : std::uint8_t { hf_wide_352, hf_guarded_128 };
 enum class AddressMode : std::uint8_t { ordinal, utc };
@@ -47,7 +48,7 @@ std::string_view waveform_label(Waveform);
 Waveform parse_waveform(std::string_view);
 
 // The standard waveform uses two-second UTC openings and word-duration
-// buckets for continuation. Compatible compact geometries use exact points
+// buckets for continuation. Compact and long geometries use exact points
 // on a lattice commensurate with their opening and word durations.
 using UtcTime = std::chrono::sys_time<std::chrono::nanoseconds>;
 inline constexpr auto utc_data_start_period = std::chrono::seconds(2);
@@ -157,7 +158,11 @@ struct Profile {
     constexpr std::chrono::nanoseconds utc_slot() const {
         return std::chrono::nanoseconds(std::int64_t(block_samples()) * (1'000'000'000 / iq_rate()));
     }
-    constexpr bool utc_uniform_calendar() const { return waveform != Waveform::standard; }
+    constexpr bool long_tone_energy() const { return cells_per_tone >= long_tone_holds.front(); }
+    constexpr unsigned acquisition_step_samples() const {
+        return long_tone_energy() ? 16 * cell_samples : cell_samples / 8;
+    }
+    constexpr bool utc_uniform_calendar() const { return waveform != Waveform::standard || long_tone_energy(); }
     constexpr bool utc_exact_calendar() const { return utc_opening_period() != utc_data_start_period; }
     constexpr std::chrono::nanoseconds utc_opening_period() const { return utc_calendar().period; }
     constexpr std::chrono::nanoseconds utc_key_slot() const { return utc_calendar().slot; }
@@ -232,5 +237,13 @@ Schedule make_utc_opening_schedule(const Profile&, const Crypto&, std::uint64_t 
 void modulate_into(const Profile&, const Schedule&, std::uint16_t payload, std::span<Sample>, float amplitude = 1);
 std::vector<Sample> modulate(const Profile&, const Schedule&, std::uint16_t payload, float amplitude = 1);
 std::vector<float> modulate_audio(const Profile&, const Schedule&, std::uint16_t payload, float amplitude = 1);
+
+namespace detail {
+// Integer-grid oscillator shared by long IQ rendering and simulation.
+const std::array<std::complex<double>, cell_samples>& iq_grid_phases();
+// Repeatable cell for a validated schedule, payload and tone slot.
+void long_tone_cell(const Schedule&, std::uint16_t payload, std::size_t slot,
+                    std::span<Sample, cell_samples>, float amplitude = 1.f);
+}
 
 } // namespace datapump::matrix

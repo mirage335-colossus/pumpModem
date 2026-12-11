@@ -1,8 +1,10 @@
 #include "datapump/audio.hpp"
 #include "datapump/audio_output.hpp"
 #include "datapump/crypto.hpp"
+#include "datapump/matrix/preview.hpp"
 #include "datapump/matrix/session.hpp"
 #include "datapump/matrix/radio.hpp"
+#include "datapump/resampler.hpp"
 
 #include <algorithm>
 #include <array>
@@ -543,6 +545,63 @@ void require_compact_utc_skipped_key() {
             [](float a, float b) { return std::abs(a - b) < 1e-6f; }))
         throw std::runtime_error("Matrix later compact opening drifted off its UTC grid or used the wrong physical key");
 }
+
+void require_extended_calibrated_transmit() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    const Profile profile{.copies = 1, .cells_per_tone = 16000};
+    const auto key = Crypto::amateur();
+    constexpr std::uint64_t ordinal = 17;
+    constexpr std::uint16_t payload = 713;
+    const RadioPower power;
+    RadioDriveReport report;
+    std::uint64_t total_frames = 0;
+    bool interrupted = false;
+    try {
+        transmit(profile, key, ordinal, payload, "interrupted-opening-fixture", power, report, {}, {}, {},
+            [&](std::uint64_t, std::uint64_t total) { total_frames = total; });
+    } catch (const Error& error) {
+        interrupted = std::string_view(error.what()) == "fixture interrupted UTC playback during the opening word";
+    }
+    if (!interrupted || !report.supported || interrupted_opening_pcm.size() != 4096 ||
+        total_frames != std::uint64_t(profile.block_samples()) * rate / profile.iq_rate() ||
+        std::abs(report.composite_mean_watts / power.fsk_watts - 1.) > .01 ||
+        report.reconstructed_pep_watts < .99 * report.sampled_peak_watts ||
+        report.reconstructed_pep_watts > report.calibrated_pep_watts)
+        throw std::runtime_error("Extended Matrix calibrated TX did not prepare bounded PEP and full playback time.");
+
+    const auto schedule = make_schedule(profile, key, ordinal);
+    std::array<Sample, cell_samples> iq;
+    datapump::matrix::detail::long_tone_cell(schedule, payload, 0, iq);
+    std::array<float, cell_samples> input_i{}, input_q{};
+    const auto scale = static_cast<float>(std::sqrt(2.) * std::sqrt(power.fsk_watts));
+    for (std::size_t i = 0; i < iq.size(); ++i) {
+        input_i[i] = iq[i].real() * scale;
+        input_q[i] = iq[i].imag() * scale;
+    }
+    std::vector<float> real(interrupted_opening_pcm.size()), imag(real.size());
+    audio::Resampler ref_i(profile.iq_rate(), rate), ref_q(profile.iq_rate(), rate);
+    if (ref_i.process(input_i, real, false).produced != real.size() ||
+        ref_q.process(input_q, imag, false).produced != imag.size())
+        throw std::runtime_error("Extended Matrix TX fixture did not generate its reference PCM.");
+    const auto step = 2 * std::numbers::pi * grid_center_hz / rate;
+    const auto drive = std::sqrt(.5) / std::sqrt(power.calibrated_pep_watts);
+    for (std::size_t i = 0; i < real.size(); ++i) {
+        const auto expected = (real[i] * std::cos(step * i) - imag[i] * std::sin(step * i)) * drive;
+        if (std::abs(interrupted_opening_pcm[i] - expected) > 1.e-7)
+            throw std::runtime_error("Extended Matrix calibrated TX changed the keyed opening waveform.");
+    }
+    interrupted_opening_pcm.clear();
+
+    const auto preview = preview_transmission(profile, key, ordinal, payload, {.block_en0_db = 90});
+    if (preview.rows.size() != 512 || preview.rows.front().first_sample != 0 ||
+        preview.rows.back().first_sample < profile.block_samples() - profile.tone_samples())
+        throw std::runtime_error("Extended Matrix preview did not span the physical word in bounded rows.");
+    const auto peak = std::ranges::max_element(preview.rows.back().power_db) - preview.rows.back().power_db.begin();
+    const auto last_position = schedule.tones.back().position[payload ^ schedule.word_mask];
+    if (preview.first_hz + peak * preview.bin_spacing_hz != grid_center_hz + profile.position_hz(last_position))
+        throw std::runtime_error("Extended Matrix preview lost the scheduled frequency of the final tone.");
+}
 }
 
 int main() {
@@ -943,6 +1002,7 @@ int main() {
         require_fast_utc_audio();
         require_utc_same_bucket_restart();
         require_compact_utc_skipped_key();
+        require_extended_calibrated_transmit();
         std::cout << "Matrix audio round-trip and RX passband admission passed on fixture provider.\n";
         return 0;
     } catch (const std::exception& error) {

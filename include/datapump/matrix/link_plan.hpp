@@ -1,6 +1,6 @@
 #pragma once
 
-#include "datapump/matrix/receiver.hpp"
+#include "datapump/matrix/session.hpp"
 
 #include <optional>
 #include <string>
@@ -31,6 +31,7 @@ struct LinkPlan {
     double block_en0_db = 0;
     double required_en0_db = 0;
     double margin_db = 0;
+    double margin_shortfall_db = 0; // Positive when an eligible candidate falls short of the requested reserve.
     double tx_joules_per_bit = 0; // DATA energy divided by the ten on-air word bits.
     double doppler_hz = 0;
     double delay_ms = 0;
@@ -38,6 +39,8 @@ struct LinkPlan {
     double declared_clock_error_ppm = 0;
     double estimated_receiver_work = 0; // Relative to nominal one-copy 62.5 Hz UTC acquisition.
     double estimated_word_scores_per_second = 0;
+    SimulationOscillators declared_oscillators;
+    Channel simulation_channel = Channel::flat;
 };
 
 // Returns a theoretical energy estimate and a receiver search proposal ranked
@@ -50,5 +53,9 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile = {},
 
 // Evaluate the declared spread against the actual rate and spacing, including hold.
 bool spread_compatible(const Profile&, std::string_view spread_id);
+
+// Applies the same oscillator and spread assumptions used to quote the link.
+// Receiver SNR and manual diagnostic controls remain separate.
+void apply_declared_simulation(Simulation&, const LinkPlan&, bool wander = true);
 
 } // namespace datapump::matrix

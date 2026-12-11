@@ -3,6 +3,8 @@
 #include "datapump/matrix/link_plan.hpp"
 #include "datapump/matrix/preview.hpp"
 #include "datapump/matrix/session.hpp"
+#include "datapump/tuning.hpp"
+#include "datapump/types.hpp"
 #include "../src/matrix/cover.hpp"
 #include "../src/matrix/fractional.hpp"
 #include "../src/matrix/strategy_costs.hpp"
@@ -27,6 +29,74 @@ namespace {
 
 void require(bool condition, std::string_view message) {
     if (!condition) throw std::runtime_error(std::string(message));
+}
+
+void declared_channel_simulation() {
+    using namespace datapump::matrix;
+    using datapump::tuning::SpreadPreset;
+    LinkInputs inputs{.shift_hz = 30e6, .shift_oscillator = "ic-7100"};
+    const auto typical = plan_link(inputs);
+    Simulation simulation;
+    apply_declared_simulation(simulation, typical);
+    require(simulation.channel == Channel::diffuse && simulation.delay_ms == 1. && simulation.spread_hz == .5 &&
+            simulation.oscillators && simulation.oscillators->clock_bound_ppm == 100. &&
+            simulation.oscillators->rf_bound_ppm == 1. && simulation.oscillators->shift_hz == 30e6 &&
+            !simulation.oscillators->shared_reference && simulation.oscillators->wander &&
+            std::abs(simulation.oscillators->phase_rad_sqrt_s - std::hypot(.5, .05) * std::numbers::pi / 180.) < 1e-12,
+            "Matrix did not apply the declared IC-7100, crystal and HF Typical simulation model");
+
+    const auto verify_spread = [&](const SpreadPreset& preset) {
+        inputs.spread = preset.id;
+        apply_declared_simulation(simulation, plan_link(inputs));
+        const auto expected = preset.delay_ms == 0. && preset.doppler_hz == 0. ? Channel::flat :
+            preset.doppler_law == SpreadPreset::DopplerLaw::gaussian_rays ? Channel::diffuse : Channel::bounded_rays;
+        require(simulation.channel == expected && simulation.delay_ms == preset.delay_ms &&
+                simulation.spread_hz == preset.doppler_hz,
+                "Matrix did not preserve a declared spread's channel law and numeric parameters");
+    };
+    for (const auto& preset : datapump::tuning::spread_presets()) verify_spread(preset);
+    verify_spread(datapump::tuning::fast_hf_common_spread);
+    verify_spread(datapump::tuning::fast_acoustic_worst_spread);
+
+    const Profile profile{.copies = 1};
+    const auto key = datapump::Crypto::amateur();
+    const std::array<std::uint16_t, 1> payloads{173};
+    Search search{.ordinal_count = 1, .carrier_radius_hz = 1.f, .workers = 2, .compute = Compute::cpu,
+                  .keep_detector = false, .acquisition_window_samples = 0};
+    simulation.arrival_seconds = 0.;
+    simulation.block_en0_db = 100.;
+    const auto run_declared = [&] {
+        std::optional<SimulationOscillatorReport> report;
+        unsigned words_seen = 0, quiet_closures = 0;
+        const auto processing = simulate(profile, key, search, payloads, simulation, [&](SessionUpdate update) {
+            if (update.oscillators) report = update.oscillators;
+            for (const auto& receipt : update.receipts) {
+                if (receipt.decision == Decision::data && receipt.payload == payloads.front()) ++words_seen;
+                if (receipt.decision == Decision::complete) ++quiet_closures;
+            }
+        });
+        require(report && report->observed_samples == processing.received && words_seen == 1 && quiet_closures == 1,
+                "Matrix declared simulation lost DATA, physical quiet or final oscillator coverage");
+        return *report;
+    };
+    inputs.spread = "none";
+    inputs.baseband_oscillator = "gpsdo-ocxo";
+    inputs.shift_oscillator = "baseband-clock";
+    apply_declared_simulation(simulation, plan_link(inputs), false);
+    const auto shared = run_declared();
+    require(simulation.channel == Channel::flat && shared.shared_reference && !shared.wander &&
+            std::abs(shared.minimum_rf_hz - 30. * shared.minimum_clock_ppm) < 1e-9 &&
+            std::abs(shared.maximum_rf_hz - 30. * shared.maximum_clock_ppm) < 1e-9 &&
+            std::abs(shared.phase_rad_sqrt_s - .005 * std::numbers::pi / 180.) < 1e-12,
+            "Matrix applied an independent RF error or double phase diffusion to a shared reference");
+
+    inputs.baseband_oscillator = "off";
+    inputs.shift_oscillator = "off";
+    apply_declared_simulation(simulation, plan_link(inputs));
+    const auto off = run_declared();
+    require(off.phase_rad_sqrt_s == 0. && off.minimum_clock_ppm == 0. && off.maximum_clock_ppm == 0. &&
+            off.minimum_carrier_hz == 0. && off.maximum_carrier_hz == 0.,
+            "Matrix Off oscillator controls injected a clock or RF impairment");
 }
 
 void automatic_link_plan() {
@@ -95,8 +165,59 @@ void automatic_link_plan() {
     unqualified.reserve_db = 100.;
     const auto below_reserve = plan_link(unqualified, {}, Waveform::standard);
     require(!below_reserve.fits && below_reserve.profile.copies == 64 &&
-            below_reserve.margin_db < unqualified.reserve_db && !below_reserve.limit.empty(),
+            below_reserve.margin_shortfall_db == unqualified.reserve_db - below_reserve.margin_db &&
+            below_reserve.limit.find("dB short") != std::string::npos,
             "Matrix link planning claimed an unsupported reserve or omitted its strongest supported profile");
+
+    LinkInputs weak;
+    weak.shift_oscillator = "ic-7100";
+    weak.shift_hz = 30.e6;
+    weak.path_loss_db = 160.;
+    const auto accepted = plan_link(weak);
+    weak.path_loss_db = 170.;
+    const auto held = plan_link(weak);
+    const auto one_cell = plan_link(weak, {}, Waveform::standard);
+    require(accepted.fits && accepted.margin_shortfall_db == 0. && held.fits && held.cn0_db_hz == 4. &&
+            held.profile.copies == 2 && held.profile.cells_per_tone == 64 &&
+            held.profile.position_count() == grid_positions && !held.search.helper_assistance &&
+            held.search.clock_tolerance_ppm == 100 && held.search.clock_trial_ppm == 0 &&
+            held.search.carrier_radius_hz > 30 && held.margin_db >= weak.reserve_db &&
+            !one_cell.fits && held.estimated_receiver_work < one_cell.estimated_receiver_work,
+            "Matrix did not automatically plan a bounded wide-pool held waveform at 170 dB loss");
+    auto different_peer = held.profile;
+    different_peer.waveform = Waveform::mid_15;
+    different_peer.copies = 16;
+    different_peer.cells_per_tone = 2;
+    const auto peer = plan_link(weak, different_peer);
+    require(peer.fits && peer.profile.waveform == held.profile.waveform && peer.profile.copies == held.profile.copies &&
+            peer.profile.cells_per_tone == held.profile.cells_per_tone,
+            "Matrix weak-link peers selected different automatic wire geometries");
+    weak.path_loss_db = 171.;
+    const auto extended = plan_link(weak);
+    require(extended.fits && extended.profile.copies == 4 && extended.profile.cells_per_tone == 64 &&
+            extended.search.clock_tolerance_ppm == held.search.clock_tolerance_ppm,
+            "Matrix did not extend the weak link using more bounded held-tone evidence");
+    extended.profile.validate();
+    for (const auto unsupported : {Profile{.copies = 5, .cells_per_tone = 64},
+                                   Profile{.copies = 4, .cells_per_tone = 64, .waveform = Waveform::mid_15}}) {
+        bool rejected_hold = false;
+        try { unsupported.validate(); }
+        catch (const std::invalid_argument&) { rejected_hold = true; }
+        require(rejected_hold, "Matrix extended the 64-cell hold outside its bounded standard waveform geometry");
+    }
+    weak.path_loss_db = 180.;
+    const auto long_hold = plan_link(weak);
+    require(long_hold.fits && long_hold.cn0_db_hz == -6. &&
+            long_hold.profile.long_tone_energy() && long_hold.profile.cells_per_tone == 16000 &&
+            long_hold.profile.copies == 1 && long_hold.word_seconds == 81920. &&
+            long_hold.profile.position_count() == grid_positions && !long_hold.search.helper_assistance &&
+            long_hold.search.clock_tolerance_ppm == 100 && long_hold.search.clock_trial_ppm == 0 &&
+            long_hold.search.carrier_radius_hz > 30 && long_hold.margin_db >= weak.reserve_db,
+            "Matrix did not plan the 180 dB wide-pool link using bounded long-tone search");
+    weak.path_loss_db = 185.;
+    const auto rejected = plan_link(weak);
+    require(!rejected.fits && rejected.margin_shortfall_db > 0. && rejected.limit.find("dB short") != std::string::npos,
+            "Matrix reported enough reserve outside its bounded weak-link envelope");
 
     auto drifting = link;
     drifting.path_loss_db = 167.;
@@ -1636,6 +1757,207 @@ void run() {
             "Matrix guarded cover simulation lost DATA or physical quiet completion");
 }
 
+void held_clock_tolerance() {
+    using namespace datapump::matrix;
+    using namespace std::chrono;
+    const auto key = datapump::Crypto::amateur();
+    const Profile profile{.copies = 1, .cells_per_tone = 9, .address_mode = AddressMode::utc};
+    Search search{.ordinal_count = 1, .quiet_slots = 1, .carrier_radius_hz = 3.125f,
+        .workers = 2, .compute = Compute::cpu, .keep_detector = false,
+        .acquisition_window_samples = 256, .clock_tolerance_ppm = 1000};
+    require(search.tracking_radius_steps(profile) == 4,
+            "Matrix unnecessarily expanded the one-quiet held clock window");
+    search.quiet_slots = 2;
+    require(search.tracking_radius_steps(profile) == 6,
+            "Matrix did not allow two words of held clock displacement");
+    const Profile planned{.copies = 4, .cells_per_tone = 32};
+    const Search planned_search{.quiet_slots = 2, .clock_tolerance_ppm = 100};
+    require(planned_search.tracking_radius_steps(planned) == 8,
+            "Matrix did not bound held clock tolerance for the long automatic candidate");
+
+    const auto rejects = [&](const Profile& invalid_profile, const Search& invalid_search) {
+        try {
+            Receiver receiver(invalid_profile, key, invalid_search);
+            return false;
+        } catch (const datapump::Error&) {
+            return true;
+        }
+    };
+    require(rejects(Profile{.copies = 1}, search) && rejects(planned, search),
+            "Matrix accepted held clock tolerance outside its tone or tracking bounds");
+    auto invalid_search = search;
+    invalid_search.clock_trial_ppm = 100;
+    require(rejects(profile, invalid_search), "Matrix combined held tolerance with affine clock trials");
+    invalid_search = search;
+    invalid_search.drift_trial_hz_per_second = .1;
+    require(rejects(profile, invalid_search), "Matrix combined static held tolerance with affine drift trials");
+    invalid_search = search;
+    invalid_search.configured_start = true;
+    require(rejects(profile, invalid_search), "Matrix accepted held tolerance with fixed timing");
+    invalid_search = search;
+    invalid_search.fine_phase_search = true;
+    require(rejects(profile, invalid_search), "Matrix accepted held tolerance with fine phase search");
+
+    constexpr std::array<std::uint16_t, 2> payloads{173, 991};
+    const UtcTime opening{seconds{1'800'000'000}};
+    for (double clock_ppm : {-1000., 1000.}) {
+        const Simulation channel{.channel = Channel::flat, .block_en0_db = 76,
+            .carrier_hz = 0, .drift_hz_per_second = 0, .clock_ppm = clock_ppm, .arrival_seconds = .037,
+            .delay_ms = 0, .spread_hz = 0, .scheduled_data_utc = opening, .capture_clock_offset = 875ms};
+        std::vector<Receipt> receipts;
+        const auto stats = simulate(profile, key, search, payloads, channel, [&](SessionUpdate update) {
+            for (auto& receipt : update.receipts) receipts.push_back(std::move(receipt));
+        });
+        require(receipts.size() == 4 && receipts[0].decision == Decision::data && receipts[0].payload == payloads[0] &&
+                receipts[0].acquired && receipts[1].decision == Decision::data && receipts[1].payload == payloads[1] &&
+                !receipts[1].acquired && receipts[2].decision == Decision::quiet &&
+                receipts[3].decision == Decision::complete,
+                "Matrix held clock search missed DATA, reacquired inside the message, or closed early");
+        for (std::size_t slot = 0; slot < receipts.size(); ++slot)
+            require(receipts[slot].ordinal == utc_transmit_word_address(profile, opening, slot) &&
+                    receipts[slot].clock_ppm == 0,
+                    "Matrix held clock search changed the UTC sequence or claimed to fit a clock trial");
+        const auto quiet_end = (channel.arrival_seconds * profile.iq_rate() + 4 * profile.block_samples()) /
+                               (1 + clock_ppm * 1e-6);
+        require(receipts.back().scored_through >= quiet_end && stats.input_gaps == 0,
+                "Matrix completed held-clock reception before observing the second quiet word");
+    }
+}
+
+void held_quiet_batch_parity() {
+    using namespace datapump::matrix;
+    const Profile profile{.copies = 1, .cells_per_tone = 16};
+    Search search{.ordinal_count = 1, .carrier_radius_hz = 0., .workers = 2, .compute = Compute::cpu,
+        .acquisition_window_samples = 4096};
+    const auto key = datapump::Crypto::amateur();
+    std::mt19937 random(572);
+    std::normal_distribution<float> noise;
+    std::vector<Sample> input(profile.block_samples() + profile.tone_samples() + 6144);
+    for (auto& sample : input) sample = {noise(random), noise(random)};
+    for (const auto clock_trial : {0.f, 30.f}) {
+        search.clock_trial_ppm = clock_trial;
+        search.coarse_group_batching = false;
+        Receiver serial(profile, key, search);
+        search.coarse_group_batching = true;
+        Receiver batched(profile, key, search);
+        require(serial.push(input).empty() && batched.push(input).empty(),
+            "Matrix admitted a DATA word on the held quiet batching fixture");
+        const auto reference = serial.processing();
+        const auto actual = batched.processing();
+        require(actual.coarse_groups_batched >= 4 && actual.coarse_groups_discarded == 0 &&
+                actual.acquisition_exhausted && reference.acquisition_exhausted &&
+                actual.scored_through == reference.scored_through && actual.coherent.units == reference.coherent.units,
+            "Matrix held batching changed the completed public acquisition search");
+        require(actual.energy_maximum && reference.energy_maximum && actual.coherent_maximum && reference.coherent_maximum &&
+                std::abs(*actual.energy_maximum - *reference.energy_maximum) < 1.e-4f &&
+                std::abs(*actual.coherent_maximum - *reference.coherent_maximum) < 1.e-4f && actual.acquisition_observation,
+            "Matrix held batching changed evidence or lost its quiet observation");
+    }
+}
+
+void rolling_long_tone_utc_reception() {
+    using namespace datapump::matrix;
+    using namespace std::chrono;
+    const auto key = datapump::Crypto::amateur();
+    const Profile profile{.copies = 1, .cells_per_tone = 400, .address_mode = AddressMode::utc};
+    const auto block = profile.block_samples();
+    const auto step = profile.acquisition_step_samples();
+    const auto period = profile.utc_opening_period();
+    const auto opening = utc_opening_time(utc_opening_address(UtcTime{seconds{1'800'000'000}}, period), period);
+    const auto first = utc_transmit_word_address(profile, opening, 0);
+    require(profile.utc_exact_calendar() && period == milliseconds{2048} &&
+            profile.utc_slot() == seconds{2048} && profile.address_step() == 1000 &&
+            utc_transmit_word_address(profile, opening, 1) == first + 1000 &&
+            utc_transmit_word_address(profile, opening, 2) == first + 2000,
+            "Matrix extended hold did not use an exact UTC opening and continuation calendar");
+
+    const Search search{.carrier_radius_hz = 0.f, .workers = 2, .compute = Compute::cpu,
+        .keep_detector = false, .acquisition_window_samples = 4 * step, .clock_tolerance_ppm = 100};
+    const auto tail = (search.tracking_radius_steps(profile) + 2) * step;
+    Receiver receiver(profile, key, search);
+    const Sample interference{.5f, 0.f};
+    constexpr std::array<std::uint16_t, 2> words{173, 991};
+    std::vector<Sample> input(block);
+    const auto transmit = [&](std::size_t index) {
+        modulate_into(profile, make_schedule(profile, key, first + index * profile.address_step()),
+                      words[index], input);
+        for (auto& sample : input) sample += interference;
+    };
+    transmit(0);
+    receiver.set_capture_utc(opening - hours{1});
+    require(receiver.push(std::span(input).first(2 * step + 37)).empty(),
+            "Matrix long hold made a receipt from an unscored prefix");
+    receiver.discontinuity();
+    receiver.set_capture_utc(opening + 1250ms);
+    std::vector<Receipt> receipts;
+    const auto push = [&](std::span<const Sample> samples) {
+        // Exercise ingest boundaries that do not coincide with checkpoints.
+        constexpr auto chunk = 12371u;
+        while (!samples.empty()) {
+            const auto part = samples.first(std::min(samples.size(), std::size_t(chunk)));
+            auto fresh = receiver.push(part);
+            std::ranges::move(fresh, std::back_inserter(receipts));
+            samples = samples.subspan(part.size());
+        }
+    };
+    push(input);
+    require(receipts.empty(), "Matrix long hold scored before the acquisition support was observed");
+    // A later clock correction must date new input without re-dating the
+    // hours-old onset that is still waiting for a complete aperture.
+    receiver.set_capture_utc(opening + profile.utc_slot() + 18s);
+    transmit(1);
+    push(input);
+    require(receipts.size() == 1 && receipts[0].decision == Decision::data &&
+            receipts[0].payload == words[0] && receipts[0].ordinal == first && receipts[0].acquired,
+            "Matrix rolling power missed the first DATA after a discontinuity");
+    // Feed a new episode just before the old local nominal quiet end.
+    // The full-length geometry can accumulate this scale of timing error
+    // across DATA and quiet even with a bounded sample clock.
+    const auto early = 6 * period;
+    const auto advance = std::size_t(early / nanoseconds(1'000'000'000 / profile.iq_rate()));
+    const auto reopening = opening + 3 * profile.utc_slot() - early;
+    const auto reopening_address = utc_transmit_word_address(profile, reopening, 0);
+    std::ranges::fill(input, interference);
+    push(std::span(input).first(block - advance));
+    require(receipts.size() == 2 && receipts[1].decision == Decision::data &&
+            receipts[1].payload == words[1] && receipts[1].ordinal == first + profile.address_step() &&
+            !receipts[1].acquired,
+            "Matrix rolling power missed the continuation or counted an incomplete quiet slot");
+    receiver.set_capture_utc(reopening + 5750ms);
+    constexpr std::uint16_t new_word = 361;
+    modulate_into(profile, make_schedule(profile, key, reopening_address), new_word, input);
+    for (auto& sample : input) sample += interference;
+    push(std::span(input).first(tail + advance));
+    require(receipts.size() == 3 && receipts[2].decision == Decision::complete &&
+            receipts[2].ordinal == first + 2 * profile.address_step() &&
+            receipts[2].scored_through >= 3 * block + 2 * step + 37,
+            "Matrix rolling power did not treat the persistent narrowband blocker as physical DATA absence");
+    push(std::span(input).subspan(tail + advance));
+    std::ranges::fill(input, interference);
+    push(std::span(input).first(tail));
+    require(receipts.size() == 4 && receipts[3].decision == Decision::data &&
+            receipts[3].ordinal == reopening_address && receipts[3].payload == new_word && receipts[3].acquired,
+            "Matrix rolling power skipped the new UTC opening before the previous nominal quiet end");
+    const auto report = receiver.processing();
+    require(report.input_gaps == 1 && report.projection_route == "CPU rolling power" &&
+            report.gpu_assignments() == 0,
+            "Matrix rolling power did not report its discontinuity and actual processing route");
+
+    auto fixed_profile = profile;
+    fixed_profile.address_mode = AddressMode::ordinal;
+    const Search fixed{.ordinal_count = 1, .carrier_radius_hz = 0.f, .workers = 2,
+        .compute = Compute::cpu, .keep_detector = false, .configured_start = true};
+    std::ranges::fill(input, Sample{});
+    Receiver configured(fixed_profile, key, fixed);
+    constexpr std::size_t uneven_push = 120000;
+    require(configured.push(std::span(input).first(uneven_push)).empty(),
+            "Matrix configured long hold scored an incomplete aperture");
+    const auto silence = configured.push(input);
+    require(configured.processing().scored_through == block && silence.size() == 1 &&
+            silence.front().decision == Decision::quiet,
+            "Matrix configured long hold lost its oldest power history during a large push");
+}
+
 void affine_projection_reuse() {
     using namespace datapump::matrix;
     Profile profile;
@@ -1938,6 +2260,8 @@ void coarse_shift_layout_retains_faster_route() {
 int main() {
     try {
         automatic_link_plan();
+        declared_channel_simulation();
+        rolling_long_tone_utc_reception();
         spread_selection_plan();
         cover_geometry();
         helper_is_independent();
@@ -1951,6 +2275,8 @@ int main() {
         utc_calendar_reacquires_from_capture();
         coarse_group_ordering();
         receive_partition_invariance();
+        held_clock_tolerance();
+        held_quiet_batch_parity();
         affine_projection_reuse();
         shared_held_cell_projection();
         automatic_projection_discovery();
