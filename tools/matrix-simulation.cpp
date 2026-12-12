@@ -434,6 +434,7 @@ Options parse(int argc, char** argv) {
 
 struct QuietWindow {
     std::uint64_t samples = 0, scored_samples = 0, input_gaps = 0;
+    std::uint64_t carrier_admission_certified = 0;
     double push_seconds = 0.;
     bool acquisition_exhausted = false;
     Work cpu, gpu, coherent, projection, projection_clock, long_wander_vulkan;
@@ -696,6 +697,8 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
                     window.samples = after.received - before.received;
                     window.scored_samples = after.scored_through - before.scored_through;
                     window.input_gaps = after.input_gaps - before.input_gaps;
+                    window.carrier_admission_certified =
+                        after.long_wander_admission_certified - before.long_wander_admission_certified;
                     window.acquisition_exhausted = after.acquisition_exhausted;
                     window.cpu = work_delta(before.cpu, after.cpu);
                     window.gpu = work_delta(before.gpu, after.gpu);
@@ -809,6 +812,8 @@ int main(int argc, char** argv) {
                       << " planned_carrier_radius_hz=" << planned->search.carrier_radius_hz
                       << " planned_carrier_wander_hz=" << planned->search.long_carrier_wander_hz
                       << " planned_tone_positions=" << profile.position_count()
+                      << " planned_daily_carrier=" << profile.daily_carrier_model()
+                      << " planned_adaptive_sections=" << planned->search.wide_offset_section_bins.size()
                       << " minimum_capture_audio_hz=" << planned->minimum_capture_audio_hz
                       << " maximum_capture_audio_hz=" << planned->maximum_capture_audio_hz
                       << " planned_diffuse_projection=" << planned->search.long_diffuse_projection
@@ -907,6 +912,8 @@ int main(int argc, char** argv) {
                 std::cout << " correct_wander_words=" << result.correct_wander_words
                           << " data_wander_hz=" << result.data_wander_hz
                           << " data_drift_hz_per_second=" << result.data_drift_hz_per_second
+                          << " long_wander_support_pruned=" << result.processing.long_wander_support_pruned
+                          << " long_wander_admission_certified=" << result.processing.long_wander_admission_certified
                           << " long_wander_peak_group_seconds=" << result.processing.long_wander_peak_group_seconds;
             if (const auto& work = result.processing.simulation_work) {
                 std::cout << " simulation_phase_seconds=" << work->phase_seconds
@@ -934,7 +941,8 @@ int main(int argc, char** argv) {
             if (result.search.long_carrier_wander_hz > 0)
                 print_work("long_wander_vulkan", result.processing.long_wander_vulkan);
             if (result.processing.long_wander_maximum)
-                std::cout << " long_wander_max=" << *result.processing.long_wander_maximum;
+                std::cout << " long_wander_max=" << *result.processing.long_wander_maximum
+                          << " long_wander_max_bounded=" << result.processing.long_wander_maximum_bounded;
             print_work("gpu", result.processing.gpu);
             print_work("coherent", result.processing.coherent);
             print_work("statistical", result.processing.statistical);
@@ -1016,7 +1024,8 @@ int main(int argc, char** argv) {
                         std::cout << " compute_seconds_per_scored_second="
                                   << window.push_seconds * rate / window.scored_samples;
                     std::cout << " input_gaps=" << window.input_gaps
-                              << " acquisition_exhausted=" << window.acquisition_exhausted;
+                              << " acquisition_exhausted=" << window.acquisition_exhausted
+                              << " carrier_admission_certified=" << window.carrier_admission_certified;
                     print_work("cpu", window.cpu);
                     print_work("gpu", window.gpu);
                     print_work("coherent", window.coherent);

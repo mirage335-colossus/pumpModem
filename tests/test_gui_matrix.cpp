@@ -2496,6 +2496,13 @@ void matrix_console_applies_only_supported_plans() {
           app.bitmap(matrix_bitmap(ui::Bitmap::matrix_waterfall),256).caption.find("tune 1850 Hz")!=std::string::npos,
           "Matrix simulation and waterfall did not use the same wide-offset geometry and channel");
     cancel_run();
+    app.edit(F::matrix_link_loss,"170");
+    settle();
+    check(app.field(F::matrix_link_status).text=="Daily model only"&&
+          app.field(F::matrix_link_plan).text.starts_with("Link settings conditional on daily carrier motion"),
+          "Matrix Console presented a daily-carrier estimate as an unconditional oscillator limit");
+    app.edit(F::matrix_link_loss,"154");
+    settle();
     app.edit(command,"--rf-oscillator ic-7100");
     app.activate(load);
     settle();

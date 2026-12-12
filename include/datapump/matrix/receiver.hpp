@@ -55,9 +55,13 @@ struct Search {
     unsigned workers = 0; // 0 resolves once to 2 × effective logical capacity.
     Compute compute = Compute::automatic;
     bool keep_detector = true;
-    // Also evaluate a triangular energy aperture as well as one-bin energy.
+    // Also evaluate a multi-bin energy aperture alongside one-bin energy.
     bool spread = true;
     unsigned spread_bins = 1; // Projection-grid bins on each side of the trial center.
+    bool wide_offset_flat_spread = false; // Equal weights on the wide-offset aperture.
+    // Optional per-section flat apertures for moving paths, in tone order.
+    // Each value counts the Fourier bins to either side of that row's center.
+    std::vector<std::uint8_t> wide_offset_section_bins{};
     float energy_cutoff = 6.7f;
     float coherent_cutoff = 20.f;
     bool helper_assistance = false; // Additional measured carrier hypothesis only.
@@ -207,6 +211,9 @@ struct Receipt {
     double clock_ppm = 0, drift_hz_per_second = 0;
     float score = 0;
     float cutoff = 0;
+    // Moving hypotheses were certified below admission without measuring
+    // every score. The displayed quiet/acquisition peak may be incomplete.
+    bool carrier_score_bounded = false;
     bool spread = false;
     unsigned coherent_window = 0; // 0 identifies an energy decision.
     bool statistical = false;
@@ -231,6 +238,7 @@ struct Receipt {
     // The phase is relative to the scored aperture's start.
     double carrier_wander_hz = 0;
     double carrier_wander_phase_radians = 0;
+    bool section_tracked_carrier = false;
     std::uint64_t address_step = 1; // Address difference from the preceding tracked opportunity.
     // This DATA independently established a UTC receive alignment.
     bool acquired = false;
@@ -324,8 +332,11 @@ struct Processing {
     std::shared_ptr<const Receipt> acquisition_observation;
     Work long_wander; // Full carrier-trajectory stage, including accelerator work.
     Work long_wander_vulkan; // Carrier-trajectory subset of GPU work.
+    std::uint64_t long_wander_support_pruned = 0; // CPU hypotheses proved below the exact incumbent.
+    std::uint64_t long_wander_admission_certified = 0; // CPU hypotheses proved below the admission cutoff.
     double long_wander_peak_group_seconds = 0.; // Trajectory stage only.
     std::optional<float> long_wander_maximum;
+    bool long_wander_maximum_bounded = false; // Maximum of measured candidates in a partly certified search.
 
     std::uint64_t cpu_assignments() const {
         return cpu.assignments + host_projection_assignments + host_coherent_assignments;

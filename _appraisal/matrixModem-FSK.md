@@ -271,6 +271,25 @@ working hold supports less path loss than requested, report the limiting
 capture, workspace or sensitivity model. [Wide-offset implementation and tests](../docs/matrix-modem.md#wide-offset-ssb-links) ·
 [HF simulator and filter assumptions](https://www.itu.int/rec/R-REC-F.1487/en)
 
+As a wider oscillator's motion becomes appreciably curved over a word,
+bound the residual of a shared curved search using the declared motion
+model. Budget the additional carrier trials and storage separately from
+the public launch and keystream cadence. A broader FFT aperture must
+account for both its extra noise and power admitted from neighboring legal
+tones. Treat a long simulated daily curve as qualification of that stress
+model. Field propagation includes other motion and changes in spread.
+[Curved search and validation](../docs/matrix-modem.md#curved-carrier-search-for-longer-words)
+
+For longer words under the declared daily oscillator model, search the
+free harmonic coefficients and independent carrier bias. Include the
+declared clock stretch and account for the residual at each section.
+Use the section's supported spectral aperture and preserve the separate
+single-bin statistic. A conservative score bound can certify that a
+complete candidate family falls below DATA admission. Preserve exact
+scoring for candidates that can pass, physical quiet completion, and
+the distinction between an evaluated score and a bounded maximum.
+[Daily-motion search and service](../docs/matrix-modem.md#daily-carrier-motion-and-adaptive-apertures)
+
 ## Keys and addressing
 
 Before coding, XOR the payload with AES-256-CTR and Serpent-256-CTR keystreams, preserving bit count. Use separate AES-256 purposes for symbol order, matrices, masks, placement, hops and phase. Keep DATA words contiguous. The 6.25 Hz profile keys its even-second opening by that exact time and each continuation by its full-word UTC bucket. The link planner admits launch periods up to 2.048 seconds. Compact profiles prefer an exact grid when its key interval is wide enough for efficient acquisition. Derive the interval from the greatest common divisor of the launch period and full word duration. Use the 2.000-second bucket calendar where no eligible exact grid preserves address density. Longer grids remain available in explicitly provisioned native compatibility profiles. The receiver dates each possible word onset from capture time and searches the full ±6-second allowance. The launch period controls the arrival schedule and the wait for a launch point. Each address context binds the epoch namespace, waveform geometry and operator-configured nominal shift rounded to the configured multiple of 10 Hz. Every hop and receiver correction uses that same nominal shift for the key address. Explicit ordinal-addressed experiments use a separate context. [Production UTC calendar](../docs/matrix-modem.md#utc-addressing-and-acquisition) · [Prior key interface and wire research](../_ref/algorithms-matrixModem/fsk-reconciliation.md#integration-and-profile-selection)

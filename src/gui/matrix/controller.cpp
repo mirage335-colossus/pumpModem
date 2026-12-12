@@ -833,7 +833,9 @@ struct Controller::Impl {
     void refresh_link_plan() {
         std::ostringstream display;
         display<<std::fixed<<std::setprecision(2);
-        if(applied_link)display<<(link_draft_changed?"Previous link settings active\n":"Link settings accepted\n");
+        if(applied_link)display<<(link_draft_changed?"Previous link settings active\n":
+            applied_link->profile.daily_carrier_model()?"Link settings conditional on daily carrier motion\n":
+            "Link settings accepted\n");
         else display<<"Manual waveform settings\n";
         draft_link.reset();
         link_error.clear();
@@ -898,7 +900,9 @@ struct Controller::Impl {
                     display<<"Long-tone rolling power search · "<<static_cast<double>(plan.profile.acquisition_step_samples())/
                         plan.profile.iq_rate()<<" s acquisition step\n";
                     if(plan.search.long_carrier_wander_hz>0)
-                        display<<"Automatic carrier trajectories ±"<<plan.search.long_carrier_wander_hz<<" Hz\n";
+                        display<<(plan.profile.daily_carrier_model() ?
+                            "Daily carrier motion model ±" : "Automatic carrier trajectories ±")
+                            <<plan.search.long_carrier_wander_hz<<" Hz\n";
                 }
                 if(plan.oscillator_motion_loss_db>0.)
                     display<<"Oscillator motion adds "<<plan.oscillator_motion_loss_db<<" dB to the receiver target\n";
@@ -955,7 +959,10 @@ struct Controller::Impl {
         accepted_link_settings=link_settings();
         link_draft_changed=false;
         link_apply_at.reset();
-        if(report_pending_link_result)finish_link_feedback("Accepted");
+        if(report_pending_link_result)
+            finish_link_feedback(plan.profile.daily_carrier_model()?"Daily model only":"Accepted");
+        else if(plan.profile.daily_carrier_model())
+            fields[index(Field::matrix_link_status)].text="Daily model only";
         if(!link_command_edited)
             fields[index(Field::matrix_link_command)].text=launch_command::format_matrix_link(accepted_link_settings);
         update_helper_fields();
@@ -1284,6 +1291,10 @@ struct Controller::Impl {
         if(processing.long_wander.assignments)
             text<<"\nCarrier trajectories: "<<processing.long_wander.units<<" hypotheses · "
                 <<processing.long_wander_vulkan.units<<" on Vulkan · "<<processing.long_wander.total_seconds<<" s";
+        if(processing.long_wander_admission_certified)
+            text<<" · "<<processing.long_wander_admission_certified<<" below admission by bound";
+        if(processing.long_wander_support_pruned)
+            text<<" · "<<processing.long_wander_support_pruned<<" below an exact score";
         if(processing.statistical.assignments)
             text<<" · diffuse covariance "<<processing.statistical.assignments<<" assignments / "
                 <<processing.statistical.total_seconds<<" s";

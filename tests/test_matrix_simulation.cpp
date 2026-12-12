@@ -17,6 +17,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <limits>
@@ -2408,6 +2409,91 @@ void wide_offset_link_planning() {
     require(easier.fits && easier.profile.cells_per_tone < deeper.profile.cells_per_tone &&
             easier.estimated_receiver_work < deeper.estimated_receiver_work,
             "Matrix used the deeper wide-offset search when the earlier tier already fit");
+
+    link.path_loss_db = 168.3;
+    const auto curved = plan_link(link, geometry);
+    const auto& curved_profile = curved.profile;
+    const auto manual_curved = plan_search_for_profile(link, curved_profile);
+    require(curved.fits && curved_profile.cells_per_tone == 6400 && curved.search.wide_offset_flat_spread &&
+            manual_curved.wide_offset_flat_spread && manual_curved.spread_bins == curved.search.spread_bins &&
+            manual_curved.wide_offset_guard_hz == curved.search.wide_offset_guard_hz &&
+            curved.search.carrier_radius_hz >= 1200.f && curved.search.clock_tolerance_ppm == 100.f &&
+            curved_profile.utc_opening_period() == std::chrono::milliseconds(2048) &&
+            curved_profile.utc_key_slot() == curved_profile.utc_opening_period() &&
+            curved_profile.acquisition_step_samples() > deeper.profile.acquisition_step_samples(),
+            "Matrix did not extend blind wide-offset reception without changing the public UTC cadence");
+    auto narrow_guard = curved.search;
+    narrow_guard.wide_offset_guard_hz = 50.f;
+    bool rejected_guard = false;
+    try {
+        Receiver receiver(curved_profile, datapump::Crypto::amateur(), narrow_guard);
+    } catch (const datapump::Error& error) {
+        rejected_guard = std::string_view(error.what()).find("capture guard") != std::string_view::npos;
+    }
+    require(rejected_guard, "Matrix accepted a flat search outside the declared capture guard");
+
+    link.path_loss_db = 168.7;
+    const auto deepest = plan_link(link, geometry);
+    require(deepest.fits && deepest.profile.cells_per_tone == 7936 &&
+            deepest.profile.utc_key_slot() == curved_profile.utc_key_slot() &&
+            deepest.estimated_receiver_work > curved.estimated_receiver_work,
+            "Matrix lost the highest bounded wide-offset tier or changed its UTC grid");
+
+    link.path_loss_db = 169.4;
+    const auto adaptive = plan_link(link, geometry);
+    const auto& apertures = adaptive.search.wide_offset_section_bins;
+    require(adaptive.fits && adaptive.profile.cells_per_tone <= wide_offset_quadratic_max_hold &&
+            !apertures.empty() && std::ranges::adjacent_find(apertures, std::not_equal_to<>{}) != apertures.end() &&
+            plan_search_for_profile(link, adaptive.profile).wide_offset_section_bins == apertures,
+            "Matrix did not provision the same section-dependent aperture for the extended quadratic plan");
+
+    link.path_loss_db = 170.;
+    const auto daily = plan_link(link, geometry);
+    const auto motion = detail::wide_offset_trajectory(daily.profile, daily.search);
+    require(daily.fits && daily.profile.cells_per_tone > wide_offset_quadratic_max_hold &&
+            motion && motion->harmonic && daily.profile.utc_key_slot() == curved_profile.utc_key_slot() &&
+            daily.search.wide_offset_section_bins.size() == daily.profile.tone_count() * motion->sections_per_tone &&
+            daily.declared_oscillators.rf_bound_ppm == 40. && daily.search.clock_tolerance_ppm == 100.f &&
+            daily.minimum_capture_audio_hz >= wide_offset_audio_low_hz &&
+            daily.maximum_capture_audio_hz <= wide_offset_audio_high_hz && daily.simulation_channel == Channel::diffuse,
+            "Matrix did not provision a blind daily-motion link with the declared clock and diffuse channel");
+    const auto work = detail::wide_offset_harmonic_work(daily.profile, daily.search, *motion);
+    const auto bank = detail::wide_offset_carrier_trajectories(daily.profile, daily.search);
+    std::size_t counted_centers = 0;
+    for (const auto& path : bank.paths) counted_centers += path.last_shift - path.first_shift + 1;
+    require(work.paths == bank.paths.size() && work.rows == bank.rows() && work.centers == counted_centers,
+            "Matrix planning and the receiver disagree on harmonic carrier work");
+    auto bad_sections = daily.search;
+    bad_sections.wide_offset_section_bins.pop_back();
+    bool rejected_sections = false;
+    try {
+        Receiver receiver(daily.profile, datapump::Crypto::amateur(), bad_sections);
+    } catch (const datapump::Error& error) {
+        rejected_sections = std::string_view(error.what()).find("aperture count") != std::string_view::npos;
+    }
+    require(rejected_sections, "Matrix accepted mismatched adaptive apertures and carrier sections");
+
+    if constexpr (sizeof(std::size_t) > sizeof(std::uint32_t)) {
+        link.path_loss_db = 175.1;
+        const auto native = plan_link(link, geometry);
+        require(native.fits && native.profile.cells_per_tone == 204800 && native.profile.daily_carrier_model() &&
+                native.profile.audio_samples(native.profile.block_samples()) > std::numeric_limits<std::uint32_t>::max(),
+                "Matrix lost the native multiday plan or narrowed its PCM frame count");
+        link.path_loss_db = 176.2;
+        const auto longest = plan_link(link, geometry);
+        require(longest.fits && longest.profile.cells_per_tone == 409600 && longest.profile.daily_carrier_model() &&
+                longest.profile.block_samples() > std::numeric_limits<std::uint32_t>::max() &&
+                longest.profile.utc_key_slot() == curved_profile.utc_key_slot(),
+                "Matrix lost the longest native wide-offset plan or narrowed its IQ coordinates");
+    }
+
+    link.spread = "aurora-worst";
+    link.path_loss_db = 166.4;
+    const auto curved_aurora = plan_link(link, geometry);
+    require(curved_aurora.fits && curved_aurora.profile.copies == 2 &&
+            curved_aurora.profile.cells_per_tone == 2304 && curved_aurora.search.wide_offset_flat_spread &&
+            curved_aurora.simulation_channel == Channel::diffuse && curved_aurora.doppler_hz == 55.,
+            "Matrix did not extend the independently keyed Aurora visits under the full diffuse model");
 
     Profile unsupported{.copies = 1, .cells_per_tone = 1, .nominal_shift_hz = wide_offset_nominal_shift_hz,
         .position_pool = PositionPool::hf_wide_offset, .waveform = Waveform::mid_15};

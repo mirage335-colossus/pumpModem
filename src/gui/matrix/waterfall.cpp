@@ -151,7 +151,7 @@ int capture_tone_position(int position, const matrix::Receipt& receipt, const ma
     // The detector's corrected bin is not a physical FFT bin. Stationary
     // and affine fits can be mapped at the observed time. A long trajectory
     // uses piecewise search offsets that these display receipts do not carry.
-    if (position < 0 || receipt.carrier_wander_hz != 0 ||
+    if (position < 0 || receipt.section_tracked_carrier || receipt.carrier_wander_hz != 0 ||
         (profile.long_tone_energy() && receipt.drift_hz_per_second != 0)) return -1;
     const auto start = branch ? branch->first_sample : receipt.score_first_sample;
     const auto elapsed = static_cast<double>((static_cast<long double>(sample) - start) / profile.iq_rate());
@@ -753,7 +753,9 @@ std::string Waterfall::inspector_text() const {
            << " Hz corrected · " << number(row->power_db[position], 1) << " dB · "
            << (phase_ == WaterfallPhase::corrected ? "corrected" : "raw")
            << " phase " << number(phase * 180. / 3.14159265358979323846, 1)
-           << (std::isfinite(phase) ? "°" : "") << " · block score " << number(branch_score, 2)
+           << (std::isfinite(phase) ? "°" : "")
+           << (!branch && receipt.carrier_score_bounded ? " · evaluated score " : " · block score ")
+           << number(branch_score, 2)
            << " / " << number(branch_cutoff, 2)
            << (branch_score > branch_cutoff ? " · above cutoff" : " · at or below cutoff");
     if (window) output << " · coherent window " << window;
@@ -776,7 +778,8 @@ std::string Waterfall::decision_text() const {
     output << decision_name(receipt.decision);
     if (receipt.payload) output << " · word " << *receipt.payload;
     output << (receipt.address_mode == matrix::AddressMode::utc ? "\nUTC address " : "\nOrdinal ")
-           << receipt.ordinal << " · block score " << number(receipt.score, 2)
+           << receipt.ordinal << (receipt.carrier_score_bounded ? " · evaluated score " : " · block score ")
+           << number(receipt.score, 2)
            << " / " << number(receipt.cutoff, 2) << latest_score_caption(*reference);
 
     if (track_ == WaterfallTrack::automatic) {
@@ -786,7 +789,8 @@ std::string Waterfall::decision_text() const {
             if (const auto* row = selected(); row && row->position >= 0)
                 output << " · tone row " << reference->index + 1 << " of " << receipt.detector.size();
         } else {
-            output << "\nNo admitted DATA candidate";
+            output << (receipt.carrier_score_bounded ? "\nRemaining carrier candidates bounded below DATA admission" :
+                "\nNo admitted DATA candidate");
         }
         return output.str();
     }

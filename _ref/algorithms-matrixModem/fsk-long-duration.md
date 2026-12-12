@@ -595,6 +595,125 @@ cutoff accounts for the smaller tone pool and the blind UTC family. The
 finite-bin receiver and its own loss estimates remain below the ideal limit.
 [Native projection](../../src/matrix/long_diffuse.hpp)
 
+### Quadratic wide-offset hold limits
+
+A planning calculation compared candidate holds for HF Typical at 1 mW,
+−174 dBm/Hz noise and 3 dB reserve, with the 30 MHz CB SSB / ATS Mini V4
+declaration and a free-running baseband crystal. It used the production
+carrier menus, finite-look covariance and cutoff. The experimental
+comparison allowed unlisted hold lengths and reported work above the
+production limit. It widened the range of the planner's response table
+to include the largest candidate residuals. Every row uses the same
+16-checkpoint merge and four-bin coefficient grid.
+
+| Cells per visit | Modeled path loss | Relative receiver work |
+| ---: | ---: | ---: |
+| 6,400 | 168.400 dB | 5.548 |
+| 7,680 | 168.691 dB | 7.623 |
+| 7,936 | 168.731 dB | 8.987 |
+| 8,192 | 168.776 dB | 9.365 |
+| 8,448 | 168.854 dB | 9.676 |
+| 8,960 | 168.749 dB | 11.459 |
+| 12,800 | 168.183 dB | 28.044 |
+
+The weak benefit past about 8,000 cells follows from the larger curvature
+remainder and the broader spectral stencil. At 12,800 cells the model
+loses sensitivity despite collecting almost twice as much DATA as the
+6,400-cell tier. These estimates concern the finite quadratic search and
+its motion envelope. A longer coherent segment requires evidence that the
+unknown carrier is sufficiently stable over that segment. A more flexible
+path tracker would need to charge the extra ways it can follow noise.
+Frequency-wandering experiments in another sensing domain similarly find
+that increasing coherent aperture can harm sensitivity when the motion
+model fails. [Curved search implementation and native results](../../docs/matrix-modem.md#curved-carrier-search-for-longer-words) ·
+[Carlin and Melatos, 2025](https://doi.org/10.1103/PhysRevD.111.083016)
+
+The [comparison driver](fsk-wide-offset-hold-comparison.cpp) calls the
+native planner from a scratch build. After building `matrix_simulation`,
+run this from the repository root in the x86-64 Linux Vulkan build. For
+another build, use the link libraries from that build's `matrix_simulation`
+target.
+
+```sh
+(
+    set -e
+    probe_dir=$(mktemp -d)
+    trap 'rm -r -- "$probe_dir"' EXIT
+    mkdir -p "$probe_dir/datapump/matrix"
+    if [ "${matrix_comparison_mode:-quadratic}" = days10 ]; then
+        cp src/matrix/link_plan.cpp "$probe_dir/link_plan_comparison.cpp"
+        set -- --days10
+    elif [ "${matrix_comparison_mode:-quadratic}" = daily ]; then
+        cp src/matrix/link_plan.cpp "$probe_dir/link_plan_comparison.cpp"
+        set -- --daily
+    else
+        sed -e 's/wide_offset_quadratic_max_hold = 8448;/wide_offset_quadratic_max_hold = 12800;/' \
+            -e 's/7936u, wide_offset_quadratic_max_hold,/7936u, 8192u, 8448u, 8960u, wide_offset_quadratic_max_hold,/' \
+            include/datapump/matrix/modem.hpp > "$probe_dir/datapump/matrix/modem.hpp"
+        sed -e 's/max_deep_wide_offset_work = 9\./max_deep_wide_offset_work = 1000./' \
+            -e 's/residual_steps = 8 \*/residual_steps = 16 */' src/matrix/link_plan.cpp > "$probe_dir/link_plan_comparison.cpp"
+        set --
+    fi
+    vk_lib="$PWD/third_party/build-support/cache/vulkan-native/usr-prefix/usr/lib/x86_64-linux-gnu"
+    c++ -std=c++20 -O2 -I"$probe_dir" -Iinclude -Isrc \
+        _ref/algorithms-matrixModem/fsk-wide-offset-hold-comparison.cpp \
+        build/dev/libdatapump_matrix.a build/dev/libdatapump_fft.a build/dev/libdatapump_helper.a \
+        build/dev/libdatapump.a build/dev/libdatapump_background_noise.a build/dev/third_party/xz/liblzma.a \
+        build/dev/libdatapump_triad_vulkan.a -L"$vk_lib" -lcrypto -ldl -lSPIRV -lglslang \
+        -lSPIRV-Tools-link -lSPIRV-Tools-opt -lSPIRV-Tools -lrt -lglslang-default-resource-limits \
+        -pthread -o "$probe_dir/compare"
+    "$probe_dir/compare" "$@"
+)
+```
+
+### Daily motion search and spectral loss
+
+Set `matrix_comparison_mode=daily` before running the comparison above to
+use the production harmonic search and section-dependent stencils. For
+HF Typical under the same oscillator and link declarations, the native
+planner quotes 172.982 dB at 44.56 hours, 173.965 dB at 58.25 hours, and
+175.173 dB at 116.51 hours. These are modeled loss ceilings at the 3 dB
+reserve. The longer plans use a daily oscillator law with free bias,
+amplitude and phase and the modeled sample-clock stretch. The remaining
+carrier uncertainty still requires much more noise bandwidth than the
+declared 0.5 Hz diffuse channel alone would need.
+
+The comparison also samples free-phase 24-hour and 30-hour curves at
+the section midpoints over the 116.51-hour word. It searches every
+relative path and legal carrier center. The 24-hour curve fits inside
+the allowed residual. The 30-hour curve needs about 74 times that
+residual at some midpoint even though its amplitude and derivative
+bounds fit within the earlier oscillator envelope. This is a geometry
+coverage result, with no delivery claim for a radio at either period.
+The application labels the sensitivity estimate as conditional on the
+daily model.
+
+The `days10` comparison quotes 176.286 dB at a 9.71-day
+DATA hold. Its estimated work is 19.244×, compared with 19.189× at
+4.86 days. It uses approximately 200 MiB of rolling prefix storage
+and 897 million modeled row-plane additions per scored second.
+The extra 1.11 dB doubles both DATA and quiet airtime. The 409,600-cell
+hold reaches the current native long-word limit.
+
+For the 116.51-hour plan the adaptive detector's modeled deflection is
+about 0.25 times the centered independent 64 ms power reference. Under the
+stationary Gaussian law, an ideal quadratic detector supplied with the
+carrier path has a deflection factor
+`sqrt(1 / (D sqrt(pi) T_look))` on the same scale. For `D = 0.5 Hz` and
+`T_look = 0.064 s` this is 4.20, about 12.2 dB better than the broad
+adaptive detector. Holding the current admission target fixed, that
+ideal projection would reach about 187.4 dB at 116.51 hours. This
+comparison uses a different decision model from the ideal 44.1-hour
+necessary bound for 190 dB. It shows how much sensitivity the
+present broad carrier search gives up before complete receiver
+throughput is considered. A 128 ms FFT with the old uniform aperture
+and the same quadratic carrier grid changed modeled deflection by
+−0.10 dB at 7,936 cells. Reduce carrier uncertainty or change how the
+receiver combines evidence before counting on longer coherent looks.
+[Diffuse sensitivity bounds](#diffuse-bounds-across-spread-declarations) ·
+[Hierarchical search and phase-model uncertainty](https://arxiv.org/abs/1610.06831) ·
+[Native daily-motion results](../../docs/matrix-modem.md#daily-carrier-motion-and-adaptive-apertures)
+
 ### Bounded common Doppler search for HF Typical
 
 The fixed center at 0.5 Hz spread missed a 0.70 Hz common propagation

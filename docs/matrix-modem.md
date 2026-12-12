@@ -1154,16 +1154,10 @@ A native steady-tone converter check over 250–3,500 Hz at the 1,850 Hz
 center measured less than 0.002 dB of desired-signal gain variation and
 no in-search-band image above −93 dB relative to the tone.
 
-For the 1 mW, −174 dBm/Hz, 3 dB reserve HF suite, the 13
-provisional limits run from 163.1 dB for Aurora Worst to 166.1 dB for
-HF Moderate and Aurora Best. HF Typical is 165.6 dB. At these limits
-the current plans take about 28.4–54.6 minutes of DATA per word, plus
-a quiet slot of the same duration. A 190 dB HF Typical link at the
-requested reserve needs at least 44.1 hours of DATA under the idealized
-stationary diffuse model and its stated detection targets, even with
-known timing and channel statistics. The hardware oscillator declaration
-and the duration of this wide-offset search impose additional limits.
-[Diffuse sensitivity bound and assumptions](../_ref/algorithms-matrixModem/fsk-long-duration.md#diffuse-bounds-across-spread-declarations)
+For the 1 mW, −174 dBm/Hz, 3 dB reserve HF suite, the original affine
+limits ranged from 163.1 dB for Aurora Worst to 166.1 dB for HF Moderate
+and Aurora Best. HF Typical reached 165.6 dB. Those words take about
+28.4–54.6 minutes of DATA each, plus a quiet slot of the same duration.
 
 An extra band of FFT weights lets the 1,600-cell tier retain response
 as the bounded carrier residual crosses the first null of the raw
@@ -1205,6 +1199,197 @@ Aurora Worst, scoring 4,728 of 451,704 trajectories on Vulkan and
 passing all four audits. These are individual simulated trials, with
 fresh noise in each run, using NVIDIA driver 595.112.07 and a 27.2-core
 CPU quota with 54 configured workers.
+
+##### Curved carrier search for longer words
+
+When the affine tiers fall short of the requested reserve, Auto can use
+a quadratic common carrier path with up to 7,936 cells per logical tone
+across its visits. The receiver searches unknown center, slope and
+curvature. It bounds the error of a quadratic interpolant at three
+Chebyshev nodes using the declared daily model's third derivative, then
+charges coefficient quantization, within-section motion and the sample
+clock. The coarse power checkpoint is 8.192 or 16.384 seconds. The
+public opening and key cadence stays at 2.048 seconds, and acquisition
+includes the corresponding UTC addresses across the ±6 second clock
+window. The receiver has no access to simulated oscillator phase or
+fading taps. Actual motion that exceeds the declared derivative limits
+is outside this qualification. [Interpolation remainder](https://dlmf.nist.gov/3.3) ·
+[Measured changes in HF Doppler](https://www.frontiersin.org/journals/astronomy-and-space-sciences/articles/10.3389/fspas.2026.1848834/full)
+
+The deeper tiers use a flat, symmetric stencil of existing short FFT
+powers alongside the single-bin statistic. In quoting gain, the planner
+uses the finite rectangular-look covariance for declared diffuse fading
+and phase noise, subtracts a bound on within-cell motion and interpolation
+error, and charges signal leakage into the average wrong-word energy.
+The capture band must also contain the entire scored stencil. The GUI
+suite accounts for the shared scorer's additional results at each onset.
+The first curved catalogue used a 9× relative-work allowance. The
+quadratic comparison shows diminishing sensitivity returns as word
+duration increases in that model. Interception probability,
+long-term false admissions, and real-radio delivery remain unmeasured.
+[Hold-length comparison](../_ref/algorithms-matrixModem/fsk-long-duration.md#quadratic-wide-offset-hold-limits)
+
+At the same HF suite settings, the new modeled limits are about
+166.5–168.8 dB. HF Typical reaches 168.7 dB with 4.51 hours of DATA per
+ten-bit word. The confirmed HF Worst 168.0 dB case took 4.37 hours of
+DATA per word. Aurora Worst reaches about 166.5 dB with 2.62 hours per
+word. A one-slot quiet observation takes the
+same time as each word. A final native CPU sweep recovered one correct
+DATA word and scored quiet for all 13 presets at conservative tenths of
+a dB near those modeled limits, from 166.4 to 168.7 dB. The sweep
+varied signed UTC clock mismatch and used oscillator curves near the carrier
+edges as well as a high-slew curve. Initial native CPU trials at 168.3 dB HF
+Typical, 167.6 dB HF Worst and 166.4 dB Aurora Worst recovered one DATA word
+and scored physical quiet. Those six trials included both signs of UTC error
+and oscillator motion, fresh noise, and ±5.75 seconds of capture-clock
+error. Peak process RSS was about 57 MiB. Two consecutive 35-second input
+pushes per profile after history warmup scored 32.768 seconds each. On
+four workers of the Ryzen 5 PRO 5650U, the 6,400-cell HF Typical profile
+used 0.280–0.281 wall seconds per scored second, and Aurora Worst used
+0.232–0.234, with zero wrong DATA or input gaps in the measured windows.
+These headless checks omitted display history.
+
+The 7,936-cell HF Typical profile recovered at the full 3 dB reserve on
+the same CPU. A wrong-key control bounded to an 18-second onset menu
+admitted zero DATA and closed zero messages. Two warmed noise-only
+windows scored 32.768 seconds each at 0.466–0.473 compute seconds per
+scored second, with no input gaps or false DATA. The deep CPU controls
+used about 52 MiB peak process RSS.
+
+A full RTX PRO 6000 Blackwell Server Edition with driver 595.112.07 and a
+13.6-core CPU quota received HF Typical at 168.3 dB with one 6,400-cell
+visit. GPU-only mode scored all 3,419,180 carrier hypotheses on Vulkan
+and took 7.797 s of native compute. Automatic took 3.790 s and passed
+all 22 host audits. Automatic also recovered Aurora Worst at 166.4 dB
+with two 2,304-cell visits and passed all four audits. A separate HF
+Typical Automatic trial also recovered at the full 3 dB reserve using
+the opposite UTC clock error and fresh noise. Every run obtained one
+correct DATA and a scored quiet slot. Peak process RSS was about 287 MiB
+for the GPU-only test and 222–232 MiB for the Automatic tests, including
+driver and simulation memory.
+
+At 168.7 dB and 7,936 cells, a separate full Blackwell with a 27.2-core
+CPU quota received the word in GPU-only mode, scoring all 5,547,232
+carrier hypotheses on Vulkan. It used 14.539 s of native compute and
+about 306 MiB peak RSS. Automatic also received a fresh-noise trial at
+the full 3 dB reserve with the opposite clock and carrier case. It used
+7.485 s of native compute and about 244 MiB peak RSS, scored 73,540
+hypotheses on Vulkan, and passed all 25 audits. Both trials scored
+physical quiet after one correct DATA word, with no wrong DATA.
+
+A 190 dB HF Typical link at 1 mW still needs at least 44.1 hours of DATA
+under the idealized stationary diffuse model and its stated detection
+targets, even with known timing and channel statistics. In the same model
+the wider spreads need days of DATA. The current wide-offset waveform
+and finite receiver have a lower sensitivity ceiling.
+[Diffuse sensitivity bound and assumptions](../_ref/algorithms-matrixModem/fsk-long-duration.md#diffuse-bounds-across-spread-declarations)
+
+##### Daily carrier motion and adaptive apertures
+
+The longest plans assume the daily carrier-motion law used in simulation.
+Over a word, they represent the common carrier as
+`c + u sin(ωt) + v (cos(ωt) − 1)`, with the origin at the midpoint.
+Search the unknown sine and cosine coefficients, including zero, and
+allow any independent bias that keeps the complete curve inside the
+declared carrier range. The search accounts for frequency quantization,
+motion inside each section, and a daily period stretched by the declared
+sample-clock error. The receiver estimates the curve from capture
+evidence alone. The public UTC launch and key grid stays at 2.048 seconds.
+The shorter affine and quadratic plans are still available under their
+broader derivative bounds. The Console labels an extended estimate
+**Daily model only**. A radio's oscillator tolerance specifies a frequency
+range. A drift law requires separate evidence.
+
+On selected plans, each section uses the symmetric FFT stencil that
+gives the best bounded diffuse response for its carrier uncertainty.
+The receiver forms each normalized stencil once in the original band,
+then shares the corrected rows across all carrier curves and payload
+addresses. It accounts for the width-dependent noise and the power that
+can leak into neighboring legal tones. The unweighted bin statistic
+remains a separate trial. Wider FFT look lengths without tighter carrier
+coverage gave little modeled benefit. [Spectral-look comparison](../_ref/algorithms-matrixModem/fsk-long-duration.md#daily-motion-search-and-spectral-loss)
+
+The support bound sums each tone's
+maximum legal bin power in the same order as the exact scorer. For
+the daily-model tiers it can certify a candidate below the actual
+admission threshold. Candidates that can pass still receive full
+keyed scoring with the same cutoff and ranking. Automatic checks the
+complete bound before allocating GPU score buffers. It runs the mixed
+scorer when any candidate could pass. GPU-only scores the full menu.
+The decision view
+labels the evaluated score when a quiet search includes candidates
+proved below admission. The processing tab counts these proofs
+separately from exact scoring and exclusions below an exact incumbent.
+
+The extended catalogue uses a separate provisional 20× work allowance
+and explicit row, capture, and history limits. It considers longer words
+when earlier tiers fall short of the modeled reserve. The most extended
+options require a native build because their waveform sample counts exceed
+32-bit audio frame ranges. The daily sensitivity claim applies to an
+oscillator and HF path within the stated model.
+
+Link and suite planning count the admissible harmonic coefficient cells
+and their carrier centers directly. The receiver materializes section
+offsets when it needs to score them. The initial implementation delayed
+suite startup by materializing each candidate bank during planning.
+The direct count matches the receiver's full bank and the native suite
+startup and overlap checks pass with it.
+
+Native four-worker checks recovered HF Typical at 169.4 dB with the
+adaptive quadratic plan and at 170.0 dB with a daily-model plan at the
+full 3 dB reserve. The Aurora Worst 167.0 dB case retained its diffuse
+55 Hz and 11 ms declaration and recovered DATA plus physical quiet.
+
+At 172.9 dB, a full RTX PRO 6000 Blackwell Server Edition recovered one
+DATA and scored quiet with the 78,336-cell, 44.56-hour plan. GPU-only
+scored all 11,442,914 trajectories on Vulkan. A separate Automatic
+trial at the full 3 dB reserve recovered with fresh noise and the
+opposite clock-error sign, passing all 22 host audits. The initial
+CPU path that computed the exact peak even on quiet consumed
+0.993–1.013 wall seconds per scored second on four Ryzen 5650U workers.
+The admission bound processed two warmed noise-only windows on the same
+CPU in 0.0517–0.0520 seconds per scored second, certifying about 21.89
+million candidates per 32.768-second window, with no input gaps or false
+DATA. A fresh native 170.0 dB full-reserve run still recovered DATA and
+quiet. A bounded wrong-key control admitted zero DATA.
+
+At 175.1 dB, the full Blackwell recovered and scored quiet at the full
+3 dB reserve with the 204,800-cell, 4.855-day DATA profile. Automatic
+passed all 24 score audits and reached 6.715 billion capture samples.
+Peak process RSS was about 476 MiB. A separate GPU-only nominal run
+scored all 12,437,950 carrier hypotheses on Vulkan, with the opposite
+UTC clock-error sign, and also recovered one DATA and quiet. Each run
+used the modeled 0.5 Hz diffuse channel, unknown carrier phase and fresh
+cryptographic noise. A four-worker Ryzen 5650U run on this profile
+processed two warmed quiet windows in 0.08329–0.08369 seconds per scored
+second, with no input gaps and about 162 MiB peak process RSS.
+
+On a full Blackwell host with four workers, Automatic's quiet prepass
+certified 8,924,872 candidates in each 32.768-second window at the
+10,240-cell profile. Both windows advanced without false DATA or input
+gaps and took 0.00515–0.00683 wall seconds per scored second. The
+separate 170 dB full-reserve DATA trial used the mixed scorer,
+recovered the word, scored physical quiet and passed all 22 host audits.
+
+The native 409,600-cell profile reached 176.2 dB HF Typical in a
+Blackwell Automatic trial at the full 3 dB reserve. It recovered
+one correct DATA and scored one quiet slot with fresh Gaussian diffuse
+capture and no wrong words. The simulation processed 13.429 billion IQ
+samples with 554.5 MiB peak process RSS, took about 253 seconds of
+wall time, and passed all 28 host audits. The on-air duration at this
+profile is 9.71 days per ten-bit word and a further 9.71 days to
+score one quiet slot. The capture-clock offset was +5.75 seconds.
+Four Ryzen 5650U workers processed two warmed noise-only windows in
+0.09270–0.09435 seconds per scored second, certifying 21.89 million
+candidates per 32.768-second window without input gaps or false DATA.
+Peak process RSS was about 183 MiB.
+
+For the same 1 mW HF Typical case, 190 dB remains about 13.7 dB
+beyond the modeled limit of this waveform. The daily carrier
+uncertainty calls for a substantially wider detector aperture than the
+declared diffuse channel alone. Even a supplied carrier path with
+ideal spectral weighting reaches about 188.9 dB at this duration
+under the current admission target. [Sensitivity and airtime calculations](../_ref/algorithms-matrixModem/fsk-long-duration.md#daily-motion-search-and-spectral-loss)
 
 ### Choose a waveform from the declared spread
 

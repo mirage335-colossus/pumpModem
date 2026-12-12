@@ -50,6 +50,14 @@ inline std::uint64_t suite_case_memory(const SuiteCase& test, unsigned workers, 
         bytes += ((retained + step - 1) / step + 1) * columns * sizeof(std::uint32_t);
         if (search.long_carrier_wander_hz > 0)
             bytes += (2 * tones * bins * sizeof(float)) * workers;
+        bytes += search.wide_offset_section_bins.size() * bins * sizeof(float);
+        if (search.wide_offset_flat_spread && renderer_adapters) {
+            // The shared CPU/GPU scorer keeps one four-word result per
+            // hypothesis for the whole onset before committing its winner.
+            const auto hypotheses = test.plan.estimated_word_scores_per_second * step /
+                (matrix::words * profile.iq_rate());
+            bytes += static_cast<std::uint64_t>(std::ceil(hypotheses)) * 4 * sizeof(std::uint32_t);
+        }
         // A renderer can keep per-adapter ray/entropy staging and host-visible Vulkan buffers.
         // This is bounded by the render batch, including for deep holds past the 32-bit sample range.
         bytes += 96 * mib * std::min({workers, search.vulkan_adapter_limit, renderer_adapters});

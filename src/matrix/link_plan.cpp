@@ -33,6 +33,9 @@ constexpr double max_long_interleaved_work = 3.;
 // Limit the wide offset to the set of rolling trajectories with bounded
 // history and an acquisition-work estimate inside this ceiling.
 constexpr double max_wide_offset_work = 4.8;
+constexpr double max_deep_wide_offset_work = 9.;
+constexpr double max_extended_wide_offset_work = 20.;
+constexpr unsigned legacy_wide_offset_deep_hold = 7936;
 constexpr double wide_offset_filter_guard_hz = 50.;
 constexpr std::array wide_offset_waveforms{Waveform::mid_15, Waveform::mid_15_31,
     Waveform::mid_15_62, Waveform::wide_125};
@@ -257,6 +260,12 @@ struct TrajectoryWork {
 };
 
 TrajectoryWork trajectory_work(const Profile& profile, const Search& search) {
+    if (profile.daily_carrier_model()) {
+        const auto geometry = detail::wide_offset_trajectory(profile, search);
+        if (!geometry) return {};
+        const auto work = detail::wide_offset_harmonic_work(profile, search, *geometry);
+        return {work.paths, work.centers, work.rows};
+    }
     const auto geometry = detail::carrier_trajectories(profile, search);
     TrajectoryWork work{.paths = geometry.paths.size(), .rows = geometry.rows()};
     for (const auto& path : geometry.paths) work.centers += path.last_shift - path.first_shift + 1;
@@ -301,8 +310,9 @@ ReceiveWork estimate_receive_work(const Profile& profile, const Search& search, 
         // A 16-cell FFT costs 65% of sixteen old zero-padded transforms by
         // butterfly count. Charge the original projection work until the
         // receiver has complete workload timings for the new normalization.
+        const auto row_planes = search.wide_offset_section_bins.empty() ? 1. : 2.;
         const auto projection_work = projection_weight * profile.bin_spacing_hz() +
-            starts * trajectory.paths * (trajectory.rows + tones);
+            starts * trajectory.paths * (row_planes * trajectory.rows + tones);
         return {(energy_families * tones + projection_work) / reference,
                 energy_families * words};
     }
@@ -426,12 +436,175 @@ struct WideOffsetQuote {
     double required_en0_db, motion_loss_db;
 };
 
+// Sample the expected power in one FFT bin under the declared diffuse and
+// oscillator covariance. The grid is also commensurate with the flat stencil.
+// Interpolation and oscillator motion within a short look are deducted from
+// the response before a plan is quoted.
+class WideOffsetPowerResponse {
+    static constexpr double look_seconds = cell_samples / 8000.;
+    static constexpr unsigned steps_per_bin = 16;
+    static constexpr double grid_hz = 1. / (look_seconds * steps_per_bin);
+    static constexpr unsigned residual_steps = 8 * steps_per_bin;
+
+public:
+    static constexpr unsigned max_side_bins = 8;
+
+    WideOffsetPowerResponse(double doppler, double phase_rad_sqrt_s) {
+        std::array<double, cell_samples> covariance{};
+        for (unsigned lag = 1; lag < cell_samples; ++lag) {
+            const double seconds = lag / 8000.;
+            const double doppler_phase = std::numbers::pi * doppler * seconds;
+            covariance[lag] = 2. * (cell_samples - lag) / double(cell_samples * cell_samples) *
+                std::exp(-.5 * (doppler_phase * doppler_phase + phase_rad_sqrt_s * phase_rad_sqrt_s * seconds));
+            const double radians_per_hz = 2. * std::numbers::pi * seconds;
+            interpolation_loss_ += covariance[lag] * radians_per_hz * radians_per_hz * grid_hz * grid_hz / 8.;
+            phase_slope_loss_ += covariance[lag] * radians_per_hz * look_seconds / 2.;
+        }
+        for (unsigned k = 0; k < response_.size(); ++k) {
+            const auto angle = 2. * std::numbers::pi * (k * grid_hz) / 8000.;
+            const auto twice_cosine = 2. * std::cos(angle);
+            double current = .5 * twice_cosine, before = 1.;
+            auto power = 1. / cell_samples;
+            for (unsigned lag = 1; lag < cell_samples; ++lag) {
+                power += covariance[lag] * current;
+                const double next = twice_cosine * current - before;
+                before = current;
+                current = next;
+            }
+            response_[k] = power;
+        }
+    }
+
+    auto lower_response_grid(unsigned side_bins, double slope, double spacing_bins, std::size_t positions) const {
+        std::array<double, residual_steps + 1> result{};
+        const unsigned width = 2 * side_bins + 1;
+        // Same-parity powers sum to one by Parseval. Each bin belongs to
+        // at most ceil(width/stride) legal windows. Deduct that bound on
+        // mean word support here, in place of the ordinary 1-1/M charge.
+        const auto mean_word = std::ceil(width / spacing_bins) / positions;
+        const auto scale = 1. / ((1. - 1. / positions) * std::sqrt(width));
+        const auto allowance = mean_word + width * (interpolation_loss_ + slope * phase_slope_loss_ + 1.e-8);
+        auto minimum = std::numeric_limits<double>::infinity();
+        for (unsigned k = 0; k < result.size(); ++k) {
+            auto power = response_[k];
+            for (unsigned side = 1; side <= side_bins; ++side) {
+                const int delta = int(side * steps_per_bin);
+                power += response_[k + delta] + response_[std::abs(int(k) - delta)];
+            }
+            minimum = std::min(minimum, power);
+            result[k] = (minimum - allowance) * scale;
+        }
+        return result;
+    }
+
+    static double lower_response(const std::array<double, residual_steps + 1>& grid, double offset_hz) {
+        if (!(offset_hz >= 0. && offset_hz <= grid_hz * residual_steps))
+            return -std::numeric_limits<double>::infinity();
+        return grid[static_cast<unsigned>(std::ceil(offset_hz / grid_hz))];
+    }
+
+private:
+    std::array<double, residual_steps + max_side_bins * steps_per_bin + 1> response_{};
+    double interpolation_loss_ = 0., phase_slope_loss_ = 0.;
+};
+
+std::optional<WideOffsetQuote> quote_deep_wide_offset(const Profile& profile, const tuning::SpreadPreset& channel,
+        Search search, const detail::WideOffsetTrajectory& geometry, const TrajectoryWork& trajectory,
+        const WideOffsetPowerResponse& power, bool extended = false) {
+    search.spread = true;
+    search.wide_offset_flat_spread = true;
+    search.energy_cutoff = detail::carrier_trajectory_cutoff(long_acquisition_energy_cutoff, 1);
+    search.acquisition_energy_cutoff = detail::carrier_trajectory_cutoff(compact_acquisition_energy_cutoff, 1);
+    const auto work = estimate_receive_work(profile, search, trajectory);
+    const auto work_limit = extended ? max_extended_wide_offset_work : max_deep_wide_offset_work;
+    if (work.relative > work_limit) return {};
+
+    const auto bin_width = profile.bin_spacing_hz();
+    const auto first_position = profile.position_begin();
+    const auto maximum_tone = std::max(std::abs(profile.position_hz(first_position)),
+        std::abs(profile.position_hz(first_position + profile.position_extent() - 1)));
+    const auto max_clock_offset = double(search.clock_tolerance_ppm) / (1.e6 - search.clock_tolerance_ppm) * maximum_tone;
+    const auto maximum_slope = 2. * std::numbers::pi * detail::declared_wander_fraction * search.long_carrier_wander_hz /
+        (detail::carrier_wander_period_seconds * (1. - search.clock_tolerance_ppm * 1.e-6));
+    const auto spacing = profile.tone_spacing_hz() / bin_width;
+    const auto positions = profile.position_count();
+    const auto sections = detail::wide_offset_trajectory_section_bounds_hz(profile, geometry);
+    const auto stationary = search.energy_cutoff_for(profile, true);
+    std::optional<WideOffsetQuote> best;
+    const auto cover_stencil = [&](Search& candidate, unsigned side) {
+        candidate.spread_bins = std::max(1u, side);
+        candidate.wide_offset_guard_hz = std::max(search.wide_offset_guard_hz,
+            upward_float_bound(geometry.residual_hz + candidate.spread_bins * bin_width));
+        const auto capture = wide_offset_capture(profile, candidate);
+        const auto center = grid_center_hz + profile.nominal_shift_hz;
+        return capture.low_hz >= wide_offset_audio_low_hz && capture.high_hz <= wide_offset_audio_high_hz &&
+            std::max(center - capture.low_hz, capture.high_hz - center) <= wide_offset_iq_edge_hz;
+    };
+    const auto consider = [&](Search candidate, const TrajectoryWork& proposed, double response, double fixed) {
+        if (!(response > 0.)) return;
+        const auto extra_trials = 10. * std::log10(
+            detail::carrier_trajectory_cutoff(stationary, proposed.paths) / stationary);
+        const auto required = held_energy_target(profile, channel, candidate.clock_tolerance_ppm, candidate, nullptr,
+                                                 response) + extra_trials;
+        if (!std::isfinite(required) || (best && required >= best->required_en0_db)) return;
+        const auto loss = std::max(0., 10. * std::log10(fixed / response)) + extra_trials;
+        const auto selected_work = estimate_receive_work(profile, candidate, proposed);
+        best = WideOffsetQuote{std::move(candidate), selected_work, required, loss};
+    };
+    struct SectionChoice {
+        double response = -std::numeric_limits<double>::infinity();
+        double matched = 0.;
+        std::uint8_t side_bins = 0;
+    };
+    std::vector<SectionChoice> choices(extended ? sections.size() : 0);
+    for (unsigned side = extended ? 0u : 1u; side <= WideOffsetPowerResponse::max_side_bins; ++side) {
+        auto candidate = search;
+        if (!cover_stencil(candidate, side)) continue;
+        const auto response_grid = power.lower_response_grid(side, maximum_slope, spacing, positions);
+        const auto fixed = power.lower_response(response_grid, bin_width / 4. + max_clock_offset);
+        double response = 0.;
+        for (std::size_t section = 0; section < sections.size(); ++section) {
+            const auto [bound_hz, fraction] = sections[section];
+            const auto local = power.lower_response(response_grid, bound_hz + max_clock_offset);
+            response += fraction * local;
+            if (extended && local > choices[section].response)
+                choices[section] = {local, fixed, static_cast<std::uint8_t>(side)};
+        }
+        if (side) consider(std::move(candidate), trajectory, response, fixed);
+    }
+    if (extended && !choices.empty()) {
+        auto candidate = search;
+        unsigned largest = 0;
+        double response = 0., fixed = 0.;
+        candidate.wide_offset_section_bins.reserve(choices.size());
+        for (std::size_t section = 0; section < choices.size(); ++section) {
+            const auto& choice = choices[section];
+            candidate.wide_offset_section_bins.push_back(choice.side_bins);
+            largest = std::max(largest, unsigned(choice.side_bins));
+            response += sections[section].fraction * choice.response;
+            fixed += sections[section].fraction * choice.matched;
+        }
+        if (response > 0. && cover_stencil(candidate, largest)) {
+            const auto adaptive_trajectory = geometry.harmonic ? trajectory : trajectory_work(profile, candidate);
+            if (estimate_receive_work(profile, candidate, adaptive_trajectory).relative <= work_limit)
+                consider(std::move(candidate), adaptive_trajectory, response, fixed);
+        }
+    }
+    return best;
+}
+
 std::optional<WideOffsetQuote> quote_wide_offset(const Profile& profile, const tuning::SpreadPreset& channel,
                                                Search search, double diffusion, double available_en0_db,
-                                               double reserve_db) {
-    const auto residual = detail::wide_offset_trajectory_residual_hz(profile, search);
-    if (!std::isfinite(residual)) return {};
+                                               double reserve_db, std::optional<WideOffsetPowerResponse>& power,
+                                               bool extended = false) {
+    const auto geometry = detail::wide_offset_trajectory(profile, search);
+    if (!geometry) return {};
+    const auto residual = geometry->residual_hz;
     const auto trajectory = trajectory_work(profile, search);
+    if (profile.cells_per_tone > wide_offset_affine_max_hold) {
+        if (!power) power.emplace(channel.doppler_hz, diffusion);
+        return quote_deep_wide_offset(profile, channel, search, *geometry, trajectory, *power, extended);
+    }
     const auto quote = [&](Search candidate) -> std::optional<WideOffsetQuote> {
         const auto work = estimate_receive_work(profile, candidate, trajectory);
         if (work.relative > max_wide_offset_work) return {};
@@ -469,14 +642,17 @@ std::optional<WideOffsetQuote> quote_wide_offset(const Profile& profile, const t
         return WideOffsetQuote{std::move(candidate), work, required, loss};
     };
     const auto basic = quote(search);
-    if (search.spread || (basic && available_en0_db - basic->required_en0_db >= reserve_db)) return basic;
+    if (basic && available_en0_db - basic->required_en0_db >= reserve_db) return basic;
 
     // A weak signal can straddle a short-look FFT null from residual carrier
     // error even in a narrow channel. The neighboring bins are already
     // projected. Try smoothing only when its extra keyed scoring can buy
     // margin within the same work budget.
-    search.spread = true;
-    auto smoothed = quote(search);
+    auto smoothed = basic;
+    if (!search.spread) {
+        search.spread = true;
+        smoothed = quote(search);
+    }
     return smoothed && (!basic || smoothed->required_en0_db < basic->required_en0_db) ?
         std::move(smoothed) : basic;
 }
@@ -494,52 +670,61 @@ LinkPlan plan_wide_offset(LinkPlan base, const LinkInputs& inputs, const tuning:
     std::string rejection;
     const auto clock_ppm = base.declared_clock_error_ppm;
     const auto diffusion = base.declared_oscillators.phase_rad_sqrt_s;
+    std::optional<WideOffsetPowerResponse> power;
     const auto watts = std::pow(10., (inputs.transmit_dbm - 30.) / 10.);
-    for (const auto geometry : wide_offset_waveforms) {
-        if (waveform && geometry != *waveform) continue;
-        profile.waveform = geometry;
-        // A four-position label carries only two bits of discrimination
-        // per logical symbol. Use independent placement and label equations
-        // on the second visit so an early partial word is less ambiguous.
-        profile.copies = geometry == Waveform::wide_125 ? 2 : 1;
-        const auto carrier_error = rf_error_hz + clock_ppm * 1.e-6 * maximum_audio_frequency(profile);
-        base.carrier_error_hz = std::max(base.carrier_error_hz, carrier_error);
-        for (const auto cells : wide_offset_long_tone_holds) {
-            profile.cells_per_tone = cells;
-            if (!compatible(profile, channel)) continue;
-            compatible_pool = true;
-            Search search;
-            try {
-                profile.validate();
-                search = wide_offset_search(profile, channel, carrier_error, clock_ppm, inputs.drift_hz_per_second);
-            } catch (const std::invalid_argument& failure) {
-                rejection = failure.what();
-                continue;
+    const auto consider = [&](unsigned first, unsigned last, bool extended) {
+        for (const auto geometry : wide_offset_waveforms) {
+            if (waveform && geometry != *waveform) continue;
+            profile.waveform = geometry;
+            // A four-position label carries only two bits of discrimination
+            // per logical symbol. Use independent placement and label equations
+            // on the second visit so an early partial word is less ambiguous.
+            profile.copies = geometry == Waveform::wide_125 ? 2 : 1;
+            const auto carrier_error = rf_error_hz + clock_ppm * 1.e-6 * maximum_audio_frequency(profile);
+            base.carrier_error_hz = std::max(base.carrier_error_hz, carrier_error);
+            for (const auto cells : wide_offset_long_tone_holds) {
+                if (cells < first || cells > last ||
+                    !valid_wide_offset_long_tone_hold(profile.copies, cells)) continue;
+                profile.cells_per_tone = cells;
+                if (!compatible(profile, channel)) continue;
+                compatible_pool = true;
+                Search search;
+                try {
+                    profile.validate();
+                    search = wide_offset_search(profile, channel, carrier_error, clock_ppm, inputs.drift_hz_per_second);
+                } catch (const std::invalid_argument& failure) {
+                    rejection = failure.what();
+                    continue;
+                }
+                const auto seconds = double(profile.block_samples()) / profile.iq_rate();
+                const auto available = base.cn0_db_hz + 10. * std::log10(seconds);
+                const auto quote = quote_wide_offset(profile, channel, search, diffusion, available,
+                    inputs.reserve_db, power, extended);
+                if (!quote) continue;
+                const auto capture = wide_offset_capture(profile, quote->search);
+                auto candidate = base;
+                candidate.profile = profile;
+                candidate.search = quote->search;
+                candidate.word_seconds = seconds;
+                candidate.block_en0_db = available;
+                candidate.required_en0_db = quote->required_en0_db;
+                candidate.margin_db = available - quote->required_en0_db;
+                candidate.fits = candidate.margin_db >= inputs.reserve_db;
+                candidate.carrier_error_hz = carrier_error;
+                candidate.minimum_capture_audio_hz = capture.low_hz;
+                candidate.maximum_capture_audio_hz = capture.high_hz;
+                candidate.tx_joules_per_bit = watts * candidate.word_seconds / 10.;
+                candidate.estimated_receiver_work = quote->work.relative;
+                candidate.estimated_word_scores_per_second = quote->work.word_scores;
+                candidate.oscillator_motion_loss_db = quote->motion_loss_db;
+                if (candidate.fits) viable.push_back(std::move(candidate));
+                else if (!closest || candidate.margin_db > closest->margin_db) closest = std::move(candidate);
             }
-            const auto seconds = double(profile.block_samples()) / profile.iq_rate();
-            const auto available = base.cn0_db_hz + 10. * std::log10(seconds);
-            const auto quote = quote_wide_offset(profile, channel, search, diffusion, available, inputs.reserve_db);
-            if (!quote) continue;
-            const auto capture = wide_offset_capture(profile, search);
-            auto candidate = base;
-            candidate.profile = profile;
-            candidate.search = quote->search;
-            candidate.word_seconds = seconds;
-            candidate.block_en0_db = available;
-            candidate.required_en0_db = quote->required_en0_db;
-            candidate.margin_db = available - quote->required_en0_db;
-            candidate.fits = candidate.margin_db >= inputs.reserve_db;
-            candidate.carrier_error_hz = carrier_error;
-            candidate.minimum_capture_audio_hz = capture.low_hz;
-            candidate.maximum_capture_audio_hz = capture.high_hz;
-            candidate.tx_joules_per_bit = watts * candidate.word_seconds / 10.;
-            candidate.estimated_receiver_work = quote->work.relative;
-            candidate.estimated_word_scores_per_second = quote->work.word_scores;
-            candidate.oscillator_motion_loss_db = quote->motion_loss_db;
-            if (candidate.fits) viable.push_back(std::move(candidate));
-            else if (!closest || candidate.margin_db > closest->margin_db) closest = std::move(candidate);
         }
-    }
+    };
+    consider(0, wide_offset_affine_max_hold, false);
+    if (viable.empty()) consider(wide_offset_affine_max_hold + 1, legacy_wide_offset_deep_hold, false);
+    if (viable.empty()) consider(wide_offset_affine_max_hold + 1, wide_offset_long_tone_holds.back(), true);
 
     if (!viable.empty()) {
         const auto lowest = std::ranges::min_element(viable, {}, &LinkPlan::estimated_receiver_work);
@@ -600,7 +785,15 @@ Search plan_search_for_profile(const LinkInputs& inputs, const Profile& profile)
             std::numbers::pi / 180.;
         const auto available = inputs.transmit_dbm - inputs.path_loss_db - inputs.noise_dbm_hz +
             10. * std::log10(double(profile.block_samples()) / profile.iq_rate());
-        const auto quote = quote_wide_offset(profile, channel, search, diffusion, available, inputs.reserve_db);
+        std::optional<WideOffsetPowerResponse> power;
+        const bool extended_hold = profile.cells_per_tone > legacy_wide_offset_deep_hold;
+        auto quote = quote_wide_offset(profile, channel, search, diffusion, available,
+            inputs.reserve_db, power, extended_hold);
+        if (!extended_hold && (!quote || available - quote->required_en0_db < inputs.reserve_db)) {
+            auto extended = quote_wide_offset(profile, channel, search, diffusion, available,
+                inputs.reserve_db, power, true);
+            if (extended && (!quote || extended->required_en0_db < quote->required_en0_db)) quote = std::move(extended);
+        }
         if (!quote) throw std::invalid_argument("Matrix wide carrier search exceeds the bounded rolling motion or work budget.");
         return quote->search;
     }

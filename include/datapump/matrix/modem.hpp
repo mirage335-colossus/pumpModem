@@ -44,9 +44,18 @@ inline constexpr std::array<unsigned, 13> long_tone_holds{
     400, 800, 1600, 3200, 6400, 12800, 16000, max_unmerged_long_tone_cells, 51200, 102400,
     legacy_max_long_tone_cells, 327680, 409600};
 inline constexpr unsigned long_tone_checkpoint_cells = 16;
-// Shorter rolling holds limit carrier motion across a word on the wide-offset
-// grid. Each hold is an integer number of 32-cell acquisition steps at 8 kHz.
-inline constexpr std::array wide_offset_long_tone_holds{96u, 192u, 416u, 800u, 1600u};
+inline constexpr unsigned wide_offset_affine_max_hold = 1600;
+inline constexpr unsigned wide_offset_quadratic_max_hold = 8448;
+inline constexpr std::array wide_offset_long_tone_holds{96u, 192u, 416u, 800u,
+    wide_offset_affine_max_hold, 2304u, 3200u, 6400u, 7680u, 7936u, wide_offset_quadratic_max_hold,
+    10240u, 12800u, 16384u, 43008u, 78336u, 102400u, legacy_max_long_tone_cells, long_tone_holds.back()};
+
+constexpr unsigned wide_offset_checkpoint_factor(unsigned cells_per_tone) {
+    // Merge more power rows for the longer, curved paths. The scored arrival
+    // grid is independent of the public 2.048-second launch and key grid.
+    if (cells_per_tone > 3200) return max_long_checkpoint_factor;
+    return cells_per_tone > wide_offset_affine_max_hold ? 8u : 2u;
+}
 
 constexpr unsigned long_tone_checkpoint_factor(unsigned total_cells, int iq_rate = sample_rate) {
     if (total_cells > legacy_max_long_tone_cells) return max_long_checkpoint_factor;
@@ -70,13 +79,14 @@ constexpr bool valid_long_tone_hold(unsigned copies, unsigned cells_per_tone, in
 }
 
 constexpr bool valid_wide_offset_long_tone_hold(unsigned copies, unsigned cells_per_tone) {
-    return (copies == 1 || copies == 2) && std::ranges::find(wide_offset_long_tone_holds, cells_per_tone) !=
+    // Preserve the two-visit geometry of the earlier wide-offset grids.
+    const auto visits_fit = copies == 1 || (copies == 2 && cells_per_tone <= wide_offset_quadratic_max_hold / 2);
+    return visits_fit && std::ranges::find(wide_offset_long_tone_holds, cells_per_tone) !=
         wide_offset_long_tone_holds.end();
 }
 
 static_assert(std::ranges::all_of(wide_offset_long_tone_holds, [](unsigned cells) {
-    return cells % (long_tone_checkpoint_cells * long_tone_checkpoint_factor(cells, 8000)) == 0 &&
-        cells % (long_tone_checkpoint_cells * long_tone_checkpoint_factor(2 * cells, 8000)) == 0;
+    return cells % (long_tone_checkpoint_cells * wide_offset_checkpoint_factor(cells)) == 0;
 }));
 
 enum class PositionPool : std::uint8_t { hf_wide_352, hf_guarded_128, hf_wide_offset };
@@ -141,6 +151,9 @@ struct Profile {
     Waveform waveform = Waveform::standard;
 
     constexpr bool wide_offset_pool() const { return position_pool == PositionPool::hf_wide_offset; }
+    constexpr bool daily_carrier_model() const {
+        return wide_offset_pool() && cells_per_tone > wide_offset_quadratic_max_hold;
+    }
     constexpr int iq_rate() const {
         switch (waveform) {
         case Waveform::standard: return sample_rate;
@@ -223,6 +236,7 @@ struct Profile {
         return cells_per_tone >= (wide_offset_pool() ? wide_offset_long_tone_holds.front() : long_tone_holds.front());
     }
     constexpr unsigned long_checkpoint_factor() const {
+        if (wide_offset_pool()) return wide_offset_checkpoint_factor(cells_per_tone);
         return long_tone_checkpoint_factor(copies * cells_per_tone, iq_rate());
     }
     constexpr unsigned acquisition_step_samples() const {
