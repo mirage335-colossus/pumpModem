@@ -2,6 +2,8 @@
 
 #if defined(DATAPUMP_MATRIX_VULKAN)
 #include "datapump/execution.hpp"
+#include "long_diffuse.hpp"
+#include "long_diffuse_shader.hpp"
 #include "long_power_shader.hpp"
 #include "long_power_tensor_shader.hpp"
 #include "scoring.hpp"
@@ -35,6 +37,10 @@ constexpr std::size_t checkpoint_samples = checkpoint_cells * cell_samples;
 constexpr std::size_t batch_checkpoints = batch_capacity / checkpoint_cells;
 static_assert(rows == 1024 && cell_samples == 512 && grid_positions == 352 && first_bin == -176);
 static_assert(sizeof(Sample) == sizeof(vk::FloatComplex));
+static_assert(checkpoint_cells == LongDiffuse::cells_per_checkpoint && long_diffuse_side_bins == 8);
+
+enum LongRoute { rolling_fft, rolling_tensor, rolling_diffuse, rolling_route_count };
+constexpr std::array long_route_names{"Vulkan long rolling FFT", "Vulkan long Tensor Core FFT", "Vulkan long diffuse FFT"};
 
 struct LongPowerSession {
     struct TensorPlan {
@@ -129,6 +135,93 @@ private:
     }
 };
 
+// Reuse the main spectral and temporary allocations. Every diffuse shape
+// fits in the same slot count as the 256 zero-padded one-cell transforms.
+struct LongDiffuseSession {
+    struct Pad {
+        std::uint32_t look_samples, fft_samples, looks;
+    };
+    struct Normalize {
+        std::uint32_t fft_samples, look_samples, reference_begin, reference_count, side_bins, sort_size;
+        std::array<double, long_diffuse_side_bins + 1> weights;
+    };
+    struct Finish {
+        std::uint32_t looks_per_checkpoint, padding;
+        double noise_scale;
+    };
+    static_assert(offsetof(Normalize, weights) == 24 && sizeof(Finish) == 16);
+
+    vk::Buffer raw, weighted, means, increments, guard;
+    vk::Pipeline pad, normalize, finish;
+    using Plan = std::unique_ptr<vk::FftPlan>;
+    std::array<std::array<Plan, std::bit_width(batch_checkpoints)>, std::bit_width(checkpoint_cells)> plans;
+
+    LongDiffuseSession(vk::Context& context, vk::Buffer& spectrum)
+        : raw(context, batch_capacity * cell_samples * sizeof(Sample)),
+          weighted(context, batch_capacity * rows * sizeof(double)),
+          means(context, batch_capacity * sizeof(vk::DoubleComplex)),
+          increments(context, batch_checkpoints * rows * sizeof(std::uint32_t), true),
+          guard(context, sizeof(std::uint32_t), true),
+          pad(context, pad_binary(), 2, sizeof(Pad)),
+          normalize(context, normalize_binary(), 4, sizeof(Normalize)),
+          finish(context, finish_binary(), 4, sizeof(Finish)) {
+        const std::array pad_buffers{&raw, &spectrum};
+        const std::array normalize_buffers{&spectrum, &weighted, &means, &guard};
+        const std::array finish_buffers{&weighted, &means, &increments, &guard};
+        context.bind(pad, pad_buffers);
+        context.bind(normalize, normalize_buffers);
+        context.bind(finish, finish_buffers);
+    }
+
+    bool project(vk::Context& context, vk::Buffer& spectrum, vk::Buffer& temporary,
+                 std::span<const Sample> samples, std::span<std::uint32_t> deltas,
+                 const LongDiffuseDevicePlan& diffuse) {
+        const auto checkpoints = samples.size() / checkpoint_samples;
+        const auto padded_checkpoints = std::bit_ceil(checkpoints);
+        const auto& config = diffuse.config;
+        const auto looks_per_checkpoint = vk::narrow(checkpoint_cells / config.cells_per_look);
+        const auto look_samples = vk::narrow(config.cells_per_look * cell_samples);
+        const auto fft_samples = std::max(look_samples, vk::narrow(rows));
+        const auto looks = vk::narrow(checkpoints * looks_per_checkpoint);
+        const auto padded_looks = padded_checkpoints * looks_per_checkpoint;
+        auto& plan = plans[std::countr_zero(config.cells_per_look)][std::countr_zero(padded_checkpoints)];
+        if (!plan) plan = context.make_plan(fft_samples, padded_looks, false, spectrum, temporary, {}, true);
+
+        const bool pad_looks = look_samples != fft_samples;
+        auto* input = static_cast<std::byte*>(pad_looks ? raw.mapped : spectrum.mapped);
+        std::memcpy(input, samples.data(), samples.size_bytes());
+        if (!pad_looks && checkpoints != padded_checkpoints)
+            std::memset(input + samples.size_bytes(), 0, (padded_checkpoints - checkpoints) * checkpoint_samples * sizeof(Sample));
+        auto& reference = *static_cast<std::uint32_t*>(guard.mapped);
+        reference = 0;
+        triad::receiver_detail::StageDeviceWork work;
+        context.run({}, [&](triad::receiver_detail::BulkReceipt& receipt) {
+            if (pad_looks) context.dispatch(pad, Pad{look_samples, fft_samples, looks}, padded_looks, receipt);
+            context.append(*plan, fft_samples, padded_looks, false, work);
+            context.dispatch(normalize, Normalize{fft_samples, look_samples, diffuse.reference_begin,
+                diffuse.reference_count, config.side_bins, std::bit_ceil(diffuse.reference_count), config.weights}, looks, receipt);
+            context.dispatch(finish, Finish{looks_per_checkpoint, 0, config.noise_scale}, checkpoints, receipt);
+        });
+        if (reference) return false;
+        std::memcpy(deltas.data(), increments.mapped, deltas.size_bytes());
+        return true;
+    }
+
+private:
+    static const vk::Spirv& pad_binary() {
+        static const auto binary = compile_vulkan_shader(long_diffuse_pad_shader);
+        return binary;
+    }
+    static const vk::Spirv& normalize_binary() {
+        static const auto binary = compile_vulkan_shader(long_diffuse_normalize_shader);
+        return binary;
+    }
+    static const vk::Spirv& finish_binary() {
+        static const auto binary = compile_vulkan_shader(long_diffuse_checkpoint_shader);
+        return binary;
+    }
+};
+
 struct ProjectionSession {
     std::shared_ptr<vk::Shared> shared;
     vk::Context context;
@@ -136,6 +229,7 @@ struct ProjectionSession {
     std::unique_ptr<vk::Buffer> temporary;
     std::unique_ptr<vk::FftPlan> plan;
     std::unique_ptr<LongPowerSession> long_power;
+    std::unique_ptr<LongDiffuseSession> long_diffuse;
     std::size_t maximum_charged_bytes = 0;
 
     explicit ProjectionSession(std::optional<unsigned> physical_index)
@@ -210,6 +304,16 @@ struct ProjectionSession {
         std::memcpy(deltas.data(), backend.increments.mapped, deltas.size_bytes());
         return true;
     }
+
+    bool project_diffuse(std::span<const Sample> samples, std::span<std::uint32_t> deltas,
+                         const LongDiffuseDevicePlan& diffuse) {
+        if (shared->host_scoring)
+            throw triad::VulkanBackendUnavailable("Matrix Vulkan long diffuse power needs FP64 weighted accumulation");
+        if (!long_diffuse) long_diffuse = std::make_unique<LongDiffuseSession>(context, *input);
+        const auto accepted = long_diffuse->project(context, *input, *temporary, samples, deltas, diffuse);
+        maximum_charged_bytes = context.peak_allocated;
+        return accepted;
+    }
 };
 
 } // namespace
@@ -231,9 +335,13 @@ bool ProjectionDevice::supports_long_tensor() const noexcept {
     return impl_->session.shared->tensor_matrix && !impl_->session.shared->host_scoring;
 }
 
+bool ProjectionDevice::supports_long_diffuse() const noexcept {
+    return !impl_->session.shared->host_scoring;
+}
+
 bool ProjectionDevice::project_long(std::span<const Sample> samples, std::span<std::uint32_t> increments,
                                     bool tensor, std::string& route_device, std::string& error,
-                                    bool* requires_reference) {
+                                    bool* requires_reference, const LongDiffuseDevicePlan* diffuse) {
     route_device.clear();
     error.clear();
     if (requires_reference) *requires_reference = false;
@@ -243,11 +351,21 @@ bool ProjectionDevice::project_long(std::span<const Sample> samples, std::span<s
         error = "Matrix Vulkan long power requires matching complete input and output checkpoints";
         return false;
     }
+    if (diffuse && (tensor || !std::has_single_bit(diffuse->config.cells_per_look) ||
+        diffuse->config.cells_per_look > checkpoint_cells || diffuse->config.side_bins > long_diffuse_side_bins ||
+        diffuse->reference_begin >= grid_positions || !diffuse->reference_count ||
+        diffuse->reference_count > grid_positions - diffuse->reference_begin)) {
+        error = "Matrix Vulkan long diffuse projection has unsupported checkpoint geometry";
+        return false;
+    }
     std::lock_guard lock(impl_->project_mutex);
     try {
-        auto name = std::string(tensor ? "Vulkan long Tensor Core FFT on " : "Vulkan long rolling FFT on ") +
+        const auto strategy = diffuse ? rolling_diffuse : tensor ? rolling_tensor : rolling_fft;
+        auto name = std::string(long_route_names[strategy]) + " on " +
             impl_->session.shared->properties.deviceName;
-        if (!impl_->session.project_long(samples, increments, tensor)) {
+        const bool accepted = diffuse ? impl_->session.project_diffuse(samples, increments, *diffuse) :
+            impl_->session.project_long(samples, increments, tensor);
+        if (!accepted) {
             error = "Matrix Vulkan long power needs a CPU reference for a strongly concentrated spectrum";
             if (requires_reference) *requires_reference = true;
             return false;
@@ -320,8 +438,8 @@ struct ProjectionPool::Impl {
         std::array<std::uint8_t, 16> uuid;
         std::string name;
         double seconds_per_batch = 0.;
-        std::array<double, 2> long_seconds_per_checkpoint{};
-        std::array<bool, 2> long_failed{};
+        std::array<double, rolling_route_count> long_seconds_per_checkpoint{};
+        std::array<bool, rolling_route_count> long_failed{};
     };
     struct Measurement {
         double seconds = 0.;
@@ -408,13 +526,24 @@ struct ProjectionPool::Impl {
         }
     }
 
-    unsigned long_adapters(bool tensor) const noexcept {
+    unsigned long_adapters(LongRoute strategy) const noexcept {
         unsigned eligible = 0;
         for (unsigned i = 0; i < active; ++i) {
-            if (!adapters[i].long_failed[tensor] && (!tensor || adapters[i].device->supports_long_tensor()))
+            const auto& adapter = adapters[i];
+            if (!adapter.long_failed[strategy] &&
+                (strategy != rolling_tensor || adapter.device->supports_long_tensor()) &&
+                (strategy != rolling_diffuse || adapter.device->supports_long_diffuse()))
                 eligible |= 1u << i;
         }
         return eligible;
+    }
+
+    void retire_long(LongRoute strategy, const std::array<std::uint8_t, 16>& uuid) {
+        const auto in_use = std::span(adapters).first(active);
+        if (auto found = std::ranges::find(in_use, uuid, &Adapter::uuid); found != in_use.end()) {
+            found->long_failed[strategy] = true;
+            long_shapes[strategy] = {};
+        }
     }
 
     unsigned limit;
@@ -424,7 +553,7 @@ struct ProjectionPool::Impl {
     std::size_t next_candidate = 0, clock = 0;
     std::array<Adapter, max_devices> adapters{};
     std::array<Shape, 16> shapes{};
-    std::array<std::array<Shape, batch_checkpoints>, 2> long_shapes{};
+    std::array<std::array<Shape, batch_checkpoints>, rolling_route_count> long_shapes{};
 };
 
 ProjectionPool::ProjectionPool(unsigned adapter_limit) : impl_(std::make_unique<Impl>(adapter_limit)) {}
@@ -432,17 +561,16 @@ ProjectionPool::~ProjectionPool() = default;
 
 bool ProjectionPool::ready() const noexcept { return impl_->active != 0; }
 
-bool ProjectionPool::has_rolling_fft_adapter() const noexcept { return impl_->long_adapters(false) != 0; }
+bool ProjectionPool::has_rolling_fft_adapter() const noexcept { return impl_->long_adapters(rolling_fft) != 0; }
 
-bool ProjectionPool::has_rolling_tensor_adapter() const noexcept { return impl_->long_adapters(true) != 0; }
+bool ProjectionPool::has_rolling_tensor_adapter() const noexcept { return impl_->long_adapters(rolling_tensor) != 0; }
 
 void ProjectionPool::retire_rolling_tensor(const std::array<std::uint8_t, 16>& uuid) {
-    auto& state = *impl_;
-    const auto active = std::span(state.adapters).first(state.active);
-    if (auto found = std::ranges::find(active, uuid, &Impl::Adapter::uuid); found != active.end()) {
-        found->long_failed[true] = true;
-        state.long_shapes[true] = {};
-    }
+    impl_->retire_long(rolling_tensor, uuid);
+}
+
+void ProjectionPool::retire_rolling_diffuse(const std::array<std::uint8_t, 16>& uuid) {
+    impl_->retire_long(rolling_diffuse, uuid);
 }
 
 bool ProjectionPool::project(std::span<Sample> apertures, std::string& route_device, std::string& error,
@@ -575,13 +703,13 @@ bool ProjectionPool::project(std::span<Sample> apertures, std::string& route_dev
 bool ProjectionPool::project_long(std::span<const Sample> input, std::span<std::uint32_t> increments,
                                   bool tensor, std::string& route_device, std::string& error,
                                   std::vector<ProjectionAssignment>& assignments, unsigned coordinators,
-                                  bool* requires_reference) {
+                                  bool* requires_reference, const LongDiffuseDevicePlan* diffuse) {
     assignments.clear();
     route_device.clear();
     error.clear();
     if (requires_reference) *requires_reference = false;
     const auto count = input.size() / checkpoint_samples;
-    if (!coordinators || !count || input.size() % checkpoint_samples != 0 ||
+    if ((tensor && diffuse) || !coordinators || !count || input.size() % checkpoint_samples != 0 ||
         count > batch_checkpoints || increments.size() != count * rows) {
         error = "Matrix Vulkan long projection requires a coordinator and complete checkpoints";
         return false;
@@ -591,22 +719,22 @@ bool ProjectionPool::project_long(std::span<const Sample> input, std::span<std::
     constexpr unsigned minimum_shard_checkpoints = 4;
     const auto max_width = std::min({state.limit, coordinators,
         std::max(1u, static_cast<unsigned>(count) / minimum_shard_checkpoints)});
-    auto& shape = state.long_shapes[tensor][count - 1];
-    auto eligible = state.long_adapters(tensor);
+    const auto strategy = diffuse ? rolling_diffuse : tensor ? rolling_tensor : rolling_fft;
+    auto& shape = state.long_shapes[strategy][count - 1];
+    auto eligible = state.long_adapters(strategy);
     if (max_width && !eligible) {
-        // A missing Tensor extension must not retire a usable VkFFT
-        // adapter. Continue discovery across the physical candidates.
+        // Keep each arithmetic route independent. Continue discovery across
+        // adapters when an already prepared one cannot supply this route.
         while (!eligible && state.active < state.limit && state.next_candidate < state.candidates.size()) {
             state.prepare(state.active + 1, error);
-            eligible = state.long_adapters(tensor);
+            eligible = state.long_adapters(strategy);
         }
     } else if (state.active < max_width && shape.samples >= 4 * state.active) {
         state.prepare(state.active + 1, error);
-        eligible = state.long_adapters(tensor);
+        eligible = state.long_adapters(strategy);
     }
     if (!eligible || !max_width) {
-        if (error.empty()) error = tensor ? "No usable Vulkan long Tensor Core FFT adapter" :
-            "No usable Vulkan long rolling FFT adapter";
+        if (error.empty()) error = std::string("No usable ") + long_route_names[strategy] + " adapter";
         return false;
     }
     error.clear();
@@ -628,9 +756,9 @@ bool ProjectionPool::project_long(std::span<const Sample> input, std::span<std::
     const auto minimum = width == 1 ? static_cast<unsigned>(count) : minimum_shard_checkpoints;
     for (auto& shard : work) shard.checkpoints = minimum;
     const auto rate = [&](const Shard& shard) {
-        const auto recent = state.adapters[shard.adapter].long_seconds_per_checkpoint[tensor];
+        const auto recent = state.adapters[shard.adapter].long_seconds_per_checkpoint[strategy];
         if (recent > 0.) return recent;
-        const auto first = state.adapters[work.front().adapter].long_seconds_per_checkpoint[tensor];
+        const auto first = state.adapters[work.front().adapter].long_seconds_per_checkpoint[strategy];
         return first > 0. ? first : 1.;
     };
     for (auto remaining = count - width * minimum; remaining; --remaining) {
@@ -652,7 +780,7 @@ bool ProjectionPool::project_long(std::span<const Sample> input, std::span<std::
         const auto submitted = execution::Clock::now();
         try {
             shard.success = state.adapters[shard.adapter].device->project_long(
-                shard.input, shard.increments, tensor, shard.device, shard.error, &shard.needs_reference);
+                shard.input, shard.increments, tensor, shard.device, shard.error, &shard.needs_reference, diffuse);
         } catch (const std::exception& failure) {
             shard.error = failure.what();
         } catch (...) {
@@ -678,10 +806,10 @@ bool ProjectionPool::project_long(std::span<const Sample> input, std::span<std::
         });
         for (auto& shard : work) {
             if (shard.success || (device_failure && shard.needs_reference)) continue;
-            if (device_failure) state.adapters[shard.adapter].long_failed[tensor] = true;
+            if (device_failure) state.adapters[shard.adapter].long_failed[strategy] = true;
             if (error.empty()) error = std::move(shard.error);
         }
-        if (device_failure) state.long_shapes[tensor] = {};
+        if (device_failure) state.long_shapes[strategy] = {};
         if (requires_reference) *requires_reference = !device_failure;
         return false;
     }
@@ -694,12 +822,12 @@ bool ProjectionPool::project_long(std::span<const Sample> input, std::span<std::
     measurement.last_sample = ++shape.samples;
     for (const auto& shard : work) {
         auto& adapter = state.adapters[shard.adapter];
-        auto& recent = adapter.long_seconds_per_checkpoint[tensor];
+        auto& recent = adapter.long_seconds_per_checkpoint[strategy];
         recent = update(recent, shard.seconds / shard.checkpoints);
         assignments.push_back({adapter.uuid, adapter.name, shard.checkpoints * checkpoint_cells, shard.seconds});
     }
     route_device = width == 1 ? std::move(shards[0].device) :
-        std::to_string(width) + (tensor ? " Vulkan long Tensor Core FFT adapters" : " Vulkan long rolling FFT adapters");
+        std::to_string(width) + " " + long_route_names[strategy] + " adapters";
     return true;
 }
 
@@ -716,6 +844,7 @@ ProjectionDevice::~ProjectionDevice() = default;
 
 std::optional<std::array<std::uint8_t, 16>> ProjectionDevice::device_uuid() const { return {}; }
 bool ProjectionDevice::supports_long_tensor() const noexcept { return false; }
+bool ProjectionDevice::supports_long_diffuse() const noexcept { return false; }
 
 bool ProjectionDevice::project(std::span<Sample> apertures, std::string& route_device, std::string& error) {
     (void)apertures;
@@ -725,7 +854,8 @@ bool ProjectionDevice::project(std::span<Sample> apertures, std::string& route_d
 }
 
 bool ProjectionDevice::project_long(std::span<const Sample>, std::span<std::uint32_t>, bool,
-                                    std::string& route_device, std::string& error, bool* requires_reference) {
+                                    std::string& route_device, std::string& error, bool* requires_reference,
+                                    const LongDiffuseDevicePlan*) {
     route_device.clear();
     if (requires_reference) *requires_reference = false;
     error = "Matrix Vulkan long projection is unavailable in this CPU-only build";
@@ -745,6 +875,7 @@ bool ProjectionPool::ready() const noexcept { return false; }
 bool ProjectionPool::has_rolling_fft_adapter() const noexcept { return false; }
 bool ProjectionPool::has_rolling_tensor_adapter() const noexcept { return false; }
 void ProjectionPool::retire_rolling_tensor(const std::array<std::uint8_t, 16>&) {}
+void ProjectionPool::retire_rolling_diffuse(const std::array<std::uint8_t, 16>&) {}
 
 bool ProjectionPool::project(std::span<Sample>, std::string& route_device, std::string& error,
                              std::vector<ProjectionAssignment>& assignments, unsigned) {
@@ -757,7 +888,7 @@ bool ProjectionPool::project(std::span<Sample>, std::string& route_device, std::
 bool ProjectionPool::project_long(std::span<const Sample>, std::span<std::uint32_t>, bool,
                                   std::string& route_device, std::string& error,
                                   std::vector<ProjectionAssignment>& assignments, unsigned,
-                                  bool* requires_reference) {
+                                  bool* requires_reference, const LongDiffuseDevicePlan*) {
     assignments.clear();
     route_device.clear();
     if (requires_reference) *requires_reference = false;

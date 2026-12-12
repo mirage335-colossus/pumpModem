@@ -26,16 +26,16 @@ constexpr double arrival = 31.1875;
 constexpr double delay = 3.46875;
 constexpr double iq_rate = 3200.;
 constexpr unsigned position_a = 7, position_b = grid_positions - 4;
+constexpr std::uint64_t index_rollover = std::uint64_t{1} << 32;
 
 struct ToneFixture {
-    static constexpr std::uint64_t tone_samples = 1u << 22;
-    static constexpr std::uint64_t late_boundary = 64 * tone_samples;
-    static constexpr std::uint64_t extent = late_boundary + tone_samples;
+    std::uint64_t tone_samples, extent;
     std::array<Complex, cell_samples> phases;
-    std::array<std::uint32_t, extent / tone_samples> tones;
+    std::vector<std::uint32_t> tones;
     std::vector<std::array<Complex, interpolation_phases>> response{grid_positions};
 
-    ToneFixture() {
+    ToneFixture(std::uint64_t tone_length, std::size_t count)
+        : tone_samples(tone_length), extent(tone_length * count), tones(count) {
         for (std::size_t i = 0; i < phases.size(); ++i)
             phases[i] = std::polar(1., tau * static_cast<double>(i) / phases.size());
         for (std::size_t i = 0; i < tones.size(); ++i)
@@ -115,14 +115,14 @@ struct EntropyFixture {
 
 void compare_capture(unsigned device_index, const ToneFixture& tones, double noise_variance) {
     const SimulationVulkanChannel channel{.iq_rate = iq_rate, .arrival = arrival, .delay_samples = delay,
-        .support_end = ToneFixture::extent + delay + fractional_support_samples, .noise_variance = noise_variance,
+        .support_end = tones.extent + delay + fractional_support_samples, .noise_variance = noise_variance,
         .model = SimulationVulkanChannel::diffuse};
     std::string error;
     auto device = make_simulation_vulkan_device(device_index, tones.source(), channel, error);
     if (!device || !device->device_uuid()) throw std::runtime_error("Physical Vulkan simulation unavailable: " + error);
     FixedGaussianRay direct(.5, 17), echo(.5, 44929);
     double worst_error = 0;
-    const auto run = [&](std::size_t first_sample, std::size_t count, bool finished) {
+    const auto run = [&](std::uint64_t first_sample, std::size_t count, bool finished, bool integer_source = false) {
         const EntropyFixture entropy(count);
         std::vector<SimulationVulkanBlock> blocks((count + block - 1) / block);
         std::vector<double> phase(count);
@@ -130,14 +130,16 @@ void compare_capture(unsigned device_index, const ToneFixture& tones, double noi
             blocks[b] = {{.2361 + .078125 * b, 71.e-6, -1.4e-9, 4.3e-14},
                          {14'401'777.125 + 72.23 * b, .0168, 1.3e-8, -1.6e-13},
                          static_cast<std::uint32_t>(finished)};
+            if (integer_source) blocks[b].clock = {arrival, 0., 0., 0.};
         }
         for (std::size_t i = 0; i < phase.size(); ++i) phase[i] = .18 * std::sin(.1073 * i);
 
         std::array<SimulationVulkanRay, 4> rays;
         std::array<std::vector<double>, 4> knots;
         if (!finished) {
-            const auto start = (double(first_sample) - arrival - 2) / iq_rate;
-            const auto end = (double(first_sample + count) - arrival + 2) / iq_rate;
+            const auto source_offset = integer_source ? 0. : -arrival;
+            const auto start = (double(first_sample) + source_offset - 2) / iq_rate;
+            const auto end = (double(first_sample + count) + source_offset + 2) / iq_rate;
             const auto direct_knots = direct.knot_windows(start, end, simulation_vulkan_maximum_ray_knots,
                 std::span(knots).first<2>());
             const auto echo_knots = echo.knot_windows(start, end, simulation_vulkan_maximum_ray_knots,
@@ -147,8 +149,8 @@ void compare_capture(unsigned device_index, const ToneFixture& tones, double noi
                 rays[r] = {window.origin, window.rate, window.first, window.covariance, window.knots};
             }
         }
-        const SimulationVulkanBatch batch{first_sample, blocks, finished ? std::span<const double>{} : phase,
-                                          rays, entropy.bytes};
+        const SimulationVulkanBatch batch{static_cast<std::size_t>(first_sample), blocks,
+            finished ? std::span<const double>{} : phase, rays, entropy.bytes};
         std::vector<Sample> output(count);
         if (!device->render(batch, output, {}, error)) throw std::runtime_error("Vulkan render failed: " + error);
         const auto expect_no_commit = [&](const auto& rejected, std::stop_token stop, const char* message) {
@@ -201,10 +203,16 @@ void compare_capture(unsigned device_index, const ToneFixture& tones, double noi
     };
 
     run(0, block + 137, false);
-    run(ToneFixture::late_boundary - 170, block + 137, false);
-    run(ToneFixture::extent - 100, block + 137, false);
-    run(ToneFixture::extent + 8192, 37, true);
-    std::cout << "Vulkan Gaussian simulation variance=" << noise_variance << " max_iq_error=" << worst_error << '\n';
+    if (tones.extent > index_rollover) {
+        // This window crosses the old index limit within the first tone and
+        // then reaches the second tone. The delayed ray still interpolates.
+        run(index_rollover - 128, block + 137, false, true);
+    }
+    run(tones.extent - tones.tone_samples - 170, block + 137, false);
+    run(tones.extent - 100, block + 137, false);
+    run(tones.extent + 8192, 37, true);
+    std::cout << "Vulkan Gaussian simulation samples=" << tones.extent
+              << " variance=" << noise_variance << " max_iq_error=" << worst_error << '\n';
 }
 } // namespace
 
@@ -218,9 +226,13 @@ int main(int argc, char** argv) {
             const auto [end, error] = std::from_chars(value.begin(), value.end(), index);
             if (end != value.end() || error != std::errc{}) throw std::runtime_error("Invalid Vulkan device index");
         }
-        const ToneFixture tones;
+        const ToneFixture tones(1u << 22, 65);
         compare_capture(index, tones, 0.);
         compare_capture(index, tones, 1.e4);
+        if constexpr (std::numeric_limits<std::size_t>::digits > 32) {
+            const ToneFixture long_tones(index_rollover + 3 * cell_samples, 3);
+            compare_capture(index, long_tones, 1.e4);
+        }
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

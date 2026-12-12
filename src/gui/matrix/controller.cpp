@@ -1132,11 +1132,17 @@ struct Controller::Impl {
                 if(row.phase==SuitePhase::running)out<<"Running · "<<row.percent<<'%';
                 else if(row.phase==SuitePhase::queued)out<<"Queued";
                 else out<<row.detail;
-                if(row.rendered_samples[0]||row.rendered_samples[1])
-                    out<<" · Rendered samples "<<row.rendered_samples[0]<<" CPU / "<<row.rendered_samples[1]<<" GPU";
+                if(row.receive_assignments[0]||row.receive_assignments[1]||!row.projection_route.empty()) {
+                    out<<" · RX "<<row.receive_assignments[0]<<" CPU / "<<row.receive_assignments[1]<<" GPU assignments";
+                    if(!row.projection_route.empty())out<<" · "<<row.projection_route;
+                }
+                if(row.rendered_samples[0]||row.rendered_samples[1]) {
+                    out<<" · Render "<<row.render_assignments[0]<<" CPU / "<<row.render_assignments[1]
+                       <<" GPU assignments, "<<row.rendered_samples[0]<<" CPU / "<<row.rendered_samples[1]<<" GPU samples";
+                }
                 if(!row.render_status.empty())out<<" · "<<row.render_status;
                 for(std::size_t processor=0;processor<assignments.size();++processor)
-                    assignments[processor]+=row.assignments[processor];
+                    assignments[processor]+=row.receive_assignments[processor]+row.render_assignments[processor];
             }
             const auto count=[&](SuitePhase phase) {
                 return std::to_string(std::ranges::count(rows,phase,&SuiteRow::phase));

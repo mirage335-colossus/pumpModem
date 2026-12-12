@@ -76,8 +76,6 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
     detail << std::fixed << std::setprecision(2)
            << " · " << std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count() << " s elapsed";
     if (processing.simulation_work) detail << " · " << processing.simulation_work->receiver_seconds << " s RX";
-    detail << " · RX " << processing.route << " (" << processing.cpu_assignments() << " CPU / "
-           << processing.gpu_assignments() << " GPU assignments)";
     return {passed, detail.str()};
 }
 

@@ -45,6 +45,9 @@ layout(push_constant, std430) uniform Settings {
     float noise_scale;
     uint model;
     vec2 static_direct, static_delayed;
+#ifdef MATRIX_WIDE_SOURCE
+    double wide_source_extent, wide_tone_samples, inverse_tone_samples;
+#endif
 } p;
 
 vec2 multiply(vec2 a, vec2 b) {
@@ -88,24 +91,81 @@ vec2 source_table_at(uint slot) {
     return uintBitsToFloat(uvec2(constants[slot], constants[slot + 1]));
 }
 
+#ifdef MATRIX_WIDE_SOURCE
+#define MatrixSourceIndex double
+#define matrix_source_extent p.wide_source_extent
+
+double integer_index(double coordinate) { return floor(coordinate); }
+
+uint tone_index(double index, out double within_tone) {
+    uint tone = uint(floor(index * p.inverse_tone_samples));
+    // A reciprocal product can round to a neighboring tone at a boundary.
+    // Check its exact integer remainder before reading the table.
+    precise double remainder = index - double(tone) * p.wide_tone_samples;
+    if (remainder < 0.0lf) {
+        --tone;
+        remainder += p.wide_tone_samples;
+    } else if (remainder >= p.wide_tone_samples) {
+        ++tone;
+        remainder -= p.wide_tone_samples;
+    }
+    within_tone = remainder;
+    return tone;
+}
+
+uint tone_at(double index) {
+    double within_tone;
+    return constants[tone_start + tone_index(index, within_tone)];
+}
+
+bool interior_tone(double center, out uint tone) {
+    if (center >= matrix_source_extent) return false;
+    double within_tone;
+    uint index = tone_index(center, within_tone);
+    if (within_tone < double(interpolation_left) ||
+        p.wide_tone_samples - within_tone <= double(interpolation_taps - interpolation_left - 1)) return false;
+    tone = constants[tone_start + index];
+    return true;
+}
+
+uint phase_index_at(double index) {
+    const double cells_per_sample = 1.0lf / double(source_cell_samples);
+    return uint(index - double(source_cell_samples) * floor(index * cells_per_sample));
+}
+#else
+#define MatrixSourceIndex uint
+#define matrix_source_extent p.source_extent
+
+uint integer_index(double coordinate) { return uint(coordinate); }
 uint tone_at(uint index) { return constants[tone_start + index / p.tone_samples]; }
 
-vec2 oscillator(uint tone, uint index) {
+bool interior_tone(uint center, out uint tone) {
+    uint within_tone = center % p.tone_samples;
+    if (center >= matrix_source_extent || within_tone < uint(interpolation_left) ||
+        p.tone_samples - within_tone <= uint(interpolation_taps - interpolation_left - 1)) return false;
+    tone = tone_at(center);
+    return true;
+}
+
+uint phase_index_at(uint index) { return index; }
+#endif
+
+vec2 oscillator(uint tone, MatrixSourceIndex index) {
     uint position = tone & 511u;
     uint quarter_phase = tone >> 9;
-    uint phase_index = (uint(first_bin + int(position)) * index + quarter_phase * 128u) & 511u;
+    uint phase_index = (uint(first_bin + int(position)) * phase_index_at(index) + quarter_phase * 128u) & 511u;
     return source_table_at(2 * phase_index);
 }
 
 vec2 integer_sample(double coordinate) {
-    if (coordinate < 0.0lf || coordinate >= double(p.source_extent)) return vec2(0.0);
-    uint index = uint(coordinate);
+    if (coordinate < 0.0lf || coordinate >= double(matrix_source_extent)) return vec2(0.0);
+    MatrixSourceIndex index = integer_index(coordinate);
     return oscillator(tone_at(index), index);
 }
 
 vec2 source_sample(double coordinate) {
-    if (coordinate < 0.0lf || coordinate >= double(p.source_extent) + 24.0lf) return vec2(0.0);
-    uint center = uint(coordinate);
+    if (coordinate < 0.0lf || coordinate >= double(matrix_source_extent) + 24.0lf) return vec2(0.0);
+    MatrixSourceIndex center = integer_index(coordinate);
     double fraction = coordinate - double(center);
     if (fraction == 0.0lf) return integer_sample(coordinate);
     precise double phase_coordinate = fraction * double(interpolation_phases);
@@ -115,10 +175,8 @@ vec2 source_sample(double coordinate) {
         ++center;
         phase_slot = 0;
     }
-    uint local_index = center % p.tone_samples;
-    if (center < p.source_extent && local_index >= uint(interpolation_left) &&
-        p.tone_samples - local_index > uint(interpolation_taps - interpolation_left - 1)) {
-        uint tone = tone_at(center);
+    uint tone;
+    if (interior_tone(center, tone)) {
         uint response_slot = response_start + 2 * ((tone & 511u) * interpolation_phases + phase_slot);
         return multiply(oscillator(tone, center), source_table_at(response_slot));
     }

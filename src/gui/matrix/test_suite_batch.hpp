@@ -23,9 +23,9 @@ struct SuiteBatchStatus {
 struct SuiteRow {
     SuitePhase phase = SuitePhase::queued;
     unsigned percent = 0;
-    std::array<std::uint64_t, 2> assignments{};
+    std::array<std::uint64_t, 2> receive_assignments{}, render_assignments{};
     std::array<std::uint64_t, 2> rendered_samples{};
-    std::string render_status;
+    std::string projection_route, render_status;
     std::string detail;
 };
 
@@ -209,12 +209,13 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                         try {
                             result = simulate_suite_case(cases[i], compute, seed, date,
                                 [&](unsigned percent, const matrix::Processing& work) {
-                                    const auto render_cpu = work.simulation_work ? work.simulation_work->render_cpu.assignments : 0;
                                     std::lock_guard guard(mutex);
                                     auto& current = rows[i];
                                     current.percent = std::min(percent, 99u);
-                                    current.assignments = {work.cpu_assignments() + render_cpu, work.total_gpu_assignments()};
+                                    current.receive_assignments = {work.cpu_assignments(), work.gpu_assignments()};
+                                    current.projection_route = work.projection_route;
                                     if (const auto& render = work.simulation_work) {
+                                        current.render_assignments = {render->render_cpu.assignments, render->render_vulkan.assignments};
                                         current.rendered_samples = {render->render_cpu.units, render->render_vulkan.units};
                                         current.render_status = render->render_status;
                                     }

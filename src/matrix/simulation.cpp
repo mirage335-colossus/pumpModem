@@ -1137,8 +1137,9 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         (gpu_required || output_count >= 3 * buffer_samples)) {
         if (settings.channel == Channel::bounded_rays || !path_levels.empty() || !impulse_levels.empty()) {
             work.render_status = "CPU renderer for the selected channel effects";
-        } else if (source.physical_end <= std::numeric_limits<std::uint32_t>::max() - detail::fractional_support_samples &&
-                   static_cast<long double>(output_count) <= 0x1p53L) {
+        } else if (static_cast<long double>(source.physical_end) <= detail::simulation_vulkan_maximum_source_samples &&
+                   static_cast<long double>(output_count) <= detail::simulation_vulkan_coordinate_limit &&
+                   support_end <= double(detail::simulation_vulkan_coordinate_limit)) {
             const auto setup_started = Clock::now();
             const auto capacity = std::min({maximum_gpu_lanes, max_lanes, search.vulkan_adapter_limit});
             vulkan_lanes.reserve(capacity);

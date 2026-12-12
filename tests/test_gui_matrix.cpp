@@ -2592,7 +2592,9 @@ void matrix_test_suite_admits_long_cases_with_headroom() {
                 return;
             }
             const auto making_progress=[](const auto& row) {
-                return row.phase==SuitePhase::running&&(row.assignments[0]||row.assignments[1]);
+                return row.phase==SuitePhase::running&&
+                    (row.receive_assignments[0]||row.receive_assignments[1]||
+                     row.render_assignments[0]||row.render_assignments[1]);
             };
             if(!unrelated_gpu&&!initial_case) {
                 if(active==1&&status.wait_reason==SuiteWaitReason::ram) {
@@ -2763,6 +2765,14 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     const auto spread_count=spreads.size();
     check(spread_count==13&&cases.size()==suites.size()*spread_count,
           "Matrix did not plan all thirteen declared spreads for each of the four HF suites");
+    if(sizeof(std::size_t)>4) {
+        const auto& gpsdo=cases[spread_count];
+        const auto cpu_memory=matrix_ui::suite_case_memory(gpsdo,2,0,0);
+        const auto gpu_memory=matrix_ui::suite_case_memory(gpsdo,2,0,2);
+        check(gpsdo.plan.profile.block_samples()>std::numeric_limits<std::uint32_t>::max()&&
+              gpu_memory==cpu_memory+2*96ULL*1024*1024,
+              "Deep GPSDO suite admission omitted GPU render staging");
+    }
     matrix::Profile geometry;
     geometry.address_mode=matrix::AddressMode::utc;
     check(matrix_ui::hf_suite_loss_ceiling_db==210.,"Matrix HF suites did not adopt the 210 dB ceiling");
@@ -2861,9 +2871,14 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             "Matrix Test Suites did not resolve the plans and start a native simulation");
         check_report(expected);
         if(run.command==C::matrix_run_hf_suite&&require_overlap) {
-            check(poll_until([&] {return cpu_label(cpu_activity)!=initial_cpu_label;})&&
+            check(poll_until([&] {
+                const auto& log=app.field(F::matrix_suite_results).text;
+                return cpu_label(cpu_activity)!=initial_cpu_label&&
+                       log.find(" · RX ")!=std::string::npos&&log.find(" · Render ")!=std::string::npos&&
+                       log.find(" GPU assignments, ")!=std::string::npos;
+            })&&
                   cpu_label(console_cpu_activity)==initial_cpu_label,
-                  "Active suite work did not update its CPU graph independently of Console");
+                  "Active suite work did not show separate receive and render assignments with independent activity");
         }
         app.activate(cancel);
         check(poll_until([&] { return runs_enabled(true)&&!app.control(cancel).enabled; }),

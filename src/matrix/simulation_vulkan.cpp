@@ -35,9 +35,14 @@ struct Push {
     std::uint32_t model;
     Sample static_direct, static_delayed;
 };
+struct WidePush {
+    Push normal;
+    double source_extent, tone_samples, inverse_tone_samples;
+};
 static_assert(sizeof(Ray) == 48 && offsetof(Ray, covariance) == 24 && offsetof(Ray, offset) == 40);
 static_assert(sizeof(SimulationVulkanBlock) == 72 && offsetof(SimulationVulkanBlock, source_finished) == 64);
 static_assert(sizeof(Push) == 80 && offsetof(Push, count) == 40 && offsetof(Push, static_direct) == 64);
+static_assert(sizeof(WidePush) == 104 && offsetof(WidePush, source_extent) == 80);
 static_assert(sizeof(Sample) == 8);
 static_assert(cell_samples == 512 && grid_positions == 352 && first_bin == -176 &&
               interpolation_phases == 256 && interpolation_taps == 48 && interpolation_left == 23 &&
@@ -65,6 +70,12 @@ const vk::Spirv& shader_binary() {
     return binary;
 }
 
+const vk::Spirv& wide_shader_binary() {
+    static const auto binary = compile_vulkan_shader("#version 450\n#define MATRIX_WIDE_SOURCE\n" +
+        std::string(simulation_vulkan_shader.substr(simulation_vulkan_shader.find('\n') + 1)));
+    return binary;
+}
+
 const vk::Spirv& noise_shader_binary() {
     static const auto binary = compile_vulkan_shader("#version 450\n#define MATRIX_NOISE_ONLY\n" +
         std::string(simulation_vulkan_shader.substr(simulation_vulkan_shader.find('\n') + 1)));
@@ -78,19 +89,23 @@ struct SimulationVulkanDevice::Impl {
     std::unique_ptr<vk::Pipeline> pipeline, quiet_pipeline;
     std::unique_ptr<vk::Buffer> entropy, models, phase, constants, knots, output;
     const SimulationVulkanChannel channel;
-    const std::uint32_t extent, tone_samples;
+    const std::uint64_t extent, tone_samples;
+    const bool wide_source;
 
     Impl(unsigned adapter_index, const SimulationVulkanSource& source, const SimulationVulkanChannel& settings)
         : shared(std::make_shared<vk::Shared>(triad::VulkanReceiverOptions{
               .device_index = adapter_index, .workspace_bytes = workspace,
               .coarse_precision = triad::VulkanCoarsePrecision::fp32}, false)),
           context(shared, vk::DescriptorPoolShape{2, 12}), channel(settings),
-          extent(static_cast<std::uint32_t>(source.extent)), tone_samples(static_cast<std::uint32_t>(source.tone_samples)) {
+          extent(source.extent), tone_samples(source.tone_samples),
+          wide_source(extent > UINT32_MAX - fractional_support_samples) {
         if (shared->host_scoring)
             throw triad::VulkanBackendUnavailable("Matrix Vulkan simulation requires FP64 coordinates");
         if (!context.try_admit(workspace))
             throw triad::ReceiverWorkspaceError("Matrix Vulkan simulation workspace is busy");
-        pipeline = std::make_unique<vk::Pipeline>(context, shader_binary(), 6, sizeof(Push));
+        pipeline = wide_source
+            ? std::make_unique<vk::Pipeline>(context, wide_shader_binary(), 6, sizeof(WidePush))
+            : std::make_unique<vk::Pipeline>(context, shader_binary(), 6, sizeof(Push));
         quiet_pipeline = std::make_unique<vk::Pipeline>(context, noise_shader_binary(), 6, sizeof(Push));
         auto source_data = pack_source(source);
         entropy = std::make_unique<vk::Buffer>(context, simulation_vulkan_maximum_samples * entropy_bytes_per_sample);
@@ -108,7 +123,7 @@ struct SimulationVulkanDevice::Impl {
     void render(const SimulationVulkanBatch& batch, std::span<Sample> samples, std::stop_token stop) {
         const auto count = samples.size();
         const auto expect_blocks = vk::ceil_div(count, simulation_vulkan_block_samples);
-        constexpr auto exact_coordinate_limit = std::uint64_t{1} << 53;
+        constexpr auto exact_coordinate_limit = simulation_vulkan_coordinate_limit;
         if (!count || count > simulation_vulkan_maximum_samples || batch.blocks.size() != expect_blocks ||
             (!batch.phase.empty() && batch.phase.size() != count) || batch.first_sample > exact_coordinate_limit - count ||
             batch.entropy.size() != count * entropy_bytes_per_sample)
@@ -153,11 +168,18 @@ struct SimulationVulkanDevice::Impl {
 
         const Push push{.first_sample = static_cast<double>(batch.first_sample), .arrival = channel.arrival,
             .delay = channel.delay_samples, .support_end = channel.support_end, .inverse_rate = 1. / channel.iq_rate,
-            .count = static_cast<std::uint32_t>(count), .source_extent = extent, .tone_samples = tone_samples,
+            .count = static_cast<std::uint32_t>(count),
+            .source_extent = wide_source ? 0 : static_cast<std::uint32_t>(extent),
+            .tone_samples = wide_source ? 0 : static_cast<std::uint32_t>(tone_samples),
             .phase_enabled = !batch.phase.empty(), .noise_scale = static_cast<float>(std::sqrt(channel.noise_variance)),
             .model = channel.model, .static_direct = Sample(channel.static_direct), .static_delayed = Sample(channel.static_delayed)};
         context.run(stop, [&](triad::receiver_detail::BulkReceipt& receipt) {
-            context.dispatch(quiet ? *quiet_pipeline : *pipeline, push, vk::ceil_div(count, sample_group), receipt);
+            const auto groups = vk::ceil_div(count, sample_group);
+            if (quiet) context.dispatch(*quiet_pipeline, push, groups, receipt);
+            else if (wide_source)
+                context.dispatch(*pipeline, WidePush{push, double(extent), double(tone_samples),
+                    1. / double(tone_samples)}, groups, receipt);
+            else context.dispatch(*pipeline, push, groups, receipt);
         });
 
         std::uint32_t status;
@@ -193,7 +215,7 @@ std::unique_ptr<SimulationVulkanDevice> make_simulation_vulkan_device(
     try {
         if (std::endian::native != std::endian::little || !std::numeric_limits<float>::is_iec559)
             throw Error("Matrix Vulkan simulation native layout is unavailable");
-        if (!source.extent || source.extent > UINT32_MAX - fractional_support_samples || !source.tone_samples ||
+        if (!source.extent || source.extent > simulation_vulkan_maximum_source_samples || !source.tone_samples ||
             source.extent % source.tone_samples || source.tones.size() != source.extent / source.tone_samples ||
             source.tones.size() > (1u << 20) || source.phases.size() != cell_samples ||
             source.response.size() != grid_positions || std::ranges::any_of(source.tones, [](auto tone) {
@@ -201,6 +223,8 @@ std::unique_ptr<SimulationVulkanDevice> make_simulation_vulkan_device(
             }))
             throw Error("Matrix Vulkan simulation source exceeds its bounded geometry");
         if (!(std::isfinite(channel.iq_rate) && channel.iq_rate > 0 &&
+              std::isfinite(channel.arrival) && std::isfinite(channel.delay_samples) && channel.delay_samples >= 0 &&
+              channel.support_end >= 0 && channel.support_end <= double(simulation_vulkan_coordinate_limit) &&
               std::isfinite(channel.noise_variance) && channel.noise_variance >= 0 &&
               std::sqrt(channel.noise_variance) <= std::numeric_limits<float>::max() / 8.) ||
             (channel.model != SimulationVulkanChannel::flat && channel.model != SimulationVulkanChannel::diffuse_static &&

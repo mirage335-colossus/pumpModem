@@ -27,6 +27,12 @@ struct LongDiffusePlan {
     double gain_db = 3.45;
 };
 
+struct LongDiffuseDevicePlan {
+    LongDiffusePlan config;
+    unsigned reference_begin;
+    unsigned reference_count;
+};
+
 // Integrate the time-pair covariance of a rectangular FFT look. Symmetric
 // weights make the frequency kernel real. Bound the phase of each time pair
 // using the declared carrier excursion, including a carrier that moves
@@ -133,6 +139,8 @@ public:
           reference_begin_(static_cast<unsigned>(profile.position_begin())),
           reference_count_(static_cast<unsigned>(profile.position_extent())),
           clamp_needed_(needs_clipping(config_)), plan_(fft_size_) {}
+
+    LongDiffuseDevicePlan device_plan() const noexcept { return {config_, reference_begin_, reference_count_}; }
 
     void project(std::span<const Sample, samples_per_checkpoint> input,
                  std::span<double, projection_bins> centered, std::stop_token stop) const {

@@ -747,6 +747,17 @@ cmake --build build/dev --target test_matrix_vulkan_coherent
 ./build/dev/test_matrix_vulkan_coherent
 ```
 
+For Matrix long diffuse projection and wide simulation coordinates, run the
+hardware checks below. These use bounded checkpoints and render windows,
+including windows beyond 4,294,967,295 samples, to test the production device
+paths without simulating an entire weak-signal hold.
+
+```sh
+cmake --build build/dev --target test_matrix_vulkan_coherent test_matrix_simulation_vulkan
+./build/dev/test_matrix_vulkan_coherent --long-diffuse
+./build/dev/test_matrix_simulation_vulkan
+```
+
 ### Vulkan and OpenCL GPU builds
 
 Native Linux and Windows builds include the Vulkan/VkFFT receiver backend

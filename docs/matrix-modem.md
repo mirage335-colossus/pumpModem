@@ -507,8 +507,11 @@ uses the oscillator's declared phase diffusion and the channel's Doppler
 width to select an aperture and spectral weights. The receiver shares each
 checkpoint across every UTC address and all 1,024 payloads. HF Typical
 keeps its qualified 2.56-second, three-bin projection. Other declarations
-can select a different aperture or number of bins. The projection uses
-CPU. A forced GPU-only request reports the unavailable route.
+can select a different aperture or number of bins. The shared-bank projection
+can use a Vulkan FFT and Doppler-weighted power reduction. Automatic compares
+the cost of rolling checkpoint batches on CPU and Vulkan. The three-center
+projection remains on CPU. Device conditioning and reference checks can
+send an individual checkpoint batch back through the CPU projection.
 [Projection model](../_ref/algorithms-matrixModem/fsk-long-duration.md#shared-doppler-bins-for-a-disciplined-carrier)
 
 For a wider spread, Auto selects the lowest-rate compatible grid and keeps
@@ -531,9 +534,9 @@ The transmit grid remains 2.048 seconds. The blind receiver evaluates
 up to 40.96-second timing intervals at 3.2 kHz or 16.384 seconds at 8 kHz.
 It keeps the ±6-second UTC clock allowance and checks all eligible exact
 addresses, up to 46 per onset. These profiles exceed
-the 32-bit browser's sample range. Native simulation renders IQ on the CPU
-when its source exceeds the Vulkan renderer's index range. Native audio
-transmission streams bounded chunks without allocating a whole word.
+the 32-bit browser's sample range. The native Vulkan simulation renderer can
+use the wider sample-coordinate range while retaining bounded batches.
+Native audio transmission streams bounded chunks without allocating a whole word.
 
 At 1 mW with −174 dBm/Hz input noise and a requested 3 dB reserve, the
 declared GPSDO OCXO and shared 30 MHz shift on HF Typical give estimated
@@ -1377,11 +1380,29 @@ build runs one case at a time on its cooperative thread.
 The CPU and GPU indicators count render and receive assignments completed in
 the last ten seconds. The CPU trace shows Data Pump process utilization and the
 GPU trace averages utilization across reporting devices. The result header
-identifies the available Matrix accelerators. Each result row shows simulated
-samples rendered by CPU and GPU plus renderer fallback details when available.
+identifies the available Matrix accelerators. Each active result row shows
+receive assignments and its projection route, then render assignments and
+rendered samples by processor. Renderer fallback details appear when available.
 A GPU render assignment can cover a larger batch than a CPU receive assignment.
 The graph shows unavailable utilization as **N/A**. Each result row is one
 simulated trial.
+
+On 11 December 2026, a full RTX PRO 6000 Blackwell Server Edition with
+driver 595.112.07 passed the bounded wide-renderer and diffuse projection
+checks. The renderer agreed with the CPU within 0.000105 absolute IQ error
+in noisy windows of a 12.88-billion-sample source. The 0–55 Hz diffuse
+fixtures agreed within one signed Q12 unit, including split batches and
+restricted tone pools. A receiver prefix committed 256 cells through Vulkan
+without gaps or CPU projection.
+
+On the same device, the hosted HF GPSDO suite in Automatic used the full
+planned geometry. With the first three cases running, the first update
+showing both GPU stages recorded 29 GPU render assignments covering 30,408,704
+samples and one Vulkan diffuse projection assignment on Acoustic Worst at
+191.6 dB. The same update recorded 3 CPU render and 343 CPU receive
+assignments while the cases warmed up. The suite was then cancelled. This
+checks placement and reporting during startup, without qualifying sustained
+throughput or full-word delivery at those losses.
 
 A bounded CPU-only check on a Ryzen 5 PRO 5650U used four shortened
 rolling-tone cases (None, Acoustic Worst, HF Typical, HF Common), 3,200 cells

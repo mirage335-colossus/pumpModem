@@ -51,8 +51,8 @@ inline std::uint64_t suite_case_memory(const SuiteCase& test, unsigned workers, 
         if (search.long_carrier_wander_hz > 0)
             bytes += (2 * tones * bins * sizeof(float)) * workers;
         // A renderer can keep per-adapter ray/entropy staging and host-visible Vulkan buffers.
-        if (samples <= std::numeric_limits<std::uint32_t>::max())
-            bytes += 96 * mib * std::min({workers, search.vulkan_adapter_limit, renderer_adapters});
+        // This is bounded by the render batch, including for deep holds past the 32-bit sample range.
+        bytes += 96 * mib * std::min({workers, search.vulkan_adapter_limit, renderer_adapters});
     } else {
         // One stored source word and receiver IQ with growth room. Quiet is streamed.
         bytes += 3 * samples * sizeof(matrix::Sample);

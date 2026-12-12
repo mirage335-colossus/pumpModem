@@ -1,3 +1,5 @@
+#include "datapump/crypto.hpp"
+#include "datapump/matrix/receiver.hpp"
 #include "matrix/coherent.hpp"
 #include "matrix/long_power.hpp"
 #include "matrix/projection_device.hpp"
@@ -563,13 +565,156 @@ void check_long_projection(unsigned index, bool tensor) {
             "Vulkan long checkpoint power diverged from CPU beyond the fixture tolerance");
     require(weak_support > .5f, "Vulkan long projection lost the fixture's accumulated weak tone");
 }
+
+void check_long_diffuse_projection(unsigned index) {
+    constexpr auto checkpoint = LongPower::checkpoint_samples;
+    constexpr auto count = 5u;
+    constexpr std::uint32_t untouched = 0xfeedfaceu;
+    struct Fixture { double width_hz; Profile profile; };
+    const std::array fixtures{
+        Fixture{0., {}},
+        Fixture{.5, {}},
+        Fixture{.5, {.position_pool = PositionPool::hf_guarded_128}},
+        Fixture{6., {.waveform = Waveform::mid_15_62}},
+        Fixture{55., {.waveform = Waveform::wide_125}},
+    };
+    const auto tone = [](std::size_t sample) {
+        const auto phase = 2. * std::numbers::pi * 7. * double(sample % cell_samples) / cell_samples;
+        return Sample{float(std::cos(phase)), float(std::sin(phase))};
+    };
+    std::vector<Sample> capture(count * checkpoint);
+    std::mt19937 random(11691);
+    std::normal_distribution<float> gaussian;
+    for (std::size_t i = checkpoint; i < capture.size(); ++i) {
+        const Sample noise{gaussian(random), gaussian(random)};
+        switch (i / checkpoint) {
+        case 2: capture[i] = 1.e8f * noise; break;
+        case 3: capture[i] = 1.e-16f * noise; break;
+        case 4: capture[i] = noise + .08f * tone(i); break;
+        default: capture[i] = noise; break;
+        }
+    }
+    std::string error;
+    const auto device = make_projection_device(error, index);
+    if (!device) throw std::runtime_error("Cannot open Vulkan diffuse projection: " + error);
+    std::string route;
+    bool requires_reference = false;
+    for (const auto& [width_hz, profile] : fixtures) {
+        const LongDiffuse diffuse(profile, width_hz);
+        const auto plan = diffuse.device_plan();
+        const LongPower cpu(capture.size(), true, 1, diffuse);
+        std::vector<std::uint32_t> reference(count * projection_bins);
+        for (unsigned i = 0; i < count; ++i) {
+            cpu.reference_checkpoint(
+                std::span<const Sample, checkpoint>(capture.data() + i * checkpoint, checkpoint),
+                std::span<std::uint32_t, projection_bins>(reference.data() + i * projection_bins, projection_bins), {});
+        }
+        std::vector<std::uint32_t> actual(reference.size(), untouched);
+        const auto dispatch = [&](unsigned first, unsigned size) {
+            if (!device->project_long(std::span(capture).subspan(first * checkpoint, size * checkpoint),
+                    std::span(actual).subspan(first * projection_bins, size * projection_bins),
+                    false, route, error, &requires_reference, &plan)) {
+                throw std::runtime_error("Vulkan diffuse projection failed at width " +
+                    std::to_string(width_hz) + ": " + error);
+            }
+            require(!requires_reference && route.find("Vulkan long diffuse FFT") != std::string::npos,
+                "Diffuse fixture did not execute the requested device FFT");
+        };
+        const auto check_reference = [&] {
+            std::int64_t maximum = 0;
+            for (std::size_t i = 0; i < actual.size(); ++i) {
+                const std::int64_t delta = std::bit_cast<std::int32_t>(actual[i] - reference[i]);
+                maximum = std::max(maximum, std::abs(delta));
+                if (std::abs(delta) > 4)
+                    throw std::runtime_error("Vulkan diffuse Q12 error at width " + std::to_string(width_hz) +
+                        " Hz, checkpoint " + std::to_string(i / projection_bins) + ", bin " +
+                        std::to_string(i % projection_bins) + ": " + std::to_string(delta));
+            }
+            return maximum;
+        };
+        dispatch(0, count);
+        const auto whole_error = check_reference();
+        std::ranges::fill(actual, untouched);
+        dispatch(0, 1);
+        dispatch(1, 3);
+        dispatch(4, 1);
+        const auto split_error = check_reference();
+        require(!device->project_long(std::span(capture).first(checkpoint - 1),
+                    std::span(actual).first(projection_bins), false, route, error, &requires_reference, &plan) &&
+                !requires_reference && !error.empty() && route.empty(),
+            "Vulkan diffuse projection accepted an incomplete checkpoint");
+
+        // The first checkpoint is valid. A finite impulse whose spectral
+        // power overflows, and a separate sharp blocker, must leave both
+        // output checkpoints untouched for CPU reference projection.
+        std::vector<Sample> guarded(capture.begin(), capture.begin() + 2 * checkpoint);
+        guarded[checkpoint + 91] = Sample{0x1p70f};
+        std::vector<std::uint32_t> uncommitted(2 * projection_bins, untouched);
+        const auto check_guard = [&] {
+            require(!device->project_long(guarded, uncommitted, false, route, error, &requires_reference, &plan) &&
+                    requires_reference && !error.empty() && route.empty(),
+                "Vulkan diffuse projection did not request reference projection for an exceptional spectrum");
+            require(std::ranges::all_of(uncommitted, [=](std::uint32_t value) { return value == untouched; }),
+                "Vulkan diffuse projection committed a partial batch before its conditioning check");
+        };
+        check_guard();
+        for (std::size_t i = checkpoint; i < guarded.size(); ++i)
+            guarded[i] = 128.f * tone(i) + 1.e-3f * capture[i];
+        check_guard();
+        dispatch(0, count);
+        check_reference();
+        std::cout << route << " width_hz=" << width_hz << " look_cells=" << plan.config.cells_per_look
+                  << " reference_count=" << plan.reference_count << " checkpoints=" << count
+                  << " whole_q12_error=" << whole_error << " split_q12_error=" << split_error << '\n';
+    }
+}
+
+void check_long_diffuse_receiver_projection() {
+    constexpr auto checkpoint = LongPower::checkpoint_samples;
+    constexpr std::size_t count = 16;
+    const Profile profile{.copies = 1, .cells_per_tone = long_tone_holds.front()};
+    Search search;
+    search.workers = 2;
+    search.vulkan_adapter_limit = 1;
+    search.projection_compute = StageCompute::accelerator;
+    search.long_diffuse_projection = true;
+    search.long_diffuse_doppler_hz = .5f;
+    search.carrier_radius_hz = .003f;
+    search.spread = false;
+    search.keep_detector = false;
+    const auto key = datapump::Crypto::amateur();
+    Receiver receiver(profile, key, search);
+    std::vector<Sample> capture(count * checkpoint);
+    std::mt19937 random(41911);
+    std::normal_distribution<float> gaussian;
+    for (auto& sample : capture) sample = {gaussian(random), gaussian(random)};
+    const auto first = std::span(capture).first(checkpoint - 973);
+    require(receiver.push(first).empty() && receiver.processing().gpu_assignments() == 0,
+            "The long diffuse receiver counted an incomplete checkpoint");
+    require(receiver.push(std::span(capture).subspan(first.size())).empty(),
+            "The receiver published DATA before the full long-hold search aperture");
+    const auto work = receiver.processing();
+    require(work.received == capture.size() && !work.rolling_pending_samples && !work.input_gaps &&
+                !work.host_projection_assignments && !work.rolling_projection_reference_batches &&
+                work.gpu_assignments() > 0 && work.projection_vulkan.assignments > 0 &&
+                work.projection_vulkan.units == count * LongPower::cells_per_checkpoint,
+            "The receiver did not count every eligible long diffuse checkpoint as Vulkan projection");
+    std::string error;
+    const auto devices = matrix_vulkan_adapters(error);
+    require(std::ranges::any_of(work.adapters, [&](const auto& adapter) {
+        return adapter.projection.assignments && adapter.projection.units == work.projection_vulkan.units &&
+            std::ranges::find(devices, adapter.uuid, &MatrixVulkanAdapter::uuid) != devices.end();
+    }), "The long diffuse receiver omitted the physical adapter receipt");
+    std::cout << work.projection_route << " receiver_assignments=" << work.projection_vulkan.assignments
+              << " receiver_cells=" << work.projection_vulkan.units << '\n';
+}
 } // namespace
 
 int main(int argc, char** argv) {
     try {
         std::string error;
         std::optional<unsigned> index;
-        enum class Check { coherent, long_fft, long_tensor } check = Check::coherent;
+        enum class Check { coherent, long_fft, long_tensor, long_diffuse } check = Check::coherent;
         for (int i = 1; i < argc; ++i) {
             const std::string_view option(argv[i]);
             if (option == "--device-index" && !index && i + 1 < argc) {
@@ -580,14 +725,22 @@ int main(int argc, char** argv) {
                 index = parsed_index;
             } else if ((option == "--long-fft" || option == "--long-tensor") && check == Check::coherent) {
                 check = option == "--long-fft" ? Check::long_fft : Check::long_tensor;
+            } else if (option == "--long-diffuse" && check == Check::coherent) {
+                check = Check::long_diffuse;
             } else {
-                throw std::runtime_error("Usage: test_matrix_vulkan_coherent [--device-index N] [--long-fft | --long-tensor]");
+                throw std::runtime_error("Usage: test_matrix_vulkan_coherent [--device-index N] "
+                    "[--long-fft | --long-tensor | --long-diffuse]");
             }
         }
         if (!index) {
             const auto devices = matrix_vulkan_adapters(error);
             if (devices.empty()) throw std::runtime_error("No physical Matrix Vulkan adapter: " + error);
             index = devices.front().index;
+        }
+        if (check == Check::long_diffuse) {
+            check_long_diffuse_projection(*index);
+            check_long_diffuse_receiver_projection();
+            return 0;
         }
         if (check != Check::coherent) {
             check_long_projection(*index, check == Check::long_tensor);

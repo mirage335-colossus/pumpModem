@@ -13,6 +13,8 @@
 
 namespace datapump::matrix::detail {
 
+struct LongDiffuseDevicePlan;
+
 // Applies the unscaled forward 1024-bin FFT to each aperture. Each aperture
 // consists of 512 complex samples followed by 512 zeros. A false result means
 // no physical Vulkan projection was completed; callers may discard the input.
@@ -30,8 +32,9 @@ public:
     // failed or unavailable adapter. The next assignment remains eligible.
     bool project_long(std::span<const Sample> input, std::span<std::uint32_t> increments,
                       bool tensor, std::string& route_device, std::string& error,
-                      bool* requires_reference = nullptr);
+                      bool* requires_reference = nullptr, const LongDiffuseDevicePlan* diffuse = nullptr);
     bool supports_long_tensor() const noexcept;
+    bool supports_long_diffuse() const noexcept;
     std::optional<std::array<std::uint8_t, 16>> device_uuid() const;
 
 private:
@@ -67,6 +70,7 @@ public:
     bool has_rolling_fft_adapter() const noexcept;
     bool has_rolling_tensor_adapter() const noexcept;
     void retire_rolling_tensor(const std::array<std::uint8_t, 16>& uuid);
+    void retire_rolling_diffuse(const std::array<std::uint8_t, 16>& uuid);
     // On failure, discard all apertures. A device can fail after replacing
     // some rows, so retries need the caller's original samples.
     bool project(std::span<Sample> apertures, std::string& route_device, std::string& error,
@@ -76,7 +80,7 @@ public:
     bool project_long(std::span<const Sample> input, std::span<std::uint32_t> increments,
                       bool tensor, std::string& route_device, std::string& error,
                       std::vector<ProjectionAssignment>& assignments, unsigned coordinators,
-                      bool* requires_reference = nullptr);
+                      bool* requires_reference = nullptr, const LongDiffuseDevicePlan* diffuse = nullptr);
 
 private:
     struct Impl;

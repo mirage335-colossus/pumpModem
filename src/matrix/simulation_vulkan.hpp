@@ -12,6 +12,11 @@ namespace datapump::matrix::detail {
 inline constexpr std::size_t simulation_vulkan_block_samples = 4096;
 inline constexpr std::size_t simulation_vulkan_maximum_samples = 1u << 20;
 inline constexpr std::size_t simulation_vulkan_maximum_ray_knots = (1u << 19) + 64;
+// Leave room for rounding the interpolation center and applying its taps
+// while every integer sample coordinate is still exactly representable.
+inline constexpr std::uint64_t simulation_vulkan_coordinate_limit = std::uint64_t{1} << 53;
+inline constexpr auto simulation_vulkan_maximum_source_samples =
+    simulation_vulkan_coordinate_limit - 2 * fractional_support_samples;
 
 struct SimulationVulkanSource {
     std::uint64_t extent, tone_samples;

@@ -288,9 +288,11 @@ void Search::validate(std::uint32_t iq_rate) const {
         if (!(long_diffuse_doppler_hz >= 0 && long_diffuse_doppler_hz <= long_diffuse_max_doppler_hz) ||
             !(std::isfinite(long_diffuse_phase_rad_sqrt_s) && long_diffuse_phase_rad_sqrt_s >= 0))
             throw Error("Matrix long diffuse projection needs a Gaussian Doppler width of 0–55 Hz and finite phase diffusion.");
-        if (projection_compute > StageCompute::cpu ||
-            (compute == Compute::gpu && projection_compute == StageCompute::automatic))
-            throw Error("Matrix long diffuse projection is unavailable on the GPU. Select Auto or CPU processing.");
+        if (projection_compute > StageCompute::accelerator)
+            throw Error("Matrix long diffuse projection supports CPU or Vulkan FFT projection.");
+        if (long_diffuse_translations && (projection_compute == StageCompute::accelerator ||
+            (compute == Compute::gpu && projection_compute == StageCompute::automatic)))
+            throw Error("Matrix three-center diffuse projection requires CPU projection.");
     }
     if (!std::isfinite(energy_cutoff) || energy_cutoff <= 0 ||
         !std::isfinite(coherent_cutoff) || coherent_cutoff <= 0)
@@ -2116,8 +2118,9 @@ struct Receiver::Impl {
     }
 
 #if defined(DATAPUMP_MATRIX_VULKAN)
-    bool audit_rolling_tensor(std::span<const Sample> samples, std::span<const std::uint32_t> increments,
-                              std::span<const detail::ProjectionAssignment> assignments, std::stop_token stop) {
+    bool audit_rolling_projection(std::span<const Sample> samples, std::span<const std::uint32_t> increments,
+                                  std::span<const detail::ProjectionAssignment> assignments,
+                                  bool diffuse, std::stop_token stop) {
         constexpr unsigned audit_interval = 64;
         constexpr int checkpoint_tolerance = 4; // Signed increments at the rolling Q12 scale.
         constexpr auto checkpoint = detail::LongPower::checkpoint_samples;
@@ -2125,7 +2128,8 @@ struct Receiver::Impl {
         std::size_t offset = 0;
         for (const auto& assignment : assignments) {
             const auto found = std::ranges::find(stats.adapters, assignment.uuid, &AdapterWork::uuid);
-            const auto previous = found == stats.adapters.end() ? 0 : found->tensor.assignments;
+            const auto previous = found == stats.adapters.end() ? 0 :
+                (diffuse ? found->projection.assignments : found->tensor.assignments);
             const auto count = assignment.rows / cells_per_checkpoint;
             if (previous % audit_interval == 0) {
                 // Audit a new device before committing its first batch, then
@@ -2139,10 +2143,11 @@ struct Receiver::Impl {
                         const auto delta = std::bit_cast<std::int32_t>(left - right);
                         return delta >= -checkpoint_tolerance && delta <= checkpoint_tolerance;
                     })) {
-                    projection_device.retire_rolling_tensor(assignment.uuid);
+                    if (diffuse) projection_device.retire_rolling_diffuse(assignment.uuid);
+                    else projection_device.retire_rolling_tensor(assignment.uuid);
                     return false;
                 }
-                ++stats.projection_matrix_confirmations;
+                if (!diffuse) ++stats.projection_matrix_confirmations;
             }
             offset += count;
         }
@@ -2160,7 +2165,8 @@ struct Receiver::Impl {
         const auto requested = search.projection_compute;
         const bool forced = requested == StageCompute::accelerator || requested == StageCompute::matrix_dft;
         const bool gpu_only = search.compute == Compute::gpu && requested == StageCompute::automatic;
-        if (!search.long_diffuse_projection && search.compute != Compute::cpu && requested != StageCompute::cpu) {
+        const auto diffuse = long_power->diffuse_device_plan();
+        if (!search.long_diffuse_translations && search.compute != Compute::cpu && requested != StageCompute::cpu) {
             projector = [&](std::span<const Sample> samples, std::span<std::uint32_t> increments) {
                 using detail::Strategy;
                 const detail::StrategyCosts::Shape shape{1, 0, samples.size() / cell_samples, 0};
@@ -2168,7 +2174,7 @@ struct Receiver::Impl {
                 const bool available = !rolling_retry_batches &&
                     (projection_device.ready() || rolling_cpu_seconds >= cold_cpu_seconds);
                 if (rolling_retry_batches) --rolling_retry_batches;
-                const bool tensor_available = projection_device.has_rolling_tensor_adapter();
+                const bool tensor_available = !diffuse && projection_device.has_rolling_tensor_adapter();
                 const bool fft_candidate = gpu_only ? projection_device.has_rolling_fft_adapter() || !tensor_available : available;
                 auto strategy = requested == StageCompute::matrix_dft ? Strategy::tensor :
                     forced ? Strategy::vulkan : rolling_projection_costs.choose_rolling_projection(shape,
@@ -2184,13 +2190,14 @@ struct Receiver::Impl {
                 const auto project = [&] {
                     if (stop.stop_requested()) throw Error("Matrix long power projection interrupted");
                     return projection_device.project_long(samples, increments, strategy == Strategy::tensor,
-                        device, failure, assignments, energy_search.available_coordinators(), &requires_reference);
+                        device, failure, assignments, energy_search.available_coordinators(), &requires_reference,
+                        diffuse ? &*diffuse : nullptr);
                 };
                 bool completed = project();
                 if (!completed && !requires_reference && gpu_only) {
                     // A failed adapter is quarantined by the pool. Try a
                     // surviving FFT adapter or the other GPU arithmetic.
-                    strategy = !projection_device.has_rolling_fft_adapter() && projection_device.has_rolling_tensor_adapter()
+                    strategy = !diffuse && !projection_device.has_rolling_fft_adapter() && projection_device.has_rolling_tensor_adapter()
                         ? Strategy::tensor : Strategy::vulkan;
                     completed = project();
                 }
@@ -2212,11 +2219,12 @@ struct Receiver::Impl {
                     return false;
                 }
                 if (stop.stop_requested()) throw Error("Matrix long power projection interrupted");
-                if (tensor && !forced && !audit_rolling_tensor(samples, increments, assignments, stop)) {
+                if ((diffuse || (tensor && !forced)) &&
+                    !audit_rolling_projection(samples, increments, assignments, diffuse.has_value(), stop)) {
                     ++stats.rolling_projection_reference_batches;
                     guarded_strategy = strategy;
                     host_shape = shape;
-                    stats.projection_status = "Vulkan Tensor rolling checkpoint disagreed with CPU reference";
+                    stats.projection_status = "Vulkan rolling checkpoint disagreed with CPU reference";
                     return false;
                 }
                 auto& work = tensor ? stats.projection_matrix_dft : stats.projection_vulkan;
@@ -2230,8 +2238,12 @@ struct Receiver::Impl {
                 stats.projection_input_bytes += samples.size_bytes();
                 stats.projection_output_bytes += increments.size_bytes();
                 stats.projection_device = std::move(device);
-                stats.projection_route = tensor ? "Vulkan Tensor Core rolling power" :
-                    gpu_only ? "Vulkan FFT rolling power" : "CPU + Vulkan FFT rolling power";
+                if (diffuse)
+                    stats.projection_route = stats.host_projection_assignments ?
+                        "CPU + Vulkan FFT rolling diffuse projection" : "Vulkan FFT rolling diffuse projection";
+                else
+                    stats.projection_route = tensor ? "Vulkan Tensor Core rolling power" :
+                        gpu_only ? "Vulkan FFT rolling power" : "CPU + Vulkan FFT rolling power";
                 stats.projection_status = "Vulkan rolling projection completed";
                 return true;
             };
@@ -2240,7 +2252,11 @@ struct Receiver::Impl {
         const auto cells = long_power->push(input, energy_search, stop, projector);
         if (!cells) return;
         record(stats.projection, started_projection, cells);
-        if (cells > device_cells) ++stats.host_projection_assignments;
+        if (cells > device_cells) {
+            ++stats.host_projection_assignments;
+            if (search.long_diffuse_projection && stats.projection_vulkan.assignments)
+                stats.projection_route = "CPU + Vulkan FFT rolling diffuse projection";
+        }
 #if defined(DATAPUMP_MATRIX_VULKAN)
         if (host_shape && guarded_strategy) {
             // Measure the route that withdrew the batch with its CPU replay.
@@ -3782,7 +3798,9 @@ Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
          search.coherent_compute > StageCompute::cpu || search.tensor_compute > StageCompute::cpu))
         throw Error("Matrix long holds use rolling power without affine, phase, covariance or Helper trials.");
 #if !defined(DATAPUMP_MATRIX_VULKAN)
-    if (profile.long_tone_energy() && search.projection_compute > StageCompute::cpu)
+    if (profile.long_tone_energy() && (search.projection_compute > StageCompute::cpu ||
+        (search.long_diffuse_projection && search.compute == Compute::gpu &&
+         search.projection_compute == StageCompute::automatic)))
         throw Error("Matrix Vulkan rolling projection is unavailable in this CPU-only build.");
 #endif
     if (search.configured_utc_opening &&

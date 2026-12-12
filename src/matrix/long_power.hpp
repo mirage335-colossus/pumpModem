@@ -98,6 +98,11 @@ public:
 
     std::size_t buffered_samples() const noexcept { return buffer_checkpoints_ ? filled_ : 0; }
 
+    std::optional<LongDiffuseDevicePlan> diffuse_device_plan() const noexcept {
+        if (!diffuse_ || columns_ != projection_bins) return {};
+        return diffuse_->device_plan();
+    }
+
     void row(std::uint64_t first_sample, std::size_t cell_count,
              std::span<float, projection_bins> result, unsigned plane = 1) const {
         const bool translations = columns_ == LongDiffuse::translated_bins;
@@ -269,7 +274,7 @@ private:
     void project_checkpoint_rows(std::span<const Sample> input, std::size_t count, EnergySearch& workers,
                                  std::stop_token stop, const BatchProjector& device) {
         std::array<std::uint32_t, (maximum_batch_samples / checkpoint_samples) * columns> increments;
-        if (diffuse_ || !device || !device(input, std::span(increments).first(count * columns))) {
+        if (!device || !device(input, std::span(increments).first(count * columns))) {
             workers.parallel(count, stop, [&](std::size_t index) {
                 const auto samples = std::span<const Sample, checkpoint_samples>(
                     input.data() + index * checkpoint_samples, checkpoint_samples);
