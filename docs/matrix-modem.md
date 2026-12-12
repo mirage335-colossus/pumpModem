@@ -2338,6 +2338,90 @@ Use frozen geometry and known-channel projection references before
 qualifying longer holds or altered phase arithmetic.
 [Render batching and phase overlap](../src/matrix/simulation.cpp)
 
+### Review of the 530.4-second HF suite
+
+The two-adapter run passed all 52 nominal replays. It enabled Vulkan
+on both adapters in every case, with no reported allocation or mapping
+retry. Vulkan rendered 99.87% of 634.86 billion IQ samples, projected
+32.28% of rolling cells and handled 1.95% of explicit energy evaluations.
+Seven rows ended on the Vulkan Tensor Core rolling route. The final route
+and assignment counters describe completed work. Device utilization and
+the fraction of all projection work done by Tensor Cores require separate
+measurements. Crystal reported 2.46 billion admission certificates and
+56.90 million explicit evaluations. The host corrects trajectory rows and
+bounds legal shifts before submitting surviving keyed scores.
+[Carrier admission and scoring](../src/matrix/receiver.cpp)
+
+The closest passing score was 11.259 against a cutoff of 10.310 for
+Mediocre Aurora Best. That difference belongs to the detector statistic.
+The 3 dB link reserve is a separate planning quantity.
+
+All cases started within 16.56 s of the simulation batch. Fifty-one cases
+received two worker lanes and its final queued case, Crystal EME Focused,
+received six. At 450 s, the 11 remaining cases held 22 of 108 lanes. The
+slowest case, Crystal HF Best, took 513.16 s including 315.87 s of receive
+work. These are lease and timing observations from one concurrent test.
+Changing launch order alone can remove little of that tail. Elastic lane
+growth would also need to account for receiver scratch, worker stacks and
+renderer ownership while the active case runs.
+[Suite admission](../src/gui/matrix/test_suite_batch.hpp)
+
+The log reports 4,148 s of next-slab phase preparation overlapped with
+5,926 s of render/setup across cases, alongside 3,639 s of phase outside
+render. Phase overlap measures work already hidden by rendering. In the
+same-airtime IC-7100 Aurora Best-to-Worst comparison, render/setup grew
+from 138.64 to 228.54 s while total phase grew from 165.06 to 166.46 s.
+At 8 kHz the 55 Hz Gaussian declaration prepares 5.5 times as many fading
+knots per slab as the 10 Hz declaration. A pinned Ryzen 5650U core ran the
+production four-field knot code over 100.66 million IQ-equivalent samples.
+Median knot preparation was 0.43 s at 10 Hz and 1.68 s at 55 Hz. These
+isolated host times exclude oscillator phase, GPU transfers and reception.
+The suite now reports the existing ray-knot, entropy and mapped-copy
+timers along with submit/fence and GPU command time. Those sums can
+overlap across adapters. GPU command timestamps cover device execution
+between recorded commands.
+[Host knot implementation](../src/channel_random_process.hpp) ·
+[Vulkan timestamp queries](https://docs.vulkan.org/spec/latest/chapters/queries.html#queries-timestamps)
+
+On GCC and Clang x86-64 builds with AVX2, batched fading forms 16 adjacent
+knots at once and accumulates each in the original 53-tap order with
+separate double-precision multiply and add. The portable four-knot code
+and scalar tail still cover other hosts and short windows. In four paired 55 Hz measurements on a
+pinned Ryzen 5650U core, median host preparation for 22,149,737 knots
+across four fields fell from 0.799 to 0.658 CPU seconds (17.6%). All knot
+bit patterns matched the original at 0.001, 10 and 55 Hz.
+[Batched Gaussian FIR](../src/channel_random_process.hpp)
+
+Bulk AES-CTR noise generation now reads a reusable 32 KiB zero block
+instead of clearing and rereading the destination. It preserves the same
+continuous AES stream and still uses fresh private entropy. On the same
+processor, median time for 2 GiB in 1 MiB requests fell from 0.331 to
+0.313 s. At 16 MiB per request, median time fell from 0.736 to 0.444 s,
+with more timing variation. These are host-stage timings. The native test
+compares the output across multiple chunks with a single EVP update.
+[Noise generator](../src/background_noise.cpp) ·
+[OpenSSL EVP updates](https://docs.openssl.org/3.0/man3/EVP_EncryptInit/)
+
+Matched native replays recovered the expected addressed DATA and scored
+physical quiet with zero gaps before and after both changes. The Crystal
+HF Typical case used a 157 dB quote with −5.75 s of UTC mismatch. The
+GPSDO Aurora Worst case used a 165 dB quote at the full reserve. Each
+replay drew fresh background noise.
+
+The 409,600-cell aggregate is the largest current rolling profile. Its
+16-checkpoint merge bounds both the signed Q12 differences and prefix
+storage. At the same merge factor, retaining a DATA word at twice the
+cell count would grow the 1024-column prefix from about 200 to 400 MiB,
+before tracking and ingest support. That exceeds the 256 MiB admission
+limit. Changing merge granularity changes the scored acquisition grid.
+These are implementation
+limits. The clean-to-Aurora loss difference also includes a 2.5× shorter
+GPSDO DATA duration and a different projection geometry, as measured in
+the previous review. The suite continues to run each selected case once
+using its declared channel, scheduled DATA and one scored quiet slot.
+[Hold catalogue](../include/datapump/matrix/modem.hpp) ·
+[Rolling workspace](../src/matrix/long_power.hpp)
+
 ## Experimental address and receiver
 
 Keys use the existing independent AES and Serpent roots. The 6.25 Hz UTC

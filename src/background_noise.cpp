@@ -22,8 +22,8 @@ constexpr std::size_t kIvBytes = 16;
 constexpr std::size_t kBufferBytes = 4096;
 constexpr std::size_t kAesBlockBytes = 16;
 constexpr std::size_t kGaussianEntropyBytes = 2 * sizeof(std::uint64_t);
-constexpr std::size_t kMaxUpdateBytes =
-    static_cast<std::size_t>(std::numeric_limits<int>::max()) / kAesBlockBytes * kAesBlockBytes;
+constexpr std::size_t kCtrZeroChunkBytes = 32u << 10;
+static_assert(kCtrZeroChunkBytes % kAesBlockBytes == 0);
 using CipherContext = std::unique_ptr<EVP_CIPHER_CTX, decltype(&EVP_CIPHER_CTX_free)>;
 
 void check(bool ok, const char* message) {
@@ -147,14 +147,19 @@ struct Generator::Impl {
         const auto count = output.size() / kAesBlockBytes;
         if (blocks > std::numeric_limits<std::uint64_t>::max() - count)
             throw std::runtime_error("AES-CTR per-transmission counter exhausted");
-        const auto length = static_cast<int>(output.size());
-        std::ranges::fill(output, 0);
-        int produced = 0;
-        if (EVP_EncryptUpdate(context.get(), output.data(), &produced, output.data(), length) != 1 ||
-            produced != length) {
-            OPENSSL_cleanse(output.data(), output.size());
-            context.reset();
-            throw std::runtime_error("OpenSSL AES-256-CTR generation failed");
+        // Reuse a zero source so EVP writes the keystream directly to the
+        // output. Splitting preserves the continuous CTR state.
+        static constexpr std::array<std::uint8_t, kCtrZeroChunkBytes> zeros{};
+        for (std::size_t offset = 0; offset < output.size();) {
+            const auto length = static_cast<int>(std::min(zeros.size(), output.size() - offset));
+            int produced = 0;
+            if (EVP_EncryptUpdate(context.get(), output.data() + offset, &produced, zeros.data(), length) != 1 ||
+                produced != length) {
+                OPENSSL_cleanse(output.data(), output.size());
+                context.reset();
+                throw std::runtime_error("OpenSSL AES-256-CTR generation failed");
+            }
+            offset += static_cast<std::size_t>(length);
         }
         blocks += count;
     }
@@ -172,9 +177,8 @@ struct Generator::Impl {
         output = output.subspan(cached);
         while (output.size() >= kAesBlockBytes) {
             const auto whole = output.size() / kAesBlockBytes * kAesBlockBytes;
-            const auto count = std::min(whole, kMaxUpdateBytes);
-            encrypt_zero_blocks(output.first(count));
-            output = output.subspan(count);
+            encrypt_zero_blocks(output.first(whole));
+            output = output.subspan(whole);
         }
         if (!output.empty()) {
             refill();

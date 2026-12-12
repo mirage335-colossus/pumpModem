@@ -26,11 +26,6 @@ struct SuiteStageTimes {
     std::size_t peak_host_render_buffers = 0;
 };
 
-struct SuiteVulkanTiming {
-    std::uint64_t submissions = 0, timed_submissions = 0;
-    double submit_fence_seconds = 0, device_command_seconds = 0;
-};
-
 struct SuiteVulkanMemory {
     std::size_t adapters_opened = 0, adapters_used = 0;
     std::size_t used_buffer_bytes = 0, used_device_local_bytes = 0;
@@ -50,7 +45,7 @@ struct SuiteRow {
     unsigned render_workspace_deferrals = 0, render_workspace_recoveries = 0;
     std::string projection_route, projection_status, render_status;
     std::optional<SuiteStageTimes> stages;
-    SuiteVulkanTiming vulkan_timing;
+    matrix::SimulationWork::VulkanStages vulkan_timing;
     std::optional<double> wall_seconds;
     std::optional<SuiteDataEvidence> data;
     std::optional<matrix::UtcTime> scheduled_data_utc;
@@ -264,9 +259,7 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                                         current.stages = SuiteStageTimes{render->phase_seconds, render->render_seconds,
                                             render->receiver_seconds, render->observer_seconds, render->phase_overlap_seconds,
                                             render->vulkan_setup_seconds, render->peak_buffer_bytes};
-                                        const auto& timing = render->render_vulkan_stages;
-                                        current.vulkan_timing = {timing.submissions, timing.timed_submissions,
-                                            timing.submit_fence_seconds, timing.device_command_seconds};
+                                        current.vulkan_timing = render->render_vulkan_stages;
                                         auto& memory = current.vulkan_memory;
                                         memory = {.adapters_opened = render->render_adapters.size()};
                                         for (const auto& adapter : render->render_adapters) {

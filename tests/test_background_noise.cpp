@@ -59,6 +59,15 @@ void bulk_gaussian_entropy() {
     const std::array<std::uint8_t, 32> key{};
     const std::array<std::uint8_t, 16> iv{};
     const Config config{Mode::SuppressionDb, 30};
+    constexpr std::size_t zero_chunk_bytes = 32u << 10;
+    std::vector<std::uint8_t> boundary_expected(2 * zero_chunk_bytes + 16);
+    std::vector<std::uint8_t> boundary_actual(boundary_expected.size());
+    testing_aes_ctr_bytes(key, iv, boundary_expected);
+    auto boundary_generator = testing_generator(config, key, iv);
+    boundary_generator.fill_gaussian_entropy(boundary_actual);
+    check(boundary_actual == boundary_expected,
+          "bulk Gaussian entropy changed AES bytes across a zero-source chunk");
+
     auto bulk = testing_generator(config, key, iv);
     auto scalar = testing_generator(config, key, iv);
     check(bulk.real() == scalar.real(), "bulk stream fixture failed to reach the same scalar offset");

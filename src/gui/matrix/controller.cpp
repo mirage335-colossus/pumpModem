@@ -1263,7 +1263,7 @@ struct Controller::Impl {
                     out<<"\n  Stage wall times in s · RX "<<std::fixed<<std::setprecision(2)<<time.receiver
                         <<" · render/setup "<<time.render<<" · phase outside render "<<time.phase
                         <<" · callbacks "<<time.observer;
-                    if(time.phase_overlap>0)out<<" · phase within render "<<time.phase_overlap;
+                    if(time.phase_overlap>0)out<<" · phase within render "<<time.phase_overlap<<" (overlap)";
                     if(time.vulkan_setup>0)out<<" · Vulkan setup within render "<<time.vulkan_setup;
                     out<<" · "<<time.peak_host_render_buffers/mib<<" MiB peak host render buffers";
                 }
@@ -1291,6 +1291,10 @@ struct Controller::Impl {
                     if(timing.timed_submissions)out<<timing.device_command_seconds<<" s GPU commands";
                     else out<<"GPU command time unavailable";
                     out<<" · "<<timing.timed_submissions<<'/'<<timing.submissions<<" timed submissions";
+                    if(timing.ray_seconds>0)out<<" · "<<timing.ray_seconds<<" s ray knots";
+                    if(timing.entropy_seconds>0)out<<" · "<<timing.entropy_seconds<<" s AES entropy";
+                    if(timing.mapped_input_seconds>0)out<<" · "<<timing.mapped_input_seconds<<" s mapped input";
+                    if(timing.mapped_output_seconds>0)out<<" · "<<timing.mapped_output_seconds<<" s mapped output";
                 }
                 for(std::size_t processor=0;processor<assignments.size();++processor)
                     assignments[processor]+=row.receive_assignments[processor]+row.render_assignments[processor];

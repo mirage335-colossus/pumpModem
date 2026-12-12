@@ -13,6 +13,11 @@
 #include <span>
 #include <vector>
 
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#include <immintrin.h>
+#define DATAPUMP_FIXED_GAUSSIAN_AVX2 1
+#endif
+
 namespace datapump::channel_model::detail {
 
 inline std::uint64_t random_process_mix(std::uint64_t x) {
@@ -53,6 +58,34 @@ class FixedGaussianProcess {
     double variance_quadratic_, variance_cubic_;
     std::array<Cached, cache_size> innovations_{};
     std::array<Cached, 4> knots_{};
+
+#if defined(DATAPUMP_FIXED_GAUSSIAN_AVX2)
+    static constexpr std::size_t avx2_knots = 16;
+
+    __attribute__((target("avx2")))
+    static std::size_t convolve_avx2(double* storage, std::size_t count, const double* kernel) {
+        std::size_t i = 0;
+        for (; count - i >= avx2_knots; i += avx2_knots) {
+            auto first = _mm256_setzero_pd();
+            auto second = _mm256_setzero_pd();
+            auto third = _mm256_setzero_pd();
+            auto fourth = _mm256_setzero_pd();
+            for (int k = 0; k < taps; ++k) {
+                const auto coefficient = _mm256_broadcast_sd(kernel + k);
+                const auto* input = storage + i + k;
+                first = _mm256_add_pd(first, _mm256_mul_pd(coefficient, _mm256_loadu_pd(input)));
+                second = _mm256_add_pd(second, _mm256_mul_pd(coefficient, _mm256_loadu_pd(input + 4)));
+                third = _mm256_add_pd(third, _mm256_mul_pd(coefficient, _mm256_loadu_pd(input + 8)));
+                fourth = _mm256_add_pd(fourth, _mm256_mul_pd(coefficient, _mm256_loadu_pd(input + 12)));
+            }
+            _mm256_storeu_pd(storage + i, first);
+            _mm256_storeu_pd(storage + i + 4, second);
+            _mm256_storeu_pd(storage + i + 8, third);
+            _mm256_storeu_pd(storage + i + 12, fourth);
+        }
+        return i;
+    }
+#endif
 
     double innovation(std::int64_t index) {
         auto& cached = innovations_[static_cast<std::uint64_t>(index) % cache_size];
@@ -147,6 +180,10 @@ public:
             // the overwritten innovations.
             constexpr std::size_t lanes = 4;
             std::size_t i = 0;
+#if defined(DATAPUMP_FIXED_GAUSSIAN_AVX2)
+            if (count >= avx2_knots && __builtin_cpu_supports("avx2"))
+                i = convolve_avx2(storage.data(), count, kernel_.data());
+#endif
             for (; count - i >= lanes; i += lanes) {
                 std::array<double, lanes> values{};
                 for (std::size_t k = 0; k < kernel_.size(); ++k)
@@ -192,3 +229,5 @@ public:
 };
 
 } // namespace datapump::channel_model::detail
+
+#undef DATAPUMP_FIXED_GAUSSIAN_AVX2
