@@ -19,7 +19,9 @@ Equivalent noise floor after receiving antenna losses.
 
 Equivalent path loss for remaining link budget.
 
-- 165dB
+- Sub9kHz Severe Transatlantic 140dB
+
+- Sub9kHz Severe Transpacific 165dB
 
 ---
 

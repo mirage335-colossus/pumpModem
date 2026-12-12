@@ -138,7 +138,9 @@ Both transmitter and receiver must be designed to maximize computational ceiling
 
 - HF communications at low transmit power (2mW-100mW), high path loss (>150dB), and typical deleterious (eg. ionospheric) conditions, is an important use case.
 
-- Sub-9kHz may also be an interesting use case, due to not only possible usefulness, but also many of the issues of HF in the very different conditions of lower frequency, less but not completely non-deleterious (eg. ionospheric) conditions, practically limited transmit power. For sub-9kHz, it is suggested to possibly use 25mHz Total Bandwidth, 5mHz FSK Spacing, 0.25mHz FSK Rate , at 2 mW transmitter power (which already includes losses from a 10kW amplifier into an antenna), the usual −164 dBm/Hz thermal noise floor, and 190dB equivalent path loss (this path loss already includes the noise floor being quite higher than usual thermal noise).
+- Sub-9kHz may also be an interesting use case, due to not only possible usefulness, but also many of the issues of HF in the very different conditions of lower frequency, less but not completely non-deleterious (eg. ionospheric) conditions, practically limited transmit power. For sub-9kHz, it is suggested to possibly use 25mHz Total Bandwidth, 5mHz FSK Spacing, 0.25mHz FSK Rate .
+
+- Sub-9kHz radiated transmit power after transmitting antenna losses, equivalent noise floor after receiving antenna losses, and equivalent path loss for the remaining link budget, etc, have been researched.
 
 
 
