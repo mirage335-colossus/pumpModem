@@ -831,8 +831,10 @@ class ManagedBrowserTests(unittest.TestCase):
     client = 'a' * 64
 
     def start_bridge(self, script=READY_PEER, **kwargs):
-        bridge = browser_bridge.start([sys.executable, '-u', '-c', script],
-                                      managed=True, **kwargs)
+        self.start_command([sys.executable, '-u', '-c', script], **kwargs)
+
+    def start_command(self, command, **kwargs):
+        bridge = browser_bridge.start(command, managed=True, **kwargs)
         self.addCleanup(bridge.close)
         self.bridge = bridge
         self.url = urlsplit(bridge.url)
@@ -1019,6 +1021,46 @@ class ManagedBrowserTests(unittest.TestCase):
         self.attach()
         self.wait_status('failed')
         self.assertIn('worker disconnected', self.bridge.status()[1])
+
+    def test_managed_failure_reports_only_fixed_relay_or_ssh_detail(self):
+        cases = (
+            ('simulation-worker', 'sys.exit(7)', 'The native simulation worker exited with an error.'),
+            ('simulation-worker', 'os.kill(os.getpid(), signal.SIGSEGV)',
+             'The native simulation worker stopped (SIGSEGV).'),
+            ('ssh', 'sys.exit(255)', 'The simulation SSH connection failed (exit 255).'),
+        )
+        for executable_name, action, expected in cases:
+            with self.subTest(action=action), tempfile.TemporaryDirectory() as directory:
+                executable = Path(directory) / executable_name
+                child = READY_PEER.replace(
+                    "    sys.stdout.buffer.write(frame(103,struct.pack('<I',0)))",
+                    f"    print('opaque private stderr fixture', file=sys.stderr, flush=True)\n    {action}",
+                )
+                executable.write_text(
+                    '#!/usr/bin/env python3\nimport os, resource, signal\n'
+                    'resource.setrlimit(resource.RLIMIT_CORE, (0, 0))\n' + child,
+                )
+                executable.chmod(0o700)
+                relay = Path(browser_bridge.__file__).with_name('worker_relay.py')
+                command = ([str(executable)] if executable_name == 'ssh'
+                           else [sys.executable, str(relay), str(executable)])
+                self.start_command(command)
+                worker = self.bridge.server.worker
+                session = self.attach()
+                self.request('/input', data=frame(2), session=session)
+                self.wait_status('failed')
+                self.assertEqual(self.bridge.status(), ('failed', expected))
+                with self.assertRaises(urllib.error.HTTPError) as closed:
+                    self.request('/output', data=None, session=session)
+                self.assertEqual(closed.exception.code, 410)
+                self.assertEqual(closed.exception.read().decode(), expected)
+                self.assertTrue(browser_bridge.is_simulation_failure_detail(expected))
+                self.bridge.close()
+                self.assertIsNotNone(worker.process.returncode)
+
+    def test_unexpected_detail_is_outside_simulation_failure_allowlist(self):
+        for detail in (None, [], {'private': 'value'}, 'opaque private stderr fixture'):
+            self.assertFalse(browser_bridge.is_simulation_failure_detail(detail))
 
 
 if __name__ == '__main__':

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Real inherited-pipe worker checks; never start a web server or socket."""
+import fcntl
 import json
 import os
 import select
@@ -51,6 +52,24 @@ assert b"No-socket worker boundary active" in checked.stdout
 with open(os.devnull, "wb") as sink:
     rejected = subprocess.run([worker], stdin=subprocess.DEVNULL, stdout=sink, stderr=subprocess.PIPE, timeout=10)
 assert rejected.returncode != 0 and b"anonymous pipes" in rejected.stderr
+
+# A genuinely blocked reader must still terminate the worker. Prefill the
+# anonymous pipe so this does not depend on the initial snapshot's size.
+output_reader, output_writer = os.pipe()
+try:
+    capacity = fcntl.fcntl(output_writer, fcntl.F_GETPIPE_SZ)
+    assert os.write(output_writer, bytes(capacity)) == capacity
+    with subprocess.Popen([worker, "--simulation-only"], stdin=subprocess.PIPE,
+                          stdout=output_writer, stderr=subprocess.PIPE) as stalled:
+        try:
+            assert stalled.wait(timeout=10) == 1
+            assert b"host output pipe stalled" in stalled.stderr.read()
+        finally:
+            if stalled.poll() is None:
+                stalled.kill()
+finally:
+    os.close(output_writer)
+    os.close(output_reader)
 
 process = launch()
 try:

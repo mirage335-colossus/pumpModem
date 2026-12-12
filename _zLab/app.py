@@ -284,7 +284,9 @@ def load_catalog(client, cloud='SECURE'):
 
 
 class State:
-    """Persist only ownership records, before sending create requests."""
+    """Keep ownership records and the last safe Simulation failure locally."""
+
+    _SIMULATION_FAILURE = 'last-simulation-failure.json'
     def __init__(self, path=None):
         self.path = Path(path or (Path(os.environ.get('XDG_STATE_HOME', Path.home()/'.local/state')) /
                                   'pumpModem/runpod-lab/jobs.json'))
@@ -330,7 +332,7 @@ class State:
 
     def queue_end(self, name):
         """Record an End click independently of an in-flight ownership write."""
-        self._write_end(self._end_file(name), name)
+        self._write_private(self._end_file(name), name)
 
     def queue_linode_end(self, record):
         """Publish approval for the instance, or its unique pending create name."""
@@ -338,7 +340,7 @@ class State:
         if (record.get('provider') != 'linode'
                 or not self._valid_linode_identity(name, identity)):
             raise ValueError('Invalid Linode identity for termination approval.')
-        self._write_end(self._end_file(name, linode=True), name + '\n' + (identity or ''))
+        self._write_private(self._end_file(name, linode=True), name + '\n' + (identity or ''))
 
     @staticmethod
     def _valid_linode_identity(name, identity):
@@ -348,10 +350,10 @@ class State:
             return isinstance(name, str) and re.fullmatch(r'pump-lab-[a-f0-9]{24}', name)
         return isinstance(identity, str) and re.fullmatch(r'[1-9][0-9]{0,31}', identity)
 
-    def _write_end(self, filename, content):
+    def _write_private(self, filename, content):
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         directory = self._state_directory()
-        temporary = '.end-writing-' + secrets.token_hex(16)
+        temporary = '.writing-' + secrets.token_hex(16)
         try:
             descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL,
                                  0o600, dir_fd=directory)
@@ -369,6 +371,48 @@ class State:
                     pass
         finally:
             os.close(directory)
+
+    def remember_simulation_failure(self, detail, deployment_receipt, seconds):
+        from browser_bridge import is_simulation_failure_detail
+        if not is_simulation_failure_detail(detail):
+            return
+        worker_hash = re.search(r'^(?:PUMP_LAB_WORKER_SHA256=|Worker SHA-256: )([a-f0-9]{64})$',
+                                deployment_receipt, re.MULTILINE)
+        note = {
+            'time_utc': time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime()),
+            'seconds': max(0, int(seconds)),
+            'worker_sha256': worker_hash[1] if worker_hash else None,
+            'detail': detail,
+        }
+        self._write_private(self._SIMULATION_FAILURE, json.dumps(note))
+
+    def last_simulation_failure(self):
+        from browser_bridge import is_simulation_failure_detail
+        try:
+            directory = self._state_directory()
+            try:
+                descriptor = os.open(self._SIMULATION_FAILURE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                                     dir_fd=directory)
+                with os.fdopen(descriptor, 'rb') as source:
+                    info = os.fstat(source.fileno())
+                    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                            or info.st_mode & 0o077 or not 0 < info.st_size <= 1024):
+                        return None
+                    note = json.loads(source.read(1025))
+            finally:
+                os.close(directory)
+        except (OSError, ValueError):
+            return None
+        if not isinstance(note, dict) or set(note) != {'time_utc', 'seconds', 'worker_sha256', 'detail'}:
+            return None
+        timestamp, seconds, digest = note['time_utc'], note['seconds'], note['worker_sha256']
+        if (not isinstance(timestamp, str)
+                or not re.fullmatch(r'\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC', timestamp, re.ASCII)
+                or type(seconds) is not int or not 0 <= seconds < 2**63
+                or (digest is not None and (not isinstance(digest, str) or not re.fullmatch(r'[a-f0-9]{64}', digest)))
+                or not is_simulation_failure_detail(note['detail'])):
+            return None
+        return note
 
     def queued_ends(self):
         """Read complete, private termination markers published by this app."""
@@ -1315,6 +1359,7 @@ class App:
         self.preferred_compute = None
         self.catalog_after = None
         self.bridge = None
+        self.simulation_started_at = None
         self.shell_command = ''
         self.bridge_close_failed = False
         self.browser_attached = False
@@ -1514,7 +1559,14 @@ class App:
             return False
 
     def show_receipt(self):
-        messagebox.showinfo('Deployment receipt', self.deployment_receipt.get() or 'No receipt available.')
+        receipt = self.deployment_receipt.get()
+        if note := self.accounts['runpod'].state.last_simulation_failure():
+            failure = ('Last simulation failure\n'
+                       f"{note['time_utc']} · {note['seconds']} s since session opened\n"
+                       f"{note['detail']}\n"
+                       f"Worker SHA-256: {note['worker_sha256'] or 'unavailable'}")
+            receipt = '\n\n'.join(filter(None, (receipt, failure)))
+        messagebox.showinfo('Deployment receipt', receipt or 'No receipt available.')
 
     def dismiss_missing(self):
         if self.busy or self.session_record or self.deploying:
@@ -1659,6 +1711,13 @@ class App:
                 and record and self.bridge and not self.closing_bridge
                 and not self.bridge_close_failed):
             state, detail = self.bridge.status()
+            if state == 'failed' and self.simulation_started_at is not None:
+                seconds = time.monotonic() - self.simulation_started_at
+                try:
+                    self.accounts['runpod'].state.remember_simulation_failure(
+                        detail, self.deployment_receipt.get(), seconds)
+                except (OSError, ValueError):
+                    pass  # Failure reporting must not prevent instance cleanup.
             if state == 'active':
                 self.browser_attached = True
             elif state == 'ended' or (state == 'failed' and self.browser_attached):
@@ -2476,6 +2535,8 @@ class App:
                 self.deployment_receipt.set(receipt)
                 if not webbrowser.open(bridge.url):
                     raise ValueError('Could not open the simulation in your browser.')
+                self.simulation_started_at = time.monotonic() if profile == 'simulation' else None
+                self.end_notice = ''
                 self.shell_command = shell_command
                 self.setting_up = False
                 self.setup_stage = ''
@@ -2665,12 +2726,12 @@ class App:
                 self.refresh()
             if status == Ownership.TERMINATION_FAILED:
                 error = record.get('termination_error', '')
-                self.status.set(f'Termination failed. {error} Select the instance and choose End simulation to retry.')
+                result = f'Termination failed. {error} Select the instance and choose End simulation to retry.'
             elif status == Ownership.NOT_VISIBLE:
-                self.status.set(f'The instance is no longer visible to this {self.account_for(record).name} API key.')
+                result = f'The instance is no longer visible to this {self.account_for(record).name} API key.'
             else:
                 result = 'Linode instance terminated.' if record.get('provider') == 'linode' else 'Pod terminated.'
-                self.status.set(' '.join(filter(None, (getattr(self, 'end_notice', ''), result))))
+            self.status.set(' '.join(filter(None, (getattr(self, 'end_notice', ''), result))))
         elif (self.session_record and not record and self.creating_name is None and not self.busy
               and job_identity(self.session_record) not in self.ending_names):
             self.session_record = None

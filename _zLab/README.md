@@ -457,6 +457,24 @@ recovery, and cancellation. The native renderer fixture also passed on
 each of the three cards, including concurrent output and lease reuse.
 [Matrix suite scheduling](../docs/matrix-modem.md#test-suites)
 
+The worker starts its output stall timer after it attempts to send pending
+output. A slow application step can therefore finish and publish a snapshot.
+An actual pipe blockage still times out. A matched native worker check with
+a 3.25-second delay and a draining reader reproduced the old false timeout
+and delivered the next snapshot with the repair.
+
+On a fresh RunPod instance with three full RTX 5090 GPUs and driver 595.112.13,
+the watchdog repair completed **All Test Suites** in Automatic mode through
+zLab's managed HTTP bridge. All 52 cases passed in 1,074.8 seconds with the
+full 184-lane receiver budget available. The bridge stayed active through the
+terminal result. The container recorded zero memory or process limit events.
+
+**Advanced → Deployment receipt** includes the last Simulation worker
+failure, when it occurred, elapsed session time, and the deployed worker
+SHA-256 when available. zLab saves one local receipt before automatic pod
+cleanup. It records an allowlisted exit or connection reason and excludes
+remote stderr and modem data.
+
 The short RunPod fixture covers one
 simulation configuration. On a full RTX PRO 6000 Blackwell Server Edition,
 automatic deployment installed the missing build dependencies and selected

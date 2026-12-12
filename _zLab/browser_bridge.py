@@ -26,6 +26,8 @@ import threading
 import time
 from types import SimpleNamespace
 
+from worker_relay import SIMULATION_NATIVE_FAILURE, SIMULATION_NATIVE_SIGNALS, SIMULATION_SIGNAL_BASE
+
 ROOT = Path(__file__).resolve().parent.parent
 _spec = importlib.util.spec_from_file_location('datapump_lab_preview', ROOT / 'tools' / 'preview.py')
 _preview = importlib.util.module_from_spec(_spec)
@@ -39,8 +41,20 @@ _RECONNECT_GRACE = 8
 _BROWSER_LEASE = 90
 _BROWSER_OUTPUT_FULL = 'Browser output queue is full'
 _SIMULATION_DISCONNECTED = 'The native simulation worker disconnected.'
+_SIMULATION_CONNECTION_FAILED = 'The simulation SSH connection failed (exit 255).'
+_SIMULATION_WORKER_FAILED = 'The native simulation worker exited with an error.'
+_SIMULATION_SIGNAL_FAILURES = {
+    sig: f'The native simulation worker stopped ({sig.name}).' for sig in SIMULATION_NATIVE_SIGNALS
+}
 _SNAPSHOT_PREFIX = struct.pack('<4sI', b'DPW1', 101)
 _CLIENT_ID = re.compile(r'[a-f0-9]{64}')
+
+
+def is_simulation_failure_detail(detail):
+    return isinstance(detail, str) and (detail in (
+        _BROWSER_OUTPUT_FULL, _SIMULATION_DISCONNECTED, _SIMULATION_CONNECTION_FAILED,
+        _SIMULATION_WORKER_FAILED,
+    ) or detail in _SIMULATION_SIGNAL_FAILURES.values())
 
 
 class ErrorRetainingQueue(_preview.OutputQueue):
@@ -80,6 +94,7 @@ class SimulationWorker(_preview.Worker):
         self.browser_attached = not managed
         self.resources = None
         self.live = live
+        self.ssh_transport = Path(command[0]).name == 'ssh'
         self.failed_at = None
         self.close_lock = threading.Lock()
         self._close_complete = False
@@ -88,9 +103,8 @@ class SimulationWorker(_preview.Worker):
         self.file_scope = _preview.HostFiles(files) if files else None
         self.file_fd = None
         self.file_channel = self.file_scope is not None
-        # The remote program's stderr is discarded: it can contain modem or
-        # transport data. Consequently SSH authentication and host-key failures
-        # surface as a generic worker exit; diagnose SSH separately if needed.
+        # Discard remote stderr, which can contain modem or transport data.
+        # For simulation, only a fixed set of exit statuses yields diagnostics.
         try:
             self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                             stderr=subprocess.DEVNULL, start_new_session=True, bufsize=0)
@@ -230,8 +244,11 @@ class SimulationWorker(_preview.Worker):
                             self.output.put(header + payload)
                     self.state.notify_all()
         except (OSError, ValueError, _preview.PreviewError) as error:
-            self.output.close(str(error) if self.live or isinstance(error, _preview.PreviewError)
-                              else _SIMULATION_DISCONNECTED)
+            if self.ready and not self.live and isinstance(error, _preview.WorkerExited):
+                self.output.close(self._simulation_exit_detail())
+            else:
+                self.output.close(str(error) if self.live or isinstance(error, _preview.PreviewError)
+                                  else _SIMULATION_DISCONNECTED)
             with self.state:
                 self.state.notify_all()
             with self.write_lock:
@@ -314,18 +331,39 @@ class SimulationWorker(_preview.Worker):
 
     def _wait_without_reaping(self, timeout):
         """Reserve the leader's PID until the owned process group is stopped."""
-        if self.process.returncode is not None:
-            return True
+        return self.process.returncode is not None or self._observe_exit(timeout) is not None
+
+    def _observe_exit(self, timeout):
         deadline = time.monotonic() + timeout
         while True:
             try:
-                if os.waitid(os.P_PID, self.process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT):
-                    return True
+                status = os.waitid(os.P_PID, self.process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+                if status is not None:
+                    return status
             except InterruptedError:
-                continue
+                pass
             if time.monotonic() >= deadline:
-                return False
+                return None
             time.sleep(.02)
+
+    def _simulation_exit_detail(self):
+        if self.closed.is_set():
+            return _SIMULATION_DISCONNECTED
+        try:
+            # stdout can reach EOF shortly before the child reports an exit.
+            status = self._observe_exit(.5)
+        except OSError:
+            return _SIMULATION_DISCONNECTED
+        if status and status.si_code == os.CLD_EXITED:
+            if status.si_status == 255 and self.ssh_transport:
+                return _SIMULATION_CONNECTION_FAILED
+            if status.si_status == SIMULATION_NATIVE_FAILURE:
+                return _SIMULATION_WORKER_FAILED
+            return _SIMULATION_SIGNAL_FAILURES.get(
+                status.si_status - SIMULATION_SIGNAL_BASE, _SIMULATION_DISCONNECTED)
+        if status and not self.ssh_transport and status.si_code in (os.CLD_KILLED, os.CLD_DUMPED):
+            return _SIMULATION_SIGNAL_FAILURES.get(status.si_status, _SIMULATION_DISCONNECTED)
+        return _SIMULATION_DISCONNECTED
 
     def service(self, request):
         if request.get('kind') != 'open_file':
@@ -648,7 +686,7 @@ class Server(_preview.PreviewServer):
                         self.outcome = ('ended', 'Simulation ended.')
                     elif worker.output.error:
                         error = worker.output.error
-                        if not self.live and error != _BROWSER_OUTPUT_FULL:
+                        if not self.live and not is_simulation_failure_detail(error):
                             error = _SIMULATION_DISCONNECTED
                         self.outcome = ('failed', error)
                     elif self.browser_session is None and now - self.prepared_at >= _BROWSER_START_TIMEOUT:

@@ -44,6 +44,76 @@ class Fake:
 
 
 class Tests(unittest.TestCase):
+    def test_last_simulation_failure_survives_ownership_cleanup_and_filters_details(self):
+        with tempfile.TemporaryDirectory() as td:
+            state = State(Path(td) / 'jobs.json')
+            digest = 'a' * 64
+            reason = 'The native simulation worker disconnected.'
+            state.write([{'name': 'test'}])
+            state.remember_simulation_failure(
+                reason, f'PUMP_LAB_WORKER_SHA256={digest}\nUndisclosed connection details', 151.6)
+            state.write([])
+            self.assertEqual(state.read(), [])
+            note = state.last_simulation_failure()
+            self.assertEqual((note['worker_sha256'], note['detail'], note['seconds']), (digest, reason, 151))
+            self.assertRegex(note['time_utc'], r'^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC$')
+            path = Path(td) / State._SIMULATION_FAILURE
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertNotIn('Undisclosed', path.read_text())
+            state.remember_simulation_failure('Untrusted remote message', '', 30)
+            self.assertEqual(state.last_simulation_failure(), note)
+            path.write_text(path.read_text().replace(reason, 'Untrusted remote message'))
+            self.assertIsNone(state.last_simulation_failure())
+
+    def test_removed_pod_keeps_the_simulation_error_in_status(self):
+        record = {'provider': 'runpod', 'name': 'test', 'status': Ownership.NOT_VISIBLE}
+        app = App.__new__(App)
+        app.active_record = Mock(return_value=record)
+        app.release_bridge = Mock()
+        app.cancel_setup = Mock()
+        app.refresh = Mock()
+        app.account_for = Mock(return_value=SimpleNamespace(name='RunPod'))
+        app.status = Mock()
+        app.bridge_close_failed = app.closing_bridge = app.deploying = app.busy = False
+        app.ending_names = set()
+        app.exit_after = None
+        app.end_notice = 'The native simulation worker disconnected.'
+        app.finish_session_end()
+        app.status.set.assert_called_once_with(
+            'The native simulation worker disconnected. The instance is no longer visible to this RunPod API key.')
+
+    def test_failure_receipt_write_error_does_not_block_cleanup(self):
+        reason = 'The native simulation worker disconnected.'
+        record = {'provider': 'runpod', 'name': 'test'}
+        for attached in (False, True):
+            with self.subTest(attached=attached):
+                app = App.__new__(App)
+                app.active_record = Mock(return_value=record)
+                app.bridge = Mock()
+                app.bridge.status.return_value = ('failed', reason)
+                app.root = Mock()
+                app.request_end = Mock()
+                app.setup_failed = Mock()
+                app.finish_session_end = Mock()
+                app.exit_after = None
+                app.setup_stage = ''
+                app.confirming_linode_end = app.closing_bridge = app.bridge_close_failed = False
+                app.browser_attached = attached
+                app.simulation_started_at = time.monotonic() - 10
+                app.next_provider_poll = time.monotonic() + 60
+                app.deployment_receipt = Mock()
+                app.deployment_receipt.get.return_value = ''
+                state = Mock()
+                state.remember_simulation_failure.side_effect = ValueError('State directory is not private')
+                app.accounts = {'runpod': SimpleNamespace(state=state)}
+                app.lifecycle_tick()
+                state.remember_simulation_failure.assert_called_once()
+                if attached:
+                    app.request_end.assert_called_once_with(record, notice=reason)
+                else:
+                    app.setup_failed.assert_called_once_with(reason)
+                app.root.after.assert_called_once()
+
     def test_failed_initial_ownership_save_removes_bootstrap_without_request(self):
         with tempfile.TemporaryDirectory() as td:
             state = State(Path(td) / 'jobs.json')

@@ -61,6 +61,11 @@ class PreviewError(Exception):
         self.status = status
 
 
+class WorkerExited(PreviewError):
+    def __init__(self):
+        super().__init__('Native worker exited', 410)
+
+
 def frame(kind, payload=b''):
     return b'DPW1' + struct.pack('<II', kind, len(payload)) + payload
 
@@ -300,7 +305,7 @@ class Worker:
         while len(parts) < size:
             block = self.process.stdout.read(size - len(parts))
             if not block:
-                raise PreviewError('Native worker exited', 410)
+                raise WorkerExited()
             parts.extend(block)
         return bytes(parts)
 

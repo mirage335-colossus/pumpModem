@@ -40,6 +40,14 @@ MAX_PAYLOAD = 8 * 1024 * 1024
 HEADER_SIZE = 12
 CHUNK = 65536
 SHUTDOWN_SECONDS = 10
+# These simulation-only exit codes also cross the SSH channel intact. Keep
+# them distinct from ordinary relay errors (1) and SSH errors (255).
+SIMULATION_NATIVE_FAILURE = 70
+SIMULATION_SIGNAL_BASE = 128
+SIMULATION_NATIVE_SIGNALS = (
+    signal.SIGABRT, signal.SIGBUS, signal.SIGFPE, signal.SIGILL, signal.SIGINT,
+    signal.SIGKILL, signal.SIGPIPE, signal.SIGSEGV, signal.SIGTERM,
+)
 DEPLOYMENTS = {
     False: Path("/workspace/pump-lab/build/lab/datapump-worker"),
     True: Path("/workspace/pump-lab-live/build/lab/datapump-lab-worker"),
@@ -48,6 +56,12 @@ DEPLOYMENTS = {
 
 class RelayError(Exception):
     pass
+
+
+class NativeWorkerError(RelayError):
+    def __init__(self, status):
+        super().__init__(f"worker exited with status {status}")
+        self.status = status
 
 
 class Direction:
@@ -74,9 +88,9 @@ class Direction:
         except BlockingIOError:
             return
         if not data:
+            self.eof = True
             if self.buffer:
                 raise RelayError(f"{self.label}: truncated frame")
-            self.eof = True
             return
         self.buffer.extend(data)
         if self.total is None and len(self.buffer) == HEADER_SIZE:
@@ -149,11 +163,22 @@ def _wait_for_exit(pid, timeout, stop_requested=lambda: False):
     while True:
         if stop_requested():
             raise RelayError("terminated")
-        if os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT):
-            return True
+        status = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+        if status is not None:
+            return status
         if time.monotonic() >= deadline:
-            return False
+            return None
         time.sleep(0.02)
+
+
+def _raise_if_native_worker_failed(child, stop_requested):
+    if stop_requested():
+        return
+    status = _wait_for_exit(child.pid, .25, stop_requested)
+    if status and status.si_code in (os.CLD_KILLED, os.CLD_DUMPED):
+        raise NativeWorkerError(-status.si_status)
+    if status and status.si_code == os.CLD_EXITED and status.si_status:
+        raise NativeWorkerError(status.si_status)
 
 
 def _stop_group(child):
@@ -319,6 +344,8 @@ def _run_worker(worker, stop_requested, require_gpu, file_channel, live, prefer_
     finally:
         if file_read is not None:
             os.close(file_read)
+    outgoing = None
+    worker_input_broken = False
     try:
         # All operations after successful Popen, including fd setup, are inside
         # the cleanup region. CLI signal handlers only set a flag, so they cannot
@@ -366,9 +393,19 @@ def _run_worker(worker, stop_requested, require_gpu, file_channel, live, prefer_
                         selector.register(direction.destination, selectors.EVENT_WRITE, (direction, "write"))
                 for key, _ in selector.select(0.2):
                     direction, operation = key.data
-                    getattr(direction, operation)()
+                    try:
+                        getattr(direction, operation)()
+                    except BrokenPipeError:
+                        worker_input_broken = direction is incoming and operation == "write"
+                        raise
         if not _wait_for_exit(child.pid, SHUTDOWN_SECONDS, stop_requested):
             raise RelayError("worker closed output but did not exit")
+    except (RelayError, BrokenPipeError):
+        if not live and (worker_input_broken or (outgoing is not None and outgoing.eof)):
+            # A dead worker can truncate output or close its input before
+            # the relay polls output. Identify only a confirmed natural exit.
+            _raise_if_native_worker_failed(child, stop_requested)
+        raise
     finally:
         try:
             _stop_group(child)
@@ -378,7 +415,7 @@ def _run_worker(worker, stop_requested, require_gpu, file_channel, live, prefer_
             if file_write is not None:
                 os.close(file_write)
     if child.returncode:
-        raise RelayError(f"worker exited with status {child.returncode}")
+        raise NativeWorkerError(child.returncode)
 
 
 def main():
@@ -407,6 +444,13 @@ def main():
             parser.error("--require-gpu and --prefer-gpu are mutually exclusive")
         relay(args.worker, lambda: stopping, require_gpu=args.require_gpu,
               file_channel=args.file_channel, live=args.live, prefer_gpu=args.prefer_gpu)
+    except NativeWorkerError as exc:
+        print(f"worker relay: {exc}", file=sys.stderr)
+        if args.live:
+            return 1
+        if -exc.status in SIMULATION_NATIVE_SIGNALS:
+            return SIMULATION_SIGNAL_BASE - exc.status
+        return SIMULATION_NATIVE_FAILURE
     except (RelayError, OSError) as exc:
         print(f"worker relay: {exc}", file=sys.stderr)
         return 1

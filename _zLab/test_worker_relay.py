@@ -277,6 +277,48 @@ while True:
         self.assertIn(b"exceeds", err)
         self.assertEqual(out, b"")
 
+    def test_simulation_exit_status_survives_truncated_native_output(self):
+        snapshot = frame(101, b'{}')
+        incomplete = frame(103, b'partial')[:-1]
+        for action, native_status, relay_status in (
+            ('sys.exit(7)', 7, worker_relay.SIMULATION_NATIVE_FAILURE),
+            ('os.kill(os.getpid(), signal.SIGSEGV)', -signal.SIGSEGV,
+             worker_relay.SIMULATION_SIGNAL_BASE + signal.SIGSEGV),
+        ):
+            with self.subTest(action=action):
+                self.worker.write_text(f'''#!/usr/bin/env python3
+import os, resource, signal, sys
+resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+os.write(1, {snapshot + incomplete!r})
+{action}
+''')
+                proc = self.launch()
+                out, err = proc.communicate(timeout=15)
+                self.assertEqual(proc.returncode, relay_status, err)
+                self.assertEqual(out, snapshot)
+                self.assertIn(f'worker exited with status {native_status}'.encode(), err)
+
+    def test_only_confirmed_exit_is_reported_when_worker_input_breaks(self):
+        for action, expected, detail in (
+            ('time.sleep(.7)\nos.kill(os.getpid(), signal.SIGSEGV)',
+             worker_relay.SIMULATION_SIGNAL_BASE + signal.SIGSEGV,
+             f'worker exited with status {-signal.SIGSEGV}'.encode()),
+            ('os.close(0)\ntime.sleep(10)', 1, b'Broken pipe'),
+        ):
+            with self.subTest(action=action):
+                self.worker.write_text(f'''#!/usr/bin/env python3
+import os, resource, signal, time
+resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+os.write(1, {frame(101, b'{}')!r})
+{action}
+''')
+                proc = self.launch()
+                self.assertEqual(read_frame(proc.stdout), (101, b'{}'))
+                out, err = proc.communicate(frame(2, bytes(128 * 1024)), timeout=15)
+                self.assertEqual(proc.returncode, expected, err)
+                self.assertEqual(out, b'')
+                self.assertIn(detail, err)
+
     def test_setup_error_cleans_up_spawned_worker(self):
         spawned = []
         real_popen = subprocess.Popen

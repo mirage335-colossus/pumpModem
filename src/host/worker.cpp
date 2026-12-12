@@ -8,6 +8,7 @@
 #include <csignal>
 #include <filesystem>
 #include <iostream>
+#include <optional>
 #include <string_view>
 #if defined(__linux__)
 #include <cerrno>
@@ -36,20 +37,30 @@ int run(int file_fd,bool simulation,bool require_gpu,bool simulation_only) {
     std::array<char,40> name{};const std::string pattern="/tmp/datapump-worker-XXXXXX";std::copy(pattern.begin(),pattern.end(),name.begin());
     auto* created=mkdtemp(name.data());if(!created)throw Error("cannot create private worker file workspace");Workspace workspace{created};
     Runtime runtime(workspace.path,simulation,require_gpu,false,simulation_only);protocol::Decoder input,files;
-    bool input_open=true,files_open=file_fd>=0;auto output_progress=std::chrono::steady_clock::now();
+    bool input_open=true,files_open=file_fd>=0;
+    using Clock=std::chrono::steady_clock;
+    std::optional<Clock::time_point> blocked_output_since;
     std::array<std::byte,65536> bytes{};
     while(!runtime.finished()) {
         runtime.tick();
         auto output=runtime.output();
-        if(output.empty())output_progress=std::chrono::steady_clock::now();
-        else if(std::chrono::steady_clock::now()-output_progress>std::chrono::seconds(3))throw Error("host output pipe stalled");
         std::array<pollfd,3> descriptors{{{input_open?STDIN_FILENO:-1,POLLIN,0},{STDOUT_FILENO,static_cast<short>(output.empty()?0:POLLOUT),0},{files_open?file_fd:-1,POLLIN,0}}};
         const int ready=poll(descriptors.data(),descriptors.size(),10);if(ready<0){if(errno==EINTR)continue;throw Error("worker pipe poll failed");}
         if(descriptors[1].revents&(POLLERR|POLLHUP|POLLNVAL))throw Error("host output pipe closed");
+        bool wrote_output=false;
         if(descriptors[1].revents&POLLOUT) {
             const auto count=write(STDOUT_FILENO,output.data(),output.size());
-            if(count>0){runtime.consume(static_cast<std::size_t>(count));output_progress=std::chrono::steady_clock::now();}
+            if(count>0){runtime.consume(static_cast<std::size_t>(count));wrote_output=true;}
             else if(count<0 && errno!=EINTR && errno!=EAGAIN)throw Error("worker pipe write failed");
+        }
+        // Start the stall timer only after pending output had a chance to
+        // write. A slow application tick can produce output after a long idle
+        // interval, and successful writes must clear an earlier blockage.
+        if(output.empty() || wrote_output)blocked_output_since.reset();
+        else {
+            const auto now=Clock::now();
+            if(!blocked_output_since)blocked_output_since=now;
+            else if(now-*blocked_output_since>std::chrono::seconds(3))throw Error("host output pipe stalled");
         }
         for(unsigned i:{0U,2U}) {
             if(descriptors[i].revents&(POLLERR|POLLNVAL))throw Error("host input pipe failed");
