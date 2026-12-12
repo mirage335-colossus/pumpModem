@@ -773,6 +773,60 @@ class SimulationStartupReadinessTests(unittest.TestCase):
             worker.wait_ready(timeout=5)
 
 
+class SimulationOutputQueueTests(unittest.TestCase):
+    def test_slow_browser_gets_latest_snapshot_and_ordered_messages(self):
+        failure = frame(103, struct.pack('<I', 3) + b'one')
+        warning = frame(103, struct.pack('<I', 3) + b'two')
+        closed = frame(104, struct.pack('<I', 0))
+        snapshots = [frame(101, json.dumps({'version': 1, 'generation': '2', 'ack': str(ack),
+                                           'controls': [{'kind': 'label', 'text': 'x' * 1024}]}).encode())
+                     for ack in range(1, 33)]
+        burst = b''.join([*snapshots[:8], failure, *snapshots[8:24], warning, *snapshots[24:], closed])
+        script = READY_PEER.replace("sys.stdout.buffer.write(frame(103,struct.pack('<I',0)))",
+                                    f'sys.stdout.buffer.write({burst!r})')
+        worker = browser_bridge.SimulationWorker([sys.executable, '-u', '-c', script], managed=True)
+        self.addCleanup(worker.close)
+        worker.wait_ready(timeout=5)
+        worker.output.limit = 2048
+        worker.attach_browser(True)
+        worker.input(frame(1))
+        with worker.state:
+            self.assertTrue(worker.state.wait_for(
+                lambda: worker.output.error is not None or
+                (worker.output.items and worker.output.items[-1] == closed), timeout=5))
+            self.assertIsNone(worker.output.error)
+        self.assertEqual(worker.output.get(), failure + warning + snapshots[-1] + closed)
+        self.assertEqual(worker.output.size, 0)
+        worker.attach_browser(False)
+        worker.attach_browser(True)
+        self.assertEqual(worker.output.get(), snapshots[-1])
+
+    def test_ordered_output_overflow_has_safe_status(self):
+        ordered = frame(103, struct.pack('<I', 800) + b'x' * 800)
+        script = READY_PEER.replace("sys.stdout.buffer.write(frame(103,struct.pack('<I',0)))",
+                                    f'sys.stdout.buffer.write({(2 * ordered)!r})')
+        worker = browser_bridge.SimulationWorker([sys.executable, '-u', '-c', script], managed=True)
+        self.addCleanup(worker.close)
+        worker.wait_ready(timeout=5)
+        worker.output.limit = 1280
+        worker.attach_browser(True)
+        worker.input(frame(1))
+        with worker.state:
+            self.assertTrue(worker.state.wait_for(lambda: worker.output.error is not None, timeout=5))
+
+        # Exercise the real maintenance decision without a loopback listener.
+        server = browser_bridge.Server.__new__(browser_bridge.Server)
+        server.stopping = mock.Mock()
+        server.stopping.wait.side_effect = [False, True]
+        server.owner_lock = threading.Lock()
+        server.worker = worker
+        server.prepared_at = time.monotonic()
+        server.resetting = server.live = False
+        server.outcome = None
+        server.maintain_browser()
+        self.assertEqual(server.status(), ('failed', 'Browser output queue is full'))
+
+
 class ManagedBrowserTests(unittest.TestCase):
     client = 'a' * 64
 

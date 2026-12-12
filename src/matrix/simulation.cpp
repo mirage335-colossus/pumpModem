@@ -1139,7 +1139,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         noise_variance, render_model, static_direct, static_delayed, nominal_diffusion > 0};
     const auto capacity = std::min({maximum_gpu_lanes, max_lanes, search.vulkan_adapter_limit});
     const auto open_renderer = [&](const detail::MatrixVulkanAdapter& adapter, std::string& error, bool& busy) {
-        auto device = detail::make_simulation_vulkan_device(adapter.index, source.long_source->device_source(),
+        auto device = detail::make_simulation_vulkan_device(adapter, source.long_source->device_source(),
                                                             render_channel, error, &busy);
         if (!device) {
             if (busy) ++work.render_workspace_deferrals;

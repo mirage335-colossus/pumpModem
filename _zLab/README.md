@@ -434,7 +434,30 @@ quotes, backslashes, `%` or `$`.
 
 After deployment, select the owned pod in the controller and open its
 simulation. This starts the shared GUI through the lab's loopback browser host
-and the pod's anonymous-pipe worker. The short RunPod fixture covers one
+and the pod's anonymous-pipe worker. The simulation bridge keeps the latest
+complete browser snapshot when polling falls behind, and preserves queued
+error and completion frames. Matrix test suites continue running while
+the browser resumes polling within its session lease. The existing frame
+and queue limits still apply. In a local Matrix **All Test Suites** startup
+check, the old bridge exhausted its 16 MiB queue after about a minute
+without browser polling. The updated bridge held one roughly 32 KiB
+snapshot through a 75-second pause, resumed, and accepted cancellation.
+
+On a RunPod instance with three full RTX 5090 GPUs and NVIDIA driver
+595.112.13, the previous worker segfaulted in `vkCreateDevice` during
+Matrix **All Test Suites** startup, even while the browser was polling.
+The patched worker shares a renderer device on each card and keeps per-case
+buffers and workspace leases. The same 52 cases started in Automatic mode
+with the full 162-worker budget, ran for 65 seconds under normal polling,
+and acknowledged cancellation. All three cards showed GPU activity. In a
+separate 75-second polling pause, the worker sent 38.7 MB of progress
+updates and the bridge held one roughly 59 KB snapshot. Polling resumed
+and cancellation was acknowledged. These checks cover startup, polling
+recovery, and cancellation. The native renderer fixture also passed on
+each of the three cards, including concurrent output and lease reuse.
+[Matrix suite scheduling](../docs/matrix-modem.md#test-suites)
+
+The short RunPod fixture covers one
 simulation configuration. On a full RTX PRO 6000 Blackwell Server Edition,
 automatic deployment installed the missing build dependencies and selected
 Vulkan. The remote worker performed 780 GPU coarse-search rows and decoded

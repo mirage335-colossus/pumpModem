@@ -37,10 +37,25 @@ capture_web_assets = _preview.capture_web_assets
 _BROWSER_START_TIMEOUT = 60
 _RECONNECT_GRACE = 8
 _BROWSER_LEASE = 90
+_BROWSER_OUTPUT_FULL = 'Browser output queue is full'
+_SIMULATION_DISCONNECTED = 'The native simulation worker disconnected.'
+_SNAPSHOT_PREFIX = struct.pack('<4sI', b'DPW1', 101)
 _CLIENT_ID = re.compile(r'[a-f0-9]{64}')
 
 
 class ErrorRetainingQueue(_preview.OutputQueue):
+    def put_snapshot(self, data):
+        # Each simulation snapshot contains the whole presentation and latest
+        # acknowledgement. Replace a queued snapshot without dropping ordered
+        # messages or letting a browser consume the queue between the changes.
+        with self.condition:
+            for index, pending in enumerate(self.items):
+                if pending.startswith(_SNAPSHOT_PREFIX):
+                    self.size -= len(pending)
+                    del self.items[index]
+                    break
+            self.put(data)
+
     def close(self, error):
         with self.condition:
             if self.error is not None:
@@ -209,10 +224,14 @@ class SimulationWorker(_preview.Worker):
                     elif kind in (103, 104) and not self.ready:
                         self.startup_error = 'The native worker could not initialize.'
                     if self.browser_attached:
-                        self.output.put(header + payload)
+                        if kind == 101 and not self.live:
+                            self.output.put_snapshot(self.snapshot_frame)
+                        else:
+                            self.output.put(header + payload)
                     self.state.notify_all()
         except (OSError, ValueError, _preview.PreviewError) as error:
-            self.output.close(str(error))
+            self.output.close(str(error) if self.live or isinstance(error, _preview.PreviewError)
+                              else _SIMULATION_DISCONNECTED)
             with self.state:
                 self.state.notify_all()
             with self.write_lock:
@@ -628,7 +647,9 @@ class Server(_preview.PreviewServer):
                     if isinstance(worker.snapshot, dict) and worker.snapshot.get('closing') is True:
                         self.outcome = ('ended', 'Simulation ended.')
                     elif worker.output.error:
-                        error = worker.output.error if self.live else 'The native simulation worker disconnected.'
+                        error = worker.output.error
+                        if not self.live and error != _BROWSER_OUTPUT_FULL:
+                            error = _SIMULATION_DISCONNECTED
                         self.outcome = ('failed', error)
                     elif self.browser_session is None and now - self.prepared_at >= _BROWSER_START_TIMEOUT:
                         self.outcome = ('failed', 'The browser did not open the simulation.')

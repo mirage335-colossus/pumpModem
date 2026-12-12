@@ -10,6 +10,8 @@
 
 namespace datapump::matrix::detail {
 
+struct MatrixVulkanAdapter;
+
 inline constexpr std::size_t simulation_vulkan_block_samples = 4096;
 inline constexpr std::size_t simulation_vulkan_maximum_samples = 1u << 20;
 inline constexpr std::size_t simulation_vulkan_maximum_ray_knots = (1u << 19) + 64;
@@ -77,11 +79,11 @@ private:
     explicit SimulationVulkanDevice(std::unique_ptr<Impl>);
     std::unique_ptr<Impl> impl_;
     friend std::unique_ptr<SimulationVulkanDevice> make_simulation_vulkan_device(
-        unsigned, const SimulationVulkanSource&, const SimulationVulkanChannel&, std::string&, bool*);
+        const MatrixVulkanAdapter&, const SimulationVulkanSource&, const SimulationVulkanChannel&, std::string&, bool*);
 };
 
 std::unique_ptr<SimulationVulkanDevice> make_simulation_vulkan_device(
-    unsigned adapter_index, const SimulationVulkanSource&, const SimulationVulkanChannel&, std::string& error,
-    bool* workspace_busy = nullptr);
+    const MatrixVulkanAdapter&, const SimulationVulkanSource&, const SimulationVulkanChannel&,
+    std::string& error, bool* workspace_busy = nullptr);
 
 } // namespace datapump::matrix::detail

@@ -1,6 +1,7 @@
 #include "simulation_vulkan.hpp"
 
 #if defined(DATAPUMP_MATRIX_VULKAN)
+#include "scoring.hpp"
 #include "simulation_vulkan_shader.hpp"
 #include "triad_vulkan_core.hpp"
 #include "vulkan_shader.hpp"
@@ -10,6 +11,8 @@
 #include <chrono>
 #include <cstring>
 #include <limits>
+#include <map>
+#include <mutex>
 
 namespace datapump::matrix::detail {
 namespace {
@@ -27,6 +30,28 @@ constexpr std::size_t entropy_bytes_per_sample = 16;
 constexpr std::size_t ray_count = 4;
 constexpr std::size_t output_header_bytes = sizeof(Sample);
 constexpr std::size_t maximum_blocks = simulation_vulkan_maximum_samples / simulation_vulkan_block_samples;
+
+std::shared_ptr<vk::Shared> renderer_device(const MatrixVulkanAdapter& adapter) {
+    static std::mutex mutex;
+    static std::map<std::array<std::uint8_t, 16>, std::weak_ptr<vk::Shared>> devices;
+    std::lock_guard lock(mutex);
+    std::erase_if(devices, [](const auto& entry) { return entry.second.expired(); });
+    if (const auto found = devices.find(adapter.uuid); found != devices.end()) {
+        if (auto active = found->second.lock()) return active;
+    }
+    // Render buffers coexist with receive search and can use either mapped
+    // heap. Keep most device-local memory available to the receiver.
+    const auto budget = std::clamp<std::uint64_t>(adapter.local_bytes / 8, workspace, SIZE_MAX);
+    auto device = std::make_shared<vk::Shared>(triad::VulkanReceiverOptions{
+        .device_index = adapter.index, .workspace_bytes = static_cast<std::size_t>(budget),
+        .coarse_precision = triad::VulkanCoarsePrecision::fp32}, false);
+    if (device->total.device_uuid != adapter.uuid)
+        throw triad::VulkanBackendUnavailable("Vulkan simulation adapter identity changed during setup");
+    if (device->host_scoring)
+        throw triad::VulkanBackendUnavailable("Matrix Vulkan simulation requires FP64 coordinates");
+    devices.insert_or_assign(adapter.uuid, device);
+    return device;
+}
 
 // Keep the host data layout aligned with the shader's std430 inputs.
 struct Ray {
@@ -99,17 +124,13 @@ struct SimulationVulkanDevice::Impl {
     const bool wide_source;
     SimulationAdapterWork::Memory memory;
 
-    Impl(unsigned adapter_index, const SimulationVulkanSource& source, const SimulationVulkanChannel& settings)
-        : shared(std::make_shared<vk::Shared>(triad::VulkanReceiverOptions{
-              .device_index = adapter_index, .workspace_bytes = workspace,
-              .coarse_precision = triad::VulkanCoarsePrecision::fp32}, false)),
-          context(shared, vk::DescriptorPoolShape{2, 12}), channel(settings),
+    Impl(const MatrixVulkanAdapter& adapter, const SimulationVulkanSource& source,
+         const SimulationVulkanChannel& settings)
+        : shared(renderer_device(adapter)), context(shared, vk::DescriptorPoolShape{2, 12}), channel(settings),
           extent(source.extent), tone_samples(source.tone_samples),
           wide_source(extent > UINT32_MAX - fractional_support_samples) {
-        if (shared->host_scoring)
-            throw triad::VulkanBackendUnavailable("Matrix Vulkan simulation requires FP64 coordinates");
         if (!context.try_admit(workspace))
-            throw triad::ReceiverWorkspaceError("Matrix Vulkan simulation workspace is busy");
+            throw vk::MappedMemoryPressure("Matrix Vulkan simulation workspace is busy");
         pipeline = wide_source
             ? std::make_unique<vk::Pipeline>(context, wide_shader_binary(), 6, sizeof(WidePush))
             : std::make_unique<vk::Pipeline>(context, shader_binary(), 6, sizeof(Push));
@@ -255,7 +276,7 @@ bool SimulationVulkanDevice::render(const SimulationVulkanBatch& batch, std::spa
 }
 
 std::unique_ptr<SimulationVulkanDevice> make_simulation_vulkan_device(
-    unsigned adapter_index, const SimulationVulkanSource& source, const SimulationVulkanChannel& channel,
+    const MatrixVulkanAdapter& adapter, const SimulationVulkanSource& source, const SimulationVulkanChannel& channel,
     std::string& error, bool* workspace_busy) {
     error.clear();
     if (workspace_busy) *workspace_busy = false;
@@ -278,7 +299,7 @@ std::unique_ptr<SimulationVulkanDevice> make_simulation_vulkan_device(
              channel.model != SimulationVulkanChannel::diffuse))
             throw Error("Matrix Vulkan simulation channel exceeds its operating range");
         return std::unique_ptr<SimulationVulkanDevice>(new SimulationVulkanDevice(
-            std::make_unique<SimulationVulkanDevice::Impl>(adapter_index, source, channel)));
+            std::make_unique<SimulationVulkanDevice::Impl>(adapter, source, channel)));
     } catch (const vk::MappedMemoryPressure& failure) {
         if (workspace_busy) *workspace_busy = true;
         error = failure.what();
@@ -306,7 +327,8 @@ bool SimulationVulkanDevice::render(const SimulationVulkanBatch&, std::span<Samp
 }
 
 std::unique_ptr<SimulationVulkanDevice> make_simulation_vulkan_device(
-    unsigned, const SimulationVulkanSource&, const SimulationVulkanChannel&, std::string& error, bool* workspace_busy) {
+    const MatrixVulkanAdapter&, const SimulationVulkanSource&, const SimulationVulkanChannel&,
+    std::string& error, bool* workspace_busy) {
     if (workspace_busy) *workspace_busy = false;
     error = "Matrix Vulkan simulation was not compiled";
     return {};

@@ -1,11 +1,14 @@
 #include "channel_random_process.hpp"
+#include "matrix/scoring.hpp"
 #include "matrix/simulation_vulkan.hpp"
 
 #include <algorithm>
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <future>
 #include <iostream>
+#include <latch>
 #include <limits>
 #include <numbers>
 #include <random>
@@ -113,13 +116,15 @@ struct EntropyFixture {
     }
 };
 
-std::size_t compare_capture(unsigned device_index, const ToneFixture& tones, double noise_variance, bool diffuse = true) {
+std::size_t compare_capture(const MatrixVulkanAdapter& adapter, const ToneFixture& tones,
+                            double noise_variance, bool diffuse = true) {
     const SimulationVulkanChannel channel{.iq_rate = iq_rate, .arrival = arrival, .delay_samples = delay,
         .support_end = tones.extent + delay + fractional_support_samples, .noise_variance = noise_variance,
         .model = diffuse ? SimulationVulkanChannel::diffuse : SimulationVulkanChannel::flat, .phase_staging = diffuse};
     std::string error;
-    auto device = make_simulation_vulkan_device(device_index, tones.source(), channel, error);
-    if (!device || !device->device_uuid()) throw std::runtime_error("Physical Vulkan simulation unavailable: " + error);
+    auto device = make_simulation_vulkan_device(adapter, tones.source(), channel, error);
+    if (!device || device->device_uuid() != adapter.uuid)
+        throw std::runtime_error("Physical Vulkan simulation unavailable: " + error);
     FixedGaussianRay direct(.5, 17), echo(.5, 44929);
     double worst_error = 0;
     const auto run = [&](std::uint64_t first_sample, std::size_t count, bool finished, bool integer_source = false) {
@@ -228,6 +233,57 @@ std::size_t compare_capture(unsigned device_index, const ToneFixture& tones, dou
               << " variance=" << noise_variance << " max_iq_error=" << worst_error << '\n';
     return device->memory().buffer_bytes;
 }
+
+void compare_shared_renderers(MatrixVulkanAdapter adapter, const ToneFixture& tones) {
+    // Lower the discovery quote to give this adapter exactly two renderer
+    // leases. Allocations still use the real device and the production bounds.
+    adapter.local_bytes = 8 * 2 * 48 * 1024 * 1024;
+    const SimulationVulkanChannel channel{.iq_rate = iq_rate, .arrival = 0., .delay_samples = 0.,
+        .support_end = double(tones.extent), .noise_variance = 1., .phase_staging = false};
+    std::string error;
+    const auto open_renderer = [&] {
+        auto device = make_simulation_vulkan_device(adapter, tones.source(), channel, error);
+        if (!device || device->device_uuid() != adapter.uuid)
+            throw std::runtime_error("Shared Vulkan renderer unavailable: " + error);
+        return device;
+    };
+    auto first = open_renderer();
+    auto second = open_renderer();
+    bool busy = false;
+    if (make_simulation_vulkan_device(adapter, tones.source(), channel, error, &busy) || !busy)
+        throw std::runtime_error("Shared Vulkan renderer did not enforce its lease bound: " + error);
+
+    const EntropyFixture entropy(block);
+    const std::array<SimulationVulkanBlock, 1> blocks{};
+    const SimulationVulkanBatch first_batch{16, blocks, {}, {}, entropy.bytes};
+    const SimulationVulkanBatch second_batch{std::size_t(tones.tone_samples) + 23, blocks, {}, {}, entropy.bytes};
+    const auto render = [](SimulationVulkanDevice& device, const SimulationVulkanBatch& batch) {
+        std::vector<Sample> output(block);
+        std::string failure;
+        if (!device.render(batch, output, {}, failure))
+            throw std::runtime_error("Shared Vulkan renderer failed: " + failure);
+        return output;
+    };
+    const auto first_expected = render(*first, first_batch);
+    const auto second_expected = render(*first, second_batch);
+    if (first_expected == second_expected)
+        throw std::runtime_error("Shared Vulkan fixture sampled indistinguishable tones");
+
+    std::latch ready(2);
+    auto asynchronous = std::async(std::launch::async, [&] {
+        ready.arrive_and_wait();
+        return render(*first, first_batch);
+    });
+    ready.arrive_and_wait();
+    if (render(*second, second_batch) != second_expected || asynchronous.get() != first_expected)
+        throw std::runtime_error("Concurrent Vulkan renderers lost independent sample data");
+
+    first.reset();
+    auto reopened = open_renderer();
+    if (render(*second, first_batch) != first_expected || render(*reopened, second_batch) != second_expected)
+        throw std::runtime_error("Closing and reopening a Vulkan renderer affected independent sample data");
+    std::cout << "Vulkan concurrent renderer leases released and reused\n";
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -240,16 +296,23 @@ int main(int argc, char** argv) {
             const auto [end, error] = std::from_chars(value.begin(), value.end(), index);
             if (end != value.end() || error != std::errc{}) throw std::runtime_error("Invalid Vulkan device index");
         }
+        std::string discovery_error;
+        const auto adapters = matrix_vulkan_adapters(discovery_error);
+        const auto adapter = std::ranges::find(adapters, index, &MatrixVulkanAdapter::index);
+        if (adapter == adapters.end() || !adapter->renderer_capable)
+            throw std::runtime_error("Physical Vulkan renderer unavailable at device index " +
+                std::to_string(index) + (discovery_error.empty() ? "" : ": " + discovery_error));
         const ToneFixture tones(1u << 22, 65);
-        const auto diffuse_bytes = compare_capture(index, tones, 0.);
-        const auto flat_bytes = compare_capture(index, tones, 0., false);
+        const auto diffuse_bytes = compare_capture(*adapter, tones, 0.);
+        const auto flat_bytes = compare_capture(*adapter, tones, 0., false);
         if (!flat_bytes || diffuse_bytes <= flat_bytes)
             throw std::runtime_error("Vulkan allocated inactive phase or fading buffers for a flat capture");
-        compare_capture(index, tones, 1.e4);
+        compare_capture(*adapter, tones, 1.e4);
         if constexpr (std::numeric_limits<std::size_t>::digits > 32) {
             const ToneFixture long_tones(index_rollover + 3 * cell_samples, 3);
-            compare_capture(index, long_tones, 1.e4);
+            compare_capture(*adapter, long_tones, 1.e4);
         }
+        compare_shared_renderers(*adapter, tones);
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

@@ -1704,6 +1704,8 @@ appear at their scored sample times. Long episodes sample the display rows
 across the episode and retain exact diagnostics for scored receipts. **Cancel**
 stops computation or replay, and **Replay** starts the retained episode again.
 
+### Test Suites
+
 The last Matrix tab, **Test Suites**, has an **HF Test Suites** group. Each
 button covers every Console Doppler / delay declaration, including None.
 
@@ -1756,6 +1758,15 @@ measurements.
 A GPU render assignment can cover a larger batch than a CPU receive assignment.
 The graph shows unavailable utilization as **N/A**. Each result row is one
 simulated trial.
+
+Concurrent simulations share a Vulkan renderer device by physical-adapter
+UUID. Each case owns its own command context, buffers, and fence. The GPU
+queue lock covers submission, and host preparation and per-case fence waits
+can overlap. Receiver projection and scoring keep their own device routes.
+The renderer leases 48 MiB per case from a budget of one eighth of the
+adapter's device-local memory, with room for at least one renderer on a
+supported adapter. An unavailable lease uses CPU rendering while the case
+periodically retries Vulkan. Each compatible card can still participate.
 
 ### Interpreting the HF suite
 
