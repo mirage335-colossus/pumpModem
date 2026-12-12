@@ -7,8 +7,8 @@
 #include <array>
 #include <chrono>
 #include <functional>
-#include <iomanip>
 #include <locale>
+#include <optional>
 #include <sstream>
 #include <stop_token>
 #include <string>
@@ -17,9 +17,15 @@ namespace datapump::gui::matrix_ui {
 
 inline constexpr std::uint16_t suite_payload = 0x155;
 
+struct SuiteDataEvidence {
+    std::uint64_t address;
+    float score, cutoff;
+};
+
 struct SuiteResult {
     bool passed = false;
     std::string detail;
+    std::optional<SuiteDataEvidence> data;
 };
 
 inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute compute, std::uint64_t seed,
@@ -44,14 +50,15 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
     const auto data_address = utc_transmit_word_address(profile, *channel.scheduled_data_utc, 0);
     const auto quiet_address = utc_transmit_word_address(profile, *channel.scheduled_data_utc, 1);
     const auto quiet_tolerance = profile.utc_uniform_calendar() && !profile.utc_exact_calendar() ? 1u : 0u;
-    bool matched = false, closed = false;
+    std::optional<SuiteDataEvidence> data;
+    bool closed = false;
     unsigned unexpected = 0, completions = 0;
-    const auto started = std::chrono::steady_clock::now();
     const auto processing = simulate(profile, Crypto::amateur(), search, std::array{suite_payload}, channel,
         [&](SessionUpdate update) {
             for (const auto& receipt : update.receipts) {
                 if (receipt.decision == Decision::data) {
-                    if (!matched && receipt.ordinal == data_address && receipt.payload == suite_payload) matched = true;
+                    if (!data && receipt.ordinal == data_address && receipt.payload == suite_payload)
+                        data = SuiteDataEvidence{receipt.ordinal, receipt.score, receipt.cutoff};
                     else ++unexpected;
                 } else if (receipt.decision == Decision::complete) {
                     ++completions;
@@ -64,19 +71,16 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
                 double(update.input_frames_total), 0., 100.));
             progress(percent, update.processing);
         }, stop);
-    if (stop.stop_requested()) return {false, "Cancelled"};
+    if (stop.stop_requested()) return {false, "Cancelled", std::nullopt};
 
-    const bool passed = matched && closed && completions == 1 && !unexpected && !processing.input_gaps;
+    const bool passed = data && closed && completions == 1 && !unexpected && !processing.input_gaps;
     std::ostringstream detail;
     detail.imbue(std::locale::classic());
-    detail << (passed ? "Passed" : "Failed") << " · DATA " << (matched ? "1/1" : "0/1")
+    detail << (passed ? "Passed" : "Failed") << " · DATA " << (data ? "1/1" : "0/1")
            << " · " << (closed && completions == 1 ? "scored quiet" : "closure missing or unexpected");
     if (unexpected) detail << " · " << unexpected << " unexpected DATA";
     if (processing.input_gaps) detail << " · " << processing.input_gaps << " input gaps";
-    detail << std::fixed << std::setprecision(2)
-           << " · " << std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count() << " s elapsed";
-    if (processing.simulation_work) detail << " · " << processing.simulation_work->receiver_seconds << " s RX";
-    return {passed, detail.str()};
+    return {passed, detail.str(), data};
 }
 
 } // namespace datapump::gui::matrix_ui

@@ -332,11 +332,13 @@ assert.equal([...suiteResults().matchAll(/ · Running\b/g)].length,1,'Browser su
 assert(snapshot.controls.some(item=>item.kind==='label'&&item.text?.includes('Browser runs one case at a time')),
     'Browser suite did not explain why the other cases are queued');
 const combinedReport=suiteResults();
+assert.match(combinedReport,/One replay per case at nominal link SNR/);
+assert.match(combinedReport,/Highest planned loss on a 0\.1 dB grid up to 210 dB/);
 const suiteOffsets=suiteHeadings.map(heading=>combinedReport.indexOf(`\n${heading}\n`));
 assert(suiteOffsets.every((offset,index)=>offset>=0&&(index===0||offset>suiteOffsets[index-1])),
     'The combined cases omitted a suite or displayed the suite headings out of order');
 const sections=suiteOffsets.map((start,index)=>combinedReport.slice(start,suiteOffsets[index+1]??combinedReport.length));
-const suiteLosses=results=>[...results.matchAll(/(\d+\.\d) dB loss/g)].map(match=>Number(match[1]));
+const suiteLosses=results=>[...results.matchAll(/planned (\d+\.\d) dB loss/g)].map(match=>Number(match[1]));
 for(const section of sections) {
     const losses=suiteLosses(section);
     assert.equal(losses.length,13,'An accepted HF suite omitted a declared spread');

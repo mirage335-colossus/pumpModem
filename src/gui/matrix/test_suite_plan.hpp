@@ -90,9 +90,8 @@ inline std::vector<SuiteCase> plan_spread_test_suite(SpreadTestSuite selected, s
                     break;
                 }
                 // A rejection considers all eligible profiles. Lowering loss
-                // adds precisely that relief to each profile's margin and can
-                // only remove candidates at the rolling-mode C/N0 gate. Keep
-                // a tenth on the boundary when roundoff makes its status ambiguous.
+                // adds that relief to their margins. Keep a tenth on the
+                // boundary when roundoff makes its status ambiguous.
                 const auto shortfall = std::clamp(tenths_per_db * plan.margin_shortfall_db, 0., double(loss));
                 constexpr double roundoff_tenths = 1.e-8;
                 loss -= std::max(1, static_cast<int>(std::ceil(shortfall - roundoff_tenths)));

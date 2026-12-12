@@ -152,7 +152,20 @@ void compare_capture(unsigned device_index, const ToneFixture& tones, double noi
         const SimulationVulkanBatch batch{static_cast<std::size_t>(first_sample), blocks,
             finished ? std::span<const double>{} : phase, rays, entropy.bytes};
         std::vector<Sample> output(count);
-        if (!device->render(batch, output, {}, error)) throw std::runtime_error("Vulkan render failed: " + error);
+        SimulationWork::VulkanStages stages;
+        if (!device->render(batch, output, {}, error, &stages))
+            throw std::runtime_error("Vulkan render failed: " + error);
+        // Active batches add four std430 ray descriptors, block metadata,
+        // phase samples and staged float knots to the cryptographic input.
+        const auto model_bytes = finished ? 0 : 4 * 48 + batch.blocks.size_bytes() + batch.phase.size_bytes();
+        auto mapped_input_bytes = batch.entropy.size_bytes() + model_bytes;
+        for (const auto& ray : rays) mapped_input_bytes += ray.knots.size() * sizeof(float);
+        const auto mapped_output_bytes = sizeof(std::uint32_t) + output.size() * sizeof(Sample);
+        if (stages.mapped_input_bytes != mapped_input_bytes || stages.mapped_output_bytes != mapped_output_bytes ||
+            stages.dispatches != 1 || stages.submissions != 1 || stages.timed_submissions > 1 ||
+            !(stages.submit_fence_seconds > 0.) || !(stages.device_command_seconds >= 0.) ||
+            (!stages.timed_submissions && stages.device_command_seconds != 0.))
+            throw std::runtime_error("Vulkan renderer profile omitted or miscounted completed batch work");
         const auto expect_no_commit = [&](const auto& rejected, std::stop_token stop, const char* message) {
             constexpr Sample sentinel{1001, -2002};
             std::ranges::fill(output, sentinel);

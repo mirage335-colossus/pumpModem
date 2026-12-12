@@ -398,7 +398,7 @@ struct SimulationVulkanLane {
 
     bool render(std::size_t first, std::span<const SimulationBlock> prepared, std::span<const double> diffusion,
                 const detail::SimulationVulkanChannel& channel, std::span<Sample> output,
-                std::stop_token stop, std::string& error) {
+                std::stop_token stop, std::string& error, SimulationWork::VulkanStages& stages) {
         const auto coefficients = [](const IntegratedChunk& state) -> std::array<double, 4> {
             return {state.initial, state.step, state.quadratic, state.cubic};
         };
@@ -408,6 +408,7 @@ struct SimulationVulkanLane {
 
         detail::SimulationVulkanBatch batch{first, blocks, diffusion, {}, {}};
         if (stochastic.direct && !prepared.front().source_finished) {
+            const auto ray_started = Clock::now();
             const auto active = std::ranges::find(prepared, true, &SimulationBlock::source_finished) - prepared.begin();
             const auto last = std::min(output.size(), std::size_t(active) * input_chunk) - 1;
             const auto tx_seconds = [&](std::size_t i) {
@@ -427,13 +428,16 @@ struct SimulationVulkanLane {
                 return {window.origin, window.rate, window.first, window.covariance, window.knots};
             };
             batch.rays = {view(direct[0]), view(direct[1]), view(delayed[0]), view(delayed[1])};
+            stages.ray_seconds = elapsed(ray_started);
         }
 
         if (stop.stop_requested()) return false;
+        const auto entropy_started = Clock::now();
         entropy.resize(output.size() * 16);
         stochastic.noise.fill_gaussian_entropy(entropy);
+        stages.entropy_seconds = elapsed(entropy_started);
         batch.entropy = entropy;
-        return device->render(batch, output, stop, error);
+        return device->render(batch, output, stop, error, &stages);
     }
 };
 
@@ -442,6 +446,7 @@ struct SimulationVulkanJob {
     unsigned first_block, block_end;
     bool success = false;
     Clock::time_point start, finish;
+    SimulationWork::VulkanStages stages;
     std::string error;
 };
 
@@ -844,7 +849,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     const auto source_started = Clock::now();
     auto source = render_source(profile, tx_key, schedule.first_ordinal, utc_opening, payloads,
                                 requested.quiet_slots, settings, stop, observe, observe_tone);
-    work.render_seconds += elapsed(source_started);
+    work.source_seconds = elapsed(source_started);
+    work.render_seconds += work.source_seconds;
     if (stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");
     const auto iq_rate = profile.iq_rate();
     const auto delay_samples = settings.delay_ms * iq_rate / 1000.0;
@@ -1156,7 +1162,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                 vulkan_lanes.emplace_back(std::move(device), adapter, settings, noise_config);
             }
             if (vulkan_lanes.empty()) work.render_status = "CPU render fallback: " + error;
-            work.render_seconds += elapsed(setup_started);
+            work.vulkan_setup_seconds = elapsed(setup_started);
+            work.render_seconds += work.vulkan_setup_seconds;
         } else {
             work.render_status = "CPU renderer for this capture length";
         }
@@ -1282,7 +1289,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                 job.start = Clock::now();
                 try {
                     job.success = lane.render(offset + first, batch, current_phase->phase(first, size), render_channel,
-                                              chunk.subspan(first, size), stop, job.error);
+                                              chunk.subspan(first, size), stop, job.error, job.stages);
                 } catch (const std::exception& failure) {
                     job.error = failure.what();
                 }
@@ -1294,8 +1301,22 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             bool complete = true;
             for (auto& job : std::span(jobs).first(gpu_jobs)) {
                 auto& lane = vulkan_lanes[job.lane];
+                auto& stages = work.render_vulkan_stages;
+                ++stages.batches;
+                stages.dispatches += job.stages.dispatches;
+                stages.submissions += job.stages.submissions;
+                stages.timed_submissions += job.stages.timed_submissions;
+                stages.mapped_input_bytes += job.stages.mapped_input_bytes;
+                stages.mapped_output_bytes += job.stages.mapped_output_bytes;
+                stages.ray_seconds += job.stages.ray_seconds;
+                stages.entropy_seconds += job.stages.entropy_seconds;
+                stages.mapped_input_seconds += job.stages.mapped_input_seconds;
+                stages.mapped_output_seconds += job.stages.mapped_output_seconds;
+                stages.submit_fence_seconds += job.stages.submit_fence_seconds;
+                stages.device_command_seconds += job.stages.device_command_seconds;
                 if (!job.success) {
                     complete = false;
+                    ++stages.failed_batches;
                     work.render_status = job.error.empty() ? "Vulkan render failed; using CPU" :
                         "CPU render fallback: " + job.error;
                     lane.device.reset();

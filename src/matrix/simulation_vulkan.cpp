@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cstring>
 #include <limits>
 
@@ -14,6 +15,11 @@ namespace datapump::matrix::detail {
 namespace {
 namespace triad = datapump::triad::v3;
 namespace vk = triad::receiver_detail::vulkan;
+using Clock = std::chrono::steady_clock;
+
+double elapsed(Clock::time_point start) {
+    return std::chrono::duration<double>(Clock::now() - start).count();
+}
 
 constexpr auto workspace = 48u * vk::mib;
 constexpr std::size_t sample_group = 128;
@@ -120,7 +126,8 @@ struct SimulationVulkanDevice::Impl {
         context.bind(*quiet_pipeline, buffers);
     }
 
-    void render(const SimulationVulkanBatch& batch, std::span<Sample> samples, std::stop_token stop) {
+    void render(const SimulationVulkanBatch& batch, std::span<Sample> samples, std::stop_token stop,
+                SimulationWork::VulkanStages& stages) {
         const auto count = samples.size();
         const auto expect_blocks = vk::ceil_div(count, simulation_vulkan_block_samples);
         constexpr auto exact_coordinate_limit = simulation_vulkan_coordinate_limit;
@@ -130,6 +137,7 @@ struct SimulationVulkanDevice::Impl {
             throw Error("Matrix Vulkan simulation batch exceeds its bounded geometry");
         vk::cancelled(stop);
 
+        const auto mapped_input_started = Clock::now();
         const auto quiet = std::ranges::all_of(batch.blocks, [](const auto& block) { return block.source_finished; });
         const auto active_rays = !quiet && channel.model == SimulationVulkanChannel::diffuse;
         std::array<Ray, ray_count> input_rays{};
@@ -157,14 +165,17 @@ struct SimulationVulkanDevice::Impl {
             }
         }
 
+        stages.mapped_input_bytes += used_knots * sizeof(float) + batch.entropy.size_bytes();
         if (!quiet) {
             auto* model_bytes = static_cast<std::byte*>(models->mapped);
             std::memcpy(model_bytes, input_rays.data(), sizeof(input_rays));
             std::memcpy(model_bytes + sizeof(input_rays), batch.blocks.data(), batch.blocks.size_bytes());
             if (!batch.phase.empty()) std::memcpy(phase->mapped, batch.phase.data(), batch.phase.size_bytes());
+            stages.mapped_input_bytes += sizeof(input_rays) + batch.blocks.size_bytes() + batch.phase.size_bytes();
         }
         std::memcpy(entropy->mapped, batch.entropy.data(), batch.entropy.size_bytes());
         std::memset(output->mapped, 0, output_header_bytes);
+        stages.mapped_input_seconds += elapsed(mapped_input_started);
 
         const Push push{.first_sample = static_cast<double>(batch.first_sample), .arrival = channel.arrival,
             .delay = channel.delay_samples, .support_end = channel.support_end, .inverse_rate = 1. / channel.iq_rate,
@@ -173,6 +184,12 @@ struct SimulationVulkanDevice::Impl {
             .tone_samples = wide_source ? 0 : static_cast<std::uint32_t>(tone_samples),
             .phase_enabled = !batch.phase.empty(), .noise_scale = static_cast<float>(std::sqrt(channel.noise_variance)),
             .model = channel.model, .static_direct = Sample(channel.static_direct), .static_delayed = Sample(channel.static_delayed)};
+        const auto& local = context.local;
+        const auto dispatches_before = local.vulkan_dispatches;
+        const auto submissions_before = local.synchronizations;
+        const auto timed_before = local.vulkan_timed_submissions;
+        const auto fence_before = local.wall_seconds;
+        const auto command_before = local.vulkan_device_command_seconds;
         context.run(stop, [&](triad::receiver_detail::BulkReceipt& receipt) {
             const auto groups = vk::ceil_div(count, sample_group);
             if (quiet) context.dispatch(*quiet_pipeline, push, groups, receipt);
@@ -181,12 +198,24 @@ struct SimulationVulkanDevice::Impl {
                     1. / double(tone_samples)}, groups, receipt);
             else context.dispatch(*pipeline, push, groups, receipt);
         });
+        stages.dispatches += local.vulkan_dispatches - dispatches_before;
+        stages.submissions += local.synchronizations - submissions_before;
+        stages.timed_submissions += local.vulkan_timed_submissions - timed_before;
+        stages.submit_fence_seconds += local.wall_seconds - fence_before;
+        stages.device_command_seconds += local.vulkan_device_command_seconds - command_before;
 
+        const auto mapped_output_started = Clock::now();
         std::uint32_t status;
         std::memcpy(&status, output->mapped, sizeof(status));
-        if (status & 1u) throw Error("Matrix Vulkan simulation accessed an unstaged fading knot");
-        if (status) throw Error("Matrix Vulkan simulation produced a nonfinite sample");
+        stages.mapped_output_bytes += sizeof(status);
+        if (status) {
+            stages.mapped_output_seconds += elapsed(mapped_output_started);
+            throw Error(status & 1u ? "Matrix Vulkan simulation accessed an unstaged fading knot" :
+                                     "Matrix Vulkan simulation produced a nonfinite sample");
+        }
         std::memcpy(samples.data(), static_cast<const std::byte*>(output->mapped) + output_header_bytes, samples.size_bytes());
+        stages.mapped_output_bytes += samples.size_bytes();
+        stages.mapped_output_seconds += elapsed(mapped_output_started);
     }
 };
 
@@ -198,10 +227,11 @@ std::optional<std::array<std::uint8_t, 16>> SimulationVulkanDevice::device_uuid(
 }
 
 bool SimulationVulkanDevice::render(const SimulationVulkanBatch& batch, std::span<Sample> output,
-                                    std::stop_token stop, std::string& error) {
+                                    std::stop_token stop, std::string& error, SimulationWork::VulkanStages* stages) {
     error.clear();
     try {
-        impl_->render(batch, output, stop);
+        SimulationWork::VulkanStages ignored;
+        impl_->render(batch, output, stop, stages ? *stages : ignored);
         return true;
     } catch (const std::exception& failure) {
         error = failure.what();
@@ -249,7 +279,7 @@ SimulationVulkanDevice::~SimulationVulkanDevice() = default;
 std::optional<std::array<std::uint8_t, 16>> SimulationVulkanDevice::device_uuid() const { return {}; }
 
 bool SimulationVulkanDevice::render(const SimulationVulkanBatch&, std::span<Sample>,
-                                    std::stop_token, std::string& error) {
+                                    std::stop_token, std::string& error, SimulationWork::VulkanStages*) {
     error = "Matrix Vulkan simulation was not compiled";
     return false;
 }

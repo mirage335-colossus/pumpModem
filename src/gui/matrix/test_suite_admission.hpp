@@ -62,7 +62,7 @@ inline std::uint64_t suite_case_memory(const SuiteCase& test, unsigned workers, 
             constexpr auto maximum_bytes = 4 * sizeof(std::uint32_t);
             const auto apertures = search.spread ? 2u : 1u;
             const auto scores_per_center = std::uint64_t{address_count} * apertures;
-            if (profile.wide_if_capture) {
+            if (profile.bounded_carrier_scoring()) {
                 constexpr unsigned dense_paths_per_claim = 8, shared_paths_per_claim = 64, audit_paths = 8;
                 constexpr auto hypothesis_bytes = 5 * sizeof(std::uint32_t);
                 const bool shared_rows = carrier_rows == tones;
@@ -71,7 +71,7 @@ inline std::uint64_t suite_case_memory(const SuiteCase& test, unsigned workers, 
                     1 + 2 * std::ceil(search.carrier_radius_hz / (profile.bin_spacing_hz() / 2.)));
                 const auto per_path = std::min(centers, shift_limit) * scores_per_center;
                 const auto per_claim = std::min(paths, std::uint64_t{claim_paths}) * per_path;
-                // The wide IF mixed scorer only retains one Peak per path.
+                // The bounded mixed scorer only retains one Peak per path.
                 // Each device can keep the shared claim and dense fallback scratch.
                 bytes += paths * (128 + sizeof(std::size_t) + 4 * sizeof(std::uint32_t)) + sizeof(std::size_t);
                 bytes += 2 * audit_paths * per_path * maximum_bytes;

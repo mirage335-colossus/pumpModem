@@ -2518,7 +2518,7 @@ struct Receiver::Impl {
         // carrier can select. A post-correction spread needs its neighbors.
         const auto carrier_bins = std::size_t(path.last_shift - path.first_shift + 1);
         const auto candidate_bins = 2 * (profile.position_extent() - 1) + carrier_bins;
-        const bool restricted = restrict_to_candidates && profile.wide_if_capture && !wide.empty() &&
+        const bool restricted = restrict_to_candidates && profile.bounded_carrier_scoring() && !wide.empty() &&
             !adaptive_subrows.empty() && candidate_bins < projection_bins;
         const auto begin = restricted ? fft_bin(profile.position_begin(), path.first_shift) : 0u;
         const auto head = restricted ? std::min(candidate_bins, std::size_t(projection_bins - begin)) : projection_bins;
@@ -2579,7 +2579,7 @@ struct Receiver::Impl {
             std::span<const StartAddress> addresses, LongWanderLane& lane, const Consume& consume,
             const std::atomic<float>* incumbent = nullptr, float scale = 0.f,
             float admission = -std::numeric_limits<float>::infinity()) {
-        correct_long_wander(path, lane.energy, lane.spread, profile.wide_if_capture);
+        correct_long_wander(path, lane.energy, lane.spread, profile.bounded_carrier_scoring());
         const unsigned shifts = last_shift - first_shift + 1;
         WanderPruning pruning;
         if (incumbent) {
@@ -2657,7 +2657,7 @@ struct Receiver::Impl {
         namespace assign = detail::assignment;
         auto& bank = *long_wander;
         const bool forced = search.compute == Compute::gpu;
-        const bool reduce = profile.wide_if_capture;
+        const bool reduce = profile.bounded_carrier_scoring();
         const unsigned apertures = search.spread ? 2 : 1;
         const auto& paths = bank.geometry.paths;
         const auto path_count = eligible.empty() ? paths.size() : eligible.size();
@@ -2950,7 +2950,7 @@ struct Receiver::Impl {
         const auto& paths = bank.geometry.paths;
         // The largest carrier menus may prove absence at their real cutoff.
         // Candidates at or above it still use the exact scorer and tie order.
-        const bool certify_admission = profile.wide_if_capture || profile.daily_carrier_model();
+        const bool certify_admission = profile.bounded_carrier_scoring() || profile.daily_carrier_model();
         const float admission = certify_admission ? cutoff : -std::numeric_limits<float>::infinity();
         std::atomic<float> incumbent{admission};
         const auto* bound = profile.wide_offset_pool() ? &incumbent : nullptr;
@@ -3087,7 +3087,7 @@ struct Receiver::Impl {
         const auto devices = search.compute != Compute::cpu && (lanes > 1 || search.compute == Compute::gpu)
             ? energy_search.scorers() : std::span<const std::shared_ptr<detail::DeviceScorer>>{};
         const auto scorers = devices.first(std::min<std::size_t>(devices.size(), lanes));
-        const bool narrow_mixed = search.compute == Compute::automatic && profile.wide_if_capture;
+        const bool narrow_mixed = search.compute == Compute::automatic && profile.bounded_carrier_scoring();
         const bool try_quiet_proof = search.compute == Compute::automatic && profile.daily_carrier_model();
         for (unsigned timing = 0; timing < count; ++timing) {
             const auto addresses = std::ranges::equal_range(pairs, timing, {}, &StartAddress::row);
@@ -4053,7 +4053,7 @@ struct Receiver::Impl {
         stats.acquisition_observation.reset();
         if (admitted) {
             if (!fixed_timing) retire_prefetch();
-            if (!aligned && profile.address_mode == AddressMode::utc && profile.wide_if_capture &&
+            if (!aligned && profile.address_mode == AddressMode::utc && profile.bounded_carrier_scoring() &&
                 exact_calendar && capture_utc) {
                 // Preserve the date that established this message across
                 // wall-clock steps. A physical discontinuity still resets it.

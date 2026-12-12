@@ -268,6 +268,16 @@ struct SimulationWork {
     double phase_seconds = 0, render_seconds = 0, receiver_seconds = 0, observer_seconds = 0;
     // Overlap already included in render_seconds, not added to the wall total.
     double phase_overlap_seconds = 0;
+    double source_seconds = 0, vulkan_setup_seconds = 0; // Subsets of render_seconds.
+    // Per-batch sums can overlap across devices and with phase preparation.
+    // Byte counts describe mapped buffer traffic, not physical PCIe transfers.
+    struct VulkanStages {
+        std::uint64_t batches = 0, failed_batches = 0, dispatches = 0, submissions = 0, timed_submissions = 0;
+        std::uint64_t mapped_input_bytes = 0, mapped_output_bytes = 0;
+        double ray_seconds = 0, entropy_seconds = 0;
+        double mapped_input_seconds = 0, mapped_output_seconds = 0;
+        double submit_fence_seconds = 0, device_command_seconds = 0;
+    } render_vulkan_stages;
     unsigned render_lanes = 1;
     std::size_t peak_buffer_bytes = 0;
     Work render_cpu, render_vulkan;

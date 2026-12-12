@@ -3,6 +3,7 @@
 #include "datapump/types.hpp"
 #include "sample_coordinate.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <complex>
@@ -126,8 +127,40 @@ public:
         const auto last = floor_whole(coordinate(last_seconds)).index + 3;
         const auto difference = static_cast<std::uint64_t>(last) - static_cast<std::uint64_t>(first);
         if (difference >= maximum_knots) throw Error("fixed-time Gaussian window exceeds its knot budget");
-        storage.resize(static_cast<std::size_t>(difference) + 1);
-        for (std::size_t i = 0; i < storage.size(); ++i) storage[i] = knot(first + static_cast<std::int64_t>(i));
+        const auto count = static_cast<std::size_t>(difference) + 1;
+        if (count <= 2 * knots_.size()) {
+            storage.resize(count);
+            for (std::size_t i = 0; i < count; ++i) storage[i] = knot(first + static_cast<std::int64_t>(i));
+        } else {
+            constexpr std::size_t halo = taps - 1;
+            const auto capacity = storage.max_size();
+            if (count > capacity || capacity - count < halo)
+                throw Error("fixed-time Gaussian window exceeds addressable storage");
+            storage.resize(count + halo);
+            // The coordinate guard covers cubic support and both FIR halos.
+            auto source = first - radius;
+            for (auto& sample : storage) sample = innovation(source++);
+
+            // Sum each knot in the original tap order, with independent
+            // adjacent knots as SIMD lanes. Delay the store until all lanes
+            // have used their overlapping input. Later groups start beyond
+            // the overwritten innovations.
+            constexpr std::size_t lanes = 4;
+            std::size_t i = 0;
+            for (; count - i >= lanes; i += lanes) {
+                std::array<double, lanes> values{};
+                for (std::size_t k = 0; k < kernel_.size(); ++k)
+                    for (std::size_t lane = 0; lane < lanes; ++lane)
+                        values[lane] += kernel_[k] * storage[i + lane + k];
+                std::copy(values.begin(), values.end(), storage.data() + i);
+            }
+            for (; i < count; ++i) {
+                double value = 0;
+                for (std::size_t k = 0; k < kernel_.size(); ++k) value += kernel_[k] * storage[i + k];
+                storage[i] = value;
+            }
+            storage.resize(count);
+        }
         return {double(origin_), double(clock_), first, covariance_, storage};
     }
     double bounded_value(long double seconds) {

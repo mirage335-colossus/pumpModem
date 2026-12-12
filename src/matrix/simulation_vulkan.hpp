@@ -1,5 +1,6 @@
 #pragma once
 
+#include "datapump/matrix/receiver.hpp"
 #include "matrix/fractional.hpp"
 
 #include <memory>
@@ -66,7 +67,8 @@ public:
     std::optional<std::array<std::uint8_t, 16>> device_uuid() const;
     // Non-reentrant per physical device. A failed assignment never modifies
     // output and can be rendered by the existing CPU path.
-    bool render(const SimulationVulkanBatch&, std::span<Sample> output, std::stop_token, std::string& error);
+    bool render(const SimulationVulkanBatch&, std::span<Sample> output, std::stop_token, std::string& error,
+                SimulationWork::VulkanStages* stages = nullptr);
 
 private:
     struct Impl;

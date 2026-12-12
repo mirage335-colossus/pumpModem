@@ -20,14 +20,30 @@ struct SuiteBatchStatus {
     bool operator==(const SuiteBatchStatus&) const = default;
 };
 
+struct SuiteStageTimes {
+    double phase = 0, render = 0, receiver = 0, observer = 0, phase_overlap = 0;
+    std::size_t peak_render_buffers = 0;
+};
+
 struct SuiteRow {
     SuitePhase phase = SuitePhase::queued;
     unsigned percent = 0;
     std::array<std::uint64_t, 2> receive_assignments{}, render_assignments{};
-    std::array<std::uint64_t, 2> rendered_samples{};
-    std::string projection_route, render_status;
+    std::array<std::uint64_t, 2> energy_hypotheses{}, rolling_cells{}, rendered_samples{};
+    std::uint64_t admission_certificates = 0;
+    std::string projection_route, projection_status, render_status;
+    std::optional<SuiteStageTimes> stages;
+    std::optional<double> wall_seconds;
+    std::optional<SuiteDataEvidence> data;
     std::string detail;
 };
+
+inline std::array<std::uint64_t, 2> rolling_cell_counts(const matrix::Processing& processing) {
+    const auto total = processing.projection.units;
+    const auto gpu_fft = std::min(total, processing.projection_vulkan.units);
+    const auto gpu_tensor = std::min(total - gpu_fft, processing.projection_matrix_dft.units);
+    return {total - gpu_fft - gpu_tensor, gpu_fft + gpu_tensor};
+}
 
 using SuiteResources = std::function<std::shared_ptr<const ResourceHistory>()>;
 
@@ -206,6 +222,7 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                         const auto cancel = [&] { cancellation.request_stop(); };
                         std::stop_callback cancel_batch(stop, cancel);
                         std::stop_callback cancel_child(child_stop, cancel);
+                        const auto started = Clock::now();
                         SuiteResult result;
                         try {
                             result = simulate_suite_case(cases[i], compute, seed, date,
@@ -214,10 +231,17 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                                     auto& current = rows[i];
                                     current.percent = std::min(percent, 99u);
                                     current.receive_assignments = {work.cpu_assignments(), work.gpu_assignments()};
+                                    current.energy_hypotheses = {work.cpu.units, work.gpu.units};
+                                    if (work.rolling_projection) current.rolling_cells = rolling_cell_counts(work);
+                                    current.admission_certificates = work.long_wander_admission_certified;
                                     current.projection_route = work.projection_route;
+                                    current.projection_status = work.projection_status;
                                     if (const auto& render = work.simulation_work) {
                                         current.render_assignments = {render->render_cpu.assignments, render->render_vulkan.assignments};
                                         current.rendered_samples = {render->render_cpu.units, render->render_vulkan.units};
+                                        current.stages = SuiteStageTimes{render->phase_seconds, render->render_seconds,
+                                            render->receiver_seconds, render->observer_seconds, render->phase_overlap_seconds,
+                                            render->peak_buffer_bytes};
                                         current.render_status = render->render_status;
                                     }
                                     ++revision;
@@ -230,8 +254,10 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                         auto& current = rows[i];
                         current.phase = result.passed ? SuitePhase::passed : cancellation.stop_requested()
                             ? SuitePhase::cancelled : SuitePhase::failed;
+                        current.wall_seconds = std::chrono::duration<double>(Clock::now() - started).count();
+                        current.data = result.data;
                         current.detail = current.phase == SuitePhase::cancelled ? "Cancelled" : std::move(result.detail);
-                        current.detail += " · seed " + std::to_string(seed);
+                        current.detail += " · propagation seed " + std::to_string(seed);
                         ++revision;
                         updated.notify_one();
                     });

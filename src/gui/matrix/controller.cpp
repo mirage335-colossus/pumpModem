@@ -57,12 +57,6 @@ std::optional<SpreadTestSuite> selected_suite(Command command) {
     default:return std::nullopt;
     }
 }
-ActivityWindow::Counts rolling_cell_counts(const datapump::matrix::Processing& processing) {
-    const auto total=processing.projection.units;
-    const auto gpu_fft=std::min(total,processing.projection_vulkan.units);
-    const auto gpu_tensor=std::min(total-gpu_fft,processing.projection_matrix_dft.units);
-    return {total-gpu_fft-gpu_tensor,gpu_fft+gpu_tensor};
-}
 std::size_t index(Field field) { return static_cast<std::size_t>(field); }
 void choice(FieldState& state,std::string selected,std::initializer_list<std::pair<const char*,const char*>> options) {
     state.selected=std::move(selected);
@@ -1178,6 +1172,7 @@ struct Controller::Impl {
         return route=="gpu"?Compute::gpu:route=="cpu"?Compute::cpu:Compute::automatic;
     }
     void run_suite(SuiteRequest request,std::stop_token stop) {
+        const auto suite_started=ReplayClock::now();
         std::vector<SuiteCase> combined;
         std::span<const SuiteCase> cases;
         for(std::size_t i=0;i<hf_spread_test_suites.size();++i) {
@@ -1203,13 +1198,19 @@ struct Controller::Impl {
                                                                   const SuiteBatchStatus& batch) {
             std::ostringstream out;
             out.imbue(std::locale::classic());
-            out<<"0101010101 · 1 quiet slot · nominal link SNR · "<<compute_name(request.compute);
+            out<<"One replay per case at nominal link SNR · DATA 0101010101 · 1 scored quiet slot · "
+                <<compute_name(request.compute);
             if(request.compute!=Compute::cpu&&batch.worker_budget) {
                 if(batch.accelerators)out<<" · "<<batch.accelerators<<" compatible GPU devices";
                 else out<<" · No compatible Matrix GPU";
             }
             if(!finished)out<<" · "<<batch.workers_leased<<'/'<<batch.worker_budget<<" worker lanes leased";
-            out<<'\n';
+            else {
+                const auto elapsed=std::chrono::duration<double>(ReplayClock::now()-suite_started).count();
+                out<<" · "<<std::fixed<<std::setprecision(1)<<elapsed<<" s suite wall";
+            }
+            out<<"\nHighest planned loss on a 0.1 dB grid up to "<<launch_command::format_number(hf_suite_loss_ceiling_db)
+                <<" dB · assignment counts describe batches · case wall times can overlap\n";
             ActivityWindow::Counts assignments{};
             for(std::size_t i=0;i<cases.size();++i) {
                 const auto& test=cases[i];
@@ -1217,23 +1218,45 @@ struct Controller::Impl {
                 if(i==0||test.suite!=cases[i-1].suite)out<<'\n'<<spread_test_suite_name(test.suite);
                 out<<'\n'<<test.label;
                 if(test.plan.fits) {
-                    out<<" · "<<std::fixed<<std::setprecision(1)<<test.path_loss_db<<" dB loss · DATA ";
+                    out<<" · planned "<<std::fixed<<std::setprecision(1)<<test.path_loss_db<<" dB loss · DATA ";
                     write_airtime(out,test.plan.word_seconds);
                     if(test.plan.profile.wide_if_capture)out<<" · Wide IF";
+                    if(test.plan.profile.daily_carrier_model())out<<" · Daily motion model";
+                    out<<" · "<<launch_command::format_number(test.plan.profile.tone_spacing_hz())<<" Hz spacing · "
+                        <<test.plan.profile.cells_per_tone<<" cells per tone";
+                    if(test.plan.profile.copies!=1)out<<" × "<<test.plan.profile.copies<<" copies";
+                    out<<" · modeled margin "<<std::setprecision(2)<<test.plan.margin_db<<" dB";
                 }
                 out<<" · ";
                 if(row.phase==SuitePhase::running)out<<"Running · "<<row.percent<<'%';
                 else if(row.phase==SuitePhase::queued)out<<"Queued";
                 else out<<row.detail;
+                if(row.wall_seconds)out<<" · "<<std::fixed<<std::setprecision(2)<<*row.wall_seconds<<" s case wall";
+                if(row.data)out<<" · DATA UTC address "<<row.data->address<<" · score "<<std::setprecision(3)
+                    <<row.data->score<<" / cutoff "<<row.data->cutoff;
                 if(row.receive_assignments[0]||row.receive_assignments[1]||!row.projection_route.empty()) {
-                    out<<" · RX "<<row.receive_assignments[0]<<" CPU / "<<row.receive_assignments[1]<<" GPU assignments";
-                    if(!row.projection_route.empty())out<<" · "<<row.projection_route;
+                    out<<"\n  RX batches CPU "<<row.receive_assignments[0]<<" / GPU "<<row.receive_assignments[1];
+                    if(row.energy_hypotheses[0]||row.energy_hypotheses[1])
+                        out<<" · energy evaluations CPU "<<row.energy_hypotheses[0]<<" / GPU "<<row.energy_hypotheses[1];
+                    if(row.rolling_cells[0]||row.rolling_cells[1])
+                        out<<" · rolling cells CPU "<<row.rolling_cells[0]<<" / GPU "<<row.rolling_cells[1];
+                    if(row.admission_certificates)out<<" · "<<row.admission_certificates<<" ruled out by bound";
+                    if(!row.projection_route.empty())out<<" · projection "<<row.projection_route;
+                    if(!row.projection_status.empty())out<<" · "<<row.projection_status;
                 }
                 if(row.rendered_samples[0]||row.rendered_samples[1]) {
-                    out<<" · Render "<<row.render_assignments[0]<<" CPU / "<<row.render_assignments[1]
-                       <<" GPU assignments, "<<row.rendered_samples[0]<<" CPU / "<<row.rendered_samples[1]<<" GPU samples";
+                    out<<"\n  Rendered IQ samples CPU "<<row.rendered_samples[0]<<" / GPU "<<row.rendered_samples[1]
+                        <<" · batches CPU "<<row.render_assignments[0]<<" / GPU "<<row.render_assignments[1];
                 }
                 if(!row.render_status.empty())out<<" · "<<row.render_status;
+                if(row.stages) {
+                    const auto& time=*row.stages;
+                    out<<"\n  Stage wall times in s · RX "<<std::fixed<<std::setprecision(2)<<time.receiver
+                        <<" · render/setup "<<time.render<<" · phase outside render "<<time.phase
+                        <<" · callbacks "<<time.observer;
+                    if(time.phase_overlap>0)out<<" · phase within render "<<time.phase_overlap;
+                    out<<" · "<<static_cast<double>(time.peak_render_buffers)/(1024*1024)<<" MiB peak render buffers";
+                }
                 for(std::size_t processor=0;processor<assignments.size();++processor)
                     assignments[processor]+=row.receive_assignments[processor]+row.render_assignments[processor];
             }

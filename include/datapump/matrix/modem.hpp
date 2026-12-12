@@ -46,11 +46,14 @@ inline constexpr std::array<unsigned, 13> long_tone_holds{
     400, 800, 1600, 3200, 6400, 12800, 16000, max_unmerged_long_tone_cells, 51200, 102400,
     legacy_max_long_tone_cells, 327680, 409600};
 inline constexpr unsigned long_tone_checkpoint_cells = 16;
+// Wide-offset holds count cells in each physical visit.
 inline constexpr unsigned wide_offset_affine_max_hold = 1600;
 inline constexpr unsigned wide_offset_quadratic_max_hold = 8448;
+inline constexpr unsigned wide_offset_extended_two_visit_hold = 43008;
 inline constexpr std::array wide_offset_long_tone_holds{96u, 192u, 416u, 800u,
     wide_offset_affine_max_hold, 2304u, 3200u, 6400u, 7680u, 7936u, wide_offset_quadratic_max_hold,
-    10240u, 12800u, 16384u, 43008u, 78336u, 102400u, legacy_max_long_tone_cells, long_tone_holds.back()};
+    10240u, 12800u, 16384u, wide_offset_extended_two_visit_hold, 78336u, 102400u,
+    legacy_max_long_tone_cells, long_tone_holds.back()};
 
 constexpr unsigned wide_offset_checkpoint_factor(unsigned cells_per_tone) {
     // Merge more power rows for the longer, curved paths. The scored arrival
@@ -81,8 +84,10 @@ constexpr bool valid_long_tone_hold(unsigned copies, unsigned cells_per_tone, in
 }
 
 constexpr bool valid_wide_offset_long_tone_hold(unsigned copies, unsigned cells_per_tone) {
-    // Preserve the two-visit geometry of the earlier wide-offset grids.
-    const auto visits_fit = copies == 1 || (copies == 2 && cells_per_tone <= wide_offset_quadratic_max_hold / 2);
+    // The four-tone pool has its own bounded daily two-visit geometry.
+    const auto visits_fit = copies == 1 || (copies == 2 &&
+        (cells_per_tone <= wide_offset_quadratic_max_hold / 2 ||
+         cells_per_tone == wide_offset_extended_two_visit_hold));
     return visits_fit && std::ranges::find(wide_offset_long_tone_holds, cells_per_tone) !=
         wide_offset_long_tone_holds.end();
 }
@@ -91,7 +96,8 @@ static_assert(std::ranges::all_of(wide_offset_long_tone_holds, [](unsigned cells
     return cells % (long_tone_checkpoint_cells * wide_offset_checkpoint_factor(cells)) == 0;
 }));
 
-enum class PositionPool : std::uint8_t { hf_wide_352, hf_guarded_128, hf_wide_offset };
+// Position pool values are part of the keyed schedule's wire domain.
+enum class PositionPool : std::uint8_t { hf_wide_352, hf_guarded_128, hf_wide_offset, hf_full_rolling };
 enum class AddressMode : std::uint8_t { ordinal, utc };
 enum class Waveform : std::uint8_t {
     standard, fast_31, fast_62, wide_125, mid_15, mid_15_31, mid_15_62, fast_31_62
@@ -154,7 +160,12 @@ struct Profile {
     // Receive-only band selection. It does not enter the keyed waveform.
     bool wide_if_capture = false;
 
-    constexpr bool wide_offset_pool() const { return position_pool == PositionPool::hf_wide_offset; }
+    constexpr bool wide_offset_pool() const {
+        return position_pool == PositionPool::hf_wide_offset || position_pool == PositionPool::hf_full_rolling;
+    }
+    constexpr unsigned compact_rolling_copies() const {
+        return position_pool == PositionPool::hf_wide_offset && waveform == Waveform::wide_125 ? 2u : 1u;
+    }
     constexpr double receive_audio_center_hz() const {
         return wide_if_capture ? wide_if_audio_center_hz : double(grid_center_hz) + nominal_shift_hz;
     }
@@ -167,6 +178,11 @@ struct Profile {
     constexpr int capture_iq_edge_hz() const { return wide_if_capture ? wide_if_iq_edge_hz : wide_offset_iq_edge_hz; }
     constexpr bool daily_carrier_model() const {
         return wide_offset_pool() && cells_per_tone > wide_offset_quadratic_max_hold;
+    }
+    constexpr bool bounded_carrier_scoring() const {
+        return wide_if_capture || position_pool == PositionPool::hf_full_rolling ||
+            (position_pool == PositionPool::hf_wide_offset && copies == 2 &&
+             cells_per_tone == wide_offset_extended_two_visit_hold);
     }
     constexpr int iq_rate() const {
         switch (waveform) {
@@ -200,12 +216,13 @@ struct Profile {
         return position_pool == PositionPool::hf_guarded_128 ? 164 : 0;
     }
     constexpr std::size_t position_count() const {
+        const bool narrow = position_pool == PositionPool::hf_wide_offset;
         switch (waveform) {
         case Waveform::standard: return position_pool == PositionPool::hf_guarded_128 ? 128 : grid_positions;
-        case Waveform::mid_15: return wide_offset_pool() ? 32 : 128;
-        case Waveform::mid_15_31: return wide_offset_pool() ? 16 : 64;
-        case Waveform::mid_15_62: return wide_offset_pool() ? 8 : 32;
-        case Waveform::wide_125: return wide_offset_pool() ? 4 : 16;
+        case Waveform::mid_15: return narrow ? 32 : 128;
+        case Waveform::mid_15_31: return narrow ? 16 : 64;
+        case Waveform::mid_15_62: return narrow ? 8 : 32;
+        case Waveform::wide_125: return narrow ? 4 : 16;
         case Waveform::fast_31: return 64;
         case Waveform::fast_31_62:
         case Waveform::fast_62: return 32;

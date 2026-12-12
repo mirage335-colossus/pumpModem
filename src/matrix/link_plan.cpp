@@ -40,6 +40,8 @@ constexpr double max_extended_wide_offset_work = 20.;
 // retains scores one device tile at a time. The old exact menu count still
 // bounds the catalogue, but no longer predicts its quiet service cost.
 constexpr double max_extended_wide_if_work = 280.;
+constexpr double max_extended_aurora_work = 32.;
+constexpr double max_extended_aurora_wide_if_work = 450.;
 constexpr unsigned legacy_wide_offset_deep_hold = 7936;
 constexpr double wide_offset_filter_guard_hz = 50.;
 constexpr std::array wide_offset_waveforms{Waveform::mid_15, Waveform::mid_15_31,
@@ -540,8 +542,12 @@ std::optional<WideOffsetQuote> quote_deep_wide_offset(const Profile& profile, co
     search.energy_cutoff = detail::carrier_trajectory_cutoff(long_acquisition_energy_cutoff, 1);
     search.acquisition_energy_cutoff = detail::carrier_trajectory_cutoff(compact_acquisition_energy_cutoff, 1);
     const auto work = estimate_receive_work(profile, search, trajectory);
-    const auto work_limit = !extended ? max_deep_wide_offset_work :
+    const auto extended_two_visits = profile.copies == 2 &&
+        profile.cells_per_tone == wide_offset_extended_two_visit_hold;
+    const auto extended_work = extended_two_visits ?
+        (profile.wide_if_capture ? max_extended_aurora_wide_if_work : max_extended_aurora_work) :
         (profile.wide_if_capture ? max_extended_wide_if_work : max_extended_wide_offset_work);
+    const auto work_limit = extended ? extended_work : max_deep_wide_offset_work;
     if (work.relative > work_limit) return {};
 
     const auto bin_width = profile.bin_spacing_hz();
@@ -680,9 +686,9 @@ std::optional<WideOffsetQuote> quote_wide_offset(const Profile& profile, const t
 }
 
 LinkPlan plan_wide_offset(LinkPlan base, const LinkInputs& inputs, const tuning::SpreadPreset& channel,
-                          double rf_error_hz, std::optional<Waveform> waveform) {
+                          double rf_error_hz, std::optional<Waveform> waveform, bool allow_wide_if = true) {
     auto profile = base.profile;
-    profile.position_pool = PositionPool::hf_wide_offset;
+    if (!profile.wide_offset_pool()) profile.position_pool = PositionPool::hf_wide_offset;
     profile.hopping = false;
     if (!profile.nominal_shift_hz) profile.nominal_shift_hz = wide_offset_nominal_shift_hz;
 
@@ -702,7 +708,7 @@ LinkPlan plan_wide_offset(LinkPlan base, const LinkInputs& inputs, const tuning:
             // A four-position label carries only two bits of discrimination
             // per logical symbol. Use independent placement and label equations
             // on the second visit so an early partial word is less ambiguous.
-            profile.copies = geometry == Waveform::wide_125 ? 2 : 1;
+            profile.copies = profile.compact_rolling_copies();
             const auto carrier_error = wide_offset_carrier_error(profile, rf_error_hz,
                 base.declared_oscillators.rf_bound_ppm, clock_ppm);
             base.carrier_error_hz = std::max(base.carrier_error_hz, carrier_error);
@@ -754,10 +760,10 @@ LinkPlan plan_wide_offset(LinkPlan base, const LinkInputs& inputs, const tuning:
     if (viable.empty()) consider(wide_offset_affine_max_hold + 1, legacy_wide_offset_deep_hold, false);
     if (viable.empty()) consider(wide_offset_affine_max_hold + 1, wide_offset_long_tone_holds.back(), true);
 
-    if (!capture_admitted && compatible_pool && !profile.wide_if_capture && clock_ppm <= 100. &&
+    if (allow_wide_if && !capture_admitted && compatible_pool && !profile.wide_if_capture && clock_ppm <= 100. &&
         inputs.drift_hz_per_second == 0.) {
         base.profile.wide_if_capture = true;
-        base.profile.position_pool = PositionPool::hf_wide_offset;
+        base.profile.position_pool = profile.position_pool;
         return plan_wide_offset(std::move(base), inputs, channel, rf_error_hz, waveform);
     }
 
@@ -925,9 +931,22 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
     // is separate from this operating declaration.
     if (channel.doppler_hz != 0. || channel.delay_ms != 0.) result.simulation_channel = Channel::diffuse;
     const auto ordinary_carrier_error = rf_clock_error + baseband.clock_error_ppm * 1.e-6 * maximum_audio_frequency(profile);
-    if (profile.wide_offset_pool() || (profile.position_pool == PositionPool::hf_wide_352 &&
-        ordinary_carrier_error > ordinary_carrier_limit_hz)) {
+    if (profile.wide_offset_pool())
         return plan_wide_offset(result, inputs, channel, rf_clock_error, waveform);
+    if (profile.position_pool == PositionPool::hf_wide_352 && ordinary_carrier_error > ordinary_carrier_limit_hz) {
+        // The ordinary grid's carrier limit is not a physical cutoff for
+        // compact rolling. Quote the full pool in its normal SSB passband
+        // before narrowing the allocation or requiring a wide receive IF.
+        auto full = result;
+        full.profile.position_pool = PositionPool::hf_full_rolling;
+        auto full_plan = plan_wide_offset(std::move(full), inputs, channel, rf_clock_error, waveform, false);
+        auto compact = plan_wide_offset(std::move(result), inputs, channel, rf_clock_error, waveform);
+        if (full_plan.fits && (!compact.fits || compact.profile.wide_if_capture ||
+            full_plan.estimated_receiver_work <= comparable_receive_work * compact.estimated_receiver_work))
+            return full_plan;
+        if (!compact.fits && full_plan.word_seconds > 0. &&
+            (compact.word_seconds == 0. || full_plan.margin_db > compact.margin_db)) return full_plan;
+        return compact;
     }
 
     const auto base = result;
@@ -1032,7 +1051,8 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
         return compatible(geometry, channel);
     });
     if (!waveform && rolling != rolling_waveforms.end() && profile.position_pool == PositionPool::hf_wide_352 &&
-        !inputs.drift_hz_per_second && baseband.clock_error_ppm <= 100 && base.cn0_db_hz <= 14.) {
+        !inputs.drift_hz_per_second && baseband.clock_error_ppm <= 100 &&
+        (base.cn0_db_hz <= 14. || viable.empty())) {
         // Select the lowest IQ rate, then the largest tone pool that meets
         // the declared separation. All compact rolling profiles share 8 kHz.
         profile.waveform = *rolling;
@@ -1163,6 +1183,17 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
             return interleaved;
         }
         return std::move(*best);
+    }
+    if (viable.empty() && limited_by_rolling_carrier) {
+        // A spread can rule out the 6.25 Hz waveform even though the
+        // radio error remains inside the ordinary carrier search. Retain
+        // the full compact tone pool and use guarded moving-carrier
+        // rolling power when the centered diffuse projection cannot fit.
+        auto fallback = base;
+        fallback.profile.position_pool = PositionPool::hf_full_rolling;
+        auto rolling_plan = plan_wide_offset(std::move(fallback), inputs, channel, rf_clock_error, waveform);
+        if (rolling_plan.fits || (rolling_plan.word_seconds > 0. &&
+            (!have_candidate || rolling_plan.margin_db > result.margin_db))) return rolling_plan;
     }
     if (!have_compatible) {
         result.limit = "No available Matrix waveform for the selected settings meets the declared spread. "

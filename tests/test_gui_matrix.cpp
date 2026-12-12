@@ -2595,16 +2595,23 @@ void matrix_test_suite_checks_data_and_scored_quiet() {
     plan.search.workers=1;
     const matrix_ui::SuiteCase test{inputs.spread,"None",inputs.path_loss_db,std::move(plan),suite};
     std::uint64_t cpu_assignments=0, gpu_assignments=0;
+    std::uint64_t rendered_samples=0, received_samples=0;
     unsigned last_progress=0;
     const auto result=matrix_ui::simulate_suite_case(test,matrix::Compute::cpu,0x65a733f24b180027ull,
         matrix::UtcTime{1'800'000'000s},[&](unsigned progress,const matrix::Processing& processing) {
             cpu_assignments=processing.cpu_assignments();
-            gpu_assignments=processing.total_gpu_assignments();
+            gpu_assignments=processing.gpu_assignments();
+            received_samples=processing.received;
+            if(const auto& work=processing.simulation_work)rendered_samples=work->render_cpu.units;
             last_progress=progress;
         },{});
     check(result.passed&&result.detail.starts_with("Passed · DATA 1/1 · scored quiet"),
           result.detail.c_str());
-    check(last_progress==100&&cpu_assignments>0&&gpu_assignments==0,
+    const auto start=matrix::utc_data_start_at_or_after(matrix::UtcTime{1'800'000'000s},test.plan.profile.utc_opening_period());
+    check(result.data&&result.data->address==matrix::utc_transmit_word_address(test.plan.profile,start,0)&&
+          result.data->score>result.data->cutoff,"Matrix suite lost its admitted DATA score and cutoff");
+    check(last_progress==100&&cpu_assignments>0&&gpu_assignments==0&&
+          rendered_samples==received_samples&&rendered_samples>test.plan.profile.block_samples(),
           "Completed CPU suite simulation did not publish its actual work totals");
 }
 
@@ -2955,6 +2962,9 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     const auto heading=[](Suite suite) {return "\n"+std::string(matrix_ui::spread_test_suite_name(suite))+"\n";};
     const auto check_report=[&](std::span<const matrix_ui::SuiteCase> expected) {
         const auto log="\n"+app.field(F::matrix_suite_results).text;
+        check(log.find("One replay per case at nominal link SNR")!=std::string::npos&&
+              log.find("Highest planned loss on a 0.1 dB grid up to 210 dB")!=std::string::npos,
+              "Matrix Test Suites did not distinguish simulation trials from the planner grid");
         for(const auto& suite:suites) {
             const bool expected_heading=std::ranges::any_of(expected,[&](const auto& test) {return test.suite==suite.suite;});
             check((log.find(heading(suite.suite))!=std::string::npos)==expected_heading,
@@ -2973,8 +2983,9 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             search_from=log.find('\n',label+1);
             const auto line=log.substr(label,search_from-label);
             const auto tenths=std::lround(test_case.path_loss_db*10.);
-            const auto loss=std::to_string(tenths/10)+"."+std::to_string(tenths%10)+" dB loss";
-            check(line.find(loss)!=std::string::npos,"Matrix Test Suites displayed a different loss from the accepted plan");
+            const auto loss="planned "+std::to_string(tenths/10)+"."+std::to_string(tenths%10)+" dB loss";
+            check(line.find(loss)!=std::string::npos&&line.find("modeled margin")!=std::string::npos,
+                  "Matrix Test Suites displayed a different loss or omitted the modeled margin");
             if(test_case.suite==Suite::hf_crystal)
                 check(line.find(" · Wide IF")!=std::string::npos,"Matrix Test Suites omitted the wide IF requirement");
         }
@@ -2996,8 +3007,9 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             check(poll_until([&] {
                 const auto& log=app.field(F::matrix_suite_results).text;
                 return cpu_label(cpu_activity)!=initial_cpu_label&&
-                       log.find(" · RX ")!=std::string::npos&&log.find(" · Render ")!=std::string::npos&&
-                       log.find(" GPU assignments, ")!=std::string::npos;
+                       log.find("RX batches CPU")!=std::string::npos&&
+                       log.find("Rendered IQ samples CPU")!=std::string::npos&&
+                       log.find("Stage wall times in s")!=std::string::npos;
             })&&
                   cpu_label(console_cpu_activity)==initial_cpu_label,
                   "Active suite work did not show separate receive and render assignments with independent activity");

@@ -333,8 +333,9 @@ void automatic_link_plan() {
     wider_spread.spread = "hf-moderate";
     const auto spread_limited = plan_link(wider_spread);
     require(!spread_limited.fits && spread_limited.doppler_hz == 10. && spread_limited.delay_ms == 6. &&
-            !spread_limited.profile.long_tone_energy(),
-            "Matrix accepted the low-spread long-tone configuration for a wider declared channel");
+            spread_limited.profile.position_pool == PositionPool::hf_full_rolling &&
+            spread_compatible(spread_limited.profile, wider_spread.spread),
+            "Matrix broadened the low-spread waveform without accounting for the declared channel");
     weak.path_loss_db = 184.;
     const Profile largest{.copies = 1, .cells_per_tone = legacy_max_long_tone_cells, .address_mode = AddressMode::utc};
     const auto deeper = plan_link(weak, largest);
@@ -2355,9 +2356,71 @@ void declared_spread_weak_link_planning() {
             independent_rf.search.carrier_radius_hz > 10.f && independent_rf.search.carrier_radius_hz < 13.75f,
             "Matrix did not plan for bounded carrier motion and clock slip on a wide diffuse link without GPSDO");
     link.shift_hz = 30.e6;
-    const auto beyond_envelope = plan_link(link, geometry);
-    require(!beyond_envelope.fits && beyond_envelope.limit.find("rolling projection's envelope") != std::string::npos,
-        "Matrix silently reduced the broad link's declared carrier range");
+    const auto moving_carrier = plan_link(link, geometry);
+    const auto& profile = moving_carrier.profile;
+    const auto first = profile.position_begin();
+    const auto last = first + profile.position_extent() - 1;
+    const auto center = profile.receive_audio_center_hz();
+    const auto required_radius = moving_carrier.carrier_error_hz;
+    require(moving_carrier.fits && profile.position_pool == PositionPool::hf_full_rolling &&
+            profile.position_count() == 16 && !profile.wide_if_capture && required_radius > 30. &&
+            moving_carrier.search.carrier_radius_hz >= required_radius &&
+            moving_carrier.search.long_carrier_wander_hz >= required_radius &&
+            moving_carrier.minimum_capture_audio_hz <= center + profile.position_hz(first) - required_radius &&
+            moving_carrier.maximum_capture_audio_hz >= center + profile.position_hz(last) + required_radius &&
+            moving_carrier.minimum_capture_audio_hz >= profile.capture_audio_low_hz() &&
+            moving_carrier.maximum_capture_audio_hz <= profile.capture_audio_high_hz(),
+        "Matrix did not retain the broad link's declared carrier range in guarded SSB capture");
+}
+
+void compact_rolling_link_for_ic7100() {
+    using namespace datapump::matrix;
+    using namespace std::chrono_literals;
+    const Profile geometry{.address_mode = AddressMode::utc};
+    LinkInputs link{.path_loss_db = 174., .shift_hz = 30.e6,
+        .baseband_oscillator = "crystal", .shift_oscillator = "ic-7100"};
+    constexpr std::array cases{std::pair{"eme-focused", 128u}, std::pair{"hf-moderate", 64u},
+        std::pair{"hf-worst", 32u}, std::pair{"aurora-best", 64u}, std::pair{"aurora-worst", 16u}};
+    for (const auto& [spread, positions] : cases) {
+        link.spread = spread;
+        const auto plan = plan_link(link, geometry);
+#if !defined(__EMSCRIPTEN__)
+        require(plan.fits, "Matrix IC-7100 excluded a compatible long rolling plan: " + plan.limit);
+#endif
+        require(plan.profile.position_pool == PositionPool::hf_full_rolling &&
+                plan.profile.position_count() == positions && plan.profile.copies == 1 &&
+                plan.profile.utc_opening_period() == 2048ms && plan.profile.utc_key_slot() == 2048ms &&
+                plan.carrier_error_hz > 30. && !plan.profile.wide_if_capture &&
+                plan.minimum_capture_audio_hz >= wide_offset_audio_low_hz &&
+                plan.maximum_capture_audio_hz <= wide_offset_audio_high_hz && plan.simulation_channel == Channel::diffuse,
+                "Matrix IC-7100 long rolling plan lost tone positions, blind timing or diffuse capture");
+    }
+    link.spread = "aurora-worst";
+    link.path_loss_db = 172.;
+    for (double shift : {30.98e6, 31.e6, 31.05e6}) {
+        link.shift_hz = shift;
+        const auto plan = plan_link(link, geometry);
+        require(plan.fits && plan.profile.position_pool == PositionPool::hf_full_rolling &&
+                plan.profile.position_count() == 16 && !plan.profile.wide_if_capture,
+                "Matrix narrowed or rejected the full pool near the ordinary carrier cutover");
+    }
+    link.shift_hz = 30.e6;
+    link.spread = "hf-midlatitude-moderate";
+    link.path_loss_db = 184.2;
+    const auto typical = plan_link(link, geometry);
+#if !defined(__EMSCRIPTEN__)
+    require(typical.fits && typical.profile.waveform == Waveform::standard && !typical.profile.wide_offset_pool(),
+            "Matrix replaced an established IC-7100 standard rolling plan");
+#endif
+    link.baseband_oscillator = "gpsdo-xo";
+    link.shift_oscillator = "baseband-clock";
+    link.spread = "aurora-worst";
+    for (double loss : {158.9, 159., 159.9, 160., 160.1}) {
+        link.path_loss_db = loss;
+        const auto plan = plan_link(link, geometry);
+        require(plan.fits && plan.search.long_diffuse_projection,
+                "Matrix rejected a feasible stronger diffuse link at the old C/N0 eligibility gate");
+    }
 }
 
 void wide_offset_link_planning() {
@@ -2501,6 +2564,76 @@ void wide_offset_link_planning() {
     unsupported.waveform = Waveform::wide_125;
     unsupported.cells_per_tone = wide_offset_long_tone_holds.front();
     require_rejected([&] { unsupported.validate(); }, "Matrix admitted an unqualified one-visit four-tone code");
+}
+
+void aurora_two_visit_daily_link_planning() {
+    using namespace datapump::matrix;
+    using namespace std::chrono_literals;
+    // Two 43,008-cell visits exceed the PCM frame range on the 32-bit target.
+    if constexpr (sizeof(std::size_t) <= sizeof(std::uint32_t)) return;
+
+    struct Case {
+        std::string_view rf_oscillator;
+        double loss_db;
+        double rf_bound_ppm;
+        bool wide_if_capture;
+    };
+    constexpr std::array cases{Case{"cb-ssb", 170.4, 40., false}, Case{"crystal", 170.8, 100., true}};
+    const auto key = datapump::Crypto::amateur();
+    for (const auto& fixture : cases) {
+        const LinkInputs link{.path_loss_db = fixture.loss_db, .shift_hz = 30.e6, .baseband_oscillator = "crystal",
+            .shift_oscillator = fixture.rf_oscillator, .spread = "aurora-worst"};
+        const auto plan = plan_link(link, {.address_mode = AddressMode::utc});
+        const auto& profile = plan.profile;
+        require(plan.fits && profile.wide_offset_pool() && profile.wide_if_capture == fixture.wide_if_capture &&
+                profile.waveform == Waveform::wide_125 && profile.position_count() == 4 && profile.copies == 2 &&
+                profile.cells_per_tone == wide_offset_extended_two_visit_hold && profile.daily_carrier_model() &&
+                plan.search.carrier_radius_hz >= fixture.rf_bound_ppm * 1.e-6 * link.shift_hz &&
+                plan.search.clock_tolerance_ppm == 100.f && !plan.search.configured_start &&
+                plan.minimum_capture_audio_hz >= profile.capture_audio_low_hz() &&
+                plan.maximum_capture_audio_hz <= profile.capture_audio_high_hz(),
+                "Matrix excluded the longer guarded two-visit Aurora Worst geometry");
+
+        const auto motion = detail::wide_offset_trajectory(profile, plan.search);
+        const auto manual = plan_search_for_profile(link, profile);
+        require(motion && motion->harmonic && plan.search.wide_offset_flat_spread &&
+                plan.search.wide_offset_section_bins.size() == profile.tone_count() * motion->sections_per_tone &&
+                plan.search.wide_offset_section_bins == manual.wide_offset_section_bins,
+                "Matrix did not use the same bounded adaptive apertures for the two-visit daily plan");
+
+        Simulation channel;
+        apply_declared_simulation(channel, plan);
+        require(channel.channel == Channel::diffuse && channel.spread_hz == 55. && channel.delay_ms == 11. &&
+                channel.oscillators && channel.oscillators->clock_bound_ppm == 100. &&
+                channel.oscillators->rf_bound_ppm == fixture.rf_bound_ppm &&
+                channel.oscillators->shift_hz == link.shift_hz && channel.oscillators->wander &&
+                !channel.oscillators->shared_reference,
+                "Matrix altered the Aurora Worst diffuse or oscillator declarations");
+
+        const auto opening = utc_data_start_at_or_after(UtcTime{1'800'000'000s}, profile.utc_opening_period());
+        const auto address = utc_transmit_word_address(profile, opening, 0);
+        const auto word_slots = static_cast<std::uint64_t>(profile.utc_slot() / 2048ms);
+        require(profile.utc_opening_period() == 2048ms && profile.utc_key_slot() == 2048ms &&
+                utc_transmit_word_address(profile, opening, 1) == address + word_slots,
+                "Matrix changed the public UTC calendar for the longer Aurora word");
+
+        const auto schedule = make_schedule(profile, key, address);
+        const auto label = [&](std::size_t position) {
+            return (position - profile.position_begin()) / profile.position_stride();
+        };
+        for (std::size_t slot = 0; slot < symbols; ++slot) {
+            // Each joint pair of independently keyed labels occurs equally
+            // often over the full payload alphabet.
+            std::array<unsigned, 16> pairs{};
+            for (std::size_t word = 0; word < words; ++word) {
+                const auto first = label(schedule.tones[slot].position[word]);
+                const auto second = label(schedule.tones[symbols + slot].position[word]);
+                ++pairs.at(4 * first + second);
+            }
+            require(std::ranges::all_of(pairs, [](unsigned count) { return count == words / 16; }),
+                    "Matrix lost independence between the two Aurora labels");
+        }
+    }
 }
 
 void crystal_wide_if_planning() {
@@ -3392,8 +3525,10 @@ int main() {
         gpsdo_diffuse_link_plan();
         diffuse_rolling_checkpoint();
         declared_spread_weak_link_planning();
+        compact_rolling_link_for_ic7100();
         wide_offset_link_planning();
         wide_offset_diffuse_reception();
+        aurora_two_visit_daily_link_planning();
         crystal_wide_if_planning();
         crystal_wide_if_diffuse_reception();
         held_common_doppler_acquisition();

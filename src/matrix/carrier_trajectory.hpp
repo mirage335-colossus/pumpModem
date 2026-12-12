@@ -107,8 +107,12 @@ inline std::optional<WideOffsetTrajectory> wide_offset_trajectory(const Profile&
         const auto sin_scale = std::sin(std::min(half_angle, std::numbers::pi / 2.));
         const auto cos_scale = 1. - std::cos(std::min(half_angle, std::numbers::pi));
         const auto cells = profile.cells_per_tone;
-        unsigned sine_bins = 4, cosine_bins = 4;
-        if (cells >= 78336) {
+        double sine_bins = 4., cosine_bins = 4.;
+        if (profile.position_pool == PositionPool::hf_full_rolling) {
+            // Keep one-bin coverage for modest offsets and bound the number
+            // of coefficient cells as the declared radius increases.
+            sine_bins = cosine_bins = std::max(1., search.carrier_radius_hz / (8. * bin));
+        } else if (cells >= 78336) {
             sine_bins = 7;
             cosine_bins = 9;
         } else if (cells == 43008) {

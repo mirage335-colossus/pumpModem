@@ -593,6 +593,48 @@ void fixed_gaussian_variance_matches_covariance() {
     }
 }
 
+void fixed_gaussian_windows_match_scalar_knots() {
+    namespace d = v::detail;
+    constexpr auto seed = 0x5906199959ULL;
+    const auto same = [](double a, double b) {
+        return std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b);
+    };
+    for (const double width : {.001, 55.}) {
+        d::FixedGaussianProcess process(width, seed), reference(width, seed);
+        const long double rate = process.knot_rate_hz();
+        std::vector<double> storage, scalar;
+        for (const long double position : {-83.L, 131.L, 0x1p51L, -0x1p51L, 129.L}) {
+            const auto first = position / rate;
+            const auto last = (position + 256.L) / rate;
+            const auto offset = (position - 1033.L) / rate;
+            check(same(process.value(offset), reference.value(offset)),
+                  "fixed Gaussian batch changed a preceding random access");
+            const auto window = process.knot_window(first, last, 300, storage);
+            check(window.knots.size() > 256, "fixed Gaussian fixture omitted its extended knot window");
+            for (std::size_t i = 0; i < window.knots.size(); ++i) {
+                const auto index = window.first + static_cast<std::int64_t>(i);
+                const auto seconds = (static_cast<long double>(index) - window.origin) / rate;
+                const auto single = reference.knot_window(seconds, seconds, 6, scalar);
+                const auto scalar_index = index - single.first;
+                check(scalar_index >= 0 && std::size_t(scalar_index) < single.knots.size(),
+                      "fixed Gaussian scalar fixture omitted its reference knot");
+                check(same(window.knots[i], single.knots[scalar_index]),
+                      "fixed Gaussian batch changed ordered FIR results");
+            }
+            check(same(process.value(offset), reference.value(offset)),
+                  "fixed Gaussian batch changed a subsequent random access");
+            rejects([&] { process.knot_window(first, last, window.knots.size() - 1, storage); });
+        }
+    }
+    d::FixedGaussianProcess process(1., seed);
+    std::vector<double> storage;
+    const auto edge = (0x1p63L - 4096.L) / process.knot_rate_hz();
+    for (const auto first : {-edge, edge - 2048.L})
+        check(process.knot_window(first, first + 1024.L, 18000, storage).knots.size() > 16000,
+              "fixed Gaussian batch lost a representable signed window");
+    rejects([&] { process.knot_window(-edge, edge, std::numeric_limits<std::size_t>::max(), storage); });
+}
+
 // Oscillator spectra on both oscillators, thermal noise, FHSS hops and
 // small rings: a channel with lanes stages its receiver and transmit
 // oscillators and its noise, and reproduces the lone reader at every read
@@ -730,4 +772,4 @@ void bounds(){
     rejects([&]{v::StreamingChannel channel(source(),cfg);});
 }
 }
-int main(){try{exact_bypass();chunk_state_and_tails();spacing_floor_keeps_the_selective_channel();bounded_spread_evolves_and_streams();bounded_spread_fixed_powers();combined_doppler_reports_simultaneous_physical_trajectory();bounded_spread_phase_integrates_frequency();common_doppler_wander_is_bounded_and_continuous();effects_and_erasures();lanes_reproduce_the_lone_reader();source_failure_reaches_the_reader_in_order();readers_reproduce_the_lone_reader();emission_sources_reproduce_the_lone_reader();gaussian_stream_matches_the_distribution();fixed_gaussian_variance_matches_covariance();staged_chains_reproduce_the_lone_reader();coordinate_forms_match_the_standard_ones();bounds();std::cout<<"triad streaming channel invariants passed\n";return 0;}catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}}
+int main(){try{exact_bypass();chunk_state_and_tails();spacing_floor_keeps_the_selective_channel();bounded_spread_evolves_and_streams();bounded_spread_fixed_powers();combined_doppler_reports_simultaneous_physical_trajectory();bounded_spread_phase_integrates_frequency();common_doppler_wander_is_bounded_and_continuous();effects_and_erasures();lanes_reproduce_the_lone_reader();source_failure_reaches_the_reader_in_order();readers_reproduce_the_lone_reader();emission_sources_reproduce_the_lone_reader();gaussian_stream_matches_the_distribution();fixed_gaussian_variance_matches_covariance();fixed_gaussian_windows_match_scalar_knots();staged_chains_reproduce_the_lone_reader();coordinate_forms_match_the_standard_ones();bounds();std::cout<<"triad streaming channel invariants passed\n";return 0;}catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}}

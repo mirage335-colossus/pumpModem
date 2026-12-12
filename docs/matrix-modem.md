@@ -1724,7 +1724,7 @@ At a 30 MHz shift, the Mediocre declaration permits ±1,200 Hz of pairwise
 RF error. Its cases use the [wide-offset SSB planner](#wide-offset-ssb-links).
 The Free-Running Crystal declaration permits ±3,000 Hz of RF error and its
 cases use the [wide receive IF](#free-running-crystal-wide-receive-if).
-Accepted cases run at the selected loss using
+Accepted cases run once at the selected loss and nominal C/N₀ using
 the declared propagation and oscillator models with fresh background noise.
 Each case uses the public Amateur key and sends `0101010101` in simulation.
 A pass requires the correct DATA at the scheduled address and completion
@@ -1751,6 +1751,166 @@ rendered samples by processor. Renderer fallback details appear when available.
 A GPU render assignment can cover a larger batch than a CPU receive assignment.
 The graph shows unavailable utilization as **N/A**. Each result row is one
 simulated trial.
+
+### Interpreting the HF suite
+
+The loss column is the highest **planned** loss on the 0.1 dB grid up to
+210 dB. The planner estimates a 3 dB reserve. The suite replays one word
+at the nominal link C/N₀, with independent cryptographic noise. DATA and
+physical quiet on that run establish a functional pass at one operating
+point. Neither the plotted loss nor a 52-row pass count estimates the
+probability of detection or false admission at the boundary. The loss
+calculation is deterministic. Small equal or inverted loss steps across
+nearby spreads can result from rounding, finite spectral weights or a
+different compatible waveform. Channel taps and delays still apply.
+
+The former IC-7100 cutover had two eligibility gates. At more than
+3.125 Hz Doppler, the 6.25 Hz waveform fails the spacing rule. At 8 kHz,
+the centered rolling projection permits at most one quarter of the
+Doppler declaration as equipment carrier error. This is 1.5–13.75 Hz
+for the five affected spreads, below the IC-7100's roughly ±30 Hz
+envelope at 30 MHz. The ordinary receiver only handed off to the
+guarded carrier bank above 31.25 Hz. That left Auto with up to 64 short
+copies, or 131.072 seconds for each affected waveform. The resulting CPU
+FFT was a route for the shorter geometry. The cutoff occurred before
+runtime assignment or device checks.
+[Spread and link selection](../src/matrix/link_plan.cpp) ·
+[Centered rolling envelope](../include/datapump/matrix/receiver.hpp)
+
+When the centered rolling route is ineligible and short profiles fall
+below reserve, Auto now quotes moving-carrier rolling with the full
+compatible 128, 64, 32 or 16 tone positions. Its shared 8 kHz power bank
+fits the normal guarded SSB audio range for the IC-7100 declaration at
+30 MHz. For deep daily holds within the ordinary carrier envelope it
+uses a one-bin harmonic coefficient lattice and charges the remaining
+projection error and candidate family. It can also retain the full pool
+above the ordinary 31.25 Hz search limit when the guarded SSB capture
+and comparative scoring work permit it. A separate 14 dB-Hz prefilter
+previously skipped all rolling choices at some stronger link levels
+where the short catalogue still failed reserve. It now yields when no
+short candidate qualifies. The original accepted IC-7100 HF Typical
+rolling route remains available.
+
+At the suite's 1 mW, −174 dBm/Hz, 30 MHz and 3 dB reserve settings, the
+native planner accepted all 52 entries and rejected each at the next
+0.1 dB step. These are the changed IC-7100 ceilings. Each revised ceiling
+uses 9.71 days of DATA per word with one equally long quiet slot.
+
+| Declared spread | Previous planned loss | Revised planned loss |
+|---|---:|---:|
+| EME Focused | 157.2 dB | 179.9 dB |
+| HF Moderate | 155.9 dB | 179.7 dB |
+| HF Worst | 153.0 dB | 178.6 dB |
+| Aurora Best | 156.3 dB | 179.7 dB |
+| Aurora Worst | 149.8 dB | 177.8 dB |
+
+Keeping the full compatible pool preserves tone diversity. The suite
+measures neither interception probability nor the effect of dwell time
+on interception.
+
+Aurora Worst requires 125 Hz spacing among these rolling waveforms.
+For the wider oscillator declarations the guarded receive band limits
+the allocation to four keyed positions, which use two independently
+keyed visits. The old two-visit count stopped before daily holds, and
+the nearest longer quadratic options gave little or negative improvement
+after charging the carrier aperture. The new 43,008-cell daily option
+keeps both visits and the full 55 Hz / 11 ms diffuse stress. It takes
+48.93 hours of DATA per word. Its admission counts the carrier paths,
+corrected rows and bounded per-device score storage separately. As with
+other daily holds, the ppm tolerance alone does not specify the time
+law. [Native carrier geometry](../src/matrix/carrier_trajectory.hpp)
+
+The quoted sample plateaus are arithmetic consequences of the hold
+catalogue. One DATA word plus one quiet slot contains
+`2 × 32 × 512 × total_cells_per_logical_tone` IQ samples before arrival,
+clock, delay and scoring support. The 204,800- and 409,600-cell profiles
+therefore give about 6.71 and 13.42 billion samples. The same 409,600-cell
+count gives 24.27 days of DATA at 3.2 kHz or 9.71 days at 8 kHz. Native
+simulation streams those samples. The limits come from the available
+waveforms, the 256 MiB rolling prefix workspace, the sixteen-checkpoint
+merge and signed Q12 difference bounds, and timing and carrier geometry.
+The renderer has a batch bound. The browser has a separate 32-bit audio
+frame limit. Under fixed low-SNR stationary diffuse detection geometry,
+time improves loss approximately as `5 log10(T)`. The coherent
+`10 log10(T)` rule does not quantify these cross-mode comparisons.
+[Diffuse detection calculations](../_ref/algorithms-matrixModem/fsk-long-duration.md#diffuse-bounds-across-spread-declarations) ·
+[HF Gaussian-scatter model](https://www.itu.int/rec/R-REC-F.1487/en) ·
+[Low-SNR fading limits](https://arxiv.org/abs/0712.2872)
+
+`matrix_simulation --link-auto --plan-only` prints the accepted or rejected
+quote, DATA IQ count, carrier menu and margin without rendering. For a
+fixed waveform near a boundary, retain the declarations and use `--cn0`
+to vary injected level independently of the quote. `--at-reserve` tests
+at nominal C/N₀ minus the reserve. Multiple independent episodes at a
+given geometry can characterize repeatability. Keep discovery on quiet
+or wrong-key captures separate from quiet-slot closure after DATA.
+
+In native full-reserve CPU replays of the restored IC-7100 routes, EME
+Focused, HF Moderate, HF Worst and Aurora Best recovered at 165 dB.
+Aurora Worst recovered at 162 dB. Every case used its declared Gaussian
+spread and delay, and decoded the correct DATA and physical quiet.
+An independent level check kept the same IC-7100 HF Worst geometry
+(169 dB quote, 6,400 cells, 13,107.2 s DATA). Four fresh-noise episodes
+each recovered at +5 and +2 dB-Hz. At −1 dB-Hz none of four admitted
+DATA. One wrong-key control over the bounded 18-second opening window
+also admitted none after processing the complete word. Four successful
+episodes give a one-sided 95% exact lower confidence bound of about 47%
+under independent trials at that geometry. [NIST binomial bounds](https://nvlpubs.nist.gov/nistpubs/TechnicalNotes/NIST.TN.2119.pdf)
+
+A separate noise-only IC-7100 Aurora Worst control at the 172 dB quote
+filled the full 43,008-cell daily history and scored two more 32.768 s
+windows with no DATA, completion or gaps. It used the 16-position pool,
+the ±30.27 Hz carrier search and a −5.75 s UTC mismatch.
+
+A full RTX PRO 6000 Blackwell recovered IC-7100 HF Worst at **178.6 dB**
+and Aurora Worst at **177.8 dB** with the full 3 dB reserve and the daily
+carrier model. The simulated RF errors reached +29.82 Hz and −29.76 Hz,
+respectively. Each run processed 13.429 billion IQ samples, covering
+9.71 days of DATA and one equally long scored quiet slot. The same device
+recovered Aurora Worst at full reserve with CB SSB at **170.4 dB** and the
+free-running crystal at **170.8 dB**. Each run processed 2.821 billion IQ
+samples and closed on physical quiet. Four Ryzen 5650U workers processed
+the same plans' warmed quiet in 0.019–0.020 compute seconds per scored
+second for CB SSB and 0.314–0.368 for the full crystal envelope. The CPU
+timings cover two stationary noise windows after filling the complete
+history. Multi-day delivery under changing propagation remains unmeasured.
+
+The suite reports batch wall time and per-case wall time. Parallel case
+times overlap, so adding them does not measure the elapsed suite run.
+Receiver evaluation counts, projection cells, certified misses and
+rendered IQ measure different kinds of work. Simulation phase preparation,
+rendering, receiver pushes and observers have separate wall counters.
+For rolling receiver work, projection routes depend on batch size, the
+available device strategy and measured cost. After certified misses,
+trajectory dispatch also depends on the number and width of the remaining
+carrier hypotheses. An aggregate assignment share cannot identify which
+stage caused a high GPU count in an earlier run.
+Vulkan timing also reports ray and entropy preparation, mapped logical
+bytes and CPU staging time, submitted device command intervals where
+supported, and fence wall time. Per-device stage totals overlap. Logical
+bytes measure data staged and copied, while physical PCIe traffic and
+GPU occupancy require device counters. Successful simulated rendering
+shares the same propagation field and fresh-noise law across routes.
+
+In the 178.6 dB HF Worst replay, complete wall time was 208.19 s.
+Rendering took 167.32 s and receiver pushes 38.76 s. GPU rendering
+processed 6.656 billion IQ samples. Host ray preparation and mapped
+buffer copying for that route accumulated 48.10 s and 56.27 s,
+respectively. Device command intervals accumulated 17.89 s. Mean device
+busy was 9.89% across 250 ms samples, with a 16% peak. NVIDIA's Tensor
+activity metric was unavailable on this host.
+
+The renderer now batches four diffuse FIR outputs over a shared input
+halo and preserves the original ordered double-precision sum for each
+output. A matched GPU-only Aurora Worst replay at 171 dB, GPSDO, compared
+the original FIR implementation with the batched version on the same
+RTX PRO 6000 Blackwell. Complete time fell from 16.132 s to 7.534 s
+(2.14×), and measured host ray preparation from 10.378 s to 2.791 s.
+Both runs processed 419,754,681 IQ samples in 401 GPU render batches with
+819,824 projection cells, the same propagation seed, independent
+background noise and a correct DATA and physical quiet result. The
+timing is a single controlled pair on one device. It measures faster
+simulation preparation as part of the complete run.
 
 On 11 December 2026, a full RTX PRO 6000 Blackwell Server Edition with
 driver 595.112.07 passed the bounded wide-renderer and diffuse projection

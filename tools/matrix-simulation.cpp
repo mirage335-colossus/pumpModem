@@ -37,6 +37,7 @@ struct Options {
     Channel channel = Channel::diffuse;
     std::optional<LinkInputs> declaration;
     bool link_auto = false;
+    bool plan_only = false;
     bool at_reserve = false;
     bool link_budget_explicit = false;
     bool geometry_explicit = false;
@@ -161,6 +162,7 @@ Options parse(int argc, char** argv) {
                          "[--covariance-width HZ] [--covariance-delay MS] "
                          "[--quiet-slots 1|2] [--quiet] [--quiet-advance SECONDS] [--quiet-window-seconds SECONDS] [--no-detector]\n"
                          "--link-auto applies the declared link's waveform and receiver search on the UTC calendar.\n"
+                         "--plan-only prints the --link-auto decision and exits before simulation.\n"
                          "--at-reserve subtracts the requested margin from the link C/N0 for the test.\n"
                          "For rolling long holds, vulkan selects GPU FFT and matrix-dft selects Vulkan Tensor projection.\n"
                          "--quiet-window-seconds times two consecutive receiver pushes after the first scored group.\n"
@@ -192,6 +194,10 @@ Options parse(int argc, char** argv) {
         if (flag == "--link-auto") {
             options.link_auto = true;
             if (!options.declaration) options.declaration.emplace();
+            continue;
+        }
+        if (flag == "--plan-only") {
+            options.plan_only = true;
             continue;
         }
         if (flag == "--at-reserve") {
@@ -359,8 +365,8 @@ Options parse(int argc, char** argv) {
         throw std::invalid_argument("An explicit worker budget must cover all concurrent trial jobs");
     if (options.copies == 0 || options.copies > 64)
         throw std::invalid_argument("Copies must be from 1 through 64");
-    if (!options.link_auto && (options.link_budget_explicit || options.at_reserve))
-        throw std::invalid_argument("Link budget options and --at-reserve require --link-auto");
+    if (!options.link_auto && (options.link_budget_explicit || options.at_reserve || options.plan_only))
+        throw std::invalid_argument("Link budget options, --at-reserve and --plan-only require --link-auto");
     if (options.link_auto && options.geometry_explicit)
         throw std::invalid_argument("--link-auto chooses the waveform, copies, hold, position pool and hopping");
     if (options.link_auto && (options.ordinals || options.ordinal_offset))
@@ -783,10 +789,44 @@ int main(int argc, char** argv) {
         if (options.link_auto) {
             const auto& inputs = options.declaration.value();
             planned = plan_link(inputs, profile);
-            if (!planned->fits) throw std::invalid_argument("Matrix Auto rejected link. " + planned->limit);
+            if (!planned->fits && !options.plan_only)
+                throw std::invalid_argument("Matrix Auto rejected link. " + planned->limit);
             profile = planned->profile;
             if (!cn0_db_hz && !options.en0_explicit)
                 cn0_db_hz = planned->cn0_db_hz - (options.at_reserve ? inputs.reserve_db : 0.);
+        }
+        if (planned) {
+            const auto& inputs = options.declaration.value();
+            std::cout << "link_auto=1 plan_fits=" << planned->fits << " waveform=" << waveform_id(profile.waveform)
+                      << " copies=" << profile.copies << " hold=" << profile.cells_per_tone
+                      << " iq_rate=" << profile.iq_rate() << " planned_path_loss_db=" << inputs.path_loss_db
+                      << " word_seconds=" << planned->word_seconds
+                      << " data_word_iq_samples=" << (planned->word_seconds > 0. ? profile.block_samples() : 0)
+                      << " plan_cn0_db_hz=" << planned->cn0_db_hz << " estimated_margin_db=" << planned->margin_db
+                      << " planned_required_en0_db=" << planned->required_en0_db
+                      << " planned_margin_shortfall_db=" << planned->margin_shortfall_db
+                      << " requested_margin_db=" << inputs.reserve_db << " at_reserve=" << options.at_reserve
+                      << " oscillator_motion_loss_db=" << planned->oscillator_motion_loss_db
+                      << " estimated_receiver_work=" << planned->estimated_receiver_work
+                      << " estimated_word_scores_per_second=" << planned->estimated_word_scores_per_second
+                      << " planned_carrier_radius_hz=" << planned->search.carrier_radius_hz
+                      << " planned_carrier_wander_hz=" << planned->search.long_carrier_wander_hz
+                      << " planned_tone_positions=" << profile.position_count()
+                      << " planned_full_rolling_pool=" << (profile.position_pool == PositionPool::hf_full_rolling)
+                      << " planned_carrier_paths=" << planned->estimated_carrier_paths
+                      << " planned_carrier_centers=" << planned->estimated_carrier_centers
+                      << " planned_wide_if=" << profile.wide_if_capture
+                      << " planned_receive_audio_center_hz=" << profile.receive_audio_center_hz()
+                      << " planned_daily_carrier=" << profile.daily_carrier_model()
+                      << " planned_adaptive_sections=" << planned->search.wide_offset_section_bins.size()
+                      << " minimum_capture_audio_hz=" << planned->minimum_capture_audio_hz
+                      << " maximum_capture_audio_hz=" << planned->maximum_capture_audio_hz
+                      << " planned_diffuse_projection=" << planned->search.long_diffuse_projection
+                      << " planned_diffuse_translations=" << planned->search.long_diffuse_translations << '\n' << std::flush;
+            if (options.plan_only) {
+                if (!planned->fits) std::cout << planned->limit << '\n';
+                return planned->fits ? 0 : 1;
+            }
         }
         profile.validate();
         const auto quiet_limit = profile.long_tone_energy() ? double(profile.block_samples()) / profile.iq_rate() : 120.;
@@ -799,28 +839,6 @@ int main(int argc, char** argv) {
         if (options.jobs > total_workers)
             throw std::invalid_argument("Concurrent trial jobs exceed the resolved native worker budget");
         const auto per_trial_workers = std::max(1u, total_workers / options.jobs);
-        if (planned) {
-            const auto& inputs = options.declaration.value();
-            std::cout << "link_auto=1 plan_fits=1 waveform=" << waveform_id(profile.waveform)
-                      << " copies=" << profile.copies << " hold=" << profile.cells_per_tone
-                      << " word_seconds=" << planned->word_seconds
-                      << " plan_cn0_db_hz=" << planned->cn0_db_hz << " estimated_margin_db=" << planned->margin_db
-                      << " requested_margin_db=" << inputs.reserve_db << " at_reserve=" << options.at_reserve
-                      << " oscillator_motion_loss_db=" << planned->oscillator_motion_loss_db
-                      << " estimated_receiver_work=" << planned->estimated_receiver_work
-                      << " estimated_word_scores_per_second=" << planned->estimated_word_scores_per_second
-                      << " planned_carrier_radius_hz=" << planned->search.carrier_radius_hz
-                      << " planned_carrier_wander_hz=" << planned->search.long_carrier_wander_hz
-                      << " planned_tone_positions=" << profile.position_count()
-                      << " planned_wide_if=" << profile.wide_if_capture
-                      << " planned_receive_audio_center_hz=" << profile.receive_audio_center_hz()
-                      << " planned_daily_carrier=" << profile.daily_carrier_model()
-                      << " planned_adaptive_sections=" << planned->search.wide_offset_section_bins.size()
-                      << " minimum_capture_audio_hz=" << planned->minimum_capture_audio_hz
-                      << " maximum_capture_audio_hz=" << planned->maximum_capture_audio_hz
-                      << " planned_diffuse_projection=" << planned->search.long_diffuse_projection
-                      << " planned_diffuse_translations=" << planned->search.long_diffuse_translations << '\n' << std::flush;
-        }
         std::vector<Trial> results(options.trials);
         std::atomic<unsigned> next{0};
         std::vector<std::jthread> jobs;
@@ -920,6 +938,8 @@ int main(int argc, char** argv) {
             if (const auto& work = result.processing.simulation_work) {
                 std::cout << " simulation_phase_seconds=" << work->phase_seconds
                           << " simulation_render_seconds=" << work->render_seconds
+                          << " simulation_source_seconds=" << work->source_seconds
+                          << " simulation_vulkan_setup_seconds=" << work->vulkan_setup_seconds
                           << " simulation_receiver_seconds=" << work->receiver_seconds
                           << " simulation_observer_seconds=" << work->observer_seconds
                           << " simulation_phase_overlap_seconds=" << work->phase_overlap_seconds
@@ -927,6 +947,22 @@ int main(int argc, char** argv) {
                           << " simulation_peak_buffer_bytes=" << work->peak_buffer_bytes;
                 print_work("simulation_render_cpu", work->render_cpu);
                 print_work("simulation_render_vulkan", work->render_vulkan);
+                if (const auto& stages = work->render_vulkan_stages; stages.batches) {
+                    std::cout << " simulation_vulkan_batches=" << stages.batches
+                              << " simulation_vulkan_failed_batches=" << stages.failed_batches
+                              << " simulation_vulkan_dispatches=" << stages.dispatches
+                              << " simulation_vulkan_submissions=" << stages.submissions
+                              << " simulation_vulkan_timed_submissions=" << stages.timed_submissions
+                              << " simulation_vulkan_ray_seconds=" << stages.ray_seconds
+                              << " simulation_vulkan_entropy_seconds=" << stages.entropy_seconds
+                              << " simulation_vulkan_mapped_input_bytes=" << stages.mapped_input_bytes
+                              << " simulation_vulkan_mapped_output_bytes=" << stages.mapped_output_bytes
+                              << " simulation_vulkan_mapped_input_seconds=" << stages.mapped_input_seconds
+                              << " simulation_vulkan_mapped_output_seconds=" << stages.mapped_output_seconds
+                              << " simulation_vulkan_submit_fence_seconds=" << stages.submit_fence_seconds;
+                    if (stages.timed_submissions)
+                        std::cout << " simulation_vulkan_device_command_seconds=" << stages.device_command_seconds;
+                }
                 if (!work->render_status.empty())
                     std::cout << " simulation_render_status=" << std::quoted(work->render_status);
                 for (const auto& adapter : work->render_adapters) {

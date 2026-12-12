@@ -415,12 +415,12 @@ void Profile::validate() const {
                                position_pool == PositionPool::hf_wide_352 && copies <= 4;
     const bool long_hold = wide_offset_pool()
         ? valid_wide_offset_long_tone_hold(copies, cells_per_tone) &&
-            copies == (waveform == Waveform::wide_125 ? 2u : 1u)
+            copies == compact_rolling_copies()
         : position_pool == PositionPool::hf_wide_352 && !hopping &&
             valid_long_tone_hold(copies, cells_per_tone, iq_rate());
     if (wide_offset_pool() && !long_hold)
         throw std::invalid_argument("Matrix wide-offset profiles require a supported rolling hold "
-            "with two visits at 125 Hz spacing and one visit at other spacings");
+            "with two visits for the four-tone pool and one visit for the other pools");
     if (!cells_per_tone || (cells_per_tone > 32 && !extended_hold && !long_hold)) {
         throw std::invalid_argument("Matrix tone hold exceeds the supported geometry. Long holds require hopping off and a checkpoint-aligned hold over one, two or four visits.");
     }
@@ -476,7 +476,8 @@ Schedule make_addressed_schedule(const Profile& profile, const Crypto& key, std:
     const auto compact = profile.waveform != Waveform::standard;
     const unsigned label_bits = compact ? std::bit_width(profile.position_count()) - 1 : 8;
     const auto label_mask = (1u << label_bits) - 1;
-    const bool two_wide_offset_visits = profile.wide_offset_pool() && profile.long_tone_energy() && profile.copies == 2;
+    const bool two_wide_offset_visits = profile.position_pool == PositionPool::hf_wide_offset &&
+        profile.waveform == Waveform::wide_125 && profile.copies == 2;
     std::optional<std::bitset<words>> used_characters;
     if (two_wide_offset_visits) used_characters.emplace();
     std::array<std::array<std::uint8_t, words>, symbols> labels{};
