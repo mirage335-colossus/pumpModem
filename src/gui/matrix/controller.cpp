@@ -1201,7 +1201,9 @@ struct Controller::Impl {
             out<<"One replay per case at nominal link SNR · DATA 0101010101 · 1 scored quiet slot · "
                 <<compute_name(request.compute);
             if(request.compute!=Compute::cpu&&batch.worker_budget) {
-                if(batch.accelerators)out<<" · "<<batch.accelerators<<" compatible GPU devices";
+                if(batch.accelerators)out<<" · "<<batch.accelerators<<" compatible GPU "
+                    <<(batch.accelerators==1?"device":"devices")<<" · Vulkan renderer-capable devices "
+                    <<batch.renderer_adapters;
                 else out<<" · No compatible Matrix GPU";
             }
             if(!finished)out<<" · "<<batch.workers_leased<<'/'<<batch.worker_budget<<" worker lanes leased";
@@ -1249,13 +1251,27 @@ struct Controller::Impl {
                         <<" · batches CPU "<<row.render_assignments[0]<<" / GPU "<<row.render_assignments[1];
                 }
                 if(!row.render_status.empty())out<<" · "<<row.render_status;
+                constexpr double mib=1024.*1024.;
                 if(row.stages) {
                     const auto& time=*row.stages;
                     out<<"\n  Stage wall times in s · RX "<<std::fixed<<std::setprecision(2)<<time.receiver
                         <<" · render/setup "<<time.render<<" · phase outside render "<<time.phase
                         <<" · callbacks "<<time.observer;
                     if(time.phase_overlap>0)out<<" · phase within render "<<time.phase_overlap;
-                    out<<" · "<<static_cast<double>(time.peak_render_buffers)/(1024*1024)<<" MiB peak render buffers";
+                    if(time.vulkan_setup>0)out<<" · Vulkan setup within render "<<time.vulkan_setup;
+                    out<<" · "<<time.peak_host_render_buffers/mib<<" MiB peak host render buffers";
+                }
+                const auto& mapped=row.mapped_render_buffers;
+                if(mapped.buffer_bytes||row.render_workspace_deferrals||row.render_workspace_recoveries) {
+                    out<<"\n  Vulkan render workspace";
+                    if(mapped.buffer_bytes) {
+                        out<<" · "<<std::fixed<<std::setprecision(2)<<mapped.buffer_bytes/mib
+                            <<" MiB mapped buffers on used adapters ("<<mapped.device_local_bytes/mib<<" MiB device-local)";
+                        if(mapped.allocation_retries)out<<" · "<<mapped.allocation_retries<<" coherent allocation retries";
+                    }
+                    if(row.render_workspace_deferrals||row.render_workspace_recoveries)
+                        out<<" · "<<row.render_workspace_deferrals<<" setup deferrals / "
+                            <<row.render_workspace_recoveries<<" recoveries";
                 }
                 for(std::size_t processor=0;processor<assignments.size();++processor)
                     assignments[processor]+=row.receive_assignments[processor]+row.render_assignments[processor];

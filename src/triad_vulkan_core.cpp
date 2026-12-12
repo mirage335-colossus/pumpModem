@@ -512,7 +512,8 @@ FftPlan::~FftPlan() {
     if (lut_owner) lut_owner->uncharge_external(lut_charge);
 }
 
-Buffer::Buffer(Context& context, std::size_t size, bool host_reads) : owner(&context), bytes(size) {
+Buffer::Buffer(Context& context, std::size_t size, bool host_reads, MappedAllocation policy)
+    : owner(&context), bytes(size) {
     require(size, "Robust Vulkan buffer must be nonempty");
     if (size > context.shared->properties.limits.maxStorageBufferRange)
         throw ReceiverWorkspaceError("Robust Vulkan buffer exceeds maxStorageBufferRange");
@@ -525,9 +526,28 @@ Buffer::Buffer(Context& context, std::size_t size, bool host_reads) : owner(&con
         if (requirements.size > shared.maximum_allocation_size ||
             requirements.size > context.allocation_limit - std::min(context.allocated, context.allocation_limit))
             throw ReceiverWorkspaceError("Robust Vulkan operation exceeds its session allocation ceiling");
-        const auto type = shared.memory_type(requirements.memoryTypeBits, host_reads);
-        if (type == shared.memory.memoryTypeCount)
+        auto remaining_types = requirements.memoryTypeBits;
+        if (policy == MappedAllocation::retry_compatible) {
+            // These are ordinary mapped allocations on a device without
+            // deviceCoherentMemory or any extension-specific heap feature.
+            constexpr auto ordinary_heaps = VK_MEMORY_HEAP_DEVICE_LOCAL_BIT | VK_MEMORY_HEAP_MULTI_INSTANCE_BIT;
+            for (std::uint32_t index = 0; index < shared.memory.memoryTypeCount; ++index) {
+                const auto& entry = shared.memory.memoryTypes[index];
+                const auto& heap = shared.memory.memoryHeaps[entry.heapIndex];
+                if (requirements.size > heap.size || (heap.flags & ~ordinary_heaps) ||
+                    (entry.propertyFlags & VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD))
+                    remaining_types &= ~(std::uint32_t{1} << index);
+            }
+        }
+        const auto candidate_types = remaining_types;
+        auto type = shared.memory_type(remaining_types, host_reads);
+        if (type == shared.memory.memoryTypeCount) {
+            if (policy == MappedAllocation::retry_compatible &&
+                shared.memory_type(requirements.memoryTypeBits, host_reads) != type)
+                throw ReceiverWorkspaceError("Robust Vulkan requires a compatible mapped heap that can allocate " +
+                    std::to_string(requirements.size) + " bytes");
             throw VulkanBackendUnavailable("Robust Vulkan requires bounded host-visible coherent compute memory");
+        }
         // Reserve the actual Vulkan allocation extent before allocating it.
         const auto next_allocated = add(context.allocated, requirements.size);
         const auto next_peak = std::max(context.peak_allocated, next_allocated);
@@ -535,12 +555,46 @@ Buffer::Buffer(Context& context, std::size_t size, bool host_reads) : owner(&con
         charged = requirements.size;
         context.allocated = next_allocated; context.peak_allocated = next_peak;
         VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-        allocation.allocationSize = requirements.size; allocation.memoryTypeIndex = type;
-        const auto status = vkAllocateMemory(shared.device, &allocation, nullptr, &memory);
-        if (status == VK_ERROR_OUT_OF_HOST_MEMORY || status == VK_ERROR_OUT_OF_DEVICE_MEMORY)
-            throw ReceiverWorkspaceError("Robust Vulkan buffer memory allocation exhausted available workspace (" +
-                std::to_string(status) + ")");
-        check(status, "memory allocation");
+        allocation.allocationSize = requirements.size;
+        for (;;) {
+            allocation.memoryTypeIndex = type;
+            VkDeviceMemory candidate = VK_NULL_HANDLE;
+            const auto status = vkAllocateMemory(shared.device, &allocation, nullptr, &candidate);
+            if (status == VK_SUCCESS) {
+                memory = candidate;
+                memory_type_index = type;
+                memory_heap_index = shared.memory.memoryTypes[type].heapIndex;
+                memory_type_flags = shared.memory.memoryTypes[type].propertyFlags;
+                break;
+            }
+            if (status != VK_ERROR_OUT_OF_HOST_MEMORY && status != VK_ERROR_OUT_OF_DEVICE_MEMORY)
+                check(status, "memory allocation");
+
+            const auto message = [&] {
+                return "Robust Vulkan buffer memory allocation exhausted available workspace (" +
+                    std::to_string(status) + ")";
+            };
+            if (policy == MappedAllocation::preferred_only) throw ReceiverWorkspaceError(message());
+            // Drivers may reject a device-local mapped heap while another
+            // coherent type can still back the same bounded buffer. Keep the
+            // single workspace charge and the context's allowed-heap policy.
+            remaining_types &= ~(std::uint32_t{1} << type);
+            type = shared.memory_type(remaining_types, host_reads);
+            if (type == shared.memory.memoryTypeCount) {
+                std::ostringstream detail;
+                detail << message() << " for " << requirements.size << " bytes after trying memory types";
+                auto attempted = candidate_types & ~remaining_types;
+                while (attempted) {
+                    const auto index = std::countr_zero(attempted);
+                    const auto& entry = shared.memory.memoryTypes[index];
+                    detail << ' ' << index << " (heap " << entry.heapIndex << ", flags 0x" << std::hex
+                           << entry.propertyFlags << std::dec << ')';
+                    attempted &= attempted - 1;
+                }
+                throw MappedMemoryPressure(detail.str());
+            }
+            ++allocation_retries;
+        }
         check(vkBindBufferMemory(shared.device, handle, memory, 0), "buffer binding");
         check(vkMapMemory(shared.device, memory, 0, size, 0, &mapped), "memory mapping");
     } catch (...) {

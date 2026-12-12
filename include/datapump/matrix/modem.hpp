@@ -50,10 +50,11 @@ inline constexpr unsigned long_tone_checkpoint_cells = 16;
 inline constexpr unsigned wide_offset_affine_max_hold = 1600;
 inline constexpr unsigned wide_offset_quadratic_max_hold = 8448;
 inline constexpr unsigned wide_offset_extended_two_visit_hold = 43008;
+inline constexpr unsigned wide_offset_longer_two_visit_hold = 131072;
 inline constexpr std::array wide_offset_long_tone_holds{96u, 192u, 416u, 800u,
     wide_offset_affine_max_hold, 2304u, 3200u, 6400u, 7680u, 7936u, wide_offset_quadratic_max_hold,
     10240u, 12800u, 16384u, wide_offset_extended_two_visit_hold, 78336u, 102400u,
-    legacy_max_long_tone_cells, long_tone_holds.back()};
+    wide_offset_longer_two_visit_hold, legacy_max_long_tone_cells, long_tone_holds.back()};
 
 constexpr unsigned wide_offset_checkpoint_factor(unsigned cells_per_tone) {
     // Merge more power rows for the longer, curved paths. The scored arrival
@@ -83,11 +84,16 @@ constexpr bool valid_long_tone_hold(unsigned copies, unsigned cells_per_tone, in
     return false;
 }
 
+constexpr bool wide_offset_daily_two_visit_hold(unsigned copies, unsigned cells_per_tone) {
+    // These are the only daily holds with the four-tone two-visit geometry.
+    return copies == 2 && (cells_per_tone == wide_offset_extended_two_visit_hold ||
+                           cells_per_tone == 102400 || cells_per_tone == wide_offset_longer_two_visit_hold);
+}
+
 constexpr bool valid_wide_offset_long_tone_hold(unsigned copies, unsigned cells_per_tone) {
-    // The four-tone pool has its own bounded daily two-visit geometry.
-    const auto visits_fit = copies == 1 || (copies == 2 &&
-        (cells_per_tone <= wide_offset_quadratic_max_hold / 2 ||
-         cells_per_tone == wide_offset_extended_two_visit_hold));
+    const auto visits_fit = (copies == 1 && cells_per_tone != wide_offset_longer_two_visit_hold) ||
+        (copies == 2 && cells_per_tone <= wide_offset_quadratic_max_hold / 2) ||
+        wide_offset_daily_two_visit_hold(copies, cells_per_tone);
     return visits_fit && std::ranges::find(wide_offset_long_tone_holds, cells_per_tone) !=
         wide_offset_long_tone_holds.end();
 }
@@ -181,8 +187,7 @@ struct Profile {
     }
     constexpr bool bounded_carrier_scoring() const {
         return wide_if_capture || position_pool == PositionPool::hf_full_rolling ||
-            (position_pool == PositionPool::hf_wide_offset && copies == 2 &&
-             cells_per_tone == wide_offset_extended_two_visit_hold);
+            (position_pool == PositionPool::hf_wide_offset && wide_offset_daily_two_visit_hold(copies, cells_per_tone));
     }
     constexpr int iq_rate() const {
         switch (waveform) {

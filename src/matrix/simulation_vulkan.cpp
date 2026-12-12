@@ -97,6 +97,7 @@ struct SimulationVulkanDevice::Impl {
     const SimulationVulkanChannel channel;
     const std::uint64_t extent, tone_samples;
     const bool wide_source;
+    SimulationAdapterWork::Memory memory;
 
     Impl(unsigned adapter_index, const SimulationVulkanSource& source, const SimulationVulkanChannel& settings)
         : shared(std::make_shared<vk::Shared>(triad::VulkanReceiverOptions{
@@ -114,14 +115,25 @@ struct SimulationVulkanDevice::Impl {
             : std::make_unique<vk::Pipeline>(context, shader_binary(), 6, sizeof(Push));
         quiet_pipeline = std::make_unique<vk::Pipeline>(context, noise_shader_binary(), 6, sizeof(Push));
         auto source_data = pack_source(source);
-        entropy = std::make_unique<vk::Buffer>(context, simulation_vulkan_maximum_samples * entropy_bytes_per_sample);
-        models = std::make_unique<vk::Buffer>(context, ray_count * sizeof(Ray) + maximum_blocks * sizeof(SimulationVulkanBlock));
-        phase = std::make_unique<vk::Buffer>(context, simulation_vulkan_maximum_samples * sizeof(double));
-        constants = std::make_unique<vk::Buffer>(context, source_data.size() * sizeof(std::uint32_t));
-        knots = std::make_unique<vk::Buffer>(context, ray_count * simulation_vulkan_maximum_ray_knots * sizeof(float));
-        output = std::make_unique<vk::Buffer>(context, output_header_bytes + simulation_vulkan_maximum_samples * sizeof(Sample), true);
+        const auto mapped_buffer = [&](std::size_t bytes, bool host_reads = false) {
+            auto buffer = std::make_unique<vk::Buffer>(context, bytes, host_reads, vk::MappedAllocation::retry_compatible);
+            memory.buffer_bytes += buffer->charged;
+            if (buffer->memory_type_flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
+                memory.device_local_bytes += buffer->charged;
+            memory.allocation_retries += buffer->allocation_retries;
+            return buffer;
+        };
+        entropy = mapped_buffer(simulation_vulkan_maximum_samples * entropy_bytes_per_sample);
+        models = mapped_buffer(ray_count * sizeof(Ray) + maximum_blocks * sizeof(SimulationVulkanBlock));
+        if (channel.phase_staging) phase = mapped_buffer(simulation_vulkan_maximum_samples * sizeof(double));
+        constants = mapped_buffer(source_data.size() * sizeof(std::uint32_t));
+        if (channel.model == SimulationVulkanChannel::diffuse)
+            knots = mapped_buffer(ray_count * simulation_vulkan_maximum_ray_knots * sizeof(float));
+        output = mapped_buffer(output_header_bytes + simulation_vulkan_maximum_samples * sizeof(Sample), true);
         std::memcpy(constants->mapped, source_data.data(), constants->bytes);
-        const std::array buffers{entropy.get(), models.get(), phase.get(), constants.get(), knots.get(), output.get()};
+        // The shader does not read these bindings when their effects are off.
+        const std::array buffers{entropy.get(), models.get(), phase ? phase.get() : constants.get(),
+            constants.get(), knots ? knots.get() : constants.get(), output.get()};
         context.bind(*pipeline, buffers);
         context.bind(*quiet_pipeline, buffers);
     }
@@ -132,7 +144,8 @@ struct SimulationVulkanDevice::Impl {
         const auto expect_blocks = vk::ceil_div(count, simulation_vulkan_block_samples);
         constexpr auto exact_coordinate_limit = simulation_vulkan_coordinate_limit;
         if (!count || count > simulation_vulkan_maximum_samples || batch.blocks.size() != expect_blocks ||
-            (!batch.phase.empty() && batch.phase.size() != count) || batch.first_sample > exact_coordinate_limit - count ||
+            (!batch.phase.empty() && (!phase || batch.phase.size() != count)) ||
+            batch.first_sample > exact_coordinate_limit - count ||
             batch.entropy.size() != count * entropy_bytes_per_sample)
             throw Error("Matrix Vulkan simulation batch exceeds its bounded geometry");
         vk::cancelled(stop);
@@ -141,9 +154,9 @@ struct SimulationVulkanDevice::Impl {
         const auto quiet = std::ranges::all_of(batch.blocks, [](const auto& block) { return block.source_finished; });
         const auto active_rays = !quiet && channel.model == SimulationVulkanChannel::diffuse;
         std::array<Ray, ray_count> input_rays{};
-        auto* device_knots = static_cast<float*>(knots->mapped);
         std::uint32_t used_knots = 0;
         if (active_rays) {
+            auto* device_knots = static_cast<float*>(knots->mapped);
             for (std::size_t i = 0; i < ray_count; ++i) {
                 const auto& source = batch.rays[i];
                 if (source.knots.size() < 4 || source.knots.size() > simulation_vulkan_maximum_ray_knots ||
@@ -226,6 +239,8 @@ std::optional<std::array<std::uint8_t, 16>> SimulationVulkanDevice::device_uuid(
     return impl_->shared->total.device_uuid;
 }
 
+SimulationAdapterWork::Memory SimulationVulkanDevice::memory() const { return impl_->memory; }
+
 bool SimulationVulkanDevice::render(const SimulationVulkanBatch& batch, std::span<Sample> output,
                                     std::stop_token stop, std::string& error, SimulationWork::VulkanStages* stages) {
     error.clear();
@@ -240,8 +255,10 @@ bool SimulationVulkanDevice::render(const SimulationVulkanBatch& batch, std::spa
 }
 
 std::unique_ptr<SimulationVulkanDevice> make_simulation_vulkan_device(
-    unsigned adapter_index, const SimulationVulkanSource& source, const SimulationVulkanChannel& channel, std::string& error) {
+    unsigned adapter_index, const SimulationVulkanSource& source, const SimulationVulkanChannel& channel,
+    std::string& error, bool* workspace_busy) {
     error.clear();
+    if (workspace_busy) *workspace_busy = false;
     try {
         if (std::endian::native != std::endian::little || !std::numeric_limits<float>::is_iec559)
             throw Error("Matrix Vulkan simulation native layout is unavailable");
@@ -262,10 +279,13 @@ std::unique_ptr<SimulationVulkanDevice> make_simulation_vulkan_device(
             throw Error("Matrix Vulkan simulation channel exceeds its operating range");
         return std::unique_ptr<SimulationVulkanDevice>(new SimulationVulkanDevice(
             std::make_unique<SimulationVulkanDevice::Impl>(adapter_index, source, channel)));
+    } catch (const vk::MappedMemoryPressure& failure) {
+        if (workspace_busy) *workspace_busy = true;
+        error = failure.what();
     } catch (const std::exception& failure) {
         error = failure.what();
-        return {};
     }
+    return {};
 }
 
 } // namespace datapump::matrix::detail
@@ -277,6 +297,7 @@ namespace datapump::matrix::detail {
 struct SimulationVulkanDevice::Impl {};
 SimulationVulkanDevice::~SimulationVulkanDevice() = default;
 std::optional<std::array<std::uint8_t, 16>> SimulationVulkanDevice::device_uuid() const { return {}; }
+SimulationAdapterWork::Memory SimulationVulkanDevice::memory() const { return {}; }
 
 bool SimulationVulkanDevice::render(const SimulationVulkanBatch&, std::span<Sample>,
                                     std::stop_token, std::string& error, SimulationWork::VulkanStages*) {
@@ -285,7 +306,8 @@ bool SimulationVulkanDevice::render(const SimulationVulkanBatch&, std::span<Samp
 }
 
 std::unique_ptr<SimulationVulkanDevice> make_simulation_vulkan_device(
-    unsigned, const SimulationVulkanSource&, const SimulationVulkanChannel&, std::string& error) {
+    unsigned, const SimulationVulkanSource&, const SimulationVulkanChannel&, std::string& error, bool* workspace_busy) {
+    if (workspace_busy) *workspace_busy = false;
     error = "Matrix Vulkan simulation was not compiled";
     return {};
 }

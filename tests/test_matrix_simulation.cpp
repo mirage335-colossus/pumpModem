@@ -2569,21 +2569,28 @@ void wide_offset_link_planning() {
 void aurora_two_visit_daily_link_planning() {
     using namespace datapump::matrix;
     using namespace std::chrono_literals;
-    // Two 43,008-cell visits exceed the PCM frame range on the 32-bit target.
-    if constexpr (sizeof(std::size_t) <= sizeof(std::uint32_t)) return;
+    if constexpr (sizeof(std::size_t) <= sizeof(std::uint32_t)) {
+        const Profile too_long{.copies = 2, .cells_per_tone = wide_offset_longer_two_visit_hold,
+            .position_pool = PositionPool::hf_wide_offset, .waveform = Waveform::wide_125};
+        require_rejected([&] { too_long.validate(); }, "Matrix admitted a native-only two-visit hold on a 32-bit target");
+        return;
+    }
 
     struct Case {
         std::string_view rf_oscillator;
-        double loss_db;
+        double incumbent_loss_db, ceiling_loss_db;
         double rf_bound_ppm;
         bool wide_if_capture;
+        double work_limit;
     };
-    constexpr std::array cases{Case{"cb-ssb", 170.4, 40., false}, Case{"crystal", 170.8, 100., true}};
+    constexpr std::array cases{Case{"cb-ssb", 170.4, 172.5, 40., false, 32.},
+        Case{"crystal", 170.8, 172.8, 100., true, 450.}};
+    const Profile geometry{.address_mode = AddressMode::utc};
     const auto key = datapump::Crypto::amateur();
     for (const auto& fixture : cases) {
-        const LinkInputs link{.path_loss_db = fixture.loss_db, .shift_hz = 30.e6, .baseband_oscillator = "crystal",
+        const LinkInputs link{.path_loss_db = fixture.incumbent_loss_db, .shift_hz = 30.e6, .baseband_oscillator = "crystal",
             .shift_oscillator = fixture.rf_oscillator, .spread = "aurora-worst"};
-        const auto plan = plan_link(link, {.address_mode = AddressMode::utc});
+        const auto plan = plan_link(link, geometry);
         const auto& profile = plan.profile;
         require(plan.fits && profile.wide_offset_pool() && profile.wide_if_capture == fixture.wide_if_capture &&
                 profile.waveform == Waveform::wide_125 && profile.position_count() == 4 && profile.copies == 2 &&
@@ -2633,7 +2640,64 @@ void aurora_two_visit_daily_link_planning() {
             require(std::ranges::all_of(pairs, [](unsigned count) { return count == words / 16; }),
                     "Matrix lost independence between the two Aurora labels");
         }
+
+        auto weaker = link;
+        for (const auto& [loss, cells] : {std::pair{171.9, 102400u},
+                                         std::pair{fixture.ceiling_loss_db, wide_offset_longer_two_visit_hold}}) {
+            weaker.path_loss_db = loss;
+            const auto deeper = plan_link(weaker, geometry);
+            const auto& held = deeper.profile;
+            require(deeper.fits && held.cells_per_tone == cells && held.waveform == profile.waveform &&
+                    held.position_count() == 4 && held.copies == 2 && held.bounded_carrier_scoring() &&
+                    held.wide_if_capture == fixture.wide_if_capture && held.utc_opening_period() == 2048ms &&
+                    held.utc_key_slot() == 2048ms && deeper.search.carrier_radius_hz == plan.search.carrier_radius_hz &&
+                    deeper.search.clock_tolerance_ppm == 100.f && deeper.doppler_hz == 55. && deeper.delay_ms == 11. &&
+                    deeper.minimum_capture_audio_hz >= held.capture_audio_low_hz() &&
+                    deeper.maximum_capture_audio_hz <= held.capture_audio_high_hz(),
+                    "Matrix did not preserve the declared capture and timing in the deeper two-visit Aurora plan");
+            require(deeper.estimated_carrier_paths == plan.estimated_carrier_paths &&
+                    deeper.estimated_carrier_centers == plan.estimated_carrier_centers &&
+                    deeper.estimated_receiver_work <= fixture.work_limit &&
+                    deeper.estimated_carrier_projection_rows <= 4096 &&
+                    deeper.search.wide_offset_section_bins.size() == deeper.estimated_carrier_projection_rows &&
+                    deeper.search.energy_cutoff_for(held, true) == plan.search.energy_cutoff_for(profile, true) &&
+                    plan_search_for_profile(weaker, held).wide_offset_section_bins == deeper.search.wide_offset_section_bins,
+                    "Matrix deeper two-visit Aurora exceeded its qualified carrier menu or diverged from manual planning");
+            if (cells == wide_offset_longer_two_visit_hold && !fixture.wide_if_capture) {
+                auto receiver_search = deeper.search;
+                receiver_search.compute = Compute::cpu;
+                receiver_search.workers = 1;
+                receiver_search.quiet_slots = 2;
+                receiver_search.keep_detector = false;
+                require(std::uint64_t{held.block_samples()} == (std::uint64_t{1} << 32) &&
+                        held.long_checkpoint_factor() == max_long_checkpoint_factor &&
+                        receiver_search.tracking_radius_steps(held) == 9,
+                        "Matrix narrowed long IQ coordinates or lost the two-quiet timing reserve");
+                Receiver receiver(held, key, receiver_search);
+                require(receiver.processing().rolling_projection,
+                        "Matrix could not allocate the deeper two-visit Aurora rolling workspace");
+            }
+        }
+        weaker.path_loss_db = fixture.ceiling_loss_db + .1;
+        const auto beyond = plan_link(weaker, geometry);
+        require(!beyond.fits && beyond.margin_shortfall_db > 0.,
+                "Matrix accepted a deeper two-visit Aurora plan below the requested reserve");
     }
+    require(!valid_wide_offset_long_tone_hold(1, wide_offset_longer_two_visit_hold) &&
+            !valid_wide_offset_long_tone_hold(2, legacy_max_long_tone_cells),
+            "Matrix enabled unqualified holds outside the two-visit Aurora extension");
+
+    const LinkInputs higher_work{.path_loss_db = 173.6, .shift_hz = 8.e6, .baseband_oscillator = "crystal",
+        .shift_oscillator = "cb-ssb", .spread = "aurora-worst"};
+    auto full_pool = geometry;
+    full_pool.position_pool = PositionPool::hf_full_rolling;
+    const auto full = plan_link(higher_work, full_pool);
+    const auto automatic = plan_link(higher_work, geometry);
+    require(full.fits && automatic.fits && full.profile.position_count() == 16 &&
+            full.estimated_receiver_work > 1. && automatic.estimated_receiver_work < full.estimated_receiver_work &&
+            automatic.profile.cells_per_tone == wide_offset_longer_two_visit_hold &&
+            automatic.profile.position_count() == 4 && automatic.word_seconds > full.word_seconds,
+            "Matrix preferred the full Aurora pool when the shorter plan exceeded the nominal receiver-work reference");
 }
 
 void crystal_wide_if_planning() {

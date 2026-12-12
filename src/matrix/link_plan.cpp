@@ -542,8 +542,7 @@ std::optional<WideOffsetQuote> quote_deep_wide_offset(const Profile& profile, co
     search.energy_cutoff = detail::carrier_trajectory_cutoff(long_acquisition_energy_cutoff, 1);
     search.acquisition_energy_cutoff = detail::carrier_trajectory_cutoff(compact_acquisition_energy_cutoff, 1);
     const auto work = estimate_receive_work(profile, search, trajectory);
-    const auto extended_two_visits = profile.copies == 2 &&
-        profile.cells_per_tone == wide_offset_extended_two_visit_hold;
+    const auto extended_two_visits = wide_offset_daily_two_visit_hold(profile.copies, profile.cells_per_tone);
     const auto extended_work = extended_two_visits ?
         (profile.wide_if_capture ? max_extended_aurora_wide_if_work : max_extended_aurora_work) :
         (profile.wide_if_capture ? max_extended_wide_if_work : max_extended_wide_offset_work);
@@ -701,7 +700,7 @@ LinkPlan plan_wide_offset(LinkPlan base, const LinkInputs& inputs, const tuning:
     const auto diffusion = base.declared_oscillators.phase_rad_sqrt_s;
     std::optional<WideOffsetPowerResponse> power;
     const auto watts = std::pow(10., (inputs.transmit_dbm - 30.) / 10.);
-    const auto consider = [&](unsigned first, unsigned last, bool extended) {
+    const auto consider = [&](unsigned first, unsigned last, bool extended, bool longer_two_visits = false) {
         for (const auto geometry : wide_offset_waveforms) {
             if (waveform && geometry != *waveform) continue;
             profile.waveform = geometry;
@@ -713,7 +712,9 @@ LinkPlan plan_wide_offset(LinkPlan base, const LinkInputs& inputs, const tuning:
                 base.declared_oscillators.rf_bound_ppm, clock_ppm);
             base.carrier_error_hz = std::max(base.carrier_error_hz, carrier_error);
             for (const auto cells : wide_offset_long_tone_holds) {
+                const bool is_longer_two_visit = profile.copies == 2 && cells > wide_offset_extended_two_visit_hold;
                 if (cells < first || cells > last ||
+                    is_longer_two_visit != longer_two_visits ||
                     !valid_wide_offset_long_tone_hold(profile.copies, cells)) continue;
                 profile.cells_per_tone = cells;
                 if (!compatible(profile, channel)) continue;
@@ -759,6 +760,7 @@ LinkPlan plan_wide_offset(LinkPlan base, const LinkInputs& inputs, const tuning:
     consider(0, wide_offset_affine_max_hold, false);
     if (viable.empty()) consider(wide_offset_affine_max_hold + 1, legacy_wide_offset_deep_hold, false);
     if (viable.empty()) consider(wide_offset_affine_max_hold + 1, wide_offset_long_tone_holds.back(), true);
+    if (viable.empty()) consider(wide_offset_extended_two_visit_hold + 1, wide_offset_longer_two_visit_hold, true, true);
 
     if (allow_wide_if && !capture_admitted && compatible_pool && !profile.wide_if_capture && clock_ppm <= 100. &&
         inputs.drift_hz_per_second == 0.) {
@@ -941,7 +943,14 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
         full.profile.position_pool = PositionPool::hf_full_rolling;
         auto full_plan = plan_wide_offset(std::move(full), inputs, channel, rf_clock_error, waveform, false);
         auto compact = plan_wide_offset(std::move(result), inputs, channel, rf_clock_error, waveform);
+        const bool preserve_shorter_full_pool = compact.profile.copies == 2 &&
+            compact.profile.cells_per_tone > wide_offset_extended_two_visit_hold &&
+            full_plan.word_seconds < compact.word_seconds && full_plan.estimated_receiver_work <= 1.;
+        // The added holds extend the four-tone operating range. Preserve an
+        // already feasible, shorter full pool within the nominal fast-link
+        // work estimate. More costly full pools still compete on receiver work.
         if (full_plan.fits && (!compact.fits || compact.profile.wide_if_capture ||
+            preserve_shorter_full_pool ||
             full_plan.estimated_receiver_work <= comparable_receive_work * compact.estimated_receiver_work))
             return full_plan;
         if (!compact.fits && full_plan.word_seconds > 0. &&

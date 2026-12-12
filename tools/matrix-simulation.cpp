@@ -77,6 +77,7 @@ struct Options {
     PositionPool position_pool = PositionPool::hf_wide_352;
     Waveform waveform = Waveform::standard;
     std::uint64_t seed = 1;
+    std::uint16_t payload = 173;
     bool configured_start = false;
     bool quiet = false;
     std::optional<unsigned> quiet_slots;
@@ -136,7 +137,7 @@ Options parse(int argc, char** argv) {
         const std::string_view flag(argv[i]);
         if (flag == "--help") {
             std::cout << "matrix_simulation [--compute automatic|cpu|gpu] [--workers N] "
-                         "[--channel flat|two-ray|diffuse|bounded-rays] [--seed N] [--trials N] [--jobs N] "
+                         "[--channel flat|two-ray|diffuse|bounded-rays] [--seed N] [--trials N] [--jobs N] [--payload 0..1023] "
                          "[--link-auto [--tx-dbm DBM --path-loss-db DB --noise-dbm-hz DBM_HZ --extra-margin-db DB] [--at-reserve]] "
                          "[--oscillator ID --rf-oscillator ID --shift HZ --spread-preset ID] "
                          "[--oscillator-motion daily|stationary] "
@@ -251,6 +252,10 @@ Options parse(int argc, char** argv) {
         else if (flag == "--trials") options.trials = number<unsigned>(value, flag);
         else if (flag == "--copies") options.copies = number<unsigned>(value, flag);
         else if (flag == "--seed") options.seed = number<std::uint64_t>(value, flag);
+        else if (flag == "--payload") {
+            options.payload = number<std::uint16_t>(value, flag);
+            if (options.payload > 1023) throw std::invalid_argument("--payload requires a ten-bit value (0–1023)");
+        }
         else if (flag == "--en0") { options.en0 = number<double>(value, flag); options.en0_explicit = true; }
         else if (flag == "--cn0") options.cn0_db_hz = number<double>(value, flag);
         else if (flag == "--tx-dbm") options.declaration->transmit_dbm = number<double>(value, flag);
@@ -600,7 +605,7 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
         }
 
         const auto key = datapump::Crypto::amateur();
-        const std::array<std::uint16_t, 1> payloads{173};
+        const std::array payloads{options.payload};
         const auto started = std::chrono::steady_clock::now();
         const auto observe = [&](std::span<const Receipt> receipts, const Processing& processing) {
             result.samples = processing.received;
@@ -940,6 +945,8 @@ int main(int argc, char** argv) {
                           << " simulation_render_seconds=" << work->render_seconds
                           << " simulation_source_seconds=" << work->source_seconds
                           << " simulation_vulkan_setup_seconds=" << work->vulkan_setup_seconds
+                          << " simulation_vulkan_workspace_deferrals=" << work->render_workspace_deferrals
+                          << " simulation_vulkan_workspace_recoveries=" << work->render_workspace_recoveries
                           << " simulation_receiver_seconds=" << work->receiver_seconds
                           << " simulation_observer_seconds=" << work->observer_seconds
                           << " simulation_phase_overlap_seconds=" << work->phase_overlap_seconds
@@ -970,6 +977,9 @@ int main(int argc, char** argv) {
                     constexpr std::string_view hex = "0123456789abcdef";
                     for (const auto byte : adapter.uuid) std::cout << hex[byte >> 4] << hex[byte & 15];
                     print_work("simulation_adapter_render", adapter.render);
+                    std::cout << " simulation_adapter_buffer_bytes=" << adapter.memory.buffer_bytes
+                              << " simulation_adapter_device_local_buffer_bytes=" << adapter.memory.device_local_bytes
+                              << " simulation_adapter_allocation_retries=" << adapter.memory.allocation_retries;
                 }
             }
             if (result.processing.process_cpu_percent)
@@ -1081,6 +1091,7 @@ int main(int argc, char** argv) {
         std::cout << "trials=" << options.trials << " jobs=" << options.jobs
                   << " waveform=" << waveform_id(profile.waveform) << " iq_rate=" << profile.iq_rate()
                   << " copies=" << profile.copies << " hold=" << profile.cells_per_tone
+                  << " payload=" << options.payload
                   << " background_noise=fresh_cryptographic"
                   << " path_gain_intervals=" << options.path_gains.size()
                   << " impulse_intervals=" << options.impulses.size()

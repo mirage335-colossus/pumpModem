@@ -261,6 +261,10 @@ struct SimulationAdapterWork {
     std::array<std::uint8_t, 16> uuid{};
     std::string name;
     Work render;
+    struct Memory {
+        std::size_t buffer_bytes = 0, device_local_bytes = 0;
+        unsigned allocation_retries = 0;
+    } memory;
 };
 
 struct SimulationWork {
@@ -279,6 +283,7 @@ struct SimulationWork {
         double submit_fence_seconds = 0, device_command_seconds = 0;
     } render_vulkan_stages;
     unsigned render_lanes = 1;
+    unsigned render_workspace_deferrals = 0, render_workspace_recoveries = 0;
     std::size_t peak_buffer_bytes = 0;
     Work render_cpu, render_vulkan;
     std::vector<SimulationAdapterWork> render_adapters;

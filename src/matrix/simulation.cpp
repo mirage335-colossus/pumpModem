@@ -378,7 +378,6 @@ struct SimulationPhaseSlab {
 
 struct SimulationVulkanLane {
     std::unique_ptr<detail::SimulationVulkanDevice> device;
-    SimulationAdapterWork work;
     SimulationLane stochastic;
     std::vector<std::uint8_t> entropy;
     std::vector<detail::SimulationVulkanBlock> blocks;
@@ -386,9 +385,8 @@ struct SimulationVulkanLane {
     std::array<double, 2> seconds_per_sample{};
 
     SimulationVulkanLane(std::unique_ptr<detail::SimulationVulkanDevice> ready,
-                         const detail::MatrixVulkanAdapter& adapter,
                          const Simulation& settings, const background_noise::Config& config)
-        : device(std::move(ready)), work{adapter.uuid, adapter.name, {}}, stochastic(settings, config, false) {}
+        : device(std::move(ready)), stochastic(settings, config, false) {}
 
     std::size_t staging_bytes() const {
         auto bytes = entropy.capacity() + blocks.capacity() * sizeof(detail::SimulationVulkanBlock);
@@ -1133,11 +1131,42 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     };
 
     std::vector<SimulationVulkanLane> vulkan_lanes;
+    std::vector<detail::MatrixVulkanAdapter> waiting_for_workspace;
     const auto render_model = settings.channel == Channel::diffuse
         ? (settings.spread_hz > 0 ? detail::SimulationVulkanChannel::diffuse : detail::SimulationVulkanChannel::diffuse_static)
         : detail::SimulationVulkanChannel::flat;
     const detail::SimulationVulkanChannel render_channel{double(iq_rate), arrival, delay_samples, support_end,
-        noise_variance, render_model, static_direct, static_delayed};
+        noise_variance, render_model, static_direct, static_delayed, nominal_diffusion > 0};
+    const auto capacity = std::min({maximum_gpu_lanes, max_lanes, search.vulkan_adapter_limit});
+    const auto open_renderer = [&](const detail::MatrixVulkanAdapter& adapter, std::string& error, bool& busy) {
+        auto device = detail::make_simulation_vulkan_device(adapter.index, source.long_source->device_source(),
+                                                            render_channel, error, &busy);
+        if (!device) {
+            if (busy) ++work.render_workspace_deferrals;
+            return false;
+        }
+        if (device->device_uuid() != adapter.uuid) {
+            error = "Vulkan simulation adapter identity changed during setup";
+            return false;
+        }
+        const auto memory = device->memory();
+        vulkan_lanes.emplace_back(std::move(device), settings, noise_config);
+        work.render_adapters.push_back({adapter.uuid, adapter.name, {}, memory});
+        return true;
+    };
+    const auto charge_setup = [&](Clock::time_point started) {
+        const auto setup = elapsed(started);
+        work.vulkan_setup_seconds += setup;
+        work.render_seconds += setup;
+    };
+    const auto report_wait = [&](const std::string& error) {
+        if (std::ranges::none_of(vulkan_lanes, [](const auto& lane) { return bool(lane.device); }))
+            work.render_status = "CPU render fallback: " + error;
+        else if (!waiting_for_workspace.empty())
+            work.render_status = "Waiting for Vulkan render workspace: " + error;
+        else
+            work.render_status = "Vulkan render adapter unavailable: " + error;
+    };
     const bool gpu_required = search.compute == Compute::gpu;
     if (search.compute != Compute::cpu && use_batches && source.long_source &&
         (gpu_required || output_count >= 3 * buffer_samples)) {
@@ -1147,23 +1176,23 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                    static_cast<long double>(output_count) <= detail::simulation_vulkan_coordinate_limit &&
                    support_end <= double(detail::simulation_vulkan_coordinate_limit)) {
             const auto setup_started = Clock::now();
-            const auto capacity = std::min({maximum_gpu_lanes, max_lanes, search.vulkan_adapter_limit});
             vulkan_lanes.reserve(capacity);
-            const auto device_source = source.long_source->device_source();
-            std::string error;
-            for (const auto& adapter : detail::matrix_vulkan_adapters(error)) {
+            std::string error, workspace_error;
+            const auto adapters = detail::matrix_vulkan_adapters(error);
+            for (const auto& adapter : adapters) {
                 if (vulkan_lanes.size() == capacity || stop.stop_requested()) break;
-                auto device = detail::make_simulation_vulkan_device(adapter.index, device_source, render_channel, error);
-                if (!device) continue;
-                if (device->device_uuid() != adapter.uuid) {
-                    error = "Vulkan simulation adapter identity changed during setup";
-                    continue;
+                if (!adapter.renderer_capable) continue;
+                bool busy = false;
+                if (!open_renderer(adapter, error, busy) && busy) {
+                    waiting_for_workspace.push_back(adapter);
+                    workspace_error = adapter.name + ": " + error;
                 }
-                vulkan_lanes.emplace_back(std::move(device), adapter, settings, noise_config);
             }
-            if (vulkan_lanes.empty()) work.render_status = "CPU render fallback: " + error;
-            work.vulkan_setup_seconds = elapsed(setup_started);
-            work.render_seconds += work.vulkan_setup_seconds;
+            if (vulkan_lanes.size() == capacity) waiting_for_workspace.clear();
+            if (vulkan_lanes.empty() || !waiting_for_workspace.empty())
+                report_wait(!workspace_error.empty() ? workspace_error :
+                    !error.empty() ? error : "No compatible Vulkan simulation adapter");
+            charge_setup(setup_started);
         } else {
             work.render_status = "CPU renderer for this capture length";
         }
@@ -1173,9 +1202,40 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     // Successful renderer measurements are separate for DATA and physical
     // quiet. During quiet the shader evaluates just the background noise.
     std::array<SimulationRenderCosts, 2> render_costs{};
+    auto retry_delay = std::chrono::seconds{2};
+    auto next_retry = Clock::now() + retry_delay;
     for (std::size_t offset = 0; offset < output_count && !stop.stop_requested();) {
         const auto count = std::min(input.size(), output_count - offset);
         const auto blocks = unsigned(1 + (count - 1) / input_chunk);
+        // Sufficient memory can return when another case finishes. Keep
+        // consuming input between attempts, and keep setup out of the
+        // measured CPU and GPU render-route costs.
+        if (!waiting_for_workspace.empty() && (gpu_required || blocks >= minimum_gpu_blocks) &&
+            Clock::now() >= next_retry) {
+            const auto started = Clock::now();
+            const auto previous_recoveries = work.render_workspace_recoveries;
+            std::string error, last_failure;
+            std::erase_if(waiting_for_workspace, [&](const auto& adapter) {
+                if (vulkan_lanes.size() == capacity) return true;
+                if (stop.stop_requested()) return false;
+                bool busy = false;
+                if (open_renderer(adapter, error, busy)) {
+                    ++work.render_workspace_recoveries;
+                    return true;
+                }
+                last_failure = adapter.name + ": " + error;
+                return !busy;
+            });
+            if (work.render_workspace_recoveries > previous_recoveries) {
+                work.render_status = "Vulkan renderer recovered after workspace pressure";
+            } else if (!last_failure.empty()) {
+                report_wait(last_failure);
+            }
+            charge_setup(started);
+            retry_delay = std::min(2 * retry_delay, std::chrono::seconds{30});
+            next_retry = Clock::now() + retry_delay;
+        }
+        if (stop.stop_requested()) break;
         const auto chunk = std::span(input).first(count);
         const auto& prepared = current_phase->blocks;
         if (!phase_ready) {
@@ -1326,17 +1386,11 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                 const auto samples = std::min(count, job.block_end * input_chunk) - job.first_block * input_chunk;
                 const auto seconds = std::chrono::duration<double>(job.finish - job.start).count();
                 SimulationRenderCosts::update(lane.seconds_per_sample[quiet], samples, seconds);
-                record_render(lane.work.render, samples, seconds);
+                record_render(work.render_adapters[job.lane].render, samples, seconds);
                 record_render(work.render_vulkan, samples, seconds);
             }
             // Compare wall time with the same next-phase work on both routes.
             if (complete) cost.record(mask, count, elapsed(render_started));
-            for (const auto& lane : vulkan_lanes) {
-                if (!lane.work.render.assignments) continue;
-                auto at = std::ranges::find(work.render_adapters, lane.work.uuid, &SimulationAdapterWork::uuid);
-                if (at != work.render_adapters.end()) *at = lane.work;
-                else work.render_adapters.push_back(lane.work);
-            }
         }
         const auto ahead_bytes = ahead_buffer ? ahead_buffer->diffusion.capacity() * sizeof(double) +
             sizeof(ahead_buffer->blocks) : 0;

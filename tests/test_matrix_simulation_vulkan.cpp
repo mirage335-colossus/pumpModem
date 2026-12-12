@@ -113,10 +113,10 @@ struct EntropyFixture {
     }
 };
 
-void compare_capture(unsigned device_index, const ToneFixture& tones, double noise_variance) {
+std::size_t compare_capture(unsigned device_index, const ToneFixture& tones, double noise_variance, bool diffuse = true) {
     const SimulationVulkanChannel channel{.iq_rate = iq_rate, .arrival = arrival, .delay_samples = delay,
         .support_end = tones.extent + delay + fractional_support_samples, .noise_variance = noise_variance,
-        .model = SimulationVulkanChannel::diffuse};
+        .model = diffuse ? SimulationVulkanChannel::diffuse : SimulationVulkanChannel::flat, .phase_staging = diffuse};
     std::string error;
     auto device = make_simulation_vulkan_device(device_index, tones.source(), channel, error);
     if (!device || !device->device_uuid()) throw std::runtime_error("Physical Vulkan simulation unavailable: " + error);
@@ -125,7 +125,7 @@ void compare_capture(unsigned device_index, const ToneFixture& tones, double noi
     const auto run = [&](std::uint64_t first_sample, std::size_t count, bool finished, bool integer_source = false) {
         const EntropyFixture entropy(count);
         std::vector<SimulationVulkanBlock> blocks((count + block - 1) / block);
-        std::vector<double> phase(count);
+        std::vector<double> phase(diffuse ? count : 0);
         for (std::size_t b = 0; b < blocks.size(); ++b) {
             blocks[b] = {{.2361 + .078125 * b, 71.e-6, -1.4e-9, 4.3e-14},
                          {14'401'777.125 + 72.23 * b, .0168, 1.3e-8, -1.6e-13},
@@ -136,7 +136,7 @@ void compare_capture(unsigned device_index, const ToneFixture& tones, double noi
 
         std::array<SimulationVulkanRay, 4> rays;
         std::array<std::vector<double>, 4> knots;
-        if (!finished) {
+        if (!finished && diffuse) {
             const auto source_offset = integer_source ? 0. : -arrival;
             const auto start = (double(first_sample) + source_offset - 2) / iq_rate;
             const auto end = (double(first_sample + count) + source_offset + 2) / iq_rate;
@@ -182,9 +182,9 @@ void compare_capture(unsigned device_index, const ToneFixture& tones, double noi
             Complex signal{};
             if (!finished && coordinate >= 0 && coordinate < channel.support_end) {
                 const auto time = coordinate / iq_rate;
-                signal = ray_scale * (tones.sample(coordinate) * direct.value(time) +
-                    tones.sample(coordinate - delay) * echo.value(time)) *
-                    std::polar(1., polynomial(coefficients.carrier, local) + phase[i]);
+                signal = diffuse ? ray_scale * (tones.sample(coordinate) * direct.value(time) +
+                    tones.sample(coordinate - delay) * echo.value(time)) : tones.sample(coordinate);
+                signal *= std::polar(1., polynomial(coefficients.carrier, local) + (diffuse ? phase[i] : 0.));
             }
             signal_power += std::norm(signal);
             const auto noise = entropy.noise(i, noise_variance);
@@ -199,7 +199,7 @@ void compare_capture(unsigned device_index, const ToneFixture& tones, double noi
                     std::to_string(first_sample + i) + " (error " + std::to_string(delta) + ")");
         }
         if (!finished && signal_power < 1.) throw std::runtime_error("Active fixture produced no useful signal");
-        if (first_sample == 0 && noise_variance == 0) {
+        if (first_sample == 0 && noise_variance == 0 && diffuse) {
             auto missing_knots = batch;
             missing_knots.rays[0].first += 100;
             expect_no_commit(missing_knots, {}, "A device render with missing ray knots committed output");
@@ -224,8 +224,9 @@ void compare_capture(unsigned device_index, const ToneFixture& tones, double noi
     run(tones.extent - tones.tone_samples - 170, block + 137, false);
     run(tones.extent - 100, block + 137, false);
     run(tones.extent + 8192, 37, true);
-    std::cout << "Vulkan Gaussian simulation samples=" << tones.extent
+    std::cout << "Vulkan simulation samples=" << tones.extent << " diffuse=" << diffuse
               << " variance=" << noise_variance << " max_iq_error=" << worst_error << '\n';
+    return device->memory().buffer_bytes;
 }
 } // namespace
 
@@ -240,7 +241,10 @@ int main(int argc, char** argv) {
             if (end != value.end() || error != std::errc{}) throw std::runtime_error("Invalid Vulkan device index");
         }
         const ToneFixture tones(1u << 22, 65);
-        compare_capture(index, tones, 0.);
+        const auto diffuse_bytes = compare_capture(index, tones, 0.);
+        const auto flat_bytes = compare_capture(index, tones, 0., false);
+        if (!flat_bytes || diffuse_bytes <= flat_bytes)
+            throw std::runtime_error("Vulkan allocated inactive phase or fading buffers for a flat capture");
         compare_capture(index, tones, 1.e4);
         if constexpr (std::numeric_limits<std::size_t>::digits > 32) {
             const ToneFixture long_tones(index_rollover + 3 * cell_samples, 3);

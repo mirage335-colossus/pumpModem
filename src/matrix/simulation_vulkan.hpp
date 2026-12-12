@@ -32,6 +32,7 @@ struct SimulationVulkanChannel {
     double iq_rate, arrival, delay_samples, support_end, noise_variance;
     Model model = flat;
     std::complex<double> static_direct{}, static_delayed{};
+    bool phase_staging = true;
 };
 
 struct SimulationVulkanBlock {
@@ -65,7 +66,8 @@ public:
     SimulationVulkanDevice& operator=(const SimulationVulkanDevice&) = delete;
 
     std::optional<std::array<std::uint8_t, 16>> device_uuid() const;
-    // Non-reentrant per physical device. A failed assignment never modifies
+    SimulationAdapterWork::Memory memory() const;
+    // Non-reentrant per renderer. A failed assignment never modifies
     // output and can be rendered by the existing CPU path.
     bool render(const SimulationVulkanBatch&, std::span<Sample> output, std::stop_token, std::string& error,
                 SimulationWork::VulkanStages* stages = nullptr);
@@ -75,10 +77,11 @@ private:
     explicit SimulationVulkanDevice(std::unique_ptr<Impl>);
     std::unique_ptr<Impl> impl_;
     friend std::unique_ptr<SimulationVulkanDevice> make_simulation_vulkan_device(
-        unsigned, const SimulationVulkanSource&, const SimulationVulkanChannel&, std::string&);
+        unsigned, const SimulationVulkanSource&, const SimulationVulkanChannel&, std::string&, bool*);
 };
 
 std::unique_ptr<SimulationVulkanDevice> make_simulation_vulkan_device(
-    unsigned adapter_index, const SimulationVulkanSource&, const SimulationVulkanChannel&, std::string& error);
+    unsigned adapter_index, const SimulationVulkanSource&, const SimulationVulkanChannel&, std::string& error,
+    bool* workspace_busy = nullptr);
 
 } // namespace datapump::matrix::detail

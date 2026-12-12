@@ -1745,9 +1745,14 @@ build runs one case at a time on its cooperative thread.
 The CPU and GPU indicators count render and receive assignments completed in
 the last ten seconds. The CPU trace shows Data Pump process utilization and the
 GPU trace averages utilization across reporting devices. The result header
-identifies the available Matrix accelerators. Each active result row shows
+counts compatible Matrix accelerators and Vulkan renderer-capable devices.
+Each active result row shows
 receive assignments and its projection route, then render assignments and
 rendered samples by processor. Renderer fallback details appear when available.
+Peak host render buffers exclude Vulkan allocations. The separate mapped
+buffer total and its device-local portion cover the adapters that rendered
+the case. Driver memory, heap exhaustion and PCIe traffic are distinct
+measurements.
 A GPU render assignment can cover a larger batch than a CPU receive assignment.
 The graph shows unavailable utilization as **N/A**. Each result row is one
 simulated trial.
@@ -1763,6 +1768,55 @@ probability of detection or false admission at the boundary. The loss
 calculation is deterministic. Small equal or inverted loss steps across
 nearby spreads can result from rounding, finite spectral weights or a
 different compatible waveform. Channel taps and delays still apply.
+In the two wide-offset EME entries, the small advantage over a flat
+declaration is already present in the unrounded response. With the
+409,600-cell geometry and the original FFT stencils fixed, the declared
+6 Hz spectrum improves the bounded in-bin response by 0.081 dB for CB
+SSB and 0.145 dB for free-running crystal. Reoptimizing the stencils adds
+about 0.022 dB in each case. With residual carrier mismatch, a finite FFT
+can receive more expected power in its selected bins when the spectrum
+broadens. The suite did not isolate this effect in field measurements.
+[Reference on FFT scalloping](https://www.fceia.unr.edu.ar/prodivoz/Harris_1978.pdf#page=7)
+
+In the supplied 52-case run, the first seven cases used Vulkan rendering.
+The other 45 switched to CPU rendering after `vkAllocateMemory` returned
+`VK_ERROR_OUT_OF_DEVICE_MEMORY`. All 45 continued to do GPU receiver work.
+The GPUs rendered 46.77 billion of 623.31 billion IQ samples. The recorded
+UTC openings span 16.384 s, consistent with overlapping allocations well
+before the first case finished. The two adjacent IC-7100 cases used nearly
+equal IQ counts and the same dwell geometry. Render/setup rose from 124.45
+to 864.32 s on the second, when rendering fell back to the CPU. They used
+different spreads and competed with different work, so the ratio describes
+that suite run. [Vulkan memory allocation requirements](https://docs.vulkan.org/refpages/latest/refpages/source/vkAllocateMemory.html)
+
+Each simulator renderer had its own Vulkan device and allocation lease.
+The lease bounded that renderer and could not reserve physical heap space
+against other cases. The allocator tried a single coherent memory type,
+preferring device-local memory for mapped writes. The log does not identify
+the failing adapter or heap. The renderer now keeps its normal memory
+preference and can try other compatible host-visible coherent types on
+allocation exhaustion. It omits phase and fading buffers when those
+effects are off. A case with transient setup pressure continues rendering
+on available processors and checks again with bounded backoff. The suite
+reports attempted recoveries and mapped allocations separately from host
+staging. The receiver and its acceleration routes continue independently.
+
+A controlled run on two full RTX PRO 6000 Blackwell Server Edition GPUs
+(driver 595.112.07) injected `VK_ERROR_OUT_OF_DEVICE_MEMORY` at the
+renderer allocation boundary. It used the GPSDO Aurora Worst geometry
+at +14 dB-Hz C/N₀ to exercise the compute path. The old code rendered all
+419,695,642 IQ samples on the CPU after the preferred heap was denied.
+The revised renderer used another compatible memory type and rendered the
+same sample count on a GPU. Complete time was 20.87 s before the change and 7.10 s
+after it in that pair. With all compatible types denied temporarily, the
+revised renderer initially used the CPU, recovered one device, and sent
+88.3% of the same input to the GPU. Both variants decoded the expected
+DATA and scored physical quiet in each test. These controlled faults
+qualify the recovery paths. The live heap conditions of the supplied
+52-case run remain unknown.
+The native renderer parity test also passed on each physical adapter with
+the final code, including a flat-channel capture with no phase staging
+and noisy samples across the old 32-bit source coordinate limit.
 
 The former IC-7100 cutover had two eligibility gates. At more than
 3.125 Hz Doppler, the 6.25 Hz waveform fails the spacing rule. At 8 kHz,
@@ -1811,14 +1865,42 @@ on interception.
 Aurora Worst requires 125 Hz spacing among these rolling waveforms.
 For the wider oscillator declarations the guarded receive band limits
 the allocation to four keyed positions, which use two independently
-keyed visits. The old two-visit count stopped before daily holds, and
-the nearest longer quadratic options gave little or negative improvement
-after charging the carrier aperture. The new 43,008-cell daily option
-keeps both visits and the full 55 Hz / 11 ms diffuse stress. It takes
-48.93 hours of DATA per word. Its admission counts the carrier paths,
-corrected rows and bounded per-device score storage separately. As with
-other daily holds, the ppm tolerance alone does not specify the time
-law. [Native carrier geometry](../src/matrix/carrier_trajectory.hpp)
+keyed visits. The previous daily two-visit catalogue stopped at 43,008
+cells per visit, or 48.93 hours of DATA per word. Auto keeps that option
+and can now use 102,400 or 131,072 cells per visit when the shorter holds
+cannot meet the requested reserve. The deepest option takes 6.21 days of
+DATA plus an equally long quiet slot. It raises the 0.1 dB planned
+ceilings from 170.4 to 172.5 dB for CB SSB and from 170.8 to 172.8 dB for
+free-running crystal. The full 55 Hz / 11 ms diffuse declaration and the
+carrier path and center counts stay unchanged. The 4,096 corrected rows
+fit the previous scoring bounds. The deepest rolling prefix requires
+about 128.09 MiB with two quiet slots and the declared clock tolerance.
+The added narrow holds preserve a shorter feasible full-pool plan when
+its estimated work remains within the nominal fast-link reference. At
+172 dB Aurora Worst near 31 MHz, the full-pool estimate is 0.036 of that
+reference and takes 24.47 hours of DATA, compared with 4.85 days for
+the added four-position alternative. The work ratio ranks geometry and
+does not predict service capacity on a particular processor.
+As with other daily holds, the ppm tolerance alone does not specify the
+time law. [Native carrier geometry](../src/matrix/carrier_trajectory.hpp)
+
+The dual-Blackwell replay recovered the CB SSB word and scored physical
+quiet at **172.5 dB** with the full 3 dB reserve, 55 Hz spread, 11 ms delay
+and −5.75 s of UTC mismatch. The simulated RF error ranged from −1002.19
+to +1037.81 Hz. It processed 8.595 billion IQ samples, including 4.084
+billion rendered on the GPUs, and admitted no wrong DATA.
+The 172.8 dB wide-IF crystal geometry separately passed a fresh noise-only
+run with four Ryzen 5650U workers. It filled 4.295 billion IQ samples of
+history, then scored two 32.768 s windows with no DATA, completion, gaps
+or exhaustion. Peak process RSS was 293 MiB. Measured warm receiver work
+was 0.37–0.38 compute seconds per scored second for those two windows.
+
+The small crystal advantage over CB SSB on this declaration compares a
+wide receive IF with a normal SSB passband. The filters guard different
+parts of the carrier trajectories. With the previous 43,008-cell shape
+fixed, explicitly giving CB SSB the same wider IF lifts its modeled
+ceiling from 170.467 to 171.068 dB. The wide IF requires a receiver that
+can supply that capture. The oscillator declaration remains unchanged.
 
 The quoted sample plateaus are arithmetic consequences of the hold
 catalogue. One DATA word plus one quiet slot contains
@@ -1841,9 +1923,32 @@ time improves loss approximately as `5 log10(T)`. The coherent
 quote, DATA IQ count, carrier menu and margin without rendering. For a
 fixed waveform near a boundary, retain the declarations and use `--cn0`
 to vary injected level independently of the quote. `--at-reserve` tests
-at nominal C/N₀ minus the reserve. Multiple independent episodes at a
-given geometry can characterize repeatability. Keep discovery on quiet
-or wrong-key captures separate from quiet-slot closure after DATA.
+at nominal C/N₀ minus the reserve. `--payload` changes the logical word
+while retaining the waveform and declared channel. Multiple independent
+episodes at a given geometry can characterize repeatability. Keep
+discovery on quiet or wrong-key captures separate from quiet-slot closure
+after DATA.
+
+In the supplied run, the closest result was Free-Running Crystal with
+Sub9 Moderate at 175.2 dB planned loss. Its score was 11.354 against
+10.553, an excess of 0.801 in the detector statistic. The statistic uses
+both keyed contrast and absolute support, with a cutoff for the searched
+family. Its excess has no fixed conversion to dB. Nominal C/N₀ for that
+geometry is −1.2 dB-Hz and the full-reserve replay is −4.2 dB-Hz. One
+decode has a 5% one-sided exact 95% lower bound on the fixed-geometry
+success probability under independent trials. The rolling search's
+noise-only certificates use independent per-tone maxima as an upper bound
+on every legal keyed map at a carrier shift. This preserves the configured
+candidate family while allowing exact scoring to skip certified misses.
+[Confidence bounds for probability of detection](https://www.nist.gov/publications/estimating-instrument-performance-confidence-intervals-and-confidence-bounds)
+
+A dual-Blackwell holdout reused the 175.2 dB Crystal Sub9 Moderate
+geometry with payload 777, one shared propagation seed and independent
+cryptographic background noise for the two levels. Both the nominal
+−1.2 and full-reserve −4.2 dB-Hz runs decoded DATA and scored physical
+quiet with no wrong admissions. Each processed 13.429 billion IQ
+samples and modeled an RF offset from −2667.68 to +2432.32 Hz. These two
+episodes corroborate the planning reserve for that propagation draw.
 
 In native full-reserve CPU replays of the restored IC-7100 routes, EME
 Focused, HF Moderate, HF Worst and Aurora Best recovered at 165 dB.
@@ -1874,6 +1979,13 @@ the same plans' warmed quiet in 0.019–0.020 compute seconds per scored
 second for CB SSB and 0.314–0.368 for the full crystal envelope. The CPU
 timings cover two stationary noise windows after filling the complete
 history. Multi-day delivery under changing propagation remains unmeasured.
+Recent HF beacon measurements observed diurnal Doppler variability and
+identified possible nonstationarity even within a one-minute processing
+interval in high-latitude data. Agreement between shorter processing
+intervals also supported local stationarity without settling it. The
+declared Gaussian stress is a controlled simulation model for these
+links. [HF Doppler residuals](https://www.frontiersin.org/journals/astronomy-and-space-sciences/articles/10.3389/fspas.2026.1713968/full) ·
+[High-latitude beacon measurements](https://www.frontiersin.org/journals/astronomy-and-space-sciences/articles/10.3389/fspas.2026.1848834/full)
 
 The suite reports batch wall time and per-case wall time. Parallel case
 times overlap, so adding them does not measure the elapsed suite run.

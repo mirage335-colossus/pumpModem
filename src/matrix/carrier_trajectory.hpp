@@ -112,12 +112,13 @@ inline std::optional<WideOffsetTrajectory> wide_offset_trajectory(const Profile&
             // Keep one-bin coverage for modest offsets and bound the number
             // of coefficient cells as the declared radius increases.
             sine_bins = cosine_bins = std::max(1., search.carrier_radius_hz / (8. * bin));
+        } else if (cells == wide_offset_extended_two_visit_hold || wide_offset_daily_two_visit_hold(profile.copies, cells)) {
+            // The deeper two-visit holds retain the established coefficient grid.
+            sine_bins = 8;
+            cosine_bins = 10;
         } else if (cells >= 78336) {
             sine_bins = 7;
             cosine_bins = 9;
-        } else if (cells == 43008) {
-            sine_bins = 8;
-            cosine_bins = 10;
         } else if (cells == 16384) {
             cosine_bins = 8;
         }

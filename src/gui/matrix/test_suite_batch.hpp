@@ -16,13 +16,14 @@ enum class SuiteWaitReason { none, browser, cpu_workers, ram, vram, utilization 
 struct SuiteBatchStatus {
     SuiteWaitReason wait_reason = SuiteWaitReason::none;
     unsigned workers_leased = 0, worker_budget = 0;
-    std::size_t accelerators = 0;
+    std::size_t accelerators = 0, renderer_adapters = 0;
     bool operator==(const SuiteBatchStatus&) const = default;
 };
 
 struct SuiteStageTimes {
     double phase = 0, render = 0, receiver = 0, observer = 0, phase_overlap = 0;
-    std::size_t peak_render_buffers = 0;
+    double vulkan_setup = 0;
+    std::size_t peak_host_render_buffers = 0;
 };
 
 struct SuiteRow {
@@ -31,6 +32,8 @@ struct SuiteRow {
     std::array<std::uint64_t, 2> receive_assignments{}, render_assignments{};
     std::array<std::uint64_t, 2> energy_hypotheses{}, rolling_cells{}, rendered_samples{};
     std::uint64_t admission_certificates = 0;
+    matrix::SimulationAdapterWork::Memory mapped_render_buffers;
+    unsigned render_workspace_deferrals = 0, render_workspace_recoveries = 0;
     std::string projection_route, projection_status, render_status;
     std::optional<SuiteStageTimes> stages;
     std::optional<double> wall_seconds;
@@ -164,7 +167,8 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
             next_growth = now + 2s;
         }
 
-        SuiteBatchStatus status{.worker_budget = worker_budget, .accelerators = adapters.size()};
+        SuiteBatchStatus status{.worker_budget = worker_budget, .accelerators = adapters.size(),
+            .renderer_adapters = renderer_adapters};
         std::uint64_t reserved = 0;
         for (const auto& job : active) {
             status.workers_leased += job.lanes;
@@ -241,7 +245,16 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                                         current.rendered_samples = {render->render_cpu.units, render->render_vulkan.units};
                                         current.stages = SuiteStageTimes{render->phase_seconds, render->render_seconds,
                                             render->receiver_seconds, render->observer_seconds, render->phase_overlap_seconds,
-                                            render->peak_buffer_bytes};
+                                            render->vulkan_setup_seconds, render->peak_buffer_bytes};
+                                        current.mapped_render_buffers = {};
+                                        for (const auto& adapter : render->render_adapters) {
+                                            if (!adapter.render.assignments) continue;
+                                            current.mapped_render_buffers.buffer_bytes += adapter.memory.buffer_bytes;
+                                            current.mapped_render_buffers.device_local_bytes += adapter.memory.device_local_bytes;
+                                            current.mapped_render_buffers.allocation_retries += adapter.memory.allocation_retries;
+                                        }
+                                        current.render_workspace_deferrals = render->render_workspace_deferrals;
+                                        current.render_workspace_recoveries = render->render_workspace_recoveries;
                                         current.render_status = render->render_status;
                                     }
                                     ++revision;
