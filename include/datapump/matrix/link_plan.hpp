@@ -38,6 +38,9 @@ struct LinkPlan {
     double doppler_hz = 0;
     double delay_ms = 0;
     double carrier_error_hz = 0;
+    // Required real receive-passband edges for the wide-offset profile.
+    // Ordinary profiles leave these values zero.
+    double minimum_capture_audio_hz = 0, maximum_capture_audio_hz = 0;
     double declared_clock_error_ppm = 0;
     double estimated_receiver_work = 0; // Relative to nominal one-copy 62.5 Hz UTC acquisition.
     double estimated_word_scores_per_second = 0;

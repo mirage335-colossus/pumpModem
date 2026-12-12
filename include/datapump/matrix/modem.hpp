@@ -24,6 +24,10 @@ inline constexpr int cell_samples = 512;
 inline constexpr int grid_positions = 352;
 inline constexpr int grid_center_hz = 1550;
 inline constexpr int first_bin = -176;
+inline constexpr int wide_offset_nominal_shift_hz = 300;
+inline constexpr int wide_offset_audio_low_hz = 250;
+inline constexpr int wide_offset_audio_high_hz = 3500;
+inline constexpr int wide_offset_iq_edge_hz = 1650;
 inline constexpr float spacing_hz = 6.25f;
 static_assert(cell_samples * spacing_hz == sample_rate);
 inline constexpr int words = 1024;
@@ -40,6 +44,9 @@ inline constexpr std::array<unsigned, 13> long_tone_holds{
     400, 800, 1600, 3200, 6400, 12800, 16000, max_unmerged_long_tone_cells, 51200, 102400,
     legacy_max_long_tone_cells, 327680, 409600};
 inline constexpr unsigned long_tone_checkpoint_cells = 16;
+// Shorter rolling holds limit carrier motion across a word on the wide-offset
+// grid. Each hold is an integer number of 32-cell acquisition steps at 8 kHz.
+inline constexpr std::array wide_offset_long_tone_holds{96u, 192u, 416u, 800u, 1600u};
 
 constexpr unsigned long_tone_checkpoint_factor(unsigned total_cells, int iq_rate = sample_rate) {
     if (total_cells > legacy_max_long_tone_cells) return max_long_checkpoint_factor;
@@ -62,7 +69,17 @@ constexpr bool valid_long_tone_hold(unsigned copies, unsigned cells_per_tone, in
     return false;
 }
 
-enum class PositionPool : std::uint8_t { hf_wide_352, hf_guarded_128 };
+constexpr bool valid_wide_offset_long_tone_hold(unsigned copies, unsigned cells_per_tone) {
+    return (copies == 1 || copies == 2) && std::ranges::find(wide_offset_long_tone_holds, cells_per_tone) !=
+        wide_offset_long_tone_holds.end();
+}
+
+static_assert(std::ranges::all_of(wide_offset_long_tone_holds, [](unsigned cells) {
+    return cells % (long_tone_checkpoint_cells * long_tone_checkpoint_factor(cells, 8000)) == 0 &&
+        cells % (long_tone_checkpoint_cells * long_tone_checkpoint_factor(2 * cells, 8000)) == 0;
+}));
+
+enum class PositionPool : std::uint8_t { hf_wide_352, hf_guarded_128, hf_wide_offset };
 enum class AddressMode : std::uint8_t { ordinal, utc };
 enum class Waveform : std::uint8_t {
     standard, fast_31, fast_62, wide_125, mid_15, mid_15_31, mid_15_62, fast_31_62
@@ -123,6 +140,7 @@ struct Profile {
     AddressMode address_mode = AddressMode::ordinal;
     Waveform waveform = Waveform::standard;
 
+    constexpr bool wide_offset_pool() const { return position_pool == PositionPool::hf_wide_offset; }
     constexpr int iq_rate() const {
         switch (waveform) {
         case Waveform::standard: return sample_rate;
@@ -157,13 +175,13 @@ struct Profile {
     constexpr std::size_t position_count() const {
         switch (waveform) {
         case Waveform::standard: return position_pool == PositionPool::hf_guarded_128 ? 128 : grid_positions;
-        case Waveform::mid_15: return 128;
-        case Waveform::fast_31:
-        case Waveform::mid_15_31: return 64;
-        case Waveform::mid_15_62:
+        case Waveform::mid_15: return wide_offset_pool() ? 32 : 128;
+        case Waveform::mid_15_31: return wide_offset_pool() ? 16 : 64;
+        case Waveform::mid_15_62: return wide_offset_pool() ? 8 : 32;
+        case Waveform::wide_125: return wide_offset_pool() ? 4 : 16;
+        case Waveform::fast_31: return 64;
         case Waveform::fast_31_62:
         case Waveform::fast_62: return 32;
-        case Waveform::wide_125: return 16;
         }
         return grid_positions;
     }
@@ -201,7 +219,9 @@ struct Profile {
     constexpr std::chrono::nanoseconds utc_slot() const {
         return std::chrono::nanoseconds(std::int64_t(block_samples()) * (1'000'000'000 / iq_rate()));
     }
-    constexpr bool long_tone_energy() const { return cells_per_tone >= long_tone_holds.front(); }
+    constexpr bool long_tone_energy() const {
+        return cells_per_tone >= (wide_offset_pool() ? wide_offset_long_tone_holds.front() : long_tone_holds.front());
+    }
     constexpr unsigned long_checkpoint_factor() const {
         return long_tone_checkpoint_factor(copies * cells_per_tone, iq_rate());
     }

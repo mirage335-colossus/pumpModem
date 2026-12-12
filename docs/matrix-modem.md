@@ -1111,6 +1111,101 @@ All six runs preserved the same search coverage, `t` payload and physical
 quiet completion. This allocation check is one fresh-noise run per revision
 and mode.
 
+#### Wide-offset SSB links
+
+The CB SSB / ATS Mini V4 declaration allows ±20 ppm per radio. At a 30 MHz
+RF shift the pair can differ by ±1,200 Hz before the baseband clock and
+propagation allowances. The ordinary wide pool cannot fit this whole
+envelope in a real SSB audio channel. Auto selects a separate keyed 8 kHz
+IQ profile with 32, 16, 8 or 4 positions for spacings of 15.625, 31.25,
+62.5 or 125 Hz, respectively. The usual audio center is 1,850 Hz. The
+planner shows the audio interval the radio must pass and rejects a
+configuration whose tones or guards would exceed 250–3,500 Hz or the
+qualified ±1,650 Hz complex band. This requires a wide SSB filter. Filter
+labels alone do not establish the actual passband.
+[ATS Mini manual](https://esp32-si4732.github.io/ats-mini/manual.html) ·
+[ITU-R F.1487](https://www.itu.int/rec/R-REC-F.1487/en)
+
+One rolling FFT history supplies the full carrier search. The receiver
+combines short-cell powers along bounded linear carrier paths and tries
+the whole UTC address menu. Path endpoints use the half-FFT-bin grid. The
+planner accounts for rounding, motion between checkpoints, and the
+curvature allowed by the declared daily oscillator stress. The fit uses
+that envelope, with the individual simulator time and phase realization
+kept out of the receiver. Wider diffuse declarations use the
+Doppler-tolerant weighted power branch. The four-position profile uses
+two separately keyed visits to improve word discrimination and retain
+frequency and time diversity.
+[Previous trajectory costs](../_ref/algorithms-matrixModem/fsk-long-duration.md#fine-projections-from-adjacent-fft-bins) ·
+[Multirate channelization](https://doi.org/10.1109/TMTT.2003.809176) ·
+[2024 study of noncoherent FSK under residual Doppler](https://doi.org/10.1109/JSAC.2024.3365881)
+
+Automatic selection first bounds receive work. It prefers the most useful
+tone positions among comparable plans, then shorter airtime. A narrower
+pool changes the observer's search and correlates some word candidates
+more closely. Interception probability requires a calibrated observer model.
+These plans describe a Gaussian diffuse simulator and a bounded oscillator
+model. Field Doppler can change during reception even with a disciplined
+reference, and abrupt radio retuning lies outside the declared
+continuous-motion envelope.
+[Measured HF Doppler and delay](https://www.frontiersin.org/journals/astronomy-and-space-sciences/articles/10.3389/fspas.2026.1848834/full)
+
+A native steady-tone converter check over 250–3,500 Hz at the 1,850 Hz
+center measured less than 0.002 dB of desired-signal gain variation and
+no in-search-band image above −93 dB relative to the tone.
+
+For the 1 mW, −174 dBm/Hz, 3 dB reserve HF suite, the 13
+provisional limits run from 163.1 dB for Aurora Worst to 166.1 dB for
+HF Moderate and Aurora Best. HF Typical is 165.6 dB. At these limits
+the current plans take about 28.4–54.6 minutes of DATA per word, plus
+a quiet slot of the same duration. A 190 dB HF Typical link at the
+requested reserve needs at least 44.1 hours of DATA under the idealized
+stationary diffuse model and its stated detection targets, even with
+known timing and channel statistics. The hardware oscillator declaration
+and the duration of this wide-offset search impose additional limits.
+[Diffuse sensitivity bound and assumptions](../_ref/algorithms-matrixModem/fsk-long-duration.md#diffuse-bounds-across-spread-declarations)
+
+An extra band of FFT weights lets the 1,600-cell tier retain response
+as the bounded carrier residual crosses the first null of the raw
+bin. The planner uses it when its lower-bound response improves and
+complete work fits the provisional 4.8× wide-offset limit. It keeps
+the more economical plan when it already meets the link reserve.
+On 11 December 2026, a four-worker Ryzen 5 PRO 5650U sweep recovered
+one correct 10-bit DATA word and scored physical quiet at all 13
+per-spread loss limits, using fresh noise and alternating ±5.75 s of
+capture-clock error. The simulated RF offsets reached +1,183.6 and
+−1,193.6 Hz across the runs. Peak process RSS across the sweep was
+about 55 MiB. With the same four-worker limit, the receiver
+processed two requested 30 s noise-only windows per deeper profile
+after history warmup. They advanced scoring by 28.672 and 30.720 s.
+Across two runs of each profile, service took 0.183–0.197 compute seconds
+per scored second for HF Typical and 0.191–0.193 for Aurora Worst,
+with no false DATA or input gaps. Peak RSS in the repeated quiet runs
+was below 27 MiB per process. The bounded wrong-key Aurora Worst control
+at 161.3 dB with a 12 s onset menu produced no DATA or closure. The
+unrestricted wrong-key control exceeded its 75 s wall-clock budget
+before a result. Separate positive cases exercised both signed carrier
+extremes and the four-tone code. Field delivery and observer detection
+probabilities remain unmeasured.
+
+RunPod checks on full RTX PRO 6000 Blackwell Server Edition GPUs passed
+HF Typical at 164.7 dB, HF Worst at 164.6 dB, and Aurora Worst at
+161.3 dB with modeled oscillator motion and diffuse fading. The forced
+GPU Aurora Worst run scored all 214,368 moving carrier hypotheses on
+Vulkan. Automatic placed 4,840 on Vulkan, with four host comparisons
+and no withdrawals. For that test the RF offset stayed between +1,162.6
+and +1,183.5 Hz. On the deeper plans, GPU-only HF Typical at 165.6 dB
+ran all 52,757,955 render samples, 103,040 projection cells and 904,608
+carrier trajectories on Vulkan and recovered DATA and physical quiet.
+Native compute took 3.214 s, including 1.417 s of receive processing.
+The same case in Automatic took 2.092 s, including 0.670 s of receive
+processing. It scored 4,488 trajectories on Vulkan and passed all four
+host audits. Automatic also recovered DATA and quiet at 163.1 dB for
+Aurora Worst, scoring 4,728 of 451,704 trajectories on Vulkan and
+passing all four audits. These are individual simulated trials, with
+fresh noise in each run, using NVIDIA driver 595.112.07 and a 27.2-core
+CPU quota with 54 configured workers.
+
 ### Choose a waveform from the declared spread
 
 Matrix offers the full set of Fast spread declarations. **Auto** considers
@@ -1356,10 +1451,10 @@ the highest accepted path loss at or below 210 dB in 0.1 dB steps. Accepted
 loss can differ with the platform's supported sample range. **All Test
 Suites** queues every suite and groups the results by suite.
 
-At a 30 MHz shift, the Mediocre and Free-Running Crystal RF declarations
-allow pairwise errors of 1,200 Hz and 3,000 Hz. Both exceed the current
-±31.25 Hz Matrix search. Those cases are listed as skipped with the planner's
-reason. Accepted cases run at the selected loss using
+At a 30 MHz shift, the Mediocre declaration permits ±1,200 Hz of pairwise
+RF error. Its cases use the [wide-offset SSB planner](#wide-offset-ssb-links).
+The Free-Running Crystal declaration permits ±3,000 Hz of RF error and its
+cases show why the required audio span is unavailable. Accepted cases run at the selected loss using
 the declared propagation and oscillator models with fresh background noise.
 Each case uses the public Amateur key and sends `0101010101` in simulation.
 A pass requires the correct DATA at the scheduled address and completion

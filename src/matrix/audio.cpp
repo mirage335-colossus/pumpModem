@@ -623,6 +623,8 @@ class IqResamplers {
 public:
     IqResamplers(std::uint32_t from, std::uint32_t to) : real_(from, to), imag_(from, to) {}
 
+    double passband_hz() const noexcept { return real_.passband_hz(); }
+
     template<class Consume>
     void process(std::span<const float> real, std::span<const float> imag, const Consume& consume,
                  std::stop_token stop, bool end) {
@@ -658,6 +660,10 @@ public:
         // Higher FFT sample clocks still process a narrow real audio band.
         // Remove the downmixer image before interpolating onto those clocks.
         if (iq_rate != sample_rate) interpolation_.emplace(baseband_rate, iq_rate);
+    }
+
+    double passband_hz() const noexcept {
+        return interpolation_ ? std::min(input_.passband_hz(), interpolation_->passband_hz()) : input_.passband_hz();
     }
 
     template<class Consume>
@@ -851,6 +857,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& search,
     std::atomic<bool> ended{false};
     double center_frequency = 0;
     CaptureConverter converter(iq_rate);
+    const auto iq_passband_hz = converter.passband_hz();
     std::uint64_t input_frame = 0;
     std::uint64_t samples_since_update = 0;
     CaptureUtcSource capture_utc_source = CaptureUtcSource::unavailable;
@@ -980,7 +987,14 @@ void listen(const Profile& profile, const Crypto& key, const Search& search,
                 center_frequency = grid_center_hz + profile.nominal_shift_hz;
                 if (format.logical_rate != audio_sample_rate)
                     throw Error("Matrix requires 48 kHz logical audio capture");
-                const auto [low_edge, high_edge] = audio_band_edges(profile, search.carrier_radius_hz);
+                const auto guard_hz = double(search.carrier_radius_hz) +
+                    (profile.wide_offset_pool() ? search.wide_offset_guard_hz : 0.);
+                const auto [low_edge, high_edge] = audio_band_edges(profile, guard_hz);
+                if (profile.wide_offset_pool() &&
+                    (low_edge < wide_offset_audio_low_hz || high_edge > wide_offset_audio_high_hz ||
+                     std::max(center_frequency - low_edge, high_edge - center_frequency) >
+                         std::min(iq_passband_hz, double(wide_offset_iq_edge_hz))))
+                    throw Error("Matrix wide-offset search exceeds the qualified audio conversion band");
                 const auto required_low = search.helper_assistance
                     ? std::min(low_edge, helper::low_pilot_frequency_hz - search.carrier_radius_hz) : low_edge;
                 const auto required_high = search.helper_assistance

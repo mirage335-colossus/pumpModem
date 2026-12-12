@@ -2226,17 +2226,17 @@ void matrix_console_applies_only_supported_plans() {
           "Matrix failed to load and normalize a complete valid link command");
     const auto accepted_radius=app.field(F::matrix_carrier_radius).text;
     const auto accepted_command=app.field(F::matrix_link_command).text;
-    app.edit(F::matrix_link_rf_shift,"54000000");
+    app.edit(F::matrix_link_rf_shift,"3e9");
     settle();
     check(app.field(F::matrix_link_status).text=="Rejected"&&
-          app.field(F::matrix_link_plan).text.find("31.25")!=std::string::npos&&
+          app.field(F::matrix_link_plan).text.find("wide SSB passband")!=std::string::npos&&
           app.field(F::matrix_carrier_radius).text==accepted_radius&&
           app.field(F::matrix_link_command).text==accepted_command,
           "An out-of-range link edit replaced the last accepted receiver settings");
     app.edit(F::matrix_link_rf_shift,"0");
     settle();
     app.edit(F::matrix_link_loss,"153");
-    app.edit(command,"--tx-power 2mW --shift 54000000");
+    app.edit(command,"--tx-power 2mW --shift 3e9");
     app.activate(load);
     check(app.field(F::matrix_link_status).text=="Applying…","Matrix did not acknowledge a rejected command");
     settle();
@@ -2274,7 +2274,7 @@ void matrix_console_applies_only_supported_plans() {
     check(app.field(F::matrix_link_status).text=="Manual waveform"&&
           manual_status.starts_with(held_waveform)&&manual_status.find("dB est")==std::string::npos,
           "Matrix did not show the manual held rate after resetting the link estimate");
-    app.edit(F::matrix_link_rf_shift,"54000000");
+    app.edit(F::matrix_link_rf_shift,"3e9");
     settle();
     check(app.field(F::matrix_link_status).text=="Rejected"&&
           app.field(F::matrix_console_status).text.starts_with(held_waveform),
@@ -2466,6 +2466,43 @@ void matrix_console_applies_only_supported_plans() {
               "Matrix did not run the declared diffuse projection from the Console");
         cancel_run();
     }
+    const auto mediocre=matrix::plan_link({.path_loss_db=154.,.shift_hz=30.e6,.shift_oscillator="cb-ssb"},geometry);
+    const auto configured_audio_shift=app.field(F::matrix_shift).text;
+    const auto configured_hold=app.field(F::matrix_hold).selected;
+    app.edit(command,"--tx-power 1mW --path-loss-db 154 --noise-dbm-hz -174 --extra-margin-db 3 "
+                     "--oscillator crystal --rf-oscillator cb-ssb --spread-preset hf-midlatitude-moderate "
+                     "--waveform auto --shift 3e7");
+    app.activate(load);
+    settle();
+    const auto& mediocre_text=app.field(F::matrix_link_plan).text;
+    check(mediocre.fits&&mediocre.profile.wide_offset_pool()&&app.field(F::matrix_link_status).text=="Accepted"&&
+          mediocre_text.find("1850 Hz audio center")!=std::string::npos&&
+          mediocre_text.find("Required receive audio ")!=std::string::npos&&
+          mediocre_text.find("receiver limit ±31.25 Hz")==std::string::npos&&
+          app.field(F::matrix_shift).text==configured_audio_shift&&
+          app.field(F::matrix_hold).selected==configured_hold&&
+          app.field(F::matrix_hold).display_text==std::to_string(mediocre.profile.cells_per_tone)+" cells (Auto)"&&
+          app.field(F::matrix_console_status).text.starts_with(matrix_fsk_prefix(mediocre.profile)),
+          "Matrix Console did not distinguish the automatic wide-offset audio geometry from the manual setting");
+    const auto wide_carrier=app.field(F::matrix_carrier_radius).text;
+    app.edit(F::matrix_carrier_radius,"31.25");
+    app.select(F::matrix_start_mode,"aligned");
+    check(app.field(F::matrix_carrier_radius).text==wide_carrier&&
+          app.field(F::matrix_start_mode).selected=="blind",
+          "Wide-offset Matrix allowed a manual search to narrow the declared receiver coverage");
+    app.activate(run);
+    check(app.field(F::matrix_status).text=="Matrix simulation running"&&
+          app.field(F::matrix_simulation_applied).text.starts_with("Declared · Gaussian rays · 0.5 Hz / 1 ms")&&
+          app.bitmap(matrix_bitmap(ui::Bitmap::matrix_waterfall),256).caption.find("tune 1850 Hz")!=std::string::npos,
+          "Matrix simulation and waterfall did not use the same wide-offset geometry and channel");
+    cancel_run();
+    app.edit(command,"--rf-oscillator ic-7100");
+    app.activate(load);
+    settle();
+    check(app.field(F::matrix_link_status).text=="Accepted"&&
+          app.field(F::matrix_link_plan).text.find("Required receive audio ")==std::string::npos&&
+          app.field(F::matrix_shift).text==configured_audio_shift&&app.field(F::matrix_hold).display_text.empty(),
+          "Switching back to a narrow carrier declaration retained the automatic wide-offset audio setting");
     app.close();
 }
 
@@ -2684,7 +2721,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     const std::array suites{
         SuiteFixture{Suite::hf,"HF IC-7100","HF IC-7100 All Spreads","crystal","ic-7100",&run_hf,true},
         SuiteFixture{Suite::hf_gpsdo,"HF GPSDO","HF GPSDO - All Spreads","gpsdo-xo","baseband-clock",&run_gpsdo,true},
-        SuiteFixture{Suite::hf_mediocre,"HF Mediocre","HF Mediocre - All Spreads","crystal","cb-ssb",&run_mediocre,false},
+        SuiteFixture{Suite::hf_mediocre,"HF Mediocre","HF Mediocre - All Spreads","crystal","cb-ssb",&run_mediocre,true},
         SuiteFixture{Suite::hf_crystal,"HF Free-Running Crystal","HF Free-Running Crystal - All Spreads","crystal","crystal",
                      &run_crystal,false},
     };
@@ -2793,7 +2830,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
               "A Matrix HF suite exceeded the ceiling or misreported planner acceptance");
         if(!test_case.plan.fits) {
             check(test_case.plan.word_seconds==0.&&direct.limit==test_case.plan.limit&&
-                  direct.limit.find("carrier search")!=std::string::npos,
+                  direct.limit.find("passband")!=std::string::npos,
                   "An unsupported Matrix HF oscillator did not report the carrier coverage limit");
             inputs.path_loss_db=0.;
             check(!matrix::plan_link(inputs,geometry).fits,
@@ -2806,6 +2843,15 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
               direct.profile.cells_per_tone==test_case.plan.profile.cells_per_tone&&
               test_case.plan.cn0_db_hz==direct.cn0_db_hz,
               "A Matrix test suite selected a different or rejected native link configuration");
+        if(suite.suite==Suite::hf_mediocre) {
+            check(direct.profile.wide_offset_pool()&&direct.profile.iq_rate()==8000&&
+                  direct.profile.nominal_shift_hz==matrix::wide_offset_nominal_shift_hz&&
+                  direct.search.carrier_radius_hz>=1200.f&&
+                  direct.minimum_capture_audio_hz>=matrix::wide_offset_audio_low_hz&&
+                  direct.maximum_capture_audio_hz<=matrix::wide_offset_audio_high_hz&&
+                  direct.simulation_channel==(spread.id=="none"?matrix::Channel::flat:matrix::Channel::diffuse),
+                  "The Mediocre suite substituted a narrower carrier search, different oscillator, or non-diffuse spread");
+        }
         gpsdo_above_former_cap|=suite.suite==Suite::hf_gpsdo&&test_case.path_loss_db>190.;
         if(test_case.path_loss_db<matrix_ui::hf_suite_loss_ceiling_db) {
             inputs.path_loss_db=(std::lround(test_case.path_loss_db*10.)+1)/10.;

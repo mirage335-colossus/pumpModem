@@ -259,6 +259,18 @@ delay and fading conditions. [Production selection and limits](../docs/matrix-mo
 [Noncoherent FSK under residual Doppler](https://doi.org/10.1109/JSAC.2024.3365881) ·
 [Observer trade-offs in wideband signaling](https://doi.org/10.1109/ACCESS.2023.3255181)
 
+For a wide declared oscillator error, fit the transmitted tones, both
+signs of the acquisition range, diffuse spectral allowance and a filter
+transition inside the receiver's usable real-audio and complex capture
+bands. A wider software search cannot recover a tone removed by the radio.
+Use a shared spectral bank and bounded carrier paths to preserve all
+clock, address and payload trials. Charge offset quantization, motion,
+finite-alphabet discrimination and added acquisition trials. Leave the
+simulated oscillator realization private to the source. If the highest
+working hold supports less path loss than requested, report the limiting
+capture, workspace or sensitivity model. [Wide-offset implementation and tests](../docs/matrix-modem.md#wide-offset-ssb-links) ·
+[HF simulator and filter assumptions](https://www.itu.int/rec/R-REC-F.1487/en)
+
 ## Keys and addressing
 
 Before coding, XOR the payload with AES-256-CTR and Serpent-256-CTR keystreams, preserving bit count. Use separate AES-256 purposes for symbol order, matrices, masks, placement, hops and phase. Keep DATA words contiguous. The 6.25 Hz profile keys its even-second opening by that exact time and each continuation by its full-word UTC bucket. The link planner admits launch periods up to 2.048 seconds. Compact profiles prefer an exact grid when its key interval is wide enough for efficient acquisition. Derive the interval from the greatest common divisor of the launch period and full word duration. Use the 2.000-second bucket calendar where no eligible exact grid preserves address density. Longer grids remain available in explicitly provisioned native compatibility profiles. The receiver dates each possible word onset from capture time and searches the full ±6-second allowance. The launch period controls the arrival schedule and the wait for a launch point. Each address context binds the epoch namespace, waveform geometry and operator-configured nominal shift rounded to the configured multiple of 10 Hz. Every hop and receiver correction uses that same nominal shift for the key address. Explicit ordinal-addressed experiments use a separate context. [Production UTC calendar](../docs/matrix-modem.md#utc-addressing-and-acquisition) · [Prior key interface and wire research](../_ref/algorithms-matrixModem/fsk-reconciliation.md#integration-and-profile-selection)

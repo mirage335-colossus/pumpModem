@@ -27,6 +27,11 @@ struct LongDiffusePlan {
     double gain_db = 3.45;
 };
 
+// One cell per look for the wide-offset bank. Short looks limit loss
+// from its coarse carrier grid and motion before the trajectory sum.
+inline constexpr LongDiffusePlan wide_offset_power_plan{
+    .cells_per_look = 1, .side_bins = 0, .weights = {1.}, .noise_scale = 1., .gain_db = 0.};
+
 struct LongDiffuseDevicePlan {
     LongDiffusePlan config;
     unsigned reference_begin;
@@ -136,8 +141,11 @@ public:
     LongDiffuse(const Profile& profile, const LongDiffusePlan& config)
         : config_(checked_plan(config)), look_samples_(config_.cells_per_look * cell_samples),
           fft_size_(std::max(look_samples_, projection_bins)),
-          reference_begin_(static_cast<unsigned>(profile.position_begin())),
-          reference_count_(static_cast<unsigned>(profile.position_extent())),
+          // Use only retained live I/Q bins for the noise reference, and
+          // keep it fixed as the occupied tone pool follows a carrier path.
+          reference_begin_(profile.wide_offset_pool() ? grid_positions / 2 - 96 :
+                           static_cast<unsigned>(profile.position_begin())),
+          reference_count_(profile.wide_offset_pool() ? 192 : static_cast<unsigned>(profile.position_extent())),
           clamp_needed_(needs_clipping(config_)), plan_(fft_size_) {}
 
     LongDiffuseDevicePlan device_plan() const noexcept { return {config_, reference_begin_, reference_count_}; }

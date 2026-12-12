@@ -157,6 +157,54 @@ bool normalize(std::span<Sample, projection_bins> spectrum, const Profile& profi
     return true;
 }
 
+void spread_power(std::span<const float> power, std::span<float> wide, unsigned side_bins,
+                  bool exact_rotation = false) {
+    if (side_bins == 1) {
+        for (unsigned bin = 0; bin < projection_bins; ++bin) {
+            wide[bin] = .5f * power[bin] + .25f * (power[(bin + 2) % projection_bins] +
+                                                   power[(bin + projection_bins - 2) % projection_bins]);
+        }
+        return;
+    }
+    const int n = int(side_bins) + 1;
+    const float gain = 1.f / (n * n);
+    if (exact_rotation) {
+        // Wide-offset trajectories share an unshifted smoothed row on the
+        // GPU. Sum in the same local order at each bin so smoothing before
+        // and after a circular shift gives the same FP32 result.
+        for (unsigned bin = 0; bin < projection_bins; ++bin) {
+            float sum = float(n) * power[bin];
+            for (unsigned side = 1; side <= side_bins; ++side) {
+                const auto left = (bin - 2 * side) & (projection_bins - 1);
+                const auto right = (bin + 2 * side) & (projection_bins - 1);
+                sum += float(n - int(side)) * (power[left] + power[right]);
+            }
+            wide[bin] = sum * gain;
+        }
+        return;
+    }
+    // Two moving box sums form the triangular weights independently
+    // on each FFT parity. Work remains linear in the number of bins.
+    for (int parity = 0; parity < 2; ++parity) {
+        float box = 0, triangle = 0;
+        std::array<float, 17> boxes{};
+        const auto bin_at = [&](int offset) { return unsigned(parity + 2 * offset) & (projection_bins - 1); };
+        for (int i = 1 - n; i <= 0; ++i) box += power[bin_at(i)];
+        for (int i = 0; i < n; ++i) {
+            boxes[i] = box;
+            triangle += box;
+            box += power[bin_at(i + 1)] - power[bin_at(i + 1 - n)];
+        }
+        for (int i = 0; i < int(projection_bins / 2); ++i) {
+            wide[bin_at(i)] = std::max(0.f, triangle * gain);
+            auto& oldest = boxes[i % n];
+            triangle += box - oldest;
+            oldest = box;
+            box += power[bin_at(i + n + 1)] - power[bin_at(i + 1)];
+        }
+    }
+}
+
 bool sane(Sample sample) {
     // Limit FFT/square/accumulator range before processing external samples.
     constexpr float bound = 1.e6f;
@@ -246,11 +294,13 @@ Search normalized_search(Search search, double frequency_scale) {
 } // namespace
 
 void Search::validate(std::uint32_t iq_rate) const {
+    const auto max_carrier = wide_offset_guard_hz > 0 && iq_rate == 8000 ? wide_offset_iq_edge_hz : 31.25;
     if (!ordinal_count || ordinal_count > 16 || (quiet_slots != 1 && quiet_slots != 2) ||
         (compute != Compute::automatic && compute != Compute::cpu && compute != Compute::gpu) || first_ordinal >
             std::numeric_limits<std::uint64_t>::max() - ordinal_count ||
-        !(carrier_radius_hz >= 0 && carrier_radius_hz <= 31.25f) || workers > 1024)
-        throw Error("Matrix search requires 1–16 consecutive ordinals, 1 or 2 quiet slots, 0–31.25 Hz carrier radius and at most 1024 workers.");
+        !(carrier_radius_hz >= 0 && carrier_radius_hz <= max_carrier) || workers > 1024 ||
+        !(wide_offset_guard_hz >= 0 && wide_offset_guard_hz <= 350.))
+        throw Error("Matrix search requires valid carrier bounds, 1–16 consecutive ordinals, 1 or 2 quiet slots and at most 1024 workers.");
     if (vulkan_adapter_limit < 1 || vulkan_adapter_limit > 4)
         throw Error("Matrix Vulkan adapter limit must be between one and four.");
     if (projection_compute != StageCompute::automatic && projection_compute != StageCompute::cpu &&
@@ -341,20 +391,27 @@ unsigned Search::tracking_radius_steps(const Profile& profile) const {
 float Search::energy_cutoff_for(const Profile& profile, bool acquiring) const {
     const auto tracked = profile.long_tone_energy() ? std::max(energy_cutoff, long_acquisition_energy_cutoff) :
         energy_cutoff;
-    const auto charge_translations = [&](float cutoff) {
+    const auto charge_carriers = [&](float cutoff) {
+        if (profile.wide_offset_pool()) {
+            // Bound the whole half-bin carrier family. The receiver stores
+            // frequencies in normalized units internally, so use the
+            // physical passband bound for both planning and scoring.
+            const auto centers = std::size_t(2 * std::ceil(wide_offset_iq_edge_hz / (profile.bin_spacing_hz() / 2.)));
+            return detail::carrier_trajectory_cutoff(cutoff, centers);
+        }
         return long_diffuse_translations ?
             detail::carrier_trajectory_cutoff(cutoff, detail::LongDiffuse::translated_planes - 1) : cutoff;
     };
-    if (!acquiring) return charge_translations(tracked);
+    if (!acquiring) return charge_carriers(tracked);
     // A partial DATA aperture can admit the wrong word before its true
     // onset, particularly with a compact tone alphabet.
     const auto fallback = profile.waveform == Waveform::standard ? tracked :
         std::max(tracked, compact_acquisition_energy_cutoff);
     const auto initial = acquisition_energy_cutoff.value_or(fallback);
-    if (!profile.long_tone_energy()) return initial;
+    if (!profile.long_tone_energy()) return charge_carriers(initial);
     const auto minimum = profile.waveform == Waveform::standard ? long_acquisition_energy_cutoff :
         compact_acquisition_energy_cutoff;
-    return charge_translations(detail::long_utc_acquisition_cutoff(profile, std::max(initial, minimum)));
+    return charge_carriers(detail::long_utc_acquisition_cutoff(profile, std::max(initial, minimum)));
 }
 
 struct Receiver::Impl {
@@ -504,6 +561,8 @@ struct Receiver::Impl {
             std::optional<detail::LongDiffuse> diffuse;
             if (s.long_diffuse_projection)
                 diffuse.emplace(profile, s.long_diffuse_doppler_hz, s.carrier_radius_hz, s.long_diffuse_phase_rad_sqrt_s);
+            else if (p.wide_offset_pool())
+                diffuse.emplace(profile, detail::wide_offset_power_plan);
             long_power = std::make_unique<detail::LongPower>(retention,
                 s.compute == Compute::gpu && s.projection_compute != StageCompute::cpu,
                 profile.long_checkpoint_factor(), std::move(diffuse), s.long_diffuse_translations);
@@ -518,7 +577,7 @@ struct Receiver::Impl {
             else if (s.compute == Compute::gpu && s.projection_compute == StageCompute::cpu)
                 stats.projection_status = "CPU rolling projection selected";
             stats.route = "CPU";
-            if (search.long_carrier_wander_hz > 0) prepare_long_wander();
+            if (search.long_carrier_wander_hz > 0) prepare_long_wander(p.wide_offset_pool() ? s : search);
             if (long_wander && search.compute == Compute::automatic && workers > 1)
                 energy_search.request_accelerator();
         }
@@ -1110,32 +1169,7 @@ struct Receiver::Impl {
             for (auto& value : power) value = std::min(value, power_cap);
             if (!search.spread) return;
             auto wide = std::span(tile.spread).subspan(row * projection_bins, projection_bins);
-            if (search.spread_bins == 1) {
-                for (unsigned bin = 0; bin < projection_bins; ++bin)
-                    wide[bin] = .5f * power[bin] + .25f * (power[(bin + 2) % projection_bins] +
-                                                            power[(bin + projection_bins - 2) % projection_bins]);
-            } else {
-                const int n = int(search.spread_bins) + 1;
-                const float gain = 1.f / (n * n);
-                for (int parity = 0; parity < 2; ++parity) {
-                    float box = 0, triangle = 0;
-                    std::array<float, 17> boxes{};
-                    const auto bin_at = [&](int offset) { return unsigned(parity + 2 * offset) & (projection_bins - 1); };
-                    for (int i = 1 - n; i <= 0; ++i) box += power[bin_at(i)];
-                    for (int i = 0; i < n; ++i) {
-                        boxes[i] = box;
-                        triangle += box;
-                        box += power[bin_at(i + 1)] - power[bin_at(i + 1 - n)];
-                    }
-                    for (int i = 0; i < int(projection_bins / 2); ++i) {
-                        wide[bin_at(i)] = std::max(0.f, triangle * gain);
-                        auto& oldest = boxes[i % n];
-                        triangle += box - oldest;
-                        oldest = box;
-                        box += power[bin_at(i + n + 1)] - power[bin_at(i + 1)];
-                    }
-                }
-            }
+            spread_power(power, wide, search.spread_bins);
         };
         const auto project_or_cached = [&](std::size_t row, unsigned cell, std::span<Sample, projection_bins> scratch) {
             const auto [first, tone_offset] = row_location(row);
@@ -2088,8 +2122,8 @@ struct Receiver::Impl {
             coarse_shift_costs.record(shift_shape, shift_strategy, seconds(started));
     }
 
-    void prepare_long_wander() {
-        auto geometry = detail::carrier_trajectories(profile, search);
+    void prepare_long_wander(const Search& motion_search) {
+        auto geometry = detail::carrier_trajectories(profile, motion_search);
         if (geometry.paths.empty()) return;
         long_wander.emplace();
         auto& bank = *long_wander;
@@ -2238,7 +2272,10 @@ struct Receiver::Impl {
                 stats.projection_input_bytes += samples.size_bytes();
                 stats.projection_output_bytes += increments.size_bytes();
                 stats.projection_device = std::move(device);
-                if (diffuse)
+                if (profile.wide_offset_pool())
+                    stats.projection_route = stats.host_projection_assignments ?
+                        "CPU + Vulkan FFT wide-offset rolling power" : "Vulkan FFT wide-offset rolling power";
+                else if (diffuse)
                     stats.projection_route = stats.host_projection_assignments ?
                         "CPU + Vulkan FFT rolling diffuse projection" : "Vulkan FFT rolling diffuse projection";
                 else
@@ -2254,8 +2291,12 @@ struct Receiver::Impl {
         record(stats.projection, started_projection, cells);
         if (cells > device_cells) {
             ++stats.host_projection_assignments;
-            if (search.long_diffuse_projection && stats.projection_vulkan.assignments)
-                stats.projection_route = "CPU + Vulkan FFT rolling diffuse projection";
+            if (stats.projection_vulkan.assignments) {
+                if (profile.wide_offset_pool())
+                    stats.projection_route = "CPU + Vulkan FFT wide-offset rolling power";
+                else if (search.long_diffuse_projection)
+                    stats.projection_route = "CPU + Vulkan FFT rolling diffuse projection";
+            }
         }
 #if defined(DATAPUMP_MATRIX_VULKAN)
         if (host_shape && guarded_strategy) {
@@ -2295,16 +2336,12 @@ struct Receiver::Impl {
             if (long_wander) long_wander->means[timing] = mean;
             for (unsigned slot = 0; slot < tones; ++slot) {
                 const auto offset = (timing + slot * count) * projection_bins;
-                auto* power = tile.energy.data() + offset;
+                const auto power = std::span(tile.energy).subspan(offset, projection_bins);
                 for (unsigned bin = 0; bin < projection_bins; ++bin)
                     power[bin] = std::clamp(float(1 + power[bin] - mean[bin]), 0.f, power_cap);
-                if (!search.spread) continue;
-                auto* output = tile.spread.data() + offset;
-                for (unsigned bin = 0; bin < projection_bins; ++bin) {
-                    const auto left = (bin + projection_bins - 2) % projection_bins;
-                    const auto right = (bin + 2) % projection_bins;
-                    output[bin] = .5f * power[bin] + .25f * (power[left] + power[right]);
-                }
+                if (search.spread)
+                    spread_power(power, std::span(tile.spread).subspan(offset, projection_bins), search.spread_bins,
+                                 profile.wide_offset_pool());
             }
         });
         projected_group_start = start;
@@ -2353,12 +2390,8 @@ struct Receiver::Impl {
             for (unsigned bin = 0; bin < projection_bins; ++bin)
                 power[bin] = std::clamp(power[bin], 0.f, power_cap);
             if (wide.empty()) continue;
-            auto* spread = wide.data() + slot * projection_bins;
-            for (unsigned bin = 0; bin < projection_bins; ++bin) {
-                const auto left = (bin + projection_bins - 2) % projection_bins;
-                const auto right = (bin + 2) % projection_bins;
-                spread[bin] = .5f * power[bin] + .25f * (power[left] + power[right]);
-            }
+            spread_power(std::span(power, projection_bins), wide.subspan(slot * projection_bins, projection_bins),
+                         search.spread_bins, profile.wide_offset_pool());
         }
     }
 
@@ -2369,14 +2402,20 @@ struct Receiver::Impl {
         const unsigned shifts = path.last_shift - path.first_shift + 1;
         std::array<Hypothesis, 32> hypotheses;
         std::array<detail::Maximum, hypotheses.size()> results;
-        const auto run = std::span(hypotheses).first(shifts);
-        const auto maxima = std::span(results).first(shifts);
         for (const auto [row, address] : addresses) {
-            for (unsigned k = 0; k < shifts; ++k)
-                run[k] = {0, address * tones, path.first_shift + int(k), 1};
+            // Shared CPU and Vulkan results are laid out by address, then
+            // aperture, then carrier shift, including across these chunks.
             const auto score = [&](std::span<const float> values, bool spread) {
-                detail::score_cpu_shifts({values, maps, run, tones, phase_map, map_bank}, run, maxima);
-                consume(address, spread, path.first_shift, maxima);
+                for (unsigned offset = 0; offset < shifts; offset += hypotheses.size()) {
+                    const auto count = std::min<std::size_t>(shifts - offset, hypotheses.size());
+                    const auto run = std::span(hypotheses).first(count);
+                    const auto maxima = std::span(results).first(count);
+                    const int first = path.first_shift + int(offset);
+                    for (unsigned k = 0; k < count; ++k)
+                        run[k] = {0, address * tones, first + int(k), 1};
+                    detail::score_cpu_shifts({values, maps, run, tones, phase_map, map_bank}, run, maxima);
+                    consume(address, spread, first, maxima);
+                }
             };
             score(lane.energy, false);
             if (search.spread) score(lane.spread, true);
@@ -3579,8 +3618,10 @@ struct Receiver::Impl {
             const auto& path = long_wander->geometry.paths[winner.long_wander_path - 1];
             receipt.carrier_wander_hz = physical_frequency(path.amplitude_hz);
             receipt.carrier_wander_phase_radians = path.phase;
+            receipt.carrier_hz += path.center_delta_hz;
             if (path.drift_hz_per_second) {
-                receipt.drift_hz_per_second = physical_drift(path.drift_hz_per_second);
+                receipt.drift_hz_per_second = profile.wide_offset_pool() ? path.drift_hz_per_second :
+                    physical_drift(path.drift_hz_per_second);
                 // Match the affine report's origin convention for a ramp.
                 receipt.carrier_hz -= .5 * block / profile.iq_rate() * receipt.drift_hz_per_second;
             }
@@ -3778,6 +3819,21 @@ struct Receiver::Impl {
 Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
     profile.validate();
     search.validate(profile.iq_rate());
+    if (profile.wide_offset_pool()) {
+        const auto center = grid_center_hz + double(profile.nominal_shift_hz);
+        const auto first = profile.position_hz(profile.position_begin());
+        const auto last = profile.position_hz(profile.position_begin() + profile.position_extent() - 1);
+        const auto guard = double(search.carrier_radius_hz) + search.wide_offset_guard_hz;
+        if (!(search.wide_offset_guard_hz >= 50.f) || center + first - guard < wide_offset_audio_low_hz ||
+            center + last + guard > wide_offset_audio_high_hz ||
+            std::max(std::abs(first), std::abs(last)) + guard > wide_offset_iq_edge_hz)
+            throw Error("Matrix wide-offset reception exceeds its qualified real-audio or I/Q capture span.");
+        if (!profile.long_tone_energy() || search.configured_start || search.long_diffuse_projection ||
+            !detail::wide_offset_trajectory(profile, search))
+            throw Error("Matrix wide-offset reception requires the bounded blind carrier-trajectory search.");
+    } else if (search.wide_offset_guard_hz != 0.f) {
+        throw Error("Matrix wide-offset search requires its guarded tone pool.");
+    }
     if (search.long_carrier_wander_hz > 0 && !profile.long_tone_energy())
         throw Error("Matrix carrier trajectory search requires extended rolling-power holds.");
     if (search.long_diffuse_projection && !profile.long_tone_energy())
@@ -3786,17 +3842,20 @@ Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
         throw Error("Matrix common Doppler search requires the standard waveform.");
     if (search.long_diffuse_projection && 2. * search.long_diffuse_doppler_hz > profile.tone_spacing_hz())
         throw Error("Matrix long diffuse projection requires tone spacing of at least twice the declared Doppler width.");
-    if (profile.long_tone_energy() && profile.waveform != Waveform::standard && !search.long_diffuse_projection)
+    if (profile.long_tone_energy() && profile.waveform != Waveform::standard &&
+        !profile.wide_offset_pool() && !search.long_diffuse_projection)
         throw Error("Matrix compact long holds require the stable-carrier diffuse projection.");
     if (profile.cells_per_tone * profile.copies > legacy_max_long_tone_cells && !search.long_diffuse_projection)
         throw Error("The deepest Matrix holds require the stable-carrier diffuse projection.");
     if (profile.long_tone_energy() &&
         (search.clock_trial_ppm || search.drift_trial_hz_per_second || search.fine_phase_search ||
          search.diffuse_covariance_hz || search.helper_assistance ||
-         (!search.long_diffuse_projection && search.spread_bins != 1) ||
+         (!profile.wide_offset_pool() && !search.long_diffuse_projection && search.spread_bins != 1) ||
          search.projection_compute == StageCompute::cuda_fft || search.projection_compute == StageCompute::bounded_matrix_dft ||
          search.coherent_compute > StageCompute::cpu || search.tensor_compute > StageCompute::cpu))
         throw Error("Matrix long holds use rolling power without affine, phase, covariance or Helper trials.");
+    if (profile.wide_offset_pool() && search.projection_compute == StageCompute::matrix_dft)
+        throw Error("Matrix wide-offset projection uses the guarded FFT power bank.");
 #if !defined(DATAPUMP_MATRIX_VULKAN)
     if (profile.long_tone_energy() && (search.projection_compute > StageCompute::cpu ||
         (search.long_diffuse_projection && search.compute == Compute::gpu &&

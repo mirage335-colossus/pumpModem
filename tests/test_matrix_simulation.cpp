@@ -2359,6 +2359,158 @@ void declared_spread_weak_link_planning() {
         "Matrix silently reduced the broad link's declared carrier range");
 }
 
+void wide_offset_link_planning() {
+    using namespace datapump::matrix;
+    const Profile geometry{.address_mode = AddressMode::utc};
+    LinkInputs link{.path_loss_db = 154., .shift_hz = 30.e6,
+        .baseband_oscillator = "crystal", .shift_oscillator = "cb-ssb"};
+    const auto verify = [&](const datapump::tuning::SpreadPreset& preset) {
+        link.spread = preset.id;
+        const auto plan = plan_link(link, geometry);
+        const auto& profile = plan.profile;
+        const auto label = std::string(preset.name);
+        require(plan.fits && profile.wide_offset_pool() && profile.iq_rate() == 8000 &&
+                profile.nominal_shift_hz == wide_offset_nominal_shift_hz &&
+                spread_compatible(profile, preset.id) && plan.search.carrier_radius_hz >= 1200.f,
+                label + " Matrix did not find a feasible protected 30 MHz Mediocre offset plan: " + plan.limit);
+        const auto center = grid_center_hz + profile.nominal_shift_hz;
+        const auto guard = double(plan.search.carrier_radius_hz) + plan.search.wide_offset_guard_hz;
+        const auto lower = center + profile.position_hz(profile.position_begin()) - guard;
+        const auto upper = center + profile.position_hz(profile.position_begin() + profile.position_extent() - 1) +
+            guard;
+        require(lower >= wide_offset_audio_low_hz && upper <= wide_offset_audio_high_hz &&
+                plan.minimum_capture_audio_hz == lower && plan.maximum_capture_audio_hz == upper,
+                label + " Matrix searched carrier offsets outside the protected audio band");
+        require(plan.declared_oscillators.rf_bound_ppm == 40. &&
+                plan.declared_oscillators.clock_bound_ppm == 100. &&
+                !plan.declared_oscillators.shared_reference &&
+                plan.doppler_hz == preset.doppler_hz && plan.delay_ms == preset.delay_ms &&
+                plan.simulation_channel == (preset.doppler_hz || preset.delay_ms ? Channel::diffuse : Channel::flat),
+                label + " Matrix altered an oscillator or diffuse channel declaration");
+        const auto manual = plan_search_for_profile(link, profile);
+        require(manual.carrier_radius_hz == plan.search.carrier_radius_hz &&
+                manual.wide_offset_guard_hz == plan.search.wide_offset_guard_hz,
+                label + " Matrix explicit geometry dropped the automatic wide-offset search");
+    };
+    for (const auto& preset : datapump::tuning::spread_presets()) verify(preset);
+    verify(datapump::tuning::fast_hf_common_spread);
+    verify(datapump::tuning::fast_acoustic_worst_spread);
+
+    link.spread = "hf-midlatitude-moderate";
+    link.path_loss_db = 165.5;
+    const auto deeper = plan_link(link, geometry);
+    require(deeper.fits && deeper.profile.cells_per_tone == 1600 && deeper.search.spread &&
+            deeper.search.spread_bins >= 2 &&
+            plan_search_for_profile(link, deeper.profile).spread_bins == deeper.search.spread_bins,
+            "Matrix did not provision the same wider weighting for the deeper wide-offset link");
+    link.path_loss_db = 164.;
+    const auto easier = plan_link(link, geometry);
+    require(easier.fits && easier.profile.cells_per_tone < deeper.profile.cells_per_tone &&
+            easier.estimated_receiver_work < deeper.estimated_receiver_work,
+            "Matrix used the deeper wide-offset search when the earlier tier already fit");
+
+    Profile unsupported{.copies = 1, .cells_per_tone = 1, .nominal_shift_hz = wide_offset_nominal_shift_hz,
+        .position_pool = PositionPool::hf_wide_offset, .waveform = Waveform::mid_15};
+    require_rejected([&] { unsupported.validate(); }, "Matrix admitted a wide-offset profile without rolling support");
+    unsupported.waveform = Waveform::wide_125;
+    unsupported.cells_per_tone = wide_offset_long_tone_holds.front();
+    require_rejected([&] { unsupported.validate(); }, "Matrix admitted an unqualified one-visit four-tone code");
+}
+
+void wide_offset_diffuse_reception() {
+    using namespace datapump::matrix;
+    using namespace std::chrono_literals;
+    const auto key = datapump::Crypto::amateur();
+    constexpr std::array<std::uint16_t, 1> payloads{341};
+    const Profile typical{.copies = 1, .cells_per_tone = 192, .nominal_shift_hz = wide_offset_nominal_shift_hz,
+        .position_pool = PositionPool::hf_wide_offset, .address_mode = AddressMode::utc, .waveform = Waveform::mid_15};
+    const LinkInputs link{.shift_hz = 30.e6, .baseband_oscillator = "crystal", .shift_oscillator = "cb-ssb"};
+    const Profile aurora{.copies = 2, .cells_per_tone = 96, .nominal_shift_hz = wide_offset_nominal_shift_hz,
+        .position_pool = PositionPool::hf_wide_offset, .address_mode = AddressMode::utc, .waveform = Waveform::wide_125};
+    auto aurora_link = link;
+    aurora_link.spread = "aurora-worst";
+
+    Simulation declared{.block_en0_db = 56., .seed = 12050, .arrival_seconds = 2.23};
+    apply_declared_simulation(declared, plan_link(link, {.address_mode = AddressMode::utc}));
+    declared.scheduled_data_utc = UtcTime{1'800'000'000s} + 29ms;
+    declared.capture_clock_offset = -5750ms;
+    auto opposite_edge = declared;
+    opposite_edge.oscillators.reset();
+    opposite_edge.capture_clock_offset = 5750ms;
+    opposite_edge.carrier_hz = -1198.;
+    opposite_edge.drift_hz_per_second = 0.;
+    opposite_edge.clock_ppm = -95.;
+
+    const auto simulate_one = [&](const Profile& profile, const LinkInputs& inputs, const Simulation& channel,
+                                  bool modeled_oscillators) {
+        auto search = plan_search_for_profile(inputs, profile);
+        search.compute = Compute::cpu;
+        search.workers = 4;
+        search.quiet_slots = 1;
+        search.keep_detector = false;
+        search.keep_tone_scope = false;
+        search.acquisition_window_samples = 3 * profile.acquisition_step_samples();
+        require(search.wide_offset_guard_hz > 0 && search.carrier_radius_hz >= 1200.f && !search.configured_start,
+                "Matrix long Mediocre profile did not search the complete declared carrier range blindly");
+        std::vector<Receipt> events;
+        std::optional<SimulationOscillatorReport> oscillators;
+        const auto processing = simulate(profile, key, search, payloads, channel, [&](SessionUpdate update) {
+            if (update.oscillators) oscillators = update.oscillators;
+            for (auto& receipt : update.receipts) {
+                if (receipt.decision == Decision::data || receipt.decision == Decision::complete)
+                    events.push_back(std::move(receipt));
+            }
+        });
+        if (modeled_oscillators) {
+            require(oscillators && oscillators->observed_samples == processing.received &&
+                    oscillators->maximum_rf_hz > 1150. &&
+                    oscillators->maximum_rf_hz - oscillators->minimum_rf_hz > 6. &&
+                    oscillators->minimum_clock_ppm > 60.,
+                    "Matrix positive wide-offset trial did not exercise the declared daily carrier and sample-clock motion");
+        }
+        const auto opening = utc_data_start_at_or_after(*channel.scheduled_data_utc, profile.utc_opening_period());
+        const bool recovered = events.size() == 2 && events.front().decision == Decision::data &&
+            events.front().payload == payloads.front() && events.front().acquired &&
+            events.front().ordinal == utc_transmit_word_address(profile, opening, 0) &&
+            (modeled_oscillators ? events.front().carrier_hz > 1100. : events.front().carrier_hz < -1150.) &&
+            events.back().decision == Decision::complete &&
+            events.back().ordinal == utc_transmit_word_address(profile, opening, payloads.size()) &&
+            events.back().scored_through > events.front().scored_through + profile.block_samples() / 2 &&
+            processing.rolling_projection && !processing.input_gaps;
+        if (!recovered)
+            throw std::runtime_error(std::string(modeled_oscillators ? "Positive" : "Negative") +
+                " Matrix wide-offset " + std::string(inputs.spread) +
+                " trial failed to recover blind UTC DATA and one scored quiet slot (" +
+                std::to_string(events.size()) + " decisions, reported carrier " +
+                std::to_string(events.empty() ? 0. : events.front().carrier_hz) + " Hz, gaps " +
+                std::to_string(processing.input_gaps) + ")");
+    };
+    simulate_one(typical, link, declared, true);
+    simulate_one(typical, link, opposite_edge, false);
+
+    auto severe = opposite_edge;
+    apply_declared_simulation(severe, plan_link(aurora_link, {.address_mode = AddressMode::utc}));
+    severe.oscillators.reset();
+    severe.drift_hz_per_second = .037;
+    require(severe.channel == Channel::diffuse && severe.spread_hz == 55. && severe.delay_ms == 11.,
+            "Matrix severe wide-offset test did not retain the Aurora Worst diffuse channel");
+    const auto aurora_opening = utc_data_start_at_or_after(*severe.scheduled_data_utc, aurora.utc_opening_period());
+    const auto menu = make_utc_opening_schedule(aurora, key, utc_opening_address(aurora_opening, aurora.utc_opening_period()));
+    double matches_squared = 0.;
+    for (unsigned word = 0; word < words; ++word) {
+        const auto matches = std::ranges::count_if(menu.tones, [&](const Tone& tone) {
+            return tone.position[word] == tone.position[payloads.front()];
+        });
+        const auto fluctuation = matches - double(menu.tones.size()) / aurora.position_count();
+        matches_squared += fluctuation * fluctuation;
+    }
+    // Independent two-bit labels give unit-support matches variance 3/16
+    // per tone over all 1024 payloads, including the correct word.
+    require(matches_squared / words == 3. * menu.tones.size() / 16.,
+            "Matrix four-tone visits reused label characters and lost keyed contrast");
+    simulate_one(aurora, aurora_link, severe, false);
+}
+
 void held_common_doppler_acquisition() {
     using namespace datapump::matrix;
     using namespace std::chrono_literals;
@@ -2997,6 +3149,8 @@ int main() {
         gpsdo_diffuse_link_plan();
         diffuse_rolling_checkpoint();
         declared_spread_weak_link_planning();
+        wide_offset_link_planning();
+        wide_offset_diffuse_reception();
         held_common_doppler_acquisition();
         merged_rolling_power();
         rolling_long_tone_utc_reception();

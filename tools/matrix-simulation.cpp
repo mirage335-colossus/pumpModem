@@ -808,6 +808,9 @@ int main(int argc, char** argv) {
                       << " estimated_word_scores_per_second=" << planned->estimated_word_scores_per_second
                       << " planned_carrier_radius_hz=" << planned->search.carrier_radius_hz
                       << " planned_carrier_wander_hz=" << planned->search.long_carrier_wander_hz
+                      << " planned_tone_positions=" << profile.position_count()
+                      << " minimum_capture_audio_hz=" << planned->minimum_capture_audio_hz
+                      << " maximum_capture_audio_hz=" << planned->maximum_capture_audio_hz
                       << " planned_diffuse_projection=" << planned->search.long_diffuse_projection
                       << " planned_diffuse_translations=" << planned->search.long_diffuse_translations << '\n' << std::flush;
         }
@@ -1037,7 +1040,8 @@ int main(int argc, char** argv) {
                   << " cover_power_ratio=" << options.cover_ratio
                   << " cover_seed=" << (options.cover_fixture_seed ? "fixture" : "fresh")
                   << " cn0_db_hz=" << (cn0_db_hz ? std::to_string(*cn0_db_hz) : "not_set")
-                  << " position_pool=" << (profile.position_pool == PositionPool::hf_guarded_128 ? "guarded" : "wide")
+                  << " position_pool=" << (profile.wide_offset_pool() ? "wide-offset" :
+                      profile.position_pool == PositionPool::hf_guarded_128 ? "guarded" : "wide")
                   << " helper_tx=" << (options.helper_db ? "on" : "off")
                   << " helper_db=" << (options.helper_db ? std::to_string(*options.helper_db) : "not_set")
                   << " helper_aux_db=" << (options.helper_aux_db ? std::to_string(*options.helper_aux_db) : "off")

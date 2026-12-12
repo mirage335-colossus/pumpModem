@@ -50,6 +50,8 @@ struct Search {
     unsigned quiet_slots = default_quiet_slots;
     // Acquisition examines overlapping possible starts on consecutive input.
     float carrier_radius_hz = 18.75f;
+    // Additional physical band required by the wide-offset capture profile.
+    float wide_offset_guard_hz = 0.f;
     unsigned workers = 0; // 0 resolves once to 2 × effective logical capacity.
     Compute compute = Compute::automatic;
     bool keep_detector = true;

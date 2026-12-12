@@ -5,10 +5,12 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <bitset>
 #include <cmath>
 #include <cstdint>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
 #include <vector>
@@ -401,11 +403,22 @@ void Profile::validate() const {
         throw std::invalid_argument("Matrix address mode is unsupported");
     if (std::ranges::find(supported_waveforms, waveform) == supported_waveforms.end())
         throw std::invalid_argument("Matrix waveform profile is unsupported");
+    if (position_pool != PositionPool::hf_wide_352 && position_pool != PositionPool::hf_guarded_128 &&
+        !wide_offset_pool())
+        throw std::invalid_argument("Matrix position pool is unsupported");
+    if (wide_offset_pool() && (iq_rate() != 8000 || hopping))
+        throw std::invalid_argument("Matrix wide-offset position pool requires an 8 kHz compact waveform without hopping");
     if (copies == 0 || copies > 64) throw std::invalid_argument("Matrix copies must be from 1 through 64");
     const bool extended_hold = cells_per_tone == 64 && waveform == Waveform::standard &&
                                position_pool == PositionPool::hf_wide_352 && copies <= 4;
-    const bool long_hold = position_pool == PositionPool::hf_wide_352 && !hopping &&
-                           valid_long_tone_hold(copies, cells_per_tone, iq_rate());
+    const bool long_hold = wide_offset_pool()
+        ? valid_wide_offset_long_tone_hold(copies, cells_per_tone) &&
+            copies == (waveform == Waveform::wide_125 ? 2u : 1u)
+        : position_pool == PositionPool::hf_wide_352 && !hopping &&
+            valid_long_tone_hold(copies, cells_per_tone, iq_rate());
+    if (wide_offset_pool() && !long_hold)
+        throw std::invalid_argument("Matrix wide-offset profiles require a supported rolling hold "
+            "with two visits at 125 Hz spacing and one visit at other spacings");
     if (!cells_per_tone || (cells_per_tone > 32 && !extended_hold && !long_hold)) {
         throw std::invalid_argument("Matrix tone hold exceeds the supported geometry. Long holds require hopping off and a checkpoint-aligned hold over one, two or four visits.");
     }
@@ -417,9 +430,6 @@ void Profile::validate() const {
     }
     if (position_pool == PositionPool::hf_guarded_128 && copies < 2) {
         throw std::invalid_argument("The guarded 128-position Matrix profile requires at least two copies per symbol");
-    }
-    if (position_pool != PositionPool::hf_wide_352 && position_pool != PositionPool::hf_guarded_128) {
-        throw std::invalid_argument("Matrix position pool is unsupported");
     }
     if (nominal_shift_hz % 10 != 0) throw std::invalid_argument("Matrix nominal shift must be a multiple of 10 Hz");
     const double shifted_center = static_cast<double>(grid_center_hz) + static_cast<double>(nominal_shift_hz);
@@ -461,37 +471,58 @@ Schedule make_addressed_schedule(const Profile& profile, const Crypto& key, std:
     schedule.tones.resize(active_tones);
     if (profile.hopping) schedule.hop_shift_bins.resize(active_tones / 2);
 
-    std::array<std::array<std::uint16_t, 8>, symbols> equations{};
-    std::array<std::uint8_t, symbols> symbol_masks{};
-    RandomStream matrices(key, source, matrix_domain);
-    RandomStream masks(key, source, mask_domain);
     const auto compact = profile.waveform != Waveform::standard;
     const unsigned label_bits = compact ? std::bit_width(profile.position_count()) - 1 : 8;
     const auto label_mask = (1u << label_bits) - 1;
-    for (std::size_t symbol = 0; symbol < symbols; ++symbol) {
-        std::array<std::uint16_t, 10> basis{};
-        for (auto& row : std::span(equations[symbol]).first(label_bits)) {
-            if (compact || profile.position_pool == PositionPool::hf_guarded_128) {
-                do {
-                    row = static_cast<std::uint16_t>(matrices.u32() & 0x03ffU);
-                } while (!add_independent_row(basis, row));
-            } else {
-                row = static_cast<std::uint16_t>(matrices.u32() & 0x03ffU);
-            }
-        }
-        symbol_masks[symbol] = static_cast<std::uint8_t>(masks.byte() & label_mask);
-    }
-
+    const bool two_wide_offset_visits = profile.wide_offset_pool() && profile.long_tone_energy() && profile.copies == 2;
+    std::optional<std::bitset<words>> used_characters;
+    if (two_wide_offset_visits) used_characters.emplace();
     std::array<std::array<std::uint8_t, words>, symbols> labels{};
-    for (std::size_t symbol = 0; symbol < symbols; ++symbol) {
-        for (std::uint16_t word = 0; word < words; ++word) {
-            std::uint8_t label = symbol_masks[symbol];
-            for (std::size_t bit = 0; bit < label_bits; ++bit) {
-                label ^= static_cast<std::uint8_t>((std::popcount(static_cast<unsigned>(equations[symbol][bit] & word)) & 1U) << bit);
+    const auto make_labels = [&](std::uint32_t visit) {
+        RandomStream matrices(key, source, matrix_domain, visit);
+        RandomStream masks(key, source, mask_domain, visit);
+        for (auto& symbol_labels : labels) {
+            std::array<std::uint16_t, 8> equations{};
+            if (used_characters) {
+                // The three nonzero characters of each two-bit label must be
+                // disjoint across slots. The last slot starts with 189 occupied
+                // characters, so a bounded cyclic scan always finds both rows.
+                const auto find_row = [&](const auto& allowed) -> std::uint16_t {
+                    const auto start = matrices.u32() & (words - 1);
+                    for (unsigned offset = 0; offset < words; ++offset) {
+                        const auto row = (start + offset) & (words - 1);
+                        if (row && !(*used_characters)[row] && allowed(row)) return static_cast<std::uint16_t>(row);
+                    }
+                    throw std::logic_error("Matrix four-tone character pool exhausted");
+                };
+                equations[0] = find_row([](unsigned) { return true; });
+                equations[1] = find_row([&](unsigned row) {
+                    return row != equations[0] && !(*used_characters)[row ^ equations[0]];
+                });
+                used_characters->set(equations[0]).set(equations[1]).set(equations[0] ^ equations[1]);
+            } else {
+                std::array<std::uint16_t, 10> basis{};
+                for (auto& row : std::span(equations).first(label_bits)) {
+                    if (compact || profile.position_pool == PositionPool::hf_guarded_128) {
+                        do {
+                            row = static_cast<std::uint16_t>(matrices.u32() & 0x03ffU);
+                        } while (!add_independent_row(basis, row));
+                    } else {
+                        row = static_cast<std::uint16_t>(matrices.u32() & 0x03ffU);
+                    }
+                }
             }
-            labels[symbol][word] = label;
+            const auto mask = static_cast<std::uint8_t>(masks.byte() & label_mask);
+            for (std::uint16_t word = 0; word < words; ++word) {
+                auto label = mask;
+                for (std::size_t bit = 0; bit < label_bits; ++bit) {
+                    label ^= static_cast<std::uint8_t>((std::popcount(static_cast<unsigned>(equations[bit] & word)) & 1U) << bit);
+                }
+                symbol_labels[word] = label;
+            }
         }
-    }
+    };
+    make_labels(0);
 
     std::vector<int> order(active_tones);
     RandomStream ordering(key, source, order_domain);
@@ -516,6 +547,9 @@ Schedule make_addressed_schedule(const Profile& profile, const Crypto& key, std:
     }
 
     for (std::size_t tone_index = 0; tone_index < active_tones; ++tone_index) {
+        // Independently keyed label equations give the second four-tone visit
+        // new discrimination between words, even where their first labels coincide.
+        if (two_wide_offset_visits && tone_index == symbols) make_labels(1);
         auto& tone = schedule.tones[tone_index];
         const auto symbol = static_cast<std::size_t>(order[tone_index]);
         tone.symbol = static_cast<std::uint8_t>(symbol);
