@@ -5,6 +5,7 @@
 #include "datapump/execution.hpp"
 #include "datapump/helper_carrier.hpp"
 #include "datapump/matrix/helper.hpp"
+#include "datapump/matrix/workspace.hpp"
 #include "datapump/resampler.hpp"
 #include "datapump/types.hpp"
 #include "observation.hpp"
@@ -852,6 +853,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& search,
             std::stop_token stop, const Observe& observe) {
     profile.validate();
     search.validate(profile.iq_rate());
+    check_operation_workspace(profile, search);
     Receiver receiver(profile, key, search);
     const auto iq_rate = static_cast<std::uint32_t>(profile.iq_rate());
     AudioQueue queue;

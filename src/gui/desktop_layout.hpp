@@ -54,7 +54,7 @@ enum class Slot {
     matrix_link_baseband, matrix_link_shift_oscillator, matrix_link_spread, matrix_link_rf_shift,
     matrix_link_status, matrix_link_command, matrix_load_link_command,
     matrix_security, matrix_key_entry, matrix_open_keyfile, matrix_generate_keyfile, matrix_key_status, matrix_resume_key,
-    matrix_operation, matrix_run_operation, matrix_cancel, matrix_operation_status,
+    matrix_operation, matrix_run_operation, matrix_cancel, matrix_operation_status, matrix_workspace,
     matrix_cpu_activity, matrix_gpu_activity, matrix_volume,
     matrix_hf_suite_frame, matrix_hf_suite_title, matrix_hf_suite_settings,
     matrix_hf_suite_ic7100, matrix_hf_suite_gpsdo, matrix_hf_suite_mediocre, matrix_hf_suite_crystal,
@@ -93,7 +93,8 @@ struct DesktopLayout {
     static constexpr int default_width = ui::default_width, default_height = ui::default_height;
     static constexpr int min_width = ui::min_width, min_height = ui::min_height;
     explicit DesktopLayout(int width = default_width, int height = default_height,
-                           bool transmit_scope_visible = true, bool force_transmit_visible = false) {
+                           bool transmit_scope_visible = true, bool force_transmit_visible = false,
+                           bool matrix_workspace_visible = false) {
         auto& out = *this;
         constexpr int tabs_y = 227, page_y = 259;
         const int page_bottom = height - 158;
@@ -224,8 +225,14 @@ struct DesktopLayout {
                 matrix_operation_widths[i],matrix_link_control_height};
             matrix_operation_x+=matrix_operation_widths[i]+matrix_control_gap;
         }
+        constexpr int matrix_workspace_width=192;
+        const int matrix_workspace_x=width-matrix_inset-matrix_workspace_width;
+        out[Slot::matrix_workspace]={matrix_workspace_x,matrix_operation_y,
+            matrix_workspace_width,matrix_link_control_height};
+        const int matrix_operation_right=matrix_workspace_visible?
+            matrix_workspace_x-matrix_control_gap:width-matrix_inset;
         out[Slot::matrix_operation_status]={matrix_operation_x,matrix_operation_y,
-            std::max(0,width-matrix_inset-matrix_operation_x),matrix_link_control_height};
+            std::max(0,matrix_operation_right-matrix_operation_x),matrix_link_control_height};
         out[Slot::matrix_scope]={matrix_inset,matrix_scope_y,matrix_width,matrix_scope_frame_h};
         const int matrix_scope_view_width=std::min(matrix_scope_selector_width,matrix_detail_width);
         out[Slot::matrix_scope_view]={matrix_detail_x+matrix_detail_width-matrix_scope_view_width,matrix_scope_view_y,

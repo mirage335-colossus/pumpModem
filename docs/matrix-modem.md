@@ -464,8 +464,8 @@ indices.
 For links that fall below the 36.4-hour profile's estimated reserve, native
 Auto can try rolling holds of 262,144, 524,288 or 1,048,576 seconds per word.
 The receiver still projects each 160 ms cell once. It merges 2, 4 or 8 base
-checkpoints into one stored row so the longest history stays near 200 MiB,
-within the existing 256 MiB prefix budget. The carrier bank grows from 128
+checkpoints into one stored row so the longest history stays near 200 MiB.
+The carrier bank grows from 128
 to 256, 512 or 1,024 sections so each section still spans at most 1,024
 seconds. More states are evaluated per onset, and the work estimate counts
 them. The 2.048-second transmit grid and the ±6-second UTC search remain in
@@ -1704,6 +1704,33 @@ appear at their scored sample times. Long episodes sample the display rows
 across the episode and retain exact diagnostics for scored receipts. **Cancel**
 stops computation or replay, and **Replay** starts the retained episode again.
 
+### DSP workspace
+
+Matrix defaults to using up to **75% of available host memory** for live
+receive or a simulation batch. On the Matrix **Console**, turn on
+**Developer mode** to show **DSP workspace** at the right of the Operation
+row. The dropdown offers 25%, 50%, or 75% explicitly. Matrix
+resolves the allowance when an operation starts. Changes apply at the next
+receive start or simulation and preserve a running receiver's history.
+
+On native hosts the allowance uses available physical memory and visible
+OS allocation limits, including Linux cgroup headroom. A hosted zLab
+worker uses the memory available to that worker. In the browser-local
+build Matrix uses bounded WebAssembly memory headroom. The allowance is
+an admission estimate. An operation reserves its estimated peak DSP
+work, including receiver history, worker stacks and host-side simulation
+buffers. Allocations grow with the actual work. Concurrent suite cases
+share one allowance, and new admissions account for the latest reported
+free RAM. The host estimate accounts for accelerator buffers that may
+reside in system memory. Discrete GPUs also enforce their device limits.
+
+A session that needs more workspace reports the required and available
+amounts. The estimate preserves the receiver's configured waveform,
+timing coverage and physical quiet-slot rules. The separate 256 MiB GUI
+budget covers received content and history metadata. The rolling prefix
+uses the admitted DSP allowance and its geometry and arithmetic bounds.
+[GUI content retention](gui-contract.md#received-content-and-drafts)
+
 ### Test Suites
 
 The last Matrix tab, **Test Suites**, has an **HF Test Suites** group. Each
@@ -1920,8 +1947,8 @@ clock, delay and scoring support. The 204,800- and 409,600-cell profiles
 therefore give about 6.71 and 13.42 billion samples. The same 409,600-cell
 count gives 24.27 days of DATA at 3.2 kHz or 9.71 days at 8 kHz. Native
 simulation streams those samples. The limits come from the available
-waveforms, the 256 MiB rolling prefix workspace, the sixteen-checkpoint
-merge and signed Q12 difference bounds, and timing and carrier geometry.
+waveforms, the sixteen-checkpoint merge and signed Q12 difference bounds,
+and timing and carrier geometry. Workspace admission uses the host allowance.
 The renderer has a batch bound. The browser has a separate 32-bit audio
 frame limit. Under fixed low-SNR stationary diffuse detection geometry,
 time improves loss approximately as `5 log10(T)`. The coherent
@@ -2234,9 +2261,9 @@ available block energy. The required block E/N₀ rises from 40.17 to
 The 15 dB quoted difference therefore includes 11.11 dB of modeled
 threshold change across different geometries. At fixed low-SNR diffuse
 geometry, the reduction from 409,600 total cells to 262,144 accounts for
-about 0.97 dB of integration gain. The 409,600-cell rolling catalogue is
-constrained by the 256 MiB prefix bound and the Q12 accumulation
-geometry. The eight favorable CB SSB and crystal rows all choose this
+about 0.97 dB of integration gain. The 409,600-cell rolling catalogue was
+developed with a 256 MiB prefix bound and signed Q12 accumulation limits.
+The eight favorable CB SSB and crystal rows all choose this
 length at 8 kHz with 32 positions and 15.625 Hz spacing. Across these
 rows, the modeled required E/N₀ changes by at most 0.0051 dB for CB SSB
 and 0.0076 dB for crystal, within the suite's 0.1 dB loss increments.
@@ -2412,10 +2439,10 @@ The 409,600-cell aggregate is the largest current rolling profile. Its
 16-checkpoint merge bounds both the signed Q12 differences and prefix
 storage. At the same merge factor, retaining a DATA word at twice the
 cell count would grow the 1024-column prefix from about 200 to 400 MiB,
-before tracking and ingest support. That exceeds the 256 MiB admission
-limit. Changing merge granularity changes the scored acquisition grid.
-These are implementation
-limits. The clean-to-Aurora loss difference also includes a 2.5× shorter
+before tracking and ingest support. That exceeded the former fixed DSP
+prefix limit. The current workspace allowance can admit larger buffers
+when the geometry supports them. Changing merge granularity changes the
+scored acquisition grid. The clean-to-Aurora loss difference also includes a 2.5× shorter
 GPSDO DATA duration and a different projection geometry, as measured in
 the previous review. The suite continues to run each selected case once
 using its declared channel, scheduled DATA and one scored quiet slot.

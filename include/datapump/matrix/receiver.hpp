@@ -53,6 +53,9 @@ struct Search {
     // Additional physical band required by the wide-offset capture profile.
     float wide_offset_guard_hz = 0.f;
     unsigned workers = 0; // 0 resolves once to 2 × effective logical capacity.
+    // Host RAM allowance for the local operation. This never changes the
+    // public waveform or the geometry of retained receiver history.
+    std::optional<std::size_t> workspace_bytes;
     Compute compute = Compute::automatic;
     bool keep_detector = true;
     // Also evaluate a multi-bin energy aperture alongside one-bin energy.

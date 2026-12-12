@@ -637,9 +637,10 @@ struct Receiver::Impl {
                 diffuse.emplace(profile, s.long_diffuse_doppler_hz, s.carrier_radius_hz, s.long_diffuse_phase_rad_sqrt_s);
             else if (p.wide_offset_pool())
                 diffuse.emplace(profile, detail::wide_offset_power_plan);
+            const auto history_budget = s.workspace_bytes ? *s.workspace_bytes : workspace_budget_bytes();
             long_power = std::make_unique<detail::LongPower>(retention,
                 s.compute == Compute::gpu && s.projection_compute != StageCompute::cpu,
-                profile.long_checkpoint_factor(), std::move(diffuse), s.long_diffuse_translations);
+                profile.long_checkpoint_factor(), std::move(diffuse), s.long_diffuse_translations, history_budget);
             if (s.keep_detector && s.keep_tone_scope)
                 long_scope.emplace(profile, retention);
             stats.rolling_projection = true;

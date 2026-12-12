@@ -32,13 +32,15 @@ struct SuiteResult {
 inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute compute, std::uint64_t seed,
                                      matrix::UtcTime requested_start,
                                      const std::function<void(unsigned, const matrix::Processing&)>& progress,
-                                     std::stop_token stop, unsigned workers = 0) {
+                                     std::stop_token stop, unsigned workers = 0,
+                                     std::size_t workspace_bytes = 0) {
     using namespace matrix;
     const auto& plan = test.plan;
     const auto& profile = plan.profile;
     auto search = plan.search;
     search.compute = compute;
     if (workers) search.workers = workers;
+    if (workspace_bytes) search.workspace_bytes = workspace_bytes;
     search.keep_detector = false;
     search.keep_tone_scope = false;
     search.quiet_slots = 1;

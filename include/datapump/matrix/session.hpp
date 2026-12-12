@@ -114,6 +114,11 @@ using ObserveTone = std::function<void(ScopeTone)>;
 using PlaybackProgress = std::function<void(std::uint64_t supplied_frames,
                                            std::uint64_t total_frames)>;
 
+// A compact simulation materializes its DATA and optional Helper, while
+// rolling holds stream the samples from a bounded tone representation.
+std::uint64_t simulation_source_workspace_bytes(const Profile&, std::size_t payload_count,
+                                                const std::optional<HelperTransmit>& = {});
+
 // Transmit observers see the bounded pre-channel display. The final observer
 // receives measured post-channel IQ and FFT rows for paced replay, sampled
 // across long simulations to bound display storage independently of the receiver.

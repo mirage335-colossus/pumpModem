@@ -1833,9 +1833,34 @@ void simulation_through_application() {
     app.select(volume,"50");
     check(app.field(F::matrix_volume).selected=="50","Matrix Console did not apply TX Volume");
 
+    const auto& workspace=matrix_console_field(F::matrix_workspace);
+    const auto& operation_status=matrix_console_field(F::matrix_operation_status);
+    const auto sizing=app.window_sizing();
+    const auto operation_layout=[&](const ui::Control& control) {
+        return app.control_layout(control,sizing.min_width,sizing.min_height);
+    };
+    const auto ordinary_status=operation_layout(operation_status).frame;
+    check(workspace.developer_only&&!app.control(workspace).visible&&
+          app.field(F::matrix_workspace).selected=="auto",
+          "Matrix DSP workspace did not use its hidden automatic default");
+    app.toggle(F::developer_mode,true);
+    const auto workspace_layout=operation_layout(workspace);
+    const auto developer_status=operation_layout(operation_status).frame;
+    check(app.page()==ui::Page::console&&app.control(workspace).visible&&app.control(workspace).enabled&&
+          app.field(F::matrix_workspace).options.size()==4&&workspace_layout.has_label&&
+          workspace_layout.frame.y==developer_status.y&&
+          workspace_layout.frame.x>=developer_status.x+developer_status.w&&
+          workspace_layout.frame.x+workspace_layout.frame.w==ordinary_status.x+ordinary_status.w,
+          "Matrix Developer mode did not show the DSP workspace in the Console operation row");
+    app.select(workspace,"ram-50");
+    app.toggle(F::developer_mode,false);
+    check(!app.control(workspace).visible&&app.field(F::matrix_workspace).selected=="ram-50"&&
+          operation_layout(operation_status).frame==ordinary_status,
+          "Hiding the Matrix workspace did not preserve its value and restore the Console status width");
+    app.select(F::matrix_workspace,"auto");
+
     // Keep the GUI replay fixture strong and flat, with one word and one copy.
     app.select_page(ui::Page::matrix_setup);
-    const auto sizing=app.window_sizing();
     const auto setup_viewport=app.page_bounds(sizing.min_width,sizing.min_height);
     check(sizing.height==ui::matrix_default_height&&sizing.min_height==ui::matrix_min_height&&
           initial_window_sizing(Launch{.page=ui::Page::matrix_setup})==sizing,
@@ -2620,6 +2645,17 @@ void matrix_test_suite_admits_long_cases_with_headroom() {
     using namespace matrix_ui;
     using namespace std::chrono_literals;
     constexpr std::uint64_t mib=1024*1024;
+    check(matrix::workspace_fraction(1000,50)==500&&matrix::workspace_fraction(1000)==750&&
+          matrix::workspace_fraction(1000,101)==1000,
+          "Matrix suite workspace percentage did not honor its configured and default limits");
+    check(suite_workspace_headroom(1000,75,200,2000,0,0)==800&&
+          suite_workspace_headroom(1000,75,200,600,0,0)==250,
+          "Matrix suite workspace headroom did not honor both its fixed lease and fresh RAM reserve");
+    check(suite_workspace_decision(70,100,70,false)==SuiteWorkspaceDecision::admit&&
+          suite_workspace_decision(71,100,70,true)==SuiteWorkspaceDecision::queue&&
+          suite_workspace_decision(71,100,70,false)==SuiteWorkspaceDecision::reject&&
+          suite_workspace_decision(101,100,99,true)==SuiteWorkspaceDecision::reject,
+          "Matrix suite admitted an oversized first case or failed to queue transient pressure");
     const auto now=std::chrono::steady_clock::now();
     const execution::PciAddress unrelated{0xabcd,0xfe,0x1f,7}, eligible{0,1,0,0};
     ResourceHistory gpu_history;
@@ -2637,9 +2673,9 @@ void matrix_test_suite_admits_long_cases_with_headroom() {
     const auto automatic=suite_headroom(&gpu_history,matrix::Compute::automatic,gpu_only_adapters,now);
     check(!automatic.vram_available&&automatic.gpu_busy==80.,
           "Automatic CPU fallback was restricted by the eligible GPU's memory telemetry");
-    check(suite_additional_ram(900*mib,128*mib,384*mib,512*mib)==516*mib&&
-          suite_additional_ram(900*mib,128*mib,std::nullopt,512*mib)==260*mib&&
-          suite_additional_ram(900*mib,128*mib,900*mib,512*mib)==772*mib,
+    check(suite_workspace_headroom(1024*mib,100,512*mib,900*mib,128*mib,384*mib)==512*mib&&
+          suite_workspace_headroom(1024*mib,100,512*mib,900*mib,128*mib,std::nullopt)==388*mib&&
+          suite_workspace_headroom(1024*mib,100,512*mib,900*mib,128*mib,900*mib)==512*mib,
           "HF suite double-charged resident RAM, credited an unknown working set or exceeded the lease");
 
     SuiteCase crystal;
@@ -2649,7 +2685,9 @@ void matrix_test_suite_admits_long_cases_with_headroom() {
     crystal.plan.search.carrier_radius_hz=3000.f;
     crystal.plan.search.long_carrier_wander_hz=3000.f;
     crystal.plan.search.spread=true;
+    crystal.plan.search.long_carrier_wander_hz=0;
     const auto uncharged=suite_case_memory(crystal,4,0,0,0);
+    crystal.plan.search.long_carrier_wander_hz=3000.f;
     crystal.plan.estimated_carrier_paths=8000;
     crystal.plan.estimated_carrier_centers=4000000;
     crystal.plan.estimated_carrier_projection_rows=1024;
@@ -2676,6 +2714,10 @@ void matrix_test_suite_admits_long_cases_with_headroom() {
     check(std::ranges::all_of(cases,[](const auto& test) {
         return test.plan.fits&&test.plan.profile.long_tone_energy();
     }),"HF suite memory fixture did not select the long DATA profiles");
+    const auto first_case_minimum=suite_case_memory(cases.front(),2,execution::worker_stack_bytes(),0,0);
+    constexpr auto workspace_percent=matrix::default_workspace_percent;
+    const auto first_case_threshold=first_case_minimum+1;
+    const auto one_case_available=(first_case_threshold*100+workspace_percent-1)/workspace_percent;
 
     for(bool unrelated_gpu:{false,true}) {
         std::stop_source cancellation;
@@ -2688,12 +2730,16 @@ void matrix_test_suite_admits_long_cases_with_headroom() {
         });
         std::optional<std::size_t> initial_case;
         bool saw_ram_wait=false, spared_workers=false, started_extra_under_pressure=false;
-        bool overlapped=false, cancelled_all=false, invalid_worker_totals=false;
+        bool overlapped=false, cancelled_all=false, invalid_worker_totals=false, invalid_workspace_totals=false;
+        bool restored_headroom=false;
+        std::optional<std::chrono::steady_clock::time_point> pressure_started;
         const SuiteResources resources=[&]() -> std::shared_ptr<const ResourceHistory> {
             auto history=std::make_shared<ResourceHistory>();
             auto& sample=history->samples.emplace_back();
             sample.cpu_busy_percent=25.;
-            sample.ram=execution::MemoryUsage{0,initial_case||unrelated_gpu?available:64*mib,true};
+            const auto free_ram=!unrelated_gpu&&!restored_headroom?
+                (initial_case?64*mib:one_case_available):available;
+            sample.ram=execution::MemoryUsage{0,free_ram,true};
             if(unrelated_gpu) {
                 sample.gpus.push_back({.index=0,.busy_percent=0,.vram=execution::MemoryUsage{32*mib,64*mib},
                     .vendor=GpuVendor::amd,.pci_address=unrelated});
@@ -2706,6 +2752,7 @@ void matrix_test_suite_admits_long_cases_with_headroom() {
                                                     const SuiteBatchStatus& status) {
             const auto active=static_cast<unsigned>(std::ranges::count(rows,SuitePhase::running,&SuiteRow::phase));
             invalid_worker_totals|=status.workers_leased>status.worker_budget||status.workers_leased<active;
+            invalid_workspace_totals|=status.workspace_leased_bytes>status.workspace_budget_bytes;
             if(finished) {
                 cancelled_all=status.workers_leased==0&&
                     std::ranges::all_of(rows,[](const auto& row) {return row.phase==SuitePhase::cancelled;});
@@ -2719,6 +2766,7 @@ void matrix_test_suite_admits_long_cases_with_headroom() {
             if(!unrelated_gpu&&!initial_case) {
                 if(active==1&&status.wait_reason==SuiteWaitReason::ram) {
                     saw_ram_wait=true;
+                    if(!pressure_started)pressure_started=std::chrono::steady_clock::now();
                     spared_workers|=status.workers_leased<=status.worker_budget&&
                         status.worker_budget-status.workers_leased>=2;
                 }
@@ -2726,6 +2774,8 @@ void matrix_test_suite_admits_long_cases_with_headroom() {
                 const auto running=std::ranges::find_if(rows,making_progress);
                 if(running!=rows.end())initial_case=static_cast<std::size_t>(running-rows.begin());
             }
+            if(!unrelated_gpu&&pressure_started&&
+               std::chrono::steady_clock::now()-*pressure_started>=500ms)restored_headroom=true;
             if((unrelated_gpu||(initial_case&&making_progress(rows[*initial_case])))&&
                std::ranges::count_if(rows,making_progress)>1) {
                 overlapped=true;
@@ -2736,6 +2786,7 @@ void matrix_test_suite_admits_long_cases_with_headroom() {
                                 "HF suite bypassed or failed to disclose the initial low-RAM admission limit");
         if(!unrelated_gpu)check(spared_workers,"The first HF case took all worker capacity while RAM pressure queued other cases");
         check(!invalid_worker_totals,"Concurrent HF worker leases exceeded their budget");
+        check(!invalid_workspace_totals,"Concurrent HF workspace leases exceeded their fixed batch budget");
         check(overlapped,unrelated_gpu?"An unrelated low-VRAM adapter serialized the HF suite":
             "HF suite kept other cases queued after RAM returned while the first case was still running");
         check(cancelled_all,"Cancelling the overlapping long HF cases did not retire the whole queue");
@@ -2891,10 +2942,12 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     if(sizeof(std::size_t)>4) {
         const auto& gpsdo=cases[spread_count];
         const auto cpu_memory=matrix_ui::suite_case_memory(gpsdo,2,0,0,0);
+        const auto scoring_memory=matrix_ui::suite_case_memory(gpsdo,2,0,0,2);
         const auto gpu_memory=matrix_ui::suite_case_memory(gpsdo,2,0,2,2);
         check(gpsdo.plan.profile.block_samples()>std::numeric_limits<std::uint32_t>::max()&&
-              gpu_memory==cpu_memory+2*96ULL*1024*1024,
-              "Deep GPSDO suite admission omitted GPU render staging");
+              scoring_memory==cpu_memory+2*96ULL*1024*1024&&
+              gpu_memory==scoring_memory+2*96ULL*1024*1024,
+              "Deep GPSDO suite admission omitted mapped GPU workspace or render staging");
     }
     matrix::Profile geometry;
     geometry.address_mode=matrix::AddressMode::utc;

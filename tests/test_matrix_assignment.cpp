@@ -120,6 +120,20 @@ void rolling_power_checkpoints_match_across_batches() {
     }
 }
 
+void rolling_history_uses_the_supplied_workspace() {
+    constexpr auto history_samples = 3 * LongPower::checkpoint_samples;
+    constexpr auto bytes = 4 * projection_bins * sizeof(std::uint32_t);
+    bool refused = false;
+    try {
+        LongPower history(history_samples, false, 1, std::nullopt, false, bytes - 1);
+    } catch (const std::exception& error) {
+        refused = std::string_view(error.what()).find("DSP workspace") != std::string_view::npos;
+    }
+    require(refused, "Matrix rolling history ignored its workspace by one byte");
+    LongPower history(history_samples, false, 1, std::nullopt, false, bytes);
+    require(history.buffered_samples() == 0, "Matrix workspace admission changed initial rolling state");
+}
+
 void gpu_rolling_projection_assembles_fragmented_checkpoints() {
     constexpr std::size_t checkpoint = LongPower::checkpoint_samples;
     constexpr auto cells = LongPower::cells_per_checkpoint;
@@ -2402,6 +2416,7 @@ int main() {
         clock_aperture_matches_scalar_interpolation();
         rolling_carrier_maxima_match_complete_position_scan();
         rolling_power_checkpoints_match_across_batches();
+        rolling_history_uses_the_supplied_workspace();
         gpu_rolling_projection_assembles_fragmented_checkpoints();
         std::cout << "Matrix assignment tests passed\n";
         return 0;

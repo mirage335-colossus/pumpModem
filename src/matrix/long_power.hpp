@@ -1,5 +1,6 @@
 #pragma once
 
+#include "datapump/matrix/workspace.hpp"
 #include "matrix/energy_search.hpp"
 #include "matrix/long_diffuse.hpp"
 #include "search_fft.hpp"
@@ -37,10 +38,11 @@ public:
                     diffuse_projection ? std::optional<LongDiffuse>(std::in_place) : std::nullopt) {}
 
     LongPower(std::size_t history_samples, bool buffer_gpu_checkpoints,
-              unsigned merge_checkpoints, std::optional<LongDiffuse> diffuse, bool translations = false)
+              unsigned merge_checkpoints, std::optional<LongDiffuse> diffuse, bool translations = false,
+              std::size_t history_byte_limit = std::numeric_limits<std::size_t>::max())
         : merge_checkpoints_(checked_merge(merge_checkpoints)),
           columns_(checked_columns(translations, diffuse.has_value())),
-          rows_(checked_rows(history_samples, merge_checkpoints_ * checkpoint_samples, columns_)),
+          rows_(checked_rows(history_samples, merge_checkpoints_ * checkpoint_samples, columns_, history_byte_limit)),
           prefix_(std::make_unique_for_overwrite<std::uint32_t[]>(rows_ * columns_)),
           buffer_checkpoints_(buffer_gpu_checkpoints || diffuse.has_value()),
           diffuse_(std::move(diffuse)) {
@@ -163,7 +165,6 @@ private:
     // Small live pushes retain the immediate serial path. A ready batch
     // supplies enough independent FFT and normalization work to wake lanes.
     static constexpr std::size_t minimum_parallel_samples = 4 * checkpoint_samples;
-    static constexpr std::size_t maximum_history_bytes = 256u * 1024u * 1024u;
     // Each projection is bounded to 8·Q12 per base cell in either direction.
     // A stored checkpoint divides the base sums by its merge factor, so the
     // worst magnitude over a supported hold stays constant. Allow two units
@@ -194,11 +195,14 @@ private:
         return translations ? LongDiffuse::translated_bins : projection_bins;
     }
 
-    static std::size_t checked_rows(std::size_t history_samples, unsigned merged_samples, unsigned columns) {
+    static std::size_t checked_rows(std::size_t history_samples, unsigned merged_samples, unsigned columns,
+                                    std::size_t history_byte_limit) {
+        if (!history_samples) throw std::invalid_argument("Matrix rolling history needs a nonempty sample horizon");
         const auto rows = history_samples / merged_samples + (history_samples % merged_samples != 0) + 1;
-        if (!history_samples || rows > maximum_history_bytes / (columns * sizeof(std::uint32_t))) {
-            throw std::length_error("Matrix long power history exceeds its bounded workspace");
-        }
+        const auto row_bytes = columns * sizeof(std::uint32_t);
+        if (rows > std::numeric_limits<std::size_t>::max() / row_bytes)
+            throw std::length_error("Matrix rolling history exceeds the platform address range");
+        require_workspace_bytes(history_byte_limit, rows * row_bytes);
         return rows;
     }
 

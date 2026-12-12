@@ -1,5 +1,6 @@
 #include "datapump/matrix/session.hpp"
 #include "datapump/matrix/message.hpp"
+#include "datapump/matrix/workspace.hpp"
 #include "datapump/background_noise.hpp"
 #include "datapump/crypto.hpp"
 #include "datapump/execution.hpp"
@@ -652,15 +653,13 @@ void observe_transmitted_tail(RenderedSource& source, const Profile& profile, co
 RenderedSource render_source(const Profile& profile, const Crypto& key,
                              std::uint64_t first_ordinal, std::optional<std::uint64_t> utc_opening,
                              std::span<const std::uint16_t> payloads,
-                             unsigned quiet_slots,
+                             const Search& search,
                              const Simulation& settings, std::stop_token stop,
                              const Observe& observe, const ObserveTone& observe_tone) {
     RenderedSource rendered;
     auto& source = rendered.samples;
     const auto block = profile.block_samples();
-    constexpr std::size_t maximum_source_bytes = 512ULL * 1024 * 1024;
-    const auto maximum_samples = maximum_source_bytes / sizeof(Sample);
-    if (payloads.size() + quiet_slots > std::numeric_limits<std::size_t>::max() / block)
+    if (payloads.size() + search.quiet_slots > std::numeric_limits<std::size_t>::max() / block)
         throw std::length_error("Matrix simulation source horizon overflows");
     if (profile.long_tone_energy() && (settings.helper || settings.cover_power_ratio))
         throw std::invalid_argument("Long Matrix simulation requires Helper and cover off");
@@ -676,7 +675,7 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
     const auto data_samples = payloads.size() * block;
     if (data_samples > std::numeric_limits<std::size_t>::max() - lead)
         throw std::length_error("Matrix simulation source horizon overflows");
-    const auto trailing = std::max(std::size_t(quiet_slots) * block, tail);
+    const auto trailing = std::max(std::size_t(search.quiet_slots) * block, tail);
     const auto data_start = lead;
     const auto data_end = data_start + data_samples;
     if (trailing > std::numeric_limits<std::size_t>::max() - data_end)
@@ -687,13 +686,21 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
     rendered.physical_end = physical_end;
     rendered.horizon = data_end + trailing;
     if (profile.long_tone_energy()) {
+        const bool device_render = settings.oscillators &&
+            (settings.channel == Channel::diffuse || settings.channel == Channel::flat) &&
+            settings.path_gains.empty() && settings.impulses.empty();
+        check_operation_workspace(profile, search, 0, device_render);
         rendered.long_source.emplace(profile, key, first_ordinal, utc_opening, payloads, stop);
         observe_transmitted_tail(rendered, profile, key, first_ordinal, utc_opening, payloads, data_start,
                                  observe, observe_tone, stop);
         return rendered;
     }
-    if (physical_end > maximum_samples || sinc_padding > maximum_samples - physical_end)
+    if (physical_end > source.max_size() - sinc_padding)
+        throw std::length_error("Matrix simulation source exceeds the platform sample range");
+    const auto source_bytes = simulation_source_workspace_bytes(profile, payloads.size(), settings.helper);
+    if (!search.workspace_bytes && source_bytes > 512ULL * 1024 * 1024)
         throw std::length_error("Matrix simulation source samples exceed their 512 MiB bound");
+    check_operation_workspace(profile, search, source_bytes);
     source.reserve(physical_end + sinc_padding);
     source.resize(data_start);
     for (std::size_t message = 0; message < payloads.size(); ++message) {
@@ -716,6 +723,17 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
 }
 
 } // namespace
+
+std::uint64_t simulation_source_workspace_bytes(const Profile& profile, std::size_t payload_count,
+                                                const std::optional<HelperTransmit>& helper) {
+    if (profile.long_tone_energy()) return 0;
+    const auto halo = detail::fractional_support_samples + (helper ? helper->lead_samples() + helper->tail_samples() : 0);
+    const auto block_bytes = std::uint64_t{profile.block_samples()} * sizeof(Sample);
+    const auto halo_bytes = std::uint64_t{halo} * sizeof(Sample);
+    if (block_bytes && payload_count > (std::numeric_limits<std::uint64_t>::max() - halo_bytes) / block_bytes)
+        throw std::length_error("Matrix simulation source workspace exceeds its address range");
+    return payload_count * block_bytes + halo_bytes;
+}
 
 std::vector<SimulationAdapter> simulation_adapters() {
     std::vector<SimulationAdapter> adapters;
@@ -846,7 +864,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     SimulationWork work;
     const auto source_started = Clock::now();
     auto source = render_source(profile, tx_key, schedule.first_ordinal, utc_opening, payloads,
-                                requested.quiet_slots, settings, stop, observe, observe_tone);
+                                requested, settings, stop, observe, observe_tone);
     work.source_seconds = elapsed(source_started);
     work.render_seconds += work.source_seconds;
     if (stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");

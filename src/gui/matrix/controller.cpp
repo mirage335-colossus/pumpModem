@@ -14,6 +14,7 @@
 #include "datapump/matrix/radio.hpp"
 #include "datapump/matrix/preview.hpp"
 #include "datapump/matrix/session.hpp"
+#include "datapump/matrix/workspace.hpp"
 #include "datapump/tuning.hpp"
 
 #include <algorithm>
@@ -46,6 +47,21 @@ std::string_view compute_name(Compute compute) {
     case Compute::automatic:return "Automatic";
     }
     return "Automatic";
+}
+unsigned workspace_percent(std::string_view selected) {
+    if(selected=="ram-25")return 25;
+    if(selected=="ram-50")return 50;
+    if(selected=="ram-75")return 75;
+    return 0; // Auto uses the shared default reservation.
+}
+std::string workspace_size_text(std::size_t bytes) {
+    constexpr double mib=1024.*1024.;
+    const bool gib=bytes>=1024ULL*1024ULL*1024ULL;
+    std::ostringstream text;
+    text.imbue(std::locale::classic());
+    text<<std::fixed<<std::setprecision(gib?1:0)
+        <<(static_cast<double>(bytes)/(gib?mib*1024.:mib))<<(gib?" GiB":" MiB");
+    return text.str();
 }
 std::optional<SpreadTestSuite> selected_suite(Command command) {
     switch(command) {
@@ -266,6 +282,8 @@ struct Controller::Impl {
                                         std::string(datapump::matrix::waveform_label(variant))});
         choice(fields[index(Field::matrix_position_pool)],"wide",{{"wide","Standard position pool"},{"guarded","HF guarded · 128 positions"}});
         choice(fields[index(Field::matrix_compute)],"automatic",{{"automatic","Default (fastest)"},{"cpu","CPU only"},{"gpu","GPU only"}});
+        choice(fields[index(Field::matrix_workspace)],"auto",{{"auto","Auto · 75% available"},
+            {"ram-25","25% available"},{"ram-50","50% available"},{"ram-75","75% available"}});
         choice(fields[index(Field::matrix_device)],"",{{"","System default"}});
         auto& volume=fields[index(Field::matrix_volume)];
         volume.options=audio_controls::volume_options();
@@ -388,6 +406,7 @@ struct Controller::Impl {
     struct SuiteRequest {
         SpreadTestSuite suite;
         Compute compute;
+        unsigned workspace_percent;
     };
     std::optional<SuiteRequest> requested_suite;
     bool suite_running=false, suite_cancelling=false;
@@ -395,6 +414,8 @@ struct Controller::Impl {
     // Only the joined suite worker reads or fills this cache.
     std::array<std::vector<SuiteCase>,hf_spread_test_suites.size()> suite_plans;
     std::optional<std::string> pending_suite_status, pending_suite_results;
+    std::optional<std::string> pending_operation_workspace;
+    std::string operation_workspace;
     ActivityWindow::Counts suite_work_total{};
     bool live_listener=false, live_start_pending=false, live_ready=false;
     bool transmit_worker=false;
@@ -1113,6 +1134,7 @@ struct Controller::Impl {
         }
         if(!transmit_worker&&fields[index(Field::matrix_status)].text=="Transmission completed")
             label<<" · TX 100%";
+        if(!operation_workspace.empty())label<<" · DSP "<<operation_workspace;
         auto& status=fields[index(Field::matrix_operation_status)].text;
         const auto updated=label.str();
         if(status!=updated) {status=updated;++revision;}
@@ -1171,6 +1193,9 @@ struct Controller::Impl {
         const auto& route=fields[index(Field::matrix_compute)].selected;
         return route=="gpu"?Compute::gpu:route=="cpu"?Compute::cpu:Compute::automatic;
     }
+    unsigned configured_workspace_percent() const {
+        return workspace_percent(fields[index(Field::matrix_workspace)].selected);
+    }
     void run_suite(SuiteRequest request,std::stop_token stop) {
         const auto suite_started=ReplayClock::now();
         std::vector<SuiteCase> combined;
@@ -1200,6 +1225,11 @@ struct Controller::Impl {
             out.imbue(std::locale::classic());
             out<<"One replay per case at nominal link SNR · DATA 0101010101 · 1 scored quiet slot · "
                 <<compute_name(request.compute);
+            if(batch.workspace_budget_bytes) {
+                out<<" · DSP "<<workspace_size_text(static_cast<std::size_t>(batch.workspace_budget_bytes));
+                if(batch.workspace_leased_bytes)
+                    out<<" ("<<workspace_size_text(static_cast<std::size_t>(batch.workspace_leased_bytes))<<" leased)";
+            }
             if(request.compute!=Compute::cpu&&batch.worker_budget) {
                 if(batch.accelerators)out<<" · "<<batch.accelerators<<" compatible GPU "
                     <<(batch.accelerators==1?"device":"devices")<<" · Vulkan renderer-capable devices "
@@ -1321,7 +1351,7 @@ struct Controller::Impl {
             pending_suite_status=std::move(status);
             pending_suite_results=std::move(out).str();
             if(finished)running.store(false);
-        },stop);
+        },stop,request.workspace_percent);
     }
     void start_suite(SuiteRequest request) {
         suite_running=true;
@@ -1770,6 +1800,11 @@ void Controller::set_devices(const std::vector<audio::Device>& devices) {
 }
 void Controller::poll() {
     std::unique_lock lock(impl_->mutex);
+    if(impl_->pending_operation_workspace) {
+        impl_->operation_workspace=std::move(*impl_->pending_operation_workspace);
+        impl_->pending_operation_workspace.reset();
+        ++impl_->revision;
+    }
     const auto publish_suite_field=[&](Field field,std::optional<std::string>& pending) {
         if(!pending)return;
         auto& text=impl_->fields[index(field)].text;
@@ -2177,7 +2212,8 @@ void Controller::end_history_drag() {
 void Controller::activate(Command command) {
     if(const auto suite=selected_suite(command)) {
         if(!enabled(command))return;
-        impl_->requested_suite=Impl::SuiteRequest{*suite,impl_->configured_compute()};
+        impl_->requested_suite=Impl::SuiteRequest{*suite,impl_->configured_compute(),
+            impl_->configured_workspace_percent()};
         impl_->suite_assignment_activity.reset();
         impl_->suite_work_total={};
         impl_->fields[index(Field::matrix_suite_status)].text="Preparing spread tests…";
@@ -2604,6 +2640,7 @@ void Controller::activate(Command command) {
     const auto device=impl_->fields[index(Field::matrix_device)].selected;
     const auto playback_gain=command==Command::matrix_transmit?
         audio_controls::volume_gain(impl_->fields[index(Field::matrix_volume)].selected):1.0;
+    const auto selected_workspace_percent=impl_->configured_workspace_percent();
     std::optional<datapump::Crypto> key=impl_->selected_key?impl_->selected_key():std::nullopt;
     if(!key) {
         impl_->fields[index(Field::matrix_status)].text="Select a loaded waveform key before starting Matrix";
@@ -2624,6 +2661,7 @@ void Controller::activate(Command command) {
         }
     }
     impl_->operation_console_link=impl_->console_link(profile);
+    if(command==Command::matrix_start)impl_->operation_workspace.clear();
     impl_->running=true;impl_->error.clear();
     impl_->discard_receive_output=false;
     impl_->operation_started=Impl::ReplayClock::now();
@@ -2714,6 +2752,7 @@ void Controller::activate(Command command) {
     if(command==Command::matrix_transmit&&radio_power)
         impl_->fields[index(Field::matrix_radio_readout)].text="Generating Helper-off calibrated composite and transmitting…";
     impl_->worker=datapump::execution::Task([state=impl_.get(),profile,search,source,simulation,words,device,command,
+        workspace_percent=selected_workspace_percent,
         radio_power,playback_gain,scheduled_address,key=std::move(*key)](std::stop_token stop) mutable {
         datapump::matrix::RadioDriveReport radio_report;
         const auto observe_transmit=[state,limit=source=="simulation"?Waterfall::history_capacity:std::size_t{32}]
@@ -2739,6 +2778,11 @@ void Controller::activate(Command command) {
         };
         if(radio_power)radio_report.calibrated_pep_watts=radio_power->calibrated_pep_watts;
         try {
+            if(command==Command::matrix_start) {
+                search.workspace_bytes=datapump::matrix::workspace_budget_bytes(workspace_percent);
+                std::lock_guard lock(state->mutex);
+                state->pending_operation_workspace=workspace_size_text(*search.workspace_bytes);
+            }
             if(command==Command::matrix_preview) {
                 datapump::matrix::TransmitPreviewOptions options;
                 options.cover_ratio=simulation.cover_power_ratio;

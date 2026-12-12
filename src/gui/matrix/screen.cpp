@@ -202,6 +202,9 @@ const std::vector<Control>& screen() {
         [] {auto c=matrix_page(Kind::label,Field::matrix_operation_status,Command::none,Page::console,2,"",
                     "Estimated durations and progress for transmit, simulation, and replay.");
             c.slot=Slot::matrix_operation_status;c.font_size=12;c.purpose=ControlPurpose::presentation;return c;}(),
+        [] {auto value=matrix_page(Kind::choice,Field::matrix_workspace,Command::none,Page::console,2,
+                    "DSP workspace","Share of available memory for the next receive session, simulation or test suite. Auto uses 75%. Browser builds use bounded WebAssembly heap headroom.");
+            value.slot=Slot::matrix_workspace;value.developer_only=true;return value;}(),
         [] {auto value=matrix_page(Kind::toggle,Field::matrix_gpu,Command::none,Page::console,0,"GPU",
                     "Off assigns Matrix processing to CPU only. On enables continuously rebalanced CPU and GPU assignments, subject to the Compute choice.");
             value.slot=Slot::gpu;value.persistent=true;return value;}(),

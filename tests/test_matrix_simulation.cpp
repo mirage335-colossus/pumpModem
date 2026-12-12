@@ -3,6 +3,7 @@
 #include "datapump/matrix/link_plan.hpp"
 #include "datapump/matrix/preview.hpp"
 #include "datapump/matrix/session.hpp"
+#include "datapump/matrix/workspace.hpp"
 #include "datapump/tuning.hpp"
 #include "datapump/types.hpp"
 #include "channel_random_process.hpp"
@@ -34,6 +35,29 @@ namespace {
 
 void require(bool condition, std::string_view message) {
     if (!condition) throw std::runtime_error(std::string(message));
+}
+
+void simulation_admits_workspace_before_rendering() {
+    using namespace datapump::matrix;
+    constexpr std::size_t mib = 1024 * 1024;
+    static_assert(workspace_fraction(512 * mib) == 384 * mib);
+    static_assert(workspace_fraction(512 * mib, 25) == 128 * mib);
+    static_assert(workspace_fraction(std::numeric_limits<std::uint64_t>::max(), 100) ==
+                  std::numeric_limits<std::uint64_t>::max());
+    const Profile profile{};
+    Search search;
+    search.workers = 1;
+    search.compute = Compute::cpu;
+    search.workspace_bytes = mib;
+    bool received_update = false, observed_source = false, refused = false;
+    try {
+        simulate(profile, datapump::Crypto::amateur(), search, std::array<std::uint16_t, 1>{341}, Simulation{},
+                 [&](SessionUpdate) { received_update = true; }, {}, [&](CaptureRow) { observed_source = true; });
+    } catch (const std::exception& error) {
+        refused = std::string_view(error.what()).find("DSP workspace") != std::string_view::npos;
+    }
+    require(refused && !received_update && !observed_source,
+            "Matrix simulation ran before its workspace admission check");
 }
 
 void declared_channel_simulation() {
@@ -3619,6 +3643,7 @@ void coarse_shift_layout_retains_faster_route() {
 
 int main() {
     try {
+        simulation_admits_workspace_before_rendering();
         automatic_link_plan();
         declared_channel_simulation();
         diffuse_channel_realization();

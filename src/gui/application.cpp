@@ -448,7 +448,7 @@ ui::ControlLayout Application::control_layout(const ui::Control& declaration,int
         std::span<const ui::Control> declarations) const {
     return ui::control_layout(declaration,control(declaration).state,width,height,declarations,
                               field(ui::Field::transmit_scope).visible,field(ui::Field::force_transmit).visible,
-                              page_bounds(width,height));
+                              page_bounds(width,height),impl_->matrix_selected()&&impl_->developer_mode.checked);
 }
 ui::Rect Application::page_bounds(int width,int height) const {
     if(impl_->fast_selected())return ui::fast_page_rect(width,height);

@@ -17,6 +17,7 @@ struct SuiteBatchStatus {
     SuiteWaitReason wait_reason = SuiteWaitReason::none;
     unsigned workers_leased = 0, worker_budget = 0;
     std::size_t accelerators = 0, renderer_adapters = 0;
+    std::uint64_t workspace_budget_bytes = 0, workspace_leased_bytes = 0;
     bool operator==(const SuiteBatchStatus&) const = default;
 };
 
@@ -66,7 +67,7 @@ using SuiteResources = std::function<std::shared_ptr<const ResourceHistory>()>;
 inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute compute,
                            const SuiteResources& resources,
                            const std::function<void(std::span<const SuiteRow>, bool, const SuiteBatchStatus&)>& observe,
-                           std::stop_token stop) {
+                           std::stop_token stop, unsigned workspace_percent = 0) {
     using namespace std::chrono_literals;
     using Clock = execution::Clock;
     const auto batch_started = Clock::now();
@@ -82,6 +83,10 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
         return;
     }
     const auto host = execution::host_resources();
+    // Freeze the user's percentage against the memory available when this
+    // suite starts. External applications still affect the live admission
+    // headroom below, but cannot silently resize already-issued suite leases.
+    const auto workspace_budget = std::uint64_t{matrix::workspace_budget_bytes(workspace_percent)};
     const auto worker_budget = 2u * std::clamp(host.hardware_threads, 1u, 2048u);
     const auto stack = execution::worker_stack_bytes();
     const auto adapters = compute == matrix::Compute::cpu || stop.stop_requested()
@@ -151,8 +156,9 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
         const auto history = resources ? resources() : nullptr;
         const auto now = Clock::now();
         const auto headroom = suite_headroom(history.get(), compute, adapters, now);
-        if (case_limit > 1 && now >= next_memory_sample) {
+        if (now >= next_memory_sample) {
             sampled_memory = execution::host_resources().available_memory_bytes;
+            if (!sampled_memory) sampled_memory = matrix::workspace_available_bytes();
             sampled_resident = execution::process_resident_bytes();
             next_memory_sample = now + 500ms;
         }
@@ -180,12 +186,13 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
         }
 
         SuiteBatchStatus status{.worker_budget = worker_budget, .accelerators = adapters.size(),
-            .renderer_adapters = renderer_adapters};
+            .renderer_adapters = renderer_adapters, .workspace_budget_bytes = workspace_budget};
         std::uint64_t reserved = 0;
         for (const auto& job : active) {
             status.workers_leased += job.lanes;
             reserved += job.memory;
         }
+        status.workspace_leased_bytes = reserved;
         if (!stop.stop_requested()) {
             std::unique_lock lock(mutex);
             auto waiting = unsigned(std::ranges::count(rows, SuitePhase::queued, &SuiteRow::phase));
@@ -197,11 +204,29 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                     status.wait_reason = SuiteWaitReason::cpu_workers;
                     break;
                 }
-                const auto parallel_headroom = suite_additional_ram(available_ram, initial_resident, resident_ram, reserved);
                 const auto estimate = [&](unsigned lanes) {
                     return suite_case_memory(cases[i], lanes, stack, renderer_adapters,
                                              static_cast<unsigned>(adapters.size()));
                 };
+                const auto parallel_headroom = suite_workspace_headroom(workspace_budget, workspace_percent,
+                    reserved, available_ram, initial_resident, resident_ram);
+                const auto minimum_memory = estimate(2);
+                if (minimum_memory > workspace_budget) {
+                    row.phase = SuitePhase::skipped;
+                    row.detail = "Skipped · workspace requires " + std::to_string(minimum_memory) +
+                        " bytes; configured budget is " + std::to_string(workspace_budget) + " bytes";
+                    changed = true;
+                    --waiting;
+                    continue;
+                }
+                if (active.empty() && minimum_memory > parallel_headroom) {
+                    row.phase = SuitePhase::skipped;
+                    row.detail = "Skipped · workspace requires " + std::to_string(minimum_memory) +
+                        " bytes; current headroom is " + std::to_string(parallel_headroom) + " bytes";
+                    changed = true;
+                    --waiting;
+                    continue;
+                }
                 const bool tight_start = active.empty() && parallel_headroom / 2 < estimate(lanes_per_case);
                 // Keep at least one hardware thread's worth of software lanes
                 // for another case while the queue is non-empty. A case that
@@ -212,19 +237,31 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                 else if (constrained_cpu && active.size() < initial) wanted = worker_budget / initial;
                 auto lanes = std::min(wanted, spare);
                 auto memory = estimate(lanes);
-                if (!active.empty()) {
-                    if (memory > parallel_headroom && lanes > 2) {
-                        lanes = 2;
-                        memory = estimate(lanes);
-                    }
-                    if (memory > parallel_headroom) {
-                        status.wait_reason = SuiteWaitReason::ram;
-                        continue;
-                    }
-                    if (headroom.vram_available && vram_leased_since_sample + suite_gpu_case_memory > *headroom.vram_available) {
-                        status.wait_reason = SuiteWaitReason::vram;
-                        continue;
-                    }
+                // Reduce concurrency only when the workspace lease requires it.
+                // Preserve the selected CPU/GPU worker allocation when the
+                // configured budget admits it.
+                while (memory > parallel_headroom && lanes > 2) {
+                    lanes = std::max(2u, lanes / 2);
+                    memory = estimate(lanes);
+                }
+                const auto workspace_decision = suite_workspace_decision(memory, workspace_budget,
+                    parallel_headroom, !active.empty());
+                if (workspace_decision == SuiteWorkspaceDecision::queue) {
+                    status.wait_reason = SuiteWaitReason::ram;
+                    continue;
+                }
+                if (workspace_decision == SuiteWorkspaceDecision::reject) {
+                    row.phase = SuitePhase::skipped;
+                    row.detail = "Skipped · workspace requires " + std::to_string(memory) +
+                        " bytes; current headroom is " + std::to_string(parallel_headroom) + " bytes";
+                    changed = true;
+                    --waiting;
+                    continue;
+                }
+                if (!active.empty() && headroom.vram_available &&
+                    vram_leased_since_sample + suite_gpu_case_memory > *headroom.vram_available) {
+                    status.wait_reason = SuiteWaitReason::vram;
+                    continue;
                 }
 
                 row.phase = SuitePhase::running;
@@ -234,7 +271,7 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                 const auto date = std::chrono::time_point_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now());
                 const auto launch = Clock::now();
                 try {
-                    execution::Task worker([&, i, lanes, seed, date](std::stop_token child_stop) {
+                    execution::Task worker([&, i, lanes, seed, date, memory](std::stop_token child_stop) {
                         std::stop_source cancellation;
                         const auto cancel = [&] { cancellation.request_stop(); };
                         std::stop_callback cancel_batch(stop, cancel);
@@ -278,7 +315,7 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                                     }
                                     ++revision;
                                     updated.notify_one();
-                                }, cancellation.get_token(), lanes);
+                                }, cancellation.get_token(), lanes, std::size_t(memory));
                         } catch (const std::exception& error) {
                             result.detail = std::string("Failed · ") + error.what();
                         }
@@ -296,6 +333,7 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                     });
                     status.workers_leased += lanes;
                     reserved += memory;
+                    status.workspace_leased_bytes = reserved;
                     if (headroom.vram_available) vram_leased_since_sample += suite_gpu_case_memory;
                     active.push_back({i, lanes, memory, std::move(worker)});
                     row.worker_lanes = lanes;

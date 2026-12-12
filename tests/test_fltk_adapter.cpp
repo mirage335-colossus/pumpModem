@@ -1367,6 +1367,46 @@ void developer_mode_visibility() {
     }
     app.application.close();while(!app.application.finished())Fl::wait(.005);
 }
+void matrix_workspace_visibility() {
+    Launch launch;launch.simulation=true;launch.page=ui::Page::matrix_setup;
+    NativeApp app(launch);Fl::check();
+    const auto refresh=[] {
+        const auto until=Clock::now()+std::chrono::milliseconds(130);
+        while(Clock::now()<until)Fl::wait(.005);
+    };
+    app.application.select_page(ui::Page::console);refresh();
+    auto* window=application_window();require(window,"Matrix workspace fixture has no native window");
+    auto* developer=dynamic_cast<NativeCheckbox*>(find_button(*window,"Developer mode"));
+    require(developer&&app.application.page()==ui::Page::console&&developer->visible_r()&&
+        !developer->value()&&!find_label(*window,"DSP workspace",true),
+        "Matrix Console did not initially hide the DSP workspace choice");
+
+    developer->value(1);developer->do_callback();refresh();
+    auto* workspace_label=find_label(*window,"DSP workspace",true);
+    NativeChoice* workspace=nullptr;
+    if(workspace_label)for(int i=0;i<workspace_label->parent()->children();++i)
+        if(auto* choice=dynamic_cast<NativeChoice*>(workspace_label->parent()->child(i)))workspace=choice;
+    require(workspace&&workspace->visible_r()&&workspace->active_r(),
+        "Enabling Developer mode did not reveal the Matrix DSP workspace choice");
+    const std::array<std::string_view,4> expected_options{
+        "Auto · 75% available","25% available","50% available","75% available"};
+    require(workspace->size()==static_cast<int>(expected_options.size()+1),
+        "Developer DSP workspace choice does not contain Auto, 25%, 50%, and 75%");
+    for(std::size_t i=0;i<expected_options.size();++i)
+        require(literal_menu_text(workspace->text(static_cast<int>(i)))==expected_options[i],
+            "Native DSP workspace menu diverges from its Auto/25/50/75 choices");
+
+    constexpr int half_available=2;
+    workspace->picked(workspace->menu()+half_available);refresh();
+    require(app.application.field(ui::Field::matrix_workspace).selected=="ram-50",
+        "The native DSP workspace menu did not apply the 50% selection");
+    developer->value(0);developer->do_callback();refresh();
+    require(!workspace->visible_r(),"Disabling Developer mode did not hide the DSP workspace choice");
+    developer->value(1);developer->do_callback();refresh();
+    require(workspace->visible_r()&&workspace->value()==half_available,
+        "Re-enabling Developer mode did not restore the retained DSP workspace selection");
+    app.application.close();while(!app.application.finished())Fl::wait(.005);
+}
 void tab_clicks() {
     Launch launch;launch.simulation=true;NativeApp app(launch);Fl::check();
     app.application.toggle(ui::Field::developer_mode,true);
@@ -3492,6 +3532,9 @@ int main(int argc,char** argv) {
         if(argc==2&&std::string_view(argv[1])=="--choice-presentation") {
             theme::apply_palette();menus();developer_mode_visibility();return 0;
         }
+        if(argc==2&&std::string_view(argv[1])=="--matrix-workspace-visibility") {
+            theme::apply_palette();matrix_workspace_visibility();return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--disabled-text") {
             theme::apply_palette();disabled_editor_presentation();return 0;
         }
@@ -3525,6 +3568,7 @@ int main(int argc,char** argv) {
             Probe{"clipboard_shortcuts",clipboard_shortcuts},Probe{"prompts",prompts},
             Probe{"fast_mode_visibility",fast_mode_visibility},Probe{"fast_receive_time_layout",fast_receive_time_layout},
             Probe{"developer_mode_visibility",developer_mode_visibility},
+            Probe{"matrix_workspace_visibility",matrix_workspace_visibility},
             Probe{"tab_clicks",tab_clicks},Probe{"repeatable_clicks",repeatable_clicks},
             Probe{"expanded_bitmap_clicks",expanded_bitmap_clicks},Probe{"expanded_bitmap_hover_repaint",expanded_bitmap_hover_repaint},
             Probe{"shared_overlay_controls",shared_overlay_controls},Probe{"extension_controls",extension_controls},

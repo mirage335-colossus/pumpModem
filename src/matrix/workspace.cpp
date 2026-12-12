@@ -1,0 +1,220 @@
+#include "datapump/matrix/workspace.hpp"
+
+#include "datapump/execution_resources.hpp"
+#include "datapump/matrix/session.hpp"
+#include "datapump/runtime.hpp"
+#include "datapump/types.hpp"
+
+#include "carrier_trajectory.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <limits>
+#include <string>
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten/heap.h>
+#include <malloc.h>
+#endif
+
+namespace datapump::matrix {
+namespace {
+
+constexpr std::uint64_t mib = 1024ull * 1024;
+constexpr std::uint64_t receiver_base_bytes = 96 * mib;
+constexpr std::uint64_t renderer_staging_bytes = 96 * mib;
+// Vulkan scoring and projection can use coherent host-resident mappings.
+// Include their 64 MiB and 16 MiB workspaces, plus the 16 MiB map shadow,
+// separately from any device-local capacity checks.
+constexpr std::uint64_t adapter_host_workspace_bytes = 96 * mib;
+
+std::uint64_t add(std::uint64_t a, std::uint64_t b) {
+    constexpr auto maximum = std::numeric_limits<std::uint64_t>::max();
+    return b > maximum - a ? maximum : a + b;
+}
+
+std::uint64_t multiply(std::uint64_t a, std::uint64_t b) {
+    constexpr auto maximum = std::numeric_limits<std::uint64_t>::max();
+    return a && b > maximum / a ? maximum : a * b;
+}
+
+std::uint64_t round_up_divide(std::uint64_t value, std::uint64_t divisor) {
+    if (!divisor) return std::numeric_limits<std::uint64_t>::max();
+    return value / divisor + (value % divisor != 0);
+}
+
+WorkspaceCarrier estimate_carrier(const Profile& profile, const Search& search) {
+    if (profile.wide_offset_pool() && search.long_carrier_wander_hz > 0) {
+        if (const auto geometry = detail::wide_offset_trajectory(profile, search)) {
+            const auto work = geometry->harmonic ?
+                detail::wide_offset_harmonic_work(profile, search, *geometry) :
+                detail::wide_offset_polynomial_work(profile, search, *geometry);
+            return {work.paths, work.centers, work.rows};
+        }
+    }
+
+    if (search.long_carrier_wander_hz <= 0) return {};
+    // The ordinary carrier bank is small and bounded by Search validation.
+    // Match Receiver's normalized frequency units before enumerating it.
+    auto motion = search;
+    const auto scale = double(profile.iq_rate()) / sample_rate;
+    motion.carrier_radius_hz /= scale;
+    motion.long_carrier_wander_hz /= scale;
+    motion.drift_trial_hz_per_second /= scale * scale;
+    if (motion.diffuse_covariance_hz) *motion.diffuse_covariance_hz /= scale;
+    motion.covariance_delay_ms *= scale;
+    const auto geometry = detail::carrier_trajectories(profile, motion);
+    WorkspaceCarrier result{.paths = geometry.paths.size(), .rows = geometry.rows()};
+    for (const auto& path : geometry.paths)
+        result.centers = add(result.centers, static_cast<std::uint64_t>(
+            path.last_shift - path.first_shift + 1));
+    return result;
+}
+
+std::size_t clamp_size(std::uint64_t value) {
+    return static_cast<std::size_t>(std::min<std::uint64_t>(value,
+        std::numeric_limits<std::size_t>::max()));
+}
+
+} // namespace
+
+std::uint64_t workspace_available_bytes() {
+#ifdef __EMSCRIPTEN__
+    // Emscripten reports module memory, not browser/device RAM. Combine free
+    // allocator blocks with room for linear-memory growth, then cap the
+    // unknown-host estimate so an unbounded WASM maximum is not treated as
+    // physically available RAM.
+    constexpr std::uint64_t maximum_module_headroom = 512 * mib;
+    const auto current = static_cast<std::uint64_t>(emscripten_get_heap_size());
+    const auto maximum = static_cast<std::uint64_t>(emscripten_get_heap_max());
+    const auto allocator_free = static_cast<std::uint64_t>(mallinfo().fordblks);
+    const auto growth = maximum > current ? maximum - current : 0;
+    return std::min(add(allocator_free, growth), maximum_module_headroom);
+#else
+    const auto host = execution::host_resources();
+    if (host.available_memory_bytes) return *host.available_memory_bytes;
+    // The older runtime probe is a fallback only when the native resource
+    // helper completed successfully but cannot report free memory.
+    return runtime::available_memory_bytes();
+#endif
+}
+
+std::size_t workspace_budget_bytes(unsigned percent) {
+    return clamp_size(workspace_fraction(workspace_available_bytes(), percent));
+}
+
+std::uint64_t estimate_workspace_bytes(const Profile& profile, const Search& search,
+                                      WorkspaceUse use, std::optional<WorkspaceCarrier> carrier) {
+    const auto tones = std::uint64_t{profile.tone_count()};
+    const auto samples = std::uint64_t{profile.block_samples()};
+    const auto bins = std::uint64_t{2 * cell_samples};
+    const auto rolling = profile.long_tone_energy();
+    const auto deepest = profile.long_checkpoint_factor() == max_long_checkpoint_factor;
+    const auto addresses = profile.utc_exact_calendar() ?
+        (deepest ? max_long_utc_candidates : max_utc_candidates) : max_utc_menu;
+    const auto tracked_starts = std::uint64_t{2} * search.tracking_radius_steps(profile) + 1;
+    const auto coarse_starts = 4 * std::clamp<std::uint64_t>(1024 / std::max<std::uint64_t>(1, tones), 1, 16);
+    const auto rows = multiply(tones, rolling ? tracked_starts : std::max(tracked_starts, coarse_starts));
+    const auto map_per_tone = sizeof(Tone) + (std::uint64_t{words} + 1) * sizeof(std::uint32_t);
+    const auto maps = multiply(multiply(addresses, tones), map_per_tone);
+    const auto tile_bytes_per_cell = rolling ? 2 * sizeof(float) : 6 * sizeof(float);
+    const auto tile = multiply(multiply(rows, bins), tile_bytes_per_cell);
+    const auto scoring_devices = std::min({use.workers, search.vulkan_adapter_limit, use.scoring_adapters});
+    auto bytes = add(receiver_base_bytes, add(maps, tile));
+    bytes = add(bytes, multiply(adapter_host_workspace_bytes, scoring_devices));
+
+    if (rolling) {
+        const auto step = profile.acquisition_step_samples();
+        constexpr auto receive_batch = std::uint64_t{16} * long_tone_checkpoint_cells * cell_samples;
+        const auto retained = add(add(samples, multiply(tracked_starts + 1, step)), receive_batch);
+        const auto columns = search.long_diffuse_translations ? 3 * grid_positions : bins;
+        const auto prefix_rows = add(round_up_divide(retained, step), 1);
+        bytes = add(bytes, multiply(multiply(prefix_rows, columns), sizeof(std::uint32_t)));
+        if (search.long_carrier_wander_hz > 0) {
+            const auto per_worker = multiply(multiply(2 * tones, bins), sizeof(float));
+            bytes = add(bytes, multiply(per_worker, use.workers));
+        }
+
+        const auto trajectory = carrier ? *carrier : estimate_carrier(profile, search);
+        const auto paths = std::uint64_t{trajectory.paths};
+        const auto centers = std::uint64_t{trajectory.centers};
+        const auto carrier_rows = std::uint64_t{trajectory.rows};
+        // Path records and section offsets coexist with the projected carrier
+        // plane. Adaptive section apertures add their own retained plane.
+        bytes = add(bytes, multiply(paths, add(128, multiply(carrier_rows, sizeof(int)))));
+        bytes = add(bytes, multiply(multiply(carrier_rows, bins), sizeof(float)));
+        bytes = add(bytes, multiply(multiply(search.wide_offset_section_bins.size(), bins), sizeof(float)));
+
+        if (scoring_devices && paths) {
+            constexpr auto peak_bytes = 4 * sizeof(std::uint32_t);
+            const auto apertures = search.spread ? 2u : 1u;
+            const auto scores_per_center = multiply(addresses, apertures);
+            if (profile.bounded_carrier_scoring()) {
+                constexpr std::uint64_t dense_paths_per_claim = 8, shared_paths_per_claim = 64;
+                constexpr std::uint64_t audit_paths = 8;
+                constexpr auto hypothesis_bytes = 5 * sizeof(std::uint32_t);
+                const bool shared_rows = carrier_rows == tones;
+                const auto claim_paths = shared_rows ? shared_paths_per_claim : dense_paths_per_claim;
+                const auto shift_limit = 1 + 2 * static_cast<std::uint64_t>(std::ceil(
+                    search.carrier_radius_hz / (profile.bin_spacing_hz() / 2.)));
+                const auto per_path = multiply(std::min(centers, shift_limit), scores_per_center);
+                const auto per_claim = multiply(std::min(paths, claim_paths), per_path);
+                bytes = add(bytes, add(multiply(paths, 128 + sizeof(std::size_t) +
+                                                4 * sizeof(std::uint32_t)), sizeof(std::size_t)));
+                bytes = add(bytes, multiply(multiply(2 * audit_paths, per_path), peak_bytes));
+                const auto per_device = add(multiply(per_claim, peak_bytes + hypothesis_bytes),
+                    multiply(multiply(dense_paths_per_claim * apertures * tones, bins), sizeof(float)));
+                bytes = add(bytes, multiply(scoring_devices, per_device));
+                if (shared_rows) {
+                    bytes = add(bytes, multiply(multiply(paths, tones), sizeof(std::uint32_t)));
+                    bytes = add(bytes, multiply(multiply(apertures * tones, bins), sizeof(float)));
+                }
+            } else {
+                bytes = add(bytes, multiply(multiply(centers, scores_per_center), peak_bytes));
+            }
+        }
+        const auto renderer_devices = std::min({use.workers, search.vulkan_adapter_limit,
+                                                use.renderer_adapters});
+        bytes = add(bytes, multiply(renderer_staging_bytes, renderer_devices));
+    } else {
+        // Source word, synthesized receive IQ, and conservative staging.
+        bytes = add(bytes, multiply(multiply(3, samples), sizeof(Sample)));
+    }
+
+    bytes = add(bytes, use.simulation_source_bytes);
+    bytes = add(bytes, multiply(use.worker_stack_bytes, use.workers));
+    return bytes;
+}
+
+void require_workspace_bytes(std::size_t budget, std::uint64_t required) {
+    if (required <= budget) return;
+    char message[192]{};
+    std::snprintf(message, sizeof(message),
+                  "Matrix DSP workspace needs %.1f MiB; configured budget is %.1f MiB",
+                  static_cast<double>(required) / mib, static_cast<double>(budget) / mib);
+    throw Error(message);
+}
+
+void check_operation_workspace(const Profile& profile, const Search& search,
+                              std::uint64_t simulation_source_bytes, bool can_render_on_device) {
+    if (!search.workspace_bytes) return;
+
+    const auto workers = search.workers ? search.workers :
+        2 * execution::host_resources(false).hardware_threads;
+    WorkspaceUse use;
+    use.workers = workers;
+    use.worker_stack_bytes = execution::worker_stack_bytes();
+    use.simulation_source_bytes = simulation_source_bytes;
+    if (search.compute != Compute::cpu) {
+        const auto adapters = simulation_adapters();
+        use.scoring_adapters = static_cast<unsigned>(adapters.size());
+        if (can_render_on_device)
+            use.renderer_adapters = static_cast<unsigned>(std::ranges::count_if(adapters,
+                [](const auto& adapter) { return adapter.renders; }));
+    }
+    const auto required = estimate_workspace_bytes(profile, search, use);
+    require_workspace_bytes(*search.workspace_bytes, required);
+}
+
+} // namespace datapump::matrix

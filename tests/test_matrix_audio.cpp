@@ -653,6 +653,16 @@ void require_wide_if_conversion() {
 
     const auto previous_capture_passband = capture_passband;
     const auto before = captures_started.load();
+    auto constrained = search;
+    constrained.workspace_bytes = 1;
+    bool workspace_refused = false;
+    try {
+        listen(profile, key, constrained, "fixture", {});
+    } catch (const std::exception& failure) {
+        workspace_refused = std::string_view(failure.what()).find("DSP workspace") != std::string_view::npos;
+    }
+    if (!workspace_refused || captures_started.load() != before)
+        throw std::runtime_error("Matrix live receive opened audio before workspace admission");
     bool rejected = false;
     bool ready = false;
     try {
