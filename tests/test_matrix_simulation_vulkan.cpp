@@ -1,6 +1,7 @@
 #include "channel_random_process.hpp"
 #include "matrix/scoring.hpp"
 #include "matrix/simulation_vulkan.hpp"
+#include "triad_vulkan_loader.hpp"
 
 #include <algorithm>
 #include <array>
@@ -17,6 +18,7 @@
 #include <vector>
 
 namespace {
+namespace loader = datapump::triad::v3::receiver_detail::vulkan::loader;
 using namespace datapump::matrix;
 using namespace datapump::matrix::detail;
 using datapump::channel_model::detail::FixedGaussianRay;
@@ -125,6 +127,10 @@ std::size_t compare_capture(const MatrixVulkanAdapter& adapter, const ToneFixtur
     auto device = make_simulation_vulkan_device(adapter, tones.source(), channel, error);
     if (!device || device->device_uuid() != adapter.uuid)
         throw std::runtime_error("Physical Vulkan simulation unavailable: " + error);
+    const auto placement = device->memory();
+    if (!placement.buffer_bytes || placement.device_local_bytes > placement.buffer_bytes ||
+        !placement.mapped_type_mask || !placement.mapped_heap_mask)
+        throw std::runtime_error("Vulkan renderer memory receipt omitted actual mappings");
     FixedGaussianRay direct(.5, 17), echo(.5, 44929);
     double worst_error = 0;
     const auto run = [&](std::uint64_t first_sample, std::size_t count, bool finished, bool integer_source = false) {
@@ -234,6 +240,125 @@ std::size_t compare_capture(const MatrixVulkanAdapter& adapter, const ToneFixtur
     return device->memory().buffer_bytes;
 }
 
+// Run before any concurrent fixtures. Override only the loader's local
+// function pointers in this test process, and only inject on the renderer's
+// entropy buffer. All other allocations and commands use the real driver.
+class EntropyMappingFailure {
+public:
+    EntropyMappingFailure(VkResult result, bool repeat)
+        : result_(result), repeat_(repeat), map_(loader::vkMapMemory), free_(loader::vkFreeMemory) {
+        active_ = this;
+        loader::vkMapMemory = map;
+        loader::vkFreeMemory = free;
+    }
+    ~EntropyMappingFailure() {
+        loader::vkMapMemory = map_;
+        loader::vkFreeMemory = free_;
+        active_ = nullptr;
+    }
+    unsigned rejected() const { return rejected_; }
+    unsigned attempts() const { return attempts_; }
+    bool released() const { return pending_ == VK_NULL_HANDLE && freed_ == rejected_; }
+
+private:
+    static VKAPI_ATTR VkResult VKAPI_CALL map(VkDevice device, VkDeviceMemory memory, VkDeviceSize offset,
+                                              VkDeviceSize size, VkMemoryMapFlags flags, void** data) {
+        auto& fault = *active_;
+        if (size == 16 * simulation_vulkan_maximum_samples) {
+            ++fault.attempts_;
+            if (fault.repeat_ || !fault.rejected_) {
+                ++fault.rejected_;
+                fault.pending_ = memory;
+                return fault.result_;
+            }
+        }
+        return fault.map_(device, memory, offset, size, flags, data);
+    }
+    static VKAPI_ATTR void VKAPI_CALL free(VkDevice device, VkDeviceMemory memory,
+                                          const VkAllocationCallbacks* callbacks) {
+        auto& fault = *active_;
+        if (fault.pending_ == memory) {
+            ++fault.freed_;
+            fault.pending_ = VK_NULL_HANDLE;
+        }
+        fault.free_(device, memory, callbacks);
+    }
+
+    static inline EntropyMappingFailure* active_ = nullptr;
+    VkResult result_;
+    bool repeat_;
+    PFN_vkMapMemory map_;
+    PFN_vkFreeMemory free_;
+    VkDeviceMemory pending_ = VK_NULL_HANDLE;
+    unsigned attempts_ = 0, rejected_ = 0, freed_ = 0;
+};
+
+void compare_mapping_recovery(MatrixVulkanAdapter adapter, const ToneFixture& tones) {
+    // Allow one renderer so a subsequent successful open also checks lease
+    // release after the deliberately failed constructions.
+    adapter.local_bytes = 8 * 48 * 1024 * 1024;
+    const SimulationVulkanChannel channel{.iq_rate = iq_rate, .support_end = double(tones.extent),
+        .noise_variance = 1., .phase_staging = false};
+    const EntropyFixture entropy(block);
+    const std::array<SimulationVulkanBlock, 1> blocks{};
+    const SimulationVulkanBatch batch{16, blocks, {}, {}, entropy.bytes};
+    std::string error;
+    const auto render = [&](SimulationVulkanDevice& device) {
+        std::vector<Sample> output(block);
+        if (!device.render(batch, output, {}, error))
+            throw std::runtime_error("Mapping fixture failed to render: " + error);
+        return output;
+    };
+    const auto open = [&](bool& busy) {
+        return make_simulation_vulkan_device(adapter, tones.source(), channel, error, &busy);
+    };
+    bool busy = false;
+    auto baseline = open(busy);
+    if (!baseline) throw std::runtime_error("Mapping fixture failed to initialize: " + error);
+    const auto expected = render(*baseline);
+    baseline.reset();
+
+    std::unique_ptr<SimulationVulkanDevice> fallback;
+    {
+        EntropyMappingFailure fault(VK_ERROR_MEMORY_MAP_FAILED, false);
+        fallback = open(busy);
+        if (fault.rejected() != 1 || !fault.released())
+            throw std::runtime_error("A failed Vulkan mapping did not release its candidate allocation");
+    }
+    if (fallback) {
+        const auto memory = fallback->memory();
+        if (busy || memory.mapping_retries != 1 ||
+            memory.mapping_rejected.result_mask != (std::uint32_t{1} << -VK_ERROR_MEMORY_MAP_FAILED) ||
+            !memory.mapping_rejected.type_mask || !memory.mapping_rejected.heap_mask ||
+            memory.device_local_fallback_buffers + memory.host_fallback_buffers != 1 ||
+            render(*fallback) != expected)
+            throw std::runtime_error("The alternate Vulkan mapping lost its placement receipt or changed rendered IQ");
+    } else if (!busy || error.find("memory mapping") == std::string::npos) {
+        // A device with a single compatible type cannot recover until its
+        // mapping pressure clears, and must report that as a deferral.
+        throw std::runtime_error("Vulkan mapping exhaustion was not classified as temporary: " + error);
+    }
+    const bool recovered = bool(fallback);
+    fallback.reset();
+
+    {
+        EntropyMappingFailure fault(VK_ERROR_MEMORY_MAP_FAILED, true);
+        if (open(busy) || !busy || !fault.rejected() || !fault.released() ||
+            error.find("memory mapping") == std::string::npos)
+            throw std::runtime_error("Exhausted Vulkan mapping candidates did not defer and release: " + error);
+    }
+    {
+        EntropyMappingFailure fault(VK_ERROR_DEVICE_LOST, true);
+        if (open(busy) || busy || fault.attempts() != 1 || !fault.released())
+            throw std::runtime_error("A terminal Vulkan mapping error was retried or leaked");
+    }
+    auto reopened = open(busy);
+    if (!reopened || busy || render(*reopened) != expected)
+        throw std::runtime_error("Vulkan mapping errors did not release the renderer lease: " + error);
+    std::cout << "Vulkan mapping recovery and cleanup passed; alternate resident route " <<
+        (recovered ? "exercised" : "unavailable") << '\n';
+}
+
 void compare_shared_renderers(MatrixVulkanAdapter adapter, const ToneFixture& tones) {
     // Lower the discovery quote to give this adapter exactly two renderer
     // leases. Allocations still use the real device and the production bounds.
@@ -312,6 +437,7 @@ int main(int argc, char** argv) {
             const ToneFixture long_tones(index_rollover + 3 * cell_samples, 3);
             compare_capture(*adapter, long_tones, 1.e4);
         }
+        compare_mapping_recovery(*adapter, tones);
         compare_shared_renderers(*adapter, tones);
         return 0;
     } catch (const std::exception& error) {

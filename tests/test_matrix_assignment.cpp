@@ -1,4 +1,5 @@
 #include "matrix/assignment.hpp"
+#include "matrix/carrier_trajectory.hpp"
 #include "matrix/coherent.hpp"
 #include "matrix/energy_search.hpp"
 #include "matrix/fractional.hpp"
@@ -15,6 +16,7 @@
 #include <cstring>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -33,6 +35,50 @@ void require(bool condition, std::string_view message) {
 template <class Value>
 bool same_bits(const Value& left, const Value& right) {
     return std::memcmp(&left, &right, sizeof(Value)) == 0;
+}
+
+void rolling_carrier_maxima_match_complete_position_scan() {
+    constexpr auto mask = projection_bins - 1;
+    constexpr std::array profiles{
+        Profile{},
+        Profile{.position_pool = PositionPool::hf_guarded_128},
+        Profile{.position_pool = PositionPool::hf_full_rolling, .waveform = Waveform::mid_15},
+        Profile{.position_pool = PositionPool::hf_full_rolling, .waveform = Waveform::mid_15_31},
+        Profile{.position_pool = PositionPool::hf_full_rolling, .waveform = Waveform::mid_15_62},
+        Profile{.position_pool = PositionPool::hf_full_rolling, .waveform = Waveform::wide_125},
+        Profile{.position_pool = PositionPool::hf_wide_offset, .waveform = Waveform::wide_125}
+    };
+    std::array<float, projection_bins> power, actual;
+    std::mt19937 random(91372);
+    for (auto& value : power) value = float(int(random() % 16385) - 8192) / 4096.f;
+    power[0] = -0.f;
+    power.back() = 8.f;
+    for (const auto& profile : profiles) {
+        for (const int shift : {-511, -1, 0, 1, 511}) {
+            const auto first = unsigned(2 * (first_bin + int(profile.position_begin())) + shift) & mask;
+            for (const unsigned width : {1u, 17u, 65u, 129u, 512u, projection_bins}) {
+                const auto maxima = std::span(actual).first(width);
+                require(rolling_carrier_pool_maxima(power, profile, first, maxima),
+                        "Matrix rejected finite rolling carrier powers");
+                for (unsigned j = 0; j < width; ++j) {
+                    float reference = 0.f;
+                    for (std::size_t position = 0; position < profile.position_count(); ++position)
+                        reference = std::max(reference,
+                            power[(first + j + position * 2 * profile.position_stride()) & mask]);
+                    require(same_bits(reference, maxima[j]), "Matrix changed a rolling carrier upper bound");
+                }
+            }
+        }
+    }
+    for (const auto bad : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+        power.back() = bad;
+        require(!rolling_carrier_pool_maxima(power, profiles.back(), 2, std::span(actual).first(1)),
+                "Matrix accepted nonfinite powers outside the requested carrier range");
+    }
+    power.fill(-0.f);
+    require(rolling_carrier_pool_maxima(power, profiles.front(), mask, actual) &&
+            std::ranges::all_of(actual, [](float value) { return same_bits(value, 0.f); }),
+            "Matrix changed the positive-zero floor of the rolling carrier bound");
 }
 
 void rolling_power_checkpoints_match_across_batches() {
@@ -2354,6 +2400,7 @@ int main() {
         shared_rolling_band_matches_shifted_rows();
         coherent_shift_runs_match_host_scores();
         clock_aperture_matches_scalar_interpolation();
+        rolling_carrier_maxima_match_complete_position_scan();
         rolling_power_checkpoints_match_across_batches();
         gpu_rolling_projection_assembles_fragmented_checkpoints();
         std::cout << "Matrix assignment tests passed\n";

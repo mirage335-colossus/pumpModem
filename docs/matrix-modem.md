@@ -2113,6 +2113,231 @@ amplitude. The transmitter checks the requested waveform and the adjusted drive
 against the calibrated PEP limit before playback. Physical filters, emission
 masks and radio gain require separate measurements.
 
+### Review of the 1,273.7-second HF suite
+
+The supplied run passed all 52 cases at nominal signal level. Across the
+52 rows, the GPUs rendered **70.99% of 634.86 billion IQ samples** and
+handled **79.67% of render batches**, **1.68% of receive assignments**,
+**2.69% of explicit energy evaluations**, and **1.65% of rolling cells**.
+The quantities have different units and batch sizes. CPU proofs can
+eliminate carrier candidates before a GPU scorer receives work. The
+crystal rows report 2.46 billion admission proofs and 55.35 million
+explicit evaluations. The 97.8% ratio describes those two counters.
+Other support bounds, row building and projections also consume receiver
+time. Each case measures its competing routes by completed work and wall
+time. Concurrent renderers and receivers can compete for the same GPU.
+The summed render/setup and receive intervals, 65.54% and 33.89% of
+summed case wall, overlap across cases. Phase preparation within the
+render interval accounts for 28.77% of that interval.
+[Suite accounting](../src/gui/matrix/test_suite_batch.hpp) ·
+[CPU proofs and device scoring](../src/matrix/receiver.cpp) ·
+[Render routing](../src/matrix/simulation.cpp)
+
+The wide carrier bound now reuses circular range maxima across shifts
+over the same legal tone pool. It keeps the direct sweep for small work,
+the non-finite row guard and ascending FP32 tone additions. On a four-core
+CPU replay of Crystal HF Typical at 166 dB, four matched warmed 8.192 s
+quiet windows moved from a median 94.5 ms to 52.5 ms. Each version
+advanced 65,536 scored samples per window, certified 5,728,212 hypotheses
+and explicitly scored 21,588, with zero DATA, gaps or exhaustion.
+Those timings cover warmed receiver work for that aperture. In a separate
+full-reserve pair at the same quote, both receivers recovered word 683 at
+the expected UTC address and scored one physical completion after
+76,190,224 IQ samples. This pair used a +5.75 s receiver clock offset
+and independent fresh background noise.
+[Range maxima](../src/matrix/carrier_trajectory.hpp)
+
+The Crystal EME Focused row took 309.01 s against a 1,244.73 s median
+for its group, with 13.429 billion IQ samples and 26.229 million rolling
+cells. It rendered 99.18% of the samples on the CPU and completed GPU
+assignments as well. The batch scheduler grants the final queued case all
+available worker lanes. With 52 cases admitted and a 184-lane budget, the
+other 51 cases can each receive three and leave 31 for this last row.
+The same arithmetic on a 162-lane budget leaves nine. The supplied log
+lacks the per-case lease and launch time needed to attribute the full
+timing difference. EME and the preceding 1,249.23 s Crystal Aurora Best
+row share the same DATA address on the 2.048 s opening grid. The suite
+now records the lease, launch offset and exact DATA opening. Its renderer
+timings distinguish submit/fence time from device command time and label
+sums that can overlap across devices.
+
+Three fresh isolated replays used the supplied EME DATA address,
+propagation seed, word and 175.3 dB crystal link. The host had an EPYC
+7V13, 256 logical CPUs in the affinity set, an 81.6-core quota and three
+full RTX 5090 GPUs. The native GCC 13.3.0 Vulkan binary had SHA-256
+`3e8454c48d4a0b49e348b5ed0ba1c20db94b29deb6d133259687fa860268a3e7`.
+The replays drew fresh background noise and each recovered word 341 at
+address 877480163, completed at the expected scored quiet address
+877889763, and processed 13,429,243,180 IQ samples and 26,228,976 rolling
+cells with zero gaps.
+
+| Compute | Workers | Wall time | Receive | Render/setup | GPU IQ | GPU rolling |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Automatic | 3 | 351.6 s | 140.7 s | 160.0 s | 99.93% | 75.15% |
+| Automatic | 31 | 281.6 s | 66.1 s | 152.7 s | 49.57% | 2.97% |
+| CPU only | 31 | 278.9 s | 51.8 s | 135.1 s | 0% | 0% |
+
+More workers reduced Automatic wall time by 19.9%. Its CPU-only match
+finished within 1% on this geometry and host, using about 4,091 sampled
+process CPU seconds versus 1,685 in Automatic. The two captures had the
+same IQ and rolling coverage. Fresh noise and placement can change the
+number of explicit scores and admission proofs. Render routing reduced
+exclusive phase preparation in Automatic, while CPU-only rendering and
+receive intervals were shorter. Periodic device busy samples averaged
+2.9–6.7% per adapter for Automatic at 31 workers and 3.9–6.2% at three.
+The executed rolling GPU backend was Vulkan. Neither arm records Tensor
+Core projection work. GPU assignment shares measure work volume.
+The worker comparison accounts for part of the 4.03× cross-case EME
+outlier. The supplied suite ran its cases concurrently and omitted the
+worker lease, so the original assignment timing remains unresolved.
+A fourth Automatic episode with 31 workers, word 0 and propagation
+seed 13750026885568123279 recovered correct DATA and physical quiet at
+the full 3 dB reserve (−4.3 dB-Hz). It processed 13.429 billion IQ samples
+with zero gaps in 262.4 s. Its different input draw excludes it from
+the timing comparison above.
+[Case scheduling](../src/gui/matrix/test_suite_batch.hpp)
+
+Thirty-four rows report no device-local mapped render bytes and 46
+report successful allocation retries. Thirty-two report exactly 15.
+A phase-enabled diffuse renderer has five write-side buffers and a
+separate readback buffer. Five first-choice failures per card on three
+cards explain that count if all five fall back once. The allocator tries
+only memory types compatible with each buffer. The reported bytes describe
+mapped buffers on used cards. A device can still render from coherent
+host memory when the mapped device-local type is exhausted. The supplied
+log does not identify the refused heap or establish total VRAM pressure.
+On a fresh three-RTX-5090 RunPod allocation, NVIDIA driver 595.112.13
+exposed the host-visible coherent device-local type on the same
+32,607 MiB Vulkan heap as the GPU-only type. Before the trial, the
+reported heap budget was 32,094–32,110 MiB. Both isolated EME Automatic
+replays used all three adapters without allocation or map retries. On
+the 31-worker run, each adapter held 42,736,976 mapped bytes, of which
+34,348,352 were device-local. The supplied run lacks a co-timed heap
+receipt.
+New native diagnostics identify allocations and mappings that took
+alternate types, including the chosen and refused types and heaps per
+adapter. A failed mapping on the renderer's recoverable path can also
+select another compatible type while holding one workspace charge.
+On two physical RTX 5090 adapters, the native fault-injection fixture
+exercised alternate mapped types and exhausted recovery, distinguished a
+fatal driver result, and verified cleanup and reuse with two live renderer
+owners. Ordinary, diffuse and wide-coordinate CPU/GPU IQ comparisons
+also passed.
+[Vulkan memory](https://docs.vulkan.org/spec/latest/chapters/memory.html) ·
+[Memory budget reporting](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceMemoryBudgetPropertiesEXT.html)
+
+**Planned loss and physical limits.** The old GPSDO None and Aurora Worst
+quotes are 193.9 and 178.9 dB. Both use 409,600 logical cells, but the change
+from 3.2 to 8 kHz shortens DATA airtime by 2.5× and costs 3.98 dB of
+available block energy. The required block E/N₀ rises from 40.17 to
+51.27 dB in the model, combining spread, projection and search costs.
+The 15 dB quoted difference therefore includes 11.11 dB of modeled
+threshold change across different geometries. At fixed low-SNR diffuse
+geometry, the reduction from 409,600 total cells to 262,144 accounts for
+about 0.97 dB of integration gain. The 409,600-cell rolling catalogue is
+constrained by the 256 MiB prefix bound and the Q12 accumulation
+geometry. The eight favorable CB SSB and crystal rows all choose this
+length at 8 kHz with 32 positions and 15.625 Hz spacing. Across these
+rows, the modeled required E/N₀ changes by at most 0.0051 dB for CB SSB
+and 0.0076 dB for crystal, within the suite's 0.1 dB loss increments.
+The 64 ms power look and absolute carrier search dominate the variation
+from 0–1 Hz spread. The two carrier banks span about ±1,200 and ±3,001 Hz
+and approach their respective planner work allowances of 20 and 280.
+These dimensionless work estimates express geometric cost. Measured
+receiver throughput and workspace headroom use separate evidence.
+
+The 131,072-cell Aurora option uses two visits and a smaller
+prefix. Extending it requires checking the trajectory lattice, timing
+coverage, Q12 differences, service capacity and qualification of the
+declared daily motion. A scratch native quote with 204,800 cells per
+visit and the same carrier family took about 56% more airtime for
+0.3 dB higher planned crystal Aurora Worst loss. The CB SSB
+quote stayed at 172.5 dB. This length remains outside the production
+catalogue. A separate CB SSB quote at 173.0 dB moved the explicit
+nominal audio shift from 300 to 390 Hz with the existing two-visit
+geometry and standard SSB passband. Its modeled margin rose from 2.59
+to 3.41 dB at essentially the same estimated work. After allowing for the
+nominal shift change, the guarded receive range expands by about 31.3 Hz
+on each side while staying inside the 250–3,500 Hz passband. Audio tuning
+affects both endpoints. Both the 300 Hz and 390 Hz routes recovered word
+682 at address 877480162 and scored physical quiet at address 877742306
+at −2 dB-Hz, the full-reserve level for 173.0 dB. These blind replays
+used −5.75 s UTC mismatch, propagation seed 13360229794855554856, fresh
+independent background noise, and the declared 55 Hz / 11 ms scatter.
+Each consumed 8,595,262,808 IQ samples with zero gaps and modeled RF error
+from −1,086.11 to +953.89 Hz. The 300 Hz route completed in 311.7 s and the
+390 Hz route in 331.6 s. This draw establishes that both tunings can
+deliver at the tested level. Automatic retains its established tuning
+pending a repeatable receive advantage. The 210 dB suite search horizon
+did not bind this run. Under the ideal stationary 55 Hz Gaussian diffuse
+converse, with known timing and channel statistics, 90% delivery, false
+admission at most 10⁻⁴, and the suite’s 3 dB reserve, 9.71 days permits
+at most about 183.4 dB at the stated power and noise. Reaching 190 dB under those
+assumptions requires at least about 200 days. Field variability places
+separate limits on extending stationary-model results to long real links.
+[Rolling workspace](../src/matrix/long_power.hpp) ·
+[Diffuse bound](../_ref/algorithms-matrixModem/fsk-long-duration.md#diffuse-bounds-across-spread-declarations) ·
+[Low-SNR fading](https://arxiv.org/abs/0712.2872) ·
+[Measured HF Doppler variation](https://www.frontiersin.org/journals/astronomy-and-space-sciences/articles/10.3389/fspas.2026.1713968/full)
+
+The planner previously considered its supported interleaved holds only
+after a single visit met reserve. It now checks those alternatives on
+the rejection path within the same work bound. At the 0.1 dB suite grid,
+GPSDO None, Sub9 Best and Sub9 Moderate rise from 193.9 to **194.0 dB**,
+and HF Best rises from 193.7 to **193.8 dB**. All 52 selected quotes accept
+and reject the immediate 0.1 dB harder neighbor. These are planning
+results for the same public DATA and quiet rules.
+[Planner](../src/matrix/link_plan.cpp)
+
+**Testing around a quote.** Freeze the planning inputs and vary injected
+`--cn0`. Moving `--path-loss-db` can enable another aperture family
+without visibly changing the displayed hold or spacing. A suite row's
+`DATA opening Unix ns` can be passed as `--data-utc-ns` to replay its
+physical opening. `--data-address` is available for older row logs when
+the address maps to one legal opening. Both preserve the keyed schedule
+when paired with the quoted link and payload. Each capture draws fresh
+cryptographic noise. At 165 dB,
+GPSDO Aurora Worst uses 800 cells per tone, 125 Hz spacing and 1,638.4 s
+of DATA. Two seed/payload pairs, 261407/85 and 261433/777, each recovered
+DATA and scored quiet at nominal +9 and full-reserve +6 dB-Hz. Neither
+admitted at +3 dB-Hz. A distinct quiet capture scored two additional
+windows with zero gaps or admissions. A +15 dB-Hz active wrong-key
+capture also admitted nothing. These are bounded screens at this shorter
+geometry.
+
+Use coarse level pairs to select a fixed boundary and keep independent
+episodes for confirmation. Vary the propagation seed and logical payload
+between pairs and retain fresh background noise. Require one correct
+addressed DATA word, expected physical quiet and zero input gaps. Keep
+quiet-only, active wrong-key, neighboring-window or interfering inputs in
+separate strata and check that each null capture actually scored. Count
+whole independent episodes. Correlated UTC hypotheses, carrier paths and
+adjacent quiet slots belong to the same episode. At one fixed geometry,
+29/29, 59/59 and 299/299 give one-sided exact 95% lower bounds of at
+least 90%, 95% and 99%. Zero false admissions in 29,956 independent null
+episodes give a 95% upper bound of 10⁻⁴ per episode. Treat the score/cutoff
+as a detector statistic and keep propagation strata separate.
+[NIST binomial bounds](https://nvlpubs.nist.gov/nistpubs/TechnicalNotes/NIST.TN.2119.pdf)
+
+For further throughput comparisons, hold the geometry, carrier model,
+opening, word and worker budget fixed. Compare using completed IQ, rolling
+cells, carrier coverage and delivery, including unsuccessful acquisitions.
+The three-lane result and the 31-lane parity motivate comparing competing
+GPU render and receive queues under concurrent suite load before changing
+their admission. The renderer calibrates CPU, individual GPU and wider
+GPU routes separately for DATA and quiet, with 16 input blocks per GPU
+in automatic mode. Phase preparation already overlaps one render slab.
+Measure exclusive phase time and wait time before replacing its recurrence
+or removing full-rate IQ materialization. Any fused path needs blind
+decision parity under the same diffuse scatter, sample-clock, oscillator,
+delay and fresh-noise model.
+Compare mapped and staged input on matched batches only after recording
+type flags, per-heap budget and usage where the driver reports them,
+actual allocation or map status, and end-to-end service under contention.
+Use frozen geometry and known-channel projection references before
+qualifying longer holds or altered phase arithmetic.
+[Render batching and phase overlap](../src/matrix/simulation.cpp)
+
 ## Experimental address and receiver
 
 Keys use the existing independent AES and Serpent roots. The 6.25 Hz UTC

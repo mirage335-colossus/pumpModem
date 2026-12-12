@@ -263,7 +263,14 @@ struct SimulationAdapterWork {
     Work render;
     struct Memory {
         std::size_t buffer_bytes = 0, device_local_bytes = 0;
-        unsigned allocation_retries = 0;
+        unsigned allocation_retries = 0, mapping_retries = 0;
+        unsigned device_local_fallback_buffers = 0, host_fallback_buffers = 0;
+        // Memory type and heap indices are local to the physical adapter.
+        std::uint32_t mapped_type_mask = 0, mapped_heap_mask = 0;
+        struct Rejected {
+            std::uint32_t type_mask = 0, heap_mask = 0, device_local_type_mask = 0;
+            std::uint32_t result_mask = 0; // bit -VkResult (host OOM 1, device OOM 2, mapping failed 5).
+        } allocation_rejected, mapping_rejected;
     } memory;
 };
 

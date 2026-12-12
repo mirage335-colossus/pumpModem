@@ -324,31 +324,15 @@ float wander_energy_support(float power, unsigned tones, float scale, float gain
 void wander_support_upper(std::span<const float> values, const Profile& profile, int first_shift,
                           float scale, float gain, std::span<float> upper) {
     const auto tones = unsigned(profile.tone_count());
-    const auto positions = profile.position_count();
-    const auto stride = unsigned(2 * profile.position_stride());
     const auto first = fft_bin(profile.position_begin(), first_shift);
     std::array<float, projection_bins> row_maxima;
     const auto maxima = std::span(row_maxima).first(upper.size());
     std::ranges::fill(upper, 0.f);
     for (unsigned tone = 0; tone < tones; ++tone) {
-        const auto power = values.subspan(tone * projection_bins, projection_bins);
-        if (std::ranges::any_of(power, [](float value) { return !std::isfinite(value); })) {
+        const auto power = values.subspan(tone * projection_bins).first<projection_bins>();
+        if (!detail::rolling_carrier_pool_maxima(power, profile, first, maxima)) {
             std::ranges::fill(upper, std::numeric_limits<float>::infinity());
             return;
-        }
-
-        // Every keyed map uses positions from this common pool. Take a
-        // maximum over the pool independently for each tone and shift.
-        // Sweep contiguous shifts within a position to share the loads.
-        std::ranges::fill(maxima, 0.f);
-        auto bin = first;
-        const auto keep_max = [](float a, float b) { return std::max(a, b); };
-        for (std::size_t position = 0; position < positions; ++position) {
-            const auto head = std::min(maxima.size(), std::size_t(projection_bins - bin));
-            std::ranges::transform(maxima.first(head), power.subspan(bin, head), maxima.begin(), keep_max);
-            std::ranges::transform(maxima.subspan(head), power.first(maxima.size() - head),
-                                   maxima.begin() + head, keep_max);
-            bin = (bin + stride) & (projection_bins - 1);
         }
         // Match the exact scorer's ascending FP32 tone additions. Each
         // add is monotone, so rounding preserves the upper bound.

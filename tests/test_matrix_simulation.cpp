@@ -2269,6 +2269,43 @@ void gpsdo_diffuse_link_plan() {
         "Matrix GPSDO search escaped the declared shift oscillator's carrier envelope");
 }
 
+void interleaved_weak_link_boundary() {
+    using namespace datapump::matrix;
+    const Profile visits{.copies = 4, .cells_per_tone = 102400, .address_mode = AddressMode::utc};
+    if (!visits.long_waveform_samples_fit()) return;
+
+    LinkInputs link{.path_loss_db = 193.9, .shift_hz = 30.e6,
+        .baseband_oscillator = "gpsdo-xo", .shift_oscillator = "baseband-clock", .spread = "none"};
+    const auto established = plan_link(link, {.address_mode = AddressMode::utc});
+    link.path_loss_db = 194.;
+    const auto boundary = plan_link(link, {.address_mode = AddressMode::utc});
+    require(established.fits && boundary.fits && boundary.profile.copies == visits.copies &&
+            boundary.profile.cells_per_tone == visits.cells_per_tone &&
+            boundary.profile.block_samples() == established.profile.block_samples() &&
+            boundary.profile.utc_opening_period() == established.profile.utc_opening_period() &&
+            boundary.search.long_diffuse_projection && !boundary.search.long_diffuse_translations &&
+            boundary.search.carrier_radius_hz == established.search.carrier_radius_hz &&
+            boundary.estimated_receiver_work == established.estimated_receiver_work &&
+            std::abs(boundary.margin_db - (established.margin_db - .1)) < 1.e-9,
+        "Matrix discarded an eligible interleaving at its planned loss boundary");
+
+    link.path_loss_db = 194.1;
+    const auto rejected = plan_link(link, {.address_mode = AddressMode::utc});
+    require(!rejected.fits && rejected.profile.copies == visits.copies &&
+            rejected.profile.cells_per_tone == visits.cells_per_tone &&
+            std::abs(rejected.margin_shortfall_db - (.1 + link.reserve_db - boundary.margin_db)) < 1.e-9,
+        "Matrix omitted the interleaved profile when quoting the remaining shortfall");
+
+    const auto schedule = make_utc_opening_schedule(boundary.profile, datapump::Crypto::amateur(), 877480160);
+    require(schedule.tones.size() == visits.tone_count() &&
+            std::ranges::all_of(schedule.tones, [&](const Tone& tone) {
+                return std::ranges::all_of(tone.position, [&](auto position) {
+                    return boundary.profile.contains_position(position);
+                });
+            }),
+        "Matrix changed keyed tone coverage for a boundary interleaving");
+}
+
 void diffuse_rolling_checkpoint() {
     using namespace datapump::matrix;
     using namespace datapump::matrix::detail;
@@ -3587,6 +3624,7 @@ int main() {
         diffuse_channel_realization();
         deep_utc_acquisition();
         gpsdo_diffuse_link_plan();
+        interleaved_weak_link_boundary();
         diffuse_rolling_checkpoint();
         declared_spread_weak_link_planning();
         compact_rolling_link_for_ic7100();

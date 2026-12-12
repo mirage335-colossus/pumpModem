@@ -26,18 +26,34 @@ struct SuiteStageTimes {
     std::size_t peak_host_render_buffers = 0;
 };
 
+struct SuiteVulkanTiming {
+    std::uint64_t submissions = 0, timed_submissions = 0;
+    double submit_fence_seconds = 0, device_command_seconds = 0;
+};
+
+struct SuiteVulkanMemory {
+    std::size_t adapters_opened = 0, adapters_used = 0;
+    std::size_t used_buffer_bytes = 0, used_device_local_bytes = 0;
+    unsigned allocation_retries = 0, mapping_retries = 0;
+    unsigned device_local_fallback_buffers = 0, host_fallback_buffers = 0;
+};
+
 struct SuiteRow {
     SuitePhase phase = SuitePhase::queued;
     unsigned percent = 0;
+    unsigned worker_lanes = 0;
+    double launch_offset_seconds = 0;
     std::array<std::uint64_t, 2> receive_assignments{}, render_assignments{};
     std::array<std::uint64_t, 2> energy_hypotheses{}, rolling_cells{}, rendered_samples{};
     std::uint64_t admission_certificates = 0;
-    matrix::SimulationAdapterWork::Memory mapped_render_buffers;
+    SuiteVulkanMemory vulkan_memory;
     unsigned render_workspace_deferrals = 0, render_workspace_recoveries = 0;
     std::string projection_route, projection_status, render_status;
     std::optional<SuiteStageTimes> stages;
+    SuiteVulkanTiming vulkan_timing;
     std::optional<double> wall_seconds;
     std::optional<SuiteDataEvidence> data;
+    std::optional<matrix::UtcTime> scheduled_data_utc;
     std::string detail;
 };
 
@@ -58,6 +74,7 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                            std::stop_token stop) {
     using namespace std::chrono_literals;
     using Clock = execution::Clock;
+    const auto batch_started = Clock::now();
     std::vector<SuiteRow> rows(cases.size());
     for (std::size_t i = 0; i < cases.size(); ++i) {
         if (cases[i].plan.fits) continue;
@@ -220,6 +237,7 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                 --waiting;
                 const auto seed = seeds();
                 const auto date = std::chrono::time_point_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now());
+                const auto launch = Clock::now();
                 try {
                     execution::Task worker([&, i, lanes, seed, date](std::stop_token child_stop) {
                         std::stop_source cancellation;
@@ -246,12 +264,20 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                                         current.stages = SuiteStageTimes{render->phase_seconds, render->render_seconds,
                                             render->receiver_seconds, render->observer_seconds, render->phase_overlap_seconds,
                                             render->vulkan_setup_seconds, render->peak_buffer_bytes};
-                                        current.mapped_render_buffers = {};
+                                        const auto& timing = render->render_vulkan_stages;
+                                        current.vulkan_timing = {timing.submissions, timing.timed_submissions,
+                                            timing.submit_fence_seconds, timing.device_command_seconds};
+                                        auto& memory = current.vulkan_memory;
+                                        memory = {.adapters_opened = render->render_adapters.size()};
                                         for (const auto& adapter : render->render_adapters) {
+                                            memory.allocation_retries += adapter.memory.allocation_retries;
+                                            memory.mapping_retries += adapter.memory.mapping_retries;
+                                            memory.device_local_fallback_buffers += adapter.memory.device_local_fallback_buffers;
+                                            memory.host_fallback_buffers += adapter.memory.host_fallback_buffers;
                                             if (!adapter.render.assignments) continue;
-                                            current.mapped_render_buffers.buffer_bytes += adapter.memory.buffer_bytes;
-                                            current.mapped_render_buffers.device_local_bytes += adapter.memory.device_local_bytes;
-                                            current.mapped_render_buffers.allocation_retries += adapter.memory.allocation_retries;
+                                            ++memory.adapters_used;
+                                            memory.used_buffer_bytes += adapter.memory.buffer_bytes;
+                                            memory.used_device_local_bytes += adapter.memory.device_local_bytes;
                                         }
                                         current.render_workspace_deferrals = render->render_workspace_deferrals;
                                         current.render_workspace_recoveries = render->render_workspace_recoveries;
@@ -269,6 +295,7 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                             ? SuitePhase::cancelled : SuitePhase::failed;
                         current.wall_seconds = std::chrono::duration<double>(Clock::now() - started).count();
                         current.data = result.data;
+                        current.scheduled_data_utc = result.scheduled_data_utc;
                         current.detail = current.phase == SuitePhase::cancelled ? "Cancelled" : std::move(result.detail);
                         current.detail += " · propagation seed " + std::to_string(seed);
                         ++revision;
@@ -278,6 +305,8 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                     reserved += memory;
                     if (headroom.vram_available) vram_leased_since_sample += suite_gpu_case_memory;
                     active.push_back({i, lanes, memory, std::move(worker)});
+                    row.worker_lanes = lanes;
+                    row.launch_offset_seconds = std::chrono::duration<double>(launch - batch_started).count();
                 } catch (const std::exception& error) {
                     row.phase = SuitePhase::failed;
                     row.detail = std::string("Failed to start case · ") + error.what();

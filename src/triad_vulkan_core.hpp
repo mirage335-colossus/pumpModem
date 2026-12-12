@@ -597,12 +597,16 @@ inline StagePolicy stage_policy_input(const Shared& shared, StageFamily family, 
 }
 
 struct Context;
-// A driver allocation refused otherwise admissible memory. Geometry and
+// A driver allocation or mapping refused otherwise admissible memory. Geometry and
 // explicit workspace errors remain permanent for the requesting shape.
 struct MappedMemoryPressure : ReceiverWorkspaceError {
     using ReceiverWorkspaceError::ReceiverWorkspaceError;
 };
 enum class MappedAllocation { preferred_only, retry_compatible };
+struct MappedMemoryRejections {
+    unsigned count = 0;
+    std::uint32_t type_mask = 0, heap_mask = 0, device_local_type_mask = 0, result_mask = 0;
+};
 struct Buffer {
     Context* owner = nullptr;
     VkBuffer handle = VK_NULL_HANDLE;
@@ -612,7 +616,7 @@ struct Buffer {
     std::size_t bytes = 0, charged = 0;
     std::uint32_t memory_type_index = 0, memory_heap_index = 0;
     VkMemoryPropertyFlags memory_type_flags = 0;
-    unsigned allocation_retries = 0;
+    MappedMemoryRejections allocation_rejected, mapping_rejected;
     Buffer(Context&, std::size_t, bool host_reads = false,
            MappedAllocation = MappedAllocation::preferred_only);
     ~Buffer();

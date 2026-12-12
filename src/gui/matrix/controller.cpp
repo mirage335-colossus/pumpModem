@@ -1210,9 +1210,11 @@ struct Controller::Impl {
             else {
                 const auto elapsed=std::chrono::duration<double>(ReplayClock::now()-suite_started).count();
                 out<<" · "<<std::fixed<<std::setprecision(1)<<elapsed<<" s suite wall";
+                if(batch.worker_budget)out<<" · "<<batch.worker_budget<<" worker lane budget";
             }
             out<<"\nHighest planned loss on a 0.1 dB grid up to "<<launch_command::format_number(hf_suite_loss_ceiling_db)
-                <<" dB · assignment counts describe batches · case wall times can overlap\n";
+                <<" dB · assignment counts describe batches · case wall times can overlap"
+                <<" · launch offsets from start of simulation batch\n";
             ActivityWindow::Counts assignments{};
             for(std::size_t i=0;i<cases.size();++i) {
                 const auto& test=cases[i];
@@ -1234,6 +1236,10 @@ struct Controller::Impl {
                 else if(row.phase==SuitePhase::queued)out<<"Queued";
                 else out<<row.detail;
                 if(row.wall_seconds)out<<" · "<<std::fixed<<std::setprecision(2)<<*row.wall_seconds<<" s case wall";
+                if(row.worker_lanes)out<<" · "<<row.worker_lanes<<" worker lanes · launch +"
+                    <<std::fixed<<std::setprecision(2)<<row.launch_offset_seconds<<" s";
+                if(row.scheduled_data_utc)
+                    out<<" · DATA opening Unix ns "<<row.scheduled_data_utc->time_since_epoch().count();
                 if(row.data)out<<" · DATA UTC address "<<row.data->address<<" · score "<<std::setprecision(3)
                     <<row.data->score<<" / cutoff "<<row.data->cutoff;
                 if(row.receive_assignments[0]||row.receive_assignments[1]||!row.projection_route.empty()) {
@@ -1243,7 +1249,7 @@ struct Controller::Impl {
                     if(row.rolling_cells[0]||row.rolling_cells[1])
                         out<<" · rolling cells CPU "<<row.rolling_cells[0]<<" / GPU "<<row.rolling_cells[1];
                     if(row.admission_certificates)out<<" · "<<row.admission_certificates<<" ruled out by bound";
-                    if(!row.projection_route.empty())out<<" · projection "<<row.projection_route;
+                    if(!row.projection_route.empty())out<<" · recent projection "<<row.projection_route;
                     if(!row.projection_status.empty())out<<" · "<<row.projection_status;
                 }
                 if(row.rendered_samples[0]||row.rendered_samples[1]) {
@@ -1261,17 +1267,30 @@ struct Controller::Impl {
                     if(time.vulkan_setup>0)out<<" · Vulkan setup within render "<<time.vulkan_setup;
                     out<<" · "<<time.peak_host_render_buffers/mib<<" MiB peak host render buffers";
                 }
-                const auto& mapped=row.mapped_render_buffers;
-                if(mapped.buffer_bytes||row.render_workspace_deferrals||row.render_workspace_recoveries) {
+                const auto& mapped=row.vulkan_memory;
+                if(mapped.adapters_opened||row.render_workspace_deferrals||row.render_workspace_recoveries) {
                     out<<"\n  Vulkan render workspace";
-                    if(mapped.buffer_bytes) {
-                        out<<" · "<<std::fixed<<std::setprecision(2)<<mapped.buffer_bytes/mib
-                            <<" MiB mapped buffers on used adapters ("<<mapped.device_local_bytes/mib<<" MiB device-local)";
-                        if(mapped.allocation_retries)out<<" · "<<mapped.allocation_retries<<" coherent allocation retries";
+                    if(mapped.adapters_opened)
+                        out<<" · "<<mapped.adapters_used<<'/'<<mapped.adapters_opened<<" adapters used/opened";
+                    if(mapped.used_buffer_bytes) {
+                        out<<" · "<<std::fixed<<std::setprecision(2)<<mapped.used_buffer_bytes/mib
+                            <<" MiB mapped buffers on used adapters ("<<mapped.used_device_local_bytes/mib<<" MiB device-local)";
                     }
+                    if(mapped.allocation_retries||mapped.mapping_retries)
+                        out<<" · opened-adapter retries "<<mapped.allocation_retries<<" allocation / "
+                            <<mapped.mapping_retries<<" mapping · fallback buffers "
+                            <<mapped.device_local_fallback_buffers<<" device-local / "<<mapped.host_fallback_buffers<<" host memory";
                     if(row.render_workspace_deferrals||row.render_workspace_recoveries)
                         out<<" · "<<row.render_workspace_deferrals<<" setup deferrals / "
                             <<row.render_workspace_recoveries<<" recoveries";
+                }
+                const auto& timing=row.vulkan_timing;
+                if(timing.submissions) {
+                    out<<"\n  Vulkan render timings (overlapping per-adapter sums) · "<<std::fixed<<std::setprecision(2)
+                        <<timing.submit_fence_seconds<<" s host submit/fence · ";
+                    if(timing.timed_submissions)out<<timing.device_command_seconds<<" s GPU commands";
+                    else out<<"GPU command time unavailable";
+                    out<<" · "<<timing.timed_submissions<<'/'<<timing.submissions<<" timed submissions";
                 }
                 for(std::size_t processor=0;processor<assignments.size();++processor)
                     assignments[processor]+=row.receive_assignments[processor]+row.render_assignments[processor];

@@ -539,7 +539,6 @@ Buffer::Buffer(Context& context, std::size_t size, bool host_reads, MappedAlloca
                     remaining_types &= ~(std::uint32_t{1} << index);
             }
         }
-        const auto candidate_types = remaining_types;
         auto type = shared.memory_type(remaining_types, host_reads);
         if (type == shared.memory.memoryTypeCount) {
             if (policy == MappedAllocation::retry_compatible &&
@@ -559,44 +558,68 @@ Buffer::Buffer(Context& context, std::size_t size, bool host_reads, MappedAlloca
         for (;;) {
             allocation.memoryTypeIndex = type;
             VkDeviceMemory candidate = VK_NULL_HANDLE;
-            const auto status = vkAllocateMemory(shared.device, &allocation, nullptr, &candidate);
-            if (status == VK_SUCCESS) {
-                memory = candidate;
-                memory_type_index = type;
-                memory_heap_index = shared.memory.memoryTypes[type].heapIndex;
-                memory_type_flags = shared.memory.memoryTypes[type].propertyFlags;
-                break;
+            auto status = vkAllocateMemory(shared.device, &allocation, nullptr, &candidate);
+            const bool allocated = status == VK_SUCCESS;
+            if (allocated) {
+                if (policy == MappedAllocation::preferred_only) {
+                    memory = candidate;
+                    break;
+                }
+                // Map before binding: a buffer cannot rebind to a different
+                // allocation if mapping its preferred candidate fails.
+                void* candidate_mapping = nullptr;
+                status = vkMapMemory(shared.device, candidate, 0, size, 0, &candidate_mapping);
+                if (status == VK_SUCCESS) {
+                    memory = candidate;
+                    mapped = candidate_mapping;
+                    break;
+                }
+                vkFreeMemory(shared.device, candidate, nullptr);
             }
-            if (status != VK_ERROR_OUT_OF_HOST_MEMORY && status != VK_ERROR_OUT_OF_DEVICE_MEMORY)
-                check(status, "memory allocation");
+            const auto stage = allocated ? "memory mapping" : "memory allocation";
+            if (status != VK_ERROR_OUT_OF_HOST_MEMORY && status != VK_ERROR_OUT_OF_DEVICE_MEMORY &&
+                !(allocated && status == VK_ERROR_MEMORY_MAP_FAILED))
+                check(status, stage);
 
             const auto message = [&] {
-                return "Robust Vulkan buffer memory allocation exhausted available workspace (" +
+                return "Robust Vulkan buffer " + std::string(stage) + " exhausted available workspace (" +
                     std::to_string(status) + ")";
             };
             if (policy == MappedAllocation::preferred_only) throw ReceiverWorkspaceError(message());
-            // Drivers may reject a device-local mapped heap while another
-            // coherent type can still back the same bounded buffer. Keep the
-            // single workspace charge and the context's allowed-heap policy.
-            remaining_types &= ~(std::uint32_t{1} << type);
+            // Keep the single workspace charge and the context's allowed
+            // heaps while retrying with another compatible memory type.
+            auto& rejected = allocated ? mapping_rejected : allocation_rejected;
+            const auto bit = std::uint32_t{1} << type;
+            const auto& entry = shared.memory.memoryTypes[type];
+            ++rejected.count;
+            rejected.type_mask |= bit;
+            rejected.heap_mask |= std::uint32_t{1} << entry.heapIndex;
+            if (entry.propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) rejected.device_local_type_mask |= bit;
+            rejected.result_mask |= std::uint32_t{1} << -static_cast<int>(status);
+            remaining_types &= ~bit;
             type = shared.memory_type(remaining_types, host_reads);
             if (type == shared.memory.memoryTypeCount) {
                 std::ostringstream detail;
                 detail << message() << " for " << requirements.size << " bytes after trying memory types";
-                auto attempted = candidate_types & ~remaining_types;
+                auto attempted = allocation_rejected.type_mask | mapping_rejected.type_mask;
                 while (attempted) {
                     const auto index = std::countr_zero(attempted);
-                    const auto& entry = shared.memory.memoryTypes[index];
-                    detail << ' ' << index << " (heap " << entry.heapIndex << ", flags 0x" << std::hex
-                           << entry.propertyFlags << std::dec << ')';
-                    attempted &= attempted - 1;
+                    const auto& failed = shared.memory.memoryTypes[index];
+                    const auto mask = std::uint32_t{1} << index;
+                    detail << ' ' << index << " (heap " << failed.heapIndex << ", flags 0x" << std::hex
+                           << failed.propertyFlags << std::dec << ", "
+                           << (mapping_rejected.type_mask & mask ? "map" : "allocate") << ')';
+                    attempted &= ~mask;
                 }
                 throw MappedMemoryPressure(detail.str());
             }
-            ++allocation_retries;
         }
+        memory_type_index = type;
+        memory_heap_index = shared.memory.memoryTypes[type].heapIndex;
+        memory_type_flags = shared.memory.memoryTypes[type].propertyFlags;
         check(vkBindBufferMemory(shared.device, handle, memory, 0), "buffer binding");
-        check(vkMapMemory(shared.device, memory, 0, size, 0, &mapped), "memory mapping");
+        if (policy == MappedAllocation::preferred_only)
+            check(vkMapMemory(shared.device, memory, 0, size, 0, &mapped), "memory mapping");
     } catch (...) {
         if (mapped) vkUnmapMemory(shared.device, memory);
         if (handle) vkDestroyBuffer(shared.device, handle, nullptr);

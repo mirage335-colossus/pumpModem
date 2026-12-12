@@ -136,12 +136,25 @@ struct SimulationVulkanDevice::Impl {
             : std::make_unique<vk::Pipeline>(context, shader_binary(), 6, sizeof(Push));
         quiet_pipeline = std::make_unique<vk::Pipeline>(context, noise_shader_binary(), 6, sizeof(Push));
         auto source_data = pack_source(source);
+        const auto record_rejections = [](auto& receipt, const vk::MappedMemoryRejections& rejections) {
+            receipt.type_mask |= rejections.type_mask;
+            receipt.heap_mask |= rejections.heap_mask;
+            receipt.device_local_type_mask |= rejections.device_local_type_mask;
+            receipt.result_mask |= rejections.result_mask;
+        };
         const auto mapped_buffer = [&](std::size_t bytes, bool host_reads = false) {
             auto buffer = std::make_unique<vk::Buffer>(context, bytes, host_reads, vk::MappedAllocation::retry_compatible);
             memory.buffer_bytes += buffer->charged;
-            if (buffer->memory_type_flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
-                memory.device_local_bytes += buffer->charged;
-            memory.allocation_retries += buffer->allocation_retries;
+            const auto device_local = (buffer->memory_type_flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
+            if (device_local) memory.device_local_bytes += buffer->charged;
+            memory.mapped_type_mask |= std::uint32_t{1} << buffer->memory_type_index;
+            memory.mapped_heap_mask |= std::uint32_t{1} << buffer->memory_heap_index;
+            memory.allocation_retries += buffer->allocation_rejected.count;
+            memory.mapping_retries += buffer->mapping_rejected.count;
+            if (buffer->allocation_rejected.count || buffer->mapping_rejected.count)
+                ++(device_local ? memory.device_local_fallback_buffers : memory.host_fallback_buffers);
+            record_rejections(memory.allocation_rejected, buffer->allocation_rejected);
+            record_rejections(memory.mapping_rejected, buffer->mapping_rejected);
             return buffer;
         };
         entropy = mapped_buffer(simulation_vulkan_maximum_samples * entropy_bytes_per_sample);

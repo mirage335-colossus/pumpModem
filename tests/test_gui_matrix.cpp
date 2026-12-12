@@ -2608,7 +2608,8 @@ void matrix_test_suite_checks_data_and_scored_quiet() {
     check(result.passed&&result.detail.starts_with("Passed · DATA 1/1 · scored quiet"),
           result.detail.c_str());
     const auto start=matrix::utc_data_start_at_or_after(matrix::UtcTime{1'800'000'000s},test.plan.profile.utc_opening_period());
-    check(result.data&&result.data->address==matrix::utc_transmit_word_address(test.plan.profile,start,0)&&
+    check(result.scheduled_data_utc==start&&result.data&&
+          result.data->address==matrix::utc_transmit_word_address(test.plan.profile,start,0)&&
           result.data->score>result.data->cutoff,"Matrix suite lost its admitted DATA score and cutoff");
     check(last_progress==100&&cpu_assignments>0&&gpu_assignments==0&&
           rendered_samples==received_samples&&rendered_samples>test.plan.profile.block_samples(),
@@ -2963,7 +2964,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     const auto check_report=[&](std::span<const matrix_ui::SuiteCase> expected) {
         const auto log="\n"+app.field(F::matrix_suite_results).text;
         check(log.find("One replay per case at nominal link SNR")!=std::string::npos&&
-              log.find("Highest planned loss on a 0.1 dB grid up to 210 dB")!=std::string::npos,
+              log.find("Highest planned loss on a 0.1 dB grid up to 210 dB")!=std::string::npos&&
+              log.find("launch offsets from start of simulation batch")!=std::string::npos,
               "Matrix Test Suites did not distinguish simulation trials from the planner grid");
         for(const auto& suite:suites) {
             const bool expected_heading=std::ranges::any_of(expected,[&](const auto& test) {return test.suite==suite.suite;});
@@ -2986,6 +2988,9 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             const auto loss="planned "+std::to_string(tenths/10)+"."+std::to_string(tenths%10)+" dB loss";
             check(line.find(loss)!=std::string::npos&&line.find("modeled margin")!=std::string::npos,
                   "Matrix Test Suites displayed a different loss or omitted the modeled margin");
+            if(line.find(" · Running")!=std::string::npos)
+                check(line.find(" worker lanes · launch +")!=std::string::npos,
+                      "A running Matrix Test Suite case omitted its worker allocation or launch time");
             if(test_case.suite==Suite::hf_crystal)
                 check(line.find(" · Wide IF")!=std::string::npos,"Matrix Test Suites omitted the wide IF requirement");
         }
@@ -3021,6 +3026,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
         const auto& cancelled=app.field(F::matrix_suite_results).text;
         check(app.field(F::matrix_suite_status).text.find("Cancelled")!=std::string::npos&&
               cancelled.find("Cancelled")!=std::string::npos&&cancelled.find("Queued")==std::string::npos&&
+              cancelled.find(" worker lane budget")!=std::string::npos&&
               cancelled.find(expected.back().label)!=std::string::npos,
               "Matrix Test Suites lost the results or left work queued after cancellation");
     };

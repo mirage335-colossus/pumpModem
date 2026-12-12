@@ -996,6 +996,24 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
         else if (!have_candidate || candidate.margin_db > result.margin_db) result = std::move(candidate);
         have_candidate = true;
     };
+    // Use the same carrier bank. The ordinary geometry divides both
+    // samples and sections per tone by the visit count, which leaves every
+    // absolute section boundary in place.
+    const auto consider_interleavings = [&](const LinkPlan& baseline, const detail::LongDiffusePlan* diffuse,
+                                             const TrajectoryWork& trajectory, const auto& offer) {
+        for (const auto copies : long_interleave_options) {
+            auto geometry = baseline.profile;
+            const auto cells = geometry.cells_per_tone / copies;
+            if (!valid_long_tone_hold(copies, cells, geometry.iq_rate())) continue;
+            geometry.copies = copies;
+            geometry.cells_per_tone = cells;
+            const auto required = held_energy_target(geometry, channel, baseband.clock_error_ppm, baseline.search,
+                diffuse) + (diffuse ? 0. : phase_loss(geometry));
+            auto candidate = quote(geometry, baseline.search, required + baseline.oscillator_motion_loss_db,
+                baseline.carrier_error_hz, baseline.oscillator_motion_loss_db, trajectory);
+            if (candidate.estimated_receiver_work <= max_long_interleaved_work) offer(std::move(candidate));
+        }
+    };
     const auto minimum_copies = profile.copies;
     for (const auto geometry : supported_waveforms) {
         if (waveform && geometry != *waveform) continue;
@@ -1093,6 +1111,12 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
                 // routes with the same declared oscillator motion.
                 auto long_search = held_search;
                 std::optional<detail::LongDiffusePlan> diffuse;
+                std::vector<std::pair<LinkPlan, TrajectoryWork>> rejected_rolling;
+                const auto consider_single_visit = [&](LinkPlan candidate, const TrajectoryWork& trajectory = {}) {
+                    if (!candidate.fits && std::isfinite(candidate.required_en0_db))
+                        rejected_rolling.emplace_back(candidate, trajectory);
+                    consider(std::move(candidate));
+                };
                 if (standard) long_search.acquisition_energy_cutoff = long_acquisition_energy_cutoff;
                 if (diffuse_eligible) {
                     use_long_diffuse_projection(long_search, channel, carrier_error,
@@ -1117,7 +1141,7 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
                     if (diffuse) {
                         const auto required = held_energy_target(profile, channel, baseband.clock_error_ppm,
                             long_search, &*diffuse);
-                        consider(quote(profile, long_search, required, carrier_error, 0.));
+                        consider_single_visit(quote(profile, long_search, required, carrier_error, 0.));
                         continue;
                     }
                     const auto projection_loss = trajectory_projection_allowance(profile, rf_clock_error);
@@ -1126,7 +1150,7 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
                     const auto fixed_loss = stationary_motion_loss(profile, motion_amplitude(carrier_error),
                         held_carrier_residual(profile, baseband.clock_error_ppm));
                     auto fixed = quote(profile, long_search, required + fixed_loss, carrier_error, fixed_loss);
-                    consider(fixed);
+                    consider_single_visit(fixed);
                     if (fixed.fits || fixed_loss <= projection_loss) continue;
 
                     auto moving = long_search;
@@ -1135,7 +1159,14 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
                     if (!trajectory.paths) continue;
                     const auto motion_loss = trajectory_motion_loss(profile, projection_loss, trajectory.paths);
                     if (motion_loss >= fixed_loss) continue;
-                    consider(quote(profile, moving, required + motion_loss, carrier_error, motion_loss, trajectory));
+                    consider_single_visit(quote(profile, moving, required + motion_loss, carrier_error, motion_loss,
+                        trajectory), trajectory);
+                }
+                if (viable.empty()) {
+                    // Independent visits can improve the support allowance at the same
+                    // airtime. A one-visit shortfall cannot rule out an interleaving.
+                    for (const auto& [baseline, trajectory] : rejected_rolling)
+                        consider_interleavings(baseline, diffuse ? &*diffuse : nullptr, trajectory, consider);
                 }
             }
         }
@@ -1162,19 +1193,12 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
             auto interleaved = baseline;
             const auto diffuse = baseline.search.long_diffuse_projection ?
                 std::optional{diffuse_plan(baseline.profile, baseline.search)} : std::nullopt;
-            for (const auto copies : long_interleave_options) {
-                auto geometry = baseline.profile;
-                const auto cells = geometry.cells_per_tone / copies;
-                if (!valid_long_tone_hold(copies, cells, geometry.iq_rate())) continue;
-                geometry.copies = copies;
-                geometry.cells_per_tone = cells;
-                const auto trajectory = trajectory_work(geometry, baseline.search);
-                const auto required = held_energy_target(geometry, channel, baseband.clock_error_ppm, baseline.search,
-                    diffuse ? &*diffuse : nullptr) + (diffuse ? 0. : phase_loss(geometry));
-                auto candidate = quote(geometry, baseline.search, required + baseline.oscillator_motion_loss_db,
-                    baseline.carrier_error_hz, baseline.oscillator_motion_loss_db, trajectory);
-                if (candidate.fits && candidate.estimated_receiver_work <= max_long_interleaved_work)
-                    interleaved = std::move(candidate);
+            if (baseline.profile.copies == 1) {
+                const auto trajectory = trajectory_work(baseline.profile, baseline.search);
+                consider_interleavings(baseline, diffuse ? &*diffuse : nullptr, trajectory,
+                    [&](LinkPlan candidate) {
+                        if (candidate.fits) interleaved = std::move(candidate);
+                    });
             }
             if (diffuse && interleaved.profile.waveform == Waveform::standard && channel.doppler_hz == .5) {
                 // Retain the original waveform and centered statistic. The

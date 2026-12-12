@@ -93,6 +93,8 @@ struct Options {
     bool hopping = false;
     std::optional<double> arrival_window;
     std::optional<double> utc_clock_offset;
+    std::optional<std::uint64_t> data_address;
+    std::optional<std::int64_t> data_utc_ns;
     std::optional<unsigned> ordinal_offset;
     double arrival = .37;
     double carrier = .7;
@@ -152,6 +154,7 @@ Options parse(int argc, char** argv) {
                          "[--en0 DB|--cn0 DB_HZ] [--cover-ratio POWER_RATIO] [--cover-fixture-seed N] "
                          "[--arrival SECONDS] [--carrier HZ] "
                          "[--ordinals N] [--ordinal-offset N] [--utc-clock-offset SECONDS] [--search-radius HZ] "
+                         "[--data-address N|--data-utc-ns N] "
                          "[--configured-start] [--fine-phase] [--arrival-window SECONDS] [--hopping] "
                          "[--projection automatic|cpu|vulkan|cuda-fft|matrix-dft|bounded-dft] [--serial-projection] "
                          "[--serial-groups] "
@@ -171,6 +174,8 @@ Options parse(int argc, char** argv) {
                          "--arrival is the first transmitted sample; with Helper enabled it is the Helper lead start.\n"
                          "--utc-clock-offset selects the UTC calendar instead of ordinal controls. A positive value makes\n"
                          "the receiver clock read later. The test input range is -60 to +60 seconds.\n"
+                         "--data-address replays a DATA UTC address with one legal opening. --data-utc-ns specifies\n"
+                         "the exact physical opening in Unix UTC nanoseconds when an address has several openings.\n"
                          "--clock-tolerance-ppm allows tracked timing slip without resampling in blind held-tone search.\n"
                          "--path-gain changes received signal power (off for blackout). --impulse adds broadband noise\n"
                          "power relative to the background. Both are repeatable and timed from the first capture sample.\n"
@@ -252,6 +257,8 @@ Options parse(int argc, char** argv) {
         else if (flag == "--trials") options.trials = number<unsigned>(value, flag);
         else if (flag == "--copies") options.copies = number<unsigned>(value, flag);
         else if (flag == "--seed") options.seed = number<std::uint64_t>(value, flag);
+        else if (flag == "--data-address") options.data_address = number<std::uint64_t>(value, flag);
+        else if (flag == "--data-utc-ns") options.data_utc_ns = number<std::int64_t>(value, flag);
         else if (flag == "--payload") {
             options.payload = number<std::uint16_t>(value, flag);
             if (options.payload > 1023) throw std::invalid_argument("--payload requires a ten-bit value (0–1023)");
@@ -376,6 +383,9 @@ Options parse(int argc, char** argv) {
         throw std::invalid_argument("--link-auto chooses the waveform, copies, hold, position pool and hopping");
     if (options.link_auto && (options.ordinals || options.ordinal_offset))
         throw std::invalid_argument("--link-auto uses the UTC calendar instead of ordinal controls");
+    if ((options.data_address && options.data_utc_ns) ||
+        ((options.data_address || options.data_utc_ns) && (options.ordinals || options.ordinal_offset)))
+        throw std::invalid_argument("A UTC DATA replay accepts one opening option and no ordinal controls");
     if (options.at_reserve && (options.cn0_db_hz || options.en0_explicit))
         throw std::invalid_argument("--at-reserve cannot be combined with --cn0 or --en0");
     if (options.declaration && options.manual_channel)
@@ -430,7 +440,8 @@ Options parse(int argc, char** argv) {
         (!std::isfinite(*options.utc_clock_offset) || std::abs(*options.utc_clock_offset) > 60 ||
          options.ordinals || options.ordinal_offset))
         throw std::invalid_argument("--utc-clock-offset must be between -60 and +60 seconds and replaces ordinal controls");
-    if ((options.link_auto || options.utc_clock_offset) && (!(options.arrival >= 0 && options.arrival <= 20) ||
+    if ((options.link_auto || options.utc_clock_offset || options.data_address || options.data_utc_ns) &&
+        (!(options.arrival >= 0 && options.arrival <= 20) ||
         !std::isfinite(options.clock_ppm) || std::abs(options.clock_ppm) > 1000))
         throw std::invalid_argument("UTC capture requires arrival between 0 and 20 seconds and clock offset within 1000 ppm");
     const auto ordinals = options.ordinals.value_or(8);
@@ -469,6 +480,7 @@ struct Trial {
     Search search;
     std::optional<double> helper_carrier_hz;
     std::uint64_t helper_observed_through = 0;
+    std::optional<std::uint64_t> admitted_data_address, completion_address;
     std::uint64_t quiet_warmup_samples = 0;
     double quiet_warmup_push_seconds = 0.;
     std::array<QuietWindow, 2> quiet_windows;
@@ -494,8 +506,28 @@ std::string_view channel_id(Channel channel) {
     return "unknown";
 }
 
+std::optional<UtcTime> scheduled_data_start(const Options& options, const Profile& profile) {
+    if (profile.address_mode != AddressMode::utc) return std::nullopt;
+    const auto period = profile.utc_opening_period();
+    if (options.data_utc_ns) {
+        const UtcTime opening{std::chrono::nanoseconds{*options.data_utc_ns}};
+        (void)utc_opening_address(opening, period);
+        return opening;
+    }
+    if (!options.data_address) return utc_data_start_at_or_after(synthetic_utc_start, period);
+    const auto slot = profile.utc_key_slot();
+    const auto first = utc_address_time(*options.data_address, slot);
+    const auto opening = utc_data_start_at_or_after(first, period);
+    const auto offset = opening - first;
+    if (offset >= slot)
+        throw std::invalid_argument("The DATA UTC address has no legal physical opening for this profile");
+    if (slot - offset > period)
+        throw std::invalid_argument("The DATA UTC address has multiple legal openings; use --data-utc-ns");
+    return opening;
+}
+
 Trial run_trial(const Options& options, const Profile& profile, const std::optional<LinkPlan>& planned,
-                std::optional<double> cn0_db_hz, unsigned trial, unsigned workers) {
+                std::optional<double> cn0_db_hz, std::optional<UtcTime> data_start, unsigned trial, unsigned workers) {
     Trial result;
     try {
         profile.validate();
@@ -509,7 +541,7 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
         Search search = planned ? planned->search : Search{};
         if (!planned) {
             search.first_ordinal = profile.epoch;
-            search.ordinal_count = options.utc_clock_offset ? 1u : options.ordinals.value_or(8);
+            search.ordinal_count = data_start ? 1u : options.ordinals.value_or(8);
         }
         if (!planned || options.spread_bins_explicit) search.spread_bins = options.spread_bins;
         if (!planned || options.search_radius_explicit) search.carrier_radius_hz = options.search_radius;
@@ -588,8 +620,8 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
         result.spread_hz = channel.spread_hz;
         result.delay_ms = channel.delay_ms;
         channel.cover_power_ratio = options.cover_ratio;
-        if (profile.address_mode == AddressMode::utc) {
-            channel.scheduled_data_utc = synthetic_utc_start;
+        if (data_start) {
+            channel.scheduled_data_utc = data_start;
             channel.capture_clock_offset = std::chrono::round<std::chrono::nanoseconds>(
                 std::chrono::duration<double>{options.utc_clock_offset.value_or(0.)});
         }
@@ -617,6 +649,7 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
             for (const auto& receipt : receipts) {
                 if (receipt.decision == Decision::data) {
                     ++result.data_count;
+                    if (data_start && !result.admitted_data_address) result.admitted_data_address = receipt.ordinal;
                     if (receipt.coherent_window) ++result.coherent_count;
                     if (receipt.statistical) ++result.statistical_count;
                     if (receipt.helper_aided) ++result.helper_aided_count;
@@ -634,6 +667,7 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
                     result.complete = true;
                     result.complete_after_data = result.data_count == payloads.size();
                     ++result.completion_count;
+                    if (data_start && !result.completion_address) result.completion_address = receipt.ordinal;
                 }
             }
         };
@@ -649,7 +683,10 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
                 const double clock_rate = planned ? 1. : 1. + options.clock_ppm * 1.e-6;
                 const auto arrival = std::chrono::round<std::chrono::nanoseconds>(std::chrono::duration<double>{
                     (helper_lead + options.arrival) / clock_rate});
-                capture_utc = start + channel.capture_clock_offset - arrival;
+                const auto displacement = channel.capture_clock_offset - arrival;
+                if (displacement < -start.time_since_epoch() || displacement > UtcTime::max() - start)
+                    throw std::invalid_argument("Matrix quiet capture start lies outside the supported UTC range");
+                capture_utc = start + displacement;
                 if (search.configured_start) {
                     search.first_ordinal = utc_transmit_word_address(profile, start, 0);
                     search.configured_utc_opening = utc_opening_address(start, profile.utc_opening_period());
@@ -657,11 +694,18 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
             }
             Receiver receiver(profile, key, search);
             if (capture_utc) receiver.set_capture_utc(*capture_utc);
+            const auto ns_per_sample = (1'000'000'000ULL + iq_rate - 1) / iq_rate;
+            auto remaining_utc_samples = capture_utc
+                ? static_cast<std::uint64_t>((UtcTime::max() - *capture_utc).count()) / ns_per_sample
+                : std::numeric_limits<std::uint64_t>::max();
             const auto variance = static_cast<double>(profile.block_samples()) /
                                  std::pow(10.0, block_en0 / 10.0);
             datapump::background_noise::Generator noise({.mode = datapump::background_noise::Mode::RelativeWatts,
                 .value = variance, .reference_mean_square = 1., .reference_watts = 1.});
             const auto push_noise = [&](std::size_t count) {
+                if (count > remaining_utc_samples)
+                    throw std::invalid_argument("Matrix quiet capture exceeds the supported UTC range");
+                remaining_utc_samples -= count;
                 std::vector<Sample> chunk(count);
                 for (auto& sample : chunk)
                     sample = static_cast<Sample>(noise.gaussian_complex());
@@ -743,9 +787,18 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
         } else {
             result.processing = simulate(profile, key, search, payloads, channel, observe_session);
             result.data = result.data && result.data_count == payloads.size();
+            if (data_start && (options.data_address || options.data_utc_ns)) {
+                result.data = result.data &&
+                    result.admitted_data_address == utc_transmit_word_address(profile, *data_start, 0);
+                const auto expected = utc_transmit_word_address(profile, *data_start, search.quiet_slots);
+                const auto actual = result.completion_address.value_or(0);
+                const auto tolerance = profile.utc_uniform_calendar() && !profile.utc_exact_calendar() ? 1u : 0u;
+                result.complete_after_data = result.complete_after_data && result.completion_address &&
+                    std::max(actual, expected) - std::min(actual, expected) <= tolerance;
+            }
             result.success = result.data && result.data_count == payloads.size() &&
                              result.complete && result.complete_after_data &&
-                             result.completion_count == 1;
+                             result.completion_count == 1 && !result.processing.input_gaps;
         }
         const auto elapsed = std::chrono::duration<double>(
             std::chrono::steady_clock::now() - started).count();
@@ -760,6 +813,14 @@ void print_work(std::string_view name, const Work& work) {
     std::cout << ' ' << name << "_assignments=" << work.assignments
               << ' ' << name << "_units=" << work.units
               << ' ' << name << "_seconds=" << work.total_seconds;
+}
+
+void print_memory_rejections(std::string_view stage, const SimulationAdapterWork::Memory::Rejected& rejected) {
+    if (!rejected.type_mask) return;
+    std::cout << " simulation_adapter_" << stage << "_rejected_type_mask=" << rejected.type_mask
+              << " simulation_adapter_" << stage << "_rejected_heap_mask=" << rejected.heap_mask
+              << " simulation_adapter_" << stage << "_rejected_local_type_mask=" << rejected.device_local_type_mask
+              << " simulation_adapter_" << stage << "_result_mask=" << rejected.result_mask;
 }
 
 std::optional<std::uint64_t> peak_process_rss_kib() {
@@ -787,7 +848,8 @@ int main(int argc, char** argv) {
         profile.hopping = options.hopping;
         profile.position_pool = options.position_pool;
         profile.waveform = options.waveform;
-        if (options.link_auto || options.utc_clock_offset) profile.address_mode = AddressMode::utc;
+        if (options.link_auto || options.utc_clock_offset || options.data_address || options.data_utc_ns)
+            profile.address_mode = AddressMode::utc;
 
         auto cn0_db_hz = options.cn0_db_hz;
         std::optional<LinkPlan> planned;
@@ -800,6 +862,7 @@ int main(int argc, char** argv) {
             if (!cn0_db_hz && !options.en0_explicit)
                 cn0_db_hz = planned->cn0_db_hz - (options.at_reserve ? inputs.reserve_db : 0.);
         }
+        const auto data_start = planned && !planned->fits ? std::nullopt : scheduled_data_start(options, profile);
         if (planned) {
             const auto& inputs = options.declaration.value();
             std::cout << "link_auto=1 plan_fits=" << planned->fits << " waveform=" << waveform_id(profile.waveform)
@@ -827,7 +890,11 @@ int main(int argc, char** argv) {
                       << " minimum_capture_audio_hz=" << planned->minimum_capture_audio_hz
                       << " maximum_capture_audio_hz=" << planned->maximum_capture_audio_hz
                       << " planned_diffuse_projection=" << planned->search.long_diffuse_projection
-                      << " planned_diffuse_translations=" << planned->search.long_diffuse_translations << '\n' << std::flush;
+                      << " planned_diffuse_translations=" << planned->search.long_diffuse_translations;
+            if (data_start)
+                std::cout << " data_utc_ns=" << data_start->time_since_epoch().count()
+                          << " data_address=" << utc_transmit_word_address(profile, *data_start, 0);
+            std::cout << '\n' << std::flush;
             if (options.plan_only) {
                 if (!planned->fits) std::cout << planned->limit << '\n';
                 return planned->fits ? 0 : 1;
@@ -854,7 +921,7 @@ int main(int argc, char** argv) {
                 while (true) {
                     const auto trial = next.fetch_add(1);
                     if (trial >= options.trials) return;
-                    results[trial] = run_trial(options, profile, planned, cn0_db_hz, trial, per_trial_workers);
+                    results[trial] = run_trial(options, profile, planned, cn0_db_hz, data_start, trial, per_trial_workers);
                 }
             });
         }
@@ -881,8 +948,11 @@ int main(int argc, char** argv) {
                       << " data=" << result.data << " quiet_complete=" << result.complete
                       << " wrong_data=" << result.wrong_data << " quiet_input=" << options.quiet
                       << " wrong_key_input=" << options.wrong_key;
-            if (profile.address_mode == AddressMode::utc)
-                std::cout << " utc_clock_offset_seconds=" << options.utc_clock_offset.value_or(0.);
+            if (data_start)
+                std::cout << " utc_clock_offset_seconds=" << options.utc_clock_offset.value_or(0.)
+                          << " data_utc_ns=" << data_start->time_since_epoch().count();
+            if (result.admitted_data_address) std::cout << " admitted_data_address=" << *result.admitted_data_address;
+            if (result.completion_address) std::cout << " completion_address=" << *result.completion_address;
             if (result.search.clock_tolerance_ppm)
                 std::cout << " clock_tolerance_ppm=" << result.search.clock_tolerance_ppm;
             if (result.search.long_diffuse_projection)
@@ -914,6 +984,7 @@ int main(int argc, char** argv) {
                           << " simulated_oscillator_samples=" << oscillator.observed_samples;
             }
             std::cout << " data_words=" << result.data_count << " completion_count=" << result.completion_count
+                      << " scored_through=" << result.processing.scored_through << " input_gaps=" << result.processing.input_gaps
                       << " coherent_words=" << result.coherent_count << " statistical_words=" << result.statistical_count
                       << " helper_aided_words=" << result.helper_aided_count
                       << " energy_cutoff=" << energy_cutoff << " acquisition_energy_cutoff=" << acquisition_cutoff
@@ -977,9 +1048,17 @@ int main(int argc, char** argv) {
                     constexpr std::string_view hex = "0123456789abcdef";
                     for (const auto byte : adapter.uuid) std::cout << hex[byte >> 4] << hex[byte & 15];
                     print_work("simulation_adapter_render", adapter.render);
-                    std::cout << " simulation_adapter_buffer_bytes=" << adapter.memory.buffer_bytes
-                              << " simulation_adapter_device_local_buffer_bytes=" << adapter.memory.device_local_bytes
-                              << " simulation_adapter_allocation_retries=" << adapter.memory.allocation_retries;
+                    const auto& memory = adapter.memory;
+                    std::cout << " simulation_adapter_buffer_bytes=" << memory.buffer_bytes
+                              << " simulation_adapter_device_local_buffer_bytes=" << memory.device_local_bytes
+                              << " simulation_adapter_allocation_retries=" << memory.allocation_retries
+                              << " simulation_adapter_mapping_retries=" << memory.mapping_retries
+                              << " simulation_adapter_device_local_fallback_buffers=" << memory.device_local_fallback_buffers
+                              << " simulation_adapter_host_fallback_buffers=" << memory.host_fallback_buffers
+                              << " simulation_adapter_mapped_type_mask=" << memory.mapped_type_mask
+                              << " simulation_adapter_mapped_heap_mask=" << memory.mapped_heap_mask;
+                    print_memory_rejections("allocation", memory.allocation_rejected);
+                    print_memory_rejections("mapping", memory.mapping_rejected);
                 }
             }
             if (result.processing.process_cpu_percent)

@@ -4,6 +4,7 @@
 #include "scoring.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstddef>
@@ -18,6 +19,63 @@ namespace datapump::matrix::detail {
 inline constexpr unsigned carrier_trajectory_sections = 4;
 inline constexpr double carrier_wander_period_seconds = 86400.;
 inline constexpr double declared_wander_fraction = .85;
+
+// Bound a tone independently of its keyed position by taking the same
+// nonnegative maximum over the legal pool at every requested carrier bin.
+// Reject a nonfinite row even when the bad bin is outside this carrier range.
+inline bool rolling_carrier_pool_maxima(std::span<const float, projection_bins> power,
+                                       const Profile& profile, unsigned first_bin, std::span<float> maxima) {
+    if (std::ranges::any_of(power, [](float value) { return !std::isfinite(value); })) return false;
+    const auto positions = profile.position_count();
+    const auto stride = 2 * profile.position_stride();
+    constexpr auto mask = projection_bins - 1;
+    const auto keep_max = [](float a, float b) { return std::max(a, b); };
+
+    // Keep the direct contiguous sweep for narrow work. A full circular
+    // pass costs one comparison per FFT bin for each doubling and each
+    // appended position. Charge one more pass for the final extraction.
+    const auto circular_passes = std::bit_width(positions) + std::popcount(positions) - 1;
+    if (maxima.size() * positions <= projection_bins * circular_passes) {
+        std::ranges::fill(maxima, 0.f);
+        auto bin = std::size_t(first_bin);
+        for (std::size_t position = 0; position < positions; ++position) {
+            const auto head = std::min(maxima.size(), projection_bins - bin);
+            std::ranges::transform(maxima.first(head), power.subspan(bin, head), maxima.begin(), keep_max);
+            std::ranges::transform(maxima.subspan(head), power.first(maxima.size() - head),
+                                   maxima.begin() + head, keep_max);
+            bin = (bin + stride) & mask;
+        }
+        return true;
+    }
+
+    // If a row holds maxima over the first n positions, combining it
+    // with the same row rotated by n positions doubles the pool. Append
+    // one original power row when the next bit of the pool size is set.
+    std::array<std::array<float, projection_bins>, 2> scratch;
+    const float* source = power.data();
+    float* next = scratch[0].data();
+    std::size_t extent = 1;
+    const auto combine = [&](const float* left, const float* right, std::size_t offset, float* output) {
+        const auto head = projection_bins - offset;
+        std::transform(left, left + head, right + offset, output, keep_max);
+        std::transform(left + head, left + projection_bins, right, output + head, keep_max);
+    };
+    for (auto bit = std::bit_floor(positions) >> 1; bit; bit >>= 1) {
+        combine(source, source, (extent * stride) & mask, next);
+        extent *= 2;
+        if (positions & bit) {
+            combine(next, power.data(), (extent * stride) & mask, next);
+            ++extent;
+        }
+        source = next;
+        next = next == scratch[0].data() ? scratch[1].data() : scratch[0].data();
+    }
+    const auto head = std::min(maxima.size(), std::size_t(projection_bins - first_bin));
+    const auto nonnegative = [](float value) { return std::max(0.f, value); };
+    std::transform(source + first_bin, source + first_bin + head, maxima.begin(), nonnegative);
+    std::transform(source, source + maxima.size() - head, maxima.begin() + head, nonnegative);
+    return true;
+}
 
 struct CarrierTrajectoryPath {
     std::vector<int> offsets{};
