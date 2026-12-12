@@ -1391,6 +1391,90 @@ declared diffuse channel alone. Even a supplied carrier path with
 ideal spectral weighting reaches about 188.9 dB at this duration
 under the current admission target. [Sensitivity and airtime calculations](../_ref/algorithms-matrixModem/fsk-long-duration.md#daily-motion-search-and-spectral-loss)
 
+##### Free-running crystal wide receive IF
+
+The free-running crystal declaration permits 100 ppm of relative RF error.
+At 30 MHz that is ±3,000 Hz before baseband clock and channel allowances.
+Auto can use a wide receive IF when the SSB capture cannot cover both
+signed extremes. The Console shows the required audio edges and receive
+tuning. Matrix converts 48 kHz audio directly to 8 kHz complex samples
+centered on a 4,500 Hz real input and supports 1,000–8,000 Hz at that input.
+The transmitted keyed tones remain in their compact audio allocation,
+centered at 1,850 Hz with the default settings.
+
+For USB, set the **receive dial 2,650 Hz below the transmit dial** with the
+default waveform, or supply the equivalent wide IF from an SDR. Use
+separate receive and transmit tuning and a front end that passes the
+indicated span. The sound-card format cannot indicate the upstream radio
+filter. Fixed 250–3,500 Hz SSB cannot provide this coverage. The input
+waterfall follows the wider receive IF. The transmit and corrected tone
+views retain their own frequency references.
+
+The receiver searches both carrier signs and retains the 2.048-second
+launch and key grid. An acquired UTC address constrains continuation
+timing against its capture clock anchor with allowance for sample-clock
+slippage and the scoring aperture. This excludes physically impossible
+continuation windows that could contain the previous word's tail. The
+simulator uses the declared delayed complex-Gaussian channel for nonzero
+spreads and the actual receive IF in its clock model. It renders
+post-front-end IQ. Separate PCM checks exercise the converter and known
+filter clipping. [HF simulation reference](https://www.itu.int/rec/R-REC-F.1487/en) ·
+[Limits of assuming HF stationarity](https://doi.org/10.3389/fspas.2026.1848834)
+
+Automatic can rule out individual carrier shifts below DATA admission and
+share remaining exact scores between the CPU and GPU. Device scoring keeps
+the active tile and full score evidence for selected audits, then reduces
+each trajectory to its exact best result. Audit withdrawal can replay every
+affected trajectory. GPU-only scores the complete bank. Suite admission
+charges carrier path and scoring workspace alongside renderer memory. The
+longest estimates depend on the daily oscillator motion model.
+
+All 13 spreads recovered correct DATA and physical quiet at 154 dB in
+separate native four-worker trials at the full 3 dB reserve. The trials
+used fresh noise and alternated signed carrier and UTC errors. At 167.5 dB,
+HF Typical recovered at full reserve through a two-second interruption
+and a 120 ms impulse. A bounded trial with the wrong key admitted zero DATA.
+At 168.5 dB, a four-worker CPU replay recovered HF Typical at full reserve
+with the derivative-bounded quadratic search and 3.64 hours of DATA airtime.
+The suite's current native modeled limits are 166.6 dB for Aurora Worst
+and 174.3–175.3 dB for the other 12 spreads. The latter maximum plans use
+daily carrier motion and 9.71 days of DATA per word, followed by a quiet
+slot of the same duration. At 190 dB, the HF Typical plan is 14.78 dB
+short of the requested reserve at this duration.
+
+On a full RTX PRO 6000 Blackwell Server Edition, the HF Typical 167.5 dB
+GPU-only run scored all 5.32 million moving hypotheses on Vulkan in a
+4.93-second simulation. The same geometry completed in 1.77 seconds
+on that host's CPU-only route, which proved many misses before exact
+scoring. At 166.6 dB, Aurora Worst recovered and confirmed quiet in
+Automatic with both independently keyed 3,200-cell visits and the full
+55 Hz / 11 ms diffuse declaration. Vulkan took part in rendering and
+projection. All trials applied the full 3 dB reserve.
+
+At 175.2 dB, Blackwell Automatic recovered one correct HF Typical DATA
+word and scored physical quiet at full reserve. It consumed 13.429
+billion IQ samples, took 166.21 seconds in total and 40.20 seconds in
+the receiver, and peaked at about 642 MiB process RSS. The realized RF
+offset ranged from −2,961 to +2,140 Hz with a +5.75-second UTC clock
+error. It certified 189.75 million carrier hypotheses below admission
+and used Vulkan for 12,172 moving hypotheses. All 22 host audits passed.
+On a Ryzen 5 PRO 5650U with 12 available logical CPUs, the automatic
+24-worker CPU budget processed two warmed 32.768-second noise-only
+windows at 0.224–0.225 compute seconds per scored second. Each window
+certified 323.4 million carrier hypotheses with zero false DATA or input
+gaps. Peak process RSS was about 333 MiB. With four workers the shorter
+173.5 dB HF Typical profile used 0.351–0.383 compute seconds per scored
+second; 166.6 dB Aurora Worst used 0.030–0.032. These service checks cover
+warmed quiet input; the Blackwell runs cover receiving DATA and physical
+completion at the reported losses.
+
+For suite startup, exact affine and quadratic work counts use the
+rounded extrema at the sampled endpoints and nearest sections around
+the quadratic vertex. This yields the same carrier ranges as the full
+bank without allocating every section offset during planning. The
+Test Suites tab reuses its completed fixed-suite plans after the first
+run, including when switching between a single suite and **All Test Suites**.
+
 ### Choose a waveform from the declared spread
 
 Matrix offers the full set of Fast spread declarations. **Auto** considers
@@ -1639,7 +1723,8 @@ Suites** queues every suite and groups the results by suite.
 At a 30 MHz shift, the Mediocre declaration permits ±1,200 Hz of pairwise
 RF error. Its cases use the [wide-offset SSB planner](#wide-offset-ssb-links).
 The Free-Running Crystal declaration permits ±3,000 Hz of RF error and its
-cases show why the required audio span is unavailable. Accepted cases run at the selected loss using
+cases use the [wide receive IF](#free-running-crystal-wide-receive-if).
+Accepted cases run at the selected loss using
 the declared propagation and oscillator models with fresh background noise.
 Each case uses the public Amateur key and sends `0101010101` in simulation.
 A pass requires the correct DATA at the scheduled address and completion

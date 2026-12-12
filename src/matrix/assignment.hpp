@@ -510,6 +510,10 @@ struct Job {
     // Require the same audits and honor their device quarantine even when
     // only device lanes may claim the job's primary work.
     bool audit_device_only = false;
+    // Optional notification for a device that retains only audited outputs.
+    // Runs under the claim mutex before the tile is returned. It must not
+    // block or throw.
+    std::function<void(unsigned device, std::uint32_t unit, std::uint32_t slot)> retain_audit;
     std::function<void(std::uint32_t unit, std::uint32_t slot)> reference;
     std::function<bool(std::uint32_t unit, std::uint32_t slot)> agrees;
 };

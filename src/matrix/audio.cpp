@@ -206,16 +206,15 @@ constexpr std::size_t observation_queue_limit = 8; // 1.28 s of 160 ms rows (~45
 constexpr std::size_t iq_queue_seconds = 30;
 constexpr std::size_t iq_queue_packet_limit = 768;
 
-std::pair<double, double> audio_band_edges(const Profile& profile, double extra_hz = 0) {
-    const double base = grid_center_hz + profile.nominal_shift_hz;
+std::pair<double, double> audio_band_edges(const Profile& profile, double center_hz, double extra_hz = 0) {
     if (profile.hopping) extra_hz += 6 * profile.bin_spacing_hz();
-    const double low = base + profile.position_hz(profile.position_begin());
-    const double high = base + profile.position_hz(profile.position_begin() + profile.position_extent() - 1);
+    const double low = center_hz + profile.position_hz(profile.position_begin());
+    const double high = center_hz + profile.position_hz(profile.position_begin() + profile.position_extent() - 1);
     return {low - extra_hz, high + extra_hz};
 }
 
 std::pair<double, double> transmit_audio_band(const Profile& profile, bool cover, bool with_helper) {
-    auto [low, high] = audio_band_edges(profile);
+    auto [low, high] = audio_band_edges(profile, grid_center_hz + profile.nominal_shift_hz);
     if (cover) {
         const auto band = detail::cover::band(profile);
         const double center = grid_center_hz + profile.nominal_shift_hz + band.center_hz;
@@ -246,7 +245,8 @@ HelperMeasures measure_helper(std::span<const Sample> waveform, const Profile& p
     }
     const fft::DoublePlan plan(size, stop);
     fft::fft(spectrum, false, plan, stop);
-    const auto [low, high] = audio_band_edges(profile, guarded_cover_transition_hz);
+    const auto [low, high] = audio_band_edges(profile, grid_center_hz + profile.nominal_shift_hz,
+                                              guarded_cover_transition_hz);
     const double base = grid_center_hz + profile.nominal_shift_hz;
     const double bins_per_hz = double(size) / profile.iq_rate();
     // Include the two partially intersecting edge bins. With no added taper,
@@ -582,7 +582,8 @@ private:
 class CaptureAssembler {
 public:
     using Publish = std::function<bool(CaptureRow)>;
-    explicit CaptureAssembler(Publish publish, bool measure_power = true) : publish_(std::move(publish)) {
+    explicit CaptureAssembler(Publish publish, bool measure_power = true, bool wide_if = false)
+        : publish_(std::move(publish)), wide_if_(wide_if) {
         if (measure_power) plan_.emplace(cell_samples);
     }
     void gap() { row_ = {}; used_ = 0; gap_before_ = true; }
@@ -604,7 +605,7 @@ private:
     bool publish_row() {
         row_.sample_count = used_;
         row_.gap_before = gap_before_;
-        if (plan_) detail::measure_capture_row(row_, *plan_);
+        if (plan_) detail::measure_capture_row(row_, *plan_, wide_if_);
         disabled_ = !publish_(std::move(row_));
         gap_before_ = false;
         row_ = {};
@@ -612,6 +613,7 @@ private:
         return !disabled_;
     }
     Publish publish_;
+    const bool wide_if_;
     std::optional<modem::detail::search_fft::FloatPlan> plan_;
     CaptureRow row_{};
     std::size_t used_ = 0;
@@ -621,7 +623,8 @@ private:
 
 class IqResamplers {
 public:
-    IqResamplers(std::uint32_t from, std::uint32_t to) : real_(from, to), imag_(from, to) {}
+    IqResamplers(std::uint32_t from, std::uint32_t to, audio::ResamplingBand band = audio::ResamplingBand::standard)
+        : real_(from, to, false, band), imag_(from, to, false, band) {}
 
     double passband_hz() const noexcept { return real_.passband_hz(); }
 
@@ -655,11 +658,13 @@ class CaptureConverter {
     std::optional<IqResamplers> interpolation_;
 
 public:
-    explicit CaptureConverter(std::uint32_t iq_rate)
-        : input_(audio_sample_rate, iq_rate == sample_rate ? sample_rate : baseband_rate) {
-        // Higher FFT sample clocks still process a narrow real audio band.
-        // Remove the downmixer image before interpolating onto those clocks.
-        if (iq_rate != sample_rate) interpolation_.emplace(baseband_rate, iq_rate);
+    explicit CaptureConverter(std::uint32_t iq_rate, bool wide_if = false)
+        : input_(audio_sample_rate, wide_if || iq_rate == sample_rate ? iq_rate : baseband_rate,
+                 wide_if ? audio::ResamplingBand::wide_audio : audio::ResamplingBand::standard) {
+        // A wide IF has enough separation from the conjugate image to use
+        // the full complex capture band. Ordinary audio still needs the
+        // narrow image filter before interpolation to its FFT clock.
+        if (!wide_if && iq_rate != sample_rate) interpolation_.emplace(baseband_rate, iq_rate);
     }
 
     double passband_hz() const noexcept {
@@ -855,8 +860,8 @@ void listen(const Profile& profile, const Crypto& key, const Search& search,
     std::exception_ptr converter_failure, scorer_failure;
     std::atomic<bool> configured{false};
     std::atomic<bool> ended{false};
-    double center_frequency = 0;
-    CaptureConverter converter(iq_rate);
+    const double center_frequency = profile.receive_audio_center_hz();
+    CaptureConverter converter(iq_rate, profile.wide_if_capture);
     const auto iq_passband_hz = converter.passband_hz();
     std::uint64_t input_frame = 0;
     std::uint64_t samples_since_update = 0;
@@ -872,7 +877,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& search,
     if (observe) {
         capture_assembler = std::make_unique<CaptureAssembler>([&](CaptureRow row) {
             return observation_queue.put(std::move(row));
-        });
+        }, true, profile.wide_if_capture);
         observation_worker = execution::Thread([&] {
             try {
                 while (auto row = observation_queue.take()) observe(std::move(*row));
@@ -939,7 +944,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& search,
                     gap.discontinuity = true;
                     if (!iq_queue.put(std::move(gap)))
                         throw Error("Matrix converted-IQ queue overflowed at capture discontinuity");
-                    converter = CaptureConverter(iq_rate);
+                    converter = CaptureConverter(iq_rate, profile.wide_if_capture);
                     input_frame = 0;
                     next_iq = 0;
                     date.reset();
@@ -984,16 +989,15 @@ void listen(const Profile& profile, const Crypto& key, const Search& search,
                 return queue.put(samples, dating.observe(samples.size(), std::exchange(next_timing, std::nullopt)));
             }, stop,
             [&](const audio::StreamFormat& format) {
-                center_frequency = grid_center_hz + profile.nominal_shift_hz;
                 if (format.logical_rate != audio_sample_rate)
                     throw Error("Matrix requires 48 kHz logical audio capture");
                 const auto guard_hz = double(search.carrier_radius_hz) +
                     (profile.wide_offset_pool() ? search.wide_offset_guard_hz : 0.);
-                const auto [low_edge, high_edge] = audio_band_edges(profile, guard_hz);
+                const auto [low_edge, high_edge] = audio_band_edges(profile, center_frequency, guard_hz);
                 if (profile.wide_offset_pool() &&
-                    (low_edge < wide_offset_audio_low_hz || high_edge > wide_offset_audio_high_hz ||
+                    (low_edge < profile.capture_audio_low_hz() || high_edge > profile.capture_audio_high_hz() ||
                      std::max(center_frequency - low_edge, high_edge - center_frequency) >
-                         std::min(iq_passband_hz, double(wide_offset_iq_edge_hz))))
+                         std::min(iq_passband_hz, double(profile.capture_iq_edge_hz()))))
                     throw Error("Matrix wide-offset search exceeds the qualified audio conversion band");
                 const auto required_low = search.helper_assistance
                     ? std::min(low_edge, helper::low_pilot_frequency_hz - search.carrier_radius_hz) : low_edge;
@@ -1095,7 +1099,7 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
             return produced;
         }, stop,
         [&](const audio::StreamFormat& format) {
-            const auto [low_edge, high_edge] = audio_band_edges(profile);
+            const auto [low_edge, high_edge] = audio_band_edges(profile, grid_center_hz + profile.nominal_shift_hz);
             if (format.logical_rate != audio_sample_rate ||
                 low_edge < 175 || format.usable_passband_hz < high_edge)
                 throw Error("Selected audio device cannot pass the configured Matrix transmit band");

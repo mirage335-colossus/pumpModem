@@ -576,7 +576,10 @@ void Round::plan_audits(unsigned device, Units taken) {
             const auto offset = cost.audits_owed
                 ? (k ? taken.count - 1 : 0u)
                 : std::uint32_t((knowledge_.rounds * 2654435761u + device) % taken.count);
-            audits_.push_back({j, taken.first + offset, audit_used_[j]++, device, false});
+            const auto unit = taken.first + offset;
+            const auto slot = audit_used_[j]++;
+            audits_.push_back({j, unit, slot, device, false});
+            if (job.retain_audit) job.retain_audit(device, unit, slot);
             audits_waiting_.fetch_add(1, std::memory_order_relaxed);
             ++planned;
         }

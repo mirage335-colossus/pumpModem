@@ -812,6 +812,8 @@ int main(int argc, char** argv) {
                       << " planned_carrier_radius_hz=" << planned->search.carrier_radius_hz
                       << " planned_carrier_wander_hz=" << planned->search.long_carrier_wander_hz
                       << " planned_tone_positions=" << profile.position_count()
+                      << " planned_wide_if=" << profile.wide_if_capture
+                      << " planned_receive_audio_center_hz=" << profile.receive_audio_center_hz()
                       << " planned_daily_carrier=" << profile.daily_carrier_model()
                       << " planned_adaptive_sections=" << planned->search.wide_offset_section_bins.size()
                       << " minimum_capture_audio_hz=" << planned->minimum_capture_audio_hz

@@ -337,18 +337,15 @@ assert(suiteOffsets.every((offset,index)=>offset>=0&&(index===0||offset>suiteOff
     'The combined cases omitted a suite or displayed the suite headings out of order');
 const sections=suiteOffsets.map((start,index)=>combinedReport.slice(start,suiteOffsets[index+1]??combinedReport.length));
 const suiteLosses=results=>[...results.matchAll(/(\d+\.\d) dB loss/g)].map(match=>Number(match[1]));
-for(const section of sections.slice(0,3)) {
+for(const section of sections) {
     const losses=suiteLosses(section);
     assert.equal(losses.length,13,'An accepted HF suite omitted a declared spread');
     assert(losses.every(loss=>loss<=210)&&losses.some(loss=>loss<210),'An HF suite ignored the loss ceiling');
 }
-const checkSkipped=section=>{
-    assert.equal([...section.matchAll(/ · Skipped\b/g)].length,13,'An unsupported HF suite omitted a declared spread');
-    assert.equal([...section.matchAll(/capture|passband|oscillator/g)].length>=13,true,
-        'An unsupported case omitted the receiver limit');
-    assert.equal(suiteLosses(section).length,0,'An unsupported HF case displayed an accepted loss');
+const checkWideIf=section=>{
+    assert.equal([...section.matchAll(/ · Wide IF\b/g)].length,13,'A Free-Running Crystal case omitted its receive band requirement');
 };
-checkSkipped(sections[3]);
+checkWideIf(sections[3]);
 assert(suiteActions.every(label=>!control(label).enabled),'Matrix allowed another suite while one was running');
 await act(4,control('Cancel').id);
 await wait(()=>suiteActions.every(label=>control(label)?.enabled)&&suiteResults()?.includes('Cancelled'));
@@ -360,22 +357,16 @@ await act(11,matrixConsoleTab.id);
 assert.equal(control('Operation').selected,'live','Matrix suite changed the Console operation');
 await act(2,control('Operation').id,'simulation');
 await act(11,matrixSuiteTab.id);
-{
-    const index=2;
+for(const index of [2,3]) {
     await act(4,control(hfSuiteActions[index]).id);
     await wait(()=>suiteResults()?.includes(`\n${suiteHeadings[index]}\n`)&&suiteResults()?.includes(' · Running'));
-    assert.equal(suiteLosses(suiteResults()).length,13,'Mediocre omitted an accepted spread');
-    await act(4,control('Cancel').id);
-    await wait(()=>suiteActions.every(label=>control(label)?.enabled)&&suiteResults()?.includes('Cancelled'));
-}
-for(const index of [3]) {
-    await act(4,control(hfSuiteActions[index]).id);
-    await wait(()=>suiteActions.every(label=>control(label)?.enabled)&&suiteResults()?.includes(`\n${suiteHeadings[index]}\n`));
     const report=suiteResults();
     assert(!suiteHeadings.some((heading,other)=>other!==index&&report.includes(`\n${heading}\n`)),
         'An individual HF action ran a different suite');
-    checkSkipped(report);
-    assert(!report.includes(' · Running')&&!control('Cancel').enabled,'Planner rejection left HF work active');
+    assert.equal(suiteLosses(report).length,13,'An individual HF action omitted an accepted spread');
+    if(index===3)checkWideIf(report);
+    await act(4,control('Cancel').id);
+    await wait(()=>suiteActions.every(label=>control(label)?.enabled)&&suiteResults()?.includes('Cancelled'));
 }
 
 await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Modem').id);

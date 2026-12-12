@@ -714,6 +714,33 @@ receiver combines evidence before counting on longer coherent looks.
 [Hierarchical search and phase-model uncertainty](https://arxiv.org/abs/1610.06831) ·
 [Native daily-motion results](../../docs/matrix-modem.md#daily-carrier-motion-and-adaptive-apertures)
 
+### Wide acquisition with a free-running crystal
+
+At 30 MHz the declared 100 ppm pairwise carrier error covers 6,000 Hz.
+The fixed 250–3,500 Hz audio filter is only 3,250 Hz wide. At the two
+carrier extremes, a conventional receiver would observe at most the
+opposite 250 Hz edges of a transmitter constrained to that same audio
+band. For Aurora Worst, subtract about 113 Hz for the receive spread and
+filter allowance plus a transmit skirt. The remaining 87 Hz at an edge
+cannot fit two tones separated by 125 Hz. A compact fixed FSK allocation
+therefore cannot serve both signs through that front end. Two keyed
+single-frequency temporal replicas near opposite edges might provide
+half-time coverage. They would need a new waveform, a bound on motion
+between observation intervals and a physical quiet test that accounts
+for unobserved intervals.
+
+A wide receive-only translation preserves the transmitted allocation.
+The existing 8 kHz I/Q FFT supports the enlarged carrier family with
+an explicit ±3,500 Hz usable band. The **55 Hz** two-sigma Gaussian
+declaration gives σ = 27.5 Hz. The ordinary edge allowance adds
+55 + 7.8125 + 50 Hz, or about 4.10σ. The ideal stationary Gaussian
+places about 0.0021% of its power beyond each such edge. This is a
+model-based guard. Receiver filter ripple, noise coloration, channel
+variation and oscillator stability require separate evidence.
+[Wide IF implementation](../../docs/matrix-modem.md#free-running-crystal-wide-receive-if) ·
+[ITU-R Gaussian scatter model](https://www.itu.int/rec/R-REC-F.1487/en) ·
+[Aricoche et al. on time-varying HF paths](https://doi.org/10.3389/fspas.2026.1848834)
+
 ### Bounded common Doppler search for HF Typical
 
 The fixed center at 0.5 Hz spread missed a 0.70 Hz common propagation

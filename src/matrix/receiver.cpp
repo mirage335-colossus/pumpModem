@@ -274,6 +274,11 @@ struct LongWanderLane {
     WanderPruning pruning;
 };
 
+struct WanderShiftRange {
+    unsigned path;
+    int first_shift, last_shift;
+};
+
 struct LongWanderSearch {
     static constexpr std::size_t max_adaptive_rows = 4096;
     struct DeviceTile {
@@ -287,6 +292,7 @@ struct LongWanderSearch {
     std::vector<float> subrows;
     std::vector<float> adaptive_subrows;
     std::vector<std::uint32_t> bin_offsets;
+    std::vector<WanderShiftRange> eligible;
     std::array<DeviceTile, detail::assignment::device_limit> devices;
     detail::assignment::Ledger ledger;
 };
@@ -367,7 +373,9 @@ Search normalized_search(Search search, double frequency_scale) {
 } // namespace
 
 void Search::validate(std::uint32_t iq_rate) const {
-    const auto max_carrier = wide_offset_guard_hz > 0 && iq_rate == 8000 ? wide_offset_iq_edge_hz : 31.25;
+    // Profile-specific capture bounds are checked by Receiver after the
+    // public Search settings have been validated in physical units.
+    const auto max_carrier = wide_offset_guard_hz > 0 && iq_rate == 8000 ? wide_if_iq_edge_hz : 31.25;
     if (!ordinal_count || ordinal_count > 16 || (quiet_slots != 1 && quiet_slots != 2) ||
         (compute != Compute::automatic && compute != Compute::cpu && compute != Compute::gpu) || first_ordinal >
             std::numeric_limits<std::uint64_t>::max() - ordinal_count ||
@@ -475,7 +483,8 @@ float Search::energy_cutoff_for(const Profile& profile, bool acquiring) const {
             // Bound the whole half-bin carrier family. The receiver stores
             // frequencies in normalized units internally, so use the
             // physical passband bound for both planning and scoring.
-            const auto centers = std::size_t(2 * std::ceil(wide_offset_iq_edge_hz / (profile.bin_spacing_hz() / 2.)));
+            const auto centers = std::size_t(2 * std::ceil(profile.capture_iq_edge_hz() /
+                (profile.bin_spacing_hz() / 2.)));
             return detail::carrier_trajectory_cutoff(cutoff, centers);
         }
         return long_diffuse_translations ?
@@ -589,6 +598,7 @@ struct Receiver::Impl {
         std::uint64_t sample;
     };
     std::optional<CaptureAnchor> capture_utc;
+    std::optional<CaptureAnchor> tracked_capture_anchor;
     std::vector<CaptureAnchor> long_capture_history;
     // Compact bucket fallback leaves the transmitter's position within an
     // acquired key bucket unresolved. The exact calendars need no interval.
@@ -843,6 +853,19 @@ struct Receiver::Impl {
         unsigned row, address;
     };
 
+    bool compatible_tracked_utc(std::uint64_t sample, std::uint64_t address) const {
+        const auto& anchor = *tracked_capture_anchor;
+        const auto captured = capture_time(sample, anchor);
+        const auto scheduled = utc_address_time(address, key_quantum);
+        const auto age = sample > anchor.sample ? sample - anchor.sample : anchor.sample - sample;
+        const auto ns_per_sample = std::int64_t{1'000'000'000} / profile.iq_rate();
+        const long double clock_slip = static_cast<long double>(age) * ns_per_sample *
+            search.clock_tolerance_ppm / (1.e6L - search.clock_tolerance_ppm);
+        const auto clock_guard = std::chrono::duration_cast<std::chrono::nanoseconds>(utc_search_radius).count();
+        return std::abs((captured - scheduled).count()) <= clock_guard +
+            (aperture_step + 1) * ns_per_sample + clock_slip;
+    }
+
     std::vector<StartAddress> start_addresses(std::uint64_t start, unsigned count,
                                               std::size_t calendar_step = 0) const {
         std::vector<StartAddress> pairs;
@@ -865,6 +888,19 @@ struct Receiver::Impl {
                 for (unsigned address = first; address < first + addresses; ++address)
                     pairs.push_back({row, address});
             }
+        }
+        if (tracked_capture_anchor) {
+            // A known continuation address still constrains physical timing.
+            // On the wide search, an impossible early aperture can mistake
+            // energy from the previous word for DATA at the successor address.
+            const auto compatible = [&](const StartAddress& pair) {
+                return compatible_tracked_utc(start + std::uint64_t(pair.row) * aperture_step,
+                                              schedules[pair.address].ordinal);
+            };
+            // Retain the full local search if no row agrees with the
+            // established date. A date alone never scores absence.
+            if (std::ranges::any_of(pairs, compatible))
+                std::erase_if(pairs, [&](const auto& pair) { return !compatible(pair); });
         }
         return pairs;
     }
@@ -2473,10 +2509,20 @@ struct Receiver::Impl {
     }
 
     void correct_long_wander(const detail::CarrierTrajectoryPath& path, std::span<float> energy,
-                            std::span<float> wide) const {
+                            std::span<float> wide, bool restrict_to_candidates = false) const {
         const auto& subrows = long_wander->subrows;
         const auto& adaptive_subrows = long_wander->adaptive_subrows;
         const auto sections = long_wander->geometry.sections_per_tone;
+        // Adaptive power was already weighted in physical frequency. After
+        // correction both scorers only read bins that a legal word and
+        // carrier can select. A post-correction spread needs its neighbors.
+        const auto carrier_bins = std::size_t(path.last_shift - path.first_shift + 1);
+        const auto candidate_bins = 2 * (profile.position_extent() - 1) + carrier_bins;
+        const bool restricted = restrict_to_candidates && profile.wide_if_capture && !wide.empty() &&
+            !adaptive_subrows.empty() && candidate_bins < projection_bins;
+        const auto begin = restricted ? fft_bin(profile.position_begin(), path.first_shift) : 0u;
+        const auto head = restricted ? std::min(candidate_bins, std::size_t(projection_bins - begin)) : projection_bins;
+        const auto tail = restricted ? candidate_bins - head : 0;
         for (unsigned slot = 0; slot < tones; ++slot) {
             auto* power = energy.data() + slot * projection_bins;
             auto* adaptive = adaptive_subrows.empty() || wide.empty() ? nullptr : wide.data() + slot * projection_bins;
@@ -2489,18 +2535,34 @@ struct Receiver::Impl {
                 const auto shift = path.offsets.empty() ? 0u : unsigned(path.offsets[row]) & (projection_bins - 1);
                 const auto first = projection_bins - shift;
                 const auto add = [&](float* output, const float* physical) {
+                    if (restricted) {
+                        const auto add_span = [&](std::size_t start, std::size_t count) {
+                            const auto source = (start + shift) & (projection_bins - 1);
+                            const auto first_count = std::min(count, projection_bins - source);
+                            auto* target = output + start;
+                            std::transform(target, target + first_count, physical + source, target, std::plus<>{});
+                            std::transform(target + first_count, target + count,
+                                           physical, target + first_count, std::plus<>{});
+                        };
+                        add_span(begin, head);
+                        if (tail) add_span(0, tail);
+                        return;
+                    }
                     std::transform(output, output + first, physical + shift, output, std::plus<>{});
                     std::transform(output + first, output + projection_bins, physical, output + first, std::plus<>{});
                 };
                 add(power, subrows.data() + row * projection_bins);
                 if (adaptive) add(adaptive, adaptive_subrows.data() + row * projection_bins);
             }
-            for (unsigned bin = 0; bin < projection_bins; ++bin)
-                power[bin] = std::clamp(power[bin], 0.f, power_cap);
+            const auto clip = [&](float* output) {
+                const auto clamp = [](float value) { return std::clamp(value, 0.f, power_cap); };
+                std::transform(output + begin, output + begin + head, output + begin, clamp);
+                std::transform(output, output + tail, output, clamp);
+            };
+            clip(power);
             if (wide.empty()) continue;
             if (adaptive) {
-                for (unsigned bin = 0; bin < projection_bins; ++bin)
-                    adaptive[bin] = std::clamp(adaptive[bin], 0.f, power_cap);
+                clip(adaptive);
                 continue;
             }
             spread_power(std::span(power, projection_bins), wide.subspan(slot * projection_bins, projection_bins),
@@ -2513,19 +2575,19 @@ struct Receiver::Impl {
     }
 
     template<class Consume>
-    WanderPruning score_host_wander_path(const detail::CarrierTrajectoryPath& path,
+    WanderPruning score_host_wander_path(const detail::CarrierTrajectoryPath& path, int first_shift, int last_shift,
             std::span<const StartAddress> addresses, LongWanderLane& lane, const Consume& consume,
             const std::atomic<float>* incumbent = nullptr, float scale = 0.f,
             float admission = -std::numeric_limits<float>::infinity()) {
-        correct_long_wander(path, lane.energy, lane.spread);
-        const unsigned shifts = path.last_shift - path.first_shift + 1;
+        correct_long_wander(path, lane.energy, lane.spread, profile.wide_if_capture);
+        const unsigned shifts = last_shift - first_shift + 1;
         WanderPruning pruning;
         if (incumbent) {
             lane.support_upper[0].resize(shifts);
-            wander_support_upper(lane.energy, profile, path.first_shift, scale, 1.f, lane.support_upper[0]);
+            wander_support_upper(lane.energy, profile, first_shift, scale, 1.f, lane.support_upper[0]);
             if (search.spread) {
                 lane.support_upper[1].resize(shifts);
-                wander_support_upper(lane.spread, profile, path.first_shift, scale, wander_support_gain(true),
+                wander_support_upper(lane.spread, profile, first_shift, scale, wander_support_gain(true),
                                      lane.support_upper[1]);
             }
             const auto threshold = incumbent->load(std::memory_order_relaxed);
@@ -2561,7 +2623,7 @@ struct Receiver::Impl {
                     const auto count = end - begin;
                     const auto run = std::span(hypotheses).first(count);
                     const auto maxima = std::span(results).first(count);
-                    const int first = path.first_shift + int(begin);
+                    const int first = first_shift + int(begin);
                     for (unsigned k = 0; k < count; ++k)
                         run[k] = {0, address * tones, first + int(k), 1};
                     detail::score_cpu_shifts({values, maps, run, tones, phase_map, map_bank}, run, maxima);
@@ -2591,29 +2653,67 @@ struct Receiver::Impl {
 
     std::pair<Peak, std::size_t> score_shared_wander(std::uint64_t onset, std::span<const StartAddress> addresses,
             std::span<const std::shared_ptr<detail::DeviceScorer>> scorers, unsigned lanes,
-            float scale, float cutoff, std::stop_token stop) {
+            float scale, float cutoff, std::stop_token stop, std::span<const WanderShiftRange> eligible = {}) {
         namespace assign = detail::assignment;
         auto& bank = *long_wander;
         const bool forced = search.compute == Compute::gpu;
+        const bool reduce = profile.wide_if_capture;
         const unsigned apertures = search.spread ? 2 : 1;
         const auto& paths = bank.geometry.paths;
-        std::vector<std::size_t> offsets(paths.size() + 1);
+        const auto path_count = eligible.empty() ? paths.size() : eligible.size();
+        const auto candidate = [&](unsigned unit) {
+            if (!eligible.empty()) return eligible[unit];
+            const auto& path = paths[unit];
+            return WanderShiftRange{unit, path.first_shift, path.last_shift};
+        };
+        std::vector<std::size_t> offsets(path_count + 1);
         std::size_t most_scores = 0;
-        for (std::size_t path = 0; path < paths.size(); ++path) {
-            const auto count = addresses.size() * apertures * (paths[path].last_shift - paths[path].first_shift + 1);
-            offsets[path + 1] = offsets[path] + count;
+        for (unsigned unit = 0; unit < path_count; ++unit) {
+            const auto range = candidate(unit);
+            const auto count = addresses.size() * apertures * (range.last_shift - range.first_shift + 1);
+            offsets[unit + 1] = offsets[unit] + count;
             most_scores = std::max(most_scores, count);
         }
-        std::vector<detail::Maximum> results(offsets.back());
-        const auto path_scores = [&](std::size_t path) {
-            return std::span(results).subspan(offsets[path], offsets[path + 1] - offsets[path]);
+        // Wide IF can score billions of words per onset. Keep the exact
+        // winner of each path, plus full scores in active tiles and audit
+        // slots. A repair replaces a path's entire winner before commit.
+        const auto scored_units = offsets.back();
+        std::vector<detail::Maximum> results(reduce ? 0 : scored_units);
+        static_assert(sizeof(Peak) <= 128 && sizeof(detail::Maximum) == 16 && sizeof(Hypothesis) == 20);
+        std::vector<Peak> peaks(reduce ? path_count : 0);
+        const auto path_scores = [&](std::size_t unit) {
+            return std::span(results).subspan(offsets[unit], offsets[unit + 1] - offsets[unit]);
         };
-        const auto host_path = [&](unsigned path, LongWanderLane& lane, std::span<detail::Maximum> output) {
-            score_host_wander_path(paths[path], addresses, lane,
+        const auto consume_path = [&](unsigned unit, std::span<const detail::Maximum> values, Peak& best) {
+            const auto range = candidate(unit);
+            const unsigned shifts = range.last_shift - range.first_shift + 1;
+            for (const auto [row, address] : addresses)
+                for (unsigned aperture = 0; aperture < apertures; ++aperture) {
+                    consume_wander_scores(values.first(shifts), range.path, address, aperture != 0,
+                        range.first_shift, scale, cutoff, onset, best);
+                    values = values.subspan(shifts);
+                }
+        };
+        const auto host_scores = [&](unsigned unit, LongWanderLane& lane, std::span<detail::Maximum> output) {
+            const auto range = candidate(unit);
+            score_host_wander_path(paths[range.path], range.first_shift, range.last_shift, addresses, lane,
                 [&](unsigned, bool, int, std::span<const detail::Maximum> values) {
                     std::ranges::copy(values, output.begin());
                     output = output.subspan(values.size());
                 });
+        };
+        const auto host_path = [&](unsigned unit, LongWanderLane& lane) {
+            if (!reduce) {
+                host_scores(unit, lane, path_scores(unit));
+                return;
+            }
+            const auto range = candidate(unit);
+            Peak best;
+            score_host_wander_path(paths[range.path], range.first_shift, range.last_shift, addresses, lane,
+                [&](unsigned address, bool spread, int first_shift, std::span<const detail::Maximum> values) {
+                    consume_wander_scores(values, range.path, address, spread, first_shift, scale, cutoff, onset, best);
+                });
+            peaks[unit] = best;
         };
         // With one section per tone, correction is just a circular shift of
         // the same clipped power row. Spread smoothing commutes with that
@@ -2632,41 +2732,57 @@ struct Receiver::Impl {
         constexpr unsigned dense_paths = 8;
         constexpr unsigned shared_paths = 64;
         constexpr unsigned audit_slots = 8;
-        std::vector<detail::Maximum> audit(audit_slots * most_scores);
+        const auto audit_scores = forced && reduce ? 0 : audit_slots * most_scores;
+        std::vector<detail::Maximum> audit(audit_scores);
+        std::vector<detail::Maximum> audited_output(reduce ? audit_scores : 0);
+        std::array<std::array<unsigned, audit_slots>, assign::device_limit> audit_units;
+        for (auto& slots : audit_units) slots.fill(std::numeric_limits<unsigned>::max());
+        decltype(assign::Job::retain_audit) retain_audit;
+        if (reduce && !forced) retain_audit = [&](unsigned adapter, std::uint32_t unit, std::uint32_t slot) noexcept {
+            audit_units[adapter][slot] = unit;
+        };
         std::array<detail::DeviceScore, assign::device_limit> receipts;
         // Round callbacks borrow the scratch of their active pool lane.
         static thread_local unsigned lane_index = 0;
         float difference = 0.f;
         const assign::Job job{
             .kind = assign::Kind::energy,
-            .units = static_cast<unsigned>(paths.size()),
+            .units = static_cast<unsigned>(path_count),
             .host = !forced,
             .devices = (1u << scorers.size()) - 1u,
-            .score = [&](std::uint32_t path) { host_path(path, long_wander_lane(lane_index), path_scores(path)); },
+            .score = [&](std::uint32_t unit) { host_path(unit, long_wander_lane(lane_index)); },
             .session = [&](unsigned adapter, const assign::Claim& claim, std::string& error) {
                 return scorers[adapter]->energy_session(forced, [&](detail::DeviceScorer& device) {
                     auto& tile = bank.devices[adapter];
+                    std::vector<detail::Maximum> tile_output;
                     const auto score_range = [&](assign::Units range, bool shared) {
                         if (!shared) {
                             tile.rows.reserve(dense_paths * apertures * row_stride);
                             tile.rows.resize(std::size_t(range.count) * apertures * row_stride);
                         }
-                        auto output = std::span(results).subspan(offsets[range.first],
-                            offsets[range.first + range.count] - offsets[range.first]);
+                        const auto output_size = offsets[range.first + range.count] - offsets[range.first];
+                        std::span<detail::Maximum> output;
+                        if (reduce) {
+                            if (tile_output.empty()) tile_output.reserve(
+                                std::min<std::size_t>(path_count, shared ? shared_paths : dense_paths) * most_scores);
+                            tile_output.resize(output_size);
+                            output = tile_output;
+                        } else output = std::span(results).subspan(offsets[range.first], output_size);
                         tile.hypotheses.clear();
                         tile.hypotheses.reserve(output.size());
                         for (unsigned i = 0; i < range.count; ++i) {
-                            const auto& path = paths[range.first + i];
+                            const auto item = candidate(range.first + i);
+                            const auto& path = paths[item.path];
                             const auto first_row = shared ? 0u : i * apertures * tones;
                             if (!shared) {
                                 auto rows = std::span(tile.rows).subspan(std::size_t(i) * apertures * row_stride,
                                                                         apertures * row_stride);
                                 correct_long_wander(path, rows.first(row_stride), rows.subspan(row_stride));
                             }
-                            const auto path_offset = shared ? (range.first + i) * tones : 0u;
+                            const auto path_offset = shared ? item.path * tones : 0u;
                             for (const auto [row, address] : addresses)
                                 for (unsigned aperture = 0; aperture < apertures; ++aperture)
-                                    for (int shift = path.first_shift; shift <= path.last_shift; ++shift)
+                                    for (int shift = item.first_shift; shift <= item.last_shift; ++shift)
                                         tile.hypotheses.push_back({
                                             first_row + aperture * tones, address * tones, shift, 1, path_offset});
                         }
@@ -2693,6 +2809,21 @@ struct Receiver::Impl {
                             if (long_energy_cpu_confirmation(output[i], spread, cutoff))
                                 output[i] = detail::score_cpu(batch, hypothesis);
                         }
+                        if (reduce) {
+                            const auto unit_output = [&](unsigned unit) {
+                                return output.subspan(offsets[unit] - offsets[range.first], offsets[unit + 1] - offsets[unit]);
+                            };
+                            for (unsigned unit = range.first; unit < range.first + range.count; ++unit) {
+                                Peak best;
+                                consume_path(unit, unit_output(unit), best);
+                                peaks[unit] = best;
+                            }
+                            for (unsigned slot = 0; slot < audit_slots; ++slot) {
+                                const auto unit = audit_units[adapter][slot];
+                                if (unit >= range.first && unit - range.first < range.count)
+                                    std::ranges::copy(unit_output(unit), audited_output.data() + slot * most_scores);
+                            }
+                        }
                         total.refine_seconds += seconds(confirmation_started);
                         return true;
                     };
@@ -2713,12 +2844,14 @@ struct Receiver::Impl {
                 });
             },
             .audit_slots = audit_slots,
-            .reference = [&](std::uint32_t path, std::uint32_t slot) {
-                host_path(path, long_wander_lane(lane_index), std::span(audit).subspan(slot * most_scores,
-                    offsets[path + 1] - offsets[path]));
+            .retain_audit = std::move(retain_audit),
+            .reference = [&](std::uint32_t unit, std::uint32_t slot) {
+                host_scores(unit, long_wander_lane(lane_index), std::span(audit).subspan(slot * most_scores,
+                    offsets[unit + 1] - offsets[unit]));
             },
-            .agrees = [&](std::uint32_t path, std::uint32_t slot) {
-                const auto actual = path_scores(path);
+            .agrees = [&](std::uint32_t unit, std::uint32_t slot) {
+                const auto actual = reduce ? std::span(audited_output).subspan(slot * most_scores,
+                    offsets[unit + 1] - offsets[unit]) : path_scores(unit);
                 const auto expected = std::span(audit).subspan(slot * most_scores, actual.size());
                 float worst = 0.f;
                 for (std::size_t i = 0; i < actual.size(); ++i)
@@ -2727,8 +2860,14 @@ struct Receiver::Impl {
                 return worst <= energy_dispatch_guard;
             },
         };
+        // In a certified menu the work per retained path follows the width
+        // of its surviving carrier range. Bucket that width so neighboring
+        // onsets can reuse timings as the number of retained paths changes.
+        const auto unit_width = path_count * addresses.size() * apertures;
+        const auto measured_shifts = eligible.empty() ? static_cast<unsigned>(path_count) :
+            std::bit_ceil(static_cast<unsigned>((scored_units + unit_width - 1) / unit_width));
         auto& knowledge = bank.ledger.find({tones, profile.cells_per_tone, 0,
-            static_cast<unsigned>(addresses.size()), static_cast<unsigned>(paths.size()), apertures});
+            static_cast<unsigned>(addresses.size()), measured_shifts, apertures});
         assign::Round round(bank.ledger, knowledge, std::span(&job, 1), lanes,
                             static_cast<unsigned>(scorers.size()), stop);
         energy_search.parallel_admitted(round.lanes(), stop, [&](std::size_t lane) {
@@ -2748,8 +2887,7 @@ struct Receiver::Impl {
                 while (!stop.stop_requested()) {
                     const auto item = next.fetch_add(1, std::memory_order_relaxed);
                     if (item >= scored.repair.size()) break;
-                    const auto path = scored.repair[item].second;
-                    host_path(path, lane, path_scores(path));
+                    host_path(scored.repair[item].second, lane);
                 }
             });
             repair_seconds = seconds(started);
@@ -2788,40 +2926,38 @@ struct Receiver::Impl {
             stats.readback_seconds = receipt.readback_seconds;
             stats.refine_seconds = receipt.refine_seconds;
         }
-        const auto host_units = results.size() - device_units;
+        const auto host_units = scored_units - device_units;
         const auto host_seconds = (work.host_lane_seconds + work.audit_lane_seconds) / report.lanes + repair_seconds;
         if (host_units || host_seconds > 0.) add_work(stats.cpu, host_units, host_seconds);
-        if (device_units && host_units) add_work(stats.scoring_overlap, results.size(), report.seconds);
+        if (device_units && host_units) add_work(stats.scoring_overlap, scored_units, report.seconds);
         if (device_units && (host_units || stats.route != "GPU")) stats.route = "CPU + GPU";
         if (host_units && stats.route == "GPU") stats.route = "CPU + GPU";
 
         Peak best;
-        for (unsigned index = 0; index < paths.size(); ++index) {
-            const auto& path = paths[index];
-            const unsigned shifts = path.last_shift - path.first_shift + 1;
-            auto values = path_scores(index);
-            for (const auto [row, address] : addresses)
-                for (unsigned aperture = 0; aperture < apertures; ++aperture) {
-                    consume_wander_scores(values.first(shifts), index, address, aperture != 0,
-                        path.first_shift, scale, cutoff, onset, best);
-                    values = values.subspan(shifts);
-                }
+        if (reduce) {
+            for (const auto& peak : peaks)
+                if (peak.score > best.score || (peak.score == best.score && peak.long_wander_path < best.long_wander_path))
+                    best = peak;
+        } else {
+            for (unsigned unit = 0; unit < path_count; ++unit) consume_path(unit, path_scores(unit), best);
         }
-        return {best, results.size()};
+        return {best, scored_units};
     }
 
     std::pair<Peak, WanderPruning> score_direct_wander(std::uint64_t onset, std::span<const StartAddress> addresses,
             unsigned lanes, float scale, float cutoff, std::stop_token stop) {
         auto& bank = *long_wander;
         const auto& paths = bank.geometry.paths;
-        // The longest harmonic bank may prove absence at its real cutoff.
+        // The largest carrier menus may prove absence at their real cutoff.
         // Candidates at or above it still use the exact scorer and tie order.
-        const bool harmonic = profile.daily_carrier_model();
-        const float admission = harmonic ? cutoff : -std::numeric_limits<float>::infinity();
+        const bool certify_admission = profile.wide_if_capture || profile.daily_carrier_model();
+        const float admission = certify_admission ? cutoff : -std::numeric_limits<float>::infinity();
         std::atomic<float> incumbent{admission};
         const auto* bound = profile.wide_offset_pool() ? &incumbent : nullptr;
         const auto score_path = [&](std::size_t path, LongWanderLane& lane) {
-            lane.pruning.merge(score_host_wander_path(paths[path], addresses, lane,
+            const auto& trajectory = paths[path];
+            lane.pruning.merge(score_host_wander_path(trajectory, trajectory.first_shift, trajectory.last_shift,
+                addresses, lane,
                 [&](unsigned address, bool spread, int first_shift, std::span<const detail::Maximum> values) {
                     const auto previous = lane.peak.score;
                     consume_wander_scores(values, static_cast<unsigned>(path), address, spread,
@@ -2898,6 +3034,44 @@ struct Receiver::Impl {
         return !unresolved.load(std::memory_order_relaxed);
     }
 
+    std::size_t narrow_wander_carriers(unsigned lanes, float scale, float cutoff, std::stop_token stop) {
+        auto& bank = *long_wander;
+        const auto& paths = bank.geometry.paths;
+        bank.eligible.resize(paths.size());
+        std::atomic<unsigned> next{0};
+        energy_search.parallel_admitted(lanes, stop, [&](std::size_t index) {
+            auto& lane = long_wander_lane(static_cast<unsigned>(index));
+            while (!stop.stop_requested()) {
+                const auto at = next.fetch_add(1, std::memory_order_relaxed);
+                if (at >= paths.size()) break;
+                const auto& path = paths[at];
+                correct_long_wander(path, lane.energy, lane.spread, true);
+                WanderShiftRange keep{at, path.last_shift + 1, path.first_shift - 1};
+                const auto include = [&](std::span<const float> values, float gain) {
+                    auto& upper = lane.support_upper[0];
+                    upper.resize(path.last_shift - path.first_shift + 1);
+                    wander_support_upper(values, profile, path.first_shift, scale, gain, upper);
+                    const auto unresolved = [cutoff](float score) { return !(score < cutoff); };
+                    const auto first = std::ranges::find_if(upper, unresolved);
+                    if (first == upper.end()) return;
+                    const auto last = std::find_if(upper.rbegin(), upper.rend(), unresolved).base() - 1;
+                    // Keep the contiguous union over both apertures so
+                    // surviving shifts can still share the SIMD scorer.
+                    keep.first_shift = std::min(keep.first_shift, path.first_shift + int(first - upper.begin()));
+                    keep.last_shift = std::max(keep.last_shift, path.first_shift + int(last - upper.begin()));
+                };
+                include(lane.energy, 1.f);
+                if (search.spread) include(lane.spread, wander_support_gain(true));
+                bank.eligible[at] = keep;
+            }
+        });
+        if (stop.stop_requested()) throw Error("Matrix scoring was cancelled.");
+        std::erase_if(bank.eligible, [](const auto& range) { return range.first_shift > range.last_shift; });
+        std::size_t retained = 0;
+        for (const auto& range : bank.eligible) retained += range.last_shift - range.first_shift + 1;
+        return bank.centers - retained;
+    }
+
     Peak score_long_wander(std::uint64_t start, unsigned count, std::span<const StartAddress> pairs,
                            float stationary_cutoff, std::stop_token stop) {
         auto& bank = *long_wander;
@@ -2913,6 +3087,7 @@ struct Receiver::Impl {
         const auto devices = search.compute != Compute::cpu && (lanes > 1 || search.compute == Compute::gpu)
             ? energy_search.scorers() : std::span<const std::shared_ptr<detail::DeviceScorer>>{};
         const auto scorers = devices.first(std::min<std::size_t>(devices.size(), lanes));
+        const bool narrow_mixed = search.compute == Compute::automatic && profile.wide_if_capture;
         const bool try_quiet_proof = search.compute == Compute::automatic && profile.daily_carrier_model();
         for (unsigned timing = 0; timing < count; ++timing) {
             const auto addresses = std::ranges::equal_range(pairs, timing, {}, &StartAddress::row);
@@ -2922,10 +3097,18 @@ struct Receiver::Impl {
             collect_long_wander_rows(onset, timing, stop);
             const auto covered = bank.centers * addresses.size() * (search.spread ? 2 : 1);
             if (!scorers.empty()) {
-                // Leave ambiguous evidence to the normal mixed scorer.
-                // In quiet, certify the full carrier menu before any
-                // device score allocation or transfer becomes necessary.
-                if (try_quiet_proof) {
+                std::span<const WanderShiftRange> eligible;
+                if (narrow_mixed) {
+                    const auto excluded = narrow_wander_carriers(lanes, scale, cutoff, stop) *
+                        addresses.size() * (search.spread ? 2 : 1);
+                    host_seconds += seconds(stage_started);
+                    pruning.below_admission += excluded;
+                    direct_covered += excluded;
+                    if (bank.eligible.empty()) continue;
+                    eligible = bank.eligible;
+                } else if (try_quiet_proof) {
+                    // Preserve the quiet shortcut on the narrower daily
+                    // profiles, including early exit on ambiguous evidence.
                     const bool quiet = certify_quiet_wander(lanes, scale, cutoff, stop);
                     host_seconds += seconds(stage_started);
                     if (quiet) {
@@ -2934,7 +3117,8 @@ struct Receiver::Impl {
                         continue;
                     }
                 }
-                const auto [peak, scored] = score_shared_wander(onset, addresses, scorers, lanes, scale, cutoff, stop);
+                const auto [peak, scored] = score_shared_wander(onset, addresses, scorers, lanes, scale, cutoff, stop,
+                                                               eligible);
                 units += scored;
                 if (peak.score > best.score) best = peak;
                 continue;
@@ -3852,6 +4036,7 @@ struct Receiver::Impl {
         receipt.statistical = peak.statistical;
         receipt.helper_aided = peak.helper_aided;
         receipt.nominal_shift_hz = profile.nominal_shift_hz;
+        receipt.receive_audio_center_hz = static_cast<int>(profile.receive_audio_center_hz());
         if (!aligned && !admitted) {
             const auto& previous = stats.acquisition_observation;
             if (search.keep_detector && scored &&
@@ -3868,6 +4053,13 @@ struct Receiver::Impl {
         stats.acquisition_observation.reset();
         if (admitted) {
             if (!fixed_timing) retire_prefetch();
+            if (!aligned && profile.address_mode == AddressMode::utc && profile.wide_if_capture &&
+                exact_calendar && capture_utc) {
+                // Preserve the date that established this message across
+                // wall-clock steps. A physical discontinuity still resets it.
+                const auto first = peak.start >= aperture_step ? peak.start - aperture_step : 0;
+                tracked_capture_anchor = capture_anchor(first);
+            }
             receipt.decision = Decision::data;
             receipt.payload = static_cast<std::uint16_t>(peak.word ^ schedule.word_mask);
             aligned = open = true;
@@ -3883,7 +4075,10 @@ struct Receiver::Impl {
             if (!fixed_timing) retire_prefetch();
             // Fresh DATA can arrive out of phase with the old episode.
             // A UTC receiver rebuilds its prior from those new samples.
-            if (!fixed_timing) aligned = false;
+            if (!fixed_timing) {
+                aligned = false;
+                tracked_capture_anchor.reset();
+            }
         }
         if (bucket_calendar) commit_bucket_address(receipt);
         if (search.keep_detector) capture_detector(receipt, winner, alternate, start, count, stop);
@@ -4017,6 +4212,7 @@ struct Receiver::Impl {
         stats.helper_carrier_hz.reset();
         stats.helper_observed_through = 0;
         origin = acquisition_origin = received;
+        tracked_capture_anchor.reset();
         long_capture_history.clear();
         if (long_power) long_power->reset(received);
         if (long_scope) long_scope->reset(received);
@@ -4038,13 +4234,13 @@ Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
     profile.validate();
     search.validate(profile.iq_rate());
     if (profile.wide_offset_pool()) {
-        const auto center = grid_center_hz + double(profile.nominal_shift_hz);
+        const auto center = profile.receive_audio_center_hz();
         const auto first = profile.position_hz(profile.position_begin());
         const auto last = profile.position_hz(profile.position_begin() + profile.position_extent() - 1);
         const auto guard = double(search.carrier_radius_hz) + search.wide_offset_guard_hz;
-        if (!(search.wide_offset_guard_hz >= 50.f) || center + first - guard < wide_offset_audio_low_hz ||
-            center + last + guard > wide_offset_audio_high_hz ||
-            std::max(std::abs(first), std::abs(last)) + guard > wide_offset_iq_edge_hz)
+        if (!(search.wide_offset_guard_hz >= 50.f) || center + first - guard < profile.capture_audio_low_hz() ||
+            center + last + guard > profile.capture_audio_high_hz() ||
+            std::max(std::abs(first), std::abs(last)) + guard > profile.capture_iq_edge_hz())
             throw Error("Matrix wide-offset reception exceeds its qualified real-audio or I/Q capture span.");
         const auto trajectory = detail::wide_offset_trajectory(profile, search);
         if (!profile.long_tone_energy() || search.configured_start || search.long_diffuse_projection || !trajectory)

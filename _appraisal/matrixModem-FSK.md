@@ -290,6 +290,16 @@ scoring for candidates that can pass, physical quiet completion, and
 the distinction between an evaluated score and a bounded maximum.
 [Daily-motion search and service](../docs/matrix-modem.md#daily-carrier-motion-and-adaptive-apertures)
 
+If both signed carrier extremes cannot fit the normal radio passband,
+Auto may require an explicitly indicated wider receive IF. The receive
+mixer and external tuning can change independently of the radiated tone
+pool, keyed schedule and transmit frequency. Display the actual required
+audio span. A negotiated digital format cannot certify the radio's analog
+filter. An unavailable part of the RF spectrum provides no evidence of
+physical quiet. Preserve all plausible UTC and frequency hypotheses and
+charge receiver storage for retained carrier paths and candidate scoring.
+[Wide receive IF and verification](../docs/matrix-modem.md#free-running-crystal-wide-receive-if)
+
 ## Keys and addressing
 
 Before coding, XOR the payload with AES-256-CTR and Serpent-256-CTR keystreams, preserving bit count. Use separate AES-256 purposes for symbol order, matrices, masks, placement, hops and phase. Keep DATA words contiguous. The 6.25 Hz profile keys its even-second opening by that exact time and each continuation by its full-word UTC bucket. The link planner admits launch periods up to 2.048 seconds. Compact profiles prefer an exact grid when its key interval is wide enough for efficient acquisition. Derive the interval from the greatest common divisor of the launch period and full word duration. Use the 2.000-second bucket calendar where no eligible exact grid preserves address density. Longer grids remain available in explicitly provisioned native compatibility profiles. The receiver dates each possible word onset from capture time and searches the full ±6-second allowance. The launch period controls the arrival schedule and the wait for a launch point. Each address context binds the epoch namespace, waveform geometry and operator-configured nominal shift rounded to the configured multiple of 10 Hz. Every hop and receiver correction uses that same nominal shift for the key address. Explicit ordinal-addressed experiments use a separate context. [Production UTC calendar](../docs/matrix-modem.md#utc-addressing-and-acquisition) · [Prior key interface and wire research](../_ref/algorithms-matrixModem/fsk-reconciliation.md#integration-and-profile-selection)

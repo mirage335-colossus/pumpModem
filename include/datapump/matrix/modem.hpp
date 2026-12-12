@@ -28,6 +28,8 @@ inline constexpr int wide_offset_nominal_shift_hz = 300;
 inline constexpr int wide_offset_audio_low_hz = 250;
 inline constexpr int wide_offset_audio_high_hz = 3500;
 inline constexpr int wide_offset_iq_edge_hz = 1650;
+inline constexpr int wide_if_audio_center_hz = 4500;
+inline constexpr int wide_if_iq_edge_hz = 3500;
 inline constexpr float spacing_hz = 6.25f;
 static_assert(cell_samples * spacing_hz == sample_rate);
 inline constexpr int words = 1024;
@@ -149,8 +151,20 @@ struct Profile {
     PositionPool position_pool = PositionPool::hf_wide_352;
     AddressMode address_mode = AddressMode::ordinal;
     Waveform waveform = Waveform::standard;
+    // Receive-only band selection. It does not enter the keyed waveform.
+    bool wide_if_capture = false;
 
     constexpr bool wide_offset_pool() const { return position_pool == PositionPool::hf_wide_offset; }
+    constexpr double receive_audio_center_hz() const {
+        return wide_if_capture ? wide_if_audio_center_hz : double(grid_center_hz) + nominal_shift_hz;
+    }
+    constexpr int capture_audio_low_hz() const {
+        return wide_if_capture ? wide_if_audio_center_hz - wide_if_iq_edge_hz : wide_offset_audio_low_hz;
+    }
+    constexpr int capture_audio_high_hz() const {
+        return wide_if_capture ? wide_if_audio_center_hz + wide_if_iq_edge_hz : wide_offset_audio_high_hz;
+    }
+    constexpr int capture_iq_edge_hz() const { return wide_if_capture ? wide_if_iq_edge_hz : wide_offset_iq_edge_hz; }
     constexpr bool daily_carrier_model() const {
         return wide_offset_pool() && cells_per_tone > wide_offset_quadratic_max_hold;
     }

@@ -141,7 +141,7 @@ struct DeclaredOscillators {
         const auto rf_clock = settings.shared_reference ? clock :
             oscillator_curve(settings.rf_bound_ppm, settings.wander, seed ^ 0x26c6b8795de02388ULL);
         rf = rf_clock.scaled(fraction_per_ppm * settings.shift_hz);
-        carrier = rf + clock.scaled(fraction_per_ppm * (grid_center_hz + profile.nominal_shift_hz));
+        carrier = rf + clock.scaled(fraction_per_ppm * profile.receive_audio_center_hz());
     }
 
     SimulationOscillatorReport report(std::size_t count, double rate) const {
@@ -1072,7 +1072,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                     if (noise_variance > 0)
                         row.noise_reference_db = static_cast<float>(10 * std::log10(noise_variance / double(samples)));
                     std::copy_n(chunk.begin() + first, samples, row.iq.begin());
-                    detail::measure_capture_row(row, *capture_plan);
+                    detail::measure_capture_row(row, *capture_plan, profile.wide_if_capture);
                     observe_received(std::move(row));
                 }
             } catch (...) {

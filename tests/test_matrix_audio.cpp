@@ -206,6 +206,9 @@ void capture(std::uint32_t logical_rate, const std::string&,
              const CaptureCallback& on_chunk, std::stop_token stop,
              StreamFormatCallback on_format, Options options) {
     ++captures_started;
+    // Each capture starts a new receiver sample calendar and may use a
+    // different IQ rate from the preceding fixture.
+    processed_iq_samples.store(0, std::memory_order_relaxed);
     if (logical_rate != rate) throw datapump::Error("unexpected Matrix capture rate");
     StreamFormat format;
     format.logical_rate = logical_rate;
@@ -326,7 +329,6 @@ void require_utc_capture() {
     std::vector<CaptureUtcSource> timing_sources;
     bool tracked_during_fade = false;
     unsigned closures = 0;
-    processed_iq_samples.store(0);
     listen(profile, key, search, "fixture", [&](SessionUpdate result) {
         processed_iq_samples.store(result.processing.received);
         const auto source = result.processing.capture_utc_source;
@@ -406,7 +408,6 @@ void require_fast_utc_audio() {
     search.carrier_radius_hz = 0;
     search.spread = false;
     search.keep_detector = false;
-    processed_iq_samples.store(0);
     std::vector<std::uint16_t> received;
     unsigned closures = 0;
     listen(profile, key, search, "fixture", [&](SessionUpdate result) {
@@ -618,25 +619,137 @@ void require_extended_calibrated_transmit() {
         throw std::runtime_error("Extended Matrix preview lost the scheduled frequency of the final tone.");
 }
 
-void require_wide_long_audio_capture() {
+constexpr datapump::matrix::Profile crystal_audio_profile() {
+    using namespace datapump::matrix;
+    return {.copies = 1, .cells_per_tone = 96, .nominal_shift_hz = wide_offset_nominal_shift_hz,
+        .position_pool = PositionPool::hf_wide_offset, .address_mode = AddressMode::utc,
+        .waveform = Waveform::mid_15, .wide_if_capture = true};
+}
+
+void require_wide_if_conversion() {
     using namespace std::chrono;
     using namespace datapump;
     using namespace datapump::matrix;
-    const Profile profile{.copies = 1, .cells_per_tone = 800, .address_mode = AddressMode::utc,
-                          .waveform = Waveform::wide_125};
+    const auto profile = crystal_audio_profile();
     const auto key = Crypto::amateur();
-    auto search = plan_search_for_profile({.shift_hz = 30.e6, .baseband_oscillator = "gpsdo-xo",
-        .shift_oscillator = "baseband-clock", .spread = "aurora-worst"}, profile);
+    const auto center = profile.receive_audio_center_hz();
+    const auto first = profile.position_begin();
+    const auto last = first + profile.position_extent() - 1;
+    const std::array frequencies{center - 2999.125 + profile.position_hz(first),
+                                 center + 2999.375 + profile.position_hz(last)};
+    auto search = plan_search_for_profile({.path_loss_db = 130., .shift_hz = 30.e6,
+        .baseband_oscillator = "crystal", .shift_oscillator = "crystal"}, profile);
     search.compute = Compute::cpu;
     search.keep_detector = false;
     search.workers = 2;
-    if (!search.long_diffuse_projection || search.long_diffuse_doppler_hz != 55.f)
+
+    constexpr std::size_t tone_pcm = rate / 2;
+    constexpr double amplitude = .2, tau = 2 * std::numbers::pi;
+    captured.resize(tone_pcm * frequencies.size());
+    for (std::size_t frame = 0; frame < captured.size(); ++frame)
+        captured[frame] = amplitude * std::cos(tau * frequencies[frame / tone_pcm] * frame / rate);
+    fixture_iq_rate = profile.iq_rate();
+    capture_segments = {{0, UtcTime{seconds{1'800'000'000}}}};
+
+    const auto previous_capture_passband = capture_passband;
+    const auto before = captures_started.load();
+    bool rejected = false;
+    bool ready = false;
+    try {
+        capture_passband = 3500;
+        listen(profile, key, search, "fixture", {}, [&] { ready = true; });
+    } catch (const Error& failure) {
+        rejected = std::string_view(failure.what()).starts_with("Selected audio device cannot pass");
+    }
+    if (!rejected || ready || captures_started.load() != before + 1)
+        throw std::runtime_error("Matrix wide IF accepted a narrow negotiated input band");
+
+    std::vector<CaptureRow> rows;
+    capture_passband = profile.capture_audio_high_hz();
+    const auto observe_capture = [&] {
+        rows.clear();
+        ready = false;
+        listen(profile, key, search, "fixture", [&](SessionUpdate update) {
+            processed_iq_samples.store(update.processing.received);
+        }, [&] { ready = true; }, {}, [&](CaptureRow row) { rows.push_back(std::move(row)); });
+        if (!ready) throw std::runtime_error("Matrix wide IF failed to open the negotiated input band");
+    };
+    const auto steady_tone_row = [&](std::size_t tone) -> const CaptureRow& {
+        const auto tone_iq = tone_pcm * profile.iq_rate() / rate;
+        const auto first_sample = tone * tone_iq;
+        const auto row = std::ranges::find_if(rows, [&](const auto& candidate) {
+            return !candidate.gap_before && candidate.first_sample >= first_sample + cell_samples &&
+                candidate.first_sample + candidate.sample_count <= first_sample + tone_iq - cell_samples;
+        });
+        if (row == rows.end()) throw std::runtime_error("Matrix wide IF lost a signed capture edge");
+        return *row;
+    };
+
+    observe_capture();
+    for (std::size_t tone = 0; tone < frequencies.size(); ++tone) {
+        const auto& row = steady_tone_row(tone);
+        const auto bin = std::lround((frequencies[tone] - center) / profile.bin_spacing_hz()) + cell_samples / 2;
+        if (row.wide_power_db.size() != cell_samples ||
+            std::ranges::max_element(row.wide_power_db) - row.wide_power_db.begin() != bin)
+            throw std::runtime_error("Matrix wide IF spectrum misplaced a signed capture edge");
+        for (std::size_t i = 0; i < row.sample_count; ++i) {
+            const auto phase = tau * (frequencies[tone] - center) * (row.first_sample + i) / profile.iq_rate();
+            if (std::abs(row.iq[i] - Sample(std::polar(amplitude, phase))) > 5.e-4f)
+                throw std::runtime_error("Matrix wide IF distorted a signed capture edge or shifted its coordinates");
+        }
+    }
+
+    // Model an upstream narrow filter on a device still reporting wide PCM.
+    // The low edge survives the radio, while its high-edge counterpart is lost
+    // before the converter receives any samples.
+    constexpr auto narrow_rate = 8000u;
+    std::vector<float> narrow(captured.size() * narrow_rate / rate);
+    audio::Resampler limit_band(rate, narrow_rate), restore_rate(narrow_rate, rate);
+    if (limit_band.process(captured, narrow, true).produced != narrow.size() ||
+        restore_rate.process(narrow, captured, true).produced != captured.size())
+        throw std::runtime_error("Matrix clipped IF fixture did not preserve the PCM calendar");
+    observe_capture();
+    if (std::ranges::any_of(steady_tone_row(0).iq, [](Sample value) { return std::abs(value) < .19f; }) ||
+        std::ranges::any_of(steady_tone_row(1).iq, [](Sample value) { return std::abs(value) > 5.e-4f; }))
+        throw std::runtime_error("Matrix clipped IF fixture did not distinguish physical loss from PCM bandwidth");
+
+    capture_passband = previous_capture_passband;
+    fixture_iq_rate = sample_rate;
+    capture_segments.clear();
+    captured.clear();
+}
+
+void require_wide_long_audio_capture(double carrier_hz = 0.) {
+    using namespace std::chrono;
+    using namespace datapump;
+    using namespace datapump::matrix;
+    const bool wide_if = carrier_hz != 0.;
+    const Profile profile = wide_if ? crystal_audio_profile() :
+        Profile{.copies = 1, .cells_per_tone = 800, .address_mode = AddressMode::utc, .waveform = Waveform::wide_125};
+    const auto key = Crypto::amateur();
+    const LinkInputs inputs = wide_if ? LinkInputs{.path_loss_db = 130., .shift_hz = 30.e6,
+        .baseband_oscillator = "crystal", .shift_oscillator = "crystal"} :
+        LinkInputs{.shift_hz = 30.e6, .baseband_oscillator = "gpsdo-xo",
+                   .shift_oscillator = "baseband-clock", .spread = "aurora-worst"};
+    auto search = plan_search_for_profile(inputs, profile);
+    search.compute = Compute::cpu;
+    search.keep_detector = false;
+    search.workers = 2;
+    if (!wide_if && (!search.long_diffuse_projection || search.long_diffuse_doppler_hz != 55.f))
         throw std::runtime_error("Matrix wide audio fixture did not select the declared diffuse search");
 
     const auto data_start = utc_data_start_at_or_after(UtcTime{seconds{1'800'000'000}}, profile.utc_opening_period());
     const auto expected_address = utc_transmit_word_address(profile, data_start, 0);
     constexpr std::uint16_t payload = 713;
-    const AudioWaveform tx(profile, expected_utc_schedule(profile, key, data_start, 0), payload, .15f);
+    const auto schedule = expected_utc_schedule(profile, key, data_start, 0);
+    auto capture_profile = profile;
+    if (wide_if) {
+        // Emulate the external USB receiver's nominal dial translation and
+        // residual RF offset after generating the real keyed TX schedule.
+        capture_profile.nominal_shift_hz = int(profile.receive_audio_center_hz() + carrier_hz - grid_center_hz);
+        capture_profile.wide_if_capture = false;
+    }
+    const AudioWaveform tx(capture_profile, schedule, payload, .15f);
     constexpr std::size_t lead = 137;
     const auto lead_time = duration_cast<nanoseconds>(duration<long double>(static_cast<long double>(lead) / rate));
     const auto tail = profile.audio_samples(2 * (search.tracking_radius_steps(profile) + 1) *
@@ -659,33 +772,38 @@ void require_wide_long_audio_capture() {
                 previous_noise = innovation;
             }
         }});
-    capture_segments = {{0, data_start + milliseconds(5750) - lead_time}};
+    const auto capture_bias = milliseconds(carrier_hz < 0. ? -5750 : 5750);
+    capture_segments = {{0, data_start + capture_bias - lead_time}};
     fixture_iq_rate = profile.iq_rate();
-    processed_iq_samples.store(0);
     std::vector<std::uint16_t> words;
     unsigned closures = 0;
+    bool continuous = true, acquired_utc = true, scored_quiet = true;
+    const auto previous_capture_passband = capture_passband;
+    if (wide_if) capture_passband = profile.capture_audio_high_hz();
     listen(profile, key, search, "fixture", [&](SessionUpdate update) {
         processed_iq_samples.store(update.processing.received);
-        if (update.processing.input_gaps)
-            throw std::runtime_error("Matrix wide audio fixture lost capture continuity");
+        continuous &= update.processing.input_gaps == 0;
         for (const auto& receipt : update.receipts) {
             if (receipt.decision == Decision::data && receipt.payload) {
-                if (receipt.ordinal != expected_address || !receipt.acquired ||
-                    update.processing.capture_utc_source != CaptureUtcSource::provider_timestamp)
-                    throw std::runtime_error("Matrix wide audio lost blind UTC acquisition");
+                acquired_utc &= receipt.ordinal == expected_address && receipt.acquired &&
+                    update.processing.capture_utc_source == CaptureUtcSource::provider_timestamp &&
+                    (!wide_if || std::abs(receipt.carrier_hz - carrier_hz) <= profile.bin_spacing_hz());
                 words.push_back(*receipt.payload);
             }
             if (receipt.decision == Decision::complete) {
-                if (receipt.ordinal != utc_transmit_word_address(profile, data_start, 1) ||
-                    receipt.scored_through < 2 * profile.block_samples())
-                    throw std::runtime_error("Matrix wide audio completed before scoring physical quiet");
+                scored_quiet &= receipt.ordinal == utc_transmit_word_address(profile, data_start, 1) &&
+                    receipt.scored_through >= 2 * profile.block_samples();
                 ++closures;
             }
         }
     });
+    capture_passband = previous_capture_passband;
     streaming_capture.reset();
     capture_segments.clear();
     fixture_iq_rate = sample_rate;
+    if (!continuous) throw std::runtime_error("Matrix wide audio fixture lost capture continuity");
+    if (!acquired_utc) throw std::runtime_error("Matrix wide audio lost blind UTC acquisition or carrier alignment");
+    if (!scored_quiet) throw std::runtime_error("Matrix wide audio completed before scoring physical quiet");
     if (words != std::vector{payload} || closures != 1)
         throw std::runtime_error("Matrix wide long waveform did not round-trip over PCM and close on scored quiet");
 }
@@ -700,7 +818,15 @@ int main(int argc, char* argv[]) {
             std::cout << "Matrix wide long audio round-trip and physical quiet completion passed.\n";
             return 0;
         }
-        if (argc != 1) throw std::invalid_argument("Usage: test_matrix_audio [--wide-long]");
+        if (argc == 2 && std::string_view(argv[1]) == "--wide-if") {
+            require_wide_if_conversion();
+            require_wide_long_audio_capture(-3000.);
+            require_wide_long_audio_capture(3000.);
+            std::cout << "Matrix wide IF recovered both signed RF edges and scored physical quiet.\n";
+            return 0;
+        }
+        if (argc != 1) throw std::invalid_argument("Usage: test_matrix_audio [--wide-long|--wide-if]");
+        require_wide_if_conversion();
         transmitted.clear();
         Profile profile;
         profile.copies = 1;

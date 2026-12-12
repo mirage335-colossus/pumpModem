@@ -219,6 +219,36 @@ std::array<unsigned char,3> waterfall_pixel(const BitmapImage& image, unsigned x
     return {pixels[offset],pixels[offset+1],pixels[offset+2]};
 }
 
+void wide_if_waterfall_shows_both_carrier_edges() {
+    using namespace matrix;
+    using namespace matrix_ui;
+    Profile profile{.copies=1,.cells_per_tone=96,.nominal_shift_hz=wide_offset_nominal_shift_hz,
+        .position_pool=PositionPool::hf_wide_offset,.waveform=Waveform::mid_15,.wide_if_capture=true};
+    Waterfall waterfall;
+    waterfall.configure_profile(profile);
+    waterfall.set_view(WaterfallView::fft_power);
+    CaptureRow row;
+    row.power_db.fill(-80.f);
+    row.wide_power_db.assign(cell_samples,-80.f);
+    constexpr int edge=192;
+    row.wide_power_db[cell_samples/2-edge]=-6.f;
+    row.wide_power_db[cell_samples/2+edge]=-9.f;
+    waterfall.push_live(std::move(row));
+
+    constexpr unsigned radius=224,width=2*radius+1,height=128;
+    const auto image=paint_waterfall(waterfall,width,height);
+    for(const auto x:{radius-edge,radius+edge})
+        check(waterfall_pixel(image,x,height-1)[0]>waterfall_pixel(image,x+1,height-1)[0],
+              "Wide IF FFT did not plot a tone beyond the legacy keyed grid");
+    check(waterfall.band_caption().starts_with("1000.0–8000.0 Hz audio · tune 4500 Hz")&&
+          waterfall.scope_caption().find("I/Q baseband ±3500 Hz · audio tune 4500 Hz")!=std::string::npos&&
+          waterfall.inspector_text().find("peak -6.0 dBFS")!=std::string::npos,
+          "Wide IF capture captions did not describe the real receive band and measured peak");
+    waterfall.set_view(WaterfallView::evidence);
+    check(waterfall.band_caption().starts_with("4250.0–4734.4 Hz audio · corrected detector grid"),
+          "Wide IF expanded the keyed detector grid when displaying raw FFT capture");
+}
+
 void guarded_waterfall_marks_received_tone() {
     using namespace matrix;
     using namespace matrix_ui;
@@ -2226,17 +2256,18 @@ void matrix_console_applies_only_supported_plans() {
           "Matrix failed to load and normalize a complete valid link command");
     const auto accepted_radius=app.field(F::matrix_carrier_radius).text;
     const auto accepted_command=app.field(F::matrix_link_command).text;
-    app.edit(F::matrix_link_rf_shift,"3e9");
+    // One ppm at 4 GHz is outside even the wide IF's carrier range.
+    app.edit(F::matrix_link_rf_shift,"4e9");
     settle();
     check(app.field(F::matrix_link_status).text=="Rejected"&&
-          app.field(F::matrix_link_plan).text.find("wide SSB passband")!=std::string::npos&&
+          app.field(F::matrix_link_plan).text.find("wide receive IF")!=std::string::npos&&
           app.field(F::matrix_carrier_radius).text==accepted_radius&&
           app.field(F::matrix_link_command).text==accepted_command,
           "An out-of-range link edit replaced the last accepted receiver settings");
     app.edit(F::matrix_link_rf_shift,"0");
     settle();
     app.edit(F::matrix_link_loss,"153");
-    app.edit(command,"--tx-power 2mW --shift 3e9");
+    app.edit(command,"--tx-power 2mW --shift 4e9");
     app.activate(load);
     check(app.field(F::matrix_link_status).text=="Applying…","Matrix did not acknowledge a rejected command");
     settle();
@@ -2274,7 +2305,7 @@ void matrix_console_applies_only_supported_plans() {
     check(app.field(F::matrix_link_status).text=="Manual waveform"&&
           manual_status.starts_with(held_waveform)&&manual_status.find("dB est")==std::string::npos,
           "Matrix did not show the manual held rate after resetting the link estimate");
-    app.edit(F::matrix_link_rf_shift,"3e9");
+    app.edit(F::matrix_link_rf_shift,"4e9");
     settle();
     check(app.field(F::matrix_link_status).text=="Rejected"&&
           app.field(F::matrix_console_status).text.starts_with(held_waveform),
@@ -2501,8 +2532,23 @@ void matrix_console_applies_only_supported_plans() {
     check(app.field(F::matrix_link_status).text=="Daily model only"&&
           app.field(F::matrix_link_plan).text.starts_with("Link settings conditional on daily carrier motion"),
           "Matrix Console presented a daily-carrier estimate as an unconditional oscillator limit");
-    app.edit(F::matrix_link_loss,"154");
+    app.edit(command,"--path-loss-db 154 --rf-oscillator crystal");
+    app.activate(load);
     settle();
+    const auto& crystal_text=app.field(F::matrix_link_plan).text;
+    check(app.field(F::matrix_link_status).text=="Accepted · Wide IF · USB RX -2650 Hz"&&
+          crystal_text.find("1850 Hz TX audio center")!=std::string::npos&&
+          crystal_text.find("4500 Hz receive mixer · wide IF required")!=std::string::npos&&
+          crystal_text.find("2650 Hz below the transmit dial")!=std::string::npos&&
+          crystal_text.find("Required receive audio ")!=std::string::npos&&
+          crystal_text.find("Verify the radio passes the full receive band")!=std::string::npos,
+          "Matrix Console did not show the wide IF receive tuning and unchanged transmit audio");
+    app.activate(run);
+    check(app.field(F::matrix_status).text=="Matrix simulation running"&&
+          app.field(F::matrix_simulation_applied).text.starts_with("Declared · Gaussian rays · 0.5 Hz / 1 ms")&&
+          app.bitmap(matrix_bitmap(ui::Bitmap::matrix_waterfall),256).caption.find("tune 1850 Hz")!=std::string::npos,
+          "The wide IF simulation used the receive tune on the transmit waterfall or lost diffuse fading");
+    cancel_run();
     app.edit(command,"--rf-oscillator ic-7100");
     app.activate(load);
     settle();
@@ -2587,6 +2633,28 @@ void matrix_test_suite_admits_long_cases_with_headroom() {
           suite_additional_ram(900*mib,128*mib,std::nullopt,512*mib)==260*mib&&
           suite_additional_ram(900*mib,128*mib,900*mib,512*mib)==772*mib,
           "HF suite double-charged resident RAM, credited an unknown working set or exceeded the lease");
+
+    SuiteCase crystal;
+    crystal.plan.profile={.copies=1,.cells_per_tone=78336,.nominal_shift_hz=matrix::wide_offset_nominal_shift_hz,
+        .position_pool=matrix::PositionPool::hf_wide_offset,.address_mode=matrix::AddressMode::utc,
+        .waveform=matrix::Waveform::mid_15,.wide_if_capture=true};
+    crystal.plan.search.carrier_radius_hz=3000.f;
+    crystal.plan.search.long_carrier_wander_hz=3000.f;
+    crystal.plan.search.spread=true;
+    const auto uncharged=suite_case_memory(crystal,4,0,0,0);
+    crystal.plan.estimated_carrier_paths=8000;
+    crystal.plan.estimated_carrier_centers=4000000;
+    crystal.plan.estimated_carrier_projection_rows=1024;
+    const auto carrier_cpu=suite_case_memory(crystal,4,0,0,0);
+    const auto carrier_gpu=suite_case_memory(crystal,4,0,0,2);
+    const auto carrier_render=suite_case_memory(crystal,4,0,2,2);
+    const auto path_offsets=8000ULL*1024*sizeof(int);
+    const auto raw_sections=1024ULL*2*matrix::cell_samples*sizeof(float);
+    const auto unbounded_scores=4000000ULL*matrix::max_long_utc_candidates*2*4*sizeof(std::uint32_t);
+    check(carrier_cpu>=uncharged+path_offsets+raw_sections&&
+          carrier_gpu>carrier_cpu&&carrier_gpu-carrier_cpu<unbounded_scores&&
+          carrier_render==carrier_gpu+2*96*mib,
+          "Free-Running Crystal suite lease dropped carrier storage or confused bounded scoring with renderer staging");
 
     const auto host=execution::host_resources();
     const auto available=host.available_memory_bytes.value_or(0);
@@ -2723,14 +2791,13 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
         Suite suite;
         std::string_view heading, button, baseband, rf;
         const ui::Control* action;
-        bool accepted;
     };
     const std::array suites{
-        SuiteFixture{Suite::hf,"HF IC-7100","HF IC-7100 All Spreads","crystal","ic-7100",&run_hf,true},
-        SuiteFixture{Suite::hf_gpsdo,"HF GPSDO","HF GPSDO - All Spreads","gpsdo-xo","baseband-clock",&run_gpsdo,true},
-        SuiteFixture{Suite::hf_mediocre,"HF Mediocre","HF Mediocre - All Spreads","crystal","cb-ssb",&run_mediocre,true},
+        SuiteFixture{Suite::hf,"HF IC-7100","HF IC-7100 All Spreads","crystal","ic-7100",&run_hf},
+        SuiteFixture{Suite::hf_gpsdo,"HF GPSDO","HF GPSDO - All Spreads","gpsdo-xo","baseband-clock",&run_gpsdo},
+        SuiteFixture{Suite::hf_mediocre,"HF Mediocre","HF Mediocre - All Spreads","crystal","cb-ssb",&run_mediocre},
         SuiteFixture{Suite::hf_crystal,"HF Free-Running Crystal","HF Free-Running Crystal - All Spreads","crystal","crystal",
-                     &run_crystal,false},
+                     &run_crystal},
     };
     const auto runs_enabled=[&](bool enabled) {
         return app.control(run_all).enabled==enabled&&std::ranges::all_of(suites,[&](const auto& suite) {
@@ -2804,6 +2871,10 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     check(cpu_label(cpu_activity)==initial_cpu_label,
           "Fresh Test Suites and idle Console did not begin with equal CPU counts");
 
+    std::stop_source cancelled_plan;
+    cancelled_plan.request_stop();
+    check(matrix_ui::plan_spread_test_suite(Suite::all,cancelled_plan.get_token()).empty(),
+          "Matrix planned spread cases after suite preparation was cancelled");
     const auto cases=matrix_ui::plan_spread_test_suite(Suite::all);
     const auto& spreads=app.field(F::matrix_link_spread).options;
     const auto spread_count=spreads.size();
@@ -2811,8 +2882,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
           "Matrix did not plan all thirteen declared spreads for each of the four HF suites");
     if(sizeof(std::size_t)>4) {
         const auto& gpsdo=cases[spread_count];
-        const auto cpu_memory=matrix_ui::suite_case_memory(gpsdo,2,0,0);
-        const auto gpu_memory=matrix_ui::suite_case_memory(gpsdo,2,0,2);
+        const auto cpu_memory=matrix_ui::suite_case_memory(gpsdo,2,0,0,0);
+        const auto gpu_memory=matrix_ui::suite_case_memory(gpsdo,2,0,2,2);
         check(gpsdo.plan.profile.block_samples()>std::numeric_limits<std::uint32_t>::max()&&
               gpu_memory==cpu_memory+2*96ULL*1024*1024,
               "Deep GPSDO suite admission omitted GPU render staging");
@@ -2833,17 +2904,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
               "A Matrix test suite lost a spread or changed the fixed link assumptions");
         const auto direct=matrix::plan_link(inputs,geometry);
         check(test_case.path_loss_db<=matrix_ui::hf_suite_loss_ceiling_db&&
-              test_case.plan.fits==suite.accepted&&direct.fits==test_case.plan.fits,
+              test_case.plan.fits&&direct.fits,
               "A Matrix HF suite exceeded the ceiling or misreported planner acceptance");
-        if(!test_case.plan.fits) {
-            check(test_case.plan.word_seconds==0.&&direct.limit==test_case.plan.limit&&
-                  direct.limit.find("passband")!=std::string::npos,
-                  "An unsupported Matrix HF oscillator did not report the carrier coverage limit");
-            inputs.path_loss_db=0.;
-            check(!matrix::plan_link(inputs,geometry).fits,
-                  "A skipped oscillator and spread became acceptable at lower path loss");
-            continue;
-        }
         check(test_case.plan.margin_db>=inputs.reserve_db&&
               direct.profile.waveform==test_case.plan.profile.waveform&&
               direct.profile.copies==test_case.plan.profile.copies&&
@@ -2851,13 +2913,24 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
               test_case.plan.cn0_db_hz==direct.cn0_db_hz,
               "A Matrix test suite selected a different or rejected native link configuration");
         if(suite.suite==Suite::hf_mediocre) {
-            check(direct.profile.wide_offset_pool()&&direct.profile.iq_rate()==8000&&
+            check(direct.profile.wide_offset_pool()&&!direct.profile.wide_if_capture&&direct.profile.iq_rate()==8000&&
                   direct.profile.nominal_shift_hz==matrix::wide_offset_nominal_shift_hz&&
                   direct.search.carrier_radius_hz>=1200.f&&
                   direct.minimum_capture_audio_hz>=matrix::wide_offset_audio_low_hz&&
                   direct.maximum_capture_audio_hz<=matrix::wide_offset_audio_high_hz&&
                   direct.simulation_channel==(spread.id=="none"?matrix::Channel::flat:matrix::Channel::diffuse),
                   "The Mediocre suite substituted a narrower carrier search, different oscillator, or non-diffuse spread");
+        } else if(suite.suite==Suite::hf_crystal) {
+            const auto center=direct.profile.receive_audio_center_hz();
+            check(direct.profile.wide_offset_pool()&&direct.profile.wide_if_capture&&direct.profile.iq_rate()==8000&&
+                  direct.profile.nominal_shift_hz==matrix::wide_offset_nominal_shift_hz&&
+                  direct.search.carrier_radius_hz>=3000.f&&
+                  direct.minimum_capture_audio_hz>=direct.profile.capture_audio_low_hz()&&
+                  direct.minimum_capture_audio_hz<center-3000.&&
+                  direct.maximum_capture_audio_hz<=direct.profile.capture_audio_high_hz()&&
+                  direct.maximum_capture_audio_hz>center+3000.&&
+                  direct.simulation_channel==(spread.id=="none"?matrix::Channel::flat:matrix::Channel::diffuse),
+                  "The Free-Running Crystal suite narrowed the oscillator search or changed the diffuse declaration");
         }
         gpsdo_above_former_cap|=suite.suite==Suite::hf_gpsdo&&test_case.path_loss_db>190.;
         if(test_case.path_loss_db<matrix_ui::hf_suite_loss_ceiling_db) {
@@ -2899,15 +2972,11 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             check(label!=std::string::npos,"Matrix Test Suites results omitted a planned spread");
             search_from=log.find('\n',label+1);
             const auto line=log.substr(label,search_from-label);
-            if(test_case.plan.fits) {
-                const auto tenths=std::lround(test_case.path_loss_db*10.);
-                const auto loss=std::to_string(tenths/10)+"."+std::to_string(tenths%10)+" dB loss";
-                check(line.find(loss)!=std::string::npos,"Matrix Test Suites displayed a different loss from the accepted plan");
-            } else {
-                check(line.find(" · Skipped")!=std::string::npos&&line.find(test_case.plan.limit)!=std::string::npos&&
-                      line.find(" dB loss")==std::string::npos,
-                      "Matrix Test Suites presented an unsupported case as an accepted path loss");
-            }
+            const auto tenths=std::lround(test_case.path_loss_db*10.);
+            const auto loss=std::to_string(tenths/10)+"."+std::to_string(tenths%10)+" dB loss";
+            check(line.find(loss)!=std::string::npos,"Matrix Test Suites displayed a different loss from the accepted plan");
+            if(test_case.suite==Suite::hf_crystal)
+                check(line.find(" · Wide IF")!=std::string::npos,"Matrix Test Suites omitted the wide IF requirement");
         }
     };
     const auto run_and_cancel=[&](const ui::Control& run, std::span<const matrix_ui::SuiteCase> expected) {
@@ -2942,23 +3011,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
               cancelled.find(expected.back().label)!=std::string::npos,
               "Matrix Test Suites lost the results or left work queued after cancellation");
     };
-    for(std::size_t i=0;i<suites.size();++i) {
-        const auto& suite=suites[i];
-        const auto expected=std::span(cases).subspan(i*spread_count,spread_count);
-        if(suite.accepted)run_and_cancel(*suite.action,expected);
-        else {
-            app.activate(*suite.action);
-            bool started=false;
-            check(poll_until([&] {
-                started|=app.field(F::matrix_suite_results).text.find(" · Running")!=std::string::npos;
-                return runs_enabled(true)&&app.field(F::matrix_suite_status).text.starts_with("Finished");
-            }),"An unsupported HF suite did not end after planner rejection");
-            check(!started&&!app.control(cancel).enabled&&
-                  app.field(F::matrix_suite_status).text.find("13 skipped")!=std::string::npos,
-                  "An unsupported HF suite ran simulations or failed to account for all thirteen cases");
-            check_report(expected);
-        }
-    }
+    for(std::size_t i=0;i<suites.size();++i)
+        run_and_cancel(*suites[i].action,std::span(cases).subspan(i*spread_count,spread_count));
     run_and_cancel(run_all,cases);
     check(app.field(F::matrix_source).selected=="simulation"&&app.field(F::matrix_compute).selected=="cpu"&&
           app.field(F::matrix_link_command).text==console_command&&app.field(F::matrix_link_spread).selected==console_spread&&
@@ -3154,6 +3208,7 @@ int main() {
         provisional_message_history();
         utc_message_history_reacquires_after_a_gap();
         fast_waveform_history_and_axes();
+        wide_if_waterfall_shows_both_carrier_edges();
         guarded_waterfall_marks_received_tone();
         waterfall_palette_preserves_fixed_power_scales();
         sparse_waterfall_preserves_elapsed_time_and_plane();

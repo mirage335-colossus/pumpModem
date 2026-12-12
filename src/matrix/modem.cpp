@@ -408,6 +408,8 @@ void Profile::validate() const {
         throw std::invalid_argument("Matrix position pool is unsupported");
     if (wide_offset_pool() && (iq_rate() != 8000 || hopping))
         throw std::invalid_argument("Matrix wide-offset position pool requires an 8 kHz compact waveform without hopping");
+    if (wide_if_capture && !wide_offset_pool())
+        throw std::invalid_argument("Matrix wide IF capture requires the wide-offset tone pool");
     if (copies == 0 || copies > 64) throw std::invalid_argument("Matrix copies must be from 1 through 64");
     const bool extended_hold = cells_per_tone == 64 && waveform == Waveform::standard &&
                                position_pool == PositionPool::hf_wide_352 && copies <= 4;

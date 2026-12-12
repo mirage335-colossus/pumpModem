@@ -2503,6 +2503,163 @@ void wide_offset_link_planning() {
     require_rejected([&] { unsupported.validate(); }, "Matrix admitted an unqualified one-visit four-tone code");
 }
 
+void crystal_wide_if_planning() {
+    using namespace datapump::matrix;
+    using namespace std::chrono_literals;
+    const Profile geometry{.address_mode = AddressMode::utc};
+    LinkInputs link{.path_loss_db = 154., .shift_hz = 30.e6,
+        .baseband_oscillator = "crystal", .shift_oscillator = "crystal"};
+    const auto verify = [&](const datapump::tuning::SpreadPreset& preset) {
+        link.spread = preset.id;
+        const auto plan = plan_link(link, geometry);
+        const auto& profile = plan.profile;
+        const auto label = std::string(preset.name);
+        require(plan.fits && profile.wide_offset_pool() && profile.wide_if_capture && profile.iq_rate() == 8000 &&
+                profile.nominal_shift_hz == wide_offset_nominal_shift_hz &&
+                profile.receive_audio_center_hz() == wide_if_audio_center_hz &&
+                plan.search.carrier_radius_hz >= 3000.f && spread_compatible(profile, preset.id),
+                label + " Matrix dropped the crystal uncertainty instead of choosing a wide receive IF: " + plan.limit);
+        require(profile.utc_opening_period() == 2048ms && profile.utc_key_slot() == 2048ms,
+                label + " Matrix changed the public UTC calendar for the wide receive IF");
+        const auto center = profile.receive_audio_center_hz();
+        const auto guard = double(plan.search.carrier_radius_hz) + plan.search.wide_offset_guard_hz;
+        const auto lower = center + profile.position_hz(profile.position_begin()) - guard;
+        const auto upper = center + profile.position_hz(profile.position_begin() + profile.position_extent() - 1) + guard;
+        require(lower >= profile.capture_audio_low_hz() && upper <= profile.capture_audio_high_hz() &&
+                plan.minimum_capture_audio_hz == lower && plan.maximum_capture_audio_hz == upper,
+                label + " Matrix omitted guarded translated tones from the required wide IF span");
+        const auto manual = plan_search_for_profile(link, profile);
+        require(manual.carrier_radius_hz == plan.search.carrier_radius_hz &&
+                manual.wide_offset_guard_hz == plan.search.wide_offset_guard_hz &&
+                manual.clock_tolerance_ppm == 100.f && !manual.configured_start,
+                label + " Matrix explicit receive geometry dropped the blind crystal search");
+
+        Simulation channel;
+        apply_declared_simulation(channel, plan);
+        require(channel.oscillators && channel.oscillators->rf_bound_ppm == 100. &&
+                channel.oscillators->clock_bound_ppm == 100. && channel.oscillators->shift_hz == 30.e6 &&
+                channel.oscillators->wander && !channel.oscillators->shared_reference &&
+                channel.delay_ms == preset.delay_ms && channel.spread_hz == preset.doppler_hz &&
+                channel.channel == (preset.doppler_hz || preset.delay_ms ? Channel::diffuse : Channel::flat),
+                label + " Matrix changed the declared oscillator or Gaussian diffuse channel in simulation");
+    };
+    for (const auto& preset : datapump::tuning::spread_presets()) verify(preset);
+    verify(datapump::tuning::fast_hf_common_spread);
+    verify(datapump::tuning::fast_acoustic_worst_spread);
+
+    link.spread = "hf-midlatitude-moderate";
+    const auto crystal_plan = plan_link(link, geometry);
+    auto narrow = crystal_plan.profile;
+    narrow.wide_if_capture = false;
+    const auto key = datapump::Crypto::amateur();
+    const auto wide_menu = make_schedule(crystal_plan.profile, key, 876543);
+    const auto narrow_menu = make_schedule(narrow, key, 876543);
+    const AudioWaveform wide_audio(crystal_plan.profile, wide_menu, 341);
+    const AudioWaveform narrow_audio(narrow, narrow_menu, 341);
+    require(wide_menu.word_mask == narrow_menu.word_mask && wide_audio.size_samples() == narrow_audio.size_samples() &&
+            std::ranges::equal(wide_menu.tones, narrow_menu.tones, [](const Tone& a, const Tone& b) {
+                return a.phase_quarters == b.phase_quarters && a.symbol == b.symbol && a.position == b.position;
+            }), "Matrix receive-only IF changed the keyed transmitted schedule");
+    std::array<float, 257> wide_output{}, narrow_output{};
+    require(wide_audio.render(wide_output, 1234567) == wide_output.size() &&
+            narrow_audio.render(narrow_output, 1234567) == narrow_output.size() && wide_output == narrow_output,
+            "Matrix receive-only IF moved the real audio transmit frequency");
+    require_rejected([&] { (void)plan_search_for_profile(link, narrow); },
+                     "Matrix forced narrow IF accepted the full crystal uncertainty");
+
+    link.shift_hz = 40.e6;
+    const auto out_of_band = plan_link(link, geometry);
+    require(!out_of_band.fits && out_of_band.limit.find("receive IF") != std::string::npos,
+            "Matrix accepted carrier uncertainty outside the qualified wide IF");
+}
+
+void crystal_wide_if_diffuse_reception() {
+    using namespace datapump::matrix;
+    using namespace std::chrono_literals;
+    struct Case {
+        std::string_view spread;
+        std::uint64_t seed;
+        int sign;
+        std::optional<double> strong_signal_en0;
+    };
+    constexpr std::array cases{Case{"hf-midlatitude-moderate", 12050, 1, 56.},
+        Case{"aurora-worst", 15428, -1, std::nullopt}};
+    const auto key = datapump::Crypto::amateur();
+    constexpr std::array<std::uint16_t, 1> payloads{341};
+    LinkInputs link{.path_loss_db = 154., .shift_hz = 30.e6,
+        .baseband_oscillator = "crystal", .shift_oscillator = "crystal"};
+    for (const auto& test : cases) {
+        link.spread = test.spread;
+        const auto plan = plan_link(link, {.address_mode = AddressMode::utc});
+        const auto& profile = plan.profile;
+        require(plan.fits && profile.wide_if_capture, "Matrix crystal diffuse trial requires a wide IF plan");
+        Simulation channel{.block_en0_db = test.strong_signal_en0.value_or(plan.block_en0_db),
+            .seed = test.seed, .arrival_seconds = 2.23};
+        apply_declared_simulation(channel, plan);
+        channel.scheduled_data_utc = UtcTime{1'800'000'000s} + 29ms;
+        channel.capture_clock_offset = -test.sign * 5750ms;
+        auto search = plan.search;
+        search.compute = Compute::cpu;
+        search.workers = 4;
+        search.quiet_slots = 1;
+        search.keep_detector = false;
+        search.keep_tone_scope = false;
+        search.acquisition_window_samples = 3 * profile.acquisition_step_samples();
+        std::vector<Receipt> events;
+        bool saw_wide_capture = false;
+        std::optional<SimulationOscillatorReport> oscillator;
+        const auto processing = simulate(profile, key, search, payloads, channel, [&](SessionUpdate update) {
+            if (update.oscillators) oscillator = update.oscillators;
+            for (auto& receipt : update.receipts) {
+                if (receipt.decision == Decision::data || receipt.decision == Decision::complete)
+                    events.push_back(std::move(receipt));
+            }
+        }, {}, {}, {}, [&](CaptureRow row) {
+            saw_wide_capture |= row.wide_power_db.size() == cell_samples &&
+                std::ranges::all_of(row.wide_power_db, [](float db) { return std::isfinite(db); });
+        });
+        require(saw_wide_capture, "Matrix crystal simulation omitted the wide receive waterfall spectrum");
+        require(oscillator && oscillator->observed_samples == processing.received &&
+                test.sign * (test.sign > 0 ? oscillator->minimum_rf_hz : oscillator->maximum_rf_hz) > 2800. &&
+                test.sign * (test.sign > 0 ? oscillator->minimum_clock_ppm : oscillator->maximum_clock_ppm) > 60.,
+                "Matrix wide IF exposure did not exercise the declared signed RF and clock extremes");
+        const auto minimum_if_shift = oscillator->minimum_clock_ppm * profile.receive_audio_center_hz() * 1e-6;
+        const auto maximum_if_shift = oscillator->maximum_clock_ppm * profile.receive_audio_center_hz() * 1e-6;
+        for (const auto difference : {oscillator->minimum_carrier_hz - oscillator->minimum_rf_hz,
+                                      oscillator->maximum_carrier_hz - oscillator->maximum_rf_hz}) {
+            // Extrema of the combined curves need not occur at the same time
+            // as RF extrema. Their difference must fit the IF clock range.
+            require(difference >= minimum_if_shift - 1e-9 && difference <= maximum_if_shift + 1e-9,
+                    "Matrix applied sample-clock error at the transmit tone instead of the receive IF");
+        }
+        const auto opening = utc_data_start_at_or_after(*channel.scheduled_data_utc, profile.utc_opening_period());
+        // The early HF tracking hypothesis contains the predecessor's strong
+        // DATA tail and lies outside the next address's dated onset range.
+        const auto quiet_tail_excluded = events.size() == 2 && (!test.strong_signal_en0 ||
+            events.back().score_first_sample >= profile.block_samples() - profile.acquisition_step_samples());
+        const auto recovered = quiet_tail_excluded && events.front().decision == Decision::data &&
+                events.front().payload == payloads.front() && events.front().acquired &&
+                events.front().ordinal == utc_transmit_word_address(profile, opening, 0) &&
+                events.front().receive_audio_center_hz == wide_if_audio_center_hz &&
+                test.sign * events.front().carrier_hz > 2800. &&
+                events.back().decision == Decision::complete &&
+                events.back().ordinal == utc_transmit_word_address(profile, opening, payloads.size()) &&
+                events.back().scored_through > events.front().scored_through + profile.block_samples() / 2 &&
+                processing.rolling_projection && !processing.input_gaps;
+        if (!recovered) {
+            std::string diagnostic = "Matrix " + std::string(test.spread) + " wide IF trial lost blind UTC DATA or "
+                "physical quiet (expected address " + std::to_string(utc_transmit_word_address(profile, opening, 0)) +
+                ", " + std::to_string(events.size()) + " decisions, " + std::to_string(processing.input_gaps) + " gaps)";
+            for (const auto& event : events) {
+                diagnostic += " [" + std::to_string(event.ordinal) + ", word " +
+                    std::to_string(event.payload.value_or(words)) + ", carrier " + std::to_string(event.carrier_hz) +
+                    " Hz, IF " + std::to_string(event.receive_audio_center_hz) + " Hz]";
+            }
+            throw std::runtime_error(diagnostic);
+        }
+    }
+}
+
 void wide_offset_diffuse_reception() {
     using namespace datapump::matrix;
     using namespace std::chrono_literals;
@@ -3237,6 +3394,8 @@ int main() {
         declared_spread_weak_link_planning();
         wide_offset_link_planning();
         wide_offset_diffuse_reception();
+        crystal_wide_if_planning();
+        crystal_wide_if_diffuse_reception();
         held_common_doppler_acquisition();
         merged_rolling_power();
         rolling_long_tone_utc_reception();

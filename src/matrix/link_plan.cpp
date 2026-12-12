@@ -33,8 +33,13 @@ constexpr double max_long_interleaved_work = 3.;
 // Limit the wide offset to the set of rolling trajectories with bounded
 // history and an acquisition-work estimate inside this ceiling.
 constexpr double max_wide_offset_work = 4.8;
+constexpr double max_wide_if_affine_work = 28.;
 constexpr double max_deep_wide_offset_work = 9.;
 constexpr double max_extended_wide_offset_work = 20.;
+// The wide-IF receiver certifies bounded misses before keyed scoring and
+// retains scores one device tile at a time. The old exact menu count still
+// bounds the catalogue, but no longer predicts its quiet service cost.
+constexpr double max_extended_wide_if_work = 280.;
 constexpr unsigned legacy_wide_offset_deep_hold = 7936;
 constexpr double wide_offset_filter_guard_hz = 50.;
 constexpr std::array wide_offset_waveforms{Waveform::mid_15, Waveform::mid_15_31,
@@ -75,7 +80,7 @@ tuning::SpreadPreset spread(std::string_view id) {
 }
 
 double maximum_audio_frequency(const Profile& profile) {
-    const auto center = grid_center_hz + profile.nominal_shift_hz;
+    const auto center = profile.receive_audio_center_hz();
     const auto first = profile.position_begin();
     return std::max(std::abs(center + profile.position_hz(first)),
                     std::abs(center + profile.position_hz(first + profile.position_extent() - 1)));
@@ -259,13 +264,17 @@ struct TrajectoryWork {
     std::size_t paths = 0, centers = 0, rows = 0;
 };
 
-TrajectoryWork trajectory_work(const Profile& profile, const Search& search) {
-    if (profile.daily_carrier_model()) {
-        const auto geometry = detail::wide_offset_trajectory(profile, search);
-        if (!geometry) return {};
-        const auto work = detail::wide_offset_harmonic_work(profile, search, *geometry);
+TrajectoryWork trajectory_work(const Profile& profile, const Search& search,
+                               const detail::WideOffsetTrajectory& geometry) {
+    if (geometry.harmonic) {
+        const auto work = detail::wide_offset_harmonic_work(profile, search, geometry);
         return {work.paths, work.centers, work.rows};
     }
+    const auto work = detail::wide_offset_polynomial_work(profile, search, geometry);
+    return {work.paths, work.centers, work.rows};
+}
+
+TrajectoryWork trajectory_work(const Profile& profile, const Search& search) {
     const auto geometry = detail::carrier_trajectories(profile, search);
     TrajectoryWork work{.paths = geometry.paths.size(), .rows = geometry.rows()};
     for (const auto& path : geometry.paths) work.centers += path.last_shift - path.first_shift + 1;
@@ -350,6 +359,12 @@ bool prefer_held_plan(const LinkPlan& left, const LinkPlan& right) {
 
 struct WideOffsetCapture {
     double low_hz, high_hz;
+
+    bool fits(const Profile& profile) const {
+        const auto center = profile.receive_audio_center_hz();
+        return low_hz >= profile.capture_audio_low_hz() && high_hz <= profile.capture_audio_high_hz() &&
+            std::max(center - low_hz, high_hz - center) <= profile.capture_iq_edge_hz();
+    }
 };
 
 float upward_float_bound(double value) {
@@ -359,11 +374,22 @@ float upward_float_bound(double value) {
 }
 
 WideOffsetCapture wide_offset_capture(const Profile& profile, const Search& search) {
-    const auto center = grid_center_hz + profile.nominal_shift_hz;
+    const auto center = profile.receive_audio_center_hz();
     const auto first = profile.position_begin();
     const auto last = first + profile.position_extent() - 1;
     const auto guard = double(search.carrier_radius_hz) + search.wide_offset_guard_hz;
     return {center + profile.position_hz(first) - guard, center + profile.position_hz(last) + guard};
+}
+
+double wide_offset_carrier_error(const Profile& profile, double rf_error_hz, double rf_clock_ppm,
+                                 double clock_ppm) {
+    const auto receive_edge = maximum_audio_frequency(profile);
+    if (!profile.wide_if_capture) return rf_error_hz + clock_ppm * 1.e-6 * receive_edge;
+    // The external USB receiver is tuned below the transmit dial to place
+    // its narrow transmitted tones in the middle of the wide receive IF.
+    const auto receive_translation = profile.receive_audio_center_hz() - (double(grid_center_hz) + profile.nominal_shift_hz);
+    const auto audio_error = clock_ppm * 1.e-6 * (receive_edge + std::max(0., -receive_translation));
+    return (rf_error_hz + rf_clock_ppm * 1.e-6 * std::abs(receive_translation) + audio_error) / (1. - clock_ppm * 1.e-6);
 }
 
 Search wide_offset_search(const Profile& profile, const tuning::SpreadPreset& channel, double carrier_error,
@@ -388,13 +414,10 @@ Search wide_offset_search(const Profile& profile, const tuning::SpreadPreset& ch
     search.wide_offset_guard_hz = upward_float_bound(
         channel.doppler_hz + profile.bin_spacing_hz() / 2. + wide_offset_filter_guard_hz);
 
-    const auto capture = wide_offset_capture(profile, search);
-    const auto center = grid_center_hz + profile.nominal_shift_hz;
-    if (capture.low_hz < wide_offset_audio_low_hz || capture.high_hz > wide_offset_audio_high_hz ||
-        center - capture.low_hz > wide_offset_iq_edge_hz || capture.high_hz - center > wide_offset_iq_edge_hz) {
-        throw std::invalid_argument("Matrix carrier search cannot fit the declared oscillator, tones and spread "
-            "inside the 250–3500 Hz wide SSB passband and the guarded IQ capture.");
-    }
+    if (!wide_offset_capture(profile, search).fits(profile))
+        throw std::invalid_argument(profile.wide_if_capture ?
+            "Matrix carrier search exceeds the 1000–8000 Hz wide receive IF or its guarded I/Q capture." :
+            "Matrix carrier search exceeds the 250–3500 Hz wide SSB passband or its guarded I/Q capture.");
 
     search.validate(profile.iq_rate());
     (void)search.tracking_radius_steps(profile);
@@ -433,6 +456,7 @@ double wide_offset_projection_response(const Profile& profile, const Search& sea
 struct WideOffsetQuote {
     Search search;
     ReceiveWork work;
+    TrajectoryWork trajectory;
     double required_en0_db, motion_loss_db;
 };
 
@@ -516,7 +540,8 @@ std::optional<WideOffsetQuote> quote_deep_wide_offset(const Profile& profile, co
     search.energy_cutoff = detail::carrier_trajectory_cutoff(long_acquisition_energy_cutoff, 1);
     search.acquisition_energy_cutoff = detail::carrier_trajectory_cutoff(compact_acquisition_energy_cutoff, 1);
     const auto work = estimate_receive_work(profile, search, trajectory);
-    const auto work_limit = extended ? max_extended_wide_offset_work : max_deep_wide_offset_work;
+    const auto work_limit = !extended ? max_deep_wide_offset_work :
+        (profile.wide_if_capture ? max_extended_wide_if_work : max_extended_wide_offset_work);
     if (work.relative > work_limit) return {};
 
     const auto bin_width = profile.bin_spacing_hz();
@@ -535,10 +560,7 @@ std::optional<WideOffsetQuote> quote_deep_wide_offset(const Profile& profile, co
         candidate.spread_bins = std::max(1u, side);
         candidate.wide_offset_guard_hz = std::max(search.wide_offset_guard_hz,
             upward_float_bound(geometry.residual_hz + candidate.spread_bins * bin_width));
-        const auto capture = wide_offset_capture(profile, candidate);
-        const auto center = grid_center_hz + profile.nominal_shift_hz;
-        return capture.low_hz >= wide_offset_audio_low_hz && capture.high_hz <= wide_offset_audio_high_hz &&
-            std::max(center - capture.low_hz, capture.high_hz - center) <= wide_offset_iq_edge_hz;
+        return wide_offset_capture(profile, candidate).fits(profile);
     };
     const auto consider = [&](Search candidate, const TrajectoryWork& proposed, double response, double fixed) {
         if (!(response > 0.)) return;
@@ -549,7 +571,7 @@ std::optional<WideOffsetQuote> quote_deep_wide_offset(const Profile& profile, co
         if (!std::isfinite(required) || (best && required >= best->required_en0_db)) return;
         const auto loss = std::max(0., 10. * std::log10(fixed / response)) + extra_trials;
         const auto selected_work = estimate_receive_work(profile, candidate, proposed);
-        best = WideOffsetQuote{std::move(candidate), selected_work, required, loss};
+        best = WideOffsetQuote{std::move(candidate), selected_work, proposed, required, loss};
     };
     struct SectionChoice {
         double response = -std::numeric_limits<double>::infinity();
@@ -585,7 +607,7 @@ std::optional<WideOffsetQuote> quote_deep_wide_offset(const Profile& profile, co
             fixed += sections[section].fraction * choice.matched;
         }
         if (response > 0. && cover_stencil(candidate, largest)) {
-            const auto adaptive_trajectory = geometry.harmonic ? trajectory : trajectory_work(profile, candidate);
+            const auto adaptive_trajectory = geometry.harmonic ? trajectory : trajectory_work(profile, candidate, geometry);
             if (estimate_receive_work(profile, candidate, adaptive_trajectory).relative <= work_limit)
                 consider(std::move(candidate), adaptive_trajectory, response, fixed);
         }
@@ -600,14 +622,14 @@ std::optional<WideOffsetQuote> quote_wide_offset(const Profile& profile, const t
     const auto geometry = detail::wide_offset_trajectory(profile, search);
     if (!geometry) return {};
     const auto residual = geometry->residual_hz;
-    const auto trajectory = trajectory_work(profile, search);
+    const auto trajectory = trajectory_work(profile, search, *geometry);
     if (profile.cells_per_tone > wide_offset_affine_max_hold) {
         if (!power) power.emplace(channel.doppler_hz, diffusion);
         return quote_deep_wide_offset(profile, channel, search, *geometry, trajectory, *power, extended);
     }
     const auto quote = [&](Search candidate) -> std::optional<WideOffsetQuote> {
         const auto work = estimate_receive_work(profile, candidate, trajectory);
-        if (work.relative > max_wide_offset_work) return {};
+        if (work.relative > (profile.wide_if_capture ? max_wide_if_affine_work : max_wide_offset_work)) return {};
         if (candidate.spread) {
             // The receiver tests both the raw and smoothed power statistic.
             // Charge that choice separately from the carrier trial family.
@@ -639,7 +661,7 @@ std::optional<WideOffsetQuote> quote_wide_offset(const Profile& profile, const t
         const auto stationary_response = wide_offset_projection_response(profile, candidate, channel.doppler_hz,
             diffusion, profile.bin_spacing_hz() / 4.);
         const auto loss = std::max(0., 10. * std::log10(stationary_response / response)) + extra_trials;
-        return WideOffsetQuote{std::move(candidate), work, required, loss};
+        return WideOffsetQuote{std::move(candidate), work, trajectory, required, loss};
     };
     const auto basic = quote(search);
     if (basic && available_en0_db - basic->required_en0_db >= reserve_db) return basic;
@@ -667,6 +689,7 @@ LinkPlan plan_wide_offset(LinkPlan base, const LinkInputs& inputs, const tuning:
     std::vector<LinkPlan> viable;
     std::optional<LinkPlan> closest;
     bool compatible_pool = false;
+    bool capture_admitted = false;
     std::string rejection;
     const auto clock_ppm = base.declared_clock_error_ppm;
     const auto diffusion = base.declared_oscillators.phase_rad_sqrt_s;
@@ -680,7 +703,8 @@ LinkPlan plan_wide_offset(LinkPlan base, const LinkInputs& inputs, const tuning:
             // per logical symbol. Use independent placement and label equations
             // on the second visit so an early partial word is less ambiguous.
             profile.copies = geometry == Waveform::wide_125 ? 2 : 1;
-            const auto carrier_error = rf_error_hz + clock_ppm * 1.e-6 * maximum_audio_frequency(profile);
+            const auto carrier_error = wide_offset_carrier_error(profile, rf_error_hz,
+                base.declared_oscillators.rf_bound_ppm, clock_ppm);
             base.carrier_error_hz = std::max(base.carrier_error_hz, carrier_error);
             for (const auto cells : wide_offset_long_tone_holds) {
                 if (cells < first || cells > last ||
@@ -696,6 +720,7 @@ LinkPlan plan_wide_offset(LinkPlan base, const LinkInputs& inputs, const tuning:
                     rejection = failure.what();
                     continue;
                 }
+                capture_admitted = true;
                 const auto seconds = double(profile.block_samples()) / profile.iq_rate();
                 const auto available = base.cn0_db_hz + 10. * std::log10(seconds);
                 const auto quote = quote_wide_offset(profile, channel, search, diffusion, available,
@@ -716,6 +741,9 @@ LinkPlan plan_wide_offset(LinkPlan base, const LinkInputs& inputs, const tuning:
                 candidate.tx_joules_per_bit = watts * candidate.word_seconds / 10.;
                 candidate.estimated_receiver_work = quote->work.relative;
                 candidate.estimated_word_scores_per_second = quote->work.word_scores;
+                candidate.estimated_carrier_paths = quote->trajectory.paths;
+                candidate.estimated_carrier_centers = quote->trajectory.centers;
+                candidate.estimated_carrier_projection_rows = quote->trajectory.rows;
                 candidate.oscillator_motion_loss_db = quote->motion_loss_db;
                 if (candidate.fits) viable.push_back(std::move(candidate));
                 else if (!closest || candidate.margin_db > closest->margin_db) closest = std::move(candidate);
@@ -725,6 +753,13 @@ LinkPlan plan_wide_offset(LinkPlan base, const LinkInputs& inputs, const tuning:
     consider(0, wide_offset_affine_max_hold, false);
     if (viable.empty()) consider(wide_offset_affine_max_hold + 1, legacy_wide_offset_deep_hold, false);
     if (viable.empty()) consider(wide_offset_affine_max_hold + 1, wide_offset_long_tone_holds.back(), true);
+
+    if (!capture_admitted && compatible_pool && !profile.wide_if_capture && clock_ppm <= 100. &&
+        inputs.drift_hz_per_second == 0.) {
+        base.profile.wide_if_capture = true;
+        base.profile.position_pool = PositionPool::hf_wide_offset;
+        return plan_wide_offset(std::move(base), inputs, channel, rf_error_hz, waveform);
+    }
 
     if (!viable.empty()) {
         const auto lowest = std::ranges::min_element(viable, {}, &LinkPlan::estimated_receiver_work);
@@ -777,7 +812,8 @@ Search plan_search_for_profile(const LinkInputs& inputs, const Profile& profile)
     const auto rf_clock_error = shift_ppm * 1.e-6 * std::abs(inputs.shift_hz);
     const auto carrier_error = rf_clock_error + baseband.clock_error_ppm * 1.e-6 * maximum_audio_frequency(profile);
     if (profile.wide_offset_pool()) {
-        const auto search = wide_offset_search(profile, channel, carrier_error, baseband.clock_error_ppm,
+        const auto capture_error = wide_offset_carrier_error(profile, rf_clock_error, shift_ppm, baseband.clock_error_ppm);
+        const auto search = wide_offset_search(profile, channel, capture_error, baseband.clock_error_ppm,
             inputs.drift_hz_per_second);
         const auto rf_phase = inputs.shift_hz == 0. || inputs.shift_oscillator == "baseband-clock" ? 0. :
             shift.phase_noise_degrees_per_sqrt_second;

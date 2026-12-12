@@ -1,11 +1,14 @@
 #pragma once
 
+#include "datapump/execution.hpp"
 #include "datapump/matrix/link_plan.hpp"
 #include "datapump/tuning.hpp"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <iterator>
+#include <stop_token>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
@@ -67,7 +70,7 @@ struct SuiteCase {
     SpreadTestSuite suite;
 };
 
-inline std::vector<SuiteCase> plan_spread_test_suite(SpreadTestSuite selected) {
+inline std::vector<SuiteCase> plan_spread_test_suite(SpreadTestSuite selected, std::stop_token stop = {}) {
     constexpr int tenths_per_db = 10;
     const matrix::Profile geometry{.address_mode = matrix::AddressMode::utc};
     const auto spreads = matrix_spread_options();
@@ -78,6 +81,8 @@ inline std::vector<SuiteCase> plan_spread_test_suite(SpreadTestSuite selected) {
         for (const auto& spread : spreads) {
             int loss = static_cast<int>(hf_suite_loss_ceiling_db * tenths_per_db);
             for (;;) {
+                execution::checkpoint();
+                if (stop.stop_requested()) return {};
                 const auto path_loss_db = double(loss) / tenths_per_db;
                 auto plan = matrix::plan_link(spread_test_suite_link_inputs(suite, spread.id, path_loss_db), geometry);
                 if (plan.fits || !loss || plan.word_seconds == 0.) {
@@ -86,10 +91,11 @@ inline std::vector<SuiteCase> plan_spread_test_suite(SpreadTestSuite selected) {
                 }
                 // A rejection considers all eligible profiles. Lowering loss
                 // adds precisely that relief to each profile's margin and can
-                // only remove candidates at the rolling-mode C/N0 gate. Skip
-                // proven rejections while keeping one tenth of rounding slack.
+                // only remove candidates at the rolling-mode C/N0 gate. Keep
+                // a tenth on the boundary when roundoff makes its status ambiguous.
                 const auto shortfall = std::clamp(tenths_per_db * plan.margin_shortfall_db, 0., double(loss));
-                loss -= std::max(1, static_cast<int>(shortfall) - 1);
+                constexpr double roundoff_tenths = 1.e-8;
+                loss -= std::max(1, static_cast<int>(std::ceil(shortfall - roundoff_tenths)));
             }
         }
     }

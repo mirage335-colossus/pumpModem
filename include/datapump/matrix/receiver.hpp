@@ -219,6 +219,7 @@ struct Receipt {
     bool statistical = false;
     bool helper_aided = false;
     int nominal_shift_hz = 0;
+    int receive_audio_center_hz = grid_center_hz;
     std::vector<DetectorRow> detector;
     std::optional<DetectorTrack> alternate;
     // Bounded min/max I/Q overview of the actually captured scored-word span.

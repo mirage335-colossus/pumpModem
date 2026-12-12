@@ -22,7 +22,7 @@ inline constexpr std::uint64_t suite_gpu_case_memory = 128ull * 1024 * 1024;
 // vectors and allocator growth. GPU drivers and host-page residency prevent
 // this estimate from being an exact process memory ceiling.
 inline std::uint64_t suite_case_memory(const SuiteCase& test, unsigned workers, std::size_t worker_stack_bytes,
-                                       unsigned renderer_adapters) {
+                                       unsigned renderer_adapters, unsigned scoring_adapters) {
     constexpr std::uint64_t mib = 1024 * 1024;
     constexpr auto bins = 2 * matrix::cell_samples;
     const auto& profile = test.plan.profile;
@@ -50,13 +50,38 @@ inline std::uint64_t suite_case_memory(const SuiteCase& test, unsigned workers, 
         bytes += ((retained + step - 1) / step + 1) * columns * sizeof(std::uint32_t);
         if (search.long_carrier_wander_hz > 0)
             bytes += (2 * tones * bins * sizeof(float)) * workers;
+        const auto paths = std::uint64_t{test.plan.estimated_carrier_paths};
+        const auto centers = std::uint64_t{test.plan.estimated_carrier_centers};
+        const auto carrier_rows = std::uint64_t{test.plan.estimated_carrier_projection_rows};
+        // Each path owns section offsets in addition to its metadata. The
+        // raw section plane is retained even when a second, adaptive plane is used.
+        bytes += paths * (128 + carrier_rows * sizeof(int)) + carrier_rows * bins * sizeof(float);
         bytes += search.wide_offset_section_bins.size() * bins * sizeof(float);
-        if (search.wide_offset_flat_spread && renderer_adapters) {
-            // The shared CPU/GPU scorer keeps one four-word result per
-            // hypothesis for the whole onset before committing its winner.
-            const auto hypotheses = test.plan.estimated_word_scores_per_second * step /
-                (matrix::words * profile.iq_rate());
-            bytes += static_cast<std::uint64_t>(std::ceil(hypotheses)) * 4 * sizeof(std::uint32_t);
+        const auto scoring_devices = std::min({workers, search.vulkan_adapter_limit, scoring_adapters});
+        if (scoring_devices && paths) {
+            constexpr auto maximum_bytes = 4 * sizeof(std::uint32_t);
+            const auto apertures = search.spread ? 2u : 1u;
+            const auto scores_per_center = std::uint64_t{address_count} * apertures;
+            if (profile.wide_if_capture) {
+                constexpr unsigned dense_paths_per_claim = 8, shared_paths_per_claim = 64, audit_paths = 8;
+                constexpr auto hypothesis_bytes = 5 * sizeof(std::uint32_t);
+                const bool shared_rows = carrier_rows == tones;
+                const auto claim_paths = shared_rows ? shared_paths_per_claim : dense_paths_per_claim;
+                const auto shift_limit = static_cast<std::uint64_t>(
+                    1 + 2 * std::ceil(search.carrier_radius_hz / (profile.bin_spacing_hz() / 2.)));
+                const auto per_path = std::min(centers, shift_limit) * scores_per_center;
+                const auto per_claim = std::min(paths, std::uint64_t{claim_paths}) * per_path;
+                // The wide IF mixed scorer only retains one Peak per path.
+                // Each device can keep the shared claim and dense fallback scratch.
+                bytes += paths * (128 + sizeof(std::size_t) + 4 * sizeof(std::uint32_t)) + sizeof(std::size_t);
+                bytes += 2 * audit_paths * per_path * maximum_bytes;
+                bytes += scoring_devices * (per_claim * (maximum_bytes + hypothesis_bytes) +
+                                            dense_paths_per_claim * apertures * tones * bins * sizeof(float));
+                if (shared_rows) bytes += paths * tones * sizeof(std::uint32_t) + apertures * tones * bins * sizeof(float);
+            } else {
+                // Other moving-carrier plans retain one result per hypothesis for the onset.
+                bytes += centers * scores_per_center * maximum_bytes;
+            }
         }
         // A renderer can keep per-adapter ray/entropy staging and host-visible Vulkan buffers.
         // This is bounded by the render batch, including for deep holds past the 32-bit sample range.

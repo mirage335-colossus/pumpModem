@@ -167,7 +167,8 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                 }
                 const auto parallel_headroom = suite_additional_ram(available_ram, initial_resident, resident_ram, reserved);
                 const auto estimate = [&](unsigned lanes) {
-                    return suite_case_memory(cases[i], lanes, stack, renderer_adapters);
+                    return suite_case_memory(cases[i], lanes, stack, renderer_adapters,
+                                             static_cast<unsigned>(adapters.size()));
                 };
                 const bool tight_start = active.empty() && parallel_headroom / 2 < estimate(lanes_per_case);
                 // Keep at least one hardware thread's worth of software lanes

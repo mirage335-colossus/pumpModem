@@ -397,6 +397,9 @@ struct Controller::Impl {
     };
     std::optional<SuiteRequest> requested_suite;
     bool suite_running=false, suite_cancelling=false;
+    // Fixed declarations and platform limits give one immutable plan per suite.
+    // Only the joined suite worker reads or fills this cache.
+    std::array<std::vector<SuiteCase>,hf_spread_test_suites.size()> suite_plans;
     std::optional<std::string> pending_suite_status, pending_suite_results;
     ActivityWindow::Counts suite_work_total{};
     bool live_listener=false, live_start_pending=false, live_ready=false;
@@ -858,10 +861,21 @@ struct Controller::Impl {
             if(plan.word_seconds>0) {
                 display<<waveform_description(plan.profile)<<'\n';
                 if(plan.profile.wide_offset_pool()) {
-                    display<<plan.profile.position_count()<<" tone positions · "
-                        <<datapump::matrix::grid_center_hz+plan.profile.nominal_shift_hz<<" Hz audio center\n"
+                    const auto tx_center=datapump::matrix::grid_center_hz+double(plan.profile.nominal_shift_hz);
+                    const auto rx_center=plan.profile.receive_audio_center_hz();
+                    display<<plan.profile.position_count()<<" tone positions · "<<launch_command::format_number(tx_center)
+                        <<(plan.profile.wide_if_capture?" Hz TX audio center\n":" Hz audio center\n")
                         <<"Required receive audio "<<static_cast<int>(std::floor(plan.minimum_capture_audio_hz))
                         <<"–"<<static_cast<int>(std::ceil(plan.maximum_capture_audio_hz))<<" Hz\n";
+                    if(plan.profile.wide_if_capture) {
+                        const auto usb_retune=tx_center-rx_center;
+                        display<<launch_command::format_number(rx_center)<<" Hz receive mixer · wide IF required\n";
+                        if(usb_retune==0.)display<<"For USB, use the same external receive and transmit dial.\n";
+                        else display<<"For USB, set the external receive dial "
+                            <<launch_command::format_number(std::abs(usb_retune))
+                            <<(usb_retune<0.?" Hz below ":" Hz above ")<<"the transmit dial.\n";
+                        display<<"Verify the radio passes the full receive band. The sound-card format only describes the audio device.\n";
+                    }
                 }
                 if(plan.profile.long_tone_energy())
                     display<<plan.profile.copies<<(plan.profile.copies==1?" visit":" visits")<<" per tone · "
@@ -959,10 +973,16 @@ struct Controller::Impl {
         accepted_link_settings=link_settings();
         link_draft_changed=false;
         link_apply_at.reset();
-        if(report_pending_link_result)
-            finish_link_feedback(plan.profile.daily_carrier_model()?"Daily model only":"Accepted");
-        else if(plan.profile.daily_carrier_model())
-            fields[index(Field::matrix_link_status)].text="Daily model only";
+        std::string feedback=plan.profile.daily_carrier_model()?"Daily model only":"Accepted";
+        if(plan.profile.wide_if_capture) {
+            const auto usb_retune=datapump::matrix::grid_center_hz+double(plan.profile.nominal_shift_hz)-
+                plan.profile.receive_audio_center_hz();
+            feedback+=" · Wide IF · USB RX ";
+            if(usb_retune>0.)feedback+='+';
+            feedback+=launch_command::format_number(usb_retune)+" Hz";
+        }
+        if(report_pending_link_result)finish_link_feedback(std::move(feedback));
+        else if(feedback!="Accepted")fields[index(Field::matrix_link_status)].text=std::move(feedback);
         if(!link_command_edited)
             fields[index(Field::matrix_link_command)].text=launch_command::format_matrix_link(accepted_link_settings);
         update_helper_fields();
@@ -1158,7 +1178,27 @@ struct Controller::Impl {
         return route=="gpu"?Compute::gpu:route=="cpu"?Compute::cpu:Compute::automatic;
     }
     void run_suite(SuiteRequest request,std::stop_token stop) {
-        const auto cases=plan_spread_test_suite(request.suite);
+        std::vector<SuiteCase> combined;
+        std::span<const SuiteCase> cases;
+        for(std::size_t i=0;i<hf_spread_test_suites.size();++i) {
+            const auto suite=hf_spread_test_suites[i];
+            if(request.suite!=SpreadTestSuite::all&&request.suite!=suite)continue;
+            auto& cached=suite_plans[i];
+            if(cached.empty()) {
+                auto planned=plan_spread_test_suite(suite,stop);
+                if(stop.stop_requested()) {
+                    std::lock_guard lock(mutex);
+                    pending_suite_status="Cancelled";
+                    pending_suite_results="Cancelled before simulation started";
+                    running.store(false);
+                    return;
+                }
+                cached=std::move(planned);
+            }
+            if(request.suite==SpreadTestSuite::all)combined.insert(combined.end(),cached.begin(),cached.end());
+            else cases=cached;
+        }
+        if(request.suite==SpreadTestSuite::all)cases=combined;
         run_suite_batch(cases,request.compute,resource_history,[&](std::span<const SuiteRow> rows,bool finished,
                                                                   const SuiteBatchStatus& batch) {
             std::ostringstream out;
@@ -1179,6 +1219,7 @@ struct Controller::Impl {
                 if(test.plan.fits) {
                     out<<" · "<<std::fixed<<std::setprecision(1)<<test.path_loss_db<<" dB loss · DATA ";
                     write_airtime(out,test.plan.word_seconds);
+                    if(test.plan.profile.wide_if_capture)out<<" · Wide IF";
                 }
                 out<<" · ";
                 if(row.phase==SuitePhase::running)out<<"Running · "<<row.percent<<'%';
@@ -2588,7 +2629,9 @@ void Controller::activate(Command command) {
         impl_->transmit_tones.clear();
         impl_->transmit_tone_limit=profile.tone_count()*6/5+Waterfall::history_capacity+2;
         impl_->transmit_waterfall.clear();
-        impl_->transmit_waterfall.configure_profile(profile);
+        auto transmit_plot_profile=profile;
+        transmit_plot_profile.wide_if_capture=false;
+        impl_->transmit_waterfall.configure_profile(transmit_plot_profile);
         if(profile.waveform==Waveform::standard)
             impl_->transmit_waterfall.set_position_range(0,datapump::matrix::grid_positions);
         impl_->move_history(0);

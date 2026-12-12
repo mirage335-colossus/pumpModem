@@ -44,6 +44,7 @@ struct LinkPlan {
     double declared_clock_error_ppm = 0;
     double estimated_receiver_work = 0; // Relative to nominal one-copy 62.5 Hz UTC acquisition.
     double estimated_word_scores_per_second = 0;
+    std::size_t estimated_carrier_paths = 0, estimated_carrier_centers = 0, estimated_carrier_projection_rows = 0;
     double oscillator_motion_loss_db = 0; // Additional power charged for motion and its search trials.
     SimulationOscillators declared_oscillators;
     Channel simulation_channel = Channel::flat;

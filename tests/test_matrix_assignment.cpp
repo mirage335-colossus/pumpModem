@@ -1914,39 +1914,64 @@ void required_coherent_audits_preserve_device_ownership() {
 
 void failed_device_audits_only_count_committed_results() {
     using namespace assignment;
-    Ledger ledger;
-    auto& knowledge = ledger.find({6});
-    knowledge.solo_unit_seconds[0] = 1e-3;
-    unsigned comparisons = 0;
-    unsigned references = 0;
-    const std::array jobs{Job{
-        .kind = Kind::energy,
-        .units = 4,
-        .devices = 1,
-        .score = [](std::uint32_t) {},
-        .session = [](unsigned, const Claim& claim, std::string& error) {
-            // The first range has finished by the third claim. The other
-            // two ranges still belong to the failed session.
-            for (unsigned i = 0; i < 3; ++i) claim(1);
-            error = "partially completed scoring";
-            return false;
-        },
-        .audit_slots = 4,
-        .reference = [&](std::uint32_t, std::uint32_t) {
-            ++references;
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        },
-        .agrees = [&](std::uint32_t unit, std::uint32_t) {
-            ++comparisons;
-            return unit == 0;
-        },
-    }};
-    const auto report = run(ledger, knowledge, jobs, 1, 1);
-    require(references == 3 && comparisons == 1 && report.audited == 1 && report.disagreed == 0 &&
-            report.jobs[0].host_units == 3 && report.jobs[0].device[0].units == 1 &&
-            report.jobs[0].audit_lane_seconds >= .002 &&
-            knowledge.device[0][0].audits_owed == first_use_audits - 1 && ledger.health[0][0].usable,
-            "Matrix audited a failed device range using its host replacement");
+    constexpr unsigned units = 16, device_claims = 5, landed = device_claims - 2;
+    for (const bool withdraw : {false, true}) {
+        Ledger ledger;
+        auto& knowledge = ledger.find({6});
+        knowledge.host_unit_seconds[0] = knowledge.solo_unit_seconds[0] = .05;
+        unsigned comparisons = 0, references = 0;
+        std::array<unsigned, units> peaks{}, audit_units{}, device_audit{}, host_audit{};
+        audit_units.fill(units);
+        const auto host = [&](unsigned unit) { peaks[unit] = unit + 1; };
+        const std::array jobs{Job{
+            .kind = Kind::energy,
+            .units = units,
+            .devices = 1,
+            .score = host,
+            .session = [&](unsigned, const Claim& claim, std::string& error) {
+                // Three claims land. The final two can publish partial
+                // results before a device error returns them to the host.
+                for (unsigned slot = 0; slot < device_claims; ++slot) {
+                    const auto range = claim(1);
+                    require(range.count == 1 && audit_units[slot] == range.first,
+                            "Matrix audit retention was not announced before a device claim");
+                    const auto unit = range.first;
+                    const auto result = unit + 1 + (unit >= landed || (withdraw && unit == 1) ? 10u : 0u);
+                    device_audit[slot] = result;
+                    peaks[unit] = result;
+                }
+                error = "partially completed scoring";
+                return false;
+            },
+            .audit_slots = units,
+            .retain_audit = [&](unsigned, std::uint32_t unit, std::uint32_t slot) noexcept {
+                audit_units[slot] = unit;
+            },
+            .reference = [&](std::uint32_t unit, std::uint32_t slot) {
+                ++references;
+                host_audit[slot] = unit + 1;
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            },
+            .agrees = [&](std::uint32_t unit, std::uint32_t slot) {
+                ++comparisons;
+                require(unit < landed && audit_units[slot] == unit,
+                        "Matrix audited a provisional device range using its host replacement");
+                return device_audit[slot] == host_audit[slot];
+            },
+        }};
+        const auto report = run(ledger, knowledge, jobs, 1, 1, {}, [&](const Report& scored) {
+            for (const auto [job, unit] : scored.repair) host(unit);
+            return 0.;
+        });
+        for (unsigned unit = 0; unit < units; ++unit)
+            require(peaks[unit] == unit + 1, "Matrix kept an incorrect peak after a device returned its work");
+        require(references == device_claims && comparisons == landed && report.audited == landed &&
+                report.disagreed == unsigned(withdraw) && report.repair.size() == (withdraw ? landed : 0u) &&
+                report.jobs[0].host_units == units - landed && report.jobs[0].device[0].units == landed &&
+                report.jobs[0].audit_lane_seconds >= .004 && ledger.health[0][0].usable != withdraw &&
+                knowledge.device[0][0].audits_owed == first_use_audits - landed + unsigned(withdraw),
+                "Matrix did not preserve audit snapshots or repair every withdrawn result");
+    }
 }
 
 void busy_device_preserves_host_service_and_calibration() {
