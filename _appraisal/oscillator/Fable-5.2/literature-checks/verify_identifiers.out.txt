@@ -1,0 +1,477 @@
+# Identifier check, 2026-12-13 04:38 UTC
+# 157 distinct identifiers in /home/user/___quick/p/_cur/dataPump/pumpModem/_ref/oscillator/Fable-5.2
+
+arxiv        arxiv:1106.0021
+             Adapting a Cryogenic Sapphire Oscillator for Very Long Baseline Interferometry
+             cited in: 40-statistics-standards-and-search-practice.md, reviews/review-stability-statistics-and-drift-search.md
+arxiv        arxiv:1302.0283
+             Comparison of ultra-stable radio frequency signals synthesized from independent secondary microwave frequency standards
+             cited in: reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+arxiv        arxiv:1506.00687
+             The Parabolic variance (PVAR), a wavelet variance based on least-square fit
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+arxiv        arxiv:1506.01080
+             A mathematical model for the atomic clock error in case of jumps
+             cited in: 40-statistics-standards-and-search-practice.md, reviews/review-stability-statistics-and-drift-search.md
+arxiv        arxiv:1606.02412
+             Hidden Markov model tracking of continuous gravitational waves from a neutron star with wandering spin
+             cited in: 40-statistics-standards-and-search-practice.md, reviews/review-stability-statistics-and-drift-search.md
+arxiv        arxiv:1606.04171
+             A Primer on 3GPP Narrowband Internet of Things (NB-IoT)
+             cited in: reviews/review-stability-statistics-and-drift-search.md, reviews/review-standards-and-system-drift-requirements.md
+arxiv        arxiv:1610.06831
+             New algorithms for radio pulsar search
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+arxiv        arxiv:1710.00460
+             Hidden Markov model tracking of continuous gravitational waves from young supernova remnants
+             cited in: 40-statistics-standards-and-search-practice.md, reviews/review-stability-statistics-and-drift-search.md
+arxiv        arxiv:1807.07900
+             A Fourier Domain "Jerk" Search for Binary Pulsars
+             cited in: 40-statistics-standards-and-search-practice.md, reviews/review-stability-statistics-and-drift-search.md
+arxiv        arxiv:1903.00545
+             A Nonlinear Model for Time Synchronization
+             cited in: 30-free-running-crystals-and-low-cost-radios.md, reviews/review-free-running-computer-audio-clocks.md
+arxiv        arxiv:1903.12614
+             SOAP: A generalised application of the Viterbi algorithm to searches for continuous gravitational-wave signals
+             cited in: 40-statistics-standards-and-search-practice.md, reviews/review-stability-statistics-and-drift-search.md
+arxiv        arxiv:1910.01148
+             Choosing a Maximum Drift Rate in a SETI Search: Astrophysical Considerations
+             cited in: 40-statistics-standards-and-search-practice.md, reviews/review-stability-statistics-and-drift-search.md
+arxiv        arxiv:2011.05265
+             A Search for Technosignatures Around 31 Sun-like Stars with the Green Bank Telescope at 1.15-1.73 GHz
+             cited in: 40-statistics-standards-and-search-practice.md, reviews/review-stability-statistics-and-drift-search.md
+arxiv        arxiv:2101.01668
+             Radio Frequency Fingerprint Identification for LoRa Using Spectrogram and CNN
+             cited in: 10-mechanisms-how-frequency-moves.md, 30-free-running-crystals-and-low-cost-radios.md, reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+arxiv        arxiv:2101.06016
+             Impact of Phase Noise and Oscillator Stability on Ultra-Narrow-Band-IoT Waveforms for Satellite
+             cited in: 30-free-running-crystals-and-low-cost-radios.md, 31-tcxo-transceivers.md, 40-statistics-standards-and-search-practice.md, reviews/review-low-cost-ssb-radio-references.md, reviews/review-recent-literature-thermal-dynamics-and-device-drift.md, reviews/review-standards-and-system-drift-requirements.md
+arxiv        arxiv:2107.12822
+             Hidden Markov model tracking of continuous gravitational waves from a neutron star with wandering spin. III. Rotational phase tracking
+             cited in: 40-statistics-standards-and-search-practice.md, reviews/review-stability-statistics-and-drift-search.md
+arxiv        arxiv:2110.12820
+             On Synchronization of Wireless Acoustic Sensor Networks in the Presence of Time-varying Sampling Rate Offsets and Speaker Changes
+             cited in: 30-free-running-crystals-and-low-cost-radios.md, reviews/review-free-running-computer-audio-clocks.md
+arxiv        arxiv:2201.00697
+             All-sky search for continuous gravitational waves from isolated neutron stars using Advanced LIGO and Advanced Virgo O3 data
+             cited in: 40-statistics-standards-and-search-practice.md, reviews/review-stability-statistics-and-drift-search.md
+arxiv        arxiv:2201.07109
+             The Companion of Enrico's Chart for Phase Noise and Two-Sample Variances
+             cited in: 40-statistics-standards-and-search-practice.md, reviews/review-stability-statistics-and-drift-search.md
+arxiv        arxiv:2302.05556
+             Higher-Order Allan Variance for Atomic Clocks of Arbitrary Order: Mathematical Foundation
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+arxiv        arxiv:2305.13779
+             Transceiver Design and Performance Analysis for LR-FHSS-based Direct-to-Satellite IoT
+             cited in: reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+arxiv        arxiv:2308.10682
+             LibriWASN: A Data Set for Meeting Separation, Diarization, and Recognition with Asynchronous Recording Devices
+             cited in: 30-free-running-crystals-and-low-cost-radios.md, reviews/review-free-running-computer-audio-clocks.md
+arxiv        arxiv:2311.01427
+             Developing a Drift Rate Distribution for Technosignature Searches of Exoplanets
+             cited in: 40-statistics-standards-and-search-practice.md, reviews/review-stability-statistics-and-drift-search.md
+arxiv        arxiv:2312.03943
+             The Breakthrough Listen Search for Intelligent Life: Technosignature Search of 97 Nearby Galaxies
+             cited in: 40-statistics-standards-and-search-practice.md, reviews/review-stability-statistics-and-drift-search.md
+arxiv        arxiv:2402.06250
+             An experimental study: RF Fingerprinting of Bluetooth devices
+             cited in: reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+arxiv        arxiv:2403.14154
+             LR-FHSS Transceiver for Direct-to-Satellite IoT Communications: Design, Implementation, and Verification
+             cited in: reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+arxiv        arxiv:2406.16037
+             Characterization of Lightweight GPS Disciplined Oscillators for Distributed UAV Measurement Applications
+             cited in: 32-gps-disciplined-references.md, reviews/review-gpsdo-tcxo-xo-pairs-and-thermal.md
+arxiv        arxiv:2412.07269
+             Towards Robust RF Fingerprint Identification Using Spectral Regrowth and Carrier Frequency Offset
+             cited in: 10-mechanisms-how-frequency-moves.md, 30-free-running-crystals-and-low-cost-radios.md, reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+arxiv        arxiv:2501.15123
+             Crystal Oscillators in OSNMA-Enabled Receivers: An Implementation View for Automotive Applications
+             cited in: 30-free-running-crystals-and-low-cost-radios.md, reviews/review-free-running-computer-audio-clocks.md
+arxiv        arxiv:2506.09807
+             Physical Layer-Based Device Fingerprinting for Wireless Security: From Theory to Practice
+             cited in: reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+arxiv        arxiv:2506.20858
+             Doppler Estimation and Compensation Techniques in LoRa Direct-to-Satellite Communications
+             cited in: reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+arxiv        arxiv:2604.24060
+             A Road-Mobile GNSS-Disciplined Oscillator for Accurate Synchronization of Vehicular Microwave Measurements
+             cited in: 32-gps-disciplined-references.md, reviews/review-gpsdo-locked-behaviour.md, reviews/review-gpsdo-tcxo-xo-pairs-and-thermal.md
+arxiv        arxiv:2607.25070
+             Characterizing and Mitigating the Effects of Device Temperature on RF Fingerprinting Accuracy
+             cited in: 10-mechanisms-how-frequency-moves.md, 30-free-running-crystals-and-low-cost-radios.md, reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+arxiv        arxiv:2609.09886
+             First Very Long Baseline Interferometry Fringe Detection at 690GHz
+             cited in: 40-statistics-standards-and-search-practice.md, reviews/review-stability-statistics-and-drift-search.md
+arxiv        arxiv:2611.16023
+             SimpleClock: a satellite-disciplined oscillator for astronomical instrumentation
+             cited in: 32-gps-disciplined-references.md, reviews/review-gpsdo-tcxo-xo-pairs-and-thermal.md
+arxiv        arxiv:2611.17376
+             A Large-Scale Technosignature Survey of the Anti-Solar Point with the Allen Telescope Array: Survey Design and Pilot Results
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+crossref     doi:10.1007/s10291-023-01440-6
+             High-precision velocity determination using mass-market Android GNSS measurements in the case of anomalous clock variations | GPS Solutions | 2023
+             cited in: reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+crossref     doi:10.1007/s10291-023-01496-4
+             Precise disciplining of a chip-scale atomic clock using PPP with broadcast ephemerides | GPS Solutions | 2023
+             cited in: 32-gps-disciplined-references.md, reviews/review-gpsdo-locked-behaviour.md, reviews/review-gpsdo-tcxo-xo-pairs-and-thermal.md
+crossref     doi:10.1016/j.adhoc.2026.104413
+             Complementary failure modes of SRAM-PUF and RF fingerprinting under compound thermal–distance stress in LoRaWAN sensor nodes: A device-level empirical study | Ad Hoc Networks | 2027
+             cited in: reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+crossref     doi:10.1016/j.comnet.2023.110115
+             TEA-RFFI: Temperature adjusted radio frequency fingerprint-based smartphone identification | Computer Networks | 2024
+             cited in: reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+crossref     doi:10.1016/j.forsciint.2010.10.009
+             Temperature variations in a parked vehicle | Forensic Science International | 2011
+             cited in: 20-environments-and-temperature-rates.md, reviews/review-thermal-environments.md
+crossref     doi:10.1016/j.ohx.2022.e00289
+             Grape Version 1: First prototype of the low-cost personal space weather station receiver | HardwareX | 2022
+             cited in: 32-gps-disciplined-references.md, reviews/review-gpsdo-locked-behaviour.md, reviews/review-radio-frequency-time-traces.md
+crossref     doi:10.1049/icp.2022.2356
+             Multistatic radar synchronisation using COTS GPS disciplined oscillators | IET Conference Proceedings | 2023
+             cited in: 32-gps-disciplined-references.md, reviews/review-gpsdo-tcxo-xo-pairs-and-thermal.md
+crossref     doi:10.1049/rsn2.12475
+             Global Navigation Satellite Systems disciplined oscillator synchronisation of multistatic radar | IET Radar, Sonar &amp; Navigation | 2023
+             cited in: 32-gps-disciplined-references.md, reviews/review-gpsdo-locked-behaviour.md
+crossref     doi:10.1080/19315775.2017.1316696
+             Evaluating the Frequency and Time Uncertainty of GPS Disciplined Oscillators and Clocks | NCSLI Measure | 2016
+             cited in: 32-gps-disciplined-references.md, reviews/review-gpsdo-locked-behaviour.md
+crossref     doi:10.1080/23328940.2018.1468205
+             Evaluating the impact of solar radiation on pediatric heat balance within enclosed, hot vehicles | Temperature | 2018
+             cited in: 20-environments-and-temperature-rates.md, reviews/review-thermal-environments.md
+crossref     doi:10.1086/342285
+             Fourier Techniques for Very Long Astrophysical Time-Series Analysis | The Astronomical Journal | 2002
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+crossref     doi:10.1086/660156
+             Adapting a Cryogenic Sapphire Oscillator for Very Long Baseline Interferometry | Publications of the Astronomical Society of the Pacific | 2011
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+crossref     doi:10.1088/0026-1394/45/6/S17
+             The Ornstein–Uhlenbeck process as a model of a low pass filtered white noise | Metrologia | 2008
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+crossref     doi:10.1088/0026-1394/45/6/S23
+             A tutorial on the two-state model of the atomic clock noise | Metrologia | 2008
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+crossref     doi:10.1088/0026-1394/52/4/514
+             A mathematical model for the atomic clock error in case of jumps | Metrologia | 2015
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+crossref     doi:10.1088/1538-3873/ae92b6
+             First Very Long Baseline Interferometry Fringe Detection at 690 GHz | Publications of the Astronomical Society of the Pacific | 2026
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+crossref     doi:10.1088/1681-7575/ad02fe
+             Higher-order Allan variance for atomic clocks of arbitrary order: mathematical foundation | Metrologia | 2023
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+crossref     doi:10.1103/PhysRevD.100.023006
+             Generalized application of the Viterbi algorithm to searches for continuous gravitational-wave signals | Physical Review D | 2019
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+crossref     doi:10.1103/PhysRevD.104.042003
+             Hidden Markov model tracking of continuous gravitational waves from a binary neutron star with wandering spin. III. Rotational phase tracking | Physical Review D | 2021
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+crossref     doi:10.1103/PhysRevD.106.102008
+             All-sky search for continuous gravitational waves from isolated neutron stars using Advanced LIGO and Advanced Virgo O3 data | Physical Review D | 2022
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+crossref     doi:10.1103/PhysRevD.93.123009
+             Hidden Markov model tracking of continuous gravitational waves from a neutron star with wandering spin | Physical Review D | 2016
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+crossref     doi:10.1103/PhysRevD.97.043013
+             Hidden Markov model tracking of continuous gravitational waves from young supernova remnants | Physical Review D | 2018
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+crossref     doi:10.1109/19.536708
+             Measurement of maximum time interval error for telecommunications clock stability characterization | IEEE Transactions on Instrumentation and Measurement | 1996
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+crossref     doi:10.1109/19.668274
+             Clock stability characterization and measurement in telecommunications | IEEE Transactions on Instrumentation and Measurement | 1997
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+crossref     doi:10.1109/29.52700
+             Frequency line tracking using hidden Markov models | IEEE Transactions on Acoustics, Speech, and Signal Processing | 1990
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+crossref     doi:10.1109/5.381848
+             Discrete simulation of colored noise and stochastic processes and 1/f/sup α/ power law noise generation | Proceedings of the IEEE | 1995
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+crossref     doi:10.1109/58.139120
+             Environmental sensitivities of quartz oscillators | IEEE Transactions on Ultrasonics, Ferroelectrics and Frequency Control | 1992
+             cited in: 10-mechanisms-how-frequency-moves.md, reviews/review-free-running-computer-audio-clocks.md, reviews/review-quartz-thermal-physics.md
+crossref     doi:10.1109/58.20450
+             The acceleration sensitivity of quartz crystal oscillators: a review | IEEE Transactions on Ultrasonics, Ferroelectrics and Frequency Control | 1988
+             cited in: 10-mechanisms-how-frequency-moves.md, 20-environments-and-temperature-rates.md, reviews/review-quartz-thermal-physics.md
+NOT FOUND    doi:10.1109/58.294096
+             doi.org HTTP 404
+             cited in: reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+crossref     doi:10.1109/58.393101
+             Fundamental limits on the frequency stabilities of crystal oscillators | IEEE Transactions on Ultrasonics, Ferroelectrics and Frequency Control | 1995
+             cited in: 10-mechanisms-how-frequency-moves.md, reviews/review-quartz-thermal-physics.md
+crossref     doi:10.1109/ACCESS.2019.2919274
+             Experimental Study of LoRa Modulation Immunity to Doppler Effect in CubeSat Radio Communications | IEEE Access | 2019
+             cited in: reviews/review-low-cost-ssb-radio-references.md, reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+crossref     doi:10.1109/ACCESS.2026.3652184
+             A Transformer Neural Network Model-Based Method for TCXO Disciplining and Holdover | IEEE Access | 2026
+             cited in: 32-gps-disciplined-references.md, reviews/review-gpsdo-tcxo-xo-pairs-and-thermal.md
+crossref     doi:10.1109/EFTF/IFCS57587.2023.10272190
+             Environmental Effects and Control Systems for GPS-Disciplined Clocks (GPSDC) | 2023 Joint Conference of the European Frequency and Time Forum and IEEE International Frequency Control Symposium (EFTF/IFCS) | 2023
+             cited in: 20-environments-and-temperature-rates.md, 32-gps-disciplined-references.md, reviews/review-gpsdo-locked-behaviour.md, reviews/review-gpsdo-tcxo-xo-pairs-and-thermal.md, reviews/review-standards-and-system-drift-requirements.md
+crossref     doi:10.1109/EFTF61992.2024.10722561
+             Characterization of Lightweight GPS Disciplined Oscillators for Distributed UAV Measurement Applications | 2024 European Frequency and Time Forum (EFTF) | 2024
+             cited in: 32-gps-disciplined-references.md, reviews/review-gpsdo-tcxo-xo-pairs-and-thermal.md
+crossref     doi:10.1109/FREQ.1978.200236
+             Static and Dynamic Frequency-Temperature Behavior of Singly and Doubly Rotated, Oven-Controlled Quartz Resonators | 32nd Annual Symposium on Frequency Control | 1978
+             cited in: 10-mechanisms-how-frequency-moves.md, reviews/review-quartz-thermal-physics.md, reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+crossref     doi:10.1109/FREQ.1990.177494
+             Radar stability self-test using bulk acoustic wave delay lines | 44th Annual Symposium on Frequency Control | None
+             cited in: reviews/review-quartz-thermal-physics.md
+crossref     doi:10.1109/FREQ.1991.145888
+             The aging of bulk acoustic wave resonators, filters and oscillators | Proceedings of the 45th Annual Symposium on Frequency Control 1991 | None
+             cited in: 10-mechanisms-how-frequency-moves.md, reviews/review-quartz-thermal-physics.md
+crossref     doi:10.1109/FREQ.1992.269955
+             General considerations in the metrology of the environmental sensitivities of standard frequency generators: IEEE Standards Ctte. P1193 Working Group 6 Report | Proceedings of the 1992 IEEE Frequency Control Symposium | None
+             cited in: 10-mechanisms-how-frequency-moves.md, reviews/review-quartz-thermal-physics.md
+crossref     doi:10.1109/ICASSP43922.2022.9746284
+             On Synchronization of Wireless Acoustic Sensor Networks in the Presence of Time-Varying Sampling Rate Offsets and Speaker Changes | ICASSP 2022 - 2022 IEEE International Conference on Acoustics, Speech and Signal Processing (ICASSP) | 2022
+             cited in: 30-free-running-crystals-and-low-cost-radios.md, reviews/review-free-running-computer-audio-clocks.md
+crossref     doi:10.1109/ICC42927.2021.9500616
+             Impact of Phase Noise and Oscillator Stability on Ultra-Narrow-Band-IoT Waveforms for Satellite | ICC 2021 - IEEE International Conference on Communications | 2021
+             cited in: 30-free-running-crystals-and-low-cost-radios.md, reviews/review-low-cost-ssb-radio-references.md
+crossref     doi:10.1109/ICCC71363.2026.11593396
+             Measurement System for SD-TCXO Performance Evaluation for Server Computers | 2026 27th International Carpathian Control Conference (ICCC) | 2026
+             cited in: reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+crossref     doi:10.1109/IEEESTD.2008.4797525
+             IEEE Standard Definitions of Physical Quantities for Fundamental Frequency and Time Metrology---Random Instabilities |  | None
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+crossref     doi:10.1109/INFOCOM.2016.7524335
+             DualSync: Taming clock skew variation for synchronization in low-power wireless networks | IEEE INFOCOM 2016 - The 35th Annual IEEE International Conference on Computer Communications | 2016
+             cited in: reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+crossref     doi:10.1109/INFOCOM.2018.8485917
+             Accurate and Efficient Wireless Device Fingerprinting Using Channel State Information | IEEE INFOCOM 2018 - IEEE Conference on Computer Communications | 2018
+             cited in: reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+crossref     doi:10.1109/INFOCOM42981.2021.9488793
+             Radio Frequency Fingerprint Identification for LoRa Using Spectrogram and CNN | IEEE INFOCOM 2021 - IEEE Conference on Computer Communications | 2021
+             cited in: 10-mechanisms-how-frequency-moves.md, 30-free-running-crystals-and-low-cost-radios.md, reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+crossref     doi:10.1109/IPSN.2014.6846744
+             TempLab: A testbed infrastructure to study the impact of temperature on wireless sensor networks | IPSN-14 Proceedings of the 13th International Symposium on Information Processing in Sensor Networks | 2014
+             cited in: 20-environments-and-temperature-rates.md, reviews/review-thermal-environments.md
+crossref     doi:10.1109/ISPCS49990.2021.9615306
+             Self-Learnning of the Dynamic, Non-linear Model of Frequency-Temperature Characteristic of Oscillators for Improved Clock Synchronization | 2021 IEEE International Symposium on Precision Clock Synchronization for Measurement, Control, and Communication (ISPCS) | 2021
+             cited in: 10-mechanisms-how-frequency-moves.md, reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+crossref     doi:10.1109/ISSCC.2016.7417976
+             11.1 Dual-MEMS-resonator temperature-to-digital converter with 40 K resolution and FOM of 0.12pJK2 | 2016 IEEE International Solid-State Circuits Conference (ISSCC) | 2016
+             cited in: 10-mechanisms-how-frequency-moves.md, 31-tcxo-transceivers.md, reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+crossref     doi:10.1109/JMEMS.2015.2441045
+             A Fully Integrated Oven Controlled Microelectromechanical Oscillator—Part II: Characterization and Measurement | Journal of Microelectromechanical Systems | 2015
+             cited in: 10-mechanisms-how-frequency-moves.md, 31-tcxo-transceivers.md, 32-gps-disciplined-references.md, reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+crossref     doi:10.1109/JSSC.2016.2621035
+             A MEMS-Assisted Temperature Sensor With 20- $\mu \text{K}$ Resolution, Conversion Rate of 200 S/s, and FOM of 0.04 pJK2 | IEEE Journal of Solid-State Circuits | 2017
+             cited in: 10-mechanisms-how-frequency-moves.md, reviews/review-quartz-thermal-physics.md
+crossref     doi:10.1109/LCN.2016.042
+             Microsecond-Accuracy Time Synchronization Using the IEEE 802.15.4 TSCH Protocol | 2016 IEEE 41st Conference on Local Computer Networks Workshops (LCN Workshops) | 2016
+             cited in: 30-free-running-crystals-and-low-cost-radios.md, reviews/review-free-running-computer-audio-clocks.md
+crossref     doi:10.1109/LES.2009.2028103
+             Temperature Compensated Time Synchronization | IEEE Embedded Systems Letters | 2009
+             cited in: reviews/review-free-running-computer-audio-clocks.md, reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+crossref     doi:10.1109/LGRS.2021.3063361
+             Citizen Scientists Conduct Distributed Doppler Measurement for Ionospheric Remote Sensing | IEEE Geoscience and Remote Sensing Letters | 2022
+             cited in: 31-tcxo-transceivers.md, reviews/review-radio-frequency-time-traces.md, reviews/review-tcxo-amateur-transceivers.md
+crossref     doi:10.1109/SECON55815.2022.9918173
+             TeRFF: Temperature-aware Radio Frequency Fingerprinting for Smartphones | 2022 19th Annual IEEE International Conference on Sensing, Communication, and Networking (SECON) | 2022
+             cited in: reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+crossref     doi:10.1109/SIU71813.2026.11636612
+             Temperature-Induced Carrier Frequency Offset Variability in LoRa Devices: An Experimental Study | 2026 34th Signal Processing and Communications Applications Conference (SIU) | 2026
+             cited in: reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+crossref     doi:10.1109/SP46214.2022.9833758
+             Evaluating Physical-Layer BLE Location Tracking Attacks on Mobile Devices | 2022 IEEE Symposium on Security and Privacy (SP) | 2022
+             cited in: 10-mechanisms-how-frequency-moves.md, 30-free-running-crystals-and-low-cost-radios.md, reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+crossref     doi:10.1109/T-SU.1976.30872
+             Transient Thermal Compensation for Quartz Resonators | IEEE Transactions on Sonics and Ultrasonics | 1976
+             cited in: 10-mechanisms-how-frequency-moves.md, reviews/review-quartz-thermal-physics.md
+crossref     doi:10.1109/TCSI.2020.2973908
+             Temperature Compensation of Crystal References in NB-IoT Modems | IEEE Transactions on Circuits and Systems I: Regular Papers | 2020
+             cited in: 10-mechanisms-how-frequency-moves.md, 30-free-running-crystals-and-low-cost-radios.md, 31-tcxo-transceivers.md, reviews/review-low-cost-ssb-radio-references.md, reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+crossref     doi:10.1109/TDSC.2005.26
+             Remote Physical Device Fingerprinting | IEEE Transactions on Dependable and Secure Computing | 2005
+             cited in: 30-free-running-crystals-and-low-cost-radios.md, reviews/review-free-running-computer-audio-clocks.md
+crossref     doi:10.1109/TIFS.2021.3088008
+             Radio Frequency Fingerprint Identification for Narrowband Systems, Modelling and Classification | IEEE Transactions on Information Forensics and Security | 2021
+             cited in: reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+crossref     doi:10.1109/TII.2017.2778746
+             Temperature-Resilient Time Synchronization for the Internet of Things | IEEE Transactions on Industrial Informatics | 2018
+             cited in: 10-mechanisms-how-frequency-moves.md, 30-free-running-crystals-and-low-cost-radios.md, 31-tcxo-transceivers.md, reviews/review-free-running-computer-audio-clocks.md, reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+crossref     doi:10.1109/TIM.1981.6312409
+             Coherence limits for very-long-baseline interferometry | IEEE Transactions on Instrumentation and Measurement | 1981
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+crossref     doi:10.1109/TIM.2026.3657510
+             Measurements and Analysis of Ambient Temperature on RF Fingerprinting Machine Learning Models | IEEE Transactions on Instrumentation and Measurement | 2026
+             cited in: reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+crossref     doi:10.1109/TMTT.2023.3238267
+             The Companion of Enrico’s Chart for Phase Noise and Two-Sample Variances | IEEE Transactions on Microwave Theory and Techniques | 2023
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+crossref     doi:10.1109/TNET.2011.2158443
+             The Case for Feed-Forward Clock Synchronization | IEEE/ACM Transactions on Networking | 2012
+             cited in: 30-free-running-crystals-and-low-cost-radios.md, reviews/review-free-running-computer-audio-clocks.md
+crossref     doi:10.1109/TUFFC.2005.1406554
+             The clock model and its relationship with the Allan and related variances | IEEE Transactions on Ultrasonics, Ferroelectrics and Frequency Control | 2005
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+crossref     doi:10.1109/TUFFC.2009.1064
+             The dynamic Allan variance | IEEE Transactions on Ultrasonics, Ferroelectrics and Frequency Control | 2009
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+crossref     doi:10.1109/TUFFC.2015.2499325
+             The Parabolic Variance (PVAR): A Wavelet Variance Based on the Least-Square Fit | IEEE Transactions on Ultrasonics, Ferroelectrics, and Frequency Control | 2016
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+crossref     doi:10.1109/TUFFC.2020.3014887
+             Modified Modeling Method of Quartz Crystal Resonator Frequency–Temperature Characteristic With Considering Thermal Hysteresis | IEEE Transactions on Ultrasonics, Ferroelectrics, and Frequency Control | 2021
+             cited in: 10-mechanisms-how-frequency-moves.md, reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+crossref     doi:10.1109/TUFFC.2023.3285252
+             How Does Ambient Temperature Fluctuation Influence the Short-Term Frequency Stability of OCXO? | IEEE Transactions on Ultrasonics, Ferroelectrics, and Frequency Control | 2023
+             cited in: 10-mechanisms-how-frequency-moves.md, 32-gps-disciplined-references.md, reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+crossref     doi:10.1109/eftf/ifcs52194.2021.9604230
+             Evaluation Of A New Low-Cost Receiver for GNSS Time-Transfer | 2021 Joint Conference of the European Frequency and Time Forum and IEEE International Frequency Control Symposium (EFTF/IFCS) | 2021
+             cited in: reviews/review-gpsdo-tcxo-xo-pairs-and-thermal.md
+crossref     doi:10.1109/eftf68546.2026.11791091
+             A Road-Mobile GNSS-Disciplined Oscillator for Accurate Synchronization of Vehicular Microwave Measurements | 2026 European Frequency and Time Forum (EFTF) | 2026
+             cited in: 32-gps-disciplined-references.md, reviews/review-gpsdo-tcxo-xo-pairs-and-thermal.md
+crossref     doi:10.1109/freq.1996.560284
+             Adaptive temperature compensation of GPS disciplined quartz and rubidium oscillators | Proceedings of 1996 IEEE International Frequency Control Symposium | None
+             cited in: reviews/review-gpsdo-tcxo-xo-pairs-and-thermal.md
+crossref     doi:10.1109/radar.2011.5960705
+             Evaluation of coherent netted radar carrier stability while synchronised with GPS-disciplined oscillators | 2011 IEEE RadarCon (RADAR) | 2011
+             cited in: reviews/review-gpsdo-tcxo-xo-pairs-and-thermal.md
+crossref     doi:10.1109/radar.2017.7944470
+             Synchronizing network radar using all-in-view GPS-disciplined oscillators | 2017 IEEE Radar Conference (RadarConf) | 2017
+             cited in: reviews/review-gpsdo-tcxo-xo-pairs-and-thermal.md
+crossref     doi:10.1111/ina.12296
+             University students' cognitive performance under temperature cycles induced by direct load control events | Indoor Air | 2016
+             cited in: 20-environments-and-temperature-rates.md, reviews/review-thermal-environments.md
+crossref     doi:10.1145/1028788.1028817
+             Robust synchronization of software clocks across the internet | Proceedings of the 4th ACM SIGCOMM conference on Internet measurement | 2004
+             cited in: 30-free-running-crystals-and-low-cost-radios.md, reviews/review-free-running-computer-audio-clocks.md
+crossref     doi:10.1145/1180405.1180410
+             Hot or not: Revealing hidden services by their clock skew | Proceedings of the 13th ACM conference on Computer and communications security | 2006
+             cited in: 20-environments-and-temperature-rates.md, 30-free-running-crystals-and-low-cost-radios.md, reviews/review-free-running-computer-audio-clocks.md, reviews/review-thermal-environments.md
+crossref     doi:10.1145/1644038.1644061
+             Optimal clock synchronization in networks | Proceedings of the 7th ACM Conference on Embedded Networked Sensor Systems | 2009
+             cited in: reviews/review-free-running-computer-audio-clocks.md
+crossref     doi:10.1145/1735223.1735241
+             Principles of robust timing over the internet | Communications of the ACM | 2010
+             cited in: reviews/review-free-running-computer-audio-clocks.md
+crossref     doi:10.1145/3131473.3131481
+             LTESS-track | Proceedings of the 11th Workshop on Wireless Network Testbeds, Experimental evaluation &amp; CHaracterization | 2017
+             cited in: 30-free-running-crystals-and-low-cost-radios.md, reviews/review-low-cost-ssb-radio-references.md, reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+crossref     doi:10.1145/3636462
+             RF-TESI: Radio Frequency Fingerprint-based Smartphone Identification under Temperature Variation | ACM Transactions on Sensor Networks | 2024
+             cited in: reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+crossref     doi:10.1155/2008/583162
+             Internal Clock Drift Estimation in Computer Clusters | Journal of Computer Networks and Communications | 2008
+             cited in: 30-free-running-crystals-and-low-cost-radios.md, reviews/review-free-running-computer-audio-clocks.md
+crossref     doi:10.1175/2010BAMS2912.1
+             Quantifying the Heat-Related Hazard for Children in Motor Vehicles | Bulletin of the American Meteorological Society | 2010
+             cited in: 20-environments-and-temperature-rates.md, reviews/review-thermal-environments.md
+crossref     doi:10.1214/aop/1176994994
+             How Big are the Increments of a Wiener Process? | The Annals of Probability | 1979
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+crossref     doi:10.1542/peds.2004-2368
+             Heat Stress From Enclosed Vehicles: Moderate Ambient Temperatures Cause Significant Temperature Rise in Enclosed Vehicles | Pediatrics | 2005
+             cited in: 20-environments-and-temperature-rates.md, reviews/review-free-running-computer-audio-clocks.md, reviews/review-thermal-environments.md
+crossref     doi:10.23919/ieeeconf64570.2024.10738990
+             A MEMS-Based GPS-Disciplined Oscillator for Mobile RF Measurement Applications | 2024 Kleinheubach Conference | 2024
+             cited in: reviews/review-gpsdo-tcxo-xo-pairs-and-thermal.md
+crossref     doi:10.31224/8756
+             Satellites of Opportunity as Calibration Sources: Peak- Timing Pointing and Thermal-Node LO Drift |  | 2026
+             cited in: 30-free-running-crystals-and-low-cost-radios.md, reviews/review-radio-frequency-time-traces.md
+crossref     doi:10.33012/2016.13145
+             Lowering the Total Cost of Timing with the Increased Reliability of IC-Based OCXOs | The Precise Time and Time Interval Systems and Applications Meeting Proceedings of the 47th Annual Precise Time and Time Interval Systems and Applications Meeting | 2016
+             cited in: reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+crossref     doi:10.33012/2020.17307
+             Controlling Clocks with PID Controllers | The Precise Time and Time Interval Systems and Applications Meeting Proceedings of the 51st Annual Precise Time and Time Interval Systems and Applications Meeting | 2020
+             cited in: reviews/review-gpsdo-tcxo-xo-pairs-and-thermal.md
+crossref     doi:10.33012/2023.18695
+             Measurement of Transient Environmental Effects in GPS-Disciplined Clocks | The Precise Time and Time Interval Systems and Applications Meeting Proceedings of the 54th Annual Precise Time and Time Interval Systems and Applications Meeting | 2023
+             cited in: 32-gps-disciplined-references.md, reviews/review-gpsdo-locked-behaviour.md
+crossref     doi:10.33012/2024.19586
+             Evaluating Common-View Time Transfer Using a Low-Cost Dual-Frequency GNSS Receiver | The Precise Time and Time Interval Systems and Applications Meeting Proceedings of the 55th Annual Precise Time and Time Interval Systems and Applications Meeting | 2024
+             cited in: 32-gps-disciplined-references.md, reviews/review-gpsdo-tcxo-xo-pairs-and-thermal.md
+crossref     doi:10.3390/electronics10060716
+             Low-Power GPS-Disciplined Oscillator Module for Distributed Wireless Sensor Nodes | Electronics | 2021
+             cited in: 32-gps-disciplined-references.md, reviews/review-gpsdo-tcxo-xo-pairs-and-thermal.md
+crossref     doi:10.3390/electronics8010005
+             A Controlled-Environment Quality Assessment of Android GNSS Raw Measurements | Electronics | 2018
+             cited in: 30-free-running-crystals-and-low-cost-radios.md, reviews/review-free-running-computer-audio-clocks.md
+crossref     doi:10.3390/s130810981
+             Temperature-Compensated Clock Skew Adjustment | Sensors | 2013
+             cited in: 20-environments-and-temperature-rates.md, 30-free-running-crystals-and-low-cost-radios.md, reviews/review-free-running-computer-audio-clocks.md, reviews/review-thermal-environments.md
+crossref     doi:10.3390/s19133018
+             Exploring GNSS Crowdsourcing Feasibility: Combinations of Measurements for Modeling Smartphone and Higher End GNSS Receiver Performance | Sensors | 2019
+             cited in: 31-tcxo-transceivers.md, reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+crossref     doi:10.3390/s20236812
+             A Method to Increase the Frequency Stability of a TCXO by Compensating Thermal Hysteresis | Sensors | 2020
+             cited in: 10-mechanisms-how-frequency-moves.md, 31-tcxo-transceivers.md, reviews/review-quartz-thermal-physics.md, reviews/review-recent-literature-thermal-dynamics-and-device-drift.md, reviews/review-tcxo-amateur-transceivers.md
+crossref     doi:10.3390/s22031043
+             Low-Cost Ka-Band Satellite Receiver Data Preprocessing for Tropospheric Propagation Studies | Sensors | 2022
+             cited in: reviews/review-radio-frequency-time-traces.md
+crossref     doi:10.3390/s22093135
+             FPGA-Based Autonomous GPS-Disciplined Oscillatorsfor Wireless Sensor Network Nodes | Sensors | 2022
+             cited in: 31-tcxo-transceivers.md, 32-gps-disciplined-references.md, reviews/review-gpsdo-tcxo-xo-pairs-and-thermal.md, reviews/review-tcxo-amateur-transceivers.md
+crossref     doi:10.3390/s23135887
+             Theoretical Upper and Lower Limits for Normalized Bandwidth of Digital Phase-Locked Loop in GNSS Receivers | Sensors | 2023
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+crossref     doi:10.3390/s24041053
+             Frequency Instability Impact of Low-Cost SDRs on Doppler-Based Localization Accuracy | Sensors | 2024
+             cited in: 30-free-running-crystals-and-low-cost-radios.md, reviews/review-recent-literature-thermal-dynamics-and-device-drift.md
+crossref     doi:10.3390/s26051515
+             Characterization of a Time Transfer Channel Between a Narrow-Band Transponder on a GEO Satellite and a Ground-Based Station | Sensors | 2026
+             cited in: reviews/review-radio-frequency-time-traces.md
+crossref     doi:10.3390/s26175397
+             A Three-Layer Adaptive Kalman Filter Approach for Multi-Source Time Fusion Using Temperature-Compensated Oscillators with GNSS and eLoran Backup | Sensors | 2026
+             cited in: 32-gps-disciplined-references.md, reviews/review-gpsdo-tcxo-xo-pairs-and-thermal.md
+crossref     doi:10.3847/1538-3881/abcc77
+             A Search for Technosignatures around 31 Sun-like Stars with the Green Bank Telescope at 1.15–1.73 GHz | The Astronomical Journal | 2021
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+crossref     doi:10.3847/1538-3881/acf576
+             The Breakthrough Listen Search for Intelligent Life: Technosignature Search of 97 Nearby Galaxies | The Astronomical Journal | 2023
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+crossref     doi:10.3847/1538-3881/acf83d
+             Developing a Drift Rate Distribution for Technosignature Searches of Exoplanets | The Astronomical Journal | 2023
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+crossref     doi:10.3847/1538-3881/aeaa59
+             A Large-scale Technosignature Survey of the Antisolar Point with the Allen Telescope Array: Survey Design and Pilot Results | The Astronomical Journal | 2026
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+crossref     doi:10.3847/1538-4357/ab3fa8
+             Choosing a Maximum Drift Rate in a SETI Search: Astrophysical Considerations | The Astrophysical Journal | 2019
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+crossref     doi:10.3847/2041-8213/aad59f
+             A Fourier Domain “Jerk” Search for Binary Pulsars | The Astrophysical Journal Letters | 2018
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+handle-only  doi:10.3929/ethz-a-006712401
+             http://hdl.handle.net/20.500.11850/43309
+             cited in: 30-free-running-crystals-and-low-cost-radios.md, reviews/review-free-running-computer-audio-clocks.md
+handle-only  doi:10.48550/arXiv.1606.04171
+             https://arxiv.org/abs/1606.04171
+             cited in: reviews/review-standards-and-system-drift-requirements.md
+handle-only  doi:10.48550/arXiv.2101.06016
+             https://arxiv.org/abs/2101.06016
+             cited in: reviews/review-standards-and-system-drift-requirements.md
+handle-only  doi:10.48550/arXiv.2110.12820
+             https://arxiv.org/abs/2110.12820
+             cited in: reviews/review-free-running-computer-audio-clocks.md
+handle-only  doi:10.48550/arXiv.2406.16037
+             https://arxiv.org/abs/2406.16037
+             cited in: reviews/review-gpsdo-tcxo-xo-pairs-and-thermal.md
+handle-only  doi:10.48550/arXiv.2604.24060
+             https://arxiv.org/abs/2604.24060
+             cited in: reviews/review-gpsdo-tcxo-xo-pairs-and-thermal.md
+handle-only  doi:10.48550/arXiv.2611.16023
+             https://arxiv.org/abs/2611.16023
+             cited in: reviews/review-gpsdo-tcxo-xo-pairs-and-thermal.md
+crossref     doi:10.5194/asr-17-165-2020
+             Dynamic model of photovoltaic module temperature as a function of atmospheric conditions | Advances in Science and Research | 2020
+             cited in: 20-environments-and-temperature-rates.md, reviews/review-thermal-environments.md
+crossref     doi:10.5194/essd-15-1403-2023
+             Crowdsourced Doppler measurements of time standard stations demonstrating ionospheric variability | Earth System Science Data | 2023
+             cited in: 32-gps-disciplined-references.md, reviews/review-gpsdo-tcxo-xo-pairs-and-thermal.md, reviews/review-radio-frequency-time-traces.md, reviews/review-tcxo-amateur-transceivers.md
+crossref     doi:10.5220/0006605600390050
+             Impact of Temperature Variations on the Reliability of LoRa | Proceedings of the 7th International Conference on Sensor Networks | 2018
+             cited in: 20-environments-and-temperature-rates.md, reviews/review-thermal-environments.md
+crossref     doi:10.6028/NIST.SP.1065
+             Handbook of frequency stability analysis |  | 2008
+             cited in: reviews/review-stability-statistics-and-drift-search.md
+crossref     doi:10.6028/jres.125.008
+             The Statistics of Computer Clocks and the Design of Synchronization
+                Algorithms | Journal of Research of the National Institute of Standards and Technology | 2020
+             cited in: 30-free-running-crystals-and-low-cost-radios.md, reviews/review-free-running-computer-audio-clocks.md
+
+# Summary: 1 NOT FOUND, 36 arxiv, 113 crossref, 7 handle-only

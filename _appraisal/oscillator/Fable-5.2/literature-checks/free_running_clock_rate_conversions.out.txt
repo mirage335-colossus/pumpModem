@@ -1,0 +1,115 @@
+== A. Secants: frequency change over a stated time (lower bound on peak rate) ==
+   0.8333 ppb/s  <- DL4YHF notebook audio clock, forced cooling: 1.5 ppm in 30 min
+   6.6667 ppb/s  <- DL4YHF E-MU 0202 from cold: 2 ppm, if over 5 min
+   1.1111 ppb/s  <- DL4YHF E-MU 0202 from cold: 2 ppm, if over 30 min
+  13.3333 ppb/s  <- Lenders 2017 RTL-SDR cold start: 4 ppm in 5 min
+   7.7778 ppb/s  <- rtl-sdr.com control dongle, freezer then lamp: 58->72 ppm in 30 min
+   3.3333 ppb/s  <- rtl-sdr.com (Saitou review) standard dongle from refrigerator: 6 ppm in 30 min
+   3.8889 ppb/s  <- rtl-sdr.com (Saitou review) standard dongle from refrigerator: 7 ppm in 30 min
+   2.6882 ppb/s  <- hackrf-dev 2018: 700 Hz at 434 MHz (1.6 ppm) in 10 min
+   3.8402 ppb/s  <- hackrf-dev 2018: 1000 Hz at 434 MHz (2.3 ppm) in 10 min
+   0.1389 ppb/s  <- Graham server, rising ambient: 0.5 ppm per hour
+   0.0436 ppb/s  <- ntpsec Pi 3 daily range 1.884 ppm, if over 12 h
+   0.0444 ppb/s  <- Pivarnik Pi 3B: ~1 ppm over 5:15->11:30 ambient rise
+   0.1111 ppb/s  <- Ridoux 2012 CPU stress: 0.6 ppm (fig. axis) within a 90 min stress period
+   3.3333 ppb/s  <- Ridoux 2012 CPU stress: <1 ppm, if all within 5 min
+   0.4444 ppb/s  <- Murdoch 2006 Fig. 6: 3.2 ppm p-p, if half-cycle 2 h
+   1.7778 ppb/s  <- Murdoch 2006 Fig. 6: 3.2 ppm p-p, if half-cycle 30 min
+   3.0556 ppb/s  <- NTP FAQ: +11 ppm after power-up, if over 1 h
+  12.2222 ppb/s  <- NTP FAQ: +11 ppm after power-up, if over 15 min
+  33.3333 ppb/s  <- Gburrek 2022 SIMULATED transient: 10 ppm over 5 min
+   0.0002 ppb/s  <- Levine 2020 linear drift 1.5e-8 per day
+
+== B. Sinusoidal wander: peak slope = 2*pi*A/P (A = amplitude, P = period) ==
+   0.0073 ppb/s  <- Levine 2020 diurnal, 2e-7 peak-to-peak (A=0.1 ppm), P=24 h
+   0.0524 ppb/s  <- Veitch 2004 fan/aircon oscillation, A=0.05 ppm, P=100 min
+   0.0262 ppb/s  <- Veitch 2004 fan/aircon oscillation, A=0.05 ppm, P=200 min
+   0.1571 ppb/s  <- Ridoux 2012 aircon bump, ASSUMED A=0.01 ppm, P=400 s
+   0.7854 ppb/s  <- Ridoux 2012 aircon bump, ASSUMED A=0.05 ppm, P=400 s
+   1.5708 ppb/s  <- Ridoux 2012 aircon bump, ASSUMED A=0.05 ppm, P=200 s
+   0.0055 ppb/s  <- Murdoch 2006 Fig. 3 room cycle, 0.15 ppm p-p (A=0.075), P=24 h
+
+== C. Temperature coefficient x temperature ramp (ramp is of air/sensor, crystal lags) ==
+coefficient                                          0.1 C/min         0.5 C/min           1 C/min           5 C/min  2 C/s hair dryer
+Arduino 16 MHz crystal (jorisvr.nl) 0.060 ppm/C             0.1               0.5               1.0               5.0             120.0  
+Pi 3 near turnover (ntpsec) 0.039 ppm/C                  0.1               0.3               0.7               3.2              78.0  
+Mica2 node 1 (Sommer) 0.108 ppm/C                        0.2               0.9               1.8               9.0             217.0  
+Mica2 node 2 (Sommer) 0.163 ppm/C                        0.3               1.4               2.7              13.6             325.4  
+Pi 3 room air (ntpsec) 0.256 ppm/C                       0.4               2.1               4.3              21.3             512.0  
+IJS PC clock (on file) 0.277 ppm/C                       0.5               2.3               4.6              23.1             554.0  
+Pentium II TSC (Marouani) 0.431 ppm/C                    0.7               3.6               7.2              35.9             862.0  
+P4 desktop, Fig. 6 (Murdoch) 0.640 ppm/C                 1.1               5.3              10.7              53.3            1280.0  
+typical AT upper (Mills, Graham Table 1) 1.000 ppm/C             1.7               8.3              16.7              83.3            2000.0  
+ceramic resonator (jorisvr.nl) 8.700 ppm/C              14.5              72.5             145.0             725.0           17400.0  
+
+Marouani Table 1: (349205333-349202435) Hz over (47.25-28) C = 150.5 Hz/C = 0.431 ppm/C; total 8.3 ppm
+Marouani Table 2: heavy-light load = (350797453-350797133)/350.797e6 = 0.91 ppm
+Sommer Mica2: 921.814->921.812 kHz over 20 C = -2.17 ppm -> -0.108 ppm/C; 921.813->921.810 = -3.25 ppm -> -0.163 ppm/C (1 Hz reading resolution = 1.08 ppm)
+
+== D. 32.768 kHz tuning fork: slope = 2*beta*(T-T0) ==
+beta=0.034 ppm/C^2, |T-T0|= 5 C: slope 0.34 ppm/C; at 1 C/min    5.7 ppb/s; at 5 C/min   28.3 ppb/s
+beta=0.034 ppm/C^2, |T-T0|=10 C: slope 0.68 ppm/C; at 1 C/min   11.3 ppb/s; at 5 C/min   56.7 ppb/s
+beta=0.034 ppm/C^2, |T-T0|=20 C: slope 1.36 ppm/C; at 1 C/min   22.7 ppb/s; at 5 C/min  113.3 ppb/s
+beta=0.034 ppm/C^2, |T-T0|=40 C: slope 2.72 ppm/C; at 1 C/min   45.3 ppb/s; at 5 C/min  226.7 ppb/s
+beta=0.040 ppm/C^2, |T-T0|= 5 C: slope 0.40 ppm/C; at 1 C/min    6.7 ppb/s; at 5 C/min   33.3 ppb/s
+beta=0.040 ppm/C^2, |T-T0|=10 C: slope 0.80 ppm/C; at 1 C/min   13.3 ppb/s; at 5 C/min   66.7 ppb/s
+beta=0.040 ppm/C^2, |T-T0|=20 C: slope 1.60 ppm/C; at 1 C/min   26.7 ppb/s; at 5 C/min  133.3 ppb/s
+beta=0.040 ppm/C^2, |T-T0|=40 C: slope 3.20 ppm/C; at 1 C/min   53.3 ppb/s; at 5 C/min  266.7 ppb/s
+
+== E. Exponential warm-up f(t)=D*(1-exp(-t/tau)): initial slope D/tau vs secant over window W ==
+ratio secant/peak = (tau/W)*(1-exp(-W/tau))
+tau= 2 min:  W=   1s 0.996  W=  10s 0.959  W=  60s 0.787  W= 300s 0.367  W= 600s 0.199  W=1800s 0.067  W=3600s 0.033
+tau= 5 min:  W=   1s 0.998  W=  10s 0.984  W=  60s 0.906  W= 300s 0.632  W= 600s 0.432  W=1800s 0.166  W=3600s 0.083
+tau=15 min:  W=   1s 0.999  W=  10s 0.994  W=  60s 0.967  W= 300s 0.850  W= 600s 0.730  W=1800s 0.432  W=3600s 0.245
+Lenders 4 ppm in first 5 min: implied total D and initial slope for assumed tau
+  tau= 2 min: D= 4.36 ppm, initial slope  36.3 ppb/s
+  tau= 3 min: D= 4.93 ppm, initial slope  27.4 ppb/s
+  tau= 5 min: D= 6.33 ppm, initial slope  21.1 ppb/s
+  tau=10 min: D=10.17 ppm, initial slope  16.9 ppb/s
+rtl-sdr.com 14 ppm in 30 min: initial slope for assumed tau
+  tau= 5 min: D=14.03 ppm, initial slope  46.8 ppb/s
+  tau=10 min: D=14.73 ppm, initial slope  24.6 ppb/s
+  tau=15 min: D=16.19 ppm, initial slope  18.0 ppb/s
+
+== F. Gburrek 2022 simulation model (NOT a measurement) ==
+theta = 0.000800 per step; time constant = 1249 steps
+  if one step = 2^11 samples at 16 kHz (my reading, uncertain): step 0.128 s, time constant 160 s, initial slope of a 10 ppm transient 62.5 ppb/s
+
+== G. Project allowances expressed other ways ==
+  3.3 ppb/s =  0.99 ppm per 5 min =  0.10 Hz/s at 30 MHz; needs 0.198 C/min at 1 ppm/C,  0.66 C/min at 0.3 ppm/C
+ 13.0 ppb/s =  3.90 ppm per 5 min =  0.39 Hz/s at 30 MHz; needs 0.780 C/min at 1 ppm/C,  2.60 C/min at 0.3 ppm/C
+ 67.0 ppb/s = 20.10 ppm per 5 min =  2.01 Hz/s at 30 MHz; needs 4.020 C/min at 1 ppm/C, 13.40 C/min at 0.3 ppm/C
+
+== H. Static-offset counts, protyposis.net GPS table (25 device models, 36 rows) ==
+audio rows outside +/- 20 ppm: 8 of 21 (38 %)
+audio rows outside +/- 50 ppm: 6 of 21 (29 %)
+audio rows outside +/-100 ppm: 3 of 21 (14 %)
+audio rows outside +/-200 ppm: 3 of 21 (14 %)
+median |offset| of audio rows: 13.73 ppm
+Huygens: pairwise st.dev 4.5 ppm (T-40) -> single-clock st.dev if independent: 3.18 ppm
+Marouani same-model spread: AMD1.3 30.7 ppm; Intel2.4 28.7 ppm; Intel266 21.9 ppm
+Arduino (jorisvr.nl): crystal 104.7 ppm; ceramic -761.1 ppm; crystal range test 2: 3.69 ppm; ceramic range test 2: 285.9 ppm
+
+== I. ASSUMED thermostat-cycle model (no source measures this): crystal temperature
+   T(t) = A*sin(2*pi*t/P); peak dT/dt = 2*pi*A/P; rate = coefficient * peak dT/dt ==
+A=0.5 C, P=20 min: peak 0.157 C/min ->  0.06 ppm/C:  0.16 ppb/s  0.30 ppm/C:  0.79 ppb/s  0.64 ppm/C:  1.68 ppb/s  1.00 ppm/C:  2.62 ppb/s
+A=1.0 C, P=20 min: peak 0.314 C/min ->  0.06 ppm/C:  0.31 ppb/s  0.30 ppm/C:  1.57 ppb/s  0.64 ppm/C:  3.35 ppb/s  1.00 ppm/C:  5.24 ppb/s
+A=1.0 C, P=10 min: peak 0.628 C/min ->  0.06 ppm/C:  0.63 ppb/s  0.30 ppm/C:  3.14 ppb/s  0.64 ppm/C:  6.70 ppb/s  1.00 ppm/C: 10.47 ppb/s
+A=2.0 C, P=20 min: peak 0.628 C/min ->  0.06 ppm/C:  0.63 ppb/s  0.30 ppm/C:  3.14 ppb/s  0.64 ppm/C:  6.70 ppb/s  1.00 ppm/C: 10.47 ppb/s
+
+== J. Other small conversions ==
+NTP FAQ free-running clock gains 50 ms per hour = 13.9 ppm
+Graham Pi 3: 5000 us error at 620 s = 8.06 ppm mean frequency error
+Graham hair-dryer: 1 ms error in 25 s = 40.0 ppm mean frequency error (static part not separable)
+Wang & Li 2019: 1.0 ppm per day = 0.0116 ppb/s
+DL4YHF warning threshold 0.025 Hz/s: at 48 kHz 521 ppb/s; at 192 kHz 130 ppb/s
+DL4YHF 15 mHz at 10 kHz = 1.5 ppm
+EbNaut page: 2.5 mHz at 77.5 kHz = 32.3 ppb
+Murdoch Fig. 5: 0.31-0.33 ppm p-p over 1-1.5 C = 0.21 to 0.33 ppm/C
+ntpsec zero-TC step test: (4.43-4.12)/5 C = 0.062 ppm/C; (4.40-4.12)/5 C = 0.056 ppm/C
+Pivarnik: ~1 ppm over 22.2-18.9 = 3.3 C ambient -> 0.3 ppm/C (ambient, order of magnitude)
+PIT base clock: 14.31818 MHz / 12 = 1.193182 MHz
+Mica2 clock if nominal were 7.3728 MHz / 8 = 921.6 kHz: 921.813 kHz would be 231 ppm high (nominal NOT confirmed in the source)
+LTESS-track non-TCXO RTL-SDR daily +/-5 ppm, if sinusoidal with P=24 h: peak 0.364 ppb/s; if the same swing in 6 h (secant): 0.463 ppb/s
+Graham Table 1: 15 ppm over 25-40 C = 1.0 ppm/C
+Allowance vs measured cold-start secant: 67/13.3 = 5.0 ; 67/47 = 1.43 ; 13/0.83 = 15.7 ; 3.3/0.14 = 23.6

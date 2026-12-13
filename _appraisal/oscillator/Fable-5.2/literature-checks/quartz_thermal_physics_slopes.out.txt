@@ -1,0 +1,219 @@
+==============================================================================
+1. AT-cut cubic: optimum cut and compliant-angle windows  [THEORETICAL]
+==============================================================================
+
+-- Ti = 25 degC, C = 1.050e-04 ppm/degC^3 --
+ range   +0..+50 degC: minimax cut A = -0.049 ppm/degC -> +/-0.4 ppm; slope@25 = -0.049, @T1 = +0.148, @T2 = +0.148 ppm/degC
+    +/-10 ppm: A in [-0.465, +0.334] ppm/degC (angle window  9.5 arcmin); worst |slope| anywhere in range = 0.53; worst |slope| at 25 degC = 0.46; best-case max|slope| = 0.10 ppm/degC
+    +/-20 ppm: A in [-0.865, +0.734] ppm/degC (angle window 19.0 arcmin); worst |slope| anywhere in range = 0.93; worst |slope| at 25 degC = 0.87; best-case max|slope| = 0.10 ppm/degC
+    +/-30 ppm: A in [-1.265, +1.134] ppm/degC (angle window 28.6 arcmin); worst |slope| anywhere in range = 1.33; worst |slope| at 25 degC = 1.26; best-case max|slope| = 0.10 ppm/degC
+    +/-50 ppm: A in [-2.065, +1.934] ppm/degC (angle window 47.6 arcmin); worst |slope| anywhere in range = 2.13; worst |slope| at 25 degC = 2.06; best-case max|slope| = 0.11 ppm/degC
+ range  -10..+60 degC: minimax cut A = -0.097 ppm/degC -> +/-1.1 ppm; slope@25 = -0.097, @T1 = +0.289, @T2 = +0.289 ppm/degC
+    +/-10 ppm: A in [-0.414, +0.157] ppm/degC (angle window  6.8 arcmin); worst |slope| anywhere in range = 0.54; worst |slope| at 25 degC = 0.41; best-case max|slope| = 0.19 ppm/degC
+    +/-20 ppm: A in [-0.700, +0.442] ppm/degC (angle window 13.6 arcmin); worst |slope| anywhere in range = 0.83; worst |slope| at 25 degC = 0.70; best-case max|slope| = 0.19 ppm/degC
+    +/-30 ppm: A in [-0.985, +0.728] ppm/degC (angle window 20.4 arcmin); worst |slope| anywhere in range = 1.11; worst |slope| at 25 degC = 0.99; best-case max|slope| = 0.20 ppm/degC
+    +/-50 ppm: A in [-1.557, +1.299] ppm/degC (angle window 34.0 arcmin); worst |slope| anywhere in range = 1.68; worst |slope| at 25 degC = 1.56; best-case max|slope| = 0.20 ppm/degC
+ range  -20..+70 degC: minimax cut A = -0.160 ppm/degC -> +/-2.4 ppm; slope@25 = -0.160, @T1 = +0.478, @T2 = +0.478 ppm/degC
+    +/-10 ppm: A in [-0.413, +0.009] ppm/degC (angle window  5.0 arcmin); worst |slope| anywhere in range = 0.65; worst |slope| at 25 degC = 0.41; best-case max|slope| = 0.32 ppm/degC
+    +/-20 ppm: A in [-0.657, +0.231] ppm/degC (angle window 10.6 arcmin); worst |slope| anywhere in range = 0.87; worst |slope| at 25 degC = 0.66; best-case max|slope| = 0.32 ppm/degC
+    +/-30 ppm: A in [-0.879, +0.454] ppm/degC (angle window 15.9 arcmin); worst |slope| anywhere in range = 1.09; worst |slope| at 25 degC = 0.88; best-case max|slope| = 0.32 ppm/degC
+    +/-50 ppm: A in [-1.323, +0.898] ppm/degC (angle window 26.4 arcmin); worst |slope| anywhere in range = 1.54; worst |slope| at 25 degC = 1.32; best-case max|slope| = 0.32 ppm/degC
+ range  -40..+85 degC: minimax cut A = -0.333 ppm/degC -> +/-7.2 ppm; slope@25 = -0.333, @T1 = +0.998, @T2 = +0.801 ppm/degC
+    +/-10 ppm: A in [-0.413, -0.290] ppm/degC (angle window  1.5 arcmin); worst |slope| anywhere in range = 1.04; worst |slope| at 25 degC = 0.41; best-case max|slope| = 0.92 ppm/degC
+    +/-20 ppm: A in [-0.656, -0.136] ppm/degC (angle window  6.2 arcmin); worst |slope| anywhere in range = 1.19; worst |slope| at 25 degC = 0.66; best-case max|slope| = 0.67 ppm/degC
+    +/-30 ppm: A in [-0.860, +0.017] ppm/degC (angle window 10.4 arcmin); worst |slope| anywhere in range = 1.35; worst |slope| at 25 degC = 0.86; best-case max|slope| = 0.67 ppm/degC
+    +/-50 ppm: A in [-1.210, +0.325] ppm/degC (angle window 18.3 arcmin); worst |slope| anywhere in range = 1.66; worst |slope| at 25 degC = 1.21; best-case max|slope| = 0.67 ppm/degC
+
+-- Ti = 27 degC, C = 1.050e-04 ppm/degC^3 --
+ range   +0..+50 degC: minimax cut A = -0.058 ppm/degC -> +/-0.6 ppm; slope@25 = -0.057, @T1 = +0.172, @T2 = +0.109 ppm/degC
+    +/-10 ppm: A in [-0.451, +0.317] ppm/degC (angle window  9.1 arcmin); worst |slope| anywhere in range = 0.55; worst |slope| at 25 degC = 0.45; best-case max|slope| = 0.12 ppm/degC
+    +/-20 ppm: A in [-0.851, +0.717] ppm/degC (angle window 18.7 arcmin); worst |slope| anywhere in range = 0.95; worst |slope| at 25 degC = 0.85; best-case max|slope| = 0.12 ppm/degC
+    +/-30 ppm: A in [-1.251, +1.117] ppm/degC (angle window 28.2 arcmin); worst |slope| anywhere in range = 1.35; worst |slope| at 25 degC = 1.25; best-case max|slope| = 0.12 ppm/degC
+    +/-50 ppm: A in [-2.051, +1.917] ppm/degC (angle window 47.2 arcmin); worst |slope| anywhere in range = 2.15; worst |slope| at 25 degC = 2.05; best-case max|slope| = 0.12 ppm/degC
+ range  -10..+60 degC: minimax cut A = -0.108 ppm/degC -> +/-1.5 ppm; slope@25 = -0.107, @T1 = +0.323, @T2 = +0.235 ppm/degC
+    +/-10 ppm: A in [-0.393, +0.133] ppm/degC (angle window  6.3 arcmin); worst |slope| anywhere in range = 0.56; worst |slope| at 25 degC = 0.39; best-case max|slope| = 0.22 ppm/degC
+    +/-20 ppm: A in [-0.679, +0.419] ppm/degC (angle window 13.1 arcmin); worst |slope| anywhere in range = 0.85; worst |slope| at 25 degC = 0.68; best-case max|slope| = 0.22 ppm/degC
+    +/-30 ppm: A in [-0.964, +0.705] ppm/degC (angle window 19.9 arcmin); worst |slope| anywhere in range = 1.14; worst |slope| at 25 degC = 0.96; best-case max|slope| = 0.22 ppm/degC
+    +/-50 ppm: A in [-1.536, +1.276] ppm/degC (angle window 33.5 arcmin); worst |slope| anywhere in range = 1.71; worst |slope| at 25 degC = 1.53; best-case max|slope| = 0.22 ppm/degC
+ range  -20..+70 degC: minimax cut A = -0.174 ppm/degC -> +/-3.1 ppm; slope@25 = -0.173, @T1 = +0.522, @T2 = +0.408 ppm/degC
+    +/-10 ppm: A in [-0.391, -0.021] ppm/degC (angle window  4.4 arcmin); worst |slope| anywhere in range = 0.67; worst |slope| at 25 degC = 0.39; best-case max|slope| = 0.35 ppm/degC
+    +/-20 ppm: A in [-0.629, +0.202] ppm/degC (angle window  9.9 arcmin); worst |slope| anywhere in range = 0.90; worst |slope| at 25 degC = 0.63; best-case max|slope| = 0.35 ppm/degC
+    +/-30 ppm: A in [-0.852, +0.424] ppm/degC (angle window 15.2 arcmin); worst |slope| anywhere in range = 1.12; worst |slope| at 25 degC = 0.85; best-case max|slope| = 0.35 ppm/degC
+    +/-50 ppm: A in [-1.296, +0.868] ppm/degC (angle window 25.8 arcmin); worst |slope| anywhere in range = 1.56; worst |slope| at 25 degC = 1.29; best-case max|slope| = 0.35 ppm/degC
+ range  -40..+85 degC: minimax cut A = -0.354 ppm/degC -> +/-8.6 ppm; slope@25 = -0.353, @T1 = +1.060, @T2 = +0.706 ppm/degC
+    +/-10 ppm: A in [-0.391, -0.332] ppm/degC (angle window  0.7 arcmin); worst |slope| anywhere in range = 1.08; worst |slope| at 25 degC = 0.39; best-case max|slope| = 1.02 ppm/degC
+    +/-20 ppm: A in [-0.629, -0.179] ppm/degC (angle window  5.4 arcmin); worst |slope| anywhere in range = 1.24; worst |slope| at 25 degC = 0.63; best-case max|slope| = 0.79 ppm/degC
+    +/-30 ppm: A in [-0.828, -0.025] ppm/degC (angle window  9.6 arcmin); worst |slope| anywhere in range = 1.39; worst |slope| at 25 degC = 0.83; best-case max|slope| = 0.71 ppm/degC
+    +/-50 ppm: A in [-1.174, +0.283] ppm/degC (angle window 17.3 arcmin); worst |slope| anywhere in range = 1.70; worst |slope| at 25 degC = 1.17; best-case max|slope| = 0.71 ppm/degC
+
+-- Ti = 30 degC, C = 1.050e-04 ppm/degC^3 --
+ range   +0..+50 degC: minimax cut A = -0.071 ppm/degC -> +/-1.1 ppm; slope@25 = -0.063, @T1 = +0.212, @T2 = +0.055 ppm/degC
+    +/-10 ppm: A in [-0.434, +0.287] ppm/degC (angle window  8.6 arcmin); worst |slope| anywhere in range = 0.57; worst |slope| at 25 degC = 0.43; best-case max|slope| = 0.14 ppm/degC
+    +/-20 ppm: A in [-0.834, +0.687] ppm/degC (angle window 18.1 arcmin); worst |slope| anywhere in range = 0.97; worst |slope| at 25 degC = 0.83; best-case max|slope| = 0.14 ppm/degC
+    +/-30 ppm: A in [-1.234, +1.087] ppm/degC (angle window 27.6 arcmin); worst |slope| anywhere in range = 1.37; worst |slope| at 25 degC = 1.23; best-case max|slope| = 0.14 ppm/degC
+    +/-50 ppm: A in [-2.034, +1.887] ppm/degC (angle window 46.7 arcmin); worst |slope| anywhere in range = 2.17; worst |slope| at 25 degC = 2.03; best-case max|slope| = 0.15 ppm/degC
+ range  -10..+60 degC: minimax cut A = -0.126 ppm/degC -> +/-2.3 ppm; slope@25 = -0.118, @T1 = +0.378, @T2 = +0.158 ppm/degC
+    +/-10 ppm: A in [-0.367, +0.094] ppm/degC (angle window  5.5 arcmin); worst |slope| anywhere in range = 0.60; worst |slope| at 25 degC = 0.36; best-case max|slope| = 0.25 ppm/degC
+    +/-20 ppm: A in [-0.652, +0.379] ppm/degC (angle window 12.3 arcmin); worst |slope| anywhere in range = 0.88; worst |slope| at 25 degC = 0.64; best-case max|slope| = 0.25 ppm/degC
+    +/-30 ppm: A in [-0.938, +0.665] ppm/degC (angle window 19.1 arcmin); worst |slope| anywhere in range = 1.17; worst |slope| at 25 degC = 0.93; best-case max|slope| = 0.26 ppm/degC
+    +/-50 ppm: A in [-1.509, +1.236] ppm/degC (angle window 32.7 arcmin); worst |slope| anywhere in range = 1.74; worst |slope| at 25 degC = 1.50; best-case max|slope| = 0.26 ppm/degC
+ range  -20..+70 degC: minimax cut A = -0.197 ppm/degC -> +/-4.3 ppm; slope@25 = -0.189, @T1 = +0.590, @T2 = +0.307 ppm/degC
+    +/-10 ppm: A in [-0.362, -0.070] ppm/degC (angle window  3.5 arcmin); worst |slope| anywhere in range = 0.72; worst |slope| at 25 degC = 0.35; best-case max|slope| = 0.43 ppm/degC
+    +/-20 ppm: A in [-0.594, +0.153] ppm/degC (angle window  8.9 arcmin); worst |slope| anywhere in range = 0.94; worst |slope| at 25 degC = 0.59; best-case max|slope| = 0.40 ppm/degC
+    +/-30 ppm: A in [-0.816, +0.375] ppm/degC (angle window 14.2 arcmin); worst |slope| anywhere in range = 1.16; worst |slope| at 25 degC = 0.81; best-case max|slope| = 0.39 ppm/degC
+    +/-50 ppm: A in [-1.260, +0.819] ppm/degC (angle window 24.7 arcmin); worst |slope| anywhere in range = 1.61; worst |slope| at 25 degC = 1.25; best-case max|slope| = 0.40 ppm/degC
+ range  -40..+85 degC: minimax cut A = -0.386 ppm/degC -> +/-10.9 ppm; slope@25 = -0.378, @T1 = +1.157, @T2 = +0.567 ppm/degC
+    +/-10 ppm: NOT ACHIEVABLE with this cubic
+    +/-20 ppm: A in [-0.590, -0.247] ppm/degC (angle window  4.1 arcmin); worst |slope| anywhere in range = 1.30; worst |slope| at 25 degC = 0.58; best-case max|slope| = 0.95 ppm/degC
+    +/-30 ppm: A in [-0.784, -0.093] ppm/degC (angle window  8.2 arcmin); worst |slope| anywhere in range = 1.45; worst |slope| at 25 degC = 0.78; best-case max|slope| = 0.77 ppm/degC
+    +/-50 ppm: A in [-1.124, +0.215] ppm/degC (angle window 15.9 arcmin); worst |slope| anywhere in range = 1.76; worst |slope| at 25 degC = 1.12; best-case max|slope| = 0.77 ppm/degC
+
+-- sensitivity of the -40..85 minimax result to C (+/-5 %) and Ti --
+   Ti=25 C=9.975e-05: A=-0.316 -> +/-6.9 ppm
+   Ti=25 C=1.050e-04: A=-0.333 -> +/-7.2 ppm
+   Ti=25 C=1.103e-04: A=-0.350 -> +/-7.6 ppm
+   Ti=27 C=9.975e-05: A=-0.336 -> +/-8.2 ppm
+   Ti=27 C=1.050e-04: A=-0.354 -> +/-8.6 ppm
+   Ti=27 C=1.103e-04: A=-0.371 -> +/-9.0 ppm
+   Ti=30 C=9.975e-05: A=-0.367 -> +/-10.4 ppm
+   Ti=30 C=1.050e-04: A=-0.386 -> +/-10.9 ppm
+   Ti=30 C=1.103e-04: A=-0.405 -> +/-11.5 ppm
+
+-- slope added per minute of arc of cut-angle error: 0.084 ppm/degC --
+   0.5 arcmin -> 0.042 ppm/degC
+     1 arcmin -> 0.084 ppm/degC
+     2 arcmin -> 0.168 ppm/degC
+     3 arcmin -> 0.252 ppm/degC
+     5 arcmin -> 0.420 ppm/degC
+
+-- end-of-range slope of the pure cubic term 3*C*(T-Ti)^2 (Ti=27) --
+   T= -40 degC: 1.414 ppm/degC
+   T= -20 degC: 0.696 ppm/degC
+   T= -10 degC: 0.431 ppm/degC
+   T=  +0 degC: 0.230 ppm/degC
+   T= +25 degC: 0.001 ppm/degC
+   T= +50 degC: 0.167 ppm/degC
+   T= +60 degC: 0.343 ppm/degC
+   T= +70 degC: 0.582 ppm/degC
+   T= +85 degC: 1.060 ppm/degC
+
+==============================================================================
+2. 32.768 kHz tuning-fork parabola: local slope  [THEORETICAL]
+==============================================================================
+ slope = -2k(T-T0);  k = 0.034..0.040 ppm/degC^2, T0 = 20..30 degC
+   T= -40 degC: |slope| nominal 4.68, range 4.08..5.60 ppm/degC
+   T= -20 degC: |slope| nominal 3.24, range 2.72..4.00 ppm/degC
+   T=  +0 degC: |slope| nominal 1.80, range 1.36..2.40 ppm/degC
+   T= +10 degC: |slope| nominal 1.08, range 0.68..1.60 ppm/degC
+   T= +20 degC: |slope| nominal 0.36, range 0.00..0.80 ppm/degC
+   T= +25 degC: |slope| nominal 0.00, range 0.00..0.40 ppm/degC
+   T= +30 degC: |slope| nominal 0.36, range 0.00..0.80 ppm/degC
+   T= +40 degC: |slope| nominal 1.08, range 0.68..1.60 ppm/degC
+   T= +50 degC: |slope| nominal 1.80, range 1.36..2.40 ppm/degC
+   T= +60 degC: |slope| nominal 2.52, range 2.04..3.20 ppm/degC
+   T= +70 degC: |slope| nominal 3.24, range 2.72..4.00 ppm/degC
+   T= +85 degC: |slope| nominal 4.32, range 3.74..5.20 ppm/degC
+
+==============================================================================
+3. Static slope x ramp rate -> slew  [derived]  (ppb/s)
+==============================================================================
+ slope\ramp      0.02     0.10     0.50     1.00     2.00     5.00    10.00  degC/min
+  0.0005       0.0002   0.0008   0.0042   0.0083   0.0167   0.0417   0.0833  (ppm/degC)
+  0.0020       0.0007   0.0033   0.0167   0.0333   0.0667   0.1667   0.3333  (ppm/degC)
+  0.0100       0.0033   0.0167   0.0833   0.1667   0.3333   0.8333   1.6667  (ppm/degC)
+  0.0500       0.0167   0.0833   0.4167   0.8333   1.6667   4.1667   8.3333  (ppm/degC)
+  0.1000       0.0333   0.1667   0.8333   1.6667   3.3333   8.3333  16.6667  (ppm/degC)
+  0.3000       0.1000   0.5000   2.5000   5.0000  10.0000  25.0000  50.0000  (ppm/degC)
+  0.5000       0.1667   0.8333   4.1667   8.3333  16.6667  41.6667  83.3333  (ppm/degC)
+  1.0000       0.3333   1.6667   8.3333  16.6667  33.3333  83.3333 166.6667  (ppm/degC)
+  2.0000       0.6667   3.3333  16.6667  33.3333  66.6667 166.6667 333.3333  (ppm/degC)
+  5.0000       1.6667   8.3333  41.6667  83.3333 166.6667 416.6667 833.3333  (ppm/degC)
+
+ Inverse: single-oscillator slope x ramp product implied by the
+ project's PAIRWISE allowances if both ends contribute equally and add
+ linearly (each end = half) -- product in ppm/degC x degC/min:
+   free-running crystal     3.3000 ppb/s -> 0.09900  13.0000 ppb/s -> 0.39000  67.0000 ppb/s -> 2.01000
+   CB-SSB class             2.7000 ppb/s -> 0.08100  13.0000 ppb/s -> 0.39000  27.0000 ppb/s -> 0.81000
+   IC-7100 class TCXO       0.3300 ppb/s -> 0.00990   1.0000 ppb/s -> 0.03000   8.3000 ppb/s -> 0.24900
+   GPSDO XO (locked)        0.0067 ppb/s -> 0.00020   0.1000 ppb/s -> 0.00300   0.4000 ppb/s -> 0.01200
+   GPSDO TCXO (locked)      0.0033 ppb/s -> 0.00010   0.0500 ppb/s -> 0.00150   0.2000 ppb/s -> 0.00600
+   GPSDO OCXO (locked)      0.0017 ppb/s -> 0.00005   0.0100 ppb/s -> 0.00030   0.0500 ppb/s -> 0.00150
+
+==============================================================================
+4. Dynamic (dT/dt) term: offset, and comparison with static term  [derived]
+==============================================================================
+ Walls 1991: AT 5th-OT 5 MHz  a~ = 1e-5 s/K ;  SC 3rd-OT  1e-7 (eq.4) / 3e-7 (Table 2)
+ offset = a~ * dT/dt   (a frequency OFFSET while the ramp lasts)
+   ramp   0.1 degC/min (0.00167 K/s): AT offset     16.7 ppb; SC offset   0.17..  0.50 ppb
+   ramp   0.5 degC/min (0.00833 K/s): AT offset     83.3 ppb; SC offset   0.83..  2.50 ppb
+   ramp   1.0 degC/min (0.01667 K/s): AT offset    166.7 ppb; SC offset   1.67..  5.00 ppb
+   ramp   2.0 degC/min (0.03333 K/s): AT offset    333.3 ppb; SC offset   3.33.. 10.00 ppb
+   ramp   5.0 degC/min (0.08333 K/s): AT offset    833.3 ppb; SC offset   8.33.. 25.00 ppb
+   ramp  10.0 degC/min (0.16667 K/s): AT offset   1666.7 ppb; SC offset  16.67.. 50.00 ppb
+
+ Time for the static term to accumulate the same excursion as the AT
+ dynamic offset: t = a~/slope  (independent of ramp rate)
+   static slope 0.05 ppm/degC -> t =  200.0 s
+   static slope 0.10 ppm/degC -> t =  100.0 s
+   static slope 0.30 ppm/degC -> t =   33.3 s
+   static slope 0.50 ppm/degC -> t =   20.0 s
+   static slope 1.00 ppm/degC -> t =   10.0 s
+
+ Slew produced when a ramp starts or stops (dT/dt changes over the
+ resonator/package thermal time constant tau_r): ~ offset/tau_r
+   ramp 0.5 degC/min, tau_r    5 s:   16.67 ppb/s (AT, Walls coefficient)
+   ramp 0.5 degC/min, tau_r   20 s:    4.17 ppb/s (AT, Walls coefficient)
+   ramp 0.5 degC/min, tau_r   60 s:    1.39 ppb/s (AT, Walls coefficient)
+   ramp 1.0 degC/min, tau_r    5 s:   33.33 ppb/s (AT, Walls coefficient)
+   ramp 1.0 degC/min, tau_r   20 s:    8.33 ppb/s (AT, Walls coefficient)
+   ramp 1.0 degC/min, tau_r   60 s:    2.78 ppb/s (AT, Walls coefficient)
+   ramp 5.0 degC/min, tau_r    5 s:  166.67 ppb/s (AT, Walls coefficient)
+   ramp 5.0 degC/min, tau_r   20 s:   41.67 ppb/s (AT, Walls coefficient)
+   ramp 5.0 degC/min, tau_r   60 s:   13.89 ppb/s (AT, Walls coefficient)
+
+ Vig tutorial slide 4-48 form: a~ = -2e-7 s/K^2 (rate-dependent change of
+ the first-order coefficient).  If multiplied by a warm-up excursion dT:
+   dT = 10 K -> equivalent 2.0e-06 s/K
+   dT = 30 K -> equivalent 6.0e-06 s/K
+   dT = 60 K -> equivalent 1.2e-05 s/K
+
+ Kusters et al. (US 4,160,183): 1 degC gradient across an AT resonator
+ -> 'sudden' shift of 36 ppm, i.e. 36 ppb per mK of gradient.
+
+==============================================================================
+5. Single-pole thermal filtering of ambient changes  [THEORETICAL]
+==============================================================================
+ Step dTa: peak resonator rate = dTa/tau (at t=0), in degC/min:
+   dTa\tau        10       30      120      600     1800  s
+      1 K       6.00     2.00     0.50     0.10     0.03
+      2 K      12.00     4.00     1.00     0.20     0.07
+      5 K      30.00    10.00     2.50     0.50     0.17
+     10 K      60.00    20.00     5.00     1.00     0.33
+     20 K     120.00    40.00    10.00     2.00     0.67
+     40 K     240.00    80.00    20.00     4.00     1.33
+
+ Sinusoidal ambient, amplitude a (K, zero-peak), period P: peak rate
+ inside = a*2*pi/P / sqrt(1+(2*pi*tau/P)^2), degC/min:
+   HVAC cycle +/-0.5 K, 10 min    0.3142   0.3125   0.2997   0.1956   0.0494   0.0166   (tau = 0,10,30,120,600,1800 s)
+   HVAC cycle +/-1 K, 15 min      0.4189   0.4179   0.4100   0.3211   0.0973   0.0332   (tau = 0,10,30,120,600,1800 s)
+   +/-2 K, 30 min                 0.4189   0.4186   0.4166   0.3864   0.1805   0.0658   (tau = 0,10,30,120,600,1800 s)
+   diurnal +/-5 K                 0.0218   0.0218   0.0218   0.0218   0.0218   0.0216   (tau = 0,10,30,120,600,1800 s)
+
+ Example chain: slope 0.5 ppm/degC, step 10 K, tau 120 s:
+   peak rate 5.0 degC/min -> 41.7 ppb/s, decaying with tau; total excursion 5 ppm
+
+==============================================================================
+6. Datasheet slope limits converted for ramps  [derived]  (ppb/s)
+==============================================================================
+                                                               0.1     0.5     1.0     5.0    10.0  degC/min
+ GPS TCXO, Jauch JT21GLE: 0.1 ppm/degC max                   0.167   0.833   1.667   8.333  16.667
+ SiT5356 +/-0.1 ppm grade: 2 ppb/degC max (-20..85)          0.003   0.017   0.033   0.167   0.333
+ SiT5356 +/-0.25 ppm grade: 10 ppb/degC max                  0.017   0.083   0.167   0.833   1.667
+ OX-502 mini OCXO: 2 ppb/degC max                            0.003   0.017   0.033   0.167   0.333
+ SiTime Epoch MEMS OCXO: 0.01 ppb/degC (claimed)             0.000   0.000   0.000   0.001   0.002
+ Vig: TCXO max slope 'order of 1 ppm/degC' at extremes       1.667   8.333  16.667  83.333 166.667
+ Astrium/Rakon 20 MHz XO lot mid-range (graph) ~0.75         1.250   6.250  12.500  62.500 125.000
+ activity dip, 'few ppm/degC' (take 3)                       5.000  25.000  50.000 250.000 500.000
+
+ SiT5356 datasheet states the same conversion itself: 2 ppb/degC at
+ 0.5 degC/min -> 0.0167 ppb/s (datasheet max +/-0.02 ppb/s).

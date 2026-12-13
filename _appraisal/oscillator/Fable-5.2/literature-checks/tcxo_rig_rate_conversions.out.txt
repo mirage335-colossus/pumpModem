@@ -1,0 +1,52 @@
+source row                                                               ppb     ppb/s       Hz/s  window_s
+AB4OJ IC-9700 Table 21, 0->15 s key-down (fan starts)                 +14.50    +0.967    +1.2000      15.0  RX error on 1241.1 MHz while TX 75 W on 432.1 MHz; FW 1.10 with REF IN connected
+AB4OJ IC-9700 Table 21, 15->30 s                                       +8.06    +0.537    +0.6667      15.0  
+AB4OJ IC-9700 Table 21, 45->60 s (fan off)                            -16.92    -1.128    -1.4000      15.0  
+AB4OJ IC-9700 Table 21, 75->90 s                                       -4.83    -0.322    -0.4000      15.0  
+AB4OJ IC-9700 run 1, fan-start jump                                    +1.85    +1.853    +2.3000       1.0  step; window not stated, 1 s used only to show the size in ppb
+AB4OJ IC-9700 run 1, +3 -> -5 Hz with fan running                      -6.45    -0.645    -0.8000      10.0  window 'about 10 sec.' is approximate
+AB4OJ IC-9700 run 1, -5 -> +6 Hz 15 s after unkeying                   +8.86    +0.591    +0.7333      15.0  
+AB4OJ IC-9700 Table 22, unsynced offset at 144.1 MHz                  +83.28   +83.276   +12.0000       1.0  static offset after 1 h warm-up, not a rate
+AB4OJ IC-9700 Table 22, synced, 144.1 MHz over 30 min                  +1.04    +0.001    +0.0001    1800.0  REF IN discipline active
+ARRL Lab IC-9700 Fig. A, 1296 MHz, 2->3 min                            +5.40    +0.090    +0.1167      60.0  read from figure; 15 s TX/15 s RX at full power, FW 1.11, no external reference
+ARRL Lab IC-9700 Fig. A, 1296 MHz, 0->12 min total                    +27.01    +0.038    +0.0486     720.0  read from figure
+ARRL Lab IC-9700 Fig. A, 432 MHz, first minute                        +16.20    +0.270    +0.1167      60.0  read from figure
+ARRL Lab IC-9700 Fig. A, 432 MHz, 0->17 min total                     +39.35    +0.039    +0.0167    1020.0  read from figure
+ARRL Lab IC-9700 Fig. A, 144 MHz, 0->20 min total                     +34.72    +0.029    +0.0042    1200.0  read from figure
+ARRL Lab IC-9700, within one 15 s TX during warm-up, 23 cm             +1.54    +0.103    +0.1333      15.0  text: max 2 Hz per transmission
+ARRL Lab IC-9700, within one 15 s TX after warm-up, 23 cm              +0.77    +0.051    +0.0667      15.0  text: 1 Hz or less
+VK7HH IC-705 WSPR on 432 MHz                                           +4.63    +0.042    +0.0181     110.6  2 Hz over one WSPR transmission (110.6 s); power not stated
+G0MJI IC-7300 WSPR drift -2 on 70 MHz (if Hz per transmission)        -28.57    -0.258    -0.0181     110.6  WSPR drift is an integer; unit ambiguity, see next row
+G0MJI IC-7300 WSPR drift -2 on 70 MHz (if Hz per minute)              -28.57    -0.476    -0.0333      60.0  
+G0MJI IC-7300 WSPR drift -1 on 50 MHz (if Hz per transmission)        -20.00    -0.181    -0.0090     110.6  quantised to 1 Hz
+G0MJI IC-7300 WSPR drift -1 on 14 MHz (if Hz per transmission)        -71.43    -0.646    -0.0090     110.6  quantised to 1 Hz; upper-bound character
+ON7EQ IC-746PRO+QH-4, end of each 1 min RX period                     -69.44    -1.157    -0.1667      60.0  2 m EME context; carrier not stated explicitly; crystal+heater, not a TCXO
+ON7EQ IC-746PRO+QH-4, during 1 min TX (upper value)                   +20.83    +0.347    +0.0500      60.0  'less than 2 or 3 Hz'
+W7IUV IC-746 stock, 2 min key-down                                   +694.44    +5.787    +0.8333     120.0  non-TCXO crystal; 'as much as'
+W7IUV IC-746 with TCXO option, 20 Hz, if within 20 s                 +138.89    +6.944    +1.0000      20.0  window NOT stated by W7IUV; 10-20 s taken from N6GN's description of the IC-746/IC-910 TCXO chirp
+W7IUV IC-746 with TCXO option, 30 Hz, if within 10 s                 +208.33   +20.833    +3.0000      10.0  same caveat; upper end
+W7CE IC-746 stock+insulation, 15 Hz in first 15 s                    +104.17    +6.944    +1.0000      15.0  'most of' 15-20 Hz in the first 15 s, 60 W
+W7CE IC-746 stock+insulation, 20 Hz in first 15 s                    +138.89    +9.259    +1.3333      15.0  
+W7IUV TS-2000 during TX, 2 Hz (window assumed 30 s)                   +13.89    +0.463    +0.0667      30.0  window not stated; WSJT 30 s sequence assumed
+KO4BB FT-1000MP MkV Field TCXO, first 30 min                         +142.86    +0.079    +0.0011    1800.0  'a couple of Hz', from memory
+KO4BB FT-1000MP MkV Field TCXO, 30->60 min                            +35.71    +0.020    +0.0003    1800.0  'much less than 0.5 Hz' -> upper bound
+G3ZIL QDX RX shift after two FST4W-300 TX cycles (initial slope)      -55.00    -0.239    -0.0024     230.0  exponential recovery, tau 230 s; initial slope = amplitude/tau
+G3ZIL QDX RX shift, size                                              +75.00   +75.000    +0.7500       1.0  excursion, not a rate
+N6GN 2 m station day/night                                           +347.22    +0.008    +0.0012   43200.0  'as much as 50 Hz'; half-day window assumed
+PA2S IC-7100 (on file), minutes 5->10 after switch-on                 +69.77    +0.233    +0.1000     300.0  as summarised in the project brief; page not re-opened (TLS certificate expired)
+OZ7BQ KX3, 25->52 C at 50 MHz, with 1 C/min heating                 +1000.00    +0.617    +0.0309    1620.0  temperature coefficient source; 1 C per 1-2 min is Elecraft's calibration heating rate
+OZ7BQ KX3 hysteresis 25 Hz at 50 MHz                                 +500.00  +500.000   +25.0000       1.0  hysteresis size, not a rate
+NZ0I Fox FOX924B TCXO jumps, 10 Hz at 112 MHz                         +89.29   +89.286   +10.0000       1.0  jump size by ear, not a rate
+NZ0I Abracon ASTX-H11 TCXO, <100 Hz at 144.42 MHz, hot/cold shock    +692.42  +230.808   +33.3333       3.0  upper bound; 'a few seconds' taken as 3 s
+
+TCXO slope x temperature ramp at the crystal -> rate (ppb/s), single oscillator
+slope                                           0.02 C/min0.10 C/min0.50 C/min1.00 C/min2.00 C/min5.00 C/min
+Sensors 22, 3135 chamber TCXO (on file) (3.5 ppb/C)     0.001     0.006     0.029     0.058     0.117     0.292
+SiT5186 +/-0.5 ppm grade, typical (MEMS) (15 ppb/C)     0.005     0.025     0.125     0.250     0.500     1.250
+Rakon RPT7050D minimum spec'd grade (20 ppb/C)       0.007     0.033     0.167     0.333     0.667     1.667
+Rakon RST2520A / RPT7050D maximum (100 ppb/C)        0.033     0.167     0.833     1.667     3.333     8.333
+
+Project allowances (pairwise) for reference
+  steady room             0.33 ppb/s = 0.0099 Hz/s at 30 MHz = 0.143 Hz/s at 432 MHz =   99.0 ppb per 5 min
+  indoor HVAC             1.00 ppb/s = 0.0300 Hz/s at 30 MHz = 0.432 Hz/s at 432 MHz =  300.0 ppb per 5 min
+  rapid thermal change    8.30 ppb/s = 0.2490 Hz/s at 30 MHz = 3.586 Hz/s at 432 MHz = 2490.0 ppb per 5 min

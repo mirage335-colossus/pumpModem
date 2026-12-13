@@ -1,0 +1,286 @@
+THEORETICAL / ARITHMETIC ONLY.
+All values below are arithmetic on cited inputs; see the review for sources.
+
+== 1. 3GPP TR 45.820 V13.1.0 Annex C drift model (simulation assumption) ==
+  F_drift_active 0.025 ppm/s at 900 MHz                                    22.5 Hz/s      
+  F_drift_active as fractional slew                                          25 ppb/s     
+  F_drift_active at a 30 MHz carrier                                       0.75 Hz/s      
+  F_drift_inactive 0.01 ppm/s at 900 MHz                                      9 Hz/s      
+  F_drift_inactive as fractional slew                                        10 ppb/s     
+  F_drift_inactive at a 30 MHz carrier                                      0.3 Hz/s      
+  residual error 45 Hz at 900 MHz                                            50 ppb       
+  offset after 1 s: 45 + 22.5*t                                            67.5 Hz        = 75.0 ppb
+  offset after 2 s: 45 + 22.5*t                                              90 Hz        = 100.0 ppb
+  offset after 10 s: 45 + 22.5*t                                            270 Hz        = 300.0 ppb
+  NB-LTE F_est_error bound 50 Hz at 900 MHz                               55.56 ppb       
+  time to use up a 0.1 ppm error budget at 25 ppb/s                           4 s         
+  time to use up a 0.1 ppm error budget at 10 ppb/s                          10 s         
+  time to use up a 0.2 ppm error budget at 25 ppb/s                           8 s         
+  minimum F_est_error RMSE 10 Hz at 900 MHz                               11.11 ppb       
+
+== 2. 3GPP TR 36.763 V17.0.0 Doppler-rate entries (orbit, not oscillator) ==
+  max Doppler shift variation, GEO: 4.5e-05 ppm/s                         0.045 ppb/s     
+  max Doppler shift variation, LEO 600 km: 0.27 ppm/s                       270 ppb/s     
+  max Doppler shift variation, LEO 1200 km: 0.13 ppm/s                      130 ppb/s     
+  max Doppler shift variation, fourth scenario column: 0.003 ppm/s            3 ppb/s     
+  LEO 600 km Doppler rate / TR 45.820 active drift                         10.8 x         
+  LEO 600 km Doppler rate / TR 45.820 inactive drift                         27 x         
+  LEO 1200 km Doppler rate / TR 45.820 active drift                         5.2 x         
+  LR-FHSS envelope 426 ppb/s / TR 45.820 active drift                     17.02 x         
+  LEO 1200 km Doppler rate / patent self-heating 150 ppb/s               0.8667 x         
+  LR-FHSS envelope 426 ppb/s / patent self-heating 125 ppb/s              3.404 x         
+
+== 3. Doroshkin et al. 2019: LoRa receiver tolerance to a frequency ramp, 434 MHz ==
+  SF7/125 kHz, LDRO on
+      tolerated rate                                                    1.5e+05 ppb/s     = 6.51e+04 Hz/s at 434 MHz
+      excursion over the packet (rate x duration)                      3.58e+04 Hz        packet 0.55 s
+      Semtech formula BW/(3*2^SF) (x16 with LDRO)                          5208 Hz        
+      measured excursion / formula limit                                  6.875 x         
+  SF7/125 kHz, LDRO off
+      tolerated rate                                                       2100 ppb/s     = 911.4 Hz/s at 434 MHz
+      excursion over the packet (rate x duration)                         501.3 Hz        packet 0.55 s
+      Semtech formula BW/(3*2^SF) (x16 with LDRO)                         325.5 Hz        
+      measured excursion / formula limit                                   1.54 x         
+  SF11/250 kHz, LDRO on
+      tolerated rate                                                       4940 ppb/s     = 2144 Hz/s at 434 MHz
+      excursion over the packet (rate x duration)                          5360 Hz        packet 2.5 s
+      Semtech formula BW/(3*2^SF) (x16 with LDRO)                           651 Hz        
+      measured excursion / formula limit                                  8.233 x         
+  SF12/125 kHz, LDRO on
+      tolerated rate                                                        330 ppb/s     = 143.2 Hz/s at 434 MHz
+      excursion over the packet (rate x duration)                         386.7 Hz        packet 2.7 s
+      Semtech formula BW/(3*2^SF) (x16 with LDRO)                         162.8 Hz        
+      measured excursion / formula limit                                  2.376 x         
+  static Doppler tolerance 71 ppm at 434 MHz                              30.81 kHz       
+  static Doppler tolerance 94.5 ppm at 434 MHz                            41.01 kHz       
+  static Doppler tolerance 55 ppm at 434 MHz                              23.87 kHz       
+  Hofmann et al. 2021 (earlier review), slowest LoRa setting, 830 MHz:
+      tolerable 2 Hz/s                                                     2.41 ppb/s     
+      datasheet-derived 4.5 Hz/s                                          5.422 ppb/s     
+      Doroshkin SF12 330 ppb/s / Hofmann 2.4 ppb/s                          137 x         different chips, settings, LDRO state
+
+== 4. LR-FHSS receiver design envelope (Jung et al., arXiv:2403.14154) ==
+  Doppler rate 400 Hz/s at 940 MHz                                        425.5 ppb/s     orbit term, not oscillator
+  CFO limit 5/6 of 488 Hz symbol rate                                     406.7 Hz        = 433 ppb at 940 MHz
+  oscillator precision 10 ppm at 940 MHz                                    9.4 kHz       
+
+== 5. Power-amplifier self-heating and transmit-time drift (patent figures and assumptions) ==
+  US 11,239,796: -4 Hz on a 32 MHz clock                                    125 ppb       within about 1 s (plot)
+    mean rate if reached in 1 s                                             125 ppb/s     
+    same fractional drift at 915 MHz                                      114.4 Hz        
+    LoRaWAN preference 40 Hz at 915 MHz                                   43.72 ppb       first second
+    40 Hz at 915 MHz referred to 32 MHz                                   1.399 Hz        
+    heater scheme -1.3 Hz at 32 MHz                                       40.62 ppb       
+    heater scheme +1.0 Hz at 32 MHz                                       31.25 ppb       
+  US 10,944,359: 0.15 ppm during a ~1 s transmission                        150 ppb/s     order of magnitude only
+    cool-down interval 1.5 ppm 'for a few degrees'                          0.5 ppm/degC  if 'a few' = 3 degC
+  Sony patent US 10,708,875 (NB-IoT design assumption, not a measurement):
+      0.6 ppm/degC x 1 degC/s                                               600 ppb/s     
+      over the 3.3 s uplink message                                        1.98 ppm       
+      carrier implied by 'up to 2 kHz within the 3.3 s'                    1.01 GHz       
+      600 ppb/s / TR 45.820 active 25 ppb/s                                  24 x         
+      600 ppb/s / free-running rapid allowance 67 ppb/s                   8.955 x         
+      time to use up a 0.1 ppm error budget at 600 ppb/s                 0.1667 s         
+  earlier review: Semtech AN1200.37 20 Hz/s at 915 MHz                    21.86 ppb/s     
+  earlier review: Semtech AN1200.37 80 Hz/s at 915 MHz                    87.43 ppb/s     
+  125 ppb/s / 87.4 ppb/s                                                   1.43 x         
+  125 ppb/s / TR 45.820 active 25 ppb/s                                       5 x         
+
+== 6. Haapala et al. 2020: 25 MHz canned XOs (lots A and B) ==
+  self-heating settling, eq. (14): delta_f = delta_T * df/dT with delta_T = 0.4 degC
+      slope -0.40 ppm/degC                                                 -160 ppb       
+      slope -0.30 ppm/degC                                                 -120 ppb       
+      slope -0.20 ppm/degC                                                  -80 ppb       
+      slope +0.60 ppm/degC                                                  240 ppb       
+      slope +0.90 ppm/degC                                                  360 ppb       
+      slope +1.00 ppm/degC                                                  400 ppb       
+      slope +1.15 ppm/degC                                                  460 ppb       
+      slope +1.20 ppm/degC                                                  480 ppb       
+  Fig. 12(a), XO A14, steepest positive slope (plot):
+      total start-up change at +1.2 ppm/degC (eq. 14)                       480 ppb       
+      residual at 10 s (plot)                                               110 ppb       
+      mean rate, first sample to 10 s                                        37 ppb/s     lower bound on peak
+      mean rate, 10 s to 20 s                                                 4 ppb/s     
+      mean rate, 20 s to 40 s                                               1.5 ppb/s     
+      mean rate, 40 s to 80 s                                               0.5 ppb/s     
+      share of the change completed by 10 s                              0.7708           fraction
+      apparent time constant, 10 s to 20 s                                22.12 s         
+      apparent time constant, 20 s to 40 s                                35.74 s         
+      apparent time constant, 40 s to 80 s                                57.71 s         
+  Fig. 12(a), room-temperature curves, slope about -0.2 to -0.3 ppm/degC (plot):
+      residual about +90 ppb at start, +40 ppb at 20 s                      2.5 ppb/s     mean, first 20 s
+      residual +40 ppb at 20 s, +20 ppb at 40 s                               1 ppb/s     
+  evaluation ramp about 7 degC/h:
+      slope 0.2 ppm/degC at 7 degC/h                                     0.3889 ppb/s     
+      slope 0.3 ppm/degC at 7 degC/h                                     0.5833 ppb/s     
+      slope 1.0 ppm/degC at 7 degC/h                                      1.944 ppb/s     
+      slope 1.15 ppm/degC at 7 degC/h                                     2.236 ppb/s     
+    sensor self-heating 80 mdegC over 2 min at 1 ppm/degC                0.6667 ppb/s     apparent, sensor side
+    compensation refresh 0.6 s: error at 25 ppb/s (eq. 15 form)              15 ppb       
+    hysteresis 150 to 170 ppb over a 15 degC cycle                        10.67 ppb/degC  equivalent
+    units with an activity dip: 3 of 32                                   9.375 %         
+    units with an activity dip: 4 of 32                                    12.5 %         
+    micro-jump peak 300 ppb / typical 10 ppb                                 30 x         
+    polynomial-model error at the dip 610 ppb / general 160 ppb           3.812 x         
+  quasi-static slew for the measured XO slopes (ppb/s) at stated ramps:
+    slope ppm/degC | 0.1 degC/min | 0.5 degC/min | 1 degC/min | 1.6 degC/min | 5 degC/min | 60 degC/min
+              0.20 |       0.333 |        1.67 |        3.33 |        5.33 |        16.7 |         200
+              0.30 |         0.5 |         2.5 |           5 |           8 |          25 |         300
+              0.70 |        1.17 |        5.83 |        11.7 |        18.7 |        58.3 |         700
+              1.00 |        1.67 |        8.33 |        16.7 |        26.7 |        83.3 |       1e+03
+              1.15 |        1.92 |        9.58 |        19.2 |        30.7 |        95.8 |    1.15e+03
+
+== 7. Elsts et al. 2018: outdoor node, cloud shading, > 8 degC per 5 min ==
+  temperature rate                                                          1.6 degC/min  = 0.0267 degC/s (a lower bound: 'more than')
+  tuning fork slope at 45 degC, measured B -0.02 ppm/degC^2                -0.8 ppm/degC  
+    slew at 1.6 degC/min                                                  21.33 ppb/s     
+  tuning fork slope at 45 degC, earlier-review B -0.034 ppm/degC^2        -1.36 ppm/degC  
+    slew at 1.6 degC/min                                                  36.27 ppb/s     
+  tuning fork slope at 45 degC, datasheet B -0.04 ppm/degC^2               -1.6 ppm/degC  
+    slew at 1.6 degC/min                                                  42.67 ppb/s     
+  AT-cut slope 0.2 ppm/degC at 1.6 degC/min                               5.333 ppb/s     
+  AT-cut slope 0.3 ppm/degC at 1.6 degC/min                                   8 ppb/s     
+  AT-cut slope 0.7 ppm/degC at 1.6 degC/min                               18.67 ppb/s     
+  AT-cut slope 1.0 ppm/degC at 1.6 degC/min                               26.67 ppb/s     
+  TCXO residual slope 0.017 ppm/degC at 1.6 degC/min                     0.4533 ppb/s     
+  TCXO residual slope 0.05 ppm/degC at 1.6 degC/min                       1.333 ppb/s     
+  60 degC chamber change: B=-0.02, 25 -> 85 degC                            -72 ppm       
+  60 degC chamber change: B=-0.04, 25 -> 85 degC                           -144 ppm       
+
+== 8. Device CFO studies ==
+  Givehchian et al. 2022, BLE phone under GPU load (7 kHz at +10 degC, 15 min test):
+      7 kHz at 2.402 GHz                                                  2.914 ppm       = 0.291 ppm/degC over 10 degC
+      mean rate if spread over the 900 s test                             3.238 ppb/s     lower bound
+      pocket test 2 kHz                                                  0.8326 ppm       
+      7 kHz at 2.480 GHz                                                  2.823 ppm       = 0.282 ppm/degC over 10 degC
+      mean rate if spread over the 900 s test                             3.136 ppb/s     lower bound
+      pocket test 2 kHz                                                  0.8065 ppm       
+      BLE CFO tolerance 150 kHz at 2.44 GHz                               61.48 ppm       
+  Albousayri and Hamdaoui 2026, ESP32-C3 warm-up (plot), 2.44 GHz:
+      10 kHz over about 25 degC                                           4.098 ppm       = 0.164 ppm/degC
+      mean rate over the first 300 s                                      33.33 Hz/s      = 13.7 ppb/s
+      14 kHz over about 25 degC                                           5.738 ppm       = 0.230 ppm/degC
+      mean rate over the first 300 s                                      46.67 Hz/s      = 19.1 ppb/s
+      chip temperature 30 -> 56 degC in 5 min                               5.2 degC/min  
+  Shen et al. 2021, LoRa modules at 868.1 MHz, warm-up over about 20 min (plot):
+      200 Hz decrease                                                    0.2304 ppm       mean 0.19 ppb/s over 1200 s
+      600 Hz decrease                                                    0.6912 ppm       mean 0.58 ppb/s over 1200 s
+      steepest part, 300 Hz in the first 5 min                            1.152 ppb/s     = 1.00 Hz/s
+      steepest part, 400 Hz in the first 5 min                            1.536 ppb/s     = 1.33 Hz/s
+      +/-10 ppm at 868.1 MHz                                              8.681 kHz       
+      day-to-day 'hundreds of hertz': 100 Hz                             0.1152 ppm       
+      day-to-day 'hundreds of hertz': 900 Hz                              1.037 ppm       
+  Xie, Peng and Zhang 2024, Wi-Fi at 5.825 GHz (plot):
+      D8 jumps of about 2e4 Hz                                            3.433 ppm       
+      D10 rise of about 1.5e4 Hz                                          2.575 ppm       
+      D8 span about 2e4 to 4.5e4 Hz (2.5e4 Hz)                            4.292 ppm       
+      D8 smaller jumps of about 1e4 Hz                                    1.717 ppm       
+  Community test, SX1262 module with TCXO at 434.5 MHz:
+      300 Hz between +20 and -20 degC                                    0.6904 ppm       = 17.3 ppb/degC
+      7.5 Hz/degC at 434.5 MHz                                            17.26 ppb/degC  
+      usable window 3800 Hz of 7810 Hz bandwidth                          24.33 +/- %     
+  Bednarz et al. 2024, SDR internal oscillators at 1358 MHz (standard deviations):
+      ADALM-PLUTO: mean 16757 Hz, sd 285.9 Hz                             12.34 ppm       sd = 210.5 ppb (not a rate)
+      USRP B200mini-i: mean 1437 Hz, sd 5.5 Hz                            1.058 ppm       sd = 4.1 ppb (not a rate)
+      USRP N210 + WBX: mean 1010 Hz, sd 179.9 Hz                         0.7437 ppm       sd = 132.5 ppb (not a rate)
+      NI USRP-2950R: mean 928 Hz, sd 13.9 Hz                             0.6834 ppm       sd = 10.2 ppb (not a rate)
+      bladeRF 2.0 micro xA4: mean -37.5 Hz, sd 34.7 Hz                 -0.02761 ppm       sd = 25.6 ppb (not a rate)
+      USRP N210 + RFX1200: mean 1180 Hz, sd 78.6 Hz                      0.8689 ppm       sd = 57.9 ppb (not a rate)
+      NI USRP-2930: mean 93 Hz, sd 96.3 Hz                              0.06848 ppm       sd = 70.9 ppb (not a rate)
+      class 1 (no external reference): sd 95.06 Hz at 1358 MHz            7e-08           fractional; paper prints 7e-8
+  Lehtola et al. 2019, GNSS receiver clock-drift noise (1 s first-difference sigma):
+      Huawei P10: 0.38 m/s                                                1.268 ppb       deviation, not a slew
+      Samsung S8: 0.18 m/s                                               0.6004 ppb       deviation, not a slew
+      u-blox + patch: 0.14 m/s                                            0.467 ppb       deviation, not a slew
+      u-blox + geodetic antenna: 0.19 m/s                                0.6338 ppb       deviation, not a slew
+      Septentrio: 0.03 m/s                                               0.1001 ppb       deviation, not a slew
+
+== 9. TCXO, MEMS and OCXO items ==
+  Wang and Wu 2020: hysteresis mean of ten TCXOs                          689.2 ppb       
+    sample standard deviation                                             123.1 ppb       
+    population standard deviation                                         116.8 ppb       
+    minimum / maximum                                                 529 / 916 ppb       
+    units above 600 ppb                                                       7 of 10     
+    over the -40..80 degC span, mean per degC                             5.743 ppb/degC  equivalent only
+  SiTime article: +/-50 ppb quartz TCXO reaches 450 ppb                       9 x spec    heat gun, rate not stated
+    time over which 450 ppb must spread to stay at 8.3 ppb/s              54.22 s         pairwise rapid TCXO allowance, one end moving
+    same for 4.15 ppb/s (half the allowance)                              108.4 s         
+  Honeywell patent: screening limit 10 m/s as a fraction of c             33.36 ppb       step
+  quartz TCXO loop bandwidth 5 Hz -> first-order tau                      31.83 ms        
+  quartz TCXO loop bandwidth 10 Hz -> first-order tau                     15.92 ms        
+  ISSCC 2016 requirement ramp 1 degC/s                                       60 degC/min  
+    1 degC/s / supplier chamber limit 5 degC/min                             12 x         
+    1 ppm/s / largest figure-based rate here (150 ppb/s)                  6.667 x         
+    uncompensated MEMS XO 1 ppm/K at 1 degC/s                              1000 ppb/s     
+    uncompensated quartz 0.2 ppm/degC at 1 degC/s                           200 ppb/s     
+    uncompensated quartz 1.0 ppm/degC at 1 degC/s                          1000 ppb/s     
+    +/-0.1 ppm band crossed at 1000 ppb/s in                                0.2 s         why compensation must track
+    MEMS TCXO hysteresis < 30 ppb at 1 degC/min ramp                         30 ppb       
+  Wojciechowski and Olsson 2015: 32 degC in 4 min                             8 degC/min  
+    2.4 ppb/degC at 8 degC/min                                             0.32 ppb/s     upper estimate; none seen
+    1.2 ppb/degC at 8 degC/min                                             0.16 ppb/s     
+    miniature OCXO 0.5 ppb/degC at its 1 degC/min limit                0.008333 ppb/s     
+    miniature OCXO 2 ppb/degC at its 1 degC/min limit                   0.03333 ppb/s     
+  u-blox UBX-20056846 Fig. 1, 13 crystal-based GNSS modules (plot):
+      fall of 15 ppm between 0 and 60 degC                                -0.25 ppm/degC  average over the span
+      fall of 18 ppm between 0 and 60 degC                                 -0.3 ppm/degC  average over the span
+      rise of 15 ppm between -40 and -10 degC                               0.5 ppm/degC  
+      rise of 20 ppm between -40 and -10 degC                            0.6667 ppm/degC  
+      rise of 5 ppm between 70 and 85 degC                               0.3333 ppm/degC  
+      rise of 8 ppm between 70 and 85 degC                               0.5333 ppm/degC  
+      unit-to-unit spread at the cold-side peak, 11.5 to 17.5 ppm             6 ppm       
+
+== 10. Per-device rates against the declared pairwise allowances ==
+  ratio A = device rate / pairwise allowance (other end steady)
+  ratio B = 2 x device rate / pairwise allowance (both ends, opposite sign)
+  XO lot slope 0.3 ppm/degC at 7 degC/h [derived]            0.583 ppb/s | free-running crystal (PC/audio)  steady allow 3.3     A=  0.18 B=  0.35
+  LoRa module warm-up, mean over 20 min (plot)               0.576 ppb/s | free-running crystal (PC/audio)  steady allow 3.3     A=  0.17 B=  0.35
+  LoRa module warm-up, first 5 min (plot)                     1.54 ppb/s | free-running crystal (PC/audio)  HVAC   allow 13      A=  0.12 B=  0.24
+  XO slope 0.3 ppm/degC at 1 degC/min [derived]                  5 ppb/s | free-running crystal (PC/audio)  HVAC   allow 13      A=  0.38 B=  0.77
+  XO slope 0.7 ppm/degC at 1 degC/min [derived]               11.7 ppb/s | free-running crystal (PC/audio)  HVAC   allow 13      A=  0.90 B=  1.79
+  BLE phone under load, mean over 15 min                      3.14 ppb/s | free-running crystal (PC/audio)  rapid  allow 67      A=  0.05 B=  0.09
+  ESP32-C3 warm-up, mean over 5 min (plot)                    19.1 ppb/s | free-running crystal (PC/audio)  rapid  allow 67      A=  0.29 B=  0.57
+  cloud shading 1.6 degC/min, 0.2 ppm/degC [derived]          5.33 ppb/s | free-running crystal (PC/audio)  rapid  allow 67      A=  0.08 B=  0.16
+  cloud shading 1.6 degC/min, 0.3 ppm/degC [derived]             8 ppb/s | free-running crystal (PC/audio)  rapid  allow 67      A=  0.12 B=  0.24
+  cloud shading 1.6 degC/min, 1.0 ppm/degC [derived]          26.7 ppb/s | free-running crystal (PC/audio)  rapid  allow 67      A=  0.40 B=  0.80
+  TR 45.820 idle assumption                                     10 ppb/s | free-running crystal (PC/audio)  rapid  allow 67      A=  0.15 B=  0.30
+  TR 45.820 transmit assumption                                 25 ppb/s | free-running crystal (PC/audio)  rapid  allow 67      A=  0.37 B=  0.75
+  XO start-up, room temperature, first 20 s (plot)             2.5 ppb/s | free-running crystal (PC/audio)  HVAC   allow 13      A=  0.19 B=  0.38
+  XO start-up, cold extreme, first 10 s (plot)                  37 ppb/s | free-running crystal (PC/audio)  rapid  allow 67      A=  0.55 B=  1.10
+  PA self-heating, first second (ST patent figure)             125 ppb/s | free-running crystal (PC/audio)  rapid  allow 67      A=  1.87 B=  3.73
+  PA self-heating, ~1 s transmission (ST patent text)          150 ppb/s | free-running crystal (PC/audio)  rapid  allow 67      A=  2.24 B=  4.48
+  NB-IoT worst-case assumption (Sony patent)                   600 ppb/s | free-running crystal (PC/audio)  rapid  allow 67      A=  8.96 B= 17.91
+  cloud shading 1.6 degC/min, 0.3 ppm/degC [derived]             8 ppb/s | cheap SSB/CB crystal             rapid  allow 27      A=  0.30 B=  0.59
+  cloud shading 1.6 degC/min, 1.0 ppm/degC [derived]          26.7 ppb/s | cheap SSB/CB crystal             rapid  allow 27      A=  0.99 B=  1.98
+  PA self-heating, first second (ST patent figure)             125 ppb/s | cheap SSB/CB crystal             rapid  allow 27      A=  4.63 B=  9.26
+  TCXO 0.017 ppm/degC at 7 degC/h [derived]                 0.0331 ppb/s | 0.5 ppm TCXO transceiver         steady allow 0.33    A=  0.10 B=  0.20
+  TCXO 0.017 ppm/degC at 1 degC/min [derived]                0.283 ppb/s | 0.5 ppm TCXO transceiver         HVAC   allow 1       A=  0.28 B=  0.57
+  TCXO 0.05 ppm/degC at 1 degC/min [derived]                 0.833 ppb/s | 0.5 ppm TCXO transceiver         HVAC   allow 1       A=  0.83 B=  1.67
+  TCXO 0.05 ppm/degC at 1.6 degC/min [derived]                1.33 ppb/s | 0.5 ppm TCXO transceiver         rapid  allow 8.3     A=  0.16 B=  0.32
+  TCXO beside PA, earlier review (upper reading only)         21.9 ppb/s | 0.5 ppm TCXO transceiver         rapid  allow 8.3     A=  2.64 B=  5.28
+  free-running mini OCXO 0.5 ppb/degC, 1 degC/min [derived]  0.00833 ppb/s | GPSDO, OCXO                      rapid  allow 0.05    A=  0.17 B=  0.33
+  free-running mini OCXO 2 ppb/degC, 1 degC/min [derived]   0.0333 ppb/s | GPSDO, OCXO                      rapid  allow 0.05    A=  0.67 B=  1.33
+
+== 11. Temperature ramp that just reaches each pairwise allowance (one end moving) ==
+  ramp [degC/min] = allowance [ppb/s] * 60 / (1000 * slope [ppm/degC])
+  free-running crystal (PC/audio)  slope 0.2     ppm/degC -> steady 0.99, HVAC 3.9, rapid 20.1 degC/min
+  free-running crystal (PC/audio)  slope 0.3     ppm/degC -> steady 0.66, HVAC 2.6, rapid 13.4 degC/min
+  free-running crystal (PC/audio)  slope 0.7     ppm/degC -> steady 0.283, HVAC 1.11, rapid 5.74 degC/min
+  free-running crystal (PC/audio)  slope 1       ppm/degC -> steady 0.198, HVAC 0.78, rapid 4.02 degC/min
+  cheap SSB/CB crystal             slope 0.2     ppm/degC -> steady 0.81, HVAC 3.9, rapid 8.1 degC/min
+  cheap SSB/CB crystal             slope 0.3     ppm/degC -> steady 0.54, HVAC 2.6, rapid 5.4 degC/min
+  cheap SSB/CB crystal             slope 0.7     ppm/degC -> steady 0.231, HVAC 1.11, rapid 2.31 degC/min
+  cheap SSB/CB crystal             slope 1       ppm/degC -> steady 0.162, HVAC 0.78, rapid 1.62 degC/min
+  0.5 ppm TCXO transceiver         slope 0.017   ppm/degC -> steady 1.16, HVAC 3.53, rapid 29.3 degC/min
+  0.5 ppm TCXO transceiver         slope 0.05    ppm/degC -> steady 0.396, HVAC 1.2, rapid 9.96 degC/min
+  0.5 ppm TCXO transceiver         slope 0.1     ppm/degC -> steady 0.198, HVAC 0.6, rapid 4.98 degC/min
+  GPSDO, OCXO                      slope 0.0005  ppm/degC -> steady 0.204, HVAC 1.2, rapid 6 degC/min
+  GPSDO, OCXO                      slope 0.002   ppm/degC -> steady 0.051, HVAC 0.3, rapid 1.5 degC/min
+
+== 12. Rates at a 30 MHz carrier (1 ppb/s = 0.03 Hz/s) ==
+  TR 45.820 inactive, 10 ppb/s                                              0.3 Hz/s      
+  TR 45.820 active, 25 ppb/s                                               0.75 Hz/s      
+  ST patent figure, 125 ppb/s                                              3.75 Hz/s      
+  ESP32-C3 warm-up mean, 19 ppb/s                                         0.573 Hz/s      
+  XO start-up cold extreme, 37 ppb/s                                       1.11 Hz/s      
+  LoRa module warm-up first 5 min, 1.5 ppb/s                              0.045 Hz/s      

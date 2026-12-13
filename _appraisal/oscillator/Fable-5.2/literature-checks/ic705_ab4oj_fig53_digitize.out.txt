@@ -1,0 +1,87 @@
+# image 2805x3630; waterfall rows 1397..1687 (291 rows), columns 568..2154 (1586 px = 100 Hz, 0.0631 Hz/px)
+
+## time scale: nominal (report text: 7 min key-down fills the waterfall): 420 s over 291 rows (1.448 s/row)
+# t_s  offset_Hz  offset_ppb  trace_heat
+    0       2.3        5.2   125
+   14       1.3        3.0   217
+   29       0.1        0.2   210
+   43      -0.7       -1.6   228
+   58      -1.1       -2.7   232
+   72      -0.9       -2.0   232
+   87       0.7        1.6   169
+  101       3.4        7.8   100
+  116       9.0       20.8    12
+  130      16.2       37.5   -33
+  145      25.4       58.7   -17
+  159      35.2       81.4    25
+  174      39.6       91.6   180
+  188      39.7       91.9   203
+  203      36.8       85.2    86
+  217      30.9       71.5    57
+  232      25.0       57.9    24
+  246      18.5       42.7    34
+  261      12.5       29.0    40
+  275       5.9       13.6    58
+  290       0.0        0.1    15
+  304      -5.8      -13.3    14
+  319     -12.1      -27.9    35
+  333     -17.4      -40.3    27
+  348     -23.4      -54.2    73
+  362     -29.2      -67.6    28
+  377     -34.0      -78.6    61
+  391     -39.5      -91.5    70
+  406     -43.7     -101.1    59
+  420     -47.8     -110.7   104
+# start +2.3 Hz (t=0); maximum +40.0 Hz at t=181 s; end -47.8 Hz at t=420 s
+# peak-to-peak excursion 87.8 Hz = 203 ppb (0.203 ppm) within the capture
+# start->maximum secant: +0.208 Hz/s = +0.48 ppb/s over 181 s
+# maximum->end secant: -0.367 Hz/s = -0.85 ppb/s over 239 s
+# steepest  30 s secant: +0.679 Hz/s = +1.57 ppb/s (window starts t=125 s)
+# steepest  60 s secant: +0.553 Hz/s = +1.28 ppb/s (window starts t=106 s)
+# steepest 120 s secant: -0.420 Hz/s = -0.97 ppb/s (window starts t=201 s)
+# steepest 300 s secant: -0.196 Hz/s = -0.45 ppb/s (window starts t=120 s)
+# largest excursion in any  60 s window: 32.8 Hz = 76 ppb (window starts t=106 s)
+# largest excursion in any 300 s window: 87.8 Hz = 203 ppb (window starts t=120 s)
+
+## time scale: alternative (15:20..15:27 labels span 86.4 % of the height): 486 s over 291 rows (1.676 s/row)
+# t_s  offset_Hz  offset_ppb  trace_heat
+    0       2.3        5.2   125
+   17       1.3        3.0   217
+   34       0.1        0.2   210
+   50      -0.7       -1.6   228
+   67      -1.1       -2.7   232
+   84      -0.9       -2.0   232
+  101       0.7        1.6   169
+  117       3.4        7.8   100
+  134       9.0       20.8    12
+  151      16.2       37.5   -33
+  168      25.4       58.7   -17
+  184      35.2       81.4    25
+  201      39.6       91.6   180
+  218      39.7       91.9   203
+  235      36.8       85.2    86
+  251      30.9       71.5    57
+  268      25.0       57.9    24
+  285      18.5       42.7    34
+  302      12.5       29.0    40
+  318       5.9       13.6    58
+  335       0.0        0.1    15
+  352      -5.8      -13.3    14
+  369     -12.1      -27.9    35
+  386     -17.4      -40.3    27
+  402     -23.4      -54.2    73
+  419     -29.2      -67.6    28
+  436     -34.0      -78.6    61
+  453     -39.5      -91.5    70
+  469     -43.7     -101.1    59
+  486     -47.8     -110.7   104
+# start +2.3 Hz (t=0); maximum +40.0 Hz at t=210 s; end -47.8 Hz at t=486 s
+# peak-to-peak excursion 87.8 Hz = 203 ppb (0.203 ppm) within the capture
+# start->maximum secant: +0.180 Hz/s = +0.42 ppb/s over 210 s
+# maximum->end secant: -0.318 Hz/s = -0.73 ppb/s over 277 s
+# steepest  30 s secant: +0.604 Hz/s = +1.40 ppb/s (window starts t=148 s)
+# steepest  60 s secant: +0.498 Hz/s = +1.15 ppb/s (window starts t=127 s)
+# steepest 120 s secant: -0.367 Hz/s = -0.85 ppb/s (window starts t=248 s)
+# steepest 300 s secant: -0.279 Hz/s = -0.65 ppb/s (window starts t=186 s)
+# largest excursion in any  60 s window: 30.1 Hz = 70 ppb (window starts t=127 s)
+# largest excursion in any 300 s window: 87.8 Hz = 203 ppb (window starts t=186 s)

@@ -1,0 +1,29 @@
+{
+ "name": "stations_rx_2026-04_band24",
+ "sql": "SELECT count() AS stations, sum(c) AS events, sum(fnz = 0) AS never, sum(fnz >= 0.01) AS ge1pct, sum(fnz >= 0.1) AS ge10pct, sum(fnz >= 0.5) AS ge50pct, sum(fnz >= 0.9) AS ge90pct, sum(mx >= 1) AS max_ge1, sum(mx >= 2) AS max_ge2, sum(mx >= 3) AS max_ge3, sum(mx >= 4) AS max_ge4, quantilesExact(0.5, 0.75, 0.9, 0.95, 0.99)(mean_abs) AS mean_abs_q FROM (SELECT station, count() AS c, avg(lo != 0) AS fnz, avg(abs(lo)) AS mean_abs, max(abs(lo)) AS mx FROM (SELECT time, rx_sign AS station, quantileExactLow(0.5)(drift) AS lo, quantileExactHigh(0.5)(drift) AS hi, count() AS peers FROM wspr.rx WHERE band = 24 AND time >= '2026-04-13 00:00:00' AND time < '2026-04-20 00:00:00' AND code = 1 GROUP BY time, rx_sign HAVING peers >= 5) WHERE lo = hi GROUP BY station HAVING c >= 20)",
+ "retrieved_utc": "2026-12-13T02:53:56Z",
+ "elapsed_seconds": 0.542,
+ "rows_read": 292014,
+ "data": [
+  {
+   "stations": 36,
+   "events": 3510,
+   "never": 27,
+   "ge1pct": 7,
+   "ge10pct": 1,
+   "ge50pct": 0,
+   "ge90pct": 0,
+   "max_ge1": 9,
+   "max_ge2": 1,
+   "max_ge3": 1,
+   "max_ge4": 0,
+   "mean_abs_q": [
+    0,
+    0.001949317738791423,
+    0.056338028169014086,
+    0.08333333333333333,
+    0.2127659574468085
+   ]
+  }
+ ]
+}

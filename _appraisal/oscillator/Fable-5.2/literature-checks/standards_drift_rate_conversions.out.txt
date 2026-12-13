@@ -1,0 +1,169 @@
+== 1. Stated rate limits converted to ppb/s ==
+H.222.0 2.4.2.1: 75e-3 Hz/s at 27 MHz                                             2.778 ppb/s    
+  same, per hour                                                                     10 ppm/h    
+  Garner 2005 slide prints 0.000278 ppm/s; correct value                       0.002778 ppm/s    (slide is 10x low)
+NTSC subcarrier 0.1 Hz/s at 3.579545 MHz                                          27.94 ppb/s    
+PAL-B/G subcarrier 0.1 Hz/s at 4.43361875 MHz                                     22.55 ppb/s    
+IEC/IEEE 60802 ClockTarget 3 ppm/s                                                 3000 ppb/s    
+IEC/IEEE 60802 LocalClock 1 ppm/s                                                  1000 ppb/s    
+802.1AS 'Annex Z assumption 9' 4 ppm/s                                             4000 ppb/s    
+G.813 Opt 2 holdover drift 5.8e-6 ppm/s                                          0.0058 ppb/s    
+  same, per day                                                                  0.5011 ppm/day  
+G.813/G.8262 Opt 1, G.8262.1 b=1.16e-4 ns/s^2                                  0.000116 ppb/s    = 1e-08 per day
+G.8262 Opt 2 / G.812 Type IV b=d=4.63e-4 ns/s^2                                0.000463 ppb/s    = 4e-08 per day
+G.812 Type I b=2.3e-6 ns/s^2                                                    2.3e-06 ppb/s    = 1.99e-10 per day
+G.812 Type III/V b=1.16e-5 ns/s^2                                              1.16e-05 ppb/s    = 1e-09 per day
+G.812 Type VI b=2.3e-4 ns/s^2                                                   0.00023 ppb/s    = 1.99e-08 per day
+G.812 Type II after 1 day: 1.16e-6 ns/s per s                                  1.16e-06 ppb/s    = 1.0e-10 per day
+GSM CTS-FP correction slope 0.1 ppm per 4.320 s                                   23.15 ppb/s    
+Septentrio mosaic-T disciplining limit (via SparkFun) 3 ppb/s                         3 ppb/s    
+TR 36.763 LEO-600 km Doppler rate 0.27 ppm/s                                        270 ppb/s    
+TR 36.763 LEO-1200 km Doppler rate 0.13 ppm/s                                       130 ppb/s    
+TR 36.763 GEO Doppler rate 0.000045 ppm/s                                         0.045 ppb/s    
+Cosart/Garner 2009 measured XO: 1.2e-8 per minute                                   0.2 ppb/s    
+NIST 2023 GPSDC holdover ageing 1 ns/s/day                                    1.157e-05 ppb/s    
+NIST 2023 GPSDC holdover ageing 3 ns/s/day                                    3.472e-05 ppb/s    
+
+== 2. LPWAN figures (Hz/s at the stated carrier) ==
+AN1200.37 (as read by Hofmann et al.) XO, std PCB: 20 Hz/s @915 MHz               21.86 ppb/s    
+AN1200.37 XO, std PCB: 80 Hz/s @915 MHz                                           87.43 ppb/s    
+AN1200.37 XO thermally isolated: 10 Hz/s @915 MHz                                 10.93 ppb/s    
+AN1200.37 XO thermally isolated: 30 Hz/s @915 MHz                                 32.79 ppb/s    
+AN1200.37 TCXO: <20 Hz/s @915 MHz                                                 21.86 ppb/s    
+Sigfox (ST AN5646) transient 30 Hz/s for 320 ms @868.13 MHz                       34.56 ppb/s    
+Sigfox (ST AN5646) established 20 Hz/s for 1.76 s @902.2 MHz                      22.17 ppb/s    
+Hofmann 2021 LoRa LS-5 datasheet Dmax 4.5 Hz/s @830 MHz                           5.422 ppb/s    
+Hofmann 2021 LoRa LS-5 measured tolerable 2 Hz/s @830 MHz                          2.41 ppb/s    
+Hofmann 2021 UCSS US-5 measured tolerable 10 Hz/s @830 MHz                        12.05 ppb/s    
+LoRa Freq_drift_max = BW/(3*2^SF) (16x with LDRO), BW = 125 kHz:
+   SF7 :   325.52 Hz   x16 (LDRO):  5208.33 Hz
+   SF8 :   162.76 Hz   x16 (LDRO):  2604.17 Hz
+   SF9 :    81.38 Hz   x16 (LDRO):  1302.08 Hz
+   SF10:    40.69 Hz   x16 (LDRO):   651.04 Hz
+   SF11:    20.35 Hz   x16 (LDRO):   325.52 Hz
+   SF12:    10.17 Hz   x16 (LDRO):   162.76 Hz
+  mean-rate equivalent, ST AN5646: 40.69 Hz after 0.4 s @915 MHz                  111.2 ppb/s    [derived: linear drift assumed]
+  mean-rate equivalent, ST AN5646: 40.69 Hz after 0.7 s @868 MHz                  66.97 ppb/s    [derived: linear drift assumed]
+  mean-rate equivalent, ST AN5646: 162.76 Hz after 2.0 s @868 MHz                 93.76 ppb/s    [derived: linear drift assumed]
+  mean-rate equivalent, ST AN5646: 162.76 Hz after 2.8 s @868 MHz                 66.97 ppb/s    [derived: linear drift assumed]
+
+== 3. Burst-radio 'drift' limits (synthesiser pulling, NOT crystal drift) ==
+Bluetooth LE 400 Hz/us @2.44 GHz                                              1.639e+08 ppb/s    
+Bluetooth LE 50 kHz per packet @2.44 GHz                                          20.49 ppm      
+DECT 15 kHz per slot (416.7 us) @1.89 GHz                                     1.905e+07 ppb/s    
+
+== 4. 3GPP NB-IoT/eMTC uplink gap: implied (NOT stated) bound ==
+0.1 ppm budget consumed linearly over 256 ms                                      390.6 ppb/s    [derived upper bound]
+0.2 ppm budget consumed linearly over 256 ms                                      781.2 ppb/s    [derived upper bound]
+
+== 5. Slope x ramp products [derived] ==
+slope                                                                  0.02      0.1      0.5        1        5       25   degC/min -> ppb/s
+OCXO, SiTime Epoch class 0.02 ppb/degC                             6.67e-06 3.33e-05 0.000167 0.000333  0.00167  0.00833
+OCXO, STP3593LF 50 ppt p-p over 102 degC (mean)                    1.63e-07 8.17e-07 4.08e-06 8.17e-06 4.08e-05 0.000204
+MEMS TCXO SiT5357 Stratum 3+ max 2 ppb/degC                        0.000667  0.00333   0.0167   0.0333    0.167    0.833
+MEMS TCXO SiT5357 Stratum 3 max 10 ppb/degC                         0.00333   0.0167   0.0833    0.167    0.833     4.17
+MEMS TCXO SiT5155 GNSS 15 ppb/degC                                    0.005    0.025    0.125     0.25     1.25     6.25
+Quartz Stratum 3 TCXO TXC 7N19471003 0.1 ppm/degC                    0.0333    0.167    0.833     1.67     8.33     41.7
+chrony tempcomp example 0.183 ppm/degC (PC clock)                     0.061    0.305     1.52     3.05     15.2     76.2
+AT-cut XO near 28 degC, Garner/McCall cubic 0.311 ppm/degC            0.104    0.518     2.59     5.18     25.9      130
+NTP FAQ 'typical quartz' 1 ppm/degC                                   0.333     1.67     8.33     16.7     83.3      417
+AT-cut XO at -40 degC, Garner/McCall cubic 1.35 ppm/degC               0.45     2.25     11.2     22.5      112      562
+
+== 6. Garner (2021) / McCall (2023) cubic f(T) [ppm], slope and drift ==
+slope minimum at T = 27.9 degC: -0.3111 ppm/degC
+   T= -40 degC  slope=  1.3495 ppm/degC   at 25 degC/min:    562.3 ppb/s   at 0.5 degC/min:   11.25 ppb/s
+   T= -20 degC  slope=  0.5155 ppm/degC   at 25 degC/min:    214.8 ppb/s   at 0.5 degC/min:    4.30 ppb/s
+   T=   0 degC  slope= -0.0305 ppm/degC   at 25 degC/min:    -12.7 ppb/s   at 0.5 degC/min:   -0.25 ppb/s
+   T=  10 degC  slope= -0.1955 ppm/degC   at 25 degC/min:    -81.5 ppb/s   at 0.5 degC/min:   -1.63 ppb/s
+   T=  25 degC  slope= -0.3080 ppm/degC   at 25 degC/min:   -128.3 ppb/s   at 0.5 degC/min:   -2.57 ppb/s
+   T=  40 degC  slope= -0.2585 ppm/degC   at 25 degC/min:   -107.7 ppb/s   at 0.5 degC/min:   -2.15 ppb/s
+   T=  55 degC  slope= -0.0470 ppm/degC   at 25 degC/min:    -19.6 ppb/s   at 0.5 degC/min:   -0.39 ppb/s
+   T=  70 degC  slope=  0.3265 ppm/degC   at 25 degC/min:    136.0 ppb/s   at 0.5 degC/min:    2.72 ppb/s
+   T=  85 degC  slope=  0.8620 ppm/degC   at 25 degC/min:    359.2 ppb/s   at 0.5 degC/min:    7.18 ppb/s
+check Garner 2021: 0.56 ppm/s / 0.41666667 degC/s = 1.344 ppm/degC (cubic at -40: 1.350)
+McCall quarter-sinusoid max dT/dt = 1.571 degC/s; x slope(-40) = 2.12 ppm/s (slides: 2.12)
+Woods quadratic TC=0.05 ppm/degC^2: slope at -40 degC = 6.50 ppm/degC; x 0.4167 degC/s = 2.71 ppm/s (Garner Dec 2020: ~2.7)
+
+== 7. Bounds on a SUSTAINED linear drift implied by phase masks [derived] ==
+Assumption: output phase error x(t) = 0.5*D*t^2 (pure linear frequency drift D, no other noise);
+MTIE(tau) >= 0.5*D*tau^2  =>  D <= 2*MTIE/tau^2.   TDEV of linear drift = D*tau^2/sqrt(6).
+G.8272 PRTC-A (locked GNSS clock) tau=10 s, MTIE=27.8 ns                          0.555 ppb/s    
+G.8272 PRTC-A (locked GNSS clock) tau=100 s, MTIE=52.5 ns                        0.0105 ppb/s    
+G.8272 PRTC-A (locked GNSS clock) tau=273 s, MTIE=100.1 ns                     0.002686 ppb/s    
+G.8272 PRTC-A (locked GNSS clock) tau=1000 s, MTIE=100.0 ns                      0.0002 ppb/s    
+G.8272 PRTC-A (locked GNSS clock) tau=10000 s, MTIE=100.0 ns                      2e-06 ppb/s    
+G.8272 PRTC-B (locked GNSS clock) tau=10 s, MTIE=27.8 ns                          0.555 ppb/s    
+G.8272 PRTC-B (locked GNSS clock) tau=54.5 s, MTIE=40.0 ns                      0.02693 ppb/s    
+G.8272 PRTC-B (locked GNSS clock) tau=100 s, MTIE=40.0 ns                         0.008 ppb/s    
+G.8272 PRTC-B (locked GNSS clock) tau=1000 s, MTIE=40.0 ns                        8e-05 ppb/s    
+G.8272 PRTC-B (locked GNSS clock) tau=10000 s, MTIE=40.0 ns                       8e-07 ppb/s    
+G.813/G.8262 Opt1 temperature allowance 0.5*tau ns, tau=1 s (locked SEC)              1 ppb/s    
+G.813/G.8262 Opt1 temperature allowance 0.5*tau ns, tau=10 s (locked SEC)           0.1 ppb/s    
+G.813/G.8262 Opt1 temperature allowance 0.5*tau ns, tau=100 s (locked SEC)         0.01 ppb/s    
+802.1AS Annex B TDEV mask 5*tau ns at tau=0.05 s                                  244.9 ppb/s    
+802.1AS Annex B TDEV mask 5*tau ns at tau=1 s                                     12.25 ppb/s    
+802.1AS Annex B TDEV mask 5*tau ns at tau=10 s                                    1.225 ppb/s    
+  ratio 60802 3 ppm/s to mask-equivalent at 10 s                                   2449 x        (Garner: 'more than a factor of 1000')
+  ratio at 0.05 s                                                                 12.25 x        (Garner: 'approximately a factor of 10')
+
+== 8. Amateur weak-signal de facto tolerances ==
+WSPR: 162 symbols x 256/375 s = 110.59 s; wsprd searches total linear drift -4..+4 Hz over that span
+  wsprd max |drift| 4 Hz/110.6 s at 475 kHz                                       76.27 ppb/s    
+  wsprd max |drift| 4 Hz/110.6 s at 1.8366 MHz                                    19.69 ppb/s    
+  wsprd max |drift| 4 Hz/110.6 s at 7.0386 MHz                                    5.139 ppb/s    
+  wsprd max |drift| 4 Hz/110.6 s at 14.0956 MHz                                   2.566 ppb/s    
+  wsprd max |drift| 4 Hz/110.6 s at 28.1246 MHz                                   1.286 ppb/s    
+  wsprd max |drift| 4 Hz/110.6 s at 50.293 MHz                                   0.7192 ppb/s    
+FST4/FST4W: 'frequency stability better than [tone spacing] over the duration' (mean-rate equivalent):
+  FST4W-120: 1.46 Hz over 120 s at 137 kHz                                        88.81 ppb/s    
+  FST4W-120: 1.46 Hz over 120 s at 475 kHz                                        25.61 ppb/s    
+  FST4W-120: 1.46 Hz over 120 s at 14.0956 MHz                                   0.8632 ppb/s    
+  FST4W-300: 0.56 Hz over 300 s at 137 kHz                                        13.63 ppb/s    
+  FST4W-300: 0.56 Hz over 300 s at 475 kHz                                         3.93 ppb/s    
+  FST4W-300: 0.56 Hz over 300 s at 14.0956 MHz                                   0.1324 ppb/s    
+  FST4W-900: 0.18 Hz over 900 s at 137 kHz                                         1.46 ppb/s    
+  FST4W-900: 0.18 Hz over 900 s at 475 kHz                                       0.4211 ppb/s    
+  FST4W-900: 0.18 Hz over 900 s at 14.0956 MHz                                  0.01419 ppb/s    
+  FST4W-1800: 0.089 Hz over 1800 s at 137 kHz                                    0.3609 ppb/s    
+  FST4W-1800: 0.089 Hz over 1800 s at 475 kHz                                    0.1041 ppb/s    
+  FST4W-1800: 0.089 Hz over 1800 s at 14.0956 MHz                              0.003508 ppb/s    
+TAPR 2022 (Griffiths et al.) QDX TCXO transceiver after transmit: 0.75 Hz -> 0.2 Hz, time constant ~230 s:
+  initial recovery slope (0.75-0.2)/230 Hz/s at 10 MHz (carrier not stated)       0.2391 ppb/s    
+  total excursion 0.75 Hz at 10 MHz                                                  75 ppb      
+  initial recovery slope (0.75-0.2)/230 Hz/s at 14.0956 MHz (carrier not stated)       0.1696 ppb/s    
+  total excursion 0.75 Hz at 14.0956 MHz                                          53.21 ppb      
+
+== 9. Project allowances for comparison (pairwise fractional, from the task brief) ==
+  free-running crystal +-200 ppm     steady/HVAC/rapid = (3.3, 13, 67) ppb/s
+  cheap SSB crystals +-20 ppm        steady/HVAC/rapid = (2.7, 13, 27) ppb/s
+  +-0.5 ppm TCXO radios              steady/HVAC/rapid = (0.33, 1.0, 8.3) ppb/s
+  locked GPSDO XO 0.0067-0.4, TCXO 0.0033-0.2, OCXO 0.0017-0.05 ppb/s
+Equivalent single-oscillator temperature ramps (pair = 2 oscillators drifting oppositely, worst case):
+  AT-cut XO near room temp, 311 ppb/degC      3.3 ppb/s <-> 0.318 degC/min each  13 ppb/s <-> 1.25 degC/min each  67 ppb/s <-> 6.46 degC/min each
+  PC clock, 1 ppm/degC (NTP FAQ)              3.3 ppb/s <-> 0.099 degC/min each  13 ppb/s <-> 0.39 degC/min each  67 ppb/s <-> 2.01 degC/min each
+  quartz TCXO, 100 ppb/degC (TXC)             0.33 ppb/s <-> 0.099 degC/min each  1 ppb/s <-> 0.3 degC/min each  8.3 ppb/s <-> 2.49 degC/min each
+  MEMS TCXO, 15 ppb/degC (SiT5155)            0.33 ppb/s <-> 0.66 degC/min each  1 ppb/s <-> 2 degC/min each  8.3 ppb/s <-> 16.6 degC/min each
+
+== 10. How long can an allowance rate persist before the static band is used up? [derived] ==
+Pure arithmetic: duration = (full static span of ONE oscillator, 2 x tolerance) / (pairwise rate / 2),
+i.e. both oscillators slewing in opposite directions across their whole band.  A rate sustained for
+longer than this is impossible without a reversal; it says nothing about how long real drifts last.
+  free-running XO, thermal span taken as +-50 ppm (60802 offset range)
+     pairwise   3.3 ppb/s -> at most      60606 s (1010.1 min)
+     pairwise    13 ppb/s -> at most      15385 s (256.4 min)
+     pairwise    67 ppb/s -> at most       2985 s (49.8 min)
+  cheap SSB crystal +-20 ppm
+     pairwise   2.7 ppb/s -> at most      29630 s (493.8 min)
+     pairwise    13 ppb/s -> at most       6154 s (102.6 min)
+     pairwise    27 ppb/s -> at most       2963 s (49.4 min)
+  TCXO +-0.5 ppm
+     pairwise  0.33 ppb/s -> at most       6061 s (101.0 min)
+     pairwise     1 ppb/s -> at most       2000 s (33.3 min)
+     pairwise   8.3 ppb/s -> at most        241 s (4.0 min)
+
+== 11. Extra slope x ramp rows used in the review table [derived] ==
+McCormick 2021: 1.5 ppm/degC at -40 degC x 5 degC/min test ramp                     125 ppb/s    
+SiTime AN10063: quartz OCXO 3 ppb/degC x 0.5 degC/min                             0.025 ppb/s    
+SiTime AN10063: quartz OCXO 30 ppb/degC (past rated range) x 0.5 degC/min          0.25 ppb/s    
+SiTime AN10063: quartz TCXO 3000 ppb/degC at 125 degC x 0.5 degC/min                 25 ppb/s    
+QDX: mean heating slope 0.75 Hz / 600 s at 10 MHz (if accumulated over both cycles)        0.125 ppb/s    

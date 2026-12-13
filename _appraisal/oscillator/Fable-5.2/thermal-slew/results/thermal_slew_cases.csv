@@ -1,0 +1,739 @@
+group,id,reference,scenario,tier,loop_time_s,excursion_1s_ppb,excursion_10s_ppb,excursion_30s_ppb,excursion_100s_ppb,excursion_300s_ppb,excursion_1000s_ppb,peak_departure_ppb
+free-running,F1,"AT-cut crystal, favourable cut (a1 −0.1 ppm/K)",room-hvac,moderate,,0.0690432,0.690164,2.06402,6.66455,17.0162,12.4918,11.7712
+free-running,F1,"AT-cut crystal, favourable cut (a1 −0.1 ppm/K)",setback,moderate,,0.0390704,0.390704,1.17211,3.90691,11.7175,38.939,256.851
+free-running,F1,"AT-cut crystal, favourable cut (a1 −0.1 ppm/K)",outdoor-shade,moderate,,0.0566202,0.566201,1.6986,5.6617,16.9775,56.3095,401.452
+free-running,F1,"AT-cut crystal, favourable cut (a1 −0.1 ppm/K)",pc-load-mild,moderate,,0.0889459,0.889413,2.66712,8.84916,25.648,70.3836,142.016
+free-running,F1,"AT-cut crystal, favourable cut (a1 −0.1 ppm/K)",room-hvac-bare,severe,,0.502564,5.02143,14.9659,47.7183,115.583,47.7183,81.0325
+free-running,F1,"AT-cut crystal, favourable cut (a1 −0.1 ppm/K)",local-step,severe,,0.902159,9.01963,27.0116,88.311,230.348,391.422,402.311
+free-running,F1,"AT-cut crystal, favourable cut (a1 −0.1 ppm/K)",pc-load,severe,,0.803986,8.03731,24.0503,77.9442,192.656,296.463,304.343
+free-running,F1,"AT-cut crystal, favourable cut (a1 −0.1 ppm/K)",tx-sustained,severe,,1.46796,14.6752,43.9195,142.498,345.846,866.898,1337.63
+free-running,F1,"AT-cut crystal, favourable cut (a1 −0.1 ppm/K)",tx-duty,severe,,1.46665,14.6621,43.7307,130.74,184.004,242.821,335.652
+free-running,F1,"AT-cut crystal, favourable cut (a1 −0.1 ppm/K)",vehicle-sun,severe,,1.2369,12.367,37.0534,121.935,345.077,890.311,802.012
+free-running,F1,"AT-cut crystal, favourable cut (a1 −0.1 ppm/K)",sun-cloud,severe,,1.87602,18.7573,56.2018,184.758,499.78,512.265,895.054
+free-running,F1,"AT-cut crystal, favourable cut (a1 −0.1 ppm/K)",vehicle-ac,severe,,3.73413,37.3301,111.722,365.516,992.176,1864.36,1937.49
+free-running,F1,"AT-cut crystal, favourable cut (a1 −0.1 ppm/K)",local-step-worst,worst,,3.72189,37.1614,110.101,318.288,507.385,761.774,402.311
+free-running,F1,"AT-cut crystal, favourable cut (a1 −0.1 ppm/K)",power-up,worst,,2.45127,24.5068,73.3777,239.372,613.26,995.5,1026.7
+free-running,F1,"AT-cut crystal, favourable cut (a1 −0.1 ppm/K)",vehicle-dash,worst,,4.24596,42.4514,127.155,416.455,1088.32,1760.27,1379.54
+free-running,F1,"AT-cut crystal, favourable cut (a1 −0.1 ppm/K)",vehicle-vent,worst,,6.80778,68.0453,203.49,656.98,1571.84,1963.08,1963.83
+free-running,F1,"AT-cut crystal, favourable cut (a1 −0.1 ppm/K)",carried,worst,,9.57613,95.7064,285.795,904.949,1869.13,1899.71,1973.34
+free-running,F1,"AT-cut crystal, favourable cut (a1 −0.1 ppm/K)",beside-pa,worst,,5.35028,53.3618,153.578,352.632,401.322,,401.748
+free-running,F2,"AT-cut crystal, a1 −0.3 ppm/K",room-hvac,moderate,,0.247749,2.47652,7.40598,23.9131,61.0889,44.8107,42.0945
+free-running,F2,"AT-cut crystal, a1 −0.3 ppm/K",setback,moderate,,0.148729,1.48729,4.46187,14.8728,44.6151,148.594,1046.83
+free-running,F2,"AT-cut crystal, a1 −0.3 ppm/K",outdoor-shade,moderate,,0.219911,2.19911,6.59733,21.9908,65.9645,219.588,2186.42
+free-running,F2,"AT-cut crystal, a1 −0.3 ppm/K",pc-load-mild,moderate,,0.322123,3.22107,9.65952,32.0617,93.19,259.256,539.208
+free-running,F2,"AT-cut crystal, a1 −0.3 ppm/K",room-hvac-bare,severe,,1.78061,17.7907,53.028,169.638,414.549,169.638,295.822
+free-running,F2,"AT-cut crystal, a1 −0.3 ppm/K",local-step,severe,,3.47147,34.7098,104.012,342.407,938.065,1975.48,2394.37
+free-running,F2,"AT-cut crystal, a1 −0.3 ppm/K",pc-load,severe,,3.02925,30.2849,90.671,295.558,756.832,1252.06,1295.92
+free-running,F2,"AT-cut crystal, a1 −0.3 ppm/K",tx-sustained,severe,,5.96227,59.6149,178.658,588.645,1619.87,3344.81,3686.62
+free-running,F2,"AT-cut crystal, a1 −0.3 ppm/K",tx-duty,severe,,5.86291,58.2771,171.701,504.08,714.615,979.694,1487.25
+free-running,F2,"AT-cut crystal, a1 −0.3 ppm/K",vehicle-sun,severe,,1.91995,19.1994,57.5961,191.9,573.431,1828.98,3686.62
+free-running,F2,"AT-cut crystal, a1 −0.3 ppm/K",sun-cloud,severe,,5.74269,57.4195,172.081,567.077,1563.43,1591.72,3011.95
+free-running,F2,"AT-cut crystal, a1 −0.3 ppm/K",vehicle-ac,severe,,11.2746,112.717,337.461,1105.14,3040.53,6225.92,6682.71
+free-running,F2,"AT-cut crystal, a1 −0.3 ppm/K",local-step-worst,worst,,16.0779,160.676,479.554,1510.85,3139.88,3628.59,3633.76
+free-running,F2,"AT-cut crystal, a1 −0.3 ppm/K",power-up,worst,,7.35532,73.5361,220.194,718.864,1855.34,3097.83,3208.18
+free-running,F2,"AT-cut crystal, a1 −0.3 ppm/K",vehicle-dash,worst,,7.61459,76.1408,228.299,756.34,2147.07,3665.37,3686.62
+free-running,F2,"AT-cut crystal, a1 −0.3 ppm/K",vehicle-vent,worst,,20.9114,208.974,623.98,2014.58,5036.1,6952.8,6963.67
+free-running,F2,"AT-cut crystal, a1 −0.3 ppm/K",carried,worst,,28.804,287.914,860.691,2758.54,6261.92,7864.94,7891.67
+free-running,F2,"AT-cut crystal, a1 −0.3 ppm/K",beside-pa,worst,,24.2177,236.211,663.792,1640.01,2180.57,,2201.7
+free-running,F3,"AT-cut crystal, commodity lot value (a1 −0.7 ppm/K)",room-hvac,moderate,,0.6053,6.05062,18.0944,58.425,149.235,109.449,102.741
+free-running,F3,"AT-cut crystal, commodity lot value (a1 −0.7 ppm/K)",setback,moderate,,0.369905,3.69905,11.0971,36.9904,110.968,369.767,2626.79
+free-running,F3,"AT-cut crystal, commodity lot value (a1 −0.7 ppm/K)",outdoor-shade,moderate,,0.550768,5.50768,16.523,55.0765,165.221,550.434,5756.36
+free-running,F3,"AT-cut crystal, commodity lot value (a1 −0.7 ppm/K)",pc-load-mild,moderate,,0.78851,7.88474,23.6453,78.49,228.282,637.011,1333.59
+free-running,F3,"AT-cut crystal, commodity lot value (a1 −0.7 ppm/K)",room-hvac-bare,severe,,4.33697,43.332,129.163,413.531,1012.54,413.531,725.401
+free-running,F3,"AT-cut crystal, commodity lot value (a1 −0.7 ppm/K)",local-step,severe,,8.63017,86.2909,258.613,852.501,2357.47,5145.17,6383.35
+free-running,F3,"AT-cut crystal, commodity lot value (a1 −0.7 ppm/K)",pc-load,severe,,7.48658,74.848,224.114,731.379,1885.92,3163.28,3279.09
+free-running,F3,"AT-cut crystal, commodity lot value (a1 −0.7 ppm/K)",tx-sustained,severe,,15.0905,150.891,452.318,1494.66,4204.46,9855.97,13554.1
+free-running,F3,"AT-cut crystal, commodity lot value (a1 −0.7 ppm/K)",tx-duty,severe,,14.6584,145.528,427.782,1251.23,1775.84,2453.44,3790.45
+free-running,F3,"AT-cut crystal, commodity lot value (a1 −0.7 ppm/K)",vehicle-sun,severe,,5.09475,50.9474,152.84,509.37,1525.6,4994.26,12663.7
+free-running,F3,"AT-cut crystal, commodity lot value (a1 −0.7 ppm/K)",sun-cloud,severe,,13.4811,134.795,403.993,1332.23,3692.26,3750.64,7245.75
+free-running,F3,"AT-cut crystal, commodity lot value (a1 −0.7 ppm/K)",vehicle-ac,severe,,26.3616,263.553,789.133,2585.31,7138.92,14952.7,16173.2
+free-running,F3,"AT-cut crystal, commodity lot value (a1 −0.7 ppm/K)",local-step-worst,worst,,41.5702,415.503,1241.73,3968.3,8991.33,11582.2,11633.2
+free-running,F3,"AT-cut crystal, commodity lot value (a1 −0.7 ppm/K)",power-up,worst,,17.1635,171.595,513.829,1677.85,4339.53,7302.51,7571.14
+free-running,F3,"AT-cut crystal, commodity lot value (a1 −0.7 ppm/K)",vehicle-dash,worst,,21.7894,217.888,653.511,2172.57,6363.34,13260.1,13612.2
+free-running,F3,"AT-cut crystal, commodity lot value (a1 −0.7 ppm/K)",vehicle-vent,worst,,49.1754,491.451,1467.49,4737.26,11976,16932.3,16963.3
+free-running,F3,"AT-cut crystal, commodity lot value (a1 −0.7 ppm/K)",carried,worst,,67.2867,672.595,2011.21,6466.31,15056.5,19795.4,19890.9
+free-running,F3,"AT-cut crystal, commodity lot value (a1 −0.7 ppm/K)",beside-pa,worst,,62.0363,603.526,1692.37,4226.73,5739.14,,5801.59
+free-running,F4,AT-cut crystal near what a ±50 ppm tolerance permits (a1 −1.5 ppm/K),room-hvac,moderate,,1.3204,13.1988,39.4713,127.449,325.527,238.726,224.034
+free-running,F4,AT-cut crystal near what a ±50 ppm tolerance permits (a1 −1.5 ppm/K),setback,moderate,,0.813414,8.13414,24.4024,81.3413,244.02,813.273,5786.71
+free-running,F4,AT-cut crystal near what a ±50 ppm tolerance permits (a1 −1.5 ppm/K),outdoor-shade,moderate,,1.2152,12.152,36.4559,121.52,364.55,1214.85,12896.2
+free-running,F4,AT-cut crystal near what a ±50 ppm tolerance permits (a1 −1.5 ppm/K),pc-load-mild,moderate,,1.72129,17.2121,51.6172,171.347,498.468,1392.52,2922.36
+free-running,F4,AT-cut crystal near what a ±50 ppm tolerance permits (a1 −1.5 ppm/K),room-hvac-bare,severe,,9.44975,94.4153,281.435,901.329,2208.53,901.329,1584.56
+free-running,F4,AT-cut crystal near what a ±50 ppm tolerance permits (a1 −1.5 ppm/K),local-step,severe,,18.9525,189.502,567.961,1873.15,5197.24,11484.9,14361.3
+free-running,F4,AT-cut crystal near what a ±50 ppm tolerance permits (a1 −1.5 ppm/K),pc-load,severe,,16.4027,163.989,491.044,1603.15,4144.24,6985.71,7245.41
+free-running,F4,AT-cut crystal near what a ±50 ppm tolerance permits (a1 −1.5 ppm/K),tx-sustained,severe,,33.3922,333.893,1000.99,3311.11,9385.07,22891.5,33409.7
+free-running,F4,AT-cut crystal near what a ±50 ppm tolerance permits (a1 −1.5 ppm/K),tx-duty,severe,,32.2494,320.032,939.975,2745.62,3898.28,5400.93,8396.85
+free-running,F4,AT-cut crystal near what a ±50 ppm tolerance permits (a1 −1.5 ppm/K),vehicle-sun,severe,,11.6031,116.031,348.09,1160.2,3477.85,11493.8,30617.9
+free-running,F4,AT-cut crystal near what a ±50 ppm tolerance permits (a1 −1.5 ppm/K),sun-cloud,severe,,28.9595,289.561,867.864,2862.7,7950.35,8068.47,15713.3
+free-running,F4,AT-cut crystal near what a ±50 ppm tolerance permits (a1 −1.5 ppm/K),vehicle-ac,severe,,56.5377,565.244,1692.54,5545.97,15336.3,32407.1,35154.1
+free-running,F4,AT-cut crystal near what a ±50 ppm tolerance permits (a1 −1.5 ppm/K),local-step-worst,worst,,92.8189,927.795,2773.9,8906.14,20714.3,27489.5,27632.1
+free-running,F4,AT-cut crystal near what a ±50 ppm tolerance permits (a1 −1.5 ppm/K),power-up,worst,,36.7798,367.714,1101.1,3595.82,9307.93,15711.9,16297
+free-running,F4,AT-cut crystal near what a ±50 ppm tolerance permits (a1 −1.5 ppm/K),vehicle-dash,worst,,52.217,522.163,1566.31,5214.02,15229.2,32499,33601.2
+free-running,F4,AT-cut crystal near what a ±50 ppm tolerance permits (a1 −1.5 ppm/K),vehicle-vent,worst,,105.722,1056.6,3155.25,10185.3,25859.1,36891.4,36962.7
+free-running,F4,AT-cut crystal near what a ±50 ppm tolerance permits (a1 −1.5 ppm/K),carried,worst,,144.263,1442.07,4312.54,13882.1,32647.8,43656.4,43889.2
+free-running,F4,AT-cut crystal near what a ±50 ppm tolerance permits (a1 −1.5 ppm/K),beside-pa,worst,,137.673,1338.45,3751.07,9402.55,12856.3,,13001.4
+free-running,F5,F3 in a fast package (resonator lag 15 s),room-hvac,moderate,,0.661344,6.60371,19.6305,62.4332,156.677,115.638,130.091
+free-running,F5,F3 in a fast package (resonator lag 15 s),setback,moderate,,0.369911,3.69911,11.0973,36.9909,110.969,369.773,2629.3
+free-running,F5,F3 in a fast package (resonator lag 15 s),outdoor-shade,moderate,,0.550782,5.50782,16.5235,55.0779,165.225,550.448,5759.85
+free-running,F5,F3 in a fast package (resonator lag 15 s),pc-load-mild,moderate,,0.861454,8.61295,25.8014,84.9034,240.948,651.673,1333.88
+free-running,F5,F3 in a fast package (resonator lag 15 s),room-hvac-bare,severe,,4.66779,46.5651,138.5,443.74,1098.22,443.74,965.848
+free-running,F5,F3 in a fast package (resonator lag 15 s),local-step,severe,,10.2124,102.073,305.039,982.688,2554.26,5234.14,6384.61
+free-running,F5,F3 in a fast package (resonator lag 15 s),pc-load,severe,,9.60059,95.915,285.621,892.275,2060.4,3185.46,3283.36
+free-running,F5,F3 in a fast package (resonator lag 15 s),tx-sustained,severe,,17.365,173.585,519.235,1686.43,4523.35,10048.9,13557.3
+free-running,F5,F3 in a fast package (resonator lag 15 s),tx-duty,severe,,17.3591,173.526,519.059,1674.35,1734.33,2339.67,4034.99
+free-running,F5,F3 in a fast package (resonator lag 15 s),vehicle-sun,severe,,5.09879,50.9878,152.961,509.774,1526.82,4998.57,12667.3
+free-running,F5,F3 in a fast package (resonator lag 15 s),sun-cloud,severe,,15.8849,158.774,474.573,1531.16,3997.93,3466.05,7434.43
+free-running,F5,F3 in a fast package (resonator lag 15 s),vehicle-ac,severe,,27.4868,274.614,820.096,2673.27,7323.08,15074.2,16200.3
+free-running,F5,F3 in a fast package (resonator lag 15 s),local-step-worst,worst,,58.6041,584.964,1729.91,5096.14,9672.81,11596.3,11633.4
+free-running,F5,F3 in a fast package (resonator lag 15 s),power-up,worst,,21.9042,218.844,651.898,2041.59,4741.11,7353.95,7581.04
+free-running,F5,F3 in a fast package (resonator lag 15 s),vehicle-dash,worst,,22.0028,220.022,659.913,2193.95,6430.55,13335.9,13613.5
+free-running,F5,F3 in a fast package (resonator lag 15 s),vehicle-vent,worst,,51.9571,518.929,1550.09,5032.77,12683.3,16945.3,16963.6
+free-running,F5,F3 in a fast package (resonator lag 15 s),carried,worst,,92.2891,921.563,2733.61,8229.22,16263.6,19821.8,19891.2
+free-running,F5,F3 in a fast package (resonator lag 15 s),beside-pa,worst,,92.5984,925.335,2735.13,5711.77,5801.75,,5801.75
+free-running,F6,F3 in a slow package (resonator lag 180 s),room-hvac,moderate,,0.43776,4.37687,13.113,43.0444,113.37,82.5236,112.376
+free-running,F6,F3 in a slow package (resonator lag 180 s),setback,moderate,,0.369845,3.69845,11.0953,36.9843,110.95,369.706,2617.5
+free-running,F6,F3 in a slow package (resonator lag 180 s),outdoor-shade,moderate,,0.550625,5.50625,16.5187,55.0622,165.178,550.29,5743.43
+free-running,F6,F3 in a slow package (resonator lag 180 s),pc-load-mild,moderate,,0.674513,6.74502,20.2325,67.3461,199.595,595.269,1332.74
+free-running,F6,F3 in a slow package (resonator lag 180 s),room-hvac-bare,severe,,2.94577,29.4469,88.0795,283.909,680.695,283.909,484.107
+free-running,F6,F3 in a slow package (resonator lag 180 s),local-step,severe,,6.606,66.0573,198.105,657.835,1910.5,4833.54,6378.69
+free-running,F6,F3 in a slow package (resonator lag 180 s),pc-load,severe,,5.1894,51.8899,155.57,514.823,1453.33,3043.33,3253.17
+free-running,F6,F3 in a slow package (resonator lag 180 s),tx-sustained,severe,,11.9972,119.968,359.805,1195.64,3493.31,9243.67,13543.6
+free-running,F6,F3 in a slow package (resonator lag 180 s),tx-duty,severe,,8.4206,83.0581,241.456,712.533,1402.25,2432.97,3488.64
+free-running,F6,F3 in a slow package (resonator lag 180 s),vehicle-sun,severe,,5.04636,50.4635,151.388,504.531,1511.1,4946.55,12642
+free-running,F6,F3 in a slow package (resonator lag 180 s),sun-cloud,severe,,10.3539,103.535,310.503,1031.15,2996.59,4351.04,6679.17
+free-running,F6,F3 in a slow package (resonator lag 180 s),vehicle-ac,severe,,22.1878,221.86,665.149,2200.92,6226.78,14248.4,16011.2
+free-running,F6,F3 in a slow package (resonator lag 180 s),local-step-worst,worst,,26.282,262.777,787.306,2586.12,6890.41,11407.8,11629.4
+free-running,F6,F3 in a slow package (resonator lag 180 s),power-up,worst,,11.9282,119.273,357.595,1183.55,3344.69,7024.38,7511.04
+free-running,F6,F3 in a slow package (resonator lag 180 s),vehicle-dash,worst,,20.2518,202.503,607.212,2013.73,5783.57,12737.8,13589.7
+free-running,F6,F3 in a slow package (resonator lag 180 s),vehicle-vent,worst,,36.9395,369.32,1106.15,3619.83,9574.82,16594.2,16935.9
+free-running,F6,F3 in a slow package (resonator lag 180 s),carried,worst,,42.9135,429.075,1285.77,4231.53,11425.5,19469.9,19883.7
+free-running,F6,F3 in a slow package (resonator lag 180 s),beside-pa,worst,,28.4096,278.806,802.146,2306.15,4604,,5636.67
+free-running,F7,F3 with a thermal-transient term of −1e-6 s/K (assumed),room-hvac,moderate,,0.605381,6.05143,18.0968,58.4299,149.241,109.453,101.875
+free-running,F7,F3 with a thermal-transient term of −1e-6 s/K (assumed),setback,moderate,,0.369908,3.69908,11.0972,36.9906,110.969,369.77,2626.87
+free-running,F7,F3 with a thermal-transient term of −1e-6 s/K (assumed),outdoor-shade,moderate,,0.550775,5.50775,16.5232,55.0772,165.223,550.441,5756.48
+free-running,F7,F3 with a thermal-transient term of −1e-6 s/K (assumed),pc-load-mild,moderate,,0.788533,7.88496,23.646,78.4922,228.288,637.026,1333.6
+free-running,F7,F3 with a thermal-transient term of −1e-6 s/K (assumed),room-hvac-bare,severe,,4.33785,43.3408,129.177,413.545,1012.57,413.545,731.793
+free-running,F7,F3 with a thermal-transient term of −1e-6 s/K (assumed),local-step,severe,,8.63207,86.3099,258.67,852.685,2357.92,5145.68,6383.4
+free-running,F7,F3 with a thermal-transient term of −1e-6 s/K (assumed),pc-load,severe,,7.48825,74.8647,224.164,731.536,1886.24,3163.55,3279.23
+free-running,F7,F3 with a thermal-transient term of −1e-6 s/K (assumed),tx-sustained,severe,,15.0966,150.952,452.5,1495.26,4206.08,9858.71,13554.3
+free-running,F7,F3 with a thermal-transient term of −1e-6 s/K (assumed),tx-duty,severe,,14.6974,145.89,428.332,1251.91,1774.07,2449.56,3790.55
+free-running,F7,F3 with a thermal-transient term of −1e-6 s/K (assumed),vehicle-sun,severe,,5.0957,50.9568,152.868,509.464,1525.88,4995.26,12663.9
+free-running,F7,F3 with a thermal-transient term of −1e-6 s/K (assumed),sun-cloud,severe,,13.4827,134.811,404.04,1332.39,3692.69,3741.66,7246.02
+free-running,F7,F3 with a thermal-transient term of −1e-6 s/K (assumed),vehicle-ac,severe,,26.3658,263.595,789.26,2585.62,7139.4,14953.2,16174.1
+free-running,F7,F3 with a thermal-transient term of −1e-6 s/K (assumed),local-step-worst,worst,,41.6264,416.064,1243.4,3973.41,8998.82,11582.9,11633.2
+free-running,F7,F3 with a thermal-transient term of −1e-6 s/K (assumed),power-up,worst,,17.1645,171.605,513.859,1677.96,4339.9,7303.05,7571.44
+free-running,F7,F3 with a thermal-transient term of −1e-6 s/K (assumed),vehicle-dash,worst,,21.8163,218.157,654.317,2175.27,6371.47,13262.5,13612.3
+free-running,F7,F3 with a thermal-transient term of −1e-6 s/K (assumed),vehicle-vent,worst,,49.2005,491.703,1468.15,4738.81,11978.1,16932.4,16963.3
+free-running,F7,F3 with a thermal-transient term of −1e-6 s/K (assumed),carried,worst,,67.2814,672.542,2011.07,6466.48,15060.7,19796.4,19890.9
+free-running,F7,F3 with a thermal-transient term of −1e-6 s/K (assumed),beside-pa,worst,,62.931,606.706,1696.82,4231.71,5740.67,,5801.6
+free-running,F8,F3 with a thermal-transient term of −1e-5 s/K (large overtone resonators),room-hvac,moderate,,0.613205,6.12925,18.2925,58.7866,149.745,109.894,109.284
+free-running,F8,F3 with a thermal-transient term of −1e-5 s/K (large overtone resonators),setback,moderate,,0.369934,3.69934,11.098,36.9933,110.977,369.796,2627.62
+free-running,F8,F3 with a thermal-transient term of −1e-5 s/K (large overtone resonators),outdoor-shade,moderate,,0.550838,5.50838,16.5251,55.0835,165.242,550.505,5757.61
+free-running,F8,F3 with a thermal-transient term of −1e-5 s/K (large overtone resonators),pc-load-mild,moderate,,0.789819,7.89782,23.6846,78.6201,228.658,638.03,1333.69
+free-running,F8,F3 with a thermal-transient term of −1e-5 s/K (large overtone resonators),room-hvac-bare,severe,,4.41374,43.9573,130.549,416.461,1018.33,416.461,792.149
+free-running,F8,F3 with a thermal-transient term of −1e-5 s/K (large overtone resonators),local-step,severe,,8.68149,86.804,260.15,857.532,2370.75,5167.43,6383.81
+free-running,F8,F3 with a thermal-transient term of −1e-5 s/K (large overtone resonators),pc-load,severe,,7.55804,75.5624,226.251,738.293,1902.81,3170.15,3280.49
+free-running,F8,F3 with a thermal-transient term of −1e-5 s/K (large overtone resonators),tx-sustained,severe,,15.1941,151.926,455.421,1504.89,4232.67,9911.92,13556.1
+free-running,F8,F3 with a thermal-transient term of −1e-5 s/K (large overtone resonators),tx-duty,severe,,15.0484,149.87,443.563,1300.07,1758.18,2414.67,3801
+free-running,F8,F3 with a thermal-transient term of −1e-5 s/K (large overtone resonators),vehicle-sun,severe,,5.10438,51.0437,153.129,510.333,1528.5,5004.44,12665.6
+free-running,F8,F3 with a thermal-transient term of −1e-5 s/K (large overtone resonators),sun-cloud,severe,,13.5408,135.392,405.782,1338.15,3708.83,3660.88,7273.83
+free-running,F8,F3 with a thermal-transient term of −1e-5 s/K (large overtone resonators),vehicle-ac,severe,,26.5733,265.524,793.789,2594.77,7153.31,14965.7,16182.3
+free-running,F8,F3 with a thermal-transient term of −1e-5 s/K (large overtone resonators),local-step-worst,worst,,42.7275,427.07,1276.25,4076.87,9189.72,11588.7,11633.3
+free-running,F8,F3 with a thermal-transient term of −1e-5 s/K (large overtone resonators),power-up,worst,,17.283,172.791,517.413,1689.69,4371.51,7317.54,7574.22
+free-running,F8,F3 with a thermal-transient term of −1e-5 s/K (large overtone resonators),vehicle-dash,worst,,22.0648,220.642,661.774,2200.22,6449.31,13293.5,13613
+free-running,F8,F3 with a thermal-transient term of −1e-5 s/K (large overtone resonators),vehicle-vent,worst,,49.9763,498.341,1484.02,4775.03,12034.4,16935.6,16963.4
+free-running,F8,F3 with a thermal-transient term of −1e-5 s/K (large overtone resonators),carried,worst,,67.894,678.678,2029.69,6534.91,15279.6,19805.1,19891
+free-running,F8,F3 with a thermal-transient term of −1e-5 s/K (large overtone resonators),beside-pa,worst,,71.2777,693.909,1923.15,4485.16,5756.3,,5801.64
+free-running,F9,F1 with a thermal-transient term of −1e-5 s/K,room-hvac,moderate,,0.0889673,0.884463,2.61873,8.30796,20.9064,15.316,22.6249
+free-running,F9,F1 with a thermal-transient term of −1e-5 s/K,setback,moderate,,0.0393395,0.393395,1.18018,3.93382,11.7983,39.2085,257.686
+free-running,F9,F1 with a thermal-transient term of −1e-5 s/K,outdoor-shade,moderate,,0.0572341,0.57234,1.71701,5.72309,17.1617,56.9249,406.657
+free-running,F9,F1 with a thermal-transient term of −1e-5 s/K,pc-load-mild,moderate,,0.221373,2.12294,5.84839,15.525,33.8291,76.5988,142.109
+free-running,F9,F1 with a thermal-transient term of −1e-5 s/K,room-hvac-bare,severe,,0.601233,5.99199,17.8415,58.2164,158.984,58.2164,174.504
+free-running,F9,F1 with a thermal-transient term of −1e-5 s/K,local-step,severe,,2.76578,26.4024,71.9525,182.243,331.33,426.339,426.435
+free-running,F9,F1 with a thermal-transient term of −1e-5 s/K,pc-load,severe,,2.76347,26.181,70.1287,166.977,262.815,303.873,305.747
+free-running,F9,F1 with a thermal-transient term of −1e-5 s/K,tx-sustained,severe,,4.61091,44.1273,120.923,310.702,549.465,951.093,1335.62
+free-running,F9,F1 with a thermal-transient term of −1e-5 s/K,tx-duty,severe,,4.60962,44.1142,120.883,310.562,292.504,308.754,496.512
+free-running,F9,F1 with a thermal-transient term of −1e-5 s/K,vehicle-sun,severe,,1.36452,13.6427,40.8683,134.025,370.364,946.182,800.105
+free-running,F9,F1 with a thermal-transient term of −1e-5 s/K,sun-cloud,severe,,4.15274,40.0382,111.47,302.413,635.229,422.504,965.567
+free-running,F9,F1 with a thermal-transient term of −1e-5 s/K,vehicle-ac,severe,,4.13879,41.3105,123.322,400.962,1074.16,1936.47,1948.77
+free-running,F9,F1 with a thermal-transient term of −1e-5 s/K,local-step-worst,worst,,18.4027,172.581,450.867,933.734,897.118,1337.22,982.458
+free-running,F9,F1 with a thermal-transient term of −1e-5 s/K,power-up,worst,,6.08751,58.2091,159.13,407.274,755.75,1011.72,1029.79
+free-running,F9,F1 with a thermal-transient term of −1e-5 s/K,vehicle-dash,worst,,5.50874,55.074,164.898,537.709,1361.57,2122.83,1378.77
+free-running,F9,F1 with a thermal-transient term of −1e-5 s/K,vehicle-vent,worst,,7.95721,79.562,238.442,782.233,1952.24,1967.53,2160.2
+free-running,F9,F1 with a thermal-transient term of −1e-5 s/K,carried,worst,,27.604,258.949,680.825,1600.67,2315.15,1909.38,2316.85
+free-running,F9,F1 with a thermal-transient term of −1e-5 s/K,beside-pa,worst,,24.9128,239.6,662.237,834.034,763.427,,1171.42
+free-running,F10,F1 in a fast package (15 s) with a thermal-transient term of −1e-5 s/K,room-hvac,moderate,,0.0951041,0.945356,2.79863,8.88701,22.3908,16.4316,27.2477
+free-running,F10,F1 in a fast package (15 s) with a thermal-transient term of −1e-5 s/K,setback,moderate,,0.0393448,0.393448,1.18034,3.93435,11.7998,39.2139,257.819
+free-running,F10,F1 in a fast package (15 s) with a thermal-transient term of −1e-5 s/K,outdoor-shade,moderate,,0.0572461,0.57246,1.71737,5.72429,17.1653,56.937,406.878
+free-running,F10,F1 in a fast package (15 s) with a thermal-transient term of −1e-5 s/K,pc-load-mild,moderate,,0.863802,6.74755,13.1288,21.0669,37.4375,78.7126,142.134
+free-running,F10,F1 in a fast package (15 s) with a thermal-transient term of −1e-5 s/K,room-hvac-bare,severe,,0.623072,6.21173,18.5074,60.1671,169.397,60.1671,217.055
+free-running,F10,F1 in a fast package (15 s) with a thermal-transient term of −1e-5 s/K,local-step,severe,,10.7921,83.8802,160.903,241.55,351.749,425.976,426.435
+free-running,F10,F1 in a fast package (15 s) with a thermal-transient term of −1e-5 s/K,pc-load,severe,,10.783,83.1222,156.037,216.293,273.085,304.26,305.811
+free-running,F10,F1 in a fast package (15 s) with a thermal-transient term of −1e-5 s/K,tx-sustained,severe,,17.9918,140.218,270.698,411.687,570.449,951.095,1338.02
+free-running,F10,F1 in a fast package (15 s) with a thermal-transient term of −1e-5 s/K,tx-duty,severe,,17.9868,140.177,270.605,411.482,371.98,385.966,554.473
+free-running,F10,F1 in a fast package (15 s) with a thermal-transient term of −1e-5 s/K,vehicle-sun,severe,,1.47038,14.6933,43.8331,139.008,375.954,949.884,802.227
+free-running,F10,F1 in a fast package (15 s) with a thermal-transient term of −1e-5 s/K,sun-cloud,severe,,16.2042,127.314,250.937,411.899,691.174,445.494,979.459
+free-running,F10,F1 in a fast package (15 s) with a thermal-transient term of −1e-5 s/K,vehicle-ac,severe,,4.18813,41.8792,125.578,413.392,1113.26,1941.6,1948.77
+free-running,F10,F1 in a fast package (15 s) with a thermal-transient term of −1e-5 s/K,local-step-worst,worst,,71.8062,547.292,990.952,1078.18,993.759,1481.38,1127.56
+free-running,F10,F1 in a fast package (15 s) with a thermal-transient term of −1e-5 s/K,power-up,worst,,23.7536,184.969,356.574,545.173,806.544,1015.3,1030.44
+free-running,F10,F1 in a fast package (15 s) with a thermal-transient term of −1e-5 s/K,vehicle-dash,worst,,6.40248,63.978,190.825,601.672,1398.69,2128.23,1379.93
+free-running,F10,F1 in a fast package (15 s) with a thermal-transient term of −1e-5 s/K,vehicle-vent,worst,,8.07903,80.7808,242.112,798.523,2169.75,1965.96,2227.4
+free-running,F10,F1 in a fast package (15 s) with a thermal-transient term of −1e-5 s/K,carried,worst,,107.709,821.841,1517.41,2098.14,2283.46,1904.67,2332.28
+free-running,F10,F1 in a fast package (15 s) with a thermal-transient term of −1e-5 s/K,beside-pa,worst,,97.2103,761.407,1476.08,1437.58,1439.45,,1841.19
+free-running,F11,F3 resting on the flank of a 1.0 ppm activity dip,room-hvac,moderate,,0.478183,4.77958,14.2845,45.8825,113.739,84.8317,76.1515
+free-running,F11,F3 resting on the flank of a 1.0 ppm activity dip,setback,moderate,,1.02767,10.2766,30.8283,102.7,306.516,965.745,3233.32
+free-running,F11,F3 resting on the flank of a 1.0 ppm activity dip,outdoor-shade,moderate,,1.48948,14.8946,44.6789,148.746,441.469,1315.89,6362.89
+free-running,F11,F3 resting on the flank of a 1.0 ppm activity dip,pc-load-mild,moderate,,1.35574,13.5571,40.6652,135.319,399.981,1150.08,1928.04
+free-running,F11,F3 resting on the flank of a 1.0 ppm activity dip,room-hvac-bare,severe,,5.48522,54.7436,161.622,449.949,296.21,449.949,312.718
+free-running,F11,F3 resting on the flank of a 1.0 ppm activity dip,local-step,severe,,23.7381,236.561,690.474,1802.05,3350.49,5974.36,6989.88
+free-running,F11,F3 resting on the flank of a 1.0 ppm activity dip,pc-load,severe,,21.0043,209.441,614.178,1653.03,2819.99,3908.82,3885.62
+free-running,F11,F3 resting on the flank of a 1.0 ppm activity dip,tx-sustained,severe,,37.0943,367.947,1037.09,2387.01,5192.87,10751.7,14160.6
+free-running,F11,F3 resting on the flank of a 1.0 ppm activity dip,tx-duty,severe,,37.0261,367.279,1035.42,2235.17,2447.37,3081.38,4405.4
+free-running,F11,F3 resting on the flank of a 1.0 ppm activity dip,vehicle-sun,severe,,10.1331,101.27,302.352,956.36,2147.3,5635.86,13270.2
+free-running,F11,F3 resting on the flank of a 1.0 ppm activity dip,sun-cloud,severe,,25.3441,252.474,734.875,1878.46,3692.15,3750.64,7245.75
+free-running,F11,F3 resting on the flank of a 1.0 ppm activity dip,vehicle-ac,severe,,26.3616,263.553,789.133,2585.31,7138.92,14774.3,15566.6
+free-running,F11,F3 resting on the flank of a 1.0 ppm activity dip,local-step-worst,worst,,87.9673,842.111,1963,4812.1,9939.21,12308.5,12239.8
+free-running,F11,F3 resting on the flank of a 1.0 ppm activity dip,power-up,worst,,17.1635,171.595,513.829,1677.85,4339.53,7160.55,7164.97
+free-running,F11,F3 resting on the flank of a 1.0 ppm activity dip,vehicle-dash,worst,,30.6855,305.216,878.227,2211.73,6363.34,14093.1,14218.7
+free-running,F11,F3 resting on the flank of a 1.0 ppm activity dip,vehicle-vent,worst,,49.1754,491.451,1467.49,4737.26,11976,16476.4,16356.8
+free-running,F11,F3 resting on the flank of a 1.0 ppm activity dip,carried,worst,,67.2867,672.595,2011.21,6466.31,14964.6,19335.9,19284.3
+free-running,F11,F3 resting on the flank of a 1.0 ppm activity dip,beside-pa,worst,,114.917,1070.03,2383.7,5206.99,6475.02,,6408.12
+free-running,F12,F3 resting on the flank of a 2.6 ppm activity dip,room-hvac,moderate,,2.21164,22.1067,66.0871,212.756,534.487,395.666,362.379
+free-running,F12,F3 resting on the flank of a 2.6 ppm activity dip,setback,moderate,,2.08592,20.859,62.5729,208.42,621.152,1925.49,4203.77
+free-running,F12,F3 resting on the flank of a 2.6 ppm activity dip,outdoor-shade,moderate,,3.02272,30.2267,90.6675,301.75,892.883,2572.24,7333.34
+free-running,F12,F3 resting on the flank of a 2.6 ppm activity dip,pc-load-mild,moderate,,2.71264,27.1258,81.363,270.669,798.052,2239.73,2879.16
+free-running,F12,F3 resting on the flank of a 2.6 ppm activity dip,room-hvac-bare,severe,,14.8533,148.308,439.499,1273.06,1636.54,1273.06,1202.64
+free-running,F12,F3 resting on the flank of a 2.6 ppm activity dip,local-step,severe,,48.1728,479.604,1389.24,3339.96,4949.98,7555.43,7960.33
+free-running,F12,F3 resting on the flank of a 2.6 ppm activity dip,pc-load,severe,,42.635,424.818,1238.37,3128.74,4413.79,5476.46,4856.07
+free-running,F12,F3 resting on the flank of a 2.6 ppm activity dip,tx-sustained,severe,,75.2069,744.27,2058.76,3981.98,6792.1,12341.1,15131.1
+free-running,F12,F3 resting on the flank of a 2.6 ppm activity dip,tx-duty,severe,,75.0669,742.904,2055.59,3830.82,3996.54,4619.88,5389.33
+free-running,F12,F3 resting on the flank of a 2.6 ppm activity dip,vehicle-sun,severe,,20.5203,205.044,611.323,1902.89,3731.28,7216.78,14240.7
+free-running,F12,F3 resting on the flank of a 2.6 ppm activity dip,sun-cloud,severe,,51.4415,511.905,1477.08,3439.46,4346.05,4288.27,7245.75
+free-running,F12,F3 resting on the flank of a 2.6 ppm activity dip,vehicle-ac,severe,,26.3616,263.553,789.133,2585.31,7138.92,14696.7,14596.2
+free-running,F12,F3 resting on the flank of a 2.6 ppm activity dip,local-step-worst,worst,,178.145,1683.22,3531.79,6401.2,11533.7,13872.6,13210.2
+free-running,F12,F3 resting on the flank of a 2.6 ppm activity dip,power-up,worst,,17.1635,171.595,513.829,1677.85,4339.53,6935.48,7012.65
+free-running,F12,F3 resting on the flank of a 2.6 ppm activity dip,vehicle-dash,worst,,62.0063,615.76,1748.77,3780.96,7684.72,15669.9,15189.2
+free-running,F12,F3 resting on the flank of a 2.6 ppm activity dip,vehicle-vent,worst,,49.1754,491.451,1467.49,4737.26,11976,16326.3,15386.4
+free-running,F12,F3 resting on the flank of a 2.6 ppm activity dip,carried,worst,,67.2867,672.595,2011.21,6466.31,14923.2,19186.5,18313.9
+free-running,F12,F3 resting on the flank of a 2.6 ppm activity dip,beside-pa,worst,,232.446,2115.85,3960.62,6804.52,8040.4,,7378.57
+free-running,F13,32.768 kHz tuning fork at its turnover (25 °C),room-hvac,moderate,,0.0046772,0.0467461,0.139612,0.442082,0.817799,0.745029,0.804244
+free-running,F13,32.768 kHz tuning fork at its turnover (25 °C),setback,moderate,,0.137918,1.3789,4.1329,13.7203,40.6288,128.925,531.166
+free-running,F13,32.768 kHz tuning fork at its turnover (25 °C),outdoor-shade,moderate,,0.480292,4.80206,14.3964,47.8534,142.309,459.181,2710.6
+free-running,F13,32.768 kHz tuning fork at its turnover (25 °C),pc-load-mild,moderate,,0.0453333,0.453332,1.35995,4.53166,13.5548,43.7257,134.136
+free-running,F13,32.768 kHz tuning fork at its turnover (25 °C),room-hvac-bare,severe,,0.242244,2.41897,7.1735,20.9928,26.6762,20.9928,23.3977
+free-running,F13,32.768 kHz tuning fork at its turnover (25 °C),local-step,severe,,2.83333,28.3327,84.9822,282.679,832.72,2319.06,3382.28
+free-running,F13,32.768 kHz tuning fork at its turnover (25 °C),pc-load,severe,,1.41571,14.1558,42.4355,140.253,392.045,789.338,837.326
+free-running,F13,32.768 kHz tuning fork at its turnover (25 °C),tx-sustained,severe,,11.8056,118.054,354.134,1179.34,3509.23,10724.3,20954.8
+free-running,F13,32.768 kHz tuning fork at its turnover (25 °C),tx-duty,severe,,8.07128,79.5182,230.104,635.575,590.265,740.208,1227.03
+free-running,F13,32.768 kHz tuning fork at its turnover (25 °C),vehicle-sun,severe,,11.1997,111.953,335.113,1105.3,3201.92,9282.31,17134.8
+free-running,F13,32.768 kHz tuning fork at its turnover (25 °C),sun-cloud,severe,,9.20252,91.9517,274.098,855.2,1769.27,1716.91,1909.31
+free-running,F13,32.768 kHz tuning fork at its turnover (25 °C),vehicle-ac,severe,,31.7453,317.408,951.151,3130.8,8553,17595.7,19188.7
+free-running,F13,32.768 kHz tuning fork at its turnover (25 °C),local-step-worst,worst,,37.402,373.922,1119.39,3644.22,9169.46,13480.5,13598.5
+free-running,F13,32.768 kHz tuning fork at its turnover (25 °C),power-up,worst,,18.6339,186.157,554.112,1705.77,3438.48,4107.54,4113.77
+free-running,F13,32.768 kHz tuning fork at its turnover (25 °C),vehicle-dash,worst,,45.9019,458.806,1371.29,4415.86,11418.3,20521.6,21231.3
+free-running,F13,32.768 kHz tuning fork at its turnover (25 °C),vehicle-vent,worst,,74.2592,742.127,2215.21,6998.56,15986.1,21206.8,21249.1
+free-running,F13,32.768 kHz tuning fork at its turnover (25 °C),carried,worst,,84.1546,841.324,2518.63,8199.5,20631.3,30331,30596.7
+free-running,F13,32.768 kHz tuning fork at its turnover (25 °C),beside-pa,worst,,44.918,432.676,1163.16,2440.03,2753.26,,2754
+free-running,F14,32.768 kHz tuning fork at 35 °C,room-hvac,moderate,,0.64821,6.47732,19.3183,61.7691,155.762,114.426,121.371
+free-running,F14,32.768 kHz tuning fork at 35 °C,setback,moderate,,0.51567,5.15613,15.4633,51.4793,153.851,505.811,3218.89
+free-running,F14,32.768 kHz tuning fork at 35 °C,outdoor-shade,moderate,,1.04693,10.4681,31.3931,104.498,312.181,1024.85,8782.18
+free-running,F14,32.768 kHz tuning fork at 35 °C,pc-load-mild,moderate,,0.847151,8.47088,25.3974,84.1273,243.178,683.991,1484.79
+free-running,F14,32.768 kHz tuning fork at 35 °C,room-hvac-bare,severe,,4.77219,47.6457,141.582,449.231,1086.67,449.231,916.258
+free-running,F14,32.768 kHz tuning fork at 35 °C,local-step,severe,,10.8973,108.964,326.698,1081.9,3097.25,7655.13,10164.5
+free-running,F14,32.768 kHz tuning fork at 35 °C,pc-load,severe,,9.49546,94.9264,284.099,923.175,2364.26,4049.78,4211.88
+free-running,F14,32.768 kHz tuning fork at 35 °C,tx-sustained,severe,,23.1386,231.384,694.094,2311.47,6877.43,20797.4,37836.4
+free-running,F14,32.768 kHz tuning fork at 35 °C,tx-duty,severe,,22.3342,222.198,656.93,1925.77,2077.05,2863.48,5307.36
+free-running,F14,32.768 kHz tuning fork at 35 °C,vehicle-sun,severe,,16.8623,168.557,504.791,1669.86,4888.8,14822.4,32400.3
+free-running,F14,32.768 kHz tuning fork at 35 °C,sun-cloud,severe,,12.855,128.496,384.181,1236.47,3063.37,2793.71,5788.49
+free-running,F14,32.768 kHz tuning fork at 35 °C,vehicle-ac,severe,,11.9458,119.435,357.744,1171.28,3076.48,6197.62,3400
+free-running,F14,32.768 kHz tuning fork at 35 °C,local-step-worst,worst,,80.0844,800.593,2395.71,7765.76,19084,27011.3,27197.8
+free-running,F14,32.768 kHz tuning fork at 35 °C,power-up,worst,,5.66503,56.6451,169.809,561.279,1569.9,3162.76,3310.25
+free-running,F14,32.768 kHz tuning fork at 35 °C,vehicle-dash,worst,,72.6975,726.572,2170.11,7010.53,18643.2,36595.8,38223.8
+free-running,F14,32.768 kHz tuning fork at 35 °C,vehicle-vent,worst,,30.4544,304.377,909.107,2887.92,6335.33,7645.45,4249.43
+free-running,F14,32.768 kHz tuning fork at 35 °C,carried,worst,,54.1731,539.151,1556.54,3678.15,9265.13,13494.3,10197.8
+free-running,F14,32.768 kHz tuning fork at 35 °C,beside-pa,worst,,132.704,1273.61,3469.61,7788.66,8872.32,,8874
+free-running,F15,32.768 kHz tuning fork at 45 °C,room-hvac,moderate,,1.29447,12.935,38.5768,123.38,311.424,229.014,241.948
+free-running,F15,32.768 kHz tuning fork at 45 °C,setback,moderate,,0.893442,8.93375,26.7959,89.2523,267.159,883.404,5906.61
+free-running,F15,32.768 kHz tuning fork at 45 °C,outdoor-shade,moderate,,1.61359,16.1345,48.3917,161.156,482.132,1591.17,14853.8
+free-running,F15,32.768 kHz tuning fork at 45 °C,pc-load-mild,moderate,,1.68409,16.8395,50.4849,167.113,481.227,1336.05,2835.44
+free-running,F15,32.768 kHz tuning fork at 45 °C,room-hvac-bare,severe,,9.35197,93.3676,277.668,885.651,2168.73,885.651,1809.12
+free-running,F15,32.768 kHz tuning fork at 45 °C,local-step,severe,,20.4567,204.539,612.936,2019.17,5629.42,13107.5,16946.8
+free-running,F15,32.768 kHz tuning fork at 45 °C,pc-load,severe,,18.2346,182.278,545.219,1761.69,4404.64,7315.25,7586.44
+free-running,F15,32.768 kHz tuning fork at 45 °C,tx-sustained,severe,,38.0081,380.072,1140,3791.85,11176.6,31943.6,54717.9
+free-running,F15,32.768 kHz tuning fork at 45 °C,tx-duty,severe,,37.4587,373.28,1108.01,3327.45,3817.79,5291.71,9387.69
+free-running,F15,32.768 kHz tuning fork at 45 °C,vehicle-sun,severe,,22.5266,225.184,674.593,2235.28,6581.34,20421.2,47665.7
+free-running,F15,32.768 kHz tuning fork at 45 °C,sun-cloud,severe,,23.2398,232.321,695.105,2253.78,6028.25,5304.18,13119.1
+free-running,F15,32.768 kHz tuning fork at 45 °C,vehicle-ac,severe,,31.0033,310.008,929.407,3074.67,8615.93,13507.3,13600
+free-running,F15,32.768 kHz tuning fork at 45 °C,local-step-worst,worst,,129.459,1294.07,3869.73,12454.1,29574.7,40548.1,40797
+free-running,F15,32.768 kHz tuning fork at 45 °C,power-up,worst,,21.3844,213.806,640.516,2102.15,5632.42,10262,10734.3
+free-running,F15,32.768 kHz tuning fork at 45 °C,vehicle-dash,worst,,99.6815,996.213,2975.03,9646.48,26109.5,52983.2,55216.3
+free-running,F15,32.768 kHz tuning fork at 45 °C,vehicle-vent,worst,,58.0186,580.009,1735.74,5624.83,12945.3,12762.1,13600
+free-running,F15,32.768 kHz tuning fork at 45 °C,carried,worst,,126.319,1260.26,3711.34,10276,13250.7,10293.9,13600
+free-running,F15,32.768 kHz tuning fork at 45 °C,beside-pa,worst,,220.63,2129.65,5863.27,13266,14991.4,,14994
+free-running,F16,32.768 kHz tuning fork at 55 °C,room-hvac,moderate,,1.94073,19.3928,57.8355,184.992,467.088,343.604,362.526
+free-running,F16,32.768 kHz tuning fork at 55 °C,setback,moderate,,1.27121,12.7114,38.1288,127.028,380.479,1261.09,8594.34
+free-running,F16,32.768 kHz tuning fork at 55 °C,outdoor-shade,moderate,,2.18025,21.801,65.3909,217.818,652.105,2157.64,20925.4
+free-running,F16,32.768 kHz tuning fork at 55 °C,pc-load-mild,moderate,,2.52114,25.2092,75.5755,250.108,719.299,1988.13,4186.09
+free-running,F16,32.768 kHz tuning fork at 55 °C,room-hvac-bare,severe,,13.9326,139.098,413.802,1322.33,3251.12,1322.33,2701.98
+free-running,F16,32.768 kHz tuning fork at 55 °C,local-step,severe,,30.102,300.97,901.71,2963.85,8172.33,18561.8,23729.1
+free-running,F16,32.768 kHz tuning fork at 55 °C,pc-load,severe,,26.998,269.873,807.048,2602.04,6446.4,10580.7,10961
+free-running,F16,32.768 kHz tuning fork at 55 °C,tx-sustained,severe,,54.3751,543.722,1630.46,5409.39,15722.9,43163.7,71599.4
+free-running,F16,32.768 kHz tuning fork at 55 °C,tx-duty,severe,,54.2015,540.956,1610.94,4877.73,5608.22,7719.95,13468
+free-running,F16,32.768 kHz tuning fork at 55 °C,vehicle-sun,severe,,28.1915,281.821,844.452,2801.09,8276.35,26043.7,62931.1
+free-running,F16,32.768 kHz tuning fork at 55 °C,sun-cloud,severe,,35.2147,352.107,1055.35,3483.56,9808.89,8717.47,20449.6
+free-running,F16,32.768 kHz tuning fork at 55 °C,vehicle-ac,severe,,53.2596,532.57,1597.08,5299.62,15176.3,28315.4,29274.7
+free-running,F16,32.768 kHz tuning fork at 55 °C,local-step-worst,worst,,180.846,1807.6,5402.26,17286.7,40124.4,54085.1,54396.3
+free-running,F16,32.768 kHz tuning fork at 55 °C,power-up,worst,,40.2228,402.116,1203.65,3917.21,10098.2,17445.8,18158.3
+free-running,F16,32.768 kHz tuning fork at 55 °C,vehicle-dash,worst,,126.729,1266.48,3782.5,12300.1,33678.2,69407.9,72208.8
+free-running,F16,32.768 kHz tuning fork at 55 °C,vehicle-vent,worst,,98.9199,989.019,2962.69,9711.31,24517.2,29737.9,29749.8
+free-running,F16,32.768 kHz tuning fork at 55 °C,carried,worst,,202.218,2018.8,5975.99,17443.1,29041.7,30599.3,30600
+free-running,F16,32.768 kHz tuning fork at 55 °C,beside-pa,worst,,308.608,2988.15,8272.04,18752.5,21110.6,,21114
+free-running,F17,Ceramic resonator (−10 ppm/K),room-hvac,moderate,,8.93877,89.3527,267.211,862.8,2203.65,1615.96,1516.16
+free-running,F17,Ceramic resonator (−10 ppm/K),setback,moderate,,5.55552,55.5552,166.666,555.551,1666.65,5555.46,39499
+free-running,F17,Ceramic resonator (−10 ppm/K),outdoor-shade,moderate,,8.33333,83.3333,250,833.333,2500,8333.33,89248.5
+free-running,F17,Ceramic resonator (−10 ppm/K),pc-load-mild,moderate,,11.6598,116.593,349.649,1160.72,3377.33,9443.91,19859.6
+free-running,F17,Ceramic resonator (−10 ppm/K),room-hvac-bare,severe,,63.91,638.541,1903.41,6097.51,14949.9,6097.51,10739.5
+free-running,F17,Ceramic resonator (−10 ppm/K),local-step,severe,,129.044,1290.29,3867.3,12759.5,35499.9,79247.6,99724.6
+free-running,F17,Ceramic resonator (−10 ppm/K),pc-load,severe,,111.456,1114.31,3336.76,10897.6,28229.6,47780.4,49579.1
+free-running,F17,Ceramic resonator (−10 ppm/K),tx-sustained,severe,,228.924,2289.06,6862.96,22720.6,64796,162987,248195
+free-running,F17,Ceramic resonator (−10 ppm/K),tx-duty,severe,,219.888,2181.3,6402.46,18680.1,26530.5,36843.6,57580
+free-running,F17,Ceramic resonator (−10 ppm/K),vehicle-sun,severe,,83.3205,833.203,2499.6,8331.81,24993.4,83231.9,224428
+free-running,F17,Ceramic resonator (−10 ppm/K),sun-cloud,severe,,193.485,1934.63,5798.53,19131.3,53227.7,53972.9,105845
+free-running,F17,Ceramic resonator (−10 ppm/K),vehicle-ac,severe,,377.207,3771.21,11292.7,37009.2,102469,218182,237261
+free-running,F17,Ceramic resonator (−10 ppm/K),local-step-worst,worst,,641.498,6412.53,19178.5,61798.5,146598,198841,199986
+free-running,F17,Ceramic resonator (−10 ppm/K),power-up,worst,,245.204,2451.48,7340.88,23974.7,62105,105117,109074
+free-running,F17,Ceramic resonator (−10 ppm/K),vehicle-dash,worst,,394.578,3944.31,11810.7,38996.8,111829,240571,249862
+free-running,F17,Ceramic resonator (−10 ppm/K),vehicle-vent,worst,,706.9,7064.95,21099.6,68110,173549,249488,249992
+free-running,F17,Ceramic resonator (−10 ppm/K),carried,worst,,962.247,9618.8,28767.8,92697.7,219898,298262,299980
+free-running,F17,Ceramic resonator (−10 ppm/K),beside-pa,worst,,945.465,9187.33,25738.1,64704.2,88964.1,,89997.4
+compensated,C1,"Quartz TCXO, residual 20 ppb/K, crystal 5 s behind its sensor",room-hvac,moderate,,0.02644,0.26424,0.788885,2.4975,5.56752,4.35413,5.49203
+compensated,C1,"Quartz TCXO, residual 20 ppb/K, crystal 5 s behind its sensor",setback,moderate,,0.0124356,0.124328,0.372301,1.21745,3.45248,11.2301,78.8529
+compensated,C1,"Quartz TCXO, residual 20 ppb/K, crystal 5 s behind its sensor",outdoor-shade,moderate,,0.0186536,0.186493,0.558454,1.82619,5.17876,16.8454,178.279
+compensated,C1,"Quartz TCXO, residual 20 ppb/K, crystal 5 s behind its sensor",pc-load-mild,moderate,,0.108695,0.900838,1.78844,2.56146,7.34747,20.1243,39.7021
+compensated,C1,"Quartz TCXO, residual 20 ppb/K, crystal 5 s behind its sensor",room-hvac-bare,severe,,0.241045,2.40736,7.14809,21.368,41.6143,21.368,32.2222
+compensated,C1,"Quartz TCXO, residual 20 ppb/K, crystal 5 s behind its sensor",local-step,severe,,1.358,11.2004,21.9464,31.1962,83.8564,179.576,199.37
+compensated,C1,"Quartz TCXO, residual 20 ppb/K, crystal 5 s behind its sensor",pc-load,severe,,1.35686,11.1012,21.2843,30.3495,73.6878,117.814,98.9397
+compensated,C1,"Quartz TCXO, residual 20 ppb/K, crystal 5 s behind its sensor",tx-sustained,severe,,2.26396,18.7229,36.9542,52.654,146.686,357.586,496.031
+compensated,C1,"Quartz TCXO, residual 20 ppb/K, crystal 5 s behind its sensor",tx-duty,severe,,2.78253,23.9529,52.815,89.7691,97.4803,117.844,129.732
+compensated,C1,"Quartz TCXO, residual 20 ppb/K, crystal 5 s behind its sensor",vehicle-sun,severe,,0.204416,2.04322,6.10723,19.5963,53.165,169.675,448.56
+compensated,C1,"Quartz TCXO, residual 20 ppb/K, crystal 5 s behind its sensor",sun-cloud,severe,,2.27072,19.1204,39.7646,59.3868,125.732,151.175,241.324
+compensated,C1,"Quartz TCXO, residual 20 ppb/K, crystal 5 s behind its sensor",vehicle-ac,severe,,0.954777,9.54339,28.5254,91.5295,229.527,459.336,473.102
+compensated,C1,"Quartz TCXO, residual 20 ppb/K, crystal 5 s behind its sensor",local-step-worst,worst,,9.03563,73.1378,136.256,196.271,421.712,539.621,399.963
+compensated,C1,"Quartz TCXO, residual 20 ppb/K, crystal 5 s behind its sensor",power-up,worst,,2.98509,24.4226,46.8255,66.769,162.113,259.191,217.667
+compensated,C1,"Quartz TCXO, residual 20 ppb/K, crystal 5 s behind its sensor",vehicle-dash,worst,,1.08126,10.8044,32.2159,100.829,251.45,507.97,499.626
+compensated,C1,"Quartz TCXO, residual 20 ppb/K, crystal 5 s behind its sensor",vehicle-vent,worst,,2.22665,22.241,66.1155,200.721,427.924,559.063,499.977
+compensated,C1,"Quartz TCXO, residual 20 ppb/K, crystal 5 s behind its sensor",carried,worst,,13.5534,109.707,204.384,294.406,632.568,809.432,599.945
+compensated,C1,"Quartz TCXO, residual 20 ppb/K, crystal 5 s behind its sensor",beside-pa,worst,,13.1708,113.882,253.951,388.418,406.871,,226.898
+compensated,C2,"Quartz TCXO, residual 50 ppb/K, crystal 10 s behind its sensor",room-hvac,moderate,,0.061338,0.612991,1.82965,5.77754,13.0652,10.0355,12.1311
+compensated,C2,"Quartz TCXO, residual 50 ppb/K, crystal 10 s behind its sensor",setback,moderate,,0.0302404,0.302335,0.905342,2.96055,8.52307,27.9671,197.231
+compensated,C2,"Quartz TCXO, residual 50 ppb/K, crystal 10 s behind its sensor",outdoor-shade,moderate,,0.0453609,0.453505,1.35802,4.44085,12.7847,41.9514,445.847
+compensated,C2,"Quartz TCXO, residual 50 ppb/K, crystal 10 s behind its sensor",pc-load-mild,moderate,,0.217115,1.78131,3.42974,6.32583,18.1454,49.6993,99.2667
+compensated,C2,"Quartz TCXO, residual 50 ppb/K, crystal 10 s behind its sensor",room-hvac-bare,severe,,0.536481,5.35759,15.8999,47.2531,96.1704,47.2531,68.2049
+compensated,C2,"Quartz TCXO, residual 50 ppb/K, crystal 10 s behind its sensor",local-step,severe,,2.71257,22.147,42.0732,75.8613,203.918,436.683,498.478
+compensated,C2,"Quartz TCXO, residual 50 ppb/K, crystal 10 s behind its sensor",pc-load,severe,,2.7103,21.9501,40.7812,72.3309,175.617,280.782,247.505
+compensated,C2,"Quartz TCXO, residual 50 ppb/K, crystal 10 s behind its sensor",tx-sustained,severe,,4.52221,37.022,70.8577,129.096,359.642,876.723,1240.32
+compensated,C2,"Quartz TCXO, residual 50 ppb/K, crystal 10 s behind its sensor",tx-duty,severe,,5.80546,49.9378,109.898,195.984,214.89,264.818,318.067
+compensated,C2,"Quartz TCXO, residual 50 ppb/K, crystal 10 s behind its sensor",vehicle-sun,severe,,0.487176,4.86953,14.5551,46.7031,130.121,421.394,1121.61
+compensated,C2,"Quartz TCXO, residual 50 ppb/K, crystal 10 s behind its sensor",sun-cloud,severe,,4.63301,38.82,79.6321,123.939,305.749,347.145,586.831
+compensated,C2,"Quartz TCXO, residual 50 ppb/K, crystal 10 s behind its sensor",vehicle-ac,severe,,2.27548,22.7444,67.9835,218.139,556.814,1131.39,1183.77
+compensated,C2,"Quartz TCXO, residual 50 ppb/K, crystal 10 s behind its sensor",local-step-worst,worst,,18.0484,144.606,260.872,458.667,985.503,1261.05,999.915
+compensated,C2,"Quartz TCXO, residual 50 ppb/K, crystal 10 s behind its sensor",power-up,worst,,5.96265,48.2902,89.7186,159.128,386.358,617.721,544.512
+compensated,C2,"Quartz TCXO, residual 50 ppb/K, crystal 10 s behind its sensor",vehicle-dash,worst,,2.52682,25.2489,75.2856,235.629,608.79,1250.14,1249.14
+compensated,C2,"Quartz TCXO, residual 50 ppb/K, crystal 10 s behind its sensor",vehicle-vent,worst,,5.11351,51.0765,151.834,460.956,1019.66,1348.66,1249.95
+compensated,C2,"Quartz TCXO, residual 50 ppb/K, crystal 10 s behind its sensor",carried,worst,,27.0727,216.91,391.309,688.001,1478.25,1891.57,1499.87
+compensated,C2,"Quartz TCXO, residual 50 ppb/K, crystal 10 s behind its sensor",beside-pa,worst,,27.6119,238.748,532.396,823.154,869.289,,450
+compensated,C3,"Quartz TCXO at a 100 ppb/K slope limit, crystal 25 s behind its sensor",room-hvac,moderate,,0.1322,1.3212,3.94443,12.4875,27.8376,21.7706,27.4602
+compensated,C3,"Quartz TCXO at a 100 ppb/K slope limit, crystal 25 s behind its sensor",setback,moderate,,0.0621782,0.62164,1.8615,6.08727,17.2624,56.1505,394.264
+compensated,C3,"Quartz TCXO at a 100 ppb/K slope limit, crystal 25 s behind its sensor",outdoor-shade,moderate,,0.093268,0.932466,2.79227,9.13096,25.8938,84.2271,891.396
+compensated,C3,"Quartz TCXO at a 100 ppb/K slope limit, crystal 25 s behind its sensor",pc-load-mild,moderate,,0.543473,4.50419,8.94219,12.8073,36.7373,100.622,198.51
+compensated,C3,"Quartz TCXO at a 100 ppb/K slope limit, crystal 25 s behind its sensor",room-hvac-bare,severe,,1.20523,12.0368,35.7405,106.84,208.072,106.84,161.111
+compensated,C3,"Quartz TCXO at a 100 ppb/K slope limit, crystal 25 s behind its sensor",local-step,severe,,6.78999,56.002,109.732,155.981,419.282,897.878,996.848
+compensated,C3,"Quartz TCXO at a 100 ppb/K slope limit, crystal 25 s behind its sensor",pc-load,severe,,6.7843,55.506,106.422,151.748,368.439,589.071,494.699
+compensated,C3,"Quartz TCXO at a 100 ppb/K slope limit, crystal 25 s behind its sensor",tx-sustained,severe,,11.3198,93.6144,184.771,263.27,733.431,1787.93,2480.16
+compensated,C3,"Quartz TCXO at a 100 ppb/K slope limit, crystal 25 s behind its sensor",tx-duty,severe,,13.9126,119.765,264.075,448.846,487.401,589.221,648.659
+compensated,C3,"Quartz TCXO at a 100 ppb/K slope limit, crystal 25 s behind its sensor",vehicle-sun,severe,,1.02208,10.2161,30.5361,97.9814,265.825,848.374,2242.8
+compensated,C3,"Quartz TCXO at a 100 ppb/K slope limit, crystal 25 s behind its sensor",sun-cloud,severe,,11.3536,95.602,198.823,296.934,628.661,755.875,1206.62
+compensated,C3,"Quartz TCXO at a 100 ppb/K slope limit, crystal 25 s behind its sensor",vehicle-ac,severe,,4.77388,47.717,142.627,457.648,1147.64,2296.68,2365.51
+compensated,C3,"Quartz TCXO at a 100 ppb/K slope limit, crystal 25 s behind its sensor",local-step-worst,worst,,45.1782,365.689,681.279,981.354,2108.56,2698.11,1999.82
+compensated,C3,"Quartz TCXO at a 100 ppb/K slope limit, crystal 25 s behind its sensor",power-up,worst,,14.9255,122.113,234.127,333.845,810.565,1295.96,1088.34
+compensated,C3,"Quartz TCXO at a 100 ppb/K slope limit, crystal 25 s behind its sensor",vehicle-dash,worst,,5.40632,54.022,161.079,504.146,1257.25,2539.85,2498.13
+compensated,C3,"Quartz TCXO at a 100 ppb/K slope limit, crystal 25 s behind its sensor",vehicle-vent,worst,,11.1332,111.205,330.577,1003.61,2139.62,2795.32,2499.89
+compensated,C3,"Quartz TCXO at a 100 ppb/K slope limit, crystal 25 s behind its sensor",carried,worst,,67.7672,548.534,1021.92,1472.03,3162.84,4047.16,2999.72
+compensated,C3,"Quartz TCXO at a 100 ppb/K slope limit, crystal 25 s behind its sensor",beside-pa,worst,,65.8539,569.411,1269.76,1942.09,2034.36,,1134.49
+compensated,C4,"Quartz TCXO at a steep spot (1 ppm/K locally), crystal 25 s behind its sensor",room-hvac,moderate,,0.960733,9.60017,28.6286,91.0843,229.459,169.041,165.873
+compensated,C4,"Quartz TCXO at a steep spot (1 ppm/K locally), crystal 25 s behind its sensor",setback,moderate,,0.557394,5.57267,16.6934,55.5821,166.692,555.573,3951.54
+compensated,C4,"Quartz TCXO at a steep spot (1 ppm/K locally), crystal 25 s behind its sensor",outdoor-shade,moderate,,0.836097,8.35905,25.0403,83.3737,250.04,833.374,8927.32
+compensated,C4,"Quartz TCXO at a steep spot (1 ppm/K locally), crystal 25 s behind its sensor",pc-load-mild,moderate,,1.23267,12.3255,36.9495,122.222,350.589,960.245,1986.14
+compensated,C4,"Quartz TCXO at a steep spot (1 ppm/K locally), crystal 25 s behind its sensor",room-hvac-bare,severe,,6.89793,68.8639,203.85,647.193,1598.34,647.193,1232.25
+compensated,C4,"Quartz TCXO at a steep spot (1 ppm/K locally), crystal 25 s behind its sensor",local-step,severe,,14.2827,142.795,427.599,1398.28,3758.64,8048.99,9973.37
+compensated,C4,"Quartz TCXO at a steep spot (1 ppm/K locally), crystal 25 s behind its sensor",pc-load,severe,,12.989,129.831,388.066,1245.19,3023.28,4833.71,4961.02
+compensated,C4,"Quartz TCXO at a steep spot (1 ppm/K locally), crystal 25 s behind its sensor",tx-sustained,severe,,24.7585,247.548,741.735,2441.02,6800.33,16577.6,24823.3
+compensated,C4,"Quartz TCXO at a steep spot (1 ppm/K locally), crystal 25 s behind its sensor",tx-duty,severe,,35.5489,302.639,796.983,2341.51,2699,3643.07,6013.82
+compensated,C4,"Quartz TCXO at a steep spot (1 ppm/K locally), crystal 25 s behind its sensor",vehicle-sun,severe,,8.38682,83.8298,250.757,833.994,2500.22,8325.2,22447.1
+compensated,C4,"Quartz TCXO at a steep spot (1 ppm/K locally), crystal 25 s behind its sensor",sun-cloud,severe,,21.4152,214.103,641.131,2096.55,5635.6,5222.69,10816
+compensated,C4,"Quartz TCXO at a steep spot (1 ppm/K locally), crystal 25 s behind its sensor",vehicle-ac,severe,,39.1729,391.549,1170.35,3807.38,10467.6,21968.6,23746.4
+compensated,C4,"Quartz TCXO at a steep spot (1 ppm/K locally), crystal 25 s behind its sensor",local-step-worst,worst,,78.4834,784.235,2338.38,7318.67,15725.1,20121.7,19998.8
+compensated,C4,"Quartz TCXO at a steep spot (1 ppm/K locally), crystal 25 s behind its sensor",power-up,worst,,28.5758,285.627,853.746,2739.42,6651.23,10634.2,10914.3
+compensated,C4,"Quartz TCXO at a steep spot (1 ppm/K locally), crystal 25 s behind its sensor",vehicle-dash,worst,,40.3188,402.88,1201.83,3955.12,11367.5,24203.6,24988.2
+compensated,C4,"Quartz TCXO at a steep spot (1 ppm/K locally), crystal 25 s behind its sensor",vehicle-vent,worst,,75.5198,754.333,2242.4,7190.46,18198.9,24985.9,24999.4
+compensated,C4,"Quartz TCXO at a steep spot (1 ppm/K locally), crystal 25 s behind its sensor",carried,worst,,117.725,1176.35,3507.58,10978,23587.6,30182.6,29998.3
+compensated,C4,"Quartz TCXO at a steep spot (1 ppm/K locally), crystal 25 s behind its sensor",beside-pa,worst,,180.182,1557.96,3861.24,8378.17,9300.79,,9000
+compensated,C5,"MEMS TCXO, 5 ppb/K, no lag term",room-hvac,moderate,,0.00492692,0.0491638,0.145929,0.462959,1.15909,0.855895,0.985783
+compensated,C5,"MEMS TCXO, 5 ppb/K, no lag term",setback,moderate,,0.00277776,0.0277776,0.0833328,0.277776,0.833327,2.77773,19.7707
+compensated,C5,"MEMS TCXO, 5 ppb/K, no lag term",outdoor-shade,moderate,,0.00416667,0.0416667,0.125,0.416667,1.25,4.16667,44.6561
+compensated,C5,"MEMS TCXO, 5 ppb/K, no lag term",pc-load-mild,moderate,,0.00644619,0.0644443,0.192935,0.633174,1.79204,4.84236,9.93217
+compensated,C5,"MEMS TCXO, 5 ppb/K, no lag term",room-hvac-bare,severe,,0.0345206,0.344263,1.02393,3.28296,8.1362,3.28296,7.32888
+compensated,C5,"MEMS TCXO, 5 ppb/K, no lag term",local-step,severe,,0.077746,0.77693,2.31883,7.43596,19.3649,40.4126,49.874
+compensated,C5,"MEMS TCXO, 5 ppb/K, no lag term",pc-load,severe,,0.0741103,0.740093,2.19759,6.78527,15.555,24.078,24.8258
+compensated,C5,"MEMS TCXO, 5 ppb/K, no lag term",tx-sustained,severe,,0.132041,1.31981,3.94586,12.8166,34.9352,83.4756,124.148
+compensated,C5,"MEMS TCXO, 5 ppb/K, no lag term",tx-duty,severe,,0.132004,1.31944,3.94477,12.8067,12.8784,17.453,30.9612
+compensated,C5,"MEMS TCXO, 5 ppb/K, no lag term",vehicle-sun,severe,,0.0416613,0.416613,1.24983,4.16604,12.4973,41.624,112.263
+compensated,C5,"MEMS TCXO, 5 ppb/K, no lag term",sun-cloud,severe,,0.11657,1.16491,3.4768,11.1493,29.0352,24.7065,54.5075
+compensated,C5,"MEMS TCXO, 5 ppb/K, no lag term",vehicle-ac,severe,,0.197978,1.97731,5.90024,19.1973,52.6211,110.064,118.867
+compensated,C5,"MEMS TCXO, 5 ppb/K, no lag term",local-step-worst,worst,,0.468684,4.67619,13.7909,40.5395,80.1199,99.591,99.9952
+compensated,C5,"MEMS TCXO, 5 ppb/K, no lag term",power-up,worst,,0.163043,1.62821,4.8347,14.9276,34.2211,52.9717,54.6168
+compensated,C5,"MEMS TCXO, 5 ppb/K, no lag term",vehicle-dash,worst,,0.200468,2.00327,5.99806,19.824,57.098,121.22,124.951
+compensated,C5,"MEMS TCXO, 5 ppb/K, no lag term",vehicle-vent,worst,,0.379488,3.78721,11.2868,36.4516,92.2543,124.856,124.998
+compensated,C5,"MEMS TCXO, 5 ppb/K, no lag term",carried,worst,,0.703025,7.01429,20.6864,60.8092,120.18,149.386,149.993
+compensated,C5,"MEMS TCXO, 5 ppb/K, no lag term",beside-pa,worst,,0.748069,7.46845,22.1536,44.8647,45,,45
+compensated,C6,"Miniature OCXO, 2 ppb/K, lag 120 s",room-hvac,moderate,,0.0015372,0.0153687,0.0460245,0.150357,0.39006,0.284876,0.3373
+compensated,C6,"Miniature OCXO, 2 ppb/K, lag 120 s",setback,moderate,,0.0011111,0.011111,0.0333331,0.11111,0.33333,1.11109,7.88727
+compensated,C6,"Miniature OCXO, 2 ppb/K, lag 120 s",outdoor-shade,moderate,,0.00166667,0.0166667,0.05,0.166667,0.5,1.66667,17.8309
+compensated,C6,"Miniature OCXO, 2 ppb/K, lag 120 s",pc-load-mild,moderate,,0.00214084,0.021408,0.064212,0.213593,0.629688,1.82819,3.97071
+compensated,C6,"Miniature OCXO, 2 ppb/K, lag 120 s",room-hvac-bare,severe,,0.0107484,0.107432,0.321041,1.02903,2.47661,1.02903,1.47875
+compensated,C6,"Miniature OCXO, 2 ppb/K, lag 120 s",local-step,severe,,0.0222913,0.222901,0.668392,2.21636,6.36749,15.3963,19.938
+compensated,C6,"Miniature OCXO, 2 ppb/K, lag 120 s",pc-load,severe,,0.0180961,0.18094,0.542319,1.78897,4.92945,9.41404,9.88777
+compensated,C6,"Miniature OCXO, 2 ppb/K, lag 120 s",tx-sustained,severe,,0.0407476,0.407461,1.22201,4.05918,11.8295,31.5432,49.6113
+compensated,C6,"Miniature OCXO, 2 ppb/K, lag 120 s",tx-duty,severe,,0.0324304,0.31991,0.929243,2.70565,4.80484,7.49448,10.9043
+compensated,C6,"Miniature OCXO, 2 ppb/K, lag 120 s",vehicle-sun,severe,,0.0166632,0.166632,0.499892,1.66626,4.99825,16.6401,44.8476
+compensated,C6,"Miniature OCXO, 2 ppb/K, lag 120 s",sun-cloud,severe,,0.0334231,0.334212,1.00217,3.32316,9.54725,11.8853,20.3011
+compensated,C6,"Miniature OCXO, 2 ppb/K, lag 120 s",vehicle-ac,severe,,0.0695212,0.695132,2.08347,6.87286,19.244,42.7543,47.2701
+compensated,C6,"Miniature OCXO, 2 ppb/K, lag 120 s",local-step-worst,worst,,0.0987653,0.987464,2.95783,9.6901,25.3348,39.5569,39.9946
+compensated,C6,"Miniature OCXO, 2 ppb/K, lag 120 s",power-up,worst,,0.0398114,0.398069,1.1931,3.93574,10.8448,20.7109,21.7531
+compensated,C6,"Miniature OCXO, 2 ppb/K, lag 120 s",vehicle-dash,worst,,0.0757464,0.757319,2.2685,7.47791,21.2715,47.1496,49.9458
+compensated,C6,"Miniature OCXO, 2 ppb/K, lag 120 s",vehicle-vent,worst,,0.122337,1.22302,3.66059,11.902,30.9694,49.6325,49.9902
+compensated,C6,"Miniature OCXO, 2 ppb/K, lag 120 s",carried,worst,,0.148148,1.4812,4.43674,14.5352,38.0022,59.3354,59.9919
+compensated,C6,"Miniature OCXO, 2 ppb/K, lag 120 s",beside-pa,worst,,0.117762,1.15078,3.2781,9.05872,16.1323,,17.9047
+compensated,C7,"Single-oven OCXO, 0.5 ppb/K, lag 300 s",room-hvac,moderate,,0.000232105,0.00232075,0.00695495,0.0229069,0.0616283,0.0446987,0.0698908
+compensated,C7,"Single-oven OCXO, 0.5 ppb/K, lag 300 s",setback,moderate,,0.000277774,0.00277774,0.00833323,0.0277774,0.083332,0.277769,1.95643
+compensated,C7,"Single-oven OCXO, 0.5 ppb/K, lag 300 s",outdoor-shade,moderate,,0.000416667,0.00416667,0.0125,0.0416667,0.125,0.416667,4.43465
+compensated,C7,"Single-oven OCXO, 0.5 ppb/K, lag 300 s",pc-load-mild,moderate,,0.000445827,0.00445823,0.0133737,0.0445415,0.132649,0.4101,0.991578
+compensated,C7,"Single-oven OCXO, 0.5 ppb/K, lag 300 s",room-hvac-bare,severe,,0.00148274,0.0148231,0.0443659,0.143996,0.347997,0.144032,0.289445
+compensated,C7,"Single-oven OCXO, 0.5 ppb/K, lag 300 s",local-step,severe,,0.00416667,0.0416657,0.124974,0.415705,1.22459,3.41131,4.97525
+compensated,C7,"Single-oven OCXO, 0.5 ppb/K, lag 300 s",pc-load,severe,,0.00306566,0.0306552,0.0919316,0.305154,0.883061,2.13113,2.39897
+compensated,C7,"Single-oven OCXO, 0.5 ppb/K, lag 300 s",tx-sustained,severe,,0.00801875,0.0801863,0.240529,0.800641,2.37284,6.9935,12.3737
+compensated,C7,"Single-oven OCXO, 0.5 ppb/K, lag 300 s",tx-duty,severe,,0.00425463,0.0420329,0.122706,0.370096,0.80832,1.67217,2.55495
+compensated,C7,"Single-oven OCXO, 0.5 ppb/K, lag 300 s",vehicle-sun,severe,,0.00416153,0.0416147,0.12484,0.416078,1.24759,4.13872,11.1128
+compensated,C7,"Single-oven OCXO, 0.5 ppb/K, lag 300 s",sun-cloud,severe,,0.0062474,0.0624725,0.187383,0.623297,1.83612,3.15478,4.54764
+compensated,C7,"Single-oven OCXO, 0.5 ppb/K, lag 300 s",vehicle-ac,severe,,0.0133112,0.133106,0.39917,1.32499,3.83428,9.60242,11.387
+compensated,C7,"Single-oven OCXO, 0.5 ppb/K, lag 300 s",local-step-worst,worst,,0.0154919,0.154907,0.464436,1.53735,4.34879,9.18508,9.93874
+compensated,C7,"Single-oven OCXO, 0.5 ppb/K, lag 300 s",power-up,worst,,0.00674445,0.0674414,0.202249,0.671339,1.94273,4.68849,5.27772
+compensated,C7,"Single-oven OCXO, 0.5 ppb/K, lag 300 s",vehicle-dash,worst,,0.0152947,0.152936,0.458524,1.51778,4.33187,10.5324,12.2596
+compensated,C7,"Single-oven OCXO, 0.5 ppb/K, lag 300 s",vehicle-vent,worst,,0.0205393,0.20537,0.61554,2.03051,5.60615,11.4494,12.2591
+compensated,C7,"Single-oven OCXO, 0.5 ppb/K, lag 300 s",carried,worst,,0.0232379,0.232361,0.696653,2.30602,6.52319,13.7776,14.9081
+compensated,C7,"Single-oven OCXO, 0.5 ppb/K, lag 300 s",beside-pa,worst,,0.0135782,0.134111,0.391514,1.18691,2.7382,,3.94826
+compensated,C8,"High-grade OCXO, 0.01 ppb/K, lag 600 s",room-hvac,moderate,,2.594e-06,2.59372e-05,7.77442e-05,0.000256596,0.000703245,0.000542162,0.000832792
+compensated,C8,"High-grade OCXO, 0.01 ppb/K, lag 600 s",setback,moderate,,5.55511e-06,5.55511e-05,0.000166653,0.000555508,0.0016665,0.00555452,0.0381961
+compensated,C8,"High-grade OCXO, 0.01 ppb/K, lag 600 s",outdoor-shade,moderate,,8.33333e-06,8.33333e-05,0.00025,0.000833333,0.0025,0.00833333,0.0872941
+compensated,C8,"High-grade OCXO, 0.01 ppb/K, lag 600 s",pc-load-mild,moderate,,7.23845e-06,7.23841e-05,0.000217144,0.00072351,0.00216253,0.00692202,0.0197755
+compensated,C8,"High-grade OCXO, 0.01 ppb/K, lag 600 s",room-hvac-bare,severe,,1.58482e-05,0.000158445,0.000474426,0.00154719,0.00381339,0.00162995,0.00339917
+compensated,C8,"High-grade OCXO, 0.01 ppb/K, lag 600 s",local-step,severe,,6.13132e-05,0.000613125,0.00183921,0.00612424,0.0182045,0.0550225,0.0982652
+compensated,C8,"High-grade OCXO, 0.01 ppb/K, lag 600 s",pc-load,severe,,4.16667e-05,0.000416657,0.00124974,0.00415705,0.0122459,0.0341131,0.04213
+compensated,C8,"High-grade OCXO, 0.01 ppb/K, lag 600 s",tx-sustained,severe,,0.000123457,0.00123456,0.00370345,0.0123362,0.0367818,0.114699,0.245224
+compensated,C8,"High-grade OCXO, 0.01 ppb/K, lag 600 s",tx-duty,severe,,4.91147e-05,0.00048629,0.00142686,0.00438943,0.0102441,0.0261937,0.0487302
+compensated,C8,"High-grade OCXO, 0.01 ppb/K, lag 600 s",vehicle-sun,severe,,8.15022e-05,0.000815003,0.00244461,0.00814126,0.0243387,0.0794835,0.21208
+compensated,C8,"High-grade OCXO, 0.01 ppb/K, lag 600 s",sun-cloud,severe,,9.19315e-05,0.000919271,0.00275676,0.00914882,0.0263399,0.0527508,0.0837308
+compensated,C8,"High-grade OCXO, 0.01 ppb/K, lag 600 s",vehicle-ac,severe,,0.000189974,0.0018997,0.00569805,0.0189536,0.055834,0.156056,0.197494
+compensated,C8,"High-grade OCXO, 0.01 ppb/K, lag 600 s",local-step-worst,worst,,0.00019897,0.00198962,0.00596703,0.0198207,0.0577157,0.148551,0.185782
+compensated,C8,"High-grade OCXO, 0.01 ppb/K, lag 600 s",power-up,worst,,9.16666e-05,0.000916645,0.00274943,0.00914551,0.0269411,0.0750488,0.0926859
+compensated,C8,"High-grade OCXO, 0.01 ppb/K, lag 600 s",vehicle-dash,worst,,0.000219775,0.00219767,0.00659096,0.0218932,0.063753,0.170288,0.219499
+compensated,C8,"High-grade OCXO, 0.01 ppb/K, lag 600 s",vehicle-vent,worst,,0.000265312,0.00265297,0.00795522,0.0263792,0.0757859,0.18594,0.216733
+compensated,C8,"High-grade OCXO, 0.01 ppb/K, lag 600 s",carried,worst,,0.000298455,0.00298444,0.00895055,0.029731,0.0865735,0.222827,0.278673
+compensated,C8,"High-grade OCXO, 0.01 ppb/K, lag 600 s",beside-pa,worst,,0.000142655,0.00141674,0.00418675,0.0132453,0.0343463,,0.058499
+disciplined,D1,"Crystal (as F3), phase-locked, 2 s",room-hvac,moderate,2.0,0.000287849,0.00280323,0.00740914,0.0150573,0.0180746,0.0169358,0.0106867
+disciplined,D1,"Crystal (as F3), phase-locked, 2 s",setback,moderate,2.0,3.56611e-05,0.000347007,0.000913367,0.00181345,0.00186749,0.00186784,0.00193912
+disciplined,D1,"Crystal (as F3), phase-locked, 2 s",outdoor-shade,moderate,2.0,5.34917e-05,0.00052051,0.00137005,0.00272013,0.00260479,0.00260581,0.00290851
+disciplined,D1,"Crystal (as F3), phase-locked, 2 s",pc-load-mild,moderate,2.0,0.0106797,0.051716,0.0380995,0.0434655,0.0534064,0.0530028,0.0517201
+disciplined,D1,"Crystal (as F3), phase-locked, 2 s",room-hvac-bare,severe,2.0,0.00358507,0.0347141,0.0890751,0.156002,0.209578,0.156002,0.127313
+disciplined,D1,"Crystal (as F3), phase-locked, 2 s",local-step,severe,2.0,0.133317,0.642004,0.459949,0.574148,0.689236,0.656677,0.642004
+disciplined,D1,"Crystal (as F3), phase-locked, 2 s",pc-load,severe,2.0,0.13302,0.634812,0.435342,0.609566,0.696894,0.641155,0.634883
+disciplined,D1,"Crystal (as F3), phase-locked, 2 s",tx-sustained,severe,2.0,0.222358,1.07393,0.779527,0.939058,1.14193,1.10173,1.07393
+disciplined,D1,"Crystal (as F3), phase-locked, 2 s",tx-duty,severe,2.0,0.222284,1.08245,1.15918,1.77064,1.11553,1.3146,1.07357
+disciplined,D1,"Crystal (as F3), phase-locked, 2 s",vehicle-sun,severe,2.0,0.00105796,0.0102668,0.0266454,0.0492293,0.0336838,0.0505332,0.0501556
+disciplined,D1,"Crystal (as F3), phase-locked, 2 s",sun-cloud,severe,2.0,0.206516,0.994622,0.98392,0.980583,1.06773,1.06751,1.01584
+disciplined,D1,"Crystal (as F3), phase-locked, 2 s",vehicle-ac,severe,2.0,0.00707947,0.0688221,0.180169,0.346406,0.463928,0.356403,0.304678
+disciplined,D1,"Crystal (as F3), phase-locked, 2 s",local-step-worst,worst,2.0,0.884142,4.16556,2.65974,4.40589,4.544,4.17545,4.16924
+disciplined,D1,"Crystal (as F3), phase-locked, 2 s",power-up,worst,2.0,0.301631,1.43981,0.990596,1.37445,1.58257,1.45451,1.43994
+disciplined,D1,"Crystal (as F3), phase-locked, 2 s",vehicle-dash,worst,2.0,0.00869037,0.084032,0.214052,0.35838,0.373923,0.390541,0.358381
+disciplined,D1,"Crystal (as F3), phase-locked, 2 s",vehicle-vent,worst,2.0,0.0294288,0.28392,0.713804,1.19057,1.81169,0.957428,0.952972
+disciplined,D1,"Crystal (as F3), phase-locked, 2 s",carried,worst,2.0,1.32636,6.26368,4.13307,6.4074,6.9213,6.27893,6.26731
+disciplined,D1,"Crystal (as F3), phase-locked, 2 s",beside-pa,worst,2.0,1.21141,6.03328,7.24723,7.76339,5.90049,,5.83744
+disciplined,D2,"Crystal (as F3), phase-locked, 10 s",room-hvac,moderate,10.0,0.0052208,0.0519301,0.149506,0.358691,0.451062,0.422644,0.26669
+disciplined,D2,"Crystal (as F3), phase-locked, 10 s",setback,moderate,10.0,0.000638802,0.0063525,0.0182544,0.0430206,0.0466015,0.0466102,0.0483903
+disciplined,D2,"Crystal (as F3), phase-locked, 10 s",outdoor-shade,moderate,10.0,0.000958202,0.00952874,0.0273815,0.06453,0.0649971,0.0650226,0.072581
+disciplined,D2,"Crystal (as F3), phase-locked, 10 s",pc-load-mild,moderate,10.0,0.0494822,0.466447,0.927355,0.764974,0.982157,0.97121,0.939275
+disciplined,D2,"Crystal (as F3), phase-locked, 10 s",room-hvac-bare,severe,10.0,0.0623185,0.619014,1.7629,3.82041,5.19101,3.82041,3.15383
+disciplined,D2,"Crystal (as F3), phase-locked, 10 s",local-step,severe,10.0,0.614678,5.78746,11.3817,10.1626,12.6619,11.8483,11.4857
+disciplined,D2,"Crystal (as F3), phase-locked, 10 s",pc-load,severe,10.0,0.608504,5.71801,11.0569,10.7831,12.638,11.2649,11.1112
+disciplined,D2,"Crystal (as F3), phase-locked, 10 s",tx-sustained,severe,10.0,1.02787,9.68353,19.1429,16.6316,21.0511,20.0362,19.3483
+disciplined,D2,"Crystal (as F3), phase-locked, 10 s",tx-duty,severe,10.0,1.10236,10.423,21.2362,34.223,20.2787,25.1115,19.3418
+disciplined,D2,"Crystal (as F3), phase-locked, 10 s",vehicle-sun,severe,10.0,0.018536,0.184208,0.526542,1.17972,0.887729,1.25743,1.24755
+disciplined,D2,"Crystal (as F3), phase-locked, 10 s",sun-cloud,severe,10.0,0.952269,8.96644,17.6438,17.5314,19.7015,19.7689,18.4263
+disciplined,D2,"Crystal (as F3), phase-locked, 10 s",vehicle-ac,severe,10.0,0.127455,1.26718,3.63498,8.40803,11.5402,8.87128,7.58493
+disciplined,D2,"Crystal (as F3), phase-locked, 10 s",local-step-worst,worst,10.0,4.00152,37.4883,70.6145,77.748,79.7954,70.8245,70.6733
+disciplined,D2,"Crystal (as F3), phase-locked, 10 s",power-up,worst,10.0,1.38006,12.9696,25.1065,24.3186,28.7502,25.5942,25.2374
+disciplined,D2,"Crystal (as F3), phase-locked, 10 s",vehicle-dash,worst,10.0,0.148118,1.47067,4.17461,8.736,9.20002,9.66559,8.86855
+disciplined,D2,"Crystal (as F3), phase-locked, 10 s",vehicle-vent,worst,10.0,0.506112,5.02297,14.2072,29.213,44.6309,23.6318,23.522
+disciplined,D2,"Crystal (as F3), phase-locked, 10 s",carried,worst,10.0,6.01372,56.3913,107.393,113.977,123.533,107.923,107.641
+disciplined,D2,"Crystal (as F3), phase-locked, 10 s",beside-pa,worst,10.0,6.64721,63.1749,134.268,149.514,107.352,,105.924
+disciplined,D3,"Crystal (as F3), phase-locked, 30 s",room-hvac,moderate,30.0,0.0299782,0.299316,0.886821,2.58904,3.94054,3.67004,2.32374
+disciplined,D3,"Crystal (as F3), phase-locked, 30 s",setback,moderate,30.0,0.00356608,0.0356015,0.105387,0.304583,0.406522,0.4066,0.422241
+disciplined,D3,"Crystal (as F3), phase-locked, 30 s",outdoor-shade,moderate,30.0,0.00534909,0.0534018,0.15808,0.456867,0.606816,0.566991,0.633306
+disciplined,D3,"Crystal (as F3), phase-locked, 30 s",pc-load-mild,moderate,30.0,0.124728,1.23408,3.40158,4.82294,5.70774,5.64166,5.35393
+disciplined,D3,"Crystal (as F3), phase-locked, 30 s",room-hvac-bare,severe,30.0,0.341127,3.40426,10.0454,28.0295,43.3786,28.0295,25.9147
+disciplined,D3,"Crystal (as F3), phase-locked, 30 s",local-step,severe,30.0,1.53542,15.1844,41.6793,55.472,74.1451,67.2517,63.9622
+disciplined,D3,"Crystal (as F3), phase-locked, 30 s",pc-load,severe,30.0,1.49951,14.8177,40.4174,52.7805,73.5242,61.4003,59.9784
+disciplined,D3,"Crystal (as F3), phase-locked, 30 s",tx-sustained,severe,30.0,2.57878,25.5082,70.147,95.8247,123.396,115.005,108.78
+disciplined,D3,"Crystal (as F3), phase-locked, 30 s",tx-duty,severe,30.0,3.42936,33.9955,95.1643,186.728,121.325,166.978,108.743
+disciplined,D3,"Crystal (as F3), phase-locked, 30 s",vehicle-sun,severe,30.0,0.10024,1.00047,2.95517,8.33341,8.94699,10.7111,10.5987
+disciplined,D3,"Crystal (as F3), phase-locked, 30 s",sun-cloud,severe,30.0,2.37968,23.5344,64.6184,97.4208,116.354,114.429,105.665
+disciplined,D3,"Crystal (as F3), phase-locked, 30 s",vehicle-ac,severe,30.0,0.731502,7.30239,21.6052,62.0817,98.5721,75.9966,64.8554
+disciplined,D3,"Crystal (as F3), phase-locked, 30 s",local-step-worst,worst,30.0,9.6708,95.4436,257.644,378.4,449.966,365.41,363.94
+disciplined,D3,"Crystal (as F3), phase-locked, 30 s",power-up,worst,30.0,3.40332,33.6335,91.7918,119.329,167.734,139.94,136.642
+disciplined,D3,"Crystal (as F3), phase-locked, 30 s",vehicle-dash,worst,30.0,0.771042,7.69283,22.6576,61.8178,76.0264,79.763,72.7466
+disciplined,D3,"Crystal (as F3), phase-locked, 30 s",vehicle-vent,worst,30.0,2.80778,28.0129,82.489,225.371,354.708,191.108,190.138
+disciplined,D3,"Crystal (as F3), phase-locked, 30 s",carried,worst,30.0,14.633,144.513,392.226,568.841,714.685,570.872,568.157
+disciplined,D3,"Crystal (as F3), phase-locked, 30 s",beside-pa,worst,30.0,15.6338,155.113,437.311,831.567,601.519,,579.85
+disciplined,D4,"TCXO (as C2), phase-locked, 10 s",room-hvac,moderate,10.0,0.00338431,0.0308653,0.048351,0.0822193,0.0803408,0.0836747,0.0608287
+disciplined,D4,"TCXO (as C2), phase-locked, 10 s",setback,moderate,10.0,0.000436488,0.00398307,0.00627665,0.0103076,0.00970104,0.00734323,0.00627668
+disciplined,D4,"TCXO (as C2), phase-locked, 10 s",outdoor-shade,moderate,10.0,0.000654732,0.0059746,0.00941498,0.0154614,0.0145515,0.0110148,0.00941498
+disciplined,D4,"TCXO (as C2), phase-locked, 10 s",pc-load-mild,moderate,10.0,0.196314,0.589422,0.883757,0.688786,0.628471,0.629882,0.632386
+disciplined,D4,"TCXO (as C2), phase-locked, 10 s",room-hvac-bare,severe,10.0,0.0418525,0.379475,0.575782,1.00868,0.797779,1.00868,0.651075
+disciplined,D4,"TCXO (as C2), phase-locked, 10 s",local-step,severe,10.0,2.45265,7.30647,11.0867,8.50547,7.75985,7.8316,7.86451
+disciplined,D4,"TCXO (as C2), phase-locked, 10 s",pc-load,severe,10.0,2.45053,7.20541,11.1408,8.32586,7.64081,7.78249,7.79782
+disciplined,D4,"TCXO (as C2), phase-locked, 10 s",tx-sustained,severe,10.0,4.08894,12.2341,18.4422,14.2731,13.0176,13.0856,13.1448
+disciplined,D4,"TCXO (as C2), phase-locked, 10 s",tx-duty,severe,10.0,4.08897,13.1451,18.8547,14.9111,13.6524,13.7005,13.6781
+disciplined,D4,"TCXO (as C2), phase-locked, 10 s",vehicle-sun,severe,10.0,0.0129862,0.118208,0.183978,0.305529,0.258824,0.191261,0.184005
+disciplined,D4,"TCXO (as C2), phase-locked, 10 s",sun-cloud,severe,10.0,3.67914,11.7984,16.627,12.7529,11.8576,11.8766,11.7919
+disciplined,D4,"TCXO (as C2), phase-locked, 10 s",vehicle-ac,severe,10.0,0.077917,0.709249,1.07798,1.90288,1.70876,1.38508,1.35033
+disciplined,D4,"TCXO (as C2), phase-locked, 10 s",local-step-worst,worst,10.0,16.318,47.1521,74.6387,53.8899,50.2555,51.3966,51.4206
+disciplined,D4,"TCXO (as C2), phase-locked, 10 s",power-up,worst,10.0,5.39117,15.8519,24.5097,18.3169,16.8098,17.1215,17.1552
+disciplined,D4,"TCXO (as C2), phase-locked, 10 s",vehicle-dash,worst,10.0,0.107026,0.971273,1.4744,2.51935,1.95191,1.57207,1.56413
+disciplined,D4,"TCXO (as C2), phase-locked, 10 s",vehicle-vent,worst,10.0,0.316761,2.86407,4.4397,7.57503,9.30226,4.99633,4.99449
+disciplined,D4,"TCXO (as C2), phase-locked, 10 s",carried,worst,10.0,24.477,70.7281,111.958,80.8349,75.3833,77.0949,77.1309
+disciplined,D4,"TCXO (as C2), phase-locked, 10 s",beside-pa,worst,10.0,22.093,66.6804,112.022,99.576,93.7262,,93.7186
+disciplined,D5,"TCXO (as C2), phase-locked, 60 s",room-hvac,moderate,60.0,0.0102516,0.10241,0.304674,0.92716,1.56064,1.43426,0.875419
+disciplined,D5,"TCXO (as C2), phase-locked, 60 s",setback,moderate,60.0,0.00132149,0.0130608,0.0363546,0.109969,0.176008,0.125757,0.125753
+disciplined,D5,"TCXO (as C2), phase-locked, 60 s",outdoor-shade,moderate,60.0,0.00198223,0.0195912,0.0545318,0.164954,0.264011,0.188629,0.188629
+disciplined,D5,"TCXO (as C2), phase-locked, 60 s",pc-load-mild,moderate,60.0,0.213501,1.48756,1.77063,3.6722,2.17682,1.8695,1.93153
+disciplined,D5,"TCXO (as C2), phase-locked, 60 s",room-hvac-bare,severe,60.0,0.128436,1.28259,3.80538,11.2296,14.9751,11.2296,8.0513
+disciplined,D5,"TCXO (as C2), phase-locked, 60 s",local-step,severe,60.0,2.66742,18.4882,21.5805,45.5289,24.7729,23.1825,23.789
+disciplined,D5,"TCXO (as C2), phase-locked, 60 s",pc-load,severe,60.0,2.66517,18.3127,21.5271,44.7417,25.6107,22.4572,23.228
+disciplined,D5,"TCXO (as C2), phase-locked, 60 s",tx-sustained,severe,60.0,4.44695,30.912,36.4762,76.2445,43.4518,39.0193,39.9744
+disciplined,D5,"TCXO (as C2), phase-locked, 60 s",tx-duty,severe,60.0,4.58901,31.8045,42.9579,106.914,83.2177,95.887,77.447
+disciplined,D5,"TCXO (as C2), phase-locked, 60 s",vehicle-sun,severe,60.0,0.0387088,0.382306,1.06728,3.17813,4.47765,3.23332,3.21887
+disciplined,D5,"TCXO (as C2), phase-locked, 60 s",sun-cloud,severe,60.0,4.00559,27.778,35.8206,68.2649,37.9927,52.5931,36.386
+disciplined,D5,"TCXO (as C2), phase-locked, 60 s",vehicle-ac,severe,60.0,0.245509,2.45226,7.28877,21.9468,34.0303,23.0671,20.024
+disciplined,D5,"TCXO (as C2), phase-locked, 60 s",local-step-worst,worst,60.0,17.7478,120.545,144.94,289.8,170.617,148.597,150.209
+disciplined,D5,"TCXO (as C2), phase-locked, 60 s",power-up,worst,60.0,5.86337,40.2878,47.3596,98.4317,56.3435,49.4059,51.1016
+disciplined,D5,"TCXO (as C2), phase-locked, 60 s",vehicle-dash,worst,60.0,0.3129,3.08747,9.13182,26.8124,34.1842,27.1835,22.8379
+disciplined,D5,"TCXO (as C2), phase-locked, 60 s",vehicle-vent,worst,60.0,1.02104,10.1949,30.2131,88.0556,110.225,72.9114,72.7316
+disciplined,D5,"TCXO (as C2), phase-locked, 60 s",carried,worst,60.0,26.6218,180.818,217.41,434.7,255.926,222.895,225.313
+disciplined,D5,"TCXO (as C2), phase-locked, 60 s",beside-pa,worst,60.0,30.3101,227.593,394.598,447.645,350.476,,329.86
+disciplined,D6,"TCXO (as C3), phase-locked, 60 s",room-hvac,moderate,60.0,0.024952,0.246699,0.674644,2.05234,3.46644,3.17733,2.06818
+disciplined,D6,"TCXO (as C3), phase-locked, 60 s",setback,moderate,60.0,0.00341442,0.0337819,0.0929378,0.244814,0.39493,0.256828,0.25682
+disciplined,D6,"TCXO (as C3), phase-locked, 60 s",outdoor-shade,moderate,60.0,0.00512164,0.0506728,0.139407,0.367221,0.592394,0.38523,0.38523
+disciplined,D6,"TCXO (as C3), phase-locked, 60 s",pc-load-mild,moderate,60.0,0.534431,3.76431,4.68442,8.78987,5.58194,4.79955,4.99367
+disciplined,D6,"TCXO (as C3), phase-locked, 60 s",room-hvac-bare,severe,60.0,0.290253,2.89858,8.60075,25.4104,34.4041,25.4104,19.7363
+disciplined,D6,"TCXO (as C3), phase-locked, 60 s",local-step,severe,60.0,6.67701,46.786,57.1363,109.414,64.5289,58.6082,61.4664
+disciplined,D6,"TCXO (as C3), phase-locked, 60 s",pc-load,severe,60.0,6.67138,46.3438,54.847,108.132,57.471,58.3245,59.9576
+disciplined,D6,"TCXO (as C3), phase-locked, 60 s",tx-sustained,severe,60.0,11.1315,78.2243,96.5339,182.838,112.245,98.4947,103.32
+disciplined,D6,"TCXO (as C3), phase-locked, 60 s",tx-duty,severe,60.0,11.5509,81.1524,112.112,264.974,199.681,227.794,186.473
+disciplined,D6,"TCXO (as C3), phase-locked, 60 s",vehicle-sun,severe,60.0,0.0999203,0.987925,2.70238,7.16214,10.2564,6.69959,6.66971
+disciplined,D6,"TCXO (as C3), phase-locked, 60 s",sun-cloud,severe,60.0,10.0242,70.2682,92.4693,164.052,96.753,131.512,92.1611
+disciplined,D6,"TCXO (as C3), phase-locked, 60 s",vehicle-ac,severe,60.0,0.599522,5.92755,16.2685,49.0059,76.528,50.845,47.3899
+disciplined,D6,"TCXO (as C3), phase-locked, 60 s",local-step-worst,worst,60.0,44.4259,305.081,346.642,704.67,383.172,383.786,387.283
+disciplined,D6,"TCXO (as C3), phase-locked, 60 s",power-up,worst,60.0,14.677,101.956,120.663,237.89,126.436,128.314,131.907
+disciplined,D6,"TCXO (as C3), phase-locked, 60 s",vehicle-dash,worst,60.0,0.806763,7.96939,21.6372,60.8917,79.1915,57.0561,47.9654
+disciplined,D6,"TCXO (as C3), phase-locked, 60 s",vehicle-vent,worst,60.0,2.33153,23.1415,68.5868,200.106,257.126,174.032,173.644
+disciplined,D6,"TCXO (as C3), phase-locked, 60 s",carried,worst,60.0,66.6389,457.622,519.963,1057,574.758,575.679,580.924
+disciplined,D6,"TCXO (as C3), phase-locked, 60 s",beside-pa,worst,60.0,75.1376,568.039,983.023,1116.3,827.824,,781.506
+disciplined,D7,"TCXO (as C2), phase-locked, 300 s",room-hvac,moderate,300.0,0.0345822,0.345015,1.01576,2.93951,8.23747,5.72552,6.97237
+disciplined,D7,"TCXO (as C2), phase-locked, 300 s",setback,moderate,300.0,0.00414264,0.0414222,0.124165,0.410068,1.13548,1.73809,1.71784
+disciplined,D7,"TCXO (as C2), phase-locked, 300 s",outdoor-shade,moderate,300.0,0.00621377,0.0621314,0.186242,0.615083,1.70317,2.607,2.57676
+disciplined,D7,"TCXO (as C2), phase-locked, 300 s",pc-load-mild,moderate,300.0,0.216387,1.71842,3.01927,5.47588,9.80997,7.81992,6.7953
+disciplined,D7,"TCXO (as C2), phase-locked, 300 s",room-hvac-bare,severe,300.0,0.344139,3.42987,10.0149,27.9474,78.6847,28.031,50.0255
+disciplined,D7,"TCXO (as C2), phase-locked, 300 s",local-step,severe,300.0,2.70348,21.3637,36.9998,67.83,111.731,96.801,74.5653
+disciplined,D7,"TCXO (as C2), phase-locked, 300 s",pc-load,severe,300.0,2.70121,21.1713,35.8013,66.5891,96.3195,82.4105,63.1506
+disciplined,D7,"TCXO (as C2), phase-locked, 300 s",tx-sustained,severe,300.0,4.50706,35.714,62.3491,113.646,196.032,165.417,133.061
+disciplined,D7,"TCXO (as C2), phase-locked, 300 s",tx-duty,severe,300.0,5.71972,47.5772,96.007,181.494,147.943,203.93,130.648
+disciplined,D7,"TCXO (as C2), phase-locked, 300 s",vehicle-sun,severe,300.0,0.106341,1.06325,3.18587,10.4742,27.9079,36.1526,34.4973
+disciplined,D7,"TCXO (as C2), phase-locked, 300 s",sun-cloud,severe,300.0,4.05353,32.0322,55.4766,124.575,225.986,235.861,137.12
+disciplined,D7,"TCXO (as C2), phase-locked, 300 s",vehicle-ac,severe,300.0,0.698193,6.98114,20.9245,69.0369,189.756,301.802,217.089
+disciplined,D7,"TCXO (as C2), phase-locked, 300 s",local-step-worst,worst,300.0,17.9879,139.454,228.48,431.141,535.086,442.456,355.25
+disciplined,D7,"TCXO (as C2), phase-locked, 300 s",power-up,worst,300.0,5.94266,46.5768,78.7628,146.496,211.903,181.303,138.931
+disciplined,D7,"TCXO (as C2), phase-locked, 300 s",vehicle-dash,worst,300.0,0.943535,9.43377,28.2631,92.7812,244.855,312.754,223.727
+disciplined,D7,"TCXO (as C2), phase-locked, 300 s",vehicle-vent,worst,300.0,2.73861,27.2906,79.6006,212.043,505.914,541.518,440.383
+disciplined,D7,"TCXO (as C2), phase-locked, 300 s",carried,worst,300.0,26.9819,209.181,342.719,646.712,802.629,663.685,532.875
+disciplined,D7,"TCXO (as C2), phase-locked, 300 s",beside-pa,worst,300.0,29.5408,250.242,529.955,741.471,434.68,,392.352
+disciplined,D8,"Miniature OCXO (as C6), phase-locked, 100 s",room-hvac,moderate,100.0,0.000360286,0.003602,0.0107852,0.0351764,0.0881862,0.0656036,0.0549446
+disciplined,D8,"Miniature OCXO (as C6), phase-locked, 100 s",setback,moderate,100.0,3.90646e-05,0.000390538,0.00116902,0.00380008,0.00924367,0.0107013,0.010701
+disciplined,D8,"Miniature OCXO (as C6), phase-locked, 100 s",outdoor-shade,moderate,100.0,5.85965e-05,0.000585804,0.00175351,0.00570008,0.0138654,0.0160514,0.0160514
+disciplined,D8,"Miniature OCXO (as C6), phase-locked, 100 s",pc-load-mild,moderate,100.0,0.000527648,0.00526933,0.0156358,0.0460831,0.0529566,0.0722224,0.0624847
+disciplined,D8,"Miniature OCXO (as C6), phase-locked, 100 s",room-hvac-bare,severe,100.0,0.0037272,0.0372584,0.111446,0.359317,0.818968,0.359318,0.44533
+disciplined,D8,"Miniature OCXO (as C6), phase-locked, 100 s",local-step,severe,100.0,0.00633505,0.0632548,0.18746,0.54439,0.714775,0.838555,0.70316
+disciplined,D8,"Miniature OCXO (as C6), phase-locked, 100 s",pc-load,severe,100.0,0.00595644,0.0594594,0.175851,0.498561,0.721948,0.685492,0.605982
+disciplined,D8,"Miniature OCXO (as C6), phase-locked, 100 s",tx-sustained,severe,100.0,0.0107937,0.107784,0.319648,0.935887,1.1541,1.47452,1.24009
+disciplined,D8,"Miniature OCXO (as C6), phase-locked, 100 s",tx-duty,severe,100.0,0.012119,0.12103,0.35925,1.06283,1.58552,1.43609,1.05403
+disciplined,D8,"Miniature OCXO (as C6), phase-locked, 100 s",vehicle-sun,severe,100.0,0.00101046,0.010101,0.0302166,0.0975167,0.222739,0.239945,0.238212
+disciplined,D8,"Miniature OCXO (as C6), phase-locked, 100 s",sun-cloud,severe,100.0,0.0105529,0.105378,0.312505,0.914692,1.5275,1.32312,1.3539
+disciplined,D8,"Miniature OCXO (as C6), phase-locked, 100 s",vehicle-ac,severe,100.0,0.00831484,0.0831252,0.248815,0.808583,1.96802,1.8538,1.42927
+disciplined,D8,"Miniature OCXO (as C6), phase-locked, 100 s",local-step-worst,worst,100.0,0.0368899,0.368126,1.08585,2.9844,4.49977,3.65008,3.42601
+disciplined,D8,"Miniature OCXO (as C6), phase-locked, 100 s",power-up,worst,100.0,0.0131042,0.130811,0.386872,1.09683,1.58829,1.50808,1.33316
+disciplined,D8,"Miniature OCXO (as C6), phase-locked, 100 s",vehicle-dash,worst,100.0,0.0094107,0.094073,0.281396,0.907595,2.08699,2.06542,1.48654
+disciplined,D8,"Miniature OCXO (as C6), phase-locked, 100 s",vehicle-vent,worst,100.0,0.0249189,0.249083,0.744686,2.38786,5.21499,3.54638,3.37693
+disciplined,D8,"Miniature OCXO (as C6), phase-locked, 100 s",carried,worst,100.0,0.0553348,0.552189,1.62877,4.47659,6.74966,5.47512,5.13901
+disciplined,D8,"Miniature OCXO (as C6), phase-locked, 100 s",beside-pa,worst,100.0,0.0610206,0.605308,1.73089,3.49352,4.74892,,3.50272
+disciplined,D9,"OCXO (as C7), phase-locked, 100 s",room-hvac,moderate,100.0,4.96727e-05,0.000496657,0.00148827,0.00489717,0.0131742,0.00938999,0.00950664
+disciplined,D9,"OCXO (as C7), phase-locked, 100 s",setback,moderate,100.0,5.97822e-06,5.97727e-05,0.000179087,0.000588284,0.00155879,0.00216515,0.00216504
+disciplined,D9,"OCXO (as C7), phase-locked, 100 s",outdoor-shade,moderate,100.0,8.9672e-06,8.96576e-05,0.000268626,0.000882413,0.00233815,0.00324755,0.00324755
+disciplined,D9,"OCXO (as C7), phase-locked, 100 s",pc-load-mild,moderate,100.0,6.47224e-05,0.000646674,0.00192676,0.00594631,0.00964126,0.0116651,0.00984407
+disciplined,D9,"OCXO (as C7), phase-locked, 100 s",room-hvac-bare,severe,100.0,0.000472511,0.00472395,0.0141438,0.0460989,0.114504,0.0461232,0.0668628
+disciplined,D9,"OCXO (as C7), phase-locked, 100 s",local-step,severe,100.0,0.000769822,0.00769069,0.0228909,0.0698183,0.100211,0.13836,0.107607
+disciplined,D9,"OCXO (as C7), phase-locked, 100 s",pc-load,severe,100.0,0.000714563,0.00713721,0.0212084,0.0634672,0.088921,0.112459,0.089686
+disciplined,D9,"OCXO (as C7), phase-locked, 100 s",tx-sustained,severe,100.0,0.00131823,0.0131704,0.0392231,0.120413,0.184962,0.241497,0.192627
+disciplined,D9,"OCXO (as C7), phase-locked, 100 s",tx-duty,severe,100.0,0.00147081,0.014696,0.0437956,0.134284,0.195663,0.20411,0.138682
+disciplined,D9,"OCXO (as C7), phase-locked, 100 s",vehicle-sun,severe,100.0,0.00014997,0.00149937,0.00449022,0.0146722,0.0371515,0.0463853,0.0452769
+disciplined,D9,"OCXO (as C7), phase-locked, 100 s",sun-cloud,severe,100.0,0.00146027,0.0145905,0.0434786,0.134422,0.254646,0.227894,0.197552
+disciplined,D9,"OCXO (as C7), phase-locked, 100 s",vehicle-ac,severe,100.0,0.00114853,0.0114833,0.0344024,0.112891,0.296899,0.370605,0.269647
+disciplined,D9,"OCXO (as C7), phase-locked, 100 s",local-step-worst,worst,100.0,0.00436604,0.0435973,0.129274,0.377496,0.549115,0.581135,0.492035
+disciplined,D9,"OCXO (as C7), phase-locked, 100 s",power-up,worst,100.0,0.00157204,0.0157019,0.0466585,0.139628,0.195626,0.247409,0.197309
+disciplined,D9,"OCXO (as C7), phase-locked, 100 s",vehicle-dash,worst,100.0,0.0014068,0.0140648,0.0421182,0.137551,0.348066,0.402398,0.269908
+disciplined,D9,"OCXO (as C7), phase-locked, 100 s",vehicle-vent,worst,100.0,0.00300811,0.0300725,0.0900102,0.292337,0.707554,0.650737,0.5565
+disciplined,D9,"OCXO (as C7), phase-locked, 100 s",carried,worst,100.0,0.00654906,0.065396,0.193911,0.566244,0.823672,0.871702,0.738053
+disciplined,D9,"OCXO (as C7), phase-locked, 100 s",beside-pa,worst,100.0,0.00727559,0.0713086,0.200793,0.436377,0.542659,,0.440446
+disciplined,D10,"OCXO (as C7), phase-locked, 1000 s",room-hvac,moderate,1000.0,0.000240478,0.00240437,0.00720337,0.0236434,0.0627034,0.0536078,0.0694119
+disciplined,D10,"OCXO (as C7), phase-locked, 1000 s",setback,moderate,1000.0,7.46596e-05,0.000746585,0.00223949,0.00745486,0.0221004,0.0629051,0.0837159
+disciplined,D10,"OCXO (as C7), phase-locked, 1000 s",outdoor-shade,moderate,1000.0,0.000109559,0.00109557,0.00328632,0.0109393,0.0324239,0.0943576,0.125574
+disciplined,D10,"OCXO (as C7), phase-locked, 1000 s",pc-load-mild,moderate,1000.0,0.000258976,0.00258962,0.00776549,0.0257572,0.0739976,0.153903,0.153905
+disciplined,D10,"OCXO (as C7), phase-locked, 1000 s",room-hvac-bare,severe,1000.0,0.00150173,0.015012,0.0449054,0.14493,0.352679,0.181984,0.305761
+disciplined,D10,"OCXO (as C7), phase-locked, 1000 s",local-step,severe,1000.0,0.00273029,0.0273007,0.0818491,0.270825,0.761629,1.22852,1.31329
+disciplined,D10,"OCXO (as C7), phase-locked, 1000 s",pc-load,severe,1000.0,0.00220586,0.0220559,0.0661025,0.21788,0.592587,0.663965,0.863389
+disciplined,D10,"OCXO (as C7), phase-locked, 1000 s",tx-sustained,severe,1000.0,0.00497386,0.0497353,0.149127,0.494093,1.40586,2.60693,2.65239
+disciplined,D10,"OCXO (as C7), phase-locked, 1000 s",tx-duty,severe,1000.0,0.00373057,0.0367973,0.106948,0.314403,0.584452,0.758623,0.647337
+disciplined,D10,"OCXO (as C7), phase-locked, 1000 s",vehicle-sun,severe,1000.0,0.00188698,0.0188694,0.0566002,0.18836,0.55709,1.5923,1.38477
+disciplined,D10,"OCXO (as C7), phase-locked, 1000 s",sun-cloud,severe,1000.0,0.00469164,0.046914,0.140684,0.466745,1.34417,1.66276,1.84089
+disciplined,D10,"OCXO (as C7), phase-locked, 1000 s",vehicle-ac,severe,1000.0,0.00800393,0.0800282,0.239816,0.789515,2.18834,3.87261,3.94079
+disciplined,D10,"OCXO (as C7), phase-locked, 1000 s",local-step-worst,worst,1000.0,0.0118865,0.118844,0.356023,1.1677,3.04679,4.05641,3.93208
+disciplined,D10,"OCXO (as C7), phase-locked, 1000 s",power-up,worst,1000.0,0.0048529,0.0485231,0.145425,0.479336,1.30369,1.46072,1.89946
+disciplined,D10,"OCXO (as C7), phase-locked, 1000 s",vehicle-dash,worst,1000.0,0.00819184,0.0819161,0.245694,0.81685,2.35724,4.34022,4.45743
+disciplined,D10,"OCXO (as C7), phase-locked, 1000 s",vehicle-vent,worst,1000.0,0.0147166,0.147127,0.440444,1.43378,3.70096,3.81439,5.09668
+disciplined,D10,"OCXO (as C7), phase-locked, 1000 s",carried,worst,1000.0,0.0178297,0.178266,0.534035,1.75154,4.57019,6.08461,5.89813
+disciplined,D10,"OCXO (as C7), phase-locked, 1000 s",beside-pa,worst,1000.0,0.012753,0.125242,0.36076,1.03719,1.95433,,2.02405
+disciplined,D11,"High-grade OCXO (as C8), phase-locked, 1000 s",room-hvac,moderate,1000.0,2.71209e-06,2.71174e-05,8.12657e-05,0.000267619,0.000720467,0.000648315,0.00101973
+disciplined,D11,"High-grade OCXO (as C8), phase-locked, 1000 s",setback,moderate,1000.0,1.20086e-06,1.20085e-05,3.60225e-05,0.000119959,0.000356825,0.00103979,0.00154568
+disciplined,D11,"High-grade OCXO (as C8), phase-locked, 1000 s",outdoor-shade,moderate,1000.0,1.74164e-06,1.74162e-05,5.2244e-05,0.000173973,0.000517372,0.00155969,0.00231852
+disciplined,D11,"High-grade OCXO (as C8), phase-locked, 1000 s",pc-load-mild,moderate,1000.0,3.47919e-06,3.47907e-05,0.000104344,0.00034675,0.00101263,0.00248552,0.00257085
+disciplined,D11,"High-grade OCXO (as C8), phase-locked, 1000 s",room-hvac-bare,severe,1000.0,1.63404e-05,0.000163357,0.000488927,0.00158683,0.00387262,0.00214763,0.00402051
+disciplined,D11,"High-grade OCXO (as C8), phase-locked, 1000 s",local-step,severe,1000.0,3.52043e-05,0.000352025,0.00105564,0.00350217,0.0100781,0.0208393,0.0208621
+disciplined,D11,"High-grade OCXO (as C8), phase-locked, 1000 s",pc-load,severe,1000.0,2.73029e-05,0.000273007,0.000818491,0.00270825,0.00761629,0.0122852,0.0131329
+disciplined,D11,"High-grade OCXO (as C8), phase-locked, 1000 s",tx-sustained,severe,1000.0,6.54468e-05,0.000654441,0.00196266,0.00651728,0.0189064,0.0429039,0.0431518
+disciplined,D11,"High-grade OCXO (as C8), phase-locked, 1000 s",tx-duty,severe,1000.0,4.129e-05,0.000407681,0.00118816,0.00355151,0.00731039,0.00988773,0.0101977
+disciplined,D11,"High-grade OCXO (as C8), phase-locked, 1000 s",vehicle-sun,severe,1000.0,3.00834e-05,0.000300831,0.000902406,0.00300476,0.0089289,0.0259699,0.0251148
+disciplined,D11,"High-grade OCXO (as C8), phase-locked, 1000 s",sun-cloud,severe,1000.0,5.40754e-05,0.000540737,0.00162179,0.00539023,0.0157068,0.0201285,0.0262476
+disciplined,D11,"High-grade OCXO (as C8), phase-locked, 1000 s",vehicle-ac,severe,1000.0,0.000108895,0.00108886,0.00326427,0.0107939,0.0303435,0.0608343,0.0608863
+disciplined,D11,"High-grade OCXO (as C8), phase-locked, 1000 s",local-step-worst,worst,1000.0,0.000142369,0.00142353,0.00426653,0.0140695,0.0384533,0.0529208,0.05804
+disciplined,D11,"High-grade OCXO (as C8), phase-locked, 1000 s",power-up,worst,1000.0,6.00665e-05,0.000600616,0.00180068,0.00595815,0.0167558,0.0270273,0.0288923
+disciplined,D11,"High-grade OCXO (as C8), phase-locked, 1000 s",vehicle-dash,worst,1000.0,0.000118863,0.00118847,0.00356135,0.0117588,0.0334107,0.0680218,0.0680319
+disciplined,D11,"High-grade OCXO (as C8), phase-locked, 1000 s",vehicle-vent,worst,1000.0,0.000184002,0.0018397,0.00551142,0.0180839,0.0481578,0.068039,0.0745577
+disciplined,D11,"High-grade OCXO (as C8), phase-locked, 1000 s",carried,worst,1000.0,0.000213554,0.00213529,0.0063998,0.0211042,0.05768,0.0793812,0.0870601
+disciplined,D11,"High-grade OCXO (as C8), phase-locked, 1000 s",beside-pa,worst,1000.0,0.000134103,0.00132273,0.00384862,0.0114956,0.0246612,,0.0284707
+disciplined,D12,"Crystal (as F3), frequency-locked, 10 s",room-hvac,moderate,10.0,0.0267125,0.267094,0.800546,2.64135,7.34921,5.13115,6.02447
+disciplined,D12,"Crystal (as F3), frequency-locked, 10 s",setback,moderate,10.0,0.00484696,0.048464,0.145258,0.479244,1.33313,2.9717,3.69905
+disciplined,D12,"Crystal (as F3), frequency-locked, 10 s",outdoor-shade,moderate,10.0,0.00727001,0.0726917,0.217873,0.718815,1.99936,4.45267,5.50768
+disciplined,D12,"Crystal (as F3), frequency-locked, 10 s",pc-load-mild,moderate,10.0,0.104068,1.03321,2.93747,6.75395,7.65873,4.82386,7.88007
+disciplined,D12,"Crystal (as F3), frequency-locked, 10 s",room-hvac-bare,severe,10.0,0.317101,3.1698,9.48028,30.5501,72.4164,30.5501,43.0722
+disciplined,D12,"Crystal (as F3), frequency-locked, 10 s",local-step,severe,10.0,1.28048,12.7049,35.9464,79.3028,74.0711,69.6983,86.1532
+disciplined,D12,"Crystal (as F3), frequency-locked, 10 s",pc-load,severe,10.0,1.24996,12.3903,34.8021,72.2984,51.2722,71.4222,74.6171
+disciplined,D12,"Crystal (as F3), frequency-locked, 10 s",tx-sustained,severe,10.0,2.15106,21.3488,60.5327,135.805,135.884,111.549,150.704
+disciplined,D12,"Crystal (as F3), frequency-locked, 10 s",tx-duty,severe,10.0,2.15035,21.3417,60.5125,135.759,160.139,167.324,143.679
+disciplined,D12,"Crystal (as F3), frequency-locked, 10 s",vehicle-sun,severe,10.0,0.125171,1.25141,3.74715,12.2317,31.542,50.836,50.9462
+disciplined,D12,"Crystal (as F3), frequency-locked, 10 s",sun-cloud,severe,10.0,2.0441,20.2885,57.5544,129.836,165.825,183.622,134.588
+disciplined,D12,"Crystal (as F3), frequency-locked, 10 s",vehicle-ac,severe,10.0,0.760681,7.60527,22.7787,74.5729,196.152,252.325,262.911
+disciplined,D12,"Crystal (as F3), frequency-locked, 10 s",local-step-worst,worst,10.0,8.06054,79.7777,221.403,412.755,322.877,411.168,412.887
+disciplined,D12,"Crystal (as F3), frequency-locked, 10 s",power-up,worst,10.0,2.83704,28.1245,79.0477,165.222,118.876,163.718,171.083
+disciplined,D12,"Crystal (as F3), frequency-locked, 10 s",vehicle-dash,worst,10.0,0.892174,8.91798,26.6631,85.5886,194.902,216.08,217.816
+disciplined,D12,"Crystal (as F3), frequency-locked, 10 s",vehicle-vent,worst,10.0,2.36941,23.6822,70.7587,225.552,487.033,488.943,489.158
+disciplined,D12,"Crystal (as F3), frequency-locked, 10 s",carried,worst,10.0,12.1957,120.798,337.35,664.706,513.147,666.027,669.088
+disciplined,D12,"Crystal (as F3), frequency-locked, 10 s",beside-pa,worst,10.0,11.7538,116.675,331.163,449.92,565.414,,569.675
+disciplined,D13,"Crystal (as F3), frequency-locked, 60 s",room-hvac,moderate,60.0,0.148685,1.48672,4.45695,14.7375,41.53,28.7992,33.4579
+disciplined,D13,"Crystal (as F3), frequency-locked, 60 s",setback,moderate,60.0,0.0272173,0.27215,0.815881,2.69848,7.6172,17.5532,22.1939
+disciplined,D13,"Crystal (as F3), frequency-locked, 60 s",outdoor-shade,moderate,60.0,0.0408216,0.408181,1.22369,4.04724,11.4235,26.3017,33.0451
+disciplined,D13,"Crystal (as F3), frequency-locked, 60 s",pc-load-mild,moderate,60.0,0.322945,3.22536,9.5778,28.6213,45.7495,29.9584,45.75
+disciplined,D13,"Crystal (as F3), frequency-locked, 60 s",room-hvac-bare,severe,60.0,1.60201,16.016,47.9478,156.144,391.983,156.144,236.548
+disciplined,D13,"Crystal (as F3), frequency-locked, 60 s",local-step,severe,60.0,3.87032,38.6463,114.572,336.081,464.832,387.111,481.794
+disciplined,D13,"Crystal (as F3), frequency-locked, 60 s",pc-load,severe,60.0,3.64795,36.4152,107.705,307.748,346.696,381.923,400.386
+disciplined,D13,"Crystal (as F3), frequency-locked, 60 s",tx-sustained,severe,60.0,6.57384,65.6468,194.743,575.318,838.123,626.997,852.916
+disciplined,D13,"Crystal (as F3), frequency-locked, 60 s",tx-duty,severe,60.0,6.57163,65.6247,194.678,575.123,732.765,795.028,653.35
+disciplined,D13,"Crystal (as F3), frequency-locked, 60 s",vehicle-sun,severe,60.0,0.672376,6.72265,20.1411,66.1435,176.675,303.684,305.375
+disciplined,D13,"Crystal (as F3), frequency-locked, 60 s",sun-cloud,severe,60.0,6.46331,64.5488,191.626,570.902,937.237,1036.83,754.06
+disciplined,D13,"Crystal (as F3), frequency-locked, 60 s",vehicle-ac,severe,60.0,4.12844,41.2785,123.693,407.005,1101.75,1445.03,1513.22
+disciplined,D13,"Crystal (as F3), frequency-locked, 60 s",local-step-worst,worst,60.0,22.3681,223.167,657.214,1787.91,1545.07,2068.52,2079.09
+disciplined,D13,"Crystal (as F3), frequency-locked, 60 s",power-up,worst,60.0,8.30572,82.9135,245.296,702.802,801.597,877.66,920.228
+disciplined,D13,"Crystal (as F3), frequency-locked, 60 s",vehicle-dash,worst,60.0,4.54722,45.4593,136.066,442.027,1080.16,1277.53,1288.3
+disciplined,D13,"Crystal (as F3), frequency-locked, 60 s",vehicle-vent,worst,60.0,11.829,118.253,353.84,1145.6,2660.45,2708.02,2709.86
+disciplined,D13,"Crystal (as F3), frequency-locked, 60 s",carried,worst,60.0,34.7169,346.47,1022.71,2849.36,2509.77,3412.01,3430.81
+disciplined,D13,"Crystal (as F3), frequency-locked, 60 s",beside-pa,worst,60.0,35.9655,359.104,1042.53,2065.92,1998.92,,2079.06
+disciplined,D14,"TCXO (as C2), frequency-locked, 30 s",room-hvac,moderate,30.0,0.014253,0.141475,0.399986,0.821869,1.83764,1.29823,1.72342
+disciplined,D14,"TCXO (as C2), frequency-locked, 30 s",setback,moderate,30.0,0.00136112,0.013478,0.0373508,0.121174,0.328869,0.712472,0.891856
+disciplined,D14,"TCXO (as C2), frequency-locked, 30 s",outdoor-shade,moderate,30.0,0.00204166,0.0202168,0.0560258,0.181761,0.493303,1.06871,1.33779
+disciplined,D14,"TCXO (as C2), frequency-locked, 30 s",pc-load-mild,moderate,30.0,0.213511,1.49535,1.89021,3.42183,3.78053,3.11457,1.99135
+disciplined,D14,"TCXO (as C2), frequency-locked, 30 s",room-hvac-bare,severe,30.0,0.147519,1.46046,4.04182,9.19531,20.4707,9.19531,14.4657
+disciplined,D14,"TCXO (as C2), frequency-locked, 30 s",local-step,severe,30.0,2.66754,18.5852,23.062,42.6871,43.3643,30.3827,24.5019
+disciplined,D14,"TCXO (as C2), frequency-locked, 30 s",pc-load,severe,30.0,2.6653,18.4093,22.1494,42.3205,37.9543,25.2534,23.8884
+disciplined,D14,"TCXO (as C2), frequency-locked, 30 s",tx-sustained,severe,30.0,4.44716,31.074,38.9576,71.2487,75.7733,57.099,41.1941
+disciplined,D14,"TCXO (as C2), frequency-locked, 30 s",tx-duty,severe,30.0,4.77374,33.9806,49.7327,107.329,79.7635,81.3304,75.4913
+disciplined,D14,"TCXO (as C2), frequency-locked, 30 s",vehicle-sun,severe,30.0,0.0398177,0.394004,1.08568,3.36,8.33403,13.5649,14.1468
+disciplined,D14,"TCXO (as C2), frequency-locked, 30 s",sun-cloud,severe,30.0,3.99965,27.8663,36.1961,66.6552,71.8123,80.2852,53.9362
+disciplined,D14,"TCXO (as C2), frequency-locked, 30 s",vehicle-ac,severe,30.0,0.316173,3.13604,8.81373,20.16,50.0042,62.7125,65.3955
+disciplined,D14,"TCXO (as C2), frequency-locked, 30 s",local-step-worst,worst,30.0,17.7487,121.185,139.926,276.78,216.872,155.493,154.209
+disciplined,D14,"TCXO (as C2), frequency-locked, 30 s",power-up,worst,30.0,5.86365,40.5004,48.7287,93.1051,83.4995,55.5575,52.5545
+disciplined,D14,"TCXO (as C2), frequency-locked, 30 s",vehicle-dash,worst,30.0,0.345933,3.42245,9.41667,25.7399,57.3929,71.3938,71.7535
+disciplined,D14,"TCXO (as C2), frequency-locked, 30 s",vehicle-vent,worst,30.0,1.16252,11.5043,31.7335,70.5369,175.149,140.402,140.453
+disciplined,D14,"TCXO (as C2), frequency-locked, 30 s",carried,worst,30.0,26.623,181.778,209.889,415.17,325.308,233.239,231.314
+disciplined,D14,"TCXO (as C2), frequency-locked, 30 s",beside-pa,worst,30.0,29.4198,220.753,377.098,444.931,285.295,,285.437
+disciplined,D15,"TCXO (as C2), frequency-locked, 300 s",room-hvac,moderate,300.0,0.0511492,0.510861,1.51747,4.55057,10.784,7.83361,7.67287
+disciplined,D15,"TCXO (as C2), frequency-locked, 300 s",setback,moderate,300.0,0.00706917,0.07069,0.212031,0.705285,2.07765,5.78778,8.48819
+disciplined,D15,"TCXO (as C2), frequency-locked, 300 s",outdoor-shade,moderate,300.0,0.0106037,0.106035,0.318046,1.05793,3.11647,8.68168,12.7324
+disciplined,D15,"TCXO (as C2), frequency-locked, 300 s",pc-load-mild,moderate,300.0,0.216751,1.74968,3.22068,5.72774,13.1874,15.7855,13.4775
+disciplined,D15,"TCXO (as C2), frequency-locked, 300 s",room-hvac-bare,severe,300.0,0.457843,4.56881,13.4765,37.6088,88.6385,37.61,52.5491
+disciplined,D15,"TCXO (as C2), frequency-locked, 300 s",local-step,severe,300.0,2.70802,21.7531,39.4891,70.5356,150.554,126.293,127.245
+disciplined,D15,"TCXO (as C2), frequency-locked, 300 s",pc-load,severe,300.0,2.70575,21.5584,38.2444,68.7908,130.652,80.9375,94.9467
+disciplined,D15,"TCXO (as C2), frequency-locked, 300 s",tx-sustained,severe,300.0,4.51463,36.3642,66.524,118.536,263.735,266.298,243.55
+disciplined,D15,"TCXO (as C2), frequency-locked, 300 s",tx-duty,severe,300.0,5.75698,48.6857,102.574,185.521,146.653,207.541,138.769
+disciplined,D15,"TCXO (as C2), frequency-locked, 300 s",vehicle-sun,severe,300.0,0.158244,1.58237,4.74536,15.7516,45.5826,110.059,129.08
+disciplined,D15,"TCXO (as C2), frequency-locked, 300 s",sun-cloud,severe,300.0,4.13794,33.3512,61.1581,118.302,267.661,268.49,246.378
+disciplined,D15,"TCXO (as C2), frequency-locked, 300 s",vehicle-ac,severe,300.0,1.29085,12.8918,38.2736,114.401,298.944,341.442,412.28
+disciplined,D15,"TCXO (as C2), frequency-locked, 300 s",local-step-worst,worst,300.0,18.0182,142.015,244.37,443.009,732.944,447.106,486.779
+disciplined,D15,"TCXO (as C2), frequency-locked, 300 s",power-up,worst,300.0,5.95265,47.4285,84.1378,151.34,287.433,178.062,208.883
+disciplined,D15,"TCXO (as C2), frequency-locked, 300 s",vehicle-dash,worst,300.0,1.16051,11.5798,34.1339,100.638,284.714,441.635,480.944
+disciplined,D15,"TCXO (as C2), frequency-locked, 300 s",vehicle-vent,worst,300.0,3.78806,37.8011,111.507,314.575,698.649,615.834,654.266
+disciplined,D15,"TCXO (as C2), frequency-locked, 300 s",carried,worst,300.0,27.0273,213.023,366.554,664.514,1099.42,670.659,730.168
+disciplined,D15,"TCXO (as C2), frequency-locked, 300 s",beside-pa,worst,300.0,28.6697,245.473,534.07,778.921,620.197,,400.935
+disciplined,D16,"OCXO (as C7), frequency-locked, 300 s",room-hvac,moderate,300.0,0.000203616,0.00203572,0.00609663,0.0198591,0.0518901,0.0376401,0.0360918
+disciplined,D16,"OCXO (as C7), frequency-locked, 300 s",setback,moderate,300.0,5.65645e-05,0.000565637,0.00169672,0.00564858,0.0167593,0.0497151,0.0833313
+disciplined,D16,"OCXO (as C7), frequency-locked, 300 s",outdoor-shade,moderate,300.0,8.48467e-05,0.000848456,0.00254508,0.00847287,0.025139,0.0745727,0.125
+disciplined,D16,"OCXO (as C7), frequency-locked, 300 s",pc-load-mild,moderate,300.0,0.000216034,0.00216019,0.00647691,0.0214521,0.0608988,0.119566,0.119567
+disciplined,D16,"OCXO (as C7), frequency-locked, 300 s",room-hvac-bare,severe,300.0,0.00134421,0.0134362,0.0401669,0.128846,0.314314,0.128946,0.180197
+disciplined,D16,"OCXO (as C7), frequency-locked, 300 s",local-step,severe,300.0,0.00232569,0.0232545,0.0697054,0.23016,0.636062,0.937378,1.01816
+disciplined,D16,"OCXO (as C7), frequency-locked, 300 s",pc-load,severe,300.0,0.00192149,0.0192119,0.0575629,0.189142,0.501227,0.49539,0.676676
+disciplined,D16,"OCXO (as C7), frequency-locked, 300 s",tx-sustained,severe,300.0,0.00419237,0.0419201,0.125674,0.415666,1.16575,2.00846,2.05306
+disciplined,D16,"OCXO (as C7), frequency-locked, 300 s",tx-duty,severe,300.0,0.0034427,0.0339625,0.0986726,0.287679,0.495633,0.521259,0.527358
+disciplined,D16,"OCXO (as C7), frequency-locked, 300 s",vehicle-sun,severe,300.0,0.00112779,0.0112777,0.0338268,0.112519,0.331434,0.916811,1.24262
+disciplined,D16,"OCXO (as C7), frequency-locked, 300 s",sun-cloud,severe,300.0,0.00387091,0.0387062,0.116047,0.38414,1.08545,1.16853,1.46709
+disciplined,D16,"OCXO (as C7), frequency-locked, 300 s",vehicle-ac,severe,300.0,0.00650696,0.065058,0.194893,0.64067,1.77346,2.96675,3.08364
+disciplined,D16,"OCXO (as C7), frequency-locked, 300 s",local-step-worst,worst,300.0,0.0105525,0.105501,0.315928,1.03163,2.59563,2.57204,3.11915
+disciplined,D16,"OCXO (as C7), frequency-locked, 300 s",power-up,worst,300.0,0.00422728,0.0422662,0.126638,0.416112,1.1027,1.08986,1.48869
+disciplined,D16,"OCXO (as C7), frequency-locked, 300 s",vehicle-dash,worst,300.0,0.00649824,0.0649803,0.194892,0.647784,1.88555,3.32188,3.5037
+disciplined,D16,"OCXO (as C7), frequency-locked, 300 s",vehicle-vent,worst,300.0,0.0125677,0.125634,0.375874,1.21828,3.10123,2.88631,4.06239
+disciplined,D16,"OCXO (as C7), frequency-locked, 300 s",carried,worst,300.0,0.0158287,0.158251,0.473892,1.54744,3.89345,3.85806,4.67873
+disciplined,D16,"OCXO (as C7), frequency-locked, 300 s",beside-pa,worst,300.0,0.0122546,0.119999,0.343363,0.960906,1.64399,,1.6527

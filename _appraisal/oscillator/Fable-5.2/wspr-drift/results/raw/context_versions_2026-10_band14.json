@@ -1,0 +1,33 @@
+{
+ "name": "context_versions_2026-10_band14",
+ "sql": "SELECT multiIf(startsWith(version,'WD'),'wsprdaemon (WD\u2026)', match(version,'^[0-9]+[.][0-9]+'),'WSJT-X style (n.n\u2026)', version='' ,'(empty)', positionCaseInsensitive(version,'kiwi')>0,'KiwiSDR', 'other') AS family, count() AS spots, uniqExact(rx_sign) AS receivers, avg(drift != 0) AS nonzero_share FROM wspr.rx WHERE band = 14 AND time >= '2026-10-12 00:00:00' AND time < '2026-10-19 00:00:00' AND code = 1 GROUP BY family ORDER BY spots DESC",
+ "retrieved_utc": "2026-12-13T02:59:52Z",
+ "elapsed_seconds": 0.724,
+ "rows_read": 14092865,
+ "data": [
+  {
+   "family": "other",
+   "spots": 4856268,
+   "receivers": 567,
+   "nonzero_share": 0.104106074870662
+  },
+  {
+   "family": "WSJT-X style (n.n\u2026)",
+   "spots": 4496565,
+   "receivers": 1155,
+   "nonzero_share": 0.1548468664413836
+  },
+  {
+   "family": "wsprdaemon (WD\u2026)",
+   "spots": 4170973,
+   "receivers": 106,
+   "nonzero_share": 0.13047483165199103
+  },
+  {
+   "family": "(empty)",
+   "spots": 330546,
+   "receivers": 47,
+   "nonzero_share": 0.19035172109176937
+  }
+ ]
+}

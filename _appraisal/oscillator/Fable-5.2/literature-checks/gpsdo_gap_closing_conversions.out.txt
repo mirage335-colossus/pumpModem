@@ -1,0 +1,414 @@
+GPSDO gap-closing conversions (TCXO/XO pairs and thermal behaviour)
+Declared: envelope +-1.0e-10 pairwise; rates ppb/s {'XO': {'steady': 0.0067, 'hvac': 0.1, 'rapid': 0.4}, 'TCXO': {'steady': 0.0033, 'hvac': 0.05, 'rapid': 0.2}, 'OCXO': {'steady': 0.0017, 'hvac': 0.01, 'rapid': 0.05}}
+
+==============================================================================
+1.1 Reeve 2023, Table 3: counter readings at 10 MHz -> fractional
+==============================================================================
+unit                                   mean      sigma      peak+      peak-        p-p   ADEV(1s)
+BG7TBL-D-001 (OCXO)               -3.00e-12   2.93e-11  +1.40e-10  -1.19e-10   2.59e-10   2.19e-11
+SatTime-002 (OCXO, defective)     -3.00e-12   2.81e-10  +1.21e-09  -1.24e-09   2.45e-09   2.71e-10
+SatTime-002 after OCXO swap       -3.00e-12   9.44e-11  +8.80e-10  -5.86e-10   1.47e-09   9.16e-12
+TM4313-003 (OCXO)                 -2.00e-12   2.07e-10  +2.88e-09  -2.21e-09   5.09e-09   2.49e-11
+TM4313-004 (OCXO)                 -2.00e-12   1.87e-10  +2.56e-09  -1.85e-09   4.41e-09   2.37e-11
+Bodnar Mini MPGPSRC-005 (TCXO)    -1.00e-11   6.36e-11  +6.20e-10  -2.64e-10   8.84e-10   5.22e-11
+PLL-GNSSDO-006 (OCXO)             +0.00e+00   8.33e-11  +4.70e-10  -5.00e-10   9.70e-10   1.69e-11
+The table's delta-F column is headed nHz; Fmax-Fmin gives mHz (e.g. Bodnar 8.84 mHz).
+Bodnar Mini versus envelope: sigma/1e-10 = 0.64, peak+/1e-10 = 6.2, peak-/1e-10 = 2.6
+
+==============================================================================
+1.2 Riley 2016, original two-output Bodnar GPS clock versus Rb
+==============================================================================
+tau_s   ODEV      RMS secant rate (ppb/s)   pair (x sqrt2) ODEV   pair/envelope
+    1  1.00e-10   1.414e-01                1.41e-10            1.41
+    2  1.22e-10   8.627e-02                1.73e-10            1.73
+    4  1.64e-10   5.798e-02                2.32e-10            2.32
+    8  2.12e-10   3.748e-02                3.00e-10            3.00
+   16  2.44e-10   2.157e-02                3.45e-10            3.45
+   32  2.36e-10   1.043e-02                3.34e-10            3.34
+   64  1.94e-10   4.287e-03                2.74e-10            2.74
+  128  1.47e-10   1.624e-03                2.08e-10            2.08
+  256  8.66e-11   4.784e-04                1.22e-10            1.22
+  512  4.47e-11   1.235e-04                6.32e-11            0.63
+ 1024  2.54e-11   3.508e-05                3.59e-11            0.36
+1 s record (plot): spikes +2.3e-9 / -2.2e-9 -> 23 x and 22 x the envelope (single unit)
+Holdover (antenna removed): stated initial slew -0.6 ns/s -> y = -6.0e-10
+  plot: 0 -> -2.55 us between ~37 and ~117 min: mean y = -5.31e-10 over 4800 s
+  plot: last 22 min slope 1.55 us / 22 min = 1.17e-09
+  change of holdover frequency 6e-10 -> 1.2e-9 over ~80 min: mean rate 1.2e-13 /s = 1.3e-04 ppb/s
+  reconnection: phase returned by >= 2.5 us within one plot pixel (< ~60 s):
+    if slewed over 60 s the mean offset is >= 4.2e-08 (42 ppb); otherwise a phase step
+Appendix II (tau = 20 s phase plots, 80 min, two TCXO GPSDOs versus Rb, plot):
+  Jackson Labs GPSTCXO   phase p-p 47 ns
+  Leo Bodnar             phase p-p 67 ns
+  steep segment 30 ns in 60 s -> mean y = 5.0e-10
+  steep segment 46 ns in 200 s -> mean y = 2.3e-10
+  steep segment 30 ns in 200 s -> mean y = 1.5e-10
+  steep segment 46 ns in 60 s -> mean y = 7.7e-10
+
+==============================================================================
+1.3 QRP Labs correction steps and intervals (manufacturer manuals)
+==============================================================================
+ProgRock (27 MHz crystal counted against 1 pps):
+  count resolution 1 Hz / 27 MHz in 1 s = 3.70e-08 (37 ppb)
+  default GPS correction threshold 5 Hz / 27 MHz = 1.852e-07 (185 ppb) per output update
+  -> an update step is 1852 x the declared envelope
+ProgRock2 (25 MHz 0.25 ppm TCXO), adjustment unit 1/3650 Hz at 10 MHz = 2.740e-11
+  minimum step, Cal #1 default 5       5 units = 1.370e-10 per 1 s update = 0.137 ppb/s
+  example current step 7               7 units = 1.918e-10 per 1 s update = 0.192 ppb/s
+  Cal #2 extra step default 3          3 units = 8.219e-11 per 1 s update = 0.082 ppb/s
+  initial step 2000                 2000 units = 5.479e-08 per 1 s update = 54.795 ppb/s
+  minimum step / envelope = 1.37 ; a +-1-step bang-bang is 2.74 x envelope peak to peak
+  count resolution of the 10 MHz gate: 1 Hz / 10 MHz = 1.0e-07 per 1 s
+Ultimate3S (27 MHz crystal, Huff-Puff between transmissions only):
+  Cal Step unit 0.1 Hz / 27 MHz = 3.70e-09 (3.7 ppb) per 1 s interval
+  Cal Step 01, Cal Time 10 s: max correction per calibration 1 Hz = 3.7e-08
+  Cal Step 20, Cal Time 10 s: 20 Hz = 7.4e-07
+Ultimate3 (125 MHz DDS clock) roof test at 5 C, scaled to 7 MHz:
+  Cal HP 20 Hz: sd 1.6 Hz at 7 MHz = 2.3e-07 ; Cal HP 1 Hz: sd 0.1 Hz = 1.4e-08
+  Cal HP 1 Hz / 125 MHz = 8.0e-09 per step
+
+==============================================================================
+1.4 RFzero (27 MHz crystal, Si5351A, 1 pps counting) specification table
+==============================================================================
+  '<105 mHz / 3,8 PPM' at 27 MHz: 0.105 / 27e6 = 3.89e-09  (i.e. 3.9 ppb; the page's 'PPM' is ppb)
+  '<13 mHz / 0,48 PPM' at 27 MHz: 0.013 / 27e6 = 4.81e-10  (0.48 ppb)
+  naked crystal '<40 Hz on 10 GHz' = 4.0e-09 ; foam covered '<5 Hz on 10 GHz' = 5.0e-10 ; ratio 8
+  foam-covered figure / envelope = 4.8
+
+==============================================================================
+1.5 u-blox FTS synchronisation manager limits (UBX-CFG-SMGR)
+==============================================================================
+  maxFreqChangeRate: must not exceed 30 ppb/s; integration-guide example value 30 ppb/s
+  maxPhaseCorrRate: must not exceed 100 ns/s (example 80 ns/s); phase is corrected by an
+    intentional frequency offset, so 80 ns/s = 80 ppb and 100 ns/s = 100 ppb offset
+  30 ppb/s / declared XO rapid-thermal rate 0.40 ppb/s = 75 x
+  30 ppb/s / declared TCXO rapid-thermal rate 0.20 ppb/s = 150 x
+  30 ppb/s / declared OCXO rapid-thermal rate 0.05 ppb/s = 600 x
+  3 ppb/s (the secondary figure) / 30 ppb/s = 0.1 ; no primary document with 3 ppb/s was found
+  time to cross the +-0.1 ppb envelope at 30 ppb/s: 0.0033 s
+  LEA-M8F data sheet: locked accuracy <= 5 ppb = 50 x envelope; holdover <= 100 ppb / 24 h
+    -> mean holdover rate bound 1.16e-03 ppb/s
+
+==============================================================================
+1.6 Jackson Labs TCXO GPSDO (LTE-Lite class), manufacturer TimePod record
+==============================================================================
+tau_s   ADEV      RMS rate ppb/s  pair ADEV   pair/envelope  pair RMS rate ppb/s
+    1  5.61e-11  7.934e-02       7.93e-11    0.79           1.122e-01
+    2  5.85e-11  4.137e-02       8.27e-11    0.83           5.850e-02
+    4  6.24e-11  2.206e-02       8.82e-11    0.88           3.120e-02
+    8  6.72e-11  1.188e-02       9.50e-11    0.95           1.680e-02
+   10  6.92e-11  9.786e-03       9.79e-11    0.98           1.384e-02
+   20  7.88e-11  5.572e-03       1.11e-10    1.11           7.880e-03
+   40  9.83e-11  3.475e-03       1.39e-10    1.39           4.915e-03
+   80  1.25e-10  2.210e-03       1.77e-10    1.77           3.125e-03
+  100  1.32e-10  1.867e-03       1.87e-10    1.87           2.640e-03
+  200  1.30e-10  9.192e-04       1.84e-10    1.84           1.300e-03
+  400  6.51e-11  2.302e-04       9.21e-11    0.92           3.255e-04
+  800  3.68e-11  6.505e-05       5.20e-11    0.52           9.200e-05
+ 1000  2.98e-11  4.214e-05       4.21e-11    0.42           5.960e-05
+Time-interval record 6.14 h: sd 13.3 ns, range -38.1 .. +45.5 ns (p-p 83.6 ns)
+GPSTCXO preliminary spec: ADEV(1000 s) < 1e-10; 1 PPS +-75 ns RMS; TCXO +-1.5e-7 over temperature
+
+==============================================================================
+1.7 Van Baak LTE-Lite TCXO GPSDO, air shield on/off (plot readings)
+==============================================================================
+Insulated (3036): 1 s averages drift about +1.0e-9 in 1000 s -> 1.0e-12 /s = 0.0010 ppb/s
+ADEV, insulated:
+  tau   0.1 s  5.2e-11   RMS rate 7.354e-01 ppb/s   pair/envelope 0.74
+  tau     1 s  4.8e-11   RMS rate 6.788e-02 ppb/s   pair/envelope 0.68
+  tau    10 s  5.2e-11   RMS rate 7.354e-03 ppb/s   pair/envelope 0.74
+  tau   100 s  8.0e-11   RMS rate 1.131e-03 ppb/s   pair/envelope 1.13
+ADEV, no insulation, 'still' room air:
+  tau   0.1 s  1.0e-10   RMS rate 1.414e+00 ppb/s   pair/envelope 1.41
+  tau     1 s  4.5e-10   RMS rate 6.364e-01 ppb/s   pair/envelope 6.36
+  tau     2 s  5.0e-10   RMS rate 3.536e-01 ppb/s   pair/envelope 7.07
+  tau    10 s  3.0e-10   RMS rate 4.243e-02 ppb/s   pair/envelope 4.24
+  tau    50 s  1.1e-10   RMS rate 3.111e-03 ppb/s   pair/envelope 1.56
+  tau   100 s  1.3e-10   RMS rate 1.838e-03 ppb/s   pair/envelope 1.84
+Ratio bare/insulated ADEV at 1 s: 9.4 ; at 10 s: 5.8 ; at 100 s: 1.6
+Bare 1 s averages (3040): about -2.3e-9 .. +2.9e-9 around a mean near -7e-10
+  -> excursion / envelope up to 29 x (single unit)
+Shield removed at ~300 s (3037):
+  first response about +6.5e-9 within about 5 s -> >= 1.3 ppb/s at 5 s resolution
+  +3e-9 (330 s) -> -4e-9 (500 s): -0.041 ppb/s
+  +3e-9 (330 s) -> -9e-9 (1000 s): -0.018 ppb/s ; total excursion about 1.5e-8 p-p
+Shield replaced at ~310 s (3041):
+  +0.2e-9 (320 s) -> +2.0e-9 (480 s): 0.0113 ppb/s
+  +0.2e-9 (320 s) -> +5.0e-9 (1000 s): 0.0071 ppb/s ; not settled after 690 s
+Declared TCXO pairwise rates: steady 0.0033, HVAC 0.05, rapid 0.2 ppb/s
+  bare unit, 1 s resolution RMS 0.64 ppb/s single, 0.90 pair -> 4.5 x rapid allowance
+  bare unit, 10 s resolution RMS 0.042 ppb/s single, 0.060 pair -> 1.20 x HVAC allowance
+  bare unit, 100 s resolution RMS 0.0018 ppb/s single, 0.0026 pair -> 0.79 x steady allowance
+  shield-removal step >= 1.3 ppb/s -> 6.5 x rapid allowance (single unit)
+
+==============================================================================
+1.8 Lombardi 2023 (QST), Fig. 5 plot readings
+==============================================================================
+'GPSDO vs UTC(NIST)' (Bodnar Mini):
+  tau     1 s  ADEV 3.80e-10  RMS rate 5.374e-01 ppb/s  single/envelope 3.80
+  tau     2 s  ADEV 5.00e-10  RMS rate 3.536e-01 ppb/s  single/envelope 5.00
+  tau     4 s  ADEV 5.50e-10  RMS rate 1.945e-01 ppb/s  single/envelope 5.50
+  tau     8 s  ADEV 4.70e-10  RMS rate 8.309e-02 ppb/s  single/envelope 4.70
+  tau    16 s  ADEV 2.50e-10  RMS rate 2.210e-02 ppb/s  single/envelope 2.50
+  tau    32 s  ADEV 1.25e-10  RMS rate 5.524e-03 ppb/s  single/envelope 1.25
+  tau    64 s  ADEV 7.00e-11  RMS rate 1.547e-03 ppb/s  single/envelope 0.70
+  tau   128 s  ADEV 5.80e-11  RMS rate 6.408e-04 ppb/s  single/envelope 0.58
+  tau   256 s  ADEV 5.70e-11  RMS rate 3.149e-04 ppb/s  single/envelope 0.57
+  tau   512 s  ADEV 2.00e-11  RMS rate 5.524e-05 ppb/s  single/envelope 0.20
+  tau  1024 s  ADEV 1.35e-11  RMS rate 1.864e-05 ppb/s  single/envelope 0.14
+Bodnar ADEV at 1 s from other sources and ratio of Lombardi's 3.8e-10 to each:
+  N8UR 2023 raw data, OADEV (section 2)    4.06e-11   ratio 9.4
+  N8UR blog plot                           4.50e-11   ratio 8.4
+  manufacturer plot                        5.13e-11   ratio 7.4
+  Reeve 2023                               5.22e-11   ratio 7.3
+  EEVblog pair / sqrt2                     4.41e-11   ratio 8.6
+  Riley 2016 (older model) ODEV            1.00e-10   ratio 3.8
+W0DAS 5 MHz ground wave, 14 km (GPSDO-referenced receiver versus WWV): 4.2e-9 at 1 s, 6e-9 at 4 s
+  ratio to the GPSDO curve at 1 s: 11 ; '1 mHz at 5 MHz' = 2e-10
+
+==============================================================================
+1.9 Walenius Arduino GPSDO notes
+==============================================================================
+  DAC gain = 65536 / range_ppb: range 6500 ppb -> 10.08 LSB/ppb = 0.099 ppb/LSB
+  VCTCXO range 10000..50000 ppb -> 0.15 .. 0.76 ppb/LSB (16 bit)
+  rule of thumb: jump 1 ppb x TC 100 s -> time excursion up to 100 ns
+  jump 50 ppb x TC 2 s -> 100 ns (the stated lock-loss threshold)
+  jump 50 ppb / envelope = 500 x
+  Fig. 8 DOT050 VCTCXO ADEV at 200 s: 9.46e-11, 6.44e-11, 3.67e-11, 1.03e-10 -> pair/envelope 0.52 .. 1.46
+  Sayer (Hackaday) VCTCXO variant: 16-bit DAC about 0.2 ppb/LSB = 2 x envelope per LSB
+
+==============================================================================
+1.10 Boehmer and Bilen 2021 (TCVCXO, counter FLL, resolution 1.52 ppb)
+==============================================================================
+  lab bench, discipline every 34 s, 54 h             3sigma 1.15e-09 -> 1sigma 3.83e-10 (3.8 x envelope); RMS TE 0.204 us / 1800 s -> 1.13e-10
+  lab bench, discipline every 1837 s, 45 h           3sigma 1.53e-09 -> 1sigma 5.10e-10 (5.1 x envelope); RMS TE 1.68 us / 1800 s -> 9.33e-10
+  chamber, Antarctic profile, every 1837 s, 160 h    3sigma 5.98e-09 -> 1sigma 1.99e-09 (19.9 x envelope); RMS TE 5.03 us / 1800 s -> 2.79e-09
+  counter resolution 1.52 ppb / envelope = 15.2
+  open loop -40..+50 C about 5 Hz at 20 MHz = 2.50e-07 -> mean 2.78 ppb/C
+  -20..+10 C about 2.5 Hz = 1.25e-07 -> 4.17 ppb/C
+  profile limit 0.07 C/min x 4.2 ppb/C = 0.0049 ppb/s free-running rate
+  chamber/lab ratio of 3sigma (duty-cycled): 3.9
+
+==============================================================================
+1.11 Wang 2026, Bui 2022, Beuster 2024, Montare 2024
+==============================================================================
+Wang et al.: VCTCXO holdover 2.5 us / 1200 s = 2.08e-09 ; compensated 160 ns / 1200 s = 1.33e-10
+  cited uncompensated TCXO 3922 ns / 1000 s = 3.92e-09 ; G.8273.2 150 ns / 1200 s = 1.25e-10
+  frequency-noise sd 2.11e-9 -> 2.45e-10 (ratio 8.6); the better value is 2.4 x envelope
+Bui et al.: 1PPS shift 0.225 -> 0.767 us in 300 s = 1.81e-09 ; TCXO tempco 3.5 ppb/C
+Beuster et al. (two units per model, OCXO class, shared rooftop antenna):
+  LC_XO pair: time-error sd up to 28 ns; MTIE > 100 ns in 30 min -> mean pair y >= 5.56e-11
+  GF-8805 pair: sd up to 1 ns; MTIE 10 ns (1 PPS), 25 ns (10 MHz) in 30 min -> 5.6e-12, 1.4e-11
+  holdover maximum time error (10 MHz):
+    LC_XO    0.2 us/900 s = 2.2e-10  0.3 us/1800 s = 1.7e-10  2.9 us/3600 s = 8.1e-10  13.4 us/10800 s = 1.2e-09
+    GF-8805  0.1 us/900 s = 1.1e-10  0.2 us/1800 s = 1.1e-10  0.2 us/3600 s = 5.6e-11  1.1 us/10800 s = 1.0e-10
+Montare et al. (ZED-F9T common view, common clock, baseline < 15 m): TDEV < 1 ns after < 60 s
+  white-PM relation MDEV = sqrt(3) TDEV / tau -> MDEV(60 s) < 2.9e-11
+  5314 km single-frequency range ~50 ns over a day -> 5.8e-13 mean; dual-frequency ~10 ns -> 1.2e-13
+
+==============================================================================
+1.12 SimpleClock preprint (MEMS OCXO, three units, three rooftop antennas)
+==============================================================================
+tau_s  single-equivalent ADEV (BC/sqrt2, plot)  pair ADEV  pair/envelope  pair RMS rate ppb/s
+    1  5.0e-12                               7.1e-12    0.071         1.00e-02
+   10  4.5e-12                               6.4e-12    0.064         9.00e-04
+  100  1.6e-12                               2.3e-12    0.023         3.20e-05
+ 1000  1.0e-12                               1.4e-12    0.014         2.00e-06
+Controller limits: tracking slew 0.003 ppb/s (1.8 x the declared OCXO steady rate 0.0017);
+  acquisition slew 0.05 ppb/s (equal to the declared OCXO rapid rate); trim span +-1 ppb;
+  frequency innovation clipped at 0.25 ppb; bias innovation clipped at +-2 ns per 1 s update
+  0.003 ppb/s crosses 0.1 ppb in 33 s; 0.05 ppb/s in 2 s
+Courtyard (sky blocked to ~45 deg): receiver-bias differences ~0.9 us (PPP/HAS), 90 ns (rover), 18 ns (static)
+
+==============================================================================
+1.13 Griffiths et al. 2022 (FST4W), KiwiSDR, HamSCI threads
+==============================================================================
+GPSDO transmitter + GPSDO receiver, 21 km line of sight, FST4W-300, 543 spots:
+  Gamma fit shape 5.62 scale 0.00132 Hz: mean 0.00742, mode 0.00610, median 0.00698, P90 0.01160, P99 0.01656 Hz
+  as a fraction of 14.097 MHz: mean 5.3e-10, mode 4.3e-10, median 5.0e-10, P90 8.2e-10
+  stated histogram peak 0.00625 Hz = 4.4e-10 ; stated baseband width 0.0035 Hz = 2.5e-10
+  excess over the baseband width, in quadrature: 0.0052 Hz = 3.7e-10 for the pair, 2.6e-10 per end
+  -> an upper bound only: the estimator floor (2.5e-10) is 2.5 x the +-1e-10 envelope
+KiwiSDR with standard GPS aiding: 1 s error at 10 MHz mean -0.037 Hz, sd 0.046 Hz -> -3.7e-09, 4.6e-09
+  if the 1 s readings are independent, RMS change between adjacent seconds = sqrt2 x sd = 6.5e-09 /s = 6.5 ppb/s
+  FST4W-120 median spectral width 0.068 Hz at 14 MHz (38 km, GPSDO transmitter) = 4.8e-09
+QDX (free-running TCXO) receive: sd 0.008 Hz at 10 MHz = 8e-10 ; spectral width 0.0198 Hz at 14 MHz = 1.4e-09
+  after transmitting: 0.75 Hz shift, time constant ~230 s, 0.2 Hz residual (band not stated);
+  at 14 MHz that would be 5.3e-08 and 1.4e-08
+Griffiths TID note: 0.090 mHz RMS at 25 MHz attributed to the receiver's GPSDO = 3.6e-12
+Robinett 2019: GPS-aided KiwiSDR 1/30 Hz at 25 MHz = 1.3e-09 ; Bodnar-driven 1/1000 Hz at 25 MHz = 4e-11
+KiwiSDR clock code: modified moving average over 32 GPS solutions:
+  each solution moves the estimate by 1/32 of its innovation; e-folding after 1/ln(32/31) = 31.5 solutions
+  outlier window after the first correction: 1 ppm of 66.6666 MHz = 66.7 Hz
+
+==============================================================================
+1.14 Cross-references: IC-9700 firmware-disciplined VCXO, FTS125, Mini-T
+==============================================================================
+IC-9700 (figures from the transceiver review, AB4OJ report), REF IN discipline active:
+  fan-start jump 2.3 Hz at 1241.1 MHz = 1.85e-09
+  +18 Hz in 15 s at 1241.1 MHz = 1.45e-08 -> +0.97 ppb/s
+  -21 Hz in 15 s at 1241.1 MHz = -1.69e-08 -> -1.13 ppb/s
+  excursion 33 Hz in 105 s = 2.66e-08 (266 x envelope)
+  1.13 ppb/s / declared XO rapid 0.4 ppb/s = 2.8 (single unit, 15 s resolution)
+  receive only, firmware 1.30, 30 min: +0.15 Hz at 144.1 MHz = 1.0e-09 ; 0.2 Hz at 432.1 = 4.6e-10 ; 0.3 Hz at 1260.1 = 2.4e-10
+FTS125 (TCXO module, PLD loop): jump on leaving a few minutes of holdover 1.2e-7 = 1200 x envelope
+Trimble Mini-T thread: apparent 5e-10 jumps each second were coax leakage; after the fix ADEV ~3e-11
+  (0.1-100 s, TC 100 s): pair x sqrt2 = 4.2e-11 = 0.42 x envelope
+
+==============================================================================
+1.15 Illustrative thermal-ramp arithmetic (model, not a measurement)
+==============================================================================
+Free-running LO rate = tempco x ambient ramp; a first-order frequency loop of time constant TC
+leaves a lag of rate x TC during the ramp; a type-2 phase loop removes a steady ramp but not its onset.
+tempco                       ramp           rate ppb/s   lag TC=10 s  lag TC=30 s  lag TC=100 s
+1.0 ppb/C (SiT5358 slope)    0.07 C/min     0.0012       1.17e-11     3.50e-11     1.17e-10    
+1.0 ppb/C (SiT5358 slope)    0.5 C/min      0.0083       8.33e-11     2.50e-10     8.33e-10    
+1.0 ppb/C (SiT5358 slope)    3 C/min        0.0500       5.00e-10     1.50e-09     5.00e-09    
+2.8 ppb/C (Boehmer mean)     0.07 C/min     0.0033       3.27e-11     9.80e-11     3.27e-10    
+2.8 ppb/C (Boehmer mean)     0.5 C/min      0.0233       2.33e-10     7.00e-10     2.33e-09    
+2.8 ppb/C (Boehmer mean)     3 C/min        0.1400       1.40e-09     4.20e-09     1.40e-08    
+3.5 ppb/C (Bui)              0.07 C/min     0.0041       4.08e-11     1.23e-10     4.08e-10    
+3.5 ppb/C (Bui)              0.5 C/min      0.0292       2.92e-10     8.75e-10     2.92e-09    
+3.5 ppb/C (Bui)              3 C/min        0.1750       1.75e-09     5.25e-09     1.75e-08    
+4.2 ppb/C (Boehmer -20..+10) 0.07 C/min     0.0049       4.90e-11     1.47e-10     4.90e-10    
+4.2 ppb/C (Boehmer -20..+10) 0.5 C/min      0.0350       3.50e-10     1.05e-09     3.50e-09    
+4.2 ppb/C (Boehmer -20..+10) 3 C/min        0.2100       2.10e-09     6.30e-09     2.10e-08    
+Declared TCXO rates for comparison: steady 0.0033, HVAC 0.05, rapid 0.2 ppb/s (pairwise).
+
+==============================================================================
+2. Sample statistics from public raw phase records
+==============================================================================
+
+Recorded results (run of 2026-12-12).  Peaks and exceedance fractions use every
+overlapping window; sd uses non-overlapping tau-averages; y is measured from
+zero (the reference), not from the record mean.
+
+(a) EEVblog 'LBE-1420 GPSDO vs Mini GPSDO.tim' (TinyPFA, 72000 samples at 0.05 s, 1 h),
+    sha256 02e1e4e949e25eb1363e9c773e45094cdfe7d950d8a168314b8bb6cd3f301bad
+    PAIR of two TCXO-class units; phase p-p 65.73 ns; net slope +1.776e-11
+  tau_s   n_avg  mean       sd        peak+      peak-      frac|y|>1e-10  OADEV     RMSrate    maxRate (ppb/s)
+   0.05   71999 +1.776e-11 1.224e-10 +7.761e-10 -6.726e-10    0.4151      6.335e-11 1.792e+00  1.403e+01
+      1    3599 +1.777e-11 8.291e-11 +3.827e-10 -2.777e-10    0.2395      6.231e-11 8.812e-02  3.996e-01
+      5     719 +1.788e-11 4.759e-11 +1.867e-10 -1.568e-10    0.0508      4.920e-11 1.392e-02  4.675e-02
+     10     359 +1.797e-11 3.324e-11 +1.407e-10 -9.163e-11    0.0077      3.444e-11 4.871e-03  1.792e-02
+     30     119 +1.815e-11 1.745e-11 +7.008e-11 -3.600e-11    0.0000      1.692e-11 7.974e-04  2.685e-03
+    100      35 +1.808e-11 1.111e-11 +4.682e-11 -1.027e-11    0.0000      8.292e-12 1.173e-04  4.033e-04
+    300      11 +1.779e-11 8.332e-12 +3.917e-11 +3.374e-12    0.0000      5.283e-12 2.490e-05  6.308e-05
+    (same-clock noise floor file, sha256 bc76311e...: 1 s sd 1.96e-13, peak 8.4e-13)
+
+(b) N8UR 2023 GPSDO test, first 12 000 000 compressed bytes of each '0060' member of
+    2023_gps_geotest_original_files.zip (TinyPFA, 0.1 s, passive hydrogen maser reference,
+    common antenna, same room); common span 177655.6 s = 49.35 h from MJD 60213.91738.
+    Bodnar Mini (TCXO), BG7TBL (OCXO, crude loop), NEO-M8T raw 10 MHz time pulse,
+    Thunderbolt (OCXO, loop time constant 250 s).
+    member / inflated rows / sha256 of the inflated text (trailing partial line dropped)
+      ttyACM0_0060 Bodnar Mini   1849139 rows  1edd8d85fe1760912942a03432419d07d18304c6c744a4e2e33fb8116893ded3
+      ttyACM1_0060 BG7TBL        1785700 rows  65829a3e97a31fc7a7edd4c4fe09a5a50ae0c6cfe96b35c62134041c8feaaf57
+      ttyACM2_0060 NEO-M8T TP    1776556 rows  732eaa1e049f5a60d35061221b84fda9e91a19a643dcc0115f96b35583a9e92b
+      ttyACM3_0060 Thunderbolt   1972334 rows  322a9248cd99c8f676e7cf9fff5c3b419e3119409912e2c8accf3e64a92b27a9
+    zip byte ranges: local headers at 0, 236274414, 479361142, 722264326; 12 000 000 bytes each
+    Bodnar phase is logged modulo one 10 MHz cycle (+-50 ns); 119 wraps were unwrapped.
+
+  tau_s   n_avg  mean       sd        peak+      peak-      frac|y|>1e-10  OADEV     RMSrate    maxRate (ppb/s)
+--- Bodnar Mini versus maser: phase p-p 2.019e-06 s, net slope -1.136e-11
+      1  177655 -1.136e-11 5.223e-11 +2.273e-10 -2.485e-10    0.0611      4.064e-11 5.747e-02  2.882e-01
+     10   17765 -1.136e-11 2.209e-11 +1.009e-10 -1.051e-10    0.0000      2.228e-11 3.151e-03  1.536e-02
+    100    1776 -1.136e-11 8.549e-12 +3.983e-11 -4.517e-11    0.0000      7.286e-12 1.030e-04  6.137e-04
+  1 h block means: n 49  min -1.867e-11  max +3.628e-13 ;  6 h block means: n 8  min -1.381e-11  max -8.914e-12
+--- BG7TBL versus maser: phase p-p 5.560e-08 s, net slope +9.727e-14
+      1  177655 +9.704e-14 8.062e-11 +3.906e-10 -4.310e-10    0.2294      4.771e-11 6.747e-02  5.475e-01
+     10   17765 +9.716e-14 6.313e-11 +2.941e-10 -3.610e-10    0.1098      3.262e-11 4.613e-03  2.548e-02
+    100    1776 +1.072e-13 3.990e-11 +1.710e-10 -2.271e-10    0.0223      4.127e-11 5.836e-04  2.543e-03
+  1 h block means: n 49  min -5.733e-12  max +4.824e-12
+--- NEO-M8T raw 10 MHz time pulse versus maser: phase p-p 3.354e-08 s, net slope +7.506e-14
+      1  177655 +7.711e-14 2.105e-10 +1.962e-09 -1.763e-09    0.6381      2.622e-10 3.708e-01  2.800e+00
+     10   17765 +7.727e-14 6.114e-11 +3.721e-10 -3.819e-10    0.1147      5.763e-11 8.150e-03  5.304e-02
+    100    1776 +6.855e-14 1.551e-11 +7.448e-11 -9.808e-11    0.0000      1.906e-11 2.696e-04  1.449e-03
+  1 h block means: n 49  min -1.395e-12  max +1.898e-12
+--- Thunderbolt (TC 250 s) versus maser: phase p-p 2.883e-08 s, net slope +9.372e-14
+      1  177655 +9.372e-14 7.313e-12 +3.974e-11 -3.721e-11    0.0000      1.538e-12 2.175e-03  2.550e-02
+     10   17765 +9.374e-14 6.879e-12 +3.251e-11 -3.526e-11    0.0000      2.964e-12 4.192e-04  2.680e-03
+    100    1776 +9.333e-14 5.021e-12 +1.816e-11 -2.158e-11    0.0000      4.272e-12 6.042e-05  3.315e-04
+  1 h block means: n 49  min -2.311e-12  max +2.406e-12
+--- PAIR Bodnar Mini minus BG7TBL: phase p-p 2.041e-06 s, net slope -1.146e-11
+      1  177655 -1.146e-11 9.559e-11 +4.700e-10 -4.951e-10    0.3096      6.250e-11 8.839e-02  6.229e-01
+     10   17765 -1.146e-11 6.638e-11 +3.306e-10 -2.998e-10    0.1311      3.940e-11 5.572e-03  3.044e-02
+    100    1776 -1.147e-11 4.052e-11 +2.170e-10 -1.880e-10    0.0280      4.130e-11 5.841e-04  2.649e-03
+--- PAIR Bodnar Mini minus NEO-M8T time pulse: phase p-p 2.034e-06 s, net slope -1.144e-11
+      1  177655 -1.144e-11 2.169e-10 +1.777e-09 -1.913e-09    0.6505      2.654e-10 3.753e-01  2.814e+00
+     10   17765 -1.144e-11 6.485e-11 +3.675e-10 -3.920e-10    0.1397      6.165e-11 8.718e-03  5.441e-02
+    100    1776 -1.143e-11 1.755e-11 +9.949e-11 -8.671e-11    0.0000      2.037e-11 2.881e-04  1.567e-03
+--- PAIR Bodnar Mini minus Thunderbolt: phase p-p 2.035e-06 s, net slope -1.145e-11
+      1  177655 -1.145e-11 5.268e-11 +2.248e-10 -2.564e-10    0.0633      4.066e-11 5.750e-02  2.893e-01
+     10   17765 -1.146e-11 2.301e-11 +1.052e-10 -1.051e-10    0.0001      2.245e-11 3.175e-03  1.564e-02
+    100    1776 -1.145e-11 9.906e-12 +4.043e-11 -5.621e-11    0.0000      8.134e-12 1.150e-04  6.221e-04
+--- PAIR BG7TBL minus NEO-M8T time pulse: phase p-p 4.921e-08 s, net slope +2.221e-14
+      1  177655 +1.993e-14 2.250e-10 +1.822e-09 -2.064e-09    0.6638      2.664e-10 3.767e-01  2.737e+00
+     10   17765 +1.988e-14 8.732e-11 +4.781e-10 -4.697e-10    0.2504      6.612e-11 9.351e-03  5.546e-02
+    100    1776 +3.867e-14 4.198e-11 +1.908e-10 -2.292e-10    0.0269      4.490e-11 6.350e-04  2.962e-03
+--- PAIR BG7TBL minus Thunderbolt: phase p-p 4.636e-08 s, net slope +3.553e-15
+      1  177655 +3.323e-15 7.994e-11 +3.874e-10 -4.304e-10    0.2257      4.773e-11 6.750e-02  5.469e-01
+     10   17765 +3.419e-15 6.225e-11 +2.989e-10 -3.598e-10    0.1053      3.253e-11 4.601e-03  2.544e-02
+    100    1776 +1.389e-14 3.923e-11 +1.738e-10 -2.241e-10    0.0215      4.041e-11 5.715e-04  2.475e-03
+--- PAIR NEO-M8T time pulse minus Thunderbolt: phase p-p 2.054e-08 s, net slope -1.866e-14
+      1  177655 -1.661e-14 2.108e-10 +1.974e-09 -1.776e-09    0.6387      2.622e-10 3.708e-01  2.801e+00
+     10   17765 -1.646e-14 6.207e-11 +3.733e-10 -3.843e-10    0.1186      5.780e-11 8.174e-03  5.336e-02
+    100    1776 -2.478e-14 1.659e-11 +7.921e-11 -1.034e-10    0.0000      2.011e-11 2.845e-04  1.454e-03
+
+(no raw files given; recorded values only)
+
+==============================================================================
+3. Evidence rows against the declared envelope (+-1e-10) and pairwise rates
+==============================================================================
+For single-unit rows the pair estimate multiplies sd and RMS rate by sqrt(2) (two like,
+independent units).  Peaks are not scaled: the pair peak lies between the single peak and twice it.
+Rates are in ppb/s at the stated resolution tau; 'decl' is the declared pairwise allowance for
+that class and condition.  nan = not available from the source.
+unit(s)                          class cond    kind    tau   pair sd   /env      peak   /env  pairRMSr   /decl   maxRate   /decl
+LBE-1420 minus Mini (EEVblog)    TCXO  steady  pair      1  8.29e-11   0.83  3.83e-10    3.8  8.81e-02   26.70  4.00e-01  121.09
+LBE-1420 minus Mini (EEVblog)    TCXO  steady  pair     10  3.32e-11   0.33  1.41e-10    1.4  4.87e-03    1.48  1.79e-02    5.43
+LBE-1420 minus Mini (EEVblog)    TCXO  steady  pair    100  1.11e-11   0.11  4.68e-11    0.5  1.17e-04    0.04  4.03e-04    0.12
+Bodnar Mini vs maser (N8UR)      TCXO  steady  single    1  7.39e-11   0.74  2.49e-10    2.5  8.13e-02   24.63  2.88e-01   87.33
+Bodnar Mini vs maser (N8UR)      TCXO  steady  single   10  3.12e-11   0.31  1.05e-10    1.1  4.46e-03    1.35  1.54e-02    4.65
+Bodnar Mini vs maser (N8UR)      TCXO  steady  single  100  1.21e-11   0.12  4.52e-11    0.5  1.46e-04    0.04  6.14e-04    0.19
+NEO-M8T 10 MHz TP vs maser       TCXO  steady  single    1  2.98e-10   2.98  1.96e-09   19.6  5.24e-01  158.91  2.80e+00  848.48
+NEO-M8T 10 MHz TP vs maser       TCXO  steady  single   10  8.65e-11   0.86  3.82e-10    3.8  1.15e-02    3.49  5.30e-02   16.07
+NEO-M8T 10 MHz TP vs maser       TCXO  steady  single  100  2.19e-11   0.22  9.81e-11    1.0  3.81e-04    0.12  1.45e-03    0.44
+Mini minus NEO-M8T TP (N8UR)     TCXO  steady  pair      1  2.17e-10   2.17  1.91e-09   19.1  3.75e-01  113.73  2.81e+00  852.73
+Mini minus NEO-M8T TP (N8UR)     TCXO  steady  pair     10  6.49e-11   0.65  3.92e-10    3.9  8.72e-03    2.64  5.44e-02   16.49
+Mini minus NEO-M8T TP (N8UR)     TCXO  steady  pair    100  1.76e-11   0.18  9.95e-11    1.0  2.88e-04    0.09  1.57e-03    0.47
+JL LTE-Lite shielded (ADEV)      TCXO  steady  single    1  7.93e-11   0.79       nan    nan  1.12e-01   34.00       nan     nan
+JL LTE-Lite shielded (ADEV)      TCXO  steady  single   10  9.79e-11   0.98       nan    nan  1.38e-02    4.19       nan     nan
+JL LTE-Lite shielded (ADEV)      TCXO  steady  single  100  1.87e-10   1.87       nan    nan  2.64e-03    0.80       nan     nan
+Bodnar 2016 model, Riley (ODEV)  TCXO  steady  single    1  1.41e-10   1.41  2.30e-09   23.0  2.00e-01   60.61       nan     nan
+Bodnar 2016 model, Riley (ODEV)  TCXO  steady  single    8  3.00e-10   3.00       nan    nan  5.30e-02   16.06       nan     nan
+Bodnar 2016 model, Riley (ODEV)  TCXO  steady  single  128  2.08e-10   2.08       nan    nan  2.30e-03    0.70       nan     nan
+LTE-Lite no air shield (ADEV)    TCXO  hvac    single    1  6.36e-10   6.36  2.90e-09   29.0  9.00e-01   18.00       nan     nan
+LTE-Lite no air shield (ADEV)    TCXO  hvac    single   10  4.24e-10   4.24       nan    nan  6.00e-02    1.20       nan     nan
+LTE-Lite no air shield (ADEV)    TCXO  hvac    single  100  1.84e-10   1.84       nan    nan  2.60e-03    0.05       nan     nan
+LTE-Lite shield removed (step)   TCXO  rapid   single    5       nan    nan  6.50e-09   65.0       nan     nan  1.30e+00    6.50
+BG7TBL vs maser (N8UR)           OCXO  steady  single    1  1.14e-10   1.14  4.31e-10    4.3  9.54e-02   56.13  5.47e-01  322.06
+BG7TBL vs maser (N8UR)           OCXO  steady  single   10  8.93e-11   0.89  3.61e-10    3.6  6.52e-03    3.84  2.55e-02   14.99
+BG7TBL vs maser (N8UR)           OCXO  steady  single  100  5.64e-11   0.56  2.27e-10    2.3  8.25e-04    0.49  2.54e-03    1.50
+Thunderbolt TC 250 s vs maser    OCXO  steady  single    1  1.03e-11   0.10  3.97e-11    0.4  3.08e-03    1.81  2.55e-02   15.00
+Thunderbolt TC 250 s vs maser    OCXO  steady  single   10  9.73e-12   0.10  3.53e-11    0.4  5.93e-04    0.35  2.68e-03    1.58
+Thunderbolt TC 250 s vs maser    OCXO  steady  single  100  7.10e-12   0.07  2.16e-11    0.2  8.54e-05    0.05  3.31e-04    0.20
+BG7TBL minus Thunderbolt         OCXO  steady  pair      1  7.99e-11   0.80  4.30e-10    4.3  6.75e-02   39.71  5.47e-01  321.71
+BG7TBL minus Thunderbolt         OCXO  steady  pair     10  6.23e-11   0.62  3.60e-10    3.6  4.60e-03    2.71  2.54e-02   14.96
+BG7TBL minus Thunderbolt         OCXO  steady  pair    100  3.92e-11   0.39  2.24e-10    2.2  5.71e-04    0.34  2.48e-03    1.46
+SimpleClock MEMS OCXO (ADEV)     OCXO  steady  single    1  7.07e-12   0.07       nan    nan  1.00e-02    5.88       nan     nan
+SimpleClock MEMS OCXO (ADEV)     OCXO  steady  single   10  6.36e-12   0.06       nan    nan  9.00e-04    0.53       nan     nan
+SimpleClock MEMS OCXO (ADEV)     OCXO  steady  single  100  2.26e-12   0.02       nan    nan  3.20e-05    0.02       nan     nan
+KiwiSDR GPS aiding (sd of 1 s)   XO    steady  single    1  6.51e-09  65.05       nan    nan  9.20e+00 1373.13       nan     nan
+IC-9700 VCXO, fan transition     XO    rapid   single   15       nan    nan  2.70e-08  270.0       nan     nan  1.13e+00    2.82
+
+Resolution at which the measured TCXO-class pair (LBE-1420 minus Mini) meets the declared
+steady-room TCXO rate of 0.0033 ppb/s:
+  tau    1 s: RMS 8.81e-02 (26.70 x declared), max 4.00e-01 (121.09 x declared)
+  tau    5 s: RMS 1.39e-02 (4.22 x declared), max 4.67e-02 (14.17 x declared)
+  tau   10 s: RMS 4.87e-03 (1.48 x declared), max 1.79e-02 (5.43 x declared)
+  tau   30 s: RMS 7.97e-04 (0.24 x declared), max 2.68e-03 (0.81 x declared)
+  tau  100 s: RMS 1.17e-04 (0.04 x declared), max 4.03e-04 (0.12 x declared)
+Standing offset of the Bodnar Mini as a share of the envelope: 0.11 (49 h mean -1.136e-11),
+  0.15 (N8UR's -1.55e-11), 0.18 (LBE-1420 minus Mini +1.78e-11); 1 h means reach 0.19
+Bodnar pair check: sqrt2 x single-unit sd at 1 s = 7.39e-11 versus measured pair sd 8.29e-11 (ratio 1.12)

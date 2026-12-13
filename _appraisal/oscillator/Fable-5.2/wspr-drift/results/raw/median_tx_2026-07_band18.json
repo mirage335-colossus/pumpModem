@@ -1,0 +1,59 @@
+{
+ "name": "median_tx_2026-07_band18",
+ "sql": "SELECT if(lo = hi, toInt32(lo), 99) AS median_drift, count() AS events, uniqExact(station) AS stations FROM (SELECT time, tx_sign AS station, quantileExactLow(0.5)(drift) AS lo, quantileExactHigh(0.5)(drift) AS hi, count() AS peers FROM wspr.rx WHERE band = 18 AND time >= '2026-07-13 00:00:00' AND time < '2026-07-20 00:00:00' AND code = 1 GROUP BY time, tx_sign HAVING peers >= 5) GROUP BY median_drift ORDER BY median_drift",
+ "retrieved_utc": "2026-12-13T02:55:29Z",
+ "elapsed_seconds": 0.558,
+ "rows_read": 2501693,
+ "data": [
+  {
+   "median_drift": -4,
+   "events": 362,
+   "stations": 32
+  },
+  {
+   "median_drift": -3,
+   "events": 604,
+   "stations": 44
+  },
+  {
+   "median_drift": -2,
+   "events": 1693,
+   "stations": 82
+  },
+  {
+   "median_drift": -1,
+   "events": 4614,
+   "stations": 283
+  },
+  {
+   "median_drift": 0,
+   "events": 95665,
+   "stations": 3410
+  },
+  {
+   "median_drift": 1,
+   "events": 2701,
+   "stations": 303
+  },
+  {
+   "median_drift": 2,
+   "events": 310,
+   "stations": 75
+  },
+  {
+   "median_drift": 3,
+   "events": 106,
+   "stations": 31
+  },
+  {
+   "median_drift": 4,
+   "events": 85,
+   "stations": 21
+  },
+  {
+   "median_drift": 99,
+   "events": 978,
+   "stations": 171
+  }
+ ]
+}

@@ -1,0 +1,36 @@
+4913 interval triples and 201 endpoint separations passed
+three windows minimum compatible slope 5.0
+symmetric endpoints at 200 ppm, upper pair ratio ppm 400.0800160032006
+pair_ppm 4pct_ppb_s 30MHz_Hz_s 20pct_ppb_s 30MHz_Hz_s
+100 13.333333 0.400000 66.666667 2.000000
+200 26.666667 0.800000 133.333333 4.000000
+400 53.333333 1.600000 266.666667 8.000000
+effective_ramp_K_min opposed_pair_ppb_s at 100/430/676/1000 ppb/K
+0.04 0.1333 0.5733 0.9013 1.3333
+0.1 0.3333 1.4333 2.2533 3.3333
+0.5 1.6667 7.1667 11.2667 16.6667
+1.0 3.3333 14.3333 22.5333 33.3333
+1.6 5.3333 22.9333 36.0533 53.3333
+4.4 14.6667 63.0667 99.1467 146.6667
+10.0 33.3333 143.3333 225.3333 333.3333
+10 MHz pair rate lower bound ppb/s, assumed bounded timing error ps
+error_ps 0.05s_gate 1s_gate 10s_gate 30s_gate
+0 14.0333600 0.3996432 0.0179151 0.0026851
+1 12.4333600 0.3956432 0.0178751 0.0026807
+5 6.0333600 0.3796432 0.0177151 0.0026629
+10 0.0000000 0.3596432 0.0175151 0.0026407
+100 0.0000000 0.0000000 0.0139151 0.0022407
+rounded_delta_bins minimum_delta_Hz global_chord_bound_Hz
+0 0.0 78.6511
+1 0.0 78.6511
+10 70.3125 62.9366
+18 132.8125 22.5833
+20 148.4375 8.6149
+21 156.25 1.0486
+zero failures, independent trials, 95% one-sided simultaneous confidence
+strata 1 miss 0.01 n per stratum 299
+strata 1 miss 0.001 n per stratum 2995
+strata 6 miss 0.01 n per stratum 477
+strata 6 miss 0.001 n per stratum 4786
+strata 18 miss 0.01 n per stratum 586
+strata 18 miss 0.001 n per stratum 5884

@@ -1,0 +1,139 @@
+== 1. Unit conversions of reported rates ==
+McLaren 2005 mean cabin rise 3.2 F per 5 min                                         0.356 C/min =    21.3 C/h =    5.93 mK/s
+McLaren 2005 first 20 min, closed 6.25 F per 5 min                                   0.694 C/min =    41.7 C/h =   11.57 mK/s
+McLaren 2005 first 20 min, cracked 5.5 F per 5 min                                   0.611 C/min =    36.7 C/h =   10.19 mK/s
+McLaren 2005 41 F in 60 min (mean over hour)                                         0.380 C/min =    22.8 C/h =    6.33 mK/s
+Grundstein 2010 clear-day mean 2.7 C / 5 min                                         0.540 C/min =    32.4 C/h =    9.00 mK/s
+Grundstein 2010 clear-day max 3.6 C / 5 min                                          0.720 C/min =    43.2 C/h =   12.00 mK/s
+Grundstein 2010 clear-day max 6.8 C / 10 min                                         0.680 C/min =    40.8 C/h =   11.33 mK/s
+Grundstein 2010 clear-day max 15.6 C / 30 min                                        0.520 C/min =    31.2 C/h =    8.67 mK/s
+Grundstein 2010 clear-day max 25.8 C / 60 min                                        0.430 C/min =    25.8 C/h =    7.17 mK/s
+Grundstein 2010 overcast mean 1.7 C / 5 min                                          0.340 C/min =    20.4 C/h =    5.67 mK/s
+Grundstein 2010 overcast mean 8.9 C / 60 min                                         0.148 C/min =     8.9 C/h =    2.47 mK/s
+Grundstein Table 1: King 1981 19 C / 5 min (sensor near roof, sun-exposed?)          3.800 C/min =   228.0 C/h =   63.33 mK/s
+Grundstein Table 1: Gibbs 1995 7 C / 5 min (sensor on seat)                          1.400 C/min =    84.0 C/h =   23.33 mK/s
+ORNL 2016 Corolla 5a: 138->80 F in 500 s (A/C pull-down)                             3.867 C/min =   232.0 C/h =   64.44 mK/s
+ORNL 2016 Corolla 5b: 115->80 F in 230 s                                             5.072 C/min =   304.3 C/h =   84.54 mK/s
+ORNL 2016 Corolla 8: 138->80 F in 830 s                                              2.329 C/min =   139.8 C/h =   38.82 mK/s
+ORNL 2016 Corolla 6 city: 136->80 F in 1500 s                                        1.244 C/min =    74.7 C/h =   20.74 mK/s
+ORNL 2016 summary: 131->85 F in 8 min (128-134 F start)                              3.194 C/min =   191.7 C/h =   53.24 mK/s
+ORNL 2016 summary: 131->85 F in 12 min                                               2.130 C/min =   127.8 C/h =   35.49 mK/s
+NWS Spearfish 1943: +49 F in 2 min (outdoor air, record)                            13.611 C/min =   816.7 C/h =  226.85 mK/s
+NWS Spearfish 1943: -58 F in 27 min                                                  1.193 C/min =    71.6 C/h =   19.89 mK/s
+NWS Rapid City 1943: +49 F in 20 min                                                 1.361 C/min =    81.7 C/h =   22.69 mK/s
+CMHC 2005: 18->22 C setback recovery in <=60 min (lower bound of rate)               0.067 C/min =     4.0 C/h =    1.11 mK/s
+CMHC 2005: 16->22 C recovery in <=120 min (lower bound of rate)                      0.050 C/min =     3.0 C/h =    0.83 mK/s
+Martinec 2001: 1 C p-p per 30 min A/C cycle near PC oscillator (half-cycle mean)     0.067 C/min =     4.0 C/h =    1.11 mK/s
+HotBox 2014: 30->85 C in 20 min (chamber capability)                                 2.750 C/min =   165.0 C/h =   45.83 mK/s
+TempLab 2014: first sun on outdoor node (reported)                                   1.980 C/min =   118.8 C/h =   33.00 mK/s
+Vanos 2018: sun-parked cabin heating, minivan (reported)                             0.300 C/min =    18.0 C/h =    5.00 mK/s
+Vanos 2018: sun-parked cabin heating, economy car (reported)                         0.420 C/min =    25.2 C/h =    7.00 mK/s
+
+== 2. Specification limits expressed in common units ==
+ASHRAE 55: 1.1 C in 15 min (occupied-zone operative temp)                                  0.073 C/min =     4.4 C/h =    1.22 mK/s
+ASHRAE 55: 2.2 C in 1 h                                                                    0.037 C/min =     2.2 C/h =    0.61 mK/s
+ASHRAE TC 9.9 (2011 classes A1-A4): 5 C in any 15 min                                      0.333 C/min =    20.0 C/h =    5.56 mK/s
+ASHRAE TC 9.9 (2011 classes A1-A4): 20 C in 1 h                                            0.333 C/min =    20.0 C/h =    5.56 mK/s
+ASHRAE TC 9.9 tape: 5 C in 1 h                                                             0.083 C/min =     5.0 C/h =    1.39 mK/s
+GR-63 (NEBS) operating: 30 C/h                                                             0.500 C/min =    30.0 C/h =    8.33 mK/s
+GR-487 cabinet internal air (via vendor doc): 30 C/h                                       0.500 C/min =    30.0 C/h =    8.33 mK/s
+ETSI EN 300 019-1-3/-1-4 classes 3.1-3.3, 3.6, 3.10-3.12, 4.x: 0.5 C/min (5-min avg)       0.500 C/min =    30.0 C/h =    8.33 mK/s
+ETSI EN 300 019-1-3 V2.4.1 classes 3.4, 3.5: 1.0 C/min (5-min avg)                         1.000 C/min =    60.0 C/h =   16.67 mK/s
+ETSI EN 300 019-1-5 vehicle, gradual change, not engine bay: 5 C/min                       5.000 C/min =   300.0 C/h =   83.33 mK/s
+ETSI EN 300 019-1-5 vehicle, gradual change, engine bay: 10 C/min                         10.000 C/min =   600.0 C/h =  166.67 mK/s
+MIL-STD-810H 501.7: chamber ramp not exceeding 3 C/min (to avoid shock)                    3.000 C/min =   180.0 C/h =   50.00 mK/s
+MIL-STD-810H 503.7: 'sudden change' threshold >10 C within 1 min                          10.000 C/min =   600.0 C/h =  166.67 mK/s
+IEC 60068-2-14 Nb: low end 1 K/min (per test-lab summary)                                  1.000 C/min =    60.0 C/h =   16.67 mK/s
+IEC 60068-2-14 Nb: high end 15 K/min (per test-lab summary)                               15.000 C/min =   900.0 C/h =  250.00 mK/s
+
+== 3. Thermostat cycling ramp implied by FSEC-RR-24-91 (23 Florida homes, cooling) ==
+average deadband 2.33 F, average Nmax 2.5/h          p-p  1.29 C, half-cycle  12.0 min -> mean ramp  0.108 C/min =   6.5 C/h
+average deadband 2.33 F, highest Nmax 4.07/h         p-p  1.29 C, half-cycle   7.4 min -> mean ramp  0.176 C/min =  10.5 C/h
+low deadband 0.8 F, average Nmax 2.5/h               p-p  0.44 C, half-cycle  12.0 min -> mean ramp  0.037 C/min =   2.2 C/h
+typical upper deadband 3 F, average Nmax 2.5/h       p-p  1.67 C, half-cycle  12.0 min -> mean ramp  0.139 C/min =   8.3 C/h
+largest deadband 6.7 F, average Nmax 2.5/h           p-p  3.72 C, half-cycle  12.0 min -> mean ramp  0.310 C/min =  18.6 C/h
+largest deadband 6.7 F, Nmax 1/h                     p-p  3.72 C, half-cycle  30.0 min -> mean ramp  0.124 C/min =   7.4 C/h
+
+== 4. Largest hour-to-hour steps in MIL-STD-810H Tables 501.7-II/-III diurnal cycles ==
+A2 ambient  range 30-43 C; max rise +3 C/h (0.050 C/min); max fall -2 C/h (-0.033 C/min)
+A2 induced  range 30-63 C; max rise +6 C/h (0.100 C/min); max fall -7 C/h (-0.117 C/min)
+A1 ambient  range 32-49 C; max rise +3 C/h (0.050 C/min); max fall -4 C/h (-0.067 C/min)
+A1 induced  range 33-71 C; max rise +7 C/h (0.117 C/min); max fall -8 C/h (-0.133 C/min)
+
+== 5. Single-pole thermal lag (time constant tau): what a board-mounted part sees ==
+(a) Triangular air cycle, slope +/-r for half-period H: steady-state peak interior slope = r*tanh(H/(2*tau))
+    and interior peak-to-peak = input p-p * [1 - (2*tau/H)*tanh(H/(2*tau))]
+    slope ratio tanh(H/2tau):
+    H[min]\tau[min]       1       3      10      30      60     180
+              2.5    0.848   0.394   0.124   0.042   0.021   0.007
+              7.5    0.999   0.848   0.358   0.124   0.062   0.021
+             12.0    1.000   0.964   0.537   0.197   0.100   0.033
+             15.0    1.000   0.987   0.635   0.245   0.124   0.042
+             30.0    1.000   1.000   0.905   0.462   0.245   0.083
+            360.0    1.000   1.000   1.000   1.000   0.995   0.762
+            720.0    1.000   1.000   1.000   1.000   1.000   0.964
+    amplitude ratio 1-(2tau/H)tanh(H/2tau):
+              2.5    0.321   0.054   0.005   0.001   0.000   0.000
+              7.5    0.734   0.321   0.044   0.005   0.001   0.000
+             12.0    0.833   0.518   0.105   0.013   0.003   0.000
+             15.0    0.867   0.605   0.153   0.020   0.005   0.001
+             30.0    0.933   0.800   0.397   0.076   0.020   0.002
+            360.0    0.994   0.983   0.944   0.833   0.668   0.238
+            720.0    0.997   0.992   0.972   0.917   0.833   0.518
+(b) Sustained linear ramp of rate r lasting D: interior rate at end = r*(1-exp(-D/tau)); lag = r*tau
+    D[min]\tau[min]       1       3      10      30      60     180
+                5    0.993   0.811   0.393   0.154   0.080   0.027
+               15    1.000   0.993   0.777   0.393   0.221   0.080
+               30    1.000   1.000   0.950   0.632   0.393   0.154
+               60    1.000   1.000   0.998   0.865   0.632   0.283
+              240    1.000   1.000   1.000   1.000   0.982   0.736
+(c) Step of dT in surrounding air: peak interior rate = dT/tau (single pole)
+    dT= 5 C: tau=1min:  5.00 C/min, tau=3min:  1.67 C/min, tau=10min:  0.50 C/min, tau=30min:  0.17 C/min, tau=60min:  0.08 C/min, tau=180min:  0.03 C/min
+    dT=10 C: tau=1min: 10.00 C/min, tau=3min:  3.33 C/min, tau=10min:  1.00 C/min, tau=30min:  0.33 C/min, tau=60min:  0.17 C/min, tau=180min:  0.06 C/min
+    dT=20 C: tau=1min: 20.00 C/min, tau=3min:  6.67 C/min, tau=10min:  2.00 C/min, tau=30min:  0.67 C/min, tau=60min:  0.33 C/min, tau=180min:  0.11 C/min
+    dT=30 C: tau=1min: 30.00 C/min, tau=3min: 10.00 C/min, tau=10min:  3.00 C/min, tau=30min:  1.00 C/min, tau=60min:  0.50 C/min, tau=180min:  0.17 C/min
+(d) Two cascaded poles (enclosure air tau1, then component tau2): peak rate for unit step, as fraction of dT per minute
+    tau1= 3 min: tau2=0.5:0.2329/min, tau2=2:0.1481/min, tau2=5:0.0930/min, tau2=10:0.0597/min
+    tau1=10 min: tau2=0.5:0.0854/min, tau2=2:0.0669/min, tau2=5:0.0500/min, tau2=10:0.0368/min
+    tau1=30 min: tau2=0.5:0.0311/min, tau2=2:0.0275/min, tau2=5:0.0233/min, tau2=10:0.0192/min
+    tau1=60 min: tau2=0.5:0.0160/min, tau2=2:0.0148/min, tau2=5:0.0133/min, tau2=10:0.0116/min
+
+== 6. Time constants implied by TempLab passive cooling of a bare TelosB-class node (room 26 C) ==
+      80 ->   35 C in  7 min: effective tau =   3.9 min (mean rate  6.43 C/min)
+      35 ->   30 C in  7 min: effective tau =   8.6 min (mean rate  0.71 C/min)
+      30 -> 26.5 C in 20 min: effective tau =   9.6 min (mean rate  0.17 C/min)
+    (last segment end point taken as 26.5 C because the text says 'back to 26 C'; tau there is indicative only)
+    Barry 2020 PV module fitted tau ~ 10 min; a static-model error of 25 K then implies an initial rate of order 25/10 = 2.5 K/min
+
+== 7. Oscillator-rate figures quoted in handset patents, and frequency-only observations ==
+    Broadcom EP2672291A1 stipulated budget: 10 ppb/s / 20 ppb/C = 0.50 C/s = 30 C/min implied crystal dT/dt ceiling
+    Intel/ST-Ericsson US8693969 'typical' 0.15 K/s = 9 K/min; with 36 ppb/K^2 curvature -> 0.8 ppb/s^2 (as stated; 36*0.15^2 = 0.81)
+    QRP Labs AN001: up to 4 Hz at 28 MHz within 110.5 s = 143 ppb -> 1.29 ppb/s mean
+    FlexRadio forum: 3-4 Hz at 50 MHz within 47 s = 80 ppb -> 1.70 ppb/s mean
+    rtl-sdr.com freezer test: 14 ppm in 30 min = 7.8 ppb/s mean
+    Generic conversion: 1 ppm/C x 1 C/min = 16.7 ppb/s; 1 ppm/C x 1 C/h = 0.278 ppb/s
+
+== 8. Remaining derived values quoted in review-thermal-environments.md ==
+    A2 ambient RH: range 14-44 %RH; largest hourly change 7 %RH/h
+    A2 induced RH: range 5-44 %RH; largest hourly change 11 %RH/h
+    FSEC RH deadband per A/C half cycle: 3.1 %RH / 12 min = 0.26 %RH/min; 7.3 %RH / 12 min = 0.61 %RH/min
+    McLaren 2005 mean 3.2 F per 5 min = 1.78 C per 5 min
+    Car cabin: 80% of the rise within 30 min -> single-pole tau = 30/ln(5) = 18.6 min
+    Martinec consistency: FSEC average ramp 0.108 C/min x tanh(12/(2*10)) = 0.058 C/min (measured 0.067)
+    Walls (NIST 906, Fig. 13, read from figure): (-22 - 11)e-11 = -3.3e-10 over ~3 days -> 1.3e-15 per second mean
+    NWS 'pressure falling rapidly': 0.06 inHg/h x 33.8639 hPa/inHg = 2.03 hPa/h
+    Step dT with single-pole tau (peak interior rate dT/tau), synthesis-table rows 3, 14, 15:
+      dT=10 C: tau=3 min ->   3.3 C/min; tau=10 min ->  1.0 C/min
+      dT=20 C: tau=3 min ->   6.7 C/min; tau=10 min ->  2.0 C/min
+      dT=27 C: tau=3 min ->   9.0 C/min; tau=10 min ->  2.7 C/min
+      dT=30 C: tau=3 min ->  10.0 C/min; tau=10 min ->  3.0 C/min
+      dT=55 C: tau=3 min ->  18.3 C/min; tau=10 min ->  5.5 C/min
+      dT=70 C: tau=3 min ->  23.3 C/min; tau=10 min ->  7.0 C/min
+    Two-pole example: 30 C step, tau1=10 min, tau2=2 min -> 2.0 C/min peak
+    Amplitude / assumed time constant, synthesis-table rows 5 and 7 (assumed tau, not sourced):
+      PC load 1.5 C        tau 20-30 min ->  0.05 to  0.07 C/min initial
+      PC load 3 C          tau 20-30 min ->  0.10 to  0.15 C/min initial
+      PC load 3 C          tau  5-10 min ->  0.30 to  0.60 C/min initial
+      PC load 5 C          tau  5-10 min ->  0.50 to  1.00 C/min initial
+      PC power-up 11 C     tau  5-10 min ->  1.10 to  2.20 C/min initial
+      radio transmit 25 C  tau 10-20 min ->  1.25 to  2.50 C/min initial

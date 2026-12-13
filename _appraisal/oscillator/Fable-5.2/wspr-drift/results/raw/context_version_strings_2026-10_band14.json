@@ -1,0 +1,134 @@
+{
+ "name": "context_version_strings_2026-10_band14",
+ "sql": "SELECT version, count() AS spots, uniqExact(rx_sign) AS receivers FROM wspr.rx WHERE band = 14 AND time >= '2026-10-12 00:00:00' AND time < '2026-10-19 00:00:00' AND code = 1 GROUP BY version ORDER BY spots DESC LIMIT 25",
+ "retrieved_utc": "2026-12-13T02:59:55Z",
+ "elapsed_seconds": 0.639,
+ "rows_read": 14092865,
+ "data": [
+  {
+   "version": "UberSDR",
+   "spots": 1777765,
+   "receivers": 72
+  },
+  {
+   "version": "WD_3.4.6-2",
+   "spots": 1753973,
+   "receivers": 42
+  },
+  {
+   "version": "1.4A Kiwi",
+   "spots": 1214768,
+   "receivers": 172
+  },
+  {
+   "version": "WD_3.3.2-2",
+   "spots": 1208548,
+   "receivers": 30
+  },
+  {
+   "version": "web-888",
+   "spots": 937460,
+   "receivers": 88
+  },
+  {
+   "version": "2.7.0",
+   "spots": 564985,
+   "receivers": 154
+  },
+  {
+   "version": "3.0.2",
+   "spots": 555078,
+   "receivers": 200
+  },
+  {
+   "version": "2.6.1",
+   "spots": 437823,
+   "receivers": 107
+  },
+  {
+   "version": "WD_4.0",
+   "spots": 406353,
+   "receivers": 11
+  },
+  {
+   "version": "",
+   "spots": 330546,
+   "receivers": 47
+  },
+  {
+   "version": "SparkSDR",
+   "spots": 289743,
+   "receivers": 29
+  },
+  {
+   "version": "v1.2.126",
+   "spots": 278231,
+   "receivers": 85
+  },
+  {
+   "version": "WD_3.4.3-2",
+   "spots": 276482,
+   "receivers": 7
+  },
+  {
+   "version": "CWSL_DIGI",
+   "spots": 249654,
+   "receivers": 20
+  },
+  {
+   "version": "3.0.0",
+   "spots": 227825,
+   "receivers": 74
+  },
+  {
+   "version": "3.0.1",
+   "spots": 220144,
+   "receivers": 86
+  },
+  {
+   "version": "3.1.0",
+   "spots": 177337,
+   "receivers": 51
+  },
+  {
+   "version": "3.2.0",
+   "spots": 157664,
+   "receivers": 27
+  },
+  {
+   "version": "WD_3.3.2-1",
+   "spots": 151183,
+   "receivers": 4
+  },
+  {
+   "version": "2.5.4",
+   "spots": 150943,
+   "receivers": 27
+  },
+  {
+   "version": "v1.2.124",
+   "spots": 146253,
+   "receivers": 19
+  },
+  {
+   "version": "RP122-16",
+   "spots": 127889,
+   "receivers": 6
+  },
+  {
+   "version": "2.7.0-rc3",
+   "spots": 119851,
+   "receivers": 26
+  },
+  {
+   "version": "WD_3.2.3",
+   "spots": 113339,
+   "receivers": 3
+  },
+  {
+   "version": "WD_3.4.5-2",
+   "spots": 108715,
+   "receivers": 6
+  }
+ ]
+}

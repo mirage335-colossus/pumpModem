@@ -1,0 +1,107 @@
+# Physical mechanisms behind quartz frequency changes
+
+This chapter concerns how a quartz resonator and its sustaining oscillator can change frequency. It focuses on mechanisms that turn temperature, thermal history, stress, drive, and electrical state into frequency movement. Ambient exposure trajectories and device-specific radio measurements belong in the companion hardware chapters. Numerical examples below are evidence about the named oscillator, resonator, or experiment. They are not universal bounds for inexpensive crystals.
+
+## Quantities that must not be conflated
+
+Let the fractional frequency offset be $y(t)=(f(t)-f_0)/f_0$. Static temperature sensitivity is a curve $y=g(T)$, often with dependence on thermal state $z$, stress, and circuit state. Along a slow, uniform temperature path, the static contribution to frequency rate is
+
+$$
+\dot y = \frac{\partial g}{\partial T}\dot T.
+$$
+
+This equation is only a quasi-static approximation. A measured package temperature may lag the active quartz volume, and frequency may depend on the path used to reach the current temperature. Some precision resonators also have a dynamic term approximately proportional to (dT/dt) in **frequency offset** itself. Consequently the derivative of that term depends on temperature acceleration, not simply on the ramp rate. A fractional frequency offset in ppm, a frequency slew in ppm/s, an Allan deviation at averaging time $\tau$, and an accumulated phase/time error are different observables. Search-envelope estimates must declare which quantity is bounded, the observation interval, and the signal processing used to estimate it.
+
+## Cut, turnover, and the static curve
+
+Cut, rotation, overtone, electrodes, mounting and electronics affect the frequency–temperature curve. The common AT-cut curve is roughly cubic. Near turnover the local slope can pass through zero. [Walls, Table 1](https://tf.nist.gov/general/pdf/906.pdf#page=14) illustrates an AT-cut oven-setting calculation with a $3\times10^{-8}(\Delta T)^2$ term. [Walls and Gagnepain, Tables I–II](https://tf.nist.gov/general/pdf/1168.pdf#page=50) also discuss SC operation near 85 °C. The local oven examples and the dynamic equations below use different illustrative coefficients.
+
+Changing load capacitance, loop phase and compensation voltage can move the oscillator while the quartz temperature stays fixed. [Walls, oscillator model](https://tf.nist.gov/general/pdf/906.pdf#page=1). A crystal specification alone cannot guarantee the behavior of a complete radio.
+
+### Dynamic temperature response and thermal gradients
+
+The resonator's active volume does not instantaneously follow the can, PCB, oven block, or a nearby sensor. A thermal gradient across the blank can change both elastic stress and the effective resonance. A useful physical representation has multiple thermal states, for example a case, mounting structure, blank surface, and active region, rather than identifying “crystal temperature” with one external sensor. Sensor lag can imitate frequency–temperature hysteresis during a ramp.
+
+The older resonator literature reports frequency dependence on temperature rate and thermal gradients in addition to equilibrium temperature. The 1979 experimental/theoretical paper by Arthur Ballato, “Static and Dynamic Behavior of Quartz Resonators,” reports AT-cut sweep-rate-dependent apparent turning-point angles and hysteresis loops for temperature cycling near turnover. Its figures include small sinusoidal cycles with periods around 2,094 and 6,283 s. It also reports that response varied by resonator construction, with thin-plate and thicker-plate samples exhibiting different combinations of offset and apparent cut-angle change. [Ballato, IEEE Transactions on Sonics and Ultrasonics 26(4), 1979, publicly viewable scan](https://www.academia.edu/10166218/Static_and_Dynamic_Behavior_of_Quartz_Resonators). The [publisher record](https://doi.org/10.1109/T-SU.1979.31103) identifies Ballato as the author. His discussion includes earlier experiments by Bistline. The scan is not a clean publisher copy, so exact digitization of plotted coefficients should be independently checked before using it in calculations.
+
+[Walls and Gagnepain, 1992, equations (3)–(4) and Fig. 4](https://tf.nist.gov/general/pdf/1168.pdf#page=50) give 5 MHz examples with $\Delta T$ measured from turnover in kelvins. The fractional offsets are $10^{-9}\Delta T^2-10^{-5}\,dT/dt$ for fifth-overtone AT and $10^{-9}\Delta T^2+10^{-7}\,dT/dt$ for third-overtone SC. A separate sinusoidal SC fit gave $3\times10^{-7}$ s/K.
+
+As an illustration, a sustained 1 K/min ramp would contribute −167 ppb through the first dynamic term and +1.67 ppb through the second. Each of these *offset* contributions is constant during the uniform ramp. Its change is concentrated at the beginning, end and any reversal. Neither coefficient is a calibration for a consumer radio.
+
+### Activity dips and mode interactions
+
+An activity dip occurs when an unwanted resonator mode approaches or couples to the intended mode. It can sharply change motional resistance, amplitude, and frequency over a limited temperature region. It is a localized anomaly, not a smooth temperature coefficient. Walls and Gagnepain describe a satellite clock's AT-cut curve with a nonlinear region near 18 °C and note that SC-cut and some lateral-field designs have a much lower incidence. A later 2026 peer-reviewed modeling paper analyzes AT-cut plate geometries and finds that coupling between thickness-shear and flexure, face-shear, and extension modes can create unstable frequency–temperature behavior for critical dimensions. Its results are a model validated by eigenfrequency and admittance analysis, not a population survey of commercial oscillator modules. [Li et al., “Temperature-induced frequency activity dips in AT-cut quartz crystal resonators,” Applied Mathematics and Mechanics 47 (2026), abstract and figures](https://doi.org/10.1007/s10483-026-3360-9).
+
+The dip's frequency and severity depend on geometry, mode structure, load, and drive. A vendor application note gives examples of 2–20 ppm frequency shifts and says dips can cause loss of oscillation where gain margin is inadequate. This is a useful failure-mode lead, but vendor data is not a representative frequency distribution. [Q-Tech QAN-102](https://q-tech.com/wp-content/uploads/QTAN102-Activity-Dips-in-Crystal-Oscillators.pdf). The dip mechanism suggests that checking only a few temperatures or assuming a smooth polynomial may miss a narrow excursion.
+
+## Hysteresis, thermal memory, and compensation
+
+At the same indicated temperature, frequency can differ depending on whether the device was heating or cooling, how far it was previously heated, and whether it was power-cycled. Causes include mounting and bonding stress, electrode stress, thermal gradients, and possibly other materials or circuit history. “Hysteresis” observed in a complete TCXO is not necessarily intrinsic quartz hysteresis because sensor lag, compensation electronics, and package temperatures are included.
+
+[Wang and Wu, Sensors, 2020, §§2–4](https://www.mdpi.com/1424-8220/20/23/6812) cycled ten 10 MHz AT-cut samples from 25 to 80, down to −40 and back to 80 °C. Their TCXO experiment included the sensor and assembly. Incorporating thermal history reduced roughly 700 ppb of hysteresis to 150 ppb residual. A table calibrated in one direction can make errors in the other. These are offsets across a cycle, without a universal rate implication.
+
+The [same paper, §§1–2](https://www.mdpi.com/1424-8220/20/23/6812) cites other designs, including about 66 ppb after low-temperature vacuum packaging and about 10 ppb for one SC implementation. Different packaging, conditions and calibration prevent pooling these as replicates.
+
+Retrace is the residual change after power interruption and return to operating conditions. A [2026 review, §3.6](https://www.mdpi.com/1424-8220/26/17/5425) describes a dual-mode OCXO displaced by roughly 2 ppb after a day off and back within ±0.2 ppb after about ten hours. Even a good settled specification can leave a long recovery.
+
+### What later compensation studies change
+
+[Deng et al., IEEE TUFFC, 2022, abstract](https://pubmed.ncbi.nlm.nih.gov/34623266/) propose an echo-state network for dynamic resonator errors. [Su, Nguyen and Chao, online 2024, *Microsystem Technologies* 2025, Tables 5–7 and Figs. 11–12](https://link.springer.com/article/10.1007/s00542-024-05691-2) trained on PCB A and refined on B and C. Test RMSE for the two-layer recurrent model on B and C was 0.0382 and 0.0471 ppm. The simpler feed-forward network performed poorly in hotter and hysteretic regions, even relative to curve fitting. This is concrete evidence for using thermal history when a local sensor and calibration data are available. The two target boards supplied refinement data. The results do not establish transfer to a new radio without calibration. Errors of 38–47 ppb RMS in predicted offset cannot certify a rate, a deterministic tail or the locked GPSDO scale.
+
+Another option for an oven-equipped design is to observe heater effort. A [2026 IFCS conference contribution, indexed abstract](https://ieeexplore.ieee.org/abstract/document/11738361) uses heater drive voltage and recursive least squares to track thermal state. A heater signal can move while the regulated sensor barely changes. Neither this variable nor the transmitter's internal temperature is normally present in received audio. Such models are most readily tested as local calibration, or as generators of plausible trajectories with independent holdouts. A history-aware correction can reduce slow offset while still injecting steps, so a good RMSE does not necessarily improve coherent reception.
+
+## OCXO and TCXO tradeoffs
+
+A TCXO senses temperature and adjusts a varactor, DAC, or other tuning element. It can suppress the predictable component of a static curve while adding sensor lag, quantization, interpolation, update steps, and tuning-element drift. If correction is a table indexed only by current temperature, thermal memory remains as residual error. History-aware compensation can reduce residual for the trained trajectories, though a new device, temperature path, aging state, or sensor placement can invalidate that calibration.
+
+An OCXO holds the crystal near a selected temperature, often near a turnover point. This reduces ambient-to-resonator transfer after warm-up, but introduces heater and controller dynamics, warm-up, control cycling, gradients, power sensitivity, and outage retrace. For an SC-cut OCXO the low dynamic and static sensitivity near turnover can be a strong advantage. Oven control does not make all internal temperature variation disappear. In a measured and modeled 10 MHz single-oven OCXO study, ambient fluctuations below 10 mK over 1–100 s were needed for the designed oscillator to retain flicker-frequency-noise behavior and an ADEV near $10^{-13}$ at 100 s. This is a specific precision design result and says little about low-cost radios. [Xu et al., IEEE Transactions on Ultrasonics, Ferroelectrics, and Frequency Control, 2023, PubMed abstract](https://pubmed.ncbi.nlm.nih.gov/37307175/).
+
+Thus “OCXO is better” is incomplete without a state and timescale. It can be substantially less sensitive to ambient ramps while powered and warm. During startup, after a long outage, or in a changing oven loop, its transient may exceed a warmed-up TCXO's. The correct comparison is complete output trajectory over the receiver's actual history, including how much prior warm-up and disciplined operation occurred.
+
+## Nonthermal mechanisms that alter frequency
+
+### Drive level and self-heating
+
+[Walls and Gagnepain, §IV.B](https://tf.nist.gov/general/pdf/1168.pdf#page=50) give drive sensitivity examples around $10^{-9}/\mu W$ for fifth-overtone AT/BT and parts in $10^{-11}/\mu W$ for third-overtone SC at 5 MHz.
+
+Changing drive can alter self-heating, mode coupling and startup margin. Low excitation after storage and excessive drive pose different risks. See [IEC 60122-2:2025, public catalog on drive-level dependence](https://www.iteh.eu/catalog/standards/iec/cb2e50c0-d18a-4773-8abe-3d495b1fd940/iec-60122-2-2025).
+
+### Mechanical stress, vibration, shock, and mounting
+
+Stress changes resonance through quartz's nonlinear elastic behavior and through the mounting, bond, package, and electrode geometry. The sign and size depend on force direction and the position where the force is transferred. A 2023 experimental study tested three 6 MHz AT-cut strip resonators with differing rotation angles. Applying 0–3 N loads in 0.5 N steps and repeating measurements three times gave force sensitivities of roughly 20–236 Hz/N depending on crystal and loading position. This is a deliberately force-sensing geometry and cannot be converted to a handheld radio's acceleration coefficient. It directly shows why geometry and fixture condition matter. [Yang et al., “Study of Force-Frequency Characteristics in AT-Cut Strip Quartz Crystal Resonators with Different Rotation Angles,” Sensors 23(6), 2023, §§4–6](https://pmc.ncbi.nlm.nih.gov/articles/PMC10058224/).
+
+For acceleration, a 1990 IEEE measurement paper reports SC-cut resonators typically around $5\times10^{-10}/g$, about four times smaller than its AT-cut resonators, while also finding smaller unit-to-unit magnitude variation among tested AT-cut units. Its test objects were 40 and 50 MHz fifth-overtone AT and third-overtone SC resonators. A broader tutorial reports that many designs lie near $10^{-9}/g$, while the range across precision designs and tuning-fork parts can extend from below $10^{-10}/g$ to around $10^{-7}/g$. The figures depend on vector orientation, mounting and vibration frequency. They describe fractional frequency modulation per acceleration, not a constant frequency ramp. [Driscoll, IEEE TUFFC 37(5), 1990, abstract](https://doi.org/10.1109/58.105244), [Vig, “Quartz Crystal Resonators and Oscillators for Frequency Control and Timing Applications,” acceleration section](https://www2.umbc.edu/photonics/Menyuk/Phase-Noise/Vig-tutorial_8.5.2.2.pdf#page=167).
+
+Vibration commonly causes frequency modulation correlated with acceleration, often reversing sign as the acceleration vector reverses. A static or slowly varying acceleration can create an offset, while vibration produces an oscillatory component and possibly rectified or nonlinear residual. Do not represent either as thermal slew without evidence. Mechanical shock can produce permanent changes, intermittency, or failure, so it may require a discrete jump/fault model rather than a bounded smooth derivative.
+
+### Aging, retrace, contamination, and relaxation
+
+Aging is gradual frequency evolution from internal changes in the resonator, mounting, package, or sustaining circuit. Mechanisms include surface contamination or adsorption, impurity redistribution, electrode mass change, stress relaxation, and circuit component drift. NIST's operator manual describes aging as generally nearly linear over limited spans but notes possible sign reversal. It quotes no more than $5\times10^{-9}$ per year for high-quality quartz oscillators, which is about $1.6\times10^{-16}/s$ if interpreted as a long-term mean slope, not a limit on short excursions or cheap device behavior. [NIST IR 6610, oscillator aging discussion](https://www.nist.gov/system/files/documents/calibrations/ir6610.pdf#page=13).
+
+[The 2026 review, §3.7 and Table 5](https://www.mdpi.com/1424-8220/26/17/5425) connects aging to material and circuit changes. Continuous heating can make the trend more systematic. Accelerated aging needs a mechanism-specific model before extrapolation to field time.
+
+### Supply, load, and loop electronics
+
+The [2026 review, §4.2](https://www.mdpi.com/1424-8220/26/17/5425) cites responses ranging from ±1 ppb at ±5% supply variation to ±0.16 ppm at ±10% for different designs. A supply shift can change bias, loop phase, drive or a compensation voltage. During a fan or PA test record both the fast supply transient and slower heating.
+
+Changing output load or downstream circuitry can pull frequency through the oscillator's buffer and loop. A clean crystal resonator frequency measurement therefore may fail to capture the output-frequency movement of the complete circuit. During measurements, electrical supply, load, counter reference, and output level should be logged and held fixed or separately varied.
+
+### Humidity, pressure, electric/magnetic fields, and radiation
+
+The principal effects of humidity and pressure are often mediated by packaging, adsorption, leakage, and mechanical stress rather than a simple direct coefficient of bulk quartz. An IEEE SCC27 working-group survey reports that humidity sensitivity varies, can take a long time to settle in unsealed units, and that condensation can cause drastic performance changes. Pressure changes can alter stress on internal parts. The survey cautions that thermal and other time constants can confound measurements unless true steady state is achieved. These statements concern precision oscillators broadly and do not provide a population distribution for inexpensive radio crystals. [IEEE SCC27 WG3, “Precision Oscillators: Dependence of Frequency on Temperature, Humidity and Pressure,” NIST-hosted PDF](https://tf.nist.gov/general/pdf/975.pdf#page=4).
+
+Electric fields can affect loop circuitry and varactors. Magnetic fields often act through oscillator electronics or magnetic materials rather than an intrinsic large quartz response. Ionizing radiation effects are complex and device-specific. Walls's review emphasizes unit-to-unit variability and dependence on other parameters and history. Unless the actual device exhibits a relevant exposure, these are secondary hypotheses for radio frequency drift, not a reason to assign an arbitrary slew allowance. [Walls, “Environmental Sensitivities of Quartz Crystal Oscillators,” introduction and mechanism survey](https://tf.nist.gov/general/pdf/906.pdf#page=1).
+
+## Evidence interpretation and implications for a slew model
+
+1. **A frequency bound does not give a slew bound.** A ±200 ppm initial accuracy range says how far nominal frequency can be off, if the device specification actually applies. It places no useful independent limit on $dy/dt$. Conversely, high accuracy after adjustment does not imply low transient slew.
+2. **A static curve needs a thermal trajectory.** Even with a known $g(T)$, slew depends on both the local curve slope and $dT/dt$. A single constant coefficient can be wrong in magnitude and sign across the range.
+3. **Dynamic thermal response, gradients, and hysteresis add state.** A one-temperature memoryless model is a useful simple baseline, but evidence from precision resonators and the TCXO thermal-cycle study supports alternatives with one or more lags and history state. Their coefficients must be measured on the target device and relevant operating envelope.
+4. **Discontinuities and localized irregularities need separate treatment.** Activity dips, compensation-table updates, relock/reacquisition, mechanical shocks, and supply steps can produce steep transitions or jumps. A finite-difference slope depends on sample interval and estimator bandwidth. Do not confuse a short transient or frequency step with a smooth per-second slew.
+5. **The measured oscillator output is the relevant system quantity.** Thermal curves, force sensitivity, and aging are often measured at resonator level. A radio's PLL/reference divider, temperature compensation, buffers, supply filtering, and downstream clock path can change what the receiver sees.
+
+For Matrix Modem historical search boundaries, this evidence supports recording frequency offset and frequency slew separately, and indexing any provisional slew by observation interval and operating state. It supports considering a smooth quasi-static temperature model plus a dynamic lag as a candidate family, while preserving explicit state changes or jumps for compensation, power cycling, and exceptional events. It does not yet identify a defensible universal slew number for the cited radio classes. That requires trajectories captured from the actual reference node in exact devices with a stable external reference, temperature sensors on the package and board, known sample intervals, warm-up/power-cycle state, and the radio operating normally.
+
+## Search and evidence notes
+
+Searches used NIST-hosted IEEE papers and technical material, PubMed/peer-reviewed abstracts, publisher/PMC full text, a 2026 activity-dip paper, and manufacturer/standards material. Foundational material included Ballato (1979), Walls and Gagnepain (1992), Walls's environmental-sensitivity review, and the IEEE SCC27 environmental-measurement review. Newer checks included Wang and Wu (2020), the 2023 OCXO short-term thermal-response study, the 2023 force-frequency experiment, and 2026 papers/review on activity dips and oscillator degradation. Direct full text was available for most cited journal sources. The IEC catalog exposes only portions of the standard. Claims attributed to it are limited to accessible catalog text. Some foundational IEEE source copies are public scans rather than the publisher's canonical page. No result here constitutes an exhaustive systematic literature search or population study of all crystal designs.

@@ -1,0 +1,80 @@
+Block 1: coherent constant-frequency trial vs linear drift of B bins over T
+  B = fdot*T^2 (total frequency change during T, in units of 1/T)
+  columns: B, loss at centre trial [dB], loss at best trial [dB], small-B approx (pi^2 B^2/180 in power) [dB]
+   0.25   -0.015   -0.015   -0.015
+   0.50   -0.060   -0.060   -0.060
+   1.00   -0.239   -0.239   -0.245
+   1.50   -0.541   -0.541   -0.572
+   2.00   -0.967   -0.967   -1.075
+   3.00   -2.218   -2.218   -2.954
+   4.00   -4.037   -4.037   -9.111
+   6.00   -9.081   -5.778      nan
+   8.00  -10.502   -7.580      nan
+  16.00  -13.052  -10.544      nan
+
+Block 2: noncoherent sum in one fixed bin while the tone walks W bins
+  columns: W, mean retained signal power, loss [dB]
+   0.25  0.9831   -0.074
+   0.50  0.9347   -0.293
+   1.00  0.7737   -1.114
+   2.00  0.4514   -3.454
+   4.00  0.2375   -6.244
+   8.00  0.1218   -9.142
+  16.00  0.0617  -12.097
+
+Block 3: Gaussian union-bound multiplier k with n*erfc(k/sqrt2) = p
+  bound on |ybar_{k+1}-ybar_k| over n windows = k*sqrt(2)*sigma_y(tau)
+  columns: n, k(p=0.1), k(p=0.01), k(p=0.001), and k*sqrt2 for p=0.01
+         1   1.64   2.58   3.29    3.64
+        10   2.58   3.29   3.89    4.65
+       100   3.29   3.89   4.42    5.50
+      1000   3.89   4.42   4.89    6.25
+     10000   4.42   4.89   5.33    6.92
+    100000   4.89   5.33   5.73    7.53
+   1000000   5.33   5.73   6.11    8.10
+
+Block 4: random-walk FM (Wiener frequency), unit variance rate q = 1
+  (a) simulated AVAR(tau)/(q*tau) = 0.3273   theory 1/3 = 0.3333
+      => sd[f(t+tau)-f(t)] = sqrt(3)*sigma_y(tau);  sd[ybar2-ybar1] = sqrt(2)*sigma_y(tau)
+  (b) max over record of |f(t+tau)-f(t)| / sqrt(q*tau)
+      columns: T/tau, trials, median, 90 %, 99 %, then union-bound k for
+      (n=T/tau,p=0.1) (n=m*T/tau,p=0.1) (n=T/tau,p=0.01) (n=m*T/tau,p=0.01), then sqrt(2 ln(T/tau))
+         10   4000   2.46   3.15   3.74    2.58   3.60   3.29   4.16    2.15
+        100   2000   3.32   3.85   4.46    3.29   4.16   3.89   4.66    3.03
+       1000   1000   3.96   4.45   4.91    3.89   4.66   4.42   5.12    3.72
+
+Block 5: ratio RMS slew(short aperture)/RMS slew(long aperture)
+  columns: short[s], long[s], white FM, flicker FM, random-walk FM, linear drift
+       1      10       31.6       10.0       3.16    1.0
+       1      60      464.8       60.0       7.75    1.0
+       1     600    14696.9      600.0      24.49    1.0
+      10    3600     6830.5      360.0      18.97    1.0
+
+Block 6: white-FM coherence, u = 2*pi*nu0*T*sigma_y(T) [rad]
+  columns: u, <C^2>, power loss [dB]
+  0.25  0.9897   -0.045
+  0.50  0.9596   -0.179
+  1.00  0.8522   -0.694
+  1.50  0.7106   -1.484
+  2.00  0.5677   -2.459
+  3.00  0.3468   -4.600
+  4.00  0.2188   -6.600
+
+Block 7: random-walk FM, best constant-frequency trial, u = 2*pi*nu0*T*sigma_y(T)
+  columns: u, mean power retained, mean loss [dB], 10 % quantile loss [dB]
+   0.5  0.9943   -0.025   -0.051
+   1.0  0.9884   -0.051   -0.101
+   2.0  0.9681   -0.141   -0.314
+   4.0  0.9031   -0.443   -1.031
+   8.0  0.6977   -1.564   -4.365
+
+Block 7b: white FM, best constant-frequency trial, u = 2*pi*nu0*T*sigma_y(T)
+  columns: u, mean power retained, mean loss [dB], 10 % quantile loss [dB]
+   0.5  0.9785   -0.094   -0.154
+   1.0  0.9334   -0.299   -0.509
+   2.0  0.7749   -1.108   -2.076
+   4.0  0.4359   -3.606   -5.351
+
+Block 8: chord (piecewise-linear) model under random-walk FM
+  Var[int bridge]/(q L^3) simulated = 0.0836   theory 1/12 = 0.0833
+  => rms end-of-segment phase error = pi*nu0*L*sigma_y(L) rad (pure RWFM, exact end frequencies)

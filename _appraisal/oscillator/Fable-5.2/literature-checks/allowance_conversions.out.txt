@@ -1,0 +1,138 @@
+1. Planner allowances as rates (pairwise)
+class        ppm       steady_room     indoor_hvac   rapid_thermal   (ppb/s)
+crystal      100              3.33            13.3            66.7
+cb-ssb       40               2.67            13.3            26.7
+ic-7100      1               0.333               1            8.33
+gpsdo-xo     0.0001        0.00667             0.1             0.4
+gpsdo-tcxo   0.0001        0.00333            0.05             0.2
+gpsdo-ocxo   0.0001        0.00167            0.01            0.05
+
+   Same, as Hz/s at 28 MHz (rate x 0.028)
+crystal                     0.0933           0.373            1.87
+cb-ssb                      0.0747           0.373           0.747
+ic-7100                    0.00933           0.028           0.233
+gpsdo-xo                  0.000187          0.0028          0.0112
+gpsdo-tcxo                9.33e-05          0.0014          0.0056
+gpsdo-ocxo                4.67e-05         0.00028          0.0014
+
+2. Resonator temperature rate (deg C/min) at which a pair reaches each allowance,
+   both ends moving oppositely at the same rate: allowance / (2 x slope)
+crystal  AT crystal 0.3 ppm/C                              0.333      1.33      6.67
+crystal  AT crystal 0.7 ppm/C (commodity lot)              0.143     0.571      2.86
+crystal  AT crystal 1.5 ppm/C (steep)                     0.0667     0.267      1.33
+crystal  tuning fork 20 C from turnover, 1.36 ppm/C       0.0735     0.294      1.47
+cb-ssb   CB slope 0.676 ppm/C (one type-approval report)    0.118     0.592      1.18
+cb-ssb   AT crystal 1.5 ppm/C (steep)                     0.0533     0.267     0.533
+ic-7100  TCXO 20 ppb/C                                       0.5       1.5      12.5
+ic-7100  TCXO 50 ppb/C                                       0.2       0.6         5
+ic-7100  TCXO 100 ppb/C                                      0.1       0.3       2.5
+
+3. Single-reference rate (ppb/s) = slope x temperature rate, static slope only
+   AT 0.7 ppm/C
+     HVAC cycling, cased equipment (env. row 1)            0.233-0.817 |     1.17-2.1 |          3.5
+     Setback or recovery (row 2)                            0.35-0.467 |        0.817 |         5.83
+     Local disturbance: vent, heater, sun patch (row 3)           5.83 |    11.7-23.3 |      35-81.7
+     PC or laptop load, fan, power state (row 5)            0.583-1.75 |     3.5-11.7 |    11.7-23.3
+     Own transmitter, radio equipment (rows 6-7)                     - |    15.2-29.2 |      105-350
+     Parked vehicle (row 8)                                  1.75-4.08 |    4.67-8.17 |    16.3-44.3
+     Vehicle air conditioning (row 9)                             11.7 |    23.3-46.7 |         58.3
+     Outdoors in shade, diurnal (row 11)                    0.35-0.583 |        0.817 |            -
+     Outdoors in steady sun (row 12)                              1.17 |         1.52 |            -
+     Sun, cloud and shade transitions (row 13)                    5.83 |         11.7 |         23.3
+     Carried between environments (row 15)                        23.3 |       35-117 |      210-268
+   AT 1.5 ppm/C
+     HVAC cycling, cased equipment (env. row 1)               0.5-1.75 |      2.5-4.5 |          7.5
+     Setback or recovery (row 2)                                0.75-1 |         1.75 |         12.5
+     Local disturbance: vent, heater, sun patch (row 3)           12.5 |        25-50 |       75-175
+     PC or laptop load, fan, power state (row 5)             1.25-3.75 |       7.5-25 |        25-50
+     Own transmitter, radio equipment (rows 6-7)                     - |    32.5-62.5 |      225-750
+     Parked vehicle (row 8)                                  3.75-8.75 |      10-17.5 |        35-95
+     Vehicle air conditioning (row 9)                               25 |       50-100 |          125
+     Outdoors in shade, diurnal (row 11)                     0.75-1.25 |         1.75 |            -
+     Outdoors in steady sun (row 12)                               2.5 |         3.25 |            -
+     Sun, cloud and shade transitions (row 13)                    12.5 |           25 |           50
+     Carried between environments (row 15)                          50 |       75-250 |      450-575
+   TCXO 50 ppb/C
+     HVAC cycling, cased equipment (env. row 1)           0.0167-0.0583 |  0.0833-0.15 |         0.25
+     Setback or recovery (row 2)                          0.025-0.0333 |       0.0583 |        0.417
+     Local disturbance: vent, heater, sun patch (row 3)          0.417 |   0.833-1.67 |     2.5-5.83
+     PC or laptop load, fan, power state (row 5)          0.0417-0.125 |   0.25-0.833 |   0.833-1.67
+     Own transmitter, radio equipment (rows 6-7)                     - |    1.08-2.08 |       7.5-25
+     Parked vehicle (row 8)                                0.125-0.292 |  0.333-0.583 |    1.17-3.17
+     Vehicle air conditioning (row 9)                            0.833 |    1.67-3.33 |         4.17
+     Outdoors in shade, diurnal (row 11)                  0.025-0.0417 |       0.0583 |            -
+     Outdoors in steady sun (row 12)                            0.0833 |        0.108 |            -
+     Sun, cloud and shade transitions (row 13)                   0.417 |        0.833 |         1.67
+     Carried between environments (row 15)                        1.67 |     2.5-8.33 |      15-19.2
+   TCXO 100 ppb/C
+     HVAC cycling, cased equipment (env. row 1)           0.0333-0.117 |    0.167-0.3 |          0.5
+     Setback or recovery (row 2)                           0.05-0.0667 |        0.117 |        0.833
+     Local disturbance: vent, heater, sun patch (row 3)          0.833 |    1.67-3.33 |       5-11.7
+     PC or laptop load, fan, power state (row 5)           0.0833-0.25 |     0.5-1.67 |    1.67-3.33
+     Own transmitter, radio equipment (rows 6-7)                     - |    2.17-4.17 |        15-50
+     Parked vehicle (row 8)                                 0.25-0.583 |   0.667-1.17 |    2.33-6.33
+     Vehicle air conditioning (row 9)                             1.67 |    3.33-6.67 |         8.33
+     Outdoors in shade, diurnal (row 11)                   0.05-0.0833 |        0.117 |            -
+     Outdoors in steady sun (row 12)                             0.167 |        0.217 |            -
+     Sun, cloud and shade transitions (row 13)                   0.833 |         1.67 |         3.33
+     Carried between environments (row 15)                        3.33 |       5-16.7 |      30-38.3
+
+4. Pairs from the theoretical thermal model: twice the single-reference 10 s rate (ppb/s)
+   F1: AT-cut crystal, favourable cut (a1 −0.1 ppm/K)
+   F3: AT-cut crystal, commodity lot value (a1 −0.7 ppm/K)
+   F4: AT-cut crystal near what a ±50 ppm tolerance permits (a1 −1.5 ppm/K)
+   F15: 32.768 kHz tuning fork at 45 °C
+   C1: Quartz TCXO, residual 20 ppb/K, crystal 5 s behind its sensor
+   C2: Quartz TCXO, residual 50 ppb/K, crystal 10 s behind its sensor
+   C3: Quartz TCXO at a 100 ppb/K slope limit, crystal 25 s behind its sensor
+   C5: MEMS TCXO, 5 ppb/K, no lag term
+   scenario             tier            F1       F3       F4      F15       C1       C2       C3       C5
+   room-hvac            moderate     0.138     1.21     2.64     2.59   0.0528    0.123    0.264  0.00983
+   setback              moderate    0.0781     0.74     1.63     1.79   0.0249   0.0605    0.124  0.00556
+   outdoor-shade        moderate     0.113      1.1     2.43     3.23   0.0373   0.0907    0.186  0.00833
+   pc-load-mild         moderate     0.178     1.58     3.44     3.37     0.18    0.356    0.901   0.0129
+   room-hvac-bare       severe           1     8.67     18.9     18.7    0.481     1.07     2.41   0.0689
+   local-step           severe         1.8     17.3     37.9     40.9     2.24     4.43     11.2    0.155
+   pc-load              severe        1.61       15     32.8     36.5     2.22     4.39     11.1    0.148
+   tx-sustained         severe        2.94     30.2     66.8       76     3.74      7.4     18.7    0.264
+   tx-duty              severe        2.93     29.1       64     74.7     4.79     9.99       24    0.264
+   vehicle-sun          severe        2.47     10.2     23.2       45    0.409    0.974     2.04   0.0833
+   sun-cloud            severe        3.75       27     57.9     46.5     3.82     7.76     19.1    0.233
+   vehicle-ac           severe        7.47     52.7      113       62     1.91     4.55     9.54    0.395
+   local-step-worst     worst         7.43     83.1      186      259     14.6     28.9     73.1    0.935
+   power-up             worst          4.9     34.3     73.5     42.8     4.88     9.66     24.4    0.326
+   vehicle-dash         worst         8.49     43.6      104      199     2.16     5.05     10.8    0.401
+   vehicle-vent         worst         13.6     98.3      211      116     4.45     10.2     22.2    0.757
+   carried              worst         19.1      135      288      252     21.9     43.4      110      1.4
+   beside-pa            worst         10.7      121      268      426     22.8     47.7      114     1.49
+
+   Largest pair figure per tier
+   moderate                          0.178     1.58     3.44     3.37     0.18    0.356    0.901   0.0129
+   severe                             7.47     52.7      113       76     4.79     9.99       24    0.395
+   worst                              19.1      135      288      426     22.8     47.7      114     1.49
+
+5. Pairs from measured single-unit figures (twice the single-unit rate, ppb/s)
+   Server or desktop, settled, largest (0.14 over 1 h)            0.28
+   Warm dongle daily cycle (0.36, sinusoid model of +/-5 ppm)     0.72
+   Server-room HVAC bump, upper bracket (1.6)                      3.2
+   Laptop audio clock under a fan (0.83 over 30 min)              1.66
+   PC load change, upper bracket (1.8)                             3.6
+   RTL-SDR cold start (13.3 over 5 min)                           26.6
+   Plain-crystal HF kit, warm-up (3.0 over 12 min)                   6
+   Plain-crystal HF kit, 5 W duty cycling (2.0 over 35 min)          4
+   TCXO transceiver settled (0.05)                                 0.1
+   TCXO transceiver warm-up (0.27 over 60 s)                      0.54
+   TCXO transceiver key-down (1.57 over 30 s)                     3.14
+   TCXO transceiver fan transition (1.13 over 15 s)               2.26
+
+   Five-minute excursion, IC-705 key-down: 203 ppb for one radio;
+   planner 'steady room' pair allowance over five minutes: 100 ppb; 'indoor HVAC': 300 ppb
+
+6. What a rate means at the carrier and at audio (Hz/s = ppb/s x 1e-9 x frequency)
+    0.33 ppb/s:   4.95e-07    0.00116    0.00462    0.00898     0.0475      0.143   (1.5 kHz, 3.5, 14, 27.2, 144, 432 MHz)
+     1.0 ppb/s:    1.5e-06     0.0035      0.014     0.0272      0.144      0.432   (1.5 kHz, 3.5, 14, 27.2, 144, 432 MHz)
+     3.3 ppb/s:   4.95e-06     0.0116     0.0462     0.0898      0.475       1.43   (1.5 kHz, 3.5, 14, 27.2, 144, 432 MHz)
+    13.0 ppb/s:   1.95e-05     0.0455      0.182      0.354       1.87       5.62   (1.5 kHz, 3.5, 14, 27.2, 144, 432 MHz)
+    27.0 ppb/s:   4.05e-05     0.0945      0.378      0.734       3.89       11.7   (1.5 kHz, 3.5, 14, 27.2, 144, 432 MHz)
+    67.0 ppb/s:   0.000101      0.235      0.938       1.82       9.65       28.9   (1.5 kHz, 3.5, 14, 27.2, 144, 432 MHz)
+

@@ -1,0 +1,346 @@
+
+====================================================================================================
+S0. Declared allowances expressed in Hz/s at the carriers used in this review
+====================================================================================================
+  cheap SSB crystal: 2.7 / 13.0 / 27.0 ppb/s
+      at 27.185 MHz (CB ch 19)     :    0.0734 /    0.3534 /    0.7340 Hz/s
+      at 14.0971 MHz (20 m WSPR)   :    0.0381 /    0.1833 /    0.3806 Hz/s
+      at 28.1261 MHz (10 m WSPR)   :    0.0759 /    0.3656 /    0.7594 Hz/s
+      at 144.4905 MHz (2 m WSPR)   :    0.3901 /    1.8784 /    3.9012 Hz/s
+      at 2400 MHz (QO-100 uplink)  :    6.4800 /   31.2000 /   64.8000 Hz/s
+      at 9750 MHz (LNB LO)         :   26.3250 /  126.7500 /  263.2500 Hz/s
+      at 10489.75 MHz (QO-100 NB)  :   28.3223 /  136.3667 /  283.2233 Hz/s
+  TCXO transceiver: 0.33 / 1.0 / 8.3 ppb/s
+      at 27.185 MHz (CB ch 19)     :    0.0090 /    0.0272 /    0.2256 Hz/s
+      at 14.0971 MHz (20 m WSPR)   :    0.0047 /    0.0141 /    0.1170 Hz/s
+      at 28.1261 MHz (10 m WSPR)   :    0.0093 /    0.0281 /    0.2334 Hz/s
+      at 144.4905 MHz (2 m WSPR)   :    0.0477 /    0.1445 /    1.1993 Hz/s
+      at 2400 MHz (QO-100 uplink)  :    0.7920 /    2.4000 /   19.9200 Hz/s
+      at 9750 MHz (LNB LO)         :    3.2175 /    9.7500 /   80.9250 Hz/s
+      at 10489.75 MHz (QO-100 NB)  :    3.4616 /   10.4898 /   87.0649 Hz/s
+  free-running crystal: 3.3 / 13.0 / 67.0 ppb/s
+      at 27.185 MHz (CB ch 19)     :    0.0897 /    0.3534 /    1.8214 Hz/s
+      at 14.0971 MHz (20 m WSPR)   :    0.0465 /    0.1833 /    0.9445 Hz/s
+      at 28.1261 MHz (10 m WSPR)   :    0.0928 /    0.3656 /    1.8844 Hz/s
+      at 144.4905 MHz (2 m WSPR)   :    0.4768 /    1.8784 /    9.6809 Hz/s
+      at 2400 MHz (QO-100 uplink)  :    7.9200 /   31.2000 /  160.8000 Hz/s
+      at 9750 MHz (LNB LO)         :   32.1750 /  126.7500 /  653.2500 Hz/s
+      at 10489.75 MHz (QO-100 NB)  :   34.6162 /  136.3667 /  702.8133 Hz/s
+  Check of the brief's examples: 1 ppb/s = 0.030 Hz/s at 30 MHz, 0.027 Hz/s at 27 MHz, 10.5 Hz/s at 10.5 GHz
+
+====================================================================================================
+S1. DD1US ADALM-Pluto, unmodified, key-up at 2400 MHz (25 Mar 2019; one unit; values read off plot)
+====================================================================================================
+  interval        df(Hz)   secant Hz/s   secant ppb/s   author's plotted Hz/s (ppb/s)
+    0-10  s       -270       -27.00      -11.250       -27.0 (-11.250)
+   10-20  s       -180       -18.00       -7.500       -18.0 ( -7.500)
+   20-30  s       -120       -12.00       -5.000       -12.0 ( -5.000)
+   30-60  s       -310       -10.33       -4.306       -10.3 ( -4.292)
+   60-90  s       -270        -9.00       -3.750        -9.0 ( -3.750)
+   90-120 s       -190        -6.33       -2.639        -6.3 ( -2.625)
+  120-150 s       -170        -5.67       -2.361        -5.7 ( -2.375)
+  150-180 s       -140        -4.67       -1.944        -4.7 ( -1.958)
+  180-210 s       -130        -4.33       -1.806        -4.3 ( -1.792)
+  210-240 s        -90        -3.00       -1.250        -3.0 ( -1.250)
+  240-270 s       -100        -3.33       -1.389        -3.3 ( -1.375)
+  270-300 s        -80        -2.67       -1.111        -2.7 ( -1.125)
+  300-330 s        -60        -2.00       -0.833        -2.0 ( -0.833)
+  330-360 s        -70        -2.33       -0.972        -2.3 ( -0.958)
+  360-390 s        -50        -1.67       -0.694        -1.7 ( -0.708)
+  390-420 s        -50        -1.67       -0.694        -1.7 ( -0.708)
+  cumulative excursion from key-up:
+    0-10  s:    -270 Hz =   -112.5 ppb; secant  -27.00 Hz/s = -11.250 ppb/s
+    0-30  s:    -570 Hz =   -237.5 ppb; secant  -19.00 Hz/s =  -7.917 ppb/s
+    0-60  s:    -880 Hz =   -366.7 ppb; secant  -14.67 Hz/s =  -6.111 ppb/s
+    0-120 s:   -1340 Hz =   -558.3 ppb; secant  -11.17 Hz/s =  -4.653 ppb/s
+    0-300 s:   -2050 Hz =   -854.2 ppb; secant   -6.83 Hz/s =  -2.847 ppb/s
+    0-420 s:   -2280 Hz =   -950.0 ppb; secant   -5.43 Hz/s =  -2.262 ppb/s
+  ratio first-10-s rate : 60-s secant = 1.84; : 420-s secant = 4.97
+  log-linear fit of |rate| for t>=60 s: time constant ~ 197 s (the first 30 s are faster than this single exponential)
+  author's text: >10 Hz/s in the first 30 s = >4.17 ppb/s; 'still 5 Hz/s after 3 minutes' = 2.08 ppb/s
+  forum summary by the same author (23 Jun 2020): 25 Hz/s right after TX = 10.42 ppb/s; 10 Hz/s after one minute = 4.17 ppb/s
+  Analog Devices wiki, Pluto after 20 min warm-up: ~100 Hz in 60 min at 502.001 MHz = 199 ppb, 0.0553 ppb/s
+
+====================================================================================================
+S2. Ku-band PLL LNBs: 25 MHz x 390 or 27 MHz x 361.111 = 9750 MHz local oscillator
+====================================================================================================
+  multiplication check: 9750/25 = 390.000; 9750/27 = 361.1111
+ ZS6BTE, Octagon OTLSO (27 MHz crystal), indoors, Jan 2016, one unit:
+  settled, after 40-45 min: 1 Hz per 5 min at 27 MHz              1.000 Hz @    27.0000 MHz /    300.0 s =     37.04 ppb,   0.0033 Hz/s,   0.1235 ppb/s 
+  same, as stated at RF: 360 Hz per 5 min at 9750 MHz           360.000 Hz @  9750.0000 MHz /    300.0 s =     36.92 ppb,   1.2000 Hz/s,   0.1231 ppb/s 
+  final offset: LO 36 kHz low                                -36000.000 Hz @  9750.0000 MHz =   -3692.31 ppb (-3.692 ppm) 
+ DB8TF (AMSAT-DL forum, 8 Dec 2018), unmodified LNB, 25 h record:
+  excursion +/-10 kHz, taken at the 9750 MHz LO (one side)    10000.000 Hz @  9750.0000 MHz =    1025.64 ppb (1.026 ppm) 
+  peak-to-peak 20 kHz if traversed once in 12.5 h (lower bound)  20000.000 Hz @  9750.0000 MHz /  45000.0 s =   2051.28 ppb,   0.4444 Hz/s,   0.0456 ppb/s 
+  software-corrected residual: <20 Hz over 25 h                  20.000 Hz @  9750.0000 MHz /  90000.0 s =      2.05 ppb,   0.0002 Hz/s,   0.0000 ppb/s 
+ Passmore (engrXiv preprint, Oct 2026), outdoor Ku universal LNB on a 4.5 m dish:
+  clear day: offset -62 kHz -> -34 kHz (LNB term dominates)   28000.000 Hz @  9750.0000 MHz =    2871.79 ppb (2.872 ppm) 
+    same excursion as a secant over an assumed 7 h            28000.000 Hz @  9750.0000 MHz /  25200.0 s =   2871.79 ppb,   1.1111 Hz/s,   0.1140 ppb/s [window assumed: 'early morning' to 14:30]
+    same excursion as a secant over an assumed 8 h            28000.000 Hz @  9750.0000 MHz /  28800.0 s =   2871.79 ppb,   0.9722 Hz/s,   0.0997 ppb/s [window assumed: 'early morning' to 14:30]
+    same excursion as a secant over an assumed 9 h            28000.000 Hz @  9750.0000 MHz /  32400.0 s =   2871.79 ppb,   0.8642 Hz/s,   0.0886 ppb/s [window assumed: 'early morning' to 14:30]
+  fitted gain g = 1.34 kHz/degC -> 0.1374 ppm/degC at the LO (source states -0.14; range -0.13 to -0.15)
+  apparent air-only coefficient 2.66 kHz/degC -> 0.273 ppm/degC
+  [model] insolation step   800 W/m2: node rises 16.80 degC, initial 1.120 degC/min ->  25.01 Hz/s at 9.75 GHz = 2.565 ppb/s
+  [model] insolation step   574 W/m2: node rises 12.05 degC, initial 0.804 degC/min ->  17.95 Hz/s at 9.75 GHz = 1.841 ppb/s
+  [model] insolation step   200 W/m2: node rises  4.20 degC, initial 0.280 degC/min ->   6.25 Hz/s at 9.75 GHz = 0.641 ppb/s
+  residual RMS about the thermal-node fit 1.77 kHz = 182 ppb; day-to-day constant-model RMS 7.57 kHz = 776 ppb
+  short-term scatter: running MAD 515 Hz about a 13-point median = 53 ppb (includes the receiver reference and measurement noise)
+ Haystack VSRT memo 078 (Rogers, 18 Jan 2017), Star Com SR-3602 universal LNBF, contrasted in the memo with phase-locked types:
+  LO spectral width about 100 Hz over 30 s (LO assumed 9.75 GHz)    100.000 Hz @  9750.0000 MHz /     30.0 s =     10.26 ppb,   3.3333 Hz/s,   0.3419 ppb/s [LO assumed: universal low band; memo gives a 10.8498 GHz test signal]
+  temperature share 'about 50 %': 50 Hz over 30 s                50.000 Hz @  9750.0000 MHz /     30.0 s =      5.13 ppb,   1.6667 Hz/s,   0.1709 ppb/s 
+ SARA list (31 Jul - 2 Aug 2026), Inverto model 5928 PLL LNB (25 MHz), GSAT-30 beacon near 11449.5 MHz:
+  apparent beacon drift before correction, per second             0.296 Hz @  9750.0000 MHz /      1.0 s =      0.03 ppb,   0.2960 Hz/s,   0.0304 ppb/s [attributed to the LO by the author]
+  after comb-line correction, per second                          0.000 Hz @  9750.0000 MHz /      1.0 s =      0.00 ppb,   0.0004 Hz/s,   0.0000 ppb/s 
+  author's 'a few Hz per second' read as 2 Hz/s                   2.000 Hz @  9750.0000 MHz /      1.0 s =      0.21 ppb,   2.0000 Hz/s,   0.2051 ppb/s [unquantified claim]
+  author's 'a few Hz per second' read as 5 Hz/s                   5.000 Hz @  9750.0000 MHz /      1.0 s =      0.51 ppb,   5.0000 Hz/s,   0.5128 ppb/s [unquantified claim]
+ N1BUG (Aug 2022), Bullseye TCXO LNB + non-TCXO RTL-SDR, outdoors, 10368 MHz, IF 618 MHz:
+  2000 Hz in 240 s if in the LNB LO (9750 MHz)                 2000.000 Hz @  9750.0000 MHz /    240.0 s =    205.13 ppb,   8.3333 Hz/s,   0.8547 ppb/s 
+  2000 Hz in 180 s if in the LNB LO (9750 MHz)                 2000.000 Hz @  9750.0000 MHz /    180.0 s =    205.13 ppb,  11.1111 Hz/s,   1.1396 ppb/s 
+  3000 Hz in 240 s if in the LNB LO (9750 MHz)                 3000.000 Hz @  9750.0000 MHz /    240.0 s =    307.69 ppb,  12.5000 Hz/s,   1.2821 ppb/s 
+  3000 Hz in 180 s if in the LNB LO (9750 MHz)                 3000.000 Hz @  9750.0000 MHz /    180.0 s =    307.69 ppb,  16.6667 Hz/s,   1.7094 ppb/s 
+  2000 Hz in 240 s if in the RTL-SDR (618 MHz IF)              2000.000 Hz @   618.0000 MHz /    240.0 s =   3236.25 ppb,   8.3333 Hz/s,  13.4844 ppb/s 
+  3000 Hz in 180 s if in the RTL-SDR (618 MHz IF)              3000.000 Hz @   618.0000 MHz /    180.0 s =   4854.37 ppb,  16.6667 Hz/s,  26.9687 ppb/s 
+  after GPSDO lock of LNB: <20 Hz in 2 h at 10368 MHz            20.000 Hz @ 10368.0000 MHz /   7200.0 s =      1.93 ppb,   0.0028 Hz/s,   0.0003 ppb/s 
+ YO9HZN (AMSAT-DL forum, Jan 2019), Octagon OTLSO fed from a TCXO in the shack:
+  TXC TCXO: +/-5 kHz at 10706 MHz with room temperature        5000.000 Hz @  9750.0000 MHz =     512.82 ppb (0.513 ppm) 
+  Connor-Winfield D75F: beacon within +/-3 kHz, chirping       3000.000 Hz @  9750.0000 MHz =     307.69 ppb (0.308 ppm) 
+  D75F after shielding: about 500 Hz in 4 h                     500.000 Hz @  9750.0000 MHz /  14400.0 s =     51.28 ppb,   0.0347 Hz/s,   0.0036 ppb/s 
+ DK7AC build note: stock LNB crystal + stock Pluto, drift after switch-on about 25 kHz:
+  25 kHz if all in the LNB LO                                 25000.000 Hz @  9750.0000 MHz =    2564.10 ppb (2.564 ppm) 
+  after 0.2 ppm TCXOs in both: about 25 Hz                       25.000 Hz @  9750.0000 MHz =       2.56 ppb (0.003 ppm) 
+ Thresholds quoted by QO-100 operators:
+  G0MRF: 100 Hz in 20 min 'acceptable for SSB' (at LO)          100.000 Hz @  9750.0000 MHz /   1200.0 s =     10.26 ppb,   0.0833 Hz/s,   0.0085 ppb/s 
+  G0MRF: JT9 needs better than 3 Hz in 1 minute (at LO)           3.000 Hz @  9750.0000 MHz /     60.0 s =      0.31 ppb,   0.0500 Hz/s,   0.0051 ppb/s 
+  VARA spec quoted by DH2VA: <0.5 Hz/s (at 10489.75 MHz)          0.500 Hz @ 10489.7500 MHz /      1.0 s =      0.05 ppb,   0.5000 Hz/s,   0.0477 ppb/s 
+  VARA spec, same, referred to the 2400 MHz uplink                0.500 Hz @  2400.0000 MHz /      1.0 s =      0.21 ppb,   0.5000 Hz/s,   0.2083 ppb/s 
+ PA1EJO (Jan 2026), worst FT8 users on QO-100: 250 Hz in several minutes, '0.5 Hz/s':
+  0.5 Hz/s referred to the 10489.54 MHz downlink                  0.500 Hz @ 10489.5400 MHz /      1.0 s =      0.05 ppb,   0.5000 Hz/s,   0.0477 ppb/s 
+  0.5 Hz/s referred to a 2400 MHz uplink chain                    0.500 Hz @  2400.0000 MHz /      1.0 s =      0.21 ppb,   0.5000 Hz/s,   0.2083 ppb/s 
+  250 Hz excursion referred to the downlink                     250.000 Hz @ 10489.5400 MHz =      23.83 ppb (0.024 ppm) 
+  250 Hz excursion referred to a 2400 MHz uplink                250.000 Hz @  2400.0000 MHz =     104.17 ppb (0.104 ppm) 
+  author's 'typical 2.5e-8 df/f of the worst oscillators' = 25 ppb
+ DK8KW (AMSAT-DL forum thread 3251): TCXO RTL-SDR stick at the 739.75 MHz IF behind a referenced LNB:
+  residual +/-20 Hz over 24 h if all in the RTL-SDR              20.000 Hz @   739.7500 MHz =      27.04 ppb (0.027 ppm) 
+  for scale: fully GPSDO-locked chain shows +/-26 Hz/24 h (Doppler)     26.000 Hz @ 10489.7500 MHz =       2.48 ppb (0.002 ppm) 
+
+====================================================================================================
+S3. Transverters and microwave local oscillators
+====================================================================================================
+ W6PQL: unmodified DEMI 902 and 1296 MHz transverters, 15 min of 30 s on / 30 s off CW:
+  300 Hz by the end of the test, at 1296 MHz                    300.000 Hz @  1296.0000 MHz /    900.0 s =    231.48 ppb,   0.3333 Hz/s,   0.2572 ppb/s 
+  300 Hz by the end of the test, at 902 MHz                     300.000 Hz @   902.0000 MHz /    900.0 s =    332.59 ppb,   0.3333 Hz/s,   0.3695 ppb/s 
+  with LO oven at 70 degC: <30 Hz, at 1296 MHz                   30.000 Hz @  1296.0000 MHz /    900.0 s =     23.15 ppb,   0.0333 Hz/s,   0.0257 ppb/s 
+ G8ACE (UK Microwave Group): 106.5 MHz crystal heated from 15 degC to a 60 degC oven:
+  crystal moves 'some 800 Hz'                                   800.000 Hz @   106.5000 MHz =    7511.74 ppb (7.512 ppm) 
+   x96 -> 76.8 kHz at 10224 MHz (source rounds to 'some 75 kHz')
+  new low-cost crystal: jitter up to 300 Hz p-p at 24 GHz       300.000 Hz @ 24048.0000 MHz =      12.48 ppb (0.012 ppm) 
+  test set-up floor: 10-15 Hz p-p at 24 GHz (15 Hz)              15.000 Hz @ 24048.0000 MHz =       0.62 ppb (0.001 ppm) 
+ N6GN (2 m WSPR group, Oct 2012):
+  2 m stations with TCXO: up to 50 Hz day/night                  50.000 Hz @   144.4905 MHz =     346.04 ppb (0.346 ppm) 
+    same as a 12 h secant                                        50.000 Hz @   144.4905 MHz /  43200.0 s =    346.04 ppb,   0.0012 Hz/s,   0.0080 ppb/s 
+  WSPR usable only below 3-4 Hz in two minutes (4 Hz)             4.000 Hz @   144.4905 MHz /    110.6 s =     27.68 ppb,   0.0362 Hz/s,   0.2503 ppb/s 
+   for scale: 1 Hz at 144.4905 MHz = 6.92 ppb
+
+====================================================================================================
+S4. Transceivers and small digital rigs
+====================================================================================================
+ AB4OJ IC-9700 report, Table 21 (7 Jun 2019): RX error at 1241.1 MHz while keying 75 W on 432.1 MHz; GPS-referenced counter, 0.1 Hz resolution; one unit (already on file; re-read)
+    0-15  s                                                      18.000 Hz @  1241.1000 MHz /     15.0 s =     14.50 ppb,   1.2000 Hz/s,   0.9669 ppb/s 
+   15-30  s                                                      10.000 Hz @  1241.1000 MHz /     15.0 s =      8.06 ppb,   0.6667 Hz/s,   0.5372 ppb/s 
+   30-45  s                                                       0.000 Hz @  1241.1000 MHz /     15.0 s =      0.00 ppb,   0.0000 Hz/s,   0.0000 ppb/s 
+   45-60  s                                                     -21.000 Hz @  1241.1000 MHz /     15.0 s =    -16.92 ppb,  -1.4000 Hz/s,  -1.1280 ppb/s 
+   60-75  s                                                      -1.000 Hz @  1241.1000 MHz /     15.0 s =     -0.81 ppb,  -0.0667 Hz/s,  -0.0537 ppb/s 
+   75-90  s                                                      -6.000 Hz @  1241.1000 MHz /     15.0 s =     -4.83 ppb,  -0.4000 Hz/s,  -0.3223 ppb/s 
+   90-105 s                                                      -5.000 Hz @  1241.1000 MHz /     15.0 s =     -4.03 ppb,  -0.3333 Hz/s,  -0.2686 ppb/s 
+  105-120 s                                                       4.000 Hz @  1241.1000 MHz /     15.0 s =      3.22 ppb,   0.2667 Hz/s,   0.2149 ppb/s 
+  peak excursion +28 Hz (0 -> 30/45 s)                           28.000 Hz @  1241.1000 MHz =      22.56 ppb (0.023 ppm) 
+  first run: step at fan start -0.6 -> +1.7 Hz                    2.300 Hz @  1241.1000 MHz =       1.85 ppb (0.002 ppm) 
+  first run: +3 -> -5 Hz with the fan running                    -8.000 Hz @  1241.1000 MHz =      -6.45 ppb (-0.006 ppm) 
+  Table 22: unsynchronised offset +12.0 Hz at 144.1 MHz          12.000 Hz @   144.1000 MHz =      83.28 ppb (0.083 ppm) 
+  Table 22: after SYNC, +0.15 Hz in 30 min at 144.1 MHz           0.150 Hz @   144.1000 MHz /   1800.0 s =      1.04 ppb,   0.0001 Hz/s,   0.0006 ppb/s 
+ G0MJI IC-7300 (WSPR drift field; integer Hz; taken as Hz over the 110.6 s transmission)
+  first transmission, 20 m: -1 Hz                                -1.000 Hz @    14.0971 MHz /    110.6 s =    -70.94 ppb,  -0.0090 Hz/s,  -0.6414 ppb/s 
+  first transmission, 10 m: -1 Hz                                -1.000 Hz @    28.1261 MHz /    110.6 s =    -35.55 ppb,  -0.0090 Hz/s,  -0.3215 ppb/s 
+  first transmission, 6 m: -1 Hz                                 -1.000 Hz @    50.2945 MHz /    110.6 s =    -19.88 ppb,  -0.0090 Hz/s,  -0.1798 ppb/s 
+  first transmission, 4 m: -2 Hz                                 -2.000 Hz @    70.0925 MHz /    110.6 s =    -28.53 ppb,  -0.0181 Hz/s,  -0.2580 ppb/s 
+   (the field is quantised to 1 Hz, so the 6 m and 4 m rows bound the fractional drift best; if the unit were Hz/min the rates would be x1.84)
+ ON7EQ IC-746PRO/IC-7400 (32 MHz master, Kuhne QH-4 heater at 40 degC), 144 MHz JT65B, GPSDO-referenced counter:
+  during a 1 min TX period: <2-3 Hz (3 Hz)                        3.000 Hz @   144.1000 MHz /     60.0 s =     20.82 ppb,   0.0500 Hz/s,   0.3470 ppb/s 
+  at the end of each 1 min RX period: about 10 Hz                10.000 Hz @   144.1000 MHz /     60.0 s =     69.40 ppb,   0.1667 Hz/s,   1.1566 ppb/s 
+  coax-loading shift when no sync applied: 400-500 Hz (450)     450.000 Hz @   144.1000 MHz =    3122.83 ppb (3.123 ppm) 
+ WB6CXC QDX (25 MHz TCXO), own time-interval counter with 10 MHz reference:
+  WSPR, 20 m: about 0.5 Hz per transmission                       0.500 Hz @    14.0971 MHz /    110.6 s =     35.47 ppb,   0.0045 Hz/s,   0.3207 ppb/s 
+  FST4W-1800, 30 m: about 1.25 Hz per transmission                1.250 Hz @    10.1402 MHz /   1800.0 s =    123.27 ppb,   0.0007 Hz/s,   0.0685 ppb/s 
+   source's own conversion '+/-0.05 ppm': 0.123 ppm p-p
+   temperature chamber +/-0.07 ppm (10-50 degC) = +/-0.99 Hz at 14.097 MHz; the same slide says 'on 20 meters this is +/-3.125 Hz', which would be +/-0.222 ppm (source-internal inconsistency; its +/-0.5 ppm = +/-7 Hz line for the IC-7300 is consistent: 7.05 Hz)
+  1 degC cycling: roughly 0.05 Hz (taken at 25 MHz)               0.050 Hz @    25.0000 MHz =       2.00 ppb (0.002 ppm) 
+  power-cycle retrace: about 0.225 Hz (taken at 25 MHz)           0.225 Hz @    25.0000 MHz =       9.00 ppb (0.009 ppm) 
+ WB6CXC plots (read by eye, coarse; time axes read as DD:HH:MM:SS, i.e. 2 min per division on the Fox plot and 4 h per division on the QDX plot; the QDX plot's frequency axis is unlabelled and is taken as Hz at the 25 MHz TCXO, which reproduces the stated +/-0.07 ppm):
+  Fox TCXO, slow ramp: abrupt steps about 0.5 Hz at 10 MHz        0.500 Hz @    10.0000 MHz =      50.00 ppb (0.050 ppm) 
+  Fox TCXO: largest abrupt steps about 1.4 Hz at 10 MHz           1.400 Hz @    10.0000 MHz =     140.00 ppb (0.140 ppm) 
+  Fox TCXO: ramp between steps about -1.4 Hz in 96 s             -1.400 Hz @    10.0000 MHz /     96.0 s =   -140.00 ppb,  -0.0146 Hz/s,  -1.4583 ppb/s 
+  QDX TCXO: about 4.3 Hz p-p over 6-60 degC (at 25 MHz)           4.300 Hz @    25.0000 MHz =     172.00 ppb (0.172 ppm) 
+  QDX TCXO: about 3.6 Hz p-p inside 10-50 degC (at 25 MHz)        3.600 Hz @    25.0000 MHz =     144.00 ppb (0.144 ppm) -> +/-0.072 ppm
+  QDX TCXO: hysteresis loop opening up to about 1.5 Hz            1.500 Hz @    25.0000 MHz =      60.00 ppb (0.060 ppm) 
+  QDX TCXO: about 2.9 Hz in about 1 h during cycling              2.900 Hz @    25.0000 MHz /   3600.0 s =    116.00 ppb,   0.0008 Hz/s,   0.0322 ppb/s 
+  QDX TCXO: spike of about 2 Hz within about 10 min               2.000 Hz @    25.0000 MHz /    600.0 s =     80.00 ppb,   0.0033 Hz/s,   0.1333 ppb/s 
+ QRP Labs AN001 [manufacturer]: Ultimate3S (27 MHz crystal, Si5351A) with no remedial action:
+  'may be 4 Hz on 10 m' during one WSPR transmission              4.000 Hz @    28.1261 MHz /    110.6 s =    142.22 ppb,   0.0362 Hz/s,   1.2859 ppb/s 
+  'about 1/4 Hz on 160 m'                                         0.250 Hz @     1.8381 MHz /    110.6 s =    136.01 ppb,   0.0023 Hz/s,   1.2297 ppb/s 
+  '27 MHz reference drifts by 2 Hz' example                       2.000 Hz @    27.0000 MHz /    110.6 s =     74.07 ppb,   0.0181 Hz/s,   0.6697 ppb/s 
+ QRP Labs OCXO/Si5351A synth page (30 m, Argo 0.01 Hz resolution); supply-voltage pulling in an ovenised unit, NOT crystal self-heating:
+  thin supply wire: 0.4 Hz initial drift, 2 min on/off            0.400 Hz @    10.1400 MHz /    120.0 s =     39.45 ppb,   0.0033 Hz/s,   0.3287 ppb/s 
+  thick wires: 0.05 Hz in 2 minutes                               0.050 Hz @    10.1400 MHz /    120.0 s =      4.93 ppb,   0.0004 Hz/s,   0.0411 ppb/s 
+  OCXO: 'less than 0.01 Hz in the 2 minutes'                      0.010 Hz @    10.1400 MHz /    120.0 s =      0.99 ppb,   0.0001 Hz/s,   0.0082 ppb/s 
+ G3ZIL et al. (TAPR DCC 2022):
+  KiwiSDR, GPS-aided: 1 s frequency error s.d. 0.046 Hz           0.046 Hz @    10.0000 MHz =       4.60 ppb (0.005 ppm) 
+  QDX receive: 1 s frequency error s.d. 0.008 Hz                  0.008 Hz @    10.0000 MHz =       0.80 ppb (0.001 ppm) 
+  QDX receive shift after 2 x FST4W-300 TX: 0.75 Hz (on file)      0.750 Hz @    14.0971 MHz =      53.20 ppb (0.053 ppm) 
+
+====================================================================================================
+S5. Manufacturer specifications with a time clause, as bounding average rates
+====================================================================================================
+  (a +/-X ppm window covered once in the stated time; 'full' = from -X to +X)
+  Icom IC-706MKIIG / IC-7400: +/-7 ppm, 1-60 min                 one-sided   1.977 ppb/s; full   3.955 ppb/s
+  Yaesu FT-817 / FT-857D (no TCXO): +/-4 ppm in first 60 min     one-sided   1.111 ppb/s; full   2.222 ppb/s
+  Xiegu X6100: +/-1.5 ppm within 10-30 min (20 min span)         one-sided   1.250 ppb/s; full   2.500 ppb/s
+  Xiegu G90: +/-1 ppm after 60 min warm-up (60 min span)         one-sided   0.278 ppb/s; full   0.556 ppb/s
+  Elecraft KX2: +/-1 ppm after 5 min warm-up (first 5 min)       one-sided   3.333 ppb/s; full   6.667 ppb/s
+  Icom IC-7100 / IC-9100: +/-0.5 ppm after 5 min (first 5 min)   one-sided   1.667 ppb/s; full   3.333 ppb/s
+  Yaesu FT-991A / FTDX10: +/-0.5 ppm after 1 min (first 1 min)   one-sided   8.333 ppb/s; full  16.667 ppb/s
+  '+/-1 ppm/hour' clause (IC-706MKIIG, IC-7400, FT-817, FT-857D, FT-450D, X6100): 0.278 ppb/s = 0.00755 Hz/s at 27.185 MHz
+  +/-0.5 ppm at 14.2 MHz = +/-7.1 Hz; at 27.185 MHz = +/-13.6 Hz; at 144.1 MHz = +/-72 Hz; at 1260.1 MHz = +/-630 Hz
+  QST Oct 2002 (N0AX) Table 1 'warm-up drift (1st hour)' as printed, carrier unstated:
+    IC-781             +/-1 Hz; if at 10 MHz: 100 ppb, 0.0278 ppb/s over the hour; if at 28 MHz: 36 ppb
+    TS-2000            +/-4 Hz; if at 10 MHz: 400 ppb, 0.1111 ppb/s over the hour; if at 28 MHz: 143 ppb
+    FT-1000            +/-2 Hz; if at 10 MHz: 200 ppb, 0.0556 ppb/s over the hour; if at 28 MHz: 71 ppb
+    FT-1000MP Mark V   +/-1 Hz; if at 10 MHz: 100 ppb, 0.0278 ppb/s over the hour; if at 28 MHz: 36 ppb
+
+====================================================================================================
+S6. CB SSB radios (all anecdotal or instrument-unspecified)
+====================================================================================================
+ 'C2' (WorldwideDX, 7 Jul 2011), two Galaxy units, one year, passenger vehicle:
+  50 Hz over a 20 degF range in 24 h (27.205 MHz)                50.000 Hz @    27.2050 MHz =    1837.90 ppb (1.838 ppm) 
+   20 degF = 11.11 degC -> 0.165 ppm/degC (Bearcat 980 steepest soaked slope on file: 0.676 ppm/degC)
+    as a 12 h secant                                             50.000 Hz @    27.2050 MHz /  43200.0 s =   1837.90 ppb,   0.0012 Hz/s,   0.0425 ppb/s 
+  extrapolated by the poster: 360 Hz over 144 degF              360.000 Hz @    27.2050 MHz =   13232.86 ppb (13.233 ppm) 
+  worst out-of-box offset seen: 1700 Hz                        1700.000 Hz @    27.2050 MHz =   62488.51 ppb (62.489 ppm) 
+  manufacturer 'frequency stability 0.001 %'                    272.050 Hz @    27.2050 MHz =   10000.00 ppb (10.000 ppm) 
+ 'Cabover Bob' (WorldwideDX, 21 Aug 2021), RCI-6300F150, radio's own 100 Hz display:
+  27.1653 -> 27.1647 MHz in 15 min                             -600.000 Hz @    27.1650 MHz /    900.0 s = -22087.24 ppb,  -0.6667 Hz/s, -24.5414 ppb/s 
+  27.1653 -> 27.1647 MHz in 20 min                             -600.000 Hz @    27.1650 MHz /   1200.0 s = -22087.24 ppb,  -0.5000 Hz/s, -18.4060 ppb/s 
+   (display resolution 100 Hz: the change is 600 +/-100 Hz; the display's own timebase also warms)
+   [scenario] if exponential with tau = 5.0 min: initial rate 2.00 Hz/s = 73.6 ppb/s
+   [scenario] if exponential with tau = 7.5 min: initial rate 1.33 Hz/s = 49.1 ppb/s
+   on the Bearcat 980 slope (-0.676 ppm/degC) -22.1 ppm would need +33 degC of oscillator warming
+ 'Hollowpoint445' (Copper Talk, Aug-Oct 2006): cold-to-warm drift, many radios, by ear/HF-rig comparison:
+  30 Hz cold to warm                                             30.000 Hz @    27.1850 MHz =    1103.55 ppb (1.104 ppm) 
+  300 Hz cold to warm                                           300.000 Hz @    27.1850 MHz =   11035.50 ppb (11.035 ppm) 
+  400 Hz cold to warm                                           400.000 Hz @    27.1850 MHz =   14714.00 ppb (14.714 ppm) 
+  1000 Hz cold to warm                                         1000.000 Hz @    27.1850 MHz =   36784.99 ppb (36.785 ppm) 
+    300 Hz if spread over an assumed 15 min                     300.000 Hz @    27.1850 MHz /    900.0 s =  11035.50 ppb,   0.3333 Hz/s,  12.2617 ppb/s [window assumed]
+    300 Hz if spread over an assumed 30 min                     300.000 Hz @    27.1850 MHz /   1800.0 s =  11035.50 ppb,   0.1667 Hz/s,   6.1308 ppb/s [window assumed]
+    400 Hz if spread over an assumed 15 min                     400.000 Hz @    27.1850 MHz /    900.0 s =  14714.00 ppb,   0.4444 Hz/s,  16.3489 ppb/s [window assumed]
+    400 Hz if spread over an assumed 30 min                     400.000 Hz @    27.1850 MHz /   1800.0 s =  14714.00 ppb,   0.2222 Hz/s,   8.1744 ppb/s [window assumed]
+ 'Racer_x' (Copper Talk, Feb 2005), more than 50 SSB radios compared on the air against a warmed Kenwood TS-450 zero-beat to WWV; cold to warm:
+  Stalker XX, least of all 50 Hz                                 50.000 Hz @    27.1850 MHz =    1839.25 ppb (1.839 ppm) 
+  Uniden boards, typically <= 150 Hz                            150.000 Hz @    27.1850 MHz =    5517.75 ppb (5.518 ppm) 
+  most radios, at least 100 Hz                                  100.000 Hz @    27.1850 MHz =    3678.50 ppb (3.678 ppm) 
+  some radios, more than 300 Hz                                 300.000 Hz @    27.1850 MHz =   11035.50 ppb (11.035 ppm) 
+ 'Icepick' (same thread), Cobra 2000 GTL with unlocked clarifier, radio's own counter:
+  27.3725 -> 27.3750 as literally written                      2500.000 Hz @    27.3725 MHz =   91332.54 ppb (91.333 ppm) 
+  as read by the replying poster ('250 Hz')                     250.000 Hz @    27.3725 MHz =    9133.25 ppb (9.133 ppm) 
+ 'Patzerozero' (Copper Talk, Oct 2006), Grant XL with 20 kHz slide, in a vehicle:
+  extreme cabin swings 'show 100 Hz on the counter'             100.000 Hz @    27.1850 MHz =    3678.50 ppb (3.678 ppm) 
+
+====================================================================================================
+S6b. ARRL Frequency Measuring Test: static accuracy of ordinary stations (not drift)
+====================================================================================================
+  KX3 + Spectrum Lab, 'within 1 Hz or less', 80 m                 1.000 Hz @     3.5987 MHz =     277.88 ppb (0.278 ppm) 
+  same, 40 m                                                      1.000 Hz @     7.0643 MHz =     141.56 ppb (0.142 ppm) 
+  April 2020 FMT: 98 of 140 entrants better than 1 ppm on average = 70 %; 1 ppm = 7.06 Hz at 7.064 MHz, 3.60 Hz at 3.599 MHz
+  best ten averages 0.0049-0.0092 ppm = 35-65 mHz at 7.064 MHz
+
+====================================================================================================
+S7. Si4732 receivers (ATS-Mini, ATS-20+): static and step errors, no time trace
+====================================================================================================
+  G8PTN: synthesis error about +/-200 Hz (taken at 28 MHz)      200.000 Hz @    28.0000 MHz =    7142.86 ppb (7.143 ppm) 
+  AmateurAudioDude: needed offset -220 -> +120 Hz at 25.1 MHz    340.000 Hz @    25.1000 MHz =   13545.82 ppb (13.546 ppm) [step on retune]
+  AmateurAudioDude: largest calibration -400 Hz at 25 MHz      -400.000 Hz @    25.0000 MHz =  -16000.00 ppb (-16.000 ppm) 
+  JH4VAJ ATS-20+: 10000.00 kHz received at 9999.77 kHz         -230.000 Hz @    10.0000 MHz =  -23000.00 ppb (-23.000 ppm) 
+  firmware calibration range +/-2000 Hz at 30 MHz              2000.000 Hz @    30.0000 MHz =   66666.67 ppb (66.667 ppm) 
+  N9EWO ATS-25: BFO setting moves 25-50 Hz with bandwidth (50)     50.000 Hz @     7.1500 MHz =    6993.01 ppb (6.993 ppm) 
+
+====================================================================================================
+S8. Decoder and mode tolerances quoted in the sources, as rates
+====================================================================================================
+  K1JT: FT8 ~3 Hz over a 12.6 s transmission: 0.2381 Hz/s
+      at 14.074 MHz   =   16.917 ppb/s
+      at 27.185 MHz   =    8.758 ppb/s
+      at 28.074 MHz   =    8.481 ppb/s
+      at 144.174 MHz  =    1.651 ppb/s
+  G4WJS: FT8 'less than 12.5 Hz/minute': 0.2083 Hz/s
+      at 14.074 MHz   =   14.803 ppb/s
+      at 27.185 MHz   =    7.664 ppb/s
+      at 28.074 MHz   =    7.421 ppb/s
+      at 144.174 MHz  =    1.445 ppb/s
+  QRP Labs AN001: WSPR decoder 4 Hz per 110.6 s: 0.0362 Hz/s
+      at 14.074 MHz   =    2.570 ppb/s
+      at 27.185 MHz   =    1.330 ppb/s
+      at 28.074 MHz   =    1.288 ppb/s
+      at 144.174 MHz  =    0.251 ppb/s
+  Declared cheap-SSB 'rapid' allowance 27 ppb/s at 27.185 MHz over one 12.6 s FT8 frame: 9.25 Hz (K1JT's modest-loss limit is ~3 Hz)
+
+====================================================================================================
+S9. Largest single-unit rates of this pass against the declared pairwise allowances
+====================================================================================================
+  Each row: single-unit rate, then rate/allowance for (steady room, indoor HVAC, rapid
+  thermal); '2x' repeats the ratios for two units of the class moving in opposite directions.
+  free-running crystal  Pluto key-up, first 10 s, 2400 MHz (plot)            11.250 ppb/s |  3.409 /  0.865 /  0.168 | 2x:  6.818 /  1.731 /  0.336
+  free-running crystal  Pluto key-up, 30-60 s (plot)                          4.306 ppb/s |  1.305 /  0.331 /  0.064 | 2x:  2.609 /  0.662 /  0.129
+  free-running crystal  Pluto key-up, 180-420 s mean (plot)                   1.094 ppb/s |  0.331 /  0.084 /  0.016 | 2x:  0.663 /  0.168 /  0.033
+  free-running crystal  N1BUG 3 kHz/3 min if RTL-SDR crystal (ambiguous)     26.969 ppb/s |  8.172 /  2.075 /  0.403 | 2x: 16.345 /  4.149 /  0.805
+  free-running crystal  outdoor LNB, 800 W/m2 sun step (model)                2.565 ppb/s |  0.777 /  0.197 /  0.038 | 2x:  1.555 /  0.395 /  0.077
+  free-running crystal  U3S Si5351 27 MHz crystal, WSPR TX (maker, 'may be')    1.286 ppb/s |  0.390 /  0.099 /  0.019 | 2x:  0.779 /  0.198 /  0.038
+  free-running crystal  IC-746PRO 32 MHz crystal + clip-on heater, RX minute    1.157 ppb/s |  0.350 /  0.089 /  0.017 | 2x:  0.701 /  0.178 /  0.035
+  free-running crystal  DEMI transverter, 15 min duty cycle, 902 MHz          0.370 ppb/s |  0.112 /  0.028 /  0.006 | 2x:  0.224 /  0.057 /  0.011
+  free-running crystal  LNB settled indoors (ZS6BTE)                          0.123 ppb/s |  0.037 /  0.009 /  0.002 | 2x:  0.075 /  0.019 /  0.004
+  cheap SSB crystal     RCI-6300F own display, 600 Hz/15 min (anecdote)      24.541 ppb/s |  9.089 /  1.888 /  0.909 | 2x: 18.179 /  3.776 /  1.818
+  cheap SSB crystal     400 Hz cold-to-warm over an assumed 15 min           16.349 ppb/s |  6.055 /  1.258 /  0.606 | 2x: 12.110 /  2.515 /  1.211
+  cheap SSB crystal     300 Hz cold-to-warm over an assumed 30 min            6.131 ppb/s |  2.271 /  0.472 /  0.227 | 2x:  4.541 /  0.943 /  0.454
+  cheap SSB crystal     50 Hz per day in a vehicle (12 h secant)              0.043 ppb/s |  0.016 /  0.003 /  0.002 | 2x:  0.032 /  0.007 /  0.003
+  TCXO transceiver      IC-9700 (VCXO ref., +/-0.5 ppm spec) fan change, 15 s    1.128 ppb/s |  3.418 /  1.128 /  0.136 | 2x:  6.837 /  2.256 /  0.272
+  TCXO transceiver      Fox TCXO ramp between steps (bench ramp, plot)        1.458 ppb/s |  4.419 /  1.458 /  0.176 | 2x:  8.838 /  2.917 /  0.351
+  TCXO transceiver      QDX TCXO during one WSPR TX                           0.321 ppb/s |  0.972 /  0.321 /  0.039 | 2x:  1.944 /  0.641 /  0.077
+  TCXO transceiver      IC-7300 first WSPR TX, 4 m (integer field)            0.258 ppb/s |  0.782 /  0.258 /  0.031 | 2x:  1.564 /  0.516 /  0.062
+  TCXO transceiver      QDX FST4W-1800, 30 min                                0.068 ppb/s |  0.208 /  0.068 /  0.008 | 2x:  0.415 /  0.137 /  0.017
+
+  Steps (not slew): Fox TCXO 50-140 ppb (plot); IC-9700 fan-start 1.9 ppb; Si4732 retune step 13.5 ppm.  A 100 ppb step equals the TCXO 'rapid' allowance of 8.3 ppb/s sustained for 12 s; a 13.5 ppm step equals the cheap-SSB 'rapid' allowance of 27 ppb/s sustained for 502 s.
+
+====================================================================================================
+S10. Cross-checks against earlier findings on file, and assumed-scenario arithmetic
+====================================================================================================
+ Cross-checks (inputs are earlier findings or sources cited in this pass):
+  QDX TCXO receive shift 0.75 Hz with a 230 s time constant (on file): initial rate of an exponential = 0.00326 Hz/s = 0.231 ppb/s at 14.0971 MHz (WB6CXC WSPR-slot secant: 0.321 ppb/s)
+  QDX rev 1 on file 3.0 ppb/s versus TCXO QDX 0.32 ppb/s: ratio 9.4
+  CB 300 Hz cold-to-warm = 11.0 ppm; on the Bearcat 980 steepest slope (0.676 ppm/degC, on file) this is a 16 degC oscillator rise; on the Galaxy field slope (0.165 ppm/degC) 67 degC
+  CB 400 Hz cold-to-warm = 14.7 ppm; on the Bearcat 980 steepest slope (0.676 ppm/degC, on file) this is a 22 degC oscillator rise; on the Galaxy field slope (0.165 ppm/degC) 89 degC
+  tempco spread across CB units: 0.676 / 0.165 = 4.1
+  Pluto first-10-s rate 11.25 ppb/s versus RTL-SDR cold start on file (>=13.3 ppb/s): ratio 0.85
+  IC-9700 15 s fan transition 1.13 ppb/s versus IC-705 key-down on file (1.57 ppb/s over 30 s): ratio 0.72
+
+ Assumed scenarios [not measurements]: a triangular room-temperature cycle of 1 degC peak-to-peak reaching the oscillator unattenuated, half-period 5 or 10 min:
+  TCXO (QDX: 2 ppb per 1 degC cycle, WB6CXC)                 half-period  300 s:  0.0067 ppb/s = 0.0067 of the TCXO transceiver indoor-HVAC allowance 1.0
+  TCXO (QDX: 2 ppb per 1 degC cycle, WB6CXC)                 half-period  600 s:  0.0033 ppb/s = 0.0033 of the TCXO transceiver indoor-HVAC allowance 1.0
+  free-running LNB crystal (0.14 ppm/degC, Passmore)         half-period  300 s:  0.4667 ppb/s = 0.0359 of the free-running crystal indoor-HVAC allowance 13.0
+  free-running LNB crystal (0.14 ppm/degC, Passmore)         half-period  600 s:  0.2333 ppb/s = 0.0179 of the free-running crystal indoor-HVAC allowance 13.0
+  CB SSB crystal, Galaxy field slope (0.165 ppm/degC)        half-period  300 s:  0.5500 ppb/s = 0.0423 of the cheap SSB crystal indoor-HVAC allowance 13.0
+  CB SSB crystal, Galaxy field slope (0.165 ppm/degC)        half-period  600 s:  0.2750 ppb/s = 0.0212 of the cheap SSB crystal indoor-HVAC allowance 13.0
+  CB SSB crystal, Bearcat steepest slope (0.676 ppm/degC)    half-period  300 s:  2.2533 ppb/s = 0.1733 of the cheap SSB crystal indoor-HVAC allowance 13.0
+  CB SSB crystal, Bearcat steepest slope (0.676 ppm/degC)    half-period  600 s:  1.1267 ppb/s = 0.0867 of the cheap SSB crystal indoor-HVAC allowance 13.0
+  (Enclosure thermal lag reduces the swing at the crystal, so these are upper values for the stated air swing; a larger or faster air swing scales them linearly.)
+
+ Rate needed to reach each 'rapid thermal change' allowance at a given tempco:
+  free-running LNB crystal 0.14 ppm/degC  : 67.0 ppb/s needs 0.479 degC/s = 28.7 degC/min at the crystal
+  CB crystal 0.676 ppm/degC               : 27.0 ppb/s needs 0.040 degC/s = 2.4 degC/min at the crystal
+  CB crystal 0.165 ppm/degC               : 27.0 ppb/s needs 0.164 degC/s = 9.8 degC/min at the crystal

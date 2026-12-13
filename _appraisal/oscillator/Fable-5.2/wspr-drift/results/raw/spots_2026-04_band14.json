@@ -1,0 +1,45 @@
+{
+ "name": "spots_2026-04_band14",
+ "sql": "SELECT drift, count() AS spots FROM wspr.rx WHERE band = 14 AND time >= '2026-04-13 00:00:00' AND time < '2026-04-20 00:00:00' AND code = 1 GROUP BY drift ORDER BY drift",
+ "retrieved_utc": "2026-12-13T02:53:25Z",
+ "elapsed_seconds": 0.598,
+ "rows_read": 11651853,
+ "data": [
+  {
+   "drift": -4,
+   "spots": 34895
+  },
+  {
+   "drift": -3,
+   "spots": 70386
+  },
+  {
+   "drift": -2,
+   "spots": 140097
+  },
+  {
+   "drift": -1,
+   "spots": 569391
+  },
+  {
+   "drift": 0,
+   "spots": 10113819
+  },
+  {
+   "drift": 1,
+   "spots": 435450
+  },
+  {
+   "drift": 2,
+   "spots": 43801
+  },
+  {
+   "drift": 3,
+   "spots": 11842
+  },
+  {
+   "drift": 4,
+   "spots": 4635
+  }
+ ]
+}
