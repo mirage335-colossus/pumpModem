@@ -45,6 +45,8 @@ struct SuiteRow {
     std::array<std::uint64_t, 2> receive_assignments{}, render_assignments{};
     std::array<std::uint64_t, 2> energy_hypotheses{}, rolling_cells{}, rendered_samples{};
     std::uint64_t admission_certificates = 0;
+    matrix::Work carrier_restart;
+    std::uint64_t carrier_restart_quiet_bounds = 0, carrier_restart_words = 0;
     SuiteVulkanMemory vulkan_memory;
     unsigned render_workspace_deferrals = 0, render_workspace_recoveries = 0;
     std::string projection_route, projection_status, render_status;
@@ -53,6 +55,8 @@ struct SuiteRow {
     std::optional<double> wall_seconds;
     std::optional<SuiteDataEvidence> data;
     std::optional<matrix::UtcTime> scheduled_data_utc;
+    std::optional<std::uint64_t> propagation_seed;
+    std::vector<matrix::SimulationDataOutage> data_outages;
     std::string detail;
 };
 
@@ -332,7 +336,8 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                 const auto date = std::chrono::time_point_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now());
                 const auto launch = Clock::now();
                 try {
-                    execution::Task worker([&, i, lanes, seed, date, memory,
+                    auto outages = suite_data_outages(cases[i].plan, suite_words.size(), seed);
+                    execution::Task worker([&, i, lanes, seed, date, memory, outages,
                                              grouped = search.grouped_carrier_corrections](std::stop_token child_stop) {
                         std::stop_source cancellation;
                         const auto cancel = [&] { cancellation.request_stop(); };
@@ -350,6 +355,9 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                                     current.energy_hypotheses = {work.cpu.units, work.gpu.units};
                                     if (work.rolling_projection) current.rolling_cells = rolling_cell_counts(work);
                                     current.admission_certificates = work.long_wander_admission_certified;
+                                    current.carrier_restart = work.carrier_restart;
+                                    current.carrier_restart_quiet_bounds = work.carrier_restart_quiet_bounds;
+                                    current.carrier_restart_words = work.carrier_restart_words;
                                     current.projection_route = work.projection_route;
                                     current.projection_status = work.projection_status;
                                     if (const auto& render = work.simulation_work) {
@@ -380,7 +388,7 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                                         current.render_status = render->render_status;
                                     }
                                     progress_pending = true;
-                                }, cancellation.get_token(), lanes, std::size_t(memory), grouped);
+                                }, cancellation.get_token(), lanes, std::size_t(memory), grouped, outages);
                         } catch (const std::exception& error) {
                             result.detail = std::string("Failed · ") + error.what();
                         }
@@ -392,7 +400,6 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                         current.data = result.data;
                         current.scheduled_data_utc = result.scheduled_data_utc;
                         current.detail = current.phase == SuitePhase::cancelled ? "Cancelled" : std::move(result.detail);
-                        current.detail += " · propagation seed " + std::to_string(seed);
                         updated.notify_one();
                     });
                     status.workers_leased += lanes;
@@ -403,6 +410,8 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                     row.worker_lanes = lanes;
                     row.workspace_leased_bytes = memory;
                     row.launch_offset_seconds = std::chrono::duration<double>(launch - batch_started).count();
+                    row.propagation_seed = seed;
+                    row.data_outages = std::move(outages);
                 } catch (const std::exception& error) {
                     row.phase = SuitePhase::failed;
                     row.detail = std::string("Failed to start case · ") + error.what();

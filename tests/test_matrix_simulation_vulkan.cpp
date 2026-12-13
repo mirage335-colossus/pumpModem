@@ -62,6 +62,7 @@ struct ToneFixture {
     Complex integer_sample(std::int64_t sample) const {
         if (sample < 0 || std::uint64_t(sample) >= extent) return {};
         const auto tone = tones[std::uint64_t(sample) / tone_samples];
+        if (tone == simulation_muted_tone) return {};
         const auto phase = (first_bin + int(tone & 511u)) * (sample % cell_samples) +
             (tone >> 9) * (cell_samples / 4);
         return std::polar(1., tau * static_cast<double>(phase) / cell_samples);
@@ -89,6 +90,34 @@ struct ToneFixture {
 double polynomial(const std::array<double, 4>& c, double index) {
     return c[0] + index * (c[1] + index * (c[2] + index * c[3]));
 }
+
+struct RestartFixture {
+    std::uint64_t sample;
+
+    struct Motion {
+        long double bias, rate, acceleration, elapsed;
+
+        double angle() const {
+            return static_cast<double>(std::remainder(bias + rate * elapsed + acceleration * elapsed * elapsed,
+                2.L * std::numbers::pi_v<long double>));
+        }
+    };
+
+    Motion motion(double coordinate) const {
+        // Keep the independent golden's phase accurately representable
+        // near the end of a tone longer than 2^32 samples as well.
+        const long double curvature = sample > index_rollover ? 1.e-12L : 3.e-5L;
+        if (coordinate >= double(sample))
+            return {1.23L, -.027L, -curvature, static_cast<long double>(coordinate) - sample};
+        return {-.22L, .051L, curvature, coordinate};
+    }
+
+    SimulationSourcePhase coefficients(std::uint64_t start) const {
+        auto m = motion(static_cast<double>(start));
+        return {m.angle(), static_cast<double>(m.rate + 2.L * m.acceleration * m.elapsed),
+            static_cast<double>(m.acceleration)};
+    }
+};
 
 constexpr double uniform53(std::uint64_t random) {
     return static_cast<double>(random >> 11) * 0x1p-53;
@@ -119,12 +148,15 @@ struct EntropyFixture {
 };
 
 std::size_t compare_capture(const MatrixVulkanAdapter& adapter, const ToneFixture& tones,
-                            double noise_variance, bool diffuse = true) {
+                            double noise_variance, bool diffuse = true, std::uint64_t restart_sample = 0) {
     const SimulationVulkanChannel channel{.iq_rate = iq_rate, .arrival = arrival, .delay_samples = delay,
         .support_end = tones.extent + delay + fractional_support_samples, .noise_variance = noise_variance,
         .model = diffuse ? SimulationVulkanChannel::diffuse : SimulationVulkanChannel::flat, .phase_staging = diffuse};
     std::string error;
-    auto device = make_simulation_vulkan_device(adapter, tones.source(), channel, error);
+    auto source = tones.source();
+    source.restart_phase = restart_sample != 0;
+    const RestartFixture restart{restart_sample};
+    auto device = make_simulation_vulkan_device(adapter, source, channel, error);
     if (!device || device->device_uuid() != adapter.uuid)
         throw std::runtime_error("Physical Vulkan simulation unavailable: " + error);
     const auto placement = device->memory();
@@ -160,15 +192,23 @@ std::size_t compare_capture(const MatrixVulkanAdapter& adapter, const ToneFixtur
                 rays[r] = {window.origin, window.rate, window.first, window.covariance, window.knots};
             }
         }
+        const auto phase_first = first_sample > 1024 ? (first_sample - 1024) / cell_samples * cell_samples : 0;
+        std::vector<SimulationSourcePhase> source_phase;
+        if (source.restart_phase && !finished) {
+            const auto phase_end = std::min(first_sample + count + 1024, tones.extent + fractional_support_samples);
+            for (auto start = phase_first; start < phase_end; start += cell_samples)
+                source_phase.push_back(restart.coefficients(start));
+        }
         const SimulationVulkanBatch batch{static_cast<std::size_t>(first_sample), blocks,
-            finished ? std::span<const double>{} : phase, rays, entropy.bytes};
+            finished ? std::span<const double>{} : phase, rays, entropy.bytes, phase_first, source_phase};
         std::vector<Sample> output(count);
         SimulationWork::VulkanStages stages;
         if (!device->render(batch, output, {}, error, &stages))
             throw std::runtime_error("Vulkan render failed: " + error);
         // Active batches add four std430 ray descriptors, block metadata,
-        // phase samples and staged float knots to the cryptographic input.
-        const auto model_bytes = finished ? 0 : 4 * 48 + batch.blocks.size_bytes() + batch.phase.size_bytes();
+        // staged phases and float knots to the cryptographic input.
+        const auto model_bytes = finished ? 0 :
+            4 * 48 + batch.blocks.size_bytes() + batch.phase.size_bytes() + batch.source_phase.size_bytes();
         auto mapped_input_bytes = batch.entropy.size_bytes() + model_bytes;
         for (const auto& ray : rays) mapped_input_bytes += ray.knots.size() * sizeof(float);
         const auto mapped_output_bytes = sizeof(std::uint32_t) + output.size() * sizeof(Sample);
@@ -185,6 +225,12 @@ std::size_t compare_capture(const MatrixVulkanAdapter& adapter, const ToneFixtur
                 throw std::runtime_error(message);
         };
 
+        const auto emitted = [&](double coordinate) {
+            auto value = tones.sample(coordinate);
+            if (source.restart_phase && coordinate >= 0. && coordinate < tones.extent + fractional_support_samples)
+                value *= std::polar(1., restart.motion(coordinate).angle());
+            return value;
+        };
         double signal_power = 0;
         for (std::size_t i = 0; i < output.size(); ++i) {
             const auto& coefficients = blocks[i / block];
@@ -193,8 +239,8 @@ std::size_t compare_capture(const MatrixVulkanAdapter& adapter, const ToneFixtur
             Complex signal{};
             if (!finished && coordinate >= 0 && coordinate < channel.support_end) {
                 const auto time = coordinate / iq_rate;
-                signal = diffuse ? ray_scale * (tones.sample(coordinate) * direct.value(time) +
-                    tones.sample(coordinate - delay) * echo.value(time)) : tones.sample(coordinate);
+                signal = diffuse ? ray_scale * (emitted(coordinate) * direct.value(time) +
+                    emitted(coordinate - delay) * echo.value(time)) : emitted(coordinate);
                 signal *= std::polar(1., polynomial(coefficients.carrier, local) + (diffuse ? phase[i] : 0.));
             }
             signal_power += std::norm(signal);
@@ -214,6 +260,13 @@ std::size_t compare_capture(const MatrixVulkanAdapter& adapter, const ToneFixtur
             auto missing_knots = batch;
             missing_knots.rays[0].first += 100;
             expect_no_commit(missing_knots, {}, "A device render with missing ray knots committed output");
+            if (source.restart_phase) {
+                auto missing_phase = batch;
+                missing_phase.source_phase = batch.source_phase.first(1);
+                expect_no_commit(missing_phase, {}, "A device render with missing transmitter phase committed output");
+                if (error.find("unstaged transmitter-phase cell") == std::string::npos)
+                    throw std::runtime_error("The renderer failed to identify missing transmitter phase: " + error);
+            }
         }
         if (finished && noise_variance > 0) {
             if (output[0] != Sample{} || std::abs(output[1]) < 6 * std::sqrt(noise_variance) ||
@@ -236,7 +289,9 @@ std::size_t compare_capture(const MatrixVulkanAdapter& adapter, const ToneFixtur
     run(tones.extent - 100, block + 137, false);
     run(tones.extent + 8192, 37, true);
     std::cout << "Vulkan simulation samples=" << tones.extent << " diffuse=" << diffuse
-              << " variance=" << noise_variance << " max_iq_error=" << worst_error << '\n';
+              << " variance=" << noise_variance << " max_iq_error=" << worst_error
+              << " muted_tones=" << std::ranges::count(tones.tones, simulation_muted_tone)
+              << " restart_phase=" << source.restart_phase << '\n';
     return device->memory().buffer_bytes;
 }
 
@@ -433,9 +488,17 @@ int main(int argc, char** argv) {
         if (!flat_bytes || diffuse_bytes <= flat_bytes)
             throw std::runtime_error("Vulkan allocated inactive phase or fading buffers for a flat capture");
         compare_capture(*adapter, tones, 1.e4);
+        ToneFixture muted_tones(2 * cell_samples, 9);
+        muted_tones.tones[1] = muted_tones.tones[2] = simulation_muted_tone;
+        compare_capture(*adapter, muted_tones, 0.);
+        compare_capture(*adapter, muted_tones, 0., true, 3 * muted_tones.tone_samples);
+        compare_capture(*adapter, muted_tones, 1.e4, false, 3 * muted_tones.tone_samples);
         if constexpr (std::numeric_limits<std::size_t>::digits > 32) {
-            const ToneFixture long_tones(index_rollover + 3 * cell_samples, 3);
+            ToneFixture long_tones(index_rollover + 3 * cell_samples, 3);
             compare_capture(*adapter, long_tones, 1.e4);
+            long_tones.tones[1] = simulation_muted_tone;
+            compare_capture(*adapter, long_tones, 0.);
+            compare_capture(*adapter, long_tones, 0., true, 2 * long_tones.tone_samples);
         }
         compare_mapping_recovery(*adapter, tones);
         compare_shared_renderers(*adapter, tones);

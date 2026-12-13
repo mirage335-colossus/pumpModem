@@ -2750,6 +2750,61 @@ void matrix_test_suite_checks_data_and_scored_quiet() {
     check(last_progress==100&&cpu_assignments>0&&gpu_assignments==0&&
           rendered_samples==received_samples&&rendered_samples>test.plan.profile.block_samples(),
           "Completed CPU suite simulation did not publish its actual work totals");
+
+    constexpr std::array<std::uint16_t,3> payloads{matrix_ui::suite_payload,0x2cd,0x121};
+    constexpr std::uint64_t seed=0x65a733f24b180027ull;
+    const auto& profile=test.plan.profile;
+    const auto outages=matrix_ui::suite_data_outages(test.plan,payloads.size(),seed);
+    const auto repeated=matrix_ui::suite_data_outages(test.plan,payloads.size(),seed);
+    const auto same_interval=[](const auto& a,const auto& b) {
+        return a.first_tone==b.first_tone&&a.tone_count==b.tone_count;
+    };
+    check(outages.size()==payloads.size()&&std::ranges::equal(outages,repeated,[&](const auto& a,const auto& b) {
+              return same_interval(a,b)&&a.return_rf_fraction==b.return_rf_fraction;
+          })&&!std::ranges::all_of(outages,[&](const auto& outage) {return same_interval(outage,outages.front());}),
+          "Matrix suite did not draw a reproducible independent interruption for each word");
+    for(std::size_t i=0;i<outages.size();++i) {
+        const auto& outage=outages[i];
+        const auto energy=matrix_ui::suite_outage_energy(test.plan,outage);
+        check(outage.word_index==i&&outage.first_tone>0&&outage.tone_count>0&&
+              3*outage.tone_count<=profile.tone_count()&&outage.first_tone+outage.tone_count<profile.tone_count()&&
+              std::abs(energy.duration_seconds/test.plan.word_seconds-energy.lost_fraction)<1.e-12&&
+              std::abs(energy.lost_joules-energy.duration_seconds*.001)<1.e-12&&
+              std::abs(std::pow(10.,-energy.penalty_db/10.)-(1.-energy.lost_fraction))<1.e-12&&
+              energy.penalty_db<=10.*std::log10(1.5)+1.e-12&&outage.return_rf_fraction&&
+              std::abs(*outage.return_rf_fraction)<=1.,
+              "A Matrix suite interruption exceeded one third of the word's TX energy or misreported its loss");
+    }
+    bool positive=false, negative=false;
+    for(std::uint64_t case_seed=1;case_seed<=16;++case_seed) {
+        for(const auto& outage:matrix_ui::suite_data_outages(test.plan,payloads.size(),case_seed)) {
+            check(outage.return_rf_fraction&&std::abs(*outage.return_rf_fraction)<=1.,
+                  "A Matrix independent RF restart escaped its pairwise oscillator allowance");
+            positive|=*outage.return_rf_fraction>0.;
+            negative|=*outage.return_rf_fraction<0.;
+        }
+    }
+    check(positive&&negative,"Matrix suite return offsets did not explore both signs");
+    auto shared_geometry=test.plan;
+    shared_geometry.declared_oscillators.shared_reference=true;
+    const auto shared_positions=matrix_ui::suite_data_outages(shared_geometry,payloads.size(),seed);
+    check(std::ranges::equal(outages,shared_positions,same_interval)&&
+          std::ranges::all_of(shared_positions,[](const auto& outage) {return outage.return_rf_fraction==0.;}),
+          "A Matrix shared RF reference accidentally changed frequency or perturbed the outage draw");
+    // The multiple-word calendar fixture isolates phase-only radio returns
+    // from carrier jumps beyond the ordinary short-word receiver's reach.
+    constexpr auto shared_suite=matrix_ui::SpreadTestSuite::hf_gpsdo;
+    const auto shared_inputs=matrix_ui::spread_test_suite_link_inputs(shared_suite,"none",120.);
+    auto shared_plan=matrix::plan_link(shared_inputs,geometry);
+    check(shared_plan.fits&&shared_plan.declared_oscillators.shared_reference,
+          "Matrix's shared RF suite fixture did not plan a shared reference");
+    shared_plan.search.workers=1;
+    const matrix_ui::SuiteCase shared{shared_inputs.spread,"None",shared_inputs.path_loss_db,
+        std::move(shared_plan),shared_suite};
+    const auto phase_resets=matrix_ui::suite_data_outages(shared.plan,payloads.size(),seed);
+    const auto multi=matrix_ui::simulate_suite_case(shared,matrix::Compute::cpu,seed,start,
+        [](unsigned,const matrix::Processing&) {},{},1,0,true,phase_resets,payloads);
+    check(multi.passed&&multi.detail.starts_with("Passed · DATA 3/3 · scored quiet"),multi.detail.c_str());
 }
 
 void matrix_test_suite_admits_long_cases_with_headroom() {
@@ -3167,7 +3222,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
         check(log.find("One replay per case at nominal link SNR")!=std::string::npos&&
               log.find("Highest planned loss on a 0.1 dB grid up to 210 dB")!=std::string::npos&&
               log.find("launch offsets from start of simulation batch")!=std::string::npos&&
-              log.find("Oscillator environment · Auto (Indoor operation)")!=std::string::npos,
+              log.find("Oscillator environment · Auto (Indoor operation)")!=std::string::npos&&
+              log.find("One scheduled RF interruption per DATA word")!=std::string::npos,
               "Matrix Test Suites did not distinguish simulation trials from the planner grid");
         for(const auto& suite:suites) {
             const bool expected_heading=std::ranges::any_of(expected,[&](const auto& test) {return test.suite==suite.suite;});
@@ -3195,11 +3251,30 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             }
             const auto tenths=std::lround(test_case.path_loss_db*10.);
             const auto loss="planned "+std::to_string(tenths/10)+"."+std::to_string(tenths%10)+" dB loss";
-            check(line.find(loss)!=std::string::npos&&line.find("modeled margin")!=std::string::npos,
+            check(line.find(loss)!=std::string::npos&&line.find("modeled margin")!=std::string::npos&&
+                  line.find("requested reserve")!=std::string::npos,
                   "Matrix Test Suites displayed a different loss or omitted the modeled margin");
             if(line.find(" · Running")!=std::string::npos)
                 check(line.find(" worker lanes · launch +")!=std::string::npos,
                       "A running Matrix Test Suite case omitted its worker allocation or launch time");
+            const auto detail_start=search_from==std::string::npos?log.size():search_from+1;
+            const auto detail=log.substr(detail_start,log.find('\n',detail_start)-detail_start);
+            if(line.find(" · propagation seed ")!=std::string::npos) {
+                check(detail.starts_with("  Scheduled RF interruption · DATA word 1 · tones ")&&
+                      detail.find(" · --data-outage ")!=std::string::npos&&
+                      detail.find(" · starts at +")!=std::string::npos&&detail.find(" · duration ")!=std::string::npos&&
+                      detail.find("% nominal TX energy lost (")!=std::string::npos&&
+                      detail.find(" J) · energy penalty ")!=std::string::npos&&
+                      detail.find(" dB · effective loss ")!=std::string::npos&&
+                      detail.find(" dB · energy-only margin ")!=std::string::npos&&
+                      detail.find(" · phase reset")!=std::string::npos&&
+                      (test_case.suite==Suite::hf_gpsdo ? detail.find(" · shared reference")!=std::string::npos :
+                          detail.find(" · RF return offset ")!=std::string::npos),
+                      "A launched Matrix Test Suite case omitted its reproducible outage and energy budget");
+            } else {
+                check(!detail.starts_with("  Scheduled RF interruption"),
+                      "Matrix Test Suites attached an interruption to a case without a launch seed");
+            }
             if(test_case.suite==Suite::hf_crystal)
                 check(line.find(" · Wide IF")!=std::string::npos,"Matrix Test Suites omitted the wide IF requirement");
         }
@@ -3237,6 +3312,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
         check(app.field(F::matrix_suite_status).text.find("Cancelled")!=std::string::npos&&
               cancelled.find("Cancelled")!=std::string::npos&&cancelled.find("Queued")==std::string::npos&&
               cancelled.find(" worker lane budget")!=std::string::npos&&
+              cancelled.find("  Scheduled RF interruption · DATA word 1")!=std::string::npos&&
               cancelled.find(expected.back().label)!=std::string::npos,
               "Matrix Test Suites lost the results or left work queued after cancellation");
     };

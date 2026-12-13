@@ -20,13 +20,25 @@ inline constexpr std::size_t simulation_vulkan_maximum_ray_knots = (1u << 19) + 
 inline constexpr std::uint64_t simulation_vulkan_coordinate_limit = std::uint64_t{1} << 53;
 inline constexpr auto simulation_vulkan_maximum_source_samples =
     simulation_vulkan_coordinate_limit - 2 * fractional_support_samples;
+inline constexpr std::uint32_t simulation_muted_tone = 0xffffffffu;
+// A maximal receive batch, 1000 ppm source-clock stretch, the maximum
+// 0.5-second delay at 32 kHz, and alignment/interpolation support.
+inline constexpr std::size_t simulation_vulkan_maximum_source_phase_cells =
+    (simulation_vulkan_maximum_samples + simulation_vulkan_maximum_samples / 1000 + 16000 +
+     2 * fractional_support_samples + cell_samples - 1) / cell_samples + 2;
+
+// Phase radians at the start of a source cell, followed by the linear and
+// quadratic coefficients in source samples measured from that start.
+using SimulationSourcePhase = std::array<double, 3>;
 
 struct SimulationVulkanSource {
     std::uint64_t extent, tone_samples;
     // Each selected tone packs position in the low nine bits and phase above.
+    // The reserved simulation_muted_tone value emits silence for the visit.
     std::span<const std::uint32_t> tones;
     std::span<const std::complex<double>> phases;
     std::span<const std::array<std::complex<double>, interpolation_phases>> response;
+    bool restart_phase = false;
 };
 
 struct SimulationVulkanChannel {
@@ -59,6 +71,9 @@ struct SimulationVulkanBatch {
     std::array<SimulationVulkanRay, 4> rays;
     // Two AES-CTR draws per complex sample. The host retains the AES key.
     std::span<const std::uint8_t> entropy;
+    // Table origin is an absolute transmitter sample aligned to cell_samples.
+    std::uint64_t source_phase_first = 0;
+    std::span<const SimulationSourcePhase> source_phase = {};
 };
 
 class SimulationVulkanDevice {

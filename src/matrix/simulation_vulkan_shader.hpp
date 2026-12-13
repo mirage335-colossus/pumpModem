@@ -21,6 +21,9 @@ const double inverse_tau = 0.15915494309189533577lf;
 const uint response_start = 2 * source_cell_samples;
 const uint weight_start = response_start + 2 * position_count * interpolation_phases;
 const uint tone_start = weight_start + interpolation_phases * interpolation_taps;
+#ifdef MATRIX_SOURCE_OUTAGES
+const uint muted_tone = 0xffffffffu;
+#endif
 
 struct Ray {
     double first, rate, origin;
@@ -47,6 +50,10 @@ layout(push_constant, std430) uniform Settings {
     vec2 static_direct, static_delayed;
 #ifdef MATRIX_WIDE_SOURCE
     double wide_source_extent, wide_tone_samples, inverse_tone_samples;
+#endif
+#ifdef MATRIX_SOURCE_RESTART_PHASE
+    double source_phase_first;
+    uint source_phase_count;
 #endif
 } p;
 
@@ -160,10 +167,20 @@ vec2 oscillator(uint tone, MatrixSourceIndex index) {
 vec2 integer_sample(double coordinate) {
     if (coordinate < 0.0lf || coordinate >= double(matrix_source_extent)) return vec2(0.0);
     MatrixSourceIndex index = integer_index(coordinate);
+#ifdef MATRIX_SOURCE_OUTAGES
+    uint tone = tone_at(index);
+    if (tone == muted_tone) return vec2(0.0);
+    return oscillator(tone, index);
+#else
     return oscillator(tone_at(index), index);
+#endif
 }
 
+#ifdef MATRIX_SOURCE_RESTART_PHASE
+vec2 unrotated_source_sample(double coordinate) {
+#else
 vec2 source_sample(double coordinate) {
+#endif
     if (coordinate < 0.0lf || coordinate >= double(matrix_source_extent) + 24.0lf) return vec2(0.0);
     MatrixSourceIndex center = integer_index(coordinate);
     double fraction = coordinate - double(center);
@@ -177,6 +194,9 @@ vec2 source_sample(double coordinate) {
     }
     uint tone;
     if (interior_tone(center, tone)) {
+#ifdef MATRIX_SOURCE_OUTAGES
+        if (tone == muted_tone) return vec2(0.0);
+#endif
         uint response_slot = response_start + 2 * ((tone & 511u) * interpolation_phases + phase_slot);
         return multiply(oscillator(tone, center), source_table_at(response_slot));
     }
@@ -187,6 +207,26 @@ vec2 source_sample(double coordinate) {
     }
     return result;
 }
+
+#ifdef MATRIX_SOURCE_RESTART_PHASE
+vec2 source_sample(double coordinate) {
+    if (coordinate < 0.0lf || coordinate >= double(matrix_source_extent) + 24.0lf) return vec2(0.0);
+    const double samples_per_cell = double(source_cell_samples);
+    precise double relative = coordinate - p.source_phase_first;
+    double cell = floor(relative / samples_per_cell);
+    if (cell < 0.0lf || cell >= double(p.source_phase_count)) {
+        atomicOr(status, 4u);
+        return vec2(0.0);
+    }
+    // The host appends transmitter coefficients after any receive diffusion.
+    uint first = (p.phase_enabled != 0 ? p.count : 0u) + 3u * uint(cell);
+    precise double local = relative - cell * samples_per_cell;
+    precise double angle = phase[first] + local * (phase[first + 1] + local * phase[first + 2]);
+    // Apply transmitter phase at each ray's emission time. An echo may
+    // still contain the prior transmitter phase after direct arrival changes.
+    return multiply(unrotated_source_sample(coordinate), cis(angle));
+}
+#endif
 
 float ray_value(uint ray, double seconds) {
     Ray r = rays[ray];

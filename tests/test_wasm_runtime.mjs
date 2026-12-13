@@ -333,6 +333,8 @@ assert(snapshot.controls.some(item=>item.kind==='label'&&item.text?.includes('Br
     'Browser suite did not explain why the other cases are queued');
 const combinedReport=suiteResults();
 assert.match(combinedReport,/One replay per case at nominal link SNR/);
+assert.match(combinedReport,/One scheduled RF interruption per DATA word · up to one third of nominal TX energy/);
+assert.match(combinedReport,/Scheduled RF interruption · DATA word 1.*--data-outage \d+:\d+:[\d.eE+-]+.*duration .*nominal TX energy lost.*energy-only margin /);
 assert.match(combinedReport,/Highest planned loss on a 0\.1 dB grid up to 210 dB/);
 const suiteOffsets=suiteHeadings.map(heading=>combinedReport.indexOf(`\n${heading}\n`));
 assert(suiteOffsets.every((offset,index)=>offset>=0&&(index===0||offset>suiteOffsets[index-1])),

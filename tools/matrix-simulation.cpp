@@ -66,6 +66,7 @@ struct Options {
     std::vector<SimulationPathGain> path_gains;
     std::vector<SimulationImpulse> impulses;
     std::optional<SimulationRadioRestart> radio_restart;
+    std::optional<SimulationDataOutage> data_outage;
     std::optional<double> helper_db;
     double helper_lead = .64;
     double helper_tail = 0;
@@ -159,6 +160,7 @@ Options parse(int argc, char** argv) {
                          "[--copies N] [--hold CELLS] [--position-pool wide|guarded] [--spread HZ] [--delay MS] "
                          "[--path-gain START_S:DURATION_S:DB|off] [--impulse START_S:DURATION_S:DB] [--common-doppler-hz HZ] "
                          "[--radio-restart START_S:DURATION_S:FROM:TO] "
+                         "[--data-outage FIRST_TONE:TONE_COUNT[:RETURN_FRACTION]] "
                          "[--spread-bins N] "
                          "[--helper-db DB] [--helper-lead SECONDS] [--helper-tail SECONDS] "
                          "[--helper-aux-db DB|off] [--helper-assist] "
@@ -346,6 +348,19 @@ Options parse(int argc, char** argv) {
             options.radio_restart = SimulationRadioRestart{interval.start_seconds, interval.duration_seconds,
                 number<double>(offsets.substr(0, separator), flag), number<double>(offsets.substr(separator + 1), flag)};
         }
+        else if (flag == "--data-outage") {
+            if (options.data_outage) throw std::invalid_argument("Specify only one Matrix DATA outage");
+            const auto separator = value.find(':');
+            if (separator == value.npos)
+                throw std::invalid_argument("Expected FIRST_TONE:TONE_COUNT[:RETURN_FRACTION] for --data-outage");
+            const auto duration_and_return = value.substr(separator + 1);
+            const auto return_separator = duration_and_return.find(':');
+            auto outage = SimulationDataOutage{0, number<unsigned>(value.substr(0, separator), flag),
+                number<unsigned>(duration_and_return.substr(0, return_separator), flag)};
+            if (return_separator != value.npos)
+                outage.return_rf_fraction = number<double>(duration_and_return.substr(return_separator + 1), flag);
+            options.data_outage = outage;
+        }
         else if (flag == "--helper-db") { options.helper_db = number<double>(value, flag); options.helper_tx_option_seen = true; }
         else if (flag == "--helper-lead") { options.helper_lead = number<double>(value, flag); options.helper_tx_option_seen = true; }
         else if (flag == "--helper-tail") { options.helper_tail = number<double>(value, flag); options.helper_tx_option_seen = true; }
@@ -452,6 +467,10 @@ Options parse(int argc, char** argv) {
         throw std::invalid_argument("Capture stress intervals require transmitted DATA; --quiet times the receiver alone");
     if (options.radio_restart && (!options.declaration || options.quiet || options.plan_only || options.configured_start))
         throw std::invalid_argument("--radio-restart requires a declared oscillator and a blind DATA replay");
+    if (options.data_outage && (options.quiet || options.plan_only))
+        throw std::invalid_argument("--data-outage requires a DATA replay");
+    if (options.data_outage && options.data_outage->return_rf_fraction && (!options.declaration || options.configured_start))
+        throw std::invalid_argument("A DATA outage RF return requires a declared oscillator and blind reception");
     if (options.quiet_slots && *options.quiet_slots != 1 && *options.quiet_slots != 2)
         throw std::invalid_argument("--quiet-slots must be one or two");
     if ((options.energy_cutoff && !std::isfinite(*options.energy_cutoff)) ||
@@ -643,6 +662,7 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
         channel.path_gains = options.path_gains;
         channel.impulses = options.impulses;
         channel.radio_restart = options.radio_restart;
+        if (options.data_outage) channel.data_outages.push_back(*options.data_outage);
         if (planned) {
             apply_declared_simulation(channel, *planned, options.oscillator_wander);
         } else if (options.declaration) {
@@ -1059,6 +1079,7 @@ int main(int argc, char** argv) {
                           << " max_simulated_clock_ppm=" << oscillator.maximum_clock_ppm
                           << " min_simulated_rf_hz=" << oscillator.minimum_rf_hz
                           << " max_simulated_rf_hz=" << oscillator.maximum_rf_hz
+                          << " carrier_range_kind=" << (oscillator.carrier_ranges_are_bounds ? "bound" : "extrema")
                           << " min_simulated_carrier_hz=" << oscillator.minimum_carrier_hz
                           << " max_simulated_carrier_hz=" << oscillator.maximum_carrier_hz
                           << " simulated_oscillator_samples=" << oscillator.observed_samples;
@@ -1274,6 +1295,8 @@ int main(int argc, char** argv) {
                   << " background_noise=fresh_cryptographic"
                   << " path_gain_intervals=" << options.path_gains.size()
                   << " impulse_intervals=" << options.impulses.size()
+                  << " data_outages=" << bool(options.data_outage)
+                  << " data_outage_rf_return=" << (options.data_outage && options.data_outage->return_rf_fraction)
                   << " cover_power_ratio=" << options.cover_ratio
                   << " cover_seed=" << (options.cover_fixture_seed ? "fixture" : "fresh")
                   << " cn0_db_hz=" << (cn0_db_hz ? std::to_string(*cn0_db_hz) : "not_set")

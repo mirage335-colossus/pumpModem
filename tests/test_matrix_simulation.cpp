@@ -1614,6 +1614,181 @@ void simulated_path_gain_and_impulses() {
     reject_settings("inside the capture");
 }
 
+void simulated_data_outages() {
+    using namespace datapump::matrix;
+    const auto key = datapump::Crypto::amateur();
+    constexpr std::array<std::uint16_t, 2> payloads{173, 991};
+    const auto check = [&](const Profile& profile) {
+        const auto rolling = profile.long_tone_energy();
+        const Search search{.ordinal_count = 1, .quiet_slots = 1, .carrier_radius_hz = 0,
+            .workers = 1, .compute = Compute::cpu, .keep_detector = false, .spread = false, .configured_start = true};
+        Simulation channel{.channel = Channel::flat, .block_en0_db = 80, .carrier_hz = 0, .drift_hz_per_second = 0,
+            .clock_ppm = 0, .arrival_seconds = 0, .delay_ms = 0, .spread_hz = 0};
+        const auto tones = unsigned(profile.tone_count());
+        channel.data_outages = {{0, 5, tones / 3}, {1, 16, 3}};
+        const auto tone_samples = profile.tone_samples();
+        const auto step = rolling ? tone_samples : std::size_t(cell_samples);
+        const auto data_end = profile.block_samples() * payloads.size();
+        const auto is_muted = [&](std::uint64_t sample) {
+            if (sample >= data_end) return false;
+            const auto& outage = channel.data_outages[sample / profile.block_samples()];
+            const auto tone = (sample % profile.block_samples()) / tone_samples;
+            return tone >= outage.first_tone && tone - outage.first_tone < outage.tone_count;
+        };
+        std::stop_source stop;
+        std::size_t source_rows = 0, quiet = 0;
+        bool contiguous_source = true, expected_source_power = true;
+        std::vector<std::uint16_t> words_seen;
+        std::array<std::size_t, 2> muted_capture_samples{};
+        std::array<double, 2> muted_capture_energy{};
+        bool cancelled = false;
+        try {
+            const auto result = simulate(profile, key, search, payloads, channel, [&](SessionUpdate update) {
+                for (const auto& receipt : update.receipts) {
+                    if (receipt.decision == Decision::data) words_seen.push_back(*receipt.payload);
+                    if (receipt.decision == Decision::complete) ++quiet;
+                }
+            }, stop.get_token(), [&](CaptureRow row) {
+                contiguous_source &= row.first_sample == source_rows * step;
+                for (unsigned i = 0; i < row.sample_count; ++i) {
+                    const auto power = std::norm(row.iq[i]);
+                    expected_source_power &= is_muted(row.first_sample + i) ? power == 0.f : std::abs(power - 1.f) < 1.e-4f;
+                }
+                if (++source_rows == data_end / step && rolling) stop.request_stop();
+            }, {}, [&](CaptureRow row) {
+                require(!row.gap_before, "Matrix DATA outage created an artificial gap in capture");
+                for (unsigned i = 0; i < row.sample_count; ++i) {
+                    const auto sample = row.first_sample + i;
+                    if (!is_muted(sample)) continue;
+                    const auto word = sample / profile.block_samples();
+                    ++muted_capture_samples[word];
+                    muted_capture_energy[word] += std::norm(row.iq[i]);
+                }
+            });
+            require(!result.input_gaps && result.simulation_work && result.simulation_work->render_cpu.units == result.received,
+                    "Matrix DATA outage changed CPU rendering placement or capture continuity");
+        } catch (const std::runtime_error& error) {
+            if (!rolling || std::string_view(error.what()) != "Matrix simulation cancelled") throw;
+            cancelled = true;
+        }
+        require(source_rows == data_end / step, "Matrix DATA outage changed source duration");
+        require(contiguous_source, "Matrix outage removed or reordered transmitted samples");
+        require(expected_source_power, "Matrix DATA outage muted the wrong transmitted tone or word");
+        if (rolling) {
+            require(cancelled, "Matrix rolling DATA outage fixture did not stop after validating source rows");
+        } else {
+            require(std::ranges::equal(words_seen, payloads) && quiet == 1,
+                    "Matrix DATA outages broke ordered reception or physical completion");
+            const auto noise = profile.block_samples() * 1.e-8;
+            for (std::size_t word = 0; word < payloads.size(); ++word) {
+                const auto count = channel.data_outages[word].tone_count * tone_samples;
+                require(muted_capture_samples[word] == count &&
+                        std::abs(muted_capture_energy[word] / (count * noise) - 1.) < .1,
+                        "Matrix DATA outage failed to retain background noise over its exact duration");
+            }
+        }
+        const auto invalid = [&](std::vector<SimulationDataOutage> outages) {
+            channel.data_outages = std::move(outages);
+            try {
+                (void)simulate(profile, key, search, payloads, channel, [](SessionUpdate) {});
+            } catch (const std::invalid_argument&) {
+                return;
+            }
+            throw std::runtime_error("Matrix accepted an invalid DATA outage interval");
+        };
+        invalid({{0, 5, tones / 3 + 1}});
+        invalid({{0, tones - 1, 2}});
+        invalid({{0, 5, 2}, {0, 9, 2}});
+        invalid({{payloads.size(), 5, 2}});
+    };
+    check(Profile{.copies = 2});
+    check(Profile{.copies = 4, .cells_per_tone = 400});
+}
+
+void simulated_data_outage_rf_returns() {
+    using namespace datapump::matrix;
+    const Profile profile{.copies = 1};
+    const auto key = datapump::Crypto::amateur();
+    constexpr std::array<std::uint16_t, 2> payloads{173, 991};
+    const Search search{.ordinal_count = 1, .quiet_slots = 1, .carrier_radius_hz = 31.25f,
+        .workers = 1, .compute = Compute::cpu, .keep_detector = false, .spread = false, .acquisition_window_samples = 0};
+    Simulation channel{.channel = Channel::flat, .block_en0_db = 100, .seed = 6719, .arrival_seconds = 0,
+        .delay_ms = 0, .spread_hz = 0};
+    channel.oscillators = SimulationOscillators{.rf_bound_ppm = 1, .shift_hz = 30.e6, .wander = false};
+    const auto word_samples = profile.block_samples();
+    constexpr auto start_first = 5u, start_second = 11u, muted = 3u;
+    channel.data_outages = {{1, start_second, muted, -1.}, {0, start_first, muted, 1.}};
+    const auto first_after = (start_first + muted) * profile.tone_samples();
+    const auto second_after = word_samples + (start_second + muted) * profile.tone_samples();
+
+    const auto check = [&](bool shared) {
+        auto settings = channel;
+        if (shared) {
+            settings.oscillators->shared_reference = true;
+            for (auto& outage : settings.data_outages) outage.return_rf_fraction = 0.;
+        }
+        std::vector<CaptureRow> source;
+        std::array<std::optional<std::complex<double>>, 2> returned;
+        std::array<unsigned, 2> counts{};
+        std::optional<SimulationOscillatorReport> report;
+        bool valid = true, verified_prior_phase = false;
+        const auto processing = simulate(profile, key, search, payloads, settings, [&](SessionUpdate update) {
+            if (update.oscillators) report = std::move(update.oscillators);
+        }, {}, [&](CaptureRow row) { source.push_back(std::move(row)); }, {}, [&](CaptureRow row) {
+            valid &= !row.gap_before;
+            const auto frame = row.first_sample / cell_samples;
+            if (frame >= source.size()) return;
+            constexpr unsigned point = 128;
+            const auto expected = source[frame].iq[point];
+            if (expected == Sample{}) return;
+            const auto sample = row.first_sample + point;
+            const auto measured = std::complex<double>(row.iq[point]) / std::complex<double>(expected);
+            if (sample < first_after) {
+                if (shared) {
+                    valid &= std::abs(measured - 1.) < .025;
+                    verified_prior_phase = true;
+                }
+                return;
+            }
+            const auto index = unsigned(sample >= second_after);
+            const auto anchor = index == 0 ? first_after : second_after;
+            const auto hz = shared ? 0. : index == 0 ? 30. : -30.;
+            const auto reset_phase = measured * std::polar(1., -2 * std::numbers::pi * hz *
+                                                                double(sample - anchor) / profile.iq_rate());
+            if (returned[index]) valid &= std::abs(reset_phase - *returned[index]) < .025;
+            else returned[index] = reset_phase;
+            ++counts[index];
+        });
+        require(valid && !processing.input_gaps && source.size() == 2 * word_samples / cell_samples &&
+                returned[0] && returned[1] && counts[0] > 20 && counts[1] > 10 &&
+                std::abs(*returned[0] - *returned[1]) > .05,
+                "Matrix DATA outage RF returns lost source timing, independent phase, or a return offset across words");
+        require(report && report->observed_samples == processing.received && report->carrier_ranges_are_bounds == !shared &&
+                (shared ? verified_prior_phase && report->minimum_rf_hz == 0 && report->maximum_rf_hz == 0 :
+                          std::abs(report->minimum_rf_hz + 30.) < 1.e-9 && std::abs(report->maximum_rf_hz - 30.) < 1.e-9),
+                "Matrix DATA outage report lost the actual RF return range or changed the shared reference");
+    };
+    check(false);
+    check(true);
+
+    const auto rejects = [&](const Simulation& settings) {
+        try {
+            (void)simulate(profile, key, search, payloads, settings, [](SessionUpdate) {});
+        } catch (const std::invalid_argument&) {
+            return true;
+        }
+        return false;
+    };
+    auto invalid = channel;
+    invalid.data_outages.front().return_rf_fraction = 1.01;
+    require(rejects(invalid), "Matrix accepted an RF return outside the declared tolerance");
+    invalid = channel;
+    invalid.oscillators->shared_reference = true;
+    require(rejects(invalid), "Matrix accepted an independent RF return on a shared reference");
+    invalid.oscillators.reset();
+    require(rejects(invalid), "Matrix accepted an RF return without a declared oscillator");
+}
+
 void utc_simulation_clocks() {
     using namespace datapump::matrix;
     using namespace std::chrono;
@@ -4055,6 +4230,8 @@ int main() {
         simulation_interleaved_transmit_source();
         parallel_long_simulation_preserves_channel();
         simulated_path_gain_and_impulses();
+        simulated_data_outages();
+        simulated_data_outage_rf_returns();
         utc_simulation_clocks();
         waveform_spread_reception();
         fast_waveform_affine_reception();

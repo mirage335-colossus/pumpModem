@@ -1353,7 +1353,8 @@ struct Controller::Impl {
             out<<"\nHighest planned loss on a 0.1 dB grid up to "<<launch_command::format_number(hf_suite_loss_ceiling_db)
                 <<" dB · assignment counts describe batches · case wall times can overlap"
                 <<" · launch offsets from start of simulation batch\n"
-                <<"Oscillator environment · Auto (Indoor operation)\n";
+                <<"Oscillator environment · Auto (Indoor operation)\n"
+                <<"One scheduled RF interruption per DATA word · up to one third of nominal TX energy · radio restarts on return\n";
             ActivityWindow::Counts assignments{};
             for(std::size_t i=0;i<cases.size();++i) {
                 const auto& test=cases[i];
@@ -1367,7 +1368,9 @@ struct Controller::Impl {
                     out<<" · "<<launch_command::format_number(test.plan.profile.tone_spacing_hz())<<" Hz spacing · "
                         <<test.plan.profile.cells_per_tone<<" cells per tone";
                     if(test.plan.profile.copies!=1)out<<" × "<<test.plan.profile.copies<<" copies";
-                    out<<" · modeled margin "<<std::setprecision(2)<<test.plan.margin_db<<" dB";
+                    const auto settings=spread_test_suite_link_inputs(test.suite,test.spread_id,test.path_loss_db);
+                    out<<" · modeled margin "<<std::setprecision(2)<<test.plan.margin_db<<" dB · requested reserve "
+                        <<launch_command::format_number(settings.reserve_db)<<" dB";
                 }
                 if(const auto slew=test.plan.declared_oscillators.carrier_slew_hz_per_second)
                     out<<" · slew ≤"<<launch_command::format_number(*slew)<<" Hz/s";
@@ -1383,6 +1386,33 @@ struct Controller::Impl {
                     out<<" · DATA opening Unix ns "<<row.scheduled_data_utc->time_since_epoch().count();
                 if(row.data)out<<" · DATA UTC address "<<row.data->address<<" · score "<<std::setprecision(3)
                     <<row.data->score<<" / cutoff "<<row.data->cutoff;
+                if(row.propagation_seed)out<<" · propagation seed "<<*row.propagation_seed;
+                for(const auto& outage:row.data_outages) {
+                    const auto energy=suite_outage_energy(test.plan,outage);
+                    out<<"\n  Scheduled RF interruption · DATA word "<<outage.word_index+1
+                        <<" · tones "<<outage.first_tone+1<<"–"<<outage.first_tone+outage.tone_count
+                        <<" of "<<test.plan.profile.tone_count()
+                        <<" · --data-outage "<<outage.first_tone<<':'<<outage.tone_count;
+                    if(outage.return_rf_fraction)out<<':'<<launch_command::format_number(*outage.return_rf_fraction);
+                    out<<" · starts at +"<<std::fixed<<std::setprecision(3);
+                    write_airtime(out,energy.start_seconds);
+                    out<<" · duration ";
+                    write_airtime(out,energy.duration_seconds);
+                    out<<" · "<<std::setprecision(2)<<100.*energy.lost_fraction<<"% nominal TX energy lost ("
+                        <<std::scientific<<std::setprecision(3)<<energy.lost_joules<<" J)"
+                        <<" · energy penalty "<<std::fixed<<std::setprecision(2)<<energy.penalty_db<<" dB"
+                        <<" · effective loss "<<test.path_loss_db+energy.penalty_db<<" dB"
+                        <<" · energy-only margin "<<test.plan.margin_db-energy.penalty_db<<" dB";
+                    if(outage.return_rf_fraction) {
+                        const auto& oscillator=test.plan.declared_oscillators;
+                        if(suite_has_independent_rf_reference(oscillator)) {
+                            const auto rf_hz=*outage.return_rf_fraction*oscillator.rf_bound_ppm*(oscillator.shift_hz*1.e-6);
+                            out<<" · RF return offset "<<std::showpos<<std::setprecision(6)<<rf_hz<<std::noshowpos
+                                <<" Hz · phase reset";
+                        } else if(oscillator.shared_reference)out<<" · phase reset · shared reference";
+                        else out<<" · phase reset · RF reference stays on";
+                    }
+                }
                 if(row.receive_assignments[0]||row.receive_assignments[1]||!row.projection_route.empty()) {
                     out<<"\n  RX batches CPU "<<row.receive_assignments[0]<<" / GPU "<<row.receive_assignments[1];
                     if(row.energy_hypotheses[0]||row.energy_hypotheses[1])
@@ -1392,6 +1422,14 @@ struct Controller::Impl {
                     if(row.admission_certificates)out<<" · "<<row.admission_certificates<<" ruled out by bound";
                     if(!row.projection_route.empty())out<<" · recent projection "<<row.projection_route;
                     if(!row.projection_status.empty())out<<" · "<<row.projection_status;
+                }
+                if(row.carrier_restart.assignments||row.carrier_restart_quiet_bounds) {
+                    out<<"\n  RF restart scoring on CPU";
+                    if(row.carrier_restart.assignments)
+                        out<<" · "<<row.carrier_restart.assignments<<" batches · "<<row.carrier_restart.units
+                            <<" search units · "<<row.carrier_restart_words<<" recovered words";
+                    if(row.carrier_restart_quiet_bounds)
+                        out<<" · "<<row.carrier_restart_quiet_bounds<<" ruled out by restart bound";
                 }
                 if(row.rendered_samples[0]||row.rendered_samples[1]) {
                     out<<"\n  Rendered IQ samples CPU "<<row.rendered_samples[0]<<" / GPU "<<row.rendered_samples[1]
@@ -2004,13 +2042,14 @@ void Controller::poll() {
             const auto normalized=[](double value) {return value==0.?0.:value;};
             std::ostringstream report;
             report<<impl_->applied_simulation_description<<std::setprecision(5)
-                  <<(model->radio_restart?"\nSimulated carrier envelope ":"\nObserved carrier center ")
+                  <<(model->carrier_ranges_are_bounds?"\nSimulated carrier bounds ":"\nObserved carrier center ")
                   <<normalized(model->minimum_carrier_hz)<<" to "
                   <<normalized(model->maximum_carrier_hz)<<" Hz"
                   <<" · RF "<<normalized(model->minimum_rf_hz)<<" to "<<normalized(model->maximum_rf_hz)<<" Hz"
                   <<" · Clock "<<normalized(model->minimum_clock_ppm)<<" to "<<normalized(model->maximum_clock_ppm)<<" ppm";
             if(model->carrier_slew_hz_per_second)
-                report<<"\nSimulated carrier slew "<<normalized(model->minimum_carrier_slew_hz_per_second)<<" to "
+                report<<(model->carrier_ranges_are_bounds?"\nSimulated carrier slew bounds ":"\nSimulated carrier slew ")
+                      <<normalized(model->minimum_carrier_slew_hz_per_second)<<" to "
                       <<normalized(model->maximum_carrier_slew_hz_per_second)<<" Hz/s";
             if(const auto& restart=model->radio_restart;restart&&restart->rf_before_hz&&restart->rf_after_hz)
                 report<<"\nRF offset at interruption "<<*restart->rf_before_hz<<" Hz · at return "

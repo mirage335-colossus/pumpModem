@@ -68,6 +68,8 @@ struct SimulationOscillatorReport {
     std::optional<double> carrier_slew_hz_per_second;
     double minimum_carrier_slew_hz_per_second = 0, maximum_carrier_slew_hz_per_second = 0;
     std::optional<SimulationRadioRestartReport> radio_restart = {};
+    // Independent RF returns may report conservative combined-carrier bounds.
+    bool carrier_ranges_are_bounds = false;
 };
 
 struct SimulationInterval {
@@ -83,6 +85,18 @@ struct SimulationPathGain {
 struct SimulationImpulse {
     SimulationInterval interval;
     double excess_db = 0; // Added broadband power relative to the background.
+};
+
+struct SimulationDataOutage {
+    // Zero-based DATA word and physical tone visit. The outage ends after
+    // tone_count visits. The receiver's capture and transmitter's sample
+    // clock keep advancing throughout.
+    std::size_t word_index = 0;
+    unsigned first_tone = 0, tone_count = 0;
+    // If set, restart RF phase on return. An independent RF reference also
+    // restarts at this signed fraction of its declared pairwise tolerance.
+    // A shared reference uses zero and keeps its common frequency curve.
+    std::optional<double> return_rf_fraction{};
 };
 
 constexpr std::size_t simulation_interval_limit = 64;
@@ -122,6 +136,9 @@ struct Simulation {
     std::vector<SimulationImpulse> impulses = {};
     double common_doppler_hz = 0; // Separate constant propagation offset, in received Hz.
     std::optional<SimulationRadioRestart> radio_restart = {};
+    // Source-domain loss on constant-power DATA, before the propagation
+    // paths. At most one interval per word and at most one third of its tones.
+    std::vector<SimulationDataOutage> data_outages = {};
 };
 
 struct SessionUpdate {

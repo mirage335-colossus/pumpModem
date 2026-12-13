@@ -1997,7 +1997,7 @@ suite quote matched a direct plan, and each next 0.1 dB step below the
 ceiling was rejected. For Free-Running Crystal with Aurora Worst, the
 longer guarded profiles could not cover the declared motion and spread.
 The fallback uses 125 Hz spacing and two 32-cell visits in the wide IF,
-or 131.072 s per DATA word. At the 153.6 dB quote, one four-worker CPU
+or 131.072 s per DATA word. At the 153.6 dB quote, an earlier four-worker CPU
 replay recovered the scheduled DATA and one scored quiet slot with no
 extra DATA or input gaps. That replay used the full 55 Hz Gaussian spread,
 11 ms delay, independent aperiodic clock and RF motion, a −5.75 s UTC
@@ -2005,11 +2005,44 @@ capture offset and fresh background noise.
 Accepted cases run once at the selected loss and nominal C/N₀ using
 the declared propagation and oscillator models with fresh background noise.
 Each case uses the public Amateur key and sends `0101010101` in simulation.
+A fresh case seed selects one contiguous RF interruption per 10-bit word.
+The start and duration are drawn at tone boundaries, with a surviving tone
+at each end. Up to one third of the word's nominal energy can be removed,
+counting all visits and copies. The source is muted before propagation, so
+the audio clock, capture time, background noise and delayed paths continue.
+At each return the radio output phase resets. An independent RF reference
+starts at a fresh offset drawn across its declared pairwise tolerance and
+then continues under its declared slew allowance. A shared reference keeps
+its common clock and frequency behavior through the mute.
+The result log records the position, duration, nominal lost energy and
+energy penalty for each word. The penalty is `−10 log₁₀(1−lost fraction)`
+and is at most 1.76 dB. The reported energy-adjusted margin deducts that
+penalty from the modeled margin at the selected path loss. Actual reception
+also depends on which tones were lost and on the channel realization. The
+case seed and recorded zero-based first tone, tone count and RF return
+fraction make the outage reproducible.
+`matrix_simulation --data-outage FIRST_TONE:TONE_COUNT:RETURN_FRACTION`
+applies that outage and radio return in a one-word replay. Omitting the
+return fraction gives a phase-continuous mute for comparison.
+
+Two four-worker CPU replays exercised that 153.6 dB Aurora Worst quote with
+a 43.008 s mute, removing 21 of 64 visits (32.81%). The phase-continuous
+`--data-outage 23:21` replay recovered DATA and scored quiet. The
+`--data-outage 23:21:0.7` replay resumed with a +2,100 Hz RF offset and
+missed both DATA and completion. Neither replay had input gaps or extra
+DATA. Each used fresh noise. The short wide-IF fallback selected for this
+link has no separate restart scorer. This is one replay of each impairment
+and leaves restart delivery at that loss unqualified.
+
 A pass requires the correct DATA at the scheduled address and completion
 after one scored quiet slot, with no extra DATA or input gaps. Results include
 selected loss, DATA airtime, and observed receiver work. The run uses the
 selected Compute mode, pauses live capture during the run, and keeps Console
-settings and received history. Native builds start up to three cases together
+settings and received history. Both native renderers handle the muted source
+tones and RF return. Automatic mode rebalances eligible render and receive
+batches with the existing dispatchers. Restart scoring follows the receiver's
+selected geometry and currently runs its candidate nomination on the CPU.
+Native builds start up to three cases together
 and admit more while CPU or compatible-device utilization and memory leave
 room. Cases share the receiver worker budget. When all cases can fit the CPU
 concurrency limit, each gets its base share and spare lanes go to cases with
@@ -2039,6 +2072,24 @@ measurements.
 A GPU render assignment can cover a larger batch than a CPU receive assignment.
 The graph shows unavailable utilization as **N/A**. Each result row is one
 simulated trial.
+
+A native routing check used a full RTX PRO 6000 Blackwell Server Edition
+with driver 595.112.07, four receiver workers, and a 196.608 s CB/ATS word
+at 154 dB loss with HF Typical diffuse spread. The `--data-outage 11:10:-0.85`
+replay muted 10 of 32 visits (61.440 s, 31.25%) and returned at −1,020 Hz.
+CPU-only, Automatic, and GPU-only each recovered scheduled DATA and one
+scored quiet slot without input gaps or extra DATA. The phase-continuous
+control passed in each mode as well. Each replay drew fresh noise. In the
+restart check, Automatic rendered 2,097,152 samples on CPU and 1,329,785
+on Vulkan and completed 12 CPU and seven GPU receive assignments.
+GPU-only rendered all 3,426,937 samples on Vulkan and recorded two CPU
+receive-scoring assignments. Each mode searched one CPU restart batch and
+admitted the word through the continuous scorer. The physical Vulkan fixture
+also matched direct and delayed CPU reference samples across restarts beyond
+the 32-bit sample range. Cold wall times on the single-word routing check
+were 0.597 s for CPU-only, 1.366 s for Automatic, and 1.589 s for GPU-only,
+including setup. These checks cover routing, recovery and sample parity for
+the tested inputs.
 
 Concurrent simulations share a Vulkan renderer device by physical-adapter
 UUID. Each case owns its own command context, buffers, and fence. The GPU

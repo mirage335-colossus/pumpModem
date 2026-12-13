@@ -45,6 +45,9 @@ assert_rejected("Specify only one Matrix radio restart", "--link-auto",
                 "--radio-restart", "0.05:0.05:0:0", "--radio-restart", "0.1:0.05:0:0")
 assert_rejected("use zero fractions for a phase-only restart", "--link-auto", "--path-loss-db", "100",
                 "--rf-oscillator", "baseband-clock", "--radio-restart", "0.05:0.05:-1:1")
+assert_rejected("A DATA outage RF return requires a declared oscillator", "--data-outage", "11:10:0.95")
+assert_rejected("Specify only one Matrix DATA outage", "--data-outage", "11:10",
+                "--data-outage", "14:5")
 
 
 def plan(*arguments):
@@ -98,4 +101,5 @@ fields = fields_from(trial)
 assert fields["admitted_data_address"] == "878906250" and fields["completion_address"] == "878906346", trial
 assert fields["data_words"] == fields["completion_count"] == "1" and fields["wrong_data"] == "0", trial
 assert fields["input_gaps"] == "0" and float(fields["radio_restart_duration_seconds"]) == 55., trial
+assert fields["carrier_range_kind"] == "bound", trial
 assert float(fields["radio_restart_rf_before_hz"]) < -1100 and float(fields["radio_restart_rf_after_hz"]) > 1100, trial
