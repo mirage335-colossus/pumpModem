@@ -90,7 +90,7 @@ group runs None and Acoustic Worst at the 96 dB sensitivity ceiling with Auto
 waveform selection. The Console has Acoustic, Sub9, EME and HF
 presets in both views. The normal view shows the outgoing text QR and
 brightness selector. Developer mode shows Link command and Load in that area.
-The tab runs individual suites, the HF or Sub-9kHz group, or all suites.
+The tab runs individual suites, all suites in a selected group, or all suites.
 It shows CPU and GPU activity and admits concurrent cases on native builds.
 [Matrix Test Suites](matrix-modem.md#test-suites)
 

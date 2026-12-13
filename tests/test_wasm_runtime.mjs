@@ -369,8 +369,10 @@ const hfSuiteActions=['HF IC-7100 All Spreads','HF GPSDO - All Spreads','HF Medi
     'HF Free-Running Crystal - All Spreads'];
 const sub9SuiteActions=['Sub9kHz GPSDO TCXO - All Spreads','Sub9kHz GPSDO OCXO - All Spreads'];
 const emeSuiteActions=['EME GPSDO OCXO - Focused','EME GPSDO hobbyist XO - Focused'];
+const emeAllAction='EME - All Test Suites';
 const acousticSuiteAction='Acoustic - All Spreads';
-const suiteActions=[...hfSuiteActions,...sub9SuiteActions,...emeSuiteActions,acousticSuiteAction,
+const acousticAllAction='Acoustic - All Test Suites';
+const suiteActions=[...hfSuiteActions,...sub9SuiteActions,...emeSuiteActions,emeAllAction,acousticSuiteAction,acousticAllAction,
     'HF - All Test Suites','Sub9kHz - All Test Suites','All Test Suites'];
 const suiteHeadings=['HF IC-7100','HF GPSDO','HF Mediocre','HF Free-Running Crystal'];
 const sub9SuiteHeadings=['Sub9kHz GPSDO TCXO','Sub9kHz GPSDO OCXO'];
@@ -405,10 +407,10 @@ assert([suiteSettings,'HF - All Test Suites',...hfSuiteActions].every(label=>ins
     'The boxed HF group omitted a suite action, title, or the shared link configuration');
 assert([sub9SuiteSettings,'Sub9kHz - All Test Suites',...sub9SuiteActions].every(label=>insideGroup(sub9Frame,control(label))),
     'The boxed Sub-9kHz group omitted a suite action or the fixed link configuration');
-assert([emeSuiteSettings,...emeSuiteActions].every(label=>insideGroup(emeFrame,control(label))),
+assert([emeSuiteSettings,emeAllAction,...emeSuiteActions].every(label=>insideGroup(emeFrame,control(label))),
     'The boxed EME group omitted a suite action or link configuration');
-assert([acousticSuiteSettings,acousticSuiteAction].every(label=>insideGroup(acousticFrame,control(label))),
-    'The boxed Acoustic group omitted its fixed link settings or All Spreads action');
+assert([acousticSuiteSettings,acousticSuiteAction,acousticAllAction].every(label=>insideGroup(acousticFrame,control(label))),
+    'The boxed Acoustic group omitted its fixed link settings or a suite action');
 assert.equal(control('Load EME in Console'),undefined,'The Test Suites tab retained a redundant EME Console loader');
 assert(['All Test Suites','Cancel','Test to Fail',...suiteGraphs.map(graph=>graph.label)].every(label=>
     control(label).geometry.frame.y>=acousticFrame.y+acousticFrame.h),'A global control is inside a Matrix suite group');

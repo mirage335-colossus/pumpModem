@@ -25,6 +25,7 @@
 #include <numbers>
 #include <numeric>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <stdexcept>
 #include <thread>
@@ -4041,7 +4042,9 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     const auto& run_ocxo=matrix_page_action(C::matrix_run_sub9_ocxo_suite,page);
     const auto& run_eme=matrix_page_action(C::matrix_run_eme_ocxo_suite,page);
     const auto& run_eme_xo=matrix_page_action(C::matrix_run_eme_xo_suite,page);
+    const auto& run_eme_all=matrix_page_action(C::matrix_run_eme_all_suites,page);
     const auto& run_acoustic=matrix_page_action(C::matrix_run_acoustic_suite,page);
+    const auto& run_acoustic_all=matrix_page_action(C::matrix_run_acoustic_all_suites,page);
     const auto& run_all=matrix_page_action(C::matrix_run_all_suites,page);
     const auto& cancel=matrix_page_action(C::matrix_cancel_suite,page);
     const auto& status=matrix_page_control(F::matrix_suite_status,page);
@@ -4063,7 +4066,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     };
     const auto runs_enabled=[&](bool enabled) {
         return std::ranges::all_of(std::array{&run_all,&run_hf_all,&run_sub9_all,&run_tcxo,&run_ocxo,&run_eme,
-                                               &run_eme_xo,&run_acoustic},
+                                               &run_eme_xo,&run_eme_all,&run_acoustic,&run_acoustic_all},
             [&](const auto* action) {return app.control(*action).enabled==enabled;})&&
             std::ranges::all_of(suites,[&](const auto& suite) {
                 return app.control(*suite.action).enabled==enabled;
@@ -4077,7 +4080,9 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
           app.control(run_hf_all).visible&&app.control(run_hf_all).label=="HF - All Test Suites"&&
           app.control(run_eme).visible&&app.control(run_eme).label=="EME GPSDO OCXO - Focused"&&
           app.control(run_eme_xo).visible&&app.control(run_eme_xo).label=="EME GPSDO hobbyist XO - Focused"&&
+          app.control(run_eme_all).visible&&app.control(run_eme_all).label=="EME - All Test Suites"&&
           app.control(run_acoustic).visible&&app.control(run_acoustic).label=="Acoustic - All Spreads"&&
+          app.control(run_acoustic_all).visible&&app.control(run_acoustic_all).label=="Acoustic - All Test Suites"&&
           std::ranges::all_of(suites,[&](const auto& suite) {
         const auto action=app.control(*suite.action);
         return action.visible&&action.label==suite.button&&matrix_ui::spread_test_suite_name(suite.suite)==suite.heading;
@@ -4136,7 +4141,9 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             bounds.x+bounds.w<eme_panel.frame.x+eme_panel.frame.w&&
             bounds.y+bounds.h<eme_panel.frame.y+eme_panel.frame.h;
     };
-    check(eme_panel.border&&in_eme_panel(run_eme)&&eme_button_layout.frame.y>=panel.frame.y+panel.frame.h&&
+    check(eme_panel.border&&in_eme_panel(run_eme)&&in_eme_panel(run_eme_xo)&&in_eme_panel(run_eme_all)&&
+          layout_of(run_eme_all).frame.y==layout_of(*eme_title).frame.y&&
+          eme_button_layout.frame.y>=panel.frame.y+panel.frame.h&&
           layout_of(run_all).frame.y>=eme_panel.frame.y+eme_panel.frame.h,
           "The EME suite group overlaps the earlier groups or global actions");
     const auto acoustic_frame_control=std::ranges::find_if(controls,[](const auto& item) {
@@ -4161,7 +4168,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             bounds.x+bounds.w<acoustic_panel.frame.x+acoustic_panel.frame.w&&
             bounds.y+bounds.h<acoustic_panel.frame.y+acoustic_panel.frame.h;
     };
-    check(acoustic_panel.border&&in_acoustic_panel(run_acoustic)&&
+    check(acoustic_panel.border&&in_acoustic_panel(run_acoustic)&&in_acoustic_panel(run_acoustic_all)&&
+          layout_of(run_acoustic_all).frame.y==layout_of(*acoustic_title).frame.y&&
           acoustic_panel.frame.y>=eme_panel.frame.y+eme_panel.frame.h&&
           layout_of(run_all).frame.y>=acoustic_panel.frame.y+acoustic_panel.frame.h,
           "The acoustic suites do not fit in a separate boxed area after EME");
@@ -4204,7 +4212,9 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     const auto all_cases=matrix_ui::plan_spread_test_suite(Suite::all);
     const auto eme_cases=matrix_ui::plan_spread_test_suite(Suite::eme_ocxo);
     const auto eme_xo_cases=matrix_ui::plan_spread_test_suite(Suite::eme_xo);
+    const auto eme_all_cases=matrix_ui::plan_spread_test_suite(Suite::eme_all);
     const auto acoustic_cases=matrix_ui::plan_spread_test_suite(Suite::acoustic);
+    const auto acoustic_all_cases=matrix_ui::plan_spread_test_suite(Suite::acoustic_all);
     const matrix::Profile geometry{.address_mode=matrix::AddressMode::utc};
     const auto& spreads=app.field(F::matrix_link_spread).options;
     const auto spread_count=spreads.size();
@@ -4218,6 +4228,15 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
           })&&all_cases[all_cases.size()-3].suite==Suite::eme_xo&&
           all_cases[all_cases.size()-2].suite==Suite::acoustic&&all_cases.back().suite==Suite::acoustic,
           "Matrix All Test Suites did not include the EME XO and both acoustic spread cases at the end");
+    check(eme_all_cases.size()==2&&eme_all_cases[0].suite==Suite::eme_ocxo&&eme_all_cases[1].suite==Suite::eme_xo&&
+          std::ranges::all_of(eme_all_cases,[](const auto& test_case) {
+              return test_case.spread_id=="eme-focused"&&test_case.path_loss_db==186.&&test_case.attenuation_db==0.;
+          }),"EME aggregate did not select both focused suites exactly once");
+    check(acoustic_all_cases.size()==2&&acoustic_all_cases[0].spread_id=="none"&&
+          acoustic_all_cases[1].spread_id=="acoustic-worst"&&
+          std::ranges::all_of(acoustic_all_cases,[](const auto& test_case) {
+              return test_case.suite==Suite::acoustic&&test_case.path_loss_db==4.21&&test_case.attenuation_db==96.;
+          }),"Acoustic aggregate did not select both spreads exactly once at 96 dB attenuation");
     const auto eme_inputs=matrix_ui::spread_test_suite_link_inputs(Suite::eme_ocxo,"eme-focused",186.);
     const auto eme_direct=matrix::plan_link(eme_inputs,geometry);
     check(eme_cases.front().spread_id=="eme-focused"&&eme_cases.front().label=="EME focused 6Hz 0.5ms"&&
@@ -4395,16 +4414,19 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
         return done();
     };
     const auto heading=[](Suite suite) {return "\n"+std::string(matrix_ui::spread_test_suite_name(suite))+"\n";};
-    const auto check_report=[&](std::span<const matrix_ui::SuiteCase> expected) {
+    const auto check_report=[&](std::span<const matrix_ui::SuiteCase> expected,bool require_terminal=false) {
         const auto log="\n"+app.field(F::matrix_suite_results).text;
+        const bool includes_hf=std::ranges::any_of(expected,[](const auto& test_case) {
+            return matrix_ui::is_hf_spread_test_suite(test_case.suite);
+        });
         const bool includes_acoustic=std::ranges::any_of(expected,[](const auto& test_case) {
             return test_case.suite==Suite::acoustic;
         });
         check(log.find(includes_acoustic?"One replay per case · DATA 0101010101":
                                            "One replay per case at nominal link SNR")!=std::string::npos&&
-              (includes_acoustic||log.find("Highest planned loss on a 0.1 dB grid up to 210 dB")!=std::string::npos)&&
+              (log.find("Highest planned loss on a 0.1 dB grid up to 210 dB")!=std::string::npos)==includes_hf&&
               log.find("launch offsets from start of simulation batch")!=std::string::npos&&
-              (includes_acoustic||log.find("Oscillator environment · Auto (Indoor operation)")!=std::string::npos)&&
+              (log.find("Oscillator environment · Auto (Indoor operation)")!=std::string::npos)==includes_hf&&
               log.find("One scheduled RF interruption per DATA word")!=std::string::npos&&
               log.find("up to one third of modeled TX energy headroom")!=std::string::npos,
               "Matrix Test Suites did not distinguish simulation trials from the planner grid");
@@ -4424,6 +4446,14 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
         check(log.find(heading(Suite::sub9_tcxo))==std::string::npos&&
               log.find(heading(Suite::sub9_ocxo))==std::string::npos,
               "A Matrix HF action included a Sub9 case");
+        const auto completed_replay=[](std::string_view line) {
+            return line.find(" · Passed · DATA ")!=std::string_view::npos||
+                line.find(" · Failed · DATA ")!=std::string_view::npos;
+        };
+        if(require_terminal)
+            check(std::ranges::count_if(log|std::views::split('\n'),[&](auto line) {
+                return completed_replay(std::string_view(line.begin(),line.end()));
+            })==std::ssize(expected),"Matrix family suite replayed the wrong number of cases");
         std::size_t search_from=0;
         std::optional<Suite> suite;
         for(const auto& test_case:expected) {
@@ -4436,6 +4466,9 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             check(label!=std::string::npos,"Matrix Test Suites results omitted a planned spread");
             search_from=log.find('\n',label+1);
             const auto line=log.substr(label,search_from-label);
+            if(require_terminal)
+                check(completed_replay(line),
+                      "Matrix family suite did not complete a replay for the expected case");
             check(line.find(" · slew ≤")!=std::string::npos,
                   "Matrix Test Suites omitted its planned slew allowance");
             if(!test_case.plan.fits) {
@@ -4523,23 +4556,18 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     for(std::size_t i=0;i<suites.size();++i)
         run_and_cancel(*suites[i].action,std::span(cases).subspan(i*spread_count,spread_count));
     run_and_cancel(run_hf_all,cases);
-    app.activate(run_acoustic);
-    check(!runs_enabled(true)&&app.control(cancel).enabled&&!app.enabled(C::matrix_run_operation),
-          "Acoustic Test Suites did not interlock the Console and sibling suite actions");
-    const auto acoustic_done=[&] {
-        if(!runs_enabled(true)||app.control(cancel).enabled)return false;
-        const auto& log=app.field(F::matrix_suite_results).text;
-        return std::ranges::all_of(acoustic_cases,[&](const auto& test_case) {
-            const auto start=log.find("\n"+std::string(test_case.label)+" · ");
-            if(start==std::string::npos)return false;
-            const auto end=log.find('\n',start+1);
-            const auto line=log.substr(start,end-start);
-            return line.find(" · Passed")!=std::string::npos||line.find(" · Failed")!=std::string::npos;
-        });
+    const auto run_family=[&](const ui::Control& action,std::span<const matrix_ui::SuiteCase> expected) {
+        app.activate(action);
+        check(runs_enabled(false)&&app.control(cancel).enabled&&!app.enabled(C::matrix_run_operation),
+              "Matrix family suite did not interlock the Console and sibling suite actions");
+        check(poll_until([&] {return runs_enabled(true)&&!app.control(cancel).enabled;}),
+              "Matrix family suite did not finish and re-enable the suite actions");
+        check(app.field(F::matrix_suite_status).text.starts_with("Finished"),
+              "Matrix family suite did not finish its replays");
+        check_report(expected,true);
     };
-    check(poll_until(acoustic_done),
-          "Acoustic Test Suites did not attempt both fresh-noise sensitivity replays to a terminal result");
-    check_report(acoustic_cases);
+    run_family(run_acoustic_all,acoustic_all_cases);
+    run_family(run_eme_all,eme_all_cases);
     app.activate(run_eme);
     check(poll_until([&] {
         const auto& log=app.field(F::matrix_suite_results).text;

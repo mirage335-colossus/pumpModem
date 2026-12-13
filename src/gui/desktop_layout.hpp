@@ -69,6 +69,7 @@ enum class Slot {
     matrix_acoustic_suite_frame, matrix_acoustic_suite_title, matrix_acoustic_suite_settings,
     matrix_acoustic_suite_all,
     matrix_suite_results,
+    matrix_eme_suite_all, matrix_acoustic_suite_spreads,
     count
 };
 inline constexpr bool persistent_slot(Slot slot) {
@@ -143,10 +144,10 @@ struct DesktopLayout {
             Slot::matrix_sub9_suite_settings,Slot::matrix_sub9_suite_all);
         constexpr int matrix_eme_suite_y=matrix_sub9_suite_y+matrix_suite_height+matrix_suite_gap;
         suite_panel(matrix_eme_suite_y,Slot::matrix_eme_suite_frame,Slot::matrix_eme_suite_title,
-            Slot::matrix_eme_suite_settings);
+            Slot::matrix_eme_suite_settings,Slot::matrix_eme_suite_all);
         constexpr int matrix_acoustic_suite_y=matrix_eme_suite_y+matrix_suite_height+matrix_suite_gap;
         suite_panel(matrix_acoustic_suite_y,Slot::matrix_acoustic_suite_frame,Slot::matrix_acoustic_suite_title,
-            Slot::matrix_acoustic_suite_settings);
+            Slot::matrix_acoustic_suite_settings,Slot::matrix_acoustic_suite_all);
         // Leave the most width for the Free-Running Crystal label.
         constexpr int matrix_suite_actions_y=matrix_suite_y+matrix_suite_actions_offset;
         const int matrix_suite_action_space=std::max(0,matrix_suite_width-3*matrix_suite_gap);
@@ -171,7 +172,7 @@ struct DesktopLayout {
             matrix_eme_suite_y+matrix_suite_actions_offset,
             std::max(0,matrix_suite_width-matrix_eme_suite_button_width-matrix_suite_gap),
             action_height};
-        out[Slot::matrix_acoustic_suite_all]={matrix_suite_x,matrix_acoustic_suite_y+matrix_suite_actions_offset,
+        out[Slot::matrix_acoustic_suite_spreads]={matrix_suite_x,matrix_acoustic_suite_y+matrix_suite_actions_offset,
             matrix_suite_width,action_height};
         constexpr int matrix_suite_results_y=fast_page_top+unslotted_top+
             (matrix_suite_toolbar_row+1)*unslotted_row_spacing;

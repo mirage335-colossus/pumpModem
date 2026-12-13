@@ -142,7 +142,7 @@ bool owns(Command command) {
            command==Command::matrix_run_hf_suite||command==Command::matrix_run_all_suites||
            command==Command::matrix_run_hf_mediocre_suite||command==Command::matrix_run_hf_crystal_suite||
            (command>=Command::matrix_run_hf_all_suites&&command<=Command::matrix_run_eme_ocxo_suite)||
-           command==Command::matrix_run_acoustic_suite||command==Command::matrix_run_eme_xo_suite;
+           (command>=Command::matrix_run_acoustic_suite&&command<=Command::matrix_run_acoustic_all_suites);
 }
 
 const std::vector<Control>& screen() {
@@ -430,6 +430,9 @@ const std::vector<Control>& screen() {
         suite_panel_control(Slot::matrix_eme_suite_frame,Kind::label,Slot::matrix_eme_suite_frame,Command::none,""),
         suite_panel_control(Slot::matrix_eme_suite_frame,Kind::label,Slot::matrix_eme_suite_title,Command::none,
             "Earth–Moon–Earth Test Suites"),
+        suite_panel_control(Slot::matrix_eme_suite_frame,Kind::action,Slot::matrix_eme_suite_all,
+            Command::matrix_run_eme_all_suites,"EME - All Test Suites",
+            "Run both EME GPSDO suites."),
         suite_panel_control(Slot::matrix_eme_suite_frame,Kind::label,Slot::matrix_eme_suite_settings,Command::none,
             "25 m TX dish · 3 m RX dish · 1.5 kW · 186 dB loss · −178 dBm/Hz noise · 5.8 GHz shift · Verified GPSDO lock · 3 dB reserve · Auto waveform"),
         suite_panel_control(Slot::matrix_eme_suite_frame,Kind::action,Slot::matrix_eme_suite_ocxo,
@@ -441,9 +444,12 @@ const std::vector<Control>& screen() {
         suite_panel_control(Slot::matrix_acoustic_suite_frame,Kind::label,Slot::matrix_acoustic_suite_frame,Command::none,""),
         suite_panel_control(Slot::matrix_acoustic_suite_frame,Kind::label,Slot::matrix_acoustic_suite_title,Command::none,
             "Acoustic Test Suites"),
+        suite_panel_control(Slot::matrix_acoustic_suite_frame,Kind::action,Slot::matrix_acoustic_suite_all,
+            Command::matrix_run_acoustic_all_suites,"Acoustic - All Test Suites",
+            "Run every Acoustic suite at the stated sensitivity ceiling."),
         suite_panel_control(Slot::matrix_acoustic_suite_frame,Kind::label,Slot::matrix_acoustic_suite_settings,Command::none,
             "1 W TX · 4.21 dB loss · −73.5 dBm/Hz noise · 0 Hz shift · Free-running crystals · Verified lock · Auto waveform · 96 dB sensitivity ceiling"),
-        suite_panel_control(Slot::matrix_acoustic_suite_frame,Kind::action,Slot::matrix_acoustic_suite_all,
+        suite_panel_control(Slot::matrix_acoustic_suite_frame,Kind::action,Slot::matrix_acoustic_suite_spreads,
             Command::matrix_run_acoustic_suite,"Acoustic - All Spreads",
             "Run Acoustic Worst and None spread cases. Each case tests sensitivity through 96 dB extra margin using the 1 W, 4.21 dB loss and −73.5 dBm/Hz noise settings."),
         suite_action(Command::matrix_run_all_suites,"All Test Suites",4,

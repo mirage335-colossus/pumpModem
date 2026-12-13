@@ -2420,9 +2420,11 @@ Console preset uses a shared GPSDO XO reference and the Sub9 Best spread.
 The Console also offers independent editable EME presets for TX power,
 loss, noise and RF shift. **EME 1.5 kW** enters 1500 and sets the unit to W.
 
-**HF - All Test Suites** queues all four HF suites. **Sub9kHz - All Test
-Suites** queues both Sub-9kHz suites. **All Test Suites** also queues the
-two EME suites and the two Acoustic cases. The results stay grouped by suite.
+Each boxed group has its own **All Test Suites** button. **HF - All Test
+Suites** queues all four HF suites. **Sub9kHz - All Test Suites** queues both
+Sub-9kHz suites. **EME - All Test Suites** queues both GPSDO variants.
+**Acoustic - All Test Suites** queues both Acoustic spreads. The global
+**All Test Suites** button queues every group and reports results by suite.
 
 Enable **Test to Fail** before starting a suite to repeat that selection
 until you press **Cancel**. Each round uses fresh simulation inputs. The

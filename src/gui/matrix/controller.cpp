@@ -80,6 +80,8 @@ std::optional<SpreadTestSuite> selected_suite(Command command) {
     case Command::matrix_run_eme_ocxo_suite:return SpreadTestSuite::eme_ocxo;
     case Command::matrix_run_eme_xo_suite:return SpreadTestSuite::eme_xo;
     case Command::matrix_run_acoustic_suite:return SpreadTestSuite::acoustic;
+    case Command::matrix_run_eme_all_suites:return SpreadTestSuite::eme_all;
+    case Command::matrix_run_acoustic_all_suites:return SpreadTestSuite::acoustic_all;
     case Command::matrix_run_sub9_all_suites:return SpreadTestSuite::sub9_all;
     case Command::matrix_run_all_suites:return SpreadTestSuite::all;
     default:return std::nullopt;

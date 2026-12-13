@@ -31,7 +31,10 @@ inline std::vector<tuning::SpreadPreset> matrix_spread_options() {
     return spreads;
 }
 
-enum class SpreadTestSuite { hf, hf_gpsdo, hf_mediocre, hf_crystal, all, sub9_tcxo, sub9_ocxo, hf_all, sub9_all, eme_ocxo, acoustic, eme_xo };
+enum class SpreadTestSuite {
+    hf, hf_gpsdo, hf_mediocre, hf_crystal, all, sub9_tcxo, sub9_ocxo, hf_all, sub9_all,
+    eme_ocxo, acoustic, eme_xo, eme_all, acoustic_all
+};
 
 inline constexpr double hf_suite_loss_ceiling_db = 210.;
 inline constexpr double sub9_suite_loss_db = 109.;
@@ -63,6 +66,8 @@ inline constexpr bool includes_spread_test_suite(SpreadTestSuite requested, Spre
     if (requested == individual || requested == SpreadTestSuite::all) return true;
     if (requested == SpreadTestSuite::sub9_all) return is_sub9_spread_test_suite(individual);
     if (requested == SpreadTestSuite::hf_all) return is_hf_spread_test_suite(individual);
+    if (requested == SpreadTestSuite::eme_all) return is_eme_spread_test_suite(individual);
+    if (requested == SpreadTestSuite::acoustic_all) return individual == SpreadTestSuite::acoustic;
     return false;
 }
 
@@ -83,6 +88,8 @@ inline constexpr SpreadTestSettings spread_test_settings(SpreadTestSuite suite) 
     case SpreadTestSuite::eme_xo: return {"EME GPSDO hobbyist XO", "gpsdo-xo", "baseband-clock"};
     case SpreadTestSuite::hf_all:
     case SpreadTestSuite::sub9_all:
+    case SpreadTestSuite::eme_all:
+    case SpreadTestSuite::acoustic_all:
     case SpreadTestSuite::all: break;
     }
     throw std::invalid_argument("Select an individual Matrix test suite");
@@ -93,6 +100,8 @@ inline constexpr std::string_view spread_test_suite_name(SpreadTestSuite suite) 
     case SpreadTestSuite::all: return "All Test Suites";
     case SpreadTestSuite::hf_all: return "HF - All Test Suites";
     case SpreadTestSuite::sub9_all: return "Sub9kHz - All Test Suites";
+    case SpreadTestSuite::eme_all: return "EME - All Test Suites";
+    case SpreadTestSuite::acoustic_all: return "Acoustic - All Test Suites";
     default: return spread_test_settings(suite).name;
     }
 }
