@@ -317,6 +317,8 @@ const suiteHeadings=['HF IC-7100','HF GPSDO','HF Mediocre','HF Free-Running Crys
 const sub9SuiteHeadings=['Sub9kHz GPSDO TCXO','Sub9kHz GPSDO OCXO'];
 assert(suiteActions.every(label=>control(label)?.enabled),'A Matrix test suite action is unavailable');
 assert.equal(control('Cancel')?.enabled,false);
+assert.equal(control('Test to Fail')?.kind,'toggle','Matrix Test Suites omitted the browser toggle');
+assert.equal(control('Test to Fail')?.checked,false,'Matrix Test Suites defaulted to continuous mode');
 const groupFrames=snapshot.controls.filter(item=>item.kind==='label'&&!item.label&&item.geometry.border)
     .map(item=>item.geometry.frame);
 const suiteSettings='1 mW TX · −174 dBm/Hz noise · 3 dB reserve · 30 MHz shift · Auto waveform · Up to 210 dB path loss';
@@ -334,7 +336,7 @@ assert([suiteSettings,'HF - All Test Suites',...hfSuiteActions].every(label=>ins
     'The boxed HF group omitted a suite action, title, or the shared link configuration');
 assert([sub9SuiteSettings,'Sub9kHz - All Test Suites',...sub9SuiteActions].every(label=>insideGroup(sub9Frame,control(label))),
     'The boxed Sub-9kHz group omitted a suite action or the fixed link configuration');
-assert(['All Test Suites','Cancel',...suiteGraphs.map(graph=>graph.label)].every(label=>
+assert(['All Test Suites','Cancel','Test to Fail',...suiteGraphs.map(graph=>graph.label)].every(label=>
     control(label).geometry.frame.y>=sub9Frame.y+sub9Frame.h),'A global control is inside a Matrix suite group');
 const suiteStart=received.length;
 await act(4,control('All Test Suites').id);
@@ -406,6 +408,29 @@ for(const index of [2,3]) {
     await act(4,control('Cancel').id);
     await wait(()=>suiteActions.every(label=>control(label)?.enabled)&&suiteResults()?.includes('Cancelled'));
 }
+
+await act(3,control('Test to Fail').id,'',1);
+assert.equal(control('Test to Fail').checked,true);
+await act(4,control(sub9SuiteActions[1]).id);
+assert.equal(control('Test to Fail').enabled,false,'Matrix allowed changing continuous mode during a run');
+assert(suiteActions.every(label=>!control(label).enabled),'Matrix allowed a second suite during continuous testing');
+const laterRound=()=>snapshot.controls.find(item=>item.kind==='label'&&/\bRound (?:[2-9]|[1-9]\d+)\b/.test(item.text));
+await wait(()=>laterRound());
+const repeatStatusId=laterRound().id;
+const verifyFailureLog=()=>{
+    const report=suiteResults();
+    assert.doesNotMatch(report,/ · (?:Passed|Skipped|Cancelled|Running|Queued)\b/,
+        'Matrix continuous testing logged an incomplete or nonfailure case');
+    if(report)assert.match(report,/ · Failed\b/,'Matrix continuous results lack a failure record');
+};
+verifyFailureLog();
+await act(4,control('Cancel').id);
+await wait(()=>control('Test to Fail')?.enabled&&suiteActions.every(label=>control(label)?.enabled)&&
+    snapshot.controls.find(item=>item.id===repeatStatusId)?.text.startsWith('Cancelled'));
+assert.equal(control('Cancel').enabled,false,'Matrix continuous suite remained cancellable after ending');
+verifyFailureLog();
+await act(3,control('Test to Fail').id,'',0);
+assert.equal(control('Test to Fail').checked,false);
 
 await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Modem').id);
 assert.equal(control('Operation'),undefined,'Matrix setup duplicated the Console operation selector');

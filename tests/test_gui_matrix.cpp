@@ -4,6 +4,7 @@
 #include "../src/gui/matrix/controller.hpp"
 #include "../src/gui/matrix/message_history.hpp"
 #include "../src/gui/matrix/test_suite_batch.hpp"
+#include "../src/gui/matrix/test_suite_failures.hpp"
 #include "../src/gui/matrix/tone_scope.hpp"
 #include "../src/gui/matrix/waterfall.hpp"
 #include "datapump/execution_resources.hpp"
@@ -13,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -3932,6 +3934,43 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     app.close();
 }
 
+void matrix_test_to_fail_keeps_only_distinct_failures() {
+    using matrix_ui::SuitePhase;
+    std::array rows{
+        matrix_ui::SuiteRow{.phase=SuitePhase::passed},
+        matrix_ui::SuiteRow{.phase=SuitePhase::failed},
+        matrix_ui::SuiteRow{.phase=SuitePhase::skipped},
+        matrix_ui::SuiteRow{.phase=SuitePhase::cancelled},
+        matrix_ui::SuiteRow{.phase=SuitePhase::queued},
+    };
+    matrix_ui::SuiteFailureLog log;
+    unsigned round=1;
+    const auto format=[&](std::size_t i) {
+        return "Round "+std::to_string(round)+" failed case "+std::to_string(i);
+    };
+    log.begin_round(rows.size());
+    check(log.observe(rows,format)&&log.text()=="Round 1 failed case 1"&&log.failures()==1,
+          "Matrix Test to Fail logged a successful, skipped, queued, or cancelled case");
+    check(!log.observe(rows,format)&&log.failures()==1,
+          "Matrix Test to Fail logged the same failure again on a progress update");
+    rows.back().phase=SuitePhase::failed;
+    check(log.observe(rows,format)&&log.text()=="Round 1 failed case 1\n\nRound 1 failed case 4"&&log.failures()==2,
+          "Matrix Test to Fail lost a later failure in the same round");
+    ++round;
+    rows.back().phase=SuitePhase::passed;
+    log.begin_round(rows.size());
+    check(log.observe(rows,format)&&
+          log.text()=="Round 1 failed case 1\n\nRound 1 failed case 4\n\nRound 2 failed case 1"&&log.failures()==3,
+          "Matrix Test to Fail discarded earlier rounds or suppressed a new attempt's failure");
+
+    const std::string first_large(140*1024,'a'), last_large(140*1024,'b');
+    log.begin_round(rows.size());
+    rows.back().phase=SuitePhase::failed;
+    check(log.observe(rows,[&](std::size_t i) { return i==1 ? first_large : last_large; })&&
+          log.text()==last_large&&log.failures()==5&&log.omitted()==4,
+          "Matrix Test to Fail did not bound the log while retaining complete new records and totals");
+}
+
 void matrix_sub9_test_suites() {
     using F=ui::Field;
     using C=ui::Command;
@@ -4051,6 +4090,10 @@ void matrix_sub9_test_suites() {
     check(layout(run_all).frame.y>=group.frame.y+group.frame.h&&
           layout(cancel).frame.y>=group.frame.y+group.frame.h&&app.control(run).enabled,
           "Matrix Sub-9kHz suite panel displaced a global control");
+    const auto repeat=find_label("Test to Fail");
+    check(repeat!=controls.end()&&repeat->kind==ui::Kind::toggle&&repeat->field==F::matrix_suite_test_to_fail&&
+          app.control(*repeat).visible&&app.control(*repeat).enabled&&!app.field(F::matrix_suite_test_to_fail).checked,
+          "Matrix Test Suites omitted its unchecked Test to Fail control");
 
     app.activate(run);
     check(!app.control(run).enabled&&!app.control(run_all).enabled&&app.control(cancel).enabled,
@@ -4089,6 +4132,49 @@ void matrix_sub9_test_suites() {
           "Matrix Sub9 suite log did not distinguish protected contrast and uninterrupted margin");
     check(app.field(F::matrix_link_command).text==console_command&&app.field(F::matrix_compute).selected=="cpu",
           "Matrix Sub-9kHz suite changed the Console declarations or Compute selection");
+
+    app.toggle(F::matrix_suite_test_to_fail,true);
+    check(app.field(F::matrix_suite_test_to_fail).checked,"Matrix Test to Fail did not accept the checkbox");
+    app.activate(run);
+    check(!app.control(run).enabled&&app.control(cancel).enabled&&!app.control(*repeat).enabled,
+          "Matrix Test to Fail did not interlock the suite controls");
+    app.toggle(F::matrix_suite_test_to_fail,false);
+    check(app.field(F::matrix_suite_test_to_fail).checked,"Matrix allowed changing Test to Fail during an active run");
+    const auto wait_until=[&](const auto& predicate) {
+        const auto timeout=std::chrono::steady_clock::now()+15s;
+        while(!predicate()&&std::chrono::steady_clock::now()<timeout) {
+            app.tick();
+            std::this_thread::sleep_for(10ms);
+        }
+        return predicate();
+    };
+    const auto later_round=[&] {
+        constexpr std::string_view prefix="Round ";
+        const std::string_view progress=app.field(F::matrix_suite_status).text;
+        if(!progress.starts_with(prefix))return false;
+        unsigned number=0;
+        const auto parsed=std::from_chars(progress.data()+prefix.size(),progress.data()+progress.size(),number);
+        return parsed.ec==std::errc{}&&number>=2;
+    };
+    check(wait_until(later_round)&&app.control(cancel).enabled,
+          "Matrix Test to Fail stopped after one Sub-9kHz pass");
+    const auto failure_only=[](std::string_view text) {
+        return (text.empty()||text.find("Failed")!=std::string_view::npos)&&
+               text.find(" · Passed")==std::string_view::npos&&text.find(" · Skipped")==std::string_view::npos&&
+               text.find(" · Cancelled")==std::string_view::npos&&text.find(" · Queued")==std::string_view::npos&&
+               text.find(" · Running")==std::string_view::npos;
+    };
+    const auto before_cancel=app.field(F::matrix_suite_results).text;
+    check(failure_only(before_cancel),"Matrix Test to Fail included a non-failure result");
+    app.activate(cancel);
+    check(wait_until([&] { return app.control(run).enabled; })&&!app.control(cancel).enabled&&
+          app.control(*repeat).enabled&&app.field(F::matrix_suite_status).text.starts_with("Cancelled"),
+          "Cancelling Matrix Test to Fail did not restore the suite controls");
+    const auto& after_cancel=app.field(F::matrix_suite_results).text;
+    check(after_cancel.starts_with(before_cancel)&&failure_only(after_cancel),
+          "Cancelling Matrix Test to Fail lost failures or added a cancellation result");
+    app.toggle(F::matrix_suite_test_to_fail,false);
+    check(!app.field(F::matrix_suite_test_to_fail).checked,"Matrix Test to Fail could not be cleared after cancellation");
     app.close();
 }
 
@@ -4285,6 +4371,7 @@ int main(int argc,char* argv[]) {
             return 0;
         }
         if(argc==2&&std::string_view(argv[1])=="--sub9-suites") {
+            matrix_test_to_fail_keeps_only_distinct_failures();
             matrix_sub9_test_suites();
             std::cout << "Matrix Sub9 Test Suites checks passed\n";
             return 0;
@@ -4323,6 +4410,7 @@ int main(int argc,char* argv[]) {
         matrix_test_suite_checks_data_and_scored_quiet();
         matrix_test_suite_admits_long_cases_with_headroom();
         matrix_test_suite_runs_the_accepted_spread_plans();
+        matrix_test_to_fail_keeps_only_distinct_failures();
         matrix_sub9_test_suites();
         matrix_applied_link_simulation_reports_scored_outcome();
         simulation_through_application();

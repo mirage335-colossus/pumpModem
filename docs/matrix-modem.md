@@ -2227,7 +2227,7 @@ at 1 mW, −174 dBm/Hz, a 30 MHz shared reference and 3 dB reserve, compared
 with the **194.0 dB** quote for automatic waveform selection under the same
 verified reference assumption.
 It takes about **48.5 days per DATA word**. These are modeled values. The suite
-keeps the existing Auto catalogue and its single replay per case.
+uses the existing Auto catalogue and runs one replay per case by default.
 [Measured diurnal HF Doppler variation](https://www.frontiersin.org/journals/astronomy-and-space-sciences/articles/10.3389/fspas.2026.1713968/full) ·
 [Waveform specification](../_appraisal/matrixModem-FSK.md#interleaver-span-and-lost-hops)
 
@@ -2263,6 +2263,12 @@ reported as skipped at the configured loss.
 Suites** queues both Sub-9kHz suites. **All Test Suites** queues both
 groups. The results stay grouped by oscillator suite.
 
+Enable **Test to Fail** before starting a suite to repeat that selection
+until you press **Cancel**. Each round uses fresh simulation inputs. The
+results record failed cases only, while the status shows progress, completed
+rounds, failures and skips. When the failure log reaches 256 KiB, it drops the
+oldest entries and shows how many were omitted in the status.
+
 At a 30 MHz shift, the Mediocre declaration permits ±1,200 Hz of pairwise
 RF error. Its cases use the [wide-offset SSB planner](#wide-offset-ssb-links).
 The Free-Running Crystal declaration permits ±3,000 Hz of RF error and its
@@ -2277,7 +2283,7 @@ replay recovered the scheduled DATA and one scored quiet slot with no
 extra DATA or input gaps. That replay used the full 55 Hz Gaussian spread,
 11 ms delay, independent aperiodic clock and RF motion, a −5.75 s UTC
 capture offset and fresh background noise.
-Accepted cases run once at the selected loss and nominal C/N₀ using
+Each round runs the accepted cases once at the selected loss and nominal C/N₀ using
 the declared propagation and oscillator models with fresh background noise.
 Each case uses the public Amateur key and sends `0101010101` in simulation.
 Sub-9kHz cases use blind UTC acquisition over the first 20 seconds of

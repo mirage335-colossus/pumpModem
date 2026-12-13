@@ -128,7 +128,7 @@ Control suite_activity(Bitmap bitmap,const char* label,const char* help) {
 bool owns(Field field) {
     return (field>=Field::matrix_source&&field<=Field::matrix_processing)||
            (field>=Field::matrix_decision&&field<=Field::matrix_operation_status)||field==Field::matrix_volume||
-           field==Field::matrix_suite_status||field==Field::matrix_suite_results;
+           field==Field::matrix_suite_status||field==Field::matrix_suite_results||field==Field::matrix_suite_test_to_fail;
 }
 bool owns(Command command) {
     return (command >= Command::matrix_start && command <= Command::matrix_next)||
@@ -409,6 +409,13 @@ const std::vector<Control>& screen() {
         suite_action(Command::matrix_run_all_suites,"All Test Suites",4,
                      "Queue the HF and Sub9 test suites and group the results by suite."),
         suite_action(Command::matrix_cancel_suite,"Cancel",2),
+        [] {
+            auto value=matrix_page(Kind::toggle,Field::matrix_suite_test_to_fail,Command::none,Page::matrix_test_suite,
+                                   matrix_suite_toolbar_row,"Test to Fail",
+                                   "Repeat the selected test suite until cancelled and log only failures.");
+            value.stretch=3;
+            return value;
+        }(),
         [] {
             auto value=matrix_page(Kind::label,Field::matrix_suite_status,Command::none,Page::matrix_test_suite,matrix_suite_toolbar_row,"");
             value.stretch=9;

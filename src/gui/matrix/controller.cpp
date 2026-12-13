@@ -6,6 +6,7 @@
 #include "message_history.hpp"
 #include "screen.hpp"
 #include "test_suite_batch.hpp"
+#include "test_suite_failures.hpp"
 #include "waterfall.hpp"
 #include "tone_scope.hpp"
 #include "datapump/crypto.hpp"
@@ -457,6 +458,7 @@ struct Controller::Impl {
         SpreadTestSuite suite;
         Compute compute;
         unsigned workspace_percent;
+        bool test_to_fail;
     };
     std::optional<SuiteRequest> requested_suite;
     bool suite_running=false, suite_cancelling=false;
@@ -1373,6 +1375,179 @@ struct Controller::Impl {
     unsigned configured_workspace_percent() const {
         return workspace_percent(fields[index(Field::matrix_workspace)].selected);
     }
+    static void write_suite_row(std::ostream& out,const SuiteCase& test,const SuiteRow& row) {
+        out<<'\n'<<test.label;
+        if(test.plan.fits) {
+            out<<" · planned "<<std::fixed<<std::setprecision(1)<<test.path_loss_db<<" dB loss · DATA ";
+            write_airtime(out,test.plan.word_seconds);
+            if(test.plan.profile.wide_if_capture)out<<" · Wide IF";
+            if(test.plan.profile.sub9())
+                out<<" · "<<launch_command::format_number(test.plan.profile.fsk_rate_hz())<<" Hz rate";
+            out<<" · "<<launch_command::format_number(test.plan.profile.tone_spacing_hz())<<" Hz spacing · "
+                <<test.plan.profile.cells_per_tone<<" cells per tone";
+            if(test.plan.profile.copies!=1)out<<" × "<<test.plan.profile.copies<<" copies";
+            const auto settings=spread_test_suite_link_inputs(test.suite,test.spread_id,test.path_loss_db);
+            out<<" · modeled margin "<<std::setprecision(2)<<test.plan.margin_db<<" dB · requested reserve "
+                <<launch_command::format_number(settings.reserve_db)<<" dB";
+            if(test.plan.uninterrupted_margin_db)
+                out<<" · contrast modeled with "<<100.*test.plan.modeled_outage_fraction<<"% tone loss"
+                    <<" · uninterrupted margin "<<*test.plan.uninterrupted_margin_db<<" dB";
+        }
+        if(const auto slew=test.plan.declared_oscillators.carrier_slew_hz_per_second)
+            out<<" · slew ≤"<<launch_command::format_number(*slew)<<" Hz/s";
+        out<<" · ";
+        if(row.phase==SuitePhase::running)out<<"Running · "<<row.percent<<'%';
+        else if(row.phase==SuitePhase::queued)out<<"Queued";
+        else out<<row.detail;
+        if(row.wall_seconds)out<<" · "<<std::fixed<<std::setprecision(2)<<*row.wall_seconds<<" s case wall";
+        if(row.worker_lanes)out<<" · "<<row.worker_lanes<<" worker lanes · launch +"
+            <<std::fixed<<std::setprecision(2)<<row.launch_offset_seconds<<" s";
+        if(row.workspace_leased_bytes)out<<" · "<<workspace_size_text(row.workspace_leased_bytes)<<" DSP lease";
+        if(row.scheduled_data_utc)
+            out<<" · DATA opening Unix ns "<<row.scheduled_data_utc->time_since_epoch().count();
+        if(row.data)out<<" · DATA UTC address "<<row.data->address<<" · score "<<std::setprecision(3)
+            <<row.data->score<<" / cutoff "<<row.data->cutoff;
+        if(row.propagation_seed)out<<" · propagation seed "<<*row.propagation_seed;
+        for(const auto& outage:row.data_outages) {
+            const auto energy=suite_outage_energy(test.plan,outage);
+            out<<"\n  Scheduled RF interruption · DATA word "<<outage.word_index+1
+                <<" · tones "<<outage.first_tone+1<<"–"<<outage.first_tone+outage.tone_count
+                <<" of "<<test.plan.profile.tone_count()
+                <<" · --data-outage "<<outage.first_tone<<':'<<outage.tone_count;
+            if(outage.return_rf_fraction)out<<':'<<launch_command::format_number(*outage.return_rf_fraction);
+            out<<" · starts at +"<<std::fixed<<std::setprecision(3);
+            write_airtime(out,energy.start_seconds);
+            out<<" · duration ";
+            write_airtime(out,energy.duration_seconds);
+            out<<" · "<<std::setprecision(2)<<100.*energy.lost_fraction<<"% nominal TX energy lost ("
+                <<std::scientific<<std::setprecision(3)<<energy.lost_joules<<" J)"
+                <<" · energy penalty "<<std::fixed<<std::setprecision(2)<<energy.penalty_db<<" dB"
+                <<" · effective loss "<<test.path_loss_db+energy.penalty_db<<" dB"
+                <<" · energy-only margin "
+                <<test.plan.uninterrupted_margin_db.value_or(test.plan.margin_db)-energy.penalty_db<<" dB"
+                <<" · energy-loss limit "<<100.*suite_outage_energy_limit(test.plan)<<"% of nominal TX energy";
+            if(outage.return_rf_fraction) {
+                const auto& oscillator=test.plan.declared_oscillators;
+                if(suite_has_independent_rf_reference(oscillator)) {
+                    const auto rf_hz=*outage.return_rf_fraction*oscillator.rf_bound_ppm*(oscillator.shift_hz*1.e-6);
+                    out<<" · RF return offset "<<std::showpos<<std::setprecision(6)<<rf_hz<<std::noshowpos
+                        <<" Hz · phase reset";
+                } else if(oscillator.shared_reference)out<<" · phase reset · shared reference";
+                else if(oscillator.shift_hz==0.)out<<" · phase reset · no RF shift";
+                else out<<" · phase reset · RF reference stays on";
+            }
+        }
+        if(row.receive_assignments[0]||row.receive_assignments[1]||!row.projection_route.empty()) {
+            out<<"\n  RX batches CPU "<<row.receive_assignments[0]<<" / GPU "<<row.receive_assignments[1];
+            if(row.energy_hypotheses[0]||row.energy_hypotheses[1])
+                out<<" · energy evaluations CPU "<<row.energy_hypotheses[0]<<" / GPU "<<row.energy_hypotheses[1];
+            if(row.rolling_cells[0]||row.rolling_cells[1])
+                out<<" · rolling cells CPU "<<row.rolling_cells[0]<<" / GPU "<<row.rolling_cells[1];
+            if(row.admission_certificates)out<<" · "<<row.admission_certificates<<" ruled out by bound";
+            if(!row.projection_route.empty())out<<" · recent projection "<<row.projection_route;
+            if(!row.projection_status.empty())out<<" · "<<row.projection_status;
+        }
+        if(row.carrier_restart.assignments||row.carrier_restart_quiet_bounds) {
+            out<<"\n  RF restart scoring on CPU";
+            if(row.carrier_restart.assignments)
+                out<<" · "<<row.carrier_restart.assignments<<" batches · "<<row.carrier_restart.units
+                    <<" search units · "<<row.carrier_restart_words<<" recovered words";
+            if(row.carrier_restart_quiet_bounds)
+                out<<" · "<<row.carrier_restart_quiet_bounds<<" ruled out by restart bound";
+        }
+        if(row.rendered_samples[0]||row.rendered_samples[1]) {
+            out<<"\n  Rendered IQ samples CPU "<<row.rendered_samples[0]<<" / GPU "<<row.rendered_samples[1]
+                <<" · batches CPU "<<row.render_assignments[0]<<" / GPU "<<row.render_assignments[1];
+        }
+        if(!row.render_status.empty())out<<" · "<<row.render_status;
+        constexpr double mib=1024.*1024.;
+        if(row.stages) {
+            const auto& time=*row.stages;
+            out<<"\n  Stage wall times in s · RX "<<std::fixed<<std::setprecision(2)<<time.receiver
+                <<" · render/setup "<<time.render<<" · phase outside render "<<time.phase
+                <<" · callbacks "<<time.observer;
+            if(time.projection>0)out<<" · RX projection "<<time.projection;
+            if(time.carrier_search>0)out<<" · RX carrier search "<<time.carrier_search;
+            if(time.phase_overlap>0)out<<" · phase within render "<<time.phase_overlap<<" (overlap)";
+            if(time.vulkan_setup>0)out<<" · Vulkan setup within render "<<time.vulkan_setup;
+            out<<" · "<<time.peak_host_render_buffers/mib<<" MiB peak host render buffers";
+        }
+        const auto& mapped=row.vulkan_memory;
+        if(mapped.adapters_opened||row.render_workspace_deferrals||row.render_workspace_recoveries) {
+            out<<"\n  Vulkan render workspace";
+            if(mapped.adapters_opened)
+                out<<" · "<<mapped.adapters_used<<'/'<<mapped.adapters_opened<<" adapters used/opened";
+            if(mapped.used_buffer_bytes) {
+                out<<" · "<<std::fixed<<std::setprecision(2)<<mapped.used_buffer_bytes/mib
+                    <<" MiB mapped buffers on used adapters ("<<mapped.used_device_local_bytes/mib<<" MiB device-local)";
+            }
+            if(mapped.allocation_retries||mapped.mapping_retries)
+                out<<" · opened-adapter retries "<<mapped.allocation_retries<<" allocation / "
+                    <<mapped.mapping_retries<<" mapping · fallback buffers "
+                    <<mapped.device_local_fallback_buffers<<" device-local / "<<mapped.host_fallback_buffers<<" host memory";
+            if(row.render_workspace_deferrals||row.render_workspace_recoveries)
+                out<<" · "<<row.render_workspace_deferrals<<" setup deferrals / "
+                    <<row.render_workspace_recoveries<<" recoveries";
+        }
+        const auto& timing=row.vulkan_timing;
+        if(timing.submissions) {
+            out<<"\n  Vulkan render timings (overlapping per-adapter sums) · "<<std::fixed<<std::setprecision(2)
+                <<timing.submit_fence_seconds<<" s host submit/fence · ";
+            if(timing.timed_submissions)out<<timing.device_command_seconds<<" s GPU commands";
+            else out<<"GPU command time unavailable";
+            out<<" · "<<timing.timed_submissions<<'/'<<timing.submissions<<" timed submissions";
+            if(timing.ray_seconds>0)out<<" · "<<timing.ray_seconds<<" s ray knots";
+            if(timing.entropy_seconds>0)out<<" · "<<timing.entropy_seconds<<" s AES entropy";
+            if(timing.mapped_input_bytes)out<<" · "<<timing.mapped_input_seconds<<" s mapped input ("
+                <<workspace_size_text(timing.mapped_input_bytes)<<')';
+            if(timing.mapped_output_bytes)out<<" · "<<timing.mapped_output_seconds<<" s mapped output ("
+                <<workspace_size_text(timing.mapped_output_bytes)<<')';
+        }
+    }
+
+    static std::string suite_report(std::span<const SuiteCase> cases,std::span<const SuiteRow> rows,
+        Compute compute,const SuiteBatchStatus& batch,bool finished,double elapsed,bool includes_hf,bool includes_sub9) {
+        std::ostringstream out;
+        out.imbue(std::locale::classic());
+        out<<"One replay per case at nominal link SNR · DATA 0101010101 · 1 scored quiet slot · "
+            <<compute_name(compute);
+        if(batch.workspace_budget_bytes) {
+            out<<" · DSP "<<workspace_size_text(batch.workspace_budget_bytes);
+            if(batch.workspace_leased_bytes)
+                out<<" ("<<workspace_size_text(batch.workspace_leased_bytes)<<" leased)";
+            if(finished&&batch.peak_workspace_leased_bytes)
+                out<<" · "<<workspace_size_text(batch.peak_workspace_leased_bytes)<<" peak DSP leases";
+        }
+        if(compute!=Compute::cpu&&batch.worker_budget) {
+            if(batch.accelerators)out<<" · "<<batch.accelerators<<" compatible GPU "
+                <<(batch.accelerators==1?"device":"devices")<<" · Vulkan renderer-capable devices "
+                <<batch.renderer_adapters;
+            else out<<" · No compatible Matrix GPU";
+        }
+        if(!finished)out<<" · "<<batch.workers_leased<<'/'<<batch.worker_budget<<" worker lanes leased";
+        else {
+            out<<" · "<<std::fixed<<std::setprecision(1)<<elapsed<<" s suite wall";
+            if(batch.worker_budget)out<<" · "<<batch.worker_budget<<" worker lane budget";
+        }
+        if(includes_hf)
+            out<<"\nHF · Highest planned loss on a 0.1 dB grid up to "
+                <<launch_command::format_number(hf_suite_loss_ceiling_db)<<" dB";
+        if(includes_sub9)
+            out<<"\nSub-9kHz · 50 mW TX · "<<launch_command::format_number(sub9_suite_loss_db)
+                <<" dB loss · −89 dBm/Hz noise · 8125.00 Hz carrier · 0 Hz shift";
+        out<<"\nAssignment counts describe batches · case wall times can overlap"
+            <<" · launch offsets from start of simulation batch\n"
+            <<"Oscillator environment · Auto (Indoor operation)\n"
+            <<"One scheduled RF interruption per DATA word · up to one third of modeled TX energy headroom · radio restarts on return\n"
+            <<"Energy-only margin accounts for remaining energy. Decoding also depends on which tones survive and on fading.\n";
+        for(std::size_t i=0;i<cases.size();++i) {
+            const auto& test=cases[i];
+            if(i==0||test.suite!=cases[i-1].suite)out<<'\n'<<spread_test_suite_name(test.suite);
+            write_suite_row(out,test,rows[i]);
+        }
+        return std::move(out).str();
+    }
+
     void run_suite(SuiteRequest request,std::stop_token stop) {
         const auto suite_started=ReplayClock::now();
         std::vector<SuiteCase> combined;
@@ -1386,7 +1561,7 @@ struct Controller::Impl {
                 if(stop.stop_requested()) {
                     std::lock_guard lock(mutex);
                     pending_suite_status="Cancelled";
-                    pending_suite_results="Cancelled before simulation started";
+                    if(!request.test_to_fail)pending_suite_results="Cancelled before simulation started";
                     running.store(false);
                     return;
                 }
@@ -1402,200 +1577,99 @@ struct Controller::Impl {
         const bool includes_sub9=std::ranges::any_of(cases,[](const auto& test) {
             return is_sub9_spread_test_suite(test.suite);
         });
-        run_suite_batch(cases,request.compute,resource_history,[&](std::span<const SuiteRow> rows,bool finished,
-                                                                  const SuiteBatchStatus& batch) {
-            std::ostringstream out;
-            out.imbue(std::locale::classic());
-            out<<"One replay per case at nominal link SNR · DATA 0101010101 · 1 scored quiet slot · "
-                <<compute_name(request.compute);
-            if(batch.workspace_budget_bytes) {
-                out<<" · DSP "<<workspace_size_text(batch.workspace_budget_bytes);
-                if(batch.workspace_leased_bytes)
-                    out<<" ("<<workspace_size_text(batch.workspace_leased_bytes)<<" leased)";
-                if(finished&&batch.peak_workspace_leased_bytes)
-                    out<<" · "<<workspace_size_text(batch.peak_workspace_leased_bytes)<<" peak DSP leases";
-            }
-            if(request.compute!=Compute::cpu&&batch.worker_budget) {
-                if(batch.accelerators)out<<" · "<<batch.accelerators<<" compatible GPU "
-                    <<(batch.accelerators==1?"device":"devices")<<" · Vulkan renderer-capable devices "
-                    <<batch.renderer_adapters;
-                else out<<" · No compatible Matrix GPU";
-            }
-            if(!finished)out<<" · "<<batch.workers_leased<<'/'<<batch.worker_budget<<" worker lanes leased";
-            else {
-                const auto elapsed=std::chrono::duration<double>(ReplayClock::now()-suite_started).count();
-                out<<" · "<<std::fixed<<std::setprecision(1)<<elapsed<<" s suite wall";
-                if(batch.worker_budget)out<<" · "<<batch.worker_budget<<" worker lane budget";
-            }
-            if(includes_hf)
-                out<<"\nHF · Highest planned loss on a 0.1 dB grid up to "
-                    <<launch_command::format_number(hf_suite_loss_ceiling_db)<<" dB";
-            if(includes_sub9)
-                out<<"\nSub-9kHz · 50 mW TX · "<<launch_command::format_number(sub9_suite_loss_db)
-                    <<" dB loss · −89 dBm/Hz noise · 8125.00 Hz carrier · 0 Hz shift";
-            out<<"\nAssignment counts describe batches · case wall times can overlap"
-                <<" · launch offsets from start of simulation batch\n"
-                <<"Oscillator environment · Auto (Indoor operation)\n"
-                <<"One scheduled RF interruption per DATA word · up to one third of modeled TX energy headroom · radio restarts on return\n"
-                <<"Energy-only margin accounts for remaining energy. Decoding also depends on which tones survive and on fading.\n";
-            ActivityWindow::Counts assignments{};
-            for(std::size_t i=0;i<cases.size();++i) {
-                const auto& test=cases[i];
-                const auto& row=rows[i];
-                if(i==0||test.suite!=cases[i-1].suite)out<<'\n'<<spread_test_suite_name(test.suite);
-                out<<'\n'<<test.label;
-                if(test.plan.fits) {
-                    out<<" · planned "<<std::fixed<<std::setprecision(1)<<test.path_loss_db<<" dB loss · DATA ";
-                    write_airtime(out,test.plan.word_seconds);
-                    if(test.plan.profile.wide_if_capture)out<<" · Wide IF";
-                    if(test.plan.profile.sub9())
-                        out<<" · "<<launch_command::format_number(test.plan.profile.fsk_rate_hz())<<" Hz rate";
-                    out<<" · "<<launch_command::format_number(test.plan.profile.tone_spacing_hz())<<" Hz spacing · "
-                        <<test.plan.profile.cells_per_tone<<" cells per tone";
-                    if(test.plan.profile.copies!=1)out<<" × "<<test.plan.profile.copies<<" copies";
-                    const auto settings=spread_test_suite_link_inputs(test.suite,test.spread_id,test.path_loss_db);
-                    out<<" · modeled margin "<<std::setprecision(2)<<test.plan.margin_db<<" dB · requested reserve "
-                        <<launch_command::format_number(settings.reserve_db)<<" dB";
-                    if(test.plan.uninterrupted_margin_db)
-                        out<<" · contrast modeled with "<<100.*test.plan.modeled_outage_fraction<<"% tone loss"
-                            <<" · uninterrupted margin "<<*test.plan.uninterrupted_margin_db<<" dB";
-                }
-                if(const auto slew=test.plan.declared_oscillators.carrier_slew_hz_per_second)
-                    out<<" · slew ≤"<<launch_command::format_number(*slew)<<" Hz/s";
-                out<<" · ";
-                if(row.phase==SuitePhase::running)out<<"Running · "<<row.percent<<'%';
-                else if(row.phase==SuitePhase::queued)out<<"Queued";
-                else out<<row.detail;
-                if(row.wall_seconds)out<<" · "<<std::fixed<<std::setprecision(2)<<*row.wall_seconds<<" s case wall";
-                if(row.worker_lanes)out<<" · "<<row.worker_lanes<<" worker lanes · launch +"
-                    <<std::fixed<<std::setprecision(2)<<row.launch_offset_seconds<<" s";
-                if(row.workspace_leased_bytes)out<<" · "<<workspace_size_text(row.workspace_leased_bytes)<<" DSP lease";
-                if(row.scheduled_data_utc)
-                    out<<" · DATA opening Unix ns "<<row.scheduled_data_utc->time_since_epoch().count();
-                if(row.data)out<<" · DATA UTC address "<<row.data->address<<" · score "<<std::setprecision(3)
-                    <<row.data->score<<" / cutoff "<<row.data->cutoff;
-                if(row.propagation_seed)out<<" · propagation seed "<<*row.propagation_seed;
-                for(const auto& outage:row.data_outages) {
-                    const auto energy=suite_outage_energy(test.plan,outage);
-                    out<<"\n  Scheduled RF interruption · DATA word "<<outage.word_index+1
-                        <<" · tones "<<outage.first_tone+1<<"–"<<outage.first_tone+outage.tone_count
-                        <<" of "<<test.plan.profile.tone_count()
-                        <<" · --data-outage "<<outage.first_tone<<':'<<outage.tone_count;
-                    if(outage.return_rf_fraction)out<<':'<<launch_command::format_number(*outage.return_rf_fraction);
-                    out<<" · starts at +"<<std::fixed<<std::setprecision(3);
-                    write_airtime(out,energy.start_seconds);
-                    out<<" · duration ";
-                    write_airtime(out,energy.duration_seconds);
-                    out<<" · "<<std::setprecision(2)<<100.*energy.lost_fraction<<"% nominal TX energy lost ("
-                        <<std::scientific<<std::setprecision(3)<<energy.lost_joules<<" J)"
-                        <<" · energy penalty "<<std::fixed<<std::setprecision(2)<<energy.penalty_db<<" dB"
-                        <<" · effective loss "<<test.path_loss_db+energy.penalty_db<<" dB"
-                        <<" · energy-only margin "
-                        <<test.plan.uninterrupted_margin_db.value_or(test.plan.margin_db)-energy.penalty_db<<" dB"
-                        <<" · energy-loss limit "<<100.*suite_outage_energy_limit(test.plan)<<"% of nominal TX energy";
-                    if(outage.return_rf_fraction) {
-                        const auto& oscillator=test.plan.declared_oscillators;
-                        if(suite_has_independent_rf_reference(oscillator)) {
-                            const auto rf_hz=*outage.return_rf_fraction*oscillator.rf_bound_ppm*(oscillator.shift_hz*1.e-6);
-                            out<<" · RF return offset "<<std::showpos<<std::setprecision(6)<<rf_hz<<std::noshowpos
-                                <<" Hz · phase reset";
-                        } else if(oscillator.shared_reference)out<<" · phase reset · shared reference";
-                        else if(oscillator.shift_hz==0.)out<<" · phase reset · no RF shift";
-                        else out<<" · phase reset · RF reference stays on";
+        SuiteFailureLog failures;
+        ActivityWindow::Counts completed_work{};
+        std::uint64_t round=0;
+        std::uint64_t completed_rounds=0;
+        unsigned skipped=0;
+        const auto totals=[&] {
+            std::string text=std::to_string(failures.failures())+" failed";
+            if(skipped)text+=" · "+std::to_string(skipped)+" skipped";
+            if(failures.omitted())text+=" · "+std::to_string(failures.omitted())+" failures omitted";
+            return text;
+        };
+        do {
+            ++round;
+            if(request.test_to_fail)failures.begin_round(cases.size());
+            auto assignments=completed_work;
+            bool launched=false;
+            bool round_completed=false;
+            run_suite_batch(cases,request.compute,resource_history,[&](std::span<const SuiteRow> rows,bool finished,
+                                                                      const SuiteBatchStatus& batch) {
+                assignments=completed_work;
+                for(const auto& row:rows)
+                    for(std::size_t processor=0;processor<assignments.size();++processor)
+                        assignments[processor]+=row.receive_assignments[processor]+row.render_assignments[processor];
+                const auto count=[&](SuitePhase phase) {
+                    return static_cast<unsigned>(std::ranges::count(rows,phase,&SuiteRow::phase));
+                };
+                const auto running_count=count(SuitePhase::running);
+                const auto queued=count(SuitePhase::queued);
+                skipped=count(SuitePhase::skipped);
+                const auto cancelled=count(SuitePhase::cancelled);
+                std::optional<std::string> text;
+                std::string status;
+                if(request.test_to_fail) {
+                    if(failures.observe(rows,[&](std::size_t i) {
+                        std::ostringstream entry;
+                        entry.imbue(std::locale::classic());
+                        entry<<"Round "<<round<<" · "<<spread_test_suite_name(cases[i].suite);
+                        write_suite_row(entry,cases[i],rows[i]);
+                        return std::move(entry).str();
+                    }))text=failures.text();
+                    if(finished) {
+                        launched=std::ranges::any_of(rows,[](const SuiteRow& row) {
+                            return row.propagation_seed.has_value();
+                        });
+                        round_completed=launched&&cancelled==0;
                     }
+                    status="Round "+std::to_string(round);
+                    if(!finished)status+=" · "+std::to_string(running_count)+" running · "+std::to_string(queued)+" queued";
+                    else status+=launched?" complete":" · waiting to retry";
+                } else {
+                    status=finished?(stop.stop_requested()||cancelled?"Cancelled":"Finished"):
+                        std::to_string(running_count)+" running · "+std::to_string(queued)+" queued";
+                    text=suite_report(cases,rows,request.compute,batch,finished,
+                        std::chrono::duration<double>(ReplayClock::now()-suite_started).count(),includes_hf,includes_sub9);
                 }
-                if(row.receive_assignments[0]||row.receive_assignments[1]||!row.projection_route.empty()) {
-                    out<<"\n  RX batches CPU "<<row.receive_assignments[0]<<" / GPU "<<row.receive_assignments[1];
-                    if(row.energy_hypotheses[0]||row.energy_hypotheses[1])
-                        out<<" · energy evaluations CPU "<<row.energy_hypotheses[0]<<" / GPU "<<row.energy_hypotheses[1];
-                    if(row.rolling_cells[0]||row.rolling_cells[1])
-                        out<<" · rolling cells CPU "<<row.rolling_cells[0]<<" / GPU "<<row.rolling_cells[1];
-                    if(row.admission_certificates)out<<" · "<<row.admission_certificates<<" ruled out by bound";
-                    if(!row.projection_route.empty())out<<" · recent projection "<<row.projection_route;
-                    if(!row.projection_status.empty())out<<" · "<<row.projection_status;
+                switch(batch.wait_reason) {
+                case SuiteWaitReason::none:break;
+                case SuiteWaitReason::browser:status+=" · Browser runs one case at a time";break;
+                case SuiteWaitReason::cpu_workers:status+=" · Waiting for CPU workers";break;
+                case SuiteWaitReason::ram:status+=" · Waiting for RAM headroom";break;
+                case SuiteWaitReason::vram:status+=" · Waiting for GPU memory";break;
+                case SuiteWaitReason::utilization:status+=" · Balancing load";break;
                 }
-                if(row.carrier_restart.assignments||row.carrier_restart_quiet_bounds) {
-                    out<<"\n  RF restart scoring on CPU";
-                    if(row.carrier_restart.assignments)
-                        out<<" · "<<row.carrier_restart.assignments<<" batches · "<<row.carrier_restart.units
-                            <<" search units · "<<row.carrier_restart_words<<" recovered words";
-                    if(row.carrier_restart_quiet_bounds)
-                        out<<" · "<<row.carrier_restart_quiet_bounds<<" ruled out by restart bound";
+                if(request.test_to_fail)status+=" · "+totals();
+                else {
+                    status+=" · "+std::to_string(count(SuitePhase::passed))+" passed · "+
+                        std::to_string(count(SuitePhase::failed))+" failed · "+std::to_string(skipped)+" skipped";
+                    if(cancelled)status+=" · "+std::to_string(cancelled)+" cancelled";
                 }
-                if(row.rendered_samples[0]||row.rendered_samples[1]) {
-                    out<<"\n  Rendered IQ samples CPU "<<row.rendered_samples[0]<<" / GPU "<<row.rendered_samples[1]
-                        <<" · batches CPU "<<row.render_assignments[0]<<" / GPU "<<row.render_assignments[1];
-                }
-                if(!row.render_status.empty())out<<" · "<<row.render_status;
-                constexpr double mib=1024.*1024.;
-                if(row.stages) {
-                    const auto& time=*row.stages;
-                    out<<"\n  Stage wall times in s · RX "<<std::fixed<<std::setprecision(2)<<time.receiver
-                        <<" · render/setup "<<time.render<<" · phase outside render "<<time.phase
-                        <<" · callbacks "<<time.observer;
-                    if(time.projection>0)out<<" · RX projection "<<time.projection;
-                    if(time.carrier_search>0)out<<" · RX carrier search "<<time.carrier_search;
-                    if(time.phase_overlap>0)out<<" · phase within render "<<time.phase_overlap<<" (overlap)";
-                    if(time.vulkan_setup>0)out<<" · Vulkan setup within render "<<time.vulkan_setup;
-                    out<<" · "<<time.peak_host_render_buffers/mib<<" MiB peak host render buffers";
-                }
-                const auto& mapped=row.vulkan_memory;
-                if(mapped.adapters_opened||row.render_workspace_deferrals||row.render_workspace_recoveries) {
-                    out<<"\n  Vulkan render workspace";
-                    if(mapped.adapters_opened)
-                        out<<" · "<<mapped.adapters_used<<'/'<<mapped.adapters_opened<<" adapters used/opened";
-                    if(mapped.used_buffer_bytes) {
-                        out<<" · "<<std::fixed<<std::setprecision(2)<<mapped.used_buffer_bytes/mib
-                            <<" MiB mapped buffers on used adapters ("<<mapped.used_device_local_bytes/mib<<" MiB device-local)";
-                    }
-                    if(mapped.allocation_retries||mapped.mapping_retries)
-                        out<<" · opened-adapter retries "<<mapped.allocation_retries<<" allocation / "
-                            <<mapped.mapping_retries<<" mapping · fallback buffers "
-                            <<mapped.device_local_fallback_buffers<<" device-local / "<<mapped.host_fallback_buffers<<" host memory";
-                    if(row.render_workspace_deferrals||row.render_workspace_recoveries)
-                        out<<" · "<<row.render_workspace_deferrals<<" setup deferrals / "
-                            <<row.render_workspace_recoveries<<" recoveries";
-                }
-                const auto& timing=row.vulkan_timing;
-                if(timing.submissions) {
-                    out<<"\n  Vulkan render timings (overlapping per-adapter sums) · "<<std::fixed<<std::setprecision(2)
-                        <<timing.submit_fence_seconds<<" s host submit/fence · ";
-                    if(timing.timed_submissions)out<<timing.device_command_seconds<<" s GPU commands";
-                    else out<<"GPU command time unavailable";
-                    out<<" · "<<timing.timed_submissions<<'/'<<timing.submissions<<" timed submissions";
-                    if(timing.ray_seconds>0)out<<" · "<<timing.ray_seconds<<" s ray knots";
-                    if(timing.entropy_seconds>0)out<<" · "<<timing.entropy_seconds<<" s AES entropy";
-                    if(timing.mapped_input_bytes)out<<" · "<<timing.mapped_input_seconds<<" s mapped input ("
-                        <<workspace_size_text(timing.mapped_input_bytes)<<')';
-                    if(timing.mapped_output_bytes)out<<" · "<<timing.mapped_output_seconds<<" s mapped output ("
-                        <<workspace_size_text(timing.mapped_output_bytes)<<')';
-                }
-                for(std::size_t processor=0;processor<assignments.size();++processor)
-                    assignments[processor]+=row.receive_assignments[processor]+row.render_assignments[processor];
+                std::lock_guard lock(mutex);
+                suite_work_total=assignments;
+                pending_suite_status=std::move(status);
+                if(text)pending_suite_results=std::move(text);
+            },stop,request.workspace_percent);
+            if(round_completed)++completed_rounds;
+            if(!request.test_to_fail||stop.stop_requested())break;
+            const auto progressed=assignments!=completed_work;
+            completed_work=assignments;
+            if(!progressed) {
+                // Unsupported plans and admission failures can finish without
+                // a scheduler wait. Retry with fresh resources without spinning.
+                execution::Mutex retry_mutex;
+                execution::StopCondition retry;
+                std::unique_lock lock(retry_mutex);
+                retry.wait_for(lock,stop,std::chrono::seconds(1),[] { return false; });
             }
-            const auto count=[&](SuitePhase phase) {
-                return std::to_string(std::ranges::count(rows,phase,&SuiteRow::phase));
-            };
-            const auto cancelled=std::ranges::count(rows,SuitePhase::cancelled,&SuiteRow::phase);
-            std::string status=finished?(cancelled?"Cancelled":"Finished"):
-                count(SuitePhase::running)+" running · "+count(SuitePhase::queued)+" queued";
-            switch(batch.wait_reason) {
-            case SuiteWaitReason::none:break;
-            case SuiteWaitReason::browser:status+=" · Browser runs one case at a time";break;
-            case SuiteWaitReason::cpu_workers:status+=" · Waiting for CPU workers";break;
-            case SuiteWaitReason::ram:status+=" · Waiting for RAM headroom";break;
-            case SuiteWaitReason::vram:status+=" · Waiting for GPU memory";break;
-            case SuiteWaitReason::utilization:status+=" · Balancing load";break;
-            }
-            status+=" · "+count(SuitePhase::passed)+" passed · "+count(SuitePhase::failed)+" failed · "+
-                count(SuitePhase::skipped)+" skipped";
-            if(cancelled)status+=" · "+std::to_string(cancelled)+" cancelled";
-            std::lock_guard lock(mutex);
-            suite_work_total=assignments;
-            pending_suite_status=std::move(status);
-            pending_suite_results=std::move(out).str();
-            if(finished)running.store(false);
-        },stop,request.workspace_percent);
+            execution::checkpoint();
+        } while(!stop.stop_requested());
+
+        std::lock_guard lock(mutex);
+        if(request.test_to_fail)
+            pending_suite_status="Cancelled · "+std::to_string(completed_rounds)+" rounds complete · "+totals();
+        running.store(false);
     }
     void start_suite(SuiteRequest request) {
         suite_running=true;
@@ -2495,6 +2569,13 @@ void Controller::select(Field field,std::string value) {
     ++impl_->revision;
 }
 void Controller::toggle(Field field,bool value) {
+    if(field==Field::matrix_suite_test_to_fail) {
+        auto& checked=impl_->fields[index(field)].checked;
+        if(impl_->suite_active()||checked==value)return;
+        checked=value;
+        ++impl_->revision;
+        return;
+    }
     if(field==Field::matrix_gpu) {
         auto& checked=impl_->fields[index(field)].checked;
         if(checked==value)return;
@@ -2516,7 +2597,7 @@ void Controller::activate(Command command) {
     if(const auto suite=selected_suite(command)) {
         if(!enabled(command))return;
         impl_->requested_suite=Impl::SuiteRequest{*suite,impl_->configured_compute(),
-            impl_->configured_workspace_percent()};
+            impl_->configured_workspace_percent(),impl_->fields[index(Field::matrix_suite_test_to_fail)].checked};
         impl_->suite_assignment_activity.reset();
         impl_->suite_work_total={};
         impl_->fields[index(Field::matrix_suite_status)].text="Preparing spread tests…";
@@ -3206,6 +3287,7 @@ const FieldState& Controller::field(Field field) const {
     static const FieldState empty;
     if(!owns(field))return empty;
     if(field==Field::matrix_console_status)impl_->refresh_console_status();
+    if(field==Field::matrix_suite_test_to_fail)impl_->fields[index(field)].enabled=!impl_->suite_active();
     return impl_->fields[index(field)];
 }
 void Controller::report_error(std::string error) {
