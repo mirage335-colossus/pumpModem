@@ -131,13 +131,13 @@ bool owns(Field field) {
            field==Field::matrix_suite_status||field==Field::matrix_suite_results||field==Field::matrix_suite_test_to_fail||
            field==Field::matrix_qr_brightness||field==Field::matrix_link_tuned_rf_error||
            field==Field::matrix_link_if_frequency||field==Field::matrix_link_if_oscillator||
-           field==Field::matrix_link_capture||field==Field::matrix_preamble_repeats;
+           field==Field::matrix_link_capture||field==Field::matrix_preamble_repeats||
+           field==Field::matrix_header_status||field==Field::matrix_link_preset;
 }
 bool owns(Command command) {
     return (command >= Command::matrix_start && command <= Command::matrix_next)||
            (command >= Command::matrix_delete_signal && command <= Command::matrix_use_bits_draft)||
            command==Command::matrix_load_link_command||
-           (command>=Command::matrix_load_acoustic_preset&&command<=Command::matrix_load_hf_preset)||
            command==Command::matrix_run_operation||
            command==Command::matrix_zoom_in||command==Command::matrix_zoom_out||
            command==Command::matrix_run_suite||command==Command::matrix_cancel_suite||
@@ -149,6 +149,9 @@ bool owns(Command command) {
 
 const std::vector<Control>& screen() {
     static const std::vector<Control> controls{
+        [] {auto c=matrix_page(Kind::label,Field::matrix_header_status,Command::none,Page::console,0,"",
+                    "Current Matrix operation and receive backlog status.");
+            c.slot=Slot::matrix_header_status;c.persistent=true;c.purpose=ControlPurpose::presentation;return c;}(),
         [] {auto c=matrix_page(Kind::text,Field::matrix_radio_fsk,Command::none,Page::console,0,"TX power",
                     "Declared transmitter FSK power in the selected unit. The link estimate uses this power before the declared path loss.");
             c.slot=Slot::matrix_link_power;return c;}(),
@@ -183,7 +186,7 @@ const std::vector<Control>& screen() {
                     "Uses the Fast Modem spread declarations. Auto chooses an FSK rate and spacing that fit the declared Doppler and delay.");
             c.slot=Slot::matrix_link_spread;return c;}(),
         [] {auto c=matrix_page(Kind::text,Field::matrix_link_rf_shift,Command::none,Page::console,1,"RF shift (Hz)",
-                    "Physical RF shift used to calculate oscillator error. Presets beside the Link command load common operating configurations. Nominal shift below is a small audio-grid translation used by Matrix addressing.");
+                    "Physical RF shift used to calculate oscillator error. The preset dropdown loads common operating configurations. Nominal shift is a small audio-grid translation used by Matrix addressing.");
             c.slot=Slot::matrix_link_rf_shift;return c;}(),
         [] {auto c=matrix_page(Kind::label,Field::matrix_link_status,Command::none,Page::console,0,"",
                     "Matrix applies valid link settings automatically. The Matrix Modem tab shows the detailed estimate.");
@@ -201,15 +204,10 @@ const std::vector<Control>& screen() {
             c.click=Command::toggle_qr_expanded;return c;}(),
         [] {auto c=matrix_page(Kind::choice,Field::matrix_qr_brightness,Command::none,Page::console,0,
                               "QR brightness","Choose Normal for scanning, or reduce or turn off the optical preview.");
-            c.slot=Slot::matrix_qr_brightness;c.hide_label=true;c.font_size=12;return c;}(),
-        console_header_action(Command::matrix_load_acoustic_preset,Slot::matrix_link_acoustic_preset,"Acoustic",
-                              "Load Auto rate and spacing with None spread and a 60 dB reserve."),
-        console_header_action(Command::matrix_load_sub9_preset,Slot::matrix_link_sub9_preset,"Sub9",
-                              "Load the Sub-9kHz operating preset into the Console link settings."),
-        console_header_action(Command::matrix_load_eme_preset,Slot::matrix_link_eme_preset,"EME",
-                              "Load the Earth–Moon–Earth operating preset into the Console link settings."),
-        console_header_action(Command::matrix_load_hf_preset,Slot::matrix_link_hf_preset,"HF",
-                              "Load the HF operating preset into the Console link settings."),
+            c.slot=Slot::matrix_qr_brightness;c.persistent=true;c.hide_label=true;c.font_size=12;return c;}(),
+        [] {auto c=matrix_page(Kind::choice,Field::matrix_link_preset,Command::none,Page::console,0,
+                              "Select preset","Load an operating preset into the Console link settings.");
+            c.slot=Slot::matrix_link_preset;c.persistent=true;c.hide_label=true;return c;}(),
         [] {auto c=matrix_page(Kind::choice,Field::matrix_security,Command::none,Page::console,2,"Security",
                     "Public Amateur uses a publicly known waveform key. Select Private keyfile to open a validated Data Pump keyfile.");
             c.slot=Slot::matrix_security;return c;}(),
@@ -231,10 +229,11 @@ const std::vector<Control>& screen() {
         [] {auto c=matrix_page(Kind::action,Field::count,Command::matrix_run_operation,Page::console,2,"Transmit message");
             c.slot=Slot::matrix_run_operation;return c;}(),
         [] {auto c=matrix_page(Kind::action,Field::count,Command::matrix_cancel,Page::console,2,"Cancel");
+            c.help="Cancel the active operation or skip the remaining TX quiet wait once its countdown ends.";
             c.slot=Slot::matrix_cancel;return c;}(),
         [] {auto c=matrix_page(Kind::choice,Field::matrix_preamble_repeats,Command::none,Page::console,2,
                     "Lead-in repeats","Auto adds the acquisition phrase when the link needs external tuning. Select Off or a repeat count to override it.");
-            c.slot=Slot::matrix_preamble_repeats;return c;}(),
+            c.slot=Slot::matrix_preamble_repeats;c.developer_only=true;return c;}(),
         [] {auto c=matrix_page(Kind::label,Field::matrix_operation_status,Command::none,Page::console,2,"",
                     "Estimated durations and progress for transmit, simulation, and replay.");
             c.slot=Slot::matrix_operation_status;c.font_size=12;c.purpose=ControlPurpose::presentation;return c;}(),

@@ -250,7 +250,8 @@ void supported_sizes() {
             const auto slot = static_cast<Slot>(index);
             // Checked separately in matrix_console_geometry with Developer mode on and off.
             if(slot==Slot::matrix_link_environment||slot==Slot::matrix_link_rf_environment||
-               slot==Slot::matrix_link_command||slot==Slot::matrix_load_link_command)continue;
+               slot==Slot::matrix_link_command||slot==Slot::matrix_load_link_command||
+               slot==Slot::matrix_preamble_repeats||slot==Slot::matrix_workspace)continue;
             const auto rect = layout[slot];
             check(rect.w > 0 && rect.h > 0 && contains(size, rect), "desktop slot falls outside supported window");
             if (persistent_slot(slot)) {
@@ -473,7 +474,8 @@ void hidden_scope_reclaims_space() {
         for(std::size_t index=1;index<static_cast<std::size_t>(Slot::count);++index) {
             const auto slot=static_cast<Slot>(index);
             if(slot==Slot::matrix_link_environment||slot==Slot::matrix_link_rf_environment||
-               slot==Slot::matrix_link_command||slot==Slot::matrix_load_link_command)continue;
+               slot==Slot::matrix_link_command||slot==Slot::matrix_load_link_command||
+               slot==Slot::matrix_preamble_repeats||slot==Slot::matrix_workspace)continue;
             const auto rect=hidden[slot];
             const bool collapsed=slot==Slot::transmit_scope||slot==Slot::transmit_scope_caption;
             check(rect.w>0&&(collapsed?rect.h==0:rect.h>0)&&contains(size,rect),
@@ -683,12 +685,17 @@ void matrix_console_geometry() {
         const auto key_status=layout[Slot::matrix_key_status],resume=layout[Slot::matrix_resume_key];
         const auto action=layout[Slot::matrix_run_operation];
         const auto cancel=layout[Slot::matrix_cancel],message=layout[Slot::matrix_message_editor];
-        const auto lead_in=layout[Slot::matrix_preamble_repeats];
+        const auto modem=layout[Slot::fast_mode],header_status=layout[Slot::matrix_header_status];
+        const auto preset=layout[Slot::matrix_link_preset];
         const auto operation_status=layout[Slot::matrix_operation_status];
         const auto signal_list=layout[Slot::matrix_signals],scope=layout[Slot::matrix_scope];
         const auto waterfall=layout[Slot::matrix_waterfall],status=layout[Slot::matrix_status];
         const auto cpu=layout[Slot::matrix_cpu_activity],gpu=layout[Slot::matrix_gpu_activity];
         const auto volume=layout[Slot::matrix_volume];
+        check(header_status.y==modem.y&&header_status.h==modem.h&&modem.x+modem.w<header_status.x&&
+              header_status.x+header_status.w<layout[Slot::gpu].x&&
+              (size.w<min_width||header_status.w>=236),
+              "Matrix session status must fit between the modem and GPU controls");
         check(power.y==unit.y&&unit.y==loss.y&&loss.y==noise.y&&noise.y==margin_control.y&&
               power.x+power.w<unit.x&&unit.x+unit.w<loss.x&&loss.x+loss.w<noise.x&&
               noise.x+noise.w<margin_control.x&&margin_control.x+margin_control.w<link_status.x&&
@@ -719,20 +726,29 @@ void matrix_console_geometry() {
         check(command.y==power.y&&command.y+command.h==rf_shift.y+rf_shift.h&&command.w>=150&&
               load.x>=command.x&&load.x+load.w==command.x+command.w&&load.y+load.h==command.y,
               "Matrix Developer mode must fit a compact command editor with Load alongside its label");
-        const auto first_preset=layout[Slot::matrix_link_acoustic_preset],last_preset=layout[Slot::matrix_link_hf_preset];
-        check(qr.w==qr.h&&qr.w>0&&qr.y>=fast_page_top&&qr.y==brightness.y&&qr.x+qr.w<brightness.x&&
-              qr.y+qr.h<=security.y-label_height&&brightness.y+brightness.h<=first_preset.y&&
-              brightness.x==first_preset.x&&first_preset.x==last_preset.x&&last_preset.y+last_preset.h<=security.y-label_height&&
-              layout[Slot::matrix_link_command]==Rect{}&&developer[Slot::matrix_qr]==Rect{},
-              "Matrix must fit a square QR and brightness above the preset column in its normal Console");
+        check(qr.w==qr.h&&qr.w>=110&&qr.y>=fast_page_top&&qr.x+qr.w==size.w-24&&
+              qr.y+qr.h<=operation.y-label_height&&preset.y==brightness.y&&preset.h==brightness.h&&
+              brightness.x+brightness.w<preset.x&&preset.x+preset.w==size.w-24&&
+              preset.y+preset.h<=qr.y&&developer[Slot::matrix_link_preset]==preset&&
+              layout[Slot::matrix_link_command]==Rect{}&&developer[Slot::matrix_qr]==Rect{}&&
+              developer[Slot::matrix_qr_brightness]==Rect{},
+              "Matrix QR brightness and preset must share the tab row above the larger square QR");
         check(security.y==key.y&&key.y==open.y&&open.y==generate.y&&generate.y==key_status.y&&key_status.y==resume.y&&
               security.x+security.w<key.x&&key.x+key.w<open.x&&open.x+open.w<generate.x&&
-              generate.x+generate.w<key_status.x&&key_status.x+key_status.w<resume.x&&key_status.w>=120&&
-              resume.x+resume.w==size.w-24&&resume.y+resume.h<=operation.y-label_height,
-              "Matrix Security and keyfile controls must share a full Console row above operations");
-        check(operation.y==action.y&&action.y==cancel.y&&cancel.y==lead_in.y&&lead_in.y==operation_status.y&&
+              generate.x+generate.w<key_status.x&&key_status.x+key_status.w<resume.x&&
+              (size.w<min_width||key_status.w>=120)&&resume.x+resume.w<qr.x&&
+              resume.y+resume.h<=operation.y-label_height,
+              "Matrix Security and keyfile controls must share a Console row beside the QR");
+        const auto lead_in=developer[Slot::matrix_preamble_repeats],workspace=developer[Slot::matrix_workspace];
+        const auto dev_status=developer[Slot::matrix_operation_status];
+        check(cancel.w>=160&&developer[Slot::matrix_cancel]==cancel,
+              "Matrix Cancel must fit the quiet-wait label in both Console layouts");
+        check(operation.y==action.y&&action.y==cancel.y&&cancel.y==operation_status.y&&
               operation.x+operation.w<action.x&&action.x+action.w<cancel.x&&
-              cancel.x+cancel.w<lead_in.x&&lead_in.x+lead_in.w<operation_status.x&&
+              cancel.x+cancel.w<operation_status.x&&dev_status.x==operation_status.x&&
+              layout[Slot::matrix_preamble_repeats]==Rect{}&&layout[Slot::matrix_workspace]==Rect{}&&
+              lead_in.y==operation.y&&workspace.y==operation.y&&dev_status.x+dev_status.w<lead_in.x&&
+              lead_in.x+lead_in.w<workspace.x&&workspace.x+workspace.w==size.w-24&&
               operation_status.w>=(size.w>=min_width?400:300)&&
               operation_status.x+operation_status.w==size.w-24&&
               operation.y<message.y&&message.y<signal_list.y&&signal_list.y<scope.y&&scope.y<waterfall.y,

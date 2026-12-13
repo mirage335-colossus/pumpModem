@@ -444,6 +444,10 @@ public:
         std::lock_guard lock(mutex_);
         return overflow_;
     }
+    double load() const {
+        std::lock_guard lock(mutex_);
+        return std::max(double(queue_.size()) / queue_limit, double(queued_samples_) / queue_sample_limit);
+    }
 
 private:
     bool enqueue(std::span<const float> samples, bool gap, std::optional<CaptureDate> date,
@@ -589,6 +593,10 @@ public:
     std::size_t pending_samples() const {
         std::lock_guard lock(mutex_);
         return queued_samples_;
+    }
+    double load() const {
+        std::lock_guard lock(mutex_);
+        return std::max(double(items_.size()) / iq_queue_packet_limit, double(queued_samples_) / sample_limit_);
     }
 private:
     const std::size_t sample_limit_;
@@ -912,6 +920,10 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
         state.capture_utc_source = capture_utc_source;
         return state;
     };
+    const auto publish = [&](std::vector<Receipt> receipts = {}) {
+        if(update) update({.receipts = std::move(receipts), .processing = processing(),
+                           .live_capture_queue_load = std::max(queue.load(), iq_queue.load())});
+    };
 
     std::unique_ptr<CaptureAssembler> capture_assembler;
     execution::Thread observation_worker;
@@ -934,7 +946,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                     receiver.discontinuity();
                     capture_utc_source = CaptureUtcSource::unavailable;
                     samples_since_update = 0;
-                    if (update) update({{}, processing()});
+                    publish();
                     continue;
                 }
                 if (item->utc) {
@@ -944,7 +956,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                 auto receipts = receiver.push(item->iq, stop, iq_queue.pending_samples());
                 samples_since_update += item->iq.size();
                 if (update && (!receipts.empty() || samples_since_update >= iq_rate / 4)) {
-                    update({std::move(receipts), processing()});
+                    publish(std::move(receipts));
                     samples_since_update = 0;
                 }
             }
@@ -975,7 +987,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                 if (capture_assembler) capture_assembler->append(iq);
                 packet.iq = std::move(iq);
                 if (!iq_queue.put(std::move(packet), capture_may_block.load(), stop) && !stop.stop_requested())
-                    throw Error("Matrix converted-IQ queue overflowed; receiver input was not silently dropped");
+                    throw CaptureOverflow("Matrix converted-IQ queue overflowed; input continuity was lost");
             };
             while (!stop.stop_requested()) {
                 auto item = queue.take();
@@ -985,7 +997,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                     IqQueue::Item gap;
                     gap.discontinuity = true;
                     if (!iq_queue.put(std::move(gap), capture_may_block.load(), stop) && !stop.stop_requested())
-                        throw Error("Matrix converted-IQ queue overflowed at capture discontinuity");
+                        throw CaptureOverflow("Matrix converted-IQ queue overflowed at capture discontinuity");
                     converter = CaptureConverter(profile);
                     input_frame = 0;
                     next_iq = 0;
@@ -1070,7 +1082,14 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
         if (observation_worker.joinable()) observation_worker.join();
         if (scorer_failure) std::rethrow_exception(scorer_failure);
         if (converter_failure) std::rethrow_exception(converter_failure);
-        std::rethrow_exception(capture_failure);
+        try {
+            std::rethrow_exception(capture_failure);
+        } catch (const Error& error) {
+            const std::string_view message = error.what();
+            if (message == "audio capture overrun" || message == "host capture overrun")
+                throw CaptureOverflow(error.what());
+            throw;
+        }
     }
     if (converter_worker.joinable()) converter_worker.join();
     iq_queue.close();
@@ -1082,13 +1101,13 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
     if (!configured.load(std::memory_order_acquire))
         throw Error("Matrix audio capture did not report its negotiated format");
     if (queue.overflowed()) {
-        throw Error("Matrix capture queue overflowed; input continuity was lost");
+        throw CaptureOverflow("Matrix capture queue overflowed; input continuity was lost");
     }
     if (iq_queue.overflowed())
-        throw Error("Matrix converted-IQ queue overflowed; receiver input was not silently dropped");
+        throw CaptureOverflow("Matrix converted-IQ queue overflowed; input continuity was lost");
     if (stop.stop_requested() || !ended.load(std::memory_order_acquire))
         throw Error("Matrix capture stopped before completion");
-    if (update) update({{}, processing()});
+    publish();
 }
 
 void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,

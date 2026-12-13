@@ -4,6 +4,7 @@
 #include "datapump/matrix/radio.hpp"
 #include "datapump/matrix/helper.hpp"
 #include "datapump/matrix/observation.hpp"
+#include "datapump/types.hpp"
 
 #include <array>
 #include <chrono>
@@ -180,6 +181,14 @@ struct SessionUpdate {
     // Present on the first and last update for declared-oscillator simulations.
     std::optional<SimulationOscillatorReport> oscillators = {};
     std::optional<SimulationTuningReport> tuning = {};
+    // The larger fraction of the occupied PCM or IQ receive queue. Both
+    // packet count and sample storage can limit a queue.
+    double live_capture_queue_load = 0.;
+};
+
+class CaptureOverflow : public Error {
+public:
+    using Error::Error;
 };
 
 using Update = std::function<void(SessionUpdate)>;

@@ -78,7 +78,14 @@ const reply=received.find(message=>message.type===108);assert(reply);assert.equa
 // Opaque file import uses Fast, which supports attachments. UI test selection
 // follows published labels and IDs; production renderer has no feature mapping.
 const control=label=>snapshot.controls.find(item=>item.label===label);
-const act=async(kind,id,value='',flags=0,amount=0)=>{const sequence=BigInt(snapshot.ack)+1n,start=received.length;await send(frame(2,event(kind,id,value,flags,amount)));await tick();assert.equal(BigInt(snapshot.ack),sequence,'application rejected UI fixture event');assert(!received.slice(start).some(m=>m.type===103),'application reported UI fixture error');};
+const act=async(kind,id,value='',flags=0,amount=0)=>{
+    const sequence=BigInt(snapshot.ack)+1n,start=received.length;
+    await send(frame(2,event(kind,id,value,flags,amount)));
+    await tick();
+    assert.equal(BigInt(snapshot.ack),sequence,'application rejected UI fixture event');
+    const uiError=received.slice(start).find(message=>message.type===103);
+    assert(!uiError,'application reported UI fixture error: '+(uiError?.bytes.subarray(4).toString()??''));
+};
 const modem=snapshot.controls.find(item=>item.options?.some(option=>option.label==='Robust Modem'));
 assert(modem,'modem selector missing');
 await act(2,modem.id,modem.options.find(option=>option.label==='Robust Modem').id);
@@ -208,10 +215,7 @@ assert(snapshot.controls.some(item=>item.kind==='action'&&item.label==='Run simu
     'Matrix simulation action is missing from Console');
 assert(!snapshot.controls.some(item=>item.kind==='action'&&item.label==='Transmit message'),
     'Matrix Console still has a second action in Simulation');
-assert.equal(control('Lead-in repeats')?.kind,'choice','Matrix Console omitted the EME lead-in selector');
-assert.equal(control('Lead-in repeats').selected,'auto','Matrix does not select the lead-in automatically by default');
-assert.equal(control('Lead-in repeats').displayText,'Auto · Off','Ordinary Matrix defaults to a lead-in');
-assert.equal(control('Lead-in repeats').enabled,false,'Matrix enabled lead-in configuration for a non-EME waveform');
+assert.equal(control('Lead-in repeats'),undefined,'Matrix showed lead-in configuration outside Developer mode');
 assert.equal(control('Security')?.kind,'choice','Matrix Console has no Security selector');
 assert.equal(control('Encryption key entry')?.kind,'choice','Matrix Console has no named key selector');
 assert.equal(control('Open keyfile…')?.kind,'action','Matrix Console has no Open keyfile action');
@@ -278,16 +282,25 @@ assert.equal(control('Link command'),undefined,'Matrix exposed the diagnostic Li
 assert.equal(control('Load'),undefined,'Matrix exposed Link command loading outside Developer mode');
 const matrixQr=()=>control('Message QR code');
 const matrixBrightness=control('QR brightness');
+const matrixPreset=()=>control('Select preset');
+const matrixHeader=()=>snapshot.controls.find(item=>item.persistent&&item.kind==='label'&&
+    item.geometry.frame.y===12&&item.text.startsWith('Matrix '));
+assert.equal(matrixPreset()?.selected,'select','Matrix preset did not start on Select preset');
+assert.deepEqual(matrixPreset().options.map(option=>[option.id,option.label]),
+    [['select','Select preset'],['acoustic','Acoustic'],['sub9','Sub9'],['eme','EME'],['hf','HF'],['vhf','VHF']]);
+assert(matrixHeader(),'Matrix did not publish its session status in the top row');
 assert(matrixQr()?.bitmap?.width>0&&matrixQr()?.bitmap?.height>0&&matrixBrightness,
     'Matrix Console did not show its message QR preview and brightness choice');
 assert.equal(matrixBrightness.selected,'dark','Matrix message QR did not default to Dark brightness');
 assert.deepEqual(matrixBrightness.options.map(option=>option.label),['Normal','Dim','Dark','Off'],
     'Matrix message QR omitted a brightness level');
 const qrFrame=matrixQr().geometry.frame,brightnessFrame=matrixBrightness.geometry.frame;
-const presetFrame=control('Acoustic').geometry.frame;
-assert(qrFrame.w>0&&qrFrame.w===qrFrame.h&&qrFrame.x+qrFrame.w<=presetFrame.x&&
-    brightnessFrame.y<=qrFrame.y&&brightnessFrame.y<presetFrame.y&&brightnessFrame.x>=presetFrame.x,
-    'Matrix QR is not square beside the presets with brightness above their column');
+const presetFrame=matrixPreset().geometry.frame,lastMatrixTab=snapshot.tabs.at(-1).frame;
+assert(qrFrame.w>=110&&qrFrame.w===qrFrame.h&&qrFrame.x+qrFrame.w===snapshot.layout.width-24&&
+    lastMatrixTab.y===brightnessFrame.y&&brightnessFrame.y===presetFrame.y&&
+    lastMatrixTab.x+lastMatrixTab.w<brightnessFrame.x&&brightnessFrame.x+brightnessFrame.w<presetFrame.x&&
+    presetFrame.x+presetFrame.w===snapshot.layout.width-24&&presetFrame.y+presetFrame.h<=qrFrame.y,
+    'Matrix must fit a larger square QR below its tab-row brightness and preset controls');
 const bitmapPixels=()=>matrixQr().bitmap.rgbRuns??matrixQr().bitmap.rgb;
 const emptyQr=bitmapPixels();
 await act(1,matrixMessageText().id,'Matrix message QR draft');
@@ -317,20 +330,28 @@ assert.equal(snapshot.overlay.length,0,'Escape did not dismiss the expanded Matr
 await act(3,control('Developer mode').id,'',1);
 assert.equal(matrixQr(),undefined,'Developer mode kept showing the Matrix QR');
 assert.equal(control('QR brightness'),undefined,'Developer mode kept showing QR brightness');
+assert.equal(control('Lead-in repeats')?.kind,'choice','Developer mode did not reveal the EME lead-in selector');
+assert.equal(control('Lead-in repeats').selected,'auto','Matrix does not select the lead-in automatically by default');
+assert.equal(control('Lead-in repeats').displayText,'Auto · Off','Ordinary Matrix defaults to a lead-in');
+assert.equal(control('Lead-in repeats').enabled,false,'Matrix enabled lead-in configuration for a non-EME waveform');
+const leadFrame=control('Lead-in repeats').geometry.frame,workspaceFrame=control('DSP workspace').geometry.frame;
+assert(leadFrame.y===workspaceFrame.y&&leadFrame.x+leadFrame.w<workspaceFrame.x&&
+    workspaceFrame.x+workspaceFrame.w===snapshot.layout.width-24,
+    'Matrix EME lead-in and DSP workspace are not adjacent at the right of the operation row');
 assert.match(control('Link command').text,/--modem matrix.*--tx-power/,'Developer mode did not show the link declarations');
 assert(control('Load')?.enabled,'Developer mode did not expose Link command loading');
 assert.equal(matrixMessageText().text,'Matrix message QR draft','Developer mode toggle lost the text draft');
 assert.equal(matrixTransmitBits().text,encodedTextBits,'Developer mode toggle changed the transmit bits');
-const developerPresetFrames=['Acoustic','Sub9','EME','HF'].map(label=>{
-    const item=control(label);assert(item?.enabled,`Developer mode hid the ${label} preset`);return item.geometry.frame;
-});
+const developerPresetFrame=matrixPreset().geometry.frame;
+assert(matrixPreset()?.enabled,'Developer mode hid the preset selector');
 await act(3,control('Developer mode').id,'',0);
 assert(matrixQr()&&control('QR brightness')&&control('Link command')===undefined,
     'Leaving Developer mode did not restore the message QR view');
+assert.equal(control('Lead-in repeats'),undefined,'Leaving Developer mode kept the EME lead-in selector');
 assert.equal(bitmapPixels(),restoredTextQr,'Developer mode toggle changed the Matrix QR draft');
 await act(3,control('Developer mode').id,'',1);
-assert.deepEqual(['Acoustic','Sub9','EME','HF'].map(label=>control(label).geometry.frame),developerPresetFrames,
-    'Developer mode changed the established preset column geometry');
+assert.deepEqual(matrixPreset().geometry.frame,developerPresetFrame,
+    'Developer mode moved the preset selector away from its tab-row position');
 await act(3,control('Developer mode').id,'',0);
 assert.equal(control('Apply link settings'),undefined);
 assert.equal(control('Play'),undefined);
@@ -357,12 +378,14 @@ for(let block=0;block<15;block++){
 }
 await wait(()=>matrixStatus()?.text.includes('0s/1s scored'));
 assert.equal(matrixStatus().text,'Live - FSK 6.25Hz/6.25Hz rate/spacing - 0s/1s scored - +4.0dB');
+assert.equal(matrixHeader()?.text,'Matrix receiving','Matrix did not show the ready live receiver in its top row');
 
 const matrixSuiteTab=snapshot.tabs.at(-1);
 assert.equal(matrixSuiteTab?.label,'Test Suites','Test Suites is not the last Matrix tab in the browser runtime');
 assert(snapshot.tabs.slice(0,-1).every(tab=>tab.frame.x+tab.frame.w<=matrixSuiteTab.frame.x),
     'Test Suites is not at the right end of the Matrix tab row');
 await act(11,matrixSuiteTab.id);
+assert(matrixHeader()&&matrixPreset(),'Matrix session status or preset selector disappeared on Test Suites');
 const suiteResults=()=>control('Spread results')?.text;
 assert.equal(control('Spread results')?.readOnly,true);
 const suiteGraphs=['CPU activity','GPU activity'].map(label=>control(label));
@@ -751,21 +774,23 @@ const matrixPresets=[
     ['EME',{power:'1500',unit:'w',loss:'186',noise:'-178',margin:'3',baseband:'crystal',rf:'gpsdo-xo',
         spread:'eme-focused',shift:5.8e9,carrier:'Auto',waveform:'auto',command:'--tx-power 1500W --path-loss-db 186 --noise-dbm-hz -178'}],
     ['HF',{power:'2',unit:'mw',loss:'150',noise:'-170',margin:'3',baseband:'crystal',rf:'cb-ssb',
-        spread:'hf-worst',shift:3e7,carrier:'Auto',waveform:'auto',command:'--tx-power 2mW --path-loss-db 150 --noise-dbm-hz -170'}]
+        spread:'hf-worst',shift:3e7,carrier:'Auto',waveform:'auto',command:'--tx-power 2mW --path-loss-db 150 --noise-dbm-hz -170'}],
+    ['VHF',{power:'40',unit:'w',loss:'200',noise:'-174',margin:'3',baseband:'crystal',rf:'ic-7100',
+        spread:'hf-best',shift:1.44e8,carrier:'Auto',waveform:'auto',command:'--tx-power 40W --path-loss-db 200 --noise-dbm-hz -174'}]
 ];
 const linkCommandGeometry=control('Link command').geometry;
 const loadLinkBox=control('Load').geometry.widget;
 assert.equal(loadLinkBox.y,linkCommandGeometry.label.y,'Load is outside the Link command label row');
 assert.equal(loadLinkBox.h,linkCommandGeometry.label.h,'Load does not fit the label row');
-const presetBoxes=matrixPresets.map(([name])=>control(name).geometry.widget);
-const firstPreset=presetBoxes[0];
-assert.equal(firstPreset.y,linkCommandGeometry.label.y,'The preset column starts below the Link command label');
-assert(presetBoxes.every((box,i)=>box.x===firstPreset.x&&box.w===firstPreset.w&&
-    (!i||box.y>=presetBoxes[i-1].y+presetBoxes[i-1].h)),'Matrix presets do not form one vertical column');
+const chooseMatrixPreset=async(id)=>{
+    const selector=matrixPreset();
+    assert(selector?.enabled,`Console omitted configuration preset ${id}`);
+    const selected=id.toLowerCase();
+    await act(2,selector.id,selected);
+    assert.equal(matrixPreset().selected,selected,`Matrix did not briefly display the ${id} preset`);
+};
 for(const [id,expected] of matrixPresets) {
-    const button=control(id);
-    assert(button?.enabled,`Console omitted configuration preset ${id}`);
-    await act(4,button.id);
+    await chooseMatrixPreset(id);
     await wait(()=>control('Link command')?.text.includes(expected.command));
     assert.equal(control('TX power').text,expected.power,`${id} set the wrong TX power`);
     assert.equal(control('Unit').selected,expected.unit,`${id} set the wrong TX power unit`);
@@ -780,10 +805,13 @@ for(const [id,expected] of matrixPresets) {
     assert.equal(carrier==='Auto'?carrier:Number(carrier),expected.carrier,`${id} set the wrong carrier`);
     assert(control('Link command').text.includes(`--waveform ${expected.waveform} `),
         `${id} exported the wrong waveform selection`);
-    assert.match(control('Link command').text,/--oscillator-environment verified-lock/);
+    assert.match(control('Link command').text,id==='VHF'?/--oscillator-environment auto/:/--oscillator-environment verified-lock/);
 }
-assert.equal(control('Carrier frequency').text,'Auto','Loading HF after Sub9 left the explicit carrier behind');
-await act(4,control('EME').id);
+const savedVhfCommand=control('Link command').text;
+await wait(()=>matrixPreset()?.selected==='select',2500);
+assert.equal(control('Link command').text,savedVhfCommand,'Returning to Select preset reloaded the link');
+assert.equal(control('Carrier frequency').text,'Auto','Loading VHF after Sub9 left the explicit carrier behind');
+await chooseMatrixPreset('EME');
 await wait(()=>control('Link command')?.text.includes('--rf-oscillator gpsdo-xo'));
 assert.equal(control('Lead-in repeats').displayText,'Auto · Off','Verified-lock EME added a lead-in');
 await act(1,control('Link command').id,
@@ -796,6 +824,10 @@ await act(2,control('Lead-in repeats').id,'2');
 assert.equal(control('Lead-in repeats').selected,'2','The browser did not apply the requested EME lead-in repeats');
 assert.equal(matrixTransmitBits().text,'0010101101',
     'The EME lead-in selector replaced the exact payload bits');
+await act(3,control('Developer mode').id,'',0);
+assert.equal(control('Lead-in repeats'),undefined,'The wide EME plan exposed lead-in repeats outside Developer mode');
+await act(3,control('Developer mode').id,'',1);
+assert.equal(control('Lead-in repeats').selected,'2','Developer mode toggle lost the selected lead-in repeats');
 await act(2,control('Lead-in repeats').id,'auto');
 const verifiedEmeCommand='--modem matrix --tx-power 1500W --path-loss-db 186 --noise-dbm-hz -178 --extra-margin-db 3 '+
     '--oscillator crystal --rf-oscillator gpsdo-xo --spread-preset eme-focused --waveform auto '+
@@ -808,7 +840,7 @@ assert.equal(control('Lead-in repeats').displayText,'Auto · Off',
 await act(11,matrixSetupTab.id);
 assert.equal(control('Receive IF').selected,'auto','The verified-lock command retained an explicit coarse IF');
 await act(11,matrixConsoleTab.id);
-await act(4,control('Acoustic').id);
+await chooseMatrixPreset('Acoustic');
 await wait(()=>control('Link command')?.text.includes('--extra-margin-db 60'));
 assert.equal(control('Lead-in repeats').enabled,false,'The Acoustic preset retained a usable EME lead-in control');
 assert.match(matrixStatus()?.text??'',/^FSK 62\.5 Hz rate \/ 62\.5 Hz spacing/,
@@ -857,40 +889,112 @@ assert.match(matrixStatus()?.text??'',/^FSK 62\.5 Hz rate \/ 62\.5 Hz spacing ·
     'Matrix browser footer did not show the replay waveform and physical result');
 await act(2,control('Operation').id,'live');
 assert.equal(control('TX Volume').selected,'50','Matrix TX Volume changed when returning to Live audio');
-const firstAudio=received.length;
-await act(4,control('Transmit message').id);
-let audioCursor=firstAudio,playbackFrames=0,playbackPeak=0,playbackDrained=false;
-const playbackDeadline=performance.now()+10000;
-while(!playbackDrained) {
-    assert(performance.now()<playbackDeadline,'Matrix live output did not drain');
-    await tick();
-    for(;audioCursor<received.length;audioCursor++) {
-        const message=received[audioCursor];
-        if(message.type!==102)continue;
-        const {kind,generation,stream,position,gain,presentationEpoch,samples}=decodeFrame(frame(102,message.bytes)).event;
-        if(kind<2||kind>4)continue;
-        assert.equal(gain,.5,'Matrix TX Volume did not reach the host playback stream');
-        if(kind===2)await send(encodeAudio({kind:'playback_ready',generation,stream}));
-        else {
-            assert.equal(position,playbackFrames,'Matrix playback lost its frame sequence');
-            if(kind===3&&position===0) {
-                const openingMs=Math.round(presentationEpoch*1000);
-                assert(openingMs>0&&openingMs%2048===0&&Math.abs(presentationEpoch*1000-openingMs)<.001,
-                    'Matrix compact DATA must start on a 2.048 s UTC boundary');
+const transmitToHost=async (expectedFrames,openingPeriodMs)=>{
+    let audioCursor=received.length,playbackFrames=0,playbackPeak=0,playbackDrained=false;
+    await act(4,control('Transmit message').id);
+    const playbackDeadline=performance.now()+12000;
+    while(!playbackDrained) {
+        assert(performance.now()<playbackDeadline,'Matrix live output did not drain');
+        await tick();
+        for(;audioCursor<received.length;audioCursor++) {
+            const message=received[audioCursor];
+            if(message.type!==102)continue;
+            const {kind,generation,stream,position,gain,presentationEpoch,samples}=decodeFrame(frame(102,message.bytes)).event;
+            if(kind<2||kind>4)continue;
+            assert.equal(gain,.5,'Matrix TX Volume did not reach the host playback stream');
+            if(kind===2)await send(encodeAudio({kind:'playback_ready',generation,stream}));
+            else {
+                assert.equal(position,playbackFrames,'Matrix playback lost its frame sequence');
+                if(kind===3&&position===0&&openingPeriodMs) {
+                    const openingMs=Math.round(presentationEpoch*1000);
+                    assert(openingMs>0&&openingMs%openingPeriodMs===0&&Math.abs(presentationEpoch*1000-openingMs)<.001,
+                        'Matrix compact DATA must start on its scheduled UTC boundary');
+                }
+                for(const sample of samples)playbackPeak=Math.max(playbackPeak,Math.abs(sample));
+                playbackFrames+=samples.length;
+                playbackDrained=kind===4;
+                if(playbackDrained) {
+                    // A real host plays the queued PCM before acknowledging
+                    // drain. Observe the header with that acknowledgement pending.
+                    await wait(()=>matrixHeader()?.text==='Matrix transmitting',1500);
+                    assert(control('Cancel')?.enabled,'Matrix disabled immediate cancellation during active playback');
+                }
+                await send(encodeAudio({kind:'playback_progress',generation,stream,position:playbackFrames,drained:playbackDrained}));
             }
-            for(const sample of samples)playbackPeak=Math.max(playbackPeak,Math.abs(sample));
-            playbackFrames+=samples.length;
-            playbackDrained=kind===4;
-            await send(encodeAudio({kind:'playback_progress',generation,stream,position:playbackFrames,drained:playbackDrained}));
         }
     }
+    if(expectedFrames)assert.equal(playbackFrames,expectedFrames,'Matrix host playback rendered the wrong DATA duration');
+    assert(playbackPeak>.65&&playbackPeak<.75,'Matrix host PCM omitted the waveform or applied gain twice');
+};
+const quietCountdown=()=>snapshot.controls.find(item=>item.kind==='action'&&/^Cancel \([1-5]\)$/.test(item.label));
+await transmitToHost(24576,2048);
+await wait(()=>quietCountdown());
+assert.equal(quietCountdown().enabled,false,'Matrix let a short TX quiet wait be skipped during its lockout');
+await wait(()=>control('Transmit message')?.enabled);
+assert.equal(control('Cancel quiet wait'),undefined,'A short TX quiet wait did not end on its own');
+
+// Use two slower quiet slots so the lockout expires before the quiet interval.
+await act(1,control('Link command').id,'--waveform 6.25');
+await act(4,control('Load').id);
+await wait(()=>/6\.25 ?Hz(?:\s*rate\s*\/|\/)\s*6\.25 ?Hz/.test(matrixStatus()?.text??''));
+await act(2,control('Quiet slots').id,'2');
+await wait(()=>control('Transmit message')?.enabled&&matrixHeader()?.text==='Matrix receiving');
+const resumeFrom=received.length;
+await transmitToHost();
+await wait(()=>quietCountdown());
+assert.equal(quietCountdown().enabled,false,'Matrix let the operator skip quiet before the lockout elapsed');
+assert.equal(control('Transmit message').enabled,false,'Matrix allowed another TX during the quiet lockout');
+let captureCursor=resumeFrom,resumedCapture;
+const latestCapture=()=>{
+    for(;captureCursor<received.length;captureCursor++) {
+        const message=received[captureCursor];
+        if(message.type===102&&message.bytes.readUInt32LE()===0)
+            resumedCapture=decodeFrame(frame(102,message.bytes)).event;
+    }
+    return resumedCapture;
+};
+let capturePosition=0,captureStream,lastKeepalive=0;
+const keepCaptureAlive=async ()=>{
+    const input=latestCapture();
+    if(!input)return;
+    if(input.stream!==captureStream) {
+        captureStream=input.stream;capturePosition=0;lastKeepalive=0;
+    }
+    if(performance.now()-lastKeepalive>=350) {
+        await send(encodeAudio({kind:'capture',generation:input.generation,stream:input.stream,
+            position:capturePosition,samples:captureSamples}));
+        capturePosition+=captureSamples.length;
+        lastKeepalive=performance.now();
+    }
+};
+const forceDeadline=performance.now()+8000;
+while(!control('Cancel quiet wait')?.enabled) {
+    assert(performance.now()<forceDeadline,'Matrix did not enable an operator override of the TX quiet wait');
+    await keepCaptureAlive();
+    await tick();await new Promise(resolve=>setTimeout(resolve,25));
 }
-assert.equal(playbackFrames,24576,'Matrix host playback did not render a 0.512 s DATA word at 48 kHz');
-assert(playbackPeak>.65&&playbackPeak<.75,'Matrix host PCM omitted the waveform or applied gain twice');
+assert.equal(control('Transmit message').enabled,false,'Matrix ended TX quiet before the operator skipped it');
+await act(4,control('Cancel quiet wait').id);
+await wait(()=>control('Transmit message')?.enabled);
+assert.equal(control('Cancel quiet wait'),undefined,'Matrix kept the force-cancel action after clearing the quiet wait');
+
+// Submit a bounded burst without a worker tick, overflowing the actual hosted
+// 192000-sample capture queue. The condition must reach the Matrix header.
+await keepCaptureAlive();
+const captureInput=latestCapture();
+assert(captureInput&&captureInput.stream===captureStream,'Matrix did not resume capture after TX');
+const overrunEvents=received.length;
+await send(Buffer.concat(Array.from({length:48},(_,packet)=>encodeAudio({kind:'capture',
+    generation:captureInput.generation,stream:captureInput.stream,
+    position:capturePosition+packet*captureSamples.length,samples:captureSamples}))));
+await wait(()=>matrixHeader()?.text==='Matrix RX overflow · capture stopped');
+assert.equal(matrixHeader().tone,4,'Matrix reported receive overflow without red status');
+assert(received.slice(overrunEvents).some(message=>message.type===103&&message.bytes.includes('host capture overrun')),
+    'Matrix overflow fixture missed the hosted audio queue overrun');
 
 // Pump repeatedly across separate JS calls to exercise actual fiber root
 // switching, not just a main() that never returns to the embedding host.
 for(let i=0;i<50;i++){await tick();await new Promise(resolve=>setTimeout(resolve,2));}
 await module.ccall('datapump_web_destroy',null,[],[],{async:true});
 assert(!errors.some(error=>/Aborted|out of bounds|unreachable/i.test(error)),errors.join('\n'));
-console.log('Actual Wasm initialization, Fast file and key operations, native Robust worker requirement, and Matrix DATA and quiet completion passed');
+console.log('Actual Wasm initialization, Fast file and key operations, native Robust worker requirement, and Matrix DATA, TX quiet wait, and capture overflow passed');

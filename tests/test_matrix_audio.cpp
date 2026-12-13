@@ -220,6 +220,14 @@ void capture(std::uint32_t logical_rate, const std::string& device,
     const bool dated_fixture = !capture_segments.empty();
     if (options.request_capture_timing != dated_fixture || options.request_host_capture_timing != dated_fixture)
         throw datapump::Error("Matrix requested capture dates for the wrong waveform mode");
+    if (device == "oversized-capture-packet-fixture") {
+        // A double-length callback exceeds the Matrix packet limit even
+        // when the converter thread has already drained the queue.
+        const std::array<float, rate / 10> pcm{};
+        if (on_chunk(pcm)) throw datapump::Error("Matrix accepted an oversized capture packet");
+        return;
+    }
+    if (device == "provider-overrun-fixture") throw datapump::Error("audio capture overrun");
     const auto total_frames = streaming_capture ? streaming_capture->frames : captured.size();
     std::size_t cursor = 0;
     std::size_t segment_index = 0;
@@ -272,6 +280,25 @@ void capture(std::uint32_t logical_rate, const std::string& device,
 }
 
 namespace {
+void require_capture_overflow_report() {
+    using namespace datapump::matrix;
+    const auto key = datapump::Crypto::amateur();
+    Search search;
+    search.compute = Compute::cpu;
+    search.workers = 1;
+    for (const auto device : {"oversized-capture-packet-fixture", "provider-overrun-fixture"}) {
+        bool ready = false;
+        bool overflowed = false;
+        try {
+            listen(Profile{}, key, search, device, {}, [&] { ready = true; });
+        } catch (const CaptureOverflow&) {
+            overflowed = true;
+        }
+        if (!ready || !overflowed)
+            throw std::runtime_error(std::string("Matrix did not report a typed receive overflow for ") + device);
+    }
+}
+
 void require_sub9_audio() {
     using namespace datapump;
     using namespace datapump::matrix;
@@ -1067,6 +1094,7 @@ int main(int argc, char* argv[]) {
         }
         if (argc != 1) throw std::invalid_argument(
             "Usage: test_matrix_audio [--wide-long|--wide-if|--eme-wide|--eme-train|--sub9-audio]");
+        require_capture_overflow_report();
         require_wide_if_conversion();
         transmitted.clear();
         Profile profile;
@@ -1101,6 +1129,8 @@ int main(int argc, char* argv[]) {
         std::atomic<std::uint64_t> observed_samples{0};
         std::atomic<bool> observation_ordered{true};
         Update update = [&](SessionUpdate result) {
+            if (!(result.live_capture_queue_load >= 0. && result.live_capture_queue_load <= 1.))
+                throw std::runtime_error("Matrix reported a live capture queue load outside its bounds");
             processed_iq_samples.store(result.processing.received, std::memory_order_relaxed);
             if (!checked_independent_observation && result.processing.received >= sample_rate / 4) {
                 // Hold the scorer on its first progress report. Capture must

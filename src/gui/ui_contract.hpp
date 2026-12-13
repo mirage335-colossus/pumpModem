@@ -56,7 +56,7 @@ enum class Field {
     matrix_security, matrix_key_status, matrix_volume,
     matrix_suite_status, matrix_suite_results, matrix_suite_test_to_fail, matrix_qr_brightness,
     matrix_link_tuned_rf_error, matrix_link_if_frequency, matrix_link_if_oscillator, matrix_link_capture,
-    matrix_preamble_repeats, count
+    matrix_preamble_repeats, matrix_header_status, matrix_link_preset, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -82,7 +82,6 @@ enum class Command {
     matrix_run_hf_mediocre_suite, matrix_run_hf_crystal_suite,
     matrix_run_hf_all_suites, matrix_run_sub9_all_suites, matrix_run_sub9_tcxo_suite, matrix_run_sub9_ocxo_suite,
     matrix_run_eme_ocxo_suite,
-    matrix_load_acoustic_preset, matrix_load_sub9_preset, matrix_load_eme_preset, matrix_load_hf_preset,
     matrix_run_acoustic_suite, matrix_run_eme_xo_suite,
     matrix_run_eme_all_suites, matrix_run_acoustic_all_suites,
     matrix_run_eme_ic7100_if_suite, matrix_run_eme_cb_lead_in_suite, matrix_run_eme_ic_lead_in_suite

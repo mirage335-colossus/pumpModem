@@ -3570,57 +3570,59 @@ void matrix_console_applies_link_presets() {
     const auto& command=matrix_console_field(F::matrix_link_command);
     const auto& load=matrix_console_command(C::matrix_load_link_command);
     const auto& lead_in=matrix_console_field(F::matrix_preamble_repeats);
-    const auto& sub9=matrix_console_command(C::matrix_load_sub9_preset);
-    const auto& acoustic=matrix_console_command(C::matrix_load_acoustic_preset);
-    const auto& hf=matrix_console_command(C::matrix_load_hf_preset);
+    const auto& preset=matrix_console_field(F::matrix_link_preset);
+    const auto& header_status=matrix_console_field(F::matrix_header_status);
     const auto& qr=matrix_bitmap(ui::Bitmap::matrix_qr);
     const auto& brightness=matrix_console_field(F::matrix_qr_brightness);
-    const auto& eme=matrix_console_command(C::matrix_load_eme_preset);
     const auto& console_controls=ui::console_screen();
     const auto sizing=app.window_sizing();
-    for(const auto [action,label]:{std::pair{&sub9,"Sub9"},std::pair{&acoustic,"Acoustic"},
-                                   std::pair{&eme,"EME"},std::pair{&hf,"HF"}}) {
-        const auto view=app.control(*action);
-        check(view.visible&&view.enabled&&view.label==label,
-              "Matrix Console omitted a labeled link configuration preset");
+    constexpr std::array expected_presets{std::pair{"select","Select preset"},std::pair{"acoustic","Acoustic"},
+        std::pair{"sub9","Sub9"},std::pair{"eme","EME"},std::pair{"hf","HF"},std::pair{"vhf","VHF"}};
+    const auto preset_view=app.control(preset);
+    check(preset_view.visible&&preset_view.enabled&&preset_view.state.selected=="select"&&
+          preset_view.state.options.size()==expected_presets.size()&&
+          std::ranges::all_of(expected_presets,[&](const auto& expected) {
+              return std::ranges::any_of(preset_view.state.options,[&](const auto& option) {
+                  return option.id==expected.first&&option.label==expected.second;
+              });
+          }),"Matrix omitted a labeled link preset or its initial placeholder");
+    for(const auto page:{ui::Page::matrix_setup,ui::Page::matrix_simulation,ui::Page::matrix_processing,
+                        ui::Page::matrix_transmission,ui::Page::matrix_test_suite}) {
+        app.select_page(page);
+        check(app.control(preset).visible&&app.control(header_status).visible,
+              "Changing Matrix tabs hid the preset selector or session header");
     }
+    app.select_page(ui::Page::console);
     const auto check_command_geometry=[&] {
         const auto command_layout=app.control_layout(command,sizing.min_width,sizing.min_height,console_controls);
         const auto load_layout=app.control_layout(load,sizing.min_width,sizing.min_height,console_controls);
-        const auto security_layout=app.control_layout(matrix_console_field(F::matrix_security),
-            sizing.min_width,sizing.min_height,console_controls);
         check(command_layout.has_label&&command_layout.widget.w>0&&command_layout.widget.h>0&&
               load_layout.widget.y==command_layout.label.y&&load_layout.widget.h==command_layout.label.h&&
               load_layout.widget.x+load_layout.widget.w==command_layout.widget.x+command_layout.widget.w,
               "Matrix Console Load must be a compact control on the Link command label row, aligned to the editor edge");
-        const auto first_preset=app.control_layout(acoustic,sizing.min_width,sizing.min_height,console_controls).widget;
-        check(first_preset.y==command_layout.label.y&&
-              first_preset.x>=command_layout.widget.x+command_layout.widget.w,
-              "Matrix Console preset column must begin beside the Link command label");
-        int last_preset_bottom=first_preset.y;
-        for(const auto* preset:{&acoustic,&sub9,&eme,&hf}) {
-            const auto box=app.control_layout(*preset,sizing.min_width,sizing.min_height,console_controls).widget;
-            check(box.w>0&&box.h>0&&box.y>=last_preset_bottom&&box.x==first_preset.x&&box.w==first_preset.w,
-                  "Matrix Console presets must form one aligned vertical column beside Link command");
-            last_preset_bottom=box.y+box.h;
-        }
-        check(last_preset_bottom<=security_layout.label.y,
-              "Matrix Console preset column overlaps the Security row at minimum window size");
+        const auto repeat=app.control_layout(lead_in,sizing.min_width,sizing.min_height,console_controls).frame;
+        const auto workspace=app.control_layout(matrix_console_field(F::matrix_workspace),
+            sizing.min_width,sizing.min_height,console_controls).frame;
+        check(repeat.w>0&&repeat.y==workspace.y&&repeat.x+repeat.w<workspace.x,
+              "Matrix Lead-in repeats did not sit immediately left of DSP workspace");
     };
     check(!app.control(command).visible&&!app.control(load).visible&&
-          app.control(qr).visible&&app.control(brightness).visible&&
+          app.control(qr).visible&&app.control(brightness).visible&&!app.control(lead_in).visible&&
           app.field(F::matrix_qr_brightness).selected=="dark",
           "Matrix Console did not replace Link command with the default message QR outside Developer mode");
     const auto qr_layout=app.control_layout(qr,sizing.min_width,sizing.min_height,console_controls).widget;
-    const auto brightness_layout=app.control_layout(brightness,sizing.min_width,sizing.min_height,console_controls).widget;
-    const auto first_preset=app.control_layout(acoustic,sizing.min_width,sizing.min_height,console_controls).widget;
-    check(qr_layout.w>0&&qr_layout.w==qr_layout.h&&qr_layout.x+qr_layout.w<=first_preset.x&&
-          brightness_layout.y<=qr_layout.y&&brightness_layout.y<first_preset.y&&
-          brightness_layout.x>=first_preset.x,
-          "Matrix Console QR is not square beside presets with brightness above the preset column");
+    const auto brightness_layout=app.control_layout(brightness,sizing.min_width,sizing.min_height,console_controls).frame;
+    const auto preset_layout=app.control_layout(preset,sizing.min_width,sizing.min_height,console_controls).frame;
+    const auto tabs=app.tab_layout(sizing.min_width,sizing.min_height);
+    check(qr_layout.w>=110&&qr_layout.w==qr_layout.h&&qr_layout.y>=preset_layout.y+preset_layout.h&&
+          !tabs.empty()&&tabs.back().frame.x+tabs.back().frame.w<brightness_layout.x&&
+          tabs.back().frame.y==brightness_layout.y&&brightness_layout.y==preset_layout.y&&
+          brightness_layout.x+brightness_layout.w<preset_layout.x&&
+          preset_layout.x+preset_layout.w>=sizing.min_width-24,
+          "Matrix Console omitted the larger QR or the two controls at the right of the tab bar");
     app.toggle(F::developer_mode,true);
     check(app.control(command).visible&&app.control(load).visible&&
-          !app.control(qr).visible&&!app.control(brightness).visible,
+          !app.control(qr).visible&&!app.control(brightness).visible&&app.control(lead_in).visible,
           "Developer mode did not replace the QR area with Link command controls");
     check_command_geometry();
     app.toggle(F::developer_mode,false);
@@ -3647,21 +3649,21 @@ void matrix_console_applies_link_presets() {
     settle();
 
     app.toggle(F::developer_mode,false);
-    const auto check_preset=[&](const ui::Control& button,std::string_view input) {
-        check(app.control(button).visible&&app.control(button).enabled,
+    const auto check_preset=[&](const char* id,std::string_view input,bool allow_wide_if=false) {
+        check(app.control(preset).visible&&app.control(preset).enabled,
               "Matrix Console preset was unavailable outside Developer mode");
-        app.activate(button);
-        check(app.field(F::matrix_link_status).text=="Applying…",
-              "Matrix Console preset did not show its Applying status");
-        settle();
+        app.select(preset,id);
+        check(app.field(F::matrix_link_preset).selected==id&&app.field(F::matrix_link_status).text=="Applying…",
+              "Matrix Console did not show its selected preset while applying it");
+        settle(allow_wide_if);
         check(launch_command::parse_matrix_link(app.field(F::matrix_link_command).text)==
               launch_command::parse_matrix_link(input),
               "Matrix Console preset did not apply the exact declared link configuration");
     };
-    check_preset(sub9,"--tx-power 50mW --path-loss-db 109 --noise-dbm-hz -89 --extra-margin-db 3 "
+    check_preset("sub9","--tx-power 50mW --path-loss-db 109 --noise-dbm-hz -89 --extra-margin-db 3 "
         "--oscillator gpsdo-xo --rf-oscillator baseband-clock --spread-preset sub9-best --waveform auto "
         "--shift 0 --carrier 8125 --oscillator-environment verified-lock");
-    check_preset(acoustic,"--tx-power 1W --path-loss-db 4.21 --noise-dbm-hz -73.5 --extra-margin-db 60 "
+    check_preset("acoustic","--tx-power 1W --path-loss-db 4.21 --noise-dbm-hz -73.5 --extra-margin-db 60 "
         "--oscillator crystal --rf-oscillator crystal --spread-preset none --waveform auto "
         "--shift 0 --carrier auto --oscillator-environment verified-lock");
     const auto& acoustic_estimate=app.field(F::matrix_link_plan).text;
@@ -3673,15 +3675,27 @@ void matrix_console_applies_link_presets() {
           "Acoustic Auto preset did not resolve to 62.5 Hz or retain its requested reserve");
     check(app.field(F::matrix_link_carrier).text=="Auto",
           "Switching from Sub9 did not reset its absolute carrier for Acoustic");
-    check_preset(hf,"--tx-power 2mW --path-loss-db 150 --noise-dbm-hz -170 --extra-margin-db 3 "
+    check_preset("hf","--tx-power 2mW --path-loss-db 150 --noise-dbm-hz -170 --extra-margin-db 3 "
         "--oscillator crystal --rf-oscillator cb-ssb --spread-preset hf-worst --waveform auto "
         "--shift 3e7 --carrier auto --oscillator-environment verified-lock");
     check(app.field(F::matrix_link_carrier).text=="Auto",
           "The HF preset did not keep an automatic absolute carrier");
+    check_preset("vhf","--tx-power 40W --path-loss-db 200 --noise-dbm-hz -174 --extra-margin-db 3 "
+        "--oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-best --waveform auto "
+        "--shift 1.44e+08 --carrier auto --oscillator-environment auto",true);
     constexpr std::string_view verified_eme="--modem matrix --tx-power 1500W --path-loss-db 186 --noise-dbm-hz -178 --extra-margin-db 3 "
         "--oscillator crystal --rf-oscillator gpsdo-xo --spread-preset eme-focused --waveform auto "
         "--shift 5.8e+09 --carrier auto --oscillator-environment verified-lock";
-    check_preset(eme,verified_eme);
+    check_preset("eme",verified_eme);
+    const auto applied=app.field(F::matrix_link_command).text;
+    const auto preset_reset_deadline=std::chrono::steady_clock::now()+2s;
+    while(app.field(F::matrix_link_preset).selected!="select"&&std::chrono::steady_clock::now()<preset_reset_deadline) {
+        app.tick();
+        std::this_thread::sleep_for(10ms);
+    }
+    check(app.field(F::matrix_link_preset).selected=="select"&&app.field(F::matrix_link_command).text==applied&&
+          app.field(F::matrix_link_status).text=="Accepted",
+          "Returning to Select preset changed the accepted link");
     const auto& eme_estimate=app.field(F::matrix_link_plan).text;
     check(eme_estimate.find("31.25 Hz rate / 31.25 Hz spacing")!=std::string::npos&&
           eme_estimate.find("1 copies · 1 cells per tone · 1.02 s per 10-bit word")!=std::string::npos&&
@@ -3776,6 +3790,12 @@ void matrix_console_applies_link_presets() {
           ("Matrix lead-in airtime or draft bits differ: Off ["+baseline_airtime+"], one ["+one_repeat_airtime+
           "], two ["+repeated_airtime+"], bits ["+app.field(F::matrix_message_bits).text+"], repeats "+
           app.field(F::matrix_preamble_repeats).selected).c_str());
+    app.toggle(F::developer_mode,false);
+    check(!app.control(lead_in).visible&&app.field(F::matrix_operation_status).text==repeated_airtime,
+          "Hiding the Matrix lead-in control changed the active airtime");
+    app.toggle(F::developer_mode,true);
+    check(app.control(lead_in).visible&&app.field(F::matrix_preamble_repeats).selected=="2",
+          "Restoring the Matrix lead-in control lost its configured repeats");
 
     app.edit(command,"--rf-oscillator cb-ssb --receive-if wide-eme-coarse");
     app.activate(load);
@@ -3842,7 +3862,7 @@ void matrix_console_applies_link_presets() {
           "Loading full Wide EME retained the former coarse-tuning mode");
 
     app.select_page(ui::Page::console);
-    app.activate(eme);
+    app.select(preset,"eme");
     settle();
     station=launch_command::parse_matrix_link(app.field(F::matrix_link_command).text);
     check(!station.if_frequency_hz&&!station.if_oscillator&&!station.receive_tuned_rf_error_hz&&
@@ -4539,7 +4559,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     app.select_page(ui::Page::console);
     app.toggle(F::developer_mode,true);
     const auto& console_command_control=matrix_console_field(F::matrix_link_command);
-    app.activate(matrix_console_command(C::matrix_load_sub9_preset));
+    app.select(matrix_console_field(F::matrix_link_preset),"sub9");
     const auto wait_link_accepted=[&] {
         const auto deadline=std::chrono::steady_clock::now()+2s;
         while(app.field(F::matrix_link_status).text!="Accepted"&&

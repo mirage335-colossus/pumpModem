@@ -25,16 +25,19 @@ Normally leave **Carrier frequency** on **Auto** and set **RF shift (Hz)**.
 An entered carrier is the absolute frequency including RF shift. The local
 audio center is the entered carrier minus the shift. The same carrier field
 accepts manual entries and the [Sub9 presets](#sub9-waveform-and-carrier).
-Choose **Acoustic**, **Sub9**, **EME**, or **HF** from the preset column
-to apply a complete link configuration. The QR preview beside it shows the
-active outgoing text draft. Use the dropdown above the presets to set
+Choose **Acoustic**, **Sub9**, **EME**, **HF**, or **VHF** from **Select preset**
+at the right of the tabs to apply a complete link configuration. The
+VHF preset uses 40 W at 144 MHz with 200 dB path loss, −174 dBm/Hz noise,
+a 3 dB reserve, a crystal baseband, an IC-7100-class RF reference and HF Best
+spread. The QR preview shows the active outgoing text draft. Use the
+dropdown to the left of **Select preset** to set
 **Normal**, **Dim**, **Dark**, or **Off**. Click the preview to enlarge it
 for scanning. [Optical QR transfers](qr.md)
 
 Turn on **Developer mode** to show **Link command** and **Load** in the QR
 area. Copy the accepted declarations for diagnostics, or paste a Matrix
 link command and choose **Load** to apply its link budget, oscillator and
-spread settings. The preset column is available in both views.
+spread settings. The preset selector is available in both views.
 Advanced waveform overrides and message drafts are configured separately.
 The Console action follows **Operation**. It shows **Transmit message** for
 Live audio and **Run simulation** for Simulation. Switching into Simulation
@@ -60,6 +63,10 @@ bits of the last word with ones. The receiver consumes whole prefix codes
 before discarding that final padding, which preserves trailing spaces.
 For example, `t` compresses to `010` and sends the single word `0101111111`.
 The Console estimates DATA airtime separately from the following quiet time.
+After playback ends, **Cancel** counts down for up to five seconds of the
+remaining quiet wait. If quiet time remains, **Cancel quiet wait** releases
+the transmit wait while the receiver continues listening. Skipping the
+remaining wait can leave the far-end receiver without a scored quiet slot.
 Raw mode accepts 1 to 890 bits and pads an incomplete last word with zeros.
 The receive browser retains the complete words in both modes and labels a
 valid text interpretation as **Possible text**. Arbitrary raw words can also

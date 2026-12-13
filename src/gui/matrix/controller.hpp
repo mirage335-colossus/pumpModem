@@ -9,6 +9,7 @@
 #include <array>
 #include <functional>
 #include <memory>
+#include <string_view>
 
 namespace datapump::gui::launch_command { struct MatrixLinkPatch; }
 namespace datapump::gui { struct ResourceHistory; }
@@ -55,6 +56,7 @@ public:
     std::uint64_t suite_activity_revision() const;
 private:
     void apply_pending_link(bool immediate = false);
+    void apply_link_command(std::string_view);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

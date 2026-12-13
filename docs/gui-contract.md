@@ -48,6 +48,10 @@ scale. The compact scope selector sits at the top of the right sidebar. Visualiz
 controls are below the plots, with replay, live status and **TX Volume** in the
 bottom row. The live status shows active FSK rate and tone spacing, whole
 seconds scored out of capture, and the estimated link margin when available.
+Beside the modem selector, the Matrix header identifies the active operation.
+A seriously backed-up receive queue or scorer shows a red warning. Capture
+overflow stays red until another receive session starts or received data is
+cleared.
 The CPU and GPU footer counts cover the last ten seconds. For long holds,
 they count completed rolling projection cells. Other profiles show job
 counts. The traces still show utilization. The GPU trace uses the selected
@@ -79,9 +83,9 @@ count, defaulting to one.
 Console holds Security, the named key entry selector, and the keyfile open
 and generation actions. Matrix Setup holds calendar, audio, compute,
 wide EME capture, independent IF-radio and external receive-tuning declarations.
-The Console defaults **Lead-in repeats** to Auto and adds airtime when the
-selected Wide EME link needs coarse receiver tuning. Each copy has its own scored quiet
-boundary. The decision panel reports the measured signed RX offset for
+**Lead-in repeats** sits beside **DSP workspace** in Developer mode. Its
+default Auto adds airtime when the selected Wide EME link needs coarse receiver
+tuning. Each copy has its own scored quiet boundary. The decision panel reports the measured signed RX offset for
 Wide EME DATA to assist external tuning. A declared-model simulation can
 exercise the tuner and reports its commanded offset and step count.
 Matrix Simulation holds channel and receiver settings plus the emitted
@@ -95,9 +99,11 @@ focused tests with verified GPSDO references, custom wide EME capture, and
 late entry during an IC-class lead-in and automatic tuning during a CB-class
 lead-in. The boxed Acoustic
 group runs None and Acoustic Worst at the 96 dB sensitivity ceiling with Auto
-waveform selection. The Console has Acoustic, Sub9, EME and HF
-presets in both views. The normal view shows the outgoing text QR and
-brightness selector. Developer mode shows Link command and Load in that area.
+waveform selection. The preset selector at the right end of the tabs offers
+Acoustic, Sub9, EME, HF and VHF. It briefly shows the selected preset before
+returning to **Select preset**. In normal view, QR brightness sits to its left
+and the larger outgoing text QR stays on the Console. Developer mode shows
+**Link command** and **Load** in the preview area.
 A complete pasted link command starts from the default IF and tuner settings.
 A partial command edits its supplied fields.
 The tab runs individual suites, all suites in a selected group, or all suites.

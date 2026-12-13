@@ -465,18 +465,33 @@ ui::Rect Application::tabs_bounds(int width,int height) const {
 }
 std::vector<ui::TabLayout> Application::tab_layout(int width,int height) const {
     auto result=ui::tab_layout(width,height,ui::pages());
-    if(impl_->matrix_selected()) {
+    const bool matrix=impl_->matrix_selected();
+    for(auto& tab:result)tab.visible=page_visible(tab.page);
+    if(matrix) {
         const auto suite=std::ranges::find(result,ui::Page::matrix_test_suite,&ui::TabLayout::page);
         if(suite!=result.end())std::rotate(suite,suite+1,result.end());
     }
     const auto bounds=tabs_bounds(width,height);
-    int x=bounds.x;
-    for(auto& tab:result) {
-        tab.visible=page_visible(tab.page);
-        if(impl_->fast_selected()||impl_->matrix_selected()) {
+    if(impl_->fast_selected()||matrix) {
+        int total_width=0;
+        for(const auto& tab:result)if(tab.visible)total_width+=tab.frame.w;
+        int available=total_width;
+        if(matrix) {
+            const bool developer=impl_->developer_mode.checked;
+            const auto controls=ui::DesktopLayout(width,height,true,false,developer);
+            const auto& choice=controls[developer?ui::Slot::matrix_link_preset:ui::Slot::matrix_qr_brightness];
+            available=std::clamp(choice.x-bounds.x-8,0,total_width);
+        }
+        int used=0;
+        int x=bounds.x;
+        for(auto& tab:result) {
             tab.frame.x=x;
             tab.frame.y=bounds.y;
-            if(tab.visible)x+=tab.frame.w;
+            if(!tab.visible)continue;
+            used+=tab.frame.w;
+            const int end=bounds.x+used*available/total_width;
+            tab.frame.w=end-x;
+            x=end;
         }
     }
     return result;

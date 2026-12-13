@@ -92,6 +92,26 @@ std::optional<SpreadTestSuite> selected_suite(Command command) {
 }
 std::size_t index(Field field) { return static_cast<std::size_t>(field); }
 constexpr std::string_view eme_power_preset = "1500";
+struct LinkPreset {
+    std::string_view id, label, command;
+};
+constexpr LinkPreset link_presets[]{
+    {"acoustic","Acoustic","--tx-power 1W --path-loss-db 4.21 --noise-dbm-hz -73.5 --extra-margin-db 60 "
+        "--oscillator crystal --rf-oscillator crystal --spread-preset none "
+        "--waveform auto --shift 0 --carrier auto --oscillator-environment verified-lock"},
+    {"sub9","Sub9","--tx-power 50mW --path-loss-db 109 --noise-dbm-hz -89 --extra-margin-db 3 "
+        "--oscillator gpsdo-xo --rf-oscillator baseband-clock --spread-preset sub9-best "
+        "--waveform auto --shift 0 --carrier 8125 --oscillator-environment verified-lock"},
+    {"eme","EME","--tx-power 1500W --path-loss-db 186 --noise-dbm-hz -178 --extra-margin-db 3 "
+        "--oscillator crystal --rf-oscillator gpsdo-xo --spread-preset eme-focused "
+        "--waveform auto --shift 5.8e+09 --carrier auto --oscillator-environment verified-lock"},
+    {"hf","HF","--tx-power 2mW --path-loss-db 150 --noise-dbm-hz -170 --extra-margin-db 3 "
+        "--oscillator crystal --rf-oscillator cb-ssb --spread-preset hf-worst "
+        "--waveform auto --shift 3e+07 --carrier auto --oscillator-environment verified-lock"},
+    {"vhf","VHF","--tx-power 40W --path-loss-db 200 --noise-dbm-hz -174 --extra-margin-db 3 "
+        "--oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-best "
+        "--waveform auto --shift 1.44e+08 --carrier auto --oscillator-environment auto"}
+};
 void choice(FieldState& state,std::string selected,std::initializer_list<std::pair<const char*,const char*>> options) {
     state.selected=std::move(selected);
     for(const auto& [id,label]:options)state.options.push_back({id,label,true});
@@ -302,6 +322,11 @@ struct Controller::Impl {
         choice(fields[index(Field::matrix_editor_mode)],"text",{{"text","Text"},{"bits","Raw bits"}});
         choice(fields[index(Field::matrix_qr_brightness)],"dark",{{"normal","Normal"},{"dim","Dim"},
             {"dark","Dark"},{"off","Off"}});
+        auto& preset=fields[index(Field::matrix_link_preset)];
+        choice(preset,"select",{{"select","Select preset"}});
+        for(const auto& option:link_presets)
+            preset.options.push_back({std::string(option.id),std::string(option.label)});
+        fields[index(Field::matrix_header_status)].text=simulationOnly?"Matrix simulation ready":"Matrix idle";
         choice(fields[index(Field::matrix_scope_view)],"auto",{{"auto","Auto"},{"input","Captured I/Q"},
                {"tones","Decoded tones"},{"transmit","Transmit output"}});
         transmit_waterfall.set_view(WaterfallView::fft_power);
@@ -520,7 +545,10 @@ struct Controller::Impl {
     bool preserve_history_next_start=false;
     bool queued_transmit=false, stop_for_restart=false;
     std::chrono::steady_clock::time_point retry_live_at{};
+    std::optional<ReplayClock::time_point> preset_reset_at;
     std::chrono::steady_clock::time_point transmit_after{};
+    ReplayClock::time_point quiet_cancel_at{};
+    std::optional<std::chrono::seconds> shown_quiet_cancel_delay;
     std::chrono::steady_clock::time_point notice_until{};
     std::chrono::steady_clock::duration transmit_quiet_duration{};
     std::atomic<std::uint64_t> transmit_frames=0, transmit_total_frames=0;
@@ -548,6 +576,9 @@ struct Controller::Impl {
     bool transmit_is_simulated=false;
     bool simulation_output_active=false;
     std::uint64_t captured_through=0;
+    double live_capture_queue_load=0.;
+    std::optional<ReplayClock::time_point> backlog_since;
+    bool receive_backlog_warning=false, receive_overflow=false, pending_receive_overflow=false;
     std::shared_ptr<const datapump::matrix::TransmitPreview> pending_preview;
     std::shared_ptr<const datapump::matrix::Receipt> computed_search_observation;
     std::vector<std::shared_ptr<const datapump::matrix::Receipt>> computed_receipts;
@@ -594,6 +625,20 @@ struct Controller::Impl {
     bool history_dragging=false;
     std::optional<ReplayClock::time_point> follow_after;
     static constexpr auto history_idle=std::chrono::seconds(3);
+    static constexpr auto quiet_cancel_lockout=std::chrono::seconds(5);
+
+    bool tx_quiet_wait(ReplayClock::time_point now) const {
+        return now<transmit_after;
+    }
+
+    // An active operation keeps its own Cancel action. A live listener
+    // can continue receiving while the operator skips the transmit wait.
+    std::optional<std::chrono::seconds> quiet_cancel_delay(ReplayClock::time_point now) const {
+        if(!tx_quiet_wait(now)||suite_active()||queued_transmit||transmit_worker||
+           replay_playing||(running&&!live_listener))return {};
+        const auto until=std::min(transmit_after,quiet_cancel_at);
+        return std::chrono::ceil<std::chrono::seconds>(std::max(until-now,ReplayClock::duration::zero()));
+    }
 
     datapump::matrix::MessageKind message_kind() const {
         return fields[index(Field::matrix_editor_mode)].selected=="bits"?
@@ -1549,6 +1594,9 @@ struct Controller::Impl {
         if(worker.joinable())worker.request_stop();
     }
     bool suite_active() const { return requested_suite.has_value()||suite_running; }
+    bool preset_available() const {
+        return selected&&!closing&&!suite_active()&&!queued_transmit&&(!running||live_listener);
+    }
     Compute configured_compute() const {
         if(!fields[index(Field::matrix_gpu)].checked)return Compute::cpu;
         const auto& route=fields[index(Field::matrix_compute)].selected;
@@ -1934,6 +1982,68 @@ struct Controller::Impl {
         processing={};
         processing.compute=compute;
         processing.rolling_projection=rolling_projection;
+        live_capture_queue_load=0.;
+        backlog_since.reset();
+        receive_backlog_warning=false;
+        receive_overflow=false;
+        pending_receive_overflow=false;
+    }
+    void refresh_header_status(ReplayClock::time_point now) {
+        const bool receiving=running&&live_listener&&live_ready;
+        // The converter can publish observations while the scorer is still
+        // busy. Keep checking that lag even between scoring updates.
+        const auto converted_ahead=captured_through-std::min(captured_through,processing.received);
+        const double scorer_lag=receiving?double(converted_ahead)/waterfall.iq_rate():0.;
+        // Queue fill counts only samples waiting for processing. Normal
+        // accumulation of the first complete DATA aperture is separate.
+        if(!receiving||(live_capture_queue_load<.4&&scorer_lag<2.)) {
+            backlog_since.reset();
+            receive_backlog_warning=false;
+        } else if(live_capture_queue_load>=.5||scorer_lag>=5.) {
+            if(!backlog_since)backlog_since=now;
+            if(live_capture_queue_load>=.8||scorer_lag>=15.||now-*backlog_since>=std::chrono::seconds(2))
+                receive_backlog_warning=true;
+        } else if(!receive_backlog_warning) {
+            backlog_since.reset();
+        }
+
+        std::string text;
+        auto tone=TextTone::normal;
+        if(transmit_worker||queued_transmit) {
+            text=transmit_frames.load(std::memory_order_relaxed)?"Matrix transmitting":"Matrix preparing TX";
+        } else if(suite_active()) {
+            text="Matrix testing";
+        } else if(receive_overflow&&live_selected()) {
+            text="Matrix RX overflow · capture stopped";
+            tone=TextTone::negative;
+        } else if(receiving) {
+            text="Matrix receiving";
+            if(receive_backlog_warning) {
+                if(live_capture_queue_load>=.4) {
+                    const auto percent=static_cast<int>(std::lround(100.*live_capture_queue_load));
+                    text+=" · backlog "+std::to_string(percent)+"%";
+                } else text+=" · backlog "+std::to_string(static_cast<std::uint64_t>(scorer_lag))+"s";
+                tone=TextTone::negative;
+            } else if(tx_quiet_wait(now))text+=" · TX quiet";
+        } else if(tx_quiet_wait(now)&&live_selected()) {
+            text="Matrix TX quiet";
+        } else if(running&&live_listener) {
+            text="Matrix opening audio";
+        } else if(running&&preview_run) {
+            text="Matrix preparing preview";
+        } else if(running&&simulation_run) {
+            text="Matrix simulating";
+        } else if(replay_playing) {
+            text="Matrix simulation replay";
+        } else {
+            text=live_selected()?"Matrix idle":"Matrix simulation ready";
+        }
+        auto& header=fields[index(Field::matrix_header_status)];
+        if(header.text!=text||header.text_tone!=tone) {
+            header.text=std::move(text);
+            header.text_tone=tone;
+            ++revision;
+        }
     }
     void refresh_processing() {
         std::ostringstream text;
@@ -2310,6 +2420,18 @@ void Controller::apply_pending_link(bool immediate) {
     restart_live();
     ++impl_->revision;
 }
+void Controller::apply_link_command(std::string_view command) {
+    impl_->begin_link_feedback();
+    try {
+        load_link_settings(launch_command::parse_matrix_link(command));
+    } catch(const std::exception& error) {
+        // An earlier edit may still settle, but its result must not replace this feedback.
+        impl_->report_pending_link_result=false;
+        impl_->finish_link_feedback("Rejected command");
+        impl_->fields[index(Field::matrix_status)].text=std::string("Link command rejected: ")+error.what();
+    }
+    ++impl_->revision;
+}
 void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch) {
     auto settings=impl_->accepted_link_settings;
     const auto merge=[&](auto member) {
@@ -2408,6 +2530,12 @@ void Controller::set_devices(const std::vector<audio::Device>& devices) {
 }
 void Controller::poll() {
     std::unique_lock lock(impl_->mutex);
+    if(std::exchange(impl_->pending_receive_overflow,false))impl_->receive_overflow=true;
+    if(impl_->preset_reset_at&&Impl::ReplayClock::now()>=*impl_->preset_reset_at) {
+        impl_->preset_reset_at.reset();
+        impl_->fields[index(Field::matrix_link_preset)].selected="select";
+        ++impl_->revision;
+    }
     if(impl_->pending_operation_workspace) {
         impl_->operation_workspace=std::move(*impl_->pending_operation_workspace);
         impl_->pending_operation_workspace.reset();
@@ -2470,6 +2598,7 @@ void Controller::poll() {
         ++impl_->revision;
     }
     for(auto& update:impl_->pending) {
+        if(impl_->live_listener)impl_->live_capture_queue_load=update.live_capture_queue_load;
         if(update.tuning)impl_->simulation_tuning=std::move(update.tuning);
         if(update.input_frames_total) {
             impl_->simulated_frames=update.input_frames_processed;
@@ -2545,7 +2674,11 @@ void Controller::poll() {
             impl_->move_history(0);
             ++impl_->bitmap_revision;
         }
-        if(terminal_was_transmit)impl_->transmit_after=Impl::ReplayClock::now()+impl_->transmit_quiet_duration;
+        if(terminal_was_transmit) {
+            const auto now=Impl::ReplayClock::now();
+            impl_->transmit_after=now+impl_->transmit_quiet_duration;
+            impl_->quiet_cancel_at=now+Impl::quiet_cancel_lockout;
+        }
         if(impl_->discard_receive_output&&!terminal_was_transmit) {
             impl_->simulation_run=false;
             impl_->preview_run=false;
@@ -2592,15 +2725,19 @@ void Controller::poll() {
         progress<<live_status_prefix<<static_cast<std::uint64_t>(impl_->processing.scored_through/rate)
             <<"s/"<<static_cast<std::uint64_t>(captured/rate)<<"s scored";
         const auto now=Impl::ReplayClock::now();
-        if(now<impl_->transmit_after)
+        if(impl_->tx_quiet_wait(now))
             progress<<" - TX quiet "<<std::chrono::ceil<std::chrono::seconds>(impl_->transmit_after-now).count()<<"s";
         auto& status=impl_->fields[index(Field::matrix_status)].text;
         const auto text=progress.str();
         if(status!=text){status=text;++impl_->revision;}
     }
     if(impl_->replay_playing)impl_->advance_playback();
+    const auto quiet_cancel_delay=impl_->quiet_cancel_delay(Impl::ReplayClock::now());
+    if(std::exchange(impl_->shown_quiet_cancel_delay,quiet_cancel_delay)!=quiet_cancel_delay)
+        ++impl_->revision;
     impl_->refresh_processing();
     impl_->refresh_operation_status();
+    impl_->refresh_header_status(Impl::ReplayClock::now());
     if(impl_->refresh_decision())++impl_->revision;
     const bool worker_finished=!impl_->running.load();
     lock.unlock();
@@ -2706,6 +2843,24 @@ void Controller::select(Field field,std::string value) {
     if(field==Field::matrix_scope_view&&impl_->transmitting_plots())return;
     if(field==Field::matrix_signals) {
         impl_->select_message(value);
+        return;
+    }
+    if(field==Field::matrix_link_preset) {
+        if(!impl_->preset_available())return;
+        auto& selection=impl_->fields[index(field)].selected;
+        if(value=="select") {
+            impl_->preset_reset_at.reset();
+            if(selection!=value) {
+                selection=std::move(value);
+                ++impl_->revision;
+            }
+            return;
+        }
+        const auto preset=std::ranges::find(link_presets,value,&LinkPreset::id);
+        if(preset==std::end(link_presets))return;
+        selection=std::move(value);
+        impl_->preset_reset_at=Impl::ReplayClock::now()+std::chrono::seconds(1);
+        apply_link_command(preset->command);
         return;
     }
     auto& state=impl_->fields[index(field)];
@@ -2923,6 +3078,18 @@ void Controller::activate(Command command) {
         return;
     }
     if(command==Command::matrix_cancel) {
+        const auto now=Impl::ReplayClock::now();
+        if(const auto delay=impl_->quiet_cancel_delay(now)) {
+            if(delay->count()!=0)return;
+            impl_->transmit_after={};
+            impl_->quiet_cancel_at={};
+            impl_->shown_quiet_cancel_delay.reset();
+            impl_->fields[index(Field::matrix_status)].text="TX quiet wait skipped";
+            impl_->notice_until=now+std::chrono::seconds(3);
+            ++impl_->revision;
+            apply_pending_link(true);
+            return;
+        }
         if(impl_->queued_transmit) {
             impl_->queued_transmit=false;
             impl_->queued_words.clear();
@@ -2957,58 +3124,15 @@ void Controller::activate(Command command) {
         impl_->move_history(command==Command::matrix_previous?current+1:(current?current-1:0));
         return;
     }
-    if(command==Command::matrix_load_link_command||
-       (command>=Command::matrix_load_acoustic_preset&&command<=Command::matrix_load_hf_preset)) {
+    if(command==Command::matrix_load_link_command) {
         if(!enabled(command))return;
-        impl_->begin_link_feedback();
-        try {
-            if(command==Command::matrix_load_link_command) {
-                load_link_settings(launch_command::parse_matrix_link(impl_->fields[index(Field::matrix_link_command)].text));
-            } else {
-                std::string_view preset;
-                switch(command) {
-                case Command::matrix_load_acoustic_preset:
-                    preset="--modem matrix --tx-power 1W --path-loss-db 4.21 --noise-dbm-hz -73.5 --extra-margin-db 60 "
-                        "--oscillator crystal --rf-oscillator crystal --spread-preset none "
-                        "--waveform auto --shift 0 --carrier auto --oscillator-environment verified-lock";
-                    break;
-                case Command::matrix_load_sub9_preset:
-                    preset="--modem matrix --tx-power 50mW --path-loss-db 109 --noise-dbm-hz -89 --extra-margin-db 3 "
-                        "--oscillator gpsdo-xo --rf-oscillator baseband-clock --spread-preset sub9-best "
-                        "--waveform auto --shift 0 --carrier 8125 --oscillator-environment verified-lock";
-                    break;
-                case Command::matrix_load_eme_preset:
-                    preset="--modem matrix --tx-power 1500W --path-loss-db 186 --noise-dbm-hz -178 --extra-margin-db 3 "
-                        "--oscillator crystal --rf-oscillator gpsdo-xo --spread-preset eme-focused "
-                        "--waveform auto --shift 5.8e+09 --carrier auto --oscillator-environment verified-lock";
-                    break;
-                case Command::matrix_load_hf_preset:
-                    preset="--modem matrix --tx-power 2mW --path-loss-db 150 --noise-dbm-hz -170 --extra-margin-db 3 "
-                        "--oscillator crystal --rf-oscillator cb-ssb --spread-preset hf-worst "
-                        "--waveform auto --shift 3e+07 --carrier auto --oscillator-environment verified-lock";
-                    break;
-                default:break;
-                }
-                auto settings=launch_command::parse_matrix_link(preset);
-                settings.if_frequency_hz=0.;
-                settings.receive_tuned_rf_error_hz=0.;
-                settings.wide_eme_capture=false;
-                load_link_settings(settings);
-            }
-        } catch(const std::exception& error) {
-            // An earlier text edit can still settle, but its result belongs to
-            // that edit and must not replace the command's feedback.
-            impl_->report_pending_link_result=false;
-            impl_->finish_link_feedback("Rejected command");
-            impl_->fields[index(Field::matrix_status)].text=std::string("Link command rejected: ")+error.what();
-        }
-        ++impl_->revision;
+        apply_link_command(impl_->fields[index(Field::matrix_link_command)].text);
         return;
     }
     if(command!=Command::matrix_start&&command!=Command::matrix_transmit&&command!=Command::matrix_preview)return;
     if(command!=Command::matrix_preview&&(!impl_->live_selected()||command==Command::matrix_transmit))
         apply_pending_link(true);
-    if(command==Command::matrix_transmit&&Impl::ReplayClock::now()<impl_->transmit_after)return;
+    if(command==Command::matrix_transmit&&impl_->tx_quiet_wait(Impl::ReplayClock::now()))return;
     if(command==Command::matrix_transmit&&impl_->running&&impl_->live_listener) {
         if(impl_->queued_transmit)return;
         try {impl_->queued_words=impl_->compose_transmission(impl_->queued_inter_message_quiet_slots);}
@@ -3576,6 +3700,8 @@ void Controller::activate(Command command) {
             state->running.store(false);
         } catch(const std::exception& error) {
             std::lock_guard lock(state->mutex);
+            if(!stop.stop_requested()&&dynamic_cast<const datapump::matrix::CaptureOverflow*>(&error))
+                state->pending_receive_overflow=true;
             if(radio_power) {
                 if(radio_report.status.empty())radio_report.status=error.what();
                 state->pending_radio_report=Impl::PendingRadioReport{*radio_power,std::move(radio_report)};
@@ -3588,28 +3714,30 @@ void Controller::activate(Command command) {
 }
 bool Controller::enabled(Command command) const {
     if(command==Command::matrix_run_operation)return enabled(impl_->console_operation());
-    if(selected_suite(command)||(command>=Command::matrix_load_acoustic_preset&&command<=Command::matrix_load_hf_preset))
-        return impl_->selected&&!impl_->closing&&!impl_->suite_active()&&
-        !impl_->queued_transmit&&(!impl_->running||impl_->live_listener);
+    if(selected_suite(command))return impl_->preset_available();
     if(command==Command::matrix_cancel_suite)return impl_->requested_suite.has_value()||
         (impl_->suite_running&&impl_->running&&!impl_->suite_cancelling);
     if(command==Command::matrix_load_link_command)
         return !impl_->fields[index(Field::matrix_link_command)].text.empty();
     if(command==Command::matrix_delete_signal)return !impl_->fields[index(Field::matrix_signals)].selected.empty();
-    if(command==Command::matrix_clear_received)return !impl_->fields[index(Field::matrix_signals)].records.empty()||
+    if(command==Command::matrix_clear_received)return impl_->receive_overflow||
+        !impl_->fields[index(Field::matrix_signals)].records.empty()||
         impl_->waterfall.history_size()||impl_->simulation_ready||
         (impl_->running&&!impl_->suite_running&&(impl_->live_listener||impl_->simulation_run)&&!impl_->discard_receive_output);
     if(command==Command::matrix_use_text_draft)return impl_->message_kind()==datapump::matrix::MessageKind::raw_bits&&
         !impl_->fields[index(Field::matrix_message_text)].text.empty();
     if(command==Command::matrix_use_bits_draft)return impl_->message_kind()==datapump::matrix::MessageKind::text&&
         impl_->raw_draft&&!impl_->raw_draft->empty();
-    if(command==Command::matrix_cancel)return !impl_->suite_active()&&(impl_->queued_transmit||impl_->replay_playing||
-        (impl_->running&&!impl_->live_listener));
+    if(command==Command::matrix_cancel) {
+        if(const auto delay=impl_->quiet_cancel_delay(Impl::ReplayClock::now()))return delay->count()==0;
+        return !impl_->suite_active()&&(impl_->queued_transmit||impl_->replay_playing||
+            (impl_->running&&!impl_->live_listener));
+    }
     const bool idle=!impl_->running&&!impl_->worker.joinable()&&!impl_->suite_active();
     if(command==Command::matrix_start)return idle;
     if(command==Command::matrix_transmit)
         return (idle||(impl_->running&&impl_->live_listener&&!impl_->suite_active()))&&!impl_->simulation_only&&!impl_->queued_transmit&&
-            !impl_->draft_words.empty()&&Impl::ReplayClock::now()>=impl_->transmit_after&&
+            !impl_->draft_words.empty()&&!impl_->tx_quiet_wait(Impl::ReplayClock::now())&&
             impl_->fields[index(Field::matrix_source)].selected=="live";
     if(command==Command::matrix_preview)return idle;
     if(command==Command::matrix_replay)return impl_->simulation_ready&&!impl_->running&&!impl_->suite_active();
@@ -3621,7 +3749,12 @@ bool Controller::qr_available() const { return impl_->qr_drawable; }
 std::string Controller::command_label(Command command) const {
     if(command==Command::matrix_run_operation)
         return impl_->console_operation()==Command::matrix_transmit?"Transmit message":"Run simulation";
-    if(command==Command::matrix_cancel&&!impl_->running)return {};
+    if(command==Command::matrix_cancel) {
+        if(const auto delay=impl_->quiet_cancel_delay(Impl::ReplayClock::now())) {
+            if(delay->count()==0)return "Cancel quiet wait";
+            return "Cancel ("+std::to_string(delay->count())+")";
+        }
+    }
     return {};
 }
 const FieldState& Controller::field(Field field) const {
@@ -3629,6 +3762,7 @@ const FieldState& Controller::field(Field field) const {
     if(!owns(field))return empty;
     if(field==Field::matrix_console_status)impl_->refresh_console_status();
     if(field==Field::matrix_suite_test_to_fail)impl_->fields[index(field)].enabled=!impl_->suite_active();
+    if(field==Field::matrix_link_preset)impl_->fields[index(field)].enabled=impl_->preset_available();
     return impl_->fields[index(field)];
 }
 void Controller::report_error(std::string error) {

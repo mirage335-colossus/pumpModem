@@ -56,7 +56,6 @@ enum class Slot {
     matrix_link_spread, matrix_link_rf_shift, matrix_link_carrier,
     matrix_link_status, matrix_link_command, matrix_load_link_command,
     matrix_qr, matrix_qr_brightness,
-    matrix_link_acoustic_preset, matrix_link_sub9_preset, matrix_link_eme_preset, matrix_link_hf_preset,
     matrix_security, matrix_key_entry, matrix_open_keyfile, matrix_generate_keyfile, matrix_key_status, matrix_resume_key,
     matrix_operation, matrix_run_operation, matrix_cancel, matrix_operation_status, matrix_workspace,
     matrix_cpu_activity, matrix_gpu_activity, matrix_volume,
@@ -71,7 +70,7 @@ enum class Slot {
     matrix_suite_results,
     matrix_eme_suite_all, matrix_acoustic_suite_spreads,
     matrix_eme_suite_ic7100_if, matrix_eme_suite_cb_lead_in, matrix_eme_suite_ic_lead_in,
-    matrix_preamble_repeats,
+    matrix_preamble_repeats, matrix_header_status, matrix_link_preset,
     count
 };
 inline constexpr bool persistent_slot(Slot slot) {
@@ -86,7 +85,9 @@ inline constexpr bool persistent_slot(Slot slot) {
     case Slot::symbol_burst: case Slot::symbol_burst_random: case Slot::wrong_key_admission:
     case Slot::key_actions: case Slot::key:
     case Slot::device: case Slot::mono: case Slot::live_duplex: case Slot::volume: case Slot::exclusive: case Slot::bandwidth: case Slot::carrier: case Slot::rf_shift: case Slot::doppler: case Slot::snr:
-    case Slot::fec: case Slot::dsp_workspace: case Slot::diagnostics: case Slot::status: return true;
+    case Slot::fec: case Slot::dsp_workspace: case Slot::diagnostics: case Slot::status:
+    case Slot::matrix_header_status: case Slot::matrix_link_preset: case Slot::matrix_qr_brightness:
+        return true;
     default: return false;
     }
 }
@@ -120,6 +121,9 @@ struct DesktopLayout {
         out[Slot::developer_mode] = {width - 463, 12, 150, 28};
         out[Slot::shellcode_mode] = {width - 313, 12, 150, 28};
         out[Slot::clear] = {width - 153, 12, 137, 28};
+        const int matrix_header_status_x=out[Slot::fast_mode].x+out[Slot::fast_mode].w+12;
+        out[Slot::matrix_header_status]={matrix_header_status_x,out[Slot::fast_mode].y,
+            std::max(0,out[Slot::gpu].x-12-matrix_header_status_x),out[Slot::fast_mode].h};
         // Family settings and actions sit above the global Test Suites row.
         constexpr int matrix_suite_pad=12,matrix_suite_gap=8;
         constexpr int matrix_suite_y=fast_page_top+matrix_suite_pad;
@@ -234,10 +238,18 @@ struct DesktopLayout {
         const int matrix_phase_y=matrix_decision_y+matrix_decision_height+matrix_phase_gap;
         const int matrix_results_y=matrix_phase_y+matrix_phase_height+matrix_results_gap;
         constexpr int matrix_link_gap=6;
-        const int matrix_preset_column_width=matrix_developer_mode?68:88;
-        const int matrix_qr_size=2*matrix_link_row_spacing+2;
+        constexpr int matrix_tabs_y=fast_page_top-28;
+        constexpr int matrix_preset_width=128,matrix_qr_choice_width=92;
+        const int matrix_preset_x=width-matrix_inset-matrix_preset_width;
+        out[Slot::matrix_link_preset]={matrix_preset_x,matrix_tabs_y,matrix_preset_width,28};
+        if(!matrix_developer_mode) {
+            out[Slot::matrix_qr_brightness]={matrix_preset_x-matrix_control_gap-matrix_qr_choice_width,
+                matrix_tabs_y,matrix_qr_choice_width,28};
+        }
+        constexpr int matrix_qr_y=fast_page_top+4;
+        const int matrix_qr_size=matrix_operation_y-label_height-4-matrix_qr_y;
         const int matrix_command_width=std::min(matrix_width,matrix_developer_mode?
-            std::clamp(matrix_width/4,230,330):matrix_qr_size+matrix_link_gap+matrix_preset_column_width);
+            std::clamp(matrix_width/4,230,330):matrix_qr_size);
         const int matrix_command_x=width-matrix_inset-matrix_command_width;
         const int matrix_link_width=std::max(0,matrix_command_x-matrix_inset-matrix_gap);
         const auto place_row=[&](int y, std::initializer_list<std::pair<Slot,int>> controls, int reserved_width=0) {
@@ -267,35 +279,15 @@ struct DesktopLayout {
         const int matrix_link_status_x=link_carrier.x+link_carrier.w+matrix_gap;
         out[Slot::matrix_link_status]={matrix_link_status_x,matrix_link_first_y,
             std::max(0,matrix_command_x-matrix_gap-matrix_link_status_x),matrix_link_control_height};
-        const int matrix_command_field_width=
-            std::max(0,matrix_command_width-matrix_preset_column_width-matrix_link_gap);
-        const int matrix_command_right=matrix_command_x+matrix_command_field_width;
-        const int matrix_command_label_y=matrix_link_first_y-label_height;
-        const int matrix_preset_x=matrix_command_right+matrix_link_gap;
-        const int matrix_preset_width=std::max(0,matrix_command_width-matrix_command_field_width-matrix_link_gap);
-        const int matrix_preset_height=matrix_developer_mode?18:label_height;
-        const int matrix_preset_gap=matrix_developer_mode?3:1;
-        constexpr std::array matrix_link_presets{Slot::matrix_link_acoustic_preset,Slot::matrix_link_sub9_preset,
-            Slot::matrix_link_eme_preset,Slot::matrix_link_hf_preset};
-        int matrix_preset_y=matrix_command_label_y;
         if(matrix_developer_mode) {
             constexpr int matrix_load_width=48;
-            const int load_width=std::min(matrix_load_width,matrix_command_field_width);
+            const int load_width=std::min(matrix_load_width,matrix_command_width);
             out[Slot::matrix_link_command]={matrix_command_x,matrix_link_first_y,
-                matrix_command_field_width,matrix_link_row_spacing+matrix_link_control_height};
-            out[Slot::matrix_load_link_command]={matrix_command_right-load_width,matrix_command_label_y,
+                matrix_command_width,matrix_link_row_spacing+matrix_link_control_height};
+            out[Slot::matrix_load_link_command]={width-matrix_inset-load_width,matrix_link_first_y-label_height,
                 load_width,label_height};
         } else {
-            constexpr int matrix_qr_choice_height=20;
-            const int matrix_qr_y=matrix_command_label_y-(matrix_qr_choice_height-label_height);
-            const int matrix_qr_side=std::min(matrix_qr_size,matrix_command_field_width);
-            out[Slot::matrix_qr]={matrix_command_right-matrix_qr_side,matrix_qr_y,matrix_qr_side,matrix_qr_side};
-            out[Slot::matrix_qr_brightness]={matrix_preset_x,matrix_qr_y,matrix_preset_width,matrix_qr_choice_height};
-            matrix_preset_y=matrix_qr_y+matrix_qr_choice_height+matrix_preset_gap;
-        }
-        for(const auto preset:matrix_link_presets) {
-            out[preset]={matrix_preset_x,matrix_preset_y,matrix_preset_width,matrix_preset_height};
-            matrix_preset_y+=matrix_preset_height+matrix_preset_gap;
+            out[Slot::matrix_qr]={matrix_command_x,matrix_qr_y,matrix_command_width,matrix_command_width};
         }
         constexpr std::array matrix_key_controls{Slot::matrix_security,Slot::matrix_key_entry,
             Slot::matrix_open_keyfile,Slot::matrix_generate_keyfile};
@@ -306,26 +298,33 @@ struct DesktopLayout {
             matrix_key_x+=matrix_key_widths[i]+matrix_control_gap;
         }
         constexpr int matrix_resume_width=100;
-        const int matrix_resume_x=width-matrix_inset-matrix_resume_width;
+        const int matrix_key_right=matrix_developer_mode?width-matrix_inset:matrix_command_x-matrix_gap;
+        const int matrix_resume_x=matrix_key_right-matrix_resume_width;
         out[Slot::matrix_key_status]={matrix_key_x,matrix_key_y,
             std::max(0,matrix_resume_x-matrix_control_gap-matrix_key_x),matrix_link_control_height};
         out[Slot::matrix_resume_key]={matrix_resume_x,matrix_key_y,matrix_resume_width,matrix_link_control_height};
         const int matrix_operation_width=std::clamp(matrix_width/5,138,196);
+        constexpr int matrix_cancel_width=160; // Leaves room for "Cancel quiet wait" and button padding.
         constexpr std::array matrix_operation_controls{Slot::matrix_operation,
-            Slot::matrix_run_operation,Slot::matrix_cancel,Slot::matrix_preamble_repeats};
-        const std::array matrix_operation_widths{matrix_operation_width,154,72,113};
+            Slot::matrix_run_operation,Slot::matrix_cancel};
+        const std::array matrix_operation_widths{matrix_operation_width,154,matrix_cancel_width};
         int matrix_operation_x=matrix_inset;
         for(std::size_t i=0;i<matrix_operation_controls.size();++i) {
             out[matrix_operation_controls[i]]={matrix_operation_x,matrix_operation_y,
                 matrix_operation_widths[i],matrix_link_control_height};
             matrix_operation_x+=matrix_operation_widths[i]+matrix_control_gap;
         }
-        constexpr int matrix_workspace_width=192;
-        const int matrix_workspace_x=width-matrix_inset-matrix_workspace_width;
-        out[Slot::matrix_workspace]={matrix_workspace_x,matrix_operation_y,
-            matrix_workspace_width,matrix_link_control_height};
-        const int matrix_operation_right=matrix_developer_mode?
-            matrix_workspace_x-matrix_control_gap:width-matrix_inset;
+        int matrix_operation_right=width-matrix_inset;
+        if(matrix_developer_mode) {
+            constexpr int matrix_workspace_width=192,matrix_preamble_width=113;
+            const int matrix_workspace_x=matrix_operation_right-matrix_workspace_width;
+            const int matrix_preamble_x=matrix_workspace_x-matrix_control_gap-matrix_preamble_width;
+            out[Slot::matrix_workspace]={matrix_workspace_x,matrix_operation_y,
+                matrix_workspace_width,matrix_link_control_height};
+            out[Slot::matrix_preamble_repeats]={matrix_preamble_x,matrix_operation_y,
+                matrix_preamble_width,matrix_link_control_height};
+            matrix_operation_right=matrix_preamble_x-matrix_control_gap;
+        }
         out[Slot::matrix_operation_status]={matrix_operation_x,matrix_operation_y,
             std::max(0,matrix_operation_right-matrix_operation_x),matrix_link_control_height};
         out[Slot::matrix_scope]={matrix_inset,matrix_scope_y,matrix_width,matrix_scope_frame_h};
