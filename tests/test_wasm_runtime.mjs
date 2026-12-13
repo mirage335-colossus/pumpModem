@@ -805,7 +805,9 @@ for(const [id,expected] of matrixPresets) {
     assert.equal(carrier==='Auto'?carrier:Number(carrier),expected.carrier,`${id} set the wrong carrier`);
     assert(control('Link command').text.includes(`--waveform ${expected.waveform} `),
         `${id} exported the wrong waveform selection`);
-    assert.match(control('Link command').text,id==='VHF'?/--oscillator-environment auto/:/--oscillator-environment verified-lock/);
+    const environment=id==='Sub9'||id==='EME'?'verified-lock':'auto';
+    assert(control('Link command').text.includes(`--oscillator-environment ${environment}`),
+        `${id} exported the wrong oscillator environment`);
 }
 const savedVhfCommand=control('Link command').text;
 await wait(()=>matrixPreset()?.selected==='select',2500);

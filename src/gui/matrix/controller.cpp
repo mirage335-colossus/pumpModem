@@ -98,7 +98,7 @@ struct LinkPreset {
 constexpr LinkPreset link_presets[]{
     {"acoustic","Acoustic","--tx-power 1W --path-loss-db 4.21 --noise-dbm-hz -73.5 --extra-margin-db 60 "
         "--oscillator crystal --rf-oscillator crystal --spread-preset none "
-        "--waveform auto --shift 0 --carrier auto --oscillator-environment verified-lock"},
+        "--waveform auto --shift 0 --carrier auto --oscillator-environment auto"},
     {"sub9","Sub9","--tx-power 50mW --path-loss-db 109 --noise-dbm-hz -89 --extra-margin-db 3 "
         "--oscillator gpsdo-xo --rf-oscillator baseband-clock --spread-preset sub9-best "
         "--waveform auto --shift 0 --carrier 8125 --oscillator-environment verified-lock"},
@@ -107,7 +107,7 @@ constexpr LinkPreset link_presets[]{
         "--waveform auto --shift 5.8e+09 --carrier auto --oscillator-environment verified-lock"},
     {"hf","HF","--tx-power 2mW --path-loss-db 150 --noise-dbm-hz -170 --extra-margin-db 3 "
         "--oscillator crystal --rf-oscillator cb-ssb --spread-preset hf-worst "
-        "--waveform auto --shift 3e+07 --carrier auto --oscillator-environment verified-lock"},
+        "--waveform auto --shift 3e+07 --carrier auto --oscillator-environment auto"},
     {"vhf","VHF","--tx-power 40W --path-loss-db 200 --noise-dbm-hz -174 --extra-margin-db 3 "
         "--oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-best "
         "--waveform auto --shift 1.44e+08 --carrier auto --oscillator-environment auto"}
