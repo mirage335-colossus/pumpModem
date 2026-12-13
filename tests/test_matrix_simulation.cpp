@@ -2328,6 +2328,44 @@ void interleaved_weak_link_boundary() {
                 });
             }),
         "Matrix changed keyed tone coverage for a boundary interleaving");
+
+    auto manual = visits;
+    manual.cells_per_tone = extended_centered_visit_cells;
+    if (!manual.long_waveform_samples_fit()) return;
+    manual.validate();
+    link.path_loss_db = 195.5;
+    const auto deep_quote = plan_link(link, manual);
+    require(deep_quote.fits && deep_quote.profile.copies == manual.copies &&
+            deep_quote.profile.cells_per_tone == manual.cells_per_tone && deep_quote.margin_db >= link.reserve_db &&
+            !plan_link(link, {.address_mode = AddressMode::utc}).fits,
+        "The explicit deep Matrix hold did not extend the model while preserving the Auto boundary");
+    const auto& search = deep_quote.search;
+    const auto opening = utc_opening_time(877480160, manual.utc_opening_period());
+    require(manual.block_samples() == 2 * visits.block_samples() &&
+            manual.acquisition_step_samples() == visits.acquisition_step_samples() &&
+            manual.utc_key_slot() == visits.utc_key_slot() &&
+            utc_transmit_word_address(manual, opening, 1) - utc_transmit_word_address(manual, opening, 0) ==
+                2 * visits.address_step() && search.long_diffuse_projection,
+        "Explicit Matrix deep hold changed the acquisition lattice or continuation address");
+
+    const WorkspaceUse use{.workers = 1};
+    const auto short_bytes = estimate_workspace_bytes(visits, search, use);
+    const auto long_bytes = estimate_workspace_bytes(manual, search, use);
+    const auto prefix_growth = visits.block_samples() / visits.acquisition_step_samples() *
+        2 * cell_samples * sizeof(std::uint32_t);
+    require(long_bytes >= short_bytes + prefix_growth && prefix_growth == 200ULL * 1024 * 1024,
+        "The explicit Matrix deep hold did not reserve its doubled rolling prefix");
+
+    auto rejected_search = search;
+    rejected_search.compute = Compute::cpu;
+    rejected_search.workers = 1;
+    rejected_search.workspace_bytes = static_cast<std::size_t>(short_bytes);
+    bool bounded = false;
+    try { check_operation_workspace(manual, rejected_search); }
+    catch (const datapump::Error& error) { bounded = std::string_view(error.what()).find("DSP workspace") != std::string_view::npos; }
+    require(bounded, "The longer Matrix profile ignored a DSP budget for the shorter profile");
+    link.shift_oscillator = "ic-7100";
+    require(!plan_link(link, manual).fits, "The explicit deep Matrix hold silently accepted an incompatible oscillator");
 }
 
 void diffuse_rolling_checkpoint() {

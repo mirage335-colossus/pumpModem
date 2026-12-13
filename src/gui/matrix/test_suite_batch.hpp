@@ -18,6 +18,7 @@ struct SuiteBatchStatus {
     unsigned workers_leased = 0, worker_budget = 0;
     std::size_t accelerators = 0, renderer_adapters = 0;
     std::uint64_t workspace_budget_bytes = 0, workspace_leased_bytes = 0;
+    std::uint64_t peak_workspace_leased_bytes = 0;
     bool operator==(const SuiteBatchStatus&) const = default;
 };
 
@@ -38,6 +39,7 @@ struct SuiteRow {
     SuitePhase phase = SuitePhase::queued;
     unsigned percent = 0;
     unsigned worker_lanes = 0;
+    std::uint64_t workspace_leased_bytes = 0;
     double launch_offset_seconds = 0;
     std::array<std::uint64_t, 2> receive_assignments{}, render_assignments{};
     std::array<std::uint64_t, 2> energy_hypotheses{}, rolling_cells{}, rendered_samples{};
@@ -61,6 +63,48 @@ inline std::array<std::uint64_t, 2> rolling_cell_counts(const matrix::Processing
 }
 
 using SuiteResources = std::function<std::shared_ptr<const ResourceHistory>()>;
+
+// Search validates the explicit worker count of each receiver separately.
+inline constexpr unsigned suite_case_worker_limit = 1024;
+
+inline std::vector<unsigned> suite_lane_targets(std::span<const SuiteCase> cases,
+                                                unsigned worker_budget, unsigned case_limit) {
+    const auto base = std::min(worker_budget / case_limit, suite_case_worker_limit);
+    std::vector<unsigned> lanes(cases.size());
+    unsigned accepted = 0;
+    for (std::size_t i = 0; i < cases.size(); ++i) {
+        if (!cases[i].plan.fits) continue;
+        lanes[i] = base;
+        ++accepted;
+    }
+    if (accepted != case_limit || base == suite_case_worker_limit || accepted * base == worker_budget)
+        return lanes;
+
+    // Give the spare lanes to cases with more estimated work left per lane.
+    // Include a sample-count term for rendering and ingest on easy searches.
+    // The result ranks initial leases; it does not predict processing times.
+    std::vector<double> work(cases.size());
+    for (std::size_t i = 0; i < cases.size(); ++i) {
+        if (!lanes[i]) continue;
+        const auto& plan = cases[i].plan;
+        work[i] = plan.estimated_receiver_work * plan.word_seconds +
+            double(plan.profile.block_samples()) / matrix::sample_rate;
+    }
+    for (auto spare = worker_budget - accepted * base; spare; --spare) {
+        auto best = cases.size();
+        double largest = -1.;
+        for (std::size_t i = 0; i < cases.size(); ++i) {
+            if (!lanes[i] || lanes[i] == suite_case_worker_limit) continue;
+            const auto load = work[i] / lanes[i];
+            if (load <= largest) continue;
+            best = i;
+            largest = load;
+        }
+        if (best == cases.size()) break;
+        ++lanes[best];
+    }
+    return lanes;
+}
 
 // Cases own independent receivers. Each case has a fixed lease on the suite's
 // software worker budget, shared by that receiver and its sample renderer.
@@ -105,6 +149,7 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
     const bool constrained_cpu = compute != matrix::Compute::gpu && adapters.empty() && host.hardware_threads <= 3;
     const unsigned initial = std::min(case_limit, constrained_cpu ? 2u : 3u);
     const auto lanes_per_case = worker_budget / case_limit;
+    const auto lane_targets = suite_lane_targets(cases, worker_budget, case_limit);
 
     struct ActiveCase {
         std::size_t index;
@@ -124,6 +169,7 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
     auto next_memory_sample = Clock::now();
     Clock::time_point vram_sample{};
     std::uint64_t vram_leased_since_sample = 0;
+    std::uint64_t peak_workspace_leased = 0;
     SuiteBatchStatus published_status;
     unsigned target = initial;
     for (;;) {
@@ -231,11 +277,11 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                 // Keep at least one hardware thread's worth of software lanes
                 // for another case while the queue is non-empty. A case that
                 // starts during memory pressure can still use all logical CPUs.
-                auto wanted = lanes_per_case;
-                if (case_limit == 1 || waiting == 1) wanted = spare;
+                auto wanted = lane_targets[i];
+                if (case_limit == 1 || (waiting == 1 && active.empty())) wanted = spare;
                 else if (tight_start) wanted = worker_budget / 2;
                 else if (constrained_cpu && active.size() < initial) wanted = worker_budget / initial;
-                auto lanes = std::min(wanted, spare);
+                auto lanes = std::min({wanted, spare, suite_case_worker_limit});
                 auto memory = estimate(lanes);
                 // Reduce concurrency only when the workspace lease requires it.
                 // Preserve the selected CPU/GPU worker allocation when the
@@ -337,6 +383,7 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                     if (headroom.vram_available) vram_leased_since_sample += suite_gpu_case_memory;
                     active.push_back({i, lanes, memory, std::move(worker)});
                     row.worker_lanes = lanes;
+                    row.workspace_leased_bytes = memory;
                     row.launch_offset_seconds = std::chrono::duration<double>(launch - batch_started).count();
                 } catch (const std::exception& error) {
                     row.phase = SuitePhase::failed;
@@ -353,6 +400,8 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
 #endif
         }
 
+        peak_workspace_leased = std::max(peak_workspace_leased, reserved);
+        status.peak_workspace_leased_bytes = peak_workspace_leased;
         std::vector<SuiteRow> snapshot;
         bool finished;
         {

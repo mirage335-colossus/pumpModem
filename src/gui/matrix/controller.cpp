@@ -54,7 +54,7 @@ unsigned workspace_percent(std::string_view selected) {
     if(selected=="ram-75")return 75;
     return 0; // Auto uses the shared default reservation.
 }
-std::string workspace_size_text(std::size_t bytes) {
+std::string workspace_size_text(std::uint64_t bytes) {
     constexpr double mib=1024.*1024.;
     const bool gib=bytes>=1024ULL*1024ULL*1024ULL;
     std::ostringstream text;
@@ -1226,9 +1226,11 @@ struct Controller::Impl {
             out<<"One replay per case at nominal link SNR · DATA 0101010101 · 1 scored quiet slot · "
                 <<compute_name(request.compute);
             if(batch.workspace_budget_bytes) {
-                out<<" · DSP "<<workspace_size_text(static_cast<std::size_t>(batch.workspace_budget_bytes));
+                out<<" · DSP "<<workspace_size_text(batch.workspace_budget_bytes);
                 if(batch.workspace_leased_bytes)
-                    out<<" ("<<workspace_size_text(static_cast<std::size_t>(batch.workspace_leased_bytes))<<" leased)";
+                    out<<" ("<<workspace_size_text(batch.workspace_leased_bytes)<<" leased)";
+                if(finished&&batch.peak_workspace_leased_bytes)
+                    out<<" · "<<workspace_size_text(batch.peak_workspace_leased_bytes)<<" peak DSP leases";
             }
             if(request.compute!=Compute::cpu&&batch.worker_budget) {
                 if(batch.accelerators)out<<" · "<<batch.accelerators<<" compatible GPU "
@@ -1268,6 +1270,7 @@ struct Controller::Impl {
                 if(row.wall_seconds)out<<" · "<<std::fixed<<std::setprecision(2)<<*row.wall_seconds<<" s case wall";
                 if(row.worker_lanes)out<<" · "<<row.worker_lanes<<" worker lanes · launch +"
                     <<std::fixed<<std::setprecision(2)<<row.launch_offset_seconds<<" s";
+                if(row.workspace_leased_bytes)out<<" · "<<workspace_size_text(row.workspace_leased_bytes)<<" DSP lease";
                 if(row.scheduled_data_utc)
                     out<<" · DATA opening Unix ns "<<row.scheduled_data_utc->time_since_epoch().count();
                 if(row.data)out<<" · DATA UTC address "<<row.data->address<<" · score "<<std::setprecision(3)
@@ -1323,8 +1326,10 @@ struct Controller::Impl {
                     out<<" · "<<timing.timed_submissions<<'/'<<timing.submissions<<" timed submissions";
                     if(timing.ray_seconds>0)out<<" · "<<timing.ray_seconds<<" s ray knots";
                     if(timing.entropy_seconds>0)out<<" · "<<timing.entropy_seconds<<" s AES entropy";
-                    if(timing.mapped_input_seconds>0)out<<" · "<<timing.mapped_input_seconds<<" s mapped input";
-                    if(timing.mapped_output_seconds>0)out<<" · "<<timing.mapped_output_seconds<<" s mapped output";
+                    if(timing.mapped_input_bytes)out<<" · "<<timing.mapped_input_seconds<<" s mapped input ("
+                        <<workspace_size_text(timing.mapped_input_bytes)<<')';
+                    if(timing.mapped_output_bytes)out<<" · "<<timing.mapped_output_seconds<<" s mapped output ("
+                        <<workspace_size_text(timing.mapped_output_bytes)<<')';
                 }
                 for(std::size_t processor=0;processor<assignments.size();++processor)
                     assignments[processor]+=row.receive_assignments[processor]+row.render_assignments[processor];

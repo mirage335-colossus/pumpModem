@@ -126,6 +126,14 @@ Establish that each required surviving footprint distinguishes all words, by a b
 
 For the extended production power detector, first compare one, two and four visits at the same airtime and energy. Exact round spacing distributes a single contiguous loss while each visit has its own keyed RF placement. Keep the single-visit schedule available and charge the extra keyed scoring, timing and workspace costs. Use independent timed blackout, stronger-path and impulsive-noise controls with the declared channel intact. Field performance and minimum viable receive windows remain separate from these stress cases. [Native equal-airtime checks](../docs/matrix-modem.md#equal-airtime-interleaving-checks) · [Exposure and timing model](../_ref/algorithms-matrixModem/fsk-long-duration.md#interruptions-and-interleaved-visits)
 
+The ordinary 6.25 Hz profile also supports an explicit four-visit hold of
+204,800 cells per visit with a compatible stable-carrier projection. Both
+stations configure the hold. It uses the existing 16-checkpoint merge and UTC
+opening lattice, with continuation addresses advancing by the actual extended
+word duration. The receiver admits the longer prefix against its DSP workspace.
+Auto and the one-replay HF regression suites keep their existing hold catalogue.
+[Explicit deep hold](../docs/matrix-modem.md#dsp-workspace)
+
 ![All 32 coded symbols and their two copies across 32 hop groups. The middle 16 hops are erased.](algorithms-matrixModem/code-identifiability/hop-interleaving.svg)
 
 The diagram uses one of four tested 10-bit schedules with 16 positions and two tones per hop. The two copies of each symbol are **1–29 hops apart** in this schedule. Erasing the middle 16 hops leaves seven symbols with zero copies, 18 with one and seven with two. All **1,024 words** still have distinct surviving position sequences. [Reproduce this erasure pattern](algorithms-matrixModem/code-identifiability/README.md#interleaving-example)

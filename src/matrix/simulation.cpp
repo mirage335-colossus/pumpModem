@@ -1040,12 +1040,16 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         const auto store = [&](std::size_t i, std::complex<double> value) {
             chunk[i] = {static_cast<float>(value.real()), static_cast<float>(value.imag())};
         };
+        // One renderer call processes at most one input block. Keep the
+        // draws in double precision until noise and propagation are combined.
+        std::array<std::complex<double>, input_chunk> noise;
+        lane.noise.fill_gaussian_complex(std::span(noise).first(chunk.size()));
         if (path_levels.empty() && impulse_levels.empty()) {
             if (block.source_finished) {
-                for (auto& sample : chunk) sample = Sample(lane.noise.gaussian_complex());
+                for (std::size_t i = 0; i < chunk.size(); ++i) store(i, noise[i]);
             } else {
                 for (std::size_t i = 0; i < chunk.size(); ++i)
-                    store(i, propagated(i) + lane.noise.gaussian_complex());
+                    store(i, propagated(i) + noise[i]);
             }
         } else {
             for (std::size_t first = offset, after; first < offset + chunk.size(); first = after) {
@@ -1053,7 +1057,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                 const auto gain = capture_level_at(path_levels, lane.path_interval, first, after, 1.);
                 const auto impulse = capture_level_at(impulse_levels, lane.impulse_interval, first, after, 0.);
                 for (std::size_t i = first - offset; i < after - offset; ++i) {
-                    auto value = propagated(i) * gain + lane.noise.gaussian_complex();
+                    auto value = propagated(i) * gain + noise[i];
                     if (impulse != 0) value += lane.impulse->gaussian_complex() * impulse;
                     store(i, value);
                 }

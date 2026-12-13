@@ -887,12 +887,15 @@ Search plan_search_for_profile(const LinkInputs& inputs, const Profile& profile)
 LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Waveform> waveform) {
     validate_input(inputs);
 
+    const bool explicit_deep_hold = profile.position_pool == PositionPool::hf_wide_352 && profile.copies == 4 &&
+        profile.cells_per_tone == extended_centered_visit_cells &&
+        profile.waveform == Waveform::standard && (!waveform || *waveform == profile.waveform);
     const auto baseband = oscillator(inputs.baseband_oscillator, true);
     const auto shift_oscillator = oscillator(inputs.shift_oscillator, false);
     const auto channel = spread(inputs.spread);
     // The Profile shift is an audio-band keyed-waveform translation. This
     // independent input is the RF shift used by the declared radio oscillator.
-    if (!profile.wide_offset_pool()) {
+    if (!profile.wide_offset_pool() && !explicit_deep_hold) {
         profile.copies = profile.position_pool == PositionPool::hf_guarded_128 ? 2 : 1;
         profile.hopping = false;
         profile.cells_per_tone = 1;
@@ -935,7 +938,8 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
     const auto ordinary_carrier_error = rf_clock_error + baseband.clock_error_ppm * 1.e-6 * maximum_audio_frequency(profile);
     if (profile.wide_offset_pool())
         return plan_wide_offset(result, inputs, channel, rf_clock_error, waveform);
-    if (profile.position_pool == PositionPool::hf_wide_352 && ordinary_carrier_error > ordinary_carrier_limit_hz) {
+    if (!explicit_deep_hold && profile.position_pool == PositionPool::hf_wide_352 &&
+        ordinary_carrier_error > ordinary_carrier_limit_hz) {
         // The ordinary grid's carrier limit is not a physical cutoff for
         // compact rolling. Quote the full pool in its normal SSB passband
         // before narrowing the allocation or requiring a wide receive IF.
@@ -990,6 +994,21 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
         candidate.oscillator_motion_loss_db = motion_loss;
         return candidate;
     };
+    if (explicit_deep_hold) {
+        try {
+            const auto stable = plan_search_for_profile(inputs, profile);
+            const auto diffuse = diffuse_plan(profile, stable);
+            const auto required = held_energy_target(profile, channel, baseband.clock_error_ppm, stable, &diffuse);
+            result = quote(profile, stable, required, ordinary_carrier_error, 0.);
+            if (!result.fits) {
+                result.margin_shortfall_db = inputs.reserve_db - result.margin_db;
+                result.limit = "The explicit deep Matrix hold falls short of the requested link reserve.";
+            }
+        } catch (const std::invalid_argument& error) {
+            result.limit = error.what();
+        }
+        return result;
+    }
     const auto consider = [&](LinkPlan candidate) {
         if (!std::isfinite(candidate.required_en0_db)) return;
         if (candidate.fits) viable.push_back(std::move(candidate));

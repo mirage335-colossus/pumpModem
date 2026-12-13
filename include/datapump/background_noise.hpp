@@ -44,6 +44,8 @@ public:
     std::complex<double> complex();
     // Circular white Gaussian noise with the same complex mean-square power.
     std::complex<double> gaussian_complex();
+    // Equivalent to consecutive gaussian_complex() calls on this stream.
+    void fill_gaussian_complex(std::span<std::complex<double>> samples);
     // Draw two consecutive big-endian uniform words for each complex sample.
     // Each word uses its high 53 bits, radius first and angle second, as in
     // gaussian_complex(). The buffer size must be a multiple of 16 bytes.

@@ -21,6 +21,7 @@
 #include <memory>
 #include <mutex>
 #include <numbers>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -2581,6 +2582,23 @@ void matrix_console_applies_only_supported_plans() {
           app.field(F::matrix_link_plan).text.find("Required receive audio ")==std::string::npos&&
           app.field(F::matrix_shift).text==configured_audio_shift&&app.field(F::matrix_hold).display_text.empty(),
           "Switching back to a narrow carrier declaration retained the automatic wide-offset audio setting");
+    const matrix::Profile deep_profile{.copies=4,.cells_per_tone=matrix::extended_centered_visit_cells,
+        .address_mode=matrix::AddressMode::utc};
+    if(deep_profile.long_waveform_samples_fit()) {
+        app.edit(command,"--tx-power 1mW --path-loss-db 194 --oscillator gpsdo-xo "
+            "--rf-oscillator baseband-clock --shift 3e+07 --spread-preset none --waveform auto");
+        app.activate(load);
+        settle();
+        check(app.field(F::matrix_link_status).text=="Accepted"&&app.field(F::matrix_copies).selected=="4",
+            "Matrix did not apply the existing GPSDO flat-channel boundary");
+        const auto visit=std::to_string(deep_profile.cells_per_tone);
+        app.select(F::matrix_hold,visit);
+        app.edit(F::matrix_link_loss,"195.5");
+        settle();
+        check(app.field(F::matrix_link_status).text=="Accepted"&&app.field(F::matrix_hold).selected==visit&&
+              app.field(F::matrix_console_status).text.starts_with(matrix_fsk_prefix(deep_profile)),
+              "Matrix Console did not keep the explicit deep hold while applying its declared loss");
+    }
     app.close();
 }
 
@@ -2645,6 +2663,24 @@ void matrix_test_suite_admits_long_cases_with_headroom() {
     using namespace matrix_ui;
     using namespace std::chrono_literals;
     constexpr std::uint64_t mib=1024*1024;
+    std::array<SuiteCase,53> lane_cases{};
+    for(std::size_t i=0;i<52;++i) {
+        auto& plan=lane_cases[i].plan;
+        plan.fits=true;
+        plan.word_seconds=1.;
+        plan.estimated_receiver_work=i<39?1.:100.;
+    }
+    const auto lane_targets=suite_lane_targets(lane_cases,244,52);
+    check(std::accumulate(lane_targets.begin(),lane_targets.end(),0u)==244&&lane_targets.back()==0&&
+          std::ranges::all_of(std::span(lane_targets).first(39),[](unsigned lanes){return lanes==4;})&&
+          std::ranges::all_of(std::span(lane_targets).subspan(39,13),[](unsigned lanes){return lanes>=6&&lanes<=7;}),
+          "Matrix suite did not distribute spare lanes across its highest-work accepted cases");
+    const auto queued_targets=suite_lane_targets(lane_cases,10,5);
+    check(std::ranges::all_of(std::span(queued_targets).first(52),[](unsigned lanes){return lanes==2;})&&
+          suite_lane_targets(std::span(lane_cases).first(1),244,1).front()==244&&
+          suite_lane_targets(std::span(lane_cases).first(1),4096,1).front()==suite_case_worker_limit,
+          "Matrix suite did not preserve queued-case capacity or its solitary receiver worker limit");
+
     check(matrix::workspace_fraction(1000,50)==500&&matrix::workspace_fraction(1000)==750&&
           matrix::workspace_fraction(1000,101)==1000,
           "Matrix suite workspace percentage did not honor its configured and default limits");
@@ -2752,9 +2788,11 @@ void matrix_test_suite_admits_long_cases_with_headroom() {
                                                     const SuiteBatchStatus& status) {
             const auto active=static_cast<unsigned>(std::ranges::count(rows,SuitePhase::running,&SuiteRow::phase));
             invalid_worker_totals|=status.workers_leased>status.worker_budget||status.workers_leased<active;
-            invalid_workspace_totals|=status.workspace_leased_bytes>status.workspace_budget_bytes;
+            invalid_workspace_totals|=status.workspace_leased_bytes>status.peak_workspace_leased_bytes||
+                status.peak_workspace_leased_bytes>status.workspace_budget_bytes;
             if(finished) {
-                cancelled_all=status.workers_leased==0&&
+                cancelled_all=status.workers_leased==0&&status.workspace_leased_bytes==0&&
+                    status.peak_workspace_leased_bytes>=first_case_minimum&&
                     std::ranges::all_of(rows,[](const auto& row) {return row.phase==SuitePhase::cancelled;});
                 return;
             }

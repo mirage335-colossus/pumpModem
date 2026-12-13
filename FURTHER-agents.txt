@@ -18,6 +18,26 @@ outputs here. Follow the material lifecycle in docs/development.md.
 
 
 
+Matrix Modem Test Suite Improvement - Mostly Maintenance and Rebalancer Improvements (Fable 5.2 may help)
+=============================================================================================================
+Please contemplate and improve, as appropriate, regarding the substance of this critique and associated raw logs. However, please do not change the nature of the test suites or the capability - this is a one time pass/fail test usually used by users as a quick regression test on their own hardware, not something to gather a statistically significant sample specifically for development, and the modem itself similarly exists for a practical use case needing rapid development and rapid programming maintenance.
+
+A much larger DSP workspace should have been available to improve simulation speed as well as to possibly improve sensitivity, etc.
+
+-
+
+Please visually summarize any pitfalls, surprisingly low sensitivity points, surprisingly low computational ceiling, etc.
+
+-
+
+Please provide this completely as pure markdown to paste into ChatGPT Desktop Codex.
+
+
+
+
+
+
+
 Preamble Margins
 =======================================
 Fast Modem. Preamble margin for generous profiles should expand beyond what has been configured thus far, proven, etc, to 20% longer duration (ie. 1.2x) for short Channel profile and 40% (ie. 1.4x) longer duration for non-short Channel profiles.

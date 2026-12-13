@@ -45,6 +45,9 @@ inline constexpr unsigned max_long_checkpoint_factor = 16;
 inline constexpr std::array<unsigned, 13> long_tone_holds{
     400, 800, 1600, 3200, 6400, 12800, 16000, max_unmerged_long_tone_cells, 51200, 102400,
     legacy_max_long_tone_cells, 327680, 409600};
+// Explicit stable-carrier geometry. Double the retained word, while keeping
+// each power query at an established visit length and the Auto catalogue fixed.
+inline constexpr unsigned extended_centered_visit_cells = legacy_max_long_tone_cells;
 inline constexpr unsigned long_tone_checkpoint_cells = 16;
 // Wide-offset holds count cells in each physical visit.
 inline constexpr unsigned wide_offset_affine_max_hold = 1600;
@@ -72,6 +75,8 @@ constexpr unsigned long_tone_checkpoint_factor(unsigned total_cells, int iq_rate
 }
 
 constexpr bool valid_long_tone_hold(unsigned copies, unsigned cells_per_tone, int iq_rate = sample_rate) {
+    if (iq_rate == sample_rate && copies == 4 && cells_per_tone == extended_centered_visit_cells)
+        return true;
     if ((iq_rate != sample_rate && iq_rate != 8000) || (copies != 1 && copies != 2 && copies != 4) ||
         cells_per_tone < long_tone_holds.front() ||
         cells_per_tone > long_tone_holds.back() / copies)

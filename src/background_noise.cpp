@@ -35,6 +35,22 @@ void put_be64(std::uint8_t* p, std::uint64_t value) {
         p[i] = static_cast<std::uint8_t>(value >> (56U - i * 8U));
 }
 
+std::uint64_t read_be64(const std::uint8_t* p) {
+    return (std::uint64_t{p[0]} << 56) | (std::uint64_t{p[1]} << 48) |
+           (std::uint64_t{p[2]} << 40) | (std::uint64_t{p[3]} << 32) |
+           (std::uint64_t{p[4]} << 24) | (std::uint64_t{p[5]} << 16) |
+           (std::uint64_t{p[6]} << 8) | std::uint64_t{p[7]};
+}
+
+double uniform01(std::uint64_t word) { return static_cast<double>(word >> 11) * 0x1.0p-53; }
+
+std::complex<double> gaussian_pair(double variance, double radius_uniform, double angle_uniform) {
+    // The Box–Muller pair has independent components with variance E[|n|²]/2.
+    const auto radius = std::sqrt(-variance * std::log1p(-radius_uniform));
+    const auto angle = 2 * std::numbers::pi * angle_uniform;
+    return std::polar(radius, angle);
+}
+
 std::array<std::uint8_t, kIvBytes> clock_iv() {
     const auto now = std::chrono::system_clock::now().time_since_epoch();
     const auto ticks = std::chrono::duration_cast<std::chrono::nanoseconds>(now).count();
@@ -196,7 +212,7 @@ struct Generator::Impl {
         for (unsigned i = 0; i < 8; ++i) value = (value << 8) | byte();
         return value;
     }
-    double uniform01() { return static_cast<double>(word64() >> 11) * 0x1.0p-53; }
+    double uniform01() { return background_noise::uniform01(word64()); }
     std::uint32_t bounded(std::uint32_t bound) {
         if (bound == 0) throw std::runtime_error("AES bounded draw has empty range");
         const auto threshold = static_cast<std::uint32_t>(-bound) % bound;
@@ -252,10 +268,29 @@ std::complex<double> Generator::complex() {
 }
 std::complex<double> Generator::gaussian_complex() {
     if (!impl_ || !impl_->level.enabled || impl_->level.variance == 0) return {};
-    // The Box–Muller pair has independent components with variance E[|n|²]/2.
-    const double radius = std::sqrt(-impl_->level.variance * std::log1p(-impl_->uniform01()));
-    const double angle = 2 * std::numbers::pi * impl_->uniform01();
-    return std::polar(radius, angle);
+    const auto radius_uniform = impl_->uniform01();
+    const auto angle_uniform = impl_->uniform01();
+    return gaussian_pair(impl_->level.variance, radius_uniform, angle_uniform);
+}
+void Generator::fill_gaussian_complex(std::span<std::complex<double>> samples) {
+    if (samples.empty()) return;
+    if (!impl_ || !impl_->level.enabled || impl_->level.variance == 0) {
+        std::ranges::fill(samples, std::complex<double>{});
+        return;
+    }
+    // Decode contiguous words without per-byte cache checks. EVP can
+    // generate the whole AES blocks directly into this scratch buffer.
+    std::array<std::uint8_t, 32u << 10> entropy;
+    while (!samples.empty()) {
+        const auto count = std::min(samples.size(), entropy.size() / kGaussianEntropyBytes);
+        impl_->fill_entropy(std::span(entropy).first(count * kGaussianEntropyBytes));
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto* words = entropy.data() + i * kGaussianEntropyBytes;
+            samples[i] = gaussian_pair(impl_->level.variance, uniform01(read_be64(words)),
+                                       uniform01(read_be64(words + sizeof(std::uint64_t))));
+        }
+        samples = samples.subspan(count);
+    }
 }
 void Generator::fill_gaussian_entropy(std::span<std::uint8_t> bytes) {
     if (bytes.size() % kGaussianEntropyBytes)

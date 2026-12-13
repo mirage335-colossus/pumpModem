@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
@@ -101,6 +102,36 @@ void bulk_gaussian_entropy() {
     }
 }
 
+void bulk_gaussian_samples() {
+    const std::array<std::uint8_t, 32> key{};
+    const std::array<std::uint8_t, 16> iv{};
+    const Config config{Mode::SuppressionDb, 30};
+    auto bulk = testing_generator(config, key, iv);
+    auto scalar = testing_generator(config, key, iv);
+    const auto same_sample = [](std::complex<double> a, std::complex<double> b) {
+        return std::bit_cast<std::uint64_t>(a.real()) == std::bit_cast<std::uint64_t>(b.real()) &&
+               std::bit_cast<std::uint64_t>(a.imag()) == std::bit_cast<std::uint64_t>(b.imag());
+    };
+    check(bulk.real() == scalar.real() && bulk.s16_noise() == scalar.s16_noise(),
+          "bulk Gaussian fixture failed to reach the same mixed scalar offset");
+    // Cross both the cache and multiple entropy chunks from a mixed-call offset.
+    std::vector<std::complex<double>> samples(5003);
+    bulk.fill_gaussian_complex({});
+    bulk.fill_gaussian_complex(samples);
+    for (const auto& sample : samples)
+        check(same_sample(sample, scalar.gaussian_complex()), "bulk Gaussian draw changed the scalar sample");
+    check(same_sample(bulk.gaussian_complex(), scalar.gaussian_complex()) &&
+          bulk.s16_noise() == scalar.s16_noise() && bulk.real() == scalar.real(),
+          "bulk Gaussian draw did not preserve the following scalar stream");
+    for (const auto& disabled : {Config{}, Config{Mode::RelativeWatts, 0, 1, 1, 1}}) {
+        Generator off(disabled);
+        std::ranges::fill(samples, std::complex<double>{1., -1.});
+        off.fill_gaussian_complex(samples);
+        check(std::ranges::all_of(samples, [&](auto sample) { return same_sample(sample, {}); }),
+              "disabled Gaussian sampling did not write exact zeros");
+    }
+}
+
 void statistics_and_lifecycle() {
     Config c{Mode::SuppressionDb, 30};
     Generator g(c), other(c);
@@ -165,7 +196,10 @@ void chunk_identity_and_off() {
 } // namespace
 
 int main() {
-    try { units(); deterministic_aes(); bulk_gaussian_entropy(); statistics_and_lifecycle(); chunk_identity_and_off(); }
+    try {
+        units(); deterministic_aes(); bulk_gaussian_entropy(); bulk_gaussian_samples();
+        statistics_and_lifecycle(); chunk_identity_and_off();
+    }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
     std::cout << "background noise checks passed\n";
 }

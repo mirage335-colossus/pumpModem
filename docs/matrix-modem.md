@@ -1731,6 +1731,22 @@ budget covers received content and history metadata. The rolling prefix
 uses the admitted DSP allowance and its geometry and arithmetic bounds.
 [GUI content retention](gui-contract.md#received-content-and-drafts)
 
+The ordinary waveform with **6.25 Hz tone spacing** supports an explicit longer link
+with **4 visits** and **204800 cells per tone visit**. Use the same setting at
+both endpoints and a declared oscillator and spread that support the centered
+rolling projection. Start with an accepted link, select the hold on **Matrix
+Modem**, then enter the higher path loss on the **Console** to apply its
+updated timing and margin. The link command carries the declarations. Set the
+manual visit length at each endpoint before loading a command for the higher
+loss. The prefix grows to about **400 MiB** before tracking,
+worker and renderer memory. Each per-visit power query retains the original Q12
+range. The GPSDO None example quotes **195.5 dB** at 1 mW, −174 dBm/Hz, a 30 MHz
+shared reference and 3 dB reserve, compared with the **194.0 dB** Auto quote.
+It takes about **48.5 days per DATA word**. These are modeled values. The suite
+keeps the existing Auto catalogue and its single replay per case.
+[Measured diurnal HF Doppler variation](https://www.frontiersin.org/journals/astronomy-and-space-sciences/articles/10.3389/fspas.2026.1713968/full) ·
+[Waveform specification](../_appraisal/matrixModem-FSK.md#interleaver-span-and-lost-hops)
+
 ### Test Suites
 
 The last Matrix tab, **Test Suites**, has an **HF Test Suites** group. Each
@@ -1762,9 +1778,11 @@ selected loss, DATA airtime, and observed receiver work. The run uses the
 selected Compute mode, pauses live capture during the run, and keeps Console
 settings and received history. Native builds start up to three cases together
 and admit more while CPU or compatible-device utilization and memory leave
-room. Cases share the receiver worker budget. When memory limits the suite
-to one case, it keeps workers available for the queue, and checks for headroom
-again while that case runs. The status shows why cases are queued. GPU-only
+room. Cases share the receiver worker budget. When all cases can fit the CPU
+concurrency limit, each gets its base share and spare lanes go to cases with
+the most estimated work per lane. The leases stay fixed once each case starts.
+The suite checks for memory headroom while cases run and reports why cases
+are queued. GPU-only
 admission uses available memory on compatible discrete adapters when their
 telemetry is available. Automatic mode can keep admitting CPU work as the
 native GPU backends manage their own memory and fallback. The browser-only
@@ -1775,6 +1793,9 @@ The CPU and GPU indicators count render and receive assignments completed in
 the last ten seconds. The CPU trace shows Data Pump process utilization and the
 GPU trace averages utilization across reporting devices. The result header
 counts compatible Matrix accelerators and Vulkan renderer-capable devices.
+It retains the peak total DSP lease after the run. Each row shows its own
+estimated lease. These reservations and mapped transfer volumes are separate
+from measured memory residency or physical bus traffic.
 Each active result row shows
 receive assignments and its projection route, then render assignments and
 rendered samples by processor. Renderer fallback details appear when available.
@@ -2435,7 +2456,7 @@ HF Typical case used a 157 dB quote with −5.75 s of UTC mismatch. The
 GPSDO Aurora Worst case used a 165 dB quote at the full reserve. Each
 replay drew fresh background noise.
 
-The 409,600-cell aggregate is the largest current rolling profile. Its
+The 409,600-cell aggregate is the largest Auto rolling profile. Its
 16-checkpoint merge bounds both the signed Q12 differences and prefix
 storage. At the same merge factor, retaining a DATA word at twice the
 cell count would grow the 1024-column prefix from about 200 to 400 MiB,
@@ -2448,6 +2469,69 @@ the previous review. The suite continues to run each selected case once
 using its declared channel, scheduled DATA and one scored quiet slot.
 [Hold catalogue](../include/datapump/matrix/modem.hpp) ·
 [Rolling workspace](../src/matrix/long_power.hpp)
+
+### Review of the 432.1-second HF suite
+
+The supplied 52-case Automatic log recorded 52 addressed DATA passes and
+physical quiet completion on three Vulkan renderer-capable devices. It
+reported a 196.6 GiB DSP allowance, and all cases started by 16.76 s.
+Requoting its 52 profiles with the logged worker counts and adapter counts
+gives about 55.9 GiB in simultaneous DSP leases. The log does not contain
+process peak RAM. Forty-two cases reached 409,600 cells, the top of the
+Auto catalogue. The favourable IC-7100 group instead reached its 204,800-cell
+carrier-envelope limit. The GPSDO None quote of 194.0 dB and Aurora Worst
+quote of 178.9 dB compare different airtimes and receive apertures. The same
+distinction applies to the 0.3 dB Crystal advantage over the standard-passband
+CB profile on Aurora Worst.
+
+The original worker allocation gave 40 lanes to the last queued case,
+Crystal EME, and four to the critical Crystal None case. The latter completed
+at 431.44 s, including 222.93 s of receiver work. Reapplying the revised
+allocator to the same plans assigns seven lanes to each, gives the other
+Crystal cases six or seven, and uses all 244 lanes at the same estimated
+55.9 GiB peak. Two alternating local CPU pairs for the shorter 165 dB
+Crystal None profile finished in 2.26–2.40 s with four lanes and 2.00–2.08 s
+with seven. All four processed 76,191,649 samples and 148,800 rolling cells
+and recovered the scheduled DATA and physical quiet without gaps. The full
+concurrent wall-time effect is unmeasured.
+[Suite scheduling and workspace](../src/gui/matrix/test_suite_batch.hpp)
+
+Aggregate Vulkan counts cover 98.74% of rendered samples, 17.43% of rolling
+cells and 2.00% of explicit energy evaluations. The renderer generated and
+uploaded at least 10 TB of AES input and read back at least 5 TB of IQ, summed
+across the whole suite. Multiple adapter timings overlap. Scorer counts
+exclude CPU carrier corrections and conservative admission proofs. The closest
+DATA score was 11.375 against 10.553, a detector statistic separate from the
+3 dB planned reserve. One pass per case remains the functional regression
+criterion.
+
+Bulk Gaussian generation for CPU render lanes preserves the AES stream and
+double-precision Gaussian conversion. On four pinned Ryzen 5650U CPU lanes,
+three alternating matched 180 dB GPSDO HF Typical replay pairs recovered word
+341 and physical quiet after 104,973,525 IQ samples and 205,024 rolling cells
+in every run. They drew fresh noise with a fixed propagation seed and UTC
+opening. The median paired reduction was 14.9% in render/setup time and 14.3%
+in wall time, with a 5.2–28.9% wall-time reduction across pairs under varying
+machine load. The timings characterize that CPU route and geometry.
+[Bulk noise generation](../src/background_noise.cpp)
+
+A bounded native prefix check used 419,438,592 bytes and exercised all 128
+visits after the ring and its modulo-32-bit sums wrapped. It supplied known
+projection increments at a sample origin above 32-bit range. Native tests
+checked the explicit margin, UTC continuation and workspace admission.
+[Rolling power](../src/matrix/long_power.hpp)
+
+One complete explicit 819,200-cell replay used the GPSDO XO / shared-reference
+None declaration at **−21.5 dB-Hz** and **−5.75 s** UTC mismatch. This is the
+nominal C/N₀ for the 195.5 dB quote above. It recovered word 341 at UTC
+address 877499034 and scored physical quiet at 879547034 with zero extra DATA
+or input gaps. It reused the logged propagation seed `14447312080920598599`
+and scheduled opening `1797118021632000000` Unix ns, with fresh background
+noise. The native Automatic run on one full RTX PRO 6000 Blackwell Server
+Edition took **467.26 s** for 26,844,857,564 IQ samples and 52,431,360 rolling
+cells with the Vulkan build. Vulkan rendered 13,294,895,104 samples and
+projected 1,605,776 rolling cells. Field delivery and full-suite throughput
+remain unmeasured.
 
 ## Experimental address and receiver
 

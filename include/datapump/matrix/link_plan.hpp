@@ -54,7 +54,8 @@ struct LinkPlan {
 // by relative continuous acquisition work. The shared plan is hardware-independent.
 // `fits` means the estimate has the requested reserve within this profile and
 // search configuration. It does not claim a measured delivery probability.
-// With an explicit waveform, only that base geometry is planned.
+// With an explicit waveform, only that base geometry is planned. A profile
+// with four extended centered visits requests that exact hold.
 LinkPlan plan_link(const LinkInputs& inputs, Profile profile = {},
                    std::optional<Waveform> waveform = {});
 
