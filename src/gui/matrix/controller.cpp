@@ -79,6 +79,9 @@ std::optional<SpreadTestSuite> selected_suite(Command command) {
     case Command::matrix_run_sub9_ocxo_suite:return SpreadTestSuite::sub9_ocxo;
     case Command::matrix_run_eme_ocxo_suite:return SpreadTestSuite::eme_ocxo;
     case Command::matrix_run_eme_xo_suite:return SpreadTestSuite::eme_xo;
+    case Command::matrix_run_eme_ic7100_if_suite:return SpreadTestSuite::eme_ic7100_if;
+    case Command::matrix_run_eme_cb_lead_in_suite:return SpreadTestSuite::eme_cb_lead_in;
+    case Command::matrix_run_eme_ic_lead_in_suite:return SpreadTestSuite::eme_ic_lead_in;
     case Command::matrix_run_acoustic_suite:return SpreadTestSuite::acoustic;
     case Command::matrix_run_eme_all_suites:return SpreadTestSuite::eme_all;
     case Command::matrix_run_acoustic_all_suites:return SpreadTestSuite::acoustic_all;
@@ -107,7 +110,9 @@ std::string environment_interval(double seconds) {
     return launch_command::format_number(seconds)+" s";
 }
 bool link_declaration(Field field) {
-    return field==Field::matrix_profile||(field>=Field::matrix_link_loss&&field<=Field::matrix_link_carrier_slew);
+    return field==Field::matrix_profile||(field>=Field::matrix_link_loss&&field<=Field::matrix_link_carrier_slew)||
+        field==Field::matrix_link_tuned_rf_error||field==Field::matrix_link_if_frequency||
+        field==Field::matrix_link_if_oscillator||field==Field::matrix_link_capture;
 }
 bool conditional_carrier_motion(const datapump::matrix::LinkPlan& plan) {
     return plan.search.long_carrier_wander_hz>0.f&&!plan.search.carrier_slew_hz_per_second;
@@ -153,6 +158,7 @@ std::string simulation_description(const datapump::matrix::Simulation& simulatio
         return text.str();
     };
     std::string text=simulation.oscillators?(simulation.oscillators->wander?"Declared":"Stationary control"):"Manual";
+    if(simulation.automatic_tuning)text+=" · Automatic receiver tuning";
     if(simulation.radio_restart)
         text+=" · RF restart after "+number(simulation.radio_restart->duration_seconds)+" s off";
     text+=" · ";text+=law;
@@ -180,6 +186,9 @@ std::string simulation_description(const datapump::matrix::Simulation& simulatio
             text+=" ±"+number(ppm)+" ppm";
             text+=model->shared_reference?" shared":" independent";
         }
+        if(model->tuned_rf_error_hz)
+            text+=(simulation.automatic_tuning?" · Post-tune search ±":" · External RX tuning ±")+
+                number(*model->tuned_rf_error_hz)+" Hz";
         text+=" · Phase diffusion "+number(phase)+"°/√s";
         if(model->wander)text+=model->carrier_slew_hz_per_second?" · Aperiodic oscillator stress":" · Daily oscillator stress";
     } else {
@@ -298,6 +307,14 @@ struct Controller::Impl {
         transmit_waterfall.set_view(WaterfallView::fft_power);
         choice(fields[index(Field::matrix_quiet_slots)],std::to_string(datapump::matrix::default_quiet_slots),
                {{"1","1"},{"2","2"}});
+        auto& lead_in=fields[index(Field::matrix_preamble_repeats)];
+        choice(lead_in,"auto",{{"auto","Auto"},{"0","Off"}});
+        lead_in.display_text="Auto · Off";
+        for(unsigned i=1;i<=datapump::matrix::max_acquisition_repeats;++i) {
+            auto value=std::to_string(i);
+            lead_in.options.push_back({value,value});
+        }
+        lead_in.enabled=false;
         fields[index(Field::matrix_gpu)].checked=true;
         choice(fields[index(Field::matrix_start_mode)],"blind",{{"blind","Blind UTC acquisition"},{"aligned","Aligned diagnostic"}});
         choice(fields[index(Field::matrix_hopping)],"off",{{"off","Off"},{"hop04","0.4 s two-tone hopping"}});
@@ -382,6 +399,15 @@ struct Controller::Impl {
         fields[index(Field::matrix_link_reserve)].text="3";
         fields[index(Field::matrix_link_rf_shift)].text="0";
         fields[index(Field::matrix_link_rf_shift)].options={{"5800000000","EME 5.8 GHz"}};
+        auto& if_frequency=fields[index(Field::matrix_link_if_frequency)];
+        if_frequency.text="Off";
+        if_frequency.options={{"Off","Off"},{"27000000","27 MHz"},{"144000000","144 MHz"},{"432000000","432 MHz"}};
+        auto& tuned_error=fields[index(Field::matrix_link_tuned_rf_error)];
+        tuned_error.text="Auto";
+        tuned_error.options={{"Auto","Auto"},{"15","±15 Hz"},{"30","±30 Hz"},{"100","±100 Hz"}};
+        choice(fields[index(Field::matrix_link_capture)],"auto",
+            {{"auto","Auto"},{"ordinary","Ordinary IF"},{"wide-eme","Wide EME (48 kHz)"},
+             {"wide-eme-coarse","Wide EME · coarse tune"}});
         auto& carrier=fields[index(Field::matrix_link_carrier)];
         carrier.text="Auto";
         carrier.options.push_back({"Auto","Auto"});
@@ -400,6 +426,7 @@ struct Controller::Impl {
         refresh_oscillator_options();
         auto& baseband=fields[index(Field::matrix_link_baseband)];
         auto& shift=fields[index(Field::matrix_link_shift_oscillator)];
+        auto& if_oscillator=fields[index(Field::matrix_link_if_oscillator)];
         auto& spread=fields[index(Field::matrix_link_spread)];
         choice(baseband,"crystal",{{"off","Off · no oscillator error"}});
         choice(shift,"baseband-clock",{{"baseband-clock","Same Baseband reference"},
@@ -408,7 +435,9 @@ struct Controller::Impl {
             const Option option{std::string(preset.id),std::string(preset.name)};
             if(preset.baseband_supported)baseband.options.push_back(option);
             shift.options.push_back(option);
+            if_oscillator.options.push_back(option);
         }
+        if_oscillator.selected="ic-7100";
         spread.selected="hf-midlatitude-moderate";
         for(const auto& preset:matrix_spread_options())
             spread.options.push_back({std::string(preset.id),std::string(preset.name)});
@@ -499,6 +528,7 @@ struct Controller::Impl {
     ReplayClock::time_point operation_started{};
     std::optional<double> last_simulation_seconds;
     std::vector<std::uint16_t> queued_words;
+    unsigned queued_inter_message_quiet_slots=0;
     std::string error;
     std::uint64_t revision=0, bitmap_revision=0;
     plots::PlotSnapshot qr;
@@ -526,8 +556,10 @@ struct Controller::Impl {
         std::uint16_t payload;
     };
     std::vector<ExpectedSimulationWord> simulation_words;
-    std::uint64_t simulation_closing_address=0;
+    std::vector<std::uint64_t> simulation_closing_addresses;
     unsigned simulation_quiet_address_tolerance=0;
+    bool simulation_automatic_tuning=false;
+    std::optional<datapump::matrix::SimulationTuningReport> simulation_tuning;
     std::string simulation_outcome;
     struct ResultEvent {
         std::weak_ptr<const datapump::matrix::Receipt> receipt;
@@ -628,6 +660,29 @@ struct Controller::Impl {
         if(!draft_error.empty())throw datapump::Error(draft_error);
         if(draft_words.empty())throw datapump::Error("Enter message text or transmit bits on Console");
         return draft_words;
+    }
+    unsigned preamble_repeats() const {
+        if(!applied_link||!applied_link->profile.wide_eme_capture)return 0;
+        const auto& selection=fields[index(Field::matrix_preamble_repeats)].selected;
+        if(selection=="auto")return applied_link->recommended_lead_in_repeats;
+        return static_cast<unsigned>(selection.front()-'0');
+    }
+    void update_preamble_readout() {
+        auto& field=fields[index(Field::matrix_preamble_repeats)];
+        field.enabled=applied_link&&applied_link->profile.wide_eme_capture;
+        const auto repeats=preamble_repeats();
+        field.display_text=field.selected=="auto"?
+            (repeats?"Auto · "+std::to_string(repeats):"Auto · Off"):"";
+    }
+    unsigned quiet_slots() const {
+        return fields[index(Field::matrix_quiet_slots)].selected=="2"?2U:1U;
+    }
+    std::vector<std::uint16_t> compose_transmission(unsigned& inter_message_quiet_slots) const {
+        const auto message=compose_message();
+        const auto repeats=preamble_repeats();
+        inter_message_quiet_slots=repeats?quiet_slots():0;
+        if(!repeats)return message;
+        return datapump::matrix::acquisition_train(message,repeats,inter_message_quiet_slots);
     }
     ui::FieldState& signals() {return fields[index(Field::matrix_signals)];}
     ui::FieldState& signal_detail() {return fields[index(Field::matrix_signal_detail)];}
@@ -772,7 +827,16 @@ struct Controller::Impl {
                 std::optional{cursor.end-1}:std::nullopt,signals(),signal_detail());
         } else show_unavailable_message();
         changed|=previous_selection!=signals().selected;
-        update(Field::matrix_decision,waterfall.decision_text());
+        auto decision=waterfall.decision_text();
+        if(cursor.receipt&&cursor.receipt->decision==datapump::matrix::Decision::data&&
+           cursor.receipt->receive_audio_center_hz==datapump::matrix::wide_eme_audio_center_hz) {
+            std::ostringstream offset;
+            offset<<" · RX offset "<<std::showpos<<std::fixed<<std::setprecision(1)
+                <<cursor.receipt->carrier_hz<<" Hz";
+            const auto first_line=decision.find('\n');
+            decision.insert(first_line==std::string::npos?decision.size():first_line,offset.str());
+        }
+        update(Field::matrix_decision,std::move(decision));
         if(cursor.receipt) {
             auto event=std::ranges::find_if(result_events,[&](const ResultEvent& item) {
                 return item.receipt.lock()==cursor.receipt;
@@ -810,6 +874,7 @@ struct Controller::Impl {
     void update_search_fields() {
         for(const auto field:manual_search_controls)
             fields[index(field)].enabled=!wide_offset_active()&&!sub9_active();
+        update_preamble_readout();
     }
 
     void show_effective_geometry() {
@@ -907,6 +972,13 @@ struct Controller::Impl {
             const auto& rf_environment=fields[index(Field::matrix_link_rf_environment)].selected;
             if(environment!="offset-only"&&rf_environment!="inherit")motion.rf_environment=rf_environment;
         }
+        const auto optional_number=[&](Field field,std::string_view automatic,const char* label) -> std::optional<double> {
+            const auto& value=fields[index(field)].text;
+            if(value==automatic)return {};
+            return number(field,label);
+        };
+        const auto if_frequency=optional_number(Field::matrix_link_if_frequency,"Off","Radio IF");
+        const auto& capture=fields[index(Field::matrix_link_capture)].selected;
         return {.transmit_power=launch_command::MatrixPower{number(Field::matrix_radio_fsk,"TX power"),
                 fields[index(Field::matrix_radio_fsk_unit)].selected},
             .path_loss_db=number(Field::matrix_link_loss,"Path loss"),
@@ -917,7 +989,14 @@ struct Controller::Impl {
             .shift_oscillator=fields[index(Field::matrix_link_shift_oscillator)].selected,
             .spread=fields[index(Field::matrix_link_spread)].selected,
             .waveform=fields[index(Field::matrix_profile)].selected,.carrier_motion=motion,
-            .carrier=launch_command::parse_matrix_carrier(fields[index(Field::matrix_link_carrier)].text)};
+            .carrier=launch_command::parse_matrix_carrier(fields[index(Field::matrix_link_carrier)].text),
+            .receive_tuned_rf_error_hz=optional_number(Field::matrix_link_tuned_rf_error,"Auto","Tuned RX error"),
+            .if_frequency_hz=if_frequency,
+            .if_oscillator=if_frequency&&*if_frequency!=0.?
+                std::optional{fields[index(Field::matrix_link_if_oscillator)].selected}:std::nullopt,
+            .wide_eme_capture=capture=="wide-eme"||capture=="wide-eme-coarse"?std::optional{true}:std::nullopt,
+            .wide_eme_coarse=capture=="wide-eme-coarse"?std::optional{true}:std::nullopt,
+            .ordinary_eme_capture=capture=="ordinary"?std::optional{true}:std::nullopt};
     }
     static datapump::matrix::LinkInputs link_inputs(const launch_command::MatrixLinkPatch& settings) {
         if(!settings.transmit_power||!settings.path_loss_db||!settings.noise_dbm_hz||!settings.reserve_db||
@@ -932,6 +1011,15 @@ struct Controller::Impl {
             .baseband_oscillator=*settings.baseband_oscillator,.shift_oscillator=*settings.shift_oscillator,
             .spread=*settings.spread};
         if(settings.carrier)inputs.carrier_hz=settings.carrier->hz;
+        if(settings.receive_tuned_rf_error_hz&&*settings.receive_tuned_rf_error_hz!=0.)
+            inputs.receive_tuned_rf_error_hz=settings.receive_tuned_rf_error_hz;
+        if(settings.if_frequency_hz&&*settings.if_frequency_hz!=0.) {
+            if(!settings.if_oscillator)throw std::invalid_argument("Select the IF radio oscillator.");
+            inputs.if_radio=datapump::matrix::IfRadio{*settings.if_frequency_hz,*settings.if_oscillator};
+        }
+        inputs.wide_eme_capture=settings.wide_eme_capture.value_or(false);
+        inputs.wide_eme_coarse=settings.wide_eme_coarse.value_or(false);
+        inputs.allow_automatic_eme_capture=!settings.ordinary_eme_capture.value_or(false);
         if(settings.carrier_motion) {
             const auto& motion=*settings.carrier_motion;
             inputs.carrier_slew_hz_per_second=motion.slew_hz_per_second;
@@ -1011,7 +1099,11 @@ struct Controller::Impl {
             std::abs(center+profile.position_hz(first+profile.position_extent()-1)));
         describe(shared?"Shared baseband and RF clock":"Baseband clock",baseband_environment,estimate.baseband,
             audio_edge,"at the audio-band edge");
-        if(inputs.shift_hz!=0.)describe(shared?"Shared clock at RF":"RF oscillator",rf_environment,estimate.rf,
+        if(inputs.if_radio&&estimate.if_radio) {
+            describe("Converter oscillator",rf_environment,estimate.rf,
+                inputs.shift_hz-inputs.if_radio->frequency_hz,"at the converter LO");
+            describe("IF radio oscillator",rf_environment,*estimate.if_radio,inputs.if_radio->frequency_hz,"at the radio IF");
+        } else if(inputs.shift_hz!=0.)describe(shared?"Shared clock at RF":"RF oscillator",rf_environment,estimate.rf,
             std::abs(inputs.shift_hz),"at the RF shift");
     }
     void begin_link_feedback() {
@@ -1064,21 +1156,30 @@ struct Controller::Impl {
             }
             display<<"Received "<<plan.received_dbm<<" dBm · C/N₀ "<<plan.cn0_db_hz<<" dB-Hz\n";
             describe_oscillator_environment(display,inputs,plan.profile);
+            if(plan.requires_automatic_tuning)
+                display<<"Receiver tuning required · modeled acquisition "<<plan.estimated_tuning_seconds<<" s · "
+                    <<plan.recommended_lead_in_repeats<<" automatic lead-in repeat(s)\n";
+            if(plan.declared_oscillators.tuned_rf_error_hz)
+                display<<"External RX tuning · ±"<<*plan.declared_oscillators.tuned_rf_error_hz
+                    <<" Hz residual · ±"<<plan.uncompensated_rf_error_hz<<" Hz before tuning\n";
+            if(inputs.spread=="eme-focused")display<<"Compensate bulk lunar Doppler at the station.\n";
             if(!plan.fits) {link_error=plan.limit;display<<link_error<<'\n';}
             if(plan.carrier_error_hz>31.25)
                 display<<"Declared oscillator allowance ±"<<plan.carrier_error_hz<<" Hz\n";
             if(plan.word_seconds>0) {
                 display<<waveform_description(plan.profile)<<'\n';
                 if(plan.profile.wide_offset_pool()) {
+                    const bool wide_capture=plan.profile.wide_if_capture||plan.profile.wide_eme_capture;
                     const auto tx_center=plan.profile.transmit_audio_center_hz();
                     const auto rx_center=plan.profile.receive_audio_center_hz();
                     display<<plan.profile.position_count()<<" tone positions · "<<launch_command::format_number(tx_center)
-                        <<(plan.profile.wide_if_capture?" Hz TX audio center\n":" Hz audio center\n")
+                        <<(wide_capture?" Hz TX audio center\n":" Hz audio center\n")
                         <<"Required receive audio "<<static_cast<int>(std::floor(plan.minimum_capture_audio_hz))
                         <<"–"<<static_cast<int>(std::ceil(plan.maximum_capture_audio_hz))<<" Hz\n";
-                    if(plan.profile.wide_if_capture) {
+                    if(wide_capture) {
                         const auto usb_retune=tx_center-rx_center;
-                        display<<launch_command::format_number(rx_center)<<" Hz receive mixer · wide IF required\n";
+                        display<<launch_command::format_number(rx_center)<<" Hz receive mixer · "
+                            <<(plan.profile.wide_eme_capture?"custom wide EME IF, 48 kHz audio required\n":"wide IF required\n");
                         if(usb_retune==0.)display<<"For USB, use the same external receive and transmit dial.\n";
                         else display<<"For USB, set the external receive dial "
                             <<launch_command::format_number(std::abs(usb_retune))
@@ -1206,12 +1307,13 @@ struct Controller::Impl {
         link_draft_changed=false;
         link_apply_at.reset();
         std::string feedback=conditional_carrier_motion(plan)?"Daily model only":"Accepted";
-        if(plan.profile.wide_if_capture) {
+        if(plan.profile.wide_if_capture||plan.profile.wide_eme_capture) {
             const auto usb_retune=plan.profile.transmit_audio_center_hz()-
                 plan.profile.receive_audio_center_hz();
-            feedback+=" · Wide IF · USB RX ";
+            feedback+=plan.profile.wide_eme_capture?" · Wide EME IF · USB RX ":" · Wide IF · USB RX ";
             if(usb_retune>0.)feedback+='+';
             feedback+=launch_command::format_number(usb_retune)+" Hz";
+            if(plan.requires_automatic_tuning)feedback+=" · tune required";
         }
         if(report_pending_link_result)finish_link_feedback(std::move(feedback));
         else if(feedback!="Accepted")fields[index(Field::matrix_link_status)].text=std::move(feedback);
@@ -1295,7 +1397,9 @@ struct Controller::Impl {
     void refresh_operation_status() {
         std::ostringstream label;
         label<<std::fixed<<std::setprecision(1);
-        const auto quiet_slots=fields[index(Field::matrix_quiet_slots)].selected=="2"?2U:1U;
+        const auto quiet_slots=this->quiet_slots();
+        const auto repeats=preamble_repeats();
+        const auto lead_in_slots=repeats?repeats*(datapump::matrix::acquisition_words().size()+quiet_slots):0;
         if(transmit_worker) {
             const auto total=transmit_total_frames.load(std::memory_order_acquire);
             const auto supplied=transmit_frames.load(std::memory_order_relaxed);
@@ -1326,10 +1430,15 @@ struct Controller::Impl {
                 if(!draft_words.empty()) {
                     const auto geometry=profile();
                     const auto signal=static_cast<double>(geometry.block_samples())*
-                        (draft_words.size()+quiet_slots)/geometry.iq_rate_hz();
+                        (draft_words.size()+lead_in_slots+quiet_slots)/geometry.iq_rate_hz();
                     label<<"Sim ~";
                     write_airtime(label,signal);
                     label<<" signal";
+                    if(repeats) {
+                        label<<" · lead-in ";
+                        write_airtime(label,static_cast<double>(lead_in_slots)*geometry.block_samples()/
+                            geometry.iq_rate_hz());
+                    }
                 } else if(draft_error.empty())label<<"Enter message text or transmit bits";
                 if(last_simulation_seconds)label<<" · last "<<*last_simulation_seconds<<" s compute";
             } catch(const std::exception&) {} // The operation reports invalid input when invoked.
@@ -1337,7 +1446,7 @@ struct Controller::Impl {
             try {
                 const auto geometry=profile();
                 const auto word_seconds=static_cast<double>(geometry.block_samples())/geometry.iq_rate_hz();
-                const auto signal=word_seconds*draft_words.size();
+                const auto signal=word_seconds*(draft_words.size()+lead_in_slots);
                 const bool helper=fields[index(Field::matrix_helper_live_tx)].selected=="on";
                 const auto lead=helper?std::stod(fields[index(Field::matrix_helper_lead)].text):0.;
                 const auto tail=helper?std::stod(fields[index(Field::matrix_helper_tail)].text):0.;
@@ -1346,12 +1455,25 @@ struct Controller::Impl {
                     write_airtime(label,signal+lead+tail);
                     label<<" · quiet ";
                     write_airtime(label,word_seconds*quiet_slots);
+                    if(repeats) {
+                        label<<" · lead-in ";
+                        write_airtime(label,word_seconds*lead_in_slots);
+                    }
                 }
             } catch(const std::exception&) {} // The operation reports invalid input when invoked.
         }
         if(!transmit_worker&&fields[index(Field::matrix_status)].text=="Transmission completed")
             label<<" · TX 100%";
         if(!operation_workspace.empty())label<<" · DSP "<<operation_workspace;
+        if(simulation_automatic_tuning&&simulation_tuning&&(running||simulation_ready)) {
+            if(simulation_tuning->confirmed)
+                label<<" · tuned "<<std::showpos<<std::setprecision(0)<<simulation_tuning->offset_hz
+                    <<" Hz · "<<std::noshowpos;
+            else label<<" · tuning ";
+            label<<simulation_tuning->commands<<(simulation_tuning->commands==1?" step":" steps");
+            if(simulation_tuning->recenter_commands)
+                label<<" · "<<simulation_tuning->recenter_commands<<" recentered";
+        }
         auto& status=fields[index(Field::matrix_operation_status)].text;
         const auto updated=label.str();
         if(status!=updated) {status=updated;++revision;}
@@ -1360,10 +1482,15 @@ struct Controller::Impl {
     void summarize_simulation() {
         using datapump::matrix::Decision;
         std::vector<bool> matched(simulation_words.size());
+        std::vector<bool> closed(simulation_closing_addresses.size());
         std::size_t unexpected=0, completions=0;
-        bool expected_closure=false;
+        bool has_unexpected_closure=false;
         for(const auto& observed:computed_receipts) {
             const auto& receipt=*observed;
+            // A blind tuning run is expected to miss an initial portion of the
+            // lead-in. Only the following payload and its scored quiet decide success.
+            if(simulation_automatic_tuning&&!simulation_words.empty()&&
+               receipt.ordinal<simulation_words.front().address)continue;
             if(receipt.decision==Decision::data) {
                 const auto expected=std::ranges::lower_bound(simulation_words,receipt.ordinal,{},
                     &ExpectedSimulationWord::address);
@@ -1375,14 +1502,28 @@ struct Controller::Impl {
                 if(!matched[offset]&&receipt.payload==expected->payload)matched[offset]=true;
                 else ++unexpected;
             } else if(receipt.decision==Decision::complete) {
-                ++completions;
-                const auto distance=std::max(receipt.ordinal,simulation_closing_address)-
-                    std::min(receipt.ordinal,simulation_closing_address);
-                expected_closure|=distance<=simulation_quiet_address_tolerance;
+                const auto minimum_address=receipt.ordinal>=simulation_quiet_address_tolerance?
+                    receipt.ordinal-simulation_quiet_address_tolerance:0;
+                const auto expected=std::ranges::lower_bound(simulation_closing_addresses,minimum_address);
+                if(expected==simulation_closing_addresses.end()) {
+                    has_unexpected_closure=true;
+                    continue;
+                }
+                const auto address=*expected;
+                const auto distance=std::max(receipt.ordinal,address)-std::min(receipt.ordinal,address);
+                const auto offset=static_cast<std::size_t>(expected-simulation_closing_addresses.begin());
+                if(distance<=simulation_quiet_address_tolerance&&!closed[offset]) {
+                    closed[offset]=true;
+                    ++completions;
+                } else has_unexpected_closure=true;
             }
         }
         const auto correct=static_cast<std::size_t>(std::ranges::count(matched,true));
-        const bool complete=correct==matched.size()&&!unexpected&&completions==1&&expected_closure;
+        const bool expected_closure=completions==simulation_closing_addresses.size()&&!has_unexpected_closure;
+        const bool tuned=simulation_tuning&&simulation_tuning->confirmed_sample!=0;
+        const bool tuning_ok=!simulation_automatic_tuning||
+            (tuned&&processing.input_gaps==simulation_tuning->input_gaps);
+        const bool complete=correct==matched.size()&&!unexpected&&expected_closure&&tuning_ok;
         std::ostringstream result;
         result<<"Sim "<<correct<<'/'<<matched.size()<<" words · ";
         if(complete)result<<"closed";
@@ -1390,6 +1531,9 @@ struct Controller::Impl {
         else if(!correct)result<<"no DATA";
         else if(!expected_closure)result<<"no expected closure";
         else result<<"incomplete";
+        if(simulation_automatic_tuning&&!tuned)
+            result<<" · tuning unconfirmed";
+        else if(simulation_automatic_tuning&&!tuning_ok)result<<" · unexpected input gap";
         simulation_outcome=result.str();
     }
     void stop() {
@@ -1419,7 +1563,8 @@ struct Controller::Impl {
             out<<" · planned "<<std::fixed<<std::setprecision(test.suite==SpreadTestSuite::acoustic?2:1)
                 <<test.path_loss_db<<" dB loss · DATA ";
             write_airtime(out,test.plan.word_seconds);
-            if(test.plan.profile.wide_if_capture)out<<" · Wide IF";
+            if(test.plan.profile.wide_eme_capture)out<<" · Wide EME IF";
+            else if(test.plan.profile.wide_if_capture)out<<" · Wide IF";
             if(test.plan.profile.sub9())
                 out<<" · "<<launch_command::format_number(test.plan.profile.fsk_rate_hz())<<" Hz rate";
             out<<" · "<<launch_command::format_number(test.plan.profile.tone_spacing_hz())<<" Hz spacing · "
@@ -1428,6 +1573,22 @@ struct Controller::Impl {
             const auto settings=spread_test_suite_link_inputs(test.suite,test.spread_id,test.path_loss_db);
             out<<" · modeled margin "<<std::setprecision(2)<<test.plan.margin_db<<" dB · requested reserve "
                 <<launch_command::format_number(settings.reserve_db)<<" dB";
+            if(test.plan.profile.wide_eme_capture)
+                out<<" · ±"<<test.plan.uncompensated_rf_error_hz<<" Hz RF envelope · "
+                    <<static_cast<int>(std::floor(test.plan.minimum_capture_audio_hz))<<"–"
+                    <<static_cast<int>(std::ceil(test.plan.maximum_capture_audio_hz))<<" Hz receive audio";
+            if(settings.if_radio)
+                out<<" · IF "<<launch_command::format_number(settings.if_radio->frequency_hz/1.e6)<<" MHz"
+                    <<" · ±"<<test.plan.uncompensated_rf_error_hz<<" Hz RF envelope";
+            if(const auto tuned=test.plan.declared_oscillators.tuned_rf_error_hz)
+                out<<" · RX tuned to ±"<<launch_command::format_number(*tuned)<<" Hz"
+                    <<" · ±"<<test.plan.uncompensated_rf_error_hz<<" Hz before tuning";
+            if(is_eme_extended_spread_test_suite(test.suite))
+                out<<" · 2.56 s lunar delay (--utc-clock-offset 2.56)";
+            if(is_eme_acquisition_spread_test_suite(test.suite))
+                out<<" · capture joins lead-in before quiet and payload";
+            if(test.suite==SpreadTestSuite::eme_cb_lead_in)
+                out<<" · automatic RX sweep";
             if(test.plan.uninterrupted_margin_db)
                 out<<" · contrast modeled with "<<100.*test.plan.modeled_outage_fraction<<"% tone loss"
                     <<" · uninterrupted margin "<<*test.plan.uninterrupted_margin_db<<" dB";
@@ -1456,11 +1617,15 @@ struct Controller::Impl {
         if(row.propagation_seed)out<<" · propagation seed "<<*row.propagation_seed;
         for(const auto& outage:row.data_outages) {
             const auto energy=suite_outage_energy(test.plan,outage);
-            out<<"\n  Scheduled RF interruption · DATA word "<<outage.word_index+1
+            const auto lead_in_words=eme_suite_late_entry_word_count(test.suite);
+            const auto data_word=outage.word_index+1-
+                (lead_in_words&&outage.word_index>lead_in_words?1:0);
+            out<<"\n  Scheduled RF interruption · DATA word "<<data_word
                 <<" · tones "<<outage.first_tone+1<<"–"<<outage.first_tone+outage.tone_count
                 <<" of "<<test.plan.profile.tone_count()
                 <<" · --data-outage "<<outage.first_tone<<':'<<outage.tone_count;
             if(outage.return_rf_fraction)out<<':'<<launch_command::format_number(*outage.return_rf_fraction);
+            else if(outage.reset_rf_phase)out<<":phase";
             out<<" · starts at +"<<std::fixed<<std::setprecision(3);
             write_airtime(out,energy.start_seconds);
             out<<" · duration ";
@@ -1482,7 +1647,7 @@ struct Controller::Impl {
                 } else if(oscillator.shared_reference)out<<" · phase reset · shared reference";
                 else if(oscillator.shift_hz==0.)out<<" · phase reset · no RF shift";
                 else out<<" · phase reset · RF reference stays on";
-            }
+            } else if(outage.reset_rf_phase)out<<" · phase reset · RF reference stays on";
         }
         if(row.receive_assignments[0]||row.receive_assignments[1]||!row.projection_route.empty()) {
             out<<"\n  RX batches CPU "<<row.receive_assignments[0]<<" / GPU "<<row.receive_assignments[1];
@@ -1588,7 +1753,7 @@ struct Controller::Impl {
             out<<"\nOscillator environment · Auto (Indoor operation)";
         if(includes_eme)
             out<<"\nEME · 1.5 kW TX · "<<launch_command::format_number(eme_suite_loss_db)
-                <<" dB loss · −178 dBm/Hz noise · 5.8 GHz RF shift · Verified GPSDO lock";
+                <<" dB loss · −178 dBm/Hz noise · 5.8 GHz RF shift";
         if(includes_acoustic) {
             out<<"\nAcoustic · 1 W TX · "<<launch_command::format_number(acoustic_suite_loss_db)
                 <<" dB loss · −73.5 dBm/Hz noise · "<<launch_command::format_number(acoustic_suite_margin_ceiling_db)
@@ -1904,6 +2069,9 @@ struct Controller::Impl {
         if(receipt.decision==datapump::matrix::Decision::data&&receipt.payload) {
             open_message_ordinal=receipt.ordinal;
             line<<"DATA "<<address_label<<receipt.ordinal<<" · word "<<*receipt.payload;
+            if(receipt.receive_audio_center_hz==datapump::matrix::wide_eme_audio_center_hz)
+                line<<" · RX offset "<<std::showpos<<std::setprecision(1)<<receipt.carrier_hz
+                    <<" Hz"<<std::noshowpos;
             if(receipt.carrier_restart_tone)line<<" · RF carrier change "<<receipt.carrier_hz<<" to "
                 <<receipt.carrier_after_restart_hz<<" Hz";
             if(receipt.helper_aided)line<<" · Helper-aided carrier hypothesis";
@@ -1942,6 +2110,8 @@ struct Controller::Impl {
         replay_end_sample=0;
         replay_position_seconds=replay_duration_seconds=0;
         simulation_ready=replay_playing=false;
+        simulation_automatic_tuning=false;
+        simulation_tuning.reset();
         replay_console_link.reset();
     }
     void reset_receive_display(bool entering_simulation) {
@@ -2146,6 +2316,19 @@ void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch
         if(patch.*member)settings.*member=patch.*member;
     };
     using Patch=launch_command::MatrixLinkPatch;
+    if(patch.transmit_power&&patch.path_loss_db&&patch.noise_dbm_hz&&patch.reserve_db&&patch.shift_hz&&
+       patch.baseband_oscillator&&patch.shift_oscillator&&patch.spread&&patch.waveform) {
+        // A complete link command starts with the default receive chain.
+        // Partial edits below preserve the other settings.
+        settings.carrier.reset();
+        settings.carrier_motion.reset();
+        settings.receive_tuned_rf_error_hz.reset();
+        settings.if_frequency_hz.reset();
+        settings.if_oscillator.reset();
+        settings.wide_eme_capture.reset();
+        settings.wide_eme_coarse.reset();
+        settings.ordinary_eme_capture.reset();
+    }
     merge(&Patch::transmit_power);
     merge(&Patch::path_loss_db);
     merge(&Patch::noise_dbm_hz);
@@ -2157,6 +2340,16 @@ void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch
     merge(&Patch::waveform);
     merge(&Patch::carrier_motion);
     merge(&Patch::carrier);
+    merge(&Patch::receive_tuned_rf_error_hz);
+    merge(&Patch::if_frequency_hz);
+    merge(&Patch::if_oscillator);
+    merge(&Patch::wide_eme_capture);
+    if(patch.wide_eme_capture) {
+        settings.wide_eme_coarse=patch.wide_eme_coarse;
+        settings.ordinary_eme_capture=patch.ordinary_eme_capture;
+    }
+    if(settings.if_frequency_hz&&*settings.if_frequency_hz!=0.&&!settings.if_oscillator)
+        settings.if_oscillator=impl_->fields[index(Field::matrix_link_if_oscillator)].selected;
     const auto plan=Impl::plan_for(settings,impl_->configured_profile());
     if(!plan.fits)throw std::invalid_argument(plan.limit);
     const auto set_number=[&](Field field,double number) {
@@ -2168,6 +2361,14 @@ void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch
     set_number(Field::matrix_link_noise,*settings.noise_dbm_hz);
     set_number(Field::matrix_link_reserve,*settings.reserve_db);
     set_number(Field::matrix_link_rf_shift,*settings.shift_hz);
+    impl_->fields[index(Field::matrix_link_tuned_rf_error)].text=settings.receive_tuned_rf_error_hz.value_or(0.)==0.?
+        "Auto":launch_command::format_number(*settings.receive_tuned_rf_error_hz);
+    impl_->fields[index(Field::matrix_link_if_frequency)].text=settings.if_frequency_hz.value_or(0.)==0.?
+        "Off":launch_command::format_number(*settings.if_frequency_hz);
+    if(settings.if_oscillator)impl_->fields[index(Field::matrix_link_if_oscillator)].selected=*settings.if_oscillator;
+    impl_->fields[index(Field::matrix_link_capture)].selected=settings.ordinary_eme_capture.value_or(false)?
+        "ordinary":settings.wide_eme_coarse.value_or(false)?
+        "wide-eme-coarse":settings.wide_eme_capture.value_or(false)?"wide-eme":"auto";
     if(settings.carrier&&settings.carrier->hz)set_number(Field::matrix_link_carrier,*settings.carrier->hz);
     else impl_->fields[index(Field::matrix_link_carrier)].text="Auto";
     const auto motion=settings.carrier_motion.value_or(launch_command::MatrixCarrierMotion{});
@@ -2269,6 +2470,7 @@ void Controller::poll() {
         ++impl_->revision;
     }
     for(auto& update:impl_->pending) {
+        if(update.tuning)impl_->simulation_tuning=std::move(update.tuning);
         if(update.input_frames_total) {
             impl_->simulated_frames=update.input_frames_processed;
             impl_->simulation_total_frames=update.input_frames_total;
@@ -2507,7 +2709,7 @@ void Controller::select(Field field,std::string value) {
         return;
     }
     auto& state=impl_->fields[index(field)];
-    if(field==Field::matrix_link_rf_environment&&!state.enabled)return;
+    if((field==Field::matrix_link_rf_environment||field==Field::matrix_preamble_repeats)&&!state.enabled)return;
     const auto found=std::find_if(state.options.begin(),state.options.end(),[&](const auto& option){return option.id==value&&option.enabled;});
     if(found==state.options.end())return;
     auto& simulation_model=impl_->fields[index(Field::matrix_simulation_model)].selected;
@@ -2518,6 +2720,12 @@ void Controller::select(Field field,std::string value) {
     if(state.selected==value)return;
     const auto previous=state.selected;
     state.selected=std::move(value);
+    if(field==Field::matrix_preamble_repeats) {
+        impl_->update_preamble_readout();
+        impl_->refresh_operation_status();
+        ++impl_->revision;
+        return;
+    }
     if(field==Field::matrix_qr_brightness) {
         impl_->refresh_qr();
         ++impl_->revision;
@@ -2781,7 +2989,11 @@ void Controller::activate(Command command) {
                     break;
                 default:break;
                 }
-                load_link_settings(launch_command::parse_matrix_link(preset));
+                auto settings=launch_command::parse_matrix_link(preset);
+                settings.if_frequency_hz=0.;
+                settings.receive_tuned_rf_error_hz=0.;
+                settings.wide_eme_capture=false;
+                load_link_settings(settings);
             }
         } catch(const std::exception& error) {
             // An earlier text edit can still settle, but its result belongs to
@@ -2799,7 +3011,7 @@ void Controller::activate(Command command) {
     if(command==Command::matrix_transmit&&Impl::ReplayClock::now()<impl_->transmit_after)return;
     if(command==Command::matrix_transmit&&impl_->running&&impl_->live_listener) {
         if(impl_->queued_transmit)return;
-        try {impl_->queued_words=impl_->compose_message();}
+        try {impl_->queued_words=impl_->compose_transmission(impl_->queued_inter_message_quiet_slots);}
         catch(const std::exception& error) {report_error(error.what());return;}
         impl_->queued_transmit=true;
         impl_->live_start_pending=false;
@@ -2830,7 +3042,7 @@ void Controller::activate(Command command) {
     const auto source=impl_->fields[index(Field::matrix_source)].selected;
     const bool long_tone=profile.long_tone_energy();
     search.compute=impl_->configured_compute();
-    search.quiet_slots=impl_->fields[index(Field::matrix_quiet_slots)].selected=="1"?1:2;
+    search.quiet_slots=impl_->quiet_slots();
     const bool preview=command==Command::matrix_preview;
     if(impl_->simulation_only&&source=="live"&&!preview) {
         impl_->fields[index(Field::matrix_status)].text="Live audio is unavailable in simulation-only mode";
@@ -2985,15 +3197,15 @@ void Controller::activate(Command command) {
         }
         if(declared) {
             try {
-                if(impl_->applied_link)
-                    datapump::matrix::apply_declared_simulation(simulation,*impl_->applied_link,model!="stationary");
-                else {
-                    const auto plan=Impl::plan_for(impl_->accepted_link_settings,profile);
-                    datapump::matrix::apply_declared_simulation(simulation,plan,model!="stationary");
-                }
+                const auto plan=impl_->applied_link?*impl_->applied_link:
+                    Impl::plan_for(impl_->accepted_link_settings,profile);
+                datapump::matrix::apply_declared_simulation(simulation,plan,model!="stationary");
+                simulation.automatic_tuning=plan.requires_automatic_tuning;
                 if(model=="restart") {
                     const auto word=double(profile.block_samples())/profile.iq_rate_hz();
                     const auto& oscillator=*simulation.oscillators;
+                    if(oscillator.tuned_rf_error_hz)
+                        throw std::invalid_argument("A full radio restart can invalidate the declared RX tuning. Use Declared or select Auto tuned RX error.");
                     const bool independent=!oscillator.shared_reference&&oscillator.rf_bound_ppm>0.&&oscillator.shift_hz!=0.;
                     simulation.radio_restart=datapump::matrix::SimulationRadioRestart{
                         3.*word/8.,word/4.,independent?-.95:0.,independent?.95:0.};
@@ -3115,22 +3327,38 @@ void Controller::activate(Command command) {
         radio_power=std::move(power);
     }
     auto words=std::vector<std::uint16_t>{};
+    unsigned inter_message_quiet_slots=0;
     try {
-        if(command==Command::matrix_transmit)
-            words=impl_->queued_words.empty()?impl_->compose_message():std::exchange(impl_->queued_words,{});
-        else if(preview||source=="simulation")
+        if(command==Command::matrix_transmit&&!impl_->queued_words.empty()) {
+            words=std::exchange(impl_->queued_words,{});
+            inter_message_quiet_slots=std::exchange(impl_->queued_inter_message_quiet_slots,0);
+        } else if(preview) {
             words=impl_->compose_message();
+        } else if(command==Command::matrix_transmit||source=="simulation") {
+            words=impl_->compose_transmission(inter_message_quiet_slots);
+        }
     } catch(const std::exception& error) {report_error(error.what());return;}
     std::vector<Impl::ExpectedSimulationWord> expected_words;
-    std::uint64_t expected_closure=0;
+    std::vector<std::uint64_t> expected_closures;
     if(source=="simulation"&&command==Command::matrix_start) {
+        simulation.inter_message_quiet_slots=inter_message_quiet_slots;
         try {
             const auto address_at=[&](std::size_t word) {
                 return datapump::matrix::utc_transmit_word_address(profile,*simulation.scheduled_data_utc,word);
             };
+            std::size_t payload_begin=0;
+            if(simulation.automatic_tuning) {
+                const auto last_quiet=std::find(words.rbegin(),words.rend(),datapump::matrix::quiet_transmit_slot);
+                if(last_quiet!=words.rend())payload_begin=static_cast<std::size_t>(last_quiet.base()-words.begin());
+            }
             expected_words.reserve(words.size());
-            for(std::size_t i=0;i<words.size();++i)expected_words.push_back({address_at(i),words[i]});
-            expected_closure=address_at(words.size()+search.quiet_slots-1);
+            for(std::size_t i=payload_begin;i<words.size();++i) {
+                if(words[i]!=datapump::matrix::quiet_transmit_slot)
+                    expected_words.push_back({address_at(i),words[i]});
+                else if(i+1<words.size()&&words[i+1]!=datapump::matrix::quiet_transmit_slot)
+                    expected_closures.push_back(address_at(i));
+            }
+            expected_closures.push_back(address_at(words.size()+search.quiet_slots-1));
         } catch(const std::exception& error) {report_error(error.what());return;}
     }
     const auto device=impl_->fields[index(Field::matrix_device)].selected;
@@ -3175,7 +3403,9 @@ void Controller::activate(Command command) {
                 impl_->simulation_search_edited||impl_->fields[index(Field::matrix_covariance_mode)].selected=="on");
             impl_->fields[index(Field::matrix_simulation_applied)].text=impl_->applied_simulation_description;
             impl_->simulation_words=std::move(expected_words);
-            impl_->simulation_closing_address=expected_closure;
+            impl_->simulation_closing_addresses=std::move(expected_closures);
+            impl_->simulation_automatic_tuning=simulation.automatic_tuning;
+            impl_->simulation_tuning.reset();
             // The fallback estimates the next key bucket from the previous
             // DATA. Exact calendars identify quiet on a single address.
             impl_->simulation_quiet_address_tolerance=
@@ -3235,6 +3465,7 @@ void Controller::activate(Command command) {
         impl_->transmit_waterfall.clear();
         auto transmit_plot_profile=profile;
         transmit_plot_profile.wide_if_capture=false;
+        transmit_plot_profile.wide_eme_capture=false;
         impl_->transmit_waterfall.configure_profile(transmit_plot_profile);
         if(profile.waveform==Waveform::standard)
             impl_->transmit_waterfall.set_position_range(0,datapump::matrix::grid_positions);
@@ -3248,7 +3479,8 @@ void Controller::activate(Command command) {
         impl_->messages.reset_pending(impl_->signals(),impl_->signal_detail());
     }
     impl_->fields[index(Field::matrix_status)].text=command==Command::matrix_transmit?
-        "Transmitting "+std::to_string(words.size())+" ten-bit words":command==Command::matrix_preview?
+        "Transmitting "+std::to_string(words.size()-std::ranges::count(words,datapump::matrix::quiet_transmit_slot))+
+        " ten-bit words":command==Command::matrix_preview?
         "Generating expected emitted TX composite preview":source=="simulation"?
         "Matrix simulation running":"Opening live audio";
     impl_->live_listener=command==Command::matrix_start&&source=="live";
@@ -3257,7 +3489,7 @@ void Controller::activate(Command command) {
         impl_->fields[index(Field::matrix_radio_readout)].text="Generating Helper-off calibrated composite and transmitting…";
     impl_->worker=datapump::execution::Task([state=impl_.get(),profile,search,source,simulation,words,device,command,
         workspace_percent=selected_workspace_percent,
-        radio_power,playback_gain,scheduled_address,key=std::move(*key)](std::stop_token stop) mutable {
+        radio_power,playback_gain,inter_message_quiet_slots,scheduled_address,key=std::move(*key)](std::stop_token stop) mutable {
         datapump::matrix::RadioDriveReport radio_report;
         const auto observe_transmit=[state,limit=source=="simulation"?Waterfall::history_capacity:std::size_t{32}]
                 (datapump::matrix::CaptureRow row) {
@@ -3302,12 +3534,13 @@ void Controller::activate(Command command) {
             } else if(command==Command::matrix_transmit) {
                 if(radio_power) {
                     datapump::matrix::transmit(profile,key,0,words,device,*radio_power,
-                        radio_report,stop,observe_transmit,observe_tones,observe_playback,playback_gain);
+                        radio_report,stop,observe_transmit,observe_tones,observe_playback,playback_gain,
+                        inter_message_quiet_slots);
                     std::lock_guard lock(state->mutex);
                     state->pending_radio_report=Impl::PendingRadioReport{*radio_power,radio_report};
                 } else {
                     datapump::matrix::transmit(profile,key,0,words,device,.7f,stop,
-                        observe_transmit,observe_tones,observe_playback,playback_gain);
+                        observe_transmit,observe_tones,observe_playback,playback_gain,inter_message_quiet_slots);
                 }
             } else if(source=="simulation") {
                 datapump::matrix::simulate(profile,key,search,words,simulation,[state](datapump::matrix::SessionUpdate update) {

@@ -70,6 +70,8 @@ enum class Slot {
     matrix_acoustic_suite_all,
     matrix_suite_results,
     matrix_eme_suite_all, matrix_acoustic_suite_spreads,
+    matrix_eme_suite_ic7100_if, matrix_eme_suite_cb_lead_in, matrix_eme_suite_ic_lead_in,
+    matrix_preamble_repeats,
     count
 };
 inline constexpr bool persistent_slot(Slot slot) {
@@ -165,13 +167,20 @@ struct DesktopLayout {
             matrix_sub9_suite_left_width,action_height};
         out[Slot::matrix_sub9_suite_ocxo]={matrix_sub9_suite_right_x,matrix_sub9_suite_actions_y,
             std::max(0,matrix_suite_x+matrix_suite_width-matrix_sub9_suite_right_x),action_height};
-        const int matrix_eme_suite_button_width=std::max(0,(matrix_suite_width-matrix_suite_gap)/2);
-        out[Slot::matrix_eme_suite_ocxo]={matrix_suite_x,matrix_eme_suite_y+matrix_suite_actions_offset,
-            matrix_eme_suite_button_width,action_height};
-        out[Slot::matrix_eme_suite_xo]={matrix_suite_x+matrix_eme_suite_button_width+matrix_suite_gap,
-            matrix_eme_suite_y+matrix_suite_actions_offset,
-            std::max(0,matrix_suite_width-matrix_eme_suite_button_width-matrix_suite_gap),
-            action_height};
+        const int matrix_eme_action_space=std::max(0,matrix_suite_width-4*matrix_suite_gap);
+        const int matrix_eme_long_width=matrix_eme_action_space/4;
+        const int matrix_eme_short_width=(matrix_eme_action_space-2*matrix_eme_long_width)/3;
+        constexpr int matrix_eme_actions_y=matrix_eme_suite_y+matrix_suite_actions_offset;
+        int matrix_eme_action_x=matrix_suite_x;
+        for(const auto& [slot,button_width]:std::array{
+            std::pair{Slot::matrix_eme_suite_ocxo,matrix_eme_long_width},
+            std::pair{Slot::matrix_eme_suite_xo,matrix_eme_long_width},
+            std::pair{Slot::matrix_eme_suite_ic7100_if,matrix_eme_short_width},
+            std::pair{Slot::matrix_eme_suite_cb_lead_in,matrix_eme_short_width},
+            std::pair{Slot::matrix_eme_suite_ic_lead_in,matrix_eme_short_width}}) {
+            out[slot]={matrix_eme_action_x,matrix_eme_actions_y,button_width,action_height};
+            matrix_eme_action_x+=button_width+matrix_suite_gap;
+        }
         out[Slot::matrix_acoustic_suite_spreads]={matrix_suite_x,matrix_acoustic_suite_y+matrix_suite_actions_offset,
             matrix_suite_width,action_height};
         constexpr int matrix_suite_results_y=fast_page_top+unslotted_top+
@@ -303,8 +312,8 @@ struct DesktopLayout {
         out[Slot::matrix_resume_key]={matrix_resume_x,matrix_key_y,matrix_resume_width,matrix_link_control_height};
         const int matrix_operation_width=std::clamp(matrix_width/5,138,196);
         constexpr std::array matrix_operation_controls{Slot::matrix_operation,
-            Slot::matrix_run_operation,Slot::matrix_cancel};
-        const std::array matrix_operation_widths{matrix_operation_width,154,72};
+            Slot::matrix_run_operation,Slot::matrix_cancel,Slot::matrix_preamble_repeats};
+        const std::array matrix_operation_widths{matrix_operation_width,154,72,113};
         int matrix_operation_x=matrix_inset;
         for(std::size_t i=0;i<matrix_operation_controls.size();++i) {
             out[matrix_operation_controls[i]]={matrix_operation_x,matrix_operation_y,

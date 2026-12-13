@@ -87,6 +87,12 @@ struct MatrixLinkPatch {
     // Omission preserves the current declaration. Any supplied mode replaces it.
     std::optional<MatrixCarrierMotion> carrier_motion;
     std::optional<MatrixCarrier> carrier;
+    // Zero explicitly restores the full untuned RF allowance or disables the IF stage.
+    std::optional<double> receive_tuned_rf_error_hz, if_frequency_hz;
+    std::optional<std::string> if_oscillator;
+    std::optional<bool> wide_eme_capture;
+    std::optional<bool> wide_eme_coarse;
+    std::optional<bool> ordinary_eme_capture;
     bool operator==(const MatrixLinkPatch&) const = default;
 };
 // Matrix accepts partial declarations. The Matrix controller validates the

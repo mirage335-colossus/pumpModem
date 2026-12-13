@@ -2,7 +2,9 @@
 #include "datapump/crypto.hpp"
 #include "datapump/execution_resources.hpp"
 #include "datapump/matrix/link_plan.hpp"
+#include "datapump/matrix/message.hpp"
 #include "datapump/matrix/session.hpp"
+#include "datapump/tuning.hpp"
 #include "../src/frequency_parse.hpp"
 
 #include <algorithm>
@@ -144,6 +146,11 @@ Options parse(int argc, char** argv) {
     });
     bool carrier_motion_declared = false;
     bool auto_waveform_requested = false;
+    bool receive_tuning_declared = false;
+    std::optional<double> receive_tuning_error_hz;
+    std::optional<double> if_frequency_hz;
+    std::optional<std::string_view> if_oscillator;
+    std::optional<std::string_view> receive_if;
     const auto declare_carrier_motion = [&]() -> LinkInputs& {
         if (carrier_motion_declared)
             throw std::invalid_argument("Select one Matrix carrier motion declaration.");
@@ -158,6 +165,8 @@ Options parse(int argc, char** argv) {
                          "[--channel flat|two-ray|diffuse|bounded-rays] [--seed N] [--trials N] [--jobs N] [--payload 0..1023] "
                          "[--link-auto [--carrier auto|FREQUENCY] [--tx-dbm DBM --path-loss-db DB --noise-dbm-hz DBM_HZ --extra-margin-db DB] [--at-reserve]] "
                          "[--oscillator ID --rf-oscillator ID --shift HZ --spread-preset ID] "
+                         "[--if-frequency HZ --if-oscillator ID] [--rx-tuning-error-hz auto|HZ] "
+                         "[--receive-if auto|ordinary|wide-eme|wide-eme-coarse] "
                          "[--oscillator-environment auto|steady-room|indoor-hvac|rapid-thermal|verified-lock|offset-only "
                          "| --carrier-slew-hz-per-second HZ_PER_S|unknown | --experimental-daily-carrier] "
                          "[--baseband-oscillator-environment ID] [--rf-oscillator-environment ID] "
@@ -167,7 +176,7 @@ Options parse(int argc, char** argv) {
                          "[--copies N] [--hold CELLS] [--position-pool wide|guarded] [--spread HZ] [--delay MS] "
                          "[--path-gain START_S:DURATION_S:DB|off] [--impulse START_S:DURATION_S:DB] [--common-doppler-hz HZ] "
                          "[--radio-restart START_S:DURATION_S:FROM:TO] "
-                         "[--data-outage FIRST_TONE:TONE_COUNT[:RETURN_FRACTION]] "
+                         "[--data-outage FIRST_TONE:TONE_COUNT[:RETURN_FRACTION|phase]] "
                          "[--spread-bins N] "
                          "[--helper-db DB] [--helper-lead SECONDS] [--helper-tail SECONDS] "
                          "[--helper-aux-db DB|off] [--helper-assist] "
@@ -188,6 +197,13 @@ Options parse(int argc, char** argv) {
                          "[--quiet-slots 1|2] [--quiet] [--quiet-advance SECONDS] [--quiet-window-seconds SECONDS] [--no-detector]\n"
                          "--link-auto applies the declared link's waveform and receiver search on the UTC calendar.\n"
                          "With --link-auto, --carrier is the absolute RF frequency, including --shift. Otherwise it is the manual offset in Hz.\n"
+                         "With --link-auto, --if-frequency and --if-oscillator declare an independent IF radio in the positive RF shift.\n"
+                         "--receive-if auto can choose wide EME when necessary. ordinary restricts Auto to the ordinary IF.\n"
+                         "wide-eme declares custom wide EME receive hardware. wide-eme-coarse uses ±3500 Hz after external tuning.\n"
+                         "When the link needs a receiver scan, a DATA replay uses the recommended lead-in before its payload.\n"
+                         "--rx-tuning-error-hz declares a positive RF residual bound up to 3500 Hz after external tuning,\n"
+                         "valid throughout capture, or Auto to use the full oscillator allowance.\n"
+                         "--data-outage FIRST_TONE:TONE_COUNT:phase resets RF phase on return while the oscillator keeps running.\n"
                          "--waveform sub9 uses --link-auto with the none, sub9-best, or sub9-moderate spread preset.\n"
                          "--plan-only prints the --link-auto decision and exits before simulation.\n"
                          "--at-reserve subtracts the requested margin from the link C/N0 for the test.\n"
@@ -207,6 +223,7 @@ Options parse(int argc, char** argv) {
                          "the receiver clock read later. The test input range is -60 to +60 seconds.\n"
                          "--data-address replays a DATA UTC address with one legal opening. --data-utc-ns specifies\n"
                          "the exact physical opening in Unix UTC nanoseconds when an address has several openings.\n"
+                         "Both date the first transmitted word of the lead-in when one is used.\n"
                          "--clock-tolerance-ppm allows tracked timing slip without resampling in blind held-tone search.\n"
                          "--path-gain changes received signal power (off for blackout). --impulse adds broadband noise\n"
                          "power relative to the background. Both are repeatable and timed from the first capture sample.\n"
@@ -312,6 +329,31 @@ Options parse(int argc, char** argv) {
         else if (flag == "--rf-oscillator") options.declaration->shift_oscillator = value;
         else if (flag == "--shift") options.declaration->shift_hz = number<double>(value, flag);
         else if (flag == "--spread-preset") options.declaration->spread = value;
+        else if (flag == "--if-frequency") {
+            if (if_frequency_hz) throw std::invalid_argument("Repeated option --if-frequency");
+            if_frequency_hz = datapump::frequency_input::parse(value);
+            if (!if_frequency_hz || *if_frequency_hz <= 0. || *if_frequency_hz > 300.e9)
+                throw std::invalid_argument("--if-frequency requires a positive IF frequency up to 300 GHz");
+        }
+        else if (flag == "--if-oscillator") {
+            if (if_oscillator) throw std::invalid_argument("Repeated option --if-oscillator");
+            if_oscillator = datapump::tuning::parse_oscillator_preset(value).id;
+        }
+        else if (flag == "--receive-if") {
+            if (receive_if) throw std::invalid_argument("Repeated option --receive-if");
+            if (value != "auto" && value != "ordinary" && value != "wide-eme" && value != "wide-eme-coarse")
+                throw std::invalid_argument("--receive-if requires auto, ordinary, wide-eme or wide-eme-coarse");
+            receive_if = value;
+        }
+        else if (flag == "--rx-tuning-error-hz") {
+            if (receive_tuning_declared) throw std::invalid_argument("Repeated option --rx-tuning-error-hz");
+            receive_tuning_declared = true;
+            if (value != "auto" && value != "Auto") {
+                receive_tuning_error_hz = datapump::frequency_input::parse(value);
+                if (!receive_tuning_error_hz || *receive_tuning_error_hz <= 0. || *receive_tuning_error_hz > 3500.)
+                    throw std::invalid_argument("--rx-tuning-error-hz requires Auto or a positive bound up to 3500 Hz");
+            }
+        }
         else if (flag == "--oscillator-environment")
             declare_carrier_motion().oscillator_environment = parse_oscillator_environment(value);
         else if (flag == "--baseband-oscillator-environment" || flag == "--rf-oscillator-environment") {
@@ -374,13 +416,16 @@ Options parse(int argc, char** argv) {
             if (options.data_outage) throw std::invalid_argument("Specify only one Matrix DATA outage");
             const auto separator = value.find(':');
             if (separator == value.npos)
-                throw std::invalid_argument("Expected FIRST_TONE:TONE_COUNT[:RETURN_FRACTION] for --data-outage");
+                throw std::invalid_argument("Expected FIRST_TONE:TONE_COUNT[:RETURN_FRACTION|phase] for --data-outage");
             const auto duration_and_return = value.substr(separator + 1);
             const auto return_separator = duration_and_return.find(':');
             auto outage = SimulationDataOutage{0, number<unsigned>(value.substr(0, separator), flag),
                 number<unsigned>(duration_and_return.substr(0, return_separator), flag)};
-            if (return_separator != value.npos)
-                outage.return_rf_fraction = number<double>(duration_and_return.substr(return_separator + 1), flag);
+            if (return_separator != value.npos) {
+                const auto rf_return = duration_and_return.substr(return_separator + 1);
+                if (rf_return == "phase") outage.reset_rf_phase = true;
+                else outage.return_rf_fraction = number<double>(rf_return, flag);
+            }
             options.data_outage = outage;
         }
         else if (flag == "--helper-db") { options.helper_db = number<double>(value, flag); options.helper_tx_option_seen = true; }
@@ -475,6 +520,19 @@ Options parse(int argc, char** argv) {
         throw std::invalid_argument("Copies must be from 1 through 64");
     if (!options.link_auto && (options.link_budget_explicit || options.at_reserve || options.plan_only))
         throw std::invalid_argument("Link budget options, --at-reserve and --plan-only require --link-auto");
+    if ((if_frequency_hz || if_oscillator || receive_tuning_declared) && !options.link_auto)
+        throw std::invalid_argument("IF radio and receive tuning options require --link-auto");
+    if (receive_if && !options.link_auto)
+        throw std::invalid_argument("--receive-if requires --link-auto");
+    if (if_frequency_hz.has_value() != if_oscillator.has_value())
+        throw std::invalid_argument("Use --if-frequency and --if-oscillator together");
+    if (if_frequency_hz) options.declaration->if_radio = IfRadio{*if_frequency_hz, *if_oscillator};
+    if (receive_tuning_declared) options.declaration->receive_tuned_rf_error_hz = receive_tuning_error_hz;
+    if (receive_if) {
+        options.declaration->wide_eme_capture = *receive_if == "wide-eme" || *receive_if == "wide-eme-coarse";
+        options.declaration->wide_eme_coarse = *receive_if == "wide-eme-coarse";
+        options.declaration->allow_automatic_eme_capture = *receive_if != "ordinary";
+    }
     if (!options.link_auto && auto_waveform_requested)
         throw std::invalid_argument("--waveform auto requires --link-auto");
     if (!options.link_auto && options.waveform == Waveform::sub9)
@@ -508,6 +566,8 @@ Options parse(int argc, char** argv) {
         throw std::invalid_argument("--data-outage requires a DATA replay");
     if (options.data_outage && options.data_outage->return_rf_fraction && (!options.declaration || options.configured_start))
         throw std::invalid_argument("A DATA outage RF return requires a declared oscillator and blind reception");
+    if (options.data_outage && options.data_outage->reset_rf_phase && (!options.declaration || options.configured_start))
+        throw std::invalid_argument("A DATA outage RF phase reset requires a declared oscillator and blind reception");
     if (options.quiet_slots && *options.quiet_slots != 1 && *options.quiet_slots != 2)
         throw std::invalid_argument("--quiet-slots must be one or two");
     if ((options.energy_cutoff && !std::isfinite(*options.energy_cutoff)) ||
@@ -597,6 +657,7 @@ struct Trial {
     std::array<QuietWindow, 2> quiet_windows;
     Processing processing;
     std::optional<SimulationOscillatorReport> oscillators;
+    std::optional<SimulationTuningReport> tuning;
     std::optional<Channel> simulation_channel;
     double spread_hz = 0., delay_ms = 0.;
     std::string error;
@@ -635,6 +696,11 @@ std::optional<UtcTime> scheduled_data_start(const Options& options, const Profil
     if (slot - offset > period)
         throw std::invalid_argument("The DATA UTC address has multiple legal openings; use --data-utc-ns");
     return opening;
+}
+
+std::size_t payload_slot(const LinkPlan& plan, unsigned quiet_slots) {
+    return plan.recommended_lead_in_repeats ?
+        plan.recommended_lead_in_repeats * (acquisition_words().size() + quiet_slots) : 0;
 }
 
 Trial run_trial(const Options& options, const Profile& profile, const std::optional<LinkPlan>& planned,
@@ -700,9 +766,9 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
         channel.path_gains = options.path_gains;
         channel.impulses = options.impulses;
         channel.radio_restart = options.radio_restart;
-        if (options.data_outage) channel.data_outages.push_back(*options.data_outage);
         if (planned) {
             apply_declared_simulation(channel, *planned, options.oscillator_wander);
+            channel.automatic_tuning = planned->requires_automatic_tuning && !options.quiet;
         } else if (options.declaration) {
             const auto& inputs = *options.declaration;
             if (!spread_compatible(profile, inputs.spread))
@@ -750,7 +816,37 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
         }
 
         const auto key = datapump::Crypto::amateur();
-        const std::array payloads{options.payload};
+        const std::array message{options.payload};
+        std::span<const std::uint16_t> payloads(message);
+        std::vector<std::uint16_t> train;
+        std::vector<std::uint64_t> lead_in_addresses;
+        std::vector<bool> lead_in_received;
+        std::size_t payload_index = 0;
+        std::optional<std::uint64_t> expected_payload_address, expected_completion_address;
+        if (channel.automatic_tuning) {
+            if (!data_start || search.configured_start)
+                throw std::invalid_argument("Automatic receiver tuning requires blind UTC acquisition");
+            payload_index = payload_slot(*planned, search.quiet_slots);
+            if (payload_index) {
+                channel.inter_message_quiet_slots = search.quiet_slots;
+                train = acquisition_train(message, planned->recommended_lead_in_repeats, search.quiet_slots);
+                payloads = train;
+                lead_in_addresses.reserve(payload_index);
+                for (std::size_t word = 0; word < payload_index; ++word)
+                    lead_in_addresses.push_back(utc_transmit_word_address(profile, *data_start, word));
+                lead_in_received.resize(payload_index);
+            }
+        }
+        if (!options.quiet && data_start && (channel.automatic_tuning || options.data_address || options.data_utc_ns)) {
+            expected_payload_address = utc_transmit_word_address(profile, *data_start, payload_index);
+            expected_completion_address = utc_transmit_word_address(profile, *data_start,
+                payload_index + search.quiet_slots);
+        }
+        if (options.data_outage) {
+            auto outage = *options.data_outage;
+            outage.word_index = payload_index;
+            channel.data_outages.push_back(outage);
+        }
         const auto started = std::chrono::steady_clock::now();
         const auto observe = [&](std::span<const Receipt> receipts, const Processing& processing) {
             result.samples = processing.received;
@@ -760,6 +856,21 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
                 result.helper_observed_through = processing.helper_observed_through;
             }
             for (const auto& receipt : receipts) {
+                if (!options.wrong_key && payload_index && receipt.ordinal < *expected_payload_address) {
+                    if (receipt.decision != Decision::data && receipt.decision != Decision::complete)
+                        continue;
+                    const auto expected = std::ranges::lower_bound(lead_in_addresses, receipt.ordinal);
+                    if (expected == lead_in_addresses.end() || *expected != receipt.ordinal) {
+                        result.wrong_data = true;
+                        continue;
+                    }
+                    const auto word = static_cast<std::size_t>(expected - lead_in_addresses.begin());
+                    const bool valid = receipt.decision == Decision::data ? receipt.payload == train[word] :
+                        train[word] == quiet_transmit_slot && train[word + 1] != quiet_transmit_slot;
+                    result.wrong_data |= !valid || lead_in_received[word];
+                    lead_in_received[word] = true;
+                    continue;
+                }
                 if (receipt.decision == Decision::data) {
                     ++result.data_count;
                     if (data_start && !result.admitted_data_address) result.admitted_data_address = receipt.ordinal;
@@ -767,7 +878,7 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
                     if (receipt.statistical) ++result.statistical_count;
                     if (receipt.keyed_placement) ++result.keyed_placement_count;
                     if (receipt.helper_aided) ++result.helper_aided_count;
-                    const bool correct = receipt.payload && *receipt.payload == payloads.front();
+                    const bool correct = receipt.payload == message.front();
                     if (correct && (receipt.carrier_wander_hz != 0. ||
                                     (search.long_carrier_wander_hz > 0 && receipt.drift_hz_per_second != 0.))) {
                         ++result.correct_wander_words;
@@ -784,7 +895,7 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
                 }
                 if (receipt.decision == Decision::complete) {
                     result.complete = true;
-                    result.complete_after_data = result.data_count == payloads.size();
+                    result.complete_after_data = result.data_count == message.size();
                     ++result.completion_count;
                     if (data_start && !result.completion_address) result.completion_address = receipt.ordinal;
                 }
@@ -792,6 +903,7 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
         };
         const auto observe_session = [&](SessionUpdate update) {
             if (update.oscillators) result.oscillators = update.oscillators;
+            if (update.tuning) result.tuning = update.tuning;
             observe(update.receipts, update.processing);
         };
         if (options.quiet) {
@@ -905,19 +1017,19 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
             result.success = result.data_count == 0 && result.completion_count == 0;
         } else {
             result.processing = simulate(profile, key, search, payloads, channel, observe_session);
-            result.data = result.data && result.data_count == payloads.size();
-            if (data_start && (options.data_address || options.data_utc_ns)) {
-                result.data = result.data &&
-                    result.admitted_data_address == utc_transmit_word_address(profile, *data_start, 0);
-                const auto expected = utc_transmit_word_address(profile, *data_start, search.quiet_slots);
+            result.data = result.data && result.data_count == message.size();
+            if (expected_payload_address) {
+                result.data = result.data && result.admitted_data_address == expected_payload_address;
+                const auto expected = *expected_completion_address;
                 const auto actual = result.completion_address.value_or(0);
                 const auto tolerance = profile.utc_uniform_calendar() && !profile.utc_exact_calendar() ? 1u : 0u;
                 result.complete_after_data = result.complete_after_data && result.completion_address &&
                     std::max(actual, expected) - std::min(actual, expected) <= tolerance;
             }
-            result.success = result.data && result.data_count == payloads.size() &&
-                             result.complete && result.complete_after_data &&
-                             result.completion_count == 1 && !result.processing.input_gaps;
+            const auto expected_gaps = result.tuning ? result.tuning->input_gaps : 0;
+            result.success = result.data && !result.wrong_data && result.complete && result.complete_after_data &&
+                result.completion_count == 1 && result.processing.input_gaps == expected_gaps &&
+                (!channel.automatic_tuning || (result.tuning && result.tuning->confirmed_sample != 0));
         }
         const auto elapsed = std::chrono::duration<double>(
             std::chrono::steady_clock::now() - started).count();
@@ -1010,6 +1122,10 @@ int main(int argc, char** argv) {
                       << " planned_carrier_paths=" << planned->estimated_carrier_paths
                       << " planned_carrier_centers=" << planned->estimated_carrier_centers
                       << " planned_wide_if=" << profile.wide_if_capture
+                      << " planned_wide_eme_capture=" << profile.wide_eme_capture
+                      << " planned_automatic_tuning=" << planned->requires_automatic_tuning
+                      << " planned_lead_in_repeats=" << planned->recommended_lead_in_repeats
+                      << " estimated_tuning_seconds=" << planned->estimated_tuning_seconds
                       << " planned_receive_audio_center_hz=" << profile.receive_audio_center_hz()
                       << " planned_daily_carrier=" << (planned->search.long_carrier_wander_hz > 0.f &&
                                                          !planned->search.carrier_slew_hz_per_second)
@@ -1021,6 +1137,14 @@ int main(int argc, char** argv) {
             if (planned->uninterrupted_margin_db)
                 std::cout << " uninterrupted_margin_db=" << *planned->uninterrupted_margin_db
                           << " modeled_outage_fraction=" << planned->modeled_outage_fraction;
+            std::cout << " uncompensated_rf_error_hz=" << planned->uncompensated_rf_error_hz;
+            if (inputs.if_radio)
+                std::cout << " if_frequency_hz=" << inputs.if_radio->frequency_hz
+                          << " if_oscillator=" << inputs.if_radio->oscillator;
+            if (inputs.receive_tuned_rf_error_hz)
+                std::cout << " requested_rx_tuning_error_hz=" << *inputs.receive_tuned_rf_error_hz;
+            if (oscillators.tuned_rf_error_hz)
+                std::cout << " planned_rx_tuning_error_hz=" << *oscillators.tuned_rf_error_hz;
             std::cout << " oscillator_environment=" << environment
                       << " baseband_oscillator_environment=" << oscillator_environment_id(inputs.baseband_environment())
                       << " rf_oscillator_environment=" << oscillator_environment_id(inputs.rf_environment())
@@ -1041,6 +1165,9 @@ int main(int argc, char** argv) {
             if (data_start)
                 std::cout << " data_utc_ns=" << data_start->time_since_epoch().count()
                           << " data_address=" << utc_transmit_word_address(profile, *data_start, 0);
+            if (data_start && planned->recommended_lead_in_repeats && !options.quiet)
+                std::cout << " planned_payload_address=" << utc_transmit_word_address(profile, *data_start,
+                    payload_slot(*planned, options.quiet_slots.value_or(planned->search.quiet_slots)));
             std::cout << '\n' << std::flush;
             if (options.plan_only) {
                 if (!planned->fits) std::cout << planned->limit << '\n';
@@ -1101,6 +1228,13 @@ int main(int argc, char** argv) {
                           << " data_utc_ns=" << data_start->time_since_epoch().count();
             if (result.admitted_data_address) std::cout << " admitted_data_address=" << *result.admitted_data_address;
             if (result.completion_address) std::cout << " completion_address=" << *result.completion_address;
+            if (const auto& tuning = result.tuning)
+                std::cout << " tuning_commands=" << tuning->commands << " tuning_offset_hz=" << tuning->offset_hz
+                          << " tuning_recenter_commands=" << tuning->recenter_commands
+                          << " tuning_confirmed=" << tuning->confirmed
+                          << " tuning_confirmed_sample=" << tuning->confirmed_sample
+                          << " tuning_skipped_samples=" << tuning->skipped_samples
+                          << " tuning_input_gaps=" << tuning->input_gaps;
             if (result.search.clock_tolerance_ppm)
                 std::cout << " clock_tolerance_ppm=" << result.search.clock_tolerance_ppm;
             if (result.search.long_diffuse_projection)
@@ -1132,6 +1266,8 @@ int main(int argc, char** argv) {
                           << " min_simulated_carrier_hz=" << oscillator.minimum_carrier_hz
                           << " max_simulated_carrier_hz=" << oscillator.maximum_carrier_hz
                           << " simulated_oscillator_samples=" << oscillator.observed_samples;
+                if (oscillator.tuned_rf_error_hz)
+                    std::cout << " simulated_rx_tuning_error_hz=" << *oscillator.tuned_rf_error_hz;
                 if (oscillator.carrier_slew_hz_per_second)
                     std::cout << " simulated_carrier_slew_bound_hz_per_second=" << *oscillator.carrier_slew_hz_per_second
                               << " min_simulated_carrier_slew_hz_per_second=" << oscillator.minimum_carrier_slew_hz_per_second
@@ -1347,6 +1483,7 @@ int main(int argc, char** argv) {
                   << " impulse_intervals=" << options.impulses.size()
                   << " data_outages=" << bool(options.data_outage)
                   << " data_outage_rf_return=" << (options.data_outage && options.data_outage->return_rf_fraction)
+                  << " data_outage_phase_only=" << (options.data_outage && options.data_outage->reset_rf_phase)
                   << " cover_power_ratio=" << options.cover_ratio
                   << " cover_seed=" << (options.cover_fixture_seed ? "fixture" : "fresh")
                   << " cn0_db_hz=" << (cn0_db_hz ? std::to_string(*cn0_db_hz) : "not_set")

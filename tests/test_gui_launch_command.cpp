@@ -488,6 +488,35 @@ void matrix_link_commands() {
           parse_matrix_link(format_matrix_link(carrier))==carrier&&
           carrier_auto.carrier==MatrixCarrier{}&&parse_matrix_link(format_matrix_link(carrier_auto))==carrier_auto,
           "Absolute Matrix carrier, RF translation and explicit Auto must round trip independently");
+    const auto eme=parse_matrix_link("--shift 5.8GHz --rf-oscillator gpsdo-ocxo --if-frequency '432 MHz' "
+        "--if-oscillator ic-7100 --rx-tuning-error-hz 15");
+    const auto eme_reset=parse_matrix_link("--if-frequency off --rx-tuning-error-hz auto");
+    check(eme.shift_hz==5.8e9&&eme.shift_oscillator=="gpsdo-ocxo"&&eme.if_frequency_hz==432e6&&
+          eme.if_oscillator=="ic-7100"&&eme.receive_tuned_rf_error_hz==15.&&
+          parse_matrix_link(format_matrix_link(eme))==eme,
+          "Matrix launch command confused the RF shift, IF radio, and tuned RX error");
+    check(eme_reset.if_frequency_hz==0.&&eme_reset.receive_tuned_rf_error_hz==0.&&
+          !eme_reset.if_oscillator&&!eme_reset.shift_hz&&parse_matrix_link(format_matrix_link(eme_reset))==eme_reset,
+          "Matrix launch command lost explicit IF and tuning resets");
+    const auto wide_eme=parse_matrix_link("--receive-if=wide-eme --shift 5.8GHz --rf-oscillator ic-7100");
+    const auto coarse_eme=parse_matrix_link("--receive-if wide-eme-coarse --shift 5.8GHz --rf-oscillator cb-ssb");
+    const auto automatic_if=parse_matrix_link("--receive-if auto");
+    const auto ordinary_if=parse_matrix_link("--receive-if ordinary");
+    check(wide_eme.wide_eme_capture==true&&wide_eme.shift_hz==5.8e9&&wide_eme.shift_oscillator=="ic-7100"&&
+          !wide_eme.if_frequency_hz&&!wide_eme.receive_tuned_rf_error_hz&&
+          parse_matrix_link(format_matrix_link(wide_eme))==wide_eme&&automatic_if.wide_eme_capture==false&&
+          parse_matrix_link(format_matrix_link(automatic_if))==automatic_if&&!partial.wide_eme_capture,
+          "Matrix launch command failed to distinguish custom wide EME capture, explicit Auto and omission");
+    check(coarse_eme.wide_eme_capture==true&&coarse_eme.wide_eme_coarse==true&&
+          coarse_eme.shift_hz==5.8e9&&coarse_eme.shift_oscillator=="cb-ssb"&&
+          !coarse_eme.if_frequency_hz&&!coarse_eme.receive_tuned_rf_error_hz&&
+          !wide_eme.wide_eme_coarse&&!automatic_if.wide_eme_coarse&&!partial.wide_eme_coarse&&
+          parse_matrix_link(format_matrix_link(coarse_eme))==coarse_eme,
+          "Matrix coarse EME capture did not preserve the independent full-frequency oscillator declaration");
+    check(ordinary_if.wide_eme_capture==false&&ordinary_if.ordinary_eme_capture==true&&
+          !ordinary_if.wide_eme_coarse&&!automatic_if.ordinary_eme_capture&&!partial.ordinary_eme_capture&&
+          parse_matrix_link(format_matrix_link(ordinary_if))==ordinary_if,
+          "Matrix command failed to distinguish Ordinary receive IF from Auto selection");
     const auto check_waveform=[&](std::string_view id) {
         const auto explicit_waveform=parse_matrix_link(std::string("--waveform ").append(id));
         check(explicit_waveform.waveform==id&&parse_matrix_link(format_matrix_link(explicit_waveform))==explicit_waveform,
@@ -539,7 +568,10 @@ void matrix_link_commands() {
                         "--baseband-oscillator-environment offset-only","--rf-oscillator-environment imaginary",
                         "--baseband-oscillator-environment auto --experimental-daily-carrier",
                         "--carrier-slew-hz-per-second 0 --rf-oscillator-environment steady-room",
-                        "--rf-oscillator-environment indoor-hvac --oscillator-environment offset-only"})
+                        "--rf-oscillator-environment indoor-hvac --oscillator-environment offset-only",
+                        "--if-frequency -1Hz","--if-frequency 1e10000Hz","--if-oscillator imaginary",
+                        "--rx-tuning-error-hz -1","--rx-tuning-error-hz 3501","--rx-tuning-error-hz nan",
+                        "--receive-if wide","--receive-if"})
         rejects([&]{(void)parse_matrix_link(bad);},std::string("Malformed Matrix command accepted: ")+bad);
     rejects([]{(void)parse_matrix_link("--carrier-slew-hz-per-second "+
                 format_number(datapump::matrix::maximum_declared_carrier_slew_hz_per_second+1.));},
@@ -628,6 +660,22 @@ void startup() {
               "Matrix startup sent the absolute carrier to the wrong modem or lost its precision");
         return 26;
     })==26,"The Matrix carrier command failed through the actual launcher");
+    check(invoke({"--modem","matrix","--tx-power","1500W","--path-loss-db","186","--noise-dbm-hz","-178",
+                  "--extra-margin-db","3","--oscillator","crystal","--rf-oscillator","gpsdo-xo",
+                  "--spread-preset","eme-focused","--waveform","auto","--shift","5.8e+09",
+                  "--carrier","auto","--oscillator-environment","verified-lock"},[](Launch launch) {
+        check(launch.matrix_link&&launch.matrix_link->shift_hz==5.8e9&&
+              launch.matrix_link->carrier_motion==launch_command::MatrixCarrierMotion{.environment="verified-lock"},
+              "Matrix launcher changed the verified-lock microwave declaration");
+        Application app(std::move(launch));
+        using F=ui::Field;
+        check(app.field(F::matrix_link_capture).selected=="auto"&&
+              app.field(F::matrix_link_plan).text.starts_with("Link settings accepted")&&
+              app.field(F::matrix_link_plan).text.find("31.25 Hz rate / 31.25 Hz spacing")!=std::string::npos&&
+              app.field(F::matrix_preamble_repeats).selected=="auto"&&!app.field(F::matrix_preamble_repeats).enabled,
+              "Verified-lock EME startup failed to keep ordinary capture without an acquisition lead-in");
+        return 13;
+    })==13,"The exact verified-lock EME command failed through the native launcher");
     check(invoke({"--modem","matrix","--tx-power","1mW","--path-loss-db","175",
                   "--noise-dbm-hz","-174","--extra-margin-db","3","--oscillator","crystal",
                   "--rf-oscillator","ic-7100","--spread-preset","hf-midlatitude-moderate","--waveform","auto",

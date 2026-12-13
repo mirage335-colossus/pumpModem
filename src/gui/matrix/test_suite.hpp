@@ -1,6 +1,7 @@
 #pragma once
 
 #include "test_suite_plan.hpp"
+#include "datapump/matrix/message.hpp"
 #include "datapump/matrix/session.hpp"
 
 #include <algorithm>
@@ -23,6 +24,40 @@ namespace datapump::gui::matrix_ui {
 
 inline constexpr std::uint16_t suite_payload = 0x155;
 inline constexpr std::array suite_words{suite_payload};
+inline constexpr auto eme_suite_lunar_delay = std::chrono::milliseconds(2560);
+inline constexpr std::size_t eme_suite_lead_in_suffix_words = 3;
+
+inline constexpr std::size_t eme_suite_late_entry_word_count(SpreadTestSuite suite) {
+    if (suite == SpreadTestSuite::eme_cb_lead_in) return 10;
+    return is_eme_acquisition_spread_test_suite(suite) ? eme_suite_lead_in_suffix_words : 0;
+}
+
+inline std::span<const std::uint16_t> suite_case_payloads(SpreadTestSuite suite) {
+    const auto suffix_words = eme_suite_late_entry_word_count(suite);
+    if (!suffix_words) return suite_words;
+    const auto late_entry_slots = suffix_words + 1 + suite_words.size();
+    static const auto repetition = matrix::acquisition_train(suite_words, 1, 1);
+    if (repetition.size() <= late_entry_slots)
+        throw std::logic_error("Matrix EME suite needs a suffix of the repeated lead-in");
+    return std::span{repetition}.last(late_entry_slots);
+}
+
+inline matrix::UtcTime suite_opening(const matrix::Profile& profile, matrix::UtcTime requested_start,
+                                     std::size_t suffix_words) {
+    using namespace matrix;
+    const auto opening = utc_data_start_at_or_after(requested_start, profile.utc_opening_period());
+    if (!suffix_words) return opening;
+    // Keep every suffix word, the gap, and the payload at its original UTC
+    // address. Only omit the unobserved prefix of the final repetition.
+    const auto omitted = acquisition_words().size() - suffix_words;
+    const auto suffix_opening = opening + profile.utc_slot() * std::chrono::nanoseconds::rep(omitted);
+    for (std::size_t slot = 0; slot <= suffix_words + 1 + suite_words.size(); ++slot) {
+        if (utc_transmit_word_address(profile, suffix_opening, slot) !=
+            utc_transmit_word_address(profile, opening, omitted + slot))
+            throw std::logic_error("Matrix EME suite re-anchoring changed a scheduled UTC address");
+    }
+    return suffix_opening;
+}
 
 inline bool suite_has_independent_rf_reference(const matrix::SimulationOscillators& oscillator) {
     return !oscillator.shared_reference && oscillator.rf_bound_ppm > 0. && oscillator.shift_hz != 0.;
@@ -34,7 +69,7 @@ inline double suite_outage_energy_limit(const matrix::LinkPlan& plan, double att
 }
 
 inline std::vector<matrix::SimulationDataOutage> suite_data_outages(const matrix::LinkPlan& plan,
-        std::size_t word_count, std::uint64_t case_seed, double attenuation_db = 0.) {
+        std::size_t word_count, std::uint64_t case_seed, double attenuation_db = 0., bool phase_only = false) {
     const auto& profile = plan.profile;
     const auto tones = static_cast<unsigned>(profile.tone_count());
     if (profile.hopping || tones < 3)
@@ -57,8 +92,27 @@ inline std::vector<matrix::SimulationDataOutage> suite_data_outages(const matrix
         const auto muted = duration(random);
         // Preserve energy before and after the interruption.
         std::uniform_int_distribution<unsigned> start(1, tones - muted - 1);
-        outages.push_back({word, start(random), muted, independent ? rf_fraction(rf_random) : 0.});
+        outages.push_back({.word_index = word, .first_tone = start(random), .tone_count = muted,
+            .return_rf_fraction = phase_only ? std::nullopt : std::optional{independent ? rf_fraction(rf_random) : 0.},
+            .reset_rf_phase = phase_only});
     }
+    return outages;
+}
+
+inline std::vector<matrix::SimulationDataOutage> suite_data_outages(const SuiteCase& test,
+        std::size_t word_count, std::uint64_t case_seed) {
+    return suite_data_outages(test.plan, word_count, case_seed, test.attenuation_db,
+        is_eme_extended_spread_test_suite(test.suite));
+}
+
+inline std::vector<matrix::SimulationDataOutage> suite_data_outages(const SuiteCase& test,
+        std::span<const std::uint16_t> slots, std::uint64_t case_seed) {
+    const auto quiet = std::size_t(std::ranges::count(slots, matrix::quiet_transmit_slot));
+    auto outages = suite_data_outages(test, slots.size() - quiet, case_seed);
+    std::size_t data = 0;
+    for (std::size_t slot = 0; slot < slots.size(); ++slot)
+        if (slots[slot] != matrix::quiet_transmit_slot)
+            outages[data++].word_index = slot;
     return outages;
 }
 
@@ -94,8 +148,13 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
                                      std::stop_token stop, unsigned workers = 0,
                                      std::size_t workspace_bytes = 0, bool grouped_carrier_corrections = true,
                                      std::span<const matrix::SimulationDataOutage> outages = {},
-                                     std::span<const std::uint16_t> payloads = suite_words) {
+                                     std::span<const std::uint16_t> payloads = {}) {
     using namespace matrix;
+    const auto suffix_words = payloads.empty() ? eme_suite_late_entry_word_count(test.suite) : 0;
+    if (payloads.empty()) payloads = suite_case_payloads(test.suite);
+    const auto quiet_count = std::size_t(std::ranges::count(payloads, quiet_transmit_slot));
+    const auto expected_data = payloads.size() - quiet_count;
+    const auto expected_completions = quiet_count + 1;
     const auto& plan = test.plan;
     const auto& profile = plan.profile;
     auto search = plan.search;
@@ -119,37 +178,59 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
     // test's stated sensitivity endpoint on the generated receive signal.
     channel.block_en0_db = std::min(100., plan.block_en0_db - test.attenuation_db);
     channel.seed = seed;
+    channel.automatic_tuning = suffix_words && test.suite == SpreadTestSuite::eme_cb_lead_in;
+    if (is_eme_extended_spread_test_suite(test.suite))
+        channel.capture_clock_offset = eme_suite_lunar_delay;
+    if (quiet_count) channel.inter_message_quiet_slots = search.quiet_slots;
     if (outages.empty()) {
-        channel.data_outages = suite_data_outages(plan, payloads.size(), seed, test.attenuation_db);
+        channel.data_outages = suite_data_outages(test, payloads, seed);
     } else {
-        if (outages.size() != payloads.size())
+        if (outages.size() != expected_data)
             throw std::invalid_argument("Matrix suite requires one interruption per DATA word");
         channel.data_outages.assign(outages.begin(), outages.end());
     }
-    channel.scheduled_data_utc = utc_data_start_at_or_after(requested_start, profile.utc_opening_period());
+    channel.scheduled_data_utc = suite_opening(profile, requested_start, suffix_words);
     const auto address = [&](std::size_t index) {
         return utc_transmit_word_address(profile, *channel.scheduled_data_utc, index);
     };
-    const auto quiet_address = address(payloads.size());
     const auto quiet_tolerance = profile.utc_uniform_calendar() && !profile.utc_exact_calendar() ? 1u : 0u;
     std::optional<SuiteDataEvidence> data;
-    std::size_t received = 0;
-    bool closed = false;
-    unsigned unexpected = 0, completions = 0;
+    std::optional<SimulationTuningReport> tuning;
+    std::size_t next_slot = 0, received = 0, completions = 0;
+    bool received_lead_in = false;
+    unsigned unexpected_data = 0, unexpected_closures = 0;
+    const auto matching_slot = [&](const Receipt& receipt, bool data_decision) -> std::optional<std::size_t> {
+        const auto tolerance = data_decision ? 0u : quiet_tolerance;
+        for (auto slot = next_slot; slot <= payloads.size(); ++slot) {
+            const auto expected_address = address(slot);
+            if (expected_address > receipt.ordinal && expected_address - receipt.ordinal > tolerance) break;
+            if (expected_address < receipt.ordinal && receipt.ordinal - expected_address > tolerance) continue;
+            const bool expected_data_slot = slot < payloads.size() && payloads[slot] != quiet_transmit_slot;
+            if (expected_data_slot == data_decision && (!data_decision || receipt.payload == payloads[slot]))
+                return slot;
+        }
+        return std::nullopt;
+    };
     const auto processing = simulate(profile, Crypto::amateur(), search, payloads, channel,
         [&](SessionUpdate update) {
+            if (update.tuning) tuning = update.tuning;
             for (const auto& receipt : update.receipts) {
-                if (receipt.decision == Decision::data) {
-                    if (received < payloads.size() && receipt.ordinal == address(received) &&
-                        receipt.payload == payloads[received]) {
-                        if (!data)
-                            data = SuiteDataEvidence{receipt.ordinal, receipt.score, receipt.cutoff, receipt.keyed_placement};
-                        ++received;
-                    } else ++unexpected;
-                } else if (receipt.decision == Decision::complete) {
+                const bool data_decision = receipt.decision == Decision::data;
+                if (!data_decision && receipt.decision != Decision::complete) continue;
+                const auto slot = matching_slot(receipt, data_decision);
+                if (!slot) {
+                    if (data_decision) ++unexpected_data;
+                    else ++unexpected_closures;
+                    continue;
+                }
+                next_slot = *slot + 1;
+                if (data_decision) {
+                    if (*slot < suffix_words) received_lead_in = true;
+                    if (suffix_words ? *slot == payloads.size() - 1 : !data)
+                        data = SuiteDataEvidence{receipt.ordinal, receipt.score, receipt.cutoff, receipt.keyed_placement};
+                    ++received;
+                } else {
                     ++completions;
-                    const auto distance = std::max(receipt.ordinal, quiet_address) - std::min(receipt.ordinal, quiet_address);
-                    closed |= distance <= quiet_tolerance;
                 }
             }
             if (!update.input_frames_total) return;
@@ -159,18 +240,37 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
         }, stop);
     if (stop.stop_requested()) return {false, "Cancelled", std::nullopt, std::nullopt};
 
-    const bool passed = received == payloads.size() && closed && completions == 1 && !unexpected &&
-        !processing.input_gaps;
+    const bool closed = completions == expected_completions && !unexpected_closures;
+    const bool tuned = tuning && tuning->commands && tuning->confirmed_sample;
+    const bool delivered = channel.automatic_tuning ? tuned && received_lead_in && data.has_value() :
+        received == expected_data;
+    const auto planned_gaps = tuning ? tuning->input_gaps : 0u;
+    const bool gaps_match = processing.input_gaps == planned_gaps;
+    const bool passed = delivered && closed && !unexpected_data && gaps_match;
     std::ostringstream detail;
     detail.imbue(std::locale::classic());
-    detail << (passed ? "Passed" : "Failed") << " · DATA " << received << '/' << payloads.size()
-           << " · " << (closed && completions == 1 ? "scored quiet" : "closure missing or unexpected");
-    if (received < payloads.size() && processing.energy_maximum) {
+    detail << (passed ? "Passed" : "Failed") << " · DATA " << received << '/' << expected_data;
+    if (!closed) detail << " · closure missing or unexpected";
+    else if (expected_completions == 1) detail << " · scored quiet";
+    else detail << " · " << completions << " scored quiet slots";
+    if (suffix_words) {
+        detail << " · late-entry lead-in " << suffix_words << " words";
+        if (!closed) detail << " · scored quiet " << completions << '/' << expected_completions;
+    }
+    if (tuning) {
+        detail << " · Auto tuning " << (tuned ? "confirmed" : "unconfirmed") << " · "
+               << tuning->commands << " commands · " << std::fixed << std::setprecision(0)
+               << std::showpos << tuning->offset_hz << std::noshowpos << " Hz";
+        if (planned_gaps) detail << " · " << planned_gaps << " tuning gaps";
+        if (tuned && received_lead_in) detail << " · opens during lead-in";
+    }
+    if ((!delivered || !closed) && processing.energy_maximum) {
         detail << " · peak RX energy score " << std::fixed << std::setprecision(3) << *processing.energy_maximum;
         if (processing.energy_maximum_cutoff) detail << " / cutoff " << *processing.energy_maximum_cutoff;
     }
-    if (unexpected) detail << " · " << unexpected << " unexpected DATA";
-    if (processing.input_gaps) detail << " · " << processing.input_gaps << " input gaps";
+    if (unexpected_data) detail << " · " << unexpected_data << " unexpected DATA";
+    if (unexpected_closures) detail << " · " << unexpected_closures << " unexpected closures";
+    if (!gaps_match) detail << " · " << processing.input_gaps << " input gaps";
     return {passed, detail.str(), data, channel.scheduled_data_utc};
 }
 

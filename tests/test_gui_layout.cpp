@@ -683,6 +683,7 @@ void matrix_console_geometry() {
         const auto key_status=layout[Slot::matrix_key_status],resume=layout[Slot::matrix_resume_key];
         const auto action=layout[Slot::matrix_run_operation];
         const auto cancel=layout[Slot::matrix_cancel],message=layout[Slot::matrix_message_editor];
+        const auto lead_in=layout[Slot::matrix_preamble_repeats];
         const auto operation_status=layout[Slot::matrix_operation_status];
         const auto signal_list=layout[Slot::matrix_signals],scope=layout[Slot::matrix_scope];
         const auto waterfall=layout[Slot::matrix_waterfall],status=layout[Slot::matrix_status];
@@ -729,9 +730,10 @@ void matrix_console_geometry() {
               generate.x+generate.w<key_status.x&&key_status.x+key_status.w<resume.x&&key_status.w>=120&&
               resume.x+resume.w==size.w-24&&resume.y+resume.h<=operation.y-label_height,
               "Matrix Security and keyfile controls must share a full Console row above operations");
-        check(operation.y==action.y&&action.y==cancel.y&&cancel.y==operation_status.y&&
+        check(operation.y==action.y&&action.y==cancel.y&&cancel.y==lead_in.y&&lead_in.y==operation_status.y&&
               operation.x+operation.w<action.x&&action.x+action.w<cancel.x&&
-              cancel.x+cancel.w<operation_status.x&&operation_status.w>=400&&
+              cancel.x+cancel.w<lead_in.x&&lead_in.x+lead_in.w<operation_status.x&&
+              operation_status.w>=(size.w>=min_width?400:300)&&
               operation_status.x+operation_status.w==size.w-24&&
               operation.y<message.y&&message.y<signal_list.y&&signal_list.y<scope.y&&scope.y<waterfall.y,
               "Matrix operations, editor, received history and plots must remain in order");

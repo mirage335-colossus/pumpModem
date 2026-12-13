@@ -2,6 +2,7 @@
 #include "datapump/audio_output.hpp"
 #include "datapump/crypto.hpp"
 #include "datapump/matrix/link_plan.hpp"
+#include "datapump/matrix/message.hpp"
 #include "datapump/matrix/preview.hpp"
 #include "datapump/matrix/session.hpp"
 #include "datapump/matrix/radio.hpp"
@@ -212,7 +213,7 @@ void capture(std::uint32_t logical_rate, const std::string& device,
     if (logical_rate != rate) throw datapump::Error("unexpected Matrix capture rate");
     StreamFormat format;
     format.logical_rate = logical_rate;
-    format.hardware_rate = logical_rate;
+    format.hardware_rate = device == "eme-low-rate-fixture" ? 44100 : logical_rate;
     format.usable_passband_hz = capture_passband;
     format.capture_callback_may_block = device == "sub9-buffered-fixture";
     if (on_format) on_format(format);
@@ -510,6 +511,103 @@ void require_fast_utc_audio() {
     fixture_iq_rate = sample_rate;
 }
 
+void require_eme_train_playback(bool calibrated) {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    const Profile profile{.copies = 1, .cells_per_tone = calibrated ? wide_eme_coarse_hold : short_wide_offset_hold,
+        .position_pool = PositionPool::hf_wide_offset, .address_mode = AddressMode::utc,
+        .waveform = Waveform::fast_62, .wide_eme_capture = true};
+    const auto key = Crypto::amateur();
+    constexpr std::array<std::uint16_t, 2> words{0x12e, 0x2d1};
+    constexpr float amplitude = .2f;
+    const unsigned quiet_slots = calibrated ? 2 : 1;
+    std::vector<std::uint16_t> train(quiet_slots + words.size(), quiet_transmit_slot);
+    train.front() = words.front();
+    train.back() = words.back();
+    const auto before_epochs = playback_epochs.size();
+    const auto before_playback = playback_calls.load();
+    bool rejected = false;
+    try {
+        transmit(profile, key, 0, train, "fixture", amplitude);
+    } catch (const Error& error) {
+        rejected = std::string_view(error.what()).starts_with("Matrix payload words must be 10-bit");
+    }
+    if (!rejected || playback_calls.load() != before_playback || playback_epochs.size() != before_epochs)
+        throw std::runtime_error("Ordinary Matrix playback accepted a non-DATA word");
+
+    fixture_iq_rate = profile.iq_rate();
+    monitored_iq_samples.store(0);
+    std::vector<ScopeTone> tones;
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> progress;
+    bool contiguous = true;
+    const Observe observe = [&](CaptureRow row) {
+        contiguous &= !row.gap_before && row.first_sample == monitored_iq_samples.load();
+        monitored_iq_samples.store(row.first_sample + row.sample_count);
+    };
+    const ObserveTone observe_tone = [&](ScopeTone tone) { tones.push_back(std::move(tone)); };
+    const PlaybackProgress observe_progress = [&](auto supplied, auto total) { progress.emplace_back(supplied, total); };
+    if (calibrated) {
+        const RadioPower power{.fsk_watts = amplitude * amplitude, .calibrated_pep_watts = 1.};
+        RadioDriveReport report;
+        transmit(profile, key, 0, train, "monitored-fixture", power, report,
+            {}, observe, observe_tone, observe_progress, 1., quiet_slots);
+        const auto expected_mean = power.fsk_watts * words.size() / train.size();
+        if (!report.supported || std::abs(report.composite_mean_watts - expected_mean) > .001)
+            throw std::runtime_error("Matrix calibrated EME train did not measure power including scheduled quiet");
+    } else {
+        transmit(profile, key, 0, train, "monitored-fixture", amplitude,
+            {}, observe, observe_tone, observe_progress, 1., quiet_slots);
+    }
+    fixture_iq_rate = sample_rate;
+    const auto block = profile.block_samples();
+    const auto frames = profile.audio_samples(block);
+    const auto cell_frames = profile.audio_samples(cell_samples);
+    const auto pcm = std::span(transmitted.back());
+    if (playback_calls.load() != before_playback + 1 || playback_epochs.size() != before_epochs + 1 ||
+        pcm.size() != train.size() * frames || !contiguous || monitored_iq_samples.load() != train.size() * block)
+        throw std::runtime_error("Matrix EME train did not play one continuous PCM timeline");
+    require_tx_progress(progress, pcm.size());
+    // Only calibrated playback has a reconstruction filter across the two
+    // edges. Check that it leaves the quiet interval itself at exact zero.
+    const auto edge = calibrated ? cell_frames : 0;
+    if (std::ranges::any_of(pcm.subspan(frames + edge, quiet_slots * frames - 2 * edge),
+                           [](float sample) { return sample != 0.f; }))
+        throw std::runtime_error("Matrix EME train played nonzero PCM during a scheduled quiet interval");
+    if (tones.size() != words.size() * profile.tone_count())
+        throw std::runtime_error("Matrix EME transmit scope showed quiet as DATA or omitted a DATA tone");
+
+    const auto data_start = scheduled_data_time(profile);
+    for (std::size_t episode = 0; episode < words.size(); ++episode) {
+        const std::size_t word = episode ? train.size() - 1 : 0;
+        const auto episode_start = data_start + profile.utc_slot() * word;
+        const auto opening = utc_opening_address(episode_start, profile.utc_opening_period());
+        const auto schedule = make_utc_opening_schedule(profile, key, opening);
+        if (schedule.ordinal != utc_transmit_word_address(profile, data_start, word))
+            throw std::runtime_error("Matrix EME train word cannot be acquired at its own UTC opening");
+        for (std::size_t slot = 0; slot < profile.tone_count(); ++slot) {
+            const auto position = schedule.tones[slot].position[words[episode] ^ schedule.word_mask];
+            const auto first = word * block + profile.tone_offset(slot);
+            const auto& tone = tones[episode * profile.tone_count() + slot];
+            if (tone.first_sample != first || tone.position != position || tone.slot != slot)
+                throw std::runtime_error("Matrix EME transmit scope did not use the physical UTC address");
+
+            // Verify the actual PCM at the expected frequency halfway through
+            // the tone, independently of the display's scheduled frequency.
+            const auto flat = pcm.subspan(profile.audio_samples(first + profile.tone_samples() / 2), cell_frames);
+            const auto frequency = profile.transmit_audio_center_hz() + profile.position_hz(position);
+            const auto step = std::polar(1., -2 * std::numbers::pi * frequency / rate);
+            std::complex<double> phase{1}, sum{};
+            for (const auto sample : flat) {
+                sum += double(sample) * phase;
+                phase *= step;
+            }
+            if (!(2 * std::abs(sum) / flat.size() > .85 * amplitude))
+                throw std::runtime_error("Matrix EME train PCM did not carry the DATA for its own UTC opening");
+        }
+    }
+    transmitted.pop_back();
+}
+
 void require_utc_same_bucket_restart() {
     using namespace std::chrono;
     using namespace datapump;
@@ -798,23 +896,56 @@ void require_wide_if_conversion() {
     captured.clear();
 }
 
-void require_wide_long_audio_capture(double carrier_hz = 0.) {
+void require_wide_long_audio_capture(double carrier_hz = 0., bool wide_eme = false) {
     using namespace std::chrono;
     using namespace datapump;
     using namespace datapump::matrix;
     const bool wide_if = carrier_hz != 0.;
-    const Profile profile = wide_if ? crystal_audio_profile() :
+    Profile profile = wide_if ? crystal_audio_profile() :
         Profile{.copies = 1, .cells_per_tone = 800, .address_mode = AddressMode::utc, .waveform = Waveform::wide_125};
     const auto key = Crypto::amateur();
-    const LinkInputs inputs = wide_if ? LinkInputs{.path_loss_db = 130., .shift_hz = 30.e6,
+    LinkInputs inputs = wide_if ? LinkInputs{.path_loss_db = 130., .shift_hz = 30.e6,
         .baseband_oscillator = "crystal", .shift_oscillator = "crystal", .experimental_daily_carrier = true} :
         LinkInputs{.shift_hz = 30.e6, .baseband_oscillator = "gpsdo-xo",
                    .shift_oscillator = "baseband-clock", .spread = "aurora-worst",
                    .oscillator_environment = OscillatorEnvironment::verified_lock};
+    if (wide_eme) {
+        inputs = {.transmit_dbm = 61.76091259, .path_loss_db = 186., .noise_dbm_hz = -178.,
+            .shift_hz = 5.8e9, .baseband_oscillator = "crystal", .shift_oscillator = "ic-7100",
+            .spread = "eme-focused", .wide_eme_capture = true};
+        const auto plan = plan_link(inputs, {.address_mode = AddressMode::utc});
+        if (!plan.fits || !plan.profile.wide_eme_capture || plan.profile.iq_rate() != 32000 ||
+            plan.profile.waveform != Waveform::fast_62 || plan.profile.cells_per_tone != 32 ||
+            plan.profile.copies != 1 || plan.uncompensated_rf_error_hz != 5800. ||
+            plan.search.carrier_radius_hz < 5800. || plan.minimum_capture_audio_hz >= 6250. ||
+            plan.maximum_capture_audio_hz <= 17750.)
+            throw std::runtime_error("Matrix wide EME did not plan the full 5.8 GHz IC-7100 tolerance: " + plan.limit);
+        profile = plan.profile;
+    }
     auto search = plan_search_for_profile(inputs, profile);
     search.compute = Compute::cpu;
     search.keep_detector = false;
     search.workers = 2;
+    if (wide_eme) search.quiet_slots = 1;
+    if (wide_eme && carrier_hz < 0.) {
+        // Check the negotiated hardware, even when the backend presents
+        // converted PCM at the correct logical rate.
+        const auto previous_capture_passband = capture_passband;
+        const auto reject_capture = [&](std::string_view device, double passband, std::string_view diagnostic) {
+            capture_passband = passband;
+            bool ready = false, refused = false;
+            try {
+                listen(profile, key, search, device, {}, [&] { ready = true; });
+            } catch (const Error& error) {
+                refused = std::string_view(error.what()).starts_with(diagnostic);
+            }
+            if (!refused || ready) throw std::runtime_error("Matrix wide EME opened an insufficient hardware IF");
+        };
+        reject_capture("eme-low-rate-fixture", profile.capture_audio_high_hz(),
+            "Matrix wide EME IF requires at least 48 kHz hardware capture");
+        reject_capture("fixture", 8000., "Selected audio device cannot pass");
+        capture_passband = previous_capture_passband;
+    }
     if (!wide_if && (!search.long_diffuse_projection || search.long_diffuse_doppler_hz != 55.f))
         throw std::runtime_error("Matrix wide audio fixture did not select the declared diffuse search");
 
@@ -823,7 +954,10 @@ void require_wide_long_audio_capture(double carrier_hz = 0.) {
     constexpr std::uint16_t payload = 713;
     const auto schedule = expected_utc_schedule(profile, key, data_start, 0);
     auto capture_profile = profile;
-    if (wide_if) {
+    if (wide_eme) {
+        capture_profile.audio_carrier_hz = profile.receive_audio_center_hz() + carrier_hz;
+        capture_profile.wide_eme_capture = false;
+    } else if (wide_if) {
         // Emulate the external USB receiver's nominal dial translation and
         // residual RF offset after generating the real keyed TX schedule.
         capture_profile.nominal_shift_hz = int(profile.receive_audio_center_hz() + carrier_hz - grid_center_hz);
@@ -852,12 +986,13 @@ void require_wide_long_audio_capture(double carrier_hz = 0.) {
                 previous_noise = innovation;
             }
         }});
-    const auto capture_bias = milliseconds(carrier_hz < 0. ? -5750 : 5750);
+    const auto capture_bias = milliseconds(wide_eme ? 2560 : carrier_hz < 0. ? -5750 : 5750);
     capture_segments = {{0, data_start + capture_bias - lead_time}};
     fixture_iq_rate = profile.iq_rate();
     std::vector<std::uint16_t> words;
+    std::string acquisition_error;
     unsigned closures = 0;
-    bool continuous = true, acquired_utc = true, scored_quiet = true;
+    bool continuous = true, scored_quiet = true;
     const auto previous_capture_passband = capture_passband;
     if (wide_if) capture_passband = profile.capture_audio_high_hz();
     listen(profile, key, search, "fixture", [&](SessionUpdate update) {
@@ -865,9 +1000,17 @@ void require_wide_long_audio_capture(double carrier_hz = 0.) {
         continuous &= update.processing.input_gaps == 0;
         for (const auto& receipt : update.receipts) {
             if (receipt.decision == Decision::data && receipt.payload) {
-                acquired_utc &= receipt.ordinal == expected_address && receipt.acquired &&
+                const bool expected = receipt.ordinal == expected_address && receipt.acquired &&
                     update.processing.capture_utc_source == CaptureUtcSource::provider_timestamp &&
                     (!wide_if || std::abs(receipt.carrier_hz - carrier_hz) <= profile.bin_spacing_hz());
+                if (!expected && acquisition_error.empty()) {
+                    acquisition_error = "Matrix wide audio reported unexpected DATA payload " +
+                        std::to_string(*receipt.payload) + ", UTC address " + std::to_string(receipt.ordinal) +
+                        ", acquired " + std::to_string(receipt.acquired) + ", carrier " +
+                        std::to_string(receipt.carrier_hz) + " Hz at sample " + std::to_string(receipt.first_sample) +
+                        ". Expected blind DATA at UTC address " + std::to_string(expected_address) +
+                        " and carrier " + std::to_string(carrier_hz) + " Hz.";
+                }
                 words.push_back(*receipt.payload);
             }
             if (receipt.decision == Decision::complete) {
@@ -882,7 +1025,7 @@ void require_wide_long_audio_capture(double carrier_hz = 0.) {
     capture_segments.clear();
     fixture_iq_rate = sample_rate;
     if (!continuous) throw std::runtime_error("Matrix wide audio fixture lost capture continuity");
-    if (!acquired_utc) throw std::runtime_error("Matrix wide audio lost blind UTC acquisition or carrier alignment");
+    if (!acquisition_error.empty()) throw std::runtime_error(acquisition_error);
     if (!scored_quiet) throw std::runtime_error("Matrix wide audio completed before scoring physical quiet");
     if (words != std::vector{payload} || closures != 1)
         throw std::runtime_error("Matrix wide long waveform did not round-trip over PCM and close on scored quiet");
@@ -905,12 +1048,25 @@ int main(int argc, char* argv[]) {
             std::cout << "Matrix wide IF recovered both signed RF edges and scored physical quiet.\n";
             return 0;
         }
+        if (argc == 2 && std::string_view(argv[1]) == "--eme-wide") {
+            require_wide_long_audio_capture(-5750., true);
+            require_wide_long_audio_capture(5750., true);
+            std::cout << "Matrix wide EME recovered both signed RF edges through 48 kHz PCM and scored physical quiet.\n";
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--eme-train") {
+            require_eme_train_playback(false);
+            require_eme_train_playback(true);
+            std::cout << "Matrix EME train PCM, UTC openings, progress and quiet-slot scope passed.\n";
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--sub9-audio") {
             require_sub9_audio();
             std::cout << "Matrix Sub9 bounded PCM transmit and fractional capture passed.\n";
             return 0;
         }
-        if (argc != 1) throw std::invalid_argument("Usage: test_matrix_audio [--wide-long|--wide-if|--sub9-audio]");
+        if (argc != 1) throw std::invalid_argument(
+            "Usage: test_matrix_audio [--wide-long|--wide-if|--eme-wide|--eme-train|--sub9-audio]");
         require_wide_if_conversion();
         transmitted.clear();
         Profile profile;
@@ -1304,6 +1460,8 @@ int main(int argc, char* argv[]) {
             throw std::runtime_error("Matrix UTC reservation incorrectly restricted an independently keyed transmission");
 
         require_fast_utc_audio();
+        require_eme_train_playback(false);
+        require_eme_train_playback(true);
         require_utc_same_bucket_restart();
         require_compact_utc_skipped_key();
         require_extended_calibrated_transmit();

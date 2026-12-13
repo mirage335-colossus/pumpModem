@@ -5,9 +5,11 @@
 #include "datapump/execution.hpp"
 #include "datapump/helper_carrier.hpp"
 #include "datapump/matrix/helper.hpp"
+#include "datapump/matrix/message.hpp"
 #include "datapump/matrix/workspace.hpp"
 #include "datapump/resampler.hpp"
 #include "datapump/types.hpp"
+#include "message_train.hpp"
 #include "observation.hpp"
 #include "search_fft.hpp"
 #include "tone_observation.hpp"
@@ -52,11 +54,16 @@ void validate_transmit_address(const Profile& profile, std::uint64_t ordinal, st
         throw Error("Matrix transmission ordinal range overflows.");
 }
 
-void validate_transmit_words(const Profile& profile, std::span<const std::uint16_t> payloads) {
+void validate_transmit_words(const Profile& profile, std::span<const std::uint16_t> payloads,
+                             unsigned inter_message_quiet_slots) {
     if (payloads.empty() || payloads.size() > max_transmit_words)
         throw Error("Matrix transmission must contain between 1 and 512 words.");
-    for (const auto payload : payloads)
-        if (payload > 0x03ffU) throw Error("Matrix payload words must be 10-bit values.");
+    if (inter_message_quiet_slots) {
+        detail::validate_message_train(profile, payloads, inter_message_quiet_slots);
+    } else {
+        for (const auto payload : payloads)
+            if (payload > 0x03ffU) throw Error("Matrix payload words must be 10-bit values.");
+    }
     const auto block = profile.block_samples();
     if (!block || payloads.size() > std::numeric_limits<std::size_t>::max() / block)
         throw Error("Matrix transmission sample count overflows.");
@@ -677,8 +684,8 @@ class CaptureConverter {
 public:
     explicit CaptureConverter(const Profile& profile)
         : input_(audio_sample_rate, profile.sub9() ? sub9_intermediate_rate :
-                 profile.wide_if_capture || profile.iq_rate() == sample_rate ? profile.iq_rate() : baseband_rate,
-                 profile.wide_if_capture ? audio::ResamplingBand::wide_audio : audio::ResamplingBand::standard),
+                 profile.wide_audio_capture() || profile.iq_rate() == sample_rate ? profile.iq_rate() : baseband_rate,
+                 profile.wide_audio_capture() ? audio::ResamplingBand::wide_audio : audio::ResamplingBand::standard),
           interpolation_clock_scale_(profile.sub9() ? sub9_clock_scale : 1) {
         // The second stage selects the exact 1:75 ratio. Express both of its
         // rates in units of 1/25 Hz to reuse the integer-rate kernel.
@@ -687,7 +694,7 @@ public:
         // A wide IF has enough separation from the conjugate image to use
         // the full complex capture band. Ordinary audio still needs the
         // narrow image filter before interpolation to its FFT clock.
-        else if (!profile.wide_if_capture && profile.iq_rate() != sample_rate)
+        else if (!profile.wide_audio_capture() && profile.iq_rate() != sample_rate)
             interpolation_.emplace(baseband_rate, profile.iq_rate());
     }
 
@@ -839,7 +846,11 @@ private:
             return true;
         }, bool(observe), profile.sub9());
         const auto append_iq = [&](std::vector<Sample> iq) { assembler.append(iq); };
-        CaptureConverter converter(profile);
+        // The playback monitor sees narrow TX audio. Its mixer center lacks
+        // the wide EME receive IF's separation from the conjugate image.
+        auto monitor_profile = profile;
+        monitor_profile.wide_eme_capture = false;
+        CaptureConverter converter(monitor_profile);
         std::uint64_t frame = 0;
         bool continuous_end = false;
         Packet packet;
@@ -854,7 +865,7 @@ private:
                 pcm = pcm.subspan(skip);
                 frame = packet.first_frame + skip;
                 assembler.gap(frame / pcm_per_cell * cell_samples);
-                converter = CaptureConverter(profile);
+                converter = CaptureConverter(monitor_profile);
             }
             converter.process(pcm, frame, center, append_iq, stop_);
             continuous_end = true;
@@ -907,7 +918,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
     if (observe) {
         capture_assembler = std::make_unique<CaptureAssembler>([&](CaptureRow row) {
             return observation_queue.put(std::move(row));
-        }, true, profile.wide_if_capture || profile.sub9());
+        }, true, profile.wide_audio_capture() || profile.sub9());
         observation_worker = execution::Thread([&] {
             try {
                 while (auto row = observation_queue.take()) observe(std::move(*row));
@@ -998,6 +1009,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
     // live observation and receiver scoring run on separate native workers.
     try {
         audio::Options capture_options;
+        if (profile.wide_eme_capture) capture_options.resampling_band = audio::ResamplingBand::wide_audio;
         const bool use_utc = profile.address_mode == AddressMode::utc;
         std::optional<audio::TimePrediction> next_timing;
         CaptureDating dating;
@@ -1023,6 +1035,8 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
             [&](const audio::StreamFormat& format) {
                 if (format.logical_rate != audio_sample_rate)
                     throw Error("Matrix requires 48 kHz logical audio capture");
+                if (profile.wide_eme_capture && format.hardware_rate < audio_sample_rate)
+                    throw Error("Matrix wide EME IF requires at least 48 kHz hardware capture");
                 const auto guard_hz = double(search.carrier_radius_hz) +
                     (profile.wide_offset_pool() ? search.wide_offset_guard_hz : 0.) +
                     (profile.sub9() ? 2 * profile.tone_spacing_hz() : 0.);
@@ -1038,7 +1052,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                     ? std::min(low_edge, helper::low_pilot_frequency_hz - search.carrier_radius_hz) : low_edge;
                 const auto required_high = search.helper_assistance
                     ? std::max(high_edge, helper_high_audio_hz + search.carrier_radius_hz) : high_edge;
-                if (required_low < 175 || format.usable_passband_hz < required_high)
+                if (required_low < 175 || !(format.usable_passband_hz >= required_high))
                     throw Error("Selected audio device cannot pass both Matrix band edges and the configured search guard");
                 capture_may_block.store(format.capture_callback_may_block);
                 configured.store(true, std::memory_order_release);
@@ -1088,42 +1102,51 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
 void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
               std::span<const std::uint16_t> payloads, std::string_view device,
               float amplitude, std::stop_token stop, const Observe& observe, const ObserveTone& observe_tone,
-              const PlaybackProgress& observe_progress, double playback_gain) {
+              const PlaybackProgress& observe_progress, double playback_gain, unsigned inter_message_quiet_slots) {
     profile.validate();
     const bool use_utc = profile.address_mode == AddressMode::utc;
-    validate_transmit_words(profile, payloads);
+    validate_transmit_words(profile, payloads, inter_message_quiet_slots);
     if (!use_utc) validate_transmit_address(profile, ordinal, payloads.size());
     audio::Options options;
     options.transmit_gain = playback_gain;
     audio::validate_option_values(options);
     if (!std::isfinite(amplitude) || amplitude <= 0 || amplitude > 1)
         throw Error("Matrix transmit amplitude must be in (0, 1]");
-    std::vector<AudioWaveform> waveforms;
+    std::vector<std::optional<AudioWaveform>> waveforms;
     waveforms.reserve(payloads.size());
     std::optional<PlaybackMonitor> monitor;
     const auto prepare = [&](std::uint64_t address, std::optional<std::uint64_t> opening_address = {}) {
         waveforms.clear();
         for (std::size_t i = 0; i < payloads.size(); ++i) {
             if (stop.stop_requested()) throw Error("Matrix transmission stopped");
+            if (payloads[i] == quiet_transmit_slot) {
+                waveforms.emplace_back(std::nullopt);
+                continue;
+            }
             const auto schedule = detail::transmission_word_schedule(profile, key, address, i, opening_address);
-            waveforms.emplace_back(profile, schedule, payloads[i], amplitude);
+            waveforms.emplace_back(std::in_place, profile, schedule, payloads[i], amplitude);
         }
         monitor.emplace(profile, key, address, payloads, 0, stop, observe, observe_tone, true, opening_address);
     };
     if (!use_utc) prepare(ordinal);
     std::size_t word_index = 0;
     std::size_t word_cursor = 0;
-    PlaybackProgressReporter progress(observe_progress, payloads.size() * profile.audio_samples(profile.block_samples()));
+    const auto word_frames = profile.audio_samples(profile.block_samples());
+    PlaybackProgressReporter progress(observe_progress, payloads.size() * word_frames);
     audio::playback(audio_sample_rate, std::string(device),
         [&](std::span<float> output) {
             if (stop.stop_requested()) return std::size_t{0};
             if (!monitor) throw Error("Matrix audio playback did not report its negotiated format");
             std::size_t produced = 0;
             while (produced < output.size() && word_index < waveforms.size()) {
-                const auto count = waveforms[word_index].render(output.subspan(produced), word_cursor);
+                const auto destination = output.subspan(produced);
+                const auto& waveform = waveforms[word_index];
+                const auto count = waveform ? waveform->render(destination, word_cursor) :
+                    std::min(destination.size(), word_frames - word_cursor);
+                if (!waveform) std::ranges::fill(destination.first(count), 0.f);
                 produced += count;
                 word_cursor += count;
-                if (word_cursor == waveforms[word_index].size_samples()) {
+                if (word_cursor == word_frames) {
                     ++word_index;
                     word_cursor = 0;
                 } else if (!count) {
@@ -1240,12 +1263,12 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
               std::span<const std::uint16_t> payloads, std::string_view device,
               const RadioPower& power, RadioDriveReport& report, std::stop_token stop,
               const Observe& observe, const ObserveTone& observe_tone, const PlaybackProgress& observe_progress,
-              double playback_gain) {
+              double playback_gain, unsigned inter_message_quiet_slots) {
     profile.validate();
     report = {};
     report.calibrated_pep_watts = power.calibrated_pep_watts;
     const bool use_utc = profile.address_mode == AddressMode::utc;
-    validate_transmit_words(profile, payloads);
+    validate_transmit_words(profile, payloads, inter_message_quiet_slots);
     if (!use_utc) validate_transmit_address(profile, ordinal, payloads.size());
     audio::Options options;
     options.transmit_gain = playback_gain;
@@ -1307,7 +1330,8 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
     if (long_hold) {
         const auto support = audio::Resampler::source_support_seconds(profile.iq_rate(), audio_sample_rate, false);
         const auto halo_cells = static_cast<std::size_t>(std::ceil(support * profile.iq_rate() / cell_samples));
-        if (audio_sample_rate % profile.iq_rate() || halo_cells >= profile.cells_per_tone / 2)
+        if ((std::size_t(audio_sample_rate) * cell_samples) % profile.iq_rate() ||
+            halo_cells >= profile.cells_per_tone / 2)
             throw Error("Extended Matrix DATA cannot use bounded reconstruction at this IQ rate.");
         measured_tone_cells = 2 * halo_cells + 1;
     }
@@ -1385,6 +1409,9 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
     const auto fill_long = [&](std::uint64_t address, std::optional<std::uint64_t> opening_address) {
         for (std::size_t word = 0; word < payloads.size(); ++word) {
             if (stop.stop_requested()) throw Error("Matrix calibrated transmission stopped");
+            // The zero-initialized cells leave both the RF envelope and the
+            // radio reconstruction measurement quiet at this address.
+            if (payloads[word] == quiet_transmit_slot) continue;
             const auto schedule = detail::transmission_word_schedule(profile, key, address, word, opening_address);
             for (std::size_t tone = 0; tone < profile.tone_count(); ++tone) {
                 auto cell = std::span(iq).subspan((word * profile.tone_count() + tone) * cell_samples)

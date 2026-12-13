@@ -73,4 +73,27 @@ Message decode_message(MessageKind kind, std::span<const std::uint16_t> words,
     return {kind, std::move(serial), std::move(decoded.data)};
 }
 
+std::span<const std::uint16_t> acquisition_words() {
+    static const auto words = encode_message(MessageKind::text,
+        {reinterpret_cast<const std::uint8_t*>(acquisition_text.data()), acquisition_text.size()});
+    return words;
+}
+
+std::vector<std::uint16_t> acquisition_train(std::span<const std::uint16_t> payload,
+                                           unsigned repeats, unsigned quiet_slots) {
+    if (repeats > max_acquisition_repeats || (quiet_slots != 1 && quiet_slots != 2) ||
+        payload.empty() || payload.size() > message_word_limit() ||
+        std::ranges::any_of(payload, [](auto word) { return word >= quiet_transmit_slot; }))
+        throw Error("Matrix acquisition train requires a bounded DATA message, 0–8 repeats and 1 or 2 quiet slots.");
+    const auto preamble = acquisition_words();
+    std::vector<std::uint16_t> slots;
+    slots.reserve(repeats * (preamble.size() + quiet_slots) + payload.size());
+    for (unsigned i = 0; i < repeats; ++i) {
+        slots.insert(slots.end(), preamble.begin(), preamble.end());
+        slots.insert(slots.end(), quiet_slots, quiet_transmit_slot);
+    }
+    slots.insert(slots.end(), payload.begin(), payload.end());
+    return slots;
+}
+
 } // namespace datapump::matrix

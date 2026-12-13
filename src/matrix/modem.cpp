@@ -425,18 +425,19 @@ void Profile::validate() const {
     if (sub9() &&
         (!copies || copies > sub9_max_copies ||
          std::ranges::find(sub9_tone_holds, cells_per_tone) == sub9_tone_holds.end() ||
-         hopping || position_pool != PositionPool::hf_wide_352 || wide_if_capture))
+         hopping || position_pool != PositionPool::hf_wide_352 || wide_audio_capture()))
         throw std::invalid_argument("Matrix Sub9 requires one or two copies and a supported tone hold, with hopping and wide IF off");
-    if (wide_offset_pool() && (iq_rate() != 8000 || hopping))
-        throw std::invalid_argument("Matrix wide-offset position pool requires an 8 kHz compact waveform without hopping");
-    if (wide_if_capture && !wide_offset_pool())
-        throw std::invalid_argument("Matrix wide IF capture requires the wide-offset tone pool");
+    if (wide_eme_capture && (wide_if_capture || !eme_rolling_waveform()))
+        throw std::invalid_argument("Matrix wide EME capture requires its UTC rolling waveform and a dedicated IF");
+    if (wide_offset_pool() && ((iq_rate() != 8000 && !eme_rolling_waveform()) || hopping))
+        throw std::invalid_argument("Matrix wide-offset position pools require a supported rolling waveform without hopping");
+    if (wide_if_capture && (!wide_offset_pool() || iq_rate() != 8000))
+        throw std::invalid_argument("Matrix wide IF capture requires the 8 kHz wide-offset tone pool");
     if (copies == 0 || copies > 64) throw std::invalid_argument("Matrix copies must be from 1 through 64");
     const bool extended_hold = cells_per_tone == 64 && waveform == Waveform::standard &&
                                position_pool == PositionPool::hf_wide_352 && copies <= 4;
     const bool long_hold = wide_offset_pool()
-        ? valid_wide_offset_long_tone_hold(copies, cells_per_tone) &&
-            copies == compact_rolling_copies()
+        ? valid_rolling_tone_hold()
         : position_pool == PositionPool::hf_wide_352 && !hopping &&
             valid_long_tone_hold(copies, cells_per_tone, iq_rate());
     if (wide_offset_pool() && !long_hold)

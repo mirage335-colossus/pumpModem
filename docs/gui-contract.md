@@ -77,19 +77,29 @@ to Simulation or clears the plots. The receiver retains exact bits and
 shows possible text interpretations. Both peers use the same quiet-slot
 count, defaulting to one.
 Console holds Security, the named key entry selector, and the keyfile open
-and generation actions. Matrix Setup holds calendar, audio and compute settings.
+and generation actions. Matrix Setup holds calendar, audio, compute,
+wide EME capture, independent IF-radio and external receive-tuning declarations.
+The Console defaults **Lead-in repeats** to Auto and adds airtime when the
+selected Wide EME link needs coarse receiver tuning. Each copy has its own scored quiet
+boundary. The decision panel reports the measured signed RX offset for
+Wide EME DATA to assist external tuning. A declared-model simulation can
+exercise the tuner and reports its commanded offset and step count.
 Matrix Simulation holds channel and receiver settings plus the emitted
 composite preview. Matrix Processing holds processing details and the raw
 acquisition aperture diagnostic. Test Suites is the last Matrix tab. The boxed
 HF group shows the link settings and 210 dB ceiling shared by its four
 oscillator suites. The boxed Sub-9kHz group shows the fixed 109 dB link and
 directional combined electrical and magnetic receiving antenna used for its
-GPSDO TCXO and OCXO suites. The boxed Earth–Moon–Earth group runs the fixed
-5.8 GHz focused test with GPSDO OCXO or GPSDO hobbyist XO. The boxed Acoustic
+GPSDO TCXO and OCXO suites. The boxed Earth–Moon–Earth group runs 5.8 GHz
+focused tests with verified GPSDO references, custom wide EME capture, and
+late entry during an IC-class lead-in and automatic tuning during a CB-class
+lead-in. The boxed Acoustic
 group runs None and Acoustic Worst at the 96 dB sensitivity ceiling with Auto
 waveform selection. The Console has Acoustic, Sub9, EME and HF
 presets in both views. The normal view shows the outgoing text QR and
 brightness selector. Developer mode shows Link command and Load in that area.
+A complete pasted link command starts from the default IF and tuner settings.
+A partial command edits its supplied fields.
 The tab runs individual suites, all suites in a selected group, or all suites.
 It shows CPU and GPU activity and admits concurrent cases on native builds.
 [Matrix Test Suites](matrix-modem.md#test-suites)

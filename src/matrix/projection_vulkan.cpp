@@ -154,7 +154,9 @@ struct LongDiffuseSession {
     vk::Buffer raw, weighted, means, increments, guard;
     vk::Pipeline pad, normalize, finish;
     using Plan = std::unique_ptr<vk::FftPlan>;
-    std::array<std::array<Plan, std::bit_width(batch_checkpoints)>, std::bit_width(checkpoint_cells)> plans;
+    static constexpr auto minimum_checkpoint_cells = wide_eme_coarse_checkpoint_cells;
+    std::array<std::array<Plan, std::bit_width(batch_capacity / minimum_checkpoint_cells)>,
+        std::bit_width(checkpoint_cells)> plans;
 
     LongDiffuseSession(vk::Context& context, vk::Buffer& spectrum)
         : raw(context, batch_capacity * cell_samples * sizeof(Sample)),
@@ -176,22 +178,24 @@ struct LongDiffuseSession {
     bool project(vk::Context& context, vk::Buffer& spectrum, vk::Buffer& temporary,
                  std::span<const Sample> samples, std::span<std::uint32_t> deltas,
                  const LongDiffuseDevicePlan& diffuse) {
-        const auto checkpoints = samples.size() / checkpoint_samples;
+        const auto checkpoint = diffuse.checkpoint_cells * cell_samples;
+        const auto checkpoints = samples.size() / checkpoint;
         const auto padded_checkpoints = std::bit_ceil(checkpoints);
         const auto& config = diffuse.config;
-        const auto looks_per_checkpoint = vk::narrow(checkpoint_cells / config.cells_per_look);
+        const auto looks_per_checkpoint = vk::narrow(diffuse.checkpoint_cells / config.cells_per_look);
         const auto look_samples = vk::narrow(config.cells_per_look * cell_samples);
         const auto fft_samples = std::max(look_samples, vk::narrow(rows));
         const auto looks = vk::narrow(checkpoints * looks_per_checkpoint);
         const auto padded_looks = padded_checkpoints * looks_per_checkpoint;
-        auto& plan = plans[std::countr_zero(config.cells_per_look)][std::countr_zero(padded_checkpoints)];
+        const auto padded_cell_groups = padded_checkpoints * diffuse.checkpoint_cells / minimum_checkpoint_cells;
+        auto& plan = plans[std::countr_zero(config.cells_per_look)][std::countr_zero(padded_cell_groups)];
         if (!plan) plan = context.make_plan(fft_samples, padded_looks, false, spectrum, temporary, {}, true);
 
         const bool pad_looks = look_samples != fft_samples;
         auto* input = static_cast<std::byte*>(pad_looks ? raw.mapped : spectrum.mapped);
         std::memcpy(input, samples.data(), samples.size_bytes());
         if (!pad_looks && checkpoints != padded_checkpoints)
-            std::memset(input + samples.size_bytes(), 0, (padded_checkpoints - checkpoints) * checkpoint_samples * sizeof(Sample));
+            std::memset(input + samples.size_bytes(), 0, (padded_checkpoints - checkpoints) * checkpoint * sizeof(Sample));
         auto& reference = *static_cast<std::uint32_t*>(guard.mapped);
         reference = 0;
         triad::receiver_detail::StageDeviceWork work;
@@ -345,14 +349,20 @@ bool ProjectionDevice::project_long(std::span<const Sample> samples, std::span<s
     route_device.clear();
     error.clear();
     if (requires_reference) *requires_reference = false;
-    const auto count = samples.size() / checkpoint_samples;
-    if (samples.empty() || samples.size() % checkpoint_samples != 0 ||
+    const auto cells = diffuse ? diffuse->checkpoint_cells : checkpoint_cells;
+    if (cells != checkpoint_cells && cells != wide_eme_coarse_checkpoint_cells) {
+        error = "Matrix Vulkan long power has unsupported checkpoint geometry";
+        return false;
+    }
+    const auto checkpoint = cells * cell_samples;
+    const auto count = samples.size() / checkpoint;
+    if (samples.empty() || samples.size() % checkpoint != 0 ||
         count > batch_checkpoints || increments.size() != count * rows) {
         error = "Matrix Vulkan long power requires matching complete input and output checkpoints";
         return false;
     }
     if (diffuse && (tensor || !std::has_single_bit(diffuse->config.cells_per_look) ||
-        diffuse->config.cells_per_look > checkpoint_cells || diffuse->config.side_bins > long_diffuse_side_bins ||
+        diffuse->config.cells_per_look > cells || diffuse->config.side_bins > long_diffuse_side_bins ||
         diffuse->reference_begin >= grid_positions || !diffuse->reference_count ||
         diffuse->reference_count > grid_positions - diffuse->reference_begin)) {
         error = "Matrix Vulkan long diffuse projection has unsupported checkpoint geometry";
@@ -708,8 +718,14 @@ bool ProjectionPool::project_long(std::span<const Sample> input, std::span<std::
     route_device.clear();
     error.clear();
     if (requires_reference) *requires_reference = false;
-    const auto count = input.size() / checkpoint_samples;
-    if ((tensor && diffuse) || !coordinators || !count || input.size() % checkpoint_samples != 0 ||
+    const auto cells = diffuse ? diffuse->checkpoint_cells : checkpoint_cells;
+    if (cells != checkpoint_cells && cells != wide_eme_coarse_checkpoint_cells) {
+        error = "Matrix Vulkan long projection has unsupported checkpoint geometry";
+        return false;
+    }
+    const auto checkpoint = cells * cell_samples;
+    const auto count = input.size() / checkpoint;
+    if ((tensor && diffuse) || !coordinators || !count || input.size() % checkpoint != 0 ||
         count > batch_checkpoints || increments.size() != count * rows) {
         error = "Matrix Vulkan long projection requires a coordinator and complete checkpoints";
         return false;
@@ -766,7 +782,7 @@ bool ProjectionPool::project_long(std::span<const Sample> input, std::span<std::
         ++std::ranges::min_element(work, {}, completion)->checkpoints;
     }
     for (auto& shard : work) {
-        const auto samples = shard.checkpoints * checkpoint_samples;
+        const auto samples = shard.checkpoints * checkpoint;
         const auto deltas = shard.checkpoints * rows;
         shard.input = input.first(samples);
         shard.increments = increments.first(deltas);
@@ -824,7 +840,7 @@ bool ProjectionPool::project_long(std::span<const Sample> input, std::span<std::
         auto& adapter = state.adapters[shard.adapter];
         auto& recent = adapter.long_seconds_per_checkpoint[strategy];
         recent = update(recent, shard.seconds / shard.checkpoints);
-        assignments.push_back({adapter.uuid, adapter.name, shard.checkpoints * checkpoint_cells, shard.seconds});
+        assignments.push_back({adapter.uuid, adapter.name, shard.checkpoints * cells, shard.seconds});
     }
     route_device = width == 1 ? std::move(shards[0].device) :
         std::to_string(width) + " " + long_route_names[strategy] + " adapters";

@@ -30,6 +30,9 @@ inline constexpr int wide_offset_audio_high_hz = 3500;
 inline constexpr int wide_offset_iq_edge_hz = 1650;
 inline constexpr int wide_if_audio_center_hz = 4500;
 inline constexpr int wide_if_iq_edge_hz = 3500;
+inline constexpr int wide_eme_audio_center_hz = 12000;
+inline constexpr int wide_eme_iq_edge_hz = 9500;
+inline constexpr float wide_eme_max_guard_hz = 1000.f;
 inline constexpr float spacing_hz = 6.25f;
 static_assert(cell_samples * spacing_hz == sample_rate);
 inline constexpr double sub9_iq_rate_hz = 2.56;
@@ -61,6 +64,8 @@ inline constexpr unsigned extended_centered_visit_cells = legacy_max_long_tone_c
 inline constexpr unsigned long_tone_checkpoint_cells = 16;
 // Wide-offset holds count cells in each physical visit.
 inline constexpr unsigned short_wide_offset_hold = 32;
+inline constexpr unsigned wide_eme_coarse_hold = long_tone_checkpoint_cells;
+inline constexpr unsigned wide_eme_coarse_checkpoint_cells = wide_eme_coarse_hold / 2;
 inline constexpr unsigned wide_offset_affine_max_hold = 1600;
 inline constexpr unsigned wide_offset_quadratic_max_hold = 8448;
 inline constexpr unsigned wide_offset_extended_two_visit_hold = 43008;
@@ -185,6 +190,8 @@ struct Profile {
     // Explicit local audio carrier after subtracting the external RF shift.
     // Frequency translation does not change the waveform's keyed geometry.
     std::optional<double> audio_carrier_hz{};
+    // Receive-only selection for the independent wideband microwave IF.
+    bool wide_eme_capture = false;
 
     constexpr bool sub9() const { return waveform == Waveform::sub9; }
     constexpr bool wide_offset_pool() const {
@@ -193,20 +200,39 @@ struct Profile {
     constexpr unsigned compact_rolling_copies() const {
         return position_pool == PositionPool::hf_wide_offset && waveform == Waveform::wide_125 ? 2u : 1u;
     }
+    constexpr bool eme_rolling_waveform() const {
+        return waveform == Waveform::fast_62 && position_pool == PositionPool::hf_wide_offset &&
+            address_mode == AddressMode::utc &&
+            (cells_per_tone == short_wide_offset_hold || cells_per_tone == wide_eme_coarse_hold) &&
+            copies == 1 && !hopping;
+    }
+    constexpr bool valid_rolling_tone_hold() const {
+        return eme_rolling_waveform() || (iq_rate() == 8000 && copies == compact_rolling_copies() &&
+            valid_wide_offset_long_tone_hold(copies, cells_per_tone));
+    }
+    constexpr bool wide_audio_capture() const { return wide_if_capture || wide_eme_capture; }
     constexpr double transmit_audio_center_hz() const { return audio_carrier_hz.value_or(double(grid_center_hz) + nominal_shift_hz); }
-    constexpr double receive_audio_center_hz() const { return wide_if_capture ? wide_if_audio_center_hz : transmit_audio_center_hz(); }
+    constexpr double receive_audio_center_hz() const {
+        if (wide_eme_capture) return wide_eme_audio_center_hz;
+        return wide_if_capture ? wide_if_audio_center_hz : transmit_audio_center_hz();
+    }
     constexpr int capture_audio_low_hz() const {
+        if (wide_eme_capture) return wide_eme_audio_center_hz - wide_eme_iq_edge_hz;
         return wide_if_capture ? wide_if_audio_center_hz - wide_if_iq_edge_hz : wide_offset_audio_low_hz;
     }
     constexpr int capture_audio_high_hz() const {
+        if (wide_eme_capture) return wide_eme_audio_center_hz + wide_eme_iq_edge_hz;
         return wide_if_capture ? wide_if_audio_center_hz + wide_if_iq_edge_hz : wide_offset_audio_high_hz;
     }
-    constexpr int capture_iq_edge_hz() const { return wide_if_capture ? wide_if_iq_edge_hz : wide_offset_iq_edge_hz; }
+    constexpr int capture_iq_edge_hz() const {
+        if (wide_eme_capture) return wide_eme_iq_edge_hz;
+        return wide_if_capture ? wide_if_iq_edge_hz : wide_offset_iq_edge_hz;
+    }
     constexpr bool daily_carrier_model() const {
         return wide_offset_pool() && cells_per_tone > wide_offset_quadratic_max_hold;
     }
     constexpr bool bounded_carrier_scoring() const {
-        return wide_if_capture || position_pool == PositionPool::hf_full_rolling ||
+        return wide_audio_capture() || position_pool == PositionPool::hf_full_rolling ||
             (position_pool == PositionPool::hf_wide_offset && wide_offset_daily_two_visit_hold(copies, cells_per_tone));
     }
     constexpr int iq_rate() const {
@@ -296,15 +322,22 @@ struct Profile {
         return std::chrono::nanoseconds(std::int64_t(block_samples()) * iq_sample_period_ns());
     }
     constexpr bool long_tone_energy() const {
-        return cells_per_tone >= (wide_offset_pool() ? wide_offset_long_tone_holds.front() : long_tone_holds.front());
+        return cells_per_tone >= (wide_offset_pool() ? wide_offset_long_tone_holds.front() : long_tone_holds.front()) ||
+            (cells_per_tone == wide_eme_coarse_hold && eme_rolling_waveform());
     }
     constexpr unsigned long_checkpoint_factor() const {
+        // Dedicated EME waveforms retain each rolling checkpoint.
+        if (eme_rolling_waveform()) return 1;
         if (wide_offset_pool()) return wide_offset_checkpoint_factor(cells_per_tone);
         return long_tone_checkpoint_factor(copies * cells_per_tone, iq_rate());
     }
+    constexpr unsigned rolling_checkpoint_cells() const {
+        return cells_per_tone == wide_eme_coarse_hold && eme_rolling_waveform() ?
+            wide_eme_coarse_checkpoint_cells : long_tone_checkpoint_cells;
+    }
     constexpr unsigned acquisition_step_samples() const {
         if (sub9()) return 8;
-        return long_tone_energy() ? long_tone_checkpoint_cells * long_checkpoint_factor() * cell_samples : cell_samples / 8;
+        return long_tone_energy() ? rolling_checkpoint_cells() * long_checkpoint_factor() * cell_samples : cell_samples / 8;
     }
     constexpr bool utc_uniform_calendar() const { return waveform != Waveform::standard || long_tone_energy(); }
     constexpr bool utc_exact_calendar() const { return utc_opening_period() != utc_data_start_period; }

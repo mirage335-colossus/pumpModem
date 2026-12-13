@@ -548,7 +548,8 @@ MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> argumen
             flag=="--noise-dbm-hz"||flag=="--extra-margin-db"||flag=="--oscillator"||
             flag=="--rf-oscillator"||flag=="--spread-preset"||flag=="--shift"||flag=="--waveform"||flag=="--carrier"||
             flag=="--carrier-slew-hz-per-second"||flag=="--oscillator-environment"||
-            flag=="--baseband-oscillator-environment"||flag=="--rf-oscillator-environment";
+            flag=="--baseband-oscillator-environment"||flag=="--rf-oscillator-environment"||
+            flag=="--rx-tuning-error-hz"||flag=="--if-frequency"||flag=="--if-oscillator"||flag=="--receive-if";
         if(!known)invalid("Unknown Matrix link option: "+std::string(flag));
         std::string_view value;
         if(equal!=std::string_view::npos)value=argument.substr(equal+1);
@@ -562,6 +563,18 @@ MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> argumen
         else if(flag=="--extra-margin-db")result.reserve_db=number(value,flag,0,largest);
         else if(flag=="--shift")result.shift_hz=frequency(value,flag,-largest,true,largest);
         else if(flag=="--carrier")result.carrier=parse_matrix_carrier(value);
+        else if(flag=="--rx-tuning-error-hz")
+            result.receive_tuned_rf_error_hz=value=="auto"?0.:number(value,flag,0,3500.);
+        else if(flag=="--if-frequency")
+            result.if_frequency_hz=value=="off"?0.:frequency(value,flag,0,true,300.e9);
+        else if(flag=="--if-oscillator")result.if_oscillator=tuning::parse_oscillator_preset(value).id;
+        else if(flag=="--receive-if") {
+            if(value!="auto"&&value!="ordinary"&&value!="wide-eme"&&value!="wide-eme-coarse")
+                invalid("Matrix receive IF must be auto, ordinary, wide-eme or wide-eme-coarse.");
+            result.wide_eme_capture=value=="wide-eme"||value=="wide-eme-coarse";
+            if(value=="wide-eme-coarse")result.wide_eme_coarse=true;
+            if(value=="ordinary")result.ordinary_eme_capture=true;
+        }
         else if(flag=="--carrier-slew-hz-per-second"||flag=="--oscillator-environment") {
             auto& declaration=whole_motion();
             if(flag=="--oscillator-environment")
@@ -620,6 +633,14 @@ std::string format_matrix_link(const MatrixLinkPatch& settings) {
     if(settings.waveform)add("--waveform",*settings.waveform);
     if(settings.shift_hz)add("--shift",numeric(*settings.shift_hz));
     if(settings.carrier)add("--carrier",settings.carrier->hz?numeric(*settings.carrier->hz):"auto");
+    if(settings.receive_tuned_rf_error_hz)add("--rx-tuning-error-hz",
+        *settings.receive_tuned_rf_error_hz==0.?"auto":numeric(*settings.receive_tuned_rf_error_hz));
+    if(settings.if_frequency_hz)add("--if-frequency",*settings.if_frequency_hz==0.?"off":numeric(*settings.if_frequency_hz));
+    if(settings.if_oscillator)add("--if-oscillator",*settings.if_oscillator);
+    if(settings.ordinary_eme_capture.value_or(false))add("--receive-if","ordinary");
+    else if(settings.wide_eme_capture)
+        add("--receive-if",!*settings.wide_eme_capture?"auto":
+            settings.wide_eme_coarse.value_or(false)?"wide-eme-coarse":"wide-eme");
     if(settings.carrier_motion) {
         const auto& motion=*settings.carrier_motion;
         validate_matrix_carrier_motion(motion);

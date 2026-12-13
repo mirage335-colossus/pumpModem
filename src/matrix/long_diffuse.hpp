@@ -36,6 +36,7 @@ struct LongDiffuseDevicePlan {
     LongDiffusePlan config;
     unsigned reference_begin;
     unsigned reference_count;
+    unsigned checkpoint_cells = long_tone_checkpoint_cells;
 };
 
 // Integrate the time-pair covariance of a rectangular FFT look. Symmetric
@@ -140,17 +141,25 @@ public:
         : LongDiffuse(profile, plan_long_diffuse(profile.iq_rate(), doppler_hz, carrier_hz, phase_rad_sqrt_s)) {}
     LongDiffuse(const Profile& profile, const LongDiffusePlan& config)
         : config_(checked_plan(config)), look_samples_(config_.cells_per_look * cell_samples),
+          checkpoint_cells_(profile.rolling_checkpoint_cells()),
           fft_size_(std::max(look_samples_, projection_bins)),
           // Use only retained live I/Q bins for the noise reference, and
           // keep it fixed as the occupied tone pool follows a carrier path.
           reference_begin_(profile.wide_offset_pool() ? grid_positions / 2 - 96 :
                            static_cast<unsigned>(profile.position_begin())),
           reference_count_(profile.wide_offset_pool() ? 192 : static_cast<unsigned>(profile.position_extent())),
-          clamp_needed_(needs_clipping(config_)), plan_(fft_size_) {}
+          clamp_needed_(needs_clipping(config_)), plan_(fft_size_) {
+        if (look_samples_ > checkpoint_cells_ * cell_samples)
+            throw std::invalid_argument("Matrix diffuse look exceeds its rolling checkpoint");
+    }
 
-    LongDiffuseDevicePlan device_plan() const noexcept { return {config_, reference_begin_, reference_count_}; }
+    unsigned checkpoint_cells() const noexcept { return checkpoint_cells_; }
 
-    void project(std::span<const Sample, samples_per_checkpoint> input,
+    LongDiffuseDevicePlan device_plan() const noexcept {
+        return {config_, reference_begin_, reference_count_, checkpoint_cells_};
+    }
+
+    void project(std::span<const Sample> input,
                  std::span<double, projection_bins> centered, std::stop_token stop) const {
         std::array<Sample, samples_per_checkpoint> spectrum;
         const auto active = std::span(spectrum).first(fft_size_);
@@ -301,7 +310,7 @@ private:
     static_assert(LongDiffusePlan{}.noise_scale * clip * (1. + 2. * LongDiffusePlan{}.weights[1]) < checkpoint_cap);
 
     const LongDiffusePlan config_;
-    const unsigned look_samples_, fft_size_, reference_begin_, reference_count_;
+    const unsigned look_samples_, checkpoint_cells_, fft_size_, reference_begin_, reference_count_;
     const bool clamp_needed_;
     modem::detail::search_fft::FloatPlan plan_;
 };

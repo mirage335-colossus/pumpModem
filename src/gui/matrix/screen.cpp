@@ -129,7 +129,9 @@ bool owns(Field field) {
     return (field>=Field::matrix_source&&field<=Field::matrix_processing)||
            (field>=Field::matrix_decision&&field<=Field::matrix_operation_status)||field==Field::matrix_volume||
            field==Field::matrix_suite_status||field==Field::matrix_suite_results||field==Field::matrix_suite_test_to_fail||
-           field==Field::matrix_qr_brightness;
+           field==Field::matrix_qr_brightness||field==Field::matrix_link_tuned_rf_error||
+           field==Field::matrix_link_if_frequency||field==Field::matrix_link_if_oscillator||
+           field==Field::matrix_link_capture||field==Field::matrix_preamble_repeats;
 }
 bool owns(Command command) {
     return (command >= Command::matrix_start && command <= Command::matrix_next)||
@@ -142,7 +144,7 @@ bool owns(Command command) {
            command==Command::matrix_run_hf_suite||command==Command::matrix_run_all_suites||
            command==Command::matrix_run_hf_mediocre_suite||command==Command::matrix_run_hf_crystal_suite||
            (command>=Command::matrix_run_hf_all_suites&&command<=Command::matrix_run_eme_ocxo_suite)||
-           (command>=Command::matrix_run_acoustic_suite&&command<=Command::matrix_run_acoustic_all_suites);
+           (command>=Command::matrix_run_acoustic_suite&&command<=Command::matrix_run_eme_ic_lead_in_suite);
 }
 
 const std::vector<Control>& screen() {
@@ -230,6 +232,9 @@ const std::vector<Control>& screen() {
             c.slot=Slot::matrix_run_operation;return c;}(),
         [] {auto c=matrix_page(Kind::action,Field::count,Command::matrix_cancel,Page::console,2,"Cancel");
             c.slot=Slot::matrix_cancel;return c;}(),
+        [] {auto c=matrix_page(Kind::choice,Field::matrix_preamble_repeats,Command::none,Page::console,2,
+                    "Lead-in repeats","Auto adds the acquisition phrase when the link needs external tuning. Select Off or a repeat count to override it.");
+            c.slot=Slot::matrix_preamble_repeats;return c;}(),
         [] {auto c=matrix_page(Kind::label,Field::matrix_operation_status,Command::none,Page::console,2,"",
                     "Estimated durations and progress for transmit, simulation, and replay.");
             c.slot=Slot::matrix_operation_status;c.font_size=12;c.purpose=ControlPurpose::presentation;return c;}(),
@@ -309,6 +314,14 @@ const std::vector<Control>& screen() {
                     "Compute", "Default (fastest) compares CPU and GPU routes. GPU only sends eligible projection and scoring to the GPU. The CPU still checks results against its reference. A running simulation keeps the mode it started with."),
         matrix_page(Kind::choice, Field::matrix_device, Command::none, Page::matrix_setup, 4,
                     "Audio device", "Live operation uses the selected native audio route."),
+        matrix_page(Kind::text, Field::matrix_link_if_frequency, Command::none, Page::matrix_setup, 5,
+                    "Radio IF (Hz)", "Off for a single RF reference. For a separate IF radio, enter its tuned frequency. The converter uses the Shift osc. declaration at RF shift minus radio IF."),
+        matrix_page(Kind::choice, Field::matrix_link_if_oscillator, Command::none, Page::matrix_setup, 5,
+                    "IF radio oscillator", "The named oscillator contributes its frequency error and slew at the radio IF. RF env. applies to both stages."),
+        matrix_page(Kind::text, Field::matrix_link_tuned_rf_error, Command::none, Page::matrix_setup, 5,
+                    "Tuned RX error (±Hz)", "Auto searches the declared RF envelope. Enter a measured residual limit only if external tuning keeps the signal within it throughout reception. Match the waveform at both stations."),
+        matrix_page(Kind::choice, Field::matrix_link_capture, Command::none, Page::matrix_setup, 5,
+                    "Receive IF", "Auto tries ordinary reception before Wide EME. Wide EME requires a custom wide IF and 48 kHz audio capture. A coarse-tuned link needs an external tuner in Live audio. Match the mode at both stations."),
         matrix_page(Kind::choice, Field::matrix_simulation_model, Command::none, Page::matrix_simulation, 0,
                     "Simulation model", "Declared applies the link's oscillator and spread settings. Radio restart silences the middle quarter of the first word and resumes at the opposite RF offset. A shared reference keeps its offset and resets output phase. Stationary control retains static offsets and spread. Manual uses the values below."),
         matrix_page(Kind::choice, Field::matrix_channel, Command::none, Page::matrix_simulation, 0,
@@ -432,15 +445,24 @@ const std::vector<Control>& screen() {
             "Earth–Moon–Earth Test Suites"),
         suite_panel_control(Slot::matrix_eme_suite_frame,Kind::action,Slot::matrix_eme_suite_all,
             Command::matrix_run_eme_all_suites,"EME - All Test Suites",
-            "Run both EME GPSDO suites."),
+            "Run all five focused EME reference, wide IF, and late-entry cases."),
         suite_panel_control(Slot::matrix_eme_suite_frame,Kind::label,Slot::matrix_eme_suite_settings,Command::none,
-            "25 m TX dish · 3 m RX dish · 1.5 kW · 186 dB loss · −178 dBm/Hz noise · 5.8 GHz shift · Verified GPSDO lock · 3 dB reserve · Auto waveform"),
+            "25 m TX dish · 3 m RX dish · 1.5 kW · 186 dB loss · −178 dBm/Hz noise · 5.8 GHz shift · 3 dB reserve · Auto waveform"),
         suite_panel_control(Slot::matrix_eme_suite_frame,Kind::action,Slot::matrix_eme_suite_ocxo,
             Command::matrix_run_eme_ocxo_suite,"EME GPSDO OCXO - Focused",
             "Run the EME focused spread using the GPSDO OCXO reference at the stated link settings."),
         suite_panel_control(Slot::matrix_eme_suite_frame,Kind::action,Slot::matrix_eme_suite_xo,
             Command::matrix_run_eme_xo_suite,"EME GPSDO hobbyist XO - Focused",
             "Run the EME focused spread using the GPSDO hobbyist XO reference at the stated link settings."),
+        suite_panel_control(Slot::matrix_eme_suite_frame,Kind::action,Slot::matrix_eme_suite_ic7100_if,
+            Command::matrix_run_eme_ic7100_if_suite,"EME Wide IF",
+            "Apply the IC-7100-class tolerance to the entire microwave shift and receive through a custom wide IF."),
+        suite_panel_control(Slot::matrix_eme_suite_frame,Kind::action,Slot::matrix_eme_suite_cb_lead_in,
+            Command::matrix_run_eme_cb_lead_in_suite,"EME CB-class Lead-in",
+            "Scan across the full 5.8 GHz CB SSB or ATS Mini V4-class offset during the end of the lead-in, then decode its quiet slot and the separate payload."),
+        suite_panel_control(Slot::matrix_eme_suite_frame,Kind::action,Slot::matrix_eme_suite_ic_lead_in,
+            Command::matrix_run_eme_ic_lead_in_suite,"EME IC-class Lead-in",
+            "Enter late in the lead-in with an IC-7100-class reference applied at 5.8 GHz and a custom wide IF."),
         suite_panel_control(Slot::matrix_acoustic_suite_frame,Kind::label,Slot::matrix_acoustic_suite_frame,Command::none,""),
         suite_panel_control(Slot::matrix_acoustic_suite_frame,Kind::label,Slot::matrix_acoustic_suite_title,Command::none,
             "Acoustic Test Suites"),

@@ -2393,14 +2393,187 @@ dish and a 3 m receiving dish. **EME GPSDO OCXO - Focused** and
 shift. The dish sizes describe the equivalent link loss.
 Each test uses its named GPSDO as the shared baseband and RF reference,
 with **Verified GPSDO lock**, Auto carrier and waveform, and a 3 dB planning
-reserve. At 5.8 GHz the ordinary OCXO
-environment's ±580 Hz bound exceeds the current receiver search budget.
-The verified-lock model budgets about ±0.58 Hz of reference error. The
-focused spread applies around the tuned carrier, with bulk lunar Doppler
-assumed to be compensated by the station.
+reserve. At 5.8 GHz the ordinary OCXO Auto allowance of ±580 Hz and
+11.6 Hz/s exceeds the legacy narrow rolling search budget. The verified-lock
+model budgets about ±0.58 Hz of reference error. The focused spread applies
+around the tuned carrier. Compensate bulk lunar Doppler at the station.
 Auto selects 31.25 Hz rate and spacing for both profiles, with 1.024 s of
 DATA airtime and 28.01 dB estimated margin. The verified OCXO allowance is
 0.058 Hz/s carrier slew. The verified hobbyist XO allowance is 0.58 Hz/s.
+
+The other three EME cases use a separate crystal audio clock. **EME Wide IF**
+applies IC-7100-class oscillator tolerance to the full 5.8 GHz translation
+and uses purpose-built wide receive audio. **EME IC-class Lead-in** uses
+that capture mode. **EME CB-class Lead-in** applies the CB SSB / ATS Mini
+V4-class oscillator model to the full 5.8 GHz translation. The IC case
+captures the last three words of the acquisition phrase. The CB case
+starts the simulated RF sweep during the last ten words and allows initial
+missed words while tuning. Both check UTC-addressed lead-in DATA, its scored
+quiet slot, and a separate 10-bit payload and scored quiet slot. These three
+cases model about 2.56 s lunar propagation delay in the capture UTC and
+apply phase-reset RF interruptions. The oscillator continues through each
+interruption.
+
+Bounded native CPU replays at the nominal EME link recovered DATA and scored
+quiet with the 144 MHz IC-7100 IF and externally tuned OCXO and CB options.
+The 27 MHz CB wide IF case recovered in two replays with phase-reset outages
+of 2 and 12 of its 64 tone visits. It used 131.072 s per DATA word. A separate
+27 MHz CB replay with verified converter lock and the narrow SSB plan missed
+with and without a phase-reset outage in matched propagation draws even
+though its link estimate fit. Explicit Wide EME capture recovered DATA and
+scored quiet with the same converter, IF, propagation seed and interruption.
+Field delivery and long holdover remain unmeasured.
+
+#### EME converter and receiver tuning
+
+In **Matrix Modem**, enter **Radio IF (Hz)** and select **IF radio oscillator**
+for an independent IF radio. Keep the Console's **RF shift** at the total
+translation from application audio to RF. Select the converter LO model in
+**Shift osc.**. The planner budgets the IF oscillator at the radio IF and
+the converter oscillator at the remaining translation. It adds their
+worst-case offsets and slew rates and models the combined RF path with a
+bounded aperiodic frequency curve. The baseband audio clock remains a
+separate model. This setup describes a low-side converter with independent
+references. For example, a 144 MHz IC-7100-class IF contributes ±144 Hz
+for two radios at opposite ends of the ±0.5 ppm allowance. At a total
+5.8 GHz shift, a converter pair within ±0.1 ppb at 5.656 GHz adds about
+±0.57 Hz. Icom specifies ±0.5 ppm at 430 MHz and 0–50 °C. Verify the
+actual IF radio's adjustment and stability at its operating IF.
+[IC-7100 specifications](https://www.icomjapan.com/lineup/products/129/) · [5.7 GHz transverter with 144/432 MHz IF](https://db6nt.de/wp-content/uploads/2024/12/KIT-57-G2-Handbuch.pdf)
+
+**Tuned RX error (±Hz)** declares a residual bound maintained by external
+tuning for the duration of DATA and scored quiet. Use **Auto** for the full
+untuned allowance. The bound leaves the RF shift, oscillator slew and phase
+noise in place. A single retune is sufficient only while that bound holds.
+The simulator generates the signal within the declared tuned envelope.
+A full radio restart can invalidate the bound, so its simulation uses the
+full RF envelope. On live hardware, set the receiver dial and passband
+to cover the required receive audio shown in the link estimate. A 48 kHz
+audio interface cannot recover frequencies filtered out by the radio.
+
+To use a separate IF or external tuning from a saved link command, add
+`--if-frequency 144MHz --if-oscillator ic-7100` or
+`--rx-tuning-error-hz 15`. `--if-frequency off` and `--rx-tuning-error-hz auto`
+clear those declarations. Load the same operating waveform at both ends.
+An Auto replan can change the waveform and restart the live receiver.
+
+A GPS outage can leave a usable free-running or holdover reference.
+Choose an applicable non-verified environment and check the RF output and
+system UTC separately. Holdover varies with the oscillator, lock history,
+temperature and outage length. An error bound chosen while locked does
+not establish the bound after loss of lock. At 5.8 GHz two radios using
+±0.5 ppm references across the full translation may differ by ±5.8 kHz.
+For two ±20 ppm references, that reaches ±232 kHz. Both untuned envelopes
+exceed the legacy 1000–8000 Hz wide receive audio path. **Wide EME (48 kHz)**
+in **Receive IF** selects a purpose-built wide front end and a 12 kHz receive
+center. It uses 32 kHz complex processing and the bounded rolling carrier
+search. The planner verifies the entire carrier envelope and tone allocation
+against the capture band. Use `--receive-if wide-eme` in a link command.
+At the stated EME link it plans a 16.384 s DATA word with 62.5 Hz tone spacing
+and approximately 4.92–19.02 kHz of received audio. The 0.256 s acquisition
+grid covers the full UTC search. After DATA establishes sample timing, the
+receiver checks successor slots near that timing, allowing for sample-clock
+slip. This keeps earlier DATA from supplying energy to a later quiet slot.
+Native 48 kHz PCM fixtures recovered one DATA word and scored quiet at both
+−5750 and +5750 Hz. Two additional diffuse simulations with 2.56 s lunar
+delay, the full IC-7100-class drift allowance, and six muted tones recovered
+DATA and scored quiet. With 0.512 s checkpoints the same seeded channel
+missed at 0.273 s arrival with the interruption. It recovered at 0.08 s
+arrival with the interruption and at 0.273 s without it. An earlier PCM
+test acquired at +5750 Hz and admitted a false successor from a window
+starting 1.536 s before quiet. The finer and anchored timing checks cover
+both cases. A noise-only replay admitted no DATA. The diffuse simulations
+used four CPU workers on a Ryzen 5 PRO 5650U. Full CB SSB-class operation at
+5.8 GHz still needs external tuning or a faster capture interface.
+
+**Receive IF: Auto** first tries the existing direct receive plans. For
+EME Focused, it selects the custom Wide EME IF if direct reception cannot
+fit the declared oscillator, and uses the coarse-tuned waveform only if the
+wide untuned link cannot fit and the scan and DATA budgets allow it. The
+resolved choice depends on the link declaration rather than available local
+processors. **Ordinary IF** keeps the ordinary capture band
+(`--receive-if ordinary`). An explicit IF-radio chain or tuned residual stays
+under operator control.
+
+At 5.8 GHz, 1.5 kW, 186 dB loss, −178 dBm/Hz noise and a 3 dB reserve, the
+verified-lock GPSDO hobbyist XO RF reference with a separate crystal audio
+clock uses the ordinary 31.25 Hz waveform, 1.024 s per word, and no lead-in.
+**Lead-in repeats: Auto** sends a lead-in when the resolved link needs
+coarse tuning. An operator can also select Off or a repeat count on any
+Wide EME link. Each repeat
+sends `preamble the quick brown fox jumps over the lazy dog preamble - `
+as ordinary Matrix text in a distinct UTC-addressed burst. It uses 35 DATA
+words followed by the configured quiet interval. The Console includes this
+time in the TX and simulation estimates. A repeat takes 9m33s of DATA in
+Wide EME, or 4m47s in **Wide EME · coarse tune**. The entered message then
+uses its original text or raw bits. A receiver that starts partway through
+the lead-in can use the captured DATA for historical search. After a valid
+word the Console reports a signed RX offset, relative to its receive center.
+Lead-in text stays available in received history.
+
+**Wide EME · coarse tune** (`--receive-if wide-eme-coarse`) uses an 8.192 s
+DATA word, the 12 kHz receive center and 62.5 Hz tone spacing. Both stations
+select the same mode. Use the required receive audio passband shown in the
+plan and keep the signal within ±3.5 kHz through external tuning. A drifting
+CB-class reference can move out of the band after an initial dial adjustment.
+The planner keeps the declared oscillator slew for this search. The 48 kHz
+audio interface cannot sample the complete ±232 kHz relative CB-class offset
+range at once. The repeats give the operator time to find the signal and
+check the measured offset before the payload. Matrix does not command the
+external tuner. Allow separate headroom for bulk lunar Doppler.
+
+For a declared-model simulation of a link that needs tuning, Matrix
+retains the full RF oscillator envelope. A simulated receiver sweeps
+overlapping 4 kHz dial steps, settles for 128 ms and compares two spectral
+looks at each position. The sampled IF supplies the evidence for a
+provisional correction. The normal keyed receiver confirms DATA at the
+adjusted center and the simulation records the tune attempts. Time spent
+tuning provides no quiet-slot evidence. The lead-in gives the sweep and
+DATA confirmation time before the actual payload. The simulation checks the
+payload and its physical closure even when acquisition misses early lead-in
+words. The nominal CB-class plan quotes about 45 seconds for one sweep. One
+repeat takes about 287 seconds of DATA.
+
+The current model uses an idealized receive passband and a fixed settling
+interval. After acquisition, the receiver uses measured carrier error from
+decoded DATA to decide when to recenter. A recenter creates missing samples,
+and the receiver needs fresh keyed DATA to requalify the dial. Scoring across
+a physical quiet interval can close the message before recentering. A retune
+inside a message can leave its affected words or closure unverified. An
+actual radio backend would need to apply and confirm the VFO commands and
+establish the hardware's usable IF, settling behavior and tracking limits. Existing
+rig control libraries expose frequency operations suitable for such an
+adapter. [Hamlib rigctl manual](https://hamlib.sourceforge.net/html/rigctl.1.html)
+
+Nominal diffuse CPU replays acquired offsets near −217 kHz and +200 kHz
+from the sampled IF, recovered the exact payloads, and scored both message
+closures. A wrong-key replay proposed candidate dials and confirmed no DATA.
+In a separate native test that substituted a +70 Hz/s RF ramp for the
+aperiodic oscillator source, the original 32.768 s render slab applied
+tuning decisions too late. Limiting tuned-simulation feedback to a quarter
+of a DATA word let the receiver recenter and confirm again, then recover two
+exact payload words and their scored closure. One lead-in word was missed
+during the retune. This test exercises the simulator's timing and control
+response. Commercial VFO settling and continuity across an arbitrary
+mid-message retune remain hardware-dependent.
+
+At the nominal EME settings, the coarse CB plan calls for about 7.09–16.85 kHz
+of received audio and budgets 77.33 Hz/s of carrier slew. The original
+0.256 s checkpoint grid missed a capture offset by half a checkpoint. The
+0.128 s grid recovered that case and a new midpoint case, including
+offsets near both edges of the search. In a separate diffuse CPU replay
+with a fixed receiver correction, the residual followed a continuous
+−3000 Hz to about +1590 Hz ramp at 70 Hz/s. The receiver recovered the three
+lead-in words, raw payload, and two separate physical message closures
+with no input gaps. The IC-class replay recovered all 35 lead-in words,
+two raw words and both quiet boundaries with two quiet slots per burst.
+These are bounded synthetic captures. Physical station tuning and GPU
+performance were outside these measurements.
+
+**EME Focused**
+models a 6 Hz diffuse channel around the compensated carrier. Lunar echo
+width varies with frequency and geometry, so choose the appropriate spread
+for the actual station. [WSJT-X Doppler and transverter tuning](https://wsjt.sourceforge.io/wsjtx-doc/wsjtx-main-2.7.0.html) · [Taylor’s EME echo measurements](https://wsjt.sourceforge.io/EME2010_K1JT.pdf#page=5) · [NIST oscillator holdover measurements](https://www.nist.gov/publications/measurement-transient-environmental-effects-gps-disciplined-clocks)
 
 **Acoustic - All Spreads** runs **None** and **Acoustic Worst** at fixed
 1 W TX power, 4.21 dB path loss, −73.5 dBm/Hz noise, independent crystal
@@ -2422,7 +2595,7 @@ loss, noise and RF shift. **EME 1.5 kW** enters 1500 and sets the unit to W.
 
 Each boxed group has its own **All Test Suites** button. **HF - All Test
 Suites** queues all four HF suites. **Sub9kHz - All Test Suites** queues both
-Sub-9kHz suites. **EME - All Test Suites** queues both GPSDO variants.
+Sub-9kHz suites. **EME - All Test Suites** queues the five focused cases.
 **Acoustic - All Test Suites** queues both Acoustic spreads. The global
 **All Test Suites** button queues every group and reports results by suite.
 

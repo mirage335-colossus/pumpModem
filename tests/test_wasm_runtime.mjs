@@ -208,6 +208,10 @@ assert(snapshot.controls.some(item=>item.kind==='action'&&item.label==='Run simu
     'Matrix simulation action is missing from Console');
 assert(!snapshot.controls.some(item=>item.kind==='action'&&item.label==='Transmit message'),
     'Matrix Console still has a second action in Simulation');
+assert.equal(control('Lead-in repeats')?.kind,'choice','Matrix Console omitted the EME lead-in selector');
+assert.equal(control('Lead-in repeats').selected,'auto','Matrix does not select the lead-in automatically by default');
+assert.equal(control('Lead-in repeats').displayText,'Auto · Off','Ordinary Matrix defaults to a lead-in');
+assert.equal(control('Lead-in repeats').enabled,false,'Matrix enabled lead-in configuration for a non-EME waveform');
 assert.equal(control('Security')?.kind,'choice','Matrix Console has no Security selector');
 assert.equal(control('Encryption key entry')?.kind,'choice','Matrix Console has no named key selector');
 assert.equal(control('Open keyfile…')?.kind,'action','Matrix Console has no Open keyfile action');
@@ -368,7 +372,8 @@ assert.equal(suiteGraphs[0].geometry.widget.y,suiteGraphs[1].geometry.widget.y);
 const hfSuiteActions=['HF IC-7100 All Spreads','HF GPSDO - All Spreads','HF Mediocre - All Spreads',
     'HF Free-Running Crystal - All Spreads'];
 const sub9SuiteActions=['Sub9kHz GPSDO TCXO - All Spreads','Sub9kHz GPSDO OCXO - All Spreads'];
-const emeSuiteActions=['EME GPSDO OCXO - Focused','EME GPSDO hobbyist XO - Focused'];
+const emeSuiteActions=['EME GPSDO OCXO - Focused','EME GPSDO hobbyist XO - Focused','EME Wide IF',
+    'EME CB-class Lead-in','EME IC-class Lead-in'];
 const emeAllAction='EME - All Test Suites';
 const acousticSuiteAction='Acoustic - All Spreads';
 const acousticAllAction='Acoustic - All Test Suites';
@@ -376,7 +381,8 @@ const suiteActions=[...hfSuiteActions,...sub9SuiteActions,...emeSuiteActions,eme
     'HF - All Test Suites','Sub9kHz - All Test Suites','All Test Suites'];
 const suiteHeadings=['HF IC-7100','HF GPSDO','HF Mediocre','HF Free-Running Crystal'];
 const sub9SuiteHeadings=['Sub9kHz GPSDO TCXO','Sub9kHz GPSDO OCXO'];
-const emeSuiteHeadings=['EME GPSDO OCXO','EME GPSDO hobbyist XO'];
+const emeSuiteHeadings=['EME GPSDO OCXO','EME GPSDO hobbyist XO','EME IC-7100-class Wide IF',
+    'EME CB-class Lead-in','EME IC-class Lead-in'];
 const acousticSuiteHeading='Acoustic';
 assert(suiteActions.every(label=>control(label)?.enabled),'A Matrix test suite action is unavailable');
 assert.equal(control('Cancel')?.enabled,false);
@@ -387,7 +393,7 @@ const groupFrames=snapshot.controls.filter(item=>item.kind==='label'&&!item.labe
 const suiteSettings='1 mW TX · −174 dBm/Hz noise · 3 dB reserve · 30 MHz shift · Auto waveform · Up to 210 dB path loss';
 const sub9SuiteTitle='Sub-9kHz Test Suites · Directional combined electrical and magnetic receiving antenna';
 const sub9SuiteSettings='50 mW TX · 109 dB loss · −89 dBm/Hz noise · 8125.00 Hz carrier · 3 dB reserve · 0 Hz shift · Shared baseband · Auto waveform';
-const emeSuiteSettings='25 m TX dish · 3 m RX dish · 1.5 kW · 186 dB loss · −178 dBm/Hz noise · 5.8 GHz shift · Verified GPSDO lock · 3 dB reserve · Auto waveform';
+const emeSuiteSettings='25 m TX dish · 3 m RX dish · 1.5 kW · 186 dB loss · −178 dBm/Hz noise · 5.8 GHz shift · 3 dB reserve · Auto waveform';
 const acousticSuiteTitle='Acoustic Test Suites';
 const acousticSuiteSettings='1 W TX · 4.21 dB loss · −73.5 dBm/Hz noise · 0 Hz shift · Free-running crystals · Verified lock · Auto waveform · 96 dB sensitivity ceiling';
 const insideGroup=(groupFrame,item)=>{
@@ -452,6 +458,8 @@ for(const section of sections.slice(suiteHeadings.length+sub9SuiteHeadings.lengt
     assert.deepEqual(suiteLosses(section),[186],'All Test Suites did not queue a fixed EME focused case');
     assert.match(section,/\nEME focused 6Hz 0\.5ms · /);
 }
+for(const section of sections.slice(-3,-1))
+    assert.match(section,/capture joins lead-in before quiet and payload/);
 const acousticSection=sections.at(-1);
 assert.deepEqual(suiteLosses(acousticSection),[4.21,4.21],
     'The Acoustic suite did not test both spreads at its fixed path loss');
@@ -676,6 +684,16 @@ assert.match(control('Receiver processing').text,/Energy scoring: 0 CPU \/ 0 GPU
 // that failure while retaining the applied choice in Processing.
 const matrixSetupTab=snapshot.tabs.find(tab=>tab.label==='Matrix Modem');
 await act(11,matrixSetupTab.id);
+assert.equal(control('Radio IF (Hz)')?.text,'Off','Matrix Setup must default to the existing single RF reference');
+assert.equal(control('IF radio oscillator')?.selected,'ic-7100','Matrix Setup lost the independent IF reference');
+assert.equal(control('Tuned RX error (±Hz)')?.text,'Auto','Matrix Setup assumed a manual tune by default');
+assert.equal(control('Receive IF')?.selected,'auto','Matrix Setup assumed custom wide audio capture by default');
+assert(control('Receive IF').options.some(option=>option.id==='ordinary'),
+    'Matrix Setup cannot restrict Auto to ordinary receive hardware');
+assert(control('Receive IF').options.some(option=>option.id==='wide-eme'),
+    'Matrix Setup did not expose the custom wide EME capture route');
+assert(control('Receive IF').options.some(option=>option.id==='wide-eme-coarse'),
+    'Matrix Setup did not expose the coarse-tuned wide EME capture route');
 await act(2,control('Compute').id,'gpu');
 await act(11,matrixConsoleTab.id);
 await act(4,control('Run simulation').id);
@@ -765,8 +783,34 @@ for(const [id,expected] of matrixPresets) {
     assert.match(control('Link command').text,/--oscillator-environment verified-lock/);
 }
 assert.equal(control('Carrier frequency').text,'Auto','Loading HF after Sub9 left the explicit carrier behind');
+await act(4,control('EME').id);
+await wait(()=>control('Link command')?.text.includes('--rf-oscillator gpsdo-xo'));
+assert.equal(control('Lead-in repeats').displayText,'Auto · Off','Verified-lock EME added a lead-in');
+await act(1,control('Link command').id,
+    '--rf-oscillator cb-ssb --oscillator-environment auto --receive-if wide-eme-coarse');
+await act(4,control('Load').id);
+await wait(()=>control('Lead-in repeats')?.enabled&&control('Lead-in repeats').displayText==='Auto · 1');
+assert.deepEqual(control('Lead-in repeats').options.map(option=>option.id),['auto','0','1','2','3','4','5','6','7','8']);
+assert.equal(control('Lead-in repeats').options[1].label,'Off');
+await act(2,control('Lead-in repeats').id,'2');
+assert.equal(control('Lead-in repeats').selected,'2','The browser did not apply the requested EME lead-in repeats');
+assert.equal(matrixTransmitBits().text,'0010101101',
+    'The EME lead-in selector replaced the exact payload bits');
+await act(2,control('Lead-in repeats').id,'auto');
+const verifiedEmeCommand='--modem matrix --tx-power 1500W --path-loss-db 186 --noise-dbm-hz -178 --extra-margin-db 3 '+
+    '--oscillator crystal --rf-oscillator gpsdo-xo --spread-preset eme-focused --waveform auto '+
+    '--shift 5.8e+09 --carrier auto --oscillator-environment verified-lock';
+await act(1,control('Link command').id,verifiedEmeCommand);
+await act(4,control('Load').id);
+await wait(()=>control('Lead-in repeats')?.enabled===false&&matrixStatus()?.text.startsWith('FSK 31.25 Hz'));
+assert.equal(control('Lead-in repeats').displayText,'Auto · Off',
+    'The verified-lock command retained the coarse capture’s automatic lead-in');
+await act(11,matrixSetupTab.id);
+assert.equal(control('Receive IF').selected,'auto','The verified-lock command retained an explicit coarse IF');
+await act(11,matrixConsoleTab.id);
 await act(4,control('Acoustic').id);
 await wait(()=>control('Link command')?.text.includes('--extra-margin-db 60'));
+assert.equal(control('Lead-in repeats').enabled,false,'The Acoustic preset retained a usable EME lead-in control');
 assert.match(matrixStatus()?.text??'',/^FSK 62\.5 Hz rate \/ 62\.5 Hz spacing/,
     'Acoustic Auto preset did not resolve to 62.5 Hz rate and spacing');
 await act(11,matrixSetupTab.id);

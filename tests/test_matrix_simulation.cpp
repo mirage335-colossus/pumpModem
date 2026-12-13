@@ -1,12 +1,14 @@
 #include "datapump/background_noise.hpp"
 #include "datapump/crypto.hpp"
 #include "datapump/matrix/link_plan.hpp"
+#include "datapump/matrix/message.hpp"
 #include "datapump/matrix/preview.hpp"
 #include "datapump/matrix/session.hpp"
 #include "datapump/matrix/workspace.hpp"
 #include "datapump/tuning.hpp"
 #include "datapump/types.hpp"
 #include "channel_random_process.hpp"
+#include "matrix/automatic_tuner.hpp"
 #include "../src/matrix/carrier_trajectory.hpp"
 #include "../src/matrix/cover.hpp"
 #include "../src/matrix/fractional.hpp"
@@ -598,6 +600,367 @@ void automatic_compact_word_respects_reserve_and_search_work() {
                 work_limited.estimated_receiver_work < explicit_fast.estimated_receiver_work &&
                 work_limited.word_seconds > fast.word_seconds,
             "Matrix shortened the compact word despite a broader and more expensive affine search");
+}
+
+void eme_rf_references_and_external_tuning() {
+    using namespace datapump::matrix;
+    using namespace std::chrono_literals;
+    constexpr Profile utc{.address_mode = AddressMode::utc};
+    LinkInputs link{.transmit_dbm = 30. + 10. * std::log10(1500.), .path_loss_db = 186.,
+        .noise_dbm_hz = -178., .shift_hz = 5.8e9, .spread = "eme-focused"};
+    struct RadioCase {
+        std::string_view oscillator;
+        double if_hz, pairwise_ppm, slew_ppm_per_second;
+        std::optional<double> tuned_error{};
+    };
+    constexpr std::array radios{
+        RadioCase{"ic-7100", 144.e6, 1., .004},
+        RadioCase{"ic-7100", 432.e6, 1., .004, 15.},
+        RadioCase{"cb-ssb", 27.e6, 40., 4. / 300.},
+    };
+    for (const auto& radio : radios) {
+        link.shift_oscillator = radio.oscillator;
+        auto ordinary = link;
+        ordinary.allow_automatic_eme_capture = false;
+        const auto raw = plan_link(ordinary, utc);
+        require(!raw.fits && !raw.profile.wide_audio_capture() &&
+                raw.limit.find("SSB passband") != std::string::npos &&
+                std::abs(raw.uncompensated_rf_error_hz - link.shift_hz * 1.e-6 * radio.pairwise_ppm) < 1.e-8,
+                "Matrix admitted the full microwave offset of an undisciplined RF reference");
+
+        auto converted = link;
+        converted.shift_oscillator = "gpsdo-ocxo";
+        converted.rf_oscillator_environment = OscillatorEnvironment::verified_lock;
+        converted.if_radio = IfRadio{radio.if_hz, radio.oscillator};
+        converted.receive_tuned_rf_error_hz = radio.tuned_error;
+        const auto plan = plan_link(converted, utc);
+        const auto motion = estimate_oscillator_motion(converted);
+        const auto lo_hz = link.shift_hz - radio.if_hz;
+        const auto rf_bound = lo_hz * 1.e-10 + radio.if_hz * 1.e-6 * radio.pairwise_ppm;
+        const auto rf_slew = lo_hz * 1.e-11 + radio.if_hz * 1.e-6 * radio.slew_ppm_per_second;
+        require(plan.fits && plan.simulation_channel == Channel::diffuse &&
+                plan.doppler_hz == 6. && plan.delay_ms == .5 && plan.declared_oscillators.shift_hz == 5.8e9 &&
+                motion.rf.ppm == .0001 && motion.if_radio && motion.if_radio->ppm == radio.pairwise_ppm &&
+                !plan.declared_oscillators.shared_reference && plan.declared_oscillators.tuned_rf_error_hz == radio.tuned_error &&
+                std::abs(plan.uncompensated_rf_error_hz - rf_bound) < 1.e-8 &&
+                std::abs(plan.declared_oscillators.rf_bound_ppm * 5800. - rf_bound) < 1.e-8 &&
+                plan.declared_oscillators.rf_slew_ppm_per_second &&
+                std::abs(*plan.declared_oscillators.rf_slew_ppm_per_second * 5800. - rf_slew) < 1.e-8 &&
+                plan.search.carrier_radius_hz >= radio.tuned_error.value_or(rf_bound),
+                "Matrix did not combine the independent EME converter and IF-radio budgets in a usable capture");
+        if (!radio.tuned_error) {
+            require(plan.profile.wide_offset_pool() &&
+                    plan.minimum_capture_audio_hz >= plan.profile.capture_audio_low_hz() &&
+                    plan.maximum_capture_audio_hz <= plan.profile.capture_audio_high_hz(),
+                    "Matrix promised an EME IF capture outside its guarded receiver band");
+        }
+        require(plan_search_for_profile(converted, plan.profile).carrier_radius_hz == plan.search.carrier_radius_hz,
+                "Matrix replanned a different receive offset for the same EME waveform");
+    }
+
+    link.receive_tuned_rf_error_hz = 15.;
+    auto holdover = link;
+    holdover.shift_oscillator = "gpsdo-ocxo";
+    const auto ocxo = plan_link(holdover, utc);
+    require(ocxo.fits && std::abs(ocxo.uncompensated_rf_error_hz - 580.) < 1.e-8 &&
+            ocxo.declared_oscillators.rf_bound_ppm == .1 &&
+            ocxo.declared_oscillators.tuned_rf_error_hz == 15. &&
+            ocxo.declared_oscillators.carrier_slew_hz_per_second.value_or(0.) >= 11.6,
+            "Externally tuned OCXO fallback borrowed the verified GPSDO envelope");
+
+    const auto tuned = plan_link(link, utc);
+    const auto& oscillator = tuned.declared_oscillators;
+    require(tuned.fits && std::abs(tuned.uncompensated_rf_error_hz - 232000.) < 1.e-8 && oscillator.rf_bound_ppm == 40. &&
+            oscillator.tuned_rf_error_hz == 15. && oscillator.carrier_slew_hz_per_second.value_or(0.) >= 77.3333 &&
+            tuned.search.carrier_radius_hz >= 15. && tuned.search.carrier_radius_hz <= 31.25,
+            "Matrix external tuning did not retain full CB RF tolerance and slew alongside its bounded receive residual");
+
+    auto search = tuned.search;
+    search.compute = Compute::cpu;
+    search.workers = 4;
+    search.quiet_slots = 1;
+    search.keep_detector = false;
+    search.keep_tone_scope = false;
+    const auto key = datapump::Crypto::amateur();
+    constexpr std::array<std::uint16_t, 1> payloads{341};
+    Simulation channel{.block_en0_db = tuned.block_en0_db, .seed = 1, .arrival_seconds = .08};
+    apply_declared_simulation(channel, tuned);
+    channel.scheduled_data_utc = UtcTime{1'800'000'000s};
+    channel.capture_clock_offset = 2560ms;
+    channel.data_outages = {{.first_tone = 12, .tone_count = 1, .reset_rf_phase = true}};
+
+    const auto reject_before_render = [&](const Simulation& settings, std::string_view reason) {
+        bool rejected = false, started = false;
+        try {
+            (void)simulate(tuned.profile, key, search, payloads, settings,
+                [&](SessionUpdate) { started = true; });
+        } catch (const std::invalid_argument& error) {
+            rejected = std::string_view(error.what()).find(reason) != std::string_view::npos;
+        }
+        require(rejected && !started, "Matrix rendered a tuned EME fixture with an invalid RF capture");
+    };
+    auto untuned = channel;
+    untuned.oscillators->tuned_rf_error_hz.reset();
+    reject_before_render(untuned, "sampled IQ band");
+    auto rebooted = channel;
+    rebooted.data_outages.clear();
+    rebooted.radio_restart = SimulationRadioRestart{.start_seconds = tuned.word_seconds / 3.,
+        .duration_seconds = tuned.word_seconds / 3.};
+    reject_before_render(rebooted, "can invalidate external tuning");
+
+    std::vector<Receipt> decisions;
+    std::optional<SimulationOscillatorReport> report;
+    const auto processing = simulate(tuned.profile, key, search, payloads, channel, [&](SessionUpdate update) {
+        if (update.oscillators) report = std::move(update.oscillators);
+        for (auto& receipt : update.receipts)
+            if (receipt.decision == Decision::data || receipt.decision == Decision::complete)
+                decisions.push_back(std::move(receipt));
+    });
+    const auto opening = utc_data_start_at_or_after(*channel.scheduled_data_utc, tuned.profile.utc_opening_period());
+    require(!processing.input_gaps && decisions.size() == 2 && decisions[0].decision == Decision::data &&
+            decisions[0].payload == payloads.front() && decisions[0].ordinal == utc_transmit_word_address(tuned.profile, opening, 0) &&
+            decisions[1].decision == Decision::complete && decisions[1].ordinal == utc_transmit_word_address(tuned.profile, opening, 1),
+            "Matrix externally tuned diffuse EME replay missed DATA or physical quiet after a phase-only outage");
+    require(report && report->observed_samples == processing.received && report->rf_bound_ppm == 40. &&
+            report->tuned_rf_error_hz == 15. && report->carrier_slew_hz_per_second == oscillator.carrier_slew_hz_per_second &&
+            report->minimum_rf_hz >= -15. - 1.e-6 && report->maximum_rf_hz <= 15. + 1.e-6 &&
+            report->maximum_rf_hz > report->minimum_rf_hz && !report->carrier_ranges_are_bounds,
+            "Matrix phase-only outage changed the RF motion or lost the measured tuned capture envelope");
+}
+
+void coarse_wide_eme_half_tone_acquisition() {
+    using namespace datapump::matrix;
+    using namespace std::chrono_literals;
+    LinkInputs link{.transmit_dbm = 30. + 10. * std::log10(1500.), .path_loss_db = 186.,
+        .noise_dbm_hz = -178., .shift_hz = 5.8e9, .shift_oscillator = "cb-ssb", .spread = "eme-focused",
+        .wide_eme_capture = true};
+    const auto untuned = plan_link(link);
+    require(!untuned.fits && std::abs(untuned.uncompensated_rf_error_hz - 232000.) < 1.e-8,
+            "Matrix coarse EME claimed simultaneous coverage of the full CB-class RF error");
+    link.wide_eme_coarse = true;
+    const auto tuned = plan_link(link);
+    require(tuned.fits && tuned.profile.cells_per_tone == 16 && tuned.word_seconds == 8.192 &&
+            tuned.profile.acquisition_step_samples() * 2 == tuned.profile.tone_samples() &&
+            tuned.uncompensated_rf_error_hz == untuned.uncompensated_rf_error_hz &&
+            tuned.declared_oscillators.tuned_rf_error_hz == wide_eme_coarse_residual_hz &&
+            tuned.declared_oscillators.carrier_slew_hz_per_second.value_or(0.) >= 77.3333 &&
+            tuned.search.carrier_radius_hz >= wide_eme_coarse_residual_hz &&
+            plan_search_for_profile(link, tuned.profile).carrier_radius_hz == tuned.search.carrier_radius_hz,
+            "Matrix did not retain the full CB RF drift allowance on the half-tone acquisition grid");
+
+    auto search = tuned.search;
+    search.compute = Compute::cpu;
+    search.workers = 4;
+    search.quiet_slots = 1;
+    search.keep_detector = false;
+    search.keep_tone_scope = false;
+    constexpr std::array<std::uint16_t, 2> payloads{341, 682};
+    const auto key = datapump::Crypto::amateur();
+    const auto replay = [&](const Simulation& settings, std::string_view label) {
+        std::vector<Receipt> decisions;
+        const auto processing = simulate(tuned.profile, key, search, payloads, settings, [&](SessionUpdate update) {
+            for (auto& receipt : update.receipts)
+                if (receipt.decision == Decision::data || receipt.decision == Decision::complete)
+                    decisions.push_back(std::move(receipt));
+        });
+        const auto opening = utc_data_start_at_or_after(*settings.scheduled_data_utc, tuned.profile.utc_opening_period());
+        const auto address = [&](std::size_t index) { return utc_transmit_word_address(tuned.profile, opening, index); };
+        if (processing.input_gaps || decisions.size() != 3 || !decisions.front().acquired ||
+            decisions[0].decision != Decision::data || decisions[0].payload != payloads[0] ||
+            decisions[0].ordinal != address(0) || decisions[1].decision != Decision::data ||
+            decisions[1].payload != payloads[1] || decisions[1].ordinal != address(1) ||
+            decisions[2].decision != Decision::complete || decisions[2].ordinal != address(2))
+            throw std::runtime_error("Matrix coarse EME missed exact DATA or physical quiet: " + std::string(label));
+    };
+
+    Simulation channel{.block_en0_db = tuned.block_en0_db, .seed = 1, .arrival_seconds = .128};
+    apply_declared_simulation(channel, tuned);
+    channel.scheduled_data_utc = UtcTime{1'800'000'000s};
+    channel.capture_clock_offset = 2560ms;
+    channel.data_outages = {{.first_tone = 12, .tone_count = 1, .reset_rf_phase = true}};
+    // Halfway between the original whole-tone checkpoints was an acquisition miss.
+    replay(channel, "whole-tone checkpoint midpoint");
+    channel.arrival_seconds = .064;
+    replay(channel, "half-tone checkpoint midpoint");
+
+    channel.oscillators.reset();
+    channel.data_outages.clear();
+    channel.capture_clock_offset = -5750ms;
+    for (int sign : {-1, 1}) {
+        channel.carrier_hz = sign * 3470.;
+        channel.drift_hz_per_second = -sign * 77.2;
+        channel.clock_ppm = sign * 97.;
+        replay(channel, sign < 0 ? "negative coarse-tuning limit" : "positive coarse-tuning limit");
+    }
+}
+
+void automatic_tuner_recenters_from_keyed_data() {
+    using namespace datapump::matrix;
+    using detail::AutomaticTuner;
+    constexpr double word_seconds = 8.192;
+    const auto word_samples = static_cast<std::size_t>(word_seconds * AutomaticTuner::sample_rate);
+    AutomaticTuner tuner(0., word_samples, 3502., 77.34 * word_seconds + 62.5, {});
+    std::array<Sample, AutomaticTuner::look_samples> tone;
+    for (std::size_t i = 0; i < tone.size(); ++i)
+        tone[i] = std::polar(1.f, static_cast<float>(2 * std::numbers::pi * 128 * i / tone.size()));
+    std::uint64_t through = 0;
+    const auto observe = [&](std::span<const Receipt> receipts = {}) {
+        through += tone.size();
+        tuner.observe(tone, through, receipts, {});
+    };
+    const auto receive = [&](Decision decision, double carrier = 0.) {
+        const auto payload = decision == Decision::data ? std::optional<std::uint16_t>{341} : std::nullopt;
+        const Receipt receipt{.decision = decision, .payload = payload, .carrier_hz = carrier};
+        through += tone.size();
+        tuner.observe({}, through, std::span(&receipt, 1), {});
+    };
+
+    // One settling interval and two agreeing spectral looks propose 1 kHz.
+    observe();
+    observe();
+    observe();
+    require(tuner.settling() && !tuner.dispatching_data() && !tuner.report().confirmed && tuner.offset_hz() == 1000.,
+            "Matrix automatic tuner granted keyed lock during spectral discovery");
+    observe();
+    require(tuner.dispatching_data(), "Matrix automatic tuner did not resume capture after settling");
+    receive(Decision::data);
+    require(tuner.report().confirmed && tuner.report().confirmed_sample == through,
+            "Matrix automatic tuner did not confirm its spectral proposal with DATA");
+
+    receive(Decision::data, 1150.);
+    receive(Decision::data, 1725.);
+    receive(Decision::data, 2400.);
+    receive(Decision::quiet);
+    require(tuner.report().recenter_commands == 0 && tuner.dispatching_data() && tuner.report().confirmed,
+            "Matrix automatic tuner changed frequency before the scored quiet could establish closure");
+    receive(Decision::complete);
+    require(tuner.report().recenter_commands == 1 && tuner.offset_hz() == 3400. &&
+            tuner.settling() && !tuner.dispatching_data() && !tuner.report().confirmed,
+            "Matrix automatic tuner did not recenter and invalidate lock after physical closure");
+    observe();
+    require(tuner.dispatching_data() && !tuner.report().confirmed,
+            "Matrix automatic tuner treated settling as fresh keyed confirmation");
+    receive(Decision::data, 10.);
+    require(tuner.report().confirmed && tuner.report().confirmed_sample == through,
+            "Matrix automatic tuner did not require fresh keyed confirmation after a retune");
+
+    receive(Decision::data, 1750.);
+    receive(Decision::data, 2300.);
+    require(tuner.report().recenter_commands == 1,
+            "Matrix automatic tuner changed frequency while another word could still fit the receive band");
+    receive(Decision::data, 2860.);
+    require(tuner.report().recenter_commands == 2 && tuner.offset_hz() == 6260. &&
+            tuner.settling() && !tuner.report().confirmed,
+            "Matrix automatic tuner could not keep a continuing burst inside the tracked carrier envelope");
+}
+
+void automatic_eme_tuning_from_outside_capture() {
+    using namespace datapump::matrix;
+    using namespace std::chrono_literals;
+    const LinkInputs link{.transmit_dbm = 30. + 10. * std::log10(1500.), .path_loss_db = 186.,
+        .noise_dbm_hz = -178., .shift_hz = 5.8e9, .shift_oscillator = "cb-ssb", .spread = "eme-focused"};
+    constexpr Profile geometry{.address_mode = AddressMode::utc};
+    const auto plan = plan_link(link, geometry);
+    require(plan.fits && plan.requires_automatic_tuning && plan.recommended_lead_in_repeats == 1 &&
+            plan.profile.wide_eme_capture && plan.profile.cells_per_tone == wide_eme_coarse_hold &&
+            std::abs(plan.uncompensated_rf_error_hz - 232000.) < 1.e-8 &&
+            plan_search_for_profile(link, plan.profile).carrier_radius_hz == plan.search.carrier_radius_hz,
+            "Matrix did not select the bounded automatic tuning plan for the full CB-class uncertainty");
+    auto search = plan.search;
+    search.compute = Compute::cpu;
+    search.workers = 4;
+    search.quiet_slots = 1;
+    search.keep_detector = search.keep_tone_scope = false;
+    constexpr std::array<std::uint16_t, 2> payload{341, 659};
+    const auto train = acquisition_train(payload, plan.recommended_lead_in_repeats, search.quiet_slots);
+    constexpr std::size_t lead_in_words = 9;
+    const auto omit = acquisition_words().size() - lead_in_words;
+    const auto sequence = std::span(train).subspan(omit);
+    require(plan.estimated_tuning_seconds + plan.word_seconds < lead_in_words * plan.word_seconds,
+            "Matrix test clipped the lead-in before its quoted sweep and keyed confirmation could finish");
+    const auto full_opening = utc_data_start_at_or_after(UtcTime{1'800'000'000s}, plan.profile.utc_opening_period());
+    const auto suffix_opening = full_opening + static_cast<std::int64_t>(omit) * plan.profile.utc_slot();
+    const auto address = [&](std::size_t index) {
+        return utc_transmit_word_address(plan.profile, full_opening, omit + index);
+    };
+    const auto key = datapump::Crypto::amateur();
+    const auto run = [&](std::uint64_t seed, int sign, bool wrong_key) {
+        Simulation channel{.block_en0_db = plan.block_en0_db, .seed = seed, .arrival_seconds = .137};
+        apply_declared_simulation(channel, plan);
+        channel.scheduled_data_utc = suffix_opening;
+        channel.capture_clock_offset = 2560ms;
+        if (!wrong_key) channel.inter_message_quiet_slots = search.quiet_slots;
+        channel.automatic_tuning = true;
+        channel.wrong_key_control = wrong_key;
+        // The negative offset is found early in the scan. Four words allow
+        // keyed scoring and its watchdog without replaying a full lead-in.
+        const auto words = wrong_key ? sequence.first(4) : sequence;
+        std::optional<SimulationTuningReport> tuning;
+        std::optional<SimulationOscillatorReport> oscillators;
+        std::vector<Receipt> decisions;
+        const auto processing = simulate(plan.profile, key, search, words, channel, [&](SessionUpdate update) {
+            if (update.tuning) tuning = std::move(update.tuning);
+            if (update.oscillators) oscillators = std::move(update.oscillators);
+            for (auto& receipt : update.receipts) {
+                if (receipt.decision == Decision::data || receipt.decision == Decision::complete)
+                    decisions.push_back(std::move(receipt));
+            }
+        });
+        if (!tuning || !oscillators)
+            throw std::runtime_error("Matrix did not report both simulated tuning and the physical oscillator offset");
+        std::cout << "Matrix EME tuning seed " << seed << (wrong_key ? " wrong key" : "")
+                  << ": " << tuning->commands << " commands, dial " << tuning->offset_hz
+                  << " Hz, RF " << oscillators->minimum_rf_hz << " to " << oscillators->maximum_rf_hz
+                  << " Hz, confirmed at sample " << tuning->confirmed_sample << ", " << decisions.size()
+                  << " DATA and closure receipts\n";
+        require(oscillators->rf_bound_ppm == 40. && oscillators->observed_samples == processing.received &&
+                (sign > 0 ? oscillators->minimum_rf_hz > 150000. : oscillators->maximum_rf_hz < -150000.) &&
+                tuning->commands > 1 && tuning->skipped_samples > 0 && tuning->input_gaps > 0 &&
+                tuning->input_gaps == processing.input_gaps,
+                "Matrix simulated a centered oscillator or lost physical accounting for tuner gaps");
+        if (wrong_key) {
+            require(processing.cpu.assignments > 0 && !tuning->confirmed && decisions.empty(),
+                    "Matrix confirmed an unrelated key or treated a settling gap as a quiet closure");
+            return;
+        }
+        require(tuning->confirmed && tuning->confirmed_sample > tuning->skipped_samples &&
+                tuning->confirmed_sample < lead_in_words * plan.profile.block_samples() &&
+                std::max(std::abs(oscillators->minimum_rf_hz - tuning->offset_hz),
+                         std::abs(oscillators->maximum_rf_hz - tuning->offset_hz)) < search.carrier_radius_hz,
+                "Matrix did not center and confirm the detected RF carrier during the lead-in");
+        const auto first_data = std::ranges::find_if(decisions, [](const Receipt& receipt) {
+            return receipt.decision == Decision::data;
+        });
+        require(first_data != decisions.end() && first_data->ordinal >= address(0) &&
+                first_data->ordinal < address(lead_in_words) &&
+                std::ranges::count_if(decisions, [&](const Receipt& receipt) {
+                    return receipt.decision == Decision::complete && receipt.ordinal == address(lead_in_words);
+                }) == 1,
+                "Matrix did not decode the lead-in and close it at its own physically quiet UTC address");
+        for (const auto& receipt : decisions) {
+            if (receipt.ordinal >= address(lead_in_words)) break;
+            bool matched = false;
+            for (std::size_t slot = 0; slot < lead_in_words; ++slot)
+                matched |= receipt.ordinal == address(slot) && receipt.payload == sequence[slot];
+            require(receipt.decision == Decision::data && matched,
+                    "Matrix admitted an altered lead-in DATA word before the physical closure");
+        }
+        const auto first_payload = std::ranges::find_if(decisions, [&](const Receipt& receipt) {
+            return receipt.ordinal >= address(lead_in_words + search.quiet_slots);
+        });
+        require(decisions.end() - first_payload == 3 &&
+                first_payload[0].decision == Decision::data && first_payload[0].payload == payload[0] &&
+                first_payload[0].ordinal == address(lead_in_words + search.quiet_slots) &&
+                first_payload[1].decision == Decision::data && first_payload[1].payload == payload[1] &&
+                first_payload[1].ordinal == address(lead_in_words + search.quiet_slots + 1) &&
+                first_payload[2].decision == Decision::complete && first_payload[2].ordinal == address(sequence.size()),
+                "Matrix tuned reception did not recover the independent payload and its exact physical UTC closure");
+    };
+    // Fixed oscillator/propagation draws exercise both sides of the initial IF.
+    // Every invocation still gets fresh background noise from the simulator.
+    run(58, -1, false);
+    run(1, 1, false);
+    run(58, -1, true);
 }
 
 void automatic_flat_word_respects_reserve_and_search_work() {
@@ -4926,6 +5289,18 @@ void sub9_blind_utc_capture() {
 
 int main(int argc, const char* const* argv) {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--eme-tuning") {
+            automatic_tuner_recenters_from_keyed_data();
+            automatic_eme_tuning_from_outside_capture();
+            std::cout << "Matrix automatic EME tuning validation passed\n";
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--eme") {
+            eme_rf_references_and_external_tuning();
+            coarse_wide_eme_half_tone_acquisition();
+            std::cout << "Matrix EME simulation validation passed\n";
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--sub9") {
             sub9_link_budget_shortfall();
             sub9_automatic_tone_hold();
@@ -4950,6 +5325,9 @@ int main(int argc, const char* const* argv) {
         rate_only_carrier_reception();
         carrier_restart_nominates_both_fragments();
         environmental_carrier_planning();
+        automatic_tuner_recenters_from_keyed_data();
+        eme_rf_references_and_external_tuning();
+        coarse_wide_eme_half_tone_acquisition();
         automatic_link_plan();
         declared_channel_simulation();
         diffuse_channel_realization();

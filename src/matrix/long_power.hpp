@@ -29,7 +29,8 @@ class LongPower {
 public:
     static constexpr unsigned cells_per_checkpoint = 16;
     static constexpr unsigned checkpoint_samples = cells_per_checkpoint * cell_samples;
-    static constexpr std::size_t maximum_batch_samples = 16 * checkpoint_samples;
+    static constexpr unsigned maximum_batch_checkpoints = 16;
+    static constexpr std::size_t maximum_batch_samples = maximum_batch_checkpoints * checkpoint_samples;
     using BatchProjector = std::function<bool(std::span<const Sample>, std::span<std::uint32_t>)>;
 
     explicit LongPower(std::size_t history_samples, bool buffer_gpu_checkpoints = false,
@@ -42,7 +43,8 @@ public:
               std::size_t history_byte_limit = std::numeric_limits<std::size_t>::max())
         : merge_checkpoints_(checked_merge(merge_checkpoints)),
           columns_(checked_columns(translations, diffuse.has_value())),
-          rows_(checked_rows(history_samples, merge_checkpoints_ * checkpoint_samples, columns_, history_byte_limit)),
+          checkpoint_cells_(diffuse ? diffuse->checkpoint_cells() : cells_per_checkpoint),
+          rows_(checked_rows(history_samples, merge_checkpoints_ * checkpoint_length_samples(), columns_, history_byte_limit)),
           prefix_(std::make_unique_for_overwrite<std::uint32_t[]>(rows_ * columns_)),
           buffer_checkpoints_(buffer_gpu_checkpoints || diffuse.has_value()),
           diffuse_(std::move(diffuse)) {
@@ -100,6 +102,9 @@ public:
 
     std::size_t buffered_samples() const noexcept { return buffer_checkpoints_ ? filled_ : 0; }
 
+    unsigned checkpoint_length_cells() const noexcept { return checkpoint_cells_; }
+    unsigned checkpoint_length_samples() const noexcept { return checkpoint_length_cells() * cell_samples; }
+
     std::optional<LongDiffuseDevicePlan> diffuse_device_plan() const noexcept {
         if (!diffuse_ || columns_ != projection_bins) return {};
         return diffuse_->device_plan();
@@ -110,8 +115,8 @@ public:
         const bool translations = columns_ == LongDiffuse::translated_bins;
         if (plane >= translation_planes || (!translations && plane != 1))
             throw std::out_of_range("Matrix long power carrier plane is outside its retained geometry");
-        const auto merged_samples = merge_checkpoints_ * checkpoint_samples;
-        const auto merged_cells = merge_checkpoints_ * cells_per_checkpoint;
+        const auto merged_samples = merge_checkpoints_ * checkpoint_length_samples();
+        const auto merged_cells = merge_checkpoints_ * checkpoint_length_cells();
         if (first_sample < origin_ || (first_sample - origin_) % merged_samples ||
             !cell_count || cell_count % merged_cells || cell_count > max_unmerged_long_tone_cells * merge_checkpoints_) {
             throw std::out_of_range("Matrix long power aperture is outside its checkpoint geometry");
@@ -145,8 +150,10 @@ public:
         }
     }
 
-    void reference_checkpoint(std::span<const Sample, checkpoint_samples> input,
+    void reference_checkpoint(std::span<const Sample> input,
                               std::span<std::uint32_t, projection_bins> deltas, std::stop_token stop) const {
+        if (input.size() != checkpoint_length_samples())
+            throw std::invalid_argument("Matrix rolling reference requires one complete checkpoint");
         PowerSum sum{};
         if (diffuse_) {
             diffuse_->project(input, sum, stop);
@@ -239,11 +246,13 @@ private:
     std::size_t push_checkpoints(std::span<const Sample> input, EnergySearch& workers,
                                  std::stop_token stop, const BatchProjector& device) {
         std::size_t work = 0;
+        const auto checkpoint = checkpoint_length_samples();
+        const auto batch = maximum_batch_checkpoints * checkpoint;
         while (!input.empty()) {
             if (stop.stop_requested()) throw Error("Matrix long power projection interrupted");
-            const auto available = filled_ + std::min(input.size(), maximum_batch_samples - filled_);
-            const auto count = available / checkpoint_samples;
-            const auto complete = count * checkpoint_samples;
+            const auto available = filled_ + std::min(input.size(), std::size_t(batch) - filled_);
+            const auto count = available / checkpoint;
+            const auto complete = count * checkpoint;
             if (!filled_ && count) {
                 project_checkpoints(input.first(complete), count, workers, stop, device);
                 input = input.subspan(complete);
@@ -261,7 +270,7 @@ private:
                 project_checkpoints(std::span(staging_.get(), complete), count, workers, stop, device);
                 filled_ = 0;
             }
-            work += count * cells_per_checkpoint;
+            work += count * checkpoint_length_cells();
         }
         return work;
     }
@@ -277,17 +286,17 @@ private:
     template<unsigned columns>
     void project_checkpoint_rows(std::span<const Sample> input, std::size_t count, EnergySearch& workers,
                                  std::stop_token stop, const BatchProjector& device) {
-        std::array<std::uint32_t, (maximum_batch_samples / checkpoint_samples) * columns> increments;
+        std::array<std::uint32_t, maximum_batch_checkpoints * columns> increments;
         if (!device || !device(input, std::span(increments).first(count * columns))) {
+            const auto checkpoint = checkpoint_length_samples();
             workers.parallel(count, stop, [&](std::size_t index) {
-                const auto samples = std::span<const Sample, checkpoint_samples>(
-                    input.data() + index * checkpoint_samples, checkpoint_samples);
+                const auto samples = input.subspan(index * checkpoint, checkpoint);
                 const auto deltas = std::span<std::uint32_t, columns>(increments.data() + index * columns, columns);
                 if constexpr (columns == projection_bins) {
                     reference_checkpoint(samples, deltas, stop);
                 } else {
                     std::array<double, columns> sum;
-                    diffuse_->project_translated(samples, sum, stop);
+                    diffuse_->project_translated(samples.first<checkpoint_samples>(), sum, stop);
                     std::ranges::transform(sum, deltas.begin(), quantize);
                 }
             });
@@ -301,7 +310,7 @@ private:
 
     template<unsigned columns>
     void append_checkpoint(const auto& increment) {
-        const auto maximum = (std::numeric_limits<std::uint64_t>::max() - origin_) / checkpoint_samples;
+        const auto maximum = (std::numeric_limits<std::uint64_t>::max() - origin_) / checkpoint_length_samples();
         if (checkpoints_ * merge_checkpoints_ + pending_checkpoints_ >= maximum) {
             throw Error("Matrix long power sample position overflow");
         }
@@ -337,6 +346,7 @@ private:
 
     const unsigned merge_checkpoints_;
     const unsigned columns_;
+    const unsigned checkpoint_cells_;
     std::size_t rows_;
     std::unique_ptr<std::uint32_t[]> prefix_;
     bool buffer_checkpoints_;

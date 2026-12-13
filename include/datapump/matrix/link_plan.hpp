@@ -12,11 +12,17 @@ inline constexpr double max_link_path_loss_db = 600.;
 inline constexpr double sub9_default_carrier_hz = 8125.;
 inline constexpr double sub9_carrier_preset_step_hz = .05;
 inline constexpr unsigned sub9_carrier_preset_count = 20;
+inline constexpr double wide_eme_coarse_residual_hz = 3500.;
 
 enum class OscillatorEnvironment { automatic, steady_room, indoor_hvac, rapid_thermal, verified_lock, offset_only };
 
 std::string_view oscillator_environment_id(OscillatorEnvironment);
 OscillatorEnvironment parse_oscillator_environment(std::string_view);
+
+struct IfRadio {
+    double frequency_hz;
+    std::string_view oscillator;
+};
 
 struct LinkInputs {
     double transmit_dbm = 0;
@@ -39,6 +45,20 @@ struct LinkInputs {
     std::optional<OscillatorEnvironment> rf_oscillator_environment;
     // Absolute RF carrier. The local audio center is this frequency minus shift_hz.
     std::optional<double> carrier_hz;
+    // Whole-capture common RF residual after external receiver tuning. It
+    // leaves the transmit carrier and declared oscillator slew unchanged.
+    std::optional<double> receive_tuned_rf_error_hz{};
+    // Optional independent low-side IF radio. Its dial plus the converter
+    // LO make up shift_hz. The RF oscillator declares the converter LO.
+    std::optional<IfRadio> if_radio{};
+    // Use a calibrated 2500–21500 Hz receive front end for EME Focused.
+    bool wide_eme_capture = false;
+    // Use the short EME waveform after coarse physical receiver tuning.
+    // Carrier slew still follows the full-RF oscillator declaration.
+    bool wide_eme_coarse = false;
+    // Auto may use wider receive hardware when the ordinary capture fails.
+    // An explicit capture declaration remains authoritative.
+    bool allow_automatic_eme_capture = true;
 
     constexpr OscillatorEnvironment baseband_environment() const {
         return baseband_oscillator_environment.value_or(oscillator_environment);
@@ -58,6 +78,7 @@ struct OscillatorSlewEstimate {
 struct OscillatorMotionEstimate {
     OscillatorSlewEstimate baseband, rf;
     bool shared_reference = false;
+    std::optional<OscillatorSlewEstimate> if_radio{};
 };
 
 // Engineering allowances for the two named references. The denominator is
@@ -94,6 +115,11 @@ struct LinkPlan {
     double oscillator_motion_loss_db = 0; // Additional power charged for motion and its search trials.
     SimulationOscillators declared_oscillators;
     Channel simulation_channel = Channel::flat;
+    double uncompensated_rf_error_hz = 0.;
+    // A physical tuner must bring the full RF error into the sampled band.
+    bool requires_automatic_tuning = false;
+    unsigned recommended_lead_in_repeats = 0;
+    double estimated_tuning_seconds = 0.;
 };
 
 // Returns a theoretical energy estimate and a receiver search proposal ranked

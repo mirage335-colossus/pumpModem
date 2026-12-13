@@ -138,8 +138,9 @@ inline WideOffsetTrajectory bounded_slew_trajectory(const Profile& profile, cons
 }
 
 inline std::optional<WideOffsetTrajectory> wide_offset_trajectory(const Profile& profile, const Search& search) {
-    if (!profile.wide_offset_pool() || profile.iq_rate() != 8000 ||
-        !valid_wide_offset_long_tone_hold(profile.copies, profile.cells_per_tone) ||
+    if (!profile.wide_offset_pool() || !profile.valid_rolling_tone_hold() ||
+        (profile.eme_rolling_waveform() && (!profile.wide_eme_capture || !search.wide_eme_carrier_bank ||
+                                            !search.carrier_slew_hz_per_second)) ||
         (profile.copies > 1 && profile.waveform != Waveform::wide_125) ||
         !(search.carrier_radius_hz <= profile.capture_iq_edge_hz()) ||
         !(search.clock_tolerance_ppm >= 0 && search.clock_tolerance_ppm <= 1000) ||

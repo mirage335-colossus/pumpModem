@@ -5,12 +5,18 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace datapump::matrix {
 
 inline constexpr std::size_t message_text_limit = 64;
 inline constexpr std::size_t message_text_limit_max = 256;
+inline constexpr std::size_t max_acquisition_repeats = 8;
+// Outside the ten-bit payload range. Accepted only on an explicit TX train.
+inline constexpr std::uint16_t quiet_transmit_slot = 1024;
+inline constexpr std::string_view acquisition_text =
+    "preamble the quick brown fox jumps over the lazy dog preamble - ";
 
 enum class MessageKind : std::uint8_t { text = 0, raw_bits = 1 };
 
@@ -42,6 +48,10 @@ constexpr std::size_t message_word_limit(std::size_t max_text_bytes = message_te
 std::vector<std::uint16_t> encode_message(
     MessageKind kind, std::span<const std::uint8_t> data,
     std::size_t max_text_bytes = message_text_limit);
+
+std::span<const std::uint16_t> acquisition_words();
+std::vector<std::uint16_t> acquisition_train(std::span<const std::uint16_t> payload,
+                                           unsigned repeats, unsigned quiet_slots);
 
 // Decode through the supplied endpoint using the configured message format.
 // Only scored physical quiet establishes an endpoint. A first-quiet preview

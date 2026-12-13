@@ -128,6 +128,8 @@ struct Search {
     // Zero adds only the single-bin search. A positive value also permits a
     // flat aperture of this many physical Fourier bins on each side.
     std::optional<unsigned> carrier_restart_bins;
+    // Dedicated 32 kHz rolling carrier bank for a guarded microwave IF.
+    bool wide_eme_carrier_bank = false;
     void validate(std::uint32_t iq_rate = sample_rate) const;
     unsigned tracking_radius_steps(const Profile&) const;
     // The stationary energy threshold before any carrier-trajectory allowance.
@@ -421,6 +423,9 @@ public:
     // A physical input discontinuity drops uncommitted support and any
     // pending quiet count. A subsequent complete DATA block can reacquire.
     void discontinuity();
+    // Advance across one physical gap of this many unavailable IQ samples.
+    // UTC reception must date the next observed sample before consuming it.
+    std::optional<Receipt> skip_input(std::size_t samples);
     Processing processing() const;
 
 private:

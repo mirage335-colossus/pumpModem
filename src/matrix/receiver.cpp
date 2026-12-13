@@ -403,12 +403,17 @@ Search normalized_search(Search search, double frequency_scale) {
 void Search::validate(std::uint32_t iq_rate) const {
     // Profile-specific capture bounds are checked by Receiver after the
     // public Search settings have been validated in physical units.
-    const auto max_carrier = wide_offset_guard_hz > 0 && iq_rate == 8000 ? wide_if_iq_edge_hz : 31.25;
+    if (wide_eme_carrier_bank && (iq_rate != 32000 || !carrier_slew_hz_per_second || carrier_restart_bins))
+        throw Error("Matrix wide EME requires a 32 kHz rate-bounded carrier bank.");
+    const auto guarded_rolling = wide_offset_guard_hz > 0 && (iq_rate == 8000 || wide_eme_carrier_bank);
+    const auto max_carrier = wide_eme_carrier_bank ? wide_eme_iq_edge_hz :
+        guarded_rolling ? wide_if_iq_edge_hz : 31.25;
+    const auto max_guard = wide_eme_carrier_bank ? wide_eme_max_guard_hz : 350.f;
     if (!ordinal_count || ordinal_count > 16 || (quiet_slots != 1 && quiet_slots != 2) ||
         (compute != Compute::automatic && compute != Compute::cpu && compute != Compute::gpu) || first_ordinal >
             std::numeric_limits<std::uint64_t>::max() - ordinal_count ||
         !(carrier_radius_hz >= 0 && carrier_radius_hz <= max_carrier) || workers > 1024 ||
-        !(wide_offset_guard_hz >= 0 && wide_offset_guard_hz <= 350.))
+        !(wide_offset_guard_hz >= 0 && wide_offset_guard_hz <= max_guard))
         throw Error("Matrix search requires valid carrier bounds, 1–16 consecutive ordinals, 1 or 2 quiet slots and at most 1024 workers.");
     if (vulkan_adapter_limit < 1 || vulkan_adapter_limit > 4)
         throw Error("Matrix Vulkan adapter limit must be between one and four.");
@@ -437,7 +442,7 @@ void Search::validate(std::uint32_t iq_rate) const {
     if (carrier_restart_bins && (*carrier_restart_bins > 16 || !carrier_radius_hz || long_diffuse_projection ||
         clock_trial_ppm || drift_trial_hz_per_second || fine_phase_search))
         throw Error("Matrix carrier restart requires bounded nominal-rate power apertures.");
-    if (wide_offset_flat_spread && (!spread || wide_offset_guard_hz <= 0.f || iq_rate != 8000))
+    if (wide_offset_flat_spread && (!spread || !guarded_rolling))
         throw Error("Matrix flat spread weighting requires the guarded wide-offset spread aperture.");
     if (!wide_offset_section_bins.empty() && (!wide_offset_flat_spread ||
         wide_offset_section_bins.size() > LongWanderSearch::max_adaptive_rows ||
@@ -491,18 +496,24 @@ unsigned Search::tracking_radius_steps(const Profile& profile) const {
     // The slowest admissible sample clock gives the greater displacement.
     // Each passing DATA resets the timing anchor, while quiet slots advance
     // the nominal prediction. Leave one step for coarse onset quantization.
-    const double slip = double(profile.block_samples()) * quiet_slots * clock_tolerance_ppm /
+    const auto slip_words = profile.wide_eme_capture ? 2u : quiet_slots;
+    const double slip = double(profile.block_samples()) * slip_words * clock_tolerance_ppm /
                         (1.e6 - clock_tolerance_ppm);
     // Long-word energy can pass on either side of the true UTC onset. The
     // exact calendar binds the key to one launch point, but local timing
     // still has up to twice the capture clock allowance between hypotheses.
-    const double utc_uncertainty = (profile.long_tone_energy() || profile.sub9()) &&
+    // Wide EME's checkpoint phase grid binds subsequent lookups to the sample
+    // position that admitted DATA. Apply the full UTC uncertainty when
+    // choosing blind addresses, without looking back into the previous word
+    // for a tracked successor.
+    const double utc_uncertainty = !profile.wide_eme_capture && (profile.long_tone_energy() || profile.sub9()) &&
         profile.address_mode == AddressMode::utc ?
         2. * std::chrono::duration<double>(utc_search_radius).count() * profile.iq_rate_hz() : 0.;
     const double steps = 1 + std::ceil((slip + utc_uncertainty) / profile.acquisition_step_samples());
     if (!(steps <= max_tolerant_track_steps))
         throw Error("Matrix held-tone clock tolerance exceeds the tracked timing window.");
-    const auto radius = std::max(default_track_steps, static_cast<unsigned>(steps));
+    const auto minimum_steps = profile.wide_eme_capture ? 1u : default_track_steps;
+    const auto radius = std::max(minimum_steps, static_cast<unsigned>(steps));
     // The extended radius may change tile shape, but stays inside the
     // row capacity of the existing maximum-copy tracked search.
     if ((2 * radius + 1) * profile.tone_count() > (2 * default_track_steps + 1) * symbols * 64u)
@@ -2458,8 +2469,8 @@ struct Receiver::Impl {
                                   bool diffuse, std::stop_token stop) {
         constexpr unsigned audit_interval = 64;
         constexpr int checkpoint_tolerance = 4; // Signed increments at the rolling Q12 scale.
-        constexpr auto checkpoint = detail::LongPower::checkpoint_samples;
-        constexpr auto cells_per_checkpoint = detail::LongPower::cells_per_checkpoint;
+        const auto checkpoint = long_power->checkpoint_length_samples();
+        const auto cells_per_checkpoint = long_power->checkpoint_length_cells();
         std::size_t offset = 0;
         for (const auto& assignment : assignments) {
             const auto found = std::ranges::find(stats.adapters, assignment.uuid, &AdapterWork::uuid);
@@ -2471,8 +2482,7 @@ struct Receiver::Impl {
                 // rotate the sampled checkpoint within later batches.
                 const auto index = offset + previous / audit_interval % count;
                 std::array<std::uint32_t, projection_bins> cpu{};
-                long_power->reference_checkpoint(samples.subspan(index * checkpoint, checkpoint).first<checkpoint>(),
-                                                 cpu, stop);
+                long_power->reference_checkpoint(samples.subspan(index * checkpoint, checkpoint), cpu, stop);
                 const auto gpu = increments.subspan(index * projection_bins, projection_bins);
                 if (!std::ranges::equal(cpu, gpu, [](std::uint32_t left, std::uint32_t right) {
                         const auto delta = std::bit_cast<std::int32_t>(left - right);
@@ -4562,11 +4572,25 @@ struct Receiver::Impl {
         ++stats.input_gaps;
         stats.acquisition_exhausted = false;
     }
+
+    Receipt missing_observation(std::uint64_t first) const {
+        Receipt lost;
+        lost.decision = Decision::uncertain;
+        lost.first_sample = first;
+        lost.ordinal = ordinal;
+        lost.address_step = profile.address_step();
+        lost.address_mode = profile.address_mode;
+        lost.scored_through = stats.scored_through;
+        return lost;
+    }
 };
 
 Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
     profile.validate();
     search.validate(profile.iq_rate());
+    if (profile.eme_rolling_waveform() != search.wide_eme_carrier_bank ||
+        profile.wide_eme_capture != search.wide_eme_carrier_bank)
+        throw Error("Matrix wide EME reception requires its dedicated real IF and carrier bank.");
     if (profile.sub9()) {
         if (search.carrier_radius_hz > sub9_max_carrier_hz)
             throw Error("Matrix Sub9 carrier search exceeds the qualified ±0.9 Hz baseband range.");
@@ -4690,14 +4714,7 @@ std::vector<Receipt> Receiver::push(std::span<const Sample> samples, std::stop_t
                 impl_->run(receipts, stop);
             } else {
                 impl_->gap();
-                Receipt lost;
-                lost.decision = Decision::uncertain;
-                lost.first_sample = start;
-                lost.ordinal = impl_->ordinal;
-                lost.address_step = impl_->profile.address_step();
-                lost.address_mode = impl_->profile.address_mode;
-                lost.scored_through = impl_->stats.scored_through;
-                receipts.push_back(std::move(lost));
+                receipts.push_back(impl_->missing_observation(start));
             }
             first = last;
         }
@@ -4715,6 +4732,20 @@ void Receiver::set_capture_utc(UtcTime time) {
 void Receiver::discontinuity() {
     impl_->capture_utc.reset();
     impl_->gap();
+}
+
+std::optional<Receipt> Receiver::skip_input(std::size_t samples) {
+    if (!samples) return {};
+    const auto maximum = std::numeric_limits<std::uint64_t>::max() - impl_->block -
+        impl_->fit_radius - impl_->clock_support - max_coarse_groups * max_starts * impl_->aperture_step;
+    if (impl_->received > maximum || samples > maximum - impl_->received)
+        throw Error("Matrix input sample counter exhausted.");
+    const auto first = impl_->received;
+    impl_->received += samples;
+    impl_->pending_capture_samples = 0;
+    discontinuity();
+    impl_->update_backlog();
+    return impl_->missing_observation(first);
 }
 
 Processing Receiver::processing() const {

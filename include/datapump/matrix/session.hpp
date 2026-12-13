@@ -39,6 +39,9 @@ struct SimulationOscillators {
     // Independent environment-derived rates. A shared RF reference uses
     // the baseband curve. An explicit combined-rate override omits these.
     std::optional<double> clock_slew_ppm_per_second, rf_slew_ppm_per_second;
+    // External hardware keeps independent RF error within this bound over
+    // the capture. The receiver still has the declared oscillator slew budget.
+    std::optional<double> tuned_rf_error_hz;
 };
 
 struct SimulationRadioRestart {
@@ -70,6 +73,27 @@ struct SimulationOscillatorReport {
     std::optional<SimulationRadioRestartReport> radio_restart = {};
     // Independent RF returns may report conservative combined-carrier bounds.
     bool carrier_ranges_are_bounds = false;
+    std::optional<double> tuned_rf_error_hz;
+};
+
+// The simulated tuner scans overlapping views of the wide EME IF. A
+// command takes one analysis interval to settle before two spectral looks.
+inline constexpr double simulation_tuning_step_hz = 4000.;
+inline constexpr double simulation_tuning_look_seconds = .128;
+inline constexpr double simulation_tuning_settle_seconds = simulation_tuning_look_seconds;
+inline constexpr double simulation_tuning_dwell_seconds =
+    simulation_tuning_settle_seconds + 2 * simulation_tuning_look_seconds;
+inline constexpr double simulation_tuning_peak_to_floor = 24.;
+
+struct SimulationTuningReport {
+    unsigned commands = 0;
+    unsigned recenter_commands = 0;
+    double offset_hz = 0.;
+    bool confirmed = false;
+    // Sample through which the most recent keyed confirmation was observed.
+    std::uint64_t confirmed_sample = 0;
+    std::uint64_t skipped_samples = 0;
+    unsigned input_gaps = 0;
 };
 
 struct SimulationInterval {
@@ -93,10 +117,14 @@ struct SimulationDataOutage {
     // clock keep advancing throughout.
     std::size_t word_index = 0;
     unsigned first_tone = 0, tone_count = 0;
-    // If set, restart RF phase on return. An independent RF reference also
-    // restarts at this signed fraction of its declared pairwise tolerance.
-    // A shared reference uses zero and keeps its common frequency curve.
+    // An RF fraction resets output phase and restarts the independent RF
+    // curve at that fraction of its capture envelope. A shared reference
+    // uses zero and keeps its common frequency curve.
     std::optional<double> return_rf_fraction{};
+    // With no RF fraction, reset only the output phase on return.
+    bool reset_rf_phase = false;
+
+    bool phase_resets_on_return() const { return reset_rf_phase || return_rf_fraction.has_value(); }
 };
 
 constexpr std::size_t simulation_interval_limit = 64;
@@ -139,6 +167,10 @@ struct Simulation {
     // Source-domain loss on constant-power DATA, before the propagation
     // paths. At most one interval per word and at most one third of its tones.
     std::vector<SimulationDataOutage> data_outages = {};
+    unsigned inter_message_quiet_slots = 0;
+    // Make tuning decisions from the sampled IF, with a physical settling gap.
+    // The simulated RF reference continues across its full declared envelope.
+    bool automatic_tuning = false;
 };
 
 struct SessionUpdate {
@@ -147,6 +179,7 @@ struct SessionUpdate {
     std::uint64_t input_frames_processed=0, input_frames_total=0;
     // Present on the first and last update for declared-oscillator simulations.
     std::optional<SimulationOscillatorReport> oscillators = {};
+    std::optional<SimulationTuningReport> tuning = {};
 };
 
 using Update = std::function<void(SessionUpdate)>;
@@ -170,8 +203,10 @@ Processing simulate(const Profile&, const Crypto&, const Search&, std::span<cons
 // Blocking session calls, intended for a native background worker.
 void listen(const Profile&, const Crypto&, const Search&, std::string_view device,
             const Update&, const AudioReady& = {}, std::stop_token = {}, const Observe& = {});
-// Consecutive Matrix words form one uninterrupted audio transmission. Payloads
-// are 10-bit values and their ordinals advance once per word. The optional
+// Consecutive Matrix words form one scheduled audio transmission. Payloads
+// are 10-bit values. A wide EME train may also pass quiet_transmit_slot for
+// exactly inter_message_quiet_slots between bursts. UTC and PCM progress
+// advance across both DATA and quiet slots. The optional
 // observers measure the generated logical playback stream before device buffering.
 // The tone observer uses scheduled flat intervals and needs no receiver search.
 // Progress counts logical PCM frames supplied to the playback provider. Its
@@ -181,7 +216,8 @@ void listen(const Profile&, const Crypto&, const Search&, std::string_view devic
 void transmit(const Profile&, const Crypto&, std::uint64_t ordinal,
               std::span<const std::uint16_t> payloads, std::string_view device,
               float amplitude, std::stop_token = {}, const Observe& = {}, const ObserveTone& = {},
-              const PlaybackProgress& = {}, double playback_gain = 1.0);
+              const PlaybackProgress& = {}, double playback_gain = 1.0,
+              unsigned inter_message_quiet_slots = 0);
 void transmit(const Profile&, const Crypto&, std::uint64_t ordinal, std::uint16_t payload,
               std::string_view device, float amplitude, std::stop_token = {}, const Observe& = {},
               const ObserveTone& = {}, const PlaybackProgress& = {}, double playback_gain = 1.0);
@@ -190,7 +226,8 @@ void transmit(const Profile&, const Crypto&, std::uint64_t ordinal, std::uint16_
 void transmit(const Profile&, const Crypto&, std::uint64_t ordinal,
               std::span<const std::uint16_t> payloads, std::string_view device,
               const RadioPower&, RadioDriveReport&, std::stop_token = {}, const Observe& = {},
-              const ObserveTone& = {}, const PlaybackProgress& = {}, double playback_gain = 1.0);
+              const ObserveTone& = {}, const PlaybackProgress& = {}, double playback_gain = 1.0,
+              unsigned inter_message_quiet_slots = 0);
 void transmit(const Profile&, const Crypto&, std::uint64_t ordinal, std::uint16_t payload,
               std::string_view device, const RadioPower&, RadioDriveReport&,
               std::stop_token = {}, const Observe& = {}, const ObserveTone& = {},

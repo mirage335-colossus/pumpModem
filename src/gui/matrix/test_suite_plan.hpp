@@ -33,7 +33,7 @@ inline std::vector<tuning::SpreadPreset> matrix_spread_options() {
 
 enum class SpreadTestSuite {
     hf, hf_gpsdo, hf_mediocre, hf_crystal, all, sub9_tcxo, sub9_ocxo, hf_all, sub9_all,
-    eme_ocxo, acoustic, eme_xo, eme_all, acoustic_all
+    eme_ocxo, acoustic, eme_xo, eme_all, acoustic_all, eme_ic7100_if, eme_cb_lead_in, eme_ic_lead_in
 };
 
 inline constexpr double hf_suite_loss_ceiling_db = 210.;
@@ -46,6 +46,7 @@ inline constexpr std::string_view eme_suite_spread = "eme-focused";
 inline constexpr std::array spread_test_suites{SpreadTestSuite::hf, SpreadTestSuite::hf_gpsdo,
     SpreadTestSuite::hf_mediocre, SpreadTestSuite::hf_crystal, SpreadTestSuite::sub9_tcxo,
     SpreadTestSuite::sub9_ocxo, SpreadTestSuite::eme_ocxo, SpreadTestSuite::eme_xo,
+    SpreadTestSuite::eme_ic7100_if, SpreadTestSuite::eme_cb_lead_in, SpreadTestSuite::eme_ic_lead_in,
     SpreadTestSuite::acoustic};
 
 inline constexpr bool is_sub9_spread_test_suite(SpreadTestSuite suite) {
@@ -57,8 +58,17 @@ inline constexpr bool is_hf_spread_test_suite(SpreadTestSuite suite) {
         suite == SpreadTestSuite::hf_mediocre || suite == SpreadTestSuite::hf_crystal;
 }
 
+inline constexpr bool is_eme_acquisition_spread_test_suite(SpreadTestSuite suite) {
+    return suite == SpreadTestSuite::eme_cb_lead_in || suite == SpreadTestSuite::eme_ic_lead_in;
+}
+
+inline constexpr bool is_eme_extended_spread_test_suite(SpreadTestSuite suite) {
+    return suite == SpreadTestSuite::eme_ic7100_if || is_eme_acquisition_spread_test_suite(suite);
+}
+
 inline constexpr bool is_eme_spread_test_suite(SpreadTestSuite suite) {
-    return suite == SpreadTestSuite::eme_ocxo || suite == SpreadTestSuite::eme_xo;
+    return suite == SpreadTestSuite::eme_ocxo || suite == SpreadTestSuite::eme_xo ||
+        is_eme_extended_spread_test_suite(suite);
 }
 
 inline constexpr bool includes_spread_test_suite(SpreadTestSuite requested, SpreadTestSuite individual) {
@@ -86,6 +96,9 @@ inline constexpr SpreadTestSettings spread_test_settings(SpreadTestSuite suite) 
     case SpreadTestSuite::eme_ocxo: return {"EME GPSDO OCXO", "gpsdo-ocxo", "baseband-clock"};
     case SpreadTestSuite::acoustic: return {"Acoustic", "crystal", "crystal"};
     case SpreadTestSuite::eme_xo: return {"EME GPSDO hobbyist XO", "gpsdo-xo", "baseband-clock"};
+    case SpreadTestSuite::eme_ic7100_if: return {"EME IC-7100-class Wide IF", "crystal", "ic-7100"};
+    case SpreadTestSuite::eme_cb_lead_in: return {"EME CB-class Lead-in", "crystal", "cb-ssb"};
+    case SpreadTestSuite::eme_ic_lead_in: return {"EME IC-class Lead-in", "crystal", "ic-7100"};
     case SpreadTestSuite::hf_all:
     case SpreadTestSuite::sub9_all:
     case SpreadTestSuite::eme_all:
@@ -116,14 +129,17 @@ inline matrix::LinkInputs spread_test_suite_link_inputs(SpreadTestSuite suite, s
             .spread = spread, .oscillator_environment = matrix::OscillatorEnvironment::verified_lock};
     const bool sub9 = is_sub9_spread_test_suite(suite);
     const bool eme = is_eme_spread_test_suite(suite);
+    const bool wide_eme = is_eme_extended_spread_test_suite(suite);
+    const auto environment = eme && !wide_eme ? matrix::OscillatorEnvironment::verified_lock :
+        matrix::OscillatorEnvironment::automatic;
     return {.transmit_dbm = eme ? 10. * std::log10(eme_suite_power_watts * 1000.) :
             (sub9 ? 10. * std::log10(50.) : 0.), .path_loss_db = path_loss_db,
         .noise_dbm_hz = eme ? -178. : (sub9 ? -89. : -174.), .reserve_db = 3.,
         .shift_hz = eme ? 5.8e9 : (sub9 ? 0. : 30.e6), .baseband_oscillator = settings.baseband_oscillator,
         .shift_oscillator = settings.shift_oscillator, .spread = spread,
-        .oscillator_environment = eme ? matrix::OscillatorEnvironment::verified_lock :
-            matrix::OscillatorEnvironment::automatic,
-        .carrier_hz = sub9 ? std::optional{matrix::sub9_default_carrier_hz} : std::nullopt};
+        .oscillator_environment = environment,
+        .carrier_hz = sub9 ? std::optional{matrix::sub9_default_carrier_hz} : std::nullopt,
+        .wide_eme_capture = wide_eme, .wide_eme_coarse = suite == SpreadTestSuite::eme_cb_lead_in};
 }
 
 struct SuiteCase {

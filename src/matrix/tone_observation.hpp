@@ -1,5 +1,6 @@
 #pragma once
 
+#include "datapump/matrix/message.hpp"
 #include "datapump/matrix/session.hpp"
 
 #include <algorithm>
@@ -224,6 +225,11 @@ public:
             const auto word = offset / block;
             if (word >= payloads_.size()) return;
             const auto in_word = static_cast<std::size_t>(offset % block);
+            if (payloads_[word] == quiet_transmit_slot) {
+                samples_.clear();
+                used += std::min(row_size - used, block - in_word);
+                continue;
+            }
             const auto slot = std::ranges::upper_bound(slots, in_word, {}, [&](std::size_t i) {
                 return profile_.tone_offset(i) + tone_length;
             });

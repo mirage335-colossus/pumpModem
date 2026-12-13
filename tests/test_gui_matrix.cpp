@@ -3569,6 +3569,7 @@ void matrix_console_applies_link_presets() {
 
     const auto& command=matrix_console_field(F::matrix_link_command);
     const auto& load=matrix_console_command(C::matrix_load_link_command);
+    const auto& lead_in=matrix_console_field(F::matrix_preamble_repeats);
     const auto& sub9=matrix_console_command(C::matrix_load_sub9_preset);
     const auto& acoustic=matrix_console_command(C::matrix_load_acoustic_preset);
     const auto& hf=matrix_console_command(C::matrix_load_hf_preset);
@@ -3628,13 +3629,16 @@ void matrix_console_applies_link_presets() {
           "Leaving Developer mode did not restore the Matrix message QR");
     app.toggle(F::developer_mode,true);
 
-    const auto settle=[&] {
+    const auto settle=[&](bool allow_wide_if=false) {
         const auto deadline=std::chrono::steady_clock::now()+2s;
         while(app.field(F::matrix_link_status).text=="Applying…"&&std::chrono::steady_clock::now()<deadline) {
             app.tick();
             std::this_thread::sleep_for(10ms);
         }
-        check(app.field(F::matrix_link_status).text=="Accepted","Matrix rejected the Console link preset");
+        const auto& status=app.field(F::matrix_link_status).text;
+        check(status=="Accepted"||(allow_wide_if&&(status.starts_with("Accepted · Wide IF")||
+                                                   status.starts_with("Accepted · Wide EME IF"))),
+              "Matrix rejected the Console link preset");
     };
     app.edit(command,"--tx-power 1W --path-loss-db 4.21 --noise-dbm-hz -73.5 --extra-margin-db 20 "
         "--oscillator crystal --rf-oscillator crystal --spread-preset acoustic-worst --waveform auto "
@@ -3674,9 +3678,10 @@ void matrix_console_applies_link_presets() {
         "--shift 3e7 --carrier auto --oscillator-environment verified-lock");
     check(app.field(F::matrix_link_carrier).text=="Auto",
           "The HF preset did not keep an automatic absolute carrier");
-    check_preset(eme,"--tx-power 1500W --path-loss-db 186 --noise-dbm-hz -178 --extra-margin-db 3 "
+    constexpr std::string_view verified_eme="--modem matrix --tx-power 1500W --path-loss-db 186 --noise-dbm-hz -178 --extra-margin-db 3 "
         "--oscillator crystal --rf-oscillator gpsdo-xo --spread-preset eme-focused --waveform auto "
-        "--shift 5.8e9 --carrier auto --oscillator-environment verified-lock");
+        "--shift 5.8e+09 --carrier auto --oscillator-environment verified-lock";
+    check_preset(eme,verified_eme);
     const auto& eme_estimate=app.field(F::matrix_link_plan).text;
     check(eme_estimate.find("31.25 Hz rate / 31.25 Hz spacing")!=std::string::npos&&
           eme_estimate.find("1 copies · 1 cells per tone · 1.02 s per 10-bit word")!=std::string::npos&&
@@ -3687,7 +3692,205 @@ void matrix_console_applies_link_presets() {
           app.field(F::matrix_link_shift_oscillator).selected=="gpsdo-xo"&&
           app.field(F::matrix_profile).selected=="auto"&&app.field(F::matrix_link_carrier).text=="Auto",
           "EME did not use the declared baseband, independent GPSDO XO and Auto selections");
+
+    constexpr auto setup=ui::Page::matrix_setup;
+    app.select_page(setup);
+    const auto& radio_if=matrix_page_control(F::matrix_link_if_frequency,setup);
+    const auto& if_reference=matrix_page_control(F::matrix_link_if_oscillator,setup);
+    const auto& tuned_error=matrix_page_control(F::matrix_link_tuned_rf_error,setup);
+    const auto& receive_if=matrix_page_control(F::matrix_link_capture,setup);
+    check(app.control(radio_if).visible&&app.control(if_reference).visible&&app.control(tuned_error).visible&&
+          app.control(receive_if).visible&&app.field(F::matrix_link_capture).selected=="auto"&&
+          app.field(F::matrix_link_if_frequency).text=="Off"&&app.field(F::matrix_link_if_oscillator).selected=="ic-7100"&&
+          app.field(F::matrix_link_tuned_rf_error).text=="Auto",
+          "Matrix Setup hid the IF radio or tuning controls or applied them to a standard EME preset");
+    check(std::ranges::any_of(app.field(F::matrix_link_capture).options,[](const auto& option) {
+        return option.id=="wide-eme-coarse"&&option.enabled;
+    }),"Matrix Setup did not offer the coarse-tuned EME capture choice");
+    check(std::ranges::any_of(app.field(F::matrix_link_capture).options,[](const auto& option) {
+        return option.id=="ordinary"&&option.enabled;
+    }),"Matrix Setup cannot restrict automatic plans to ordinary capture hardware");
+    app.toggle(F::developer_mode,true);
+    app.select_page(ui::Page::console);
+    const auto lead_in_state=app.control(lead_in);
+    check(lead_in_state.visible&&!lead_in_state.enabled&&lead_in_state.label=="Lead-in repeats"&&
+          lead_in_state.state.selected=="auto"&&lead_in_state.state.options.size()==10&&
+          lead_in_state.state.options[0].id=="auto"&&lead_in_state.state.options[1].id=="0"&&
+          lead_in_state.state.options[1].label=="Off",
+          "Matrix Console did not default to automatic lead-in selection for the verified-lock EME plan");
+    for(std::size_t i=1;i<lead_in_state.state.options.size();++i) {
+        check(lead_in_state.state.options[i].id==std::to_string(i-1),"Matrix omitted a supported EME repeat count");
+    }
+    app.edit(command,"--rf-oscillator gpsdo-ocxo --if-frequency 144MHz --if-oscillator ic-7100");
+    app.activate(load);
+    settle(true);
+    auto station=launch_command::parse_matrix_link(app.field(F::matrix_link_command).text);
+    check(station.shift_hz==5.8e9&&station.if_frequency_hz==144e6&&station.if_oscillator=="ic-7100"&&
+          station.shift_oscillator=="gpsdo-ocxo"&&!station.receive_tuned_rf_error_hz&&
+          app.field(F::matrix_link_plan).text.find("IF radio oscillator")!=std::string::npos,
+          "Matrix did not plan the separate 144 MHz IF stage at the existing 5.8 GHz EME shift");
+
+    app.select_page(setup);
+    app.edit(tuned_error,"15");
+    settle(true);
+    station=launch_command::parse_matrix_link(app.field(F::matrix_link_command).text);
+    check(station.receive_tuned_rf_error_hz==15.&&station.if_frequency_hz==144e6&&station.shift_hz==5.8e9&&
+          app.field(F::matrix_link_plan).text.find("External RX tuning · ±15")!=std::string::npos,
+          "Matrix applied tuning to the transmitted shift or failed to report the residual assumption");
+
+    app.select_page(ui::Page::console);
+    app.edit(command,"--rf-oscillator ic-7100 --oscillator-environment auto --if-frequency off "
+        "--rx-tuning-error-hz auto --receive-if wide-eme");
+    app.activate(load);
+    settle(true);
+    station=launch_command::parse_matrix_link(app.field(F::matrix_link_command).text);
+    check(station.wide_eme_capture==true&&station.shift_hz==5.8e9&&station.shift_oscillator=="ic-7100"&&
+          !station.if_frequency_hz&&!station.receive_tuned_rf_error_hz&&
+          app.field(F::matrix_link_capture).selected=="wide-eme"&&
+          app.field(F::matrix_link_plan).text.find("custom wide EME IF, 48 kHz audio required")!=std::string::npos,
+          "Matrix did not load or disclose the custom wide IF for the full 5.8 GHz IC-7100 class reference");
+
+    const auto refreshed_airtime=[&](std::string_view previous) {
+        const auto deadline=std::chrono::steady_clock::now()+500ms;
+        const auto& value=app.field(F::matrix_operation_status).text;
+        while(value==previous&&std::chrono::steady_clock::now()<deadline) {
+            app.tick();
+            std::this_thread::sleep_for(10ms);
+        }
+        return value;
+    };
+    const auto no_message=app.field(F::matrix_operation_status).text;
+    app.edit(F::matrix_message_bits,"0101010101");
+    check(app.control(lead_in).enabled,"Matrix did not enable lead-in configuration for Wide EME");
+    check(app.field(F::matrix_preamble_repeats).display_text=="Auto · Off",
+          "Matrix's explicit wide IF with an in-band IC-class reference unnecessarily added a preamble");
+    const auto baseline_airtime=refreshed_airtime(no_message);
+    app.select(lead_in,"1");
+    const auto one_repeat_airtime=refreshed_airtime(baseline_airtime);
+    app.select(lead_in,"2");
+    const auto repeated_airtime=refreshed_airtime(one_repeat_airtime);
+    check(baseline_airtime.starts_with("Sim ~")&&baseline_airtime.find(" · lead-in ")==std::string::npos&&
+          one_repeat_airtime.find(" · lead-in ")!=std::string::npos&&
+          repeated_airtime.find(" · lead-in ")!=std::string::npos&&repeated_airtime!=one_repeat_airtime&&
+          app.field(F::matrix_message_bits).text=="0101010101"&&app.field(F::matrix_preamble_repeats).selected=="2",
+          ("Matrix lead-in airtime or draft bits differ: Off ["+baseline_airtime+"], one ["+one_repeat_airtime+
+          "], two ["+repeated_airtime+"], bits ["+app.field(F::matrix_message_bits).text+"], repeats "+
+          app.field(F::matrix_preamble_repeats).selected).c_str());
+
+    app.edit(command,"--rf-oscillator cb-ssb --receive-if wide-eme-coarse");
+    app.activate(load);
+    settle(true);
+    station=launch_command::parse_matrix_link(app.field(F::matrix_link_command).text);
+    check(station.wide_eme_capture==true&&station.wide_eme_coarse==true&&station.shift_hz==5.8e9&&
+          station.shift_oscillator=="cb-ssb"&&!station.if_frequency_hz&&!station.receive_tuned_rf_error_hz&&
+          app.field(F::matrix_link_capture).selected=="wide-eme-coarse"&&app.control(lead_in).enabled,
+          "Matrix did not load a coarse-tuned Wide EME capture at the full microwave RF reference");
+
+    const auto check_verified_eme_replaces_optional_receive_settings=[&] {
+        app.edit(command,std::string(verified_eme));
+        app.activate(load);
+        settle();
+        const auto settings=launch_command::parse_matrix_link(app.field(F::matrix_link_command).text);
+        check(settings.shift_hz==5.8e9&&settings.shift_oscillator=="gpsdo-xo"&&
+              settings.waveform=="auto"&&!settings.if_frequency_hz&&!settings.if_oscillator&&
+              !settings.receive_tuned_rf_error_hz&&!settings.wide_eme_capture&&!settings.wide_eme_coarse&&
+              app.field(F::matrix_link_capture).selected=="auto"&&!app.control(lead_in).enabled&&
+              app.field(F::matrix_link_plan).text.find("31.25 Hz rate / 31.25 Hz spacing")!=std::string::npos,
+              "The complete verified-lock EME command inherited an optional radio IF, tuning bound or wide capture");
+    };
+    check_verified_eme_replaces_optional_receive_settings();
+    app.edit(command,"--shift 10e+09 --if-frequency 6GHz --if-oscillator gpsdo-xo");
+    app.activate(load);
+    settle(true);
+    check(launch_command::parse_matrix_link(app.field(F::matrix_link_command).text).if_frequency_hz==6e9,
+          "Could not establish the accepted 6 GHz IF at a 10 GHz RF shift for the stale-input regression");
+    check_verified_eme_replaces_optional_receive_settings();
+
+    app.edit(command,"--rf-oscillator ic-7100 --oscillator-environment auto --receive-if auto");
+    app.activate(load);
+    settle(true);
+    check(app.field(F::matrix_link_capture).selected=="auto"&&app.control(lead_in).enabled&&
+          app.field(F::matrix_link_plan).text.find("custom wide EME IF, 48 kHz audio required")!=std::string::npos,
+          "Auto did not select the feasible full wide capture for the IC class microwave reference");
+    app.select(lead_in,"auto");
+    check(app.field(F::matrix_preamble_repeats).display_text=="Auto · Off",
+          "Auto added an unnecessary lead-in to an already in-band IC class capture");
+    app.edit(command,"--rf-oscillator cb-ssb");
+    app.activate(load);
+    settle(true);
+    check(app.field(F::matrix_link_capture).selected=="auto"&&app.control(lead_in).enabled&&
+          app.field(F::matrix_preamble_repeats).display_text=="Auto · 1",
+          "Auto did not enable acquisition and a lead-in for the CB-class microwave offset envelope");
+    app.edit(command,"--receive-if ordinary");
+    app.activate(load);
+    check(app.field(F::matrix_link_status).text=="Applying…",
+          "Ordinary receive IF did not run through the automatic plan admission checks");
+    const auto rejection_deadline=std::chrono::steady_clock::now()+2s;
+    while(app.field(F::matrix_link_status).text=="Applying…"&&std::chrono::steady_clock::now()<rejection_deadline) {
+        app.tick();
+        std::this_thread::sleep_for(10ms);
+    }
+    check(app.field(F::matrix_link_status).text.starts_with("Rejected")&&app.field(F::matrix_link_capture).selected=="auto",
+          "A forced ordinary IF silently chose wide hardware for the CB-class reference");
+
+    app.edit(command,"--rf-oscillator ic-7100 --receive-if wide-eme");
+    app.activate(load);
+    settle(true);
+    station=launch_command::parse_matrix_link(app.field(F::matrix_link_command).text);
+    check(station.wide_eme_capture==true&&!station.wide_eme_coarse&&
+          app.field(F::matrix_link_capture).selected=="wide-eme",
+          "Loading full Wide EME retained the former coarse-tuning mode");
+
+    app.select_page(ui::Page::console);
+    app.activate(eme);
+    settle();
+    station=launch_command::parse_matrix_link(app.field(F::matrix_link_command).text);
+    check(!station.if_frequency_hz&&!station.if_oscillator&&!station.receive_tuned_rf_error_hz&&
+          !station.wide_eme_capture&&!station.wide_eme_coarse&&!app.control(lead_in).enabled&&
+          app.field(F::matrix_link_capture).selected=="auto"&&
+          app.field(F::matrix_link_if_frequency).text=="Off"&&app.field(F::matrix_link_tuned_rf_error).text=="Auto",
+          "Loading the standard EME preset retained custom capture, IF or tuned RX settings");
     app.close();
+}
+
+void matrix_eme_auto_capture_keeps_the_declared_reference() {
+    using namespace matrix;
+    Profile geometry;
+    geometry.address_mode=AddressMode::utc;
+    LinkInputs link{.transmit_dbm=30.+10.*std::log10(1500.),.path_loss_db=186.,.noise_dbm_hz=-178.,
+        .reserve_db=3.,.shift_hz=5.8e9,.baseband_oscillator="crystal",.shift_oscillator="gpsdo-xo",
+        .spread="eme-focused",.oscillator_environment=OscillatorEnvironment::verified_lock};
+    const auto ordinary=plan_link(link,geometry);
+    check(ordinary.fits&&!ordinary.profile.wide_audio_capture()&&ordinary.profile.waveform==Waveform::fast_31&&
+          !ordinary.requires_automatic_tuning&&!ordinary.recommended_lead_in_repeats&&
+          std::abs(ordinary.uncompensated_rf_error_hz-.58)<1.e-6&&ordinary.margin_db>27.,
+          "Verified-lock GPSDO EME did not keep the viable ordinary capture and short waveform");
+
+    link.shift_oscillator="ic-7100";
+    link.oscillator_environment=OscillatorEnvironment::automatic;
+    const auto wide=plan_link(link,geometry);
+    check(wide.fits&&wide.profile.wide_eme_capture&&wide.profile.cells_per_tone==short_wide_offset_hold&&
+          !wide.requires_automatic_tuning&&!wide.recommended_lead_in_repeats&&wide.search.carrier_radius_hz>=5800.,
+          "Auto did not cover the complete IC-class offset with Wide IF and no acquisition lead-in");
+
+    link.shift_oscillator="cb-ssb";
+    const auto coarse=plan_link(link,geometry);
+    const auto repeats=coarse.recommended_lead_in_repeats;
+    check(coarse.fits&&coarse.profile.wide_eme_capture&&coarse.profile.cells_per_tone==wide_eme_coarse_hold&&
+          coarse.requires_automatic_tuning&&repeats==1&&coarse.estimated_tuning_seconds>0.&&
+          coarse.estimated_tuning_seconds<=coarse.word_seconds*acquisition_words().size()*repeats&&
+          std::abs(coarse.uncompensated_rf_error_hz-232000.)<1.&&
+          coarse.declared_oscillators.carrier_slew_hz_per_second.value_or(0.)>77.,
+          "Auto lost the full CB oscillator declaration, its tuning requirement or the scheduled acquisition time");
+    const auto search=plan_search_for_profile(link,coarse.profile);
+    check(search.carrier_radius_hz==coarse.search.carrier_radius_hz&&
+          search.carrier_slew_hz_per_second==coarse.search.carrier_slew_hz_per_second,
+          "Matrix could not rebuild the receiver search from an automatically selected coarse EME profile");
+
+    link.allow_automatic_eme_capture=false;
+    const auto restricted=plan_link(link,geometry);
+    check(!restricted.fits&&!restricted.profile.wide_audio_capture(),
+          "An explicit ordinary-front-end restriction was bypassed by EME Auto");
 }
 
 void matrix_receiver_assignments_expire_by_wall_time() {
@@ -4042,6 +4245,9 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     const auto& run_ocxo=matrix_page_action(C::matrix_run_sub9_ocxo_suite,page);
     const auto& run_eme=matrix_page_action(C::matrix_run_eme_ocxo_suite,page);
     const auto& run_eme_xo=matrix_page_action(C::matrix_run_eme_xo_suite,page);
+    const auto& run_eme_ic7100=matrix_page_action(C::matrix_run_eme_ic7100_if_suite,page);
+    const auto& run_eme_cb=matrix_page_action(C::matrix_run_eme_cb_lead_in_suite,page);
+    const auto& run_eme_ic_lead=matrix_page_action(C::matrix_run_eme_ic_lead_in_suite,page);
     const auto& run_eme_all=matrix_page_action(C::matrix_run_eme_all_suites,page);
     const auto& run_acoustic=matrix_page_action(C::matrix_run_acoustic_suite,page);
     const auto& run_acoustic_all=matrix_page_action(C::matrix_run_acoustic_all_suites,page);
@@ -4066,7 +4272,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     };
     const auto runs_enabled=[&](bool enabled) {
         return std::ranges::all_of(std::array{&run_all,&run_hf_all,&run_sub9_all,&run_tcxo,&run_ocxo,&run_eme,
-                                               &run_eme_xo,&run_eme_all,&run_acoustic,&run_acoustic_all},
+                                               &run_eme_xo,&run_eme_ic7100,&run_eme_cb,&run_eme_ic_lead,
+                                               &run_eme_all,&run_acoustic,&run_acoustic_all},
             [&](const auto* action) {return app.control(*action).enabled==enabled;})&&
             std::ranges::all_of(suites,[&](const auto& suite) {
                 return app.control(*suite.action).enabled==enabled;
@@ -4080,6 +4287,9 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
           app.control(run_hf_all).visible&&app.control(run_hf_all).label=="HF - All Test Suites"&&
           app.control(run_eme).visible&&app.control(run_eme).label=="EME GPSDO OCXO - Focused"&&
           app.control(run_eme_xo).visible&&app.control(run_eme_xo).label=="EME GPSDO hobbyist XO - Focused"&&
+          app.control(run_eme_ic7100).visible&&app.control(run_eme_ic7100).label=="EME Wide IF"&&
+          app.control(run_eme_cb).visible&&app.control(run_eme_cb).label=="EME CB-class Lead-in"&&
+          app.control(run_eme_ic_lead).visible&&app.control(run_eme_ic_lead).label=="EME IC-class Lead-in"&&
           app.control(run_eme_all).visible&&app.control(run_eme_all).label=="EME - All Test Suites"&&
           app.control(run_acoustic).visible&&app.control(run_acoustic).label=="Acoustic - All Spreads"&&
           app.control(run_acoustic_all).visible&&app.control(run_acoustic_all).label=="Acoustic - All Test Suites"&&
@@ -4141,7 +4351,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             bounds.x+bounds.w<eme_panel.frame.x+eme_panel.frame.w&&
             bounds.y+bounds.h<eme_panel.frame.y+eme_panel.frame.h;
     };
-    check(eme_panel.border&&in_eme_panel(run_eme)&&in_eme_panel(run_eme_xo)&&in_eme_panel(run_eme_all)&&
+    check(eme_panel.border&&in_eme_panel(run_eme)&&in_eme_panel(run_eme_xo)&&in_eme_panel(run_eme_ic7100)&&
+          in_eme_panel(run_eme_cb)&&in_eme_panel(run_eme_ic_lead)&&in_eme_panel(run_eme_all)&&
           layout_of(run_eme_all).frame.y==layout_of(*eme_title).frame.y&&
           eme_button_layout.frame.y>=panel.frame.y+panel.frame.h&&
           layout_of(run_all).frame.y>=eme_panel.frame.y+eme_panel.frame.h,
@@ -4219,19 +4430,23 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     const auto& spreads=app.field(F::matrix_link_spread).options;
     const auto spread_count=spreads.size();
     const auto hf_count=suites.size()*spread_count;
-    check(spread_count==13&&all_cases.size()==hf_count+10&&eme_cases.size()==1&&eme_xo_cases.size()==1&&
+    constexpr std::array eme_variants{Suite::eme_ocxo,Suite::eme_xo,Suite::eme_ic7100_if,
+                                      Suite::eme_cb_lead_in,Suite::eme_ic_lead_in};
+    check(spread_count==13&&all_cases.size()==hf_count+13&&eme_cases.size()==1&&eme_xo_cases.size()==1&&
           acoustic_cases.size()==2&&acoustic_cases[0].spread_id=="none"&&
           acoustic_cases[1].spread_id=="acoustic-worst"&&
           std::ranges::all_of(std::span(all_cases).subspan(hf_count),[](const auto& test) {
-              return test.suite==Suite::eme_ocxo||test.suite==Suite::eme_xo||test.suite==Suite::acoustic||
+              return matrix_ui::is_eme_spread_test_suite(test.suite)||test.suite==Suite::acoustic||
                   (test.plan.profile.sub9()&&matrix_ui::includes_spread_test_suite(Suite::sub9_all,test.suite));
-          })&&all_cases[all_cases.size()-3].suite==Suite::eme_xo&&
+          })&&std::ranges::equal(std::span(all_cases).subspan(hf_count+6,eme_variants.size()),eme_variants,
+                                {},&matrix_ui::SuiteCase::suite)&&
           all_cases[all_cases.size()-2].suite==Suite::acoustic&&all_cases.back().suite==Suite::acoustic,
-          "Matrix All Test Suites did not include the EME XO and both acoustic spread cases at the end");
-    check(eme_all_cases.size()==2&&eme_all_cases[0].suite==Suite::eme_ocxo&&eme_all_cases[1].suite==Suite::eme_xo&&
+          "Matrix All Test Suites did not include all EME and both acoustic spread cases in order");
+    check(std::ranges::equal(eme_all_cases,eme_variants,{},&matrix_ui::SuiteCase::suite)&&
           std::ranges::all_of(eme_all_cases,[](const auto& test_case) {
-              return test_case.spread_id=="eme-focused"&&test_case.path_loss_db==186.&&test_case.attenuation_db==0.;
-          }),"EME aggregate did not select both focused suites exactly once");
+              return test_case.spread_id=="eme-focused"&&test_case.path_loss_db==186.&&test_case.attenuation_db==0.&&
+                  test_case.plan.fits;
+          }),"EME aggregate did not select each supported focused suite exactly once");
     check(acoustic_all_cases.size()==2&&acoustic_all_cases[0].spread_id=="none"&&
           acoustic_all_cases[1].spread_id=="acoustic-worst"&&
           std::ranges::all_of(acoustic_all_cases,[](const auto& test_case) {
@@ -4263,6 +4478,35 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
           eme_xo_cases.front().plan.profile.fsk_rate_hz()==eme_xo_direct.profile.fsk_rate_hz()&&
           eme_xo_cases.front().plan.profile.tone_spacing_hz()==eme_xo_direct.profile.tone_spacing_hz(),
           "EME hobbyist XO suite did not preserve its link or verified GPSDO XO declaration");
+    const auto wide_eme=matrix_ui::spread_test_suite_link_inputs(Suite::eme_ic7100_if,"eme-focused",186.);
+    check(wide_eme.shift_hz==5.8e9&&wide_eme.shift_oscillator=="ic-7100"&&wide_eme.wide_eme_capture&&
+          wide_eme.oscillator_environment==matrix::OscillatorEnvironment::automatic&&
+          !wide_eme.if_radio&&!wide_eme.receive_tuned_rf_error_hz&&
+          eme_all_cases[2].plan.profile.wide_eme_capture&&eme_all_cases[2].plan.search.carrier_radius_hz>=5800.,
+          "EME Wide IF did not cover the full microwave oscillator error without retuning");
+    for(const auto index:{3u,4u}) {
+        const auto& test_case=eme_all_cases[index];
+        const auto inputs=matrix_ui::spread_test_suite_link_inputs(test_case.suite,"eme-focused",186.);
+        const bool coarse=index==3;
+        const auto& plan=test_case.plan;
+        check(inputs.shift_hz==5.8e9&&inputs.shift_oscillator==(coarse?"cb-ssb":"ic-7100")&&
+              inputs.oscillator_environment==matrix::OscillatorEnvironment::automatic&&
+              !inputs.if_radio&&!inputs.receive_tuned_rf_error_hz&&inputs.wide_eme_capture&&
+              inputs.wide_eme_coarse==coarse&&plan.profile.wide_eme_capture&&
+              std::abs(plan.uncompensated_rf_error_hz-(coarse?232000.:5800.))<1.&&
+              plan.search.carrier_radius_hz>=(coarse?matrix::wide_eme_coarse_residual_hz:5800.),
+              "EME lead-in suite did not exercise the full 5.8 GHz oscillator declaration and capture choice");
+        const auto slots=matrix_ui::suite_case_payloads(test_case.suite);
+        const auto suffix_size=matrix_ui::eme_suite_late_entry_word_count(test_case.suite);
+        check(suffix_size==(coarse?10u:3u)&&matrix::acquisition_words().size()==35&&slots.size()==suffix_size+2&&
+              std::ranges::equal(slots.first(suffix_size),matrix::acquisition_words().last(suffix_size))&&
+              slots[suffix_size]==matrix::quiet_transmit_slot&&slots.back()==matrix_ui::suite_payload,
+              "EME suite did not use the actual lead-in suffix and a physically separated exact payload");
+        const auto outages=matrix_ui::suite_data_outages(test_case,slots,0x65a733f24b180027ull);
+        check(outages.size()==suffix_size+1&&outages.back().word_index==suffix_size+1&&
+              std::ranges::none_of(outages,[&](const auto& outage) {return outage.word_index==suffix_size;}),
+              "EME lead-in suite counted the intermediate quiet slot as a DATA transmission or outage");
+    }
     for(std::size_t i=0;i<acoustic_cases.size();++i) {
         const auto& test_case=acoustic_cases[i];
         const auto acoustic_inputs=matrix_ui::spread_test_suite_link_inputs(Suite::acoustic,test_case.spread_id,
@@ -4435,12 +4679,10 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             check((log.find(heading(suite.suite))!=std::string::npos)==expected_heading,
                   "A Matrix Test Suites action included or omitted the wrong suite");
         }
-        check((log.find(heading(Suite::eme_ocxo))!=std::string::npos)==
-              std::ranges::any_of(expected,[](const auto& test_case) {return test_case.suite==Suite::eme_ocxo;}),
-              "A Matrix Test Suites action included or omitted the EME focused case");
-        check((log.find(heading(Suite::eme_xo))!=std::string::npos)==
-              std::ranges::any_of(expected,[](const auto& test_case) {return test_case.suite==Suite::eme_xo;}),
-              "A Matrix Test Suites action included or omitted the EME hobbyist XO case");
+        for(const auto variant:eme_variants)
+            check((log.find(heading(variant))!=std::string::npos)==
+                  std::ranges::any_of(expected,[&](const auto& test_case) {return test_case.suite==variant;}),
+                  "A Matrix Test Suites action included or omitted an EME case");
         check((log.find(heading(Suite::acoustic))!=std::string::npos)==includes_acoustic,
               "A Matrix Test Suites action included or omitted the acoustic suite");
         check(log.find(heading(Suite::sub9_tcxo))==std::string::npos&&
@@ -4493,9 +4735,10 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             const auto detail_start=search_from==std::string::npos?log.size():search_from+1;
             const auto detail=log.substr(detail_start,log.find('\n',detail_start)-detail_start);
             if(line.find(" · propagation seed ")!=std::string::npos) {
+                const bool shared=test_case.plan.declared_oscillators.shared_reference;
+                const bool eme=matrix_ui::is_eme_spread_test_suite(test_case.suite);
                 const auto rf_detail=acoustic?" · no RF shift":
-                    (test_case.suite==Suite::hf_gpsdo||matrix_ui::is_eme_spread_test_suite(test_case.suite)?
-                        " · shared reference":" · RF return offset ");
+                    shared?" · shared reference":eme?" · RF reference stays on":" · RF return offset ";
                 check(detail.starts_with("  Scheduled RF interruption · DATA word 1 · tones ")&&
                       detail.find(" · --data-outage ")!=std::string::npos&&
                       detail.find(" · starts at +")!=std::string::npos&&detail.find(" · duration ")!=std::string::npos&&
@@ -4514,6 +4757,9 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             }
             if(test_case.suite==Suite::hf_crystal)
                 check(line.find(" · Wide IF")!=std::string::npos,"Matrix Test Suites omitted the wide IF requirement");
+            if(matrix_ui::is_eme_acquisition_spread_test_suite(test_case.suite))
+                check(line.find("capture joins lead-in before quiet and payload")!=std::string::npos,
+                      "Matrix Test Suites omitted the late-entry conditions of the EME lead-in case");
         }
     };
     const auto run_and_cancel=[&](const ui::Control& run, std::span<const matrix_ui::SuiteCase> expected) {
@@ -4567,7 +4813,18 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
         check_report(expected,true);
     };
     run_family(run_acoustic_all,acoustic_all_cases);
-    run_family(run_eme_all,eme_all_cases);
+    app.activate(run_eme_all);
+    check(runs_enabled(false)&&app.control(cancel).enabled&&!app.enabled(C::matrix_run_operation),
+          "EME aggregate did not interlock other operations");
+    check(poll_until([&] {
+        const auto& log=app.field(F::matrix_suite_results).text;
+        return log.find(heading(eme_variants.back()))!=std::string::npos&&
+            (log.find(" · Running")!=std::string::npos||app.field(F::matrix_suite_status).text.starts_with("Finished"));
+    }),"EME aggregate did not queue all focused variants and start the run");
+    check_report(eme_all_cases);
+    if(app.control(cancel).enabled)app.activate(cancel);
+    check(poll_until([&] {return runs_enabled(true)&&!app.control(cancel).enabled;}),
+          "EME aggregate did not stop and re-enable the suite controls");
     app.activate(run_eme);
     check(poll_until([&] {
         const auto& log=app.field(F::matrix_suite_results).text;
@@ -4848,6 +5105,120 @@ void matrix_sub9_test_suites() {
     app.close();
 }
 
+void matrix_console_simulates_eme_lead_in() {
+    using F=ui::Field;
+    using C=ui::Command;
+    using namespace std::chrono_literals;
+    Application app({.simulation_only=true});
+    app.select(F::fast_mode,"matrix");
+    app.start();
+    app.select_page(ui::Page::console);
+    app.toggle(F::developer_mode,true);
+    app.select(F::matrix_compute,"cpu");
+    app.edit(matrix_console_field(F::matrix_link_command),
+        "--modem matrix --tx-power 1500W --path-loss-db 186 --noise-dbm-hz -178 --extra-margin-db 3 "
+        "--oscillator crystal --rf-oscillator ic-7100 --spread-preset eme-focused --waveform auto "
+        "--shift 5.8e9 --carrier auto --oscillator-environment auto --receive-if wide-eme");
+    app.activate(matrix_console_command(C::matrix_load_link_command));
+    const auto wait_for=[&](const auto& predicate,auto timeout) {
+        const auto deadline=std::chrono::steady_clock::now()+timeout;
+        while(std::chrono::steady_clock::now()<deadline) {
+            app.tick();
+            if(predicate())return true;
+            std::this_thread::sleep_for(10ms);
+        }
+        return false;
+    };
+    check(wait_for([&] {return app.field(F::matrix_link_status).text.starts_with("Accepted · Wide EME IF");},2s),
+          "Matrix Console could not load the wide EME lead-in replay plan");
+    app.select(F::matrix_preamble_repeats,"1");
+    constexpr auto payload="1010000011";
+    app.edit(F::matrix_message_bits,payload);
+    app.activate(matrix_console_command(C::matrix_run_operation));
+    check(wait_for([&] {
+        return app.field(F::matrix_console_status).text.find("Sim 36/36 words · closed")!=std::string::npos;
+    },60s),("Matrix wide EME lead-in replay outcome: "+app.field(F::matrix_status).text+
+        " · "+app.field(F::matrix_console_status).text).c_str());
+    check(wait_for([&] {
+        const auto& records=app.field(F::matrix_signals).records;
+        return records.size()==2&&records.back().cells.back().text.find("Incoming")==std::string::npos;
+    },8s),"Matrix Console did not separate the lead-in and payload in replay history");
+    const auto records=app.field(F::matrix_signals).records;
+    check(records.front().cells.back().text.find("preamble the quick brown fox jumps over the lazy dog preamble -")!=
+          std::string::npos,"Matrix Console did not display the whole lead-in phrase");
+    app.select(F::matrix_signals,records.back().id);
+    check(app.field(F::matrix_signal_detail).text.find(payload)!=std::string::npos&&
+          app.field(F::matrix_message_bits).text==payload,"Matrix Console changed the payload after the lead-in");
+    app.close();
+}
+
+void matrix_console_simulates_automatic_eme_tuning() {
+    using F=ui::Field;
+    using C=ui::Command;
+    using namespace std::chrono_literals;
+    Application app({.simulation_only=true});
+    app.select(F::fast_mode,"matrix");
+    app.start();
+    app.select_page(ui::Page::console);
+    app.toggle(F::developer_mode,true);
+    app.select(F::matrix_compute,"cpu");
+    app.edit(matrix_console_field(F::matrix_link_command),
+        "--modem matrix --tx-power 1500W --path-loss-db 186 --noise-dbm-hz -178 --extra-margin-db 3 "
+        "--oscillator crystal --rf-oscillator cb-ssb --spread-preset eme-focused --waveform auto "
+        "--shift 5.8e+09 --carrier auto --oscillator-environment auto");
+    app.activate(matrix_console_command(C::matrix_load_link_command));
+    const auto wait_for=[&](const auto& predicate, auto timeout) {
+        const auto deadline=std::chrono::steady_clock::now()+timeout;
+        while(std::chrono::steady_clock::now()<deadline) {
+            app.tick();
+            if(predicate())return true;
+            std::this_thread::sleep_for(10ms);
+        }
+        return false;
+    };
+    check(wait_for([&] {return app.field(F::matrix_link_status).text.starts_with("Accepted");},2s)&&
+          app.field(F::matrix_link_capture).selected=="auto"&&app.field(F::matrix_preamble_repeats).selected=="auto"&&
+          app.field(F::matrix_preamble_repeats).display_text=="Auto · 1",
+          "Matrix Console did not resolve the CB class microwave link to Auto tuning and an automatic lead-in");
+    // At 5.8 GHz, seed 1 starts about 200 kHz above the nominal tune.
+    // This offset lies outside the 48 kHz capture before any tuner command.
+    app.edit(F::matrix_seed,"1");
+    const std::string payload="1010000011";
+    app.edit(F::matrix_message_bits,payload);
+    app.activate(matrix_console_command(C::matrix_run_operation));
+    check(wait_for([&] {
+        const auto& status=app.field(F::matrix_status).text;
+        return status.starts_with("Simulation replay ")||status.starts_with("Simulation failed");
+    },90s),("Matrix EME tuning did not finish computation: "+app.field(F::matrix_status).text).c_str());
+    const auto& outcome=app.field(F::matrix_console_status).text;
+    check(outcome.find("Sim 1/1 words · closed")!=std::string::npos&&
+          outcome.find("tuning unconfirmed")==std::string::npos,
+          ("Matrix EME tuning did not acquire and close the exact payload: "+outcome).c_str());
+    check(wait_for([&] {
+        return app.field(F::matrix_status).text=="Simulation replay ended after scored Matrix message completion";
+    },8s),"Matrix EME tuning replay did not end after scored message completion");
+    const auto& operation=app.field(F::matrix_operation_status).text;
+    constexpr std::string_view tuned_marker=" · tuned ";
+    const auto tuned_start=operation.find(tuned_marker);
+    check(tuned_start!=std::string::npos,("Matrix Console omitted the confirmed tuning result: "+operation).c_str());
+    const auto offset_begin=tuned_start+tuned_marker.size();
+    constexpr std::string_view steps_marker=" Hz · ";
+    const auto steps_start=operation.find(steps_marker,offset_begin);
+    check(steps_start!=std::string::npos&&operation.ends_with(" steps"),
+          ("Matrix Console omitted the tuning command count: "+operation).c_str());
+    const auto offset=std::stod(operation.substr(offset_begin,steps_start-offset_begin));
+    const auto commands=std::stoul(operation.substr(steps_start+steps_marker.size()));
+    check(offset>190000.&&offset<210000.&&commands>1,
+          ("Matrix tuner did not acquire a signal well outside the original IF: "+operation).c_str());
+    const auto& records=app.field(F::matrix_signals).records;
+    check(!records.empty(),"Matrix EME tuning did not add the final message to replayed signal history");
+    app.select(F::matrix_signals,records.back().id);
+    check(app.field(F::matrix_signal_detail).text.find("Bits: "+payload)!=std::string::npos&&
+          app.field(F::matrix_message_bits).text==payload,
+          "Matrix EME tuning mixed the partial lead-in into the exact payload");
+    app.close();
+}
+
 void matrix_applied_link_simulation_reports_scored_outcome() {
     using F=ui::Field;
     using C=ui::Command;
@@ -5033,6 +5404,22 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
 
 int main(int argc,char* argv[]) {
     try {
+        if(argc==2&&std::string_view(argv[1])=="--eme-controls") {
+            matrix_eme_auto_capture_keeps_the_declared_reference();
+            matrix_console_applies_link_presets();
+            std::cout << "Matrix EME Console checks passed\n";
+            return 0;
+        }
+        if(argc==2&&std::string_view(argv[1])=="--eme-lead-in") {
+            matrix_console_simulates_eme_lead_in();
+            std::cout << "Matrix EME Console lead-in replay passed\n";
+            return 0;
+        }
+        if(argc==2&&std::string_view(argv[1])=="--eme-auto-tuning") {
+            matrix_console_simulates_automatic_eme_tuning();
+            std::cout << "Matrix EME Console automatic tuning replay passed\n";
+            return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--sub9") {
             sub9_waterfall_preserves_millihertz_and_physical_time();
             sub9_decoded_scope_shows_measured_tone_excerpts();
@@ -5082,6 +5469,7 @@ int main(int argc,char* argv[]) {
         matrix_console_applies_only_supported_plans();
         matrix_console_applies_sub9_carrier_presets();
         matrix_console_applies_sub9_link_budget_presets();
+        matrix_eme_auto_capture_keeps_the_declared_reference();
         matrix_console_applies_link_presets();
         matrix_receiver_assignments_expire_by_wall_time();
         matrix_test_suite_checks_data_and_scored_quiet();
