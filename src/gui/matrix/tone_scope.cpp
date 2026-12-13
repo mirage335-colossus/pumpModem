@@ -4,10 +4,12 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <iomanip>
 #include <limits>
 #include <numbers>
 #include <ranges>
 #include <span>
+#include <sstream>
 #include <stdexcept>
 #include <utility>
 
@@ -146,27 +148,27 @@ void plot_excursion(Column& column, const Layout& bounds, float ideal, float mea
         excursion = {expected_y, measured_y};
 }
 
-void plot_impulses(std::span<Column> columns, const matrix::ScopeTone& tone, long double left,
-                   long double right, long double visible_right, const Layout& bounds) {
-    const auto duration = tone.end_sample - tone.first_sample;
-    for (const auto& impulse : tone.impulses) {
-        if (!std::isfinite(impulse.crest) || impulse.crest <= 0 || impulse.sample_offset >= duration) continue;
-        const auto position = (impulse.sample_offset + .5L) / duration;
-        const auto x = std::lerp(left, right, position);
-        if (x < 0 || x >= visible_right || x >= columns.size()) continue;
-        const auto extent = std::max(1, static_cast<int>(bounds.radius * std::clamp(.5f + .05f * impulse.crest, .65f, 1.f)));
-        columns[static_cast<std::size_t>(x)].impulse.add(bounds.center - extent, bounds.center + extent);
-    }
-}
-
 struct ToneInterval {
-    long double left, right, visible_right;
+    long double left, right, visible_left, visible_right;
     std::size_t measured_points;
 
     long double position(long double x) const {
         return (x - left) / (right - left);
     }
 };
+
+void plot_impulses(std::span<Column> columns, const matrix::ScopeTone& tone,
+                   const ToneInterval& interval, const Layout& bounds) {
+    const auto duration = tone.end_sample - tone.first_sample;
+    for (const auto& impulse : tone.impulses) {
+        if (!std::isfinite(impulse.crest) || impulse.crest <= 0 || impulse.sample_offset >= duration) continue;
+        const auto position = (impulse.sample_offset + .5L) / duration;
+        const auto x = std::lerp(interval.left, interval.right, position);
+        if (x < std::max(0.L, interval.visible_left) || x >= interval.visible_right || x >= columns.size()) continue;
+        const auto extent = std::max(1, static_cast<int>(bounds.radius * std::clamp(.5f + .05f * impulse.crest, .65f, 1.f)));
+        columns[static_cast<std::size_t>(x)].impulse.add(bounds.center - extent, bounds.center + extent);
+    }
+}
 
 struct VisibleTone {
     const matrix::ScopeTone* tone;
@@ -206,7 +208,7 @@ float typical_tone_level(const matrix::ScopeTone& tone, std::uint64_t end_sample
 void plot_signal(std::span<Column> columns, const matrix::ScopeTone& tone,
                  const ToneInterval& interval, const Layout& bounds, float level, float strength) {
     const auto left = interval.left;
-    const int first = static_cast<int>(std::floor(std::max(0.L, left)));
+    const int first = static_cast<int>(std::floor(std::max(0.L, interval.visible_left)));
     const int end = std::min(static_cast<int>(columns.size()), static_cast<int>(std::ceil(interval.visible_right)));
     const bool has_reference = std::isfinite(tone.expected_phase);
     const auto correction = std::polar(1.f, tone.phase_correction);
@@ -223,8 +225,8 @@ void plot_signal(std::span<Column> columns, const matrix::ScopeTone& tone,
     int previous = -1;
     for (int x = first; x < end; ++x) {
         const auto center = x + .5L;
-        if (center < left || center >= interval.visible_right) continue;
-        const auto pixel_left = interval.position(std::max(static_cast<long double>(x), left)) * duration;
+        if (center < interval.visible_left || center >= interval.visible_right) continue;
+        const auto pixel_left = interval.position(std::max(static_cast<long double>(x), interval.visible_left)) * duration;
         const auto pixel_right = interval.position(std::min(x + 1.L, interval.visible_right)) * duration;
         const auto offset = interval.position(center) * duration;
         auto& column = columns[x];
@@ -272,7 +274,7 @@ void plot_signal(std::span<Column> columns, const matrix::ScopeTone& tone,
     for (std::size_t i = 0; i < interval.measured_points; ++i) {
         const auto offset = tone.if_sample_offset(i);
         const auto x = std::lerp(left, interval.right, static_cast<long double>(offset) / duration);
-        if (x < 0 || x >= interval.visible_right) continue;
+        if (x < std::max(0.L, interval.visible_left) || x >= interval.visible_right) continue;
         const auto measured = measured_at(i);
         if (!std::isfinite(measured)) continue;
         auto& column = columns[static_cast<std::size_t>(x)];
@@ -298,7 +300,8 @@ void plot_envelope(std::span<Column> columns, const matrix::ScopeTone& tone, con
         const auto end_time = std::min(1.L,(i + 1) * static_cast<long double>(tone.if_sample_stride) / duration);
         const auto lo = std::lerp(interval.left, interval.right, start);
         const auto hi = std::lerp(interval.left, interval.right, end_time);
-        const auto first = static_cast<int>(std::floor(std::clamp(lo, 0.L, static_cast<long double>(width))));
+        const auto first = static_cast<int>(std::floor(std::clamp(std::max(lo, interval.visible_left),
+            0.L, static_cast<long double>(width))));
         const auto end = static_cast<int>(std::ceil(std::clamp(hi, 0.L, interval.visible_right)));
         for (int x = first; x < end; ++x)
             columns[x].envelope.add(signal_row(reference_level * level / peak, bounds),
@@ -308,7 +311,7 @@ void plot_envelope(std::span<Column> columns, const matrix::ScopeTone& tone, con
 
 void plot_tone(std::vector<Column>& columns, const matrix::ScopeTone& tone, const ToneInterval& interval,
                const Layout& bounds, float peak, float strength, bool resolve_waveform) {
-    const auto left = interval.left;
+    const auto left = interval.visible_left;
     const int first = static_cast<int>(std::floor(std::max(0.L, left)));
     const int end = std::min(static_cast<int>(columns.size()), static_cast<int>(std::ceil(interval.visible_right)));
     if (first >= end) return;
@@ -327,7 +330,7 @@ void plot_tone(std::vector<Column>& columns, const matrix::ScopeTone& tone, cons
         plot_signal(columns, tone, interval, bounds, peak, strength);
     else
         plot_envelope(columns, tone, interval, bounds, peak);
-    plot_impulses(columns, tone, left, interval.right, interval.visible_right, bounds);
+    plot_impulses(columns, tone, interval, bounds);
 }
 
 Color color_at(const Column& column, int y, const Layout& bounds, std::span<const Color> gradient) {
@@ -429,7 +432,7 @@ BitmapSource raster_tone_scope(EachTone each_tone, std::uint64_t end_sample, std
                 const auto left = column(tone.first_sample,end,window,width);
                 const auto right = column(tone.end_sample,end,window,width);
                 const auto visible_right = std::min(right,static_cast<long double>(width));
-                return ToneInterval{left,right,visible_right,measured_points_through(tone,end)};
+                return ToneInterval{left,right,left,visible_right,measured_points_through(tone,end)};
             };
             std::vector<VisibleTone> visible_tones;
             each_tone([&](const matrix::ScopeTone& tone, float strength) {
@@ -442,14 +445,18 @@ BitmapSource raster_tone_scope(EachTone each_tone, std::uint64_t end_sample, std
             // Keep this layout as the cells grow under zoom, then restore the
             // time axis once it fits within a single excerpt. Switching as
             // soon as the cycles resolve could shrink a viewport-wide trace.
-            const auto starts_in_window = [&](const VisibleTone& visible) {
-                return visible.tone->first_sample >= first_sample;
+            const auto sub9_overview = [&](const matrix::ScopeTone& tone) {
+                return tone.if_timebase.iq_rate == matrix::sub9_iq_rate_hz && !resolve_waveform(tone);
+            };
+            const auto has_excerpt_in_window = [&](const VisibleTone& visible) {
+                return sub9_overview(*visible.tone) || visible.tone->first_sample >= first_sample;
             };
             const bool strip = columns.size() >= 2 * minimum_columns_per_cycle &&
                 std::ranges::all_of(visible_tones, [&](const VisibleTone& visible) {
                     const auto& tone = *visible.tone;
-                    return tone.sampled_excerpt && window_samples > tone.end_sample - tone.first_sample;
-                }) && std::ranges::any_of(visible_tones, starts_in_window);
+                    return sub9_overview(tone) ||
+                        (tone.sampled_excerpt && window_samples > tone.end_sample - tone.first_sample);
+                }) && std::ranges::any_of(visible_tones, has_excerpt_in_window);
             if (strip) {
                 constexpr std::size_t excerpt_width = 80, gap = 6;
                 const auto width = columns.size();
@@ -458,7 +465,7 @@ BitmapSource raster_tone_scope(EachTone each_tone, std::uint64_t end_sample, std
                     tone_width = std::min(tone_width * 2, width);
                 const auto pitch = tone_width + gap;
                 const auto capacity = (width + gap) / pitch;
-                std::erase_if(visible_tones, [&](const VisibleTone& visible) { return !starts_in_window(visible); });
+                std::erase_if(visible_tones, [&](const VisibleTone& visible) { return !has_excerpt_in_window(visible); });
                 std::ranges::sort(visible_tones, {}, [](const VisibleTone& visible) { return visible.tone->first_sample; });
                 if (visible_tones.size() > capacity)
                     visible_tones.erase(visible_tones.begin(), visible_tones.end() - capacity);
@@ -466,12 +473,28 @@ BitmapSource raster_tone_scope(EachTone each_tone, std::uint64_t end_sample, std
                 for (std::size_t index = 0; index < visible_tones.size(); ++index) {
                     auto& visible = visible_tones[index];
                     const auto& tone = *visible.tone;
-                    const auto fraction = static_cast<long double>(std::min(tone.end_sample, end_sample) - tone.first_sample) /
-                        (tone.end_sample - tone.first_sample);
+                    const auto display_left = static_cast<long double>(index * pitch);
+                    const auto measured_end = std::min(tone.end_sample, end_sample);
                     auto& clip = visible.interval;
-                    clip.left = static_cast<long double>(index * pitch);
-                    clip.right = clip.left + tone_width;
-                    clip.visible_right = std::lerp(clip.left, clip.right, fraction);
+                    if (sub9_overview(tone) && !tone.sampled_excerpt) {
+                        // Keep the measured tail at the real IF frequency. A
+                        // full Sub9 visit can hold forty cycles, too many to
+                        // resolve in one column strip at the word scale.
+                        const auto excerpt_window = tone.if_timebase.spacing_samples;
+                        const auto measured_span = measured_end - std::max(first_sample, tone.first_sample);
+                        const auto omitted = excerpt_window - std::min<std::uint64_t>(measured_span, excerpt_window);
+                        clip = interval(tone, measured_end, excerpt_window, static_cast<unsigned>(tone_width));
+                        clip.left += display_left;
+                        clip.right += display_left;
+                        clip.visible_left = display_left + static_cast<long double>(omitted) * tone_width / excerpt_window;
+                        clip.visible_right += display_left;
+                    } else {
+                        const auto fraction = static_cast<long double>(measured_end - tone.first_sample) /
+                            (tone.end_sample - tone.first_sample);
+                        clip.left = clip.visible_left = display_left;
+                        clip.right = clip.left + tone_width;
+                        clip.visible_right = std::lerp(clip.left, clip.right, fraction);
+                    }
                 }
             }
 
@@ -514,7 +537,7 @@ BitmapSource raster_tone_scope(EachTone each_tone, std::uint64_t end_sample, std
                 const auto inset_end = std::min(tone.end_sample,end_sample);
                 const auto visible = interval(tone,inset_end,inset_window,static_cast<unsigned>(inset.size()));
                 plot_signal(inset,tone,visible,detail.bounds,scale,newest->strength);
-                plot_impulses(inset,tone,visible.left,visible.right,visible.visible_right,detail.bounds);
+                plot_impulses(inset,tone,visible,detail.bounds);
             }
         }
         paint_rows(request, sink, color_enabled, columns, bounds, detail);
@@ -522,6 +545,22 @@ BitmapSource raster_tone_scope(EachTone each_tone, std::uint64_t end_sample, std
 }
 
 } // namespace
+
+std::string scope_downmix_caption(const matrix::ScopeTimebase& timebase) {
+    const auto hertz = timebase.frequency_hz();
+    std::ostringstream text;
+    if (hertz < 1.) text << std::setprecision(4) << hertz * 1000. << " mHz downmix";
+    else text << std::fixed << std::setprecision(1) << hertz << " Hz downmix";
+    return text.str();
+}
+
+std::string scope_duration_caption(double seconds, const matrix::ScopeTimebase& timebase) {
+    std::ostringstream text;
+    text << std::fixed << std::setprecision(2);
+    if (timebase.iq_rate == matrix::sub9_iq_rate_hz && seconds >= 3600.) text << seconds / 3600. << " h";
+    else text << seconds << " s";
+    return text.str();
+}
 
 BitmapSource tone_scope_source(std::vector<std::shared_ptr<const matrix::Receipt>> receipts,
                                std::uint64_t end_sample, std::uint64_t window_samples,

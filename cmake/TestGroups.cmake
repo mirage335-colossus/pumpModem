@@ -125,6 +125,7 @@ set(_aliases
   "triad_tensor_cuda_half_fft=test_triad_tensor_fft"
   "build_speculation_codegen=test_speculation"
   "matrix_simulation_replay=matrix_simulation"
+  "matrix_audio_sub9=test_matrix_audio"
   "web_worker=datapump-worker" "web_preview=datapump-worker"
   "wasm_runtime=datapump-wasm-page" "wasm_live=datapump-wasm-page" "web_live=datapump-worker"
   "audio_entropy_helper_filter=test_audio_entropy_helper_filter")

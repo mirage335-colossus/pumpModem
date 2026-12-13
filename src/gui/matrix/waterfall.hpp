@@ -66,7 +66,7 @@ public:
     Cursor cursor() const;
     bool seek_data(std::uint64_t sample, std::uint64_t ordinal);
     std::uint64_t selected_capture_end() const;
-    int iq_rate() const { return profile_ ? profile_->iq_rate() : datapump::matrix::sample_rate; }
+    double iq_rate() const { return profile_ ? profile_->iq_rate_hz() : datapump::matrix::sample_rate; }
     datapump::matrix::ScopeTimebase scope_timebase() const;
     std::size_t scope_window_samples() const;
     void select_row(std::size_t newest_index);
@@ -102,7 +102,7 @@ private:
     struct SpectrumRef {
         std::span<const float> power_db;
         std::optional<float> noise_db;
-        std::size_t fft_samples, looks;
+        std::size_t fft_samples, aperture_samples, looks;
         std::uint64_t first, end;
         bool modeled_noise;
     };

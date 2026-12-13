@@ -60,10 +60,7 @@ void validate_transmit_words(const Profile& profile, std::span<const std::uint16
     const auto block = profile.block_samples();
     if (!block || payloads.size() > std::numeric_limits<std::size_t>::max() / block)
         throw Error("Matrix transmission sample count overflows.");
-    // A validated Matrix block is small enough to do the rate conversion in
-    // 64 bits, even when size_t is the browser's 32-bit word size.
-    const auto audio_block = std::uint64_t(block) * audio_rate / profile.iq_rate();
-    if (payloads.size() > std::numeric_limits<std::size_t>::max() / audio_block)
+    if (!profile.audio_samples_fit(block * payloads.size()))
         throw Error("Matrix audio transmission sample count overflows.");
 }
 
@@ -128,7 +125,7 @@ void schedule_utc_transmission(const Profile& profile, const Crypto& key, std::s
     const auto fingerprint = key.confidentiality_mac({
         reinterpret_cast<const std::uint8_t*>(identity_label.data()), identity_label.size()});
     const auto lead = ceil<nanoseconds>(duration<double>(audio::minimum_lead_seconds())) + handoff_slack;
-    const auto helper_duration = nanoseconds(helper_lead * (1'000'000'000 / profile.iq_rate()));
+    const auto helper_duration = nanoseconds(helper_lead * profile.iq_sample_period_ns());
     const auto slot = profile.utc_slot();
     const auto period = profile.utc_opening_period();
     const auto clock = [] { return time_point_cast<nanoseconds>(system_clock::now()); };
@@ -209,16 +206,17 @@ constexpr std::size_t iq_queue_packet_limit = 768;
 
 std::pair<double, double> audio_band_edges(const Profile& profile, double center_hz, double extra_hz = 0) {
     if (profile.hopping) extra_hz += 6 * profile.bin_spacing_hz();
+    if (profile.sub9()) extra_hz += profile.tone_spacing_hz() / 2.;
     const double low = center_hz + profile.position_hz(profile.position_begin());
     const double high = center_hz + profile.position_hz(profile.position_begin() + profile.position_extent() - 1);
     return {low - extra_hz, high + extra_hz};
 }
 
 std::pair<double, double> transmit_audio_band(const Profile& profile, bool cover, bool with_helper) {
-    auto [low, high] = audio_band_edges(profile, grid_center_hz + profile.nominal_shift_hz);
+    auto [low, high] = audio_band_edges(profile, profile.transmit_audio_center_hz());
     if (cover) {
         const auto band = detail::cover::band(profile);
-        const double center = grid_center_hz + profile.nominal_shift_hz + band.center_hz;
+        const double center = profile.transmit_audio_center_hz() + band.center_hz;
         low = std::min(low, center - band.edge_hz - band.transition_hz);
         high = std::max(high, center + band.edge_hz + band.transition_hz);
     }
@@ -246,9 +244,9 @@ HelperMeasures measure_helper(std::span<const Sample> waveform, const Profile& p
     }
     const fft::DoublePlan plan(size, stop);
     fft::fft(spectrum, false, plan, stop);
-    const auto [low, high] = audio_band_edges(profile, grid_center_hz + profile.nominal_shift_hz,
+    const auto [low, high] = audio_band_edges(profile, profile.transmit_audio_center_hz(),
                                               guarded_cover_transition_hz);
-    const double base = grid_center_hz + profile.nominal_shift_hz;
+    const double base = profile.transmit_audio_center_hz();
     const double bins_per_hz = double(size) / profile.iq_rate();
     // Include the two partially intersecting edge bins. With no added taper,
     // this Parseval measurement includes the Helper's actual ramps and full
@@ -408,32 +406,13 @@ public:
         std::optional<CaptureDate> date;
     };
 
-    bool put(std::span<const float> samples, std::optional<CaptureDate> date = {}) {
-        std::lock_guard lock(mutex_);
-        if (closed_ || samples.empty() || samples.size() > max_packet_samples ||
-            queue_.size() == queue_limit || samples.size() > queue_sample_limit - queued_samples_) {
-            overflow_ = true;
-            closed_ = true;
-            ready_.notify_all();
-            return false;
-        }
-        queue_.push_back({std::vector<float>(samples.begin(), samples.end()), false, date});
-        queued_samples_ += samples.size();
-        ready_.notify_one();
-        return true;
+    bool put(std::span<const float> samples, std::optional<CaptureDate> date,
+             bool may_block, std::stop_token stop) {
+        return enqueue(samples, false, date, may_block, stop);
     }
 
-    bool discontinuity() {
-        std::lock_guard lock(mutex_);
-        if (closed_ || queue_.size() == queue_limit) {
-            overflow_ = true;
-            closed_ = true;
-            ready_.notify_all();
-            return false;
-        }
-        queue_.push_back({{}, true, {}});
-        ready_.notify_one();
-        return true;
+    bool discontinuity(bool may_block, std::stop_token stop) {
+        return enqueue({}, true, {}, may_block, stop);
     }
 
     std::optional<Item> take() {
@@ -443,6 +422,7 @@ public:
         auto result = std::move(queue_.front());
         queued_samples_ -= result.samples.size();
         queue_.pop_front();
+        space_.notify_one();
         return result;
     }
 
@@ -450,6 +430,7 @@ public:
         std::lock_guard lock(mutex_);
         closed_ = true;
         ready_.notify_all();
+        space_.notify_all();
     }
 
     bool overflowed() const {
@@ -458,8 +439,31 @@ public:
     }
 
 private:
+    bool enqueue(std::span<const float> samples, bool gap, std::optional<CaptureDate> date,
+                 bool may_block, std::stop_token stop) {
+        std::unique_lock lock(mutex_);
+        const auto room = [&] { return queue_.size() < queue_limit &&
+            samples.size() <= queue_sample_limit - queued_samples_; };
+        const bool valid = (gap || !samples.empty()) && samples.size() <= max_packet_samples;
+        if (may_block && valid)
+            while (!closed_ && !stop.stop_requested() && !room())
+                space_.wait_for(lock, std::chrono::milliseconds(50));
+        if (closed_ || stop.stop_requested()) return false;
+        if (!valid || !room()) {
+            overflow_ = true;
+            closed_ = true;
+            ready_.notify_all();
+            space_.notify_all();
+            return false;
+        }
+        queue_.push_back({std::vector<float>(samples.begin(), samples.end()), gap, date});
+        queued_samples_ += samples.size();
+        ready_.notify_one();
+        return true;
+    }
+
     mutable execution::Mutex mutex_;
-    execution::Condition ready_;
+    execution::Condition ready_, space_;
     std::deque<Item> queue_;
     std::size_t queued_samples_ = 0;
     bool closed_ = false;
@@ -468,8 +472,8 @@ private:
 
 class ObservationQueue {
 public:
-    explicit ObservationQueue(std::uint32_t iq_rate)
-        : limit_((observation_queue_limit * iq_rate + sample_rate - 1) / sample_rate) {}
+    explicit ObservationQueue(double iq_rate)
+        : limit_(std::max<std::size_t>(2, std::ceil(observation_queue_limit * iq_rate / sample_rate))) {}
     bool put(CaptureRow row) {
         std::lock_guard lock(mutex_);
         if (closed_) return false;
@@ -510,14 +514,20 @@ public:
         std::optional<UtcTime> utc;
         CaptureUtcSource utc_source = CaptureUtcSource::unavailable;
     };
-    explicit IqQueue(std::uint32_t iq_rate) : sample_limit_(std::size_t(iq_rate) * iq_queue_seconds) {}
-    bool put(Item item) {
-        std::lock_guard lock(mutex_);
-        if (closed_ || items_.size() == iq_queue_packet_limit ||
-            item.iq.size() > sample_limit_ - queued_samples_) {
-            overflow_ = !closed_;
+    explicit IqQueue(double iq_rate) : sample_limit_(std::ceil(iq_rate * iq_queue_seconds)) {}
+    bool put(Item item, bool may_block, std::stop_token stop) {
+        std::unique_lock lock(mutex_);
+        const auto room = [&] { return items_.size() < iq_queue_packet_limit &&
+            item.iq.size() <= sample_limit_ - queued_samples_; };
+        if (may_block && item.iq.size() <= sample_limit_)
+            while (!closed_ && !stop.stop_requested() && !room())
+                space_.wait_for(lock, std::chrono::milliseconds(50));
+        if (closed_ || stop.stop_requested()) return false;
+        if (!room()) {
+            overflow_ = true;
             closed_ = true;
             ready_.notify_all();
+            space_.notify_all();
             return false;
         }
         queued_samples_ += item.iq.size();
@@ -556,12 +566,14 @@ public:
                 ++taken_packets;
             }
         }
+        space_.notify_one();
         return item;
     }
     void close() {
         std::lock_guard lock(mutex_);
         closed_ = true;
         ready_.notify_all();
+        space_.notify_all();
     }
     bool overflowed() const {
         std::lock_guard lock(mutex_);
@@ -574,7 +586,7 @@ public:
 private:
     const std::size_t sample_limit_;
     mutable execution::Mutex mutex_;
-    execution::Condition ready_;
+    execution::Condition ready_, space_;
     std::deque<Item> items_;
     std::size_t queued_samples_ = 0;
     bool closed_ = false, overflow_ = false;
@@ -655,28 +667,40 @@ private:
 
 class CaptureConverter {
     static constexpr std::uint32_t baseband_rate = 4000;
+    static constexpr std::uint32_t sub9_intermediate_rate = 192;
+    static constexpr std::uint32_t sub9_clock_scale = 25;
+    static constexpr std::uint32_t sub9_scaled_rate = 64;
     IqResamplers input_;
     std::optional<IqResamplers> interpolation_;
+    std::uint32_t interpolation_clock_scale_;
 
 public:
-    explicit CaptureConverter(std::uint32_t iq_rate, bool wide_if = false)
-        : input_(audio_sample_rate, wide_if || iq_rate == sample_rate ? iq_rate : baseband_rate,
-                 wide_if ? audio::ResamplingBand::wide_audio : audio::ResamplingBand::standard) {
+    explicit CaptureConverter(const Profile& profile)
+        : input_(audio_sample_rate, profile.sub9() ? sub9_intermediate_rate :
+                 profile.wide_if_capture || profile.iq_rate() == sample_rate ? profile.iq_rate() : baseband_rate,
+                 profile.wide_if_capture ? audio::ResamplingBand::wide_audio : audio::ResamplingBand::standard),
+          interpolation_clock_scale_(profile.sub9() ? sub9_clock_scale : 1) {
+        // The second stage selects the exact 1:75 ratio. Express both of its
+        // rates in units of 1/25 Hz to reuse the integer-rate kernel.
+        if (profile.sub9())
+            interpolation_.emplace(sub9_intermediate_rate * sub9_clock_scale, sub9_scaled_rate);
         // A wide IF has enough separation from the conjugate image to use
         // the full complex capture band. Ordinary audio still needs the
         // narrow image filter before interpolation to its FFT clock.
-        if (!wide_if && iq_rate != sample_rate) interpolation_.emplace(baseband_rate, iq_rate);
+        else if (!profile.wide_if_capture && profile.iq_rate() != sample_rate)
+            interpolation_.emplace(baseband_rate, profile.iq_rate());
     }
 
     double passband_hz() const noexcept {
-        return interpolation_ ? std::min(input_.passband_hz(), interpolation_->passband_hz()) : input_.passband_hz();
+        return interpolation_ ? std::min(input_.passband_hz(),
+            interpolation_->passband_hz() / interpolation_clock_scale_) : input_.passband_hz();
     }
 
     template<class Consume>
     void process(std::span<const float> input, std::uint64_t& input_frame, double center_hz,
                  const Consume& consume, std::stop_token stop, bool end = false) {
         std::vector<float> real(input.size()), imag(input.size());
-        double phase = 2 * std::numbers::pi * center_hz * (input_frame % audio_sample_rate) / audio_sample_rate;
+        double phase = detail::audio_carrier_phase(center_hz, input_frame);
         const double phase_step = 2 * std::numbers::pi * center_hz / audio_sample_rate;
         for (std::size_t i = 0; i < input.size(); ++i) {
             real[i] = 2 * input[i] * static_cast<float>(std::cos(phase));
@@ -805,7 +829,7 @@ private:
                  const Observe& observe, const ObserveTone& observe_tone, bool word_local_carrier,
                  std::optional<std::uint64_t> opening_address) {
         const auto pcm_per_cell = profile.audio_samples(cell_samples);
-        const double center = grid_center_hz + profile.nominal_shift_hz;
+        const double center = profile.transmit_audio_center_hz();
         detail::TransmitToneObserver tones(profile, key, first_ordinal, payloads, data_start,
                                            observe_tone, word_local_carrier, opening_address);
         CaptureAssembler assembler([&](CaptureRow row) {
@@ -813,9 +837,9 @@ private:
             tones.append(row);
             if (observe && !stop_.stop_requested()) observe(std::move(row));
             return true;
-        }, bool(observe));
+        }, bool(observe), profile.sub9());
         const auto append_iq = [&](std::vector<Sample> iq) { assembler.append(iq); };
-        CaptureConverter converter(profile.iq_rate());
+        CaptureConverter converter(profile);
         std::uint64_t frame = 0;
         bool continuous_end = false;
         Packet packet;
@@ -830,7 +854,7 @@ private:
                 pcm = pcm.subspan(skip);
                 frame = packet.first_frame + skip;
                 assembler.gap(frame / pcm_per_cell * cell_samples);
-                converter = CaptureConverter(profile.iq_rate());
+                converter = CaptureConverter(profile);
             }
             converter.process(pcm, frame, center, append_iq, stop_);
             continuous_end = true;
@@ -854,17 +878,20 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
     profile.validate();
     auto search = requested;
     search.validate(profile.iq_rate());
+    if (search.helper_assistance && profile.receive_audio_center_hz() != grid_center_hz)
+        throw Error("Matrix Helper assistance requires the unshifted audio carrier");
     check_operation_workspace(profile, search);
     Receiver receiver(profile, key, search);
-    const auto iq_rate = static_cast<std::uint32_t>(profile.iq_rate());
+    const auto iq_rate = profile.iq_rate_hz();
     AudioQueue queue;
     IqQueue iq_queue(iq_rate);
     ObservationQueue observation_queue(iq_rate);
     std::exception_ptr converter_failure, scorer_failure;
     std::atomic<bool> configured{false};
     std::atomic<bool> ended{false};
+    std::atomic<bool> capture_may_block{false};
     const double center_frequency = profile.receive_audio_center_hz();
-    CaptureConverter converter(iq_rate, profile.wide_if_capture);
+    CaptureConverter converter(profile);
     const auto iq_passband_hz = converter.passband_hz();
     std::uint64_t input_frame = 0;
     std::uint64_t samples_since_update = 0;
@@ -880,7 +907,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
     if (observe) {
         capture_assembler = std::make_unique<CaptureAssembler>([&](CaptureRow row) {
             return observation_queue.put(std::move(row));
-        }, true, profile.wide_if_capture);
+        }, true, profile.wide_if_capture || profile.sub9());
         observation_worker = execution::Thread([&] {
             try {
                 while (auto row = observation_queue.take()) observe(std::move(*row));
@@ -918,7 +945,8 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
 
     execution::Thread converter_worker([&] {
         try {
-            const auto pcm_per_iq = static_cast<long double>(audio_sample_rate) / iq_rate;
+            const auto pcm_per_iq = static_cast<long double>(audio_sample_rate) * profile.iq_sample_period_ns() /
+                1'000'000'000;
             std::uint64_t next_iq = 0;
             std::uint64_t dated_pcm = 0;
             std::optional<CaptureDate> date;
@@ -935,7 +963,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                 next_iq += iq.size();
                 if (capture_assembler) capture_assembler->append(iq);
                 packet.iq = std::move(iq);
-                if (!iq_queue.put(std::move(packet)))
+                if (!iq_queue.put(std::move(packet), capture_may_block.load(), stop) && !stop.stop_requested())
                     throw Error("Matrix converted-IQ queue overflowed; receiver input was not silently dropped");
             };
             while (!stop.stop_requested()) {
@@ -945,9 +973,9 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                     if (capture_assembler) capture_assembler->gap();
                     IqQueue::Item gap;
                     gap.discontinuity = true;
-                    if (!iq_queue.put(std::move(gap)))
+                    if (!iq_queue.put(std::move(gap), capture_may_block.load(), stop) && !stop.stop_requested())
                         throw Error("Matrix converted-IQ queue overflowed at capture discontinuity");
-                    converter = CaptureConverter(iq_rate, profile.wide_if_capture);
+                    converter = CaptureConverter(profile);
                     input_frame = 0;
                     next_iq = 0;
                     date.reset();
@@ -983,20 +1011,24 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
         capture_options.capture_discontinuity = [&] {
             next_timing.reset();
             dating.reset();
-            queue.discontinuity();
+            queue.discontinuity(capture_may_block.load(), stop);
         };
         audio::capture(audio_sample_rate, std::string(device),
             [&](std::span<const float> samples) {
                 if (stop.stop_requested()) return false;
-                if (!use_utc) return queue.put(samples);
-                return queue.put(samples, dating.observe(samples.size(), std::exchange(next_timing, std::nullopt)));
+                const auto date = use_utc ?
+                    dating.observe(samples.size(), std::exchange(next_timing, std::nullopt)) : std::nullopt;
+                return queue.put(samples, date, capture_may_block.load(), stop);
             }, stop,
             [&](const audio::StreamFormat& format) {
                 if (format.logical_rate != audio_sample_rate)
                     throw Error("Matrix requires 48 kHz logical audio capture");
                 const auto guard_hz = double(search.carrier_radius_hz) +
-                    (profile.wide_offset_pool() ? search.wide_offset_guard_hz : 0.);
+                    (profile.wide_offset_pool() ? search.wide_offset_guard_hz : 0.) +
+                    (profile.sub9() ? 2 * profile.tone_spacing_hz() : 0.);
                 const auto [low_edge, high_edge] = audio_band_edges(profile, center_frequency, guard_hz);
+                if (profile.sub9() && std::max(center_frequency - low_edge, high_edge - center_frequency) > iq_passband_hz)
+                    throw Error("Matrix Sub9 carrier search exceeds the qualified ±1.0752 Hz IQ band");
                 if (profile.wide_offset_pool() &&
                     (low_edge < profile.capture_audio_low_hz() || high_edge > profile.capture_audio_high_hz() ||
                      std::max(center_frequency - low_edge, high_edge - center_frequency) >
@@ -1008,6 +1040,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                     ? std::max(high_edge, helper_high_audio_hz + search.carrier_radius_hz) : high_edge;
                 if (required_low < 175 || format.usable_passband_hz < required_high)
                     throw Error("Selected audio device cannot pass both Matrix band edges and the configured search guard");
+                capture_may_block.store(format.capture_callback_may_block);
                 configured.store(true, std::memory_order_release);
                 if (ready) ready();
             }, capture_options);
@@ -1102,7 +1135,7 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
             return produced;
         }, stop,
         [&](const audio::StreamFormat& format) {
-            const auto [low_edge, high_edge] = audio_band_edges(profile, grid_center_hz + profile.nominal_shift_hz);
+            const auto [low_edge, high_edge] = audio_band_edges(profile, profile.transmit_audio_center_hz());
             if (format.logical_rate != audio_sample_rate ||
                 low_edge < 175 || format.usable_passband_hz < high_edge)
                 throw Error("Selected audio device cannot pass the configured Matrix transmit band");
@@ -1222,6 +1255,32 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
         !std::isfinite(power.cover_watts) || power.cover_watts < 0 ||
         !std::isfinite(power.calibrated_pep_watts) || power.calibrated_pep_watts <= 0)
         throw Error("Matrix FSK and calibrated PEP powers must be finite and positive, with nonnegative cover power.");
+    if (profile.sub9()) {
+        if (power.helper || power.cover_watts > 0) {
+            report.status = "Matrix Sub9 calibrated transmission supports DATA without Helper or cover.";
+            throw Error(report.status);
+        }
+        // The direct Sub9 waveform uses a constant magnitude over all DATA
+        // tones. Evaluate the configured radio power against that electrical
+        // model without expanding the multi-day PCM sequence or resampling
+        // it with the ordinary HF interpolator.
+        const auto peak = std::sqrt(power.fsk_watts) / std::sqrt(power.calibrated_pep_watts);
+        report.composite_mean_watts = report.sampled_peak_watts = report.reconstructed_pep_watts = power.fsk_watts;
+        report.full_scale_peak_fraction = peak;
+        if (!(peak >= std::numeric_limits<float>::min() && peak <= 1.)) {
+            report.status = "The requested Matrix Sub9 tone amplitude is outside its calibrated PEP reference.";
+            throw Error(report.status);
+        }
+        if (peak * playback_gain > 1.) {
+            report.status = "Selected TX Volume exceeds the calibrated Matrix peak drive limit. Lower TX Volume.";
+            throw Error(report.status);
+        }
+        report.status = "Modeled constant-envelope Matrix Sub9 FSK fits the calibrated PEP reference.";
+        transmit(profile, key, ordinal, payloads, device, static_cast<float>(peak), stop,
+                 observe, observe_tone, observe_progress, playback_gain);
+        report.supported = true;
+        return;
+    }
     const double cover_ratio = power.cover_watts / power.fsk_watts;
     if (power.cover_watts > 0 && cover_ratio == 0)
         throw Error("The requested Matrix cover-to-FSK ratio is below the supported numeric range.");
@@ -1260,8 +1319,8 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
     std::vector<Sample> helper_iq;
     std::size_t helper_lead = 0;
     if (power.helper) {
-        if (profile.waveform != Waveform::standard)
-            throw Error("Calibrated Matrix Helper requires the 6.25 Hz rate and spacing waveform.");
+        if (profile.waveform != Waveform::standard || profile.transmit_audio_center_hz() != grid_center_hz)
+            throw Error("Calibrated Matrix Helper requires the unshifted 6.25 Hz rate and spacing waveform.");
         if (!std::isfinite(power.helper_stray_limit_db))
             throw Error("The declared Matrix Helper stray-power limit must be finite.");
         power.helper->validate();
@@ -1376,8 +1435,7 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
     std::uint64_t output_frame = 0;
     audio::Resampler real(profile.iq_rate(), audio_sample_rate);
     audio::Resampler imag(profile.iq_rate(), audio_sample_rate);
-    const double phase_step = 2 * std::numbers::pi *
-        (grid_center_hz + profile.nominal_shift_hz) / audio_sample_rate;
+    const double phase_step = 2 * std::numbers::pi * profile.transmit_audio_center_hz() / audio_sample_rate;
     const double drive = std::sqrt(.5) / std::sqrt(power.calibrated_pep_watts);
     const auto source_size = long_hold ? data_sample_count : iq.size();
     PlaybackProgressReporter progress(observe_progress, profile.audio_samples(source_size));

@@ -3,7 +3,9 @@
 #include "datapump/execution_resources.hpp"
 #include "datapump/matrix/link_plan.hpp"
 #include "datapump/matrix/session.hpp"
+#include "../src/frequency_parse.hpp"
 
+#include <algorithm>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -137,6 +139,9 @@ IntervalArgument interval_argument(std::string_view value, std::string_view flag
 
 Options parse(int argc, char** argv) {
     Options options;
+    const auto link_carrier = std::any_of(argv + 1, argv + argc, [](const char* argument) {
+        return std::string_view(argument) == "--link-auto";
+    });
     bool carrier_motion_declared = false;
     bool auto_waveform_requested = false;
     const auto declare_carrier_motion = [&]() -> LinkInputs& {
@@ -151,7 +156,7 @@ Options parse(int argc, char** argv) {
         if (flag == "--help") {
             std::cout << "matrix_simulation [--compute automatic|cpu|gpu] [--workers N] "
                          "[--channel flat|two-ray|diffuse|bounded-rays] [--seed N] [--trials N] [--jobs N] [--payload 0..1023] "
-                         "[--link-auto [--tx-dbm DBM --path-loss-db DB --noise-dbm-hz DBM_HZ --extra-margin-db DB] [--at-reserve]] "
+                         "[--link-auto [--carrier auto|FREQUENCY] [--tx-dbm DBM --path-loss-db DB --noise-dbm-hz DBM_HZ --extra-margin-db DB] [--at-reserve]] "
                          "[--oscillator ID --rf-oscillator ID --shift HZ --spread-preset ID] "
                          "[--oscillator-environment auto|steady-room|indoor-hvac|rapid-thermal|verified-lock|offset-only "
                          "| --carrier-slew-hz-per-second HZ_PER_S|unknown | --experimental-daily-carrier] "
@@ -182,6 +187,8 @@ Options parse(int argc, char** argv) {
                          "[--covariance-width HZ] [--covariance-delay MS] "
                          "[--quiet-slots 1|2] [--quiet] [--quiet-advance SECONDS] [--quiet-window-seconds SECONDS] [--no-detector]\n"
                          "--link-auto applies the declared link's waveform and receiver search on the UTC calendar.\n"
+                         "With --link-auto, --carrier is the absolute RF frequency, including --shift. Otherwise it is the manual offset in Hz.\n"
+                         "--waveform sub9 uses --link-auto with the none, sub9-best, or sub9-moderate spread preset.\n"
                          "--plan-only prints the --link-auto decision and exits before simulation.\n"
                          "--at-reserve subtracts the requested margin from the link C/N0 for the test.\n"
                          "--oscillator-environment selects an engineering slew allowance for the named oscillators.\n"
@@ -272,9 +279,10 @@ Options parse(int argc, char** argv) {
         }
         if (i + 1 >= argc) throw std::invalid_argument("Missing value for " + std::string(flag));
         const std::string_view value(argv[++i]);
-        if (flag == "--carrier" || flag == "--clock-ppm" || flag == "--drift" || flag == "--channel" ||
+        if ((flag == "--carrier" && !link_carrier) || flag == "--clock-ppm" || flag == "--drift" || flag == "--channel" ||
             flag == "--spread" || flag == "--delay") options.manual_channel = true;
-        if ((flag == "--waveform" && value != "auto") || flag == "--copies" || flag == "--hold" || flag == "--position-pool")
+        if ((flag == "--waveform" && value != "auto" && value != "sub9") || flag == "--copies" ||
+            flag == "--hold" || flag == "--position-pool")
             options.geometry_explicit = true;
         const bool budget_field = flag == "--tx-dbm" || flag == "--path-loss-db" || flag == "--noise-dbm-hz" ||
             flag == "--extra-margin-db";
@@ -389,7 +397,18 @@ Options parse(int argc, char** argv) {
             else throw std::invalid_argument("Position pool must be wide or guarded");
         }
         else if (flag == "--arrival") options.arrival = number<double>(value, flag);
-        else if (flag == "--carrier") options.carrier = number<double>(value, flag);
+        else if (flag == "--carrier") {
+            if (link_carrier) {
+                if (!options.declaration) options.declaration.emplace();
+                if (value == "auto" || value == "Auto") options.declaration->carrier_hz.reset();
+                else {
+                    const auto frequency = datapump::frequency_input::parse(value);
+                    if (!frequency || *frequency <= 0.)
+                        throw std::invalid_argument("Declared --carrier requires Auto or a positive absolute frequency");
+                    options.declaration->carrier_hz = *frequency;
+                }
+            } else options.carrier = number<double>(value, flag);
+        }
         else if (flag == "--common-doppler-hz") options.common_doppler_hz = number<double>(value, flag);
         else if (flag == "--ordinal-offset") options.ordinal_offset = number<unsigned>(value, flag);
         else if (flag == "--search-radius") { options.search_radius = number<float>(value, flag); options.search_radius_explicit = true; }
@@ -458,6 +477,8 @@ Options parse(int argc, char** argv) {
         throw std::invalid_argument("Link budget options, --at-reserve and --plan-only require --link-auto");
     if (!options.link_auto && auto_waveform_requested)
         throw std::invalid_argument("--waveform auto requires --link-auto");
+    if (!options.link_auto && options.waveform == Waveform::sub9)
+        throw std::invalid_argument("--waveform sub9 requires --link-auto and a compatible spread declaration");
     if (options.link_auto && options.geometry_explicit)
         throw std::invalid_argument("--link-auto chooses the waveform, copies, hold, position pool and hopping");
     if (options.link_auto && (options.ordinals || options.ordinal_offset))
@@ -620,7 +641,7 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
     Trial result;
     try {
         profile.validate();
-        const auto iq_rate = profile.iq_rate();
+        const auto iq_rate = profile.iq_rate_hz();
         const double block_en0 = cn0_db_hz
             ? *cn0_db_hz + 10.0 * std::log10(double(profile.block_samples()) / iq_rate)
             : options.en0;
@@ -698,7 +719,7 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
                     search.clock_trial_ppm = static_cast<float>(plan.declared_oscillators.clock_bound_ppm);
             }
             if (declared_search.long_diffuse_projection && !search.long_carrier_wander_hz &&
-                long_diffuse_envelope(iq_rate, declared_search.long_diffuse_doppler_hz,
+                long_diffuse_envelope(profile.iq_rate(), declared_search.long_diffuse_doppler_hz,
                     search.carrier_radius_hz, search.clock_tolerance_ppm)) {
                 search.long_diffuse_projection = true;
                 search.long_diffuse_doppler_hz = declared_search.long_diffuse_doppler_hz;
@@ -790,7 +811,7 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
             }
             Receiver receiver(profile, key, search);
             if (capture_utc) receiver.set_capture_utc(*capture_utc);
-            const auto ns_per_sample = (1'000'000'000ULL + iq_rate - 1) / iq_rate;
+            const auto ns_per_sample = static_cast<std::uint64_t>(profile.iq_sample_period_ns());
             auto remaining_utc_samples = capture_utc
                 ? static_cast<std::uint64_t>((UtcTime::max() - *capture_utc).count()) / ns_per_sample
                 : std::numeric_limits<std::uint64_t>::max();
@@ -830,7 +851,7 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
                 const auto clock_ppm = std::abs(search.clock_trial_ppm);
                 const auto clock_margin = std::size_t(std::ceil(profile.block_samples() * clock_ppm /
                                                                  (1.e6 - clock_ppm)));
-                const auto warm_limit = initial_samples + clock_margin + iq_rate;
+                const auto warm_limit = initial_samples + clock_margin + static_cast<std::size_t>(std::ceil(iq_rate));
                 const auto step = search.fine_phase_search ? std::size_t{1} : profile.acquisition_step_samples();
                 feed_chunks(initial_samples);
                 while (!result.processing.scored_through && !result.processing.acquisition_exhausted &&
@@ -951,7 +972,8 @@ int main(int argc, char** argv) {
         std::optional<LinkPlan> planned;
         if (options.link_auto) {
             const auto& inputs = options.declaration.value();
-            planned = plan_link(inputs, profile);
+            const auto waveform = options.waveform == Waveform::sub9 ? std::optional{Waveform::sub9} : std::nullopt;
+            planned = plan_link(inputs, profile, waveform);
             if (!planned->fits && !options.plan_only)
                 throw std::invalid_argument("Matrix Auto rejected link. " + planned->limit);
             profile = planned->profile;
@@ -967,7 +989,7 @@ int main(int argc, char** argv) {
                 oscillator_environment_id(inputs.oscillator_environment);
             std::cout << "link_auto=1 plan_fits=" << planned->fits << " waveform=" << waveform_id(profile.waveform)
                       << " copies=" << profile.copies << " hold=" << profile.cells_per_tone
-                      << " iq_rate=" << profile.iq_rate() << " planned_path_loss_db=" << inputs.path_loss_db
+                      << " iq_rate=" << profile.iq_rate_hz() << " planned_path_loss_db=" << inputs.path_loss_db
                       << " word_seconds=" << planned->word_seconds
                       << " data_word_iq_samples=" << (planned->word_seconds > 0. ? profile.block_samples() : 0)
                       << " plan_cn0_db_hz=" << planned->cn0_db_hz << " estimated_margin_db=" << planned->margin_db
@@ -1021,7 +1043,8 @@ int main(int argc, char** argv) {
             }
         }
         profile.validate();
-        const auto quiet_limit = profile.long_tone_energy() ? double(profile.block_samples()) / profile.iq_rate() : 120.;
+        const auto quiet_limit = profile.long_tone_energy() || profile.sub9() ?
+            double(profile.block_samples()) / profile.iq_rate_hz() : 120.;
         if (!(options.quiet_advance >= 0 && options.quiet_advance <= quiet_limit) ||
             (options.quiet_advance > 0 && !options.quiet))
             throw std::invalid_argument("Quiet advance needs --quiet and must be between zero and " +
@@ -1279,7 +1302,7 @@ int main(int argc, char** argv) {
             if (!result.error.empty()) std::cout << " error=" << result.error;
             std::cout << '\n';
             if (options.quiet_window && result.quiet_warmup_samples > 0) {
-                const auto rate = profile.iq_rate();
+                const auto rate = profile.iq_rate_hz();
                 std::cout << "quiet_warmup_trial=" << trial << " samples=" << result.quiet_warmup_samples
                           << " push_seconds=" << result.quiet_warmup_push_seconds << '\n';
                 for (std::size_t i = 0; i < result.quiet_windows.size(); ++i) {
@@ -1310,7 +1333,7 @@ int main(int argc, char** argv) {
             if (const auto rss = peak_process_rss_kib()) std::cout << "quiet_peak_process_rss_kib=" << *rss << '\n';
         }
         std::cout << "trials=" << options.trials << " jobs=" << options.jobs
-                  << " waveform=" << waveform_id(profile.waveform) << " iq_rate=" << profile.iq_rate()
+                  << " waveform=" << waveform_id(profile.waveform) << " iq_rate=" << profile.iq_rate_hz()
                   << " copies=" << profile.copies << " hold=" << profile.cells_per_tone
                   << " payload=" << options.payload
                   << " background_noise=fresh_cryptographic"

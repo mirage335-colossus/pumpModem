@@ -464,7 +464,7 @@ void check_utc_compatible_periods(const datapump::Crypto& key) {
     check_vector(v6, key);
 
     for (const auto waveform : supported_waveforms) {
-        if (waveform == Waveform::standard) continue;
+        if (waveform == Waveform::standard || waveform == Waveform::sub9) continue;
         for (unsigned copies = 1; copies <= 64; ++copies) {
             for (unsigned hold = 1; hold <= 32; ++hold) {
                 const Profile profile{.copies = copies, .cells_per_tone = hold,
@@ -569,7 +569,7 @@ void check_waveform_profiles(const datapump::Crypto& key) {
         std::chrono::nanoseconds word_duration, key_slot;
         std::size_t positions;
     };
-    const std::array<Geometry, supported_waveforms.size() - 1> geometries{{
+    const std::array<Geometry, supported_waveforms.size() - 2> geometries{{
         {{"31.25 Hz UTC", utc_profile(Waveform::fast_31), 878'906'251, 0x16d,
           0xb841ad57U, 0x14aa2fb5f3c936b7ULL, 0x0198, {0, 1, 7, 16, 31, 63},
           {207, 162, 146, 179, 153, 161}, {29, 15, 23, 21, 5, 31}, {1, 1, 2, 2, 2, 1}},
@@ -666,6 +666,105 @@ void check_waveform_profiles(const datapump::Crypto& key) {
     }
 }
 
+void check_sub9_waveform(const datapump::Crypto& key) {
+    using namespace std::chrono_literals;
+    constexpr Profile profile{.copies = 1, .cells_per_tone = sub9_cells_per_tone,
+                              .address_mode = AddressMode::utc, .waveform = Waveform::sub9,
+                              .audio_carrier_hz = 8125.15};
+    static_assert(profile.iq_sample_period_ns() == 390625000 && profile.utc_slot() == 128000s &&
+                  profile.utc_opening_period() == 2048ms && profile.utc_key_slot() == 2048ms &&
+                  profile.address_step() == 62500 && profile.block_samples() == 327680);
+    static_assert(profile.position_begin() == 174 && profile.position_count() == 5 && profile.position_extent() == 5);
+    profile.validate();
+    require(parse_waveform("sub9") == profile.waveform && profile.fsk_rate_hz() == .00025 &&
+            profile.tone_spacing_hz() == .005 && profile.tone_spacing_hz() * profile.position_count() == .025 &&
+            profile.position_hz(profile.position_begin()) == -.01 &&
+            profile.position_hz(profile.position_begin() + 4) == .01,
+            "Matrix Sub9 is not the exact 25 mHz nominal allocation with 4,000-second tones");
+
+    auto invalid = profile;
+    invalid.cells_per_tone = 1;
+    bool rejected = false;
+    try { invalid.validate(); } catch (const std::invalid_argument&) { rejected = true; }
+    require(rejected, "Matrix Sub9 accepted a hold shorter than two cells");
+
+    constexpr auto instant = UtcTime{std::chrono::seconds{1'800'000'000}};
+    const auto start = utc_data_start_at_or_after(instant, profile.utc_opening_period());
+    const auto opening = utc_opening_address(start, profile.utc_opening_period());
+    require(utc_address_time(utc_transmit_word_address(profile, start, 1), profile.utc_key_slot()) ==
+            start + profile.utc_slot(), "Matrix Sub9 continuation does not preserve its exact UTC lattice");
+    const auto schedule = make_utc_opening_schedule(profile, key, opening);
+    auto fast = profile;
+    fast.cells_per_tone = sub9_tone_holds.front();
+    fast.validate();
+    const auto fast_schedule = make_utc_opening_schedule(fast, key, opening);
+    require(fast.utc_opening_period() == 2048ms && fast.utc_slot() == 12800s && fast.address_step() == 6250 &&
+            fast_schedule.tones.front().position != schedule.tones.front().position,
+            "Matrix Sub9 Auto hold changed the public UTC grid or reused the fixed hold's keyed tones");
+    auto translated = profile;
+    translated.audio_carrier_hz = 8125.45;
+    const auto translated_schedule = make_utc_opening_schedule(translated, key, opening);
+    require(fingerprint(profile, schedule).fnv64 == fingerprint(translated, translated_schedule).fnv64,
+            "Matrix Sub9 frequency translation changed its keyed schedule at the same UTC address");
+
+    std::array<std::array<std::uint8_t, symbols>, words> codewords{};
+    for (std::size_t slot = 0; slot < schedule.tones.size(); ++slot) {
+        std::array<unsigned, sub9_tone_positions> hits{};
+        for (std::size_t word = 0; word < words; ++word) {
+            const auto position = schedule.tones[slot].position[word];
+            require(profile.contains_position(position), "Matrix Sub9 selected a tone outside the requested band");
+            const auto label = position - profile.position_begin();
+            codewords[word][slot] = static_cast<std::uint8_t>(label);
+            ++hits[label];
+        }
+        require(std::ranges::all_of(hits, [](unsigned n) { return n == 204 || n == 205; }),
+                "Matrix Sub9 did not use and balance all five FSK positions");
+    }
+    std::ranges::sort(codewords);
+    require(std::ranges::adjacent_find(codewords) == codewords.end(),
+            "Matrix Sub9 assigned identical tone sequences to distinct words");
+
+    constexpr std::uint16_t payload = 0x16d;
+    const auto iq = modulate(profile, schedule, payload);
+    require(iq.size() == profile.block_samples(), "Matrix Sub9 IQ expanded to the physical PCM length");
+    if (!profile.audio_samples_fit(profile.block_samples())) {
+        bool overflow_rejected = false;
+        try { (void)AudioWaveform(profile, schedule, payload); }
+        catch (const std::invalid_argument&) { overflow_rejected = true; }
+        require(overflow_rejected, "Matrix Sub9 PCM silently wrapped on a 32-bit platform");
+        return;
+    }
+
+    const AudioWaveform waveform(profile, schedule, payload);
+    require(waveform.size_samples() == 6'144'000'000ULL,
+            "Matrix Sub9 PCM rounded or truncated the exact word duration");
+    const auto tone_frames = profile.audio_samples(profile.tone_samples());
+    const auto check_slice = [&](std::size_t first) {
+        std::array<float, 128> full{}, sliced{};
+        require(waveform.render(full, first) == full.size() &&
+                waveform.render(std::span(sliced).first(39), first) == 39 &&
+                waveform.render(std::span(sliced).subspan(39), first + 39) == sliced.size() - 39,
+                "Matrix Sub9 could not render a multi-day PCM offset in bounded chunks");
+        constexpr auto tau = 2 * std::numbers::pi_v<double>;
+        for (std::size_t i = 0; i < full.size(); ++i) {
+            const auto frame = first + i;
+            const auto slot = frame / tone_frames;
+            const auto local = frame % tone_frames;
+            const auto& tone = schedule.tones[slot];
+            const int bin = int(tone.position[payload ^ schedule.word_mask]) + first_bin;
+            // 8125.15 Hz has a 20-second phase period and each 5 mHz
+            // baseband step has a 200-second period.
+            const auto carrier_cycles = 8125.15 * (frame % (20 * audio_rate)) / audio_rate;
+            const auto tone_cycles = bin * .005 * (local % (200 * audio_rate)) / audio_rate;
+            const auto expected = std::cos(tau * (carrier_cycles + tone_cycles + tone.phase_quarters / 4.));
+            require(std::abs(full[i] - expected) < 1.e-6 && std::abs(full[i] - sliced[i]) < 1.e-6,
+                    "Matrix Sub9 rounded the carrier or changed phase when PCM chunk boundaries moved");
+        }
+    };
+    check_slice(29 * tone_frames - 52);
+    check_slice(31 * tone_frames + 201 * audio_rate - 52);
+}
+
 } // namespace
 
 int main() {
@@ -722,5 +821,6 @@ int main() {
     check_utc_compatible_periods(key);
     check_long_tone_visits(key);
     check_waveform_profiles(key);
+    check_sub9_waveform(key);
     std::cout << "Matrix experimental wire vectors passed\n";
 }

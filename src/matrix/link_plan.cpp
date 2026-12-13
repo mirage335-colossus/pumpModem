@@ -60,7 +60,8 @@ void validate_input(const LinkInputs& inputs) {
         !finite(inputs.reserve_db) || inputs.reserve_db < 0 || inputs.reserve_db > 100 ||
         !finite(inputs.shift_hz) || std::abs(inputs.shift_hz) > 300.e9 ||
         !finite(inputs.drift_hz_per_second) || inputs.drift_hz_per_second < 0 ||
-        inputs.drift_hz_per_second > 1)
+        inputs.drift_hz_per_second > 1 ||
+        (inputs.carrier_hz && (!finite(*inputs.carrier_hz) || *inputs.carrier_hz <= 0. || *inputs.carrier_hz > 300.e9)))
         throw std::invalid_argument("Matrix link inputs are outside supported finite ranges");
     if (const auto slew = inputs.carrier_slew_hz_per_second) {
         if (!(*slew >= 0 && *slew <= maximum_declared_carrier_slew_hz_per_second))
@@ -181,7 +182,7 @@ std::optional<double> carrier_slew_for_profile(const LinkInputs& inputs, const P
     if (!uses_environment(inputs)) return inputs.carrier_slew_hz_per_second;
     double rf_hz = std::abs(inputs.shift_hz), audio_hz = maximum_audio_frequency(profile);
     if (profile.wide_if_capture) {
-        const auto translation = profile.receive_audio_center_hz() - (double(grid_center_hz) + profile.nominal_shift_hz);
+        const auto translation = profile.receive_audio_center_hz() - profile.transmit_audio_center_hz();
         rf_hz += std::abs(translation);
         audio_hz += std::max(0., -translation);
     }
@@ -193,7 +194,7 @@ std::optional<double> carrier_slew_for_profile(const LinkInputs& inputs, const P
 double ordinary_carrier_envelope(const Profile& profile, double offset_hz, double initial_residual_hz,
                                  std::optional<double> slew_hz_per_second, double clock_ppm) {
     if (!slew_hz_per_second) return offset_hz;
-    const auto duration = double(profile.block_samples()) / profile.iq_rate();
+    const auto duration = double(profile.block_samples()) / profile.iq_rate_hz();
     // The constant trial nearest the word midpoint covers motion to
     // either edge. The independent absolute envelope also covers the zero trial.
     const auto excursion = .5 * duration * *slew_hz_per_second / (1. - clock_ppm * 1.e-6);
@@ -201,7 +202,7 @@ double ordinary_carrier_envelope(const Profile& profile, double offset_hz, doubl
 }
 
 double tone_seconds(const Profile& profile) {
-    return static_cast<double>(profile.tone_samples()) / profile.iq_rate();
+    return static_cast<double>(profile.tone_samples()) / profile.iq_rate_hz();
 }
 
 double rectangular_cell_power(double offset_hz, double bin_spacing_hz) {
@@ -250,6 +251,7 @@ double held_carrier_residual(const Profile& profile, double clock_ppm) {
 }
 
 bool compatible(const Profile& profile, const tuning::SpreadPreset& channel) {
+    if (profile.sub9()) return channel.id == "none" || channel.id == "sub9-best" || channel.id == "sub9-moderate";
     // Fast declares the full 2-sigma Doppler width and differential delay.
     // The adjacent-tone midpoint is at least two standard deviations away,
     // and the maximum delay leaves at least three quarters of a tone settled.
@@ -423,7 +425,7 @@ double trajectory_motion_loss(const Profile& profile, double projection_allowanc
 
 ReceiveWork estimate_receive_work(const Profile& profile, const Search& search, TrajectoryWork trajectory) {
     constexpr double apertures_per_cell = 8.;
-    const double starts = double(profile.iq_rate()) / profile.acquisition_step_samples();
+    const double starts = profile.iq_rate_hz() / profile.acquisition_step_samples();
     const double utc_span = 2. * (utc_search_radius.count() + 1. / starts);
     const double key_interval = std::chrono::duration<double>(profile.utc_key_slot()).count();
     const double addresses = (profile.utc_exact_calendar() ? std::floor(utc_span / key_interval) :
@@ -438,6 +440,13 @@ ReceiveWork estimate_receive_work(const Profile& profile, const Search& search, 
     // 62.5 Hz replay. This ranks plans and makes no hardware capacity promise.
     constexpr double projection_weight = 12.;
     constexpr double reference = 500. * (24. * 3. * 32. + projection_weight);
+    if (profile.sub9()) {
+        // Budget full independent FFTs even when adjacent starts can reuse a cell.
+        // A clipped but inconclusive search can score a second power plane.
+        const auto scoring = 2. * families * (search.spread ? 2. : 1.);
+        const auto projection = starts * tones * profile.cells_per_tone;
+        return {(scoring * tones + projection_weight * projection) / reference, scoring * words};
+    }
     if (profile.long_tone_energy()) {
         // Every short cell is projected once. All starts and word addresses
         // share the same energy history, and each tone is a range query.
@@ -538,7 +547,7 @@ double wide_offset_carrier_error(const Profile& profile, double rf_error_hz, dou
     if (!profile.wide_if_capture) return rf_error_hz + clock_ppm * 1.e-6 * receive_edge;
     // The external USB receiver is tuned below the transmit dial to place
     // its narrow transmitted tones in the middle of the wide receive IF.
-    const auto receive_translation = profile.receive_audio_center_hz() - (double(grid_center_hz) + profile.nominal_shift_hz);
+    const auto receive_translation = profile.receive_audio_center_hz() - profile.transmit_audio_center_hz();
     const auto audio_error = clock_ppm * 1.e-6 * (receive_edge + std::max(0., -receive_translation));
     return (rf_error_hz + rf_clock_ppm * 1.e-6 * std::abs(receive_translation) + audio_error) / (1. - clock_ppm * 1.e-6);
 }
@@ -985,6 +994,154 @@ LinkPlan plan_wide_offset(LinkPlan base, const LinkInputs& inputs, const tuning:
     return base;
 }
 
+double sub9_expected_bin(double offset_hz, double spread_hz, double phase_rad_sqrt_s, double seconds) {
+    // Rectangular periodogram response to the declared two-sigma Gaussian
+    // Doppler law and independent Wiener phase diffusion. The triangular
+    // lag weight is the overlap of two length-seconds rectangular windows.
+    const auto doppler = std::numbers::pi * spread_hz * seconds;
+    const auto phase = .5 * phase_rad_sqrt_s * phase_rad_sqrt_s * seconds;
+    const auto offset = 2. * std::numbers::pi * offset_hz * seconds;
+    constexpr int intervals = 128;
+    double response = 0.;
+    for (int i = 0; i < intervals; ++i) {
+        const auto time = (i + .5) / intervals;
+        response += (1. - time) * std::exp(-.5 * std::pow(doppler * time, 2.) - phase * time) *
+            std::cos(offset * time);
+    }
+    return 2. * response / intervals;
+}
+
+double sub9_keyed_contrast_energy(const Profile& profile, double residual, double spread_hz,
+                                 double phase, double time_support, double cutoff) {
+    const auto positions = profile.position_count();
+    const auto seconds = double(cell_samples) / profile.iq_rate_hz();
+    const auto centered = sub9_expected_bin(residual, spread_hz, phase, seconds);
+    double mean = 0., mean_square = 0., placement_variance = 0.;
+    for (std::size_t actual = 0; actual < positions; ++actual) {
+        double row_mean = 0., row_square = 0.;
+        for (std::size_t hypothesis = 0; hypothesis < positions; ++hypothesis) {
+            const auto error = (double(hypothesis) - double(actual)) * profile.tone_spacing_hz() + residual;
+            const auto response = sub9_expected_bin(error, spread_hz, phase, seconds);
+            row_mean += response / positions;
+            row_square += response * response / positions;
+        }
+        mean += row_mean / positions;
+        mean_square += row_square / positions;
+        placement_variance += (row_square - row_mean * row_mean) / positions;
+    }
+    // The keyed gate compares the winner against other words. Independent
+    // periodogram looks and balanced key positions give a provisional mean
+    // contrast, with separate placement and measurement variance terms.
+    const auto contrast = (centered - mean) * time_support;
+    const auto noise = (1. - 1. / positions) / profile.cells_per_tone;
+    const auto c = cutoff * cutoff * noise;
+    const auto b = 2. * c * mean;
+    const auto a = profile.tone_count() * contrast * contrast -
+        cutoff * cutoff * placement_variance - c * mean_square;
+    if (contrast <= 0. || a <= 0.) return std::numeric_limits<double>::infinity();
+    const auto per_cell = (b + std::sqrt(b * b + 4. * a * c)) / (2. * a);
+    return per_cell * profile.tone_count() * profile.cells_per_tone;
+}
+
+LinkPlan plan_sub9(LinkPlan result, const LinkInputs& inputs, const tuning::SpreadPreset& channel,
+                   double rf_error_hz, double minimum_required_en0_db = 0.) {
+    const auto& profile = result.profile;
+    if (!compatible(profile, channel)) {
+        result.limit = "Matrix Sub9 requires the None, Sub9 best, or Sub9 moderate Doppler / delay declaration.";
+        return result;
+    }
+    const auto half_width = .5 * profile.position_count() * profile.tone_spacing_hz();
+    const auto carrier = profile.transmit_audio_center_hz() + inputs.shift_hz;
+    if (!(carrier > half_width && carrier + half_width < 9000.)) {
+        result.limit = "Matrix Sub9 requires the absolute carrier and its nominal 25 mHz channel below 9 kHz.";
+        return result;
+    }
+    const auto clock_error = result.declared_clock_error_ppm;
+    const auto spacing = profile.tone_spacing_hz();
+    const auto carrier_error = rf_error_hz + clock_error * 1.e-6 * maximum_audio_frequency(profile);
+    const auto slew = result.declared_oscillators.carrier_slew_hz_per_second;
+    const auto word_seconds = std::chrono::duration<double>(profile.utc_slot()).count();
+    if (carrier_error > sub9_max_carrier_hz || clock_error > 100.) {
+        result.limit = "Matrix Sub9 oscillator offset exceeds the narrow receive aperture or sample-clock allowance.";
+        return result;
+    }
+    if (inputs.experimental_daily_carrier || inputs.drift_hz_per_second != 0.) {
+        result.limit = "Matrix Sub9 uses a bounded fixed-carrier search. The declared carrier motion needs a different receiver.";
+        return result;
+    }
+    auto search = Search{};
+    search.keep_tone_scope = true;
+    search.carrier_radius_hz = static_cast<float>(std::max(spacing / 4., carrier_error));
+    search.clock_tolerance_ppm = static_cast<float>(clock_error);
+    search.spread = true;
+    // A stationary trial can fit the word midpoint. Use the tighter of its
+    // slew allowance and the absolute allowance about the zero-offset trial.
+    const auto static_error = held_carrier_residual(profile, clock_error);
+    const auto residual = slew ? ordinary_carrier_envelope(profile, carrier_error, static_error, slew, clock_error) :
+        std::min(carrier_error, static_error);
+    if (residual >= spacing / 2.) {
+        result.limit = "Matrix Sub9 cannot keep the declared carrier motion within a separated tone across the word.";
+        return result;
+    }
+    const auto phase = result.declared_oscillators.phase_rad_sqrt_s;
+    const auto seconds = double(cell_samples) / profile.iq_rate_hz();
+    const auto response = sub9_expected_bin(residual, channel.doppler_hz, phase, seconds);
+    const auto neighbor = sub9_expected_bin(spacing - residual, channel.doppler_hz, phase, seconds);
+    const auto contrast = (1. - 1. / profile.position_count()) * (response - neighbor);
+    const auto boundary_seconds = word_seconds * clock_error / (1.e6 - clock_error) +
+        .5 * profile.acquisition_step_samples() / profile.iq_rate_hz() + .001 * channel.delay_ms;
+    const auto support = 1. - 2. * boundary_seconds / tone_seconds(profile);
+    if (contrast <= 0. || support <= 0.) {
+        result.limit = "Matrix Sub9 expected tone contrast does not cover the declared channel and oscillators.";
+        return result;
+    }
+    const auto cells = double(profile.tone_count() * profile.cells_per_tone);
+    const auto cutoff = search.energy_cutoff_for(profile, true);
+    const auto support_target = wide_energy_support_cutoff * cutoff / search.energy_cutoff * std::sqrt(cells);
+    const auto energy = std::max(support_target / (contrast * support),
+        sub9_keyed_contrast_energy(profile, residual, channel.doppler_hz, phase, support, cutoff));
+    if (!std::isfinite(energy)) {
+        result.limit = "Matrix Sub9 carrier and Doppler overlap leave insufficient expected keyed contrast.";
+        return result;
+    }
+    // The periodogram variance model assumes independent looks. The Moderate
+    // fixture near the direct estimate needed extra energy at off-grid timing.
+    const auto diffuse_allowance_db = channel.id == "sub9-moderate" ? 2. : 0.;
+    const auto required = std::max(minimum_required_en0_db, 10. * std::log10(energy) + diffuse_allowance_db);
+    const auto work = estimate_receive_work(profile, search, {});
+    result.search = search;
+    result.word_seconds = word_seconds;
+    result.block_en0_db = result.cn0_db_hz + 10. * std::log10(word_seconds);
+    result.required_en0_db = required;
+    result.margin_db = result.block_en0_db - required;
+    result.carrier_error_hz = carrier_error;
+    result.minimum_capture_audio_hz = profile.receive_audio_center_hz() - half_width - search.carrier_radius_hz;
+    result.maximum_capture_audio_hz = profile.receive_audio_center_hz() + half_width + search.carrier_radius_hz;
+    result.tx_joules_per_bit = std::pow(10., (inputs.transmit_dbm - 30.) / 10.) * word_seconds / 10.;
+    result.estimated_receiver_work = work.relative;
+    result.estimated_word_scores_per_second = work.word_scores;
+    result.fits = result.margin_db >= inputs.reserve_db;
+    result.margin_shortfall_db = std::max(0., inputs.reserve_db - result.margin_db);
+    if (!result.fits) {
+        std::ostringstream detail;
+        detail.imbue(std::locale::classic());
+        detail << std::fixed << std::setprecision(2)
+               << "Matrix Sub9 link budget is " << result.margin_shortfall_db << " dB short of the requested reserve. "
+               << "At the declared TX power and path loss, the modeled receiver input noise limit is about "
+               << inputs.noise_dbm_hz - result.margin_shortfall_db << " dBm/Hz.";
+        // P T / (N0 ln 2) bounds the information in white Gaussian noise,
+        // even with known alignment and unlimited bandwidth.
+        const auto ideal_information_bits = std::pow(10., result.block_en0_db / 10.) / std::numbers::ln2;
+        if (ideal_information_bits < 10.)
+            detail << " At the declared received energy, the ideal white-noise information bound for one word is "
+                   << std::defaultfloat << std::setprecision(3) << ideal_information_bits << " bits.";
+        result.limit = detail.str();
+    }
+    return result;
+}
+
+LinkPlan plan_link_impl(const LinkInputs&, Profile, std::optional<Waveform>, std::optional<unsigned> sub9_hold);
+
 } // namespace
 
 std::string_view oscillator_environment_id(OscillatorEnvironment environment) {
@@ -1011,6 +1168,13 @@ bool spread_compatible(const Profile& profile, std::string_view spread_id) {
 Search plan_search_for_profile(const LinkInputs& inputs, const Profile& profile) {
     validate_input(inputs);
     profile.validate();
+    if (profile.sub9()) {
+        auto declaration = inputs;
+        declaration.carrier_hz = profile.transmit_audio_center_hz() + inputs.shift_hz;
+        const auto plan = plan_link_impl(declaration, profile, Waveform::sub9, profile.cells_per_tone);
+        if (!plan.word_seconds) throw std::invalid_argument(plan.limit);
+        return plan.search;
+    }
     const auto channel = spread(inputs.spread);
     if (!compatible(profile, channel))
         throw std::invalid_argument("Matrix waveform is incompatible with the declared Doppler and delay.");
@@ -1094,8 +1258,23 @@ Search plan_search_for_profile(const LinkInputs& inputs, const Profile& profile)
 }
 
 LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Waveform> waveform) {
+    return plan_link_impl(inputs, profile, waveform, std::nullopt);
+}
+
+namespace {
+
+LinkPlan plan_link_impl(const LinkInputs& inputs, Profile profile, std::optional<Waveform> waveform,
+                        std::optional<unsigned> sub9_hold) {
     validate_input(inputs);
 
+    const bool sub9_carrier = inputs.carrier_hz && *inputs.carrier_hz < 9000.;
+    const bool sub9 = waveform == Waveform::sub9 || (!waveform && sub9_carrier);
+    if (sub9_carrier && waveform && *waveform != Waveform::sub9) {
+        LinkPlan result;
+        result.limit = "An explicit absolute carrier below 9 kHz requires the Sub9 waveform.";
+        return result;
+    }
+    profile.audio_carrier_hz = inputs.carrier_hz ? std::optional{*inputs.carrier_hz - inputs.shift_hz} : std::nullopt;
     const bool explicit_deep_hold = profile.position_pool == PositionPool::hf_wide_352 && profile.copies == 4 &&
         profile.cells_per_tone == extended_centered_visit_cells &&
         profile.waveform == Waveform::standard && (!waveform || *waveform == profile.waveform);
@@ -1103,7 +1282,17 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
     const auto channel = spread(inputs.spread);
     // The Profile shift is an audio-band keyed-waveform translation. This
     // independent input is the RF shift used by the declared radio oscillator.
-    if (!profile.wide_offset_pool() && !explicit_deep_hold) {
+    if (sub9) {
+        profile.waveform = Waveform::sub9;
+        profile.copies = 1;
+        profile.cells_per_tone = sub9_hold.value_or(sub9_cells_per_tone);
+        profile.position_pool = PositionPool::hf_wide_352;
+        profile.wide_if_capture = false;
+        profile.hopping = false;
+        profile.nominal_shift_hz = 0;
+        if (!profile.audio_carrier_hz) profile.audio_carrier_hz = sub9_default_carrier_hz;
+        profile.validate();
+    } else if (!profile.wide_offset_pool() && !explicit_deep_hold) {
         profile.copies = profile.position_pool == PositionPool::hf_guarded_128 ? 2 : 1;
         profile.hopping = false;
         profile.cells_per_tone = 1;
@@ -1148,6 +1337,20 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
     // diffuse stress with a full 2-sigma width. The manual fixed-ray fixture
     // is separate from this operating declaration.
     if (channel.doppler_hz != 0. || channel.delay_ms != 0.) result.simulation_channel = Channel::diffuse;
+    if (sub9) {
+        auto reference = plan_sub9(result, inputs, channel, rf_clock_error);
+        if (waveform) return reference;
+        // Short holds have fewer independent power looks. Retain at least
+        // the original profile's modeled energy requirement when it can be
+        // quoted. Evaluate each hold's own spread, clock and slew losses.
+        for (const auto hold : sub9_tone_holds) {
+            if (hold == sub9_cells_per_tone) break;
+            result.profile.cells_per_tone = hold;
+            auto candidate = plan_sub9(result, inputs, channel, rf_clock_error, reference.required_en0_db);
+            if (candidate.fits) return candidate;
+        }
+        return reference;
+    }
     const auto ordinary_carrier_error = rf_clock_error + baseband.clock_error_ppm * 1.e-6 * maximum_audio_frequency(profile);
     if (profile.wide_offset_pool())
         return plan_wide_offset(result, inputs, channel, rf_clock_error, waveform);
@@ -1262,6 +1465,7 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
     };
     const auto minimum_copies = profile.copies;
     for (const auto geometry : supported_waveforms) {
+        if (geometry == Waveform::sub9) continue;
         if (waveform && geometry != *waveform) continue;
         if (geometry != Waveform::standard && profile.position_pool != PositionPool::hf_wide_352) continue;
         profile.waveform = geometry;
@@ -1512,6 +1716,8 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
     result.limit = detail.str();
     return result;
 }
+
+} // namespace
 
 void apply_declared_simulation(Simulation& simulation, const LinkPlan& plan, bool wander) {
     simulation.oscillators = plan.declared_oscillators;

@@ -479,9 +479,15 @@ void matrix_link_commands() {
           "Matrix launch settings did not round trip in one line");
     const auto partial=parse_matrix_link("--tx-power -25.5dBm --spread-preset off");
     check(partial.transmit_power==MatrixPower{-25.5,"dbm"}&&partial.spread=="none"&&
-          !partial.path_loss_db&&!partial.shift_oscillator&&!partial.waveform&&!partial.carrier_motion&&
+          !partial.path_loss_db&&!partial.shift_oscillator&&!partial.waveform&&!partial.carrier_motion&&!partial.carrier&&
           parse_matrix_link(format_matrix_link(partial))==partial,
           "A partial Matrix command replaced omitted fields or lost the dBm declaration");
+    const auto carrier=parse_matrix_link("--carrier '8.12345 kHz' --shift 119.375Hz");
+    const auto carrier_auto=parse_matrix_link("--carrier Auto");
+    check(carrier.carrier==MatrixCarrier{8123.45}&&carrier.shift_hz==119.375&&
+          parse_matrix_link(format_matrix_link(carrier))==carrier&&
+          carrier_auto.carrier==MatrixCarrier{}&&parse_matrix_link(format_matrix_link(carrier_auto))==carrier_auto,
+          "Absolute Matrix carrier, RF translation and explicit Auto must round trip independently");
     const auto check_waveform=[&](std::string_view id) {
         const auto explicit_waveform=parse_matrix_link(std::string("--waveform ").append(id));
         check(explicit_waveform.waveform==id&&parse_matrix_link(format_matrix_link(explicit_waveform))==explicit_waveform,
@@ -520,6 +526,7 @@ void matrix_link_commands() {
           "An RF-only Matrix declaration did not preserve the common Auto preset");
     for(const auto bad:{"--tx-power -1W","--tx-power 0mW","--tx-power 1","--noise-dbm-hz nan",
                         "--modem robust --tx-power 1W","--shift --path-loss-db 5","--oscillator baseband-clock",
+                        "--carrier -1Hz","--carrier nAn","--carrier 1e10000Hz","--carrier ' '",
                         "--spread-preset 'unknown'","--waveform 15.625-22","--path-loss-db 150;echo","--rate 3600",
                         "--carrier-slew-hz-per-second -0.01","--oscillator-environment snow",
                         "--experimental-daily-carrier=yes","--experimental-daily-carrier --carrier-slew-hz-per-second 0",
@@ -541,6 +548,20 @@ void matrix_link_commands() {
             "Unsupported Matrix programmatic power unit accepted");
     rejects([]{(void)format_matrix_link({.carrier_motion=MatrixCarrierMotion{.slew_hz_per_second=0.,
                 .rf_environment="steady-room"}});},"Incompatible programmatic Matrix motion settings accepted");
+}
+void matrix_carrier_control_layout() {
+    const auto& controls=ui::console_screen();
+    const auto carrier=std::ranges::find(controls,ui::Field::matrix_link_carrier,&ui::Control::field);
+    check(carrier!=controls.end()&&carrier->kind==ui::Kind::text&&carrier->slot==ui::Slot::matrix_link_carrier,
+          "Matrix Console did not expose an editable absolute carrier control");
+    for(const auto width:{900,ui::min_width,ui::default_width}) {
+        const ui::DesktopLayout layout(width,ui::matrix_min_height);
+        const auto& field=layout[carrier->slot];
+        const auto& status=layout[ui::Slot::matrix_link_status];
+        const auto& command=layout[ui::Slot::matrix_link_command];
+        check(field.w>=110&&field.x+field.w<=status.x&&status.w>=104&&status.x+status.w<=command.x,
+              "Matrix Carrier compressed the link status or collided with the link command");
+    }
 }
 void startup() {
     const auto invoke=[](std::vector<std::string> arguments,const std::function<int(Launch)>& run) {
@@ -599,6 +620,12 @@ void startup() {
               "Matrix startup did not select the requested oscillator environment on the Console");
         return 26;
     })==26,"The Matrix oscillator environment failed through the actual launcher");
+    check(invoke({"--modem=matrix","--simulation","--carrier","8.12345 kHz"},[](Launch launch) {
+        check(!launch.settings&&launch.simulation&&launch.matrix_link&&
+              launch.matrix_link->carrier==launch_command::MatrixCarrier{8123.45},
+              "Matrix startup sent the absolute carrier to the wrong modem or lost its precision");
+        return 26;
+    })==26,"The Matrix carrier command failed through the actual launcher");
     check(invoke({"--modem","matrix","--tx-power","1mW","--path-loss-db","175",
                   "--noise-dbm-hz","-174","--extra-margin-db","3","--oscillator","crystal",
                   "--rf-oscillator","ic-7100","--spread-preset","hf-midlatitude-moderate","--waveform","auto",
@@ -641,6 +668,6 @@ void startup() {
 }
 }
 int main() {
-    try {parsing_and_formatting();helper_settings();invalid_commands();matrix_link_commands();startup();std::cout<<"GUI launch command tests passed\n";return 0;}
+    try {parsing_and_formatting();helper_settings();invalid_commands();matrix_link_commands();matrix_carrier_control_layout();startup();std::cout<<"GUI launch command tests passed\n";return 0;}
     catch(const std::exception& error){std::cerr<<"GUI launch command tests failed: "<<error.what()<<'\n';return 1;}
 }

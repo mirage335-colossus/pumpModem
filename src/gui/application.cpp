@@ -276,10 +276,14 @@ void Application::preset(const ui::Control& declaration,const std::string& id) {
     if(declaration.kind!=ui::Kind::text||declaration.read_only||!accepts_input(declaration))return;
     const auto& options=control(declaration).state.options;
     const auto found=std::find_if(options.begin(),options.end(),[&](const auto& option){return option.id==id&&option.enabled;});
-    if(found!=options.end()) {
-        edit(declaration,found->id);
-        if(!fast_ui::owns(declaration.field)&&!legacy_ui::owns(declaration.field))impl_->controller.commit_target(declaration.field);
+    if(found==options.end())return;
+    if(declaration.field==ui::Field::matrix_radio_fsk) {
+        if(const auto problem=ui::edit_error(declaration,found->id);!problem.empty()) {report_error(problem);return;}
+        impl_->matrix_controller.preset_transmit_power_mw(found->id);
+        return;
     }
+    edit(declaration,found->id);
+    if(!fast_ui::owns(declaration.field)&&!legacy_ui::owns(declaration.field))impl_->controller.commit_target(declaration.field);
 }
 void Application::select(ui::Field field,std::string id) {
     if(closing()||field==ui::Field::count||!this->field(field).visible)return;
@@ -902,6 +906,7 @@ int gui_main(int argc,char** argv,const char* backend,const std::function<int(La
                     <<"Matrix Console: --modem matrix [--simulation] [--tx-power 1mW --path-loss-db 154\n"
                     <<"--noise-dbm-hz -174 --extra-margin-db 3 --oscillator crystal\n"
                     <<"--rf-oscillator baseband-clock --spread-preset hf-midlatitude-moderate --shift 0].\n"
+                    <<"  --carrier auto|FREQUENCY selects the absolute carrier including RF shift.\n"
                     <<"  --oscillator-environment auto|steady-room|indoor-hvac|rapid-thermal|verified-lock|offset-only (default auto).\n"
                     <<"  --baseband-oscillator-environment ID and --rf-oscillator-environment ID override the common preset for each reference.\n"
                     <<"  --carrier-slew-hz-per-second 0.005 supplies a measured override in Hz/s.\n"

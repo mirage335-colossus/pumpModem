@@ -338,6 +338,7 @@ if(NOT DATAPUMP_BUILD_WASM)
     add_executable(test_matrix_audio tests/test_matrix_audio.cpp)
     target_link_libraries(test_matrix_audio PRIVATE datapump_matrix)
     add_test(NAME matrix_audio COMMAND test_matrix_audio)
+    add_test(NAME matrix_audio_sub9 COMMAND test_matrix_audio --sub9-audio)
   endif()
 endif()
 add_library(datapump_robust_session STATIC src/live.cpp src/robust_profile.cpp

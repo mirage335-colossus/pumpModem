@@ -561,6 +561,122 @@ void receive_spectrum_maps_full_cell_fft_and_retains_live_floor() {
           "Matrix live noise estimator carried the old floor through a capture discontinuity");
 }
 
+void sub9_waterfall_preserves_millihertz_and_physical_time() {
+    using namespace matrix;
+    using namespace matrix_ui;
+    const Profile profile{.copies=1,.cells_per_tone=sub9_cells_per_tone,
+        .waveform=Waveform::sub9,.audio_carrier_hz=8125.15};
+    Waterfall waterfall;
+    waterfall.configure_profile(profile,.0049,true);
+    waterfall.set_view(WaterfallView::receive_spectrum);
+    waterfall.set_replay_position(0);
+    waterfall.set_zoom(7);
+    CaptureRow row;
+    row.snapshot_step_samples=cell_samples;
+    row.noise_reference_db=-80.f;
+    row.power_db.fill(-80.f);
+    row.wide_power_db.assign(cell_samples,-80.f);
+    row.wide_power_db[cell_samples/2+1]=-77.f;
+    auto averaged=std::make_shared<AveragedCaptureSpectrum>();
+    averaged->fft_samples=4 * cell_samples;
+    averaged->aperture_samples=cell_samples;
+    averaged->looks=1;
+    averaged->noise_reference_db=-80.f;
+    averaged->power_db.assign(averaged->fft_samples,-80.f);
+    averaged->power_db[averaged->fft_samples/2+5]=-77.f;
+    row.averaged_spectrum=std::move(averaged);
+    waterfall.push_live(std::move(row));
+    waterfall.set_replay_position(cell_samples);
+    const auto caption=waterfall.band_caption();
+    const auto raster=paint_waterfall(waterfall,250,2);
+    const auto peak=waterfall_pixel(raster,174,1)[2];
+    const auto shoulder=waterfall_pixel(raster,169,1)[2];
+    const auto background=waterfall_pixel(raster,164,1)[2];
+    check(caption.find("8125.13500–8125.16500 Hz audio")!=std::string::npos&&
+          caption.find("1.25 mHz steps / 5.00 mHz resolution")!=std::string::npos&&
+          caption.find("1 × 200 s looks")!=std::string::npos&&
+          caption.find("-5 to +10 dB vs modeled noise")!=std::string::npos&&
+          peak < 255 && peak > shoulder && shoulder > background,
+          "Matrix Sub9 replay clipped or misrepresented the finer samples of the measured spectrum");
+    waterfall.set_view(WaterfallView::fft_power);
+    const auto raw=paint_waterfall(waterfall,7,2);
+    check(waterfall.band_caption().find("200.00 s FFT snapshots every 200.00 s")!=std::string::npos&&
+          waterfall_pixel(raw,4,1)[2]>waterfall_pixel(raw,3,1)[2],
+          "Matrix Sub9 captured FFT discarded millihertz detail or the 2.56-sample/s clock");
+}
+
+void sub9_decoded_scope_shows_measured_tone_excerpts() {
+    using namespace matrix;
+    using namespace matrix_ui;
+    const Profile profile{.copies=1,.cells_per_tone=sub9_cells_per_tone,
+        .waveform=Waveform::sub9,.audio_carrier_hz=8125.15};
+    Waterfall plots;
+    plots.configure_profile(profile);
+    auto data=std::make_shared<Receipt>();
+    data->decision=Decision::data;
+    data->payload=0x17f;
+    data->scored_through=profile.block_samples();
+    data->receive_audio_center_hz=profile.receive_audio_center_hz();
+    data->detector.resize(profile.tone_count());
+    for(auto slot=profile.tone_count()-3;slot<profile.tone_count();++slot) {
+        auto& tone=data->scope_tones.emplace_back();
+        tone.slot=static_cast<unsigned>(slot);
+        tone.position=177;
+        tone.first_sample=profile.tone_offset(slot);
+        tone.end_sample=tone.first_sample+profile.tone_samples();
+        tone.if_timebase=ScopeTimebase::from_profile(profile);
+        tone.expected_phase=0;
+        tone.if_sample_stride=32;
+        tone.coherence=.75f;
+        data->detector[slot].position=tone.position;
+        const auto duration=tone.end_sample-tone.first_sample;
+        for(std::size_t i=0;tone.if_sample_center(i)<duration;++i) {
+            const auto offset=tone.if_sample_offset(i);
+            const auto phase=2*std::numbers::pi*(tone.if_timebase.cycles_at(tone.first_sample)+
+                offset/tone.if_timebase.period_samples());
+            const auto excursion=offset>=duration-tone.if_timebase.spacing_samples?.65:0.;
+            tone.if_samples.push_back(Sample(std::polar(.8,phase+excursion)));
+        }
+        tone.impulses.front()={123,8}; // Outside the measured tail presented at word scale.
+    }
+    plots.push(data);
+    const auto end=plots.selected_capture_end();
+    const auto caption=plots.tone_caption();
+    check(end==data->scope_tones.back().end_sample&&caption.starts_with("Tone 32")&&
+          caption.find("8125.15500 Hz")!=std::string::npos&&caption.find("42.67 h window")!=std::string::npos&&
+          caption.find("10 mHz downmix")!=std::string::npos,
+          "Matrix Sub9 measured scope lost its physical capture time or millihertz precision");
+
+    constexpr unsigned width=640,height=30;
+    const auto paint=[&] {
+        BitmapImage image(width,height);
+        plots.tone_source(width,height,true).paint(full_bitmap_request(width,height,false,true),
+            [&](unsigned x,unsigned y,PixelBlock block){image.blit(x,y,block);});
+        return image;
+    };
+    const auto has_both_traces=[](const BitmapImage& image,unsigned first,unsigned last) {
+        bool blue=false,red=false;
+        for(unsigned y=15;y<height;++y)for(unsigned x=first;x<last;++x) {
+            const auto color=waterfall_pixel(image,x,y);
+            blue|=color==std::array<unsigned char,3>{108,174,255};
+            red|=color==std::array<unsigned char,3>{255,78,82};
+        }
+        return blue&&red;
+    };
+    const auto overview=paint();
+    check(has_both_traces(overview,0,80)&&has_both_traces(overview,86,166)&&
+          has_both_traces(overview,172,252),
+          "Matrix Sub9 overview did not display several measured two-cycle tails and their references");
+    for(unsigned y=0;y<height;++y) {
+        const auto gap=waterfall_pixel(overview,82,y);
+        check(gap==std::array<unsigned char,3>{12,16,22}||gap==std::array<unsigned char,3>{45,54,64},
+              "Matrix Sub9 overview projected off-excerpt samples across its distinct intervals");
+    }
+    plots.set_zoom(plots.maximum_zoom());
+    check(plots.selected_capture_end()==end&&has_both_traces(paint(),0,width),
+          "Matrix Sub9 scope detail lost measured excursions or changed the capture cursor");
+}
+
 void sparse_waterfall_preserves_elapsed_time_and_plane() {
     using namespace matrix;
     using namespace matrix_ui;
@@ -2944,6 +3060,202 @@ void matrix_console_applies_only_supported_plans() {
     app.close();
 }
 
+void matrix_console_applies_sub9_carrier_presets() {
+    using F = ui::Field;
+    using C = ui::Command;
+    using namespace std::chrono_literals;
+    Application app({.simulation_only = true});
+    app.select(F::fast_mode,"matrix");
+    app.start();
+    app.select_page(ui::Page::console);
+
+    const auto& carrier=matrix_console_field(F::matrix_link_carrier);
+    const auto& command=matrix_console_field(F::matrix_link_command);
+    const auto& load=matrix_console_command(C::matrix_load_link_command);
+    const auto& options=app.field(F::matrix_link_carrier).options;
+    check(app.control(carrier).visible&&app.control(carrier).enabled&&carrier.kind==ui::Kind::text&&
+          !carrier.read_only&&app.field(F::matrix_link_carrier).text=="Auto"&&
+          options.size()==21&&options.front().id=="Auto"&&options.front().label=="Auto",
+          "Matrix did not expose an editable automatic carrier and exactly twenty Sub9 presets");
+    for(unsigned i=0;i<20;++i) {
+        const auto decimal=std::to_string(100+5*i).substr(1);
+        check(options[i+1].id=="8125."+decimal&&
+              options[i+1].label=="Sub9kHz 8.125"+decimal+" kHz"&&options[i+1].enabled,
+              "Matrix exposed an incorrect absolute frequency for a Sub9 carrier preset");
+    }
+
+    const auto settle=[&] {
+        const auto deadline=std::chrono::steady_clock::now()+2s;
+        while(app.field(F::matrix_link_status).text=="Applying…"&&std::chrono::steady_clock::now()<deadline) {
+            app.tick();
+            std::this_thread::sleep_for(10ms);
+        }
+    };
+    constexpr auto moderate_fsk="FSK 0.00125 Hz rate / 0.005 Hz spacing";
+    constexpr auto fastest_fsk="FSK 0.0025 Hz rate / 0.005 Hz spacing";
+    app.edit(command,"--carrier 8.12515kHz --shift 100 --oscillator off --rf-oscillator off "
+        "--spread-preset sub9-moderate --waveform auto");
+    app.activate(load);
+    settle();
+    const auto& quote=app.field(F::matrix_link_plan).text;
+    const auto settings=launch_command::parse_matrix_link(app.field(F::matrix_link_command).text);
+    check(app.field(F::matrix_link_status).text=="Accepted"&&
+          app.field(F::matrix_profile).selected=="auto"&&settings.carrier&&settings.carrier->hz==8125.15&&
+          settings.shift_hz==100.&&app.field(F::matrix_console_status).text.starts_with(moderate_fsk)&&
+          quote.find("Carrier 8125.15 Hz · 8025.15 Hz audio")!=std::string::npos&&
+          quote.find("25 mHz nominal bandwidth · five tones · 800 s per tone")!=std::string::npos,
+          "Matrix did not apply the absolute Sub9 carrier, translated audio frequency and faster Auto waveform");
+    app.select_page(ui::Page::matrix_setup);
+    check(!app.control(matrix_control(F::matrix_copies)).enabled&&
+          !app.control(matrix_control(F::matrix_hold)).enabled&&
+          app.field(F::matrix_hold).selected=="4",
+          "Matrix exposed editable Sub9 geometry that would change the wire profile");
+    app.select(F::matrix_profile,"sub9");
+    settle();
+    check(app.field(F::matrix_console_status).text.starts_with("FSK 0.00025 Hz rate / 0.005 Hz spacing"),
+          "Matrix did not restore the original Sub9 hold after explicit selection");
+    app.select(F::matrix_profile,"auto");
+    settle();
+    app.select_page(ui::Page::console);
+
+    app.preset(carrier,"8125.95");
+    settle();
+    check(app.field(F::matrix_link_status).text=="Accepted"&&
+          app.field(F::matrix_link_plan).text.find("Carrier 8125.95 Hz · 8025.95 Hz audio")!=std::string::npos,
+          "Matrix did not apply the last Sub9 preset at its full precision");
+    app.select(F::matrix_link_spread,"sub9-worst");
+    settle();
+    check(app.field(F::matrix_link_status).text=="Rejected"&&
+          app.field(F::matrix_link_plan).text.find("None, Sub9 best, or Sub9 moderate")!=std::string::npos&&
+          app.field(F::matrix_console_status).text.starts_with(moderate_fsk),
+          "Matrix applied an unsupported spread to the active Sub9 waveform");
+    app.select(F::matrix_link_spread,"none");
+    settle();
+    check(app.field(F::matrix_link_status).text=="Accepted"&&
+          launch_command::parse_matrix_link(app.field(F::matrix_link_command).text).spread=="none"&&
+          app.field(F::matrix_console_status).text.starts_with(fastest_fsk),
+          "Matrix rejected the None declaration for the active Sub9 waveform");
+    app.select(F::matrix_link_spread,"sub9-best");
+    settle();
+    check(app.field(F::matrix_link_status).text=="Accepted","Matrix rejected the Sub9 best declaration");
+
+    app.edit(carrier,"8.125175kHz");
+    settle();
+    check(app.field(F::matrix_link_status).text=="Accepted"&&
+          app.field(F::matrix_link_plan).text.find("Carrier 8125.175 Hz · 8025.175 Hz audio")!=std::string::npos,
+          "Matrix lost the fractional precision of an edited Sub9 carrier");
+    app.preset(carrier,"Auto");
+    settle();
+    check(app.field(F::matrix_link_status).text=="Accepted"&&
+          app.field(F::matrix_link_carrier).text=="Auto"&&
+          app.field(F::matrix_console_status).text.find(" / 0.005 Hz spacing")==std::string::npos,
+          "Matrix did not return to ordinary automatic operation after clearing the explicit carrier");
+
+    app.edit(command,"--tx-power 50mW --path-loss-db 165 --noise-dbm-hz -127 --extra-margin-db 3 "
+        "--carrier 8125 --shift 0 --oscillator gpsdo-ocxo --rf-oscillator baseband-clock "
+        "--spread-preset sub9-best --waveform auto");
+    app.activate(load);
+    settle();
+    check(app.field(F::matrix_link_status).text=="Accepted"&&
+          app.field(F::matrix_console_status).text.starts_with("FSK 0.00025 Hz rate / 0.005 Hz spacing"),
+          "Matrix did not keep the longest Sub9 hold near the noise limit");
+    app.edit(matrix_console_field(F::matrix_link_noise),"-80");
+    settle();
+    check(app.field(F::matrix_link_status).text=="Rejected · 46.9 dB short"&&
+          app.field(F::matrix_link_plan).text.find("-126.87 dBm/Hz")!=std::string::npos,
+          "Matrix did not show the Sub9 energy shortfall and noise density limit");
+    app.close();
+}
+
+void matrix_console_applies_sub9_link_budget_presets() {
+    using F = ui::Field;
+    using C = ui::Command;
+    using namespace std::chrono_literals;
+    Application app({.simulation_only = true});
+    app.select(F::fast_mode,"matrix");
+    app.start();
+    app.select_page(ui::Page::console);
+
+    const auto& power=matrix_console_field(F::matrix_radio_fsk);
+    const auto& loss=matrix_console_field(F::matrix_link_loss);
+    const auto& noise=matrix_console_field(F::matrix_link_noise);
+    const auto& command=matrix_console_field(F::matrix_link_command);
+    const auto& load=matrix_console_command(C::matrix_load_link_command);
+    const auto has_preset=[&](const ui::Control& control,std::string_view id,std::string_view label) {
+        const auto view=app.control(control);
+        return view.visible&&view.enabled&&control.kind==ui::Kind::text&&!control.read_only&&
+            std::ranges::any_of(view.state.options,[&](const auto& option) {
+                return option.id==id&&option.label==label&&option.enabled;
+            });
+    };
+    check(has_preset(power,"50","Sub9kHz 50mW")&&has_preset(loss,"109","Sub9kHz Night 109dB")&&
+          has_preset(loss,"117","Sub9kHz Day 117dB")&&has_preset(noise,"-89","Sub9kHz Night -89dBm/Hz")&&
+          has_preset(noise,"-94","Sub9kHz Day -94dBm/Hz"),
+          "Matrix did not expose all five labeled Sub9 link presets on the editable Console fields");
+
+    const auto settle=[&] {
+        const auto deadline=std::chrono::steady_clock::now()+2s;
+        while(app.field(F::matrix_link_status).text=="Applying…"&&std::chrono::steady_clock::now()<deadline) {
+            app.tick();
+            std::this_thread::sleep_for(10ms);
+        }
+        check(app.field(F::matrix_link_status).text=="Accepted","Matrix did not accept the Sub9 link settings");
+    };
+    const auto settings=[&] {return launch_command::parse_matrix_link(app.field(F::matrix_link_command).text);};
+    app.edit(command,"--tx-power 50W --path-loss-db 115 --noise-dbm-hz -91 --extra-margin-db 3 "
+        "--carrier 8125 --shift 0 --oscillator gpsdo-ocxo --rf-oscillator baseband-clock "
+        "--spread-preset sub9-best --waveform auto");
+    app.activate(load);
+    settle();
+
+    auto expected=settings();
+    const auto check_power_preset=[&](std::string_view previous_unit) {
+        check(app.field(F::matrix_radio_fsk).text=="50"&&app.field(F::matrix_radio_fsk_unit).selected==previous_unit,
+              "Matrix TX preset fixture did not start at 50 in another unit");
+        app.preset(power,"50");
+        check(app.field(F::matrix_radio_fsk).text=="50"&&app.field(F::matrix_radio_fsk_unit).selected=="mw"&&
+              app.field(F::matrix_link_status).text=="Applying…",
+              "Matrix did not set the value and unit together when selecting 50 mW");
+        expected.transmit_power=launch_command::MatrixPower{50.,"mw"};
+        settle();
+        check(settings()==expected,"Matrix TX preset changed other declarations or exported the wrong power");
+    };
+    check_power_preset("w");
+
+    app.edit(command,"--tx-power 50dBm");
+    app.activate(load);
+    settle();
+    expected=settings();
+    app.edit(loss,"115.5");
+    expected.path_loss_db=115.5;
+    check_power_preset("dbm");
+
+    const auto check_budget_preset=[&](const ui::Control& control,const char* id,
+                                       std::optional<double> launch_command::MatrixLinkPatch::* member,double value) {
+        app.preset(control,id);
+        check(app.field(control.field).text==id&&app.field(F::matrix_link_status).text=="Applying…",
+              "Matrix did not apply a link budget preset as an editable number");
+        expected.*member=value;
+        settle();
+        check(settings()==expected,"Matrix link budget preset changed another declaration or exported the wrong value");
+    };
+    using Patch=launch_command::MatrixLinkPatch;
+    check_budget_preset(loss,"109",&Patch::path_loss_db,109.);
+    check_budget_preset(noise,"-89",&Patch::noise_dbm_hz,-89.);
+    check_budget_preset(loss,"117",&Patch::path_loss_db,117.);
+    check_budget_preset(noise,"-94",&Patch::noise_dbm_hz,-94.);
+
+    app.edit(power,"45.5");
+    app.edit(loss,"114.5");
+    app.edit(noise,"-91.5");
+    expected.transmit_power=launch_command::MatrixPower{45.5,"mw"};
+    expected.path_loss_db=114.5;
+    expected.noise_dbm_hz=-91.5;
+    settle();
+    check(settings()==expected,"Matrix link budget fields did not accept manual values after preset selection");
+    app.close();
+}
+
 void matrix_receiver_assignments_expire_by_wall_time() {
     using namespace std::chrono_literals;
     using matrix_ui::ActivityWindow;
@@ -3760,8 +4072,16 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
 }
 }
 
-int main() {
+int main(int argc,char* argv[]) {
     try {
+        if(argc==2&&std::string_view(argv[1])=="--sub9") {
+            sub9_waterfall_preserves_millihertz_and_physical_time();
+            sub9_decoded_scope_shows_measured_tone_excerpts();
+            matrix_console_applies_sub9_carrier_presets();
+            matrix_console_applies_sub9_link_budget_presets();
+            std::cout << "Matrix Sub9 GUI checks passed\n";
+            return 0;
+        }
         provisional_message_history();
         utc_message_history_reacquires_after_a_gap();
         fast_waveform_history_and_axes();
@@ -3772,6 +4092,8 @@ int main() {
         receive_spectrum_keeps_noise_scale_and_guarded_frequency_bins();
         receive_spectrum_integrates_compressed_time_in_power();
         receive_spectrum_maps_full_cell_fft_and_retains_live_floor();
+        sub9_waterfall_preserves_millihertz_and_physical_time();
+        sub9_decoded_scope_shows_measured_tone_excerpts();
         sparse_waterfall_preserves_elapsed_time_and_plane();
         waterfall_newest_row_and_physical_marker();
         waterfall_uses_each_detector_clock_fit();
@@ -3788,6 +4110,8 @@ int main() {
         live_is_the_default();
         matrix_console_key_workflow();
         matrix_console_applies_only_supported_plans();
+        matrix_console_applies_sub9_carrier_presets();
+        matrix_console_applies_sub9_link_budget_presets();
         matrix_receiver_assignments_expire_by_wall_time();
         matrix_test_suite_checks_data_and_scored_quiet();
         matrix_test_suite_admits_long_cases_with_headroom();

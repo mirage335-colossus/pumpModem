@@ -32,6 +32,15 @@ inline constexpr int wide_if_audio_center_hz = 4500;
 inline constexpr int wide_if_iq_edge_hz = 3500;
 inline constexpr float spacing_hz = 6.25f;
 static_assert(cell_samples * spacing_hz == sample_rate);
+inline constexpr double sub9_iq_rate_hz = 2.56;
+inline constexpr std::int64_t sub9_iq_sample_period_ns = 390625000;
+inline constexpr std::size_t sub9_pcm_frames_per_iq_sample = 18750;
+inline constexpr unsigned sub9_cells_per_tone = 20;
+// At least two 200 s cells keep the outer tones' first nulls inside
+// the 25 mHz nominal allocation. Keep the original hold as the final choice.
+inline constexpr std::array sub9_tone_holds{2u, 4u, 8u, 12u, 16u, sub9_cells_per_tone};
+inline constexpr unsigned sub9_tone_positions = 5;
+static_assert(audio_rate / sub9_iq_rate_hz == sub9_pcm_frames_per_iq_sample);
 inline constexpr int words = 1024;
 inline constexpr int symbols = 32;
 inline constexpr int hop_samples = 1280;
@@ -113,12 +122,12 @@ static_assert(std::ranges::all_of(wide_offset_long_tone_holds, [](unsigned cells
 enum class PositionPool : std::uint8_t { hf_wide_352, hf_guarded_128, hf_wide_offset, hf_full_rolling };
 enum class AddressMode : std::uint8_t { ordinal, utc };
 enum class Waveform : std::uint8_t {
-    standard, fast_31, fast_62, wide_125, mid_15, mid_15_31, mid_15_62, fast_31_62
+    standard, fast_31, fast_62, wide_125, mid_15, mid_15_31, mid_15_62, fast_31_62, sub9
 };
 
 inline constexpr std::array supported_waveforms{
     Waveform::standard, Waveform::mid_15, Waveform::mid_15_31, Waveform::mid_15_62, Waveform::wide_125,
-    Waveform::fast_31, Waveform::fast_31_62, Waveform::fast_62
+    Waveform::fast_31, Waveform::fast_31_62, Waveform::fast_62, Waveform::sub9
 };
 
 std::string_view waveform_id(Waveform);
@@ -172,16 +181,19 @@ struct Profile {
     Waveform waveform = Waveform::standard;
     // Receive-only band selection. It does not enter the keyed waveform.
     bool wide_if_capture = false;
+    // Explicit local audio carrier after subtracting the external RF shift.
+    // Frequency translation does not change the waveform's keyed geometry.
+    std::optional<double> audio_carrier_hz{};
 
+    constexpr bool sub9() const { return waveform == Waveform::sub9; }
     constexpr bool wide_offset_pool() const {
         return position_pool == PositionPool::hf_wide_offset || position_pool == PositionPool::hf_full_rolling;
     }
     constexpr unsigned compact_rolling_copies() const {
         return position_pool == PositionPool::hf_wide_offset && waveform == Waveform::wide_125 ? 2u : 1u;
     }
-    constexpr double receive_audio_center_hz() const {
-        return wide_if_capture ? wide_if_audio_center_hz : double(grid_center_hz) + nominal_shift_hz;
-    }
+    constexpr double transmit_audio_center_hz() const { return audio_carrier_hz.value_or(double(grid_center_hz) + nominal_shift_hz); }
+    constexpr double receive_audio_center_hz() const { return wide_if_capture ? wide_if_audio_center_hz : transmit_audio_center_hz(); }
     constexpr int capture_audio_low_hz() const {
         return wide_if_capture ? wide_if_audio_center_hz - wide_if_iq_edge_hz : wide_offset_audio_low_hz;
     }
@@ -198,7 +210,8 @@ struct Profile {
     }
     constexpr int iq_rate() const {
         switch (waveform) {
-        case Waveform::standard: return sample_rate;
+        case Waveform::standard:
+        case Waveform::sub9: return sample_rate;
         case Waveform::fast_31:
         case Waveform::fast_31_62: return 16000;
         case Waveform::fast_62: return 32000;
@@ -209,7 +222,10 @@ struct Profile {
         }
         return sample_rate;
     }
-    constexpr double bin_spacing_hz() const { return double(iq_rate()) / cell_samples; }
+    // The Sub9 DSP lattice uses the same 512 samples at a different physical clock.
+    constexpr double iq_rate_hz() const { return sub9() ? sub9_iq_rate_hz : double(iq_rate()); }
+    constexpr std::int64_t iq_sample_period_ns() const { return sub9() ? sub9_iq_sample_period_ns : 1'000'000'000 / iq_rate(); }
+    constexpr double bin_spacing_hz() const { return iq_rate_hz() / cell_samples; }
     constexpr std::size_t position_stride() const {
         switch (waveform) {
         case Waveform::mid_15_31:
@@ -220,7 +236,7 @@ struct Profile {
         }
     }
     constexpr double tone_spacing_hz() const { return bin_spacing_hz() * position_stride(); }
-    constexpr double fsk_rate_hz() const { return double(iq_rate()) / tone_samples(); }
+    constexpr double fsk_rate_hz() const { return iq_rate_hz() / tone_samples(); }
     constexpr std::uint32_t spacing_interval_samples() const { return cell_samples / position_stride(); }
     constexpr std::size_t position_begin() const {
         if (waveform != Waveform::standard)
@@ -238,6 +254,7 @@ struct Profile {
         case Waveform::fast_31: return 64;
         case Waveform::fast_31_62:
         case Waveform::fast_62: return 32;
+        case Waveform::sub9: return sub9_tone_positions;
         }
         return grid_positions;
     }
@@ -249,10 +266,12 @@ struct Profile {
     constexpr double position_hz(std::size_t index) const { return (first_bin + int(index)) * bin_spacing_hz(); }
     constexpr std::size_t audio_samples(std::size_t iq_samples) const {
         // Cell and word boundaries map to exact integer frames at 48 kHz.
+        if (sub9()) return iq_samples * sub9_pcm_frames_per_iq_sample;
         const auto rate = std::size_t(iq_rate());
         return iq_samples / rate * audio_rate + (iq_samples % rate) * audio_rate / rate;
     }
     constexpr bool audio_samples_fit(std::size_t iq_samples) const {
+        if (sub9()) return iq_samples <= std::numeric_limits<std::size_t>::max() / sub9_pcm_frames_per_iq_sample;
         const auto rate = std::size_t(iq_rate());
         const auto remainder = (iq_samples % rate) * audio_rate / rate;
         return iq_samples / rate <= (std::numeric_limits<std::size_t>::max() - remainder) / audio_rate;
@@ -273,7 +292,7 @@ struct Profile {
             audio_samples_fit(static_cast<std::size_t>(iq_per_visit * copies));
     }
     constexpr std::chrono::nanoseconds utc_slot() const {
-        return std::chrono::nanoseconds(std::int64_t(block_samples()) * (1'000'000'000 / iq_rate()));
+        return std::chrono::nanoseconds(std::int64_t(block_samples()) * iq_sample_period_ns());
     }
     constexpr bool long_tone_energy() const {
         return cells_per_tone >= (wide_offset_pool() ? wide_offset_long_tone_holds.front() : long_tone_holds.front());
@@ -283,6 +302,7 @@ struct Profile {
         return long_tone_checkpoint_factor(copies * cells_per_tone, iq_rate());
     }
     constexpr unsigned acquisition_step_samples() const {
+        if (sub9()) return 8;
         return long_tone_energy() ? long_tone_checkpoint_cells * long_checkpoint_factor() * cell_samples : cell_samples / 8;
     }
     constexpr bool utc_uniform_calendar() const { return waveform != Waveform::standard || long_tone_energy(); }

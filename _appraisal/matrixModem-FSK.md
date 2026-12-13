@@ -156,7 +156,7 @@ Over-the-horizon radar can leave corrupted evidence as well as flagged erasures.
 
 ### Choose spacing and tone rate
 
-**Production selection.** Use the complete Fast spread catalog. Prefer the
+**Production selection for ordinary links.** Use the complete Fast spread catalog. Prefer the
 6.25, 15.625, 31.25 and 62.5 Hz values for rate and spacing. These are independent
 choices. Require tone spacing at least twice the declared Doppler width or
 deviation, and flat tone duration at least four times the declared differential
@@ -200,6 +200,12 @@ Spacing measures adjacent grid positions. Successive tones can skip bins or repe
 | Frequency reference | Configured oscillator uncertainty. | Both ends GPS-locked. Log corrections or retime audio from the pulse-per-second reference. |
 
 With `L = 2`, the one-cell HF example takes **10.24 s** with hopping off or **12.8 s** with 0.4 s hops. The eight-cell narrowband example takes **655.36 s**. Each duration is for one word. The default physical completion count adds one further scored quiet block; two-slot historical measurements add two.
+
+### Sub9 production waveform
+
+Reserve the **25 mHz nominal bandwidth** and **5 mHz tone spacing** for operation below 9 kHz with the **None**, **Sub9 best**, or **Sub9 moderate** spread declaration. Keep the declared oscillator model for **None**. Fix five tone centers at −10, −5, 0, +5 and +10 mHz relative to the absolute carrier. Use one visit per tone and 32 tones per ten-bit DATA word. The fixed Sub9 profile uses the original **0.25 mHz FSK rate** and 4,000-second tones. Auto may select a 400-, 800-, 1,600-, 2,400-, 3,200- or 4,000-second tone. Use the shortest hold that meets the declared spread, oscillator and reserve in the link estimate. At 400 seconds the edges of the outer tones' main lobes reach the edge of the nominal allocation. Keep the **2.048-second** UTC grid commensurate with the word duration. Key the waveform by hold, keep the hold provisioned at both ends, balance all five positions within each tone and preserve distinct sequences for the 1,024 DATA values. Keep frequency hopping, Helper and cover off.
+
+Provide automatic carrier selection and the twenty editable Sub9 carrier presets from 8.12500 through 8.12595 kHz in 50 mHz increments. An explicit carrier includes the RF shift. Subtract that shift to obtain the local audio center. The receiver acquires timing and address with DATA and estimates energy using non-overlapping 200-second cells at 2.56 complex samples/s. Combine cell powers over the selected hold and assess neighboring-tone leakage for the Sub9 moderate Doppler width. The sensitivity estimate and physical reception limits require separate qualification. [Sub9 operation and receive limits](../docs/matrix-modem.md#sub9-waveform-and-carrier) · [Original narrowband proposal](matrixModem.md)
 
 ### Hop edges and spectrum
 

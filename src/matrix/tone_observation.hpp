@@ -16,6 +16,20 @@
 
 namespace datapump::matrix::detail {
 
+// Keep whole-second fractional-carrier phase across PCM chunks and words.
+// Reducing the two terms separately avoids a large RF phase argument on
+// multi-day captures.
+inline double audio_carrier_phase(double frequency, std::uint64_t frame) {
+    constexpr auto tau = 2 * std::numbers::pi;
+    const auto fraction = std::remainder(frequency, 1.);
+    if (fraction == 0.)
+        return tau * frequency * (frame % audio_rate) / audio_rate;
+    const long double seconds = frame / audio_rate;
+    const auto whole = std::remainder(seconds * fraction, 1.L);
+    const auto partial = static_cast<long double>(frame % audio_rate) * frequency / audio_rate;
+    return tau * static_cast<double>(std::remainder(whole + partial, 1.L));
+}
+
 struct ToneReference {
     double samples_after_onset = 0;
     double samples_since_word = 0;
@@ -199,7 +213,8 @@ public:
         const auto tone_length = profile_.tone_samples();
         // Show a measured onset cell for an extended hold. Retaining its
         // entire duration would delay the scope and allocate up to 100 MiB.
-        const auto scope_length = profile_.long_tone_energy() ? profile_.spacing_interval_samples() : tone_length;
+        const auto scope_length = profile_.long_tone_energy() || profile_.sub9()
+            ? profile_.spacing_interval_samples() : tone_length;
         const auto slots = std::views::iota(std::size_t{0}, profile_.tone_count());
         auto used = row.first_sample < data_start_ ?
             static_cast<std::size_t>(std::min<std::uint64_t>(row_size, data_start_ - row.first_sample)) : 0;
@@ -255,11 +270,10 @@ private:
                 // Direct AudioWaveform playback starts the carrier anew each
                 // word. Undo its offset against the continuous monitor.
                 const auto start = data_start_ + word * profile_.block_samples();
-                const auto center = grid_center_hz + profile_.nominal_shift_hz;
-                constexpr double tau = 2 * std::numbers::pi;
-                const auto iq_rate = profile_.iq_rate();
-                const auto cycles = center * double(start % iq_rate) / iq_rate;
-                phase_correction_ = static_cast<float>(tau * std::remainder(cycles, 1.));
+                constexpr auto tau = 2 * std::numbers::pi;
+                const auto phase = audio_carrier_phase(profile_.transmit_audio_center_hz(),
+                                                       profile_.audio_samples(start));
+                phase_correction_ = static_cast<float>(std::remainder(phase, tau));
             }
         }
         const auto payload = static_cast<std::uint16_t>((payloads_[word] & 0x03ffU) ^ schedule_.word_mask);

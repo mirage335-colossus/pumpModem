@@ -134,14 +134,20 @@ void record(Work& work, Clock::time_point start, std::size_t units) {
     ++work.assignments;
 }
 
+std::pair<unsigned, unsigned> noise_reference_positions(const Profile& profile) {
+    // A five-tone Sub9 allocation is too narrow to estimate the floor in
+    // its own bins. Use the full centered reference band so diffuse DATA
+    // and adjacent-bin energy do not normalize themselves away.
+    if (profile.sub9()) return {0, grid_positions};
+    return {profile.position_begin(), profile.position_extent()};
+}
+
 bool normalize(std::span<Sample, projection_bins> spectrum, const Profile& profile,
                bool complete_spectrum = true) {
     std::array<float, grid_positions> reference{};
-    // Estimate the floor across the occupied band, including bins between
-    // spaced tones. Keep the estimator identical to bounded projection.
-    const auto count = profile.position_extent();
+    const auto [first, count] = noise_reference_positions(profile);
     for (unsigned p = 0; p < count; ++p)
-        reference[p] = std::norm(spectrum[fft_bin(profile.position_begin() + p)]);
+        reference[p] = std::norm(spectrum[fft_bin(first + p)]);
     const auto median = reference.begin() + count / 2;
     std::nth_element(reference.begin(), median, reference.begin() + count);
     const float floor = std::max(*median / std::numbers::ln2_v<float>, 1.e-24f);
@@ -225,6 +231,7 @@ bool sane(Sample sample) {
 struct Tile {
     std::vector<Sample> complex;
     std::vector<float> energy, spread, observed, coherent_gain;
+    std::vector<float> contrast_energy, contrast_spread;
     // Radially clipped copy of complex with signed bins in ascending order,
     // for scoring adjacent carrier shifts in one pass.
     std::vector<float> clipped_real, clipped_imag;
@@ -255,6 +262,7 @@ struct Peak {
     bool carrier_score_bounded = false;
     unsigned restart_tone = 0;
     int restart_shift = 0;
+    bool contrast_capped = false;
 };
 
 struct WanderPruning {
@@ -472,7 +480,7 @@ void Search::validate(std::uint32_t iq_rate) const {
 }
 
 unsigned Search::tracking_radius_steps(const Profile& profile) const {
-    if (!clock_tolerance_ppm && !profile.long_tone_energy()) return default_track_steps;
+    if (!clock_tolerance_ppm && !profile.long_tone_energy() && !profile.sub9()) return default_track_steps;
     if (profile.cells_per_tone <= 1)
         throw Error("Matrix clock tolerance without resampling requires held tones.");
     // The slowest admissible sample clock gives the greater displacement.
@@ -483,8 +491,9 @@ unsigned Search::tracking_radius_steps(const Profile& profile) const {
     // Long-word energy can pass on either side of the true UTC onset. The
     // exact calendar binds the key to one launch point, but local timing
     // still has up to twice the capture clock allowance between hypotheses.
-    const double utc_uncertainty = profile.long_tone_energy() && profile.address_mode == AddressMode::utc ?
-        2. * std::chrono::duration<double>(utc_search_radius).count() * profile.iq_rate() : 0.;
+    const double utc_uncertainty = (profile.long_tone_energy() || profile.sub9()) &&
+        profile.address_mode == AddressMode::utc ?
+        2. * std::chrono::duration<double>(utc_search_radius).count() * profile.iq_rate_hz() : 0.;
     const double steps = 1 + std::ceil((slip + utc_uncertainty) / profile.acquisition_step_samples());
     if (!(steps <= max_tolerant_track_steps))
         throw Error("Matrix held-tone clock tolerance exceeds the tracked timing window.");
@@ -633,7 +642,7 @@ struct Receiver::Impl {
     unsigned quiet = 0;
 
     Impl(Profile p, const Crypto& k, Search s)
-        : profile(p), key(k), frequency_scale(double(p.iq_rate()) / sample_rate),
+        : profile(p), key(k), frequency_scale(p.iq_rate_hz() / sample_rate),
           search(normalized_search(s, frequency_scale)),
           workers(s.workers ? s.workers : 2 * execution::host_resources(false).hardware_threads),
           tones(static_cast<unsigned>(p.tone_count())), block(p.block_samples()),
@@ -641,15 +650,16 @@ struct Receiver::Impl {
           bucket_calendar(p.address_mode == AddressMode::utc && p.utc_uniform_calendar() && !exact_calendar),
           exact_address_limit(p.long_checkpoint_factor() == max_long_checkpoint_factor ?
               max_long_utc_candidates : max_utc_candidates),
-          fit_radius(p.long_tone_energy() ? p.acquisition_step_samples() : p.tone_samples()),
+          fit_radius((p.long_tone_energy() || p.sub9()) ? p.acquisition_step_samples() : p.tone_samples()),
           clock_support(s.clock_trial_ppm ? detail::fractional_support_samples + 1 +
               std::uint64_t(std::ceil(block * s.clock_trial_ppm / (1.e6 - s.clock_trial_ppm))) : 0),
           left_support(s.clock_trial_ppm ? detail::fractional_support_samples : 0),
           track_steps(s.tracking_radius_steps(p)),
-          group_starts(p.long_tone_energy() ? 1u : std::min(max_starts, std::max(1u, 1024u / tones))),
+          group_starts(p.long_tone_energy() ? 1u : p.sub9() ? sub9_starts_per_group :
+              std::min(max_starts, std::max(1u, 1024u / tones))),
           aperture_step(s.fine_phase_search ? 1u : p.acquisition_step_samples()),
           shift_count(s.long_diffuse_projection ? 0 : int(std::ceil(search.carrier_radius_hz / bin_hz))),
-          clip_rows(std::size_t(1 + 2 * shift_count) >= detail::coherent_shift_minimum &&
+          clip_rows(!p.sub9() && std::size_t(1 + 2 * shift_count) >= detail::coherent_shift_minimum &&
                     s.coherent_compute != StageCompute::accelerator),
           spread_support_gain([&] {
               if (s.wide_offset_flat_spread) return std::sqrt(2.f * s.spread_bins + 1.f);
@@ -816,9 +826,9 @@ struct Receiver::Impl {
 
     void date_capture(UtcTime time) {
         capture_utc = CaptureAnchor{time, received};
-        if (!long_power || profile.address_mode != AddressMode::utc) return;
+        if ((!long_power && !profile.sub9()) || profile.address_mode != AddressMode::utc) return;
 
-        const auto spacing = std::uint64_t{60} * profile.iq_rate();
+        const auto spacing = std::uint64_t(std::ceil(60 * profile.iq_rate_hz()));
         if (long_capture_history.empty() || received - long_capture_history.back().sample >= spacing) {
             long_capture_history.push_back(*capture_utc);
         } else if (long_capture_history.back().sample == received) {
@@ -841,8 +851,7 @@ struct Receiver::Impl {
     }
 
     UtcTime capture_time(std::uint64_t sample, const CaptureAnchor& anchor) const {
-        // All physical profile clocks have integer nanosecond sample periods.
-        const std::uint64_t ns_per_sample = 1'000'000'000 / profile.iq_rate();
+        const auto ns_per_sample = std::uint64_t(profile.iq_sample_period_ns());
         const auto epoch_ns = std::uint64_t(anchor.time.time_since_epoch().count());
         const auto maximum = std::uint64_t(std::chrono::nanoseconds::max().count());
         if (sample >= anchor.sample) {
@@ -880,7 +889,7 @@ struct Receiver::Impl {
         const auto captured = capture_time(sample, anchor);
         const auto scheduled = utc_address_time(address, key_quantum);
         const auto age = sample > anchor.sample ? sample - anchor.sample : anchor.sample - sample;
-        const auto ns_per_sample = std::int64_t{1'000'000'000} / profile.iq_rate();
+        const auto ns_per_sample = profile.iq_sample_period_ns();
         const long double clock_slip = static_cast<long double>(age) * ns_per_sample *
             search.clock_tolerance_ppm / (1.e6L - search.clock_tolerance_ppm);
         const auto clock_guard = std::chrono::duration_cast<std::chrono::nanoseconds>(utc_search_radius).count();
@@ -1224,7 +1233,9 @@ struct Receiver::Impl {
         retain_rows(tile.complex);
         retain_rows(tile.energy);
         if (search.spread) retain_rows(tile.spread);
-        if (search.keep_detector) retain_rows(tile.observed);
+        if (search.keep_detector || profile.sub9()) retain_rows(tile.observed);
+        tile.contrast_energy.clear();
+        tile.contrast_spread.clear();
         if (search.fine_phase_search) retain_rows(tile.coherent_gain);
         if (clip_rows) {
             retain_rows(tile.clipped_real);
@@ -1292,7 +1303,7 @@ struct Receiver::Impl {
         const auto finish_row = [&](std::size_t row) {
             auto complex = std::span(tile.complex).subspan(row * projection_bins, projection_bins);
             auto power = std::span(tile.energy).subspan(row * projection_bins, projection_bins);
-            if (search.keep_detector)
+            if (search.keep_detector || profile.sub9())
                 std::copy(power.begin(), power.end(), tile.observed.begin() + row * projection_bins);
             if (search.fine_phase_search) {
                 auto gains = std::span(tile.coherent_gain).subspan(row * projection_bins, projection_bins);
@@ -1628,13 +1639,22 @@ struct Receiver::Impl {
                         const auto guard = shift_count + neighbor;
                         const auto first_position = search.keep_detector ? 0u : profile.position_begin();
                         const auto positions = search.keep_detector ? unsigned(grid_positions) : profile.position_extent();
-                        const auto first_bin_needed = 2 * (first_bin + int(first_position)) - guard;
-                        const auto needed_bins = unsigned(2 * (positions - 1) + 2 * guard + 1);
+                        auto first_bin_needed = 2 * (first_bin + int(first_position)) - guard;
+                        auto needed_bins = unsigned(2 * (positions - 1) + 2 * guard + 1);
+                        const auto [reference_first, reference_count] = noise_reference_positions(profile);
+                        if (matrix && profile.sub9()) {
+                            // A partial matrix projection needs the noise
+                            // reference as well as the signal bins.
+                            const auto after_bin = std::max(first_bin_needed + int(needed_bins),
+                                2 * (first_bin + int(reference_first + reference_count) - 1) + 1);
+                            first_bin_needed = std::min(first_bin_needed, 2 * (first_bin + int(reference_first)));
+                            needed_bins = std::min<unsigned>(projection_bins, unsigned(after_bin - first_bin_needed));
+                        }
                         detail::CudaProjectionReceipt work;
                         const auto kind = bounded_matrix ? detail::CudaProjectionKind::bounded_matrix :
                             matrix ? detail::CudaProjectionKind::matrix : detail::CudaProjectionKind::fft;
                         if (!cuda_projection.project(apertures, kind, first_bin_needed, needed_bins, work, failure,
-                            {fft_bin(profile.position_begin()), unsigned(profile.position_extent()), tones * cells}))
+                            {fft_bin(reference_first), reference_count, tones * cells}))
                             throw Error(failure.empty() ? "Matrix CUDA projection failed." : failure);
                         cuda_projection_warm = true;
                         stats.projection_device = std::move(work.device);
@@ -1788,6 +1808,43 @@ struct Receiver::Impl {
         record(stats.projection, started_projection, (row_count - reused) * cells);
     }
 
+    float sub9_peak_power(std::span<const float, projection_bins> power) const {
+        const auto margin = shift_count + (search.spread ? 2 * int(search.spread_bins) : 0);
+        const auto first = fft_bin(profile.position_begin(), -margin);
+        const auto count = 2 * (profile.position_extent() - 1) + 2 * margin + 1;
+        float peak = power_cap;
+        for (std::size_t offset = 0; offset < count; ++offset)
+            peak = std::max(peak, power[(first + offset) & (projection_bins - 1)]);
+        return peak;
+    }
+
+    bool sub9_clipped() const {
+        const auto observed = std::span(tile.observed);
+        for (std::size_t offset = 0; offset < observed.size(); offset += projection_bins)
+            if (sub9_peak_power(observed.subspan(offset).first<projection_bins>()) > power_cap)
+                return true;
+        return false;
+    }
+
+    void prepare_sub9_contrast(std::stop_token stop) {
+        if (!tile.contrast_energy.empty()) return;
+        tile.contrast_energy.resize(tile.observed.size());
+        if (search.spread) tile.contrast_spread.resize(tile.observed.size());
+        energy_search.parallel(tile.observed.size() / projection_bins, stop, [&](std::size_t row) {
+            const auto offset = row * projection_bins;
+            const auto observed = std::span(tile.observed).subspan(offset).first<projection_bins>();
+            const auto power = std::span(tile.contrast_energy).subspan(offset).first<projection_bins>();
+            // Retain in-row ordering when strong diffuse sidelobes exceed
+            // the per-bin cap together. The common gain leaves unit noise
+            // centered at one while bounding the influence of each tone.
+            const auto gain = (power_cap - 1.f) / (sub9_peak_power(observed) - 1.f);
+            for (std::size_t bin = 0; bin < projection_bins; ++bin)
+                power[bin] = std::min(std::lerp(1.f, observed[bin], gain), power_cap);
+            if (search.spread)
+                spread_power(power, std::span(tile.contrast_spread).subspan(offset, projection_bins), search.spread_bins);
+        });
+    }
+
     bool routing_pressure() const {
         const auto needed_through = ready_through();
         if (!needed_through) return false;
@@ -1796,7 +1853,7 @@ struct Receiver::Impl {
         // Ask how much ready work follows it, even for minute-long words.
         const auto required = *needed_through > seen ? *needed_through - seen : 0;
         return stats.backlog_samples > required &&
-            stats.backlog_samples - required > static_cast<std::uint64_t>(profile.iq_rate());
+            stats.backlog_samples - required > static_cast<std::uint64_t>(profile.iq_rate_hz());
     }
 
     void update_backlog() {
@@ -3290,9 +3347,11 @@ struct Receiver::Impl {
         const double additions = (tones + 16) * (std::numeric_limits<float>::epsilon() / 2.);
         const double energy_roundoff = additions / (1. - additions);
         const auto consume_energy = [&](std::span<const detail::Maximum> energies, bool spread,
-                                        unsigned diffuse_plane = long_diffuse_nominal_plane) {
+                                        unsigned diffuse_plane = long_diffuse_nominal_plane,
+                                        bool contrast_capped = false) {
             const double translated_hz = search.long_diffuse_translations ?
                 (int(diffuse_plane) - int(long_diffuse_nominal_plane)) * detail::LongDiffuse::translated_step_hz : 0.;
+            const auto cutoff = contrast_capped ? detail::carrier_trajectory_cutoff(energy_cutoff, 1) : energy_cutoff;
             for (std::size_t index = 0; index < hypotheses.size(); ++index) {
                 const auto& hypothesis = hypotheses[index];
                 const auto& result = energies[index];
@@ -3308,9 +3367,11 @@ struct Receiver::Impl {
                 }
                 const float z = keyed_energy_score(result, support);
                 Peak peak{start + hypothesis.first_row * sample_step, hypothesis.first_tone / tones,
-                    result.word, 0, hypothesis.shift * double(bin_hz) + translated_hz, z, energy_cutoff, spread, 0, affine};
+                    result.word, 0, hypothesis.shift * double(bin_hz) + translated_hz, z, cutoff, spread, 0, affine};
                 peak.long_diffuse_plane = diffuse_plane;
+                peak.contrast_capped = contrast_capped;
                 auto& best = output[hypothesis.first_row / starts_per_group].energy;
+                if (contrast_capped && !best.contrast_capped && ratio(best) > 1.f) continue;
                 if (ratio(peak) > ratio(best)) best = peak;
             }
         };
@@ -3357,13 +3418,30 @@ struct Receiver::Impl {
             }
             return output.front();
         }
-        std::vector<detail::CoherentMaximum> coherent(families);
+        // Sub9 combines per-cell energies so diffuse spread or oscillator
+        // motion can decorrelate the visits without losing their power.
+        std::vector<detail::CoherentMaximum> coherent(profile.sub9() ? 0 : families);
         score_coarse(hypotheses, narrow, wide, narrow_results, wide_results, coherent, tones_per_hop, stop);
         consume_energy(narrow_results, false);
         if (search.spread) consume_energy(wide_results, true);
+        if (profile.sub9() && std::ranges::any_of(output, [](const SearchPeaks& peaks) {
+                    return ratio(peaks.energy) <= 1.f;
+                }) && sub9_clipped()) {
+            // A fixed per-bin cap protects weak neighbors from an unrelated
+            // carrier, but can flatten all candidates under a strong wanted
+            // signal. Retry the same menu from the retained raw energies.
+            prepare_sub9_contrast(stop);
+            auto contrast = narrow;
+            auto contrast_wide = wide;
+            contrast.rows = tile.contrast_energy;
+            contrast_wide.rows = tile.contrast_spread;
+            score_coarse(hypotheses, contrast, contrast_wide, narrow_results, wide_results, {}, 0, stop);
+            consume_energy(narrow_results, false, long_diffuse_nominal_plane, true);
+            if (search.spread) consume_energy(wide_results, true, long_diffuse_nominal_plane, true);
+        }
         auto& independent = output.front().coherent;
         auto& statistical = output.front().statistical;
-        for (std::size_t index = 0; index < hypotheses.size(); ++index) {
+        for (std::size_t index = 0; index < coherent.size(); ++index) {
             const auto& hypothesis = hypotheses[index];
             const auto& result = coherent[index];
             if (!result.window) continue;
@@ -3811,6 +3889,7 @@ struct Receiver::Impl {
     }
 
     std::vector<DetectorRow> detector(const Peak& peak, std::stop_token stop) {
+        if (peak.contrast_capped) prepare_sub9_contrast(stop);
         std::vector<DetectorRow> rows(std::min(tones, 512u));
         const auto& schedule = schedules[peak.schedule];
         const auto start_row = (peak.start - projected_group_start) / projected_start_step;
@@ -3820,8 +3899,9 @@ struct Receiver::Impl {
         // aperture (narrow or spread) that supplied the decision.
         const auto* moving = peak.long_wander_path ? &long_wander->lanes.front() : nullptr;
         const auto& power = moving ? moving->energy : (long_power ? tile.energy : tile.observed);
-        const auto& evidence = moving ? (peak.spread ? moving->spread : moving->energy)
-                                      : (peak.spread ? tile.spread : tile.energy);
+        const auto& evidence = moving ? (peak.spread ? moving->spread : moving->energy) :
+            peak.contrast_capped ? (peak.spread ? tile.contrast_spread : tile.contrast_energy) :
+            (peak.spread ? tile.spread : tile.energy);
         energy_search.parallel(rows.size(), stop, [&](std::size_t index) {
             const auto slot = index + tones - rows.size();
             const auto offset = (start_row + slot * tile.stride) * projection_bins;
@@ -4005,7 +4085,7 @@ struct Receiver::Impl {
                 const auto physical_bin_hz = physical_frequency(bin_hz);
                 carrier += shift * physical_bin_hz;
                 carrier_phase_offset = (shift_area[row] - double(shift) * section_start) * physical_bin_hz /
-                                       profile.iq_rate();
+                                       profile.iq_rate_hz();
             }
 
             const auto& scheduled = schedule.tones[slot];
@@ -4106,7 +4186,7 @@ struct Receiver::Impl {
         const auto& winner = phase_admission ? phase_best : energy;
         const auto& alternate = phase_admission ? energy : phase_best;
         // Complete all configured branches before assigning either absence or DATA.
-        const bool scored = (long_power || peaks.coherent.window) && std::isfinite(energy.score);
+        const bool scored = (long_power || profile.sub9() || peaks.coherent.window) && std::isfinite(energy.score);
         const bool admitted = scored && ratio(winner) > 1.f;
         const auto peak = admitted ? refine(winner, stop) : winner;
         const auto& schedule = schedules[peak.schedule];
@@ -4136,7 +4216,7 @@ struct Receiver::Impl {
                 receipt.drift_hz_per_second = profile.wide_offset_pool() ? path.drift_hz_per_second :
                     physical_drift(path.drift_hz_per_second);
                 // Match the affine report's origin convention for a ramp.
-                receipt.carrier_hz -= .5 * block / profile.iq_rate() * receipt.drift_hz_per_second;
+                receipt.carrier_hz -= .5 * block / profile.iq_rate_hz() * receipt.drift_hz_per_second;
             }
         }
         receipt.clock_ppm = winner.affine.clock_ppm;
@@ -4148,11 +4228,11 @@ struct Receiver::Impl {
         receipt.statistical = peak.statistical;
         receipt.helper_aided = peak.helper_aided;
         receipt.nominal_shift_hz = profile.nominal_shift_hz;
-        receipt.receive_audio_center_hz = static_cast<int>(profile.receive_audio_center_hz());
+        receipt.receive_audio_center_hz = profile.receive_audio_center_hz();
         if (!aligned && !admitted) {
             const auto& previous = stats.acquisition_observation;
             if (search.keep_detector && scored &&
-                (!previous || support_end >= previous->scored_through + profile.iq_rate() / 4)) {
+                (!previous || support_end >= previous->scored_through + profile.iq_rate_hz() / 4)) {
                 receipt.decision = Decision::uncertain;
                 capture_detector(receipt, winner, alternate, start, count, stop);
                 stats.acquisition_observation = std::make_shared<Receipt>(std::move(receipt));
@@ -4167,7 +4247,7 @@ struct Receiver::Impl {
             if (winner.restart_tone) ++stats.carrier_restart_words;
             if (!fixed_timing) retire_prefetch();
             if (!aligned && profile.address_mode == AddressMode::utc &&
-                (profile.bounded_carrier_scoring() || search.carrier_slew_hz_per_second) &&
+                (profile.bounded_carrier_scoring() || profile.sub9() || search.carrier_slew_hz_per_second) &&
                 exact_calendar && capture_utc) {
                 // Preserve the date that established this message across
                 // wall-clock steps. A physical discontinuity still resets it.
@@ -4209,7 +4289,7 @@ struct Receiver::Impl {
         search.configured_utc_opening.reset();
         next = receipt.first_sample + std::uint64_t(std::llround(block / (1. + tracked_clock_ppm * 1.e-6)));
         if (receipt.decision == Decision::complete && !fixed_timing) {
-            if (long_power && profile.address_mode == AddressMode::utc) {
+            if ((long_power || profile.sub9()) && profile.address_mode == AddressMode::utc) {
                 // A newly opened message can follow the physical quiet
                 // immediately. Revisit its possible onset before the
                 // nominal end, allowing one additional word of clock slip.
@@ -4232,6 +4312,9 @@ struct Receiver::Impl {
 
     unsigned ready_groups(unsigned count) const {
         if (long_power) return 1;
+        // Four Sub9 starts share a bounded UTC menu. A larger speculative
+        // batch would exceed the menu before scoring its oldest onset.
+        if (profile.sub9() && !aligned) return 1;
         if (fixed_timing && coarse_group_geometry()) {
             if (received - next < 2 * block) return 1;
             if (bucket_calendar) {
@@ -4282,7 +4365,7 @@ struct Receiver::Impl {
             const auto addresses = fixed_timing && batch_groups ? 1u : menu.size();
             const auto coarse_tones = std::size_t(total_starts) * addresses *
                 (1 + 2 * shift_count) * tones;
-            if (!long_power && search.coherent_compute == StageCompute::automatic &&
+            if (!long_power && (profile.sub9() || search.coherent_compute == StageCompute::automatic) &&
                 tones <= detail::coherent_device_tone_limit && routing_pressure() &&
                 coarse_tones / workers >= startup_tones_per_worker)
                 energy_search.request_accelerator();
@@ -4347,6 +4430,16 @@ struct Receiver::Impl {
 Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
     profile.validate();
     search.validate(profile.iq_rate());
+    if (profile.sub9()) {
+        if (search.carrier_radius_hz > sub9_max_carrier_hz)
+            throw Error("Matrix Sub9 carrier search exceeds the qualified ±0.9 Hz baseband range.");
+        if (search.spread_bins != 1 || search.fine_phase_search || search.clock_trial_ppm ||
+            search.drift_trial_hz_per_second || search.diffuse_covariance_hz || search.helper_assistance ||
+            search.coherent_compute == StageCompute::accelerator)
+            throw Error("Matrix Sub9 uses bounded held-tone power with the one-bin neighboring aperture.");
+        if (search.acquisition_window_samples && *search.acquisition_window_samples > 20 * profile.iq_rate_hz())
+            throw Error("Matrix Sub9 acquisition start window exceeds 20 seconds.");
+    }
     if (search.carrier_restart_bins && (!profile.long_tone_energy() || profile.tone_count() > 64 ||
         2 * std::ceil(search.carrier_radius_hz / (profile.bin_spacing_hz() / 2.)) + 1 > projection_bins ||
         (profile.wide_offset_pool() && *search.carrier_restart_bins * profile.bin_spacing_hz() > search.wide_offset_guard_hz)))

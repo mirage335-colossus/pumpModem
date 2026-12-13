@@ -41,6 +41,10 @@ constexpr bool long_diffuse_envelope(unsigned iq_rate, float doppler_hz, float c
 }
 
 inline constexpr double maximum_declared_carrier_slew_hz_per_second = 1000.;
+// Leave space for the keyed tones and their diffuse apertures inside the
+// qualified passband of the 2.56-sample/s capture.
+inline constexpr float sub9_max_carrier_hz = .9f;
+inline constexpr unsigned sub9_starts_per_group = 4;
 
 struct Search {
     // Explicit ordinal mode uses this opening menu. A configured-start UTC
@@ -151,10 +155,10 @@ struct DetectorTrack {
 
 struct ScopeTimebase {
     std::uint32_t spacing_samples = cell_samples;
-    std::uint32_t iq_rate = sample_rate;
+    double iq_rate = sample_rate;
 
     static constexpr ScopeTimebase from_profile(const Profile& profile) {
-        return {profile.spacing_interval_samples(), static_cast<std::uint32_t>(profile.iq_rate())};
+        return {profile.spacing_interval_samples(), profile.iq_rate_hz()};
     }
 
     // Two scope cycles per nominal spacing interval, even for held tones.
@@ -232,7 +236,7 @@ struct Receipt {
     bool statistical = false;
     bool helper_aided = false;
     int nominal_shift_hz = 0;
-    int receive_audio_center_hz = grid_center_hz;
+    double receive_audio_center_hz = grid_center_hz;
     std::vector<DetectorRow> detector;
     std::optional<DetectorTrack> alternate;
     // Bounded min/max I/Q overview of the actually captured scored-word span.
@@ -402,7 +406,7 @@ public:
     Receiver(const Receiver&) = delete;
     Receiver& operator=(const Receiver&) = delete;
 
-    // Ingest contiguous IQ at Profile::iq_rate(), with the Matrix grid
+    // Ingest contiguous IQ at Profile::iq_rate_hz(), with the Matrix grid
     // translated around zero. Calls release scored receipts in order.
     // EOF never acts as quiet.
     std::vector<Receipt> push(std::span<const Sample>, std::stop_token = {},

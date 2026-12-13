@@ -65,20 +65,30 @@ constexpr unsigned maximum_gpu_lanes = 4;
 constexpr unsigned minimum_gpu_blocks = 16;
 constexpr unsigned batch_blocks = detail::simulation_vulkan_maximum_samples / input_chunk;
 
+constexpr std::size_t simulation_chunk_samples(const Profile& profile) {
+    // Resolve oscillator motion within a 4,000-second Sub9 tone, even
+    // though a normal renderer block would span 1,600 physical seconds.
+    return profile.sub9() ? cell_samples : input_chunk;
+}
+
+constexpr bool uses_streamed_source(const Profile& profile) {
+    return profile.long_tone_energy() || profile.sub9();
+}
+
 std::size_t replay_fft_samples(const Profile& profile, const Simulation& settings) {
     auto slew = std::abs(settings.drift_hz_per_second);
     if (settings.oscillators) {
         const auto& model = *settings.oscillators;
         const auto rf_ppm = model.shared_reference ? model.clock_bound_ppm : model.rf_bound_ppm;
-        const auto audio_edge = std::abs(profile.receive_audio_center_hz()) + profile.iq_rate() / 2.;
+        const auto audio_edge = std::abs(profile.receive_audio_center_hz()) + profile.iq_rate_hz() / 2.;
         const auto daily_slew = daily_angular_rate * fraction_per_ppm *
             (rf_ppm * std::abs(model.shift_hz) + model.clock_bound_ppm * audio_edge);
         slew = model.wander ? model.carrier_slew_hz_per_second.value_or(daily_slew) : 0.;
     }
     // Keep each look within a hold, with a bin wide enough for the declared
     // spread and a carrier that moves at most half a bin during the look.
-    for (std::size_t length = input_chunk; length > cell_samples; length /= 2) {
-        const auto seconds = double(length) / profile.iq_rate();
+    for (std::size_t length = simulation_chunk_samples(profile); length > cell_samples; length /= 2) {
+        const auto seconds = double(length) / profile.iq_rate_hz();
         if (length <= profile.tone_samples() && 2. * settings.spread_hz * seconds <= 1. &&
             slew * seconds * seconds <= .5)
             return length;
@@ -88,10 +98,11 @@ std::size_t replay_fft_samples(const Profile& profile, const Simulation& setting
 
 class ReplaySpectrum {
 public:
-    ReplaySpectrum(std::size_t fft_samples, std::size_t total_samples, std::size_t bucket_samples,
-                   std::stop_token stop)
-        : total_samples_(total_samples), bucket_samples_(bucket_samples), plan_(fft_samples, stop),
-          fft_(fft_samples), sum_(fft_samples) {
+    ReplaySpectrum(std::size_t aperture_samples, std::size_t total_samples, std::size_t bucket_samples,
+                   bool sub9, std::stop_token stop)
+        : total_samples_(total_samples), bucket_samples_(bucket_samples), aperture_samples_(aperture_samples),
+          sub9_(sub9), plan_((sub9 ? 4 : 1) * aperture_samples, stop),
+          fft_((sub9 ? 4 : 1) * aperture_samples), sum_(fft_.size()) {
         start_bucket(0);
     }
 
@@ -102,24 +113,28 @@ public:
         const auto phase = first < cell_samples ? 0 : (first - cell_samples) % bucket_samples_;
         const auto advance = bucket_samples_ - phase + (first < cell_samples ? cell_samples - first : 0);
         end_ = first + std::min(total_samples_ - first, advance);
-        first_frame_ = first / fft_.size() + (first % fft_.size() != 0);
-        frames_ = end_ / fft_.size() > first_frame_ ? end_ / fft_.size() - first_frame_ : 0;
+        first_frame_ = first / aperture_samples_ + (first % aperture_samples_ != 0);
+        frames_ = end_ / aperture_samples_ > first_frame_ ? end_ / aperture_samples_ - first_frame_ : 0;
         // Longer replays can spend more samples reducing periodogram variance
         // while remaining a bounded fraction of the channel sample stream.
-        looks_ = frames_ ? std::clamp<std::size_t>(frames_ / 4, 1, 256) : 0;
+        looks_ = frames_ ? (sub9_ ? std::clamp<std::size_t>(frames_ / 2, 1, 16) :
+            std::clamp<std::size_t>(frames_ / 4, 1, 256)) : 0;
         next_look_ = measured_ = 0;
         std::ranges::fill(sum_, 0.);
     }
 
     void collect(std::size_t offset, std::span<const Sample> chunk, std::size_t through, std::stop_token stop) {
-        // FFT lengths divide renderer chunks and UTC refresh boundaries, so
+        // Apertures divide renderer chunks and UTC refresh boundaries, so
         // complete frames never need a second copy across chunk boundaries.
         for (; next_look_ < looks_; ++next_look_) {
             const auto frame = first_frame_ + (2 * next_look_ + 1) * frames_ / (2 * looks_);
-            const auto start = frame * fft_.size();
-            if (start + fft_.size() > through) break;
+            const auto start = frame * aperture_samples_;
+            if (start + aperture_samples_ > through) break;
             if (start < offset) continue;
-            std::ranges::copy(chunk.subspan(start - offset, fft_.size()), fft_.begin());
+            // Sub9 has very few coarse bins. Sample the actual spectrum
+            // between them without lengthening the physical IQ aperture.
+            const auto copied = std::ranges::copy(chunk.subspan(start - offset, aperture_samples_), fft_.begin());
+            std::fill(copied.out, fft_.end(), Sample{});
             modem::detail::search_fft::fft(fft_, false, plan_, stop);
             for (std::size_t i = 0; i < sum_.size(); ++i)
                 sum_[i] += std::norm(fft_[i]);
@@ -136,10 +151,12 @@ public:
             result->first_sample = first_;
             result->fft_samples = length;
             result->looks = measured_;
+            if (sub9_) result->aperture_samples = aperture_samples_;
             result->power_db.resize(length);
+            const auto aperture = double(aperture_samples_);
             if (noise_variance > 0)
-                result->noise_reference_db = float(10 * std::log10(noise_variance / double(length)));
-            const auto scale = 1. / (double(length) * double(length) * double(measured_));
+                result->noise_reference_db = float(10 * std::log10(noise_variance / aperture));
+            const auto scale = 1. / (aperture * aperture * double(measured_));
             for (std::size_t i = 0; i < length; ++i) {
                 const auto power = sum_[(i + length / 2) & (length - 1)] * scale;
                 result->power_db[i] = float(10 * std::log10(std::max(1.e-24, power)));
@@ -150,7 +167,8 @@ public:
     }
 
 private:
-    const std::size_t total_samples_, bucket_samples_;
+    const std::size_t total_samples_, bucket_samples_, aperture_samples_;
+    const bool sub9_;
     const modem::detail::search_fft::FloatPlan plan_;
     std::vector<Sample> fft_;
     std::vector<double> sum_;
@@ -223,10 +241,10 @@ struct FrequencyPoint {
 class OscillatorExcursions {
 public:
     OscillatorExcursions(double headroom, double slew_per_second, std::uint64_t seed,
-                         std::size_t leg_samples, double rate)
+                         std::size_t leg_samples, std::size_t block_samples, double rate)
         : headroom_(headroom), slew_(slew_per_second), seed_(seed),
-          max_leg_(std::max<std::size_t>(1, leg_samples / input_chunk)),
-          slot_samples_((4 * max_leg_ + 1) * input_chunk), rate_(rate) {}
+          block_samples_(block_samples), max_leg_(std::max<std::size_t>(1, leg_samples / block_samples_)),
+          slot_samples_((4 * max_leg_ + 1) * block_samples_), rate_(rate) {}
 
     FrequencyPoint at(std::size_t sample) const {
         if (slew_ == 0 || headroom_ == 0) return {};
@@ -269,9 +287,9 @@ private:
         using channel_model::detail::random_process_mix;
         const auto bits = random_process_mix(seed_ ^ random_process_mix(slot));
         const auto half = max_leg_ / 2;
-        const auto leg = (max_leg_ - static_cast<std::size_t>(bits % (half + 1))) * input_chunk;
-        const auto available = (slot_samples_ - 4 * leg) / input_chunk;
-        const auto first = static_cast<std::size_t>((bits >> 21) % (available + 1)) * input_chunk;
+        const auto leg = (max_leg_ - static_cast<std::size_t>(bits % (half + 1))) * block_samples_;
+        const auto available = (slot_samples_ - 4 * leg) / block_samples_;
+        const auto first = static_cast<std::size_t>((bits >> 21) % (available + 1)) * block_samples_;
         const auto rate_fraction = .5 + .5 * double((bits >> 42) & 0xffff) / 65535.;
         const auto amplitude = std::min(headroom_, rate_fraction * slew_ * (double(leg) / rate_));
         return {first, leg, (bits >> 63) ? amplitude : -amplitude};
@@ -279,17 +297,18 @@ private:
 
     double headroom_, slew_;
     std::uint64_t seed_;
-    std::size_t max_leg_, slot_samples_;
+    std::size_t block_samples_, max_leg_, slot_samples_;
     double rate_;
 };
 
 class BoundedOscillatorCurve {
 public:
     BoundedOscillatorCurve(double bound, double bias, double slew, std::uint64_t seed, const Profile& profile)
-        : bias_(bias), rate_(profile.iq_rate()),
-          fast_(.25 * (bound - std::abs(bias)), .25 * slew, seed, profile.tone_samples() / 8, rate_),
+        : bias_(bias), rate_(profile.iq_rate_hz()),
+          fast_(.25 * (bound - std::abs(bias)), .25 * slew, seed, profile.tone_samples() / 8,
+                simulation_chunk_samples(profile), rate_),
           slow_(.75 * (bound - std::abs(bias)), .75 * slew, seed ^ 0x33b3723f129bd754ULL,
-                profile.block_samples() / 4, rate_) {}
+                profile.block_samples() / 4, simulation_chunk_samples(profile), rate_) {}
 
     FrequencyPoint at(std::size_t sample) const {
         const auto baseline = FrequencyPoint{bias_, bias_ * (double(sample) / rate_), 0.};
@@ -478,7 +497,7 @@ struct CaptureLevel {
 };
 
 template<class Event, class Scale>
-std::vector<CaptureLevel> capture_levels(const std::vector<Event>& events, unsigned rate,
+std::vector<CaptureLevel> capture_levels(const std::vector<Event>& events, double rate,
                                          std::size_t samples, Scale scale) {
     if (events.size() > simulation_interval_limit)
         throw std::invalid_argument("Too many Matrix simulation stress intervals");
@@ -551,7 +570,7 @@ public:
                std::optional<std::uint64_t> utc_opening, std::span<const std::uint16_t> payloads,
                std::span<const SimulationDataOutage> outages, std::stop_token stop)
         : extent_(profile.block_samples() * payloads.size()), tone_samples_(profile.tone_samples()),
-          phases_(detail::iq_grid_phases()),
+          interpolate_phases_(profile.sub9()), phases_(detail::iq_grid_phases()),
           response_(long_tone_interpolation()) {
         // The bounded message needs only one selected tone per physical
         // visit. Share this small immutable table instead of re-deriving the
@@ -576,11 +595,33 @@ public:
         auto center = static_cast<std::uint64_t>(index);
         const auto fraction = index - static_cast<double>(center);
         if (fraction == 0) return integer_sample(center);
-        auto phase = static_cast<std::size_t>(std::lround(fraction * detail::interpolation_phases));
+        const auto position = fraction * detail::interpolation_phases;
+        if (interpolate_phases_) {
+            // A phase table step is 1.53 ms at 2.56 samples/s. Resolve the
+            // Sub9 echo delay within each step rather than rounding to it.
+            const auto phase = static_cast<std::size_t>(position);
+            const auto weight = position - phase;
+            const auto value = fractional_sample(center, phase);
+            if (weight == 0.) return value;
+            const auto after = phase + 1;
+            const auto next = after < detail::interpolation_phases ? fractional_sample(center, after) :
+                integer_sample(center + 1);
+            return value + weight * (next - value);
+        }
+        auto phase = static_cast<std::size_t>(std::lround(position));
         if (phase == detail::interpolation_phases) {
             ++center;
             phase = 0;
         }
+        return fractional_sample(center, phase);
+    }
+
+    detail::SimulationVulkanSource device_source() const {
+        return {extent_, tone_samples_, tones_, phases_, response_};
+    }
+
+private:
+    std::complex<double> fractional_sample(std::uint64_t center, std::size_t phase) const {
         const auto local = center % tone_samples_;
         if (center < extent_ && local >= detail::interpolation_left &&
             tone_samples_ - local > detail::interpolation_taps - detail::interpolation_left - 1) {
@@ -598,11 +639,6 @@ public:
         return value;
     }
 
-    detail::SimulationVulkanSource device_source() const {
-        return {extent_, tone_samples_, tones_, phases_, response_};
-    }
-
-private:
     static constexpr unsigned tone_phase_shift = 9;
     static constexpr std::uint32_t tone_position_mask = (1u << tone_phase_shift) - 1u;
     static_assert(grid_positions <= tone_position_mask + 1);
@@ -623,6 +659,7 @@ private:
     }
 
     std::uint64_t extent_, tone_samples_;
+    bool interpolate_phases_;
     const std::array<std::complex<double>, cell_samples>& phases_;
     const std::vector<std::array<std::complex<double>, detail::interpolation_phases>>& response_;
     std::vector<std::uint32_t> tones_;
@@ -645,7 +682,7 @@ class RadioRestart {
 public:
     RadioRestart(const SimulationRadioRestart& requested, const DeclaredOscillators& oscillator,
                  const Profile& profile, const RenderedSource& source, std::size_t data_end, std::uint64_t seed)
-        : rate_(profile.iq_rate()), rf_scale_(oscillator.rf_scale), audio_scale_(oscillator.audio_scale),
+        : rate_(profile.iq_rate_hz()), rf_scale_(oscillator.rf_scale), audio_scale_(oscillator.audio_scale),
           first_(source.data_start + std::ceil(requested.start_seconds * rate_)),
           after_(source.data_start + std::ceil((requested.start_seconds + requested.duration_seconds) * rate_)) {
         if (!(requested.start_seconds > 0. && requested.duration_seconds > 0. &&
@@ -737,7 +774,7 @@ class DataOutageRestarts {
 public:
     DataOutageRestarts(const DeclaredOscillators& oscillator, const Profile& profile, const RenderedSource& source,
                        std::span<const SimulationDataOutage> outages, std::uint64_t seed)
-        : oscillator_(oscillator), rate_(profile.iq_rate()) {
+        : oscillator_(oscillator), rate_(profile.iq_rate_hz()) {
         using channel_model::detail::random_process_mix;
         for (const auto& outage : outages) {
             if (!outage.return_rf_fraction) continue;
@@ -1129,7 +1166,7 @@ void observe_transmitted_tail(RenderedSource& source, const Profile& profile, co
                               const ObserveTone& observe_tone, std::stop_token stop) {
     if ((!observe && !observe_tone) || !source.physical_end || stop.stop_requested()) return;
     constexpr std::size_t max_rows = 512;
-    const bool long_hold = profile.long_tone_energy();
+    const bool long_hold = uses_streamed_source(profile);
     // Each long tone repeats the same cell. Sample its first cell so the
     // transmit waterfall spans the holds and the scope sees the keyed phase.
     const auto row_step = long_hold ? profile.tone_samples() : std::size_t(cell_samples);
@@ -1159,7 +1196,7 @@ void observe_transmitted_tail(RenderedSource& source, const Profile& profile, co
                     [](Sample sample) { return sample != Sample{}; })))
                 tones.append(row);
             if (observe && !stop.stop_requested()) {
-                detail::measure_capture_row(row, *plan);
+                detail::measure_capture_row(row, *plan, profile.sub9());
                 observe(std::move(row));
             }
         }
@@ -1179,8 +1216,8 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
     const auto block = profile.block_samples();
     if (payloads.size() + search.quiet_slots > std::numeric_limits<std::size_t>::max() / block)
         throw std::length_error("Matrix simulation source horizon overflows");
-    if (profile.long_tone_energy() && (settings.helper || settings.cover_power_ratio))
-        throw std::invalid_argument("Long Matrix simulation requires Helper and cover off");
+    if (uses_streamed_source(profile) && (settings.helper || settings.cover_power_ratio))
+        throw std::invalid_argument("Long and Sub9 Matrix simulations require Helper and cover off");
     std::size_t lead = 0, tail = 0;
     if (settings.helper) {
         settings.helper->validate();
@@ -1203,8 +1240,8 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
     rendered.data_start = data_start;
     rendered.physical_end = physical_end;
     rendered.horizon = data_end + trailing;
-    if (profile.long_tone_energy()) {
-        const bool device_render = settings.oscillators &&
+    if (uses_streamed_source(profile)) {
+        const bool device_render = !profile.sub9() && settings.oscillators &&
             (settings.channel == Channel::diffuse || settings.channel == Channel::flat) &&
             settings.path_gains.empty() && settings.impulses.empty() && !settings.radio_restart;
         check_operation_workspace(profile, search, 0, device_render);
@@ -1248,7 +1285,7 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
 
 std::uint64_t simulation_source_workspace_bytes(const Profile& profile, std::size_t payload_count,
                                                 const std::optional<HelperTransmit>& helper) {
-    if (profile.long_tone_energy()) return 0;
+    if (uses_streamed_source(profile)) return 0;
     const auto halo = detail::fractional_support_samples + (helper ? helper->lead_samples() + helper->tail_samples() : 0);
     const auto block_bytes = std::uint64_t{profile.block_samples()} * sizeof(Sample);
     const auto halo_bytes = std::uint64_t{halo} * sizeof(Sample);
@@ -1311,6 +1348,9 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     profile.validate();
     requested.validate(profile.iq_rate());
     const auto track_steps = requested.tracking_radius_steps(profile);
+    const auto iq_rate = profile.iq_rate_hz();
+    const auto render_block_samples = simulation_chunk_samples(profile);
+    const auto streamed_source = uses_streamed_source(profile);
     if (payloads.empty()) throw std::invalid_argument("Matrix simulation requires at least one word");
     if (settings.channel != Channel::flat && settings.channel != Channel::two_ray &&
         settings.channel != Channel::diffuse && settings.channel != Channel::bounded_rays)
@@ -1329,6 +1369,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     if (!settings.oscillators && std::abs(settings.carrier_hz) > requested.carrier_radius_hz)
         throw std::invalid_argument("Carrier offset outside receiver search ("+std::to_string(settings.carrier_hz)+
             " Hz vs ±"+std::to_string(requested.carrier_radius_hz)+" Hz)");
+    if (profile.sub9() && (settings.spread_hz > .005 || settings.delay_ms > .05))
+        throw std::invalid_argument("Sub9 Matrix simulation supports up to 5 mHz Doppler and 0.05 ms delay");
     if (settings.radio_restart && (!settings.oscillators || requested.configured_start))
         throw std::invalid_argument("Matrix radio restart requires a declared oscillator and blind reception");
     const auto outage_restarts = std::ranges::any_of(settings.data_outages, [](const auto& outage) {
@@ -1366,8 +1408,15 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         if (settings.channel == Channel::bounded_rays) ray_edge = settings.spread_hz / 2.;
         else if (settings.channel == Channel::two_ray) ray_edge = settings.spread_hz;
         band_edge = (band_edge + ray_edge) * (1. + model.clock_bound_ppm * fraction_per_ppm);
-        if (excursion + band_edge >= profile.iq_rate() / 2.)
+        if (excursion + band_edge >= iq_rate / 2.)
             throw std::invalid_argument("Declared Matrix oscillator excursion exceeds the sampled IQ band");
+    } else if (profile.sub9()) {
+        const auto first = settings.carrier_hz + settings.common_doppler_hz;
+        const auto last = first + settings.drift_hz_per_second *
+            (payloads.size() * double(profile.block_samples()) / iq_rate + settings.delay_ms / 1000.);
+        const auto band_edge = profile.tone_spacing_hz() * profile.position_count() / 2. + 2. * settings.spread_hz;
+        if (std::max(std::abs(first), std::abs(last)) + band_edge >= iq_rate / 2.)
+            throw std::invalid_argument("Manual Sub9 carrier excursion exceeds the sampled IQ band");
     }
     if (!std::isfinite(settings.cover_power_ratio) || settings.cover_power_ratio < 0 || settings.cover_power_ratio > 16)
         throw std::invalid_argument("Matrix cover power ratio must be finite and between 0 and 16");
@@ -1434,7 +1483,6 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     work.source_seconds = elapsed(source_started);
     work.render_seconds += work.source_seconds;
     if (stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");
-    const auto iq_rate = profile.iq_rate();
     const auto delay_samples = settings.delay_ms * iq_rate / 1000.0;
     const double clock_scale = declared ? 1. : 1.0 + settings.clock_ppm * fraction_per_ppm;
     // The final quiet aperture needs future fit and tracking support. Blind
@@ -1501,9 +1549,11 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     if (observe_received) {
         try { capture_plan.emplace(cell_samples, stop); }
         catch (...) { /* Display preparation is optional. */ }
-        if (capture_plan && profile.long_tone_energy()) {
+        if (capture_plan && streamed_source) {
+            const auto snapshots_per_average = profile.sub9() ?
+                std::clamp<std::size_t>(profile.cells_per_tone / (2 * capture_stride), 1, 4) : 4;
             try { capture_spectrum.emplace(replay_fft_samples(profile, settings), output_count,
-                                           4 * capture_stride * cell_samples, stop); }
+                                           snapshots_per_average * capture_stride * cell_samples, profile.sub9(), stop); }
             catch (...) { /* Keep the ordinary capture observations. */ }
         }
     }
@@ -1517,12 +1567,12 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     Receiver receiver(profile, key, search);
     const auto elapsed_capture = [&](std::size_t frame) -> long double {
         if (declared) return declared->source_sample(frame, iq_rate) / iq_rate;
-        return static_cast<long double>(frame) * (profile.long_tone_energy() ? clock_scale : 1.) / iq_rate;
+        return static_cast<long double>(frame) * (streamed_source ? clock_scale : 1.) / iq_rate;
     };
     std::optional<UtcTime> capture_utc;
     if (schedule.first_data_utc) {
         const auto arrival_seconds = (double(source.data_start) / iq_rate + settings.arrival_seconds) /
-            (profile.long_tone_energy() || declared ? 1. : clock_scale);
+            (streamed_source || declared ? 1. : clock_scale);
         capture_utc = simulation_capture_utc(settings, *schedule.first_data_utc, arrival_seconds,
                                              elapsed_capture(output_count - 1));
         receiver.set_capture_utc(*capture_utc);
@@ -1555,7 +1605,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     std::normal_distribution<double> phase_noise;
     constexpr auto progress_interval = std::chrono::milliseconds(250);
     auto next_progress = Clock::now() + progress_interval;
-    const auto channel_end = profile.long_tone_energy() ? source.physical_end : source.horizon;
+    const auto channel_end = streamed_source ? source.physical_end : source.horizon;
     const auto support_end = channel_end + delay_samples + detail::fractional_support_samples;
     const auto rf_in_carrier = !(restart && restart->replaces_rf()) && !(data_restarts && data_restarts->replaces_rf());
     const auto prepare = [&](std::size_t offset, std::size_t count, std::span<double> diffusion) {
@@ -1564,7 +1614,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         block.clock = declared->clock_chunk(offset, count, iq_rate);
         // The source time is strictly increasing. No later sample needs the
         // oscillator once the entire declared source and delay support ended.
-        block.source_finished = profile.long_tone_energy() && double(offset) + block.clock.initial - arrival >= support_end;
+        block.source_finished = streamed_source && double(offset) + block.clock.initial - arrival >= support_end;
         if (block.source_finished) return block;
         block.carrier = declared->carrier_chunk(offset, count, iq_rate, settings.common_doppler_hz, rf_in_carrier);
         if (!diffusion.empty()) {
@@ -1677,10 +1727,12 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         }
     };
 
-    // Keep capture dates on the original 4096-sample boundaries. The
-    // receiver must see each anchor before the samples dated by it.
-    const auto refresh_period = ((std::size_t{60} * iq_rate + input_chunk - 1) / input_chunk) * input_chunk;
-    const bool dated = capture_utc.has_value() && (profile.long_tone_energy() || declared);
+    // Align capture-date refreshes to render blocks, before the receiver sees
+    // the samples dated by each anchor.
+    const auto refresh_samples = static_cast<std::size_t>(std::ceil(60. * iq_rate));
+    const auto refresh_period = ((refresh_samples + render_block_samples - 1) / render_block_samples) *
+        render_block_samples;
+    const bool dated = capture_utc.has_value() && (streamed_source || declared);
     const auto snapshot = [&] {
         auto report = receiver.processing();
         report.simulation_work = work;
@@ -1725,7 +1777,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                         row.noise_reference_db = static_cast<float>(10 * std::log10(noise_variance / double(samples)));
                     row.averaged_spectrum = spectrum_through(absolute + samples);
                     std::copy_n(chunk.begin() + first, samples, row.iq.begin());
-                    detail::measure_capture_row(row, *capture_plan, profile.wide_if_capture);
+                    detail::measure_capture_row(row, *capture_plan, profile.wide_if_capture || profile.sub9());
                     observe_received(std::move(row));
                 }
                 if (!stop.stop_requested()) (void)spectrum_through(offset + count);
@@ -1760,7 +1812,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     static_assert(batch_blocks * input_chunk == detail::simulation_vulkan_maximum_samples);
     const auto use_batches = profile.long_tone_energy() && declared && !two_ray;
     const auto batches = use_batches ? batch_blocks : 1u;
-    const auto buffer_samples = std::min(output_count, std::size_t(batches) * input_chunk);
+    const auto buffer_samples = std::min(output_count, std::size_t(batches) * render_block_samples);
     const unsigned max_lanes = std::min(batches, receiver.processing().workers);
     std::vector<SimulationLane> lanes;
     lanes.reserve(max_lanes);
@@ -1775,9 +1827,9 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     const auto base_buffer_bytes = input.capacity() * sizeof(Sample) + phase_buffer.diffusion.capacity() * sizeof(double);
     work.peak_buffer_bytes = base_buffer_bytes;
     const auto prepare_slab = [&](SimulationPhaseSlab& slab, std::size_t first, std::size_t count) {
-        for (std::size_t position = 0; position < count && !stop.stop_requested(); position += input_chunk) {
-            const auto size = std::min(input_chunk, count - position);
-            slab.blocks[position / input_chunk] = prepare(first + position, size, slab.phase(position, size));
+        for (std::size_t position = 0; position < count && !stop.stop_requested(); position += render_block_samples) {
+            const auto size = std::min(render_block_samples, count - position);
+            slab.blocks[position / render_block_samples] = prepare(first + position, size, slab.phase(position, size));
         }
     };
 
@@ -1858,7 +1910,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     auto next_retry = Clock::now() + retry_delay;
     for (std::size_t offset = 0; offset < output_count && !stop.stop_requested();) {
         const auto count = std::min(input.size(), output_count - offset);
-        const auto blocks = unsigned(1 + (count - 1) / input_chunk);
+        const auto blocks = unsigned(1 + (count - 1) / render_block_samples);
         // Sufficient memory can return when another case finishes. Keep
         // consuming input between attempts, and keep setup out of the
         // measured CPU and GPU render-route costs.
@@ -1967,15 +2019,15 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             work.render_lanes = std::max(work.render_lanes, active);
             const auto render_lane = [&](std::size_t lane) {
                 for (auto block = begin + lane; block < end && !stop.stop_requested(); block += active) {
-                    const auto first = block * input_chunk;
-                    const auto size = std::min(input_chunk, count - first);
+                    const auto first = block * render_block_samples;
+                    const auto size = std::min(render_block_samples, count - first);
                     render(offset + first, chunk.subspan(first, size), current_phase->phase(first, size),
                            prepared[block], lanes[lane]);
                 }
             };
             run_renderers(active, overlap_phase, render_lane);
             if (!stop.stop_requested()) {
-                const auto samples = std::min(count, end * input_chunk) - begin * input_chunk;
+                const auto samples = std::min(count, end * render_block_samples) - begin * render_block_samples;
                 record_render(work.render_cpu, samples, elapsed(started_cpu) -
                     (overlap_phase ? exclusive_phase_seconds : 0.));
             }

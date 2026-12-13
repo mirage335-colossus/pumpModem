@@ -151,11 +151,15 @@ const std::vector<Control>& screen() {
                     "Declared path loss from the transmitter to the receiver.");
             c.slot=Slot::matrix_link_loss;return c;}(),
         [] {auto c=matrix_page(Kind::text,Field::matrix_link_noise,Command::none,Page::console,0,"Noise (dBm/Hz)",
-                    "Input-referred noise density. The −174 dBm/Hz example is ideal thermal noise near 290 K. Include receiver and site noise in your declaration.");
+                    "Enter noise density at the same receiver input as the signal after path loss. Include site and receiver noise. "
+                    "For total noise measured in dBm over a noise bandwidth of B Hz, subtract 10 log10(B).");
             c.slot=Slot::matrix_link_noise;return c;}(),
         [] {auto c=matrix_page(Kind::text,Field::matrix_link_reserve,Command::none,Page::console,0,"Margin (dB)",
                     "Requested margin above the current provisional receiver requirement. A calculation is not a delivery guarantee.");
             c.slot=Slot::matrix_link_margin;return c;}(),
+        [] {auto c=matrix_page(Kind::text,Field::matrix_link_carrier,Command::none,Page::console,0,"Carrier frequency",
+                    "Auto uses the configured audio center plus the RF shift. An explicit frequency is the absolute carrier, including the RF shift. Enter Hz or a frequency with units.");
+            c.slot=Slot::matrix_link_carrier;c.byte_limit=64;return c;}(),
         [] {auto c=matrix_page(Kind::choice,Field::matrix_link_baseband,Command::none,Page::console,1,"Baseband osc.",
                     "Sets the relative audio-clock error used by the receiver's clock trials. GPSDO estimates apply to usable output within the tolerance shown on Matrix Modem.");
             c.slot=Slot::matrix_link_baseband;return c;}(),

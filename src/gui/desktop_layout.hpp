@@ -52,7 +52,7 @@ enum class Slot {
     matrix_playback, matrix_replay, matrix_quiet_slots, matrix_status,
     matrix_link_power, matrix_link_power_unit, matrix_link_loss, matrix_link_noise, matrix_link_margin,
     matrix_link_baseband, matrix_link_shift_oscillator, matrix_link_environment, matrix_link_rf_environment,
-    matrix_link_spread, matrix_link_rf_shift,
+    matrix_link_spread, matrix_link_rf_shift, matrix_link_carrier,
     matrix_link_status, matrix_link_command, matrix_load_link_command,
     matrix_security, matrix_key_entry, matrix_open_keyfile, matrix_generate_keyfile, matrix_key_status, matrix_resume_key,
     matrix_operation, matrix_run_operation, matrix_cancel, matrix_operation_status, matrix_workspace,
@@ -178,11 +178,11 @@ struct DesktopLayout {
         const int matrix_command_width=std::min(matrix_width,std::clamp(matrix_width/4,230,330));
         const int matrix_command_x=width-matrix_inset-matrix_command_width;
         const int matrix_link_width=std::max(0,matrix_command_x-matrix_inset-matrix_gap);
-        const auto place_row=[&](int y, std::initializer_list<std::pair<Slot,int>> controls) {
+        const auto place_row=[&](int y, std::initializer_list<std::pair<Slot,int>> controls, int reserved_width=0) {
             int requested_total=0;
             for(const auto& entry:controls)requested_total+=entry.second;
-            const int available=std::clamp(matrix_link_width-matrix_link_gap*(static_cast<int>(controls.size())-1),
-                0,requested_total);
+            const int available=std::clamp(matrix_link_width-reserved_width-
+                matrix_link_gap*(static_cast<int>(controls.size())-1),0,requested_total);
             int x=matrix_inset;
             for(const auto& [slot,requested_width]:controls) {
                 const int control_width=requested_width*available/requested_total;
@@ -191,7 +191,8 @@ struct DesktopLayout {
             }
         };
         place_row(matrix_link_first_y,{{Slot::matrix_link_power,90},{Slot::matrix_link_power_unit,64},
-            {Slot::matrix_link_loss,92},{Slot::matrix_link_noise,112},{Slot::matrix_link_margin,96}});
+            {Slot::matrix_link_loss,92},{Slot::matrix_link_noise,112},{Slot::matrix_link_margin,96},
+            {Slot::matrix_link_carrier,172}},104+matrix_gap);
         if(matrix_developer_mode) {
             place_row(matrix_link_second_y,{{Slot::matrix_link_baseband,194},{Slot::matrix_link_environment,140},
                 {Slot::matrix_link_shift_oscillator,208},{Slot::matrix_link_rf_environment,140},
@@ -200,8 +201,8 @@ struct DesktopLayout {
             place_row(matrix_link_second_y,{{Slot::matrix_link_baseband,194},{Slot::matrix_link_shift_oscillator,208},
                 {Slot::matrix_link_spread,202},{Slot::matrix_link_rf_shift,106}});
         }
-        const auto& link_margin=out[Slot::matrix_link_margin];
-        const int matrix_link_status_x=link_margin.x+link_margin.w+matrix_gap;
+        const auto& link_carrier=out[Slot::matrix_link_carrier];
+        const int matrix_link_status_x=link_carrier.x+link_carrier.w+matrix_gap;
         out[Slot::matrix_link_status]={matrix_link_status_x,matrix_link_first_y,
             std::max(0,matrix_command_x-matrix_gap-matrix_link_status_x),matrix_link_control_height};
         out[Slot::matrix_link_command]={matrix_command_x,matrix_link_first_y,

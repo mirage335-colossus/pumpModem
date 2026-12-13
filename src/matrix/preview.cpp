@@ -34,7 +34,7 @@ TransmitPreview preview_transmission(const Profile& profile, const Crypto& key,
     if (!std::isfinite(options.block_en0_db) || options.block_en0_db < -40 ||
         options.block_en0_db > 100)
         throw Error("Matrix preview block E/N0 must be between -40 and 100 dB.");
-    const bool long_hold = profile.long_tone_energy();
+    const bool long_hold = profile.long_tone_energy()||profile.sub9();
     if (long_hold && (options.helper || options.cover_ratio > 0))
         throw Error("Extended weak-signal Matrix preview supports DATA-only waveforms.");
     if (options.helper) {
@@ -91,8 +91,8 @@ TransmitPreview preview_transmission(const Profile& profile, const Crypto& key,
         (std::pow(10.0, options.block_en0_db / 10.0) * cell_samples);
     TransmitPreview result;
     result.rows.resize(row_count);
-    result.first_hz = grid_center_hz + profile.nominal_shift_hz - profile.iq_rate() / 2.0;
-    result.iq_rate = profile.iq_rate();
+    result.first_hz = profile.transmit_audio_center_hz() - profile.iq_rate_hz() / 2.0;
+    result.iq_rate = profile.iq_rate_hz();
     result.bin_spacing_hz = profile.bin_spacing_hz();
     result.noise_reference_db = 10 * std::log10(noise_power);
     const FloatPlan plan(preview_columns, stop);

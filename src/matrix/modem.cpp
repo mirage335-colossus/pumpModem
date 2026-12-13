@@ -252,11 +252,25 @@ void render_iq_ramp(std::span<Sample> destination, int bin, std::uint8_t phase_q
     }
 }
 
-double audio_phase(std::int64_t center_eighth_hz, int baseband_eighth_hz, std::uint8_t phase_quarters,
+struct AudioFrequencies {
+    std::int64_t center, bin, units_per_hz;
+};
+
+std::int64_t audio_phase_numerator(std::int64_t frequency, std::int64_t frame, std::int64_t units_per_hz) {
+    if (units_per_hz == 8) return frequency * frame;
+    // Discard whole revolutions before multiplying. With a nanohertz grid
+    // this stays exact at the frame offsets of multi-day transmissions.
+    const auto seconds = (frame / audio_rate) % units_per_hz;
+    const auto subsecond = frame % audio_rate;
+    const auto second_phase = (frequency % units_per_hz) * seconds % units_per_hz;
+    return second_phase * audio_rate + frequency * subsecond;
+}
+
+double audio_phase(const AudioFrequencies& frequencies, int bin, std::uint8_t phase_quarters,
                    std::int64_t sample_coordinate, std::int64_t tone_start_coordinate) {
-    const auto numerator = center_eighth_hz * sample_coordinate +
-        static_cast<std::int64_t>(baseband_eighth_hz) * (sample_coordinate - tone_start_coordinate);
-    const auto phase_modulus = static_cast<std::int64_t>(8 * audio_rate);
+    const auto numerator = audio_phase_numerator(frequencies.center, sample_coordinate, frequencies.units_per_hz) +
+        audio_phase_numerator(bin * frequencies.bin, sample_coordinate - tone_start_coordinate, frequencies.units_per_hz);
+    const auto phase_modulus = frequencies.units_per_hz * audio_rate;
     const auto remainder = numerator % phase_modulus;
     return tau * static_cast<double>(remainder) / phase_modulus +
            static_cast<double>(phase_quarters) * (std::numbers::pi_v<double> / 2.0);
@@ -264,7 +278,7 @@ double audio_phase(std::int64_t center_eighth_hz, int baseband_eighth_hz, std::u
 
 void render_audio_segment(std::span<float> output, std::size_t request_first,
                           std::size_t segment_first, std::size_t segment_size,
-                          std::int64_t center_eighth_hz, int baseband_eighth_hz,
+                          const AudioFrequencies& frequencies, int bin,
                           std::uint8_t phase_quarters, float amplitude,
                           std::size_t tone_start, bool ramp_up = false, bool ramp_down = false) {
     const auto overlap_first = std::max(request_first, segment_first);
@@ -275,10 +289,10 @@ void render_audio_segment(std::span<float> output, std::size_t request_first,
 
     const auto local_first = overlap_first - segment_first;
     const auto overlap_count = overlap_end - overlap_first;
-    const double frequency = static_cast<double>(center_eighth_hz + baseband_eighth_hz) / 8.0;
+    const double frequency = static_cast<double>(frequencies.center + bin * frequencies.bin) / frequencies.units_per_hz;
     const double increment = tau * frequency / audio_rate;
-    double phase = audio_phase(center_eighth_hz, baseband_eighth_hz, phase_quarters,
-                               static_cast<std::int64_t>(overlap_first), static_cast<std::int64_t>(tone_start));
+    const double phase = audio_phase(frequencies, bin, phase_quarters,
+                                     static_cast<std::int64_t>(overlap_first), static_cast<std::int64_t>(tone_start));
     double real = std::cos(phase), imag = std::sin(phase);
     const double step_real = std::cos(increment), step_imag = std::sin(increment);
     auto* destination = output.data() + (overlap_first - request_first);
@@ -315,6 +329,7 @@ std::string_view waveform_id(Waveform waveform) {
     case Waveform::mid_15_31: return "15.625-31.25";
     case Waveform::mid_15_62: return "15.625-62.5";
     case Waveform::fast_31_62: return "31.25-62.5";
+    case Waveform::sub9: return "sub9";
     }
     throw std::invalid_argument("Matrix waveform profile is unsupported");
 }
@@ -329,6 +344,7 @@ std::string_view waveform_label(Waveform waveform) {
     case Waveform::mid_15_31: return "15.625 Hz rate / 31.25 Hz spacing";
     case Waveform::mid_15_62: return "15.625 Hz rate / 62.5 Hz spacing";
     case Waveform::fast_31_62: return "31.25 Hz rate / 62.5 Hz spacing";
+    case Waveform::sub9: return "Sub9 0.25 mHz rate / 5 mHz spacing / 25 mHz bandwidth";
     }
     throw std::invalid_argument("Matrix waveform profile is unsupported");
 }
@@ -406,6 +422,9 @@ void Profile::validate() const {
     if (position_pool != PositionPool::hf_wide_352 && position_pool != PositionPool::hf_guarded_128 &&
         !wide_offset_pool())
         throw std::invalid_argument("Matrix position pool is unsupported");
+    if (sub9() && (copies != 1 || std::ranges::find(sub9_tone_holds, cells_per_tone) == sub9_tone_holds.end() || hopping ||
+                   position_pool != PositionPool::hf_wide_352 || wide_if_capture))
+        throw std::invalid_argument("Matrix Sub9 requires one supported tone hold, with hopping and wide IF off");
     if (wide_offset_pool() && (iq_rate() != 8000 || hopping))
         throw std::invalid_argument("Matrix wide-offset position pool requires an 8 kHz compact waveform without hopping");
     if (wide_if_capture && !wide_offset_pool())
@@ -434,11 +453,12 @@ void Profile::validate() const {
         throw std::invalid_argument("The guarded 128-position Matrix profile requires at least two copies per symbol");
     }
     if (nominal_shift_hz % 10 != 0) throw std::invalid_argument("Matrix nominal shift must be a multiple of 10 Hz");
-    const double shifted_center = static_cast<double>(grid_center_hz) + static_cast<double>(nominal_shift_hz);
+    const double shifted_center = transmit_audio_center_hz();
     const double low = shifted_center + position_hz(position_begin());
     const double high = shifted_center + position_hz(position_begin() + position_extent() - 1);
-    const double hop_extent = hopping ? 6.0 * bin_spacing_hz() : 0.0;
-    if (low - hop_extent <= 0.0 || high + hop_extent >= static_cast<double>(audio_rate) / 2.0) {
+    const double extra_extent = hopping ? 6.0 * bin_spacing_hz() : sub9() ? bin_spacing_hz() / 2. : 0.;
+    if (!std::isfinite(shifted_center) || low - extra_extent <= 0.0 ||
+        high + extra_extent >= static_cast<double>(audio_rate) / 2.0) {
         throw std::invalid_argument("Matrix FSK allocation exceeds the non-aliased audio band");
     }
     if (!long_hold && block_samples() > std::size_t(symbols) * 64 * cell_samples * 32) {
@@ -474,7 +494,7 @@ Schedule make_addressed_schedule(const Profile& profile, const Crypto& key, std:
     if (profile.hopping) schedule.hop_shift_bins.resize(active_tones / 2);
 
     const auto compact = profile.waveform != Waveform::standard;
-    const unsigned label_bits = compact ? std::bit_width(profile.position_count()) - 1 : 8;
+    const unsigned label_bits = profile.sub9() ? 10 : compact ? std::bit_width(profile.position_count()) - 1 : 8;
     const auto label_mask = (1u << label_bits) - 1;
     const bool two_wide_offset_visits = profile.position_pool == PositionPool::hf_wide_offset &&
         profile.waveform == Waveform::wide_125 && profile.copies == 2;
@@ -485,7 +505,7 @@ Schedule make_addressed_schedule(const Profile& profile, const Crypto& key, std:
         RandomStream matrices(key, source, matrix_domain, visit);
         RandomStream masks(key, source, mask_domain, visit);
         for (auto& symbol_labels : labels) {
-            std::array<std::uint16_t, 8> equations{};
+            std::array<std::uint16_t, 10> equations{};
             if (used_characters) {
                 // The three nonzero characters of each two-bit label must be
                 // disjoint across slots. The last slot starts with 189 occupied
@@ -515,13 +535,15 @@ Schedule make_addressed_schedule(const Profile& profile, const Crypto& key, std:
                     }
                 }
             }
-            const auto mask = static_cast<std::uint8_t>(masks.byte() & label_mask);
+            const auto mask = static_cast<std::uint16_t>((profile.sub9() ? masks.u32() : masks.byte()) & label_mask);
             for (std::uint16_t word = 0; word < words; ++word) {
                 auto label = mask;
                 for (std::size_t bit = 0; bit < label_bits; ++bit) {
-                    label ^= static_cast<std::uint8_t>((std::popcount(static_cast<unsigned>(equations[bit] & word)) & 1U) << bit);
+                    label ^= static_cast<std::uint16_t>((std::popcount(static_cast<unsigned>(equations[bit] & word)) & 1U) << bit);
                 }
-                symbol_labels[word] = label;
+                // The full-rank Sub9 transform permutes the 1,024 words.
+                // Reducing the labels to five puts 204 or 205 on every tone.
+                symbol_labels[word] = static_cast<std::uint8_t>(profile.sub9() ? label % sub9_tone_positions : label);
             }
         }
     };
@@ -678,6 +700,8 @@ AudioWaveform::AudioWaveform(const Profile& profile, const Schedule& schedule,
                              std::uint16_t payload, float amplitude)
     : profile_(profile), amplitude_(amplitude) {
     profile_.validate();
+    if (!profile_.audio_samples_fit(profile_.block_samples()))
+        throw std::invalid_argument("Matrix waveform exceeds the platform audio sample range");
     validate_message(profile_, schedule, payload);
     if (!std::isfinite(amplitude_) || amplitude_ < 0.0f || amplitude_ > 1.0f) {
         throw std::invalid_argument("Matrix amplitude must be finite and between zero and one");
@@ -696,8 +720,10 @@ std::size_t AudioWaveform::render(std::span<float> output, std::size_t first_fra
     auto destination = output.first(count);
     const auto last_frame = first_frame + count - 1;
 
-    const auto center_eighth_hz = (static_cast<std::int64_t>(grid_center_hz) + profile_.nominal_shift_hz) * 8;
-    const auto bin_eighth_hz = profile_.iq_rate() / (cell_samples / 8);
+    // Keep the original exact eighth-hertz lattice for existing profiles.
+    const std::int64_t units_per_hz = profile_.sub9() || profile_.audio_carrier_hz ? 1'000'000'000 : 8;
+    const AudioFrequencies frequencies{std::llround(profile_.transmit_audio_center_hz() * units_per_hz),
+        std::llround(profile_.bin_spacing_hz() * units_per_hz), units_per_hz};
     const auto tone_audio_samples = profile_.audio_samples(profile_.tone_samples());
     if (!profile_.hopping) {
         const auto last_tone = last_frame / tone_audio_samples;
@@ -706,7 +732,7 @@ std::size_t AudioWaveform::render(std::span<float> output, std::size_t first_fra
             const auto tone_start = profile_.audio_samples(profile_.tone_offset(tone_index));
             const auto bin = static_cast<int>(tone.position) + first_bin;
             render_audio_segment(destination, first_frame, tone_start, tone_audio_samples,
-                                 center_eighth_hz, bin * bin_eighth_hz, tone.phase_quarters, amplitude_, tone_start);
+                                 frequencies, bin, tone.phase_quarters, amplitude_, tone_start);
         }
         return count;
     }
@@ -728,20 +754,20 @@ std::size_t AudioWaveform::render(std::span<float> output, std::size_t first_fra
         const auto ramp_up_start = hop_start + profile_.audio_samples(hop_quiet_samples);
         const auto ramp_down_start = hop_start + profile_.audio_samples(hop_quiet_samples + hop_ramp_samples + 2 * cell_samples);
         render_audio_segment(destination, first_frame, ramp_up_start, audio_ramp_samples,
-                             center_eighth_hz, first_tone_bin * bin_eighth_hz, first.phase_quarters, amplitude_, first_start, true, false);
+                             frequencies, first_tone_bin, first.phase_quarters, amplitude_, first_start, true, false);
         render_audio_segment(destination, first_frame, first_start, audio_flat_samples,
-                             center_eighth_hz, first_tone_bin * bin_eighth_hz, first.phase_quarters, amplitude_, first_start);
+                             frequencies, first_tone_bin, first.phase_quarters, amplitude_, first_start);
         render_audio_segment(destination, first_frame, second_start, audio_flat_samples,
-                             center_eighth_hz, second_tone_bin * bin_eighth_hz, second.phase_quarters, amplitude_, second_start);
+                             frequencies, second_tone_bin, second.phase_quarters, amplitude_, second_start);
         render_audio_segment(destination, first_frame, ramp_down_start, audio_ramp_samples,
-                             center_eighth_hz, second_tone_bin * bin_eighth_hz, second.phase_quarters, amplitude_, second_start, false, true);
+                             frequencies, second_tone_bin, second.phase_quarters, amplitude_, second_start, false, true);
     }
     return count;
 }
 
 std::vector<float> modulate_audio(const Profile& profile, const Schedule& schedule,
                                  std::uint16_t payload, float amplitude) {
-    if (profile.long_tone_energy())
+    if (profile.long_tone_energy() || profile.sub9())
         throw std::invalid_argument("Long Matrix DATA requires streaming audio rendering");
     AudioWaveform waveform(profile, schedule, payload, amplitude);
     std::vector<float> output(waveform.size_samples());

@@ -202,7 +202,7 @@ void playback(std::uint32_t logical_rate, const std::string& device,
     transmitted.push_back(std::move(rendered));
 }
 
-void capture(std::uint32_t logical_rate, const std::string&,
+void capture(std::uint32_t logical_rate, const std::string& device,
              const CaptureCallback& on_chunk, std::stop_token stop,
              StreamFormatCallback on_format, Options options) {
     ++captures_started;
@@ -214,6 +214,7 @@ void capture(std::uint32_t logical_rate, const std::string&,
     format.logical_rate = logical_rate;
     format.hardware_rate = logical_rate;
     format.usable_passband_hz = capture_passband;
+    format.capture_callback_may_block = device == "sub9-buffered-fixture";
     if (on_format) on_format(format);
     const bool dated_fixture = !capture_segments.empty();
     if (options.request_capture_timing != dated_fixture || options.request_host_capture_timing != dated_fixture)
@@ -270,6 +271,74 @@ void capture(std::uint32_t logical_rate, const std::string&,
 }
 
 namespace {
+void require_sub9_audio() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    constexpr double center = 8125.15;
+    const Profile profile{.copies = 1, .cells_per_tone = 20, .waveform = Waveform::sub9,
+        .audio_carrier_hz = center};
+    auto key = Crypto::amateur();
+
+    // Both fixed and shortened Sub9 playback start in one bounded PCM
+    // callback. The fixture interrupts after the first chunk.
+    for (const auto cells : {sub9_tone_holds.front(), sub9_cells_per_tone}) {
+        auto playback = profile;
+        playback.cells_per_tone = cells;
+        std::uint64_t total_pcm = 0;
+        bool interrupted = false;
+        try {
+            transmit(playback, key, 0, std::uint16_t{173}, "interrupted-opening-fixture", .25f,
+                {}, {}, {}, [&](std::uint64_t, std::uint64_t total) { total_pcm = total; });
+        } catch (const Error& failure) {
+            interrupted = std::string_view(failure.what()) == "fixture interrupted UTC playback during the opening word";
+        }
+        const auto expected_pcm = std::uint64_t{6400} * cells * rate;
+        if (!interrupted || interrupted_opening_pcm.size() != 4096 || total_pcm != expected_pcm)
+            throw std::runtime_error("Matrix Sub9 direct PCM waveform lost exact duration or bounded playback");
+        interrupted_opening_pcm.clear();
+    }
+
+    // Observe a physical FFT cell without synthesizing a full 35-hour word.
+    // The raised carrier and a fractional tune offset expose phase resets
+    // across both misaligned PCM chunks and whole audio seconds.
+    constexpr auto tau = 2 * std::numbers::pi;
+    constexpr double offset = .010, amplitude = .2;
+    streaming_capture = StreamingCaptureFixture{profile.audio_samples(cell_samples) + 35 * rate,
+        [=](std::span<float> pcm, std::size_t first) {
+            for (std::size_t i = 0; i < pcm.size(); ++i)
+                pcm[i] = static_cast<float>(amplitude * std::cos(tau * ((center + offset) * (first + i)) / rate));
+        }};
+    const auto prior_iq_rate = fixture_iq_rate;
+    const auto prior_band = capture_passband;
+    fixture_iq_rate = 0; // The bounded PCM queue paces this buffered provider.
+    capture_passband = 9000.;
+    Search search;
+    search.ordinal_count = 1;
+    search.carrier_radius_hz = .05f;
+    search.workers = 1;
+    search.compute = Compute::cpu;
+    search.keep_detector = false;
+    std::vector<CaptureRow> rows;
+    listen(profile, key, search, "sub9-buffered-fixture", {}, {}, {}, [&](CaptureRow row) {
+        rows.push_back(std::move(row));
+    });
+    capture_passband = prior_band;
+    fixture_iq_rate = prior_iq_rate;
+    streaming_capture.reset();
+    if (rows.size() != 1 || rows[0].first_sample != 0 || rows[0].sample_count != cell_samples ||
+        rows[0].wide_power_db.size() != cell_samples)
+        throw std::runtime_error("Matrix Sub9 did not capture one 200-second 512-point FFT cell");
+    const auto& row = rows[0];
+    const auto peak = std::ranges::max_element(row.power_db) - row.power_db.begin();
+    if (peak != grid_positions / 2 + 2)
+        throw std::runtime_error("Matrix Sub9 did not preserve 5 mHz FFT spacing on captured PCM");
+    for (std::size_t i = 128; i < row.sample_count; ++i) {
+        const auto cycles = (offset / profile.iq_rate_hz()) * i;
+        if (std::abs(row.iq[i] - Sample(std::polar(amplitude, tau * cycles))) > 1.e-3f)
+            throw std::runtime_error("Matrix Sub9 IQ rate, passband or fractional carrier phase is inaccurate");
+    }
+}
+
 void require_utc_capture() {
     using namespace std::chrono;
     using namespace datapump;
@@ -836,7 +905,12 @@ int main(int argc, char* argv[]) {
             std::cout << "Matrix wide IF recovered both signed RF edges and scored physical quiet.\n";
             return 0;
         }
-        if (argc != 1) throw std::invalid_argument("Usage: test_matrix_audio [--wide-long|--wide-if]");
+        if (argc == 2 && std::string_view(argv[1]) == "--sub9-audio") {
+            require_sub9_audio();
+            std::cout << "Matrix Sub9 bounded PCM transmit and fractional capture passed.\n";
+            return 0;
+        }
+        if (argc != 1) throw std::invalid_argument("Usage: test_matrix_audio [--wide-long|--wide-if|--sub9-audio]");
         require_wide_if_conversion();
         transmitted.clear();
         Profile profile;

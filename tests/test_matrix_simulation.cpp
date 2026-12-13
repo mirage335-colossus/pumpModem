@@ -1900,6 +1900,201 @@ void utc_simulation_clocks() {
             "UTC Matrix separate even-second openings reused an address bucket waveform");
 }
 
+void sub9_link_budget_shortfall() {
+    using namespace datapump::matrix;
+    LinkInputs inputs{.transmit_dbm = 10. * std::log10(50.), .path_loss_db = 165., .noise_dbm_hz = -80.,
+        .reserve_db = 3., .baseband_oscillator = "gpsdo-ocxo", .shift_oscillator = "baseband-clock",
+        .spread = "sub9-best", .carrier_hz = 8125.};
+    const Profile automatic{.address_mode = AddressMode::utc};
+    const auto quote = plan_link(inputs, automatic);
+    require(!quote.fits && quote.profile.sub9() && std::abs(quote.margin_shortfall_db - 46.87) < .01 &&
+            quote.limit.find("Sub9 link budget") != std::string::npos &&
+            quote.limit.find("-126.87 dBm/Hz") != std::string::npos &&
+            quote.limit.find("one word is 0.0292 bits") != std::string::npos,
+            "Matrix Sub9 did not explain the link budget shortfall and ideal information bound");
+    inputs.noise_dbm_hz = -127.;
+    require(plan_link(inputs, automatic).fits, "Matrix Sub9 rejected a noise density below the quoted limit");
+    inputs.noise_dbm_hz = -126.8;
+    require(!plan_link(inputs, automatic).fits, "Matrix Sub9 accepted a noise density above the quoted limit");
+}
+
+void sub9_automatic_tone_hold() {
+    using namespace datapump::matrix;
+    using namespace std::chrono_literals;
+    LinkInputs inputs{.transmit_dbm = 10. * std::log10(50.), .path_loss_db = 109., .noise_dbm_hz = -89.,
+        .reserve_db = 3., .baseband_oscillator = "gpsdo-ocxo", .shift_oscillator = "baseband-clock",
+        .spread = "sub9-best", .carrier_hz = 8125.};
+    const Profile utc{.address_mode = AddressMode::utc};
+    const auto legacy = plan_link(inputs, utc, Waveform::sub9);
+    const auto best = plan_link(inputs, utc);
+    require(legacy.fits && legacy.profile.cells_per_tone == sub9_cells_per_tone && legacy.word_seconds == 128000. &&
+            best.fits && best.profile.cells_per_tone == 2 && best.word_seconds == 12800. &&
+            best.margin_db > 11. && best.estimated_receiver_work < legacy.estimated_receiver_work &&
+            best.profile.utc_opening_period() == 2048ms && best.profile.address_step() == 6250,
+            "Matrix Auto did not shorten the strong Sub9 link while preserving the spacing and calendar");
+    require(plan_link(inputs, best.profile, Waveform::sub9).profile.cells_per_tone == sub9_cells_per_tone,
+            "Matrix explicit Sub9 inherited a previous automatic hold");
+    inputs.path_loss_db = 117.;
+    const auto best_at_reserve = plan_link(inputs, utc);
+    require(best_at_reserve.fits && best_at_reserve.profile.cells_per_tone == 2 &&
+            best_at_reserve.margin_db >= inputs.reserve_db && best_at_reserve.margin_db < 3.2,
+            "Matrix did not retain the fast Sub9 hold just above its reserve");
+    inputs.path_loss_db = 117.2;
+    require(plan_link(inputs, utc).profile.cells_per_tone == 4,
+            "Matrix did not lengthen the Sub9 hold when its reserve ran out");
+    inputs.path_loss_db = 109.;
+    inputs.spread = "sub9-moderate";
+    const auto moderate = plan_link(inputs, utc);
+    require(moderate.fits && moderate.profile.cells_per_tone == 4 && moderate.word_seconds == 25600.,
+            "Matrix Auto used a Sub9 hold with insufficient diffuse tone contrast");
+
+    const auto replay = [&](const LinkPlan& plan, std::chrono::milliseconds clock_offset, bool wrong_key) {
+        auto search = plan.search;
+        search.compute = Compute::cpu;
+        search.workers = 2;
+        search.keep_detector = false;
+        search.acquisition_window_samples = 26;
+        Simulation channel{.block_en0_db = plan.block_en0_db, .arrival_seconds = 2.2};
+        channel.scheduled_data_utc = UtcTime{1'800'000'000s + 29ms};
+        channel.capture_clock_offset = clock_offset;
+        channel.wrong_key_control = wrong_key;
+        apply_declared_simulation(channel, plan);
+        constexpr std::array<std::uint16_t, 1> payloads{383};
+        std::vector<Receipt> receipts;
+        const auto result = simulate(plan.profile, datapump::Crypto::amateur(), search, payloads, channel,
+            [&](SessionUpdate update) {
+                for (auto& receipt : update.receipts)
+                    if (receipt.decision == Decision::data || receipt.decision == Decision::complete)
+                        receipts.push_back(std::move(receipt));
+            });
+        if (wrong_key) {
+            require(receipts.empty(), "Matrix admitted wrong-key DATA on the fast Sub9 hold");
+            return;
+        }
+        const auto opening = utc_data_start_at_or_after(*channel.scheduled_data_utc, plan.profile.utc_opening_period());
+        require(!result.input_gaps && receipts.size() == 2 && receipts[0].decision == Decision::data &&
+                receipts[0].payload == payloads.front() &&
+                receipts[0].ordinal == utc_transmit_word_address(plan.profile, opening, 0) &&
+                receipts[1].decision == Decision::complete &&
+                receipts[1].ordinal == utc_transmit_word_address(plan.profile, opening, 1),
+                "Matrix Auto Sub9 missed diffuse DATA or the physical quiet slot on a shortened hold");
+    };
+    replay(best, 5750ms, false);
+    replay(best_at_reserve, -5750ms, false);
+    replay(moderate, -5750ms, false);
+    replay(best, 5750ms, true);
+}
+
+void sub9_simulated_channel() {
+    using namespace datapump::matrix;
+    using namespace std::chrono_literals;
+    const Profile profile{.copies = 1, .cells_per_tone = 20, .address_mode = AddressMode::utc,
+        .waveform = Waveform::sub9, .audio_carrier_hz = 8125.15};
+    const auto key = datapump::Crypto::amateur();
+    constexpr std::array<std::uint16_t, 1> payloads{341};
+    const Search search{.carrier_radius_hz = .005f, .workers = 2, .compute = Compute::cpu,
+        .keep_detector = false, .spread = true, .acquisition_window_samples = 16};
+    for (bool moderate : {false, true}) {
+        // Exercise contrast at high energy, including the roughly 71 dB
+        // word E/N0 of the Console's nominal default link budget.
+        Simulation channel{.channel = Channel::diffuse, .block_en0_db = moderate ? 71. : 58.,
+            .carrier_hz = moderate ? .002 : -.002, .drift_hz_per_second = 0., .clock_ppm = 0.,
+            .arrival_seconds = 2.2, .delay_ms = moderate ? .05 : .005,
+            .spread_hz = moderate ? .005 : .001};
+        channel.scheduled_data_utc = UtcTime{1'800'000'000s + 29ms};
+        channel.capture_clock_offset = moderate ? -5990ms : 5990ms;
+        if (moderate) channel.path_gains = {{{8000., 900.}, std::nullopt}};
+
+        std::vector<Receipt> receipts;
+        const auto record = [&](SessionUpdate update) {
+            for (auto& receipt : update.receipts)
+                if (receipt.decision == Decision::data || receipt.decision == Decision::complete)
+                    receipts.push_back(std::move(receipt));
+        };
+        std::uint64_t last_capture_end = 0;
+        unsigned received_rows = 0, averaged_rows = 0;
+        std::size_t quiet_bins = 0;
+        double quiet_power_ratio = 0.;
+        const auto noise_variance = profile.block_samples() / std::pow(10., channel.block_en0_db / 10.);
+        const auto observe = [&](CaptureRow row) {
+            require(row.first_sample >= last_capture_end && row.noise_reference_db && !row.gap_before &&
+                    row.wide_power_db.size() == cell_samples,
+                    "Sub9 simulation misdated a post-channel capture row");
+            ++received_rows;
+            last_capture_end = row.first_sample + row.sample_count;
+            if (const auto& spectrum = row.averaged_spectrum) {
+                const auto expected_floor = 10 * std::log10(noise_variance / cell_samples);
+                require(spectrum->fft_samples == 4 * cell_samples && spectrum->aperture_samples == cell_samples &&
+                        spectrum->power_db.size() == spectrum->fft_samples && spectrum->looks > 0 &&
+                        spectrum->looks * cell_samples <= last_capture_end - spectrum->first_sample &&
+                        spectrum->noise_reference_db && std::abs(*spectrum->noise_reference_db - expected_floor) < 1.e-4,
+                        "Sub9 receive spectrum changed its physical aperture or noise reference when padded");
+                if (spectrum->first_sample > profile.block_samples() + 20 * cell_samples) {
+                    for (const auto level : spectrum->power_db)
+                        quiet_power_ratio += std::pow(10., (level - expected_floor) / 10.);
+                    quiet_bins += spectrum->power_db.size();
+                }
+                ++averaged_rows;
+            }
+        };
+        const auto processing = simulate(profile, key, search, payloads, channel, record, {}, {}, {}, observe);
+        const auto opening = utc_data_start_at_or_after(*channel.scheduled_data_utc, profile.utc_opening_period());
+        require(receipts.size() == 2 && receipts[0].decision == Decision::data && receipts[0].payload == payloads[0] &&
+                receipts[0].ordinal == utc_transmit_word_address(profile, opening, 0) &&
+                receipts[1].decision == Decision::complete &&
+                receipts[1].ordinal == utc_transmit_word_address(profile, opening, 1),
+                moderate ? "Sub9 Moderate diffuse simulation missed UTC DATA or quiet completion" :
+                           "Sub9 Best diffuse simulation missed UTC DATA or quiet completion");
+        require(last_capture_end == processing.received && received_rows > 1000 && averaged_rows > 200 &&
+                processing.received >= 2 * profile.block_samples() && processing.received < 700000,
+                "Sub9 simulation did not retain bounded low-rate IQ and measured receive spectra");
+        require(quiet_bins > 10000 && std::abs(quiet_power_ratio / quiet_bins - 1.) < .04,
+                "Sub9 padded replay spectrum did not preserve the physical quiet noise floor");
+    }
+}
+
+void sub9_no_spread_simulation() {
+    using namespace datapump::matrix;
+    using namespace std::chrono_literals;
+    LinkInputs inputs{.baseband_oscillator = "gpsdo-ocxo", .spread = "none", .carrier_hz = 8125.};
+    const Profile utc{.address_mode = AddressMode::utc};
+    const auto automatic = plan_link(inputs, utc);
+    require(automatic.fits && automatic.profile.sub9() && spread_compatible(automatic.profile, "none"),
+            "Matrix did not select Sub9 for a below-9 kHz carrier with the None declaration");
+
+    inputs.carrier_hz.reset();
+    const auto explicit_sub9 = plan_link(inputs, utc, Waveform::sub9);
+    require(explicit_sub9.fits && explicit_sub9.profile.waveform == Waveform::sub9 &&
+            explicit_sub9.profile.transmit_audio_center_hz() == sub9_default_carrier_hz,
+            "Matrix did not accept an explicit Sub9 waveform with the None declaration");
+
+    Simulation channel{.block_en0_db = automatic.block_en0_db, .arrival_seconds = 2.2};
+    apply_declared_simulation(channel, automatic);
+    require(channel.channel == Channel::flat && channel.spread_hz == 0. && channel.delay_ms == 0. &&
+            channel.oscillators && channel.oscillators->clock_bound_ppm > 0.,
+            "Matrix Sub9 None did not remove spread independently of the declared oscillator model");
+    channel.scheduled_data_utc = UtcTime{1'800'000'000s + 29ms};
+    channel.capture_clock_offset = 5750ms;
+    auto search = plan_search_for_profile(inputs, automatic.profile);
+    search.compute = Compute::cpu;
+    search.workers = 2;
+    search.keep_detector = false;
+    search.acquisition_window_samples = 16;
+    constexpr std::array<std::uint16_t, 1> payloads{341};
+    std::vector<Receipt> receipts;
+    simulate(automatic.profile, datapump::Crypto::amateur(), search, payloads, channel, [&](SessionUpdate update) {
+        for (auto& receipt : update.receipts)
+            if (receipt.decision == Decision::data || receipt.decision == Decision::complete)
+                receipts.push_back(std::move(receipt));
+    });
+    const auto opening = utc_data_start_at_or_after(*channel.scheduled_data_utc, automatic.profile.utc_opening_period());
+    require(receipts.size() == 2 && receipts[0].decision == Decision::data && receipts[0].payload == payloads[0] &&
+            receipts[0].ordinal == utc_transmit_word_address(automatic.profile, opening, 0) &&
+            receipts[1].decision == Decision::complete &&
+            receipts[1].ordinal == utc_transmit_word_address(automatic.profile, opening, 1),
+            "Matrix Sub9 None missed UTC DATA or quiet completion");
+}
+
 void waveform_spread_reception() {
     using namespace datapump::matrix;
     using namespace std::chrono;
@@ -4284,10 +4479,96 @@ void environmental_carrier_planning() {
             "Matrix Auto oscillator-environment replay did not recover the UTC DATA word and scored quiet");
 }
 
+void sub9_blind_utc_capture() {
+    using namespace datapump::matrix;
+    using namespace std::chrono_literals;
+    const Profile profile{.copies = 1, .cells_per_tone = sub9_cells_per_tone,
+        .address_mode = AddressMode::utc, .waveform = Waveform::sub9, .audio_carrier_hz = 8125.15};
+    const auto opening = utc_data_start_at_or_after(UtcTime{1'800'000'000s}, profile.utc_opening_period());
+    const auto ordinal = utc_transmit_word_address(profile, opening, 0);
+    const auto key = datapump::Crypto::amateur();
+    constexpr std::uint16_t word = 341;
+    const auto source = modulate(profile, make_schedule(profile, key, ordinal), word);
+    constexpr double carrier_hz = .0021;
+    constexpr std::size_t arrival = 13; // Between the receiver's coarse starts.
+    const auto interruption = std::int64_t(profile.tone_offset(3) + profile.tone_samples() / 2);
+    const auto resume = interruption + std::int64_t(1200 * profile.iq_rate_hz());
+    Search search{.quiet_slots = 1, .carrier_radius_hz = .0075f, .workers = 2,
+        .compute = Compute::cpu, .acquisition_window_samples = 48, .clock_tolerance_ppm = 100.f,
+        .keep_tone_scope = true};
+    const auto capture = [&](auto clock_offset, double clock_ppm, float interferer_amplitude = 0.f) {
+        Receiver receiver(profile, key, search);
+        std::mt19937 random(7381);
+        std::normal_distribution<float> noise(0.f, 5.f);
+        const auto scale = 1. + clock_ppm * 1.e-6;
+        const auto source_period = std::chrono::nanoseconds(profile.iq_sample_period_ns());
+        const auto start = opening - std::int64_t(arrival) * source_period + clock_offset;
+        const auto count = 2 * source.size() + 1024;
+        std::array<Sample, 152> iq{};
+        std::array<Sample, cell_samples> cw{};
+        // A stable tone 15 mHz above the center is exactly on the
+        // projection grid, inside the receiver's frequency search but
+        // outside this waveform's five transmitted tone centers.
+        for (std::size_t i = 0; i < cw.size(); ++i)
+            cw[i] = std::polar(interferer_amplitude, float(6 * std::numbers::pi * i / cw.size()));
+        const auto phase_step = 2. * std::numbers::pi * carrier_hz / profile.iq_rate_hz();
+        std::vector<Receipt> receipts;
+        for (std::size_t first = 0; first < count; first += iq.size()) {
+            const auto samples = std::min(iq.size(), count - first);
+            const auto elapsed = std::chrono::round<std::chrono::nanoseconds>(
+                std::chrono::duration<double>(first * scale / profile.iq_rate_hz()));
+            receiver.set_capture_utc(start + elapsed);
+            for (std::size_t i = 0; i < samples; ++i) {
+                const auto frame = first + i;
+                const auto at = std::llround(frame * scale) - std::int64_t(arrival);
+                iq[i] = Sample{noise(random), noise(random)};
+                iq[i] += cw[frame % cell_samples];
+                if (at >= 0 && static_cast<std::uint64_t>(at) < source.size() && (at < interruption || at >= resume))
+                    iq[i] += source[at] * std::polar(1.f, float(phase_step * frame));
+            }
+            auto update = receiver.push(std::span(iq).first(samples));
+            receipts.insert(receipts.end(), std::make_move_iterator(update.begin()), std::make_move_iterator(update.end()));
+        }
+        return receipts;
+    };
+    for (const auto sign : {-1, 1}) {
+        const auto receipts = capture(sign * 5750ms, sign * 80.);
+        require(receipts.size() == 2 && receipts[0].decision == Decision::data && receipts[0].acquired &&
+                receipts[0].payload == word && receipts[0].ordinal == ordinal &&
+                receipts[0].receive_audio_center_hz == 8125.15 && receipts[0].coherent_window == 0 &&
+                !receipts[0].scope_tones.empty() && receipts[0].scope_tones.front().if_timebase.iq_rate == sub9_iq_rate_hz &&
+                std::abs(receipts[0].carrier_hz - carrier_hz) < profile.tone_spacing_hz() / 2 &&
+                receipts[1].decision == Decision::complete &&
+                receipts[1].ordinal == utc_transmit_word_address(profile, opening, 1),
+                "Matrix Sub9 lost blind UTC alignment, physical carrier or quiet closure");
+    }
+    const auto with_cw = capture(5750ms, 80., 100.f);
+    require(with_cw.size() == 2 && with_cw[0].decision == Decision::data && with_cw[0].payload == word &&
+            with_cw[0].ordinal == ordinal && with_cw[1].decision == Decision::complete,
+            "Matrix Sub9 weak DATA was masked by a stronger independent CW inside the receive search");
+    const auto wrong_address = capture(90s, 80.);
+    require(std::ranges::none_of(wrong_address, [](const Receipt& receipt) {
+            return receipt.decision == Decision::data || receipt.decision == Decision::complete;
+        }), "Matrix Sub9 admitted a mismatched UTC address");
+}
+
 } // namespace
 
-int main() {
+int main(int argc, const char* const* argv) {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--sub9") {
+            sub9_link_budget_shortfall();
+            sub9_automatic_tone_hold();
+            sub9_blind_utc_capture();
+            sub9_simulated_channel();
+            sub9_no_spread_simulation();
+            std::cout << "Matrix Sub9 simulation validation tests passed\n";
+            return 0;
+        }
+        require(argc == 1, "Unsupported Matrix simulation test argument");
+        sub9_link_budget_shortfall();
+        sub9_automatic_tone_hold();
+        sub9_blind_utc_capture();
         simulation_admits_workspace_before_rendering();
         rate_only_carrier_geometry();
         rate_only_carrier_reception();
@@ -4323,6 +4604,8 @@ int main() {
         simulated_data_outages();
         simulated_data_outage_rf_returns();
         utc_simulation_clocks();
+        sub9_simulated_channel();
+        sub9_no_spread_simulation();
         waveform_spread_reception();
         fast_waveform_affine_reception();
         run();

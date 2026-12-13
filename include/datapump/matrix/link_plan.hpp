@@ -9,6 +9,9 @@
 namespace datapump::matrix {
 
 inline constexpr double max_link_path_loss_db = 600.;
+inline constexpr double sub9_default_carrier_hz = 8125.;
+inline constexpr double sub9_carrier_preset_step_hz = .05;
+inline constexpr unsigned sub9_carrier_preset_count = 20;
 
 enum class OscillatorEnvironment { automatic, steady_room, indoor_hvac, rapid_thermal, verified_lock, offset_only };
 
@@ -34,6 +37,8 @@ struct LinkInputs {
     // measured, daily and offset-only modes describe the whole link.
     std::optional<OscillatorEnvironment> baseband_oscillator_environment;
     std::optional<OscillatorEnvironment> rf_oscillator_environment;
+    // Absolute RF carrier. The local audio center is this frequency minus shift_hz.
+    std::optional<double> carrier_hz;
 
     constexpr OscillatorEnvironment baseband_environment() const {
         return baseband_oscillator_environment.value_or(oscillator_environment);
@@ -92,8 +97,9 @@ struct LinkPlan {
 // by relative continuous acquisition work. The shared plan is hardware-independent.
 // `fits` means the estimate has the requested reserve within this profile and
 // search configuration. It does not claim a measured delivery probability.
-// With an explicit waveform, only that base geometry is planned. A profile
-// with four extended centered visits requests that exact hold.
+// With an explicit waveform, only that base geometry is planned, including
+// the original 20-cell Sub9 hold. A profile with four extended centered
+// visits requests that exact hold.
 LinkPlan plan_link(const LinkInputs& inputs, Profile profile = {},
                    std::optional<Waveform> waveform = {});
 

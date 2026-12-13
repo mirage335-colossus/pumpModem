@@ -117,6 +117,52 @@ power to clear the one-day flat converse. This is a conditional calculation
 for a known component. Unknown specular phase, phase wandering,
 uncorrelated receive diversity, and waveform peak power need their own models.
 
+### W4DEX transatlantic Sub9 reference
+
+The 2014 W4DEX carrier observation at 8.971 kHz gave 12.5 dB S/N in 46 µHz
+over six hours. This implies −30.87 dB-Hz effective C/N₀ after directional
+E/H combining. On the modeled matched 200 ft receive vertical, the inferred
+night pair is 108.95 dB equivalent loss and −88.94 dBm/Hz at about 82 µW total
+radiated. This reconstruction uses the 0.05 fT nighttime field and an ideal
+short-monopole conversion from the estimated 150 µW ERP. [ARRL report](https://www.arrl.org/news/radio-amateur-s-sub-9-khz-vlf-signal-detected-across-the-atlantic) · [Field and power references](../radio-Sub9kHz/VLF_Link_Budget_Report.md#6-empirical-propagation-transatlantic-anchor)
+
+If that C/N₀ extends across one 128,000-second word, `E = Eword/N₀` is
+52.48 after a 3 dB reserve. An ideal matched receiver can decide the existing
+Matrix word in flat AWGN with known start and frequency and a constant,
+unknown phase. For two normalized Sub9 words, let `h` be the number of
+different tone slots and `c = 1 − h/32` their correlation. Distinct tones
+are orthogonal over a slot, and the scheduled phase in a slot is the same
+for every word. The sum and difference of the two matched outputs, divided
+by `sqrt(2(1 ± c))`, yield independent unit complex Gaussian noises with
+signal means `sqrt(E(1 ± c)/2)` after the common phase rotation. Magnitude
+comparison fails if the real part of the sum times the conjugate difference
+is nonpositive. Split the sum's phase at `±θ` where `cos² θ = (1+c)/2`.
+The probability outside that wedge is at most `2 Q(sqrt(E(1−c²)/2))`.
+Inside, the conditional error is at most `Q(sqrt(E(1−c²)/2))`, where `Q` is
+the standard normal upper tail. The combined bound covers either case.
+The magnitude-squared threshold `log(1024/10⁻⁴)` bounds the false-admission
+probability in a scheduled quiet word by `10⁻⁴`. Add the true-output miss
+bound at that threshold and sum the pair error bounds over all competing
+words. At four consecutive Amateur-key UTC openings from the start of the
+observation, the worst-word error bounds are 0.00100651, 0.00099212,
+0.000982147 and 0.000996707 at addresses 684407813–684407816. These are
+theoretical bounds for the specified flat channel and timing. Build the
+calculation from the repository root with the native Matrix libraries
+already built. [Native codebook calculation](../../_appraisal/algorithms-matrixModem/coherence-limits/sub9_transatlantic_bound.cpp)
+
+```sh
+c++ -std=c++20 -O2 -I include \
+  _appraisal/algorithms-matrixModem/coherence-limits/sub9_transatlantic_bound.cpp \
+  build/dev/libdatapump_matrix.a build/dev/libdatapump.a -lcrypto -o /tmp/sub9_transatlantic_bound
+/tmp/sub9_transatlantic_bound
+```
+
+With an unobserved, purely diffuse 1 mHz Gaussian channel at the same total
+mean C/N₀, the [diffuse converse](#diffuse-bounds-across-spread-declarations)
+instead requires at least 83.1 hours for 90% correct with 3 dB reserve and
+`10⁻⁴` false admission per scheduled quiet word. The six-hour carrier result
+does not establish either full-word channel model.
+
 ## Interruptions and interleaved visits
 
 An extended DATA word still has 32 logical labels. Dividing each label's

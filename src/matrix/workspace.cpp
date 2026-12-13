@@ -60,7 +60,7 @@ WorkspaceCarrier estimate_carrier(const Profile& profile, const Search& search) 
     // The ordinary carrier bank is small and bounded by Search validation.
     // Match Receiver's normalized frequency units before enumerating it.
     auto motion = search;
-    const auto scale = double(profile.iq_rate()) / sample_rate;
+    const auto scale = profile.iq_rate_hz() / sample_rate;
     motion.carrier_radius_hz /= scale;
     motion.long_carrier_wander_hz /= scale;
     motion.drift_trial_hz_per_second /= scale * scale;
@@ -116,11 +116,13 @@ std::uint64_t estimate_workspace_bytes(const Profile& profile, const Search& sea
     const auto addresses = profile.utc_exact_calendar() ?
         (deepest ? max_long_utc_candidates : max_utc_candidates) : max_utc_menu;
     const auto tracked_starts = std::uint64_t{2} * search.tracking_radius_steps(profile) + 1;
-    const auto coarse_starts = 4 * std::clamp<std::uint64_t>(1024 / std::max<std::uint64_t>(1, tones), 1, 16);
+    const auto coarse_starts = profile.sub9() ? sub9_starts_per_group :
+        4 * std::clamp<std::uint64_t>(1024 / std::max<std::uint64_t>(1, tones), 1, 16);
     const auto rows = multiply(tones, rolling ? tracked_starts : std::max(tracked_starts, coarse_starts));
     const auto map_per_tone = sizeof(Tone) + (std::uint64_t{words} + 1) * sizeof(std::uint32_t);
     const auto maps = multiply(multiply(addresses, tones), map_per_tone);
-    const auto tile_bytes_per_cell = rolling ? 2 * sizeof(float) : 6 * sizeof(float);
+    // Sub9 can hold its raw powers and both scoring caps at once.
+    const auto tile_bytes_per_cell = (rolling ? 2 : profile.sub9() ? 7 : 6) * sizeof(float);
     const auto tile = multiply(multiply(rows, bins), tile_bytes_per_cell);
     const auto scoring_devices = std::min({use.workers, search.vulkan_adapter_limit, use.scoring_adapters});
     auto bytes = add(receiver_base_bytes, add(maps, tile));

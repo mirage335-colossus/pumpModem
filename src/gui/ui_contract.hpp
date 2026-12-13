@@ -39,7 +39,7 @@ enum class Field {
     matrix_radio_mode, matrix_radio_fsk, matrix_radio_fsk_unit, matrix_radio_cover, matrix_radio_cover_unit,
     matrix_radio_reference, matrix_radio_reference_unit, matrix_radio_readout,
     matrix_link_loss, matrix_link_noise, matrix_link_reserve, matrix_link_baseband,
-    matrix_link_shift_oscillator, matrix_link_spread, matrix_link_rf_shift, matrix_link_environment,
+    matrix_link_shift_oscillator, matrix_link_spread, matrix_link_rf_shift, matrix_link_carrier, matrix_link_environment,
     matrix_link_rf_environment, matrix_link_carrier_slew, matrix_link_plan,
     matrix_helper_tx, matrix_helper_lead, matrix_helper_tail, matrix_helper_high_db,
     matrix_helper_aux_mode, matrix_helper_aux_db, matrix_helper_live_assist, matrix_helper_sim_assist,

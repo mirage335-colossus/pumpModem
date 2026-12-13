@@ -67,6 +67,11 @@ struct MatrixPower {
     std::string unit;
     bool operator==(const MatrixPower&) const = default;
 };
+struct MatrixCarrier {
+    // Absolute physical frequency, including the RF shift. Empty selects Auto.
+    std::optional<double> hz;
+    bool operator==(const MatrixCarrier&) const = default;
+};
 struct MatrixCarrierMotion {
     std::optional<double> slew_hz_per_second;
     bool experimental_daily=false;
@@ -81,12 +86,14 @@ struct MatrixLinkPatch {
     std::optional<std::string> baseband_oscillator, shift_oscillator, spread, waveform;
     // Omission preserves the current declaration. Any supplied mode replaces it.
     std::optional<MatrixCarrierMotion> carrier_motion;
+    std::optional<MatrixCarrier> carrier;
     bool operator==(const MatrixLinkPatch&) const = default;
 };
 // Matrix accepts partial declarations. The Matrix controller validates the
 // resulting complete plan against the current waveform before committing it.
 MatrixLinkPatch parse_matrix_link(std::string_view command);
 MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> arguments);
+MatrixCarrier parse_matrix_carrier(std::string_view text);
 std::string format_matrix_link(const MatrixLinkPatch& settings);
 std::string format_number(double value);
 }

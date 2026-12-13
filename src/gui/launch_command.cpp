@@ -514,6 +514,13 @@ std::string format(const Patch& settings) {
     return format_arguments(arguments);
 }
 
+MatrixCarrier parse_matrix_carrier(std::string_view text) {
+    while(!text.empty()&&space(text.front()))text.remove_prefix(1);
+    while(!text.empty()&&space(text.back()))text.remove_suffix(1);
+    if(text=="auto"||text=="Auto")return {};
+    return {frequency(text,"--carrier",0,true,std::numeric_limits<double>::max())};
+}
+
 MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> arguments) {
     validate_arguments(arguments);
     MatrixLinkPatch result;
@@ -539,7 +546,7 @@ MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> argumen
         }
         const bool known=flag=="--modem"||flag=="--tx-power"||flag=="--path-loss-db"||
             flag=="--noise-dbm-hz"||flag=="--extra-margin-db"||flag=="--oscillator"||
-            flag=="--rf-oscillator"||flag=="--spread-preset"||flag=="--shift"||flag=="--waveform"||
+            flag=="--rf-oscillator"||flag=="--spread-preset"||flag=="--shift"||flag=="--waveform"||flag=="--carrier"||
             flag=="--carrier-slew-hz-per-second"||flag=="--oscillator-environment"||
             flag=="--baseband-oscillator-environment"||flag=="--rf-oscillator-environment";
         if(!known)invalid("Unknown Matrix link option: "+std::string(flag));
@@ -554,6 +561,7 @@ MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> argumen
         else if(flag=="--noise-dbm-hz")result.noise_dbm_hz=number(value,flag,-largest,largest);
         else if(flag=="--extra-margin-db")result.reserve_db=number(value,flag,0,largest);
         else if(flag=="--shift")result.shift_hz=frequency(value,flag,-largest,true,largest);
+        else if(flag=="--carrier")result.carrier=parse_matrix_carrier(value);
         else if(flag=="--carrier-slew-hz-per-second"||flag=="--oscillator-environment") {
             auto& declaration=whole_motion();
             if(flag=="--oscillator-environment")
@@ -611,6 +619,7 @@ std::string format_matrix_link(const MatrixLinkPatch& settings) {
     if(settings.spread)add("--spread-preset",*settings.spread);
     if(settings.waveform)add("--waveform",*settings.waveform);
     if(settings.shift_hz)add("--shift",numeric(*settings.shift_hz));
+    if(settings.carrier)add("--carrier",settings.carrier->hz?numeric(*settings.carrier->hz):"auto");
     if(settings.carrier_motion) {
         const auto& motion=*settings.carrier_motion;
         validate_matrix_carrier_motion(motion);

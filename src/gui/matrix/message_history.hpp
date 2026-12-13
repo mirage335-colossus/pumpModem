@@ -32,7 +32,7 @@ public:
     void accept(const datapump::matrix::Receipt& receipt,
                 ui::FieldState& signals, ui::FieldState& detail,
                 std::uint64_t generation = 0, std::optional<std::uint64_t> event_end = {},
-                unsigned iq_rate = datapump::matrix::sample_rate) {
+                double iq_rate = datapump::matrix::sample_rate) {
         if (generation_ != generation) {
             abandon_pending();
             last_ordinal_.reset();
@@ -187,7 +187,7 @@ private:
         std::uint64_t generation = 0;
         std::uint64_t first_ordinal = 0, last_ordinal = 0;
         std::uint64_t first_sample = 0;
-        unsigned iq_rate = datapump::matrix::sample_rate;
+        double iq_rate = datapump::matrix::sample_rate;
         bool utc_addressed = false;
         std::optional<Anchor> latest_data;
         std::deque<Event> events;
@@ -232,7 +232,7 @@ private:
         return bits;
     }
 
-    void begin(std::uint64_t ordinal, std::uint64_t sample, bool utc_addressed, unsigned iq_rate) {
+    void begin(std::uint64_t ordinal, std::uint64_t sample, bool utc_addressed, double iq_rate) {
         words_.clear();
         first_ordinal_ = ordinal;
         active_ = true;

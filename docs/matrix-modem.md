@@ -1,16 +1,17 @@
 # Matrix Modem
 
 Matrix Modem is available in the Data Pump modem selector. The native
-implementation in `src/matrix/` and `include/datapump/matrix/` provides the
-experimental ten-bit HF profile. The shared GUI, live audio and headless
-simulation use those same waveform and receiver paths.
+implementation in `src/matrix/` and `include/datapump/matrix/` provides
+experimental ten-bit HF and [Sub9](#sub9-waveform-and-carrier) profiles.
+The shared GUI, live audio and headless simulation use those same waveform
+and receiver paths.
 
 ## Operation
 
 Selecting Matrix Modem opens **Console** in native Live receive mode. Listening
 starts automatically when the audio device is available and resumes after
-transmission. Console shows captured I/Q and its FFT before detector scoring,
-with 160 ms rows. It retains
+transmission. Console shows captured I/Q and its FFT before detector scoring.
+With the 6.25 Hz profile the rows are 160 ms. It retains
 512 rows and displays the newest 128 rows during live follow, about 82 seconds
 of history and 20.48 seconds in the live viewport. Frequency is translated by
 the configured tune offset. Captured rows and scored receiver decisions are
@@ -20,6 +21,10 @@ active plane's scale. Thin amber brackets sit outside the detected tone's
 frequency bin so its intensity remains visible.
 
 The compact link declarations at the top of Console apply automatically.
+Normally leave **Carrier frequency** on **Auto** and set **RF shift (Hz)**.
+An entered carrier is the absolute frequency including RF shift. The local
+audio center is the entered carrier minus the shift. The same carrier field
+accepts manual entries and the [Sub9 presets](#sub9-waveform-and-carrier).
 **Link command** exports the accepted declarations as a launch command.
 Paste a Matrix link command and choose **Load** to validate and restore its
 declarations together. Its options describe the link budget and oscillator
@@ -114,7 +119,10 @@ This makes sustained weak tones easier to see against noise without using
 decoded tone identities to build the spectrum. Narrow, stable tones benefit
 from a longer FFT aperture, while spread and drift limit that aperture.
 The noise-relative scale is −3 to +9 dB for a single FFT and −1 to +3 dB
-for the long replay averages. When pixels are wider than the frequency bins,
+for the long replay averages. Sub9 averages use shorter replay intervals
+when the tone hold is short and a fixed −5 to +10 dB scale. Zero padding
+samples each 200-second spectrum at 1.25 mHz steps. The aperture's 5 mHz
+resolution remains the same. When pixels are wider than the frequency bins,
 each pixel keeps the strongest included bin so narrow lines remain visible.
 [Periodogram averaging](https://doi.org/10.1109/TAU.1967.1161901) · [Spectrum Lab QRSS settings](https://qsl.net/d/dl4yhf/speclab/qrss_quickstart.htm)
 
@@ -164,6 +172,10 @@ with the strongest typical level in the same scored word through the cursor,
 including tones outside the zoomed view. Transmit brightness uses the output
 sample scale. Bright red spikes mark brief high-crest samples within the
 observed tone intervals. Each bracket marks an observed flat tone interval.
+At Sub9 word scale, a 10 mHz scope trace can contain dozens of cycles per
+tone. The overview shows two measured cycles per visible tone in labeled
+strips. Zooming resolves the elapsed-time trace. The caption labels the
+downmix in mHz and reports the physical observation window.
 With extended holds, the receiver retains brief I/Q excerpts and places them
 at their original capture times. At broad zoom the main scope displays the
 latest available excerpts side by side and separates them with blank columns
@@ -205,6 +217,135 @@ tone hold, hopping and position pool at both ends. Keep both clocks
 synchronized to UTC.
 The built-in Amateur key is public. Each admitted ten-bit word is an inert
 numeric value.
+
+### Sub9 waveform and carrier
+
+On Console, set **Doppler / delay** to **None** (0 Hz, 0 ms), **Sub9 best**
+(1 mHz, 0.005 ms), or **Sub9 moderate** (5 mHz, 0.05 ms). **None** disables
+channel spread and still uses the declared oscillators. The **Carrier
+frequency** presets run from
+**8.12500 to 8.12595 kHz** in **50 mHz** steps. With **Waveform** on **Auto**,
+an explicit absolute carrier below 9 kHz selects Sub9 and plans its tone hold
+from the link settings. You can choose the fixed **Sub9** on Matrix Setup and
+leave **Carrier frequency** on **Auto** to use an 8.12500 kHz audio center.
+Both ends need the same effective tone hold and other waveform settings. The
+word and its quiet slots use the same profile. When you enter an absolute frequency, Matrix subtracts the RF shift
+to obtain the local audio center. Use RF shift zero for direct audio at the
+carrier. For example, 8.12515 kHz with a 100 Hz shift uses 8025.15 Hz audio.
+
+The Console's **TX power**, **Loss (dB)** and **Noise (dBm/Hz)** fields
+offer editable Sub9kHz presets. Selecting **Sub9kHz 50mW** sets the power
+to 50 and the unit to mW. For the modeled 8.971 kHz transatlantic link,
+choose **Night** for 109 dB loss and −89 dBm/Hz noise, or **Day** for
+117 dB loss and −94 dBm/Hz noise. Loss and noise are selected independently.
+[Transatlantic reference case](../_ref/radio-Sub9kHz/200ft_vertical_antenna/VLF_Link_Budget_Report.md#6-empirical-propagation-transatlantic-anchor)
+
+The Sub9 waveform uses a **25 mHz nominal bandwidth**, with five tone
+centers from −10 to +10 mHz around the carrier at **5 mHz** spacing. The
+nominal bandwidth spans five bins of 5 mHz. Auto considers holds of 400,
+800, 1,600, 2,400, 3,200 and 4,000 seconds. At the fastest rate of **2.5 mHz**,
+the two outer flat tones' first spectral nulls sit at the allocation edges.
+Keyed transitions, sidelobes and channel spread can extend beyond this
+nominal width. The fixed **0.25 mHz FSK rate** keeps the original 4,000-second
+hold. One ten-bit DATA word spans 32 tones and takes **3 h 33 min 20 s** at
+the fastest rate or **35 h 33 min 20 s** at the original rate. Each scored quiet
+slot takes the same time as its preceding word. The UTC launch grid remains 2.048 seconds and the receiver retains its
+six-second search on either side of the capture-time estimate. Each keyed
+tone maps the 1,024 possible words across five positions with counts of
+204 or 205 per position. Helper, noise cover, and frequency hopping stay off.
+
+The receiver mixes the selected audio center and decimates to 2.56 complex
+samples/s. Its 512-point FFT measures 200 seconds at a time. The detector
+combines power across the cells in a tone and can include neighboring
+bins for diffuse spread. DATA playback is streamed from the keyed tones at
+the 48 kHz logical audio rate on the native application. The audio input and
+output need to pass the local carrier and receive guard. The simulation uses
+the lower I/Q rate, and timestamps and plots remain in physical seconds and
+hertz. The receiver's carrier search can extend beyond the 25 mHz transmitted
+allocation when the link plan allows it.
+
+The link plan estimates tone contrast under the declared Gaussian spread,
+reference phase noise and frequency motion. Shorter holds reduce the amount
+of captured IQ and the number of FFTs per hypothesis. Auto selects the
+shortest hold that clears the modeled reserve and carrier bounds. For a
+shorter hold it retains at least the original hold's energy target whenever
+that target can be estimated. At 8.12500 kHz with 50 mW, 109 dB loss,
+−89 dBm/Hz, a shared GPSDO OCXO and 3 dB reserve, Sub9 Best plans 400-second
+tones with **+11.1 dB** modeled margin. Sub9 Moderate plans 800-second tones
+with **+7.8 dB** margin under the same settings. A carrier may fit the
+receive band yet move too far during a word for this stationary-frequency
+search. Sub9 Best and Moderate name channel models and do not guarantee
+delivery through severe solar activity. An outage loses the energy in the
+affected interval. Its effect depends on duration, which tones survive, and
+their remaining margin. Published VLF results establish propagation at these
+frequencies with other waveforms. [Sub9 propagation and phase studies](../_ref/algorithms-matrixModem/Fable-5.2/sub9khz-fsk-rate-and-spacing.md#1-the-case) · [ARRL 8.271 kHz EbNaut report](https://www.arrl.org/news/new-amateur-vlf-transatlantic-record-set)
+
+Local CPU simulations of the faster holds used the declared diffuse channel,
+aperiodic oscillator motion and fresh background noise. Eight replays for
+each sign of a 5.75-second clock mismatch at 109 dB Sub9 Best recovered
+DATA and closed on physical quiet. Eight additional replays passed for each
+of Sub9 Best at 117 dB and Sub9 Moderate at 109 and 113.7 dB. Eight wrong-key
+and eight noise-only controls on the two-cell hold admitted no DATA. These
+bounded checks exercised one payload with several channel realizations.
+In a separate 109 dB stress check, erasing ten consecutive tones removed
+31.25% of the nominal DATA energy. At −5.75 seconds of clock mismatch,
+Sub9 Best recovered 15 of 16 words at the shorter hold and 16 at the fixed
+hold. Sub9 Moderate recovered seven of 16 at both holds. These counts are
+for a single payload and outage placement using fresh noise in each run.
+
+Enter site and receiver noise as input-referred density in dBm/Hz, at the
+same reference plane as the received signal after path loss. For total noise
+measured in dBm over an equivalent noise bandwidth of `B` Hz, subtract
+`10 log10(B)` to get dBm/Hz. For example, at 50 mW and 165 dB path loss,
+−80 dBm/Hz gives −16.9 dB word E/N₀. With Sub9 Best, a GPSDO OCXO shared
+with the RF oscillator and 3 dB reserve, the modeled noise limit is about
+−126.9 dBm/Hz. The rejection detail shows the noise limit for the entered
+power and loss. [ITU-R radio noise](https://www.itu.int/rec/R-REC-P.372-18-202609-I/en)
+
+For the severe transpacific example at 8.12500 kHz, 50 mW radiated power,
+165 dB equivalent loss and −80 dBm/Hz receiver noise give −68.01 dB-Hz C/N₀.
+The 128,000-second word receives −16.94 dB word E/N₀. Using a narrower filter
+can suppress noise outside its passband. In white Gaussian noise, the total
+information remains bounded by `PT / (N₀ ln 2)`, about 0.029 bits here, even
+with known timing and channel. For 1,024 equally likely words and the
+declared mean energy, Fano's inequality bounds average correct reception at
+about 1.25%. Even 95% correct requires at least 467 days of airtime at this
+mean C/N₀, or 933 days with 3 dB energy reserve. With a constant received
+level, a tighter finite-word converse gives about 0.19% correct and a
+necessary airtime of 1,642 days for 95% correct with reserve. These are
+optimistic bounds before charging for blind acquisition and quiet-slot
+admission. [Link reference and loss cases](../_ref/radio-Sub9kHz/200ft_vertical_antenna/VLF_Link_Budget_Report.md#7-equivalent-path-loss-and-end-to-end-link-budget) · [Mean-energy bound](../_ref/algorithms-matrixModem/Sol-6.2/information-limits.md#high-loss-duration-and-the-160-ms-reference) · [Fixed-energy bound](https://people.lids.mit.edu/yp/homepage/data/journal_eneff.pdf#page=6)
+
+In a native Sub9 Best replay at that C/N₀, the receiver exhausted its blind
+start search without admitting DATA. At +30 dB word E/N₀ the same setup
+recovered DATA and closed on quiet at both signs of a 5.75-second clock
+mismatch. The runs used the declared GPSDO OCXO, a ten-second arrival search
+and fresh background noise.
+
+In local native CPU tests, both diffuse declarations recovered DATA and
+scored the following quiet slot. The Moderate fixture included a 900-second
+outage. A matched IQ test also recovered DATA and scored quiet with a
+15 mHz-offset continuous line 40 dB stronger than the DATA signal. Sub9
+limits each bin independently first. When clipping makes that search
+inconclusive, a second score can preserve contrast among very strong tones
+using the same measured FFT powers and candidate menu.
+
+Three fresh-noise Moderate simulations at 8.12515 kHz used 1 mW,
+190 dB path loss, −174 dBm/Hz receiver noise, a verified-lock GPSDO OCXO and
+3 dB reserve. At the reserve point of 32.07 dB word E/N₀, all three recovered
+the word and closed with zero input gaps. The checks covered both signs of
+a 5.75-second clock mismatch. A 29.5 dB E/N₀ comparison with a 12-second
+start search missed acquisition with no wrong DATA. This small check covers
+the modeled channel and chosen reference. Field delivery rates remain
+unverified.
+
+This simulation example uses ideal reference clocks to exercise the spread
+model. Use the actual oscillator declarations for a live link estimate.
+
+```sh
+datapump-gui --modem matrix --simulation --carrier 8.12515kHz --shift 0 \
+  --oscillator off --rf-oscillator off --spread-preset sub9-moderate
+```
 
 ### UTC addressing and acquisition
 
@@ -1759,8 +1900,8 @@ run, including when switching between a single suite and **All Test Suites**.
 
 ### Choose a waveform from the declared spread
 
-Matrix offers the full set of Fast spread declarations. **Auto** considers
-the installed waveform profiles and ranks the configurations that meet the
+Matrix offers the full set of Fast spread declarations. For ordinary links,
+**Auto** considers the HF waveform profiles and ranks the configurations that meet the
 requested modeled margin by estimated continuous UTC acquisition work. It
 uses power-of-two copy counts from 1 through 64 where the position pool
 permits and launch periods up to 2.048 seconds. Within 15% of the lowest
@@ -1778,7 +1919,7 @@ timing variation seen in brief matched replays on the same CPU.
 | 31.25 | 62.5 | 1.024 s |
 | 62.5 | 62.5 | 0.512 s |
 
-Tone spacing must be at least twice the declared Doppler value. For Gaussian
+For these HF profiles, tone spacing must be at least twice the declared Doppler value. For Gaussian
 spread B = 2σ, the midpoint is at least two standard deviations from either
 tone center. For a bounded deviation, the declared extent can reach the
 midpoint at equality. Tone duration must be at least four times the
@@ -3483,9 +3624,10 @@ hypotheses. This receiver result is scoped to a narrow arrival window.
 Qualification still needs rare false-admission calibration over the supported
 whole searches, low-power first-word trials, broader spread handling, and live
 latency and backlog measurements.
-The standard experimental profile leaves FHSS, Helper and cover off. Auxiliary
-metadata receive, sub-9 kHz profiles, wider words and wire interoperability
-with other implementations remain open. The
+The standard experimental profile leaves FHSS, Helper and cover off. The
+[Sub9 profile](#sub9-waveform-and-carrier) has separate operating bounds.
+Auxiliary metadata receive, wider words and wire interoperability with other
+implementations remain open. The
 [FSK specification](../_appraisal/matrixModem-FSK.md) and the
 [detector prototype](../_appraisal/algorithms-matrixModem/detector-ui/README.md)
 retain their wider scope.

@@ -13,9 +13,8 @@ namespace datapump::matrix {
 
 inline constexpr std::size_t simulation_capture_row_limit = 2048;
 
-// A receive spectrum estimated from separated, complete FFTs of the captured
-// IQ in a time bucket. The bucket ends with its associated CaptureRow. Each
-// look covers fft_samples; only looks * fft_samples of the bucket are measured.
+// A receive spectrum estimated from separated, complete IQ apertures in a
+// time bucket. The bucket ends with its associated CaptureRow.
 struct AveragedCaptureSpectrum {
     std::uint64_t first_sample = 0;
     std::size_t fft_samples = 0;
@@ -23,6 +22,9 @@ struct AveragedCaptureSpectrum {
     // Mean power (dBFS) per unwindowed FFT bin, from negative Nyquist.
     std::vector<float> power_db;
     std::optional<float> noise_reference_db;
+    // Zero denotes an unpadded FFT. A padded FFT still measures only
+    // aperture_samples of capture IQ per look.
+    std::size_t aperture_samples = 0;
 };
 
 // One measured capture cell. power_db is the normalized, unwindowed 512-point

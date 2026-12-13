@@ -554,12 +554,50 @@ await act(2,control('Compute').id,'automatic');
 // acknowledging the device's frames in place of a physical output device.
 const matrixProfiles=control('Waveform profile').options;
 assert.deepEqual(matrixProfiles.map(option=>option.id),
-    ['auto','6.25','15.625','15.625-31.25','15.625-62.5','15.625/125','31.25','31.25-62.5','62.5']);
+    ['auto','6.25','15.625','15.625-31.25','15.625-62.5','15.625/125','31.25','31.25-62.5','62.5','sub9']);
 assert.equal(matrixProfiles[0].label,'Auto');
 assert.equal(matrixProfiles.find(option=>option.id==='6.25').label,'6.25 Hz rate / 6.25 Hz spacing');
 assert.equal(matrixProfiles.find(option=>option.id==='15.625-62.5').label,'15.625 Hz rate / 62.5 Hz spacing');
 await act(11,matrixConsoleTab.id);
-await act(1,control('Link command').id,'--modem matrix --path-loss-db 100 --spread-preset none --waveform 62.5');
+const carrierPresets=control('Carrier frequency').options;
+assert.equal(carrierPresets.length,21);
+assert.equal(carrierPresets[0].label,'Auto');
+assert.equal(carrierPresets[1].label,'Sub9kHz 8.12500 kHz');
+assert.equal(carrierPresets[20].label,'Sub9kHz 8.12595 kHz');
+await act(1,control('Link command').id,
+    '--modem matrix --carrier 8.12515kHz --shift 0 --path-loss-db 154 --oscillator off --spread-preset sub9-moderate --waveform auto');
+await act(4,control('Load').id);
+await wait(()=>matrixStatus()?.text.includes('FSK 0.00125 Hz rate / 0.005 Hz spacing'));
+const sub9BudgetPresets=[
+    ['TX power',[['50','Sub9kHz 50mW']]],
+    ['Loss (dB)',[['109','Sub9kHz Night 109dB'],['117','Sub9kHz Day 117dB']]],
+    ['Noise (dBm/Hz)',[['-89','Sub9kHz Night -89dBm/Hz'],['-94','Sub9kHz Day -94dBm/Hz']]]
+];
+for(const [label,presets] of sub9BudgetPresets) {
+    const field=control(label);
+    assert.equal(field.kind,'text');
+    assert.equal(field.readOnly,false);
+    assert.deepEqual(field.options.filter(option=>option.enabled).map(option=>[option.id,option.label]),presets);
+}
+const sub9ReplayLink=control('Link command').text;
+const sub9ReplayBudget=sub9BudgetPresets.map(([label])=>control(label).text);
+await act(2,control('Unit').id,'w');
+await act(5,control('TX power').id,'50');
+assert.equal(control('TX power').text,'50');
+assert.equal(control('Unit').selected,'mw');
+await act(5,control('Loss (dB)').id,'117');
+await act(5,control('Noise (dBm/Hz)').id,'-94');
+await wait(()=>control('Link command')?.text.includes('--tx-power 50mW --path-loss-db 117 --noise-dbm-hz -94'));
+await act(1,control('Link command').id,sub9ReplayLink);
+await act(4,control('Load').id);
+assert.deepEqual(sub9BudgetPresets.map(([label])=>control(label).text),sub9ReplayBudget);
+await act(2,control('Waterfall plane').id,'spectrum');
+await act(4,control('Run simulation').id);
+await wait(()=>matrixDecision()?.text.includes('DATA accepted · word 173'),15000);
+await wait(matrixReplayComplete,15000);
+assert.match(matrixWaterfall().caption,/1\.25 mHz steps \/ 5\.00 mHz resolution/);
+assert.equal(control('Received messages').records.length,1);
+await act(1,control('Link command').id,'--modem matrix --carrier auto --path-loss-db 100 --spread-preset none --waveform 62.5');
 await act(4,control('Load').id);
 await act(4,control('Run simulation').id);
 await wait(()=>matrixDecision()?.text.includes('DATA accepted · word 173'),15000);
