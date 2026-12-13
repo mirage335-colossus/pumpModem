@@ -5,6 +5,7 @@
 #include "datapump/runtime.hpp"
 #include "datapump/types.hpp"
 
+#include "carrier_correction.hpp"
 #include "carrier_trajectory.hpp"
 
 #include <algorithm>
@@ -151,6 +152,13 @@ std::uint64_t estimate_workspace_bytes(const Profile& profile, const Search& sea
             const auto apertures = search.spread ? 2u : 1u;
             const auto scores_per_center = multiply(addresses, apertures);
             if (profile.bounded_carrier_scoring()) {
+                // Grouping uses a prefix of the worker pool only if each
+                // admitted lane can get a full group. Charge all such owners.
+                const auto grouped_lanes = std::min<std::uint64_t>(use.workers, paths / detail::carrier_correction_group);
+                if (grouped_lanes > 1 && detail::group_carrier_corrections(profile, search, paths, carrier_rows)) {
+                    const auto planes = 2 * detail::carrier_correction_group * grouped_lanes;
+                    bytes = add(bytes, multiply(multiply(planes * tones, bins), sizeof(float)));
+                }
                 constexpr std::uint64_t dense_paths_per_claim = 8, shared_paths_per_claim = 64;
                 constexpr std::uint64_t audit_paths = 8;
                 constexpr auto hypothesis_bytes = 5 * sizeof(std::uint32_t);
@@ -196,7 +204,18 @@ void require_workspace_bytes(std::size_t budget, std::uint64_t required) {
     throw Error(message);
 }
 
-void check_operation_workspace(const Profile& profile, const Search& search,
+std::uint64_t fit_workspace_bytes(const Profile& profile, Search& search, WorkspaceUse use,
+                                  std::uint64_t budget, std::optional<WorkspaceCarrier> carrier) {
+    const auto required = estimate_workspace_bytes(profile, search, use, carrier);
+    if (required <= budget || !search.grouped_carrier_corrections || !use.scoring_adapters ||
+        search.compute != Compute::automatic || !profile.bounded_carrier_scoring() ||
+        !search.spread || search.wide_offset_section_bins.empty()) return required;
+
+    search.grouped_carrier_corrections = false;
+    return estimate_workspace_bytes(profile, search, use, carrier);
+}
+
+void check_operation_workspace(const Profile& profile, Search& search,
                               std::uint64_t simulation_source_bytes, bool can_render_on_device) {
     if (!search.workspace_bytes) return;
 
@@ -213,7 +232,7 @@ void check_operation_workspace(const Profile& profile, const Search& search,
             use.renderer_adapters = static_cast<unsigned>(std::ranges::count_if(adapters,
                 [](const auto& adapter) { return adapter.renders; }));
     }
-    const auto required = estimate_workspace_bytes(profile, search, use);
+    const auto required = fit_workspace_bytes(profile, search, use, *search.workspace_bytes);
     require_workspace_bytes(*search.workspace_bytes, required);
 }
 

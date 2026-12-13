@@ -4,6 +4,7 @@
 #include "datapump/execution_resources.hpp"
 #include "datapump/matrix/helper.hpp"
 #include "matrix/assignment.hpp"
+#include "matrix/carrier_correction.hpp"
 #include "matrix/carrier_trajectory.hpp"
 #include "matrix/coherent.hpp"
 #include "matrix/coherent_tensor.hpp"
@@ -269,6 +270,7 @@ struct WanderPruning {
 
 struct LongWanderLane {
     std::vector<float> energy, spread;
+    std::unique_ptr<float[]> grouped_power;
     std::array<std::vector<float>, 2> support_upper;
     Peak peak;
     WanderPruning pruning;
@@ -2501,13 +2503,9 @@ struct Receiver::Impl {
         // Adaptive power was already weighted in physical frequency. After
         // correction both scorers only read bins that a legal word and
         // carrier can select. A post-correction spread needs its neighbors.
-        const auto carrier_bins = std::size_t(path.last_shift - path.first_shift + 1);
-        const auto candidate_bins = 2 * (profile.position_extent() - 1) + carrier_bins;
         const bool restricted = restrict_to_candidates && profile.bounded_carrier_scoring() && !wide.empty() &&
-            !adaptive_subrows.empty() && candidate_bins < projection_bins;
-        const auto begin = restricted ? fft_bin(profile.position_begin(), path.first_shift) : 0u;
-        const auto head = restricted ? std::min(candidate_bins, std::size_t(projection_bins - begin)) : projection_bins;
-        const auto tail = restricted ? candidate_bins - head : 0;
+            !adaptive_subrows.empty();
+        const auto band = detail::carrier_correction_band(profile, path, restricted);
         for (unsigned slot = 0; slot < tones; ++slot) {
             auto* power = energy.data() + slot * projection_bins;
             auto* adaptive = adaptive_subrows.empty() || wide.empty() ? nullptr : wide.data() + slot * projection_bins;
@@ -2518,36 +2516,14 @@ struct Receiver::Impl {
                 // The shared single-section GPU table passes an empty path
                 // and applies the offsets on the device.
                 const auto shift = path.offsets.empty() ? 0u : unsigned(path.offsets[row]) & (projection_bins - 1);
-                const auto first = projection_bins - shift;
-                const auto add = [&](float* output, const float* physical) {
-                    if (restricted) {
-                        const auto add_span = [&](std::size_t start, std::size_t count) {
-                            const auto source = (start + shift) & (projection_bins - 1);
-                            const auto first_count = std::min(count, projection_bins - source);
-                            auto* target = output + start;
-                            std::transform(target, target + first_count, physical + source, target, std::plus<>{});
-                            std::transform(target + first_count, target + count,
-                                           physical, target + first_count, std::plus<>{});
-                        };
-                        add_span(begin, head);
-                        if (tail) add_span(0, tail);
-                        return;
-                    }
-                    std::transform(output, output + first, physical + shift, output, std::plus<>{});
-                    std::transform(output + first, output + projection_bins, physical, output + first, std::plus<>{});
-                };
-                add(power, subrows.data() + row * projection_bins);
-                if (adaptive) add(adaptive, adaptive_subrows.data() + row * projection_bins);
+                detail::add_carrier_section(power, subrows.data() + row * projection_bins, shift, band);
+                if (adaptive)
+                    detail::add_carrier_section(adaptive, adaptive_subrows.data() + row * projection_bins, shift, band);
             }
-            const auto clip = [&](float* output) {
-                const auto clamp = [](float value) { return std::clamp(value, 0.f, power_cap); };
-                std::transform(output + begin, output + begin + head, output + begin, clamp);
-                std::transform(output, output + tail, output, clamp);
-            };
-            clip(power);
+            detail::clip_carrier_power(power, band, power_cap);
             if (wide.empty()) continue;
             if (adaptive) {
-                clip(adaptive);
+                detail::clip_carrier_power(adaptive, band, power_cap);
                 continue;
             }
             spread_power(std::span(power, projection_bins), wide.subspan(slot * projection_bins, projection_bins),
@@ -3023,14 +2999,16 @@ struct Receiver::Impl {
         auto& bank = *long_wander;
         const auto& paths = bank.geometry.paths;
         bank.eligible.resize(paths.size());
+        const bool grouped = paths.size() / detail::carrier_correction_group >= lanes &&
+            detail::group_carrier_corrections(profile, search, paths.size(), bank.geometry.rows());
+        const auto group = grouped ? detail::carrier_correction_group : 1u;
+        const auto path_stride = std::size_t(tones) * projection_bins;
+        const auto plane_size = group * path_stride;
         std::atomic<unsigned> next{0};
         energy_search.parallel_admitted(lanes, stop, [&](std::size_t index) {
             auto& lane = long_wander_lane(static_cast<unsigned>(index));
-            while (!stop.stop_requested()) {
-                const auto at = next.fetch_add(1, std::memory_order_relaxed);
-                if (at >= paths.size()) break;
+            const auto find_eligible = [&](unsigned at, std::span<const float> energy, std::span<const float> spread) {
                 const auto& path = paths[at];
-                correct_long_wander(path, lane.energy, lane.spread, true);
                 WanderShiftRange keep{at, path.last_shift + 1, path.first_shift - 1};
                 const auto include = [&](std::span<const float> values, float gain) {
                     auto& upper = lane.support_upper[0];
@@ -3045,12 +3023,40 @@ struct Receiver::Impl {
                     keep.first_shift = std::min(keep.first_shift, path.first_shift + int(first - upper.begin()));
                     keep.last_shift = std::max(keep.last_shift, path.first_shift + int(last - upper.begin()));
                 };
-                include(lane.energy, 1.f);
-                if (search.spread) include(lane.spread, wander_support_gain(true));
+                include(energy, 1.f);
+                if (search.spread) include(spread, wander_support_gain(true));
                 bank.eligible[at] = keep;
+            };
+            while (!stop.stop_requested()) {
+                const auto at = next.fetch_add(group, std::memory_order_relaxed);
+                if (at >= paths.size()) break;
+                if (!grouped) {
+                    correct_long_wander(paths[at], lane.energy, lane.spread, true);
+                    find_eligible(at, lane.energy, lane.spread);
+                    continue;
+                }
+                if (!lane.grouped_power)
+                    lane.grouped_power = std::make_unique_for_overwrite<float[]>(2 * plane_size);
+                const auto count = std::min<std::size_t>(group, paths.size() - at);
+                const auto batch = std::span(paths).subspan(at, count);
+                const std::span<float> energy(lane.grouped_power.get(), count * path_stride);
+                const std::span<float> spread(lane.grouped_power.get() + plane_size, count * path_stride);
+                const auto correct = [&](const auto path_batch) {
+                    detail::correct_adaptive_carrier_group(profile, bank.geometry.sections_per_tone, path_batch,
+                        bank.subrows, bank.adaptive_subrows, energy, spread, power_cap);
+                };
+                if (count == detail::carrier_correction_group)
+                    correct(batch.first<detail::carrier_correction_group>());
+                else
+                    correct(batch);
+                for (unsigned path = 0; path < count; ++path) {
+                    const auto offset = path * path_stride;
+                    find_eligible(at + path, energy.subspan(offset, path_stride), spread.subspan(offset, path_stride));
+                }
             }
         });
         if (stop.stop_requested()) throw Error("Matrix scoring was cancelled.");
+        if (grouped) stats.long_wander_grouped_paths += paths.size();
         std::erase_if(bank.eligible, [](const auto& range) { return range.first_shift > range.last_shift; });
         std::size_t retained = 0;
         for (const auto& range : bank.eligible) retained += range.last_shift - range.first_shift + 1;

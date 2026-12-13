@@ -848,10 +848,11 @@ private:
 };
 }
 
-void listen(const Profile& profile, const Crypto& key, const Search& search,
+void listen(const Profile& profile, const Crypto& key, const Search& requested,
             std::string_view device, const Update& update, const AudioReady& ready,
             std::stop_token stop, const Observe& observe) {
     profile.validate();
+    auto search = requested;
     search.validate(profile.iq_rate());
     check_operation_workspace(profile, search);
     Receiver receiver(profile, key, search);

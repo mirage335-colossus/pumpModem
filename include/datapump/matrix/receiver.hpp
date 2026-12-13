@@ -114,6 +114,8 @@ struct Search {
     // Share the checkpoint FFT across three carrier centers to cover a
     // common propagation Doppler shift under the stable 0.5 Hz declaration.
     bool long_diffuse_translations = false;
+    // Optional scratch for grouping adaptive carrier corrections.
+    bool grouped_carrier_corrections = true;
     void validate(std::uint32_t iq_rate = sample_rate) const;
     unsigned tracking_radius_steps(const Profile&) const;
     // The stationary energy threshold before any carrier-trajectory allowance.
@@ -360,6 +362,7 @@ struct Processing {
     Work long_wander_vulkan; // Carrier-trajectory subset of GPU work.
     std::uint64_t long_wander_support_pruned = 0; // CPU hypotheses proved below the exact incumbent.
     std::uint64_t long_wander_admission_certified = 0; // CPU hypotheses proved below the admission cutoff.
+    std::uint64_t long_wander_grouped_paths = 0; // Adaptive paths corrected in CPU groups before dispatch.
     double long_wander_peak_group_seconds = 0.; // Trajectory stage only.
     std::optional<float> long_wander_maximum;
     bool long_wander_maximum_bounded = false; // Maximum of measured candidates in a partly certified search.

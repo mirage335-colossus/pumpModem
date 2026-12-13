@@ -3138,6 +3138,22 @@ void merged_rolling_power() {
                 return std::abs(a - b) <= 8.e-6f;
             }), "Matrix merged checkpoints changed rolling power beyond the fixed-point rounding bound");
         }
+        buffered.reset(origin);
+        const auto signed_increment = [factor](unsigned bin) { return int(bin % (2 * factor + 1)) - int(factor); };
+        buffered.push(std::span(samples).first(factor * stride), workers, {}, [&](auto, auto deltas) {
+            std::ranges::fill(deltas, 0u);
+            for (unsigned bin = 0; bin < projection_bins; ++bin) deltas[bin] = signed_increment(bin);
+            return true;
+        });
+        std::array<float, projection_bins> ties;
+        buffered.row(origin, factor * cells, ties);
+        for (unsigned bin = 0; bin < ties.size(); ++bin) {
+            const auto total = signed_increment(bin);
+            const auto half = int(factor / 2);
+            const auto rounded = (total + (total < 0 ? -half : half)) / int(factor);
+            require(ties[bin] == 1.f + rounded / (4096.f * cells),
+                "Matrix merged checkpoint lost exact signed rounding at a half step");
+        }
     }
 }
 

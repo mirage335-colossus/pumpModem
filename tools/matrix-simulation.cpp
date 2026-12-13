@@ -1010,6 +1010,7 @@ int main(int argc, char** argv) {
                           << " data_drift_hz_per_second=" << result.data_drift_hz_per_second
                           << " long_wander_support_pruned=" << result.processing.long_wander_support_pruned
                           << " long_wander_admission_certified=" << result.processing.long_wander_admission_certified
+                          << " long_wander_grouped_paths=" << result.processing.long_wander_grouped_paths
                           << " long_wander_peak_group_seconds=" << result.processing.long_wander_peak_group_seconds;
             if (const auto& work = result.processing.simulation_work) {
                 std::cout << " simulation_phase_seconds=" << work->phase_seconds

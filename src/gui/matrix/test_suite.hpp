@@ -33,12 +33,13 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
                                      matrix::UtcTime requested_start,
                                      const std::function<void(unsigned, const matrix::Processing&)>& progress,
                                      std::stop_token stop, unsigned workers = 0,
-                                     std::size_t workspace_bytes = 0) {
+                                     std::size_t workspace_bytes = 0, bool grouped_carrier_corrections = true) {
     using namespace matrix;
     const auto& plan = test.plan;
     const auto& profile = plan.profile;
     auto search = plan.search;
     search.compute = compute;
+    search.grouped_carrier_corrections = grouped_carrier_corrections;
     if (workers) search.workers = workers;
     if (workspace_bytes) search.workspace_bytes = workspace_bytes;
     search.keep_detector = false;

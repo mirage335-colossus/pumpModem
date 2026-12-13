@@ -432,10 +432,14 @@ struct SimulationVulkanLane {
 
         if (stop.stop_requested()) return false;
         const auto entropy_started = Clock::now();
-        entropy.resize(output.size() * 16);
-        stochastic.noise.fill_gaussian_entropy(entropy);
+        const auto bytes = output.size() * 16;
+        if (entropy.size() < bytes) entropy.resize(bytes);
+        // Every draw is overwritten. Keep the previous high-water size so
+        // changing adapter shares do not keep clearing the same suffix.
+        const auto draws = std::span(entropy).first(bytes);
+        stochastic.noise.fill_gaussian_entropy(draws);
         stages.entropy_seconds = elapsed(entropy_started);
-        batch.entropy = entropy;
+        batch.entropy = draws;
         return device->render(batch, output, stop, error, &stages);
     }
 };
@@ -653,7 +657,7 @@ void observe_transmitted_tail(RenderedSource& source, const Profile& profile, co
 RenderedSource render_source(const Profile& profile, const Crypto& key,
                              std::uint64_t first_ordinal, std::optional<std::uint64_t> utc_opening,
                              std::span<const std::uint16_t> payloads,
-                             const Search& search,
+                             Search& search,
                              const Simulation& settings, std::stop_token stop,
                              const Observe& observe, const ObserveTone& observe_tone) {
     RenderedSource rendered;
@@ -863,8 +867,9 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     const auto& tx_key = wrong_sender ? *wrong_sender : key;
     SimulationWork work;
     const auto source_started = Clock::now();
+    auto search = requested;
     auto source = render_source(profile, tx_key, schedule.first_ordinal, utc_opening, payloads,
-                                requested, settings, stop, observe, observe_tone);
+                                search, settings, stop, observe, observe_tone);
     work.source_seconds = elapsed(source_started);
     work.render_seconds += work.source_seconds;
     if (stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");
@@ -925,7 +930,6 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     std::size_t last_capture_input_end = 0;
     bool capture_gap = false;
 
-    auto search = requested;
     if (utc_opening && search.configured_start) {
         search.first_ordinal = schedule.first_ordinal;
         search.configured_utc_opening = utc_opening;

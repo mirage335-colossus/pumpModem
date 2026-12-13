@@ -315,12 +315,14 @@ private:
 
         // Requantize complete groups with ties away from zero, regardless
         // of whether their base increments came from the CPU or an adapter.
-        const auto divisor = static_cast<std::int64_t>(merge_checkpoints_);
+        const auto shift = std::countr_zero(merge_checkpoints_);
+        const auto half = static_cast<std::int64_t>(merge_checkpoints_ / 2);
         publish_checkpoint<columns>([&](unsigned bin) {
             const auto total = merged_increment_[bin];
             merged_increment_[bin] = 0;
-            const auto half = divisor / 2;
-            return static_cast<std::uint32_t>((total + (total < 0 ? -half : half)) / divisor);
+            // Signed right shift rounds down. Subtract one from the bias
+            // for negative values to preserve rounding away from zero at ties.
+            return static_cast<std::uint32_t>((total + half - (total < 0)) >> shift);
         });
         pending_checkpoints_ = 0;
     }

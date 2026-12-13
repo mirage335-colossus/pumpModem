@@ -2533,6 +2533,72 @@ cells with the Vulkan build. Vulkan rendered 13,294,895,104 samples and
 projected 1,605,776 rolling cells. Field delivery and full-suite throughput
 remain unmeasured.
 
+### Review of the 441.4-second HF suite
+
+The next supplied run passed all 52 cases at the same planned losses and
+waveform settings. It took 441.4 s compared with 432.1 s. All cases launched
+by 16.84 s. Crystal cases received six or seven lanes and peak workspace
+leases were 55.9 GiB of 196.7 GiB available. Crystal HF Best finished last
+at 440.71 s, including 221.83 s of receiver work and 144.45 s of rendering
+and setup. At 425 s the remaining cases held 47 of 244 worker lanes. This
+counts reservations. The runs used different propagation seeds and UTC
+openings, and several four-lane groups also took longer in the latest run.
+
+Vulkan accounted for 97.90% of rendered samples, 15.84% of rolling cells
+and 1.70% of explicit energy evaluations. The renderer reported 11.43 TiB
+of mapped input and 4.52 TiB of mapped output summed across the run. The
+per-adapter timing intervals can overlap. The reported byte counts describe
+logical mapped-buffer accesses. Entropy staging now retains the
+largest used buffer size and overwrites the exact prefix for each job. In
+a pinned host test using the production AES generator, alternating 64
+and 128 renderer blocks reduced median staging and fill time from 0.297
+to 0.285 s per approximately 1 GiB with identical bytes. Nearly fixed block
+sizes showed no reliable change. [Simulation renderer](../src/matrix/simulation.cpp)
+
+The suite coalesces recurring full-report snapshots while publishing status
+changes and completion promptly. A bounded native check with three
+overlapping cases reduced progress-only snapshots from 17 to 5–6 over 1.8 s
+and delivered every final result with leases released. The report shows
+projection and carrier-search times as parts of receiver wall time.
+[Suite reporting](../src/gui/matrix/test_suite_batch.hpp)
+
+Automatic's adaptive carrier search now corrects eight adjacent paths while
+their common input rows are in cache, when enough paths can feed every lane.
+Each path adds its sections in the same order and uses the same admission
+bound. The workspace charges up to 2 MiB extra per active correction lane for
+a 32-tone profile. The original single-path correction remains available
+when the extra scratch would exceed the workspace lease. In a pinned
+Ryzen 5650U probe using 1,360 paths from the 175.2 dB Crystal HF Best
+geometry with synthetic power rows and the production helper, median
+correction and bound time fell from 6.32 to 3.04 s. Both power planes and
+the bounds matched bit for bit.
+The rolling prefix also uses the power-of-two checkpoint merge to preserve
+exact signed rounding with a shift. In a synthetic prefix test using
+32,768 batches, median time fell from 0.180 to 0.146 s with the same digest.
+[Carrier correction](../src/matrix/carrier_correction.hpp) ·
+[Rolling prefix](../src/matrix/long_power.hpp)
+
+Two paired complete replays used the Crystal/Crystal HF Best declaration at
+172 dB path loss (2 dB-Hz), with seven worker lanes and Vulkan on one full
+RTX PRO 6000 Blackwell Server Edition. The baseline was `93a47b58`. Each arm
+used propagation seed `11967022962338095543`, UTC opening `1797121110016000000`
+Unix ns, −5.75 s clock mismatch and fresh cryptographic background noise.
+One attempt lost its supervising connection and yielded no result. It was
+repeated on the same instance with the same binaries and original baseline.
+All four arms recovered DATA 341 at address 877500542, scored quiet at
+877578878, and processed 2,569,261,961 IQ samples without gaps. Each covered
+5,018,080 rolling cells and 124,956,562 exact or bounded carrier families.
+The updated arms each exercised 54,405 grouped paths. The paired
+baseline-to-updated receiver times were 30.34 to 28.37 s and 29.29 to 29.22 s.
+Overall wall times were 70.36 to 70.83 s and 69.40 to 68.80 s. The pairs
+establish execution and matching coverage on this geometry. They leave
+end-to-end speedup and full-suite wall time unresolved. The final
+small-bank and workspace-pressure guards were checked separately.
+The native timing-sensitive assignment check failed during the first run
+while other builds and probes were active. It passed in both serial runs,
+including the final build with workspace fallback. All seven final native
+checks and both packaged browser checks passed.
+
 ## Experimental address and receiver
 
 Keys use the existing independent AES and Serpent roots. The 6.25 Hz UTC

@@ -47,13 +47,18 @@ struct WorkspaceUse {
 std::uint64_t estimate_workspace_bytes(const Profile&, const Search&, WorkspaceUse,
                                        std::optional<WorkspaceCarrier> = {});
 
+// Select the lower-scratch carrier correction when the grouped route exceeds
+// the budget. The selected Search must also be used by the receiver.
+std::uint64_t fit_workspace_bytes(const Profile&, Search&, WorkspaceUse, std::uint64_t budget,
+                                  std::optional<WorkspaceCarrier> = {});
+
 // Throws datapump::Error when required bytes exceed the selected budget.
 void require_workspace_bytes(std::size_t budget, std::uint64_t required);
 
 // Enforce an explicitly configured Search workspace before an operation
 // allocates DSP or simulation buffers. Bare Receiver instances without an
 // explicit budget retain their current behavior.
-void check_operation_workspace(const Profile&, const Search&,
+void check_operation_workspace(const Profile&, Search&,
                                std::uint64_t simulation_source_bytes = 0,
                                bool can_render_on_device = false);
 

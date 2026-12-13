@@ -23,9 +23,10 @@ inline constexpr std::uint64_t suite_gpu_case_memory = 128ull * 1024 * 1024;
 // the suite's known carrier geometry; aggregate leases are accounted by the
 // batch scheduler.
 inline std::uint64_t suite_case_memory(const SuiteCase& test, unsigned workers, std::size_t worker_stack_bytes,
-                                       unsigned renderer_adapters, unsigned scoring_adapters) {
+                                       unsigned renderer_adapters, unsigned scoring_adapters,
+                                       const matrix::Search* selected = nullptr) {
     const auto& profile = test.plan.profile;
-    const auto& search = test.plan.search;
+    const auto& search = selected ? *selected : test.plan.search;
     const auto paths = test.plan.estimated_carrier_paths;
     std::optional<matrix::WorkspaceCarrier> carrier;
     if (paths || test.plan.estimated_carrier_centers || test.plan.estimated_carrier_projection_rows) {

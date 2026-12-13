@@ -24,6 +24,7 @@ struct SuiteBatchStatus {
 
 struct SuiteStageTimes {
     double phase = 0, render = 0, receiver = 0, observer = 0, phase_overlap = 0;
+    double projection = 0, carrier_search = 0;
     double vulkan_setup = 0;
     std::size_t peak_host_render_buffers = 0;
 };
@@ -159,7 +160,7 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
     };
     execution::Mutex mutex;
     execution::StopCondition updated;
-    std::uint64_t revision = 0, published = 0;
+    bool progress_pending = false;
     std::vector<ActiveCase> active;
     active.reserve(case_limit);
     std::random_device entropy;
@@ -167,6 +168,7 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
 
     auto next_growth = Clock::now() + 2s;
     auto next_memory_sample = Clock::now();
+    Clock::time_point next_progress_update{};
     Clock::time_point vram_sample{};
     std::uint64_t vram_leased_since_sample = 0;
     std::uint64_t peak_workspace_leased = 0;
@@ -250,9 +252,12 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                     status.wait_reason = SuiteWaitReason::cpu_workers;
                     break;
                 }
+                auto search = cases[i].plan.search;
+                search.compute = compute;
+                search.grouped_carrier_corrections = false;
                 const auto estimate = [&](unsigned lanes) {
                     return suite_case_memory(cases[i], lanes, stack, renderer_adapters,
-                                             static_cast<unsigned>(adapters.size()));
+                                             static_cast<unsigned>(adapters.size()), &search);
                 };
                 const auto parallel_headroom = suite_workspace_headroom(workspace_budget, workspace_percent,
                     reserved, available_ram, initial_resident, resident_ram);
@@ -310,6 +315,16 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                     continue;
                 }
 
+                // Keep the admitted lanes and make grouped scratch optional
+                // when the machine cannot accommodate it alongside this case.
+                if (compute == matrix::Compute::automatic && !adapters.empty() &&
+                    !search.wide_offset_section_bins.empty()) {
+                    search.grouped_carrier_corrections = true;
+                    const auto grouped = estimate(lanes);
+                    search.grouped_carrier_corrections = grouped <= parallel_headroom;
+                    if (search.grouped_carrier_corrections) memory = grouped;
+                }
+
                 row.phase = SuitePhase::running;
                 changed = true;
                 --waiting;
@@ -317,7 +332,8 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                 const auto date = std::chrono::time_point_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now());
                 const auto launch = Clock::now();
                 try {
-                    execution::Task worker([&, i, lanes, seed, date, memory](std::stop_token child_stop) {
+                    execution::Task worker([&, i, lanes, seed, date, memory,
+                                             grouped = search.grouped_carrier_corrections](std::stop_token child_stop) {
                         std::stop_source cancellation;
                         const auto cancel = [&] { cancellation.request_stop(); };
                         std::stop_callback cancel_batch(stop, cancel);
@@ -339,9 +355,13 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                                     if (const auto& render = work.simulation_work) {
                                         current.render_assignments = {render->render_cpu.assignments, render->render_vulkan.assignments};
                                         current.rendered_samples = {render->render_cpu.units, render->render_vulkan.units};
-                                        current.stages = SuiteStageTimes{render->phase_seconds, render->render_seconds,
-                                            render->receiver_seconds, render->observer_seconds, render->phase_overlap_seconds,
-                                            render->vulkan_setup_seconds, render->peak_buffer_bytes};
+                                        current.stages = SuiteStageTimes{.phase = render->phase_seconds,
+                                            .render = render->render_seconds, .receiver = render->receiver_seconds,
+                                            .observer = render->observer_seconds, .phase_overlap = render->phase_overlap_seconds,
+                                            .projection = work.projection.total_seconds,
+                                            .carrier_search = work.long_wander.total_seconds,
+                                            .vulkan_setup = render->vulkan_setup_seconds,
+                                            .peak_host_render_buffers = render->peak_buffer_bytes};
                                         current.vulkan_timing = render->render_vulkan_stages;
                                         auto& memory = current.vulkan_memory;
                                         memory = {.adapters_opened = render->render_adapters.size()};
@@ -359,9 +379,8 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                                         current.render_workspace_recoveries = render->render_workspace_recoveries;
                                         current.render_status = render->render_status;
                                     }
-                                    ++revision;
-                                    updated.notify_one();
-                                }, cancellation.get_token(), lanes, std::size_t(memory));
+                                    progress_pending = true;
+                                }, cancellation.get_token(), lanes, std::size_t(memory), grouped);
                         } catch (const std::exception& error) {
                             result.detail = std::string("Failed · ") + error.what();
                         }
@@ -374,7 +393,6 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                         current.scheduled_data_utc = result.scheduled_data_utc;
                         current.detail = current.phase == SuitePhase::cancelled ? "Cancelled" : std::move(result.detail);
                         current.detail += " · propagation seed " + std::to_string(seed);
-                        ++revision;
                         updated.notify_one();
                     });
                     status.workers_leased += lanes;
@@ -409,18 +427,27 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
             finished = active.empty() && std::ranges::none_of(rows, [](const auto& row) {
                 return row.phase == SuitePhase::queued;
             });
-            if (changed || finished || revision != published || status != published_status) {
+            // The observer copies and formats the whole suite. Coalesce
+            // recurring sample progress while keeping case transitions prompt.
+            const auto publish_at = Clock::now();
+            if (changed || finished || status != published_status ||
+                (progress_pending && publish_at >= next_progress_update)) {
                 snapshot = rows;
-                published = revision;
+                progress_pending = false;
+                next_progress_update = publish_at + 250ms;
                 published_status = status;
             }
         }
         if (!snapshot.empty() || finished) observe(snapshot, finished, status);
         if (finished) return;
         std::unique_lock lock(mutex);
-        const auto changed_since_publication = [&] { return revision != published; };
-        if (stop.stop_requested()) updated.wait_for(lock, 100ms, changed_since_publication);
-        else updated.wait_for(lock, stop, 100ms, changed_since_publication);
+        const auto case_finished = [&] {
+            return std::ranges::any_of(active, [&](const auto& job) {
+                return rows[job.index].phase != SuitePhase::running;
+            });
+        };
+        if (stop.stop_requested()) updated.wait_for(lock, 100ms, case_finished);
+        else updated.wait_for(lock, stop, 100ms, case_finished);
     }
 }
 

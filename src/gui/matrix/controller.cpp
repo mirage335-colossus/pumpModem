@@ -1296,6 +1296,8 @@ struct Controller::Impl {
                     out<<"\n  Stage wall times in s · RX "<<std::fixed<<std::setprecision(2)<<time.receiver
                         <<" · render/setup "<<time.render<<" · phase outside render "<<time.phase
                         <<" · callbacks "<<time.observer;
+                    if(time.projection>0)out<<" · RX projection "<<time.projection;
+                    if(time.carrier_search>0)out<<" · RX carrier search "<<time.carrier_search;
                     if(time.phase_overlap>0)out<<" · phase within render "<<time.phase_overlap<<" (overlap)";
                     if(time.vulkan_setup>0)out<<" · Vulkan setup within render "<<time.vulkan_setup;
                     out<<" · "<<time.peak_host_render_buffers/mib<<" MiB peak host render buffers";

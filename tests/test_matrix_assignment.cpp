@@ -1,4 +1,5 @@
 #include "matrix/assignment.hpp"
+#include "matrix/carrier_correction.hpp"
 #include "matrix/carrier_trajectory.hpp"
 #include "matrix/coherent.hpp"
 #include "matrix/energy_search.hpp"
@@ -79,6 +80,90 @@ void rolling_carrier_maxima_match_complete_position_scan() {
     require(rolling_carrier_pool_maxima(power, profiles.front(), mask, actual) &&
             std::ranges::all_of(actual, [](float value) { return same_bits(value, 0.f); }),
             "Matrix changed the positive-zero floor of the rolling carrier bound");
+}
+
+void grouped_carrier_corrections_match_scalar_power() {
+    constexpr Profile profile{.copies = 1, .cells_per_tone = 12800,
+        .position_pool = PositionPool::hf_wide_offset, .waveform = Waveform::mid_15_31, .wide_if_capture = true};
+    constexpr unsigned sections = 5;
+    constexpr auto rows = profile.tone_count() * sections;
+    constexpr auto row_stride = profile.tone_count() * projection_bins;
+    constexpr int first_tone = 2 * (first_bin + int(profile.position_begin()));
+    constexpr unsigned mask = projection_bins - 1;
+    std::array<CarrierTrajectoryPath, carrier_correction_group + 3> paths;
+    for (unsigned i = 0; i < paths.size(); ++i) {
+        auto& path = paths[i];
+        // Start near the end of the circular row to exercise wrapping in
+        // both output bands and rotated input sections. One band is full.
+        path.first_shift = -first_tone - 7 + int(i);
+        path.last_shift = path.first_shift + int(i == 4 ? projection_bins - 1 : 23 + i);
+        for (std::size_t row = 0; row < rows; ++row)
+            path.offsets.push_back(int((11 * i + 37 * row) % projection_bins) - 511);
+    }
+    std::mt19937 random(318762);
+    std::vector<float> physical(rows * projection_bins), adaptive(physical.size());
+    for (auto* plane : {&physical, &adaptive})
+        for (auto& value : *plane) value = float(int(random() % 10000) - 3000) / 4379.f;
+    std::vector<float> energy(paths.size() * row_stride), spread(energy.size());
+    const auto tail = std::span(paths).subspan(carrier_correction_group);
+    constexpr float cap = 8.f;
+    correct_adaptive_carrier_group(profile, sections,
+        std::span<const CarrierTrajectoryPath, carrier_correction_group>(paths.begin(), carrier_correction_group),
+        physical, adaptive, std::span(energy).first(carrier_correction_group * row_stride),
+        std::span(spread).first(carrier_correction_group * row_stride), cap);
+    correct_adaptive_carrier_group(profile, sections, std::span<const CarrierTrajectoryPath>(tail),
+        physical, adaptive, std::span(energy).last(tail.size() * row_stride),
+        std::span(spread).last(tail.size() * row_stride), cap);
+
+    for (unsigned i = 0; i < paths.size(); ++i) {
+        const auto& path = paths[i];
+        const auto begin = unsigned(first_tone + path.first_shift) & mask;
+        const auto width = 2 * (profile.position_extent() - 1) + path.last_shift - path.first_shift + 1;
+        for (unsigned tone = 0; tone < profile.tone_count(); ++tone) {
+            for (unsigned bin = 0; bin < projection_bins; ++bin) {
+                std::array expected{1.f, 1.f};
+                if (((bin - begin) & mask) < width) {
+                    for (unsigned section = 0; section < sections; ++section) {
+                        const auto row = tone * sections + section;
+                        const auto offset = row * projection_bins + ((bin + unsigned(path.offsets[row])) & mask);
+                        expected[0] += physical[offset];
+                        expected[1] += adaptive[offset];
+                    }
+                    for (auto& value : expected) value = std::clamp(value, 0.f, cap);
+                }
+                const auto offset = i * row_stride + tone * projection_bins + bin;
+                require(same_bits(energy[offset], expected[0]) && same_bits(spread[offset], expected[1]),
+                        "Matrix grouped carrier correction changed the bit pattern of a scalar power");
+            }
+        }
+    }
+
+    Search search;
+    search.wide_offset_section_bins.resize(rows, 1);
+    search.carrier_radius_hz = 3000.f;
+    search.long_carrier_wander_hz = 3000.f;
+    const WorkspaceUse use{.workers = 3, .scoring_adapters = 1};
+    const WorkspaceCarrier carrier{3 * carrier_correction_group, 5400, rows};
+    const WorkspaceCarrier small_bank{paths.size(), 5400, rows};
+    const auto grouped = estimate_workspace_bytes(profile, search, use, carrier);
+    const auto small = estimate_workspace_bytes(profile, search, use, small_bank);
+    search.compute = Compute::gpu;
+    const auto ungrouped = estimate_workspace_bytes(profile, search, use, carrier);
+    require(grouped == ungrouped + use.workers * 2 * carrier_correction_group * row_stride * sizeof(float) &&
+            small == estimate_workspace_bytes(profile, search, use, small_bank),
+            "Matrix workspace did not charge the full peak of grouped carrier scratch");
+    search.compute = Compute::automatic;
+    require(fit_workspace_bytes(profile, search, use, grouped, carrier) == grouped &&
+            search.grouped_carrier_corrections,
+            "Matrix disabled grouped carrier correction within its workspace allowance");
+    require(fit_workspace_bytes(profile, search, use, ungrouped, carrier) == ungrouped &&
+            !search.grouped_carrier_corrections &&
+            !group_carrier_corrections(profile, search, carrier.paths, carrier.rows),
+            "Matrix did not retain the scalar carrier route at its previous workspace limit");
+    search.grouped_carrier_corrections = true;
+    const auto required = fit_workspace_bytes(profile, search, use, ungrouped - 1, carrier);
+    require(required > ungrouped - 1 && !search.grouped_carrier_corrections,
+            "Matrix carrier fallback admitted a case below the scalar workspace requirement");
 }
 
 void rolling_power_checkpoints_match_across_batches() {
@@ -2415,6 +2500,7 @@ int main() {
         coherent_shift_runs_match_host_scores();
         clock_aperture_matches_scalar_interpolation();
         rolling_carrier_maxima_match_complete_position_scan();
+        grouped_carrier_corrections_match_scalar_power();
         rolling_power_checkpoints_match_across_batches();
         rolling_history_uses_the_supplied_workspace();
         gpu_rolling_projection_assembles_fragmented_checkpoints();

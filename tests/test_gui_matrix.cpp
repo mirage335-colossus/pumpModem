@@ -3106,6 +3106,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
                        log.find("RX batches CPU")!=std::string::npos&&
                        log.find("Rendered IQ samples CPU")!=std::string::npos&&
                        log.find("Stage wall times in s")!=std::string::npos&&
+                       log.find("RX projection ")!=std::string::npos&&
                        log.find("MiB peak host render buffers")!=std::string::npos;
             })&&
                   cpu_label(console_cpu_activity)==initial_cpu_label,
