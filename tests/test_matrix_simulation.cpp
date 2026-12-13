@@ -1927,8 +1927,9 @@ void sub9_automatic_tone_hold() {
     const Profile utc{.address_mode = AddressMode::utc};
     const auto legacy = plan_link(inputs, utc, Waveform::sub9);
     const auto best = plan_link(inputs, utc);
-    require(legacy.fits && legacy.profile.cells_per_tone == sub9_cells_per_tone && legacy.word_seconds == 128000. &&
-            best.fits && best.profile.cells_per_tone == 2 && best.word_seconds == 12800. &&
+    require(legacy.fits && legacy.profile.copies == 1 && legacy.profile.cells_per_tone == sub9_cells_per_tone &&
+            legacy.word_seconds == 128000. && best.fits && best.profile.copies == 1 &&
+            best.profile.cells_per_tone == 2 && best.word_seconds == 12800. &&
             best.margin_db > 11. && best.estimated_receiver_work < legacy.estimated_receiver_work &&
             best.profile.utc_opening_period() == 2048ms && best.profile.address_step() == 6250,
             "Matrix Auto did not shorten the strong Sub9 link while preserving the spacing and calendar");
@@ -1945,8 +1946,41 @@ void sub9_automatic_tone_hold() {
     inputs.path_loss_db = 109.;
     inputs.spread = "sub9-moderate";
     const auto moderate = plan_link(inputs, utc);
-    require(moderate.fits && moderate.profile.cells_per_tone == 4 && moderate.word_seconds == 25600.,
-            "Matrix Auto used a Sub9 hold with insufficient diffuse tone contrast");
+    const auto& profile = moderate.profile;
+    require(moderate.fits && profile.copies == 2 && profile.cells_per_tone == 2 &&
+            moderate.word_seconds == 25600. && profile.utc_opening_period() == 2048ms &&
+            profile.address_step() == 12500,
+            "Matrix Auto did not add independent Sub9 Moderate visits within the existing word airtime");
+    const auto explicit_moderate = plan_link(inputs, profile, Waveform::sub9);
+    require(explicit_moderate.fits && explicit_moderate.profile.copies == 1 &&
+            explicit_moderate.profile.cells_per_tone == sub9_cells_per_tone,
+            "Matrix explicit Sub9 inherited the two-round automatic geometry");
+    const auto manual_search = plan_search_for_profile(inputs, profile);
+    require(manual_search.carrier_radius_hz == moderate.search.carrier_radius_hz &&
+            manual_search.clock_tolerance_ppm == moderate.search.clock_tolerance_ppm && manual_search.spread,
+            "Matrix could not reconstruct a search for the two-round Sub9 Moderate geometry");
+    auto weak_inputs = inputs;
+    weak_inputs.path_loss_db = 119.;
+    weak_inputs.baseband_oscillator = "gpsdo-tcxo";
+    const auto weak = plan_link(weak_inputs, utc);
+    require(weak.fits && weak.profile.copies == 2 && weak.uninterrupted_margin_db &&
+            weak.modeled_outage_fraction > 0. && weak.modeled_outage_fraction < 1. / 3. &&
+            weak.modeled_outage_fraction == interruption_energy_limit(*weak.uninterrupted_margin_db),
+            "Matrix did not plan Sub9 Moderate at the interruption limit implied by the weaker link");
+
+    const auto schedule = make_schedule(profile, datapump::Crypto::amateur(), 877520263);
+    const auto label = [&](std::size_t position) {
+        return (position - profile.position_begin()) / profile.position_stride();
+    };
+    for (std::size_t slot = 0; slot < symbols; ++slot) {
+        const auto& first = schedule.tones.at(slot);
+        const auto& second = schedule.tones.at(symbols + slot);
+        std::array<bool, sub9_tone_positions * sub9_tone_positions> pairs{};
+        for (std::size_t word = 0; word < words; ++word)
+            pairs.at(label(first.position[word]) * sub9_tone_positions + label(second.position[word])) = true;
+        require(first.symbol == second.symbol && std::ranges::count(pairs, true) > sub9_tone_positions,
+                "Matrix repeated Sub9 label choices instead of distinguishing words in the second round");
+    }
 
     const auto replay = [&](const LinkPlan& plan, std::chrono::milliseconds clock_offset, bool wrong_key) {
         auto search = plan.search;
@@ -1993,14 +2027,19 @@ void sub9_moderate_interrupted_acquisition() {
         UtcTime opening;
         std::uint64_t seed;
         SimulationDataOutage outage;
+        unsigned copies, hold;
         bool check_controls = false;
     };
     // Preserve the channel, UTC address and interrupted tone visits of the
     // reported suite failures. Background noise remains fresh in every replay.
     constexpr std::array cases{
-        Case{"gpsdo-tcxo", UtcTime{1'797'159'718'912'000'000ns}, 1032796772453691389ULL, {0, 7, 8, 0.}},
-        Case{"gpsdo-tcxo", UtcTime{1'797'159'827'456'000'000ns}, 3198160463997451508ULL, {0, 11, 9, 0.}, true},
-        Case{"gpsdo-ocxo", UtcTime{1'797'159'827'456'000'000ns}, 3488688028249586976ULL, {0, 4, 9, 0.}},
+        Case{"gpsdo-tcxo", UtcTime{1'797'159'718'912'000'000ns}, 1032796772453691389ULL, {0, 7, 8, 0.}, 1, 8},
+        Case{"gpsdo-tcxo", UtcTime{1'797'159'827'456'000'000ns}, 3198160463997451508ULL, {0, 11, 9, 0.}, 1, 8, true},
+        Case{"gpsdo-ocxo", UtcTime{1'797'159'827'456'000'000ns}, 3488688028249586976ULL, {0, 4, 9, 0.}, 1, 4},
+        // The two-round plan keeps the airtime and physical interruption
+        // intervals from the new OCXO misses, with twice as many tone visits.
+        Case{"gpsdo-ocxo", UtcTime{1'797'161'498'624'000'000ns}, 16120286856694336728ULL, {0, 14, 16, 0.}, 2, 2, true},
+        Case{"gpsdo-ocxo", UtcTime{1'797'161'566'208'000'000ns}, 5859753262753348958ULL, {0, 2, 14, 0.}, 2, 2},
     };
     const auto key = datapump::Crypto::amateur();
     constexpr std::array<std::uint16_t, 1> payloads{341};
@@ -2010,16 +2049,22 @@ void sub9_moderate_interrupted_acquisition() {
             .noise_dbm_hz = -89., .reserve_db = 3., .baseband_oscillator = test.oscillator,
             .shift_oscillator = "baseband-clock", .spread = "sub9-moderate", .carrier_hz = 8125.};
         const auto plan = plan_link(inputs, Profile{.address_mode = AddressMode::utc});
-        const auto& profile = plan.profile;
-        require(plan.fits && profile.sub9() && plan.simulation_channel == Channel::diffuse,
+        auto profile = plan.profile;
+        if (test.copies == 1) {
+            profile.copies = test.copies;
+            profile.cells_per_tone = test.hold;
+        }
+        require(plan.fits && profile.sub9() && profile.copies == test.copies && profile.cells_per_tone == test.hold &&
+                plan.simulation_channel == Channel::diffuse,
                 "Matrix Auto lost the nominal Sub9 Moderate suite link or diffuse channel");
-        auto search = plan.search;
+        auto search = plan_search_for_profile(inputs, profile);
         search.quiet_slots = 1;
         search.compute = Compute::cpu;
         search.workers = 2;
         search.keep_detector = test.check_controls;
         search.acquisition_window_samples = acquisition_samples;
-        Simulation channel{.block_en0_db = plan.block_en0_db, .seed = test.seed,
+        const auto block_en0 = plan.cn0_db_hz + 10. * std::log10(std::chrono::duration<double>(profile.utc_slot()).count());
+        Simulation channel{.block_en0_db = block_en0, .seed = test.seed,
             .arrival_seconds = .37, .scheduled_data_utc = test.opening};
         channel.data_outages = {test.outage};
         apply_declared_simulation(channel, plan);
@@ -2052,7 +2097,7 @@ void sub9_moderate_interrupted_acquisition() {
         require(replay().empty(), "Matrix admitted an interrupted Sub9 Moderate word from the wrong key");
 
         search.keep_detector = false;
-        const double variance = double(profile.block_samples()) / std::pow(10., plan.block_en0_db / 10.);
+        const double variance = double(profile.block_samples()) / std::pow(10., block_en0 / 10.);
         for (bool interference : {false, true}) {
             Receiver receiver(profile, key, search);
             receiver.set_capture_utc(test.opening - 370ms);

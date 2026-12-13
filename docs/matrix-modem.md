@@ -247,8 +247,9 @@ nominal bandwidth spans five bins of 5 mHz. Auto considers holds of 400,
 the two outer flat tones' first spectral nulls sit at the allocation edges.
 Keyed transitions, sidelobes and channel spread can extend beyond this
 nominal width. The fixed **0.25 mHz FSK rate** keeps the original 4,000-second
-hold. One ten-bit DATA word spans 32 tones and takes **3 h 33 min 20 s** at
-the fastest rate or **35 h 33 min 20 s** at the original rate. Each scored quiet
+hold. One single-round ten-bit DATA word spans 32 tone visits and takes
+**3 h 33 min 20 s** at the fastest rate or **35 h 33 min 20 s** at the original
+rate. Moderate Auto uses two rounds of 32 visits. Each scored quiet
 slot takes the same time as its preceding word. The UTC launch grid remains 2.048 seconds and the receiver retains its
 six-second search on either side of the capture-time estimate. Each keyed
 tone maps the 1,024 possible words across five positions with counts of
@@ -265,14 +266,30 @@ hertz. The receiver's carrier search can extend beyond the 25 mHz transmitted
 allocation when the link plan allows it.
 
 The link plan estimates tone contrast under the declared Gaussian spread,
-reference phase noise and frequency motion. Shorter holds reduce the amount
-of captured IQ and the number of FFTs per hypothesis. Auto selects the
-shortest hold that clears the modeled reserve and carrier bounds. For a
-shorter hold it retains at least the original hold's energy target whenever
-that target can be estimated. At 8.12500 kHz with 50 mW, 109 dB loss,
-−89 dBm/Hz, a shared GPSDO OCXO and 3 dB reserve, Sub9 Best plans 400-second
-tones with **+11.1 dB** modeled margin. Sub9 Moderate plans 800-second tones
-with **+7.8 dB** margin under the same settings. A carrier may fit the
+reference phase noise and frequency motion. Auto selects the shortest hold
+that clears the modeled reserve and carrier bounds for its spread. It retains
+at least the original fixed hold's energy target when available. For
+Sub9 Moderate, the two rounds use independently keyed label maps and space
+paired visits a full round apart. Its plan accounts for lost visits by
+reducing expected signal contrast and signal variance while retaining the
+noise contribution across the whole word. It first plans for a one-third
+interruption. If that geometry cannot meet the reserve, it estimates contrast
+at the interruption limit implied by the uninterrupted energy margin.
+Both ends must use the same Auto Moderate format. The explicit Sub9 profile
+retains the original single-round waveform.
+
+The fading analysis for noncoherent FSK relates the benefit of spreading
+evidence over multiple visits to the independence of the fades. Its
+orthogonal, memoryless channel assumptions differ from the Sub9 simulation
+and its overlapping spectra. [Stark, 1985](https://stark.engin.umich.edu/wp-content/uploads/sites/384/2018/04/1985D.pdf)
+
+At 8.12500 kHz with 50 mW, 109 dB loss, −89 dBm/Hz and 3 dB reserve, Auto
+Moderate now uses 64 visits of **400 seconds with GPSDO OCXO** or **800
+seconds with GPSDO TCXO**. Both take the same airtime as their former
+32-visit plans at this link. Their modeled margins with one third of
+visits erased are **+7.17 dB** and **+9.07 dB**, respectively. The single-round
+Sub9 Best with GPSDO OCXO still plans 400-second tones and **+11.1 dB**
+uninterrupted margin. A carrier may fit the
 receive band yet move too far during a word for this stationary-frequency
 search. Sub9 Best and Moderate name channel models and do not guarantee
 delivery through severe solar activity. An outage loses the energy in the
@@ -314,6 +331,23 @@ used the declared diffuse channel, aperiodic oscillator motion and fresh
 noise in each replay. None of 24 wrong-key and 24 quiet controls admitted
 DATA. These checks cover one payload at this budget. They leave delivery
 under deeper fading and the field false-admission rate unqualified.
+
+Subsequent 109 dB OCXO logs missed after losing seven or eight of the 32
+visits despite about +6.6 dB of remaining energy margin. At the original
+four-cell hold, an extra 30 dB did not recover one of the two captures.
+The 64-visit format recovered **24/24** CPU replays of the two logged cases
+at the same DATA airtime and physical interruption duration. It also
+recovered **48/48** replays of the earlier 48-case interruption set, which
+had recovered 23/48 with the 32-visit format and the same decoder. Another
+48 two-round cases with distinct payload and channel combinations, up to
+±5.75 seconds of clock mismatch and 20 of 64 visits muted, recovered DATA
+and scored quiet. None of 24 wrong-key or 24 quiet controls admitted DATA.
+Each run used fresh noise and the declared diffuse channel. These are
+simulated recovery counts for the tested links and channel draws.
+At 119 dB with GPSDO TCXO, Auto selected 64 visits of 3,200 seconds and
+quoted +3.08 dB with a 20.26% interruption allowance. Six distinct CPU
+replays with 12 muted visits and ±5.75 seconds of clock mismatch recovered
+DATA and scored quiet.
 
 Enter site and receiver noise as input-referred density in dBm/Hz, at the
 same reference plane as the received signal after path loss. For total noise
@@ -2254,8 +2288,9 @@ The start and duration are drawn at tone boundaries, with a surviving tone
 at each end. The interruption can consume up to one third of the surplus
 transmit energy allowed by the modeled link margin. At a nominal margin of
 `M` dB, the limit is `(1 − 10^(−M/10)) / 3` of the word's nominal energy.
-This uses the modeled margin before the interruption. The requested
-reserve still sets the planner's minimum margin at the nominal path loss.
+This uses the uninterrupted energy margin. For two-round Sub9 Moderate
+the planner checks the requested reserve after modeling lost tone visits
+and reports that estimate separately from uninterrupted energy.
 The suite rounds down to whole tones, counting all visits and copies.
 At a 3 dB margin, the continuous limit is 16.63% of nominal energy. A
 32-tone word can therefore lose at most five tones, or 15.625% and 0.74 dB.

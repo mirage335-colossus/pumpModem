@@ -1013,7 +1013,7 @@ double sub9_expected_bin(double offset_hz, double spread_hz, double phase_rad_sq
 }
 
 double sub9_keyed_contrast_energy(const Profile& profile, double residual, double spread_hz,
-                                 double phase, double time_support, double cutoff) {
+                                 double phase, double time_support, double cutoff, double surviving) {
     const auto positions = profile.position_count();
     const auto seconds = double(cell_samples) / profile.iq_rate_hz();
     const auto centered = sub9_expected_bin(residual, spread_hz, phase, seconds);
@@ -1032,20 +1032,21 @@ double sub9_keyed_contrast_energy(const Profile& profile, double residual, doubl
     }
     // The keyed gate compares the winner against other words. Independent
     // periodogram looks and balanced key positions give a provisional mean
-    // contrast, with separate placement and measurement variance terms.
-    const auto contrast = (centered - mean) * time_support;
+    // contrast. Erased visits lose signal contrast and signal variance, while
+    // their rows still contribute thermal noise to the comparison.
+    const auto contrast = (centered - mean) * time_support * surviving;
     const auto noise = (1. - 1. / positions) / profile.cells_per_tone;
     const auto c = cutoff * cutoff * noise;
-    const auto b = 2. * c * mean;
+    const auto b = 2. * c * mean * surviving;
     const auto a = profile.tone_count() * contrast * contrast -
-        cutoff * cutoff * placement_variance - c * mean_square;
+        surviving * (cutoff * cutoff * placement_variance + c * mean_square);
     if (contrast <= 0. || a <= 0.) return std::numeric_limits<double>::infinity();
     const auto per_cell = (b + std::sqrt(b * b + 4. * a * c)) / (2. * a);
     return per_cell * profile.tone_count() * profile.cells_per_tone;
 }
 
 LinkPlan plan_sub9(LinkPlan result, const LinkInputs& inputs, const tuning::SpreadPreset& channel,
-                   double rf_error_hz, double minimum_required_en0_db = 0.) {
+                   double rf_error_hz, double minimum_required_en0_db = 0., bool nominal_outage_budget = false) {
     const auto& profile = result.profile;
     if (!compatible(profile, channel)) {
         result.limit = "Matrix Sub9 requires the None, Sub9 best, or Sub9 moderate Doppler / delay declaration.";
@@ -1099,20 +1100,34 @@ LinkPlan plan_sub9(LinkPlan result, const LinkInputs& inputs, const tuning::Spre
     const auto cells = double(profile.tone_count() * profile.cells_per_tone);
     const auto cutoff = search.energy_cutoff_for(profile, true);
     const auto support_target = wide_energy_support_cutoff * cutoff / search.energy_cutoff * std::sqrt(cells);
-    const auto energy = std::max(support_target / (contrast * support),
-        sub9_keyed_contrast_energy(profile, residual, channel.doppler_hz, phase, support, cutoff));
-    if (!std::isfinite(energy)) {
-        result.limit = "Matrix Sub9 carrier and Doppler overlap leave insufficient expected keyed contrast.";
-        return result;
-    }
     // The periodogram variance model assumes independent looks. The Moderate
     // fixture near the direct estimate needed extra energy at off-grid timing.
     const auto diffuse_allowance_db = channel.id == "sub9-moderate" ? 2. : 0.;
-    const auto required = std::max(minimum_required_en0_db, 10. * std::log10(energy) + diffuse_allowance_db);
+    const auto required_en0 = [&](double erased) {
+        const auto surviving = 1. - erased;
+        const auto energy = std::max(support_target / (contrast * support * surviving),
+            sub9_keyed_contrast_energy(profile, residual, channel.doppler_hz, phase, support, cutoff, surviving));
+        return std::max(minimum_required_en0_db, 10. * std::log10(energy) + diffuse_allowance_db);
+    };
+    const auto block_en0 = result.cn0_db_hz + 10. * std::log10(word_seconds);
+    auto required = required_en0(0.);
+    if (profile.copies > 1) {
+        // Independent keyed choices across rounds support discrete visit
+        // losses. Prefer planning for a full third of the word. Near the
+        // range limit, model the outage allowed by the uninterrupted budget.
+        result.uninterrupted_margin_db = block_en0 - required;
+        result.modeled_outage_fraction = nominal_outage_budget ?
+            interruption_energy_limit(*result.uninterrupted_margin_db) : 1. / 3.;
+        required = required_en0(result.modeled_outage_fraction);
+    }
+    if (!std::isfinite(required)) {
+        result.limit = "Matrix Sub9 carrier and Doppler overlap leave insufficient expected keyed contrast.";
+        return result;
+    }
     const auto work = estimate_receive_work(profile, search, {});
     result.search = search;
     result.word_seconds = word_seconds;
-    result.block_en0_db = result.cn0_db_hz + 10. * std::log10(word_seconds);
+    result.block_en0_db = block_en0;
     result.required_en0_db = required;
     result.margin_db = result.block_en0_db - required;
     result.carrier_error_hz = carrier_error;
@@ -1144,6 +1159,11 @@ LinkPlan plan_sub9(LinkPlan result, const LinkInputs& inputs, const tuning::Spre
 LinkPlan plan_link_impl(const LinkInputs&, Profile, std::optional<Waveform>, std::optional<unsigned> sub9_hold);
 
 } // namespace
+
+double interruption_energy_limit(double uninterrupted_margin_db) {
+    if (!(uninterrupted_margin_db > 0.)) return 0.;
+    return -std::expm1(-uninterrupted_margin_db * (std::log(10.) / 10.)) / 3.;
+}
 
 std::string_view oscillator_environment_id(OscillatorEnvironment environment) {
     const auto value = std::ranges::find(environment_ids, environment, [](const auto& entry) { return entry.first; });
@@ -1285,7 +1305,7 @@ LinkPlan plan_link_impl(const LinkInputs& inputs, Profile profile, std::optional
     // independent input is the RF shift used by the declared radio oscillator.
     if (sub9) {
         profile.waveform = Waveform::sub9;
-        profile.copies = 1;
+        if (!sub9_hold) profile.copies = 1;
         profile.cells_per_tone = sub9_hold.value_or(sub9_cells_per_tone);
         profile.position_pool = PositionPool::hf_wide_352;
         profile.wide_if_capture = false;
@@ -1339,8 +1359,24 @@ LinkPlan plan_link_impl(const LinkInputs& inputs, Profile profile, std::optional
     // is separate from this operating declaration.
     if (channel.doppler_hz != 0. || channel.delay_ms != 0.) result.simulation_channel = Channel::diffuse;
     if (sub9) {
-        auto reference = plan_sub9(result, inputs, channel, rf_clock_error);
+        auto reference = plan_sub9(result, inputs, channel, rf_clock_error, 0., sub9_hold.has_value());
         if (waveform) return reference;
+        if (channel.id == "sub9-moderate") {
+            result.profile.copies = sub9_max_copies;
+            std::optional<LinkPlan> best_unfit;
+            for (bool nominal_outage_budget : {false, true}) {
+                for (const auto hold : sub9_tone_holds) {
+                    result.profile.cells_per_tone = hold;
+                    auto candidate = plan_sub9(result, inputs, channel, rf_clock_error, reference.required_en0_db,
+                                               nominal_outage_budget);
+                    if (candidate.fits) return candidate;
+                    if (!best_unfit || (candidate.word_seconds &&
+                            (!best_unfit->word_seconds || candidate.margin_db > best_unfit->margin_db)))
+                        best_unfit = std::move(candidate);
+                }
+            }
+            return std::move(*best_unfit);
+        }
         // Short holds have fewer independent power looks. Retain at least
         // the original profile's modeled energy requirement when it can be
         // quoted. Evaluate each hold's own spread, clock and slew losses.

@@ -36,6 +36,7 @@ inline constexpr double sub9_iq_rate_hz = 2.56;
 inline constexpr std::int64_t sub9_iq_sample_period_ns = 390625000;
 inline constexpr std::size_t sub9_pcm_frames_per_iq_sample = 18750;
 inline constexpr unsigned sub9_cells_per_tone = 20;
+inline constexpr unsigned sub9_max_copies = 2;
 // At least two 200 s cells keep the outer tones' first nulls inside
 // the 25 mHz nominal allocation. Keep the original hold as the final choice.
 inline constexpr std::array sub9_tone_holds{2u, 4u, 8u, 12u, 16u, sub9_cells_per_tone};

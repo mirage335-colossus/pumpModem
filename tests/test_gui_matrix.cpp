@@ -3091,8 +3091,7 @@ void matrix_console_applies_sub9_carrier_presets() {
             std::this_thread::sleep_for(10ms);
         }
     };
-    constexpr auto moderate_fsk="FSK 0.00125 Hz rate / 0.005 Hz spacing";
-    constexpr auto fastest_fsk="FSK 0.0025 Hz rate / 0.005 Hz spacing";
+    constexpr auto fast_sub9_fsk="FSK 0.0025 Hz rate / 0.005 Hz spacing";
     app.edit(command,"--carrier 8.12515kHz --shift 100 --oscillator off --rf-oscillator off "
         "--spread-preset sub9-moderate --waveform auto");
     app.activate(load);
@@ -3101,19 +3100,22 @@ void matrix_console_applies_sub9_carrier_presets() {
     const auto settings=launch_command::parse_matrix_link(app.field(F::matrix_link_command).text);
     check(app.field(F::matrix_link_status).text=="Accepted"&&
           app.field(F::matrix_profile).selected=="auto"&&settings.carrier&&settings.carrier->hz==8125.15&&
-          settings.shift_hz==100.&&app.field(F::matrix_console_status).text.starts_with(moderate_fsk)&&
+          settings.shift_hz==100.&&app.field(F::matrix_console_status).text.starts_with(fast_sub9_fsk)&&
           quote.find("Carrier 8125.15 Hz · 8025.15 Hz audio")!=std::string::npos&&
-          quote.find("25 mHz nominal bandwidth · five tones · 800 s per tone")!=std::string::npos,
-          "Matrix did not apply the absolute Sub9 carrier, translated audio frequency and faster Auto waveform");
+          quote.find("25 mHz nominal bandwidth · five tones · 400 s per tone")!=std::string::npos&&
+          quote.find("2 copies · 2 cells per tone")!=std::string::npos&&
+          quote.find("contrast modeled with 33.33% tone loss")!=std::string::npos,
+          "Matrix did not apply the absolute Sub9 carrier, translated audio frequency and two-round Auto waveform");
     app.select_page(ui::Page::matrix_setup);
     check(!app.control(matrix_control(F::matrix_copies)).enabled&&
           !app.control(matrix_control(F::matrix_hold)).enabled&&
-          app.field(F::matrix_hold).selected=="4",
+          app.field(F::matrix_copies).selected=="2"&&app.field(F::matrix_hold).selected=="2",
           "Matrix exposed editable Sub9 geometry that would change the wire profile");
     app.select(F::matrix_profile,"sub9");
     settle();
-    check(app.field(F::matrix_console_status).text.starts_with("FSK 0.00025 Hz rate / 0.005 Hz spacing"),
-          "Matrix did not restore the original Sub9 hold after explicit selection");
+    check(app.field(F::matrix_console_status).text.starts_with("FSK 0.00025 Hz rate / 0.005 Hz spacing")&&
+          app.field(F::matrix_copies).selected=="1"&&app.field(F::matrix_hold).selected=="20",
+          "Matrix did not restore the original single-copy Sub9 hold after explicit selection");
     app.select(F::matrix_profile,"auto");
     settle();
     app.select_page(ui::Page::console);
@@ -3127,13 +3129,13 @@ void matrix_console_applies_sub9_carrier_presets() {
     settle();
     check(app.field(F::matrix_link_status).text=="Rejected"&&
           app.field(F::matrix_link_plan).text.find("None, Sub9 best, or Sub9 moderate")!=std::string::npos&&
-          app.field(F::matrix_console_status).text.starts_with(moderate_fsk),
+          app.field(F::matrix_console_status).text.starts_with(fast_sub9_fsk),
           "Matrix applied an unsupported spread to the active Sub9 waveform");
     app.select(F::matrix_link_spread,"none");
     settle();
     check(app.field(F::matrix_link_status).text=="Accepted"&&
           launch_command::parse_matrix_link(app.field(F::matrix_link_command).text).spread=="none"&&
-          app.field(F::matrix_console_status).text.starts_with(fastest_fsk),
+          app.field(F::matrix_console_status).text.starts_with(fast_sub9_fsk),
           "Matrix rejected the None declaration for the active Sub9 waveform");
     app.select(F::matrix_link_spread,"sub9-best");
     settle();
@@ -3959,15 +3961,24 @@ void matrix_sub9_test_suites() {
                   inputs.spread==spread_ids[j]&&inputs.oscillator_environment==matrix::OscillatorEnvironment::automatic,
                   "Matrix Sub9 suite changed a fixed Console declaration");
             const auto direct=matrix::plan_link(inputs,matrix::Profile{.address_mode=matrix::AddressMode::utc});
-            check(test.plan.fits&&direct.fits&&test.plan.profile.sub9()&&
+            check(test.plan.fits&&direct.fits&&test.plan.profile.sub9()&&test.plan.margin_db>=inputs.reserve_db&&
                   test.plan.profile.address_mode==matrix::AddressMode::utc&&
                   test.plan.profile.transmit_audio_center_hz()==8125.&&
+                  test.plan.profile.copies==direct.profile.copies&&
                   test.plan.profile.cells_per_tone==direct.profile.cells_per_tone&&
                   test.plan.cn0_db_hz==direct.cn0_db_hz&&test.plan.delay_ms==direct.delay_ms&&
                   test.plan.doppler_hz==direct.doppler_hz&&test.plan.margin_db==direct.margin_db&&
                   test.plan.declared_oscillators.phase_rad_sqrt_s==direct.declared_oscillators.phase_rad_sqrt_s&&
                   test.plan.simulation_channel==(j==0?matrix::Channel::flat:matrix::Channel::diffuse),
                   "Matrix Sub9 suite did not use the Console's Auto waveform and declared channel");
+            if(test.spread_id=="sub9-moderate")
+                check(test.plan.profile.tone_count()==64&&test.plan.uninterrupted_margin_db&&
+                      *test.plan.uninterrupted_margin_db>=test.plan.margin_db&&
+                      test.plan.modeled_outage_fraction>=matrix_ui::suite_outage_energy_limit(test.plan),
+                      "Matrix Sub9 Moderate did not reserve enough contrast for the interruption limit");
+            else
+                check(test.plan.profile.tone_count()==32&&!test.plan.uninterrupted_margin_db,
+                      "Matrix changed a single-copy Sub9 suite or gave it an interruption-aware margin");
             const auto outages=matrix_ui::suite_data_outages(test.plan,1,0x3025de34);
             check(outages.size()==1&&outages.front().return_rf_fraction==0.,
                   "Matrix Sub9 suite omitted the random outage or gave its shared clock an independent RF jump");
@@ -4072,6 +4083,10 @@ void matrix_sub9_test_suites() {
           log.find("Highest planned loss")==std::string::npos&&log.find("\nHF ")==std::string::npos&&
           log.find("RX batches CPU")!=std::string::npos&&log.find("Rendered IQ samples CPU")!=std::string::npos,
           "Matrix Sub-9kHz report included HF cases, lost its fixed settings or missed shared processing activity");
+    check(count(" · contrast modeled with 33.33% tone loss · uninterrupted margin ")==sub_suites.size()&&
+          count(" of 32 · --data-outage ")==cases.size()-sub_suites.size()&&
+          count(" of 64 · --data-outage ")==sub_suites.size(),
+          "Matrix Sub9 suite log did not distinguish protected contrast and uninterrupted margin");
     check(app.field(F::matrix_link_command).text==console_command&&app.field(F::matrix_compute).selected=="cpu",
           "Matrix Sub-9kHz suite changed the Console declarations or Compute selection");
     app.close();

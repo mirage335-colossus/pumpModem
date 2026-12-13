@@ -422,9 +422,11 @@ void Profile::validate() const {
     if (position_pool != PositionPool::hf_wide_352 && position_pool != PositionPool::hf_guarded_128 &&
         !wide_offset_pool())
         throw std::invalid_argument("Matrix position pool is unsupported");
-    if (sub9() && (copies != 1 || std::ranges::find(sub9_tone_holds, cells_per_tone) == sub9_tone_holds.end() || hopping ||
-                   position_pool != PositionPool::hf_wide_352 || wide_if_capture))
-        throw std::invalid_argument("Matrix Sub9 requires one supported tone hold, with hopping and wide IF off");
+    if (sub9() &&
+        (!copies || copies > sub9_max_copies ||
+         std::ranges::find(sub9_tone_holds, cells_per_tone) == sub9_tone_holds.end() ||
+         hopping || position_pool != PositionPool::hf_wide_352 || wide_if_capture))
+        throw std::invalid_argument("Matrix Sub9 requires one or two copies and a supported tone hold, with hopping and wide IF off");
     if (wide_offset_pool() && (iq_rate() != 8000 || hopping))
         throw std::invalid_argument("Matrix wide-offset position pool requires an 8 kHz compact waveform without hopping");
     if (wide_if_capture && !wide_offset_pool())
@@ -498,6 +500,7 @@ Schedule make_addressed_schedule(const Profile& profile, const Crypto& key, std:
     const auto label_mask = (1u << label_bits) - 1;
     const bool two_wide_offset_visits = profile.position_pool == PositionPool::hf_wide_offset &&
         profile.waveform == Waveform::wide_125 && profile.copies == 2;
+    const bool two_sub9_visits = profile.sub9() && profile.copies == 2;
     std::optional<std::bitset<words>> used_characters;
     if (two_wide_offset_visits) used_characters.emplace();
     std::array<std::array<std::uint8_t, words>, symbols> labels{};
@@ -551,8 +554,8 @@ Schedule make_addressed_schedule(const Profile& profile, const Crypto& key, std:
 
     std::vector<int> order(active_tones);
     RandomStream ordering(key, source, order_domain);
-    if (profile.hopping || (profile.long_tone_energy() && profile.copies > 1)) {
-        // Repeat the long-tone order so successive visits are one full round
+    if (profile.hopping || two_sub9_visits || (profile.long_tone_energy() && profile.copies > 1)) {
+        // Repeat the order so successive visits are one full round
         // apart. Frequency and phase still come from each physical slot.
         std::array<int, symbols> round{};
         for (unsigned copy = 0; copy < profile.copies; ++copy) {
@@ -572,9 +575,9 @@ Schedule make_addressed_schedule(const Profile& profile, const Crypto& key, std:
     }
 
     for (std::size_t tone_index = 0; tone_index < active_tones; ++tone_index) {
-        // Independently keyed label equations give the second four-tone visit
-        // new discrimination between words, even where their first labels coincide.
-        if (two_wide_offset_visits && tone_index == symbols) make_labels(1);
+        // Independently keyed labels give the second visit new discrimination
+        // between words, even where their first labels coincide.
+        if ((two_wide_offset_visits || two_sub9_visits) && tone_index == symbols) make_labels(1);
         auto& tone = schedule.tones[tone_index];
         const auto symbol = static_cast<std::size_t>(order[tone_index]);
         tone.symbol = static_cast<std::uint8_t>(symbol);

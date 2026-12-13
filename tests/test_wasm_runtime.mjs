@@ -362,7 +362,9 @@ for(const section of sections.slice(suiteHeadings.length)) {
     assert.deepEqual(suiteLosses(section),[109,109,109],'A Sub-9kHz suite changed the fixed path loss or compatible spread count');
     assert.match(section,/\nNone 0Hz 0ms · /);
     assert.match(section,/\nSub9 best .* · /);
-    assert.match(section,/\nSub9 moderate .* · /);
+    const moderate=section.match(/\nSub9 moderate .* × 2 copies · modeled margin (\d+\.\d+) dB · requested reserve 3 dB · contrast modeled with 33\.33% tone loss · uninterrupted margin (\d+\.\d+) dB/);
+    assert(moderate&&Number(moderate[1])>=3&&Number(moderate[2])>=Number(moderate[1]),
+        'Sub9 Moderate omitted its two-round geometry or its separate interruption and energy margins');
 }
 const checkWideIf=section=>{
     assert.equal([...section.matchAll(/ · Wide IF\b/g)].length,13,'A Free-Running Crystal case omitted its receive band requirement');
@@ -584,7 +586,13 @@ assert.equal(carrierPresets[20].label,'Sub9kHz 8.12595 kHz');
 await act(1,control('Link command').id,
     '--modem matrix --carrier 8.12515kHz --shift 0 --path-loss-db 154 --oscillator off --spread-preset sub9-moderate --waveform auto');
 await act(4,control('Load').id);
-await wait(()=>matrixStatus()?.text.includes('FSK 0.00125 Hz rate / 0.005 Hz spacing'));
+await wait(()=>matrixStatus()?.text.includes('FSK 0.0025 Hz rate / 0.005 Hz spacing'));
+await act(11,matrixSetupTab.id);
+for(const label of ['Copies per word','Cells per tone visit']) {
+    const geometry=control(label);
+    assert(geometry?.selected==='2'&&!geometry.enabled,'Sub9 Moderate lost its protected Auto geometry');
+}
+await act(11,matrixConsoleTab.id);
 const sub9BudgetPresets=[
     ['TX power',[['50','Sub9kHz 50mW']]],
     ['Loss (dB)',[['109','Sub9kHz Night 109dB'],['117','Sub9kHz Day 117dB']]],

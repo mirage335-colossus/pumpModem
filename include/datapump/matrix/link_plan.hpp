@@ -76,6 +76,9 @@ struct LinkPlan {
     double block_en0_db = 0;
     double required_en0_db = 0;
     double margin_db = 0;
+    // Sub9 diversity plans quote margin_db under modeled lost tone visits.
+    std::optional<double> uninterrupted_margin_db;
+    double modeled_outage_fraction = 0;
     double margin_shortfall_db = 0; // Positive when an eligible candidate falls short of the requested reserve.
     double tx_joules_per_bit = 0; // DATA energy divided by the ten on-air word bits.
     double doppler_hz = 0;
@@ -102,6 +105,9 @@ struct LinkPlan {
 // visits requests that exact hold.
 LinkPlan plan_link(const LinkInputs& inputs, Profile profile = {},
                    std::optional<Waveform> waveform = {});
+
+// At most one third of the linear energy surplus above the receiver target.
+double interruption_energy_limit(double uninterrupted_margin_db);
 
 // Uses the declared channel and oscillators for an explicitly chosen wire
 // geometry. This selects receive work without quoting a link margin.

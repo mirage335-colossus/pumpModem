@@ -1016,6 +1016,9 @@ int main(int argc, char** argv) {
                       << " maximum_capture_audio_hz=" << planned->maximum_capture_audio_hz
                       << " planned_diffuse_projection=" << planned->search.long_diffuse_projection
                       << " planned_diffuse_translations=" << planned->search.long_diffuse_translations;
+            if (planned->uninterrupted_margin_db)
+                std::cout << " uninterrupted_margin_db=" << *planned->uninterrupted_margin_db
+                          << " modeled_outage_fraction=" << planned->modeled_outage_fraction;
             std::cout << " oscillator_environment=" << environment
                       << " baseband_oscillator_environment=" << oscillator_environment_id(inputs.baseband_environment())
                       << " rf_oscillator_environment=" << oscillator_environment_id(inputs.rf_environment())

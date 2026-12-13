@@ -1071,6 +1071,10 @@ struct Controller::Impl {
                     <<"× reference\n"<<std::fixed<<std::setprecision(2)
                     <<"Block E/N₀ "<<plan.block_en0_db<<" dB · provisional target "<<plan.required_en0_db
                     <<" dB · estimated margin "<<plan.margin_db<<" dB · requested "<<*settings.reserve_db<<" dB\n";
+                if(plan.uninterrupted_margin_db)
+                    display<<plan.profile.tone_count()<<" tone visits in two independently keyed rounds · "
+                        <<"contrast modeled with "<<100.*plan.modeled_outage_fraction<<"% tone loss\n"
+                        <<"Uninterrupted margin "<<*plan.uninterrupted_margin_db<<" dB\n";
                 if(plan.search.long_diffuse_projection) {
                     const bool millihertz=plan.search.carrier_radius_hz<1.f;
                     display<<"Doppler-weighted FFT · "<<launch_command::format_number(plan.doppler_hz)
@@ -1452,6 +1456,9 @@ struct Controller::Impl {
                     const auto settings=spread_test_suite_link_inputs(test.suite,test.spread_id,test.path_loss_db);
                     out<<" · modeled margin "<<std::setprecision(2)<<test.plan.margin_db<<" dB · requested reserve "
                         <<launch_command::format_number(settings.reserve_db)<<" dB";
+                    if(test.plan.uninterrupted_margin_db)
+                        out<<" · contrast modeled with "<<100.*test.plan.modeled_outage_fraction<<"% tone loss"
+                            <<" · uninterrupted margin "<<*test.plan.uninterrupted_margin_db<<" dB";
                 }
                 if(const auto slew=test.plan.declared_oscillators.carrier_slew_hz_per_second)
                     out<<" · slew ≤"<<launch_command::format_number(*slew)<<" Hz/s";
@@ -1483,7 +1490,8 @@ struct Controller::Impl {
                         <<std::scientific<<std::setprecision(3)<<energy.lost_joules<<" J)"
                         <<" · energy penalty "<<std::fixed<<std::setprecision(2)<<energy.penalty_db<<" dB"
                         <<" · effective loss "<<test.path_loss_db+energy.penalty_db<<" dB"
-                        <<" · energy-only margin "<<test.plan.margin_db-energy.penalty_db<<" dB"
+                        <<" · energy-only margin "
+                        <<test.plan.uninterrupted_margin_db.value_or(test.plan.margin_db)-energy.penalty_db<<" dB"
                         <<" · energy-loss limit "<<100.*suite_outage_energy_limit(test.plan)<<"% of nominal TX energy";
                     if(outage.return_rf_fraction) {
                         const auto& oscillator=test.plan.declared_oscillators;

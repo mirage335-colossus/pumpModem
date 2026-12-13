@@ -29,10 +29,7 @@ inline bool suite_has_independent_rf_reference(const matrix::SimulationOscillato
 }
 
 inline double suite_outage_energy_limit(const matrix::LinkPlan& plan) {
-    if (!(plan.margin_db > 0.)) return 0.;
-    // A margin of M dB leaves 10^(-M/10) of nominal energy needed by the
-    // model. Spend up to one third of the surplus above that requirement.
-    return -std::expm1(-plan.margin_db * (std::log(10.) / 10.)) / 3.;
+    return matrix::interruption_energy_limit(plan.uninterrupted_margin_db.value_or(plan.margin_db));
 }
 
 inline std::vector<matrix::SimulationDataOutage> suite_data_outages(const matrix::LinkPlan& plan,
