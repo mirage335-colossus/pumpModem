@@ -3314,6 +3314,26 @@ void matrix_test_suite_checks_data_and_scored_quiet() {
 
     constexpr std::array<std::uint16_t,3> payloads{matrix_ui::suite_payload,0x2cd,0x121};
     constexpr std::uint64_t seed=0x65a733f24b180027ull;
+    auto budget_plan=test.plan;
+    budget_plan.profile.copies=1;
+    struct BudgetCase { double margin_db, fraction; unsigned max_tones; };
+    constexpr std::array budgets{
+        BudgetCase{3.,.1662709221242426,5},
+        BudgetCase{7.8,.2780137697520813,8},
+        BudgetCase{11.13,.3076365510311857,9},
+    };
+    for(const auto& budget:budgets) {
+        budget_plan.margin_db=budget.margin_db;
+        check(std::abs(matrix_ui::suite_outage_energy_limit(budget_plan)-budget.fraction)<1.e-12,
+              "Matrix suite did not convert the modeled dB margin to surplus TX energy");
+        unsigned largest=0;
+        for(std::uint64_t case_seed=1;case_seed<=32;++case_seed) {
+            for(const auto& outage:matrix_ui::suite_data_outages(budget_plan,payloads.size(),case_seed))
+                largest=std::max(largest,outage.tone_count);
+        }
+        check(largest==budget.max_tones,"Matrix suite drew the wrong whole-tone limit for its energy budget");
+    }
+
     const auto& profile=test.plan.profile;
     const auto outages=matrix_ui::suite_data_outages(test.plan,payloads.size(),seed);
     const auto repeated=matrix_ui::suite_data_outages(test.plan,payloads.size(),seed);
@@ -3328,13 +3348,14 @@ void matrix_test_suite_checks_data_and_scored_quiet() {
         const auto& outage=outages[i];
         const auto energy=matrix_ui::suite_outage_energy(test.plan,outage);
         check(outage.word_index==i&&outage.first_tone>0&&outage.tone_count>0&&
-              3*outage.tone_count<=profile.tone_count()&&outage.first_tone+outage.tone_count<profile.tone_count()&&
+              energy.lost_fraction<=matrix_ui::suite_outage_energy_limit(test.plan)&&
+              outage.first_tone+outage.tone_count<profile.tone_count()&&
               std::abs(energy.duration_seconds/test.plan.word_seconds-energy.lost_fraction)<1.e-12&&
               std::abs(energy.lost_joules-energy.duration_seconds*.001)<1.e-12&&
               std::abs(std::pow(10.,-energy.penalty_db/10.)-(1.-energy.lost_fraction))<1.e-12&&
               energy.penalty_db<=10.*std::log10(1.5)+1.e-12&&outage.return_rf_fraction&&
               std::abs(*outage.return_rf_fraction)<=1.,
-              "A Matrix suite interruption exceeded one third of the word's TX energy or misreported its loss");
+              "A Matrix suite interruption exceeded the modeled TX energy budget or misreported its loss");
     }
     bool positive=false, negative=false;
     for(std::uint64_t case_seed=1;case_seed<=16;++case_seed) {
@@ -3797,7 +3818,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
               log.find("Highest planned loss on a 0.1 dB grid up to 210 dB")!=std::string::npos&&
               log.find("launch offsets from start of simulation batch")!=std::string::npos&&
               log.find("Oscillator environment · Auto (Indoor operation)")!=std::string::npos&&
-              log.find("One scheduled RF interruption per DATA word")!=std::string::npos,
+              log.find("One scheduled RF interruption per DATA word")!=std::string::npos&&
+              log.find("up to one third of modeled TX energy headroom")!=std::string::npos,
               "Matrix Test Suites did not distinguish simulation trials from the planner grid");
         for(const auto& suite:suites) {
             const bool expected_heading=std::ranges::any_of(expected,[&](const auto& test) {return test.suite==suite.suite;});
@@ -3844,6 +3866,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
                       detail.find(" J) · energy penalty ")!=std::string::npos&&
                       detail.find(" dB · effective loss ")!=std::string::npos&&
                       detail.find(" dB · energy-only margin ")!=std::string::npos&&
+                      detail.find(" · energy-loss limit ")!=std::string::npos&&
+                      detail.find("% of nominal TX energy")!=std::string::npos&&
                       detail.find(" · phase reset")!=std::string::npos&&
                       (test_case.suite==Suite::hf_gpsdo ? detail.find(" · shared reference")!=std::string::npos :
                           detail.find(" · RF return offset ")!=std::string::npos),
@@ -3951,7 +3975,8 @@ void matrix_sub9_test_suites() {
             const auto energy=matrix_ui::suite_outage_energy(test.plan,outage);
             const auto tone_seconds=test.plan.word_seconds/test.plan.profile.tone_count();
             check(energy.start_seconds==tone_seconds*outage.first_tone&&
-                  energy.duration_seconds==tone_seconds*outage.tone_count&&energy.lost_fraction<=1./3.&&
+                  energy.duration_seconds==tone_seconds*outage.tone_count&&
+                  energy.lost_fraction<=matrix_ui::suite_outage_energy_limit(test.plan)&&
                   std::abs(energy.lost_joules-.05*energy.duration_seconds)<1.e-10,
                   "Matrix Sub9 suite logged an outage in logical samples instead of physical seconds and joules");
         }
@@ -4040,7 +4065,8 @@ void matrix_sub9_test_suites() {
         std::to_string(planned)+" planned 109 dB losses, "+std::to_string(interruptions)+" interruptions\n"+log;
     check(app.control(run).enabled&&!app.control(cancel).enabled&&status.starts_with("Finished · ")&&
           status.find(" · 0 skipped")!=std::string::npos&&
-          passed+failed==cases.size()&&planned==cases.size()&&interruptions==cases.size(),outcome.c_str());
+          passed+failed==cases.size()&&planned==cases.size()&&interruptions==cases.size()&&
+          count(" · energy-loss limit ")==cases.size(),outcome.c_str());
     check(log.find("Sub-9kHz · 50 mW TX · 109 dB loss · −89 dBm/Hz noise · 8125.00 Hz carrier · 0 Hz shift")!=std::string::npos&&
           count("\nSub9kHz GPSDO TCXO\n")==1&&count("\nSub9kHz GPSDO OCXO\n")==1&&
           log.find("Highest planned loss")==std::string::npos&&log.find("\nHF ")==std::string::npos&&

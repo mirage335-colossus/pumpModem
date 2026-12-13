@@ -41,8 +41,9 @@ inline std::vector<matrix::SimulationDataOutage> suite_data_outages(const matrix
     const auto tones = static_cast<unsigned>(profile.tone_count());
     if (profile.hopping || tones < 3)
         throw std::invalid_argument("Matrix suite interruptions require nonhopping DATA tones");
+    if (!word_count) return {};
     const auto max_muted = static_cast<unsigned>(suite_outage_energy_limit(plan) * tones);
-    if (!max_muted && word_count)
+    if (!max_muted)
         throw std::invalid_argument("Matrix suite interruption budget cannot mute one DATA tone");
 
     // Keep the outage and return streams independent of each other and of

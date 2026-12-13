@@ -2251,15 +2251,22 @@ capture, which cover the one scheduled DATA opening. A missed word fails
 the case without searching for further openings in the trailing quiet.
 A fresh case seed selects one contiguous RF interruption per 10-bit word.
 The start and duration are drawn at tone boundaries, with a surviving tone
-at each end. Up to one third of the word's nominal energy can be removed,
-counting all visits and copies. The source is muted before propagation, so
+at each end. The interruption can consume up to one third of the surplus
+transmit energy allowed by the modeled link margin. At a nominal margin of
+`M` dB, the limit is `(1 − 10^(−M/10)) / 3` of the word's nominal energy.
+This uses the modeled margin before the interruption. The requested
+reserve still sets the planner's minimum margin at the nominal path loss.
+The suite rounds down to whole tones, counting all visits and copies.
+At a 3 dB margin, the continuous limit is 16.63% of nominal energy. A
+32-tone word can therefore lose at most five tones, or 15.625% and 0.74 dB.
+The source is muted before propagation, so
 the audio clock, capture time, background noise and delayed paths continue.
 At each return the radio output phase resets. An independent RF reference
 starts at a fresh offset drawn across its declared pairwise tolerance and
 then continues under its declared slew allowance. A shared reference keeps
 its common clock and frequency behavior through the mute.
-The result log records the position, duration, nominal lost energy and
-energy penalty for each word. The penalty is `−10 log₁₀(1−lost fraction)`
+The result log records the position, duration, nominal lost energy,
+energy penalty and energy-loss limit for each word. The penalty is `−10 log₁₀(1−lost fraction)`
 and is at most 1.76 dB. The reported energy-adjusted margin deducts that
 penalty from the modeled margin at the selected path loss. Actual reception
 also depends on which tones were lost and on the channel realization. The
@@ -2270,6 +2277,13 @@ fraction make the outage reproducible.
 `matrix_simulation --data-outage FIRST_TONE:TONE_COUNT:RETURN_FRACTION`
 applies that outage and radio return in a one-word replay. Omitting the
 return fraction gives a phase-continuous mute for comparison.
+
+The former total-energy cap allowed 14 of 48 logged 109 dB Sub9 interruptions
+past the surplus-energy limit. Seven of nine DATA misses were above it.
+Two CPU replays of each of those seven cases, with the recorded UTC opening,
+propagation seed and fresh noise, recovered 3 of 14 with the original durations
+and 8 of 14 with durations capped to the new whole-tone limits. Reception can
+still fail within the budget.
 
 Two four-worker CPU replays exercised that 153.6 dB Aurora Worst quote with
 a 43.008 s mute, removing 21 of 64 visits (32.81%). The phase-continuous
