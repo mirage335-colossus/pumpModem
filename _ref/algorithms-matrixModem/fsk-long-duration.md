@@ -597,6 +597,11 @@ finite-bin receiver and its own loss estimates remain below the ideal limit.
 
 ### Quadratic wide-offset hold limits
 
+The affine and quadratic banks below bounded higher derivatives using the
+24-hour engineering stress. Their results apply to their stated derivative
+model. See [rate-only carrier coverage](#rate-only-carrier-coverage) for the
+case where measured evidence supports frequency and slew bounds alone.
+
 A planning calculation compared candidate holds for HF Typical at 1 mW,
 −174 dBm/Hz noise and 3 dB reserve, with the 30 MHz CB SSB / ATS Mini V4
 declaration and a free-running baseband crystal. It used the production
@@ -629,10 +634,11 @@ model fails. [Curved search implementation and native results](../../docs/matrix
 [Carlin and Melatos, 2025](https://doi.org/10.1103/PhysRevD.111.083016)
 
 The [comparison driver](fsk-wide-offset-hold-comparison.cpp) calls the
-native planner from a scratch build. After building `matrix_simulation`,
-run this from the repository root in the x86-64 Linux Vulkan build. For
-another build, use the link libraries from that build's `matrix_simulation`
-target.
+native planner from a scratch build. The retained commands target the
+historical daily-model planner at `e6fb5d9d`. After building
+`matrix_simulation` at that revision, run them from the repository root in
+the x86-64 Linux Vulkan build. For another build of the same revision, use
+the link libraries from its `matrix_simulation` target.
 
 ```sh
 (
@@ -668,8 +674,8 @@ target.
 
 ### Daily motion search and spectral loss
 
-Set `matrix_comparison_mode=daily` before running the comparison above to
-use the production harmonic search and section-dependent stencils. For
+Set `matrix_comparison_mode=daily` before running the historical comparison
+above to use the harmonic search and section-dependent stencils. For
 HF Typical under the same oscillator and link declarations, the native
 planner quotes 172.982 dB at 44.56 hours, 173.965 dB at 58.25 hours, and
 175.173 dB at 116.51 hours. These are modeled loss ceilings at the 3 dB
@@ -713,6 +719,196 @@ receiver combines evidence before counting on longer coherent looks.
 [Diffuse sensitivity bounds](#diffuse-bounds-across-spread-declarations) ·
 [Hierarchical search and phase-model uncertainty](https://arxiv.org/abs/1610.06831) ·
 [Native daily-motion results](../../docs/matrix-modem.md#daily-carrier-motion-and-adaptive-apertures)
+
+### Rate-only carrier coverage
+
+A frequency tolerance in ppm bounds the offset over stated conditions. A
+rate limit bounds the change in a specified time. Allan deviation summarizes
+stability at an averaging time. Neither a static ppm figure nor Allan
+deviation sets a maximum slew. At 30 MHz, 1 Hz/s is about 0.0333 ppm/s.
+The former 85%-amplitude daily stress implied roughly 0.00185, 0.0742 and
+0.185 Hz/s for pairwise envelopes of 1, 40 and 100 ppm. These rates follow
+from the assumed curve. [NIST frequency stability handbook](https://doi.org/10.6028/NIST.SP.1065) ·
+[Equipment and front-end evidence](../highFidelity-triple_Robust_Modem/Fable-5.2/55-equipment-and-front-end-effects.md)
+
+- Icom specifies ±0.5 ppm at 430 MHz within 0–50 °C for the IC-7100. Timco's
+  Bearcat 980SSB compliance test at 27.185 MHz found offsets from −12.53 to
+  +19.61 ppm over −30 to +50 °C. It reported the worst of the keyed readings
+  at each temperature after an hour of stabilization, with readings spaced
+  15 s apart. These are conditions for offset measurements. The report gives
+  no transient trace and tests a different radio from the ATS Mini V4.
+  [IC-7100 specification](https://www.icomjapan.com/lineup/products/IC-7100EUR/#Specifications) ·
+  [Timco laboratory report, p. 22](https://www.billswebspace.com/Uniden%20Bearcat%20980%20Test%20Report.pdf#page=22)
+- A counter referenced to rubidium measured one SDR-1000 shifting from
+  approximately +1,600 to +750 Hz at 50 MHz during a 50-minute cold start.
+  With the same fractional change at 30 MHz the secant is about 0.17 Hz/s,
+  a lower bound on the maximum rate during that run. Most of the change
+  occurred in the first 30 minutes. A warmed overnight run showed frequency
+  reversals when the furnace began blowing warm air. [SDR-1000 bench traces](https://www.febo.com/geekworks/sdr1k/sdr1k_vf/index.html)
+- Wang and Wu measured about 700 ppb mean maximum thermal hysteresis in ten
+  prototype TCXOs cycled from −40 to +80 °C. Packaging and exposure matter.
+  Vectron bench tests found that switched airflow could degrade stability
+  while constant airflow helped some sealed oven designs. A 2026 review
+  adds thermal gradients, self-heating, package and mounting conditions,
+  supply and load variation, and environmental history to the error budget.
+  [TCXO thermal cycling](https://doi.org/10.3390/s20236812) ·
+  [Controlled airflow tests, pp. 9–13](https://www.microchip.com/content/dam/mchp/documents/VOP/ApplicationNotes/ApplicationNotes/Environmental%20Influences%20on%20Quartz%20Oscillator%20Short%20Term%20Stability.pdf#page=9) ·
+  [Kwiatkowski et al., 2026](https://www.mdpi.com/1424-8220/26/17/5425)
+
+These sources support irregular motion and offer conditions for a measurement
+campaign. They leave preset-wide slew limits undetermined. Characterize
+comparable TX, RX and sample clocks against a more stable reference, with
+the counter gate or phase-readout bandwidth stated. Include cold start,
+transmit duty and power changes, warming and cooling, and airflow transitions
+across units. Averaged secants can miss excursions between readings. Combine
+separate TX and RX bounds by addition unless the shared reference establishes
+correlation. Treat retuning and frequency steps separately from continuous
+motion. Keep common propagation Doppler and diffuse Doppler width distinct
+from oscillator motion. The 2026 WWV measurements show repeatable *statistical*
+diurnal changes in common HF Doppler with sharper events around sunrise.
+[HF Doppler measurements](https://doi.org/10.3389/fspas.2026.1713968)
+
+#### Oscillator environment estimates
+
+The [production presets](../../docs/matrix-modem.md#carrier-slew-without-a-prescribed-shape)
+use measurements of comparable equipment to choose engineering rate
+allowances. **Steady room** covers settled, sheltered operation.
+**Indoor HVAC**, the Auto choice, allows more movement in a typical
+enclosure. **Rapid thermal change** adds room for warming, abrupt airflow
+and transmit cycling. Each percentage uses the magnitude of the declared
+pairwise offset. Matrix converts the resulting ppm change over the listed
+interval to a continuous rate limit. Within both the offset and rate bounds,
+the modeled oscillator can reverse direction or change rate at any time.
+
+- **Free-running PC and audio clocks.** DL4YHF's ThinkPad audio-clock
+  experiment used an OCXO-derived 10 kHz reference. Forced cooling changed
+  the sample clock by 1.5 ppm in 30 minutes. A separate USB interface
+  started over 2 ppm away from its settled rate. The ThinkPad rate
+  corresponds to about 0.25 ppm per five minutes for one clock or 0.5 ppm
+  for two clocks moving apart at that secant. The 100 ppm pairwise class
+  uses 1 ppm per five minutes in a steady room and 4 ppm per five minutes
+  with HVAC. These allowances leave room for changes on shorter intervals
+  than the measured secant. A comparable non-TCXO RTL-SDR shifted 4 ppm
+  within its first five minutes of operation. The 20 ppm rapid allowance
+  is 2.5 times the sum of two such startup excursions. A separate
+  16-recorder study observed nonlinear drift over roughly the first ten
+  minutes of warm-up. A GPS-referenced PC study found 0.277 ppm/°C under
+  half-hour HVAC cycling in a host clock. The sample-clock observations
+  carry more weight for the audio input, while the host and radio traces
+  provide separate checks on thermal response.
+  [Sound-card bench measurements](https://qsl.net/d/dl4yhf/speclab/frqcalib.htm#soundcard_drift_tests) ·
+  [RTL-SDR cold-start measurements, §4.3](https://www.lenders.ch/publications/conferences/WINTECH17.pdf#page=6) ·
+  [Consumer recorder measurements, §2.3](https://protyposis.net/files/mmm2015-timedrift-cameraready.pdf#page=7) ·
+  [GPS-referenced PC clock study](https://www.ijs.si/time/temp-compensation/)
+- **CB SSB and ATS Mini V4-class receivers.** The Bearcat 980SSB's
+  most sensitive neighboring points near room temperature in Timco's
+  stabilized test differ by 0.676 ppm/°C. A modeled internal ramp of
+  0.5 °C/min for five minutes gives about 3.4 ppm for two such radios.
+  The HVAC selection allows 4 ppm. At 1 °C/min the analogous estimate is
+  6.8 ppm and the rapid selection allows 8 ppm. A comparable Epson
+  32.768 kHz tuning-fork crystal with up to 0.04 ppm/°C² curvature gives
+  about 0.8 ppm/min per oscillator at 10 °C from its turnover under the
+  latter ramp. The ATS Mini project identifies a 32.768 kHz reference and
+  provides SSB calibration. The Bearcat values and Epson curvature are
+  analogues for fixed-tuned ATS operation. A comparable first-revision
+  QDX shifted about 30 Hz near 14 MHz in the first 12 minutes and roughly
+  another 60 Hz during about 35 minutes of alternating transmit and
+  receive. QRP Labs reported roughly ±1 Hz of drift after fitting its
+  TCXO replacement. The steady allowance of
+  0.8 ppm per five minutes is scoped to settled equipment.
+  [Timco stabilized data, p. 22](https://www.billswebspace.com/Uniden%20Bearcat%20980%20Test%20Report.pdf#page=22) ·
+  [Epson tuning-fork datasheet](https://download.epsondevice.com/td/pdf/td_xtal_32khz/FC2012AN_X1A0001710005_en.pdf) ·
+  [ATS Mini reference discussion](https://github.com/esp32-si4732/ats-mini/discussions/73) ·
+  [ATS Mini user manual](https://esp32-si4732.github.io/ats-mini/manual.html) ·
+  [QRP Labs QDX bench measurements](https://qrp-labs.com/images/qdx/manual_1_22.pdf#page=47)
+- **IC-7100.** PA2S used a rubidium reference to measure about 30 Hz
+  movement at 430 MHz over five minutes after the first five minutes of
+  warm-up. This is about 0.070 ppm for one radio or 0.14 ppm for two radios
+  moving apart at that rate. The 0.3 ppm HVAC allowance is about twice
+  the two-radio secant. The same bench report observed abrupt changes in
+  heating and cooling rates as the transmit fan changed speed, with several
+  hertz of carrier movement over a transmit interval. The rapid selection
+  allows 0.5 ppm per minute pairwise. The 0.1 ppm per five minutes steady
+  selection is for settled equipment. Applying these fractional rates at
+  30 MHz is a model extrapolation from the 430 MHz observations.
+  [PA2S IC-7100 measurements](https://www.dx.nl/?p=1200) ·
+  [IC-7100 service manual, p. 4](https://www.f1nqp.fr/fichier/IC-7100/ic-7100_service_manual.pdf#page=4)
+- **Locked GPSDO references.** The environment intervals stress movement
+  within the existing ±0.1 ppb pairwise declaration. Indoor HVAC covers
+  the full 0.1 ppb in one second for an XO, two seconds for a TCXO and
+  ten seconds for an OCXO. These engineering rates reflect the different
+  thermal isolation and steering timescales. A settled rubidium-referenced
+  TCXO GPSDO bench run estimated a 15-second loop time constant and
+  observed excursions of order 2 ppb in a one-second frequency record.
+  NIST chamber tests found that GPS-locked responses depend on oven design
+  and loop tuning, and that temperature changes produced about 17–24 ppb
+  of offset in single-oven units during holdover. A separate TCXO chamber
+  experiment found about 3.5 ppb/°C over its small temperature sweep.
+  These are checks on timescale and sensitivity. The selected ±0.1 ppb
+  locked offset constraint requires a reference qualified for that
+  envelope. Allan deviation summarizes stability by averaging time.
+  Frequency steps during steering or reacquisition and operation before
+  warm-up or in holdover require separate models.
+  [TCXO GPSDO bench report, figs. 3–6](https://leobodnar.com/files/Informal%20Evaluation%20of%20a%20Leo%20Bodnar%20GPS%20Frequency%20Reference.pdf) ·
+  [NIST chamber tests](https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=936909) ·
+  [TCXO chamber measurements, §6.2](https://doi.org/10.3390/s22093135)
+
+The absolute offset allowances still determine which frequency range fits
+the analog and IQ passbands. At a 30 MHz shift, 20% of a pairwise 200 ppm
+magnitude over 300 seconds gives a change of 40 ppm and a slew of 4 Hz/s.
+Two independent ±200 ppm oscillators have a pairwise magnitude of 400 ppm.
+The same percentage gives 8 Hz/s in that case. Matrix preserves the existing
+100 ppm pairwise declaration of its ordinary free-running class. It adds
+the translated RF and sampled audio rate magnitudes for the receiver's
+coverage bound and preserves the common reference trajectory in simulation
+when clock and RF use the same reference. Phase diffusion, diffuse Doppler
+and propagation-induced carrier shifts have separate allowances.
+
+#### Bounded trajectory and projection loss
+
+Let the carrier be `S`-Lipschitz in time, so
+`|f(t₂) − f(t₁)| ≤ S |t₂ − t₁|`. For a word of duration `T` and fractional
+time `u = t/T`, the endpoint chord is `c = (1−u)f(0) + u f(T)`. Then
+`|f(t) − c| ≤ 2 S T u(1−u) ≤ ST/2`, by taking the weighted bound from each
+endpoint. A midpoint reversal with equal endpoint frequencies can attain
+`ST/2`. Rounding both endpoints to the carrier-bin lattice costs at most
+half a bin in the chord, and rounding each section's correction costs
+another half bin. Evaluation at a section midpoint also requires up to
+`S L/2` for motion over the section of duration `L`. The wide receiver can
+search these endpoint pairs with the existing section scorer and charge
+the remaining uncertainty to the spectral aperture. The bound admits
+dwell, changes in slope and repeated reversals. Large `ST` can still make
+the needed bandwidth or work prohibitive. The existing approximate
+multiple-trial cutoff remains provisional for false admission.
+[Native carrier geometry](../../src/matrix/carrier_trajectory.hpp)
+
+For an ordinary constant-frequency bank, the trial nearest the word
+midpoint incurs the initial quantization and clock residual `q`. At any
+time in the word its motion residual is bounded by `q + ST/2` on the
+received time scale. The zero-offset trial separately covers the absolute
+frequency allowance `A`. The smaller of those bounds supports the
+rectangular-cell loss estimate whenever it is below the first response
+null. This gives a rate-only estimate for short words using the existing
+trial bank. Larger motion may need a guarded rolling profile.
+[Native link planning](../../src/matrix/link_plan.cpp)
+
+For the wide frequency envelope of the 9.71-day case above, the whole-word
+chord fits the 125 Hz response table at 8 kHz only up to roughly
+`2 × (125 − 7.8125) / (9.71 × 86400) = 0.00028 Hz/s`, even before adding
+within-section motion. That is a geometric limit of this bound. Passing it
+still leaves spectral loss, capture guard and work constraints to check.
+
+For deeper holds, a frequency-state dynamic program can constrain transitions
+between successive sections and avoid enumerating complete paths. It must
+keep one common carrier state through keyed tone changes and account for
+intra-section motion. Maximizing over more paths can make a noise trace look
+like DATA. Long coherent looks can lose sensitivity when the assumed path
+fails, while very short sections offer many more ways to fit noise. Viterbi
+studies in gravitational-wave detection illustrate both issues under their
+own signal and noise models. The keyed word contrasts, diffuse HF emissions,
+blind calendar search, quiet decisions and full-rate receiver work need
+separate validation for Matrix. [Bayley et al., 2019](https://doi.org/10.1103/PhysRevD.100.023006) ·
+[Carlin and Melatos, 2025](https://doi.org/10.1103/PhysRevD.111.083016)
 
 ### Wide acquisition with a free-running crystal
 

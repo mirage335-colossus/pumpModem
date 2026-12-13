@@ -135,6 +135,14 @@ IntervalArgument interval_argument(std::string_view value, std::string_view flag
 
 Options parse(int argc, char** argv) {
     Options options;
+    bool carrier_motion_declared = false;
+    const auto declare_carrier_motion = [&]() -> LinkInputs& {
+        if (carrier_motion_declared)
+            throw std::invalid_argument("Select one Matrix carrier motion declaration.");
+        carrier_motion_declared = true;
+        if (!options.declaration) options.declaration.emplace();
+        return *options.declaration;
+    };
     for (int i = 1; i < argc; ++i) {
         const std::string_view flag(argv[i]);
         if (flag == "--help") {
@@ -142,6 +150,8 @@ Options parse(int argc, char** argv) {
                          "[--channel flat|two-ray|diffuse|bounded-rays] [--seed N] [--trials N] [--jobs N] [--payload 0..1023] "
                          "[--link-auto [--tx-dbm DBM --path-loss-db DB --noise-dbm-hz DBM_HZ --extra-margin-db DB] [--at-reserve]] "
                          "[--oscillator ID --rf-oscillator ID --shift HZ --spread-preset ID] "
+                         "[--oscillator-environment auto|steady-room|indoor-hvac|rapid-thermal|offset-only "
+                         "| --carrier-slew-hz-per-second HZ_PER_S|unknown | --experimental-daily-carrier] "
                          "[--oscillator-motion daily|stationary] "
                          "[--long-carrier-wander-hz HZ] "
                          "[--waveform ID] "
@@ -168,6 +178,12 @@ Options parse(int argc, char** argv) {
                          "--link-auto applies the declared link's waveform and receiver search on the UTC calendar.\n"
                          "--plan-only prints the --link-auto decision and exits before simulation.\n"
                          "--at-reserve subtracts the requested margin from the link C/N0 for the test.\n"
+                         "--oscillator-environment selects an engineering slew allowance for the named oscillators.\n"
+                         "Auto is the default for a declared link and uses indoor HVAC allowances.\n"
+                         "--carrier-slew-hz-per-second overrides the allowance with a measured relative rate.\n"
+                         "Use 'unknown' as an alias for the offset-only environment.\n"
+                         "--experimental-daily-carrier enables the historical daily-motion comparison.\n"
+                         "--oscillator-motion stationary holds the simulated carrier at its seeded constant offset.\n"
                          "For rolling long holds, vulkan selects GPU FFT and matrix-dft selects Vulkan Tensor projection.\n"
                          "--quiet-window-seconds times two consecutive receiver pushes after the first scored group.\n"
                          "With this option --quiet-advance supplies extra warm-up before timing.\n"
@@ -239,6 +255,10 @@ Options parse(int argc, char** argv) {
             options.wrong_key = true;
             continue;
         }
+        if (flag == "--experimental-daily-carrier") {
+            declare_carrier_motion().experimental_daily_carrier = true;
+            continue;
+        }
         if (i + 1 >= argc) throw std::invalid_argument("Missing value for " + std::string(flag));
         const std::string_view value(argv[++i]);
         if (flag == "--carrier" || flag == "--clock-ppm" || flag == "--drift" || flag == "--channel" ||
@@ -249,7 +269,7 @@ Options parse(int argc, char** argv) {
             flag == "--extra-margin-db";
         if (budget_field) options.link_budget_explicit = true;
         if (flag == "--oscillator" || flag == "--rf-oscillator" || flag == "--shift" ||
-            flag == "--spread-preset" || flag == "--oscillator-motion" || budget_field) {
+            flag == "--spread-preset" || budget_field) {
             if (!options.declaration) options.declaration.emplace();
         }
         if (flag == "--workers") options.workers = number<unsigned>(value, flag);
@@ -273,10 +293,23 @@ Options parse(int argc, char** argv) {
         else if (flag == "--rf-oscillator") options.declaration->shift_oscillator = value;
         else if (flag == "--shift") options.declaration->shift_hz = number<double>(value, flag);
         else if (flag == "--spread-preset") options.declaration->spread = value;
+        else if (flag == "--oscillator-environment")
+            declare_carrier_motion().oscillator_environment = parse_oscillator_environment(value);
+        else if (flag == "--carrier-slew-hz-per-second") {
+            auto& inputs = declare_carrier_motion();
+            if (value == "unknown") inputs.oscillator_environment = OscillatorEnvironment::offset_only;
+            else inputs.carrier_slew_hz_per_second = number<double>(value, flag);
+        }
         else if (flag == "--oscillator-motion") {
-            if (value == "daily") options.oscillator_wander = true;
-            else if (value == "stationary") options.oscillator_wander = false;
-            else throw std::invalid_argument("Oscillator motion must be daily or stationary");
+            if (value == "daily") {
+                options.oscillator_wander = true;
+                declare_carrier_motion().experimental_daily_carrier = true;
+            } else if (value == "stationary") {
+                if (!options.declaration) options.declaration.emplace();
+                options.oscillator_wander = false;
+            } else {
+                throw std::invalid_argument("Oscillator motion must be daily or stationary");
+            }
         }
         else if (flag == "--energy-cutoff") options.energy_cutoff = number<float>(value, flag);
         else if (flag == "--coherent-cutoff") options.coherent_cutoff = number<float>(value, flag);
@@ -390,6 +423,8 @@ Options parse(int argc, char** argv) {
         throw std::invalid_argument("--at-reserve cannot be combined with --cn0 or --en0");
     if (options.declaration && options.manual_channel)
         throw std::invalid_argument("Declared simulation cannot be combined with manual oscillator, channel, spread or delay settings");
+    if (options.declaration && options.declaration->carrier_slew_hz_per_second && !options.link_auto)
+        throw std::invalid_argument("--carrier-slew-hz-per-second requires --link-auto to choose a guarded rolling profile");
     if (!std::isfinite(options.en0) || options.en0 < -40 || options.en0 > 100)
         throw std::invalid_argument("Block E/N0 must be finite and between -40 and 100 dB");
     if (options.cn0_db_hz && (!std::isfinite(*options.cn0_db_hz) || options.en0_explicit))
@@ -865,6 +900,10 @@ int main(int argc, char** argv) {
         const auto data_start = planned && !planned->fits ? std::nullopt : scheduled_data_start(options, profile);
         if (planned) {
             const auto& inputs = options.declaration.value();
+            const auto& oscillators = planned->declared_oscillators;
+            const auto environment = inputs.experimental_daily_carrier ? std::string_view{"experimental-daily"} :
+                inputs.carrier_slew_hz_per_second ? std::string_view{"custom"} :
+                oscillator_environment_id(inputs.oscillator_environment);
             std::cout << "link_auto=1 plan_fits=" << planned->fits << " waveform=" << waveform_id(profile.waveform)
                       << " copies=" << profile.copies << " hold=" << profile.cells_per_tone
                       << " iq_rate=" << profile.iq_rate() << " planned_path_loss_db=" << inputs.path_loss_db
@@ -885,12 +924,25 @@ int main(int argc, char** argv) {
                       << " planned_carrier_centers=" << planned->estimated_carrier_centers
                       << " planned_wide_if=" << profile.wide_if_capture
                       << " planned_receive_audio_center_hz=" << profile.receive_audio_center_hz()
-                      << " planned_daily_carrier=" << profile.daily_carrier_model()
+                      << " planned_daily_carrier=" << (planned->search.long_carrier_wander_hz > 0.f &&
+                                                         !planned->search.carrier_slew_hz_per_second)
                       << " planned_adaptive_sections=" << planned->search.wide_offset_section_bins.size()
                       << " minimum_capture_audio_hz=" << planned->minimum_capture_audio_hz
                       << " maximum_capture_audio_hz=" << planned->maximum_capture_audio_hz
                       << " planned_diffuse_projection=" << planned->search.long_diffuse_projection
                       << " planned_diffuse_translations=" << planned->search.long_diffuse_translations;
+            std::cout << " oscillator_environment=" << environment << " declared_carrier_slew_hz_per_second=";
+            if (inputs.carrier_slew_hz_per_second) std::cout << *inputs.carrier_slew_hz_per_second;
+            else std::cout << "unknown";
+            std::cout << " resolved_carrier_slew_hz_per_second=";
+            if (oscillators.carrier_slew_hz_per_second) std::cout << *oscillators.carrier_slew_hz_per_second;
+            else std::cout << "unknown";
+            if (oscillators.clock_slew_ppm_per_second)
+                std::cout << " resolved_clock_slew_ppm_per_second=" << *oscillators.clock_slew_ppm_per_second;
+            if (oscillators.rf_slew_ppm_per_second)
+                std::cout << " resolved_rf_slew_ppm_per_second=" << *oscillators.rf_slew_ppm_per_second;
+            if (planned->search.carrier_slew_hz_per_second)
+                std::cout << " planned_carrier_slew_hz_per_second=" << *planned->search.carrier_slew_hz_per_second;
             if (data_start)
                 std::cout << " data_utc_ns=" << data_start->time_since_epoch().count()
                           << " data_address=" << utc_transmit_word_address(profile, *data_start, 0);
@@ -969,7 +1021,8 @@ int main(int argc, char** argv) {
                           << " spread_hz=" << result.spread_hz << " delay_ms=" << result.delay_ms;
             if (result.oscillators) {
                 const auto& oscillator = *result.oscillators;
-                std::cout << " oscillator_motion=" << (oscillator.wander ? "daily" : "stationary")
+                std::cout << " oscillator_motion=" << (!oscillator.wander ? "stationary" :
+                                                         oscillator.carrier_slew_hz_per_second ? "aperiodic" : "daily")
                           << " simulated_clock_bound_ppm=" << oscillator.clock_bound_ppm
                           << " simulated_rf_bound_ppm=" << oscillator.rf_bound_ppm
                           << " simulated_rf_shift_hz=" << oscillator.shift_hz
@@ -982,6 +1035,10 @@ int main(int argc, char** argv) {
                           << " min_simulated_carrier_hz=" << oscillator.minimum_carrier_hz
                           << " max_simulated_carrier_hz=" << oscillator.maximum_carrier_hz
                           << " simulated_oscillator_samples=" << oscillator.observed_samples;
+                if (oscillator.carrier_slew_hz_per_second)
+                    std::cout << " simulated_carrier_slew_bound_hz_per_second=" << *oscillator.carrier_slew_hz_per_second
+                              << " min_simulated_carrier_slew_hz_per_second=" << oscillator.minimum_carrier_slew_hz_per_second
+                              << " max_simulated_carrier_slew_hz_per_second=" << oscillator.maximum_carrier_slew_hz_per_second;
             }
             std::cout << " data_words=" << result.data_count << " completion_count=" << result.completion_count
                       << " scored_through=" << result.processing.scored_through << " input_gaps=" << result.processing.input_gaps

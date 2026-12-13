@@ -58,9 +58,11 @@ inline constexpr std::string_view spread_test_suite_name(SpreadTestSuite suite) 
 inline matrix::LinkInputs spread_test_suite_link_inputs(SpreadTestSuite suite, std::string_view spread,
                                                       double path_loss_db) {
     const auto settings = hf_spread_test_settings(suite);
+    // Reproduce today's ordinary operating assumptions for each named radio.
     return {.transmit_dbm = 0., .path_loss_db = path_loss_db, .noise_dbm_hz = -174., .reserve_db = 3.,
         .shift_hz = 30.e6, .baseband_oscillator = settings.baseband_oscillator,
-        .shift_oscillator = settings.shift_oscillator, .spread = spread};
+        .shift_oscillator = settings.shift_oscillator, .spread = spread,
+        .oscillator_environment = matrix::OscillatorEnvironment::automatic};
 }
 
 struct SuiteCase {

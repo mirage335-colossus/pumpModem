@@ -284,6 +284,7 @@ void automatic_link_plan() {
     LinkInputs weak;
     weak.shift_oscillator = "ic-7100";
     weak.shift_hz = 30.e6;
+    weak.experimental_daily_carrier = true;
     weak.path_loss_db = 160.;
     const auto accepted = plan_link(weak);
     weak.path_loss_db = 170.;
@@ -347,6 +348,7 @@ void automatic_link_plan() {
     auto stable = weak;
     stable.baseband_oscillator = "off";
     stable.shift_oscillator = "off";
+    stable.experimental_daily_carrier = false;
     const auto stationary = plan_link(stable);
     require(stationary.fits && stationary.profile.long_tone_energy() && stationary.search.long_diffuse_projection &&
             stationary.word_seconds < 81920. &&
@@ -2455,6 +2457,7 @@ void declared_spread_weak_link_planning() {
             independent_rf.search.carrier_radius_hz > 10.f && independent_rf.search.carrier_radius_hz < 13.75f,
             "Matrix did not plan for bounded carrier motion and clock slip on a wide diffuse link without GPSDO");
     link.shift_hz = 30.e6;
+    link.experimental_daily_carrier = true;
     const auto moving_carrier = plan_link(link, geometry);
     const auto& profile = moving_carrier.profile;
     const auto first = profile.position_begin();
@@ -2477,7 +2480,7 @@ void compact_rolling_link_for_ic7100() {
     using namespace std::chrono_literals;
     const Profile geometry{.address_mode = AddressMode::utc};
     LinkInputs link{.path_loss_db = 174., .shift_hz = 30.e6,
-        .baseband_oscillator = "crystal", .shift_oscillator = "ic-7100"};
+        .baseband_oscillator = "crystal", .shift_oscillator = "ic-7100", .experimental_daily_carrier = true};
     constexpr std::array cases{std::pair{"eme-focused", 128u}, std::pair{"hf-moderate", 64u},
         std::pair{"hf-worst", 32u}, std::pair{"aurora-best", 64u}, std::pair{"aurora-worst", 16u}};
     for (const auto& [spread, positions] : cases) {
@@ -2513,6 +2516,7 @@ void compact_rolling_link_for_ic7100() {
 #endif
     link.baseband_oscillator = "gpsdo-xo";
     link.shift_oscillator = "baseband-clock";
+    link.experimental_daily_carrier = false;
     link.spread = "aurora-worst";
     for (double loss : {158.9, 159., 159.9, 160., 160.1}) {
         link.path_loss_db = loss;
@@ -2526,7 +2530,7 @@ void wide_offset_link_planning() {
     using namespace datapump::matrix;
     const Profile geometry{.address_mode = AddressMode::utc};
     LinkInputs link{.path_loss_db = 154., .shift_hz = 30.e6,
-        .baseband_oscillator = "crystal", .shift_oscillator = "cb-ssb"};
+        .baseband_oscillator = "crystal", .shift_oscillator = "cb-ssb", .experimental_daily_carrier = true};
     const auto verify = [&](const datapump::tuning::SpreadPreset& preset) {
         link.spread = preset.id;
         const auto plan = plan_link(link, geometry);
@@ -2688,7 +2692,7 @@ void aurora_two_visit_daily_link_planning() {
     const auto key = datapump::Crypto::amateur();
     for (const auto& fixture : cases) {
         const LinkInputs link{.path_loss_db = fixture.incumbent_loss_db, .shift_hz = 30.e6, .baseband_oscillator = "crystal",
-            .shift_oscillator = fixture.rf_oscillator, .spread = "aurora-worst"};
+            .shift_oscillator = fixture.rf_oscillator, .spread = "aurora-worst", .experimental_daily_carrier = true};
         const auto plan = plan_link(link, geometry);
         const auto& profile = plan.profile;
         require(plan.fits && profile.wide_offset_pool() && profile.wide_if_capture == fixture.wide_if_capture &&
@@ -2787,7 +2791,7 @@ void aurora_two_visit_daily_link_planning() {
             "Matrix enabled unqualified holds outside the two-visit Aurora extension");
 
     const LinkInputs higher_work{.path_loss_db = 173.6, .shift_hz = 8.e6, .baseband_oscillator = "crystal",
-        .shift_oscillator = "cb-ssb", .spread = "aurora-worst"};
+        .shift_oscillator = "cb-ssb", .spread = "aurora-worst", .experimental_daily_carrier = true};
     auto full_pool = geometry;
     full_pool.position_pool = PositionPool::hf_full_rolling;
     const auto full = plan_link(higher_work, full_pool);
@@ -2804,7 +2808,7 @@ void crystal_wide_if_planning() {
     using namespace std::chrono_literals;
     const Profile geometry{.address_mode = AddressMode::utc};
     LinkInputs link{.path_loss_db = 154., .shift_hz = 30.e6,
-        .baseband_oscillator = "crystal", .shift_oscillator = "crystal"};
+        .baseband_oscillator = "crystal", .shift_oscillator = "crystal", .experimental_daily_carrier = true};
     const auto verify = [&](const datapump::tuning::SpreadPreset& preset) {
         link.spread = preset.id;
         const auto plan = plan_link(link, geometry);
@@ -2883,7 +2887,7 @@ void crystal_wide_if_diffuse_reception() {
     const auto key = datapump::Crypto::amateur();
     constexpr std::array<std::uint16_t, 1> payloads{341};
     LinkInputs link{.path_loss_db = 154., .shift_hz = 30.e6,
-        .baseband_oscillator = "crystal", .shift_oscillator = "crystal"};
+        .baseband_oscillator = "crystal", .shift_oscillator = "crystal", .experimental_daily_carrier = true};
     for (const auto& test : cases) {
         link.spread = test.spread;
         const auto plan = plan_link(link, {.address_mode = AddressMode::utc});
@@ -2963,7 +2967,8 @@ void wide_offset_diffuse_reception() {
     constexpr std::array<std::uint16_t, 1> payloads{341};
     const Profile typical{.copies = 1, .cells_per_tone = 192, .nominal_shift_hz = wide_offset_nominal_shift_hz,
         .position_pool = PositionPool::hf_wide_offset, .address_mode = AddressMode::utc, .waveform = Waveform::mid_15};
-    const LinkInputs link{.shift_hz = 30.e6, .baseband_oscillator = "crystal", .shift_oscillator = "cb-ssb"};
+    const LinkInputs link{.shift_hz = 30.e6, .baseband_oscillator = "crystal", .shift_oscillator = "cb-ssb",
+        .experimental_daily_carrier = true};
     const Profile aurora{.copies = 2, .cells_per_tone = 96, .nominal_shift_hz = wide_offset_nominal_shift_hz,
         .position_pool = PositionPool::hf_wide_offset, .address_mode = AddressMode::utc, .waveform = Waveform::wide_125};
     auto aurora_link = link;
@@ -3693,11 +3698,273 @@ void coarse_shift_layout_retains_faster_route() {
     }
 }
 
+void rate_only_carrier_geometry() {
+    using namespace datapump::matrix;
+    using namespace datapump::matrix::detail;
+    const Profile profile{.copies = 1, .cells_per_tone = 416, .nominal_shift_hz = wide_offset_nominal_shift_hz,
+        .position_pool = PositionPool::hf_wide_offset, .address_mode = AddressMode::utc, .waveform = Waveform::mid_15_31};
+    const double bin = profile.bin_spacing_hz() / 2.;
+    Search search{.carrier_radius_hz = float(9.5 * bin), .long_carrier_wander_hz = float(9.5 * bin),
+                  .carrier_slew_hz_per_second = .18f};
+    const auto geometry = wide_offset_trajectory(profile, search);
+    require(geometry && geometry->rate_bounded && geometry->sections_per_tone > 1 && !geometry->harmonic,
+            "Matrix did not form a rate-only bank for the multi-section reversal fixture");
+    const auto bank = wide_offset_carrier_trajectories(profile, search);
+    const auto bounds = wide_offset_trajectory_section_bounds_hz(profile, *geometry);
+    const auto work = wide_offset_polynomial_work(profile, search, *geometry);
+    std::size_t centers = 0;
+    for (const auto& path : bank.paths) centers += path.last_shift - path.first_shift + 1;
+    require(work.paths == bank.paths.size() && work.rows == bank.rows() && work.centers == centers &&
+            bounds.size() == bank.rows(), "Matrix rate-only planning and received geometry disagree");
+
+    const auto duration = double(profile.block_samples()) / profile.iq_rate();
+    for (unsigned shape = 0; shape < 4; ++shape) {
+        const auto frequency = [&](double time) {
+            const auto rate = double(*search.carrier_slew_hz_per_second);
+            const auto radius = double(search.carrier_radius_hz);
+            if (shape == 0) return radius;
+            if (shape == 1) return -radius;
+            // Equal endpoints reach the worst chord error at the midpoint.
+            if (shape == 2) return -radius + rate * std::min(time, duration - time);
+            // Different directions and rates, ending away from the starting bin.
+            return std::clamp(radius - rate * std::min(time, .27 * duration) +
+                .7 * rate * std::clamp(time - .27 * duration, 0., .44 * duration) -
+                .3 * rate * std::max(0., time - .71 * duration), -radius, radius);
+        };
+        const auto first = int(std::floor(frequency(0.) / bin + .5));
+        const auto last = int(std::floor(frequency(duration) / bin + .5));
+        const auto center = int(std::floor(.5 * (first + last)));
+        const auto path = std::ranges::find_if(bank.paths, [&](const auto& candidate) {
+            return std::lround(candidate.drift_hz_per_second * duration / bin) == last - first &&
+                   center >= candidate.first_shift && center <= candidate.last_shift;
+        });
+        require(path != bank.paths.end(), "Matrix omitted a legal rounded endpoint pair");
+        for (unsigned tone = 0; tone < profile.tone_count(); ++tone) {
+            for (unsigned section = 0; section < bank.sections_per_tone; ++section) {
+                const auto row = tone * bank.sections_per_tone + section;
+                const auto center_hz = (center + path->offsets[row]) * bin;
+                for (unsigned point = 0; point <= 16; ++point) {
+                    const auto cells = std::lerp(double(bank.cell_edges[section]), double(bank.cell_edges[section + 1]),
+                                                 point / 16.);
+                    const auto time = (profile.tone_offset(tone) + cells * cell_samples) / profile.iq_rate();
+                    require(std::abs(frequency(time) - center_hz) <= bounds[row].residual_hz + 1.e-8,
+                            "Matrix carrier envelope missed a bounded reversal inside a section");
+                }
+            }
+        }
+    }
+
+    search.carrier_slew_hz_per_second = 0.f;
+    const auto stationary = wide_offset_trajectory(profile, search);
+    require(stationary && stationary->slope_steps == 0 && stationary->residual_hz == .5 * bin &&
+            wide_offset_polynomial_work(profile, search, *stationary).paths == 1,
+            "Matrix rate-only bank lost the stationary offset range");
+}
+
+void rate_only_carrier_reception() {
+    using namespace datapump::matrix;
+    using namespace std::chrono_literals;
+    const Profile opening_geometry{.address_mode = AddressMode::utc};
+    LinkInputs narrow{.path_loss_db = 145., .shift_hz = 10.e6, .baseband_oscillator = "off", .shift_oscillator = "ic-7100",
+                      .oscillator_environment = OscillatorEnvironment::offset_only};
+    require(!plan_link(narrow, opening_geometry, Waveform::standard).fits,
+            "Matrix silently inferred limited motion for a short waveform with a wider absolute offset");
+    narrow.experimental_daily_carrier = true;
+    require(plan_link(narrow, opening_geometry, Waveform::standard).fits,
+            "Matrix dropped the historical short-link stress comparison");
+    LinkInputs inputs{.path_loss_db = 154., .shift_hz = 30.e6, .shift_oscillator = "cb-ssb",
+                      .oscillator_environment = OscillatorEnvironment::offset_only};
+    const auto unknown = plan_link(inputs, opening_geometry);
+    require(!unknown.fits && unknown.limit.find("measured carrier slew") != std::string::npos,
+            "Matrix treated oscillator ppm as a wide-offset slew bound");
+    inputs.carrier_slew_hz_per_second = .18;
+    const auto plan = plan_link(inputs, opening_geometry);
+    require(plan.fits && plan.profile.wide_offset_pool() && plan.search.carrier_slew_hz_per_second &&
+            plan.declared_oscillators.carrier_slew_hz_per_second == inputs.carrier_slew_hz_per_second,
+            "Matrix did not plan a short link using the declared oscillator slew");
+    auto deep = inputs;
+    deep.path_loss_db = 176.2;
+    require(!plan_link(deep, opening_geometry).fits,
+            "Matrix reused the historical 176.2 dB sinusoid quote for the bounded-rate oscillator");
+
+    const auto& profile = plan.profile;
+    auto search = plan_search_for_profile(inputs, profile);
+    require(search.carrier_slew_hz_per_second == plan.search.carrier_slew_hz_per_second &&
+            search.spread_bins == plan.search.spread_bins &&
+            search.wide_offset_section_bins == plan.search.wide_offset_section_bins,
+            "Matrix planned and manual rate-only receivers have different spectral apertures");
+    search.compute = Compute::cpu;
+    search.workers = 4;
+    search.keep_detector = false;
+    search.keep_tone_scope = false;
+    search.quiet_slots = 1;
+    search.acquisition_window_samples = 3 * profile.acquisition_step_samples();
+    const auto key = datapump::Crypto::amateur();
+    constexpr std::array<std::uint16_t, 1> payloads{341};
+    Simulation channel{.block_en0_db = plan.block_en0_db, .seed = 12050, .arrival_seconds = 2.23};
+    apply_declared_simulation(channel, plan);
+    channel.scheduled_data_utc = UtcTime{1'800'000'000s};
+    channel.capture_clock_offset = -5750ms;
+    auto reserve_inputs = inputs;
+    reserve_inputs.path_loss_db = 157.;
+    const auto reserve = plan_link(reserve_inputs, opening_geometry);
+    require(reserve.fits && reserve.profile.cells_per_tone == profile.cells_per_tone &&
+            reserve.profile.waveform == profile.waveform && reserve.profile.copies == profile.copies,
+            "Matrix changed the geometry of its rate-only wrong-key reserve control");
+    const auto replay = [&](bool wrong_key, bool strong_tail = false) {
+        auto settings = channel;
+        settings.wrong_key_control = wrong_key;
+        if (wrong_key) settings.block_en0_db = reserve.block_en0_db - reserve_inputs.reserve_db;
+        if (strong_tail) {
+            settings.block_en0_db = 56.;
+            *settings.scheduled_data_utc += 2048ms;
+        }
+        const auto opening = utc_data_start_at_or_after(*settings.scheduled_data_utc, profile.utc_opening_period());
+        std::vector<Receipt> events;
+        std::optional<SimulationOscillatorReport> oscillators;
+        const auto processing = simulate(profile, key, search, payloads, settings, [&](SessionUpdate update) {
+            if (update.oscillators) oscillators = update.oscillators;
+            for (auto& receipt : update.receipts)
+                if (receipt.decision == Decision::data || receipt.decision == Decision::complete)
+                    events.push_back(std::move(receipt));
+        });
+        require(oscillators && oscillators->observed_samples == processing.received &&
+                oscillators->minimum_carrier_slew_hz_per_second < 0. &&
+                oscillators->maximum_carrier_slew_hz_per_second > 0. &&
+                std::abs(oscillators->minimum_carrier_slew_hz_per_second) <= .18 + 1.e-9 &&
+                oscillators->maximum_carrier_slew_hz_per_second <= .18 + 1.e-9 &&
+                oscillators->maximum_carrier_hz - oscillators->minimum_carrier_hz > 5. &&
+                !processing.input_gaps && processing.rolling_projection,
+                "Matrix did not exercise short and sustained bounded aperiodic carrier motion");
+        if (wrong_key) {
+            require(events.empty(), "Matrix rate-only search admitted the wrong-key DATA control");
+        } else if (events.size() != 2 || events[0].decision != Decision::data ||
+                   events[0].payload != payloads.front() ||
+                   events[0].ordinal != utc_transmit_word_address(profile, opening, 0) ||
+                   events[1].decision != Decision::complete ||
+                   events[1].ordinal != utc_transmit_word_address(profile, opening, 1)) {
+            std::string message = "Matrix rate-only diffuse replay did not score expected DATA and quiet:";
+            for (const auto& event : events) {
+                message += " [" + std::to_string(event.ordinal) + ", word " +
+                    std::to_string(event.payload.value_or(words)) + ", score " + std::to_string(event.score) + "]";
+            }
+            throw std::runtime_error(message);
+        }
+    };
+    replay(false);
+    replay(true);
+    // At this stronger level, a timing proposal outside the UTC envelope
+    // can falsely reuse several seconds of the preceding DATA tone energy.
+    replay(false, true);
+}
+
+void environmental_carrier_planning() {
+    using namespace datapump::matrix;
+    using namespace std::chrono_literals;
+    constexpr Profile geometry{.address_mode = AddressMode::utc};
+    const LinkInputs ic7100{.path_loss_db = 154., .shift_hz = 30.e6, .shift_oscillator = "ic-7100"};
+    const auto indoor = estimate_oscillator_motion(ic7100);
+    require(!indoor.shared_reference && indoor.baseband.ppm == 100. && indoor.baseband.percent == 4. &&
+            indoor.baseband.seconds == 300. && indoor.rf.ppm == 1. && indoor.rf.percent == 30. &&
+            indoor.rf.seconds == 300., "Matrix Auto did not use the two named indoor oscillator allowances");
+    const auto short_link = plan_link(ic7100, geometry);
+    const auto& oscillator = short_link.declared_oscillators;
+    require(short_link.fits && !short_link.profile.wide_offset_pool() && !short_link.search.carrier_slew_hz_per_second &&
+            oscillator.carrier_slew_hz_per_second && *oscillator.carrier_slew_hz_per_second > .03 &&
+            *oscillator.carrier_slew_hz_per_second < .0301 &&
+            oscillator.clock_slew_ppm_per_second == indoor.baseband.ppm_per_second() &&
+            oscillator.rf_slew_ppm_per_second == indoor.rf.ppm_per_second(),
+            "Matrix Auto lost the bounded ordinary IC-7100 link or sent the wrong clock budgets to simulation");
+    auto opposite = ic7100;
+    opposite.shift_hz = -opposite.shift_hz;
+    require(plan_link(opposite, geometry).declared_oscillators.carrier_slew_hz_per_second ==
+                oscillator.carrier_slew_hz_per_second,
+            "Matrix oscillator environment depended on the signed RF translation");
+    opposite.shift_hz = 0.;
+    const auto local = plan_link(opposite, geometry).declared_oscillators;
+    require(local.rf_slew_ppm_per_second == 0. && local.carrier_slew_hz_per_second &&
+            *local.carrier_slew_hz_per_second < .0001, "Matrix included RF motion in a sound-card-only link");
+
+    auto shared = ic7100;
+    shared.shift_oscillator = "baseband-clock";
+    const auto wide_if = plan_link(shared, geometry);
+    require(wide_if.fits && wide_if.profile.wide_if_capture && wide_if.declared_oscillators.shared_reference &&
+            wide_if.declared_oscillators.clock_slew_ppm_per_second == wide_if.declared_oscillators.rf_slew_ppm_per_second,
+            "Matrix Auto lost shared-reference correlation or its wide IF receive profile");
+    shared.oscillator_environment = OscillatorEnvironment::rapid_thermal;
+    const auto rate = estimate_oscillator_motion(shared).rf.ppm_per_second() * 30.;
+    require(rate > 1. && rate < maximum_declared_carrier_slew_hz_per_second &&
+            plan_link(shared, geometry).limit.find("between 0 and 1 Hz/s") == std::string::npos,
+            "Matrix did not evaluate the rapid-thermal envelope above one Hz/s");
+
+    auto aurora = ic7100;
+    aurora.shift_oscillator = "crystal";
+    aurora.spread = "aurora-worst";
+    aurora.path_loss_db = 153.6;
+    const auto aurora_plan = plan_link(aurora, geometry);
+    require(aurora_plan.fits && aurora_plan.profile.wide_if_capture && aurora_plan.profile.copies == 2 &&
+            aurora_plan.profile.waveform == Waveform::wide_125 &&
+            aurora_plan.profile.cells_per_tone == short_wide_offset_hold,
+            "Matrix Auto omitted the short guarded crystal profile for Aurora Worst");
+    const auto aurora_manual = plan_search_for_profile(aurora, aurora_plan.profile);
+    require(aurora_manual.carrier_slew_hz_per_second == aurora_plan.search.carrier_slew_hz_per_second &&
+            aurora_manual.carrier_radius_hz == aurora_plan.search.carrier_radius_hz &&
+            aurora_manual.wide_offset_section_bins == aurora_plan.search.wide_offset_section_bins &&
+            aurora_manual.wide_offset_guard_hz == aurora_plan.search.wide_offset_guard_hz,
+            "Matrix short guarded profile cannot reconstruct its Auto receive geometry");
+
+    auto cb = ic7100;
+    cb.shift_oscillator = "cb-ssb";
+    const auto wide = plan_link(cb, geometry);
+    require(wide.fits && wide.profile.wide_offset_pool() && wide.search.carrier_slew_hz_per_second &&
+            *wide.search.carrier_slew_hz_per_second > .4 && *wide.search.carrier_slew_hz_per_second < .4001,
+            "Matrix did not send the model-specific CB Auto allowance to the wide carrier bank");
+    cb.oscillator_environment = OscillatorEnvironment::steady_room;
+    const auto settled = plan_link(cb, geometry);
+    require(settled.fits && settled.search.carrier_slew_hz_per_second &&
+            *settled.search.carrier_slew_hz_per_second < *wide.search.carrier_slew_hz_per_second,
+            "Matrix environment selection did not reach the physical carrier bank");
+
+    auto search = wide.search;
+    search.compute = Compute::cpu;
+    search.workers = 4;
+    search.keep_detector = false;
+    search.keep_tone_scope = false;
+    search.quiet_slots = 1;
+    search.acquisition_window_samples = 3 * wide.profile.acquisition_step_samples();
+    Simulation channel{.block_en0_db = wide.block_en0_db, .seed = 12050, .arrival_seconds = 2.23};
+    apply_declared_simulation(channel, wide);
+    channel.scheduled_data_utc = UtcTime{1'800'000'000s};
+    channel.capture_clock_offset = -5750ms;
+    std::vector<Receipt> events;
+    std::optional<SimulationOscillatorReport> oscillators;
+    const auto processing = simulate(wide.profile, datapump::Crypto::amateur(), search,
+        std::array<std::uint16_t, 1>{341}, channel, [&](SessionUpdate update) {
+            if (update.oscillators) oscillators = update.oscillators;
+            for (auto& event : update.receipts)
+                if (event.decision == Decision::data || event.decision == Decision::complete)
+                    events.push_back(std::move(event));
+        });
+    require(oscillators && oscillators->carrier_slew_hz_per_second == channel.oscillators->carrier_slew_hz_per_second &&
+            oscillators->minimum_carrier_slew_hz_per_second < -.2 && oscillators->maximum_carrier_slew_hz_per_second > .2 &&
+            std::max(-oscillators->minimum_carrier_slew_hz_per_second, oscillators->maximum_carrier_slew_hz_per_second) <=
+                *oscillators->carrier_slew_hz_per_second && !processing.input_gaps,
+            "Matrix simulation did not exercise the automatic per-reference carrier allowance");
+    const auto opening = utc_data_start_at_or_after(*channel.scheduled_data_utc, wide.profile.utc_opening_period());
+    require(events.size() == 2 && events[0].decision == Decision::data && events[0].payload == 341 &&
+            events[0].ordinal == utc_transmit_word_address(wide.profile, opening, 0) &&
+            events[1].decision == Decision::complete && events[1].ordinal == utc_transmit_word_address(wide.profile, opening, 1),
+            "Matrix Auto oscillator-environment replay did not recover the UTC DATA word and scored quiet");
+}
+
 } // namespace
 
 int main() {
     try {
         simulation_admits_workspace_before_rendering();
+        rate_only_carrier_geometry();
+        rate_only_carrier_reception();
+        environmental_carrier_planning();
         automatic_link_plan();
         declared_channel_simulation();
         diffuse_channel_realization();

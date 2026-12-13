@@ -67,10 +67,18 @@ struct MatrixPower {
     std::string unit;
     bool operator==(const MatrixPower&) const = default;
 };
+struct MatrixCarrierMotion {
+    std::optional<double> slew_hz_per_second;
+    bool experimental_daily=false;
+    std::string environment="auto";
+    bool operator==(const MatrixCarrierMotion&) const = default;
+};
 struct MatrixLinkPatch {
     std::optional<MatrixPower> transmit_power;
     std::optional<double> path_loss_db, noise_dbm_hz, reserve_db, shift_hz;
     std::optional<std::string> baseband_oscillator, shift_oscillator, spread, waveform;
+    // Omission preserves the current declaration. Any supplied mode replaces it.
+    std::optional<MatrixCarrierMotion> carrier_motion;
     bool operator==(const MatrixLinkPatch&) const = default;
 };
 // Matrix accepts partial declarations. The Matrix controller validates the

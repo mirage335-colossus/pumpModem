@@ -50,11 +50,12 @@ inline constexpr std::array<unsigned, 13> long_tone_holds{
 inline constexpr unsigned extended_centered_visit_cells = legacy_max_long_tone_cells;
 inline constexpr unsigned long_tone_checkpoint_cells = 16;
 // Wide-offset holds count cells in each physical visit.
+inline constexpr unsigned short_wide_offset_hold = 32;
 inline constexpr unsigned wide_offset_affine_max_hold = 1600;
 inline constexpr unsigned wide_offset_quadratic_max_hold = 8448;
 inline constexpr unsigned wide_offset_extended_two_visit_hold = 43008;
 inline constexpr unsigned wide_offset_longer_two_visit_hold = 131072;
-inline constexpr std::array wide_offset_long_tone_holds{96u, 192u, 416u, 800u,
+inline constexpr std::array wide_offset_long_tone_holds{short_wide_offset_hold, 96u, 192u, 416u, 800u,
     wide_offset_affine_max_hold, 2304u, 3200u, 6400u, 7680u, 7936u, wide_offset_quadratic_max_hold,
     10240u, 12800u, 16384u, wide_offset_extended_two_visit_hold, 78336u, 102400u,
     wide_offset_longer_two_visit_hold, legacy_max_long_tone_cells, long_tone_holds.back()};
@@ -96,6 +97,7 @@ constexpr bool wide_offset_daily_two_visit_hold(unsigned copies, unsigned cells_
 }
 
 constexpr bool valid_wide_offset_long_tone_hold(unsigned copies, unsigned cells_per_tone) {
+    if (cells_per_tone == short_wide_offset_hold) return copies == 2;
     const auto visits_fit = (copies == 1 && cells_per_tone != wide_offset_longer_two_visit_hold) ||
         (copies == 2 && cells_per_tone <= wide_offset_quadratic_max_hold / 2) ||
         wide_offset_daily_two_visit_hold(copies, cells_per_tone);

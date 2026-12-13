@@ -670,6 +670,7 @@ void matrix_console_geometry() {
         const auto loss=layout[Slot::matrix_link_loss],noise=layout[Slot::matrix_link_noise];
         const auto margin_control=layout[Slot::matrix_link_margin];
         const auto baseband=layout[Slot::matrix_link_baseband],shift=layout[Slot::matrix_link_shift_oscillator];
+        const auto environment=layout[Slot::matrix_link_environment];
         const auto spread=layout[Slot::matrix_link_spread],rf_shift=layout[Slot::matrix_link_rf_shift];
         const auto link_status=layout[Slot::matrix_link_status],command=layout[Slot::matrix_link_command];
         const auto load=layout[Slot::matrix_load_link_command],operation=layout[Slot::matrix_operation];
@@ -688,9 +689,10 @@ void matrix_console_geometry() {
               noise.x+noise.w<margin_control.x&&margin_control.x+margin_control.w<link_status.x&&
               link_status.y==power.y&&link_status.w>=100&&link_status.x+link_status.w<command.x,
               "Matrix link assumptions must share the first compact Console row");
-        check(baseband.y==shift.y&&shift.y==spread.y&&spread.y==rf_shift.y&&
+        check(baseband.y==shift.y&&shift.y==environment.y&&environment.y==spread.y&&spread.y==rf_shift.y&&
               power.y+power.h<=baseband.y-label_height&&baseband.y+baseband.h<=security.y-label_height&&
-              baseband.x+baseband.w<shift.x&&shift.x+shift.w<spread.x&&
+              baseband.x+baseband.w<shift.x&&shift.x+shift.w<environment.x&&
+              environment.x+environment.w<spread.x&&environment.w>=100&&
               spread.x+spread.w<rf_shift.x&&rf_shift.x+rf_shift.w<command.x,
               "Matrix oscillator and spread controls must share the second row above the key controls");
         check(command.y==power.y&&command.y+command.h==rf_shift.y+rf_shift.h&&command.w>=150&&

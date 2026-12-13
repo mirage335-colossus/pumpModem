@@ -638,7 +638,7 @@ void require_wide_if_conversion() {
     const std::array frequencies{center - 2999.125 + profile.position_hz(first),
                                  center + 2999.375 + profile.position_hz(last)};
     auto search = plan_search_for_profile({.path_loss_db = 130., .shift_hz = 30.e6,
-        .baseband_oscillator = "crystal", .shift_oscillator = "crystal"}, profile);
+        .baseband_oscillator = "crystal", .shift_oscillator = "crystal", .experimental_daily_carrier = true}, profile);
     search.compute = Compute::cpu;
     search.keep_detector = false;
     search.workers = 2;
@@ -738,7 +738,7 @@ void require_wide_long_audio_capture(double carrier_hz = 0.) {
         Profile{.copies = 1, .cells_per_tone = 800, .address_mode = AddressMode::utc, .waveform = Waveform::wide_125};
     const auto key = Crypto::amateur();
     const LinkInputs inputs = wide_if ? LinkInputs{.path_loss_db = 130., .shift_hz = 30.e6,
-        .baseband_oscillator = "crystal", .shift_oscillator = "crystal"} :
+        .baseband_oscillator = "crystal", .shift_oscillator = "crystal", .experimental_daily_carrier = true} :
         LinkInputs{.shift_hz = 30.e6, .baseband_oscillator = "gpsdo-xo",
                    .shift_oscillator = "baseband-clock", .spread = "aurora-worst"};
     auto search = plan_search_for_profile(inputs, profile);

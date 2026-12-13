@@ -64,9 +64,7 @@ constexpr unsigned maximum_gpu_lanes = 4;
 constexpr unsigned minimum_gpu_blocks = 16;
 constexpr unsigned batch_blocks = detail::simulation_vulkan_maximum_samples / input_chunk;
 
-// Relative frequency as a function of nominal capture time. Use a bounded
-// daily engineering stress when the declaration has no measured wander law.
-// Its integral gives the sample-clock correction or oscillation phase.
+// The historical daily stress supplies conditional comparison replays.
 struct DailyCurve {
     double bias = 0, sine = 0, cosine = 0;
 
@@ -112,6 +110,111 @@ DailyCurve oscillator_curve(double bound, bool wander, std::uint64_t seed) {
     return {static_error * (1 - swing), bound * swing * std::cos(angle), bound * swing * std::sin(angle)};
 }
 
+struct FrequencyPoint {
+    double frequency, integral, slew;
+
+    FrequencyPoint scaled(double factor) const {
+        return {frequency * factor, integral * factor, slew * factor};
+    }
+
+    FrequencyPoint operator+(const FrequencyPoint& other) const {
+        return {frequency + other.frequency, integral + other.integral, slew + other.slew};
+    }
+};
+
+// An aperiodic stress with independently seeded pauses, rates and
+// reversals. Each signed pair of triangular excursions has zero area,
+// so its absolute phase is available without replaying preceding events.
+// All turns are on renderer chunk boundaries.
+class OscillatorExcursions {
+public:
+    OscillatorExcursions(double headroom, double slew_per_second, std::uint64_t seed,
+                         std::size_t leg_samples, double rate)
+        : headroom_(headroom), slew_(slew_per_second), seed_(seed),
+          max_leg_(std::max<std::size_t>(1, leg_samples / input_chunk)),
+          slot_samples_((4 * max_leg_ + 1) * input_chunk), rate_(rate) {}
+
+    FrequencyPoint at(std::size_t sample) const {
+        if (slew_ == 0 || headroom_ == 0) return {};
+        const auto event = excursion(sample / slot_samples_);
+        auto local = sample % slot_samples_;
+        if (local < event.first || local >= event.first + 4 * event.leg) return {};
+        local -= event.first;
+        const auto leg = local / event.leg;
+        const auto u = double(local % event.leg) / double(event.leg);
+        const auto seconds = double(event.leg) / rate_;
+        constexpr std::array<double, 5> height{0, 1, 0, -1, 0};
+        constexpr std::array<double, 4> area{0, .5, 1, .5};
+        const auto slope = height[leg + 1] - height[leg];
+        return {event.amplitude * (height[leg] + slope * u),
+            event.amplitude * seconds * (area[leg] + u * (height[leg] + .5 * slope * u)),
+            event.amplitude * slope / seconds};
+    }
+
+    template<class Visit>
+    void visit_turns(std::size_t last, Visit visit) const {
+        if (slew_ == 0 || headroom_ == 0) return;
+        for (std::size_t slot = 0; slot <= last / slot_samples_; ++slot) {
+            const auto event = excursion(slot);
+            const auto base = slot * slot_samples_;
+            for (std::size_t turn = 0; turn <= 4; ++turn) {
+                const auto local = event.first + turn * event.leg;
+                if (local > last - base) break;
+                visit(base + local);
+            }
+        }
+    }
+
+private:
+    struct Excursion {
+        std::size_t first, leg;
+        double amplitude;
+    };
+
+    Excursion excursion(std::size_t slot) const {
+        using channel_model::detail::random_process_mix;
+        const auto bits = random_process_mix(seed_ ^ random_process_mix(slot));
+        const auto half = max_leg_ / 2;
+        const auto leg = (max_leg_ - static_cast<std::size_t>(bits % (half + 1))) * input_chunk;
+        const auto available = (slot_samples_ - 4 * leg) / input_chunk;
+        const auto first = static_cast<std::size_t>((bits >> 21) % (available + 1)) * input_chunk;
+        const auto rate_fraction = .5 + .5 * double((bits >> 42) & 0xffff) / 65535.;
+        const auto amplitude = std::min(headroom_, rate_fraction * slew_ * (double(leg) / rate_));
+        return {first, leg, (bits >> 63) ? amplitude : -amplitude};
+    }
+
+    double headroom_, slew_;
+    std::uint64_t seed_;
+    std::size_t max_leg_, slot_samples_;
+    double rate_;
+};
+
+class BoundedOscillatorCurve {
+public:
+    BoundedOscillatorCurve(double bound, double bias, double slew, std::uint64_t seed, const Profile& profile)
+        : bias_(bias), rate_(profile.iq_rate()),
+          fast_(.25 * (bound - std::abs(bias)), .25 * slew, seed, profile.tone_samples() / 8, rate_),
+          slow_(.75 * (bound - std::abs(bias)), .75 * slew, seed ^ 0x33b3723f129bd754ULL,
+                profile.block_samples() / 4, rate_) {}
+
+    FrequencyPoint at(std::size_t sample) const {
+        const auto baseline = FrequencyPoint{bias_, bias_ * (double(sample) / rate_), 0.};
+        // Independent short disturbances ride on sustained drift across
+        // several tones. The two slew and amplitude budgets sum to the cap.
+        return baseline + fast_.at(sample) + slow_.at(sample);
+    }
+
+    template<class Visit>
+    void visit_turns(std::size_t last, const Visit& visit) const {
+        fast_.visit_turns(last, visit);
+        slow_.visit_turns(last, visit);
+    }
+
+private:
+    double bias_, rate_;
+    OscillatorExcursions fast_, slow_;
+};
+
 // Cubic Hermite interpolation of an integrated frequency over one ingest
 // chunk. The analytic endpoints and rates agree across adjacent chunks.
 struct IntegratedChunk {
@@ -132,30 +235,117 @@ IntegratedChunk integrated_chunk(const DailyCurve& curve, std::size_t offset, st
             (step + last_step - 2 * mean_step) / (double(count) * count)};
 }
 
+IntegratedChunk integrated_chunk(const FrequencyPoint& point, double rate, double scale) {
+    return {point.integral * scale, point.frequency * scale / rate,
+        .5 * point.slew * scale / (rate * rate), 0.};
+}
+
 struct DeclaredOscillators {
+    static constexpr std::uint64_t clock_seed_mask = 0xcdfd685a2eb87b85ULL;
+    static constexpr std::uint64_t rf_seed_mask = 0x26c6b8795de02388ULL;
+
     SimulationOscillators settings;
     DailyCurve clock, rf, carrier;
+    std::optional<BoundedOscillatorCurve> bounded_clock, bounded_rf_clock;
+    double rf_scale, audio_scale;
 
     DeclaredOscillators(const SimulationOscillators& requested, const Profile& profile, std::uint64_t seed)
-        : settings(requested), clock(oscillator_curve(settings.clock_bound_ppm, settings.wander,
-                                                     seed ^ 0xcdfd685a2eb87b85ULL)) {
+        : settings(requested),
+          clock(oscillator_curve(settings.clock_bound_ppm, daily_wander(), seed ^ clock_seed_mask)),
+          rf_scale(fraction_per_ppm * settings.shift_hz),
+          audio_scale(fraction_per_ppm * profile.receive_audio_center_hz()) {
         const auto rf_clock = settings.shared_reference ? clock :
-            oscillator_curve(settings.rf_bound_ppm, settings.wander, seed ^ 0x26c6b8795de02388ULL);
-        rf = rf_clock.scaled(fraction_per_ppm * settings.shift_hz);
-        carrier = rf + clock.scaled(fraction_per_ppm * profile.receive_audio_center_hz());
+            oscillator_curve(settings.rf_bound_ppm, daily_wander(), seed ^ rf_seed_mask);
+        rf = rf_clock.scaled(rf_scale);
+        carrier = rf + clock.scaled(audio_scale);
+        if (!settings.wander || !settings.carrier_slew_hz_per_second) return;
+
+        const auto first = profile.position_begin();
+        const auto last = first + profile.position_extent() - 1;
+        const auto center = profile.receive_audio_center_hz();
+        const auto hop = profile.hopping ? 6. * profile.bin_spacing_hz() : 0.;
+        const auto audio_edge = std::max(std::abs(center + profile.position_hz(first)),
+                                         std::abs(center + profile.position_hz(last))) + hop;
+        // Allocate both clocks the same normalized slew. The triangle
+        // bound then holds at every tone, even at the furthest audio edge.
+        const auto envelope = effective_rf_ppm() * std::abs(rf_scale) +
+            settings.clock_bound_ppm * audio_edge * fraction_per_ppm;
+        const auto unit_slew = envelope > 0 ? *settings.carrier_slew_hz_per_second / envelope : 0.;
+        const auto clock_slew = settings.clock_slew_ppm_per_second.value_or(unit_slew * settings.clock_bound_ppm);
+        const auto rf_slew = settings.rf_slew_ppm_per_second.value_or(unit_slew * settings.rf_bound_ppm);
+        const auto combined_slew = std::abs(rf_scale) * (settings.shared_reference ? clock_slew : rf_slew) +
+            audio_edge * fraction_per_ppm * clock_slew;
+        if (combined_slew > *settings.carrier_slew_hz_per_second * (1. + 1.e-12))
+            throw std::invalid_argument("Matrix reference slew exceeds its combined carrier allowance.");
+        bounded_clock.emplace(settings.clock_bound_ppm, clock.bias, clock_slew,
+                              seed ^ clock_seed_mask, profile);
+        if (!settings.shared_reference)
+            bounded_rf_clock.emplace(settings.rf_bound_ppm, rf_clock.bias, rf_slew,
+                                     seed ^ rf_seed_mask, profile);
+    }
+
+    bool daily_wander() const { return settings.wander && !settings.carrier_slew_hz_per_second; }
+    double effective_rf_ppm() const {
+        return settings.shared_reference ? settings.clock_bound_ppm : settings.rf_bound_ppm;
+    }
+
+    FrequencyPoint rf_at(std::size_t sample) const {
+        const auto& curve = bounded_rf_clock ? *bounded_rf_clock : *bounded_clock;
+        return curve.at(sample).scaled(rf_scale);
+    }
+
+    double maximum_excursion(double propagation_hz) const {
+        if (bounded_clock) return std::abs(propagation_hz) +
+            effective_rf_ppm() * std::abs(rf_scale) + settings.clock_bound_ppm * std::abs(audio_scale);
+        return std::abs(carrier.bias + propagation_hz) + std::hypot(carrier.sine, carrier.cosine);
+    }
+
+    IntegratedChunk clock_chunk(std::size_t offset, std::size_t count, double rate) const {
+        const auto scale = rate * fraction_per_ppm;
+        if (bounded_clock) return integrated_chunk(bounded_clock->at(offset), rate, scale);
+        return integrated_chunk(clock, offset, count, rate, scale);
+    }
+
+    IntegratedChunk carrier_chunk(std::size_t offset, std::size_t count, double rate, double propagation_hz) const {
+        if (bounded_clock) {
+            const auto value = rf_at(offset) + bounded_clock->at(offset).scaled(audio_scale);
+            return integrated_chunk(value + FrequencyPoint{propagation_hz, propagation_hz * (double(offset) / rate), 0},
+                                    rate, tau);
+        }
+        auto shifted = carrier;
+        shifted.bias += propagation_hz;
+        return integrated_chunk(shifted, offset, count, rate, tau);
     }
 
     SimulationOscillatorReport report(std::size_t count, double rate) const {
         SimulationOscillatorReport result{
             .clock_bound_ppm = settings.clock_bound_ppm,
-            .rf_bound_ppm = settings.shift_hz == 0 ? 0 :
-                (settings.shared_reference ? settings.clock_bound_ppm : settings.rf_bound_ppm),
+            .rf_bound_ppm = settings.shift_hz == 0 ? 0 : effective_rf_ppm(),
             .shift_hz = settings.shift_hz,
             .phase_rad_sqrt_s = settings.phase_rad_sqrt_s,
             .shared_reference = settings.shared_reference,
             .wander = settings.wander,
-            .observed_samples = count};
-        if (count) {
+            .observed_samples = count,
+            .carrier_slew_hz_per_second = settings.carrier_slew_hz_per_second};
+        if (count && bounded_clock) {
+            const auto observe = [&](std::size_t sample, bool first = false) {
+                const auto clock_point = bounded_clock->at(sample);
+                const auto rf_point = rf_at(sample);
+                const auto common = rf_point + clock_point.scaled(audio_scale);
+                const auto range = [first](double value, double& minimum, double& maximum) {
+                    minimum = first ? value : std::min(minimum, value);
+                    maximum = first ? value : std::max(maximum, value);
+                };
+                range(clock_point.frequency, result.minimum_clock_ppm, result.maximum_clock_ppm);
+                range(rf_point.frequency, result.minimum_rf_hz, result.maximum_rf_hz);
+                range(common.frequency, result.minimum_carrier_hz, result.maximum_carrier_hz);
+                range(common.slew, result.minimum_carrier_slew_hz_per_second, result.maximum_carrier_slew_hz_per_second);
+            };
+            observe(0, true);
+            bounded_clock->visit_turns(count - 1, observe);
+            if (bounded_rf_clock) bounded_rf_clock->visit_turns(count - 1, observe);
+            observe(count - 1);
+        } else if (count) {
             const auto last = double(count - 1) / rate;
             const auto [clock_min, clock_max] = clock.extrema(last);
             const auto [rf_min, rf_max] = rf.extrema(last);
@@ -171,7 +361,8 @@ struct DeclaredOscillators {
     }
 
     double source_sample(std::size_t index, double rate) const {
-        return double(index) + clock.integral(double(index) / rate) * rate * fraction_per_ppm;
+        const auto integral = bounded_clock ? bounded_clock->at(index).integral : clock.integral(double(index) / rate);
+        return double(index) + integral * rate * fraction_per_ppm;
     }
 };
 
@@ -814,15 +1005,20 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     std::optional<DeclaredOscillators> declared;
     if (settings.oscillators) {
         const auto& model = *settings.oscillators;
+        const auto invalid_reference_rate = [&](std::optional<double> rate) {
+            return rate && (!model.carrier_slew_hz_per_second || !(*rate >= 0.) || !std::isfinite(*rate));
+        };
         if (!(model.clock_bound_ppm >= 0 && model.clock_bound_ppm <= 1000) ||
             !(model.rf_bound_ppm >= 0 && model.rf_bound_ppm <= 1000) ||
             !(std::abs(model.shift_hz) <= 300e9) ||
-            !std::isfinite(model.phase_rad_sqrt_s) || model.phase_rad_sqrt_s < 0)
+            !std::isfinite(model.phase_rad_sqrt_s) || model.phase_rad_sqrt_s < 0 ||
+            invalid_reference_rate(model.clock_slew_ppm_per_second) || invalid_reference_rate(model.rf_slew_ppm_per_second) ||
+            (model.carrier_slew_hz_per_second &&
+             !(*model.carrier_slew_hz_per_second >= 0 &&
+               *model.carrier_slew_hz_per_second <= maximum_declared_carrier_slew_hz_per_second)))
             throw std::invalid_argument("Invalid declared Matrix oscillator settings");
         declared.emplace(model, profile, settings.seed);
-        auto curve = declared->carrier;
-        curve.bias += settings.common_doppler_hz;
-        const auto excursion = std::abs(curve.bias) + std::hypot(curve.sine, curve.cosine);
+        const auto excursion = declared->maximum_excursion(settings.common_doppler_hz);
         const auto first = profile.position_begin();
         const auto last = first + profile.position_extent() - 1;
         const auto hop_edge = profile.hopping ? 6. * profile.bin_spacing_hz() : 0.;
@@ -977,18 +1173,15 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     auto next_progress = Clock::now() + progress_interval;
     const auto channel_end = profile.long_tone_energy() ? source.physical_end : source.horizon;
     const auto support_end = channel_end + delay_samples + detail::fractional_support_samples;
-    auto render_carrier = declared ? declared->carrier : DailyCurve{};
-    render_carrier.bias += settings.common_doppler_hz;
-
     const auto prepare = [&](std::size_t offset, std::size_t count, std::span<double> diffusion) {
         SimulationBlock block;
         if (!declared) return block;
-        block.clock = integrated_chunk(declared->clock, offset, count, iq_rate, iq_rate * fraction_per_ppm);
+        block.clock = declared->clock_chunk(offset, count, iq_rate);
         // The source time is strictly increasing. No later sample needs the
         // oscillator once the entire declared source and delay support ended.
         block.source_finished = profile.long_tone_energy() && double(offset) + block.clock.initial - arrival >= support_end;
         if (block.source_finished) return block;
-        block.carrier = integrated_chunk(render_carrier, offset, count, iq_rate, tau);
+        block.carrier = declared->carrier_chunk(offset, count, iq_rate, settings.common_doppler_hz);
         if (!diffusion.empty()) {
             const auto sigma = nominal_diffusion * std::sqrt(1. + block.clock.step);
             for (std::size_t i = 0; i < count; ++i) {

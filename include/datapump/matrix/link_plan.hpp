@@ -10,6 +10,11 @@ namespace datapump::matrix {
 
 inline constexpr double max_link_path_loss_db = 600.;
 
+enum class OscillatorEnvironment { automatic, steady_room, indoor_hvac, rapid_thermal, offset_only };
+
+std::string_view oscillator_environment_id(OscillatorEnvironment);
+OscillatorEnvironment parse_oscillator_environment(std::string_view);
+
 struct LinkInputs {
     double transmit_dbm = 0;
     double path_loss_db = 154;
@@ -20,7 +25,28 @@ struct LinkInputs {
     std::string_view baseband_oscillator = "crystal";
     std::string_view shift_oscillator = "baseband-clock";
     std::string_view spread = "hf-midlatitude-moderate";
+    // Measured upper bound on continuous relative carrier motion, in Hz/s.
+    // A frequency tolerance in ppm is not a measurement of this rate.
+    std::optional<double> carrier_slew_hz_per_second;
+    bool experimental_daily_carrier = false;
+    OscillatorEnvironment oscillator_environment = OscillatorEnvironment::automatic;
 };
+
+struct OscillatorSlewEstimate {
+    double percent = 0, ppm = 0, seconds = 1;
+
+    constexpr double ppm_per_second() const { return ppm * (.01 * percent) / seconds; }
+};
+
+struct OscillatorMotionEstimate {
+    OscillatorSlewEstimate baseband, rf;
+    bool shared_reference = false;
+};
+
+// Engineering allowances for the two named references. The denominator is
+// each reference's declared pairwise offset magnitude, including for a
+// shared reference. This also supplies the operator-facing preset labels.
+OscillatorMotionEstimate estimate_oscillator_motion(const LinkInputs&);
 
 struct LinkPlan {
     Profile profile;

@@ -40,6 +40,8 @@ constexpr bool long_diffuse_envelope(unsigned iq_rate, float doppler_hz, float c
     return iq_rate == 8000 && doppler_hz >= 6.f && carrier_hz <= doppler_hz / 4.f && clock_ppm <= 100.f;
 }
 
+inline constexpr double maximum_declared_carrier_slew_hz_per_second = 1000.;
+
 struct Search {
     // Explicit ordinal mode uses this opening menu. A configured-start UTC
     // comparison supplies its known DATA word address through first_ordinal.
@@ -116,6 +118,8 @@ struct Search {
     bool long_diffuse_translations = false;
     // Optional scratch for grouping adaptive carrier corrections.
     bool grouped_carrier_corrections = true;
+    // Wide-offset search with a measured maximum slew and no assumed shape.
+    std::optional<float> carrier_slew_hz_per_second;
     void validate(std::uint32_t iq_rate = sample_rate) const;
     unsigned tracking_radius_steps(const Profile&) const;
     // The stationary energy threshold before any carrier-trajectory allowance.

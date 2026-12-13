@@ -1,4 +1,4 @@
-"""Exercise the native simulator's physical UTC replay controls."""
+"""Exercise the native simulator's physical UTC and oscillator controls."""
 
 import subprocess
 import sys
@@ -16,12 +16,16 @@ def assert_rejected(message, *arguments):
     assert result.returncode != 0 and message in result.stderr + result.stdout, result
 
 
+def fields_from(line):
+    return dict(word.split("=", 1) for word in line.split() if "=" in word)
+
+
 for selector in (("--data-address", "4"), ("--data-utc-ns", "2048000000")):
     result = run("--waveform", "62.5", "--copies", "1", "--en0", "60", "--quiet-slots", "1",
                  "--configured-start", "--channel", "flat", *selector)
     assert result.returncode == 0, result
     trial = next(line for line in result.stdout.splitlines() if line.startswith("trial="))
-    fields = dict(word.split("=", 1) for word in trial.split() if "=" in word)
+    fields = fields_from(trial)
     assert fields["data_utc_ns"] == "2048000000", trial
     assert fields["admitted_data_address"] == "4" and fields["completion_address"] == "5", trial
     assert fields["data_words"] == fields["completion_count"] == "1", trial
@@ -35,3 +39,41 @@ period = 2_000_000_000  # Standard waveform opening period in nanoseconds.
 last_opening = str((2**63 - 1) // period * period)
 assert_rejected("quiet capture start lies outside", "--quiet", "--data-utc-ns", last_opening, "--utc-clock-offset", "60")
 assert_rejected("quiet capture exceeds", "--quiet", "--data-utc-ns", last_opening)
+
+
+def plan(*arguments):
+    result = run("--link-auto", "--plan-only", "--path-loss-db", "100", *arguments)
+    assert result.returncode == 0, result
+    return fields_from(result.stdout.splitlines()[0])
+
+
+automatic = plan()
+assert automatic["oscillator_environment"] == "auto", automatic
+assert float(automatic["resolved_carrier_slew_hz_per_second"]) > 0, automatic
+assert float(automatic["resolved_rf_slew_ppm_per_second"]) == 0, automatic
+assert plan("--oscillator-environment", "auto") == automatic
+hvac = plan("--oscillator-environment", "indoor-hvac")
+assert hvac["resolved_carrier_slew_hz_per_second"] == automatic["resolved_carrier_slew_hz_per_second"], hvac
+steady = plan("--oscillator-environment", "steady-room", "--oscillator-motion", "stationary")
+rapid = plan("--oscillator-environment", "rapid-thermal")
+assert steady["oscillator_environment"] == "steady-room" and rapid["oscillator_environment"] == "rapid-thermal"
+assert (float(steady["resolved_clock_slew_ppm_per_second"])
+        < float(hvac["resolved_clock_slew_ppm_per_second"])
+        < float(rapid["resolved_clock_slew_ppm_per_second"]))
+offset = plan("--oscillator-environment", "offset-only")
+assert offset["oscillator_environment"] == "offset-only" and offset["resolved_carrier_slew_hz_per_second"] == "unknown"
+assert plan("--carrier-slew-hz-per-second", "unknown") == offset
+daily = plan("--experimental-daily-carrier")
+assert daily["oscillator_environment"] == "experimental-daily", daily
+assert plan("--oscillator-motion", "daily") == daily
+custom = plan("--carrier-slew-hz-per-second", "1.25")
+assert custom["oscillator_environment"] == "custom" and float(custom["resolved_carrier_slew_hz_per_second"]) == 1.25
+
+assert_rejected("Unknown Matrix oscillator environment", "--link-auto", "--plan-only", "--oscillator-environment", "outdoors")
+for declarations in (
+    ("--oscillator-environment", "auto", "--carrier-slew-hz-per-second", "1.25"),
+    ("--carrier-slew-hz-per-second", "unknown", "--oscillator-environment", "indoor-hvac"),
+    ("--experimental-daily-carrier", "--oscillator-environment", "rapid-thermal"),
+    ("--oscillator-environment", "offset-only", "--oscillator-motion", "daily"),
+):
+    assert_rejected("Select one Matrix carrier motion declaration", "--link-auto", "--plan-only", *declarations)

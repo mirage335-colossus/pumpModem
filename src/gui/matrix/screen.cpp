@@ -157,11 +157,14 @@ const std::vector<Control>& screen() {
                     "Requested margin above the current provisional receiver requirement. A calculation is not a delivery guarantee.");
             c.slot=Slot::matrix_link_margin;return c;}(),
         [] {auto c=matrix_page(Kind::choice,Field::matrix_link_baseband,Command::none,Page::console,1,"Baseband osc.",
-                    "Sets the relative audio-clock error used by the receiver's clock trials.");
+                    "Sets the relative audio-clock error used by the receiver's clock trials. GPSDO requires steady lock within the pairwise tolerance shown on Matrix Modem.");
             c.slot=Slot::matrix_link_baseband;return c;}(),
         [] {auto c=matrix_page(Kind::choice,Field::matrix_link_shift_oscillator,Command::none,Page::console,1,"Shift osc.",
-                    "Sets RF oscillator uncertainty. Same Baseband reference uses the baseband clock's ppm at the RF shift frequency.");
+                    "Sets RF oscillator uncertainty. Same Baseband reference uses the baseband clock's ppm at the RF shift frequency. GPSDO requires steady lock within the pairwise tolerance shown on Matrix Modem.");
             c.slot=Slot::matrix_link_shift_oscillator;return c;}(),
+        [] {auto c=matrix_page(Kind::choice,Field::matrix_link_environment,Command::none,Page::console,1,"Osc. environment",
+                    "Auto uses the indoor HVAC allowance for the selected oscillators. The menu shows a fraction of each pairwise ppm tolerance over the stated time. When two percentages appear, the baseband clock comes first and RF second. See Matrix Modem for the complete allowances.");
+            c.slot=Slot::matrix_link_environment;return c;}(),
         [] {auto c=matrix_page(Kind::choice,Field::matrix_link_spread,Command::none,Page::console,1,"Doppler / delay",
                     "Uses the Fast Modem spread declarations. Auto chooses an FSK rate and spacing that fit the declared Doppler and delay.");
             c.slot=Slot::matrix_link_spread;return c;}(),
@@ -279,7 +282,7 @@ const std::vector<Control>& screen() {
         matrix_page(Kind::choice, Field::matrix_device, Command::none, Page::matrix_setup, 4,
                     "Audio device", "Live operation uses the selected native audio route."),
         matrix_page(Kind::choice, Field::matrix_simulation_model, Command::none, Page::matrix_simulation, 0,
-                    "Simulation model", "Declared applies the link's oscillator and spread settings, including a synthetic slow oscillator excursion. Stationary control retains the declarations without that excursion. Manual uses the values below."),
+                    "Simulation model", "Declared applies the link's oscillator and spread settings. A declared slew bound selects an aperiodic stress. Stationary control retains static offsets and spread. Manual uses the values below."),
         matrix_page(Kind::choice, Field::matrix_channel, Command::none, Page::matrix_simulation, 0,
                     "Manual channel", "Changing this field selects Manual. Flat forces zero excess delay and Doppler width."),
         simulation_diagnostic(Kind::choice,Field::matrix_start_mode,0,
@@ -288,6 +291,9 @@ const std::vector<Control>& screen() {
                               "Acquisition","Automatic uses the accepted link's search. Coarse, Fine phase and Carrier trajectories are simulation diagnostics. Fine needs one-cell tones and a blind arrival window. Trajectory scoring requires extended holds and uses the selected compute mode."),
         matrix_page(Kind::text, Field::matrix_shift, Command::none, Page::matrix_setup, 6, "Nominal shift (Hz)",
                     "Small audio-grid translation included in Matrix addressing. RF shift is declared separately above for oscillator calculations."),
+        [] {auto value=matrix_page(Kind::text,Field::matrix_link_carrier_slew,Command::none,Page::matrix_setup,6,
+                    "Slew override (Hz/s)","Enter a measured maximum for the relative TX/RX carrier, including relevant warm-up and environmental changes. Select an environment on Console to clear the override. Use daily to reproduce the historical periodic stress.");
+            value.developer_only=true;value.byte_limit=40;return value;}(),
         matrix_page(Kind::choice, Field::matrix_copies, Command::none, Page::matrix_setup, 7,
                     "Copies per word", "Ordinary copies add airtime and energy. For extended holds, one, two or four visits per tone share the existing airtime and energy budget."),
         matrix_page(Kind::choice, Field::matrix_hold, Command::none, Page::matrix_setup, 7,
@@ -371,7 +377,8 @@ const std::vector<Control>& screen() {
         hf_suite_control(Kind::label,Slot::matrix_hf_suite_frame,Command::none,""),
         hf_suite_control(Kind::label,Slot::matrix_hf_suite_title,Command::none,"HF Test Suites"),
         hf_suite_control(Kind::label,Slot::matrix_hf_suite_settings,Command::none,
-            "1 mW TX · −174 dBm/Hz noise · 3 dB reserve · 30 MHz shift · Auto waveform · Up to 210 dB path loss"),
+            "1 mW TX · −174 dBm/Hz noise · 3 dB reserve · 30 MHz shift · Auto waveform · Up to 210 dB path loss",
+            "Replays use the historical daily oscillator stress. Wide-carrier results are conditional on that model."),
         hf_suite_control(Kind::action,Slot::matrix_hf_suite_ic7100,Command::matrix_run_hf_suite,"HF IC-7100 All Spreads",
             "Run each declared spread at its highest accepted loss using a free-running crystal baseband and IC-7100 RF oscillator."),
         hf_suite_control(Kind::action,Slot::matrix_hf_suite_gpsdo,Command::matrix_run_suite,"HF GPSDO - All Spreads",

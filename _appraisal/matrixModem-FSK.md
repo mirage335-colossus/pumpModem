@@ -279,16 +279,29 @@ working hold supports less path loss than requested, report the limiting
 capture, workspace or sensitivity model. [Wide-offset implementation and tests](../docs/matrix-modem.md#wide-offset-ssb-links) ·
 [HF simulator and filter assumptions](https://www.itu.int/rec/R-REC-F.1487/en)
 
-As a wider oscillator's motion becomes appreciably curved over a word,
-bound the residual of a shared curved search using the declared motion
-model. Budget the additional carrier trials and storage separately from
+For unpredictable carrier motion specify the absolute offset envelope and
+a separate rate allowance. Default to an indoor HVAC allowance based on
+observed thermal behavior of each named reference or comparable equipment.
+Show the percentage of the declared pairwise offset magnitude and the
+interval in the operator's environment control. Retain a measured rate
+override and scope each engineering preset to its equipment and lock state.
+Resolve baseband and RF rates at their respective audio and translation
+frequencies and preserve a shared reference in simulation.
+
+Cover every direction and change of rate within those bounds, including
+inside a tone. For ordinary constant-frequency trials charge quantization
+and motion from the word midpoint, capped by the absolute offset allowance.
+For wider holds, charge the bounded chord deviation and intra-section
+excursion. Report inadequate sensitivity or compute
+capacity when the required envelope falls outside the supported geometry.
+Budget the additional carrier trials and storage separately from
 the public launch and keystream cadence. A broader FFT aperture must
 account for both its extra noise and power admitted from neighboring legal
 tones. Treat a long simulated daily curve as qualification of that stress
 model. Field propagation includes other motion and changes in spread.
-[Curved search and validation](../docs/matrix-modem.md#curved-carrier-search-for-longer-words)
+[Oscillator presets and rate-only search](../docs/matrix-modem.md#carrier-slew-without-a-prescribed-shape)
 
-For longer words under the declared daily oscillator model, search the
+For the explicit historical daily oscillator experiment, search the
 free harmonic coefficients and independent carrier bias. Include the
 declared clock stretch and account for the residual at each section.
 Use the section's supported spectral aperture and preserve the separate
@@ -418,6 +431,14 @@ The ordinary simulation must begin from unknown arrival and require DATA acquisi
 Propagate the composite DATA, cover, pilots and Auxiliary through the same continuous channel and sampling-clock transformation. Preserve relative component powers, independent noise before and after the burst, fractional arrival, delayed tails and the actual samples needed for filtering and interpolation. Vary first ordinal and payload across trials. Expose fixed observation horizons and search limits independently of source length. Include colored noise, interference and converter clipping where relevant to a result, and identify analog effects that the model omits.
 
 Include Helper-off and Helper-on DATA, changed Helper lead, an ongoing or unrelated pair, wrong keys, ordinals outside the declared menu, noise, single-pilot, pair-only and beacon-only inputs. Use paired samples to investigate assistance or cover penalties. Check deep fades, partial captures and each configured one- and two-slot completion count. Calibrate the complete searched decision over time, frequency, words, ordinals and detector branches on independent null data. Count false DATA and false completion separately. Small smoke-test groups establish regression coverage and retain their sample-size limits.
+
+Exercise bounded carrier motion with irregular rate changes, stops and
+reversals. Apply the chosen environmental allowance to both the clock and
+RF trajectories with their respective rates. Use fixed-shape curves as
+controlled experiments and keep their assumptions with the results. The
+production receiver uses the declared envelope and captured DATA, with the
+realized oscillator trajectory private to the simulation source.
+[Coverage and measured oscillator transients](../_ref/algorithms-matrixModem/fsk-long-duration.md#rate-only-carrier-coverage)
 
 Report waveform construction and channel simulation costs separately from receiver costs. Charge preparation, filtering, acquisition, rejected candidates, tracking, scoring and completion to complete receiver service and replay availability. Verify workspace bounds and sustained backlog handling before claiming a real-time computational ceiling. The current bounded captures, acquisition ranges, thresholds, test outcomes and GUI checks are recorded with the experiment, while long-duration configured reception retains its own evidence scope. [Blind-capture results](algorithms-matrixModem/detector-ui/blind-fsk-check.md#local-release-results) · [Long-duration measurements](algorithms-matrixModem/detector-ui/long-link-check.md)
 

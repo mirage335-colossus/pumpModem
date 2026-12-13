@@ -2249,7 +2249,47 @@ void matrix_console_applies_only_supported_plans() {
     app.select_page(ui::Page::matrix_setup);
     check(app.control(matrix_page_control(F::matrix_link_plan,ui::Page::matrix_setup)).visible,
           "Matrix Setup lost its detailed estimate");
+    const auto& slew=matrix_page_control(F::matrix_link_carrier_slew,ui::Page::matrix_setup);
+    check(slew.developer_only&&!app.control(slew).visible&&app.field(F::matrix_link_carrier_slew).text=="preset",
+          "Matrix exposed the measured override in routine operation");
+    app.toggle(F::developer_mode,true);
+    check(app.control(slew).visible&&app.control(slew).enabled,
+          "Developer mode did not expose the Matrix carrier slew declaration");
+    app.toggle(F::developer_mode,false);
     app.select_page(ui::Page::console);
+    const auto& environment=matrix_console_field(F::matrix_link_environment);
+    const auto& environment_state=app.field(F::matrix_link_environment);
+    check(app.control(environment).visible&&environment_state.selected=="auto"&&
+          std::ranges::any_of(environment_state.options,[](const auto& option) {
+              return option.id=="indoor-hvac"&&option.label.find("4%/100 ppm/5 min")!=std::string::npos;
+          })&&app.field(F::matrix_link_plan).text.find("ppm change")!=std::string::npos,
+          "Matrix did not show the equipment-specific oscillator environment in routine operation");
+    app.select(F::matrix_link_environment,"rapid-thermal");
+    settle();
+    check(app.field(F::matrix_link_status).text=="Accepted"&&
+          app.field(F::matrix_link_command).text.find("--oscillator-environment rapid-thermal")!=std::string::npos,
+          "Selecting a Console oscillator environment did not automatically apply it");
+    app.select(F::matrix_link_environment,"auto");
+    settle();
+
+    app.edit(command,"--rf-oscillator ic-7100 --shift 30MHz");
+    app.activate(load);
+    settle();
+    const auto& ic7100_command=app.field(F::matrix_link_command).text;
+    check(app.field(F::matrix_link_status).text=="Accepted"&&
+          app.field(F::matrix_link_loss).text=="154"&&std::stod(app.field(F::matrix_link_rf_shift).text)==30.e6&&
+          app.field(F::matrix_link_shift_oscillator).selected=="ic-7100"&&
+          app.field(F::matrix_link_environment).selected=="auto"&&
+          std::ranges::any_of(app.field(F::matrix_link_environment).options,[](const auto& option) {
+              return option.id=="indoor-hvac"&&option.label.find("4%/100 ppm & 30%/1 ppm/5 min")!=std::string::npos;
+          })&&
+          app.field(F::matrix_link_plan).text.find("RF oscillator · ")!=std::string::npos&&
+          ic7100_command.find("--oscillator-environment auto")!=std::string::npos&&
+          ic7100_command.find("--carrier-slew-hz-per-second")==std::string::npos,
+          "Matrix did not plan the 154 dB IC-7100 link from the default oscillator environment");
+    app.edit(command,"--rf-oscillator baseband-clock --shift 0");
+    app.activate(load);
+    settle();
 
     const auto dropdown_edit=std::chrono::steady_clock::now();
     app.select(F::matrix_link_baseband,"off");
@@ -2271,7 +2311,8 @@ void matrix_console_applies_only_supported_plans() {
           app.field(F::matrix_link_command).text.find("--tx-power 2mW")!=std::string::npos,
           "Matrix did not automatically apply a complete numeric link edit");
 
-    app.edit(command,"--tx-power 40W --path-loss-db 154 --oscillator off --rf-oscillator ic-7100 --spread-preset hf-best --shift 0");
+    app.edit(command,"--tx-power 40W --path-loss-db 154 --oscillator off --rf-oscillator ic-7100 --spread-preset hf-best "
+                     "--shift 0 --experimental-daily-carrier");
     app.activate(load);
     check(app.field(F::matrix_link_status).text=="Applying…"&&app.field(F::matrix_radio_fsk).text=="40",
           "Matrix did not acknowledge an accepted command while showing its settings");
@@ -2348,7 +2389,7 @@ void matrix_console_applies_only_supported_plans() {
     app.select(F::matrix_position_pool,"wide");
     app.edit(command,"--tx-power 1mW --path-loss-db 160 --noise-dbm-hz -174 --extra-margin-db 3 "
                      "--oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-midlatitude-moderate "
-                     "--waveform auto --shift 3e+07");
+                     "--waveform auto --shift 3e+07 --experimental-daily-carrier");
     app.activate(load);
     settle();
     check(app.field(F::matrix_link_status).text=="Accepted"&&
@@ -2356,8 +2397,10 @@ void matrix_console_applies_only_supported_plans() {
           "Matrix did not accept the 160 dB HF link used to check weak-link feedback");
     app.edit(F::matrix_link_loss,"170");
     settle();
-    const auto weak_plan=matrix::plan_link({.path_loss_db=170.,.shift_hz=30.e6,.shift_oscillator="ic-7100"},geometry);
-    check(weak_plan.fits&&app.field(F::matrix_link_status).text=="Accepted"&&
+    const auto weak_plan=matrix::plan_link({.path_loss_db=170.,.shift_hz=30.e6,.shift_oscillator="ic-7100",
+        .experimental_daily_carrier=true},geometry);
+    const auto weak_status=weak_plan.search.long_carrier_wander_hz>0.f?"Daily model only":"Accepted";
+    check(weak_plan.fits&&app.field(F::matrix_link_status).text==weak_status&&
           app.field(F::matrix_hold).selected==std::to_string(weak_plan.profile.cells_per_tone)&&
           app.field(F::matrix_copies).selected==std::to_string(weak_plan.profile.copies)&&
           app.field(F::matrix_console_status).text.starts_with(matrix_fsk_prefix(weak_plan.profile)),
@@ -2372,12 +2415,13 @@ void matrix_console_applies_only_supported_plans() {
           "Matrix carrier trajectories did not reject an ordinary held waveform");
     app.edit(F::matrix_link_loss,"180");
     settle();
-    const auto long_plan=matrix::plan_link({.path_loss_db=180.,.shift_hz=30.e6,.shift_oscillator="ic-7100"},geometry);
+    const auto long_plan=matrix::plan_link({.path_loss_db=180.,.shift_hz=30.e6,.shift_oscillator="ic-7100",
+        .experimental_daily_carrier=true},geometry);
     check(long_plan.fits&&long_plan.profile.long_tone_energy()&&long_plan.search.long_carrier_wander_hz>0,
           "The declared 180 dB case has no automatic long-tone trajectory plan");
     const auto planned_hold=std::to_string(long_plan.profile.cells_per_tone);
     const auto planned_copies=std::to_string(long_plan.profile.copies);
-    check(app.field(F::matrix_link_status).text=="Accepted"&&
+    check(app.field(F::matrix_link_status).text=="Daily model only"&&
           app.field(F::matrix_hold).selected==planned_hold&&app.field(F::matrix_copies).selected==planned_copies&&
           app.field(F::matrix_console_status).text.starts_with(matrix_fsk_prefix(long_plan.profile))&&
           app.field(F::matrix_link_command).text.find("--path-loss-db 180")!=std::string::npos&&
@@ -2430,7 +2474,7 @@ void matrix_console_applies_only_supported_plans() {
           "Rejecting an unsupported Matrix visit count left one of the controls changed");
     app.activate(load);
     settle();
-    check(app.field(F::matrix_link_status).text=="Accepted"&&
+    check(app.field(F::matrix_link_status).text=="Daily model only"&&
           app.field(F::matrix_copies).selected==planned_copies&&app.field(F::matrix_hold).selected==planned_hold,
           "Matrix did not restore the automatic visit shape when reloading its link command");
     app.select(F::matrix_search_kind,"trajectories");
@@ -2498,7 +2542,7 @@ void matrix_console_applies_only_supported_plans() {
             .baseband_oscillator=oscillator,.shift_oscillator="baseband-clock",.spread=spread},geometry);
         app.edit(command,"--tx-power 1mW --path-loss-db "+std::to_string(loss)+
             " --noise-dbm-hz -174 --extra-margin-db 3 --oscillator "+oscillator+
-            " --rf-oscillator baseband-clock --spread-preset "+spread+" --waveform auto --shift 3e7");
+            " --rf-oscillator baseband-clock --spread-preset "+spread+" --waveform auto --shift 3e7 --oscillator-environment auto");
         app.activate(load);
         settle();
         check(plan.fits&&plan.search.long_diffuse_projection&&app.field(F::matrix_link_status).text=="Accepted"&&
@@ -2506,7 +2550,8 @@ void matrix_console_applies_only_supported_plans() {
               app.field(F::matrix_hold).selected==std::to_string(plan.profile.cells_per_tone)&&
               app.field(F::matrix_copies).selected==std::to_string(plan.profile.copies)&&
               app.field(F::matrix_console_status).text.starts_with(matrix_fsk_prefix(plan.profile))&&
-              app.field(F::matrix_link_plan).text.find("3.0 mHz declared carrier envelope")!=std::string::npos,
+              app.field(F::matrix_link_plan).text.find("3.0 mHz declared carrier envelope")!=std::string::npos&&
+              app.field(F::matrix_link_plan).text.find("GPSDO requires steady lock within ±0.1 ppb pairwise offset")!=std::string::npos,
               "Matrix did not apply the loaded GPSDO long link plan");
         app.activate(run);
         check(app.field(F::matrix_status).text=="Matrix simulation running"&&
@@ -2523,16 +2568,54 @@ void matrix_console_applies_only_supported_plans() {
               "Matrix did not run the declared diffuse projection from the Console");
         cancel_run();
     }
-    const auto mediocre=matrix::plan_link({.path_loss_db=154.,.shift_hz=30.e6,.shift_oscillator="cb-ssb"},geometry);
+    const std::string broad_link="--tx-power 1mW --path-loss-db 154 --noise-dbm-hz -174 --extra-margin-db 3 "
+        "--oscillator crystal --rf-oscillator cb-ssb --spread-preset hf-midlatitude-moderate --waveform auto --shift 3e7";
+    app.edit(command,broad_link+" --carrier-slew-hz-per-second unknown");
+    app.activate(load);
+    settle();
+    check(app.field(F::matrix_link_status).text=="Rejected command"&&
+          app.field(F::matrix_status).text.find("slew")!=std::string::npos&&
+          app.field(F::matrix_link_environment).selected=="auto",
+          "Matrix treated a wide-offset oscillator tolerance as a measured carrier slew bound");
+
+    app.edit(command,broad_link+" --carrier-slew-hz-per-second 0.005");
+    app.activate(load);
+    settle();
+    check(app.field(F::matrix_link_status).text=="Accepted"&&app.field(F::matrix_link_carrier_slew).text=="0.005"&&
+          app.field(F::matrix_link_environment).selected=="custom"&&
+          app.field(F::matrix_link_plan).text.find("Declared carrier slew ≤0.005 Hz/s")!=std::string::npos&&
+          app.field(F::matrix_link_command).text.find("--carrier-slew-hz-per-second 0.005")!=std::string::npos,
+          "Matrix did not apply, disclose and export the requested bound on carrier slew");
+    app.select_page(ui::Page::matrix_setup);
+    app.toggle(F::developer_mode,true);
+    app.edit(slew,"0.006");
+    settle();
+    check(app.field(F::matrix_link_status).text=="Accepted"&&
+          app.field(F::matrix_link_command).text.find("--carrier-slew-hz-per-second 0.006")!=std::string::npos,
+          "Editing the measured bound in Matrix Setup did not apply it to the current plan");
+    app.toggle(F::developer_mode,false);
+    app.select_page(ui::Page::console);
+    app.edit(command,"--shift 0 --oscillator-environment indoor-hvac");
+    app.activate(load);
+    settle();
+    const auto& environment_command=app.field(F::matrix_link_command).text;
+    check(app.field(F::matrix_link_status).text=="Accepted"&&
+          app.field(F::matrix_link_environment).selected=="indoor-hvac"&&
+          environment_command.find("--oscillator-environment indoor-hvac")!=std::string::npos&&
+          environment_command.find("--carrier-slew-hz-per-second")==std::string::npos,
+          "Loading an environment did not replace the prior measured override");
+
     const auto configured_audio_shift=app.field(F::matrix_shift).text;
     const auto configured_hold=app.field(F::matrix_hold).selected;
-    app.edit(command,"--tx-power 1mW --path-loss-db 154 --noise-dbm-hz -174 --extra-margin-db 3 "
-                     "--oscillator crystal --rf-oscillator cb-ssb --spread-preset hf-midlatitude-moderate "
-                     "--waveform auto --shift 3e7");
+    const auto mediocre=matrix::plan_link({.path_loss_db=154.,.shift_hz=30.e6,.shift_oscillator="cb-ssb",
+        .experimental_daily_carrier=true},geometry);
+    app.edit(command,broad_link+" --experimental-daily-carrier");
     app.activate(load);
     settle();
     const auto& mediocre_text=app.field(F::matrix_link_plan).text;
-    check(mediocre.fits&&mediocre.profile.wide_offset_pool()&&app.field(F::matrix_link_status).text=="Accepted"&&
+    check(mediocre.fits&&mediocre.profile.wide_offset_pool()&&app.field(F::matrix_link_status).text=="Daily model only"&&
+          app.field(F::matrix_link_carrier_slew).text=="daily"&&
+          app.field(F::matrix_link_command).text.find("--experimental-daily-carrier")!=std::string::npos&&
           mediocre_text.find("1850 Hz audio center")!=std::string::npos&&
           mediocre_text.find("Required receive audio ")!=std::string::npos&&
           mediocre_text.find("receiver limit ±31.25 Hz")==std::string::npos&&
@@ -2562,7 +2645,7 @@ void matrix_console_applies_only_supported_plans() {
     app.activate(load);
     settle();
     const auto& crystal_text=app.field(F::matrix_link_plan).text;
-    check(app.field(F::matrix_link_status).text=="Accepted · Wide IF · USB RX -2650 Hz"&&
+    check(app.field(F::matrix_link_status).text=="Daily model only · Wide IF · USB RX -2650 Hz"&&
           crystal_text.find("1850 Hz TX audio center")!=std::string::npos&&
           crystal_text.find("4500 Hz receive mixer · wide IF required")!=std::string::npos&&
           crystal_text.find("2650 Hz below the transmit dial")!=std::string::npos&&
@@ -2999,12 +3082,27 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
         check(test_case.suite==suite.suite&&test_case.spread_id==spread.id&&test_case.label==spread.label&&
               inputs.transmit_dbm==0.&&inputs.noise_dbm_hz==-174.&&inputs.reserve_db==3.&&
               inputs.baseband_oscillator==suite.baseband&&inputs.shift_oscillator==suite.rf&&
-              inputs.shift_hz==30.e6&&inputs.drift_hz_per_second==0.&&inputs.spread==test_case.spread_id,
+              inputs.shift_hz==30.e6&&inputs.drift_hz_per_second==0.&&inputs.spread==test_case.spread_id&&
+              inputs.oscillator_environment==matrix::OscillatorEnvironment::automatic&&
+              !inputs.experimental_daily_carrier&&!inputs.carrier_slew_hz_per_second,
               "A Matrix test suite lost a spread or changed the fixed link assumptions");
         const auto direct=matrix::plan_link(inputs,geometry);
         check(test_case.path_loss_db<=matrix_ui::hf_suite_loss_ceiling_db&&
-              test_case.plan.fits&&direct.fits,
+              test_case.plan.fits==direct.fits,
               "A Matrix HF suite exceeded the ceiling or misreported planner acceptance");
+        check(direct.declared_oscillators.carrier_slew_hz_per_second&&
+              test_case.plan.declared_oscillators.carrier_slew_hz_per_second==direct.declared_oscillators.carrier_slew_hz_per_second,
+              "A Matrix HF suite did not resolve the same oscillator environment as ordinary operation");
+        if(!direct.fits) {
+            // There is currently no wide-IF geometry for this combination
+            // of maximum spread, slew and offset, even at high C/N₀.
+            inputs.path_loss_db=0.;
+            check(suite.suite==Suite::hf_crystal&&spread.id=="aurora-worst"&&direct.word_seconds==0.&&
+                  !direct.limit.empty()&&test_case.plan.limit==direct.limit&&
+                  !matrix::plan_link(inputs,geometry).fits,
+                  "A Matrix HF suite skipped a case with a supported oscillator and spread geometry");
+            continue;
+        }
         check(test_case.plan.margin_db>=inputs.reserve_db&&
               direct.profile.waveform==test_case.plan.profile.waveform&&
               direct.profile.copies==test_case.plan.profile.copies&&
@@ -3056,7 +3154,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
         const auto log="\n"+app.field(F::matrix_suite_results).text;
         check(log.find("One replay per case at nominal link SNR")!=std::string::npos&&
               log.find("Highest planned loss on a 0.1 dB grid up to 210 dB")!=std::string::npos&&
-              log.find("launch offsets from start of simulation batch")!=std::string::npos,
+              log.find("launch offsets from start of simulation batch")!=std::string::npos&&
+              log.find("Oscillator environment · Auto (Indoor HVAC)")!=std::string::npos,
               "Matrix Test Suites did not distinguish simulation trials from the planner grid");
         for(const auto& suite:suites) {
             const bool expected_heading=std::ranges::any_of(expected,[&](const auto& test) {return test.suite==suite.suite;});
@@ -3075,6 +3174,13 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             check(label!=std::string::npos,"Matrix Test Suites results omitted a planned spread");
             search_from=log.find('\n',label+1);
             const auto line=log.substr(label,search_from-label);
+            check(line.find(" · slew ≤")!=std::string::npos,
+                  "Matrix Test Suites omitted its planned slew allowance");
+            if(!test_case.plan.fits) {
+                check(line.find("Skipped · "+test_case.plan.limit)!=std::string::npos,
+                      "Matrix Test Suites lost the explanation for an unsupported geometry");
+                continue;
+            }
             const auto tenths=std::lround(test_case.path_loss_db*10.);
             const auto loss="planned "+std::to_string(tenths/10)+"."+std::to_string(tenths%10)+" dB loss";
             check(line.find(loss)!=std::string::npos&&line.find("modeled margin")!=std::string::npos,
@@ -3298,9 +3404,11 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
     check(app.field(F::matrix_history_scroll).scroll.maximum==0&&
           app.bitmap(matrix_bitmap(ui::Bitmap::matrix_scope),256).caption.find("ending at sample 0")!=std::string::npos,
           "Switching to Matrix Simulation retained stale transmit plots");
-    app.select(F::matrix_link_shift_oscillator,"ic-7100");
-    app.edit(F::matrix_link_rf_shift,"30000000");
-    app.select(F::matrix_link_spread,"hf-midlatitude-moderate");
+    // Preserve this historical 6.25 Hz plan for the stationary control.
+    // Its 30 MHz ppm envelope by itself is wider than the projection.
+    app.edit(matrix_console_field(F::matrix_link_command),
+        "--rf-oscillator ic-7100 --shift 30000000 --spread-preset hf-midlatitude-moderate --experimental-daily-carrier");
+    app.activate(matrix_console_command(C::matrix_load_link_command));
     app.select(F::matrix_simulation_model,"stationary");
     app.activate(run);
     finish_computation();

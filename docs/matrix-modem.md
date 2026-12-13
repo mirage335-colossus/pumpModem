@@ -369,10 +369,9 @@ The held-tone estimate uses the receiver's 9.5 reference-unit absolute
 energy support and `sqrt(number of cells)` scaling. It charges losses for
 the residual carrier bin, sample-clock frequency spread across the occupied
 band, cumulative timing slip, differential delay and Doppler width. Fixed
-carrier candidates also charge for the variation about the word's mean
-frequency under the declared slow oscillator stress. The charge grows with
-the squared maximum slope times squared observation duration while the
-observation is short compared with the wander period. Phase diffusion
+carrier candidates also charge for motion relative to the constant trial
+nearest the word midpoint. The selected oscillator environment supplies the
+rate allowance. Phase diffusion
 applies over each short projection cell. The
 receive decision still requires keyed contrast and applies the existing
 cutoffs. For static clock tolerance the detector evaluates power on
@@ -382,7 +381,8 @@ uses summed short-cell energy through the held tone. Explicit affine
 searches still evaluate their configured signed trials.
 
 For 1 mW DATA, −174 dBm/Hz input noise, a 3 dB reserve, HF Typical, a
-crystal baseband clock and an IC-7100 at 30 MHz RF shift, Auto plans
+crystal baseband clock and an IC-7100 at 30 MHz RF shift, the historical
+daily model plans
 2 copies with 64 cells per tone and 655.36 seconds per 10-bit word at
 170 dB loss. At 171 dB it plans 4 copies and 1,310.72 seconds. Both peers
 need a version supporting the 64-cell hold. The 64-cell geometry is limited
@@ -719,9 +719,9 @@ an independently specified linear −15 to +15 Hz carrier sweep also
 missed with a best score of 4.27. Both kept the HF Typical fading and
 used fresh cryptographic noise.
 
-**Automatic** selects the carrier-trajectory receiver when the extended
-hold requires it. The **Carrier trajectories** choice also remains an
-explicit Simulation diagnostic. The receiver preserves the standard scorer and searches additional
+The historical configuration below uses `--experimental-daily-carrier`.
+The **Carrier trajectories** choice also remains an explicit Simulation
+diagnostic. The receiver preserves the standard scorer and searches additional
 24-hour sinusoids with unknown phase and signed linear ramps, using the
 configured carrier radius. It uses 128 section power sums per word from
 the existing FFT history, divided evenly across the physical visits.
@@ -833,7 +833,7 @@ native trials do not establish field sensitivity equivalence, storm
 tolerance or a full-day false-admission rate.
 
 ```sh
-build/dev/matrix_simulation --link-auto --path-loss-db 180 --at-reserve \
+build/dev/matrix_simulation --link-auto --path-loss-db 180 --at-reserve --experimental-daily-carrier \
   --oscillator crystal --rf-oscillator ic-7100 --shift 30000000 \
   --spread-preset hf-midlatitude-moderate --seed 58121 \
   --arrival 3.17 --utc-clock-offset -5.75 --arrival-window 10.24 \
@@ -1127,12 +1127,13 @@ labels alone do not establish the actual passband.
 [ITU-R F.1487](https://www.itu.int/rec/R-REC-F.1487/en)
 
 One rolling FFT history supplies the full carrier search. The receiver
-combines short-cell powers along bounded linear carrier paths and tries
-the whole UTC address menu. Path endpoints use the half-FFT-bin grid. The
-planner accounts for rounding, motion between checkpoints, and the
-curvature allowed by the declared daily oscillator stress. The fit uses
-that envelope, with the individual simulator time and phase realization
-kept out of the receiver. Wider diffuse declarations use the
+combines short-cell powers along candidate carrier paths and tries the
+whole UTC address menu. Path endpoints use the half-FFT-bin grid. Under
+the chosen [oscillator environment](#carrier-slew-without-a-prescribed-shape),
+the planner accounts for rounding and bounded motion between checkpoints.
+The historical daily experiment below uses its own curvature allowance.
+The simulator keeps each time and phase realization private to the source.
+Wider diffuse declarations use the
 Doppler-tolerant weighted power branch. The four-position profile uses
 two separately keyed visits to improve word discrimination and retain
 frequency and time diversity.
@@ -1202,8 +1203,8 @@ CPU quota with 54 configured workers.
 
 ##### Curved carrier search for longer words
 
-When the affine tiers fall short of the requested reserve, Auto can use
-a quadratic common carrier path with up to 7,936 cells per logical tone
+When the affine tiers fall short of the requested reserve, the historical
+daily experiment can use a quadratic common carrier path with up to 7,936 cells per logical tone
 across its visits. The receiver searches unknown center, slope and
 curvature. It bounds the error of a quadratic interpolant at three
 Chebyshev nodes using the declared daily model's third derivative, then
@@ -1284,10 +1285,152 @@ the wider spreads need days of DATA. The current wide-offset waveform
 and finite receiver have a lower sensitivity ceiling.
 [Diffuse sensitivity bound and assumptions](../_ref/algorithms-matrixModem/fsk-long-duration.md#diffuse-bounds-across-spread-declarations)
 
+##### Carrier slew without a prescribed shape
+
+On the Matrix Console, **Osc. environment** defaults to **Auto**. Auto
+uses the **Indoor HVAC** allowances for the named baseband and RF oscillators.
+Choose **Steady room** for settled equipment in a sheltered room with slow
+temperature change, or **Rapid thermal change** for stronger airflow, warm-up,
+or transmit-duty changes. The dropdown gives the percentage, declared ppm
+and interval for the selected references, with the baseband clock first if
+the values differ.
+**Matrix Modem** shows the corresponding ppm changes
+in the link estimate. The environmental allowances are engineering estimates
+drawn from measurements of the named or comparable devices.
+[Measurements and scope](../_ref/algorithms-matrixModem/fsk-long-duration.md#oscillator-environment-estimates)
+
+| Reference | Declared pairwise offset magnitude | Steady room | Indoor HVAC (Auto) | Rapid thermal change |
+| --- | ---: | ---: | ---: | ---: |
+| Free-running crystal | 100 ppm | 1% / 5 min | 4% / 5 min | 20% / 5 min |
+| CB SSB / ATS Mini V4 | 40 ppm | 2% / 5 min | 10% / 5 min | 20% / 5 min |
+| IC-7100 | 1 ppm | 10% / 5 min | 30% / 5 min | 50% / 1 min |
+| GPSDO XO, locked | 0.0001 ppm | 100% / 15 s | 100% / 1 s | 100% / 0.25 s |
+| GPSDO TCXO, locked | 0.0001 ppm | 100% / 30 s | 100% / 2 s | 100% / 0.5 s |
+| GPSDO OCXO, locked | 0.0001 ppm | 100% / 60 s | 100% / 10 s | 100% / 2 s |
+
+The percentage uses the magnitude of the existing ±ppm allowance. For
+example, 20% of a **pairwise** ±200 ppm declaration means 40 ppm over five
+minutes, or 4 Hz/s at a 30 MHz translation. For two independent references
+each rated ±200 ppm, the pairwise magnitude is 400 ppm, so the same
+percentage gives 8 Hz/s. The standard free-running crystal declaration
+remains ±100 ppm pairwise. Matrix scales RF motion by the RF translation
+and clock motion by the sampled audio frequencies. It keeps the shared
+reference relationship when both effects use the same clock. The GPSDO
+rows require equipment that stays within the existing locked-reference
+offset envelope. Startup, holdover and reacquisition require separate
+qualification.
+
+Use the same declarations at both stations. The link command exports the
+environment with `--oscillator-environment auto|steady-room|indoor-hvac|rapid-thermal|offset-only`.
+**Offset only** quotes a link using the entire declared offset envelope
+where the receiver supports it. An explicit measured override remains under
+**Developer mode → Matrix Modem → Slew override (Hz/s)** or via
+`--carrier-slew-hz-per-second`. The override accepts 0–1,000 Hz/s, with zero
+for a stationary frequency offset. The requested rate, offset, spread and
+bandwidth still have to fit a supported receive geometry.
+
+Ordinary waveforms test a bank of constant-frequency trials. For a word of
+duration `T` and a rate limit `S`, the projection loss can use the smaller
+of the full absolute offset bound and the midpoint quantization allowance
+plus `ST/2`, with clock allowance. Longer holds can require the wider
+guarded rolling search.
+
+The guarded receiver tests rounded endpoint pairs for each DATA aperture and
+uses their chords as centers for the section projections. The true curve can
+change slope or direction inside every section. For a word of duration `T`
+and declared rate `S`, the departure from the chord at fraction `u` is at
+most `2 S T u (1−u)`. The planner adds intra-section motion and quantization
+before choosing the section apertures. It charges additional noise, keyed
+tone overlap, clock and receive-window error, and the finite search family
+before quoting margin. The provisional decision cutoff and the existing
+CPU/Vulkan scorers use the same bounded geometry. The carrier alignment
+still comes from received samples. OTA format and UTC search are preserved.
+
+The default simulation combines seeded aperiodic motion
+across several tones and faster disturbances within tones on the clock and RF
+reference paths. Each reference receives its own rate allowance unless it
+uses the shared clock curve. Both scales share the declared slew and offset
+bounds. Each run uses fresh receiver noise and the selected propagation
+spread. A PLL retune, unbounded phase jump or time-varying common propagation
+offset needs its own allowance.
+[Oscillator measurements and trajectory bounds](../_ref/algorithms-matrixModem/fsk-long-duration.md#rate-only-carrier-coverage)
+
+The worst-case chord error grows with the word duration. When the signal
+response or processing budget cannot support that envelope, Auto rejects
+the long hold. The 176.2 dB example below is qualification of a specific
+historical daily stress. It gives no field sensitivity limit for arbitrary
+bounded-rate motion. With the 0.18 Hz/s test limit below and the same
+1 mW Crystal/CB-SSB HF Typical declarations, the current planner accepts
+159.6 dB and rejects 159.7 dB at the requested 3 dB reserve. The modeled
+boundary uses a 393.216-second DATA word.
+
+###### Native coverage and replay checks
+
+With Auto, 1 mW transmit power, 154 dB loss, −174 dBm/Hz noise,
+3 dB reserve, 30 MHz RF shift and HF Typical diffuse spread, the native
+planner selected 10.24 s of DATA for the IC-7100, with 3.69 dB modeled
+margin. CB/ATS and the shared free-running crystal each selected 196.608 s,
+with 6.13 and 6.09 dB modeled margin respectively. The free-running plan
+required the wider receive IF. The three CPU replays used seed 12050 and
+−5.75 s capture UTC offset. Each recovered DATA 341 and scored physical
+quiet with zero gaps. The observed peak magnitudes of the combined slew were
+0.0248, 0.3423 and 0.3962 Hz/s respectively, within their selected allowances.
+These are individual synthetic replays under the engineering presets.
+
+The same CB/ATS Auto fixture also recovered DATA and scored quiet in
+separate Automatic and GPU-only replays on a full RTX PRO 6000 Blackwell
+Server Edition. The two reference budgets were each 0.0133333 ppm/s,
+with a combined carrier allowance of 0.400028 Hz/s. The realized motion
+reached −0.34231 and +0.34134 Hz/s. Each run consumed 3,426,937 IQ samples
+with fresh background noise and zero gaps. GPU-only rendered all IQ,
+projected all 6,688 rolling rows and evaluated all 209,250 carrier hypotheses
+on Vulkan. Automatic used Vulkan for rendering and part of carrier scoring.
+
+The geometry check tests the two signed half-bin edges, an equal-endpoint
+midpoint reversal, and a path with irregular slopes. Earlier explicit-override
+replays on a full RTX PRO 6000 Blackwell Server Edition used 1 mW at 157 dB path loss,
+−174 dBm/Hz noise density, the 3 dB reserve, 30 MHz crystal/CB-SSB and the
+diffuse HF Typical 0.5 Hz / 1 ms declaration. The synthetic slew limit was
+0.18 Hz/s for this test.
+At the requested reserve the modeled test used +14 dB-Hz and 36.936 dB
+block E/N₀. The 96-cell word occupied 196.608 seconds. With propagation
+seed 12050, opening 1800000000000000000 Unix ns, 2.23 s arrival and −5.75 s
+UTC mismatch, Automatic and GPU-only each recovered DATA 341 at 878906250
+and scored quiet at 878906346. Each processed 3,426,937 samples and 6,688
+rolling cells with zero gaps or extra DATA. The modeled frequency and phase
+stayed continuous. The carrier spanned 1,104.734–1,110.464 Hz and its
+instantaneous rate reached −0.15401 to +0.15357 Hz/s over the capture.
+GPU-only used Vulkan for every rendered sample, rolling cell and explicit
+carrier evaluation. Automatic shared rendering and carrier scoring with
+Vulkan and kept rolling projection on the CPU in this run. Complete wall
+times were 1.08 s in Automatic and 1.27 s in GPU-only.
+
+During development, a 56 dB block E/N₀ strong-signal stress admitted a
+wrong word in a purported quiet aperture starting 16.57 seconds before
+quiet. The rate-only receiver now applies the existing tracked UTC and
+sample-clock compatibility check before it evaluates those apertures.
+Three fresh CPU runs and a Blackwell Automatic run recovered correct DATA
+and physical quiet at that level, using opening 1800000002048000000 Unix ns
+and the same oscillator declaration. A separate +5.75 s CPU replay recovered
+two successive DATA words and scored quiet. A wrong-key test and quiet-only
+control admitted no DATA. All replays retained fresh cryptographic background
+noise. These checks cover the stated synthetic cases and preserve the
+one-pass HF regression semantics. They leave field delivery and long-hold
+false-admission rates unverified. A later stronger unrelated-key control
+with the same explicit 0.18 Hz/s, 96-cell geometry at nominal 154 dB
+(42.94 dB block E/N₀) admitted false DATA in two of six fresh-noise trials.
+Three repeats of the 157 dB reserve control (36.94 dB block E/N₀) admitted
+none. The regression uses the reserve control. The existing decision cutoff
+has no qualified false-admission rate for a stronger transmission under an
+unrelated key.
+
 ##### Daily carrier motion and adaptive apertures
 
-The longest plans assume the daily carrier-motion law used in simulation.
-Over a word, they represent the common carrier as
+Enter `daily` in **Slew override (Hz/s)** or use `--experimental-daily-carrier`
+to reproduce the historical daily carrier-motion experiment. The built-in HF
+test suites now exercise the Auto environment. Older reports labeled for the
+daily model describe that conditional experiment.
+Over a word, the experiment represents the common carrier as
 `c + u sin(ωt) + v (cos(ωt) − 1)`, with the origin at the midpoint.
 Search the unknown sine and cosine coefficients, including zero, and
 allow any independent bias that keeps the complete curve inside the
@@ -1295,8 +1438,8 @@ declared carrier range. The search accounts for frequency quantization,
 motion inside each section, and a daily period stretched by the declared
 sample-clock error. The receiver estimates the curve from capture
 evidence alone. The public UTC launch and key grid stays at 2.048 seconds.
-The shorter affine and quadratic plans are still available under their
-broader derivative bounds. The Console labels an extended estimate
+The experiment's shorter affine and quadratic plans also draw their
+derivative bounds from the daily law. The Console labels a conditional estimate
 **Daily model only**. A radio's oscillator tolerance specifies a frequency
 range. A drift law requires separate evidence.
 
@@ -1427,7 +1570,7 @@ the active tile and full score evidence for selected audits, then reduces
 each trajectory to its exact best result. Audit withdrawal can replay every
 affected trajectory. GPU-only scores the complete bank. Suite admission
 charges carrier path and scoring workspace alongside renderer memory. The
-longest estimates depend on the daily oscillator motion model.
+longest historical estimates below use the explicitly selected daily experiment.
 
 All 13 spreads recovered correct DATA and physical quiet at 154 dB in
 separate native four-worker trials at the full 3 dB reserve. The trials
@@ -1436,8 +1579,8 @@ HF Typical recovered at full reserve through a two-second interruption
 and a 120 ms impulse. A bounded trial with the wrong key admitted zero DATA.
 At 168.5 dB, a four-worker CPU replay recovered HF Typical at full reserve
 with the derivative-bounded quadratic search and 3.64 hours of DATA airtime.
-The suite's current native modeled limits are 166.6 dB for Aurora Worst
-and 174.3–175.3 dB for the other 12 spreads. The latter maximum plans use
+In the earlier daily-motion suite, the modeled limits were 166.6 dB for
+Aurora Worst and 174.3–175.3 dB for the other 12 spreads. The latter plans use
 daily carrier motion and 9.71 days of DATA per word, followed by a quiet
 slot of the same duration. At 190 dB, the HF Typical plan is 14.78 dB
 short of the requested reserve at this duration.
@@ -1651,18 +1794,21 @@ transmit sample grid is the time reference. The relative sample-rate error
 warps the simulated capture timeline and determines its sample dates.
 Capture UTC bias is a separate diagnostic setting in the native probe.
 
-Declared mode exercises a seeded bounded 24-hour sinusoidal excursion.
-Its amplitude is 85% of the pairwise ppm allowance, plus a seeded constant
-bias restricted to the remaining 15%. The rate error and carrier are
-integrated through the samples. Phase diffusion uses the separate preset
-coefficient. **Stationary control** keeps the seeded relative frequency
-offsets and phase diffusion with no slow excursion. **Manual** keeps the
+With an oscillator environment or a measured slew override, Declared mode
+applies bounded irregular motion on two timescales. The explicit daily
+experiment uses a seeded 24-hour sinusoid with amplitude 85% of the
+pairwise ppm allowance and a seeded constant bias in the remaining 15%.
+The rate error and carrier are integrated through the samples. Phase
+diffusion uses the separate preset coefficient. **Stationary control** and
+the **Offset only** environment keep the seeded relative frequency offsets
+and phase diffusion. **Manual** keeps the
 explicit channel, clock, carrier and drift controls. Editing any of those
 controls selects Manual. The page reports the applied model, spread and
 observed clock and carrier extrema. As a reference, Icom specifies the
 IC-7100's ±0.5 ppm at 430 MHz over 0–50 °C. Applying that figure at 30 MHz
-and applying this trajectory are engineering assumptions. The preset
-contains no measured warm-up or thermal trajectory. [Icom specifications](https://www.icomjapan.com/lineup/products/IC-7100EUR/) ·
+is an engineering assumption. The environment selects a separate motion
+allowance from measured warm-up and thermal examples.
+[Icom specifications](https://www.icomjapan.com/lineup/products/IC-7100EUR/) ·
 [NIST frequency-stability handbook](https://www.nist.gov/publications/handbook-frequency-stability-analysis)
 
 For Gaussian spread declarations the native simulator uses two independent
@@ -1760,7 +1906,8 @@ button covers every Console Doppler / delay declaration, including None.
 | Free-Running Crystal | Free-running crystal | Independent free-running crystal |
 
 The HF group uses 1 mW TX power, −174 dBm/Hz noise density, a 3 dB planning
-reserve, a 30 MHz RF shift, and Auto waveform selection. Each case chooses
+reserve, a 30 MHz RF shift, Auto waveform selection and the Auto oscillator
+environment for each equipment pair. Each case chooses
 the highest accepted path loss at or below 210 dB in 0.1 dB steps. Accepted
 loss can differ with the platform's supported sample range. **All Test
 Suites** queues every suite and groups the results by suite.
@@ -1769,6 +1916,16 @@ At a 30 MHz shift, the Mediocre declaration permits ±1,200 Hz of pairwise
 RF error. Its cases use the [wide-offset SSB planner](#wide-offset-ssb-links).
 The Free-Running Crystal declaration permits ±3,000 Hz of RF error and its
 cases use the [wide receive IF](#free-running-crystal-wide-receive-if).
+The native Auto planner found a supported profile for all 52 cases. Each
+suite quote matched a direct plan, and each next 0.1 dB step below the
+ceiling was rejected. For Free-Running Crystal with Aurora Worst, the
+longer guarded profiles could not cover the declared motion and spread.
+The fallback uses 125 Hz spacing and two 32-cell visits in the wide IF,
+or 131.072 s per DATA word. At the 153.6 dB quote, one four-worker CPU
+replay recovered the scheduled DATA and one scored quiet slot with no
+extra DATA or input gaps. That replay used the full 55 Hz Gaussian spread,
+11 ms delay, independent aperiodic clock and RF motion, a −5.75 s UTC
+capture offset and fresh background noise.
 Accepted cases run once at the selected loss and nominal C/N₀ using
 the declared propagation and oscillator models with fresh background noise.
 Each case uses the public Amateur key and sends `0101010101` in simulation.

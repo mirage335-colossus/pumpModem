@@ -400,6 +400,9 @@ void Search::validate(std::uint32_t iq_rate) const {
         throw Error("Matrix adaptive spread requires bounded section apertures within the flat capture guard.");
     if (!(long_carrier_wander_hz >= 0 && long_carrier_wander_hz <= carrier_radius_hz))
         throw Error("Matrix long carrier wander must be between zero and the carrier radius.");
+    if (const auto slew = carrier_slew_hz_per_second;
+        slew && !(*slew >= 0.f && *slew <= maximum_declared_carrier_slew_hz_per_second))
+        throw Error("Matrix carrier slew must be between 0 and 1000 Hz/s.");
     if (long_diffuse_translations && (!long_diffuse_projection || iq_rate != sample_rate ||
         long_diffuse_doppler_hz != .5f || carrier_radius_hz > long_diffuse_max_carrier_hz ||
         clock_tolerance_ppm > long_diffuse_max_clock_ppm))
@@ -4044,7 +4047,8 @@ struct Receiver::Impl {
         stats.acquisition_observation.reset();
         if (admitted) {
             if (!fixed_timing) retire_prefetch();
-            if (!aligned && profile.address_mode == AddressMode::utc && profile.bounded_carrier_scoring() &&
+            if (!aligned && profile.address_mode == AddressMode::utc &&
+                (profile.bounded_carrier_scoring() || search.carrier_slew_hz_per_second) &&
                 exact_calendar && capture_utc) {
                 // Preserve the date that established this message across
                 // wall-clock steps. A physical discontinuity still resets it.
@@ -4240,9 +4244,9 @@ Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
             search.wide_offset_section_bins.size() != profile.tone_count() * trajectory->sections_per_tone)
             throw Error("Matrix adaptive spread aperture count does not match the carrier trajectory.");
         if (search.wide_offset_flat_spread && search.wide_offset_guard_hz <
-            trajectory->residual_hz + search.spread_bins * profile.bin_spacing_hz())
+            detail::wide_offset_center_guard_hz(*trajectory) + search.spread_bins * profile.bin_spacing_hz())
             throw Error("Matrix flat spectral aperture exceeds the declared wide-offset capture guard.");
-    } else if (search.wide_offset_guard_hz != 0.f) {
+    } else if (search.wide_offset_guard_hz != 0.f || search.carrier_slew_hz_per_second) {
         throw Error("Matrix wide-offset search requires its guarded tone pool.");
     }
     if (search.long_carrier_wander_hz > 0 && !profile.long_tone_energy())

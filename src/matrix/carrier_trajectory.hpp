@@ -19,6 +19,7 @@ namespace datapump::matrix::detail {
 inline constexpr unsigned carrier_trajectory_sections = 4;
 inline constexpr double carrier_wander_period_seconds = 86400.;
 inline constexpr double declared_wander_fraction = .85;
+inline constexpr double wide_offset_response_extent_bins = 8.;
 
 // Bound a tone independently of its keyed position by taking the same
 // nonnegative maximum over the legal pool at every requested carrier bin.
@@ -109,13 +110,33 @@ struct WideOffsetTrajectory {
     double maximum_slope_hz_per_second = 0.;
     double interpolation_error_scale_hz = 0.;
     std::optional<WideOffsetHarmonicBasis> harmonic = std::nullopt;
+    bool rate_bounded = false;
 };
 
-// Bound the daily stress by its derivatives, independent of the absolute
-// frequency and of the simulated oscillator's hidden phase. Keep the common
-// short holding tier on one power row per tone and use the affine bank where
-// its interpolation error fits the existing aperture. Longer tiers cover
-// the declared daily model directly once its quadratic remainder grows.
+// A rate bound does not imply a smooth or straight trajectory. For endpoints
+// a and b, the distance from their chord at fractional time u is bounded by
+// 2*S*T*u*(1-u). Bound the entire section, then allow for rounding the two
+// endpoints and the projected section frequency (half a bin each).
+inline WideOffsetTrajectory bounded_slew_trajectory(const Profile& profile, const Search& search, double bin) {
+    const auto rate = double(profile.iq_rate());
+    const auto duration = double(profile.block_samples()) / rate;
+    const auto checkpoint = profile.acquisition_step_samples();
+    const auto checkpoints = profile.tone_samples() / checkpoint;
+    const auto slope = *search.carrier_slew_hz_per_second / (1. - search.clock_tolerance_ppm * 1.e-6);
+    const auto max_sections = std::min<std::size_t>({checkpoints, 32, 4096 / profile.tone_count()});
+    const auto sections = static_cast<unsigned>(std::clamp(
+        std::ceil(2. * slope * double(profile.tone_samples()) / (bin * rate)), 1., double(max_sections)));
+    const auto section_seconds = double((checkpoints + sections - 1) / sections * checkpoint) / rate;
+    // A slope larger than the full offset span cannot create more endpoint pairs.
+    const auto span = std::min(slope * duration, 2. * search.carrier_radius_hz);
+    return {.bin_hz = bin, .sections_per_tone = sections,
+        .slope_steps = int(std::ceil(span / bin)), .slope_step_hz_per_second = bin / duration,
+        .residual_hz = (slope == 0. ? .5 * bin : bin) +
+            std::min(.5 * slope * duration, 2. * search.carrier_radius_hz) +
+            .5 * slope * section_seconds,
+        .maximum_slope_hz_per_second = slope, .rate_bounded = true};
+}
+
 inline std::optional<WideOffsetTrajectory> wide_offset_trajectory(const Profile& profile, const Search& search) {
     if (!profile.wide_offset_pool() || profile.iq_rate() != 8000 ||
         !valid_wide_offset_long_tone_hold(profile.copies, profile.cells_per_tone) ||
@@ -126,6 +147,15 @@ inline std::optional<WideOffsetTrajectory> wide_offset_trajectory(const Profile&
         return {};
 
     const auto bin = double(profile.iq_rate()) / projection_bins;
+    if (const auto slew = search.carrier_slew_hz_per_second) {
+        if (!(*slew >= 0.f && *slew <= maximum_declared_carrier_slew_hz_per_second)) return {};
+        const auto bounded = bounded_slew_trajectory(profile, search, bin);
+        if (bounded.residual_hz > wide_offset_response_extent_bins * profile.bin_spacing_hz()) return {};
+        return bounded;
+    }
+
+    // The historical engineering stress assumes a 24-hour curve even in
+    // the shorter affine and quadratic approximations of that curve.
     // Bound the common path over the entire DATA word, including all visits.
     // Section motion below still uses the duration of an individual tone.
     const auto duration = double(profile.block_samples()) / profile.iq_rate();
@@ -270,7 +300,7 @@ inline std::pair<double, double> wide_offset_harmonic_coordinates(const WideOffs
 
 inline std::vector<WideOffsetSectionBound> wide_offset_trajectory_section_bounds_hz(
         const Profile& profile, const WideOffsetTrajectory& geometry) {
-    if (geometry.curvature_step_hz == 0.) return {{geometry.residual_hz, 1.}};
+    if (geometry.curvature_step_hz == 0. && !geometry.rate_bounded) return {{geometry.residual_hz, 1.}};
     const auto edges = wide_offset_trajectory_edges(profile, geometry.sections_per_tone);
     const double samples = profile.block_samples();
     std::vector<WideOffsetSectionBound> bounds;
@@ -281,6 +311,14 @@ inline std::vector<WideOffsetSectionBound> wide_offset_trajectory_section_bounds
             const auto x = 2. * midpoint / samples - 1.;
             const auto cells = edges[part + 1] - edges[part];
             const auto seconds = double(cells * cell_samples) / profile.iq_rate();
+            if (geometry.rate_bounded) {
+                // Use the whole-word chord error at this section's midpoint.
+                const auto slope = geometry.maximum_slope_hz_per_second;
+                const auto chord = .5 * slope * (samples / profile.iq_rate()) * std::max(0., 1. - x * x);
+                bounds.push_back({std::min(geometry.residual_hz, geometry.bin_hz + chord + .5 * slope * seconds),
+                                  double(cells * cell_samples) / samples});
+                continue;
+            }
             // Half a bin each for the center and section rounding, plus
             // the basis-weighted coefficient errors at the section midpoint.
             auto coefficient_error = .5 * geometry.curvature_step_hz * (std::abs(x) + x * x);
@@ -358,13 +396,22 @@ inline WideOffsetTrajectoryWork wide_offset_harmonic_work(const Profile& profile
 }
 
 inline bool wide_offset_keeps_constant_path(const WideOffsetTrajectory& geometry, const Search& search) {
-    return geometry.harmonic || (geometry.curvature_step_hz > 0. && !search.wide_offset_section_bins.empty());
+    return geometry.rate_bounded || geometry.harmonic ||
+        (geometry.curvature_step_hz > 0. && !search.wide_offset_section_bins.empty());
+}
+
+inline double wide_offset_center_guard_hz(const WideOffsetTrajectory& geometry) {
+    // Both endpoints of the bounded chord are inside the absolute offset
+    // envelope before rounding. Its projected center needs only rounding
+    // room, while the signal response separately charges chord mismatch.
+    return geometry.rate_bounded ? (geometry.slope_steps ? geometry.bin_hz : .5 * geometry.bin_hz) :
+        geometry.residual_hz;
 }
 
 inline int wide_offset_section_shift_limit(const Search& search, const WideOffsetTrajectory& geometry) {
     // A legal real carrier can round just outside its declared endpoints.
     // Retain such a bin only within the proved approximation allowance.
-    return int(std::floor((search.carrier_radius_hz + geometry.residual_hz) / geometry.bin_hz));
+    return int(std::floor((search.carrier_radius_hz + wide_offset_center_guard_hz(geometry)) / geometry.bin_hz));
 }
 
 inline std::pair<int, int> wide_offset_center_range(int first, int last, int section_limit, int minimum, int maximum) {
@@ -379,6 +426,20 @@ inline int round_wide_offset_shift(double offset) {
 inline double wide_offset_affine_shift(double drift, double fractional_center,
         double midpoint, double samples, double rate, double bin) {
     return fractional_center + drift * ((midpoint - .5 * samples) / rate) / bin;
+}
+
+inline std::pair<int, int> wide_offset_affine_centers(const WideOffsetTrajectory& geometry,
+        const Search& search, int slope, int shifts) {
+    if (!geometry.rate_bounded) return {-shifts, shifts};
+    // Integer endpoints of the rounded chord are themselves legal rounded
+    // carrier bins. Drop only centers whose endpoint pair cannot intersect
+    // the absolute offset envelope. Half-bin ties are rounded upwards.
+    const auto radius = search.carrier_radius_hz / geometry.bin_hz;
+    const auto low = round_wide_offset_shift(-radius);
+    const auto high = round_wide_offset_shift(radius);
+    const auto parity = slope % 2 != 0 ? 1 : 0;
+    const auto distance = std::abs(slope);
+    return {low - (parity - distance) / 2, high - (parity + distance) / 2};
 }
 
 inline double wide_offset_quadratic_shift(double step_bins, double x, int slope, int curvature) {
@@ -404,9 +465,9 @@ inline WideOffsetTrajectoryWork wide_offset_polynomial_work(const Profile& profi
     const auto section_limit = wide_offset_section_shift_limit(search, geometry);
     const auto samples = double(profile.block_samples());
     const auto keep_constant = wide_offset_keeps_constant_path(geometry, search);
-    const auto count = [&](int minimum, int maximum) {
+    const auto count = [&](int minimum, int maximum, std::pair<int, int> centers) {
         if (!keep_constant && minimum == maximum) return;
-        const auto [first, last] = wide_offset_center_range(-shifts, shifts, section_limit, minimum, maximum);
+        const auto [first, last] = wide_offset_center_range(centers.first, centers.second, section_limit, minimum, maximum);
         if (first > last) return;
         ++work.paths;
         work.centers += last - first + 1;
@@ -420,7 +481,7 @@ inline WideOffsetTrajectoryWork wide_offset_polynomial_work(const Profile& profi
                 drift, fraction, midpoints.front(), samples, rate, bin));
             const auto last = round_wide_offset_shift(wide_offset_affine_shift(
                 drift, fraction, midpoints.back(), samples, rate, bin));
-            count(std::min(first, last), std::max(first, last));
+            count(std::min(first, last), std::max(first, last), wide_offset_affine_centers(geometry, search, slope, shifts));
         });
     } else {
         std::vector<double> coordinates;
@@ -446,7 +507,7 @@ inline WideOffsetTrajectoryWork wide_offset_polynomial_work(const Profile& profi
                     maximum = std::max({maximum, below, above});
                 }
             }
-            count(minimum, maximum);
+            count(minimum, maximum, {-shifts, shifts});
         });
     }
     if (work.paths) work.rows = midpoints.size();
@@ -510,7 +571,8 @@ inline CarrierTrajectoryGeometry wide_offset_carrier_trajectories(const Profile&
             // Odd endpoint differences imply a half-integer midpoint. The
             // slope already fixes that fraction, so no extra center trials.
             const auto fractional_center = slope % 2 ? .5 : 0.;
-            add_path({.drift_hz_per_second = drift, .center_delta_hz = fractional_center * bin}, -shifts, shifts,
+            const auto [first, last] = wide_offset_affine_centers(*geometry, search, slope, shifts);
+            add_path({.drift_hz_per_second = drift, .center_delta_hz = fractional_center * bin}, first, last,
                 [&](std::size_t row) {
                     return wide_offset_affine_shift(drift, fractional_center, midpoints[row], samples, rate, bin);
                 });

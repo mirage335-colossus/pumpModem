@@ -33,6 +33,12 @@ struct SimulationOscillators {
     // Pairwise TX/RX frequency limits. A shared RF reference uses clock_bound_ppm.
     double clock_bound_ppm = 0, rf_bound_ppm = 0, shift_hz = 0, phase_rad_sqrt_s = 0;
     bool shared_reference = false, wander = true;
+    // When wandering, a declared ceiling selects an aperiodic stress in
+    // received Hz/s. An empty ceiling selects the legacy daily fixture.
+    std::optional<double> carrier_slew_hz_per_second;
+    // Independent environment-derived rates. A shared RF reference uses
+    // the baseband curve. An explicit combined-rate override omits these.
+    std::optional<double> clock_slew_ppm_per_second, rf_slew_ppm_per_second;
 };
 
 struct SimulationOscillatorReport {
@@ -44,6 +50,8 @@ struct SimulationOscillatorReport {
     double minimum_rf_hz = 0, maximum_rf_hz = 0;
     double minimum_carrier_hz = 0, maximum_carrier_hz = 0;
     std::uint64_t observed_samples = 0;
+    std::optional<double> carrier_slew_hz_per_second;
+    double minimum_carrier_slew_hz_per_second = 0, maximum_carrier_slew_hz_per_second = 0;
 };
 
 struct SimulationInterval {
@@ -91,7 +99,7 @@ struct Simulation {
     // Positive values make the receiver's capture clock read later.
     std::chrono::nanoseconds capture_clock_offset{};
     // A declared oscillator model replaces carrier_hz, drift_hz_per_second
-    // and clock_ppm. Slow wander is a bounded 24-hour engineering stress.
+    // and clock_ppm. A declared slew selects the aperiodic oscillator stress.
     std::optional<SimulationOscillators> oscillators;
     // Optional capture-domain stress controls, independent of the modem search.
     std::vector<SimulationPathGain> path_gains = {};

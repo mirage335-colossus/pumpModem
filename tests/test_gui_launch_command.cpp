@@ -2,7 +2,7 @@
 #include "launch_command.hpp"
 #include "datapump/tuning.hpp"
 #include "datapump/clock_sync.hpp"
-#include "datapump/matrix/modem.hpp"
+#include "datapump/matrix/link_plan.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -465,11 +465,13 @@ void matrix_link_commands() {
     using namespace launch_command;
     const auto full=parse_matrix_link("'./GUI location/datapump-gui' --modem=matrix --tx-power '4.125 mW' "
         "--path-loss-db=156.75 --noise-dbm-hz -174.25 --extra-margin-db 3.125 --oscillator crystal "
-        "--rf-oscillator baseband-clock --spread-preset acoustic-worst --shift='-0.125 kHz' --waveform 6.25");
+        "--rf-oscillator baseband-clock --spread-preset acoustic-worst --shift='-0.125 kHz' --waveform 6.25 "
+        "--carrier-slew-hz-per-second=0.005");
     check(full.transmit_power==MatrixPower{4.125,"mw"}&&full.path_loss_db==156.75&&
           full.noise_dbm_hz==-174.25&&full.reserve_db==3.125&&full.shift_hz==-125&&
           full.baseband_oscillator=="crystal"&&full.shift_oscillator=="baseband-clock"&&
-          full.spread=="acoustic-worst"&&full.waveform=="6.25",
+          full.spread=="acoustic-worst"&&full.waveform=="6.25"&&
+          full.carrier_motion==MatrixCarrierMotion{.slew_hz_per_second=.005},
           "Matrix launch values were not parsed with their declared units");
     const auto command=format_matrix_link(full);
     check(command.find("--modem matrix --tx-power 4.125mW")!=std::string::npos&&
@@ -477,7 +479,7 @@ void matrix_link_commands() {
           "Matrix launch settings did not round trip in one line");
     const auto partial=parse_matrix_link("--tx-power -25.5dBm --spread-preset off");
     check(partial.transmit_power==MatrixPower{-25.5,"dbm"}&&partial.spread=="none"&&
-          !partial.path_loss_db&&!partial.shift_oscillator&&!partial.waveform&&
+          !partial.path_loss_db&&!partial.shift_oscillator&&!partial.waveform&&!partial.carrier_motion&&
           parse_matrix_link(format_matrix_link(partial))==partial,
           "A partial Matrix command replaced omitted fields or lost the dBm declaration");
     const auto check_waveform=[&](std::string_view id) {
@@ -488,10 +490,35 @@ void matrix_link_commands() {
     check_waveform("auto");
     for(const auto waveform:datapump::matrix::supported_waveforms)
         check_waveform(datapump::matrix::waveform_id(waveform));
+    const auto unknown=parse_matrix_link("--carrier-slew-hz-per-second unknown");
+    const auto stationary=parse_matrix_link("--carrier-slew-hz-per-second 0");
+    const auto rapid=parse_matrix_link("--carrier-slew-hz-per-second 4");
+    const auto daily=parse_matrix_link("--experimental-daily-carrier --path-loss-db 154");
+    check(unknown.carrier_motion==MatrixCarrierMotion{.environment="offset-only"}&&stationary.carrier_motion==MatrixCarrierMotion{0.}&&
+          rapid.carrier_motion==MatrixCarrierMotion{4.}&&parse_matrix_link(format_matrix_link(rapid))==rapid&&
+          daily.carrier_motion==MatrixCarrierMotion{.experimental_daily=true}&&
+          parse_matrix_link(format_matrix_link(unknown))==unknown&&
+          parse_matrix_link(format_matrix_link(stationary))==stationary&&parse_matrix_link(format_matrix_link(daily))==daily,
+          "Matrix lost the distinction between unknown, zero and experimental daily carrier motion");
+    for(const auto id:{"auto","steady-room","indoor-hvac","rapid-thermal","offset-only"}) {
+        const auto scenario=parse_matrix_link(std::string("--oscillator-environment ")+id);
+        check(scenario.carrier_motion==MatrixCarrierMotion{.environment=id}&&
+              parse_matrix_link(format_matrix_link(scenario))==scenario,
+              "Matrix oscillator environment did not round trip");
+    }
     for(const auto bad:{"--tx-power -1W","--tx-power 0mW","--tx-power 1","--noise-dbm-hz nan",
                         "--modem robust --tx-power 1W","--shift --path-loss-db 5","--oscillator baseband-clock",
-                        "--spread-preset 'unknown'","--waveform 15.625-22","--path-loss-db 150;echo","--rate 3600"})
+                        "--spread-preset 'unknown'","--waveform 15.625-22","--path-loss-db 150;echo","--rate 3600",
+                        "--carrier-slew-hz-per-second -0.01","--oscillator-environment snow",
+                        "--experimental-daily-carrier=yes","--experimental-daily-carrier --carrier-slew-hz-per-second 0",
+                        "--carrier-slew-hz-per-second unknown --experimental-daily-carrier",
+                        "--oscillator-environment indoor-hvac --carrier-slew-hz-per-second 2",
+                        "--experimental-daily-carrier --oscillator-environment auto",
+                        "--oscillator-environment auto --oscillator-environment steady-room"})
         rejects([&]{(void)parse_matrix_link(bad);},std::string("Malformed Matrix command accepted: ")+bad);
+    rejects([]{(void)parse_matrix_link("--carrier-slew-hz-per-second "+
+                format_number(datapump::matrix::maximum_declared_carrier_slew_hz_per_second+1.));},
+            "Out-of-range measured Matrix slew was accepted");
     rejects([]{(void)format_matrix_link({.transmit_power=MatrixPower{1,"kW"}});},
             "Unsupported Matrix programmatic power unit accepted");
 }
@@ -531,17 +558,27 @@ void startup() {
     })==27&&called==1,"GUI startup callback must run once with the parsed settings");
     check(invoke({},[&](Launch launch){++called;check(!launch.settings&&!launch.simulation,
         "ordinary GUI startup defaults must remain unchanged");return 0;})==0,"empty startup failed");
-    check(invoke({"--modem=matrix","--simulation","--tx-power","2mW","--noise-dbm-hz","-175"},[](Launch launch) {
+    check(invoke({"--modem=matrix","--simulation","--experimental-daily-carrier","--tx-power","2mW",
+                  "--noise-dbm-hz","-175"},[](Launch launch) {
         check(!launch.settings&&launch.simulation&&launch.matrix_link&&
-              launch.matrix_link->transmit_power==launch_command::MatrixPower{2,"mw"},
+              launch.matrix_link->transmit_power==launch_command::MatrixPower{2,"mw"}&&
+              launch.matrix_link->carrier_motion==launch_command::MatrixCarrierMotion{.experimental_daily=true},
               "Matrix startup did not reach its distinct launch route");
         Application app(std::move(launch));
         check(app.page()==ui::Page::console&&app.field(ui::Field::fast_mode).selected=="matrix"&&
               app.field(ui::Field::matrix_source).selected=="simulation"&&
-              app.field(ui::Field::matrix_radio_fsk).text=="2"&&app.field(ui::Field::matrix_link_noise).text=="-175",
+              app.field(ui::Field::matrix_radio_fsk).text=="2"&&app.field(ui::Field::matrix_link_noise).text=="-175"&&
+              app.field(ui::Field::matrix_link_carrier_slew).text=="daily",
               "Matrix startup did not apply its link settings on Console");
         return 39;
     })==39,"The Matrix command failed through the actual launcher");
+    check(invoke({"--modem=matrix","--simulation","--oscillator-environment=steady-room"},[](Launch launch) {
+        Application app(std::move(launch));
+        check(app.field(ui::Field::matrix_link_environment).selected=="steady-room"&&
+              app.field(ui::Field::matrix_link_command).text.find("--oscillator-environment steady-room")!=std::string::npos,
+              "Matrix startup did not select the requested oscillator environment on the Console");
+        return 26;
+    })==26,"The Matrix oscillator environment failed through the actual launcher");
     std::ostringstream errors;
     {
         struct Restore {std::streambuf* previous;~Restore(){std::cerr.rdbuf(previous);}} restore{std::cerr.rdbuf(errors.rdbuf())};

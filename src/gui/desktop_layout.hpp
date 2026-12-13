@@ -51,7 +51,7 @@ enum class Slot {
     matrix_view, matrix_track, matrix_phase_reference, matrix_follow, matrix_previous, matrix_next,
     matrix_playback, matrix_replay, matrix_quiet_slots, matrix_status,
     matrix_link_power, matrix_link_power_unit, matrix_link_loss, matrix_link_noise, matrix_link_margin,
-    matrix_link_baseband, matrix_link_shift_oscillator, matrix_link_spread, matrix_link_rf_shift,
+    matrix_link_baseband, matrix_link_shift_oscillator, matrix_link_environment, matrix_link_spread, matrix_link_rf_shift,
     matrix_link_status, matrix_link_command, matrix_load_link_command,
     matrix_security, matrix_key_entry, matrix_open_keyfile, matrix_generate_keyfile, matrix_key_status, matrix_resume_key,
     matrix_operation, matrix_run_operation, matrix_cancel, matrix_operation_status, matrix_workspace,
@@ -192,7 +192,7 @@ struct DesktopLayout {
         place_row(matrix_link_first_y,{{Slot::matrix_link_power,90},{Slot::matrix_link_power_unit,64},
             {Slot::matrix_link_loss,92},{Slot::matrix_link_noise,112},{Slot::matrix_link_margin,96}});
         place_row(matrix_link_second_y,{{Slot::matrix_link_baseband,194},{Slot::matrix_link_shift_oscillator,208},
-            {Slot::matrix_link_spread,202},{Slot::matrix_link_rf_shift,106}});
+            {Slot::matrix_link_environment,178},{Slot::matrix_link_spread,202},{Slot::matrix_link_rf_shift,106}});
         const auto& link_margin=out[Slot::matrix_link_margin];
         const int matrix_link_status_x=link_margin.x+link_margin.w+matrix_gap;
         out[Slot::matrix_link_status]={matrix_link_status_x,matrix_link_first_y,

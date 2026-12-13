@@ -902,6 +902,9 @@ int gui_main(int argc,char** argv,const char* backend,const std::function<int(La
                     <<"Matrix Console: --modem matrix [--simulation] [--tx-power 1mW --path-loss-db 154\n"
                     <<"--noise-dbm-hz -174 --extra-margin-db 3 --oscillator crystal\n"
                     <<"--rf-oscillator baseband-clock --spread-preset hf-midlatitude-moderate --shift 0].\n"
+                    <<"  --oscillator-environment auto|steady-room|indoor-hvac|rapid-thermal|offset-only (default auto).\n"
+                    <<"  --carrier-slew-hz-per-second 0.005 supplies a measured override in Hz/s.\n"
+                    <<"  --experimental-daily-carrier opts into conditional daily-motion planning.\n"
                     <<"Developer trace: --verbose [--verbose-file NEW-PATH]\n"
                     <<"Physical audio instrument: --audio-timing-test 5..300 [--audio-test-device DEVICE]\n"
                     <<"Smoke controls: --smoke-hold SECONDS --smoke-view NAME --smoke-scroll 0..1\n";
@@ -943,7 +946,7 @@ int gui_main(int argc,char** argv,const char* backend,const std::function<int(La
             } else {
                 if(!arg.starts_with("--"))throw Error("Unknown or incomplete option: "+arg);
                 settings_arguments.push_back(arg);
-                if(arg.find('=')==std::string::npos&&i+1<argc)
+                if(arg!="--experimental-daily-carrier"&&arg.find('=')==std::string::npos&&i+1<argc)
                     settings_arguments.emplace_back(argv[++i]);
             }
         }

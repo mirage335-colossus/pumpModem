@@ -62,6 +62,12 @@ void validate_input(const LinkInputs& inputs) {
         !finite(inputs.drift_hz_per_second) || inputs.drift_hz_per_second < 0 ||
         inputs.drift_hz_per_second > 1)
         throw std::invalid_argument("Matrix link inputs are outside supported finite ranges");
+    if (const auto slew = inputs.carrier_slew_hz_per_second) {
+        if (!(*slew >= 0 && *slew <= maximum_declared_carrier_slew_hz_per_second))
+            throw std::invalid_argument("Matrix carrier slew must be between 0 and 1000 Hz/s.");
+        if (inputs.experimental_daily_carrier || inputs.drift_hz_per_second != 0.)
+            throw std::invalid_argument("Matrix measured carrier slew requires the rate-only search.");
+    }
 }
 
 tuning::OscillatorPreset oscillator(std::string_view id, bool baseband) {
@@ -76,6 +82,43 @@ tuning::OscillatorPreset oscillator(std::string_view id, bool baseband) {
     return result;
 }
 
+constexpr std::array environment_ids{
+    std::pair{OscillatorEnvironment::automatic, std::string_view{"auto"}},
+    std::pair{OscillatorEnvironment::steady_room, std::string_view{"steady-room"}},
+    std::pair{OscillatorEnvironment::indoor_hvac, std::string_view{"indoor-hvac"}},
+    std::pair{OscillatorEnvironment::rapid_thermal, std::string_view{"rapid-thermal"}},
+    std::pair{OscillatorEnvironment::offset_only, std::string_view{"offset-only"}}};
+
+struct EnvironmentalSlew { double percent, seconds; };
+struct ReferenceSlew {
+    std::string_view oscillator;
+    std::array<EnvironmentalSlew, 3> conditions;
+};
+
+// Relative engineering stresses for steady rooms, indoor HVAC and rapid
+// thermal change. These use the registered pairwise ppm magnitudes.
+// Source measurements and margins are in fsk-long-duration.md.
+constexpr std::array reference_slew{
+    ReferenceSlew{"crystal", {{{1, 300}, {4, 300}, {20, 300}}}},
+    ReferenceSlew{"cb-ssb", {{{2, 300}, {10, 300}, {20, 300}}}},
+    ReferenceSlew{"ic-7100", {{{10, 300}, {30, 300}, {50, 60}}}},
+    // These rows apply within the locked-reference offset declaration.
+    ReferenceSlew{"gpsdo-xo", {{{100, 15}, {100, 1}, {100, .25}}}},
+    ReferenceSlew{"gpsdo-tcxo", {{{100, 30}, {100, 2}, {100, .5}}}},
+    ReferenceSlew{"gpsdo-ocxo", {{{100, 60}, {100, 10}, {100, 2}}}}};
+
+OscillatorSlewEstimate reference_motion(const tuning::OscillatorPreset& oscillator, OscillatorEnvironment environment) {
+    if (!oscillator.clock_error_ppm || environment == OscillatorEnvironment::offset_only)
+        return {.ppm = oscillator.clock_error_ppm};
+    const auto reference = std::ranges::find(reference_slew, oscillator.id, &ReferenceSlew::oscillator);
+    if (reference == reference_slew.end())
+        throw std::invalid_argument("Matrix needs an environmental slew estimate for this reference.");
+    const auto condition = environment == OscillatorEnvironment::steady_room ? 0u :
+        environment == OscillatorEnvironment::rapid_thermal ? 2u : 1u;
+    const auto [percent, seconds] = reference->conditions[condition];
+    return {percent, oscillator.clock_error_ppm, seconds};
+}
+
 tuning::SpreadPreset spread(std::string_view id) {
     if (id == "off") return {"off", "Off", 0, 0, false};
     return tuning::parse_fast_spread_preset(id);
@@ -86,6 +129,35 @@ double maximum_audio_frequency(const Profile& profile) {
     const auto first = profile.position_begin();
     return std::max(std::abs(center + profile.position_hz(first)),
                     std::abs(center + profile.position_hz(first + profile.position_extent() - 1)));
+}
+
+bool uses_environment(const LinkInputs& inputs) {
+    return !inputs.experimental_daily_carrier && !inputs.carrier_slew_hz_per_second &&
+        inputs.oscillator_environment != OscillatorEnvironment::offset_only;
+}
+
+std::optional<double> carrier_slew_for_profile(const LinkInputs& inputs, const Profile& profile,
+                                               const OscillatorMotionEstimate& motion) {
+    if (!uses_environment(inputs)) return inputs.carrier_slew_hz_per_second;
+    double rf_hz = std::abs(inputs.shift_hz), audio_hz = maximum_audio_frequency(profile);
+    if (profile.wide_if_capture) {
+        const auto translation = profile.receive_audio_center_hz() - (double(grid_center_hz) + profile.nominal_shift_hz);
+        rf_hz += std::abs(translation);
+        audio_hz += std::max(0., -translation);
+    }
+    // Using the magnitudes also covers a common RF/audio reference with
+    // either sign of RF translation. The simulator keeps its correlation.
+    return 1.e-6 * (rf_hz * motion.rf.ppm_per_second() + audio_hz * motion.baseband.ppm_per_second());
+}
+
+double ordinary_carrier_envelope(const Profile& profile, double offset_hz, double initial_residual_hz,
+                                 std::optional<double> slew_hz_per_second, double clock_ppm) {
+    if (!slew_hz_per_second) return offset_hz;
+    const auto duration = double(profile.block_samples()) / profile.iq_rate();
+    // The constant trial nearest the word midpoint covers motion to
+    // either edge. The independent absolute envelope also covers the zero trial.
+    const auto excursion = .5 * duration * *slew_hz_per_second / (1. - clock_ppm * 1.e-6);
+    return std::min(offset_hz, initial_residual_hz + excursion);
 }
 
 double tone_seconds(const Profile& profile) {
@@ -118,6 +190,18 @@ double stationary_motion_loss(const Profile& profile, double motion_amplitude_hz
     const auto nominal = rectangular_cell_power(initial_residual_hz, spacing);
     const auto moving = nominal - variance * std::pow(std::numbers::pi / spacing, 2.) / 3.;
     return moving > 0. ? 10. * std::log10(nominal / moving) : std::numeric_limits<double>::infinity();
+}
+
+double absolute_carrier_motion_loss(const Profile& profile, double offset_hz, double initial_residual_hz) {
+    const auto spacing = profile.bin_spacing_hz();
+    if (offset_hz >= spacing) return std::numeric_limits<double>::infinity();
+    // On the zero-offset projection, reference phase to the center of a
+    // rectangular look. For any continuous phase with |f(t)| <= offset_hz,
+    // the phase arc from that center is at most 2*pi*offset_hz*|t| <= pi.
+    // Integrate the lower cosine envelope before squaring its amplitude.
+    const auto matched = rectangular_cell_power(offset_hz, spacing);
+    const auto nominal = rectangular_cell_power(initial_residual_hz, spacing);
+    return std::max(0., 10. * std::log10(nominal / matched));
 }
 
 double held_carrier_residual(const Profile& profile, double clock_ppm) {
@@ -395,9 +479,9 @@ double wide_offset_carrier_error(const Profile& profile, double rf_error_hz, dou
 }
 
 Search wide_offset_search(const Profile& profile, const tuning::SpreadPreset& channel, double carrier_error,
-                          double clock_ppm, double declared_drift) {
+                          double clock_ppm, const LinkInputs& inputs, std::optional<double> slew) {
     if (!profile.wide_offset_pool() || profile.iq_rate() != 8000 || !profile.long_tone_energy() ||
-        !valid_wide_offset_long_tone_hold(profile.copies, profile.cells_per_tone) || declared_drift != 0. ||
+        !valid_wide_offset_long_tone_hold(profile.copies, profile.cells_per_tone) || inputs.drift_hz_per_second != 0. ||
         clock_ppm > 100.) {
         throw std::invalid_argument("Matrix wide carrier search requires a bounded rolling hold, a baseband clock "
             "within 100 ppm and no separate linear drift declaration.");
@@ -406,6 +490,12 @@ Search wide_offset_search(const Profile& profile, const tuning::SpreadPreset& ch
     Search search;
     search.keep_tone_scope = true;
     search.carrier_radius_hz = upward_float_bound(carrier_error);
+    if (slew) {
+        if (*slew > maximum_declared_carrier_slew_hz_per_second)
+            throw std::invalid_argument("Matrix carrier slew exceeds the supported rolling-search range.");
+        search.carrier_slew_hz_per_second = upward_float_bound(*slew);
+        search.carrier_radius_hz = std::max(search.carrier_radius_hz, float(profile.bin_spacing_hz() / 4.));
+    }
     search.long_carrier_wander_hz = search.carrier_radius_hz;
     search.clock_tolerance_ppm = upward_float_bound(clock_ppm);
     search.spread = channel.doppler_hz > profile.bin_spacing_hz() / 2.;
@@ -470,7 +560,7 @@ class WideOffsetPowerResponse {
     static constexpr double look_seconds = cell_samples / 8000.;
     static constexpr unsigned steps_per_bin = 16;
     static constexpr double grid_hz = 1. / (look_seconds * steps_per_bin);
-    static constexpr unsigned residual_steps = 8 * steps_per_bin;
+    static constexpr unsigned residual_steps = unsigned(detail::wide_offset_response_extent_bins) * steps_per_bin;
 
 public:
     static constexpr unsigned max_side_bins = 8;
@@ -554,8 +644,9 @@ std::optional<WideOffsetQuote> quote_deep_wide_offset(const Profile& profile, co
     const auto maximum_tone = std::max(std::abs(profile.position_hz(first_position)),
         std::abs(profile.position_hz(first_position + profile.position_extent() - 1)));
     const auto max_clock_offset = double(search.clock_tolerance_ppm) / (1.e6 - search.clock_tolerance_ppm) * maximum_tone;
-    const auto maximum_slope = 2. * std::numbers::pi * detail::declared_wander_fraction * search.long_carrier_wander_hz /
-        (detail::carrier_wander_period_seconds * (1. - search.clock_tolerance_ppm * 1.e-6));
+    const auto maximum_slope = geometry.rate_bounded ? geometry.maximum_slope_hz_per_second :
+        2. * std::numbers::pi * detail::declared_wander_fraction * search.long_carrier_wander_hz /
+            (detail::carrier_wander_period_seconds * (1. - search.clock_tolerance_ppm * 1.e-6));
     const auto spacing = profile.tone_spacing_hz() / bin_width;
     const auto positions = profile.position_count();
     const auto sections = detail::wide_offset_trajectory_section_bounds_hz(profile, geometry);
@@ -564,7 +655,7 @@ std::optional<WideOffsetQuote> quote_deep_wide_offset(const Profile& profile, co
     const auto cover_stencil = [&](Search& candidate, unsigned side) {
         candidate.spread_bins = std::max(1u, side);
         candidate.wide_offset_guard_hz = std::max(search.wide_offset_guard_hz,
-            upward_float_bound(geometry.residual_hz + candidate.spread_bins * bin_width));
+            upward_float_bound(detail::wide_offset_center_guard_hz(geometry) + candidate.spread_bins * bin_width));
         return wide_offset_capture(profile, candidate).fits(profile);
     };
     const auto consider = [&](Search candidate, const TrajectoryWork& proposed, double response, double fixed) {
@@ -628,7 +719,7 @@ std::optional<WideOffsetQuote> quote_wide_offset(const Profile& profile, const t
     if (!geometry) return {};
     const auto residual = geometry->residual_hz;
     const auto trajectory = trajectory_work(profile, search, *geometry);
-    if (profile.cells_per_tone > wide_offset_affine_max_hold) {
+    if (geometry->rate_bounded || profile.cells_per_tone > wide_offset_affine_max_hold) {
         if (!power) power.emplace(channel.doppler_hz, diffusion);
         return quote_deep_wide_offset(profile, channel, search, *geometry, trajectory, *power, extended);
     }
@@ -698,6 +789,7 @@ LinkPlan plan_wide_offset(LinkPlan base, const LinkInputs& inputs, const tuning:
     std::string rejection;
     const auto clock_ppm = base.declared_clock_error_ppm;
     const auto diffusion = base.declared_oscillators.phase_rad_sqrt_s;
+    const auto motion = estimate_oscillator_motion(inputs);
     std::optional<WideOffsetPowerResponse> power;
     const auto watts = std::pow(10., (inputs.transmit_dbm - 30.) / 10.);
     const auto consider = [&](unsigned first, unsigned last, bool extended, bool longer_two_visits = false) {
@@ -719,15 +811,17 @@ LinkPlan plan_wide_offset(LinkPlan base, const LinkInputs& inputs, const tuning:
                 profile.cells_per_tone = cells;
                 if (!compatible(profile, channel)) continue;
                 compatible_pool = true;
+                const auto slew = carrier_slew_for_profile(inputs, profile, motion);
                 Search search;
                 try {
                     profile.validate();
-                    search = wide_offset_search(profile, channel, carrier_error, clock_ppm, inputs.drift_hz_per_second);
+                    search = wide_offset_search(profile, channel, carrier_error, clock_ppm, inputs, slew);
                 } catch (const std::invalid_argument& failure) {
                     rejection = failure.what();
                     continue;
                 }
                 capture_admitted = true;
+                if (!slew && !inputs.experimental_daily_carrier) continue;
                 const auto seconds = double(profile.block_samples()) / profile.iq_rate();
                 const auto available = base.cn0_db_hz + 10. * std::log10(seconds);
                 const auto quote = quote_wide_offset(profile, channel, search, diffusion, available,
@@ -737,6 +831,7 @@ LinkPlan plan_wide_offset(LinkPlan base, const LinkInputs& inputs, const tuning:
                 auto candidate = base;
                 candidate.profile = profile;
                 candidate.search = quote->search;
+                candidate.declared_oscillators.carrier_slew_hz_per_second = slew;
                 candidate.word_seconds = seconds;
                 candidate.block_en0_db = available;
                 candidate.required_en0_db = quote->required_en0_db;
@@ -757,10 +852,14 @@ LinkPlan plan_wide_offset(LinkPlan base, const LinkInputs& inputs, const tuning:
             }
         }
     };
-    consider(0, wide_offset_affine_max_hold, false);
+    consider(short_wide_offset_hold + 1, wide_offset_affine_max_hold, false);
     if (viable.empty()) consider(wide_offset_affine_max_hold + 1, legacy_wide_offset_deep_hold, false);
     if (viable.empty()) consider(wide_offset_affine_max_hold + 1, wide_offset_long_tone_holds.back(), true);
     if (viable.empty()) consider(wide_offset_extended_two_visit_hold + 1, wide_offset_longer_two_visit_hold, true, true);
+    // Try one checkpoint per visit when the declared motion and spread make
+    // every established power geometry unquotable.
+    if (viable.empty() && !closest && uses_environment(inputs))
+        consider(short_wide_offset_hold, short_wide_offset_hold, false);
 
     if (allow_wide_if && !capture_admitted && compatible_pool && !profile.wide_if_capture && clock_ppm <= 100. &&
         inputs.drift_hz_per_second == 0.) {
@@ -792,7 +891,11 @@ LinkPlan plan_wide_offset(LinkPlan base, const LinkInputs& inputs, const tuning:
         best.limit = detail.str();
         return best;
     }
-    if (!compatible_pool)
+    if (capture_admitted && inputs.oscillator_environment == OscillatorEnvironment::offset_only &&
+        !inputs.carrier_slew_hz_per_second && !inputs.experimental_daily_carrier)
+        base.limit = "Matrix wide carrier search needs an oscillator environment or measured carrier slew bound. "
+            "Oscillator ppm supplies frequency offset only.";
+    else if (!compatible_pool)
         base.limit = "No wide carrier search waveform meets the selected profile, Doppler and delay.";
     else if (!rejection.empty())
         base.limit = std::move(rejection);
@@ -802,6 +905,26 @@ LinkPlan plan_wide_offset(LinkPlan base, const LinkInputs& inputs, const tuning:
 }
 
 } // namespace
+
+std::string_view oscillator_environment_id(OscillatorEnvironment environment) {
+    const auto value = std::ranges::find(environment_ids, environment, [](const auto& entry) { return entry.first; });
+    if (value == environment_ids.end()) throw std::invalid_argument("Unknown Matrix oscillator environment.");
+    return value->second;
+}
+
+OscillatorEnvironment parse_oscillator_environment(std::string_view id) {
+    const auto value = std::ranges::find(environment_ids, id, [](const auto& entry) { return entry.second; });
+    if (value == environment_ids.end()) throw std::invalid_argument("Unknown Matrix oscillator environment: " + std::string(id));
+    return value->first;
+}
+
+OscillatorMotionEstimate estimate_oscillator_motion(const LinkInputs& inputs) {
+    (void)oscillator_environment_id(inputs.oscillator_environment);
+    const bool shared = inputs.shift_oscillator == "baseband-clock";
+    const auto baseband = reference_motion(oscillator(inputs.baseband_oscillator, true), inputs.oscillator_environment);
+    return {baseband, shared ? baseband : reference_motion(oscillator(inputs.shift_oscillator, false),
+            inputs.oscillator_environment), shared};
+}
 
 bool spread_compatible(const Profile& profile, std::string_view spread_id) {
     profile.validate();
@@ -819,10 +942,12 @@ Search plan_search_for_profile(const LinkInputs& inputs, const Profile& profile)
     const auto shift_ppm = inputs.shift_oscillator == "baseband-clock" ? baseband.clock_error_ppm : shift.clock_error_ppm;
     const auto rf_clock_error = shift_ppm * 1.e-6 * std::abs(inputs.shift_hz);
     const auto carrier_error = rf_clock_error + baseband.clock_error_ppm * 1.e-6 * maximum_audio_frequency(profile);
+    const auto slew = carrier_slew_for_profile(inputs, profile, estimate_oscillator_motion(inputs));
     if (profile.wide_offset_pool()) {
+        if (!slew && !inputs.experimental_daily_carrier)
+            throw std::invalid_argument("Matrix wide carrier search needs an oscillator environment or measured carrier slew bound.");
         const auto capture_error = wide_offset_carrier_error(profile, rf_clock_error, shift_ppm, baseband.clock_error_ppm);
-        const auto search = wide_offset_search(profile, channel, capture_error, baseband.clock_error_ppm,
-            inputs.drift_hz_per_second);
+        const auto search = wide_offset_search(profile, channel, capture_error, baseband.clock_error_ppm, inputs, slew);
         const auto rf_phase = inputs.shift_hz == 0. || inputs.shift_oscillator == "baseband-clock" ? 0. :
             shift.phase_noise_degrees_per_sqrt_second;
         const auto diffusion = std::hypot(baseband.phase_noise_degrees_per_sqrt_second, rf_phase) *
@@ -841,6 +966,8 @@ Search plan_search_for_profile(const LinkInputs& inputs, const Profile& profile)
         if (!quote) throw std::invalid_argument("Matrix wide carrier search exceeds the bounded rolling motion or work budget.");
         return quote->search;
     }
+    if (inputs.carrier_slew_hz_per_second)
+        throw std::invalid_argument("Matrix rate-only carrier search requires a guarded rolling waveform.");
     const auto word_seconds = static_cast<double>(profile.block_samples()) / profile.iq_rate();
     const auto residual_sweep = inputs.drift_hz_per_second * word_seconds / 4.;
     const auto radius = carrier_error + 2. * residual_sweep;
@@ -857,6 +984,10 @@ Search plan_search_for_profile(const LinkInputs& inputs, const Profile& profile)
     if (profile.cells_per_tone == 1 || search.drift_trial_hz_per_second)
         search.clock_trial_ppm = static_cast<float>(baseband.clock_error_ppm);
     else search.clock_tolerance_ppm = static_cast<float>(baseband.clock_error_ppm);
+    const auto motion_envelope = ordinary_carrier_envelope(profile, carrier_error,
+        held_carrier_residual(profile, baseband.clock_error_ppm), slew, baseband.clock_error_ppm);
+    if (!inputs.experimental_daily_carrier && !profile.long_tone_energy() && motion_envelope >= profile.bin_spacing_hz())
+        throw std::invalid_argument("Matrix waveform cannot cover the carrier envelope for this oscillator environment.");
     if (profile.long_tone_energy()) {
         const auto diffuse_eligible = supports_long_diffuse_projection(profile.iq_rate(), channel,
             baseband.clock_error_ppm, carrier_error, inputs.drift_hz_per_second);
@@ -869,7 +1000,7 @@ Search plan_search_for_profile(const LinkInputs& inputs, const Profile& profile)
                 shift.phase_noise_degrees_per_sqrt_second;
             use_long_diffuse_projection(search, channel, carrier_error,
                 std::hypot(baseband.phase_noise_degrees_per_sqrt_second, rf_phase) * std::numbers::pi / 180.);
-        } else {
+        } else if (inputs.experimental_daily_carrier) {
             search.long_carrier_wander_hz = static_cast<float>(carrier_error);
             const auto fixed_loss = stationary_motion_loss(profile, detail::declared_wander_fraction * carrier_error,
                 held_carrier_residual(profile, baseband.clock_error_ppm));
@@ -877,6 +1008,8 @@ Search plan_search_for_profile(const LinkInputs& inputs, const Profile& profile)
             const auto trajectory = fixed_loss > projection_allowance ? trajectory_work(profile, search) : TrajectoryWork{};
             if (!trajectory.paths || trajectory_motion_loss(profile, projection_allowance, trajectory.paths) >= fixed_loss)
                 search.long_carrier_wander_hz = 0.f;
+        } else if (motion_envelope >= profile.bin_spacing_hz()) {
+            throw std::invalid_argument("Matrix long hold cannot cover the carrier envelope for this oscillator environment.");
         }
     }
     search.validate(profile.iq_rate());
@@ -892,6 +1025,7 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
         profile.waveform == Waveform::standard && (!waveform || *waveform == profile.waveform);
     const auto baseband = oscillator(inputs.baseband_oscillator, true);
     const auto shift_oscillator = oscillator(inputs.shift_oscillator, false);
+    const auto motion = estimate_oscillator_motion(inputs);
     const auto channel = spread(inputs.spread);
     // The Profile shift is an audio-band keyed-waveform translation. This
     // independent input is the RF shift used by the declared radio oscillator.
@@ -929,7 +1063,13 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
         .shift_hz = inputs.shift_hz,
         .phase_rad_sqrt_s = std::hypot(baseband.phase_noise_degrees_per_sqrt_second, rf_phase) *
             std::numbers::pi / 180.,
-        .shared_reference = shared_reference && inputs.shift_hz != 0.
+        .shared_reference = shared_reference && inputs.shift_hz != 0.,
+        .wander = uses_environment(inputs) || inputs.carrier_slew_hz_per_second || inputs.experimental_daily_carrier,
+        .carrier_slew_hz_per_second = carrier_slew_for_profile(inputs, profile, motion),
+        .clock_slew_ppm_per_second = uses_environment(inputs) ?
+            std::optional{motion.baseband.ppm_per_second()} : std::nullopt,
+        .rf_slew_ppm_per_second = uses_environment(inputs) ?
+            std::optional{inputs.shift_hz == 0. ? 0. : motion.rf.ppm_per_second()} : std::nullopt
     };
     // Fast interprets every nonzero declaration as a two-path Gaussian
     // diffuse stress with a full 2-sigma width. The manual fixed-ray fixture
@@ -939,7 +1079,7 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
     if (profile.wide_offset_pool())
         return plan_wide_offset(result, inputs, channel, rf_clock_error, waveform);
     if (!explicit_deep_hold && profile.position_pool == PositionPool::hf_wide_352 &&
-        ordinary_carrier_error > ordinary_carrier_limit_hz) {
+        (ordinary_carrier_error > ordinary_carrier_limit_hz || inputs.carrier_slew_hz_per_second)) {
         // The ordinary grid's carrier limit is not a physical cutoff for
         // compact rolling. Quote the full pool in its normal SSB passband
         // before narrowing the allocation or requiring a wide receive IF.
@@ -961,6 +1101,10 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
             (compact.word_seconds == 0. || full_plan.margin_db > compact.margin_db)) return full_plan;
         return compact;
     }
+    if (inputs.carrier_slew_hz_per_second) {
+        result.limit = "Matrix rate-only carrier search requires a guarded rolling waveform.";
+        return result;
+    }
 
     const auto base = result;
     std::vector<LinkPlan> viable;
@@ -968,8 +1112,16 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
     bool limited_by_drift = false, limited_by_fast_search = false, limited_by_platform = false;
     bool limited_by_rolling_carrier = false;
     const auto transmit_watts = std::pow(10., (inputs.transmit_dbm - 30.) / 10.);
-    const auto motion_amplitude = [&](double carrier_error) {
-        return detail::declared_wander_fraction * carrier_error;
+    const auto oscillator_loss = [&](const Profile& geometry, double carrier_error, double residual) {
+        if (inputs.experimental_daily_carrier)
+            return stationary_motion_loss(geometry, detail::declared_wander_fraction * carrier_error, residual);
+        const auto slew = carrier_slew_for_profile(inputs, geometry, motion);
+        const auto envelope = ordinary_carrier_envelope(geometry, carrier_error,
+            std::max(residual, held_carrier_residual(geometry, baseband.clock_error_ppm)),
+            slew, baseband.clock_error_ppm);
+        const auto loss = absolute_carrier_motion_loss(geometry, envelope, residual);
+        limited_by_rolling_carrier |= !std::isfinite(loss);
+        return loss;
     };
     const auto phase_loss = [&](const Profile& geometry) {
         return phase_diffusion_loss(geometry, base.declared_oscillators.phase_rad_sqrt_s);
@@ -982,6 +1134,7 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
         auto candidate = base;
         candidate.profile = geometry;
         candidate.search = candidate_search;
+        candidate.declared_oscillators.carrier_slew_hz_per_second = carrier_slew_for_profile(inputs, geometry, motion);
         candidate.word_seconds = seconds;
         candidate.block_en0_db = available;
         candidate.required_en0_db = required;
@@ -1081,7 +1234,7 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
                 break;
             }
             candidate_search.validate(profile.iq_rate());
-            const auto motion_loss = stationary_motion_loss(profile, motion_amplitude(carrier_error), bin_spacing / 4.);
+            const auto motion_loss = oscillator_loss(profile, carrier_error, bin_spacing / 4.);
             const auto required = required_energy(profile, channel) + phase_loss(profile) + motion_loss +
                 drift_projection_loss(residual_sweep, bin_spacing) + clock_loss;
             auto candidate = quote(profile, candidate_search, required, carrier_error, motion_loss);
@@ -1106,7 +1259,7 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
         const auto carrier_error = rf_clock_error + baseband.clock_error_ppm * 1.e-6 * maximum_audio_frequency(profile);
         const auto diffuse_eligible = supports_long_diffuse_projection(profile.iq_rate(), channel,
             baseband.clock_error_ppm, carrier_error, inputs.drift_hz_per_second);
-        limited_by_rolling_carrier = !standard && !diffuse_eligible;
+        limited_by_rolling_carrier |= !standard && !diffuse_eligible;
         if (carrier_error <= ordinary_carrier_limit_hz && (standard || diffuse_eligible)) {
             auto held_search = base.search;
             held_search.carrier_radius_hz = std::max(profile.bin_spacing_hz() / 4., carrier_error);
@@ -1118,7 +1271,7 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
                 profile.cells_per_tone = cells;
                 profile.copies = copies;
                 if (!compatible(profile, channel)) continue;
-                const auto motion_loss = stationary_motion_loss(profile, motion_amplitude(carrier_error),
+                const auto motion_loss = oscillator_loss(profile, carrier_error,
                     held_carrier_residual(profile, baseband.clock_error_ppm));
                 const auto required = held_energy_target(profile, channel, baseband.clock_error_ppm, held_search) +
                     phase_loss(profile);
@@ -1166,11 +1319,11 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
                     const auto projection_loss = trajectory_projection_allowance(profile, rf_clock_error);
                     const auto required = held_energy_target(profile, channel, baseband.clock_error_ppm, long_search) +
                         phase_loss(profile);
-                    const auto fixed_loss = stationary_motion_loss(profile, motion_amplitude(carrier_error),
-                        held_carrier_residual(profile, baseband.clock_error_ppm));
+                    const auto residual = held_carrier_residual(profile, baseband.clock_error_ppm);
+                    const auto fixed_loss = oscillator_loss(profile, carrier_error, residual);
                     auto fixed = quote(profile, long_search, required + fixed_loss, carrier_error, fixed_loss);
                     consider_single_visit(fixed);
-                    if (fixed.fits || fixed_loss <= projection_loss) continue;
+                    if (!inputs.experimental_daily_carrier || fixed.fits || fixed_loss <= projection_loss) continue;
 
                     auto moving = long_search;
                     moving.long_carrier_wander_hz = static_cast<float>(carrier_error);
@@ -1236,7 +1389,8 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
         }
         return std::move(*best);
     }
-    if (viable.empty() && limited_by_rolling_carrier) {
+    if (viable.empty() && (limited_by_rolling_carrier || uses_environment(inputs)) &&
+        profile.position_pool == PositionPool::hf_wide_352) {
         // A spread can rule out the 6.25 Hz waveform even though the
         // radio error remains inside the ordinary carrier search. Retain
         // the full compact tone pool and use guarded moving-carrier
@@ -1263,8 +1417,11 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
     detail.imbue(std::locale::classic());
     if (limited_by_drift) detail << "The automatic drift limit excludes some longer profiles. ";
     if (limited_by_platform) detail << "The platform audio sample range excludes some longer profiles. ";
-    if (limited_by_rolling_carrier)
-        detail << "The declared carrier or clock exceeds the wide-spacing rolling projection's envelope. ";
+    if (limited_by_rolling_carrier) {
+        detail << "The declared carrier or clock exceeds the rolling projection's envelope. ";
+        if (inputs.oscillator_environment == OscillatorEnvironment::offset_only && !inputs.experimental_daily_carrier)
+            detail << "Select an oscillator environment to evaluate a guarded rolling waveform. ";
+    }
     detail << std::fixed << std::setprecision(2)
            << "Best eligible Matrix profile is " << result.margin_shortfall_db
            << " dB short of the requested " << inputs.reserve_db << " dB reserve in the provisional sensitivity model. "
@@ -1284,7 +1441,7 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
 
 void apply_declared_simulation(Simulation& simulation, const LinkPlan& plan, bool wander) {
     simulation.oscillators = plan.declared_oscillators;
-    simulation.oscillators->wander = wander;
+    simulation.oscillators->wander &= wander;
     simulation.channel = plan.simulation_channel;
     simulation.spread_hz = plan.doppler_hz;
     simulation.delay_ms = plan.delay_ms;

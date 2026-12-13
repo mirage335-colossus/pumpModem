@@ -18,6 +18,27 @@ outputs here. Follow the material lifecycle in docs/development.md.
 
 
 
+Matrix Modem Oscillator Slew Tweaking
+=============================================================================================================
+The oscillator models are explicitly named, and oscillator drift is extremely well researched. Typical PC clock, audio clock, etc, free-running crystals with +/-200ppm stability, typical cheap SSB radio crystals (eg. ATS Mini V4), typical high quality amateur radio oscillators especially such as the IC-7100, and GPS DO, etc, under various reasonable environmental conditions, are all well studied in community and academic research. Plausible somewhat worse than typical slew can be established.
+
+The user should not be distracted, confused, and bothered, in the midst of operational use, with determining a plausible slew for themselves, least of all in Hz/s. The percentage of the oscillator's drift that can reasonably happen, should be plausibly assessed.
+
+At the very least, plausible different percentages of drift to slew through, such as 20%/200ppm/5min should be labeled dropdown options, and these should be based on typical responses to the suggested environmental conditions, such as typical HVAC, etc, affecting oscillators in typical enclosures, etc, of typical consumer electronics (IC-7100) or OEM lab equipment (eg. GPS DO), etc.
+
+-
+
+That sinusoidal model is a very bad assumption. The drift may be bounded by a certain maximum rate, but is definitely not bounded to that rate, any other rate, any particular rate over any time, etc. The oscillator frequency may vary with neighboring electronics heating, local HVAC, cloudy/sunlit, automotive parking location, deliberate shade, neighboring electronics cooling airflow, etc, humidity, etc. There may be more relevant conditions. Best to assume this is unpredictable, and rely only on drift amount and rate bounds from real-world testing of comparable oscillators, and preferably if feasible not assume the best or even typical case.
+
+
+Please improve.
+
+
+
+
+
+
+
 Matrix Modem Test Suite Improvement - Mostly Maintenance and Rebalancer Improvements (Fable 5.2 may help)
 =============================================================================================================
 Please contemplate and improve, as appropriate, regarding the substance of this critique and associated raw logs. However, please do not change the nature of the test suites or the capability - this is a one time pass/fail test usually used by users as a quick regression test on their own hardware, not something to gather a statistically significant sample specifically for development, and the modem itself similarly exists for a practical use case needing rapid development and rapid programming maintenance.
