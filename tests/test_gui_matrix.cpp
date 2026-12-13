@@ -3683,6 +3683,17 @@ void matrix_console_applies_link_presets() {
     check_preset("vhf","--tx-power 40W --path-loss-db 200 --noise-dbm-hz -174 --extra-margin-db 3 "
         "--oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-best --waveform auto "
         "--shift 1.44e+08 --carrier auto --oscillator-environment auto",true);
+    auto uhf_settings=launch_command::parse_matrix_link(app.field(F::matrix_link_command).text);
+    uhf_settings.shift_hz=450e6;
+    app.edit(F::matrix_link_rf_shift,"4.5e8");
+    settle();
+    const auto& uhf_estimate=app.field(F::matrix_link_plan).text;
+    check(launch_command::parse_matrix_link(app.field(F::matrix_link_command).text)==uhf_settings&&
+          app.field(F::matrix_profile).selected=="auto"&&app.field(F::matrix_link_capture).selected=="auto"&&
+          !app.field(F::matrix_preamble_repeats).enabled&&
+          uhf_estimate.find("±450.0000 Hz at the RF shift")!=std::string::npos&&
+          uhf_estimate.find("Required receive audio")!=std::string::npos,
+          "Matrix did not accept the full 450 MHz oscillator allowance in ordinary capture");
     constexpr std::string_view verified_eme="--modem matrix --tx-power 1500W --path-loss-db 186 --noise-dbm-hz -178 --extra-margin-db 3 "
         "--oscillator crystal --rf-oscillator gpsdo-xo --spread-preset eme-focused --waveform auto "
         "--shift 5.8e+09 --carrier auto --oscillator-environment verified-lock";

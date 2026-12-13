@@ -130,6 +130,8 @@ struct SimulationDataOutage {
 
 constexpr std::size_t simulation_interval_limit = 64;
 
+inline constexpr double max_simulation_arrival_seconds = 60.;
+
 struct Simulation {
     Channel channel = Channel::diffuse;
     double block_en0_db = 32;

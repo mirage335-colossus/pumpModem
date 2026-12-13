@@ -609,9 +609,9 @@ Options parse(int argc, char** argv) {
          options.ordinals || options.ordinal_offset))
         throw std::invalid_argument("--utc-clock-offset must be between -60 and +60 seconds and replaces ordinal controls");
     if ((options.link_auto || options.utc_clock_offset || options.data_address || options.data_utc_ns) &&
-        (!(options.arrival >= 0 && options.arrival <= 20) ||
+        (!(options.arrival >= 0 && options.arrival <= max_simulation_arrival_seconds) ||
         !std::isfinite(options.clock_ppm) || std::abs(options.clock_ppm) > 1000))
-        throw std::invalid_argument("UTC capture requires arrival between 0 and 20 seconds and clock offset within 1000 ppm");
+        throw std::invalid_argument("UTC capture requires arrival between 0 and 60 seconds and clock offset within 1000 ppm");
     const auto ordinals = options.ordinals.value_or(8);
     if (ordinals == 0 || ordinals > 16 || options.ordinal_offset.value_or(0) >= ordinals)
         throw std::invalid_argument("Ordinals must be from 1 through 16 and include the selected opening address");
@@ -961,7 +961,10 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
                 if (window_samples == 0)
                     throw std::invalid_argument("Quiet timing window is shorter than half an IQ sample");
                 const auto fit = profile.long_tone_energy() ? profile.acquisition_step_samples() : profile.tone_samples();
-                const auto initial_samples = profile.block_samples() + (search.configured_start ? 0 : fit);
+                // The short SSB receiver compares the checkpoints of one
+                // tone before scoring its first blind group.
+                const auto startup_support = profile.short_ssb_rolling_waveform() ? profile.tone_samples() : fit;
+                const auto initial_samples = profile.block_samples() + (search.configured_start ? 0 : startup_support);
                 const auto clock_ppm = std::abs(search.clock_trial_ppm);
                 const auto clock_margin = std::size_t(std::ceil(profile.block_samples() * clock_ppm /
                                                                  (1.e6 - clock_ppm)));

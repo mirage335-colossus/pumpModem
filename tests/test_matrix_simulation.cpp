@@ -5285,10 +5285,130 @@ void sub9_blind_utc_capture() {
         }), "Matrix Sub9 admitted a mismatched UTC address");
 }
 
+void uhf_ic7100_link_and_reception() {
+    using namespace datapump::matrix;
+    using namespace std::chrono_literals;
+    const Profile geometry{.address_mode = AddressMode::utc};
+    const LinkInputs link{.transmit_dbm = 46.020599913279625, .path_loss_db = 200., .noise_dbm_hz = -174.,
+        .reserve_db = 3., .shift_hz = 450e6, .baseband_oscillator = "crystal", .shift_oscillator = "ic-7100",
+        .spread = "hf-best"};
+    const auto plan = plan_link(link, geometry);
+    require(plan.fits, "Matrix rejected the 450 MHz IC-7100 link: " + plan.limit);
+
+    const auto& profile = plan.profile;
+    const auto center = profile.receive_audio_center_hz();
+    const auto first = profile.position_begin();
+    const auto last = first + profile.position_extent() - 1;
+    require(!profile.wide_audio_capture() && !plan.requires_automatic_tuning && !plan.recommended_lead_in_repeats &&
+            plan.uncompensated_rf_error_hz == 450. && plan.search.carrier_radius_hz > 450.f &&
+            plan.search.carrier_slew_hz_per_second && *plan.search.carrier_slew_hz_per_second >= 1.8 &&
+            plan.search.clock_tolerance_ppm == 100.f && plan.margin_db >= link.reserve_db &&
+            plan.minimum_capture_audio_hz <= center + profile.position_hz(first) - plan.carrier_error_hz &&
+            plan.maximum_capture_audio_hz >= center + profile.position_hz(last) + plan.carrier_error_hz &&
+            plan.minimum_capture_audio_hz >= wide_offset_audio_low_hz &&
+            plan.maximum_capture_audio_hz <= wide_offset_audio_high_hz && spread_compatible(profile, link.spread),
+            "Matrix 450 MHz plan lost ordinary SSB capture, the declared oscillator allowances or link reserve");
+    const auto explicit_search = plan_search_for_profile(link, profile);
+    require(explicit_search.carrier_radius_hz == plan.search.carrier_radius_hz &&
+            explicit_search.carrier_slew_hz_per_second == plan.search.carrier_slew_hz_per_second &&
+            explicit_search.wide_offset_guard_hz == plan.search.wide_offset_guard_hz &&
+            explicit_search.spread_bins == plan.search.spread_bins &&
+            explicit_search.wide_offset_section_bins == plan.search.wide_offset_section_bins,
+            "Matrix manual receive planning changed the Auto search at 450 MHz");
+
+    auto outside_capture = link;
+    outside_capture.shift_oscillator = "cb-ssb";
+    const auto rejected = plan_link(outside_capture, geometry);
+    require(!rejected.fits, "Matrix accepted ±18 kHz of RF uncertainty in its SSB receive capture");
+
+    constexpr std::array<std::uint16_t, 1> word_341{341}, word_173{173};
+    constexpr std::array<std::uint16_t, 2> continued_words{341, 173};
+    struct Case {
+        unsigned seed;
+        int sign;
+        std::span<const std::uint16_t> payloads;
+        std::chrono::milliseconds scheduled_offset;
+        double arrival_seconds;
+    };
+    const std::array cases{Case{16176, -1, word_173, 0ms, 2.23}, Case{16176, -1, word_173, 0ms, 10.1},
+        Case{16176, -1, word_173, 0ms, 60.}, Case{16176, -1, word_341, 29ms, 2.23},
+        Case{7633, 1, continued_words, 29ms, 2.23}};
+    const auto key = datapump::Crypto::amateur();
+    auto search = plan.search;
+    search.compute = Compute::cpu;
+    search.workers = 4;
+    search.workspace_bytes = 192u * 1024 * 1024;
+    search.quiet_slots = 1;
+    search.keep_detector = false;
+    search.keep_tone_scope = false;
+    for (const auto& [seed, sign, payloads, scheduled_offset, arrival_seconds] : cases) {
+        // These seeds place RF near each signed tolerance edge while the
+        // declared crystal clock and aperiodic oscillator motion remain active.
+        Simulation channel{.block_en0_db = plan.block_en0_db, .seed = seed, .arrival_seconds = arrival_seconds};
+        apply_declared_simulation(channel, plan);
+        channel.scheduled_data_utc = UtcTime{1'800'000'000s} + scheduled_offset;
+        channel.capture_clock_offset = -sign * 5750ms;
+        if (payloads.size() > 1) {
+            const auto dwell = plan.word_seconds / profile.tone_count();
+            channel.path_gains = {{{arrival_seconds + plan.word_seconds + dwell, plan.word_seconds - 2 * dwell}, 6.}};
+        }
+        require(channel.channel == Channel::diffuse && channel.oscillators && channel.oscillators->wander &&
+                !channel.oscillators->tuned_rf_error_hz,
+                "Matrix simulation omitted the diffuse channel or narrowed the declared oscillator range");
+        std::optional<SimulationOscillatorReport> oscillator;
+        std::vector<Receipt> events;
+        const auto processing = simulate(profile, key, search, payloads, channel, [&](SessionUpdate update) {
+            if (update.oscillators) oscillator = update.oscillators;
+            for (auto& event : update.receipts)
+                if (event.decision == Decision::data || event.decision == Decision::complete)
+                    events.push_back(std::move(event));
+        });
+        require(oscillator && oscillator->observed_samples == processing.received &&
+                sign * (sign > 0 ? oscillator->maximum_rf_hz : oscillator->minimum_rf_hz) > 430. &&
+                std::max(-oscillator->minimum_carrier_slew_hz_per_second,
+                         oscillator->maximum_carrier_slew_hz_per_second) > .1,
+                "Matrix 450 MHz replay missed oscillator motion near the signed RF tolerance edge");
+        const auto opening = utc_data_start_at_or_after(*channel.scheduled_data_utc, profile.utc_opening_period());
+        const auto data_address = utc_transmit_word_address(profile, opening, 0);
+        const auto quiet_address = utc_transmit_word_address(profile, opening, payloads.size());
+        const auto recovered = [&] {
+            if (events.size() != payloads.size() + 1 || !processing.rolling_projection || processing.input_gaps)
+                return false;
+            for (std::size_t word = 0; word < payloads.size(); ++word) {
+                const auto& event = events[word];
+                if (event.decision != Decision::data || event.acquired != (word == 0) || event.payload != payloads[word] ||
+                    event.ordinal != utc_transmit_word_address(profile, opening, word)) return false;
+            }
+            return events.back().decision == Decision::complete && events.back().ordinal == quiet_address &&
+                events.back().scored_through > events[payloads.size() - 1].scored_through + profile.block_samples() / 2;
+        }();
+        if (!recovered) {
+            auto diagnostic = "Matrix 450 MHz replay lost DATA at address " + std::to_string(data_address) +
+                " or quiet at address " + std::to_string(quiet_address) + " with seed " + std::to_string(seed) +
+                ", arrival " + std::to_string(arrival_seconds) + " s and " + std::to_string(processing.input_gaps) +
+                " gaps. Expected words";
+            for (const auto word : payloads) diagnostic += " " + std::to_string(word);
+            for (const auto& event : events) {
+                diagnostic += " [address " + std::to_string(event.ordinal) + ", word " +
+                    std::to_string(event.payload.value_or(words)) + ", carrier " + std::to_string(event.carrier_hz) +
+                    " Hz, onset " + std::to_string(event.first_sample / profile.iq_rate_hz()) + " s, scored from " +
+                    std::to_string(event.score_first_sample / profile.iq_rate_hz()) + " s, score " +
+                    std::to_string(event.score) + "/" + std::to_string(event.cutoff) + "]";
+            }
+            throw std::runtime_error(diagnostic);
+        }
+    }
+}
+
 } // namespace
 
 int main(int argc, const char* const* argv) {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--uhf") {
+            uhf_ic7100_link_and_reception();
+            std::cout << "Matrix UHF simulation validation passed\n";
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--eme-tuning") {
             automatic_tuner_recenters_from_keyed_data();
             automatic_eme_tuning_from_outside_capture();
@@ -5325,6 +5445,7 @@ int main(int argc, const char* const* argv) {
         rate_only_carrier_reception();
         carrier_restart_nominates_both_fragments();
         environmental_carrier_planning();
+        uhf_ic7100_link_and_reception();
         automatic_tuner_recenters_from_keyed_data();
         eme_rf_references_and_external_tuning();
         coarse_wide_eme_half_tone_acquisition();

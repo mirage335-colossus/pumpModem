@@ -1447,6 +1447,40 @@ reference, and abrupt radio retuning lies outside the declared
 continuous-motion envelope.
 [Measured HF Doppler and delay](https://www.frontiersin.org/journals/astronomy-and-space-sciences/articles/10.3389/fspas.2026.1848834/full)
 
+For the VHF preset's link budget with **RF shift** edited to **450 MHz**,
+Auto can retain all 128 positions at 15.625 Hz spacing in ordinary SSB
+capture. The IC-7100-class declaration requires ±450 Hz of relative RF
+offset and about 1.8 Hz/s of slew. When the established holds cannot meet
+the reserve, Auto can use a single 48-cell visit per tone with 1.024 s
+checkpoints. The shorter word limits the excursion that any one carrier
+search must cover. A passing cold search compares a further timing
+neighborhood covering both sides of the UTC allowance plus three tone dwells.
+An ambiguous result can extend the comparison in bounded batches for up to
+another half word of starts. The receiver retains the best candidate at
+the original admission cutoff, so the added comparison costs time and
+history without raising the minimum receive score. Once DATA sets
+the timing, successor searches stay near that sample position and allow for
+sample-clock slip, reducing overlap with the preceding word. The 450 MHz
+case takes 98.304 s per DATA word and quotes
+3.47 dB of margin against the requested 3 dB. The receiver needs roughly
+298–3,386 Hz of usable audio and the full ±450.28 Hz carrier search.
+An IC-7100-class declaration models the reference. Icom specifies its
+oscillator tolerance at 430 MHz and lists up to 35 W on the 430/440 MHz
+bands. [IC-7100 specifications](https://www.icomjapan.com/lineup/products/131/#Specifications)
+
+Native diffuse replays covered both signs near the RF limit with ±5.75 s
+of capture-clock mismatch, a DATA continuation and physical quiet. A
+fixed 16-candidate confirmation missed a 19.7 s arrival. With 22 candidates
+the receiver recovered that case but admitted the wrong word at 30 s and
+60 s arrivals. Bounded sequential confirmation recovered both longer
+arrivals, including a 60 s replay with 3 dB higher received signal. The
+simulator permits up to 60 s of leading capture before DATA. Ordinary
+48 kHz PCM recovered DATA and scored quiet at −449 and +449 Hz and
+rejected a narrower negotiated band. Separate wrong-key controls admitted
+false DATA at both 144 and 450 MHz. With four CPU workers on a Ryzen 5 PRO
+5650U, two warmed 30 s noise-only windows took 0.086–0.135 compute seconds
+per scored second, with no gaps or DATA admissions.
+
 A native steady-tone converter check over 250–3,500 Hz at the 1,850 Hz
 center measured less than 0.002 dB of desired-signal gain variation and
 no in-search-band image above −93 dB relative to the tone.

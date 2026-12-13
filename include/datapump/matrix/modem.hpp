@@ -64,18 +64,22 @@ inline constexpr unsigned extended_centered_visit_cells = legacy_max_long_tone_c
 inline constexpr unsigned long_tone_checkpoint_cells = 16;
 // Wide-offset holds count cells in each physical visit.
 inline constexpr unsigned short_wide_offset_hold = 32;
+inline constexpr unsigned short_wide_offset_single_visit_hold = 48;
 inline constexpr unsigned wide_eme_coarse_hold = long_tone_checkpoint_cells;
 inline constexpr unsigned wide_eme_coarse_checkpoint_cells = wide_eme_coarse_hold / 2;
 inline constexpr unsigned wide_offset_affine_max_hold = 1600;
 inline constexpr unsigned wide_offset_quadratic_max_hold = 8448;
 inline constexpr unsigned wide_offset_extended_two_visit_hold = 43008;
 inline constexpr unsigned wide_offset_longer_two_visit_hold = 131072;
-inline constexpr std::array wide_offset_long_tone_holds{short_wide_offset_hold, 96u, 192u, 416u, 800u,
+inline constexpr std::array wide_offset_long_tone_holds{short_wide_offset_hold, short_wide_offset_single_visit_hold,
+    96u, 192u, 416u, 800u,
     wide_offset_affine_max_hold, 2304u, 3200u, 6400u, 7680u, 7936u, wide_offset_quadratic_max_hold,
     10240u, 12800u, 16384u, wide_offset_extended_two_visit_hold, 78336u, 102400u,
     wide_offset_longer_two_visit_hold, legacy_max_long_tone_cells, long_tone_holds.back()};
 
 constexpr unsigned wide_offset_checkpoint_factor(unsigned cells_per_tone) {
+    // Keep three timing looks per tone in the short single-visit shape.
+    if (cells_per_tone == short_wide_offset_single_visit_hold) return 1;
     // Merge more power rows for the longer, curved paths. The scored arrival
     // grid is independent of the public 2.048-second launch and key grid.
     if (cells_per_tone > 3200) return max_long_checkpoint_factor;
@@ -113,6 +117,7 @@ constexpr bool wide_offset_daily_two_visit_hold(unsigned copies, unsigned cells_
 
 constexpr bool valid_wide_offset_long_tone_hold(unsigned copies, unsigned cells_per_tone) {
     if (cells_per_tone == short_wide_offset_hold) return copies == 2;
+    if (cells_per_tone == short_wide_offset_single_visit_hold) return copies == 1;
     const auto visits_fit = (copies == 1 && cells_per_tone != wide_offset_longer_two_visit_hold) ||
         (copies == 2 && cells_per_tone <= wide_offset_quadratic_max_hold / 2) ||
         wide_offset_daily_two_visit_hold(copies, cells_per_tone);
@@ -205,6 +210,9 @@ struct Profile {
             address_mode == AddressMode::utc &&
             (cells_per_tone == short_wide_offset_hold || cells_per_tone == wide_eme_coarse_hold) &&
             copies == 1 && !hopping;
+    }
+    constexpr bool short_ssb_rolling_waveform() const {
+        return wide_offset_pool() && cells_per_tone == short_wide_offset_single_visit_hold;
     }
     constexpr bool valid_rolling_tone_hold() const {
         return eme_rolling_waveform() || (iq_rate() == 8000 && copies == compact_rolling_copies() &&
@@ -338,6 +346,20 @@ struct Profile {
     constexpr unsigned acquisition_step_samples() const {
         if (sub9()) return 8;
         return long_tone_energy() ? rolling_checkpoint_cells() * long_checkpoint_factor() * cell_samples : cell_samples / 8;
+    }
+    constexpr unsigned short_ssb_confirmation_starts() const {
+        if (!short_ssb_rolling_waveform() || address_mode != AddressMode::utc) return 0;
+        // Compare both sides of the UTC clock allowance plus room for
+        // partial-word matches that precede the true onset by several tones.
+        // The first checkpoint is included.
+        const auto step = std::int64_t(acquisition_step_samples()) * iq_sample_period_ns();
+        const auto clock = std::chrono::nanoseconds(2 * utc_search_radius).count();
+        const auto span = clock + 3 * std::int64_t(tone_samples()) * iq_sample_period_ns();
+        return 1 + unsigned((span + step - 1) / step);
+    }
+    constexpr std::size_t short_ssb_confirmation_history() const {
+        const auto starts = short_ssb_confirmation_starts();
+        return starts ? starts * acquisition_step_samples() + block_samples() / 2 : 0;
     }
     constexpr bool utc_uniform_calendar() const { return waveform != Waveform::standard || long_tone_energy(); }
     constexpr bool utc_exact_calendar() const { return utc_opening_period() != utc_data_start_period; }

@@ -1396,7 +1396,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         throw std::invalid_argument("Unknown Matrix simulation channel");
     if (!std::isfinite(settings.block_en0_db) || settings.block_en0_db < -40 || settings.block_en0_db > 100 ||
         !std::isfinite(settings.arrival_seconds) ||
-        settings.arrival_seconds < 0 || settings.arrival_seconds > 20 ||
+        settings.arrival_seconds < 0 || settings.arrival_seconds > max_simulation_arrival_seconds ||
         !std::isfinite(settings.delay_ms) || settings.delay_ms < 0 || settings.delay_ms > 500 ||
         !std::isfinite(settings.spread_hz) || settings.spread_hz < 0 || settings.spread_hz > 100 ||
         !std::isfinite(settings.common_doppler_hz) || std::abs(settings.common_doppler_hz) > 31.25)

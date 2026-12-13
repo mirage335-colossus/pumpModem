@@ -496,23 +496,23 @@ unsigned Search::tracking_radius_steps(const Profile& profile) const {
     // The slowest admissible sample clock gives the greater displacement.
     // Each passing DATA resets the timing anchor, while quiet slots advance
     // the nominal prediction. Leave one step for coarse onset quantization.
-    const auto slip_words = profile.wide_eme_capture ? 2u : quiet_slots;
+    const bool anchored = profile.wide_eme_capture || profile.short_ssb_rolling_waveform();
+    const auto slip_words = anchored ? 2u : quiet_slots;
     const double slip = double(profile.block_samples()) * slip_words * clock_tolerance_ppm /
                         (1.e6 - clock_tolerance_ppm);
     // Long-word energy can pass on either side of the true UTC onset. The
     // exact calendar binds the key to one launch point, but local timing
     // still has up to twice the capture clock allowance between hypotheses.
-    // Wide EME's checkpoint phase grid binds subsequent lookups to the sample
-    // position that admitted DATA. Apply the full UTC uncertainty when
-    // choosing blind addresses, without looking back into the previous word
-    // for a tracked successor.
-    const double utc_uncertainty = !profile.wide_eme_capture && (profile.long_tone_energy() || profile.sub9()) &&
+    // Short rolling profiles bind subsequent lookups to the sample position
+    // that admitted DATA. Apply the full UTC uncertainty to blind addresses
+    // without looking far enough back for the previous word to mask quiet.
+    const double utc_uncertainty = !anchored && (profile.long_tone_energy() || profile.sub9()) &&
         profile.address_mode == AddressMode::utc ?
         2. * std::chrono::duration<double>(utc_search_radius).count() * profile.iq_rate_hz() : 0.;
     const double steps = 1 + std::ceil((slip + utc_uncertainty) / profile.acquisition_step_samples());
     if (!(steps <= max_tolerant_track_steps))
         throw Error("Matrix held-tone clock tolerance exceeds the tracked timing window.");
-    const auto minimum_steps = profile.wide_eme_capture ? 1u : default_track_steps;
+    const auto minimum_steps = anchored ? 1u : default_track_steps;
     const auto radius = std::max(minimum_steps, static_cast<unsigned>(steps));
     // The extended radius may change tile shape, but stays inside the
     // row capacity of the existing maximum-copy tracked search.
@@ -654,6 +654,13 @@ struct Receiver::Impl {
     std::optional<TransmitTimeRange> transmit_time;
     std::optional<std::uint64_t> last_bucket;
     bool aligned = false, fixed_timing = false, open = false;
+    bool confirming_short_acquisition = false;
+    struct ShortAcquisition {
+        std::uint64_t start, end;
+        unsigned count;
+        SearchPeaks peaks;
+    };
+    std::optional<ShortAcquisition> short_acquisition;
     double tracked_clock_ppm = 0;
     unsigned quiet = 0;
 
@@ -671,8 +678,11 @@ struct Receiver::Impl {
               std::uint64_t(std::ceil(block * s.clock_trial_ppm / (1.e6 - s.clock_trial_ppm))) : 0),
           left_support(s.clock_trial_ppm ? detail::fractional_support_samples : 0),
           track_steps(s.tracking_radius_steps(p)),
-          group_starts(p.long_tone_energy() ? 1u : p.sub9() ? sub9_starts_per_group :
-              std::min(max_starts, std::max(1u, 1024u / tones))),
+          // Compare a whole tone of adjacent onset hypotheses before committing
+          // the short SSB word. Early partial overlaps can also score as DATA.
+          group_starts(p.short_ssb_rolling_waveform() ? unsigned(p.tone_samples() / p.acquisition_step_samples()) :
+              p.long_tone_energy() ? 1u : p.sub9() ? sub9_starts_per_group :
+                  std::min(max_starts, std::max(1u, 1024u / tones))),
           aperture_step(s.fine_phase_search ? 1u : p.acquisition_step_samples()),
           shift_count(s.long_diffuse_projection ? 0 : int(std::ceil(search.carrier_radius_hz / bin_hz))),
           clip_rows(!p.sub9() && std::size_t(1 + 2 * shift_count) >= detail::coherent_shift_minimum &&
@@ -693,7 +703,9 @@ struct Receiver::Impl {
         if (profile.long_tone_energy()) {
             // Retain a word and the full left/right tracking support. One
             // ingest chunk may finish several checkpoints before scoring.
-            const auto retention = block + fit_radius + (2 * track_steps + 1) * aperture_step +
+            const auto starts = std::max(2 * track_steps + 1, profile.short_ssb_confirmation_starts());
+            const auto retention = block + fit_radius +
+                                   std::max(starts * std::size_t(aperture_step), p.short_ssb_confirmation_history()) +
                                    detail::LongPower::maximum_batch_samples;
             std::optional<detail::LongDiffuse> diffuse;
             if (s.long_diffuse_projection)
@@ -853,7 +865,10 @@ struct Receiver::Impl {
         // Keep the predecessor of the oldest onset that can still be scored.
         // A new timestamp cannot date an hours-old onset at the nominal
         // sample rate to within the UTC search when the sample clock slips.
-        const auto reach = block + (2 * track_steps + 4) * aperture_step + detail::LongPower::maximum_batch_samples;
+        const auto starts = std::max(2 * track_steps + 1, profile.short_ssb_confirmation_starts()) + 3;
+        const auto reach = block + std::max(starts * std::size_t(aperture_step),
+            profile.short_ssb_confirmation_history() + 3 * std::size_t(aperture_step)) +
+            detail::LongPower::maximum_batch_samples;
         const auto oldest = received - std::min<std::uint64_t>(received, reach);
         const auto after = std::ranges::upper_bound(long_capture_history, oldest, {}, &CaptureAnchor::sample);
         if (after != long_capture_history.begin())
@@ -4078,10 +4093,14 @@ struct Receiver::Impl {
     }
 
     unsigned acquisition_starts() const {
-        if (!search.acquisition_window_samples) return group_starts;
+        auto starts = confirming_short_acquisition ? profile.short_ssb_confirmation_starts() : group_starts;
+        if (short_acquisition)
+            starts = static_cast<unsigned>(std::min<std::uint64_t>(starts,
+                (short_acquisition->end - next) / aperture_step));
+        if (!search.acquisition_window_samples) return starts;
         const auto age = next - acquisition_origin;
         if (age > *search.acquisition_window_samples) return 0;
-        return unsigned(std::min<std::uint64_t>(group_starts,
+        return unsigned(std::min<std::uint64_t>(starts,
             (*search.acquisition_window_samples - age) / aperture_step + 1));
     }
 
@@ -4492,6 +4511,52 @@ struct Receiver::Impl {
         return groups;
     }
 
+    void commit_short_acquisition(std::uint64_t start, unsigned count, const SearchPeaks& peaks,
+                                  std::vector<Receipt>& receipts, std::stop_token stop) {
+        const auto best = [](const SearchPeaks& candidate) -> const Peak& {
+            return ratio(candidate.wander) > ratio(candidate.energy) ? candidate.wander : candidate.energy;
+        };
+        if (!confirming_short_acquisition) {
+            if (ratio(best(peaks)) > 1.f) {
+                // A partial word can pass under a different UTC address before
+                // the true onset is scoreable. Recheck the nearby starts first.
+                confirming_short_acquisition = true;
+                if (acquisition_starts() > count) return;
+                confirming_short_acquisition = false;
+            }
+            commit_group(start, count, peaks, receipts, stop);
+            return;
+        }
+
+        if (!short_acquisition) {
+            short_acquisition = ShortAcquisition{start, start + profile.short_ssb_confirmation_history(), count, peaks};
+        } else if (ratio(best(peaks)) > ratio(best(short_acquisition->peaks))) {
+            *short_acquisition = {start, short_acquisition->end, count, peaks};
+        }
+        const auto& candidate = *short_acquisition;
+        const auto& peak = best(candidate.peaks);
+        const auto boundary = start + count * std::uint64_t(aperture_step);
+        // A strong interior peak can finish the comparison early. A weaker
+        // peak keeps its original cutoff and can win after the bounded scan.
+        // End the scan well before a full word of new start opportunities, so
+        // a stronger continuation does not displace the opening word.
+        constexpr float early_confirmation_ratio = 1.5f;
+        const bool well_supported = ratio(peak) >= early_confirmation_ratio &&
+            boundary - peak.start >= profile.tone_samples();
+        if (!well_supported && ratio(peak) > 1.f) {
+            next = boundary;
+            if (acquisition_starts()) return;
+        }
+
+        const auto selected = std::exchange(short_acquisition, std::nullopt);
+        confirming_short_acquisition = false;
+        if (selected->start != start) {
+            prepare(utc_menu(selected->start, selected->start + (selected->count - 1) * std::uint64_t(aperture_step)), stop);
+            if (search.keep_detector) project_long(selected->start, selected->count, stop);
+        }
+        commit_group(selected->start, selected->count, selected->peaks, receipts, stop);
+    }
+
     void run(std::vector<Receipt>& receipts, std::stop_token stop) {
         while (ready()) {
             if (stop.stop_requested()) throw Error("Matrix reception stopped.");
@@ -4519,7 +4584,10 @@ struct Receiver::Impl {
             prepare(menu, stop);
             if (!batch_groups) {
                 const auto peaks = score(start, count, stop);
-                commit_group(start, count, peaks, receipts, stop);
+                if (utc_blind && profile.short_ssb_rolling_waveform())
+                    commit_short_acquisition(start, count, peaks, receipts, stop);
+                else
+                    commit_group(start, count, peaks, receipts, stop);
                 continue;
             }
             const auto calendar_step = fixed_timing ? block : 0;
@@ -4563,6 +4631,8 @@ struct Receiver::Impl {
         next = received + left_support;
         aligned = false;
         fixed_timing = false;
+        confirming_short_acquisition = false;
+        short_acquisition.reset();
         search.configured_utc_opening.reset();
         transmit_time.reset();
         last_bucket.reset();

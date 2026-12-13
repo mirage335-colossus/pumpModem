@@ -923,11 +923,15 @@ void require_wide_if_conversion() {
     captured.clear();
 }
 
-void require_wide_long_audio_capture(double carrier_hz = 0., bool wide_eme = false) {
+enum class LongAudioCapture { diffuse, wide_if, wide_eme, uhf };
+
+void require_wide_long_audio_capture(LongAudioCapture capture = LongAudioCapture::diffuse, double carrier_hz = 0.) {
     using namespace std::chrono;
     using namespace datapump;
     using namespace datapump::matrix;
-    const bool wide_if = carrier_hz != 0.;
+    const bool wide_if = capture == LongAudioCapture::wide_if;
+    const bool wide_eme = capture == LongAudioCapture::wide_eme;
+    const bool uhf = capture == LongAudioCapture::uhf;
     Profile profile = wide_if ? crystal_audio_profile() :
         Profile{.copies = 1, .cells_per_tone = 800, .address_mode = AddressMode::utc, .waveform = Waveform::wide_125};
     const auto key = Crypto::amateur();
@@ -949,12 +953,24 @@ void require_wide_long_audio_capture(double carrier_hz = 0., bool wide_eme = fal
             throw std::runtime_error("Matrix wide EME did not plan the full 5.8 GHz IC-7100 tolerance: " + plan.limit);
         profile = plan.profile;
     }
+    double required_high_hz = 0.;
+    if (uhf) {
+        inputs = {.transmit_dbm = 46.020599913279625, .path_loss_db = 200., .noise_dbm_hz = -174.,
+            .reserve_db = 3., .shift_hz = 450e6, .baseband_oscillator = "crystal", .shift_oscillator = "ic-7100",
+            .spread = "hf-best"};
+        const auto plan = plan_link(inputs, {.address_mode = AddressMode::utc});
+        if (!plan.fits || plan.profile.wide_audio_capture() || plan.search.carrier_radius_hz < 450. ||
+            plan.minimum_capture_audio_hz > 400. || plan.maximum_capture_audio_hz < 3300.)
+            throw std::runtime_error("Matrix UHF did not plan the full IC-7100 tolerance in standard audio: " + plan.limit);
+        profile = plan.profile;
+        required_high_hz = plan.maximum_capture_audio_hz;
+    }
     auto search = plan_search_for_profile(inputs, profile);
     search.compute = Compute::cpu;
     search.keep_detector = false;
     search.workers = 2;
     if (wide_eme) search.quiet_slots = 1;
-    if (wide_eme && carrier_hz < 0.) {
+    if ((wide_eme || uhf) && carrier_hz < 0.) {
         // Check the negotiated hardware, even when the backend presents
         // converted PCM at the correct logical rate.
         const auto previous_capture_passband = capture_passband;
@@ -966,14 +982,18 @@ void require_wide_long_audio_capture(double carrier_hz = 0., bool wide_eme = fal
             } catch (const Error& error) {
                 refused = std::string_view(error.what()).starts_with(diagnostic);
             }
-            if (!refused || ready) throw std::runtime_error("Matrix wide EME opened an insufficient hardware IF");
+            if (!refused || ready) throw std::runtime_error("Matrix opened an insufficient hardware receive band");
         };
-        reject_capture("eme-low-rate-fixture", profile.capture_audio_high_hz(),
-            "Matrix wide EME IF requires at least 48 kHz hardware capture");
-        reject_capture("fixture", 8000., "Selected audio device cannot pass");
+        if (wide_eme) {
+            reject_capture("eme-low-rate-fixture", profile.capture_audio_high_hz(),
+                "Matrix wide EME IF requires at least 48 kHz hardware capture");
+            reject_capture("fixture", 8000., "Selected audio device cannot pass");
+        } else {
+            reject_capture("fixture", required_high_hz - 10., "Selected audio device cannot pass");
+        }
         capture_passband = previous_capture_passband;
     }
-    if (!wide_if && (!search.long_diffuse_projection || search.long_diffuse_doppler_hz != 55.f))
+    if (capture == LongAudioCapture::diffuse && (!search.long_diffuse_projection || search.long_diffuse_doppler_hz != 55.f))
         throw std::runtime_error("Matrix wide audio fixture did not select the declared diffuse search");
 
     const auto data_start = utc_data_start_at_or_after(UtcTime{seconds{1'800'000'000}}, profile.utc_opening_period());
@@ -981,7 +1001,7 @@ void require_wide_long_audio_capture(double carrier_hz = 0., bool wide_eme = fal
     constexpr std::uint16_t payload = 713;
     const auto schedule = expected_utc_schedule(profile, key, data_start, 0);
     auto capture_profile = profile;
-    if (wide_eme) {
+    if (wide_eme || uhf) {
         capture_profile.audio_carrier_hz = profile.receive_audio_center_hz() + carrier_hz;
         capture_profile.wide_eme_capture = false;
     } else if (wide_if) {
@@ -1021,7 +1041,10 @@ void require_wide_long_audio_capture(double carrier_hz = 0., bool wide_eme = fal
     unsigned closures = 0;
     bool continuous = true, scored_quiet = true;
     const auto previous_capture_passband = capture_passband;
-    if (wide_if) capture_passband = profile.capture_audio_high_hz();
+    if (capture != LongAudioCapture::diffuse) capture_passband = profile.capture_audio_high_hz();
+    // Broad power apertures can place the reported carrier away from the
+    // injected frequency even when the keyed word is correctly recovered.
+    const auto carrier_tolerance_hz = (uhf ? 2. : 1.) * profile.bin_spacing_hz();
     listen(profile, key, search, "fixture", [&](SessionUpdate update) {
         processed_iq_samples.store(update.processing.received);
         continuous &= update.processing.input_gaps == 0;
@@ -1029,7 +1052,8 @@ void require_wide_long_audio_capture(double carrier_hz = 0., bool wide_eme = fal
             if (receipt.decision == Decision::data && receipt.payload) {
                 const bool expected = receipt.ordinal == expected_address && receipt.acquired &&
                     update.processing.capture_utc_source == CaptureUtcSource::provider_timestamp &&
-                    (!wide_if || std::abs(receipt.carrier_hz - carrier_hz) <= profile.bin_spacing_hz());
+                    (capture == LongAudioCapture::diffuse ||
+                        std::abs(receipt.carrier_hz - carrier_hz) <= carrier_tolerance_hz);
                 if (!expected && acquisition_error.empty()) {
                     acquisition_error = "Matrix wide audio reported unexpected DATA payload " +
                         std::to_string(*receipt.payload) + ", UTC address " + std::to_string(receipt.ordinal) +
@@ -1057,6 +1081,7 @@ void require_wide_long_audio_capture(double carrier_hz = 0., bool wide_eme = fal
     if (words != std::vector{payload} || closures != 1)
         throw std::runtime_error("Matrix wide long waveform did not round-trip over PCM and close on scored quiet");
 }
+
 }
 
 int main(int argc, char* argv[]) {
@@ -1070,14 +1095,14 @@ int main(int argc, char* argv[]) {
         }
         if (argc == 2 && std::string_view(argv[1]) == "--wide-if") {
             require_wide_if_conversion();
-            require_wide_long_audio_capture(-3000.);
-            require_wide_long_audio_capture(3000.);
+            require_wide_long_audio_capture(LongAudioCapture::wide_if, -3000.);
+            require_wide_long_audio_capture(LongAudioCapture::wide_if, 3000.);
             std::cout << "Matrix wide IF recovered both signed RF edges and scored physical quiet.\n";
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--eme-wide") {
-            require_wide_long_audio_capture(-5750., true);
-            require_wide_long_audio_capture(5750., true);
+            require_wide_long_audio_capture(LongAudioCapture::wide_eme, -5750.);
+            require_wide_long_audio_capture(LongAudioCapture::wide_eme, 5750.);
             std::cout << "Matrix wide EME recovered both signed RF edges through 48 kHz PCM and scored physical quiet.\n";
             return 0;
         }
@@ -1087,15 +1112,22 @@ int main(int argc, char* argv[]) {
             std::cout << "Matrix EME train PCM, UTC openings, progress and quiet-slot scope passed.\n";
             return 0;
         }
+        if (argc == 2 && std::string_view(argv[1]) == "--uhf-audio") {
+            require_wide_long_audio_capture(LongAudioCapture::uhf, -449.);
+            require_wide_long_audio_capture(LongAudioCapture::uhf, 449.);
+            std::cout << "Matrix UHF recovered both signed RF edges through ordinary PCM and scored physical quiet.\n";
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--sub9-audio") {
             require_sub9_audio();
             std::cout << "Matrix Sub9 bounded PCM transmit and fractional capture passed.\n";
             return 0;
         }
         if (argc != 1) throw std::invalid_argument(
-            "Usage: test_matrix_audio [--wide-long|--wide-if|--eme-wide|--eme-train|--sub9-audio]");
+            "Usage: test_matrix_audio [--wide-long|--wide-if|--eme-wide|--eme-train|--uhf-audio|--sub9-audio]");
         require_capture_overflow_report();
         require_wide_if_conversion();
+        require_wide_long_audio_capture(LongAudioCapture::uhf, -449.);
         transmitted.clear();
         Profile profile;
         profile.copies = 1;

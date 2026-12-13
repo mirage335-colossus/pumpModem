@@ -116,9 +116,10 @@ std::uint64_t estimate_workspace_bytes(const Profile& profile, const Search& sea
     const auto addresses = profile.utc_exact_calendar() ?
         (deepest ? max_long_utc_candidates : max_utc_candidates) : max_utc_menu;
     const auto tracked_starts = std::uint64_t{2} * search.tracking_radius_steps(profile) + 1;
+    const auto rolling_starts = std::max(tracked_starts, std::uint64_t{profile.short_ssb_confirmation_starts()});
     const auto coarse_starts = profile.sub9() ? sub9_starts_per_group :
         4 * std::clamp<std::uint64_t>(1024 / std::max<std::uint64_t>(1, tones), 1, 16);
-    const auto rows = multiply(tones, rolling ? tracked_starts : std::max(tracked_starts, coarse_starts));
+    const auto rows = multiply(tones, rolling ? rolling_starts : std::max(tracked_starts, coarse_starts));
     const auto map_per_tone = sizeof(Tone) + (std::uint64_t{words} + 1) * sizeof(std::uint32_t);
     const auto maps = multiply(multiply(addresses, tones), map_per_tone);
     // Sub9 retains raw power, both contrast planes and the noise-weighted retry.
@@ -139,7 +140,8 @@ std::uint64_t estimate_workspace_bytes(const Profile& profile, const Search& sea
     if (rolling) {
         const auto step = profile.acquisition_step_samples();
         constexpr auto receive_batch = std::uint64_t{16} * long_tone_checkpoint_cells * cell_samples;
-        const auto retained = add(add(samples, multiply(tracked_starts + 1, step)), receive_batch);
+        const auto window = std::max(multiply(rolling_starts, step), std::uint64_t{profile.short_ssb_confirmation_history()});
+        const auto retained = add(add(add(samples, step), window), receive_batch);
         const auto columns = search.long_diffuse_translations ? 3 * grid_positions : bins;
         const auto prefix_rows = add(round_up_divide(retained, step), 1);
         bytes = add(bytes, multiply(multiply(prefix_rows, columns), sizeof(std::uint32_t)));

@@ -1157,15 +1157,20 @@ LinkPlan plan_wide_offset(LinkPlan base, const LinkInputs& inputs, const tuning:
             }
         }
     };
-    consider(short_wide_offset_hold + 1, wide_offset_affine_max_hold, false);
+    consider(short_wide_offset_single_visit_hold + 1, wide_offset_affine_max_hold, false);
     if (viable.empty()) consider(wide_offset_affine_max_hold + 1, legacy_wide_offset_deep_hold, false);
     if (viable.empty()) consider(wide_offset_affine_max_hold + 1, wide_offset_long_tone_holds.back(), true);
     if (viable.empty()) consider(wide_offset_extended_two_visit_hold + 1, wide_offset_longer_two_visit_hold, true, true);
-    // Try one checkpoint per visit when the declared motion and spread make
-    // every established power geometry unquotable.
+    // Keep the established two-visit fallback for unquotable geometries.
     if (viable.empty() && !closest && uses_environment(inputs))
         consider(short_wide_offset_hold, short_wide_offset_hold, false);
-
+    // A shorter single visit limits the worst-case excursion over a word
+    // without reducing the carrier envelope or changing the receive IF.
+    if (viable.empty() && (uses_environment(inputs) || inputs.carrier_slew_hz_per_second)) {
+        consider(short_wide_offset_single_visit_hold, short_wide_offset_single_visit_hold, false);
+        if (viable.empty())
+            consider(short_wide_offset_single_visit_hold, short_wide_offset_single_visit_hold, true);
+    }
     if (allow_wide_if && inputs.allow_automatic_eme_capture && !capture_admitted && compatible_pool &&
         !profile.wide_if_capture && clock_ppm <= 100. &&
         inputs.drift_hz_per_second == 0.) {
