@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <numeric>
 #include <numbers>
 #include <optional>
@@ -63,6 +64,99 @@ constexpr std::uint64_t delayed_seed_mask = 0x4d41545249584432ULL;
 constexpr unsigned maximum_gpu_lanes = 4;
 constexpr unsigned minimum_gpu_blocks = 16;
 constexpr unsigned batch_blocks = detail::simulation_vulkan_maximum_samples / input_chunk;
+
+std::size_t replay_fft_samples(const Profile& profile, const Simulation& settings) {
+    auto slew = std::abs(settings.drift_hz_per_second);
+    if (settings.oscillators) {
+        const auto& model = *settings.oscillators;
+        const auto rf_ppm = model.shared_reference ? model.clock_bound_ppm : model.rf_bound_ppm;
+        const auto audio_edge = std::abs(profile.receive_audio_center_hz()) + profile.iq_rate() / 2.;
+        const auto daily_slew = daily_angular_rate * fraction_per_ppm *
+            (rf_ppm * std::abs(model.shift_hz) + model.clock_bound_ppm * audio_edge);
+        slew = model.wander ? model.carrier_slew_hz_per_second.value_or(daily_slew) : 0.;
+    }
+    // Keep each look within a hold, with a bin wide enough for the declared
+    // spread and a carrier that moves at most half a bin during the look.
+    for (std::size_t length = input_chunk; length > cell_samples; length /= 2) {
+        const auto seconds = double(length) / profile.iq_rate();
+        if (length <= profile.tone_samples() && 2. * settings.spread_hz * seconds <= 1. &&
+            slew * seconds * seconds <= .5)
+            return length;
+    }
+    return cell_samples;
+}
+
+class ReplaySpectrum {
+public:
+    ReplaySpectrum(std::size_t fft_samples, std::size_t total_samples, std::size_t bucket_samples,
+                   std::stop_token stop)
+        : total_samples_(total_samples), bucket_samples_(bucket_samples), plan_(fft_samples, stop),
+          fft_(fft_samples), sum_(fft_samples) {
+        start_bucket(0);
+    }
+
+    void start_bucket(std::size_t first) {
+        first_ = first;
+        // Existing raw rows end one cell after their lattice positions. Use
+        // every fourth raw row as a spectrum boundary, plus the final row.
+        const auto phase = first < cell_samples ? 0 : (first - cell_samples) % bucket_samples_;
+        const auto advance = bucket_samples_ - phase + (first < cell_samples ? cell_samples - first : 0);
+        end_ = first + std::min(total_samples_ - first, advance);
+        first_frame_ = first / fft_.size() + (first % fft_.size() != 0);
+        frames_ = end_ / fft_.size() > first_frame_ ? end_ / fft_.size() - first_frame_ : 0;
+        // Longer replays can spend more samples reducing periodogram variance
+        // while remaining a bounded fraction of the channel sample stream.
+        looks_ = frames_ ? std::clamp<std::size_t>(frames_ / 4, 1, 256) : 0;
+        next_look_ = measured_ = 0;
+        std::ranges::fill(sum_, 0.);
+    }
+
+    void collect(std::size_t offset, std::span<const Sample> chunk, std::size_t through, std::stop_token stop) {
+        // FFT lengths divide renderer chunks and UTC refresh boundaries, so
+        // complete frames never need a second copy across chunk boundaries.
+        for (; next_look_ < looks_; ++next_look_) {
+            const auto frame = first_frame_ + (2 * next_look_ + 1) * frames_ / (2 * looks_);
+            const auto start = frame * fft_.size();
+            if (start + fft_.size() > through) break;
+            if (start < offset) continue;
+            std::ranges::copy(chunk.subspan(start - offset, fft_.size()), fft_.begin());
+            modem::detail::search_fft::fft(fft_, false, plan_, stop);
+            for (std::size_t i = 0; i < sum_.size(); ++i)
+                sum_[i] += std::norm(fft_[i]);
+            ++measured_;
+        }
+    }
+
+    std::shared_ptr<const AveragedCaptureSpectrum> finish(std::size_t through, double noise_variance) {
+        if (through != end_) return {};
+        std::shared_ptr<AveragedCaptureSpectrum> result;
+        if (measured_) {
+            const auto length = fft_.size();
+            result = std::make_shared<AveragedCaptureSpectrum>();
+            result->first_sample = first_;
+            result->fft_samples = length;
+            result->looks = measured_;
+            result->power_db.resize(length);
+            if (noise_variance > 0)
+                result->noise_reference_db = float(10 * std::log10(noise_variance / double(length)));
+            const auto scale = 1. / (double(length) * double(length) * double(measured_));
+            for (std::size_t i = 0; i < length; ++i) {
+                const auto power = sum_[(i + length / 2) & (length - 1)] * scale;
+                result->power_db[i] = float(10 * std::log10(std::max(1.e-24, power)));
+            }
+        }
+        start_bucket(through);
+        return result;
+    }
+
+private:
+    const std::size_t total_samples_, bucket_samples_;
+    const modem::detail::search_fft::FloatPlan plan_;
+    std::vector<Sample> fft_;
+    std::vector<double> sum_;
+    std::size_t first_ = 0, end_ = 0, first_frame_ = 0, frames_ = 0;
+    std::size_t looks_ = 0, next_look_ = 0, measured_ = 0;
+};
 
 // The historical daily stress supplies conditional comparison replays.
 struct DailyCurve {
@@ -1403,9 +1497,15 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     const auto capture_stride = std::max<std::size_t>(1,
         (capture_cells + simulation_capture_row_limit - 3) / (simulation_capture_row_limit - 1));
     std::optional<modem::detail::search_fft::FloatPlan> capture_plan;
+    std::optional<ReplaySpectrum> capture_spectrum;
     if (observe_received) {
         try { capture_plan.emplace(cell_samples, stop); }
         catch (...) { /* Display preparation is optional. */ }
+        if (capture_plan && profile.long_tone_energy()) {
+            try { capture_spectrum.emplace(replay_fft_samples(profile, settings), output_count,
+                                           4 * capture_stride * cell_samples, stop); }
+            catch (...) { /* Keep the ordinary capture observations. */ }
+        }
     }
     std::size_t last_capture_input_end = 0;
     bool capture_gap = false;
@@ -1593,8 +1693,22 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             try {
                 // A discontinuity in input is different from a skipped FFT
                 // snapshot. Keep a gap pending until the next observed row.
-                capture_gap |= offset != last_capture_input_end;
+                if (offset != last_capture_input_end) {
+                    capture_gap = true;
+                    if (capture_spectrum) capture_spectrum->start_bucket(offset);
+                }
                 last_capture_input_end = offset + count;
+                const auto spectrum_through = [&](std::size_t through) -> std::shared_ptr<const AveragedCaptureSpectrum> {
+                    if (!capture_spectrum) return {};
+                    try {
+                        capture_spectrum->collect(offset, chunk, through, stop);
+                        return capture_spectrum->finish(through, noise_variance);
+                    } catch (...) {
+                        // The optional average can fail independently of raw FFT and IQ observations.
+                        capture_spectrum.reset();
+                        return {};
+                    }
+                };
                 for (std::size_t first = 0; first < count && !stop.stop_requested(); first += cell_samples) {
                     const auto absolute = offset + first;
                     const auto samples = std::min<std::size_t>(cell_samples, count - first);
@@ -1609,13 +1723,16 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                     // samples, making expected bin power variance / samples.
                     if (noise_variance > 0)
                         row.noise_reference_db = static_cast<float>(10 * std::log10(noise_variance / double(samples)));
+                    row.averaged_spectrum = spectrum_through(absolute + samples);
                     std::copy_n(chunk.begin() + first, samples, row.iq.begin());
                     detail::measure_capture_row(row, *capture_plan, profile.wide_if_capture);
                     observe_received(std::move(row));
                 }
+                if (!stop.stop_requested()) (void)spectrum_through(offset + count);
             } catch (...) {
                 // An optional observer must not stop post-channel scoring.
                 capture_plan.reset();
+                capture_spectrum.reset();
             }
             work.observer_seconds += elapsed(observer_started);
         }

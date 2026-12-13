@@ -96,25 +96,48 @@ return to receive follow and the previous receive scope view. Select
 **Transmit output** to inspect the retained TX tones or the simulated signal
 before the channel.
 
-The **Captured FFT** plane shows measured spectra on the audio grid. Long
-simulations keep up to 2,048 FFT snapshots across the replay. Their spacing
-and measured FFT duration appear in the caption where capture is sparse.
-Receive simulation FFT levels share a modeled bin-noise reference. The
-detector plane shows the receiver's normalized power on its corrected grid,
-including the winning carrier trajectory when applicable. For long holds,
-these are tone averages displayed from −0.5 to +3.0 dB relative to the
-normalized background. White corresponds to roughly twice that background
-power. The simulation's TX waterfall shows the emitted waveform before the
-channel and receiver noise. These views let
-the same replay show a weak detector observation even when its tone is
-submerged in the individual capture spectra. Follow keeps the latest scored
-decision available while the plots continue along the capture timeline.
+**Receive spectrum** is the default waterfall plane. It plots audio-bin
+power from the receiver's actual input across the configured search band,
+within the retained capture bins. Simulation uses the modeled noise power per
+FFT bin as a common reference. Live audio tracks a smoothed noise estimate
+across the receive band and keeps each estimate with its captured row. The
+caption gives the reference and resolution. Retuning future link settings
+keeps the original capture geometry when replaying a completed simulation.
+
+For long simulations, the receive spectrum averages up to 256 evenly spaced,
+non-overlapping FFTs per time interval in linear power. Each interval uses
+up to a quarter of its complete FFTs, with a minimum of one when any fit.
+The FFT length uses the active IQ rate, tone duration, Doppler spread and
+oscillator slew. The caption shows how much IQ contributed and the elapsed
+interval it represents.
+This makes sustained weak tones easier to see against noise without using
+decoded tone identities to build the spectrum. Narrow, stable tones benefit
+from a longer FFT aperture, while spread and drift limit that aperture.
+The noise-relative scale is −3 to +9 dB for a single FFT and −1 to +3 dB
+for the long replay averages. When pixels are wider than the frequency bins,
+each pixel keeps the strongest included bin so narrow lines remain visible.
+[Periodogram averaging](https://doi.org/10.1109/TAU.1967.1161901) · [Spectrum Lab QRSS settings](https://qsl.net/d/dl4yhf/speclab/qrss_quickstart.htm)
+
+**Captured FFT** shows single measured snapshots on the audio grid. Long
+simulations keep up to 2,048 snapshots with their original measured aperture
+and spacing. **Receiver detector** and **Per-tone evidence** show corrected
+receiver data for the selected track after it is scored. For long holds, the
+detector tone averages span −0.5 to +3.0 dB relative to the normalized
+background. The **Phase reference** selector changes phase readouts. The TX
+waterfall shows the emitted waveform before the simulated channel. Follow
+keeps the latest decision available as the plots advance on the capture timeline.
 For the 1 mW, 175 dB HF Typical example with −174 dBm/Hz input noise,
 the received C/N₀ is −1 dB-Hz. An aligned tone contributes −12.94 dB
 signal-to-noise ratio in one 15.625 Hz raw FFT bin. Across 32,768 paired
 native FFT observations with and without a centered tone, mean bin power
-rose by 0.211 dB, compared with the calculated 0.215 dB. The plotted
-detector power instead uses the receiver's normalized tone averages.
+rose by 0.211 dB, compared with the calculated 0.215 dB. A native CPU replay
+with the declared diffuse channel and oscillator motion retained 2,048 FFT
+snapshots plus 512 averaged spectra, usually 256 FFTs at 1.953 Hz per bin
+over 628 s intervals. A single quiet bin across the averaged rows fluctuated
+by 0.28 dB RMS around the modeled floor. The 1,150-pixel-wide raster showed
+faint narrow traces in DATA and the same background scale into scored quiet.
+The run recovered the word and closed on one scored quiet slot. Capture and
+progress observers together accounted for 2.07 s of the 96 s local run.
 In the 1 mW, 180 dB HF moderate Console check, each regular FFT measured
 0.16 s and snapshots were spaced 128.16 s apart. All 2,048 snapshots remained
 available after quiet closure. Selecting `t` showed the same 13 DATA excerpts

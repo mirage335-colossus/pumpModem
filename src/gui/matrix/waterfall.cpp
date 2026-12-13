@@ -7,6 +7,7 @@
 #include <cmath>
 #include <iomanip>
 #include <limits>
+#include <numbers>
 #include <sstream>
 #include <stdexcept>
 
@@ -24,11 +25,28 @@ struct CaptureBins {
     int first_bin;
 };
 
-CaptureBins capture_bins(const matrix::Profile& profile, std::size_t begin, std::size_t count) {
-    if (!profile.wide_if_capture) return {begin, count, matrix::first_bin};
+CaptureBins capture_bins(const matrix::Profile& profile, std::size_t begin, std::size_t count,
+                         double guard_hz = 0.) {
+    if (!profile.wide_if_capture) {
+        const auto guard = static_cast<std::size_t>(std::ceil(std::min(
+            guard_hz / profile.bin_spacing_hz(), double(matrix::grid_positions))));
+        const auto guarded_begin = begin - std::min(begin, guard);
+        const auto end = std::min<std::size_t>(matrix::grid_positions, begin + count + guard);
+        return {guarded_begin, end - guarded_begin, matrix::first_bin};
+    }
     constexpr auto half = std::size_t(matrix::cell_samples / 2);
     const auto radius = std::min(half - 1, static_cast<std::size_t>(profile.capture_iq_edge_hz() / profile.bin_spacing_hz()));
     return {half - radius, 2 * radius + 1, -static_cast<int>(half)};
+}
+
+CaptureBins receive_bins(const matrix::Profile& profile, std::size_t begin, std::size_t count,
+                         double guard_hz, std::size_t fft_samples, bool full_fft) {
+    const auto coarse = capture_bins(profile, begin, count, guard_hz);
+    if (!full_fft) return coarse;
+    const auto factor = static_cast<int>(fft_samples / matrix::cell_samples);
+    const auto first = -static_cast<int>(fft_samples / 2);
+    const auto low = (coarse.first_bin + static_cast<int>(coarse.begin)) * factor;
+    return {static_cast<std::size_t>(low - first), (coarse.count - 1) * factor + 1, first};
 }
 
 std::span<const float> capture_power(const matrix::CaptureRow& capture, const matrix::Profile& profile) {
@@ -94,6 +112,14 @@ ToneFootprint tone_footprint(int position, std::size_t begin, std::size_t count,
     return {bin_edge(bin, count, width), bin_edge(bin + 1, count, width)};
 }
 
+ToneFootprint spectrum_tone_footprint(int position, const CaptureBins& bins, unsigned width) {
+    if (bins.count <= width) return tone_footprint(position, bins.begin, bins.count, width);
+    if (position < static_cast<int>(bins.begin) || position >= static_cast<int>(bins.begin + bins.count))
+        return {};
+    const auto x = bin_edge(static_cast<std::size_t>(position) - bins.begin + 1, bins.count, width) - 1;
+    return {x, x + 1};
+}
+
 bool on_tone_bracket(unsigned y, unsigned first, unsigned end) {
     const auto length = std::min(3U, end - first);
     const auto top = first + (end - first - length) / 2;
@@ -117,6 +143,7 @@ float row_value(const matrix::DetectorRow& row, WaterfallView view, unsigned pos
     case WaterfallView::evidence:
         return row.evidence[position];
     case WaterfallView::fft_power:
+    case WaterfallView::receive_spectrum:
         break;
     }
     return std::numeric_limits<float>::quiet_NaN();
@@ -139,6 +166,12 @@ double normalized_live_power(float value) {
     // scale instead of stretching each row independently.
     if (!std::isfinite(value)) return 0.;
     return std::clamp((static_cast<double>(value) + 100.) / 80., 0., 1.);
+}
+
+double normalized_spectrum_power(float level, bool noise_relative, bool averaged) {
+    if (!noise_relative) return normalized_live_power(level);
+    if (!std::isfinite(level)) return 0.;
+    return averaged ? (static_cast<double>(level) + 1.) / 4. : (static_cast<double>(level) + 3.) / 12.;
 }
 
 const matrix::DetectorTrack* branch_for_track(const matrix::Receipt& receipt, WaterfallTrack track) {
@@ -166,7 +199,8 @@ bool receipt_is_data(const matrix::Receipt& receipt) {
 }
 
 int capture_tone_position(int position, const matrix::Receipt& receipt, const matrix::DetectorTrack* branch,
-                          const matrix::Profile& profile, int first_bin, std::uint64_t sample) {
+                          const matrix::Profile& profile, int first_bin, std::uint64_t sample,
+                          std::size_t fft_samples = matrix::cell_samples) {
     // The detector's corrected bin is not a physical FFT bin. Stationary
     // and affine fits can be mapped at the observed time. A long trajectory
     // uses piecewise search offsets that these display receipts do not carry.
@@ -181,9 +215,9 @@ int capture_tone_position(int position, const matrix::Receipt& receipt, const ma
     const auto clock = branch ? branch->clock_ppm : receipt.clock_ppm;
     const auto offset = profile.position_hz(static_cast<std::size_t>(position));
     const auto physical = (offset + carrier) * (1. + clock * 1.e-6) + drift * elapsed;
-    const auto corrected = (physical + receipt.receive_audio_center_hz - profile.receive_audio_center_hz()) /
-        profile.bin_spacing_hz() - first_bin;
-    const auto columns = profile.wide_if_capture ? matrix::cell_samples : matrix::grid_positions;
+    const auto corrected = (physical + receipt.receive_audio_center_hz - profile.receive_audio_center_hz()) *
+        fft_samples / profile.iq_rate() - first_bin;
+    const auto columns = first_bin == matrix::first_bin ? matrix::grid_positions : fft_samples;
     if (!(corrected > -.5 && corrected < columns - .5)) return -1;
     return static_cast<int>(std::lround(corrected));
 }
@@ -382,8 +416,10 @@ void Waterfall::push(std::shared_ptr<const matrix::Receipt> receipt) {
     }
 }
 
-void Waterfall::configure_profile(const matrix::Profile& profile) {
+void Waterfall::configure_profile(const matrix::Profile& profile, double carrier_guard_hz, bool averaged_replay) {
     profile_ = profile;
+    carrier_guard_hz_ = std::isfinite(carrier_guard_hz) ? std::max(0., carrier_guard_hz) : 0.;
+    averaged_replay_ = averaged_replay;
     set_zoom(zoom_);
     position_begin_ = profile.position_begin();
     // The spectrum includes the FFT bins between the keyed tone positions.
@@ -400,6 +436,65 @@ void Waterfall::configure_profile(const matrix::Profile& profile) {
     live_iq_summary_capacity_=static_cast<std::size_t>((retained+live_iq_summary_bucket_samples_-1)/
         live_iq_summary_bucket_samples_)+2;
     for(const auto& row:live_rows_)append_iq_summary(*row.capture);
+}
+
+void Waterfall::estimate_live_noise(LiveRow& row, const LiveRow* previous) const {
+    row.live_bin_noise_db.reset();
+    const auto& capture = *row.capture;
+    if (replay_through_ || averaged_replay_ || capture.noise_reference_db) return;
+    const auto profile = profile_.value_or(matrix::Profile{});
+    const auto bins = capture_bins(profile, position_begin_, position_count_, carrier_guard_hz_);
+    const auto power = capture_power(capture, profile);
+    if (power.size() < bins.begin + bins.count) return;
+    std::array<float, matrix::cell_samples> reference;
+    auto count = std::size_t{0};
+    for (const auto bin : power.subspan(bins.begin, bins.count))
+        if (std::isfinite(bin)) reference[count++] = bin;
+    if (!count) return;
+    const auto median = reference.begin() + count / 2;
+    std::nth_element(reference.begin(), median, reference.begin() + count);
+    // A complex Gaussian FFT bin has exponential power. Relate its median
+    // to mean power and normalize partial rows to a common FFT length first.
+    if (*median <= -230.f) return;
+    const auto length_adjustment = 10.f * std::log10(float(capture.sample_count) / matrix::cell_samples);
+    const auto floor_db = *median - 10.f * std::log10(std::numbers::ln2_v<float>) + length_adjustment;
+    const bool contiguous = previous && !capture.gap_before &&
+        capture.first_sample == previous->capture->first_sample + previous->capture->sample_count;
+    const auto old_floor = contiguous ? previous->live_bin_noise_db : std::nullopt;
+    const auto weight = -std::expm1(-float(capture.sample_count) / (2 * iq_rate()));
+    row.live_bin_noise_db = old_floor ? std::lerp(*old_floor, floor_db, weight) : floor_db;
+}
+
+std::optional<Waterfall::SpectrumRef> Waterfall::receive_spectrum(const LiveRow& row) const {
+    const auto& capture = *row.capture;
+    const auto end = capture.first_sample + capture.sample_count;
+    if (averaged_replay_) {
+        const auto& summary = capture.averaged_spectrum;
+        if (!summary || !summary->looks || summary->first_sample >= end ||
+            summary->fft_samples < matrix::cell_samples || !std::has_single_bit(summary->fft_samples) ||
+            summary->power_db.size() != summary->fft_samples) return {};
+        return SpectrumRef{summary->power_db, summary->noise_reference_db, summary->fft_samples,
+            summary->looks, summary->first_sample, end, summary->noise_reference_db.has_value()};
+    }
+    auto noise = capture.noise_reference_db;
+    if (!noise && row.live_bin_noise_db)
+        noise = *row.live_bin_noise_db - 10.f * std::log10(float(capture.sample_count) / matrix::cell_samples);
+    const auto profile = profile_.value_or(matrix::Profile{});
+    return SpectrumRef{capture_power(capture, profile), noise, matrix::cell_samples, 1,
+        capture.first_sample, end, capture.noise_reference_db.has_value()};
+}
+
+std::optional<Waterfall::SpectrumRef> Waterfall::selected_receive_spectrum() const {
+    const auto end = selected_capture_end();
+    const auto duration = waterfall_window_samples();
+    const auto first = end > duration ? end - duration : 0;
+    for (auto row = live_rows_.rbegin(); row != live_rows_.rend(); ++row) {
+        if (row->capture->first_sample + row->capture->sample_count <= first) break;
+        auto spectrum = receive_spectrum(*row);
+        if (spectrum && spectrum->first < end && spectrum->end > first &&
+            (!replay_through_ || !follow_ || spectrum->end <= end)) return spectrum;
+    }
+    return {};
 }
 
 void Waterfall::reset_iq_summary() {
@@ -475,6 +570,8 @@ void Waterfall::push_live(std::shared_ptr<const matrix::CaptureRow> capture) {
             duplicate->capture = std::move(capture);
             reset_iq_summary();
             for(const auto& row:live_rows_)append_iq_summary(*row.capture);
+            for (auto row = duplicate; row != live_rows_.end(); ++row)
+                estimate_live_noise(*row, row == live_rows_.begin() ? nullptr : &row[-1]);
         } else {
             live_rows_.clear();
             rows_.clear();
@@ -484,7 +581,9 @@ void Waterfall::push_live(std::shared_ptr<const matrix::CaptureRow> capture) {
         }
     }
     if (live_rows_.empty() || capture_sample > live_rows_.back().capture->first_sample) {
-        live_rows_.push_back({std::move(capture), {}, 0});
+        LiveRow row{std::move(capture), {}, 0, {}};
+        estimate_live_noise(row, live_rows_.empty() ? nullptr : &live_rows_.back());
+        live_rows_.push_back(std::move(row));
         appended = true;
         append_iq_summary(*live_rows_.back().capture);
     }
@@ -729,29 +828,40 @@ const matrix::DetectorRow* Waterfall::selected() const {
 }
 
 std::string Waterfall::inspector_text() const {
-    const auto* reference = selected_ref();
-    if (view_ == WaterfallView::fft_power || (view_ == WaterfallView::detector && !has_visible_detector())) {
-        if (live_rows_.empty()) return view_ == WaterfallView::fft_power ?
-            "Waiting for captured FFT samples" : "Waiting for Matrix receiver observations";
+    if (view_ == WaterfallView::receive_spectrum) {
+        const auto spectrum = selected_receive_spectrum();
+        if (!spectrum) return averaged_replay_ ? "Waiting for receive spectrum averages" : "Waiting for received spectrum";
+        const auto profile = profile_.value_or(matrix::Profile{});
+        const auto bins = receive_bins(profile, position_begin_, position_count_, carrier_guard_hz_, spectrum->fft_samples,
+                                       averaged_replay_);
+        if (spectrum->power_db.size() < bins.begin + bins.count) return "No received spectrum in view";
+        auto peak = -std::numeric_limits<float>::infinity();
+        for (const auto power : spectrum->power_db.subspan(bins.begin, bins.count))
+            if (std::isfinite(power)) peak = std::max(peak, power);
+        return "Peak " + number(peak - spectrum->noise_db.value_or(0), 1) +
+            (spectrum->noise_db ? " dB vs noise" : " dBFS");
+    }
+    if (view_ == WaterfallView::fft_power) {
+        if (live_rows_.empty()) return "Waiting for captured FFT samples";
         const auto& capture = *live_rows_[live_rows_.size() - 1 - selected_row_].capture;
         const auto end=selected_capture_end();
         const auto duration=waterfall_window_samples();
         if(capture.first_sample>=end||(end>duration&&capture.first_sample+capture.sample_count<=end-duration))
             return "No captured FFT samples in view";
         const auto profile = profile_.value_or(matrix::Profile{});
-        const auto bins = capture_bins(profile, position_begin_, position_count_);
+        const auto bins = capture_bins(profile, position_begin_, position_count_, carrier_guard_hz_);
         const auto power = capture_power(capture, profile);
         if (power.size() < bins.begin + bins.count) return "No captured FFT samples in view";
         float peak=-std::numeric_limits<float>::infinity();
         for (const auto value : power.subspan(bins.begin, bins.count))
             if (std::isfinite(value)) peak = std::max(peak, value);
         const auto scale = capture.noise_reference_db;
-        return std::string(view_ == WaterfallView::detector ? "Captured FFT · detector pending · sample " :
-            "Measured FFT · sample ") + std::to_string(capture.first_sample) + " · peak " +
+        return "Measured FFT · sample " + std::to_string(capture.first_sample) + " · peak " +
             number(peak-scale.value_or(0),1) + (scale ? " dB above modeled bin noise" : " dBFS") +
             (capture.sample_count<matrix::cell_samples ? " · partial FFT snapshot" : "") +
             (capture.gap_before ? " · input gap before row" : "");
     }
+    const auto* reference = selected_ref();
     const auto* row = selected();
     if (!reference) return "No detector aperture at cursor";
     const auto latest=latest_score_caption(*reference);
@@ -846,23 +956,39 @@ std::string Waterfall::decision_text() const {
 }
 
 std::string Waterfall::band_caption() const {
-    const bool raw = view_ == WaterfallView::fft_power ||
-        (view_ == WaterfallView::detector && !has_visible_detector());
+    const bool receiving = view_ == WaterfallView::receive_spectrum;
+    const bool raw = view_ == WaterfallView::fft_power;
     const auto profile = profile_.value_or(matrix::Profile{});
-    const auto bins = raw ? capture_bins(profile, position_begin_, position_count_) :
+    const auto spectrum = receiving ? selected_receive_spectrum() : std::nullopt;
+    const auto fft_samples = spectrum ? spectrum->fft_samples : matrix::cell_samples;
+    const auto bins = receiving ? receive_bins(profile, position_begin_, position_count_, carrier_guard_hz_, fft_samples,
+                                               averaged_replay_) :
+        raw ? capture_bins(profile, position_begin_, position_count_, carrier_guard_hz_) :
         CaptureBins{position_begin_, position_count_, matrix::first_bin};
     const auto center = profile.receive_audio_center_hz();
-    const auto low = center + (bins.first_bin + static_cast<int>(bins.begin)) * profile.bin_spacing_hz();
-    const auto high = low + (bins.count - 1) * profile.bin_spacing_hz();
+    const auto spacing = static_cast<double>(profile.iq_rate()) / fft_samples;
+    const auto low = center + (bins.first_bin + static_cast<int>(bins.begin)) * spacing;
+    const auto high = low + (bins.count - 1) * spacing;
     std::ostringstream text;
     text << number(low, 1) << "–" << number(high, 1)
          << " Hz audio";
-    if (raw) text << " · tune " << center << " Hz";
+    if (raw || receiving) text << " · tune " << center << " Hz";
     else text << " · corrected detector grid";
-    if (raw && view_ == WaterfallView::detector && !live_rows_.empty()) text << " · captured FFT while detector is pending";
-    if (!raw && view_ == WaterfallView::detector && profile.long_tone_energy())
+    if (view_ == WaterfallView::detector && profile.long_tone_energy())
         text << " · tone-averaged power · " << number(long_detector_min_db, 1) << " to +"
              << number(long_detector_max_db, 1) << " dB vs normalized background";
+    if ((view_ == WaterfallView::detector || view_ == WaterfallView::evidence) && !has_visible_detector())
+        text << " · no detector aperture in view";
+    if (spectrum) {
+        text << " · " << number(spacing, 2) << " Hz bins";
+        if (spectrum->noise_db)
+            text << (averaged_replay_ ? " · -1 to +3" : " · -3 to +9") << " dB vs "
+                 << (spectrum->modeled_noise ? "modeled" : "estimated") << " noise";
+        else text << " · -100 to -20 dBFS";
+        if (averaged_replay_)
+            text << " · " << spectrum->looks << " × " << number(fft_samples / double(iq_rate()), 2)
+                 << " s FFTs over " << number((spectrum->end - spectrum->first) / double(iq_rate()), 2) << " s";
+    }
     if (raw && !live_rows_.empty()) {
         const auto& capture = *live_rows_[live_rows_.size()-1-selected_row_].capture;
         if (capture.snapshot_step_samples)
@@ -877,6 +1003,7 @@ std::string Waterfall::band_caption() const {
 
 std::string_view Waterfall::view_title() const {
     switch (view_) {
+    case WaterfallView::receive_spectrum: return "Receive spectrum waterfall";
     case WaterfallView::fft_power: return "Captured FFT waterfall";
     case WaterfallView::evidence: return "Detector evidence waterfall";
     case WaterfallView::detector: return "Detector waterfall";
@@ -1322,6 +1449,10 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
         const matrix::DetectorRow* row;
         std::uint64_t first, end;
     };
+    struct SpectrumRow {
+        std::shared_ptr<const matrix::CaptureRow> capture;
+        SpectrumRef spectrum;
+    };
     const auto end = selected_capture_end();
     const auto duration = waterfall_window_samples();
     const auto first = end > duration ? end - duration : 0;
@@ -1329,13 +1460,33 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
     const auto track = track_;
     const auto follow = follow_;
     const auto profile = profile_.value_or(matrix::Profile{});
+    const auto averaged = averaged_replay_;
+    const auto receiving = view == WaterfallView::receive_spectrum;
+    const auto raw_view = view == WaterfallView::fft_power;
+    const auto selected_spectrum = receiving ? selected_receive_spectrum() : std::nullopt;
+    const auto fft_samples = selected_spectrum ? selected_spectrum->fft_samples : matrix::cell_samples;
+    const auto bins = receiving ? receive_bins(profile, position_begin_, position_count_, carrier_guard_hz_, fft_samples,
+                                               averaged) :
+        raw_view ? capture_bins(profile, position_begin_, position_count_, carrier_guard_hz_) :
+        CaptureBins{position_begin_, position_count_, matrix::first_bin};
     std::vector<std::shared_ptr<const matrix::CaptureRow>> captures;
+    std::vector<SpectrumRow> spectra;
     const auto oldest = std::lower_bound(live_rows_.begin(),live_rows_.end(),first,
         [](const LiveRow& row,std::uint64_t sample) {
             return row.capture->first_sample+row.capture->sample_count<=sample;
         });
-    for(auto row=oldest;row!=live_rows_.end()&&row->capture->first_sample<end;++row)
-        captures.push_back(row->capture);
+    for (auto row = oldest; row != live_rows_.end(); ++row) {
+        const auto& capture = row->capture;
+        if (capture->first_sample >= end && !(receiving && averaged)) break;
+        if (capture->first_sample < end) captures.push_back(capture);
+        if (!selected_spectrum) continue;
+        auto spectrum = receive_spectrum(*row);
+        if (!spectrum) continue;
+        if (spectrum->first >= end) break;
+        if (spectrum->fft_samples == fft_samples && spectrum->power_db.size() >= bins.begin + bins.count &&
+            (!replay_through_ || !follow_ || spectrum->end <= end))
+            spectra.push_back({capture, std::move(*spectrum)});
+    }
 
     // A scored interval is data in its own coordinate grid. Its power is
     // defined over the detector aperture, independently of the short raw FFT
@@ -1354,14 +1505,8 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
         else scores.push_back(interval);
     }
     if(sought)scores.push_back(*sought);
-    // Mixing physical FFT and corrected detector coordinates in adjacent
-    // time pixels would imply that one scale describes both. While there
-    // is no detector aperture in view, Detector can show the raw preview.
-    const auto raw_view=view==WaterfallView::fft_power||(view==WaterfallView::detector&&scores.empty());
-    const auto bins = raw_view ? capture_bins(profile, position_begin_, position_count_) :
-        CaptureBins{position_begin_, position_count_, matrix::first_bin};
-    return BitmapSource([captures=std::move(captures),scores=std::move(scores),view,track,follow,bins,
-                         profile,first,end,duration,raw_view]
+    return BitmapSource([captures=std::move(captures),spectra=std::move(spectra),scores=std::move(scores),
+                         view,track,follow,bins,profile,first,end,duration,raw_view,receiving,averaged,fft_samples]
         (const BitmapRequest& request, const BitmapSink& sink, bool color_enabled) {
         if (!request.width || !request.height || !request.damage.width || !request.damage.height || !duration) return;
         if (request.width > maximum_dimension || request.height > maximum_dimension)
@@ -1375,12 +1520,13 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
             const matrix::CaptureRow* capture = nullptr;
             const ScoredInterval* score = nullptr;
             unsigned capture_first = 0, capture_end = 0, score_first = 0, score_end = 0;
+            std::size_t spectrum_first = 0, spectrum_end = 0;
         };
         std::vector<PixelTime> timeline(height);
+        const auto y_at=[&](std::uint64_t sample) {
+            return static_cast<long double>(duration-(end-sample))*request.height/duration;
+        };
         const auto pixels=[&](std::uint64_t interval_first,std::uint64_t interval_end) {
-            const auto y_at=[&](std::uint64_t sample) {
-                return static_cast<long double>(duration-(end-sample))*request.height/duration;
-            };
             return std::pair{static_cast<unsigned>(std::floor(y_at(std::max(first,interval_first)))),
                 std::min(request.height,static_cast<unsigned>(std::ceil(y_at(std::min(end,interval_end)))))};
         };
@@ -1391,6 +1537,15 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
                 time.capture=capture.get();
                 time.capture_first=y0;
                 time.capture_end=y1;
+            }
+        }
+        for (std::size_t index = 0; index < spectra.size(); ++index) {
+            const auto& spectrum = spectra[index].spectrum;
+            const auto [y0, y1] = pixels(spectrum.first, spectrum.end);
+            for (auto y = std::max(y0, request.damage.y); y < std::min(y1, request.damage.y + height); ++y) {
+                auto& time = timeline[y - request.damage.y];
+                if (time.spectrum_end == 0) time.spectrum_first = index;
+                time.spectrum_end = index + 1;
             }
         }
         for(const auto& score:scores) {
@@ -1404,6 +1559,30 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
         }
 
         std::vector<unsigned char> output(pixel_row_bytes(width, format));
+        // Use mean power over each raster time pixel. If pixels outnumber
+        // observations, retain the nearest physical observation unchanged.
+        const auto fft_levels = [&](const PixelTime& time, unsigned y, std::span<double> levels) {
+            std::ranges::fill(levels, 0.);
+            double weight_sum = 0.;
+            const auto reference = spectra[time.spectrum_end - 1].spectrum.noise_db.has_value();
+            for (auto index = time.spectrum_first; index < time.spectrum_end; ++index) {
+                const auto& spectrum = spectra[index].spectrum;
+                if (spectrum.noise_db.has_value() != reference) continue;
+                const auto bottom = std::min(static_cast<long double>(y + 1), y_at(std::min(end, spectrum.end)));
+                const auto top = std::max(static_cast<long double>(y), y_at(std::max(first, spectrum.first)));
+                const auto weight = static_cast<double>(bottom - top);
+                if (weight <= 0.) continue;
+                const auto power_db = spectrum.power_db.subspan(bins.begin, bins.count);
+                for (std::size_t bin = 0; bin < bins.count; ++bin) {
+                    if (std::isfinite(power_db[bin]))
+                        levels[bin] += weight * std::pow(10., (power_db[bin] - spectrum.noise_db.value_or(0)) / 10.);
+                }
+                weight_sum += weight;
+            }
+            if (weight_sum > 0.) for (auto& level : levels)
+                level = level > 0. ? 10. * std::log10(level / weight_sum) : -std::numeric_limits<double>::infinity();
+        };
+        std::vector<double> merged_levels(receiving ? bins.count : 0);
         constexpr unsigned bayer[4][4] = {{0,8,2,10},{12,4,14,6},{3,11,1,9},{15,7,13,5}};
         constexpr Color gap{95,75,52};
         for (unsigned y = request.damage.y; y < request.damage.y + height; ++y) {
@@ -1411,11 +1590,14 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
             const auto& time=timeline[y-request.damage.y];
             const auto* capture=time.capture;
             const auto* score=time.score;
-            const auto* detector=score&&!raw_view?score->row:nullptr;
+            const auto* detector=score&&!raw_view&&!receiving?score->row:nullptr;
             const auto raw = capture&&raw_view ? capture_power(*capture, profile) : std::span<const float>{};
             const bool use_raw=raw.size()>=bins.begin+bins.count;
             const bool gap_here=capture&&capture->gap_before&&y==time.capture_first;
             const auto tone_sample=capture?capture->first_sample+capture->sample_count/2:0;
+            const auto* spectrum = time.spectrum_end ? &spectra[time.spectrum_end - 1].spectrum : nullptr;
+            const auto merged = spectrum && time.spectrum_end - time.spectrum_first > 1;
+            if (merged) fft_levels(time, y, merged_levels);
             int position=-1;
             bool bracket=false,rejected=false;
             if(score&&(track!=WaterfallTrack::automatic||receipt_is_data(*score->receipt))) {
@@ -1428,17 +1610,36 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
                                                    bins.first_bin,tone_sample);
                     bracket=on_tone_bracket(y,time.capture_first,time.capture_end);
                 }
+                if (receiving && spectrum && on_tone_bracket(y, time.score_first, time.score_end)) {
+                    const auto after_midpoint = static_cast<std::uint64_t>((request.height - y - .5L) * duration / request.height);
+                    const auto sample = end - std::min(end, after_midpoint);
+                    const auto in_score = std::clamp(sample, score->first, score->end - 1);
+                    position = capture_tone_position(score->row->position, *score->receipt, score->branch,
+                                                     profile, bins.first_bin, in_score, fft_samples);
+                    bracket = true;
+                }
                 const auto& receipt=*score->receipt;
                 rejected=track!=WaterfallTrack::automatic&&(score->branch?
                     score->branch->score<=score->branch->cutoff:receipt.score<=receipt.cutoff);
             }
-            const auto tone=tone_footprint(position,bins.begin,bins.count,request.width);
+            const auto tone = receiving ? spectrum_tone_footprint(position, bins, request.width) :
+                tone_footprint(position, bins.begin, bins.count, request.width);
             const bool cursor=!follow&&end&&y+1==request.height;
             for (unsigned local_x = 0; local_x < width; ++local_x) {
                 const auto x = request.damage.x + local_x;
                 const auto bin=bins.begin+std::size_t(std::uint64_t(x)*bins.count/request.width);
                 Color color=empty_waterfall_color(bin-bins.begin);
-                if(use_raw) {
+                if (spectrum) {
+                    const auto first_bin = bin - bins.begin;
+                    const auto after_bin = std::max(first_bin + 1, std::size_t(std::uint64_t(x + 1) * bins.count / request.width));
+                    float peak = -std::numeric_limits<float>::infinity();
+                    for (auto candidate = first_bin; candidate < after_bin; ++candidate) {
+                        const auto value = merged ? static_cast<float>(merged_levels[candidate]) :
+                            spectrum->power_db[bins.begin + candidate] - spectrum->noise_db.value_or(0);
+                        if (std::isfinite(value)) peak = std::max(peak, value);
+                    }
+                    color = level_color(normalized_spectrum_power(peak, spectrum->noise_db.has_value(), averaged));
+                } else if(use_raw) {
                     const auto power_db=raw[bin];
                     color=level_color(capture->noise_reference_db?
                         normalized_value(power_db-*capture->noise_reference_db,WaterfallView::detector):

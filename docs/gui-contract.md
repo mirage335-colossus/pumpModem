@@ -22,9 +22,9 @@ Fast and Robust expose their simulated channels there. Legacy requires live
 audio. Matrix offers an experimental ten-bit HF simulation, detector replay
 and a processing view. Selecting Matrix opens Console, which presents the
 native Live receiver, which starts automatically when its audio device is
-available and resumes after transmission. Console shows captured I/Q and FFT
-rows before scoring, the detector waterfall beside its decision and phase
-plot, a received-message browser, and adjacent text and transmit-bit drafts.
+available and resumes after transmission. Console shows captured I/Q and a
+noise-relative receive waterfall beside its decision and phase plot, a
+received-message browser, and adjacent text and transmit-bit drafts.
 Waterfall intensity rises from dim blue to white. Thin amber brackets sit
 beside detected tones, leaving the tone pixels visible.
 The draft editors sit above the received browser, which sits above the
@@ -33,9 +33,11 @@ arrow. **Delete message** stays in the browser header. The standard top-right
 **Clear received** clears Matrix messages, plots and queued receiver work.
 Live history keeps 512 rows, with the newest 128 shown during live follow.
 Simulation replay retains its bounded FFT snapshots at their capture times.
-The captured FFT shows measured intervals and labels the cadence when it
-samples long captures. The detector uses its own scored time intervals and
-frequency grid. The waterfall scrollbar's down arrow returns to live.
+The default **Receive spectrum** averages captured power across long
+simulation intervals and labels the FFT aperture and look count.
+**Captured FFT** shows the original snapshots and labels their cadence.
+**Receiver detector** uses its own scored time intervals, frequency grid and
+normalization. The waterfall scrollbar's down arrow returns to live.
 Selecting a received message
 seeks to its last observed DATA tone while those samples are retained. Plot
 navigation moves the scope, waterfall, phase plot, receiver decisions and

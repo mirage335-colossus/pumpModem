@@ -398,8 +398,8 @@ void long_waterfall_scale_keeps_weak_tone_visible() {
         view->push_live(snapshot);
         view->set_replay_position(profile.block_samples());
     }
-    check(waterfall.band_caption().find("FFT snapshots every")!=std::string::npos,
-          "Matrix pending detector did not describe the visible captured FFT snapshots");
+    check(waterfall.band_caption().find("no detector aperture in view")!=std::string::npos,
+          "Matrix pending detector did not keep its corrected plane before scoring");
     unmarked.push(plain);
     waterfall.push(marked);
     const auto base=paint_waterfall(unmarked,width,height);
@@ -426,6 +426,139 @@ void long_waterfall_scale_keeps_weak_tone_visible() {
           caption.find("FFT snapshots every")==std::string::npos&&
           waterfall.inspector_text().find("0.22 dB vs normalized background")!=std::string::npos,
           "Matrix detector did not distinguish normalized time-averaged power from FFT snapshots");
+}
+
+void receive_spectrum_keeps_noise_scale_and_guarded_frequency_bins() {
+    using namespace matrix;
+    using namespace matrix_ui;
+    const Profile profile{.position_pool=PositionPool::hf_guarded_128};
+    constexpr unsigned width=131, height=8, tone=1, neighbor=2;
+    constexpr auto cadence=cell_samples;
+    constexpr std::array<unsigned char,3> blank{12,16,22};
+    Waterfall waterfall;
+    waterfall.configure_profile(profile, 12.5, true);
+    waterfall.set_view(WaterfallView::receive_spectrum);
+    waterfall.set_replay_position(0);
+    waterfall.set_zoom(4);
+
+    CaptureRow pending;
+    pending.power_db.fill(-20.f);
+    waterfall.push_live(std::move(pending));
+    waterfall.set_replay_position(cadence);
+    check(waterfall_pixel(paint_waterfall(waterfall,width,height),tone,height-1)==blank,
+          "Matrix averaged receive spectrum substituted the raw baseline while pending");
+
+    const auto push_average = [&](unsigned first, bool has_tone) {
+        CaptureRow capture;
+        capture.first_sample = (first + 3) * cadence;
+        auto summary = std::make_shared<AveragedCaptureSpectrum>();
+        summary->first_sample = first * cadence;
+        summary->fft_samples = 2 * cell_samples;
+        summary->looks = 2;
+        summary->noise_reference_db = -70.f;
+        summary->power_db.assign(summary->fft_samples, -70.f);
+        const auto first_guarded_bin = cell_samples + 2 * (first_bin + int(profile.position_begin()) - 2);
+        // A fine bin between coarser FFT centers, outside the keyed tone span.
+        if (has_tone) summary->power_db[first_guarded_bin + 3] += .5f;
+        capture.averaged_spectrum = std::move(summary);
+        waterfall.push_live(std::move(capture));
+    };
+    push_average(0,true);
+    push_average(4,false);
+    waterfall.set_replay_position(8 * cadence);
+    const auto before = paint_waterfall(waterfall,width,height);
+    check(waterfall_pixel(before,tone,1)[2]>waterfall_pixel(before,neighbor,1)[2]+12&&
+          waterfall_pixel(before,neighbor,1)==waterfall_pixel(before,tone,5),
+          "Matrix spectrum did not preserve the weak fine-bin tone and a common noise color across buckets");
+    const auto caption = waterfall.band_caption();
+    check(caption.starts_with("1462.5–2281.2 Hz audio")&&caption.find("3.12 Hz bins")!=std::string::npos&&
+          caption.find("dB vs modeled noise")!=std::string::npos&&caption.find("2 × 0.32 s FFTs over 0.64 s")!=std::string::npos,
+          "Matrix averaged receive spectrum misreported its guard, actual bin spacing or measured time");
+
+    auto receipt = std::make_shared<Receipt>();
+    receipt->decision = Decision::data;
+    receipt->detector.resize(1);
+    receipt->scored_through = 8 * cadence;
+    receipt->detector.front().power_db.fill(18.f);
+    waterfall.push(receipt);
+    check(paint_waterfall(waterfall,width,height).pixels()==before.pixels()&&waterfall.band_caption()==caption,
+          "Matrix score disclosure changed the received spectral baseline or frequency grid");
+}
+
+void receive_spectrum_integrates_compressed_time_in_power() {
+    using namespace matrix;
+    using namespace matrix_ui;
+    constexpr unsigned width=grid_positions, height=1, bin=21;
+    const auto render = [&](float first, float second) {
+        Waterfall waterfall;
+        waterfall.set_view(WaterfallView::receive_spectrum);
+        waterfall.set_replay_position(0);
+        waterfall.set_zoom(6);
+        const auto add = [&](unsigned cell, float tone_db) {
+            CaptureRow capture;
+            capture.first_sample = cell * cell_samples;
+            capture.noise_reference_db = -30.f;
+            capture.power_db.fill(-30.f);
+            capture.power_db[bin] += tone_db;
+            waterfall.push_live(std::move(capture));
+        };
+        add(0,first);
+        add(1,second);
+        waterfall.set_replay_position(2 * cell_samples);
+        return waterfall_pixel(paint_waterfall(waterfall,width,height),bin,0);
+    };
+    const auto expected = 10.f * std::log10((1.f + std::pow(10.f,.6f)) / 2.f);
+    check(render(0,6)==render(expected,expected)&&render(0,6)==render(6,0)&&render(0,6)!=render(3,3),
+          "Matrix compressed receive spectrum chose a single FFT or averaged logarithmic amplitudes");
+}
+
+void receive_spectrum_maps_full_cell_fft_and_retains_live_floor() {
+    using namespace matrix;
+    using namespace matrix_ui;
+    const Profile profile{.position_pool=PositionPool::hf_guarded_128};
+    constexpr unsigned width=128, height=2, tone=21;
+    Waterfall replay;
+    replay.configure_profile(profile, 0., true);
+    replay.set_view(WaterfallView::receive_spectrum);
+    replay.set_replay_position(0);
+    replay.set_zoom(7);
+    CaptureRow summary_row;
+    auto summary = std::make_shared<AveragedCaptureSpectrum>();
+    summary->looks = 1;
+    summary->fft_samples = cell_samples;
+    summary->noise_reference_db = -70.f;
+    summary->power_db.assign(cell_samples,-70.f);
+    summary->power_db[cell_samples / 2 + first_bin + profile.position_begin() + tone] += 2.f;
+    summary_row.averaged_spectrum = std::move(summary);
+    replay.push_live(std::move(summary_row));
+    replay.set_replay_position(cell_samples);
+    const auto raster = paint_waterfall(replay,width,height);
+    check(waterfall_pixel(raster,tone,height-1)[2]>waterfall_pixel(raster,tone+1,height-1)[2]+30,
+          "Matrix averaged 512-point FFT used a cropped grid as the full capture array");
+
+    Waterfall live;
+    live.configure_profile(profile);
+    live.set_view(WaterfallView::receive_spectrum);
+    live.set_zoom(7);
+    const auto add_live = [&](unsigned cell, float floor) {
+        CaptureRow capture;
+        capture.first_sample = cell * cell_samples;
+        capture.gap_before = cell != 0;
+        capture.power_db.fill(floor);
+        capture.power_db[profile.position_begin() + tone] += 3.f;
+        live.push_live(std::move(capture));
+    };
+    add_live(0,-75.f);
+    live.select_row(0);
+    const auto held = paint_waterfall(live,width,height);
+    add_live(2,-40.f);
+    check(paint_waterfall(live,width,height).pixels()==held.pixels()&&
+          live.band_caption().find("dB vs estimated noise")!=std::string::npos&&
+          live.inspector_text()=="Peak 1.4 dB vs noise",
+          "Matrix live noise estimator recolored a retained row when capture level changed");
+    live.select_row(0);
+    check(waterfall_pixel(paint_waterfall(live,width,height),tone,height-1)==waterfall_pixel(held,tone,height-1),
+          "Matrix live noise estimator carried the old floor through a capture discontinuity");
 }
 
 void sparse_waterfall_preserves_elapsed_time_and_plane() {
@@ -2035,13 +2168,20 @@ void simulation_through_application() {
         if (!observed_decision &&
             app.field(F::matrix_decision).text.starts_with("DATA accepted · word 172\nUTC address ")) {
             observed_decision = true;
+            const auto& plane=matrix_console_field(F::matrix_view);
+            const auto spectrum=app.bitmap(waterfall,256);
+            check(app.field(F::matrix_view).selected=="spectrum"&&
+                  spectrum.caption.find("dB")!=std::string::npos&&spectrum.caption.find("noise")!=std::string::npos,
+                  "Matrix simulation did not show a noise-relative receive spectrum by default");
+            app.select(plane,"detector");
             auto current = app.bitmap(waterfall, 256);
             if (current.caption.find("Position ") != std::string::npos)
                 observed_data = std::move(current);
+            app.select(plane,"spectrum");
             const auto& phase = matrix_bitmap(ui::Bitmap::matrix_detector_phase);
             observed_phase = app.bitmap(phase, 256);
             check(app.field(F::matrix_scope_view).selected=="auto"&&app.control(scope_view).enabled&&
-                  app.control(scope).label=="Observed IQ trace"&&app.control(waterfall).label=="Detector waterfall",
+                  app.control(scope).label=="Observed IQ trace"&&app.control(waterfall).label=="Receive spectrum waterfall",
                   "Matrix did not restore receive streaming after simulated transmission ended");
             check(app.bitmap(scope,640).caption.find("coherence ")!=std::string::npos,
                   "Matrix Auto scope did not show decoded tones from the received word");
@@ -2234,7 +2374,7 @@ void simulation_through_application() {
     }
     check(app.control(start).enabled&&app.control(scope_view).enabled&&
           app.field(F::matrix_scope_view).selected=="tones"&&app.control(scope).label=="Observed IQ trace"&&
-          app.control(waterfall).label=="Detector waterfall",
+          app.control(waterfall).label=="Receive spectrum waterfall",
           "Matrix cancellation left the transmitted plots active or lost the receive tone preference");
 
     app.select(F::fast_mode, "robust");
@@ -3629,6 +3769,9 @@ int main() {
         guarded_waterfall_marks_received_tone();
         waterfall_palette_preserves_fixed_power_scales();
         long_waterfall_scale_keeps_weak_tone_visible();
+        receive_spectrum_keeps_noise_scale_and_guarded_frequency_bins();
+        receive_spectrum_integrates_compressed_time_in_power();
+        receive_spectrum_maps_full_cell_fft_and_retains_live_floor();
         sparse_waterfall_preserves_elapsed_time_and_plane();
         waterfall_newest_row_and_physical_marker();
         waterfall_uses_each_detector_clock_fit();

@@ -11,13 +11,14 @@
 #include <deque>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace datapump::gui::matrix_ui {
 
-enum class WaterfallView { detector, fft_power, evidence };
+enum class WaterfallView { detector, fft_power, evidence, receive_spectrum };
 enum class WaterfallTrack { automatic, per_tone_maximum, coherent_maximum };
 enum class WaterfallPhase { corrected, raw };
 
@@ -45,7 +46,8 @@ public:
     // Follow a paced capture using its sample clock. Manual inspection still
     // follows the selected capture row and its original detector aperture.
     void set_replay_position(std::uint64_t through) { replay_through_ = through; }
-    void configure_profile(const datapump::matrix::Profile&);
+    void configure_profile(const datapump::matrix::Profile&, double carrier_guard_hz = 0,
+                           bool averaged_replay = false);
     void clear();
     void set_view(WaterfallView);
     void set_track(WaterfallTrack);
@@ -94,6 +96,15 @@ private:
         std::shared_ptr<const datapump::matrix::CaptureRow> capture;
         std::shared_ptr<const datapump::matrix::Receipt> receipt;
         std::size_t detector_index = 0;
+        // Smoothed noise estimate, on the full 512-sample reference.
+        std::optional<float> live_bin_noise_db;
+    };
+    struct SpectrumRef {
+        std::span<const float> power_db;
+        std::optional<float> noise_db;
+        std::size_t fft_samples, looks;
+        std::uint64_t first, end;
+        bool modeled_noise;
     };
     struct LiveSeek {
         std::uint64_t sample;
@@ -106,6 +117,9 @@ private:
     };
     void reset_iq_summary();
     void append_iq_summary(const datapump::matrix::CaptureRow&);
+    void estimate_live_noise(LiveRow&, const LiveRow* previous) const;
+    std::optional<SpectrumRef> receive_spectrum(const LiveRow&) const;
+    std::optional<SpectrumRef> selected_receive_spectrum() const;
     std::size_t observation_capacity() const;
     std::size_t normal_scope_window_samples() const;
     std::uint64_t waterfall_window_samples() const;
@@ -144,6 +158,8 @@ private:
     bool follow_ = true;
     unsigned zoom_ = 0;
     std::size_t position_begin_ = 0, position_count_ = datapump::matrix::grid_positions;
+    double carrier_guard_hz_ = 0;
+    bool averaged_replay_ = false;
 };
 
 } // namespace datapump::gui::matrix_ui

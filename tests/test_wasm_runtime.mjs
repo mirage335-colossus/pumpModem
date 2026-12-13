@@ -197,8 +197,9 @@ await act(11,matrixConsoleTab.id);
 await act(2,control('Operation').id,'simulation');
 assert(snapshot.controls.some(item=>item.kind==='bitmap'&&item.label==='Observed IQ trace'),
     'Matrix receiver scope is missing from Console');
-assert(snapshot.controls.some(item=>item.kind==='bitmap'&&item.label==='Detector waterfall'),
-    'Matrix detector waterfall is missing from Console');
+assert(snapshot.controls.some(item=>item.kind==='bitmap'&&item.label==='Receive spectrum waterfall'),
+    'Matrix receive spectrum is missing from Console');
+assert.equal(control('Waterfall plane').selected,'spectrum');
 assert(snapshot.controls.some(item=>item.kind==='bitmap'&&item.label==='Phase by tone'),
     'Matrix phase inspector is missing from Console');
 assert(snapshot.controls.some(item=>item.kind==='text'&&item.label==='Receiver decision'&&item.readOnly),
@@ -217,7 +218,7 @@ await act(2,control('TX Volume').id,'50');
 assert.equal(control('TX Volume').selected,'50','Matrix TX Volume selection did not reach its GUI state');
 const matrixScope=()=>snapshot.controls.find(item=>item.kind==='bitmap'&&['Observed IQ trace','TX tone trace'].includes(item.label));
 const matrixWaterfall=()=>snapshot.controls.find(item=>item.kind==='bitmap'&&
-    ['Detector waterfall','Detector evidence waterfall','Captured FFT waterfall','TX waterfall'].includes(item.label));
+    ['Receive spectrum waterfall','Detector waterfall','Detector evidence waterfall','Captured FFT waterfall','TX waterfall'].includes(item.label));
 const matrixPhase=()=>snapshot.controls.find(item=>item.kind==='bitmap'&&item.label==='Phase by tone');
 const matrixDecision=()=>snapshot.controls.find(item=>item.kind==='text'&&item.label==='Receiver decision');
 const matrixStatus=()=>snapshot.controls.find(item=>item.kind==='label'&&/^(?:Live - )?FSK /.test(item.text));
@@ -441,7 +442,7 @@ const receivedAddress = Number(matrixDecision().text.match(/UTC address (\d+)/)?
 assert(receivedAddress > 0,'Matrix decision panel omitted the scored UTC address');
 assert(control('Received words and closure').text.includes(`DATA UTC address ${receivedAddress} · word 173`));
 assert.doesNotMatch(control('Received words and closure').text,/MESSAGE COMPLETE/);
-assert(matrixWaterfall().caption.includes('Position '),'Matrix Console waterfall has no received tone evidence');
+assert.match(matrixWaterfall().caption,/dB.*noise/,'Matrix Console waterfall has no noise-relative scale');
 assert.match(matrixScope().caption,/coherence \d+%.*12\.5 Hz downmix/,'Matrix Auto scope did not show the common-frequency trace');
 assert.equal(matrixScope().wideBitmap,true);
 assert.equal(matrixScope().bitmap.width,Math.min(1280,matrixScope().geometry.widget.w));
@@ -467,6 +468,7 @@ assert.match(matrixWaterfall().caption,/corrected detector grid.*Position /);
 assert.equal(matrixScroll().scroll.position,matrixMessagePosition);
 await act(2,control('Waterfall plane').id,'detector');
 assert.equal(matrixWaterfall().label,'Detector waterfall');
+assert.match(matrixWaterfall().caption,/corrected detector grid.*Position /);
 await act(2,control('Scope view').id,'tones');
 assert.equal(matrixScroll().scroll.position,matrixMessagePosition);
 assert.match(matrixScope().caption,/^Tone 32/);

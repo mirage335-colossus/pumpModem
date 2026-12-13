@@ -381,7 +381,9 @@ struct Controller::Impl {
         fields[index(Field::matrix_helper_high_db)].text="20";
         fields[index(Field::matrix_helper_aux_db)].text="0";
         fields[index(Field::matrix_helper_stray_limit)].text="-30";
-        choice(fields[index(Field::matrix_view)],"detector",{{"detector","Receiver detector"},{"fft","Captured FFT"},{"evidence","Per-tone evidence"}});
+        choice(fields[index(Field::matrix_view)],"spectrum",{{"spectrum","Receive spectrum"},
+               {"detector","Receiver detector"},{"fft","Captured FFT"},{"evidence","Per-tone evidence"}});
+        waterfall.set_view(WaterfallView::receive_spectrum);
         choice(fields[index(Field::matrix_track)],"automatic",{{"automatic","Automatic"},{"energy","Per-tone maximum"},{"coherent","Coherent maximum"}});
         choice(fields[index(Field::matrix_phase)],"corrected",{{"corrected","Corrected"},{"raw","Raw projection"}});
         choice(fields[index(Field::matrix_playback)],"fit3",{{"fit3","3 s"},{"fit30","30 s"},{"0.2","0.20×"},{"1","1×"},{"5","5×"}});
@@ -2387,8 +2389,12 @@ void Controller::select(Field field,std::string value) {
             spread=impl_->nonflat_spread;
         }
     }
-    if(field==Field::matrix_view)impl_->waterfall.set_view(state.selected=="fft"?WaterfallView::fft_power:
-        state.selected=="evidence"?WaterfallView::evidence:WaterfallView::detector);
+    if(field==Field::matrix_view) {
+        const auto view=state.selected=="fft"?WaterfallView::fft_power:
+            state.selected=="evidence"?WaterfallView::evidence:
+            state.selected=="detector"?WaterfallView::detector:WaterfallView::receive_spectrum;
+        impl_->waterfall.set_view(view);
+    }
     else if(field==Field::matrix_track)impl_->waterfall.set_track(state.selected=="energy"?WaterfallTrack::per_tone_maximum:
         state.selected=="coherent"?WaterfallTrack::coherent_maximum:WaterfallTrack::automatic);
     else if(field==Field::matrix_phase)impl_->waterfall.set_phase(state.selected=="raw"?WaterfallPhase::raw:WaterfallPhase::corrected);
@@ -2934,7 +2940,10 @@ void Controller::activate(Command command) {
             impl_->waterfall.clear();
             impl_->waterfall.set_follow(true);
             impl_->move_history(0);
-            impl_->waterfall.configure_profile(profile);
+            const auto guard_hz=double(search.carrier_radius_hz)+
+                (profile.wide_offset_pool()?search.wide_offset_guard_hz:0.)+
+                (profile.hopping?6*profile.bin_spacing_hz():0.);
+            impl_->waterfall.configure_profile(profile,guard_hz,source=="simulation"&&long_tone);
             impl_->refresh_processing();
             ++impl_->bitmap_revision;
             if(source=="simulation") {

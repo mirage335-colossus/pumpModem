@@ -1505,11 +1505,41 @@ void parallel_long_simulation_preserves_channel() {
             .compute = Compute::cpu, .keep_detector = false, .acquisition_window_samples = 0};
         std::vector<Row> saved;
         bool valid_metadata = true;
-        const auto result = simulate(profile, key, search, payloads, channel, [](SessionUpdate) {}, {}, {}, {},
+        bool valid_spectrum = true;
+        std::size_t spectra = 0, bins_in_quiet = 0;
+        std::uint64_t averaged_through = 0, capture_end = 0;
+        double quiet_power = 0, largest_data_bin = 0;
+        const auto result = simulate(profile, key, search, payloads, channel,
+            [&](SessionUpdate update) { capture_end = update.input_frames_total; }, {}, {}, {},
             [&](CaptureRow row) {
                 const auto expected_noise_db = 10 * std::log10(variance / double(row.sample_count));
                 valid_metadata &= !row.gap_before && row.noise_reference_db &&
                     std::abs(*row.noise_reference_db - expected_noise_db) < 1e-4;
+                if (const auto& spectrum = row.averaged_spectrum) {
+                    ++spectra;
+                    const auto end = row.first_sample + row.sample_count;
+                    constexpr std::size_t fft_samples = 2048; // 0.5 Hz spread at 3,200 samples/s.
+                    const auto measured = spectrum->fft_samples * spectrum->looks;
+                    const auto span = end - averaged_through;
+                    valid_spectrum &= (saved.size() % 4 == 0 || end == capture_end) &&
+                        spectrum->first_sample == averaged_through &&
+                        spectrum->fft_samples == fft_samples && spectrum->power_db.size() == fft_samples &&
+                        spectrum->looks > 0 && spectrum->looks <= 256 && measured <= span &&
+                        measured <= std::max<std::uint64_t>(span / 4, fft_samples) &&
+                        spectrum->noise_reference_db &&
+                        std::abs(*spectrum->noise_reference_db - 10 * std::log10(variance / fft_samples)) < 1e-4;
+                    if (const auto reference = spectrum->noise_reference_db) {
+                        if (spectrum->first_sample > profile.block_samples() + 5 * profile.iq_rate()) {
+                            for (const auto db : spectrum->power_db)
+                                quiet_power += std::pow(10., (db - *reference) / 10.);
+                            bins_in_quiet += spectrum->power_db.size();
+                        } else if (end < profile.block_samples() && !spectrum->power_db.empty()) {
+                            const auto peak = *std::ranges::max_element(spectrum->power_db);
+                            largest_data_bin = std::max(largest_data_bin, double(peak - *reference));
+                        }
+                    }
+                    averaged_through = end;
+                }
                 Row values{row.first_sample, row.sample_count, row.snapshot_step_samples, {}};
                 for (unsigned i = 0; i < values.points.size(); ++i)
                     values.points[i] = row.iq[std::min<std::size_t>(i * 64, row.sample_count - 1)];
@@ -1527,6 +1557,11 @@ void parallel_long_simulation_preserves_channel() {
                 saved.front().offset == 0 && saved.front().step > cell_samples &&
                 saved.back().offset + saved.back().samples == result.received,
                 "Matrix sparse replay lost its fixed noise reference or capture endpoints");
+        const auto regular_spectra = (saved.size() - 1) / 4;
+        require(valid_spectrum && spectra >= regular_spectra && spectra <= regular_spectra + 1 &&
+                bins_in_quiet > 10000 &&
+                std::abs(quiet_power / bins_in_quiet - 1.) < .02 && largest_data_bin > 15.,
+                "Matrix averaged replay lost its bounded cadence, actual tone power or calibrated quiet floor");
         for (std::size_t i = 1; i < saved.size(); ++i) {
             const auto distance = saved[i].offset - saved[i - 1].offset;
             require(saved[i].step == saved.front().step && distance > 0 &&
