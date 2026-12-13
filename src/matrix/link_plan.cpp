@@ -130,6 +130,35 @@ OscillatorSlewEstimate reference_motion(const tuning::OscillatorPreset& oscillat
     return {percent, oscillator.clock_error_ppm, seconds};
 }
 
+struct OscillatorReferences {
+    tuning::OscillatorPreset baseband, shift;
+    OscillatorMotionEstimate motion;
+};
+
+OscillatorReferences oscillator_references(const LinkInputs& inputs) {
+    const auto check_override = [](std::optional<OscillatorEnvironment> environment) {
+        if (!environment) return;
+        (void)oscillator_environment_id(*environment);
+        if (*environment == OscillatorEnvironment::offset_only)
+            throw std::invalid_argument("Matrix offset-only applies to the whole link.");
+    };
+    (void)oscillator_environment_id(inputs.oscillator_environment);
+    check_override(inputs.baseband_oscillator_environment);
+    check_override(inputs.rf_oscillator_environment);
+    if ((inputs.baseband_oscillator_environment || inputs.rf_oscillator_environment) &&
+        (inputs.oscillator_environment == OscillatorEnvironment::offset_only ||
+         inputs.carrier_slew_hz_per_second || inputs.experimental_daily_carrier))
+        throw std::invalid_argument("Matrix reference environments cannot be combined with offset-only, measured slew or experimental daily motion.");
+
+    const auto baseband_environment = inputs.baseband_environment();
+    const auto rf_environment = inputs.rf_environment();
+    const bool shared = inputs.shift_oscillator == "baseband-clock";
+    const auto baseband = oscillator(inputs.baseband_oscillator, true, baseband_environment);
+    const auto shift = oscillator(inputs.shift_oscillator, false, rf_environment);
+    const auto clock = reference_motion(baseband, baseband_environment);
+    return {baseband, shift, {clock, shared ? clock : reference_motion(shift, rf_environment), shared}};
+}
+
 tuning::SpreadPreset spread(std::string_view id) {
     if (id == "off") return {"off", "Off", 0, 0, false};
     return tuning::parse_fast_spread_preset(id);
@@ -725,7 +754,17 @@ std::optional<WideOffsetQuote> quote_deep_wide_offset(const Profile& profile, co
             if (extended && local > choices[section].response)
                 choices[section] = {local, fixed, static_cast<std::uint8_t>(side)};
         }
-        if (side) consider(std::move(candidate), trajectory, response, fixed);
+        if (side) {
+            if (geometry.rate_bounded) {
+                // The rate-bounded bank also scores one zero-centered path
+                // for the entire word. Its mismatch is bounded by the full
+                // offset envelope even when a chord's section bound is wider.
+                const auto zero_path = power.lower_response(response_grid,
+                    double(search.carrier_radius_hz) + max_clock_offset);
+                response = std::max(response, zero_path);
+            }
+            consider(std::move(candidate), trajectory, response, fixed);
+        }
     }
     if (extended && !choices.empty()) {
         auto candidate = search;
@@ -961,12 +1000,7 @@ OscillatorEnvironment parse_oscillator_environment(std::string_view id) {
 }
 
 OscillatorMotionEstimate estimate_oscillator_motion(const LinkInputs& inputs) {
-    const auto environment = inputs.oscillator_environment;
-    (void)oscillator_environment_id(environment);
-    const bool shared = inputs.shift_oscillator == "baseband-clock";
-    const auto baseband = reference_motion(oscillator(inputs.baseband_oscillator, true, environment), environment);
-    return {baseband, shared ? baseband : reference_motion(oscillator(inputs.shift_oscillator, false, environment),
-            environment), shared};
+    return oscillator_references(inputs).motion;
 }
 
 bool spread_compatible(const Profile& profile, std::string_view spread_id) {
@@ -980,18 +1014,17 @@ Search plan_search_for_profile(const LinkInputs& inputs, const Profile& profile)
     const auto channel = spread(inputs.spread);
     if (!compatible(profile, channel))
         throw std::invalid_argument("Matrix waveform is incompatible with the declared Doppler and delay.");
-    const auto baseband = oscillator(inputs.baseband_oscillator, true, inputs.oscillator_environment);
-    const auto shift = oscillator(inputs.shift_oscillator, false, inputs.oscillator_environment);
-    const auto shift_ppm = inputs.shift_oscillator == "baseband-clock" ? baseband.clock_error_ppm : shift.clock_error_ppm;
+    const auto [baseband, shift, motion] = oscillator_references(inputs);
+    const auto shift_ppm = motion.rf.ppm;
     const auto rf_clock_error = shift_ppm * 1.e-6 * std::abs(inputs.shift_hz);
     const auto carrier_error = rf_clock_error + baseband.clock_error_ppm * 1.e-6 * maximum_audio_frequency(profile);
-    const auto slew = carrier_slew_for_profile(inputs, profile, estimate_oscillator_motion(inputs));
+    const auto slew = carrier_slew_for_profile(inputs, profile, motion);
     if (profile.wide_offset_pool()) {
         if (!slew && !inputs.experimental_daily_carrier)
             throw std::invalid_argument("Matrix wide carrier search needs an oscillator environment or measured carrier slew bound.");
         const auto capture_error = wide_offset_carrier_error(profile, rf_clock_error, shift_ppm, baseband.clock_error_ppm);
         const auto search = wide_offset_search(profile, channel, capture_error, baseband.clock_error_ppm, inputs, slew);
-        const auto rf_phase = inputs.shift_hz == 0. || inputs.shift_oscillator == "baseband-clock" ? 0. :
+        const auto rf_phase = inputs.shift_hz == 0. || motion.shared_reference ? 0. :
             shift.phase_noise_degrees_per_sqrt_second;
         const auto diffusion = std::hypot(baseband.phase_noise_degrees_per_sqrt_second, rf_phase) *
             std::numbers::pi / 180.;
@@ -1039,7 +1072,7 @@ Search plan_search_for_profile(const LinkInputs& inputs, const Profile& profile)
             !diffuse_eligible)
             throw std::invalid_argument("Wide-spacing and deepest Matrix holds require the stable-carrier projection.");
         if (diffuse_eligible) {
-            const auto rf_phase = inputs.shift_hz == 0. || inputs.shift_oscillator == "baseband-clock" ? 0. :
+            const auto rf_phase = inputs.shift_hz == 0. || motion.shared_reference ? 0. :
                 shift.phase_noise_degrees_per_sqrt_second;
             use_long_diffuse_projection(search, channel, carrier_error,
                 std::hypot(baseband.phase_noise_degrees_per_sqrt_second, rf_phase) * std::numbers::pi / 180.);
@@ -1066,9 +1099,7 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
     const bool explicit_deep_hold = profile.position_pool == PositionPool::hf_wide_352 && profile.copies == 4 &&
         profile.cells_per_tone == extended_centered_visit_cells &&
         profile.waveform == Waveform::standard && (!waveform || *waveform == profile.waveform);
-    const auto baseband = oscillator(inputs.baseband_oscillator, true, inputs.oscillator_environment);
-    const auto shift_oscillator = oscillator(inputs.shift_oscillator, false, inputs.oscillator_environment);
-    const auto motion = estimate_oscillator_motion(inputs);
+    const auto [baseband, shift_oscillator, motion] = oscillator_references(inputs);
     const auto channel = spread(inputs.spread);
     // The Profile shift is an audio-band keyed-waveform translation. This
     // independent input is the RF shift used by the declared radio oscillator.
@@ -1085,8 +1116,7 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
     search.spread = true;
     search.drift_trial_hz_per_second = static_cast<float>(inputs.drift_hz_per_second);
     search.clock_trial_ppm = static_cast<float>(baseband.clock_error_ppm);
-    const auto shift_clock_ppm = inputs.shift_oscillator == "baseband-clock" ?
-        baseband.clock_error_ppm : shift_oscillator.clock_error_ppm;
+    const auto shift_clock_ppm = motion.rf.ppm;
     const auto rf_clock_error = shift_clock_ppm * 1.e-6 * std::abs(inputs.shift_hz);
 
     LinkPlan result;
@@ -1097,7 +1127,7 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
     result.doppler_hz = channel.doppler_hz;
     result.delay_ms = channel.delay_ms;
     result.declared_clock_error_ppm = baseband.clock_error_ppm;
-    const bool shared_reference = inputs.shift_oscillator == "baseband-clock";
+    const bool shared_reference = motion.shared_reference;
     const auto rf_phase = inputs.shift_hz == 0. || shared_reference ? 0. :
         shift_oscillator.phase_noise_degrees_per_sqrt_second;
     result.declared_oscillators = {

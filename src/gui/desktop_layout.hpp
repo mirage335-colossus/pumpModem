@@ -51,7 +51,8 @@ enum class Slot {
     matrix_view, matrix_track, matrix_phase_reference, matrix_follow, matrix_previous, matrix_next,
     matrix_playback, matrix_replay, matrix_quiet_slots, matrix_status,
     matrix_link_power, matrix_link_power_unit, matrix_link_loss, matrix_link_noise, matrix_link_margin,
-    matrix_link_baseband, matrix_link_shift_oscillator, matrix_link_environment, matrix_link_spread, matrix_link_rf_shift,
+    matrix_link_baseband, matrix_link_shift_oscillator, matrix_link_environment, matrix_link_rf_environment,
+    matrix_link_spread, matrix_link_rf_shift,
     matrix_link_status, matrix_link_command, matrix_load_link_command,
     matrix_security, matrix_key_entry, matrix_open_keyfile, matrix_generate_keyfile, matrix_key_status, matrix_resume_key,
     matrix_operation, matrix_run_operation, matrix_cancel, matrix_operation_status, matrix_workspace,
@@ -94,7 +95,7 @@ struct DesktopLayout {
     static constexpr int min_width = ui::min_width, min_height = ui::min_height;
     explicit DesktopLayout(int width = default_width, int height = default_height,
                            bool transmit_scope_visible = true, bool force_transmit_visible = false,
-                           bool matrix_workspace_visible = false) {
+                           bool matrix_developer_mode = false) {
         auto& out = *this;
         constexpr int tabs_y = 227, page_y = 259;
         const int page_bottom = height - 158;
@@ -191,8 +192,14 @@ struct DesktopLayout {
         };
         place_row(matrix_link_first_y,{{Slot::matrix_link_power,90},{Slot::matrix_link_power_unit,64},
             {Slot::matrix_link_loss,92},{Slot::matrix_link_noise,112},{Slot::matrix_link_margin,96}});
-        place_row(matrix_link_second_y,{{Slot::matrix_link_baseband,194},{Slot::matrix_link_shift_oscillator,208},
-            {Slot::matrix_link_environment,178},{Slot::matrix_link_spread,202},{Slot::matrix_link_rf_shift,106}});
+        if(matrix_developer_mode) {
+            place_row(matrix_link_second_y,{{Slot::matrix_link_baseband,194},{Slot::matrix_link_environment,140},
+                {Slot::matrix_link_shift_oscillator,208},{Slot::matrix_link_rf_environment,140},
+                {Slot::matrix_link_spread,202},{Slot::matrix_link_rf_shift,106}});
+        } else {
+            place_row(matrix_link_second_y,{{Slot::matrix_link_baseband,194},{Slot::matrix_link_shift_oscillator,208},
+                {Slot::matrix_link_spread,202},{Slot::matrix_link_rf_shift,106}});
+        }
         const auto& link_margin=out[Slot::matrix_link_margin];
         const int matrix_link_status_x=link_margin.x+link_margin.w+matrix_gap;
         out[Slot::matrix_link_status]={matrix_link_status_x,matrix_link_first_y,
@@ -229,7 +236,7 @@ struct DesktopLayout {
         const int matrix_workspace_x=width-matrix_inset-matrix_workspace_width;
         out[Slot::matrix_workspace]={matrix_workspace_x,matrix_operation_y,
             matrix_workspace_width,matrix_link_control_height};
-        const int matrix_operation_right=matrix_workspace_visible?
+        const int matrix_operation_right=matrix_developer_mode?
             matrix_workspace_x-matrix_control_gap:width-matrix_inset;
         out[Slot::matrix_operation_status]={matrix_operation_x,matrix_operation_y,
             std::max(0,matrix_operation_right-matrix_operation_x),matrix_link_control_height};

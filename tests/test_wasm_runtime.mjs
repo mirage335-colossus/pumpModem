@@ -360,13 +360,19 @@ await wait(()=>received.slice(suiteStart).filter(message=>message.type===102)
 await act(11,matrixConsoleTab.id);
 assert.equal(control('Operation').selected,'live','Matrix suite changed the Console operation');
 assert.equal(control('DSP workspace'),undefined,'Matrix Console showed DSP workspace outside Developer mode');
+assert.equal(control('Baseband env.'),undefined,'Matrix Console showed the baseband environment outside Developer mode');
+assert.equal(control('RF env.'),undefined,'Matrix Console showed the RF environment outside Developer mode');
 await act(3,control('Developer mode').id,'',1);
 assert.equal(control('DSP workspace')?.selected,'auto','Developer mode did not reveal the Matrix Console workspace');
+assert.equal(control('Baseband env.')?.selected,'auto','Developer mode did not reveal the automatic baseband environment');
+assert.equal(control('RF env.')?.selected,'inherit','Developer mode did not reveal the inherited RF environment');
 await act(2,control('DSP workspace').id,'ram-50');
 assert.equal(control('DSP workspace').selected,'ram-50');
 await act(2,control('DSP workspace').id,'auto');
 await act(3,control('Developer mode').id,'',0);
 assert.equal(control('DSP workspace'),undefined,'Matrix Console kept showing DSP workspace after leaving Developer mode');
+assert.equal(control('Baseband env.'),undefined,'Matrix Console kept showing the baseband environment after leaving Developer mode');
+assert.equal(control('RF env.'),undefined,'Matrix Console kept showing the RF environment after leaving Developer mode');
 await act(2,control('Operation').id,'simulation');
 await act(11,matrixSuiteTab.id);
 for(const index of [2,3]) {

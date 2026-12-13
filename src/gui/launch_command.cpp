@@ -188,6 +188,16 @@ MatrixPower matrix_power(std::string_view value) {
     }
     invalid("--tx-power requires a value ending in W, mW, or dBm.");
 }
+void validate_matrix_carrier_motion(const MatrixCarrierMotion& motion) {
+    const auto modes=static_cast<unsigned>(motion.experimental_daily)+
+        motion.slew_hz_per_second.has_value()+(motion.environment!="auto");
+    if(modes>1)invalid("Select one Matrix carrier motion declaration.");
+    if((motion.baseband_environment||motion.rf_environment)&&
+       (motion.experimental_daily||motion.slew_hz_per_second||motion.environment=="offset-only"))
+        invalid("Separate Matrix oscillator environments require an environmental slew preset for the link.");
+    if(motion.baseband_environment=="offset-only"||motion.rf_environment=="offset-only")
+        invalid("Matrix offset-only motion applies to the whole link.");
+}
 }
 
 std::string format_number(double value) { return numeric(value); }
@@ -507,6 +517,16 @@ std::string format(const Patch& settings) {
 MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> arguments) {
     validate_arguments(arguments);
     MatrixLinkPatch result;
+    bool whole_motion_seen=false;
+    const auto motion=[&]() -> MatrixCarrierMotion& {
+        if(!result.carrier_motion)result.carrier_motion.emplace();
+        return *result.carrier_motion;
+    };
+    const auto whole_motion=[&]() -> MatrixCarrierMotion& {
+        if(whole_motion_seen)invalid("Select one Matrix carrier motion declaration.");
+        whole_motion_seen=true;
+        return motion();
+    };
     constexpr auto largest=std::numeric_limits<double>::max();
     for(std::size_t i=0;i<arguments.size();++i) {
         const std::string_view argument=arguments[i];
@@ -514,14 +534,14 @@ MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> argumen
         const auto flag=argument.substr(0,equal);
         if(flag=="--experimental-daily-carrier") {
             if(equal!=std::string_view::npos)invalid("--experimental-daily-carrier takes no value.");
-            if(result.carrier_motion)invalid("Select one Matrix carrier motion declaration.");
-            result.carrier_motion=MatrixCarrierMotion{.experimental_daily=true};
+            whole_motion().experimental_daily=true;
             continue;
         }
         const bool known=flag=="--modem"||flag=="--tx-power"||flag=="--path-loss-db"||
             flag=="--noise-dbm-hz"||flag=="--extra-margin-db"||flag=="--oscillator"||
             flag=="--rf-oscillator"||flag=="--spread-preset"||flag=="--shift"||flag=="--waveform"||
-            flag=="--carrier-slew-hz-per-second"||flag=="--oscillator-environment";
+            flag=="--carrier-slew-hz-per-second"||flag=="--oscillator-environment"||
+            flag=="--baseband-oscillator-environment"||flag=="--rf-oscillator-environment";
         if(!known)invalid("Unknown Matrix link option: "+std::string(flag));
         std::string_view value;
         if(equal!=std::string_view::npos)value=argument.substr(equal+1);
@@ -535,13 +555,19 @@ MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> argumen
         else if(flag=="--extra-margin-db")result.reserve_db=number(value,flag,0,largest);
         else if(flag=="--shift")result.shift_hz=frequency(value,flag,-largest,true,largest);
         else if(flag=="--carrier-slew-hz-per-second"||flag=="--oscillator-environment") {
-            if(result.carrier_motion)invalid("Select one Matrix carrier motion declaration.");
-            result.carrier_motion.emplace();
+            auto& declaration=whole_motion();
             if(flag=="--oscillator-environment")
-                result.carrier_motion->environment=matrix::oscillator_environment_id(matrix::parse_oscillator_environment(value));
-            else if(value=="unknown")result.carrier_motion->environment="offset-only";
-            else result.carrier_motion->slew_hz_per_second=
+                declaration.environment=matrix::oscillator_environment_id(matrix::parse_oscillator_environment(value));
+            else if(value=="unknown")declaration.environment="offset-only";
+            else declaration.slew_hz_per_second=
                 number(value,flag,0,matrix::maximum_declared_carrier_slew_hz_per_second);
+        }
+        else if(flag=="--baseband-oscillator-environment"||flag=="--rf-oscillator-environment") {
+            auto& declaration=motion();
+            auto& environment=flag=="--baseband-oscillator-environment"?
+                declaration.baseband_environment:declaration.rf_environment;
+            if(environment)invalid("Repeated Matrix link option: "+std::string(flag)+".");
+            environment=matrix::oscillator_environment_id(matrix::parse_oscillator_environment(value));
         }
         else if(flag=="--spread-preset")result.spread=value=="off"?"none":std::string(tuning::parse_fast_spread_preset(value).id);
         else if(flag=="--waveform") {
@@ -558,6 +584,7 @@ MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> argumen
         } else if(value=="off"||value=="baseband-clock")result.shift_oscillator=value;
         else result.shift_oscillator=tuning::parse_oscillator_preset(value).id;
     }
+    if(result.carrier_motion)validate_matrix_carrier_motion(*result.carrier_motion);
     return result;
 }
 
@@ -586,13 +613,13 @@ std::string format_matrix_link(const MatrixLinkPatch& settings) {
     if(settings.shift_hz)add("--shift",numeric(*settings.shift_hz));
     if(settings.carrier_motion) {
         const auto& motion=*settings.carrier_motion;
-        const auto modes=static_cast<unsigned>(motion.experimental_daily)+
-            motion.slew_hz_per_second.has_value()+(motion.environment!="auto");
-        if(modes>1)invalid("Select one Matrix carrier motion declaration.");
+        validate_matrix_carrier_motion(motion);
         if(motion.experimental_daily)
             arguments.push_back("--experimental-daily-carrier");
         else if(motion.slew_hz_per_second)add("--carrier-slew-hz-per-second",numeric(*motion.slew_hz_per_second));
         else add("--oscillator-environment",motion.environment);
+        if(motion.baseband_environment)add("--baseband-oscillator-environment",*motion.baseband_environment);
+        if(motion.rf_environment)add("--rf-oscillator-environment",*motion.rf_environment);
     }
     (void)parse_matrix_link_arguments(arguments);
     return format_arguments(arguments);

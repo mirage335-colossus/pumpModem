@@ -248,6 +248,8 @@ void supported_sizes() {
               "Audio volume labels overlap the preceding modem controls or waterfall");
         for (std::size_t index = 1; index < static_cast<std::size_t>(Slot::count); ++index) {
             const auto slot = static_cast<Slot>(index);
+            // Checked separately in matrix_console_geometry with Developer mode on and off.
+            if(slot==Slot::matrix_link_environment||slot==Slot::matrix_link_rf_environment)continue;
             const auto rect = layout[slot];
             check(rect.w > 0 && rect.h > 0 && contains(size, rect), "desktop slot falls outside supported window");
             if (persistent_slot(slot)) {
@@ -469,6 +471,7 @@ void hidden_scope_reclaims_space() {
         const auto page=hidden[Slot::page];
         for(std::size_t index=1;index<static_cast<std::size_t>(Slot::count);++index) {
             const auto slot=static_cast<Slot>(index);
+            if(slot==Slot::matrix_link_environment||slot==Slot::matrix_link_rf_environment)continue;
             const auto rect=hidden[slot];
             const bool collapsed=slot==Slot::transmit_scope||slot==Slot::transmit_scope_caption;
             check(rect.w>0&&(collapsed?rect.h==0:rect.h>0)&&contains(size,rect),
@@ -670,7 +673,6 @@ void matrix_console_geometry() {
         const auto loss=layout[Slot::matrix_link_loss],noise=layout[Slot::matrix_link_noise];
         const auto margin_control=layout[Slot::matrix_link_margin];
         const auto baseband=layout[Slot::matrix_link_baseband],shift=layout[Slot::matrix_link_shift_oscillator];
-        const auto environment=layout[Slot::matrix_link_environment];
         const auto spread=layout[Slot::matrix_link_spread],rf_shift=layout[Slot::matrix_link_rf_shift];
         const auto link_status=layout[Slot::matrix_link_status],command=layout[Slot::matrix_link_command];
         const auto load=layout[Slot::matrix_load_link_command],operation=layout[Slot::matrix_operation];
@@ -689,12 +691,27 @@ void matrix_console_geometry() {
               noise.x+noise.w<margin_control.x&&margin_control.x+margin_control.w<link_status.x&&
               link_status.y==power.y&&link_status.w>=100&&link_status.x+link_status.w<command.x,
               "Matrix link assumptions must share the first compact Console row");
-        check(baseband.y==shift.y&&shift.y==environment.y&&environment.y==spread.y&&spread.y==rf_shift.y&&
+        check(baseband.y==shift.y&&shift.y==spread.y&&spread.y==rf_shift.y&&
               power.y+power.h<=baseband.y-label_height&&baseband.y+baseband.h<=security.y-label_height&&
-              baseband.x+baseband.w<shift.x&&shift.x+shift.w<environment.x&&
-              environment.x+environment.w<spread.x&&environment.w>=100&&
+              baseband.x+baseband.w<shift.x&&shift.x+shift.w<spread.x&&
               spread.x+spread.w<rf_shift.x&&rf_shift.x+rf_shift.w<command.x,
               "Matrix oscillator and spread controls must share the second row above the key controls");
+        check(layout[Slot::matrix_link_environment]==Rect{}&&layout[Slot::matrix_link_rf_environment]==Rect{},
+              "Matrix must reclaim the oscillator environment slots outside Developer mode");
+
+        const DesktopLayout developer(size.w,size.h,true,false,true);
+        const auto dev_baseband=developer[Slot::matrix_link_baseband],dev_shift=developer[Slot::matrix_link_shift_oscillator];
+        const auto baseband_env=developer[Slot::matrix_link_environment],rf_env=developer[Slot::matrix_link_rf_environment];
+        const auto dev_spread=developer[Slot::matrix_link_spread],dev_rf_shift=developer[Slot::matrix_link_rf_shift];
+        check(dev_baseband.y==baseband.y&&baseband_env.y==baseband.y&&dev_shift.y==baseband.y&&
+              rf_env.y==baseband.y&&dev_spread.y==baseband.y&&dev_rf_shift.y==baseband.y&&
+              dev_baseband.x+dev_baseband.w<baseband_env.x&&baseband_env.x+baseband_env.w<dev_shift.x&&
+              dev_shift.x+dev_shift.w<rf_env.x&&rf_env.x+rf_env.w<dev_spread.x&&
+              dev_spread.x+dev_spread.w<dev_rf_shift.x&&dev_rf_shift.x+dev_rf_shift.w<command.x&&
+              baseband_env.w>=80&&rf_env.w>=80&&baseband.w>=dev_baseband.w&&shift.w>=dev_shift.w,
+              "Matrix Developer oscillator environments must fit beside their corresponding references");
+        check(developer[Slot::matrix_security]==security&&developer[Slot::matrix_waterfall]==waterfall,
+              "Matrix Developer oscillator environments must fit without moving the key controls or plots");
         check(command.y==power.y&&command.y+command.h==rf_shift.y+rf_shift.h&&command.w>=150&&
               command.x+command.w<load.x&&load.y==rf_shift.y&&load.x+load.w==size.w-24,
               "Matrix must fit a compact command editor and Load to the right of the link settings");

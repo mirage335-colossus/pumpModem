@@ -71,6 +71,8 @@ struct MatrixCarrierMotion {
     std::optional<double> slew_hz_per_second;
     bool experimental_daily=false;
     std::string environment="auto";
+    // A named override replaces the common environment for one reference.
+    std::optional<std::string> baseband_environment{}, rf_environment{};
     bool operator==(const MatrixCarrierMotion&) const = default;
 };
 struct MatrixLinkPatch {

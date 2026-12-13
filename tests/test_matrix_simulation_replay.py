@@ -78,6 +78,26 @@ assert plan("--oscillator-motion", "daily") == daily
 custom = plan("--carrier-slew-hz-per-second", "1.25")
 assert custom["oscillator_environment"] == "custom" and float(custom["resolved_carrier_slew_hz_per_second"]) == 1.25
 
+ic7100 = plan("--tx-dbm", "0", "--path-loss-db", "175", "--noise-dbm-hz", "-174",
+              "--extra-margin-db", "3", "--oscillator", "crystal", "--rf-oscillator", "ic-7100",
+              "--spread-preset", "hf-midlatitude-moderate", "--waveform", "auto", "--shift", "3e7",
+              "--oscillator-environment", "auto")
+assert ic7100["plan_fits"] == "1" and float(ic7100["estimated_margin_db"]) >= 3, ic7100
+assert ic7100["declared_clock_bound_ppm"] == "100" and ic7100["declared_rf_bound_ppm"] == "1", ic7100
+assert 30 < float(ic7100["planned_carrier_radius_hz"]) < 31, ic7100
+
+declaration = ("--oscillator", "crystal", "--rf-oscillator", "ic-7100", "--shift", "3e7")
+reference_options = ("--baseband-oscillator-environment", "rapid-thermal", "--rf-oscillator-environment", "steady-room")
+common_options = ("--oscillator-environment", "indoor-hvac")
+separated = plan(*declaration, *reference_options, *common_options)
+assert plan(*declaration, *common_options, *reference_options) == separated
+assert (separated["baseband_oscillator_environment"], separated["rf_oscillator_environment"]) == ("rapid-thermal", "steady-room"), separated
+assert abs(float(separated["resolved_clock_slew_ppm_per_second"]) - 20 / 300) < 1e-6, separated
+assert float(separated["resolved_rf_slew_ppm_per_second"]) == .001, separated
+shared = plan("--oscillator", "gpsdo-xo", "--shift", "3e7", *reference_options)
+assert shared["rf_oscillator_environment"] == "rapid-thermal", shared
+assert shared["resolved_clock_slew_ppm_per_second"] == shared["resolved_rf_slew_ppm_per_second"], shared
+
 assert_rejected("Unknown Matrix oscillator environment", "--link-auto", "--plan-only", "--oscillator-environment", "outdoors")
 for declarations in (
     ("--oscillator-environment", "auto", "--carrier-slew-hz-per-second", "1.25"),
@@ -86,6 +106,14 @@ for declarations in (
     ("--oscillator-environment", "offset-only", "--oscillator-motion", "daily"),
 ):
     assert_rejected("Select one Matrix carrier motion declaration", "--link-auto", "--plan-only", *declarations)
+for declaration in (("--oscillator-environment", "offset-only"), ("--carrier-slew-hz-per-second", "1.25"),
+                    ("--experimental-daily-carrier",)):
+    assert_rejected("cannot be combined with offset-only, measured slew or experimental daily motion",
+                    "--link-auto", "--plan-only", *reference_options, *declaration)
+assert_rejected("offset-only applies to the whole link", "--link-auto", "--plan-only",
+                "--baseband-oscillator-environment", "offset-only")
+assert_rejected("Repeated option --rf-oscillator-environment", "--link-auto", "--plan-only",
+                "--rf-oscillator-environment", "auto", "--rf-oscillator-environment", "steady-room")
 
 # A transmitter can lose RF while the sample stream and the DATA calendar
 # keep running. Leave plenty of signal for this receiver/simulator smoke test.

@@ -159,12 +159,15 @@ const std::vector<Control>& screen() {
         [] {auto c=matrix_page(Kind::choice,Field::matrix_link_baseband,Command::none,Page::console,1,"Baseband osc.",
                     "Sets the relative audio-clock error used by the receiver's clock trials. GPSDO estimates apply to usable output within the tolerance shown on Matrix Modem.");
             c.slot=Slot::matrix_link_baseband;return c;}(),
+        [] {auto c=matrix_page(Kind::choice,Field::matrix_link_environment,Command::none,Page::console,1,"Baseband env.",
+                    "Selects the baseband clock's operating conditions. Auto models ordinary indoor operation. An independent RF reference uses the same conditions unless an RF environment is selected separately.");
+            c.slot=Slot::matrix_link_environment;c.developer_only=true;return c;}(),
         [] {auto c=matrix_page(Kind::choice,Field::matrix_link_shift_oscillator,Command::none,Page::console,1,"Shift osc.",
                     "Sets RF oscillator uncertainty. Same Baseband reference uses the baseband clock's ppm at the RF shift frequency. GPSDO estimates apply to usable output within the tolerance shown on Matrix Modem.");
             c.slot=Slot::matrix_link_shift_oscillator;return c;}(),
-        [] {auto c=matrix_page(Kind::choice,Field::matrix_link_environment,Command::none,Page::console,1,"Osc. environment",
-                    "Auto uses allowances for ordinary indoor operation. The menu shows a fraction of each pairwise ppm tolerance over the stated time. When two percentages appear, the baseband clock comes first and RF second. Verified GPSDO lock requires a measured ±0.1 ppb pairwise offset envelope.");
-            c.slot=Slot::matrix_link_environment;return c;}(),
+        [] {auto c=matrix_page(Kind::choice,Field::matrix_link_rf_environment,Command::none,Page::console,1,"RF env.",
+                    "Selects separate operating conditions for an independent RF reference. A shared RF reference follows the baseband clock and its environment.");
+            c.slot=Slot::matrix_link_rf_environment;c.developer_only=true;return c;}(),
         [] {auto c=matrix_page(Kind::choice,Field::matrix_link_spread,Command::none,Page::console,1,"Doppler / delay",
                     "Uses the Fast Modem spread declarations. Auto chooses an FSK rate and spacing that fit the declared Doppler and delay.");
             c.slot=Slot::matrix_link_spread;return c;}(),

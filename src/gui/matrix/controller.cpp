@@ -360,6 +360,7 @@ struct Controller::Impl {
         fields[index(Field::matrix_link_rf_shift)].text="0";
         fields[index(Field::matrix_link_carrier_slew)].text="preset";
         fields[index(Field::matrix_link_environment)].selected="auto";
+        fields[index(Field::matrix_link_rf_environment)].selected="inherit";
         refresh_oscillator_options();
         auto& baseband=fields[index(Field::matrix_link_baseband)];
         auto& shift=fields[index(Field::matrix_link_shift_oscillator)];
@@ -574,7 +575,7 @@ struct Controller::Impl {
     }
     const Waterfall& plot_history() const {return showing_transmit()?transmit_waterfall:waterfall;}
     Waterfall& plot_history() {return showing_transmit()?transmit_waterfall:waterfall;}
-    const char* transmit_caption() const {return transmit_is_simulated?"Simulated TX source":"TX output";}
+    const char* transmit_caption() const {return transmit_is_simulated?"Simulated TX source · before channel":"TX output";}
 
     auto visible_transmit_tones() const {
         const auto end=transmit_waterfall.selected_capture_end();
@@ -830,7 +831,11 @@ struct Controller::Impl {
         if(environment=="daily")motion.experimental_daily=true;
         else if(environment=="custom")motion.slew_hz_per_second=number(Field::matrix_link_carrier_slew,
             "Measured carrier slew");
-        else motion.environment=environment;
+        else {
+            motion.environment=environment;
+            const auto& rf_environment=fields[index(Field::matrix_link_rf_environment)].selected;
+            if(environment!="offset-only"&&rf_environment!="inherit")motion.rf_environment=rf_environment;
+        }
         return {.transmit_power=launch_command::MatrixPower{number(Field::matrix_radio_fsk,"TX power"),
                 fields[index(Field::matrix_radio_fsk_unit)].selected},
             .path_loss_db=number(Field::matrix_link_loss,"Path loss"),
@@ -855,69 +860,86 @@ struct Controller::Impl {
             .baseband_oscillator=*settings.baseband_oscillator,.shift_oscillator=*settings.shift_oscillator,
             .spread=*settings.spread};
         if(settings.carrier_motion) {
-            inputs.carrier_slew_hz_per_second=settings.carrier_motion->slew_hz_per_second;
-            inputs.experimental_daily_carrier=settings.carrier_motion->experimental_daily;
-            inputs.oscillator_environment=datapump::matrix::parse_oscillator_environment(settings.carrier_motion->environment);
+            const auto& motion=*settings.carrier_motion;
+            inputs.carrier_slew_hz_per_second=motion.slew_hz_per_second;
+            inputs.experimental_daily_carrier=motion.experimental_daily;
+            using datapump::matrix::parse_oscillator_environment;
+            inputs.oscillator_environment=parse_oscillator_environment(motion.environment);
+            if(motion.baseband_environment)inputs.baseband_oscillator_environment=parse_oscillator_environment(*motion.baseband_environment);
+            if(motion.rf_environment)inputs.rf_oscillator_environment=parse_oscillator_environment(*motion.rf_environment);
         }
         return inputs;
     }
     void refresh_oscillator_options(const datapump::matrix::LinkInputs* inputs=nullptr) {
-        auto& state=fields[index(Field::matrix_link_environment)];
-        state.options.clear();
-        for(const auto& [environment,label]:oscillator_environments) {
-            std::string text(label);
-            if(inputs&&environment!=OscillatorEnvironment::automatic&&environment!=OscillatorEnvironment::offset_only) {
-                auto scenario=*inputs;
-                scenario.oscillator_environment=environment;
-                scenario.carrier_slew_hz_per_second.reset();
-                scenario.experimental_daily_carrier=false;
-                const auto estimate=datapump::matrix::estimate_oscillator_motion(scenario);
-                const auto& clock=estimate.baseband;
-                const auto& rf=estimate.rf;
-                const bool baseband=clock.ppm>0.;
-                const bool translated=scenario.shift_hz!=0.&&rf.ppm>0.&&!(estimate.shared_reference&&baseband);
-                const auto fraction=[](const auto& component) {
-                    return launch_command::format_number(component.percent)+"%/"+
-                        launch_command::format_number(component.ppm)+" ppm";
-                };
-                if(baseband)text+=" · "+fraction(clock);
-                if(translated&&(!baseband||clock.percent!=rf.percent||clock.ppm!=rf.ppm||clock.seconds!=rf.seconds)) {
-                    if(baseband&&clock.seconds!=rf.seconds)text+="/"+environment_interval(clock.seconds);
-                    text+=(baseband?" & ":" · ")+fraction(rf);
+        auto& baseband=fields[index(Field::matrix_link_environment)];
+        auto& rf=fields[index(Field::matrix_link_rf_environment)];
+        const auto& shift=fields[index(Field::matrix_link_shift_oscillator)].selected;
+        const bool whole_link=baseband.selected=="offset-only"||baseband.selected=="custom"||baseband.selected=="daily";
+        rf.enabled=!whole_link&&shift!="baseband-clock"&&shift!="off";
+        rf.display_text=whole_link?"Whole-link mode":shift=="baseband-clock"?"Shared reference":shift=="off"?"Off":"";
+        for(const bool independent_rf:{false,true}) {
+            auto& state=independent_rf?rf:baseband;
+            state.options.clear();
+            if(independent_rf)state.options.push_back({"inherit","Match baseband"});
+            for(const auto& [environment,label]:oscillator_environments) {
+                if(independent_rf&&environment==OscillatorEnvironment::offset_only)continue;
+                std::string text(label);
+                if(inputs&&environment!=OscillatorEnvironment::automatic&&environment!=OscillatorEnvironment::offset_only&&
+                   (!independent_rf||rf.enabled)) {
+                    auto scenario=*inputs;
+                    scenario.oscillator_environment=OscillatorEnvironment::automatic;
+                    scenario.carrier_slew_hz_per_second.reset();
+                    scenario.experimental_daily_carrier=false;
+                    (independent_rf?scenario.rf_oscillator_environment:scenario.baseband_oscillator_environment)=environment;
+                    const auto estimate=datapump::matrix::estimate_oscillator_motion(scenario);
+                    const auto& component=independent_rf?estimate.rf:estimate.baseband;
+                    if(component.ppm>0.)text+=" · "+launch_command::format_number(component.percent)+"%/"+
+                        launch_command::format_number(component.ppm)+" ppm/"+environment_interval(component.seconds);
                 }
-                if(translated||baseband)text+="/"+environment_interval(translated?rf.seconds:clock.seconds);
+                state.options.push_back({std::string(datapump::matrix::oscillator_environment_id(environment)),std::move(text)});
             }
-            state.options.push_back({std::string(datapump::matrix::oscillator_environment_id(environment)),std::move(text)});
         }
-        if(state.selected=="custom")state.options.push_back({"custom","Measured override"});
-        if(state.selected=="daily")state.options.push_back({"daily","Daily experiment"});
+        if(baseband.selected=="custom")baseband.options.push_back({"custom","Measured override"});
+        if(baseband.selected=="daily")baseband.options.push_back({"daily","Daily experiment"});
     }
-    static void describe_oscillator_environment(std::ostream& display,const datapump::matrix::LinkInputs& inputs) {
+    static void describe_oscillator_environment(std::ostream& display,const datapump::matrix::LinkInputs& inputs,
+                                                 const datapump::matrix::Profile& profile) {
         if(inputs.experimental_daily_carrier||inputs.carrier_slew_hz_per_second)return;
-        const auto environment=inputs.oscillator_environment;
-        const auto option=std::ranges::find_if(oscillator_environments,[&](const auto& entry){return entry.first==environment;});
-        if(option==std::end(oscillator_environments))return;
-        display<<"Oscillator environment · "<<option->second;
-        if(environment==OscillatorEnvironment::automatic)display<<" (Indoor operation)";
-        display<<'\n';
-        if(environment==OscillatorEnvironment::offset_only)return;
-        const auto estimate=datapump::matrix::estimate_oscillator_motion(inputs);
-        if(inputs.baseband_oscillator.starts_with("gpsdo-") ||
-           (inputs.shift_hz!=0. && inputs.shift_oscillator.starts_with("gpsdo-"))) {
-            if(environment==OscillatorEnvironment::verified_lock)
-                display<<"Verified GPSDO lock requires ±0.1 ppb pairwise offset\n";
-            else
-                display<<"GPSDO limits apply to the usable output. Verify cold start and holdover separately.\n";
+        if(inputs.oscillator_environment==OscillatorEnvironment::offset_only) {
+            display<<"Oscillator environment · Offset only\n";
+            return;
         }
-        const auto describe=[&](std::string_view label,const auto& component) {
+        const auto estimate=datapump::matrix::estimate_oscillator_motion(inputs);
+        const auto baseband_environment=inputs.baseband_environment();
+        const auto rf_environment=inputs.rf_environment();
+        const auto is_verified=[](OscillatorEnvironment environment) {return environment==OscillatorEnvironment::verified_lock;};
+        const bool gpsdo_baseband=inputs.baseband_oscillator.starts_with("gpsdo-");
+        const bool gpsdo_rf=inputs.shift_hz!=0.&&inputs.shift_oscillator.starts_with("gpsdo-");
+        if((gpsdo_baseband&&is_verified(baseband_environment))||(gpsdo_rf&&is_verified(rf_environment)))
+            display<<"Verified GPSDO lock requires ±0.1 ppb pairwise offset\n";
+        if((gpsdo_baseband&&!is_verified(baseband_environment))||(gpsdo_rf&&!is_verified(rf_environment)))
+            display<<"GPSDO limits apply to the usable output. Verify cold start and holdover separately.\n";
+        const auto describe=[&](std::string_view label,OscillatorEnvironment environment,
+                                const auto& component,double frequency,std::string_view at) {
             if(component.ppm==0.)return;
-            display<<label<<" · "<<launch_command::format_number(component.percent)<<"% of "
+            const auto option=std::ranges::find(oscillator_environments,environment,
+                &std::pair<OscillatorEnvironment,std::string_view>::first);
+            display<<label<<" · "<<option->second;
+            if(environment==OscillatorEnvironment::automatic)display<<" (Indoor operation)";
+            display<<" · "<<launch_command::format_number(component.percent)<<"% of "
                 <<launch_command::format_number(component.ppm)<<" ppm / "<<environment_interval(component.seconds)
-                <<" ("<<launch_command::format_number(component.percent*component.ppm/100.)<<" ppm change)\n";
+                <<" ("<<launch_command::format_number(component.percent*component.ppm/100.)<<" ppm change)"
+                <<" · ±"<<std::setprecision(4)<<component.ppm*frequency*1.e-6<<" Hz "<<at<<'\n'<<std::setprecision(2);
         };
         const bool shared=estimate.shared_reference&&inputs.shift_hz!=0.;
-        describe(shared?"Shared baseband and RF clock":"Baseband clock",estimate.baseband);
-        if(inputs.shift_hz!=0.&&!shared)describe("RF oscillator",estimate.rf);
+        const auto center=profile.receive_audio_center_hz();
+        const auto first=profile.position_begin();
+        const auto audio_edge=std::max(std::abs(center+profile.position_hz(first)),
+            std::abs(center+profile.position_hz(first+profile.position_extent()-1)));
+        describe(shared?"Shared baseband and RF clock":"Baseband clock",baseband_environment,estimate.baseband,
+            audio_edge,"at the audio-band edge");
+        if(inputs.shift_hz!=0.)describe(shared?"Shared clock at RF":"RF oscillator",rf_environment,estimate.rf,
+            std::abs(inputs.shift_hz),"at the RF shift");
     }
     void begin_link_feedback() {
         link_feedback_until=ReplayClock::now()+std::chrono::milliseconds(450);
@@ -968,7 +990,7 @@ struct Controller::Impl {
                 display<<'\n';
             }
             display<<"Received "<<plan.received_dbm<<" dBm · C/N₀ "<<plan.cn0_db_hz<<" dB-Hz\n";
-            describe_oscillator_environment(display,inputs);
+            describe_oscillator_environment(display,inputs,plan.profile);
             if(!plan.fits) {link_error=plan.limit;display<<link_error<<'\n';}
             if(plan.carrier_error_hz>31.25)
                 display<<"Declared oscillator allowance ±"<<plan.carrier_error_hz<<" Hz\n";
@@ -1939,7 +1961,9 @@ void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch
     set_number(Field::matrix_link_rf_shift,*settings.shift_hz);
     const auto motion=settings.carrier_motion.value_or(launch_command::MatrixCarrierMotion{});
     auto& environment=impl_->fields[index(Field::matrix_link_environment)].selected;
+    auto& rf_environment=impl_->fields[index(Field::matrix_link_rf_environment)].selected;
     auto& override=impl_->fields[index(Field::matrix_link_carrier_slew)].text;
+    rf_environment=motion.rf_environment.value_or(motion.baseband_environment?motion.environment:"inherit");
     if(motion.slew_hz_per_second) {
         environment="custom";
         set_number(Field::matrix_link_carrier_slew,*motion.slew_hz_per_second);
@@ -1947,7 +1971,7 @@ void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch
         environment="daily";
         override="daily";
     } else {
-        environment=motion.environment;
+        environment=motion.baseband_environment.value_or(motion.environment);
         override=environment=="offset-only"?"unknown":"preset";
     }
     impl_->fields[index(Field::matrix_link_baseband)].selected=*settings.baseband_oscillator;
@@ -2258,6 +2282,7 @@ void Controller::select(Field field,std::string value) {
         return;
     }
     auto& state=impl_->fields[index(field)];
+    if(field==Field::matrix_link_rf_environment&&!state.enabled)return;
     const auto found=std::find_if(state.options.begin(),state.options.end(),[&](const auto& option){return option.id==value&&option.enabled;});
     if(found==state.options.end())return;
     auto& simulation_model=impl_->fields[index(Field::matrix_simulation_model)].selected;

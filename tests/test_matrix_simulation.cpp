@@ -4087,6 +4087,24 @@ void environmental_carrier_planning() {
             oscillator.clock_slew_ppm_per_second == indoor.baseband.ppm_per_second() &&
             oscillator.rf_slew_ppm_per_second == indoor.rf.ppm_per_second(),
             "Matrix Auto lost the bounded ordinary IC-7100 link or sent the wrong clock budgets to simulation");
+    if constexpr (sizeof(std::size_t) > sizeof(std::uint32_t)) {
+        auto deep = ic7100;
+        deep.path_loss_db = 175.;
+        const auto plan = plan_link(deep, geometry);
+        const auto bank = detail::wide_offset_carrier_trajectories(plan.profile, plan.search);
+        const auto zero_path = std::ranges::any_of(bank.paths, [](const auto& path) {
+            return path.first_shift <= 0 && path.last_shift >= 0 &&
+                std::ranges::all_of(path.offsets, [](int offset) { return offset == 0; });
+        });
+        const auto explicit_search = plan_search_for_profile(deep, plan.profile);
+        require(plan.fits && plan.profile.position_pool == PositionPool::hf_full_rolling &&
+                plan.profile.cells_per_tone == 78336 && plan.margin_db >= deep.reserve_db &&
+                plan.search.wide_offset_flat_spread && plan.search.wide_offset_section_bins.empty() && zero_path &&
+                plan.estimated_carrier_paths == bank.paths.size() &&
+                plan.search.spread_bins == explicit_search.spread_bins &&
+                plan.search.wide_offset_guard_hz == explicit_search.wide_offset_guard_hz,
+                "Matrix did not count the whole-word constant carrier path in the deep IC-7100 quote");
+    }
     auto opposite = ic7100;
     opposite.shift_hz = -opposite.shift_hz;
     require(plan_link(opposite, geometry).declared_oscillators.carrier_slew_hz_per_second ==
@@ -4096,6 +4114,43 @@ void environmental_carrier_planning() {
     const auto local = plan_link(opposite, geometry).declared_oscillators;
     require(local.rf_slew_ppm_per_second == 0. && local.carrier_slew_hz_per_second &&
             *local.carrier_slew_hz_per_second < .0001, "Matrix included RF motion in a sound-card-only link");
+
+    auto separated = ic7100;
+    separated.baseband_oscillator_environment = OscillatorEnvironment::rapid_thermal;
+    separated.rf_oscillator_environment = OscillatorEnvironment::steady_room;
+    const auto separated_plan = plan_link(separated, geometry);
+    const auto separated_motion = estimate_oscillator_motion(separated);
+    Simulation separated_channel;
+    apply_declared_simulation(separated_channel, separated_plan);
+    require(separated_plan.fits && separated_motion.baseband.percent == 20. && separated_motion.rf.percent == 30. &&
+            separated_channel.oscillators && separated_channel.oscillators->clock_bound_ppm == 100. &&
+            separated_channel.oscillators->rf_bound_ppm == 1. &&
+            separated_channel.oscillators->clock_slew_ppm_per_second == separated_motion.baseband.ppm_per_second() &&
+            separated_channel.oscillators->rf_slew_ppm_per_second == separated_motion.rf.ppm_per_second(),
+            "Matrix did not apply the two independent oscillator environments to simulation");
+
+    auto independent_gpsdo = ic7100;
+    independent_gpsdo.baseband_oscillator = "gpsdo-xo";
+    independent_gpsdo.shift_oscillator = "gpsdo-xo";
+    const auto both_practical = plan_search_for_profile(independent_gpsdo, geometry);
+    independent_gpsdo.rf_oscillator_environment = OscillatorEnvironment::verified_lock;
+    const auto independent_gpsdo_plan = plan_link(independent_gpsdo, geometry);
+    const auto rf_verified = plan_search_for_profile(independent_gpsdo, geometry);
+    require(independent_gpsdo_plan.fits && independent_gpsdo_plan.declared_oscillators.clock_bound_ppm == .5 &&
+            independent_gpsdo_plan.declared_oscillators.rf_bound_ppm == .0001 &&
+            rf_verified.clock_trial_ppm == both_practical.clock_trial_ppm &&
+            rf_verified.carrier_radius_hz < both_practical.carrier_radius_hz,
+            "Matrix RF-only verified lock changed the audio clock or failed to narrow the explicit RF search");
+    independent_gpsdo.baseband_oscillator_environment = OscillatorEnvironment::verified_lock;
+    independent_gpsdo.rf_oscillator_environment = OscillatorEnvironment::rapid_thermal;
+    const auto clock_verified = plan_search_for_profile(independent_gpsdo, geometry);
+    require(clock_verified.clock_trial_ppm == .0001f && clock_verified.carrier_radius_hz >= 15.f,
+            "Matrix clock-only verified lock narrowed an independent RF reference");
+    independent_gpsdo.shift_oscillator = "baseband-clock";
+    const auto one_reference = estimate_oscillator_motion(independent_gpsdo);
+    require(one_reference.shared_reference && one_reference.rf.ppm == .0001 &&
+            one_reference.rf.ppm_per_second() == one_reference.baseband.ppm_per_second(),
+            "Matrix applied separate motion to a reference shared by RF and baseband");
 
     constexpr std::array gpsdo_models{
         std::tuple{"gpsdo-xo", .5, .005, .0001},

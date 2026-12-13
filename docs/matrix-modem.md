@@ -101,10 +101,20 @@ simulations keep up to 2,048 FFT snapshots across the replay. Their spacing
 and measured FFT duration appear in the caption where capture is sparse.
 Receive simulation FFT levels share a modeled bin-noise reference. The
 detector plane shows the receiver's normalized power on its corrected grid,
-including the winning carrier trajectory when applicable. These views let
+including the winning carrier trajectory when applicable. For long holds,
+these are tone averages displayed from −0.5 to +3.0 dB relative to the
+normalized background. White corresponds to roughly twice that background
+power. The simulation's TX waterfall shows the emitted waveform before the
+channel and receiver noise. These views let
 the same replay show a weak detector observation even when its tone is
 submerged in the individual capture spectra. Follow keeps the latest scored
 decision available while the plots continue along the capture timeline.
+For the 1 mW, 175 dB HF Typical example with −174 dBm/Hz input noise,
+the received C/N₀ is −1 dB-Hz. An aligned tone contributes −12.94 dB
+signal-to-noise ratio in one 15.625 Hz raw FFT bin. Across 32,768 paired
+native FFT observations with and without a centered tone, mean bin power
+rose by 0.211 dB, compared with the calculated 0.215 dB. The plotted
+detector power instead uses the receiver's normalized tone averages.
 In the 1 mW, 180 dB HF moderate Console check, each regular FFT measured
 0.16 s and snapshots were spaced 128.16 s apart. All 2,048 snapshots remained
 available after quiet closure. Selecting `t` showed the same 13 DATA excerpts
@@ -1287,15 +1297,20 @@ and finite receiver have a lower sensitivity ceiling.
 
 ##### Carrier slew without a prescribed shape
 
-On the Matrix Console, **Osc. environment** defaults to **Auto**. Auto
-uses the **Indoor operation** allowances for the named baseband and RF oscillators.
+Matrix defaults to **Auto**, which resolves the **Indoor operation** allowance
+separately for each named oscillator. Enable **Developer mode** to see
+**Baseband env.** and **RF env.** on the Console. An independent RF reference
+can use its own environment or **Match baseband** to use the same conditions
+with its own oscillator model. A shared physical reference uses the baseband
+environment for both effects. Hiding Developer mode preserves the applied
+settings.
+
 Choose **Steady room** for settled equipment in a sheltered room with slow
 temperature change. **Rapid thermal change** increases the continuous-motion
-allowance for stronger airflow, warm-up and changing transmit duty. The dropdown gives the percentage, declared ppm
-and interval for the selected references, with the baseband clock first if
-the values differ.
-**Matrix Modem** shows the corresponding ppm changes
-in the link estimate. The environmental allowances are engineering estimates
+allowance for stronger airflow, warm-up and changing transmit duty. Each
+dropdown gives the corresponding percentage, declared ppm and interval.
+**Matrix Modem** shows the ppm changes and their audio-band and RF frequency
+contributions in the link estimate. The environmental allowances are engineering estimates
 drawn from measurements of the named or comparable devices.
 [Measurements and scope](../_ref/algorithms-matrixModem/fsk-long-duration.md#oscillator-environment-estimates)
 
@@ -1323,7 +1338,11 @@ uses ±100 ppm pairwise. At 30 MHz, a ±200 ppm pair needs ±6 kHz of receive
 reach before the tones and guards, exceeding the current ±3.5 kHz wide IF.
 Matrix scales RF motion by the RF translation
 and clock motion by the sampled audio frequencies. It keeps the shared
-reference relationship when both effects use the same clock. The practical
+reference relationship when both effects use the same clock. For example, at
+30 MHz with a free-running audio clock and IC-7100 RF reference, the latter's
+±1 ppm contributes ±30 Hz. The audio clock's ±100 ppm contributes about
+±0.28 Hz at the audio-band edge of the HF Typical 175 dB Auto plan. The same
+±100 ppm allowance also governs sample timing. The practical
 GPSDO presets apply to usable output within the stated offset and rate.
 Matrix Auto budgets 5, 4 and 2 ppb/s for XO, TCXO and OCXO respectively.
 Published unlocked output specifications for comparable warmed TCXO and OCXO
@@ -1336,9 +1355,11 @@ planning options for qualified equipment.
 [OCXO output specifications](https://www.ettus.com/all-products/gpsdo-mini/) ·
 [GPSDO oscillator and loop measurements](https://ietresearch.onlinelibrary.wiley.com/doi/10.1049/rsn2.12475)
 
-Use the same declarations at both stations. The link command exports the
-environment with `--oscillator-environment auto|steady-room|indoor-hvac|rapid-thermal|offset-only|verified-lock`.
-**Offset only** quotes a link using the entire declared offset envelope
+Use the same declarations at both stations. The link command uses
+`--oscillator-environment auto|steady-room|indoor-hvac|rapid-thermal|offset-only|verified-lock`
+as the common default. `--baseband-oscillator-environment` and
+`--rf-oscillator-environment` override it for their respective references.
+**Offset only** applies to the whole link and quotes it using the entire declared offset envelope
 where the receiver supports it. An explicit measured override remains under
 **Developer mode → Matrix Modem → Slew override (Hz/s)** or via
 `--carrier-slew-hz-per-second`. The override accepts 0–1,000 Hz/s, with zero
@@ -1371,9 +1392,30 @@ spread. A PLL retune, unbounded phase jump or time-varying common propagation
 offset needs its own allowance.
 [Oscillator measurements and trajectory bounds](../_ref/algorithms-matrixModem/fsk-long-duration.md#rate-only-carrier-coverage)
 
-The worst-case chord error grows with the word duration. When the signal
-response or processing budget cannot support that envelope, Auto rejects
-the long hold. The 176.2 dB example below is qualification of a specific
+The worst-case chord error grows with the word duration. A rate-bounded
+search also scores a whole-word hypothesis at zero carrier offset. For each
+uniform aperture the planner uses the stronger of two modeled lower
+responses. One follows the chord bounds across the word, and one applies the
+full absolute carrier envelope to the zero-offset hypothesis throughout.
+Both include the sample-clock residual and finite-look slew allowance. The
+same search family, capture guards and work limits apply to the quote.
+With 1 mW, 175 dB loss, −174 dBm/Hz noise, a crystal audio clock and an
+IC-7100 at 30 MHz on HF Typical, the quote now meets the 3 dB reserve at
+160,432.128 s per DATA word (1.86 days, +3.08 dB estimated margin). The
+previous quote selected 838,860.8 s (9.71 days). Two native eight-worker CPU
+replays of the 1.86-day profile at −1 and −4 dB-Hz each recovered the expected
+DATA and scored one quiet slot with zero input gaps or extra DATA. Each
+processed 2,569,201,719 IQ samples. The original 9.71-day profile also
+passed at −1 and −4 dB-Hz on an RTX PRO 6000 Blackwell Server Edition.
+The previous planner's 4.85-day waveform selected at 174.6 dB also passed
+at the actual −4 dB-Hz test level on that adapter.
+These replays used separate fresh noise with the same declared diffuse and
+aperiodic oscillator models, a −5.75 s capture-clock offset and 2.23 s arrival.
+The new-profile replays used one oscillator realization spanning +25.40 to
++30.04 Hz, with peak absolute continuous slew of 0.00192 Hz/s under the
+declared 0.12004 Hz/s bound.
+
+The 176.2 dB example below is qualification of a specific
 historical daily stress. It gives no field sensitivity limit for arbitrary
 bounded-rate motion. With the 0.18 Hz/s test limit below and the same
 1 mW Crystal/CB-SSB HF Typical declarations, the current planner accepts

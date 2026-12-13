@@ -368,6 +368,66 @@ void waterfall_palette_preserves_fixed_power_scales() {
           "Matrix zoom or selection hid the saturated received tone");
 }
 
+void long_waterfall_scale_keeps_weak_tone_visible() {
+    using namespace matrix;
+    using namespace matrix_ui;
+    const Profile profile{.copies=1,.cells_per_tone=416,.nominal_shift_hz=wide_offset_nominal_shift_hz,
+        .position_pool=PositionPool::hf_full_rolling,.waveform=Waveform::mid_15};
+    constexpr unsigned quiet=21,tone=23,half_db=25,three_db=26,height=128;
+    constexpr std::array<unsigned char,3> amber{216,191,112},white{255,255,255};
+    const auto begin=profile.position_begin();
+    const auto width=static_cast<unsigned>(profile.position_extent());
+    auto plain=std::make_shared<Receipt>();
+    plain->decision=Decision::data;
+    plain->scored_through=profile.block_samples();
+    plain->detector.resize(1);
+    auto& power=plain->detector.front().power_db;
+    power.fill(0.f);
+    power[begin+tone]=.216f;
+    power[begin+half_db]=.5f;
+    power[begin+three_db]=3.f;
+    auto marked=std::make_shared<Receipt>(*plain);
+    marked->detector.front().position=static_cast<int>(begin+tone);
+
+    Waterfall unmarked, waterfall;
+    for(auto* view:{&unmarked,&waterfall}) {
+        view->configure_profile(profile);
+        CaptureRow snapshot;
+        snapshot.first_sample=profile.block_samples()-cell_samples;
+        snapshot.snapshot_step_samples=16*cell_samples;
+        view->push_live(snapshot);
+        view->set_replay_position(profile.block_samples());
+    }
+    check(waterfall.band_caption().find("FFT snapshots every")!=std::string::npos,
+          "Matrix pending detector did not describe the visible captured FFT snapshots");
+    unmarked.push(plain);
+    waterfall.push(marked);
+    const auto base=paint_waterfall(unmarked,width,height);
+    const auto annotated=paint_waterfall(waterfall,width,height);
+    const auto quiet_pixel=waterfall_pixel(annotated,quiet,height-1);
+    const auto weak_pixel=waterfall_pixel(annotated,tone,height-1);
+    const auto half_db_pixel=waterfall_pixel(annotated,half_db,height-1);
+    check(weak_pixel[2]>weak_pixel[0]&&weak_pixel[2]>=quiet_pixel[2]+10&&half_db_pixel[0]<64&&
+          waterfall_pixel(annotated,three_db,height-1)==white,
+          "Matrix long detector did not retain visible weak-tone contrast below its new white point");
+    unsigned legs=0;
+    for(unsigned y=0;y<height;++y) {
+        for(unsigned x=0;x<width;++x) {
+            const auto pixel=waterfall_pixel(annotated,x,y);
+            if(pixel==waterfall_pixel(base,x,y))continue;
+            check((x==tone-1||x==tone+1)&&pixel==amber,
+                  "Matrix long detector bracket changed a tone's displayed power");
+            ++legs;
+        }
+    }
+    check(legs==6,"Matrix long detector omitted the admitted tone's amber brackets");
+    const auto caption=waterfall.band_caption();
+    check(caption.find("tone-averaged power · -0.5 to +3.0 dB vs normalized background")!=std::string::npos&&
+          caption.find("FFT snapshots every")==std::string::npos&&
+          waterfall.inspector_text().find("0.22 dB vs normalized background")!=std::string::npos,
+          "Matrix detector did not distinguish normalized time-averaged power from FFT snapshots");
+}
+
 void sparse_waterfall_preserves_elapsed_time_and_plane() {
     using namespace matrix;
     using namespace matrix_ui;
@@ -2118,10 +2178,10 @@ void simulation_through_application() {
     app.select(scope_view,"transmit");
     const auto tx_scope=app.bitmap(scope,640);
     const auto tx_waterfall=app.bitmap(waterfall,256);
-    check(tx_scope.title=="TX tone trace"&&tx_scope.caption.starts_with("Simulated TX source")&&
+    check(tx_scope.title=="TX tone trace"&&tx_scope.caption.starts_with("Simulated TX source · before channel")&&
           tx_scope.caption.find("coherence 100%")!=std::string::npos&&
           tx_scope.caption.find("ending at sample 16384")!=std::string::npos&&
-          tx_waterfall.title=="TX waterfall"&&tx_waterfall.caption.starts_with("Simulated TX source"),
+          tx_waterfall.title=="TX waterfall"&&tx_waterfall.caption.starts_with("Simulated TX source · before channel"),
           "Matrix failed to retain the exact one-word simulated TX timeline on both plots");
     check(app.field(F::matrix_signals).records.size()==1 &&
           app.field(F::matrix_signal_detail).text.find("0010101100")!=std::string::npos,
@@ -2258,36 +2318,85 @@ void matrix_console_applies_only_supported_plans() {
     app.toggle(F::developer_mode,false);
     app.select_page(ui::Page::console);
     const auto& environment=matrix_console_field(F::matrix_link_environment);
+    const auto& rf_environment=matrix_console_field(F::matrix_link_rf_environment);
     const auto& environment_state=app.field(F::matrix_link_environment);
-    check(app.control(environment).visible&&environment_state.selected=="auto"&&
+    check(environment.developer_only&&rf_environment.developer_only&&
+          !app.control(environment).visible&&!app.control(rf_environment).visible&&environment_state.selected=="auto"&&
           std::ranges::any_of(environment_state.options,[](const auto& option) {
               return option.id=="indoor-hvac"&&option.label.find("4%/100 ppm/5 min")!=std::string::npos;
           })&&app.field(F::matrix_link_plan).text.find("ppm change")!=std::string::npos,
-          "Matrix did not show the equipment-specific oscillator environment in routine operation");
-    app.select(F::matrix_link_environment,"rapid-thermal");
+          "Routine Matrix operation did not hide the environment overrides and retain Auto");
+    app.select(environment,"rapid-thermal");
+    check(environment_state.selected=="auto","Matrix accepted a hidden oscillator environment edit");
+    app.toggle(F::developer_mode,true);
+    check(app.control(environment).visible&&app.control(environment).enabled&&
+          app.control(rf_environment).visible&&!app.control(rf_environment).enabled,
+          "Developer mode did not expose both environments and identify the shared reference");
+    app.select(environment,"rapid-thermal");
     settle();
     check(app.field(F::matrix_link_status).text=="Accepted"&&
           app.field(F::matrix_link_command).text.find("--oscillator-environment rapid-thermal")!=std::string::npos,
           "Selecting a Console oscillator environment did not automatically apply it");
-    app.select(F::matrix_link_environment,"auto");
+    app.select(environment,"auto");
     settle();
+    app.toggle(F::developer_mode,false);
 
-    app.edit(command,"--rf-oscillator ic-7100 --shift 30MHz");
+    app.edit(command,"./datapump-gui --modem matrix --tx-power 1mW --path-loss-db 175 --noise-dbm-hz -174 "
+        "--extra-margin-db 3 --oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-midlatitude-moderate "
+        "--waveform auto --shift 3e+07 --oscillator-environment auto");
     app.activate(load);
     settle();
     const auto& ic7100_command=app.field(F::matrix_link_command).text;
     check(app.field(F::matrix_link_status).text=="Accepted"&&
-          app.field(F::matrix_link_loss).text=="154"&&std::stod(app.field(F::matrix_link_rf_shift).text)==30.e6&&
+          app.field(F::matrix_link_loss).text=="175"&&std::stod(app.field(F::matrix_link_rf_shift).text)==30.e6&&
           app.field(F::matrix_link_shift_oscillator).selected=="ic-7100"&&
           app.field(F::matrix_link_environment).selected=="auto"&&
-          std::ranges::any_of(app.field(F::matrix_link_environment).options,[](const auto& option) {
-              return option.id=="indoor-hvac"&&option.label.find("4%/100 ppm/5 min & 24%/1 ppm/1 min")!=std::string::npos;
+          std::ranges::any_of(app.field(F::matrix_link_rf_environment).options,[](const auto& option) {
+              return option.id=="indoor-hvac"&&option.label.find("24%/1 ppm/1 min")!=std::string::npos;
           })&&
           app.field(F::matrix_link_plan).text.find("RF oscillator · ")!=std::string::npos&&
+          app.field(F::matrix_link_plan).text.find("±30.0000 Hz at the RF shift")!=std::string::npos&&
+          app.field(F::matrix_link_plan).text.find("±0.2834 Hz at the audio-band edge")!=std::string::npos&&
           ic7100_command.find("--oscillator-environment auto")!=std::string::npos&&
           ic7100_command.find("--carrier-slew-hz-per-second")==std::string::npos,
-          "Matrix did not plan the 154 dB IC-7100 link from the default oscillator environment");
-    app.edit(command,"--rf-oscillator baseband-clock --shift 0");
+          "Matrix did not keep the crystal and radio allowances separate in the 175 dB Auto plan");
+    app.toggle(F::developer_mode,true);
+    check(app.control(rf_environment).enabled,"Matrix disabled the RF environment for an independent oscillator");
+    app.select(rf_environment,"steady-room");
+    settle();
+    check(app.field(F::matrix_link_status).text=="Accepted"&&environment_state.selected=="auto"&&
+          app.field(F::matrix_link_plan).text.find("Baseband clock · Auto (Indoor operation) · 4% of 100 ppm")!=std::string::npos&&
+          app.field(F::matrix_link_plan).text.find("RF oscillator · Steady room · 30% of 1 ppm")!=std::string::npos,
+          "Matrix changed the baseband environment when only the RF environment was edited");
+    app.select(environment,"rapid-thermal");
+    settle();
+    const auto split_command=app.field(F::matrix_link_command).text;
+    check(app.field(F::matrix_link_status).text=="Accepted"&&
+          app.field(F::matrix_link_rf_environment).selected=="steady-room"&&
+          split_command.find("--oscillator-environment rapid-thermal")!=std::string::npos&&
+          split_command.find("--rf-oscillator-environment steady-room")!=std::string::npos,
+          "Matrix did not preserve the independent RF override after a baseband environment edit");
+    app.edit(command,"--oscillator-environment steady-room --baseband-oscillator-environment rapid-thermal");
+    app.activate(load);
+    settle();
+    check(app.field(F::matrix_link_status).text=="Accepted"&&environment_state.selected=="rapid-thermal"&&
+          app.field(F::matrix_link_rf_environment).selected=="steady-room"&&
+          app.field(F::matrix_link_command).text==split_command,
+          "Loading a baseband-only override did not preserve the common environment for RF");
+    app.toggle(F::developer_mode,false);
+    check(!app.control(environment).visible&&!app.control(rf_environment).visible&&
+          app.field(F::matrix_link_command).text==split_command,
+          "Hiding Developer mode changed the applied oscillator environments");
+
+    app.edit(command,"--path-loss-db 154 --rf-oscillator baseband-clock --shift 0");
+    app.activate(load);
+    settle();
+    app.toggle(F::developer_mode,true);
+    check(app.control(rf_environment).visible&&!app.control(rf_environment).enabled&&
+          app.field(F::matrix_link_rf_environment).selected=="steady-room",
+          "Matrix applied or discarded a stored independent RF environment on a shared reference");
+    app.toggle(F::developer_mode,false);
+    app.edit(command,"--oscillator-environment auto");
     app.activate(load);
     settle();
 
@@ -3519,6 +3628,7 @@ int main() {
         wide_if_waterfall_shows_both_carrier_edges();
         guarded_waterfall_marks_received_tone();
         waterfall_palette_preserves_fixed_power_scales();
+        long_waterfall_scale_keeps_weak_tone_visible();
         sparse_waterfall_preserves_elapsed_time_and_plane();
         waterfall_newest_row_and_physical_marker();
         waterfall_uses_each_detector_clock_fit();

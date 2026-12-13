@@ -506,6 +506,18 @@ void matrix_link_commands() {
               parse_matrix_link(format_matrix_link(scenario))==scenario,
               "Matrix oscillator environment did not round trip");
     }
+    const auto split=parse_matrix_link("--rf-oscillator-environment=steady-room "
+        "--oscillator-environment indoor-hvac --baseband-oscillator-environment rapid-thermal");
+    check(split.carrier_motion==MatrixCarrierMotion{.environment="indoor-hvac",
+              .baseband_environment="rapid-thermal",.rf_environment="steady-room"}&&
+          parse_matrix_link(format_matrix_link(split))==split&&
+          parse_matrix_link("--oscillator-environment indoor-hvac --baseband-oscillator-environment rapid-thermal "
+                            "--rf-oscillator-environment steady-room")==split,
+          "Separate Matrix oscillator environments depend on option order or failed to round trip");
+    const auto rf_only=parse_matrix_link("--rf-oscillator-environment steady-room");
+    check(rf_only.carrier_motion==MatrixCarrierMotion{.rf_environment="steady-room"}&&
+          parse_matrix_link(format_matrix_link(rf_only))==rf_only,
+          "An RF-only Matrix declaration did not preserve the common Auto preset");
     for(const auto bad:{"--tx-power -1W","--tx-power 0mW","--tx-power 1","--noise-dbm-hz nan",
                         "--modem robust --tx-power 1W","--shift --path-loss-db 5","--oscillator baseband-clock",
                         "--spread-preset 'unknown'","--waveform 15.625-22","--path-loss-db 150;echo","--rate 3600",
@@ -514,13 +526,21 @@ void matrix_link_commands() {
                         "--carrier-slew-hz-per-second unknown --experimental-daily-carrier",
                         "--oscillator-environment indoor-hvac --carrier-slew-hz-per-second 2",
                         "--experimental-daily-carrier --oscillator-environment auto",
-                        "--oscillator-environment auto --oscillator-environment steady-room"})
+                        "--oscillator-environment auto --oscillator-environment steady-room",
+                        "--baseband-oscillator-environment auto --baseband-oscillator-environment steady-room",
+                        "--rf-oscillator-environment auto --rf-oscillator-environment auto",
+                        "--baseband-oscillator-environment offset-only","--rf-oscillator-environment imaginary",
+                        "--baseband-oscillator-environment auto --experimental-daily-carrier",
+                        "--carrier-slew-hz-per-second 0 --rf-oscillator-environment steady-room",
+                        "--rf-oscillator-environment indoor-hvac --oscillator-environment offset-only"})
         rejects([&]{(void)parse_matrix_link(bad);},std::string("Malformed Matrix command accepted: ")+bad);
     rejects([]{(void)parse_matrix_link("--carrier-slew-hz-per-second "+
                 format_number(datapump::matrix::maximum_declared_carrier_slew_hz_per_second+1.));},
             "Out-of-range measured Matrix slew was accepted");
     rejects([]{(void)format_matrix_link({.transmit_power=MatrixPower{1,"kW"}});},
             "Unsupported Matrix programmatic power unit accepted");
+    rejects([]{(void)format_matrix_link({.carrier_motion=MatrixCarrierMotion{.slew_hz_per_second=0.,
+                .rf_environment="steady-room"}});},"Incompatible programmatic Matrix motion settings accepted");
 }
 void startup() {
     const auto invoke=[](std::vector<std::string> arguments,const std::function<int(Launch)>& run) {
@@ -579,6 +599,15 @@ void startup() {
               "Matrix startup did not select the requested oscillator environment on the Console");
         return 26;
     })==26,"The Matrix oscillator environment failed through the actual launcher");
+    check(invoke({"--modem","matrix","--tx-power","1mW","--path-loss-db","175",
+                  "--noise-dbm-hz","-174","--extra-margin-db","3","--oscillator","crystal",
+                  "--rf-oscillator","ic-7100","--spread-preset","hf-midlatitude-moderate","--waveform","auto",
+                  "--shift","3e+07","--oscillator-environment","auto"},[](Launch launch) {
+        check(launch.matrix_link&&launch.matrix_link->path_loss_db==175.&&launch.matrix_link->shift_hz==30.e6&&
+              launch.matrix_link->carrier_motion==launch_command::MatrixCarrierMotion{},
+              "The 175 dB Matrix link did not preserve the common Auto environment through startup");
+        return 26;
+    })==26,"The 175 dB Matrix command failed through the actual launcher");
     std::ostringstream errors;
     {
         struct Restore {std::streambuf* previous;~Restore(){std::cerr.rdbuf(previous);}} restore{std::cerr.rdbuf(errors.rdbuf())};

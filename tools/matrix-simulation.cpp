@@ -138,6 +138,7 @@ IntervalArgument interval_argument(std::string_view value, std::string_view flag
 Options parse(int argc, char** argv) {
     Options options;
     bool carrier_motion_declared = false;
+    bool auto_waveform_requested = false;
     const auto declare_carrier_motion = [&]() -> LinkInputs& {
         if (carrier_motion_declared)
             throw std::invalid_argument("Select one Matrix carrier motion declaration.");
@@ -154,9 +155,10 @@ Options parse(int argc, char** argv) {
                          "[--oscillator ID --rf-oscillator ID --shift HZ --spread-preset ID] "
                          "[--oscillator-environment auto|steady-room|indoor-hvac|rapid-thermal|verified-lock|offset-only "
                          "| --carrier-slew-hz-per-second HZ_PER_S|unknown | --experimental-daily-carrier] "
+                         "[--baseband-oscillator-environment ID] [--rf-oscillator-environment ID] "
                          "[--oscillator-motion daily|stationary] "
                          "[--long-carrier-wander-hz HZ] "
-                         "[--waveform ID] "
+                         "[--waveform ID|auto] "
                          "[--copies N] [--hold CELLS] [--position-pool wide|guarded] [--spread HZ] [--delay MS] "
                          "[--path-gain START_S:DURATION_S:DB|off] [--impulse START_S:DURATION_S:DB] [--common-doppler-hz HZ] "
                          "[--radio-restart START_S:DURATION_S:FROM:TO] "
@@ -183,6 +185,7 @@ Options parse(int argc, char** argv) {
                          "--plan-only prints the --link-auto decision and exits before simulation.\n"
                          "--at-reserve subtracts the requested margin from the link C/N0 for the test.\n"
                          "--oscillator-environment selects an engineering slew allowance for the named oscillators.\n"
+                         "The per-reference settings override it for independent oscillators. A shared reference uses the baseband environment.\n"
                          "Auto is the default for a declared link and uses equipment-specific operating allowances.\n"
                          "Verified lock uses the tight envelope for a qualified GPSDO output.\n"
                          "--carrier-slew-hz-per-second overrides the allowance with a measured relative rate.\n"
@@ -271,7 +274,7 @@ Options parse(int argc, char** argv) {
         const std::string_view value(argv[++i]);
         if (flag == "--carrier" || flag == "--clock-ppm" || flag == "--drift" || flag == "--channel" ||
             flag == "--spread" || flag == "--delay") options.manual_channel = true;
-        if (flag == "--waveform" || flag == "--copies" || flag == "--hold" || flag == "--position-pool")
+        if ((flag == "--waveform" && value != "auto") || flag == "--copies" || flag == "--hold" || flag == "--position-pool")
             options.geometry_explicit = true;
         const bool budget_field = flag == "--tx-dbm" || flag == "--path-loss-db" || flag == "--noise-dbm-hz" ||
             flag == "--extra-margin-db";
@@ -303,6 +306,14 @@ Options parse(int argc, char** argv) {
         else if (flag == "--spread-preset") options.declaration->spread = value;
         else if (flag == "--oscillator-environment")
             declare_carrier_motion().oscillator_environment = parse_oscillator_environment(value);
+        else if (flag == "--baseband-oscillator-environment" || flag == "--rf-oscillator-environment") {
+            if (!options.declaration) options.declaration.emplace();
+            auto& inputs = *options.declaration;
+            auto& environment = flag == "--baseband-oscillator-environment" ? inputs.baseband_oscillator_environment :
+                inputs.rf_oscillator_environment;
+            if (environment) throw std::invalid_argument("Repeated option " + std::string(flag));
+            environment = parse_oscillator_environment(value);
+        }
         else if (flag == "--carrier-slew-hz-per-second") {
             auto& inputs = declare_carrier_motion();
             if (value == "unknown") inputs.oscillator_environment = OscillatorEnvironment::offset_only;
@@ -323,7 +334,10 @@ Options parse(int argc, char** argv) {
         else if (flag == "--coherent-cutoff") options.coherent_cutoff = number<float>(value, flag);
         else if (flag == "--cover-ratio") options.cover_ratio = number<double>(value, flag);
         else if (flag == "--cover-fixture-seed") options.cover_fixture_seed = number<std::uint64_t>(value, flag);
-        else if (flag == "--waveform") options.waveform = parse_waveform(value);
+        else if (flag == "--waveform") {
+            if (value == "auto") auto_waveform_requested = true;
+            else options.waveform = parse_waveform(value);
+        }
         else if (flag == "--spread") options.spread_hz = number<double>(value, flag);
         else if (flag == "--delay") options.delay_ms = number<double>(value, flag);
         else if (flag == "--path-gain") {
@@ -442,6 +456,8 @@ Options parse(int argc, char** argv) {
         throw std::invalid_argument("Copies must be from 1 through 64");
     if (!options.link_auto && (options.link_budget_explicit || options.at_reserve || options.plan_only))
         throw std::invalid_argument("Link budget options, --at-reserve and --plan-only require --link-auto");
+    if (!options.link_auto && auto_waveform_requested)
+        throw std::invalid_argument("--waveform auto requires --link-auto");
     if (options.link_auto && options.geometry_explicit)
         throw std::invalid_argument("--link-auto chooses the waveform, copies, hold, position pool and hopping");
     if (options.link_auto && (options.ordinals || options.ordinal_offset))
@@ -978,7 +994,12 @@ int main(int argc, char** argv) {
                       << " maximum_capture_audio_hz=" << planned->maximum_capture_audio_hz
                       << " planned_diffuse_projection=" << planned->search.long_diffuse_projection
                       << " planned_diffuse_translations=" << planned->search.long_diffuse_translations;
-            std::cout << " oscillator_environment=" << environment << " declared_carrier_slew_hz_per_second=";
+            std::cout << " oscillator_environment=" << environment
+                      << " baseband_oscillator_environment=" << oscillator_environment_id(inputs.baseband_environment())
+                      << " rf_oscillator_environment=" << oscillator_environment_id(inputs.rf_environment())
+                      << " declared_clock_bound_ppm=" << oscillators.clock_bound_ppm
+                      << " declared_rf_bound_ppm=" << oscillators.rf_bound_ppm
+                      << " declared_carrier_slew_hz_per_second=";
             if (inputs.carrier_slew_hz_per_second) std::cout << *inputs.carrier_slew_hz_per_second;
             else std::cout << "unknown";
             std::cout << " resolved_carrier_slew_hz_per_second=";

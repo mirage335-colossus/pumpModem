@@ -30,6 +30,18 @@ struct LinkInputs {
     std::optional<double> carrier_slew_hz_per_second;
     bool experimental_daily_carrier = false;
     OscillatorEnvironment oscillator_environment = OscillatorEnvironment::automatic;
+    // Per-reference overrides for the named environmental presets. The
+    // measured, daily and offset-only modes describe the whole link.
+    std::optional<OscillatorEnvironment> baseband_oscillator_environment;
+    std::optional<OscillatorEnvironment> rf_oscillator_environment;
+
+    constexpr OscillatorEnvironment baseband_environment() const {
+        return baseband_oscillator_environment.value_or(oscillator_environment);
+    }
+    constexpr OscillatorEnvironment rf_environment() const {
+        return shift_oscillator == "baseband-clock" ? baseband_environment() :
+            rf_oscillator_environment.value_or(oscillator_environment);
+    }
 };
 
 struct OscillatorSlewEstimate {

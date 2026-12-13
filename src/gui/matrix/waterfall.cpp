@@ -16,6 +16,8 @@ using namespace datapump;
 
 constexpr unsigned maximum_dimension = 16384;
 constexpr std::size_t row_columns = matrix::grid_positions;
+constexpr double long_detector_min_db = -.5;
+constexpr double long_detector_max_db = 3.;
 
 struct CaptureBins {
     std::size_t begin, count;
@@ -124,9 +126,10 @@ double normalized_value(float value, WaterfallView view, bool long_hold = false)
     if (!std::isfinite(value)) return 0.;
     if (view == WaterfallView::evidence)
         return std::clamp(static_cast<double>(value), 0., 1.);
-    // Long detector rows average many cells. The remaining contrast is
-    // narrow around the normalized background, even for admitted DATA.
-    if (long_hold) return std::clamp(static_cast<double>(value) + .5, 0., 1.);
+    // Keep faint contrast visible above the normalized background at 0 dB.
+    // Reserve white for approximately twice that mean total bin power.
+    if (long_hold) return std::clamp((value - long_detector_min_db) /
+        (long_detector_max_db - long_detector_min_db), 0., 1.);
     return std::clamp((static_cast<double>(value) + 12.) / 30., 0., 1.);
 }
 
@@ -771,9 +774,11 @@ std::string Waterfall::inspector_text() const {
     const auto drift = branch ? branch->drift_hz_per_second : receipt.drift_hz_per_second;
     const auto frequency = receipt.receive_audio_center_hz + position_hz(position);
     const auto phase = phase_ == WaterfallPhase::corrected ? row->corrected_phase : row->raw_phase;
+    const bool long_hold = profile_ && profile_->long_tone_energy();
     std::ostringstream output;
     output << "Position " << position << " · " << number(frequency, 2)
-           << " Hz corrected · " << number(row->power_db[position], 1) << " dB · "
+           << " Hz corrected · " << number(row->power_db[position], long_hold ? 2 : 1)
+           << (long_hold ? " dB vs normalized background · " : " dB · ")
            << (phase_ == WaterfallPhase::corrected ? "corrected" : "raw")
            << " phase " << number(phase * 180. / 3.14159265358979323846, 1)
            << (std::isfinite(phase) ? "°" : "")
@@ -855,9 +860,10 @@ std::string Waterfall::band_caption() const {
     if (raw) text << " · tune " << center << " Hz";
     else text << " · corrected detector grid";
     if (raw && view_ == WaterfallView::detector && !live_rows_.empty()) text << " · captured FFT while detector is pending";
-    if (!raw && view_ == WaterfallView::detector && profile_ && profile_->long_tone_energy())
-        text << " · ±0.5 dB detector scale";
-    if (!live_rows_.empty()) {
+    if (!raw && view_ == WaterfallView::detector && profile.long_tone_energy())
+        text << " · tone-averaged power · " << number(long_detector_min_db, 1) << " to +"
+             << number(long_detector_max_db, 1) << " dB vs normalized background";
+    if (raw && !live_rows_.empty()) {
         const auto& capture = *live_rows_[live_rows_.size()-1-selected_row_].capture;
         if (capture.snapshot_step_samples)
             text << " · " << number(matrix::cell_samples/static_cast<double>(iq_rate()),2)
