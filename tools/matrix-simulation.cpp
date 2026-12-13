@@ -579,6 +579,7 @@ struct Trial {
     unsigned data_count = 0;
     unsigned coherent_count = 0;
     unsigned statistical_count = 0;
+    unsigned keyed_placement_count = 0;
     unsigned helper_aided_count = 0;
     unsigned correct_wander_words = 0;
     double data_wander_hz = 0., data_drift_hz_per_second = 0.;
@@ -764,6 +765,7 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
                     if (data_start && !result.admitted_data_address) result.admitted_data_address = receipt.ordinal;
                     if (receipt.coherent_window) ++result.coherent_count;
                     if (receipt.statistical) ++result.statistical_count;
+                    if (receipt.keyed_placement) ++result.keyed_placement_count;
                     if (receipt.helper_aided) ++result.helper_aided_count;
                     const bool correct = receipt.payload && *receipt.payload == payloads.front();
                     if (correct && (receipt.carrier_wander_hz != 0. ||
@@ -1149,6 +1151,7 @@ int main(int argc, char** argv) {
                       << " carrier_restart_quiet_bounds=" << result.processing.carrier_restart_quiet_bounds
                       << " carrier_restart_assignments=" << result.processing.carrier_restart.assignments
                       << " coherent_words=" << result.coherent_count << " statistical_words=" << result.statistical_count
+                      << " keyed_placement_words=" << result.keyed_placement_count
                       << " helper_aided_words=" << result.helper_aided_count
                       << " energy_cutoff=" << energy_cutoff << " acquisition_energy_cutoff=" << acquisition_cutoff
                       << " coherent_cutoff=" << result.search.coherent_cutoff

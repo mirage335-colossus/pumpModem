@@ -14,6 +14,7 @@
 #include "matrix/restart_scoring.hpp"
 #include "matrix/statistical.hpp"
 #include "matrix/strategy_costs.hpp"
+#include "matrix/sub9_tail.hpp"
 #include "matrix/tone_observation.hpp"
 #include "search_fft.hpp"
 
@@ -266,6 +267,7 @@ struct Peak {
     unsigned restart_tone = 0;
     int restart_shift = 0;
     Sub9Evidence sub9_evidence = Sub9Evidence::ordinary;
+    bool keyed_placement = false;
 };
 
 struct WanderPruning {
@@ -1878,6 +1880,69 @@ struct Receiver::Impl {
                 evidence[bin] = (power_cap - 1.f) * excess * excess;
             }
         });
+    }
+
+    void confirm_sub9_placements(std::span<const Hypothesis> hypotheses,
+                                 std::span<const detail::Maximum> results,
+                                 std::span<SearchPeaks> output, unsigned starts_per_group,
+                                 std::uint64_t start, std::size_t sample_step, float energy_cutoff,
+                                 std::stop_token stop) {
+        // Charge every possible alignment in a physical word, the complete
+        // UTC menu at each alignment, all carrier centers and all 1024 words.
+        // Use the live search budget even when a simulation has a short window.
+        constexpr double additional_false_budget = 1.e-6;
+        constexpr auto clock_guard = std::chrono::nanoseconds(utc_search_radius).count();
+        const auto search_span = 2 * (clock_guard + aperture_step * profile.iq_sample_period_ns());
+        const auto addresses = 1 + search_span / key_quantum.count();
+        const auto starts = block / aperture_step + 1;
+        const auto tail_limit = additional_false_budget / (double(starts) * addresses * (2 * shift_count + 1) * words);
+        const auto placement_cutoff = static_cast<float>(-std::log10(tail_limit));
+        const auto power_cutoff = detail::carrier_trajectory_cutoff(energy_cutoff, unsigned(Sub9Evidence::noise_weighted));
+        const auto scale = std::sqrt(float(profile.cells_per_tone) / float(tones));
+        const auto first_position = profile.position_begin();
+        const auto stride = profile.position_stride();
+        const auto started = Clock::now();
+        std::size_t checked = 0;
+        for (std::size_t index = 0; index < hypotheses.size() && !stop.stop_requested(); ++index) {
+            const auto& hypothesis = hypotheses[index];
+            auto& best = output[hypothesis.first_row / starts_per_group].energy;
+            if (ratio(best) > 1.f && !best.keyed_placement) continue;
+            const auto& result = results[index];
+            // Reuse the shortlisted word from the noise-weighted scoring
+            // round. The lower prefilter just avoids expensive confirmation
+            // of poor nominees. Admission requires both checks.
+            if (!(result.deviation > 0 && (result.score - result.mean) / result.deviation >= energy_reference))
+                continue;
+            const auto& schedule = schedules[hypothesis.first_tone / tones];
+            std::array<std::array<float, sub9_tone_positions>, symbols> rows;
+            std::array<unsigned, symbols> labels;
+            float measured_power = 0.f;
+            for (unsigned tone = 0; tone < tones; ++tone) {
+                const auto offset = std::size_t(hypothesis.first_row + tone * hypothesis.row_stride) * projection_bins;
+                const auto position = schedule.tones[tone].position[result.word];
+                labels[tone] = static_cast<unsigned>((position - first_position) / stride);
+                measured_power += tile.energy[offset + fft_bin(position, hypothesis.shift)];
+                for (unsigned label = 0; label < sub9_tone_positions; ++label)
+                    rows[tone][label] = tile.noise_weighted[offset + fft_bin(first_position + label * stride,
+                                                                            hypothesis.shift)];
+            }
+            if (!(absolute_energy_score((measured_power - float(tones)) * scale) > power_cutoff)) continue;
+            ++checked;
+            const auto tail = detail::sub9_score_tail(rows, labels);
+            if (!(tail < tail_limit)) continue;
+            const auto placement_score = static_cast<float>(-std::log10(tail));
+            if (placement_score <= placement_cutoff || (best.keyed_placement && placement_score <= best.score))
+                continue;
+            best = Peak{start + hypothesis.first_row * sample_step, hypothesis.first_tone / tones, result.word, 0,
+                hypothesis.shift * double(bin_hz), placement_score, placement_cutoff, false, 0, {}};
+            best.sub9_evidence = Sub9Evidence::noise_weighted;
+            best.keyed_placement = true;
+        }
+        if (checked) {
+            const auto elapsed = seconds(started);
+            add_work(stats.cpu, checked, elapsed);
+            host_scoring_seconds += elapsed;
+        }
     }
 
     bool routing_pressure() const {
@@ -3497,6 +3562,11 @@ struct Receiver::Impl {
                 contrast.rows = tile.noise_weighted;
                 score_coarse(hypotheses, contrast, {}, narrow_results, {}, {}, 0, stop);
                 consume_energy(narrow_results, false, long_diffuse_nominal_plane, Sub9Evidence::noise_weighted);
+                if (!aligned && profile.copies == 1 && profile.cells_per_tone == sub9_tone_holds.front() && exact_calendar &&
+                    profile.address_mode == AddressMode::utc && !fixed_timing &&
+                    search.energy_cutoff == energy_reference && !search.acquisition_energy_cutoff && energy_rejected())
+                    confirm_sub9_placements(hypotheses, narrow_results, output, starts_per_group,
+                                            start, sample_step, energy_cutoff, stop);
             }
         }
         auto& independent = output.front().coherent;
@@ -4237,7 +4307,11 @@ struct Receiver::Impl {
         const auto retain_maximum = [](std::optional<float>& maximum, float score) {
             if (std::isfinite(score) && (!maximum || score > *maximum)) maximum = score;
         };
-        retain_maximum(stats.energy_maximum, peaks.energy.score);
+        if (!peaks.energy.keyed_placement && std::isfinite(peaks.energy.score) &&
+            (!stats.energy_maximum || peaks.energy.score > *stats.energy_maximum)) {
+            stats.energy_maximum = peaks.energy.score;
+            stats.energy_maximum_cutoff = peaks.energy.cutoff;
+        }
         retain_maximum(stats.coherent_maximum, peaks.coherent.score);
         retain_maximum(stats.statistical_maximum, peaks.statistical.score);
         retain_maximum(stats.long_wander_maximum, peaks.wander.score);
@@ -4284,6 +4358,7 @@ struct Receiver::Impl {
         receipt.clock_ppm = winner.affine.clock_ppm;
         receipt.score = peak.score;
         receipt.cutoff = peak.cutoff;
+        receipt.keyed_placement = peak.keyed_placement;
         receipt.carrier_score_bounded = !admitted && peaks.wander.carrier_score_bounded;
         receipt.spread = peak.spread;
         receipt.coherent_window = peak.window;

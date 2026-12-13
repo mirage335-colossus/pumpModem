@@ -908,7 +908,8 @@ std::string Waterfall::inspector_text() const {
            << (phase_ == WaterfallPhase::corrected ? "corrected" : "raw")
            << " phase " << number(phase * 180. / 3.14159265358979323846, 1)
            << (std::isfinite(phase) ? "°" : "")
-           << (!branch && receipt.carrier_score_bounded ? " · evaluated score " : " · block score ")
+           << (!branch && receipt.keyed_placement ? " · keyed placement score " :
+               !branch && receipt.carrier_score_bounded ? " · evaluated score " : " · block score ")
            << number(branch_score, 2)
            << " / " << number(branch_cutoff, 2)
            << (branch_score > branch_cutoff ? " · above cutoff" : " · at or below cutoff");
@@ -932,7 +933,8 @@ std::string Waterfall::decision_text() const {
     output << decision_name(receipt.decision);
     if (receipt.payload) output << " · word " << *receipt.payload;
     output << (receipt.address_mode == matrix::AddressMode::utc ? "\nUTC address " : "\nOrdinal ")
-           << receipt.ordinal << (receipt.carrier_score_bounded ? " · evaluated score " : " · block score ")
+           << receipt.ordinal << (receipt.keyed_placement ? " · keyed placement score " :
+               receipt.carrier_score_bounded ? " · evaluated score " : " · block score ")
            << number(receipt.score, 2)
            << " / " << number(receipt.cutoff, 2) << latest_score_caption(*reference);
 

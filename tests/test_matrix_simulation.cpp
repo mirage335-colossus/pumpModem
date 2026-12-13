@@ -12,6 +12,7 @@
 #include "../src/matrix/fractional.hpp"
 #include "matrix/long_power.hpp"
 #include "matrix/restart_scoring.hpp"
+#include "matrix/sub9_tail.hpp"
 #include "../src/matrix/strategy_costs.hpp"
 #include "../src/matrix/tone_observation.hpp"
 
@@ -2017,6 +2018,99 @@ void sub9_automatic_tone_hold() {
     replay(best_at_reserve, -5750ms, false);
     replay(moderate, -5750ms, false);
     replay(best, 5750ms, true);
+}
+
+void sub9_placement_tail() {
+    using datapump::matrix::detail::sub9_score_tail;
+    constexpr unsigned live_visits = 23;
+    std::array<std::array<float, 5>, 32> powers{};
+    std::array<unsigned, 32> labels{};
+    require(sub9_score_tail(powers, labels) == 1.,
+            "Tied Sub9 placements supplied evidence in an uninformative capture");
+
+    for (unsigned i = 0; i < live_visits; ++i) powers[i][0] = 7.;
+    const auto exact = std::pow(.2, live_visits);
+    const auto check_tail = [&](double expected) {
+        const auto tail = sub9_score_tail(powers, labels);
+        require(tail >= expected && tail < expected * 1.000001,
+                "Sub9 placement tail did not bound the exact five-label binomial case tightly");
+    };
+    check_tail(exact);
+    labels[0] = labels[1] = 1;
+    check_tail(exact * (1. + 4. * live_visits + 8. * live_visits * (live_visits - 1)));
+}
+
+void sub9_best_interrupted_acquisition() {
+    using namespace datapump::matrix;
+    using namespace std::chrono_literals;
+    constexpr UtcTime opening{1'797'163'235'328'000'000ns};
+    constexpr std::array<std::uint16_t, 1> payloads{341};
+    constexpr unsigned acquisition_samples = 51;
+    const LinkInputs inputs{.transmit_dbm = 10. * std::log10(50.), .path_loss_db = 109.,
+        .noise_dbm_hz = -89., .reserve_db = 3., .baseband_oscillator = "gpsdo-ocxo",
+        .shift_oscillator = "baseband-clock", .spread = "sub9-best", .carrier_hz = 8125.};
+    const auto plan = plan_link(inputs, Profile{.address_mode = AddressMode::utc});
+    const auto& profile = plan.profile;
+    require(plan.fits && profile.sub9() && profile.tone_count() == 32 && profile.cells_per_tone == 2 &&
+            plan.simulation_channel == Channel::diffuse,
+            "Matrix changed the nominal short Sub9 Best failure fixture");
+
+    auto search = plan.search;
+    search.compute = Compute::cpu;
+    search.workers = 2;
+    search.quiet_slots = 1;
+    search.acquisition_window_samples = acquisition_samples;
+    Simulation channel{.block_en0_db = plan.block_en0_db, .seed = 16610820567570022579ULL,
+        .arrival_seconds = .37, .scheduled_data_utc = opening};
+    channel.data_outages = {{0, 15, 9, 0.}};
+    apply_declared_simulation(channel, plan);
+
+    const auto key = datapump::Crypto::amateur();
+    const auto replay = [&] {
+        std::vector<Receipt> events;
+        const auto processing = simulate(profile, key, search, payloads, channel, [&](SessionUpdate update) {
+            for (auto& receipt : update.receipts)
+                if (receipt.decision == Decision::data || receipt.decision == Decision::complete)
+                    events.push_back(std::move(receipt));
+        });
+        require(!processing.input_gaps && processing.scored_through >= profile.block_samples(),
+                "Matrix Sub9 Best replay failed to score a complete continuous capture");
+        return events;
+    };
+    const auto events = replay();
+    require(events.size() == 2 && events[0].decision == Decision::data && events[0].acquired &&
+            events[0].payload == payloads.front() && events[0].score > events[0].cutoff &&
+            events[0].ordinal == utc_transmit_word_address(profile, opening, 0) &&
+            events[1].decision == Decision::complete && !events[1].payload &&
+            events[1].ordinal == utc_transmit_word_address(profile, opening, 1) &&
+            events[1].scored_through >= events[1].first_sample + profile.block_samples(),
+            "Matrix Sub9 Best missed the reported interrupted DATA or its scored UTC quiet slot");
+    channel.wrong_key_control = true;
+    require(replay().empty(), "Matrix admitted the reported interrupted Sub9 Best word with the wrong key");
+
+    Receiver interference(profile, key, search);
+    interference.set_capture_utc(opening - 370ms);
+    const double variance = double(profile.block_samples()) / std::pow(10., plan.block_en0_db / 10.);
+    datapump::background_noise::Generator noise({.mode = datapump::background_noise::Mode::RelativeWatts,
+        .value = variance, .reference_mean_square = 1., .reference_watts = 1.});
+    const auto frequency = profile.position_hz(profile.position_begin() + 1);
+    const auto step = std::polar(1., 2 * std::numbers::pi * frequency / profile.iq_rate_hz());
+    std::complex<double> carrier{std::sqrt(5. * variance), 0.};
+    std::array<Sample, 4096> buffer;
+    auto remaining = profile.block_samples() + acquisition_samples + profile.acquisition_step_samples();
+    while (remaining) {
+        auto chunk = std::span(buffer).first(std::min(remaining, buffer.size()));
+        for (auto& sample : chunk) {
+            sample = static_cast<Sample>(noise.gaussian_complex() + carrier);
+            carrier *= step;
+        }
+        require(std::ranges::none_of(interference.push(chunk), [](const Receipt& receipt) {
+            return receipt.decision == Decision::data || receipt.decision == Decision::complete;
+        }), "Matrix admitted Sub9 Best DATA or closure from a continuous unkeyed carrier");
+        remaining -= chunk.size();
+    }
+    require(interference.processing().acquisition_exhausted && !interference.processing().input_gaps,
+            "Matrix Sub9 Best carrier control did not score the full acquisition window");
 }
 
 void sub9_moderate_interrupted_acquisition() {
@@ -4698,6 +4792,8 @@ int main(int argc, const char* const* argv) {
         if (argc == 2 && std::string_view(argv[1]) == "--sub9") {
             sub9_link_budget_shortfall();
             sub9_automatic_tone_hold();
+            sub9_placement_tail();
+            sub9_best_interrupted_acquisition();
             sub9_moderate_interrupted_acquisition();
             sub9_blind_utc_capture();
             sub9_simulated_channel();
@@ -4708,6 +4804,8 @@ int main(int argc, const char* const* argv) {
         require(argc == 1, "Unsupported Matrix simulation test argument");
         sub9_link_budget_shortfall();
         sub9_automatic_tone_hold();
+        sub9_placement_tail();
+        sub9_best_interrupted_acquisition();
         sub9_moderate_interrupted_acquisition();
         sub9_blind_utc_capture();
         simulation_admits_workspace_before_rendering();

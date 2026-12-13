@@ -1406,7 +1406,8 @@ struct Controller::Impl {
         if(row.scheduled_data_utc)
             out<<" · DATA opening Unix ns "<<row.scheduled_data_utc->time_since_epoch().count();
         if(row.data)out<<" · DATA UTC address "<<row.data->address<<" · score "<<std::setprecision(3)
-            <<row.data->score<<" / cutoff "<<row.data->cutoff;
+            <<row.data->score<<" / cutoff "<<row.data->cutoff
+            <<(row.data->keyed_placement?" (keyed placement)":"");
         if(row.propagation_seed)out<<" · propagation seed "<<*row.propagation_seed;
         for(const auto& outage:row.data_outages) {
             const auto energy=suite_outage_energy(test.plan,outage);

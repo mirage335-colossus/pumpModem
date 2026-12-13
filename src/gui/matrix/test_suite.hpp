@@ -77,6 +77,7 @@ inline SuiteOutageEnergy suite_outage_energy(const matrix::LinkPlan& plan,
 struct SuiteDataEvidence {
     std::uint64_t address;
     float score, cutoff;
+    bool keyed_placement = false;
 };
 
 struct SuiteResult {
@@ -138,7 +139,8 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
                 if (receipt.decision == Decision::data) {
                     if (received < payloads.size() && receipt.ordinal == address(received) &&
                         receipt.payload == payloads[received]) {
-                        if (!data) data = SuiteDataEvidence{receipt.ordinal, receipt.score, receipt.cutoff};
+                        if (!data)
+                            data = SuiteDataEvidence{receipt.ordinal, receipt.score, receipt.cutoff, receipt.keyed_placement};
                         ++received;
                     } else ++unexpected;
                 } else if (receipt.decision == Decision::complete) {
@@ -160,8 +162,10 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
     detail.imbue(std::locale::classic());
     detail << (passed ? "Passed" : "Failed") << " · DATA " << received << '/' << payloads.size()
            << " · " << (closed && completions == 1 ? "scored quiet" : "closure missing or unexpected");
-    if (received < payloads.size() && processing.energy_maximum)
+    if (received < payloads.size() && processing.energy_maximum) {
         detail << " · peak RX energy score " << std::fixed << std::setprecision(3) << *processing.energy_maximum;
+        if (processing.energy_maximum_cutoff) detail << " / cutoff " << *processing.energy_maximum_cutoff;
+    }
     if (unexpected) detail << " · " << unexpected << " unexpected DATA";
     if (processing.input_gaps) detail << " · " << processing.input_gaps << " input gaps";
     return {passed, detail.str(), data, channel.scheduled_data_utc};

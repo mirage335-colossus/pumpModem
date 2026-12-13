@@ -322,6 +322,35 @@ come from the captured spectra. Related noncoherent combining
 research discusses normalization under fading and tone interference in a
 different waveform geometry. [Chen and Wang, 2002](https://hub.hku.hk/handle/10722/42925)
 
+For the shortest single-round Sub9 word during blind UTC acquisition with the
+default thresholds, the receiver can confirm a noise-weighted nominee
+after the ordinary searches reject it. It checks
+measured power and compares the nominee's score with the conditional
+distribution over the five possible keyed placements in every visit.
+Each visit uses its measured soft weights. A conservative quantization of
+the deficits from each visit's strongest tone bounds the summed upper
+tail, including ties. An erased visit with equal weights supplies no
+placement evidence. The confirmation reserves an additional modeled
+false-admission budget of one in a million per word duration across all
+live alignments, UTC addresses, carrier shifts and DATA values. This
+bound assumes independent uniform keyed placements for a fixed hypothesis
+and interference independent of the tested schedule. The score shown on
+an accepted placement check is the negative base-10 logarithm of that
+tail bound. [Matrix presence calibration](../_ref/algorithms-matrixModem/fsk-presence-calibration.md)
+
+At 109 dB path loss, the reported GPSDO OCXO Sub9 Best word lost nine of
+32 visits despite a +9.70 dB energy-only margin. The CPU receiver before
+the change recovered 0/5 fresh-noise replays of that opening and propagation
+seed. The updated receiver recovered 16/16, including 15 through placement
+confirmation. Each recovery included correct UTC DATA and scored quiet
+at the same airtime and interruption. On 48 other nominal
+Best cases with varied data, clocks and interruptions, recovery went from
+43/48 to 48/48. At 117 dB it went from 14/16 to 15/16. No DATA was admitted
+in 24 wrong-key and 24 quiet controls. A separate strong continuous
+carrier control also rejected DATA. These are bounded CPU simulations,
+with independently drawn noise in the two runs. They leave the field
+false-admission rate unqualified.
+
 At the fixed 109 dB Sub9 Moderate suite settings, all three reported
 phase-reset cases missed on the prior CPU receiver on 16 fresh-noise replays
 each. The updated receiver recovered all 48, with the exact DATA address and

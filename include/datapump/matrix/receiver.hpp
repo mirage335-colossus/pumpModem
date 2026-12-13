@@ -265,6 +265,8 @@ struct Receipt {
     // This DATA independently established a UTC receive alignment.
     bool acquired = false;
     AddressMode address_mode = AddressMode::ordinal;
+    // Score and cutoff are negative log10 conditional placement tails.
+    bool keyed_placement = false;
 };
 
 struct Work {
@@ -365,6 +367,7 @@ struct Processing {
     std::optional<double> process_cpu_percent;
     std::optional<SimulationWork> simulation_work = {};
     std::optional<float> energy_maximum, coherent_maximum, statistical_maximum;
+    std::optional<float> energy_maximum_cutoff;
     std::optional<double> helper_carrier_hz;
     std::uint64_t helper_observed_through = 0;
     std::uint64_t received = 0, scored_through = 0;
