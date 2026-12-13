@@ -25,11 +25,16 @@ Normally leave **Carrier frequency** on **Auto** and set **RF shift (Hz)**.
 An entered carrier is the absolute frequency including RF shift. The local
 audio center is the entered carrier minus the shift. The same carrier field
 accepts manual entries and the [Sub9 presets](#sub9-waveform-and-carrier).
-**Link command** exports the accepted declarations as a launch command.
-Choose **Acoustic**, **Sub9**, **EME**, or **HF** from the stacked presets
-beside the box to apply a complete link configuration. Paste a Matrix link
-command and choose **Load** on the label row to validate and apply its link
-budget, oscillator and spread settings.
+Choose **Acoustic**, **Sub9**, **EME**, or **HF** from the preset column
+to apply a complete link configuration. The QR preview beside it shows the
+active outgoing text draft. Use the dropdown above the presets to set
+**Normal**, **Dim**, **Dark**, or **Off**. Click the preview to enlarge it
+for scanning. [Optical QR transfers](qr.md)
+
+Turn on **Developer mode** to show **Link command** and **Load** in the QR
+area. Copy the accepted declarations for diagnostics, or paste a Matrix
+link command and choose **Load** to apply its link budget, oscillator and
+spread settings. The preset column is available in both views.
 Advanced waveform overrides and message drafts are configured separately.
 The Console action follows **Operation**. It shows **Transmit message** for
 Live audio and **Run simulation** for Simulation. Switching into Simulation

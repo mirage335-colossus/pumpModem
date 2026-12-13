@@ -270,7 +270,64 @@ const matrixLayout=()=>{
 };
 matrixLayout();
 assert.equal(control('Replay speed').selected,'fit3','Matrix did not default to fitting replay into 3 s');
-assert.match(control('Link command').text,/--modem matrix.*--tx-power/,'Matrix did not export its link declarations');
+assert.equal(control('Link command'),undefined,'Matrix exposed the diagnostic Link command outside Developer mode');
+assert.equal(control('Load'),undefined,'Matrix exposed Link command loading outside Developer mode');
+const matrixQr=()=>control('Message QR code');
+const matrixBrightness=control('QR brightness');
+assert(matrixQr()?.bitmap?.width>0&&matrixQr()?.bitmap?.height>0&&matrixBrightness,
+    'Matrix Console did not show its message QR preview and brightness choice');
+assert.equal(matrixBrightness.selected,'dark','Matrix message QR did not default to Dark brightness');
+assert.deepEqual(matrixBrightness.options.map(option=>option.label),['Normal','Dim','Dark','Off'],
+    'Matrix message QR omitted a brightness level');
+const qrFrame=matrixQr().geometry.frame,brightnessFrame=matrixBrightness.geometry.frame;
+const presetFrame=control('Acoustic').geometry.frame;
+assert(qrFrame.w>0&&qrFrame.w===qrFrame.h&&qrFrame.x+qrFrame.w<=presetFrame.x&&
+    brightnessFrame.y<=qrFrame.y&&brightnessFrame.y<presetFrame.y&&brightnessFrame.x>=presetFrame.x,
+    'Matrix QR is not square beside the presets with brightness above their column');
+const bitmapPixels=()=>matrixQr().bitmap.rgbRuns??matrixQr().bitmap.rgb;
+const emptyQr=bitmapPixels();
+await act(1,matrixMessageText().id,'Matrix message QR draft');
+const textQr=bitmapPixels();
+assert.notEqual(textQr,emptyQr,'Matrix QR did not encode the active text draft');
+await act(2,matrixBrightness.id,'normal');
+const normalQr=bitmapPixels();
+assert.notEqual(normalQr,textQr,'Matrix QR brightness change did not repaint its modules');
+await act(2,matrixBrightness.id,'dark');
+await act(1,matrixTransmitBits().id,'0101101011');
+assert.equal(bitmapPixels(),emptyQr,'Raw-bit Matrix draft exposed a stale text QR');
+await act(4,control('Use text').id);
+assert.equal(matrixMessageText().text,'Matrix message QR draft');
+const restoredTextQr=bitmapPixels();
+assert.notEqual(restoredTextQr,emptyQr,'Switching back to text did not restore the QR preview');
+const encodedTextBits=matrixTransmitBits().text;
+assert(encodedTextBits.length>0,'Text draft lost its encoded transmit bits');
+await act(4,control('Use bits').id);
+assert.equal(matrixTransmitBits().text,'0101101011','Switching drafts lost the raw-bit message');
+await act(4,control('Use text').id);
+assert.equal(matrixTransmitBits().text,encodedTextBits,'Restoring text changed the encoded editor draft');
+await act(8,matrixQr().id);
+assert(snapshot.overlay.length>0&&snapshot.overlay[0].overlay&&snapshot.overlay[0].bitmap?.width>0,
+    'Clicking the Matrix QR did not expand its bitmap');
+await act(12,0,'',0,1);
+assert.equal(snapshot.overlay.length,0,'Escape did not dismiss the expanded Matrix QR');
+await act(3,control('Developer mode').id,'',1);
+assert.equal(matrixQr(),undefined,'Developer mode kept showing the Matrix QR');
+assert.equal(control('QR brightness'),undefined,'Developer mode kept showing QR brightness');
+assert.match(control('Link command').text,/--modem matrix.*--tx-power/,'Developer mode did not show the link declarations');
+assert(control('Load')?.enabled,'Developer mode did not expose Link command loading');
+assert.equal(matrixMessageText().text,'Matrix message QR draft','Developer mode toggle lost the text draft');
+assert.equal(matrixTransmitBits().text,encodedTextBits,'Developer mode toggle changed the transmit bits');
+const developerPresetFrames=['Acoustic','Sub9','EME','HF'].map(label=>{
+    const item=control(label);assert(item?.enabled,`Developer mode hid the ${label} preset`);return item.geometry.frame;
+});
+await act(3,control('Developer mode').id,'',0);
+assert(matrixQr()&&control('QR brightness')&&control('Link command')===undefined,
+    'Leaving Developer mode did not restore the message QR view');
+assert.equal(bitmapPixels(),restoredTextQr,'Developer mode toggle changed the Matrix QR draft');
+await act(3,control('Developer mode').id,'',1);
+assert.deepEqual(['Acoustic','Sub9','EME','HF'].map(label=>control(label).geometry.frame),developerPresetFrames,
+    'Developer mode changed the established preset column geometry');
+await act(3,control('Developer mode').id,'',0);
 assert.equal(control('Apply link settings'),undefined);
 assert.equal(control('Play'),undefined);
 assert.equal(control('Pause'),undefined);
@@ -619,6 +676,7 @@ assert.equal(carrierPresets.length,21);
 assert.equal(carrierPresets[0].label,'Auto');
 assert.equal(carrierPresets[1].label,'Sub9kHz 8.12500 kHz');
 assert.equal(carrierPresets[20].label,'Sub9kHz 8.12595 kHz');
+await act(3,control('Developer mode').id,'',1);
 await act(1,control('Link command').id,
     '--modem matrix --carrier 8.12515kHz --shift 0 --path-loss-db 154 --oscillator off --spread-preset sub9-moderate --waveform auto');
 await act(4,control('Load').id);

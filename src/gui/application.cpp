@@ -366,14 +366,14 @@ void Application::activate(ui::Command command) {
         return;
     }
     if(command==ui::Command::dismiss_overlay) {dismiss_overlay();return;}
-    if(command==ui::Command::fast_toggle_qr_expanded) {
+    if(command==ui::Command::fast_toggle_qr_expanded||command==ui::Command::toggle_qr_expanded) {
         if(enabled(command)) {
             if(impl_->overlay)dismiss_overlay();
-            else {
-                auto definition=ui::qr_overlay_definition();
-                for(auto& control:definition.controls) {control.bitmap=ui::Bitmap::fast_qr;control.scope=ui::ScreenScope::fast;}
-                show_overlay(std::move(definition));
-            }
+            else if(command==ui::Command::fast_toggle_qr_expanded)
+                show_overlay(ui::qr_overlay_definition(ui::Bitmap::fast_qr,ui::ScreenScope::fast));
+            else if(impl_->matrix_selected())
+                show_overlay(ui::qr_overlay_definition(ui::Bitmap::matrix_qr,ui::ScreenScope::matrix));
+            else show_overlay(ui::qr_overlay_definition());
         }
         return;
     }
@@ -389,14 +389,12 @@ void Application::activate(ui::Command command) {
     }
     if(matrix_ui::owns(command)) {
         if(!impl_->matrix_selected())return;
+        if(command==ui::Command::matrix_load_link_command&&!enabled(command))return;
         impl_->matrix_controller.activate(command);
         return;
     }
     if(!impl_->regular_selected()||impl_->auxiliary_active())return;
-    if(command==ui::Command::toggle_qr_expanded) {
-        if(!enabled(command))return;
-        if(impl_->overlay)dismiss_overlay();else show_overlay(ui::qr_overlay_definition());
-    } else if(command==ui::Command::toggle_waterfall_expanded) {
+    if(command==ui::Command::toggle_waterfall_expanded) {
         if(!enabled(command))return;
         if(impl_->overlay)dismiss_overlay();else show_overlay(ui::waterfall_overlay_definition());
     } else if(command==ui::Command::toggle_helper_waterfall_expanded) {
@@ -506,6 +504,9 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
     const auto& state=declaration.field==ui::Field::count?empty:field(declaration.field);
     ControlPresentation view{state,declaration.label,state.enabled,state.visible};
     if(declaration.developer_only&&!impl_->developer_mode.checked)view.visible=false;
+    if(impl_->developer_mode.checked&&
+       (declaration.field==ui::Field::matrix_qr_brightness||declaration.bitmap==ui::Bitmap::matrix_qr))
+        view.visible=false;
     if(!declaration.surface&&!declaration.persistent&&!page_visible(declaration.page))view.visible=false;
     if(!declaration.surface&&(declaration.field==ui::Field::planner_target||declaration.field==ui::Field::planner_command||
                              declaration.field==ui::Field::search_arithmetic||declaration.field==ui::Field::receiver_strategy||
@@ -619,6 +620,10 @@ const ui::FieldState& Application::field(ui::Field field) const {
 bool Application::enabled(ui::Command command) const {
     if(command==ui::Command::dismiss_overlay)return !closing()&&bool(impl_->overlay);
     if(command==ui::Command::fast_toggle_qr_expanded)return !closing()&&impl_->fast_selected()&&page()==ui::Page::console;
+    if(command==ui::Command::toggle_qr_expanded&&impl_->matrix_selected())
+        return !closing()&&page()==ui::Page::console&&!impl_->developer_mode.checked&&
+            impl_->matrix_controller.qr_available();
+    if(command==ui::Command::matrix_load_link_command&&!impl_->developer_mode.checked)return false;
     if(impl_->matrix_selected()&&(command==ui::Command::open_keyfile||command==ui::Command::generate_keyfile||
        command==ui::Command::load_amateur||command==ui::Command::show_key_folder||
        command==ui::Command::acknowledge_key_failure))
@@ -794,6 +799,9 @@ BitmapPresentation Application::bitmap(const ui::Control& control,unsigned width
         view.title=impl_->matrix_controller.bitmap_title(control.bitmap);
         if(view.title.empty())view.title=control.label;
         view.caption=impl_->matrix_controller.bitmap_caption(control.bitmap,width);
+        if(control.bitmap==ui::Bitmap::matrix_qr)
+            view.caption_tone=impl_->matrix_controller.field(ui::Field::matrix_qr_brightness).selected=="normal"?
+                ui::TextTone::inverse:ui::TextTone::muted;
         return view;
     }
     if(control.scope==ui::ScreenScope::legacy) {

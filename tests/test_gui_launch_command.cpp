@@ -555,12 +555,14 @@ void matrix_carrier_control_layout() {
     check(carrier!=controls.end()&&carrier->kind==ui::Kind::text&&carrier->slot==ui::Slot::matrix_link_carrier,
           "Matrix Console did not expose an editable absolute carrier control");
     for(const auto width:{900,ui::min_width,ui::default_width}) {
-        const ui::DesktopLayout layout(width,ui::matrix_min_height);
-        const auto& field=layout[carrier->slot];
-        const auto& status=layout[ui::Slot::matrix_link_status];
-        const auto& command=layout[ui::Slot::matrix_link_command];
-        check(field.w>=110&&field.x+field.w<=status.x&&status.w>=104&&status.x+status.w<=command.x,
-              "Matrix Carrier compressed the link status or collided with the link command");
+        for(const bool developer:{false,true}) {
+            const ui::DesktopLayout layout(width,ui::matrix_min_height,true,false,developer);
+            const auto& field=layout[carrier->slot];
+            const auto& status=layout[ui::Slot::matrix_link_status];
+            const auto& side=layout[developer?ui::Slot::matrix_link_command:ui::Slot::matrix_qr];
+            check(field.w>=110&&field.x+field.w<=status.x&&status.w>=104&&status.x+status.w<=side.x,
+                  "Matrix Carrier compressed the link status or collided with the adjacent Console panel");
+        }
     }
 }
 void startup() {

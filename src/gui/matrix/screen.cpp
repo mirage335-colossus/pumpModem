@@ -128,7 +128,8 @@ Control suite_activity(Bitmap bitmap,const char* label,const char* help) {
 bool owns(Field field) {
     return (field>=Field::matrix_source&&field<=Field::matrix_processing)||
            (field>=Field::matrix_decision&&field<=Field::matrix_operation_status)||field==Field::matrix_volume||
-           field==Field::matrix_suite_status||field==Field::matrix_suite_results||field==Field::matrix_suite_test_to_fail;
+           field==Field::matrix_suite_status||field==Field::matrix_suite_results||field==Field::matrix_suite_test_to_fail||
+           field==Field::matrix_qr_brightness;
 }
 bool owns(Command command) {
     return (command >= Command::matrix_start && command <= Command::matrix_next)||
@@ -187,9 +188,17 @@ const std::vector<Control>& screen() {
         [] {auto c=matrix_page(Kind::text,Field::matrix_link_command,Command::none,Page::console,0,"Link command",
                     "Copy the current command line, or paste a Matrix link command and select Load.");
             c.slot=Slot::matrix_link_command;c.multiline=true;c.scrollable=true;c.tab_navigation=true;
-            c.byte_limit=8192;c.font_size=12;return c;}(),
-        console_header_action(Command::matrix_load_link_command,Slot::matrix_load_link_command,"Load",
-                              "Load a Matrix link configuration from the command box."),
+            c.byte_limit=8192;c.font_size=12;c.developer_only=true;return c;}(),
+        [] {auto c=console_header_action(Command::matrix_load_link_command,Slot::matrix_load_link_command,"Load",
+                                        "Load a Matrix link configuration from the command box.");
+            c.developer_only=true;return c;}(),
+        [] {auto c=control(Kind::bitmap,Field::count,Command::none,Bitmap::matrix_qr,Page::console,0,"Message QR code",
+                           "Optical preview of the outgoing message text. Click to expand.");
+            c.slot=Slot::matrix_qr;c.hide_label=true;c.bitmap_caption=BitmapCaption::overlay_error;
+            c.click=Command::toggle_qr_expanded;return c;}(),
+        [] {auto c=matrix_page(Kind::choice,Field::matrix_qr_brightness,Command::none,Page::console,0,
+                              "QR brightness","Choose Normal for scanning, or reduce or turn off the optical preview.");
+            c.slot=Slot::matrix_qr_brightness;c.hide_label=true;c.font_size=12;return c;}(),
         console_header_action(Command::matrix_load_acoustic_preset,Slot::matrix_link_acoustic_preset,"Acoustic",
                               "Load the Acoustic operating preset into the Console link settings."),
         console_header_action(Command::matrix_load_sub9_preset,Slot::matrix_link_sub9_preset,"Sub9",

@@ -249,7 +249,8 @@ void supported_sizes() {
         for (std::size_t index = 1; index < static_cast<std::size_t>(Slot::count); ++index) {
             const auto slot = static_cast<Slot>(index);
             // Checked separately in matrix_console_geometry with Developer mode on and off.
-            if(slot==Slot::matrix_link_environment||slot==Slot::matrix_link_rf_environment)continue;
+            if(slot==Slot::matrix_link_environment||slot==Slot::matrix_link_rf_environment||
+               slot==Slot::matrix_link_command||slot==Slot::matrix_load_link_command)continue;
             const auto rect = layout[slot];
             check(rect.w > 0 && rect.h > 0 && contains(size, rect), "desktop slot falls outside supported window");
             if (persistent_slot(slot)) {
@@ -471,7 +472,8 @@ void hidden_scope_reclaims_space() {
         const auto page=hidden[Slot::page];
         for(std::size_t index=1;index<static_cast<std::size_t>(Slot::count);++index) {
             const auto slot=static_cast<Slot>(index);
-            if(slot==Slot::matrix_link_environment||slot==Slot::matrix_link_rf_environment)continue;
+            if(slot==Slot::matrix_link_environment||slot==Slot::matrix_link_rf_environment||
+               slot==Slot::matrix_link_command||slot==Slot::matrix_load_link_command)continue;
             const auto rect=hidden[slot];
             const bool collapsed=slot==Slot::transmit_scope||slot==Slot::transmit_scope_caption;
             check(rect.w>0&&(collapsed?rect.h==0:rect.h>0)&&contains(size,rect),
@@ -674,8 +676,8 @@ void matrix_console_geometry() {
         const auto margin_control=layout[Slot::matrix_link_margin];
         const auto baseband=layout[Slot::matrix_link_baseband],shift=layout[Slot::matrix_link_shift_oscillator];
         const auto spread=layout[Slot::matrix_link_spread],rf_shift=layout[Slot::matrix_link_rf_shift];
-        const auto link_status=layout[Slot::matrix_link_status],command=layout[Slot::matrix_link_command];
-        const auto load=layout[Slot::matrix_load_link_command],operation=layout[Slot::matrix_operation];
+        const auto link_status=layout[Slot::matrix_link_status],qr=layout[Slot::matrix_qr];
+        const auto brightness=layout[Slot::matrix_qr_brightness],operation=layout[Slot::matrix_operation];
         const auto security=layout[Slot::matrix_security],key=layout[Slot::matrix_key_entry];
         const auto open=layout[Slot::matrix_open_keyfile],generate=layout[Slot::matrix_generate_keyfile];
         const auto key_status=layout[Slot::matrix_key_status],resume=layout[Slot::matrix_resume_key];
@@ -689,17 +691,18 @@ void matrix_console_geometry() {
         check(power.y==unit.y&&unit.y==loss.y&&loss.y==noise.y&&noise.y==margin_control.y&&
               power.x+power.w<unit.x&&unit.x+unit.w<loss.x&&loss.x+loss.w<noise.x&&
               noise.x+noise.w<margin_control.x&&margin_control.x+margin_control.w<link_status.x&&
-              link_status.y==power.y&&link_status.w>=100&&link_status.x+link_status.w<command.x,
+              link_status.y==power.y&&link_status.w>=100&&link_status.x+link_status.w<qr.x,
               "Matrix link assumptions must share the first compact Console row");
         check(baseband.y==shift.y&&shift.y==spread.y&&spread.y==rf_shift.y&&
               power.y+power.h<=baseband.y-label_height&&baseband.y+baseband.h<=security.y-label_height&&
               baseband.x+baseband.w<shift.x&&shift.x+shift.w<spread.x&&
-              spread.x+spread.w<rf_shift.x&&rf_shift.x+rf_shift.w<command.x,
+              spread.x+spread.w<rf_shift.x&&rf_shift.x+rf_shift.w<qr.x,
               "Matrix oscillator and spread controls must share the second row above the key controls");
         check(layout[Slot::matrix_link_environment]==Rect{}&&layout[Slot::matrix_link_rf_environment]==Rect{},
               "Matrix must reclaim the oscillator environment slots outside Developer mode");
 
         const DesktopLayout developer(size.w,size.h,true,false,true);
+        const auto command=developer[Slot::matrix_link_command],load=developer[Slot::matrix_load_link_command];
         const auto dev_baseband=developer[Slot::matrix_link_baseband],dev_shift=developer[Slot::matrix_link_shift_oscillator];
         const auto baseband_env=developer[Slot::matrix_link_environment],rf_env=developer[Slot::matrix_link_rf_environment];
         const auto dev_spread=developer[Slot::matrix_link_spread],dev_rf_shift=developer[Slot::matrix_link_rf_shift];
@@ -713,8 +716,14 @@ void matrix_console_geometry() {
         check(developer[Slot::matrix_security]==security&&developer[Slot::matrix_waterfall]==waterfall,
               "Matrix Developer oscillator environments must fit without moving the key controls or plots");
         check(command.y==power.y&&command.y+command.h==rf_shift.y+rf_shift.h&&command.w>=150&&
-              command.x+command.w<load.x&&load.y==rf_shift.y&&load.x+load.w==size.w-24,
-              "Matrix must fit a compact command editor and Load to the right of the link settings");
+              load.x>=command.x&&load.x+load.w==command.x+command.w&&load.y+load.h==command.y,
+              "Matrix Developer mode must fit a compact command editor with Load alongside its label");
+        const auto first_preset=layout[Slot::matrix_link_acoustic_preset],last_preset=layout[Slot::matrix_link_hf_preset];
+        check(qr.w==qr.h&&qr.w>0&&qr.y>=fast_page_top&&qr.y==brightness.y&&qr.x+qr.w<brightness.x&&
+              qr.y+qr.h<=security.y-label_height&&brightness.y+brightness.h<=first_preset.y&&
+              brightness.x==first_preset.x&&first_preset.x==last_preset.x&&last_preset.y+last_preset.h<=security.y-label_height&&
+              layout[Slot::matrix_link_command]==Rect{}&&developer[Slot::matrix_qr]==Rect{},
+              "Matrix must fit a square QR and brightness above the preset column in its normal Console");
         check(security.y==key.y&&key.y==open.y&&open.y==generate.y&&generate.y==key_status.y&&key_status.y==resume.y&&
               security.x+security.w<key.x&&key.x+key.w<open.x&&open.x+open.w<generate.x&&
               generate.x+generate.w<key_status.x&&key_status.x+key_status.w<resume.x&&key_status.w>=120&&

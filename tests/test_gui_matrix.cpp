@@ -1475,6 +1475,14 @@ const ui::Control& matrix_console_field(ui::Field field) {
     return matrix_page_control(field, ui::Page::console);
 }
 
+std::vector<unsigned char> render_matrix_bitmap(Application& app, ui::Bitmap bitmap) {
+    const auto& control=matrix_bitmap(bitmap);
+    auto image=BitmapImage(128,128,PixelFormat::gray8);
+    app.bitmap(control,128).source.paint(full_bitmap_request(128,128,false,true),
+        [&](unsigned x,unsigned y,PixelBlock block) {image.blit(x,y,block);});
+    return image.pixels();
+}
+
 const ui::Control& matrix_console_command(ui::Command command) {
     return matrix_page_action(command, ui::Page::console);
 }
@@ -2503,6 +2511,76 @@ void simulation_through_application() {
     app.close();
 }
 
+void matrix_console_qr_preview_tracks_text_draft() {
+    using F=ui::Field;
+    using C=ui::Command;
+    Application app({.simulation_only=true});
+    app.select(F::fast_mode,"matrix");
+    app.start();
+    app.select_page(ui::Page::console);
+
+    const auto& qr=matrix_bitmap(ui::Bitmap::matrix_qr);
+    const auto& brightness=matrix_console_field(F::matrix_qr_brightness);
+    const auto& link_command=matrix_console_field(F::matrix_link_command);
+    const auto& load=matrix_console_command(C::matrix_load_link_command);
+    const auto& message=matrix_console_field(F::matrix_message_text);
+    const auto& bits=matrix_console_field(F::matrix_message_bits);
+    check(app.control(qr).visible&&app.control(brightness).visible&&
+          !app.control(link_command).visible&&!app.control(load).visible&&
+          app.field(F::matrix_qr_brightness).selected=="dark"&&
+          app.field(F::matrix_qr_brightness).options.size()==4,
+          "Matrix Console did not default to a dark message QR with Developer link controls hidden");
+    const auto blank=render_matrix_bitmap(app,ui::Bitmap::matrix_qr);
+    app.edit(message,"matrix text QR draft");
+    const auto text_qr=render_matrix_bitmap(app,ui::Bitmap::matrix_qr);
+    check(text_qr!=blank&&app.bitmap(qr,128).source.sampling()==BitmapSampling::discrete,
+          "Matrix QR did not render the active text draft with discrete modules");
+    app.select(F::matrix_qr_brightness,"normal");
+    const auto normal=render_matrix_bitmap(app,ui::Bitmap::matrix_qr);
+    app.select(F::matrix_qr_brightness,"dim");
+    const auto dim=render_matrix_bitmap(app,ui::Bitmap::matrix_qr);
+    app.select(F::matrix_qr_brightness,"off");
+    const auto off=render_matrix_bitmap(app,ui::Bitmap::matrix_qr);
+    check(normal!=text_qr&&dim!=normal&&off!=dim,
+          "Matrix QR brightness choices did not produce distinct module renderings");
+
+    app.select(F::matrix_qr_brightness,"dark");
+    app.edit(bits,"0101101011");
+    check(render_matrix_bitmap(app,ui::Bitmap::matrix_qr)==blank,
+          "Raw-bit Matrix drafts leaked stale text into the QR preview");
+    app.activate(C::matrix_use_text_draft);
+    const auto restored=render_matrix_bitmap(app,ui::Bitmap::matrix_qr);
+    const auto encoded_text_bits=app.field(F::matrix_message_bits).text;
+    check(restored==text_qr&&app.field(F::matrix_message_text).text=="matrix text QR draft"&&
+          !encoded_text_bits.empty(),
+          "Switching Matrix draft modes lost the text draft or failed to restore its QR");
+    app.activate(C::matrix_use_bits_draft);
+    check(app.field(F::matrix_message_bits).text=="0101101011"&&
+          app.field(F::matrix_message_text).text=="matrix text QR draft",
+          "Switching back to the raw-bits draft lost its independently edited contents");
+    app.activate(C::matrix_use_text_draft);
+
+    app.toggle(F::developer_mode,true);
+    check(app.control(link_command).visible&&app.control(load).visible&&
+          !app.control(qr).visible&&!app.control(brightness).visible&&
+          app.field(F::matrix_message_text).text=="matrix text QR draft"&&
+          app.field(F::matrix_message_bits).text==encoded_text_bits,
+          "Developer mode did not replace the QR with Link command while preserving both drafts");
+    app.toggle(F::developer_mode,false);
+    check(app.control(qr).visible&&app.control(brightness).visible&&!app.control(link_command).visible&&
+          app.field(F::matrix_message_text).text=="matrix text QR draft"&&
+          render_matrix_bitmap(app,ui::Bitmap::matrix_qr)==restored,
+          "Returning from Developer mode changed the Matrix message QR or draft");
+
+    app.gesture(qr,C::toggle_qr_expanded);
+    const auto overlay=app.overlay();
+    check(overlay&&!overlay->controls.empty()&&overlay->controls.front().bitmap==ui::Bitmap::matrix_qr,
+          "Expanding the Matrix message QR did not display its own bitmap");
+    check(app.overlay_key({ui::Key::escape})&&!app.overlay(),
+          "Escape did not dismiss the expanded Matrix message QR");
+    app.close();
+}
+
 void matrix_console_applies_only_supported_plans() {
     using F = ui::Field;
     using C = ui::Command;
@@ -2558,7 +2636,7 @@ void matrix_console_applies_only_supported_plans() {
     geometry.address_mode=matrix::AddressMode::utc;
     const auto default_plan=matrix::plan_link({},geometry);
     const auto& default_status=app.field(F::matrix_console_status).text;
-    check(app.control(power).visible&&app.control(command).visible&&app.control(load).visible&&
+    check(app.control(power).visible&&
           app.field(F::matrix_link_status).text=="Accepted"&&
           app.field(F::matrix_profile).selected=="auto"&&default_plan.fits&&
           default_status.starts_with(matrix_fsk_prefix(default_plan.profile))&&
@@ -2597,7 +2675,6 @@ void matrix_console_applies_only_supported_plans() {
           "Selecting a Console oscillator environment did not automatically apply it");
     app.select(environment,"auto");
     settle();
-    app.toggle(F::developer_mode,false);
 
     app.edit(command,"./datapump-gui --modem matrix --tx-power 1mW --path-loss-db 175 --noise-dbm-hz -174 "
         "--extra-margin-db 3 --oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-midlatitude-moderate "
@@ -2618,7 +2695,6 @@ void matrix_console_applies_only_supported_plans() {
           ic7100_command.find("--oscillator-environment auto")!=std::string::npos&&
           ic7100_command.find("--carrier-slew-hz-per-second")==std::string::npos,
           "Matrix did not keep the crystal and radio allowances separate in the 175 dB Auto plan");
-    app.toggle(F::developer_mode,true);
     check(app.control(rf_environment).enabled,"Matrix disabled the RF environment for an independent oscillator");
     app.select(rf_environment,"steady-room");
     settle();
@@ -2646,14 +2722,13 @@ void matrix_console_applies_only_supported_plans() {
           app.field(F::matrix_link_command).text==split_command,
           "Hiding Developer mode changed the applied oscillator environments");
 
+    app.toggle(F::developer_mode,true);
     app.edit(command,"--path-loss-db 154 --rf-oscillator baseband-clock --shift 0");
     app.activate(load);
     settle();
-    app.toggle(F::developer_mode,true);
     check(app.control(rf_environment).visible&&!app.control(rf_environment).enabled&&
           app.field(F::matrix_link_rf_environment).selected=="steady-room",
           "Matrix applied or discarded a stored independent RF environment on a shared reference");
-    app.toggle(F::developer_mode,false);
     app.edit(command,"--oscillator-environment auto");
     app.activate(load);
     settle();
@@ -2964,13 +3039,11 @@ void matrix_console_applies_only_supported_plans() {
           app.field(F::matrix_link_command).text.find("--carrier-slew-hz-per-second 0.005")!=std::string::npos,
           "Matrix did not apply, disclose and export the requested bound on carrier slew");
     app.select_page(ui::Page::matrix_setup);
-    app.toggle(F::developer_mode,true);
     app.edit(slew,"0.006");
     settle();
     check(app.field(F::matrix_link_status).text=="Accepted"&&
           app.field(F::matrix_link_command).text.find("--carrier-slew-hz-per-second 0.006")!=std::string::npos,
           "Editing the measured bound in Matrix Setup did not apply it to the current plan");
-    app.toggle(F::developer_mode,false);
     app.select_page(ui::Page::console);
     app.edit(command,"--shift 0 --oscillator-environment indoor-hvac");
     app.activate(load);
@@ -3070,6 +3143,7 @@ void matrix_console_applies_sub9_carrier_presets() {
     app.select(F::fast_mode,"matrix");
     app.start();
     app.select_page(ui::Page::console);
+    app.toggle(F::developer_mode,true);
 
     const auto& carrier=matrix_console_field(F::matrix_link_carrier);
     const auto& command=matrix_console_field(F::matrix_link_command);
@@ -3179,6 +3253,7 @@ void matrix_console_applies_sub9_link_budget_presets() {
     app.select(F::fast_mode,"matrix");
     app.start();
     app.select_page(ui::Page::console);
+    app.toggle(F::developer_mode,true);
 
     const auto& power=matrix_console_field(F::matrix_radio_fsk);
     const auto& loss=matrix_console_field(F::matrix_link_loss);
@@ -3274,6 +3349,8 @@ void matrix_console_applies_link_presets() {
     const auto& sub9=matrix_console_command(C::matrix_load_sub9_preset);
     const auto& acoustic=matrix_console_command(C::matrix_load_acoustic_preset);
     const auto& hf=matrix_console_command(C::matrix_load_hf_preset);
+    const auto& qr=matrix_bitmap(ui::Bitmap::matrix_qr);
+    const auto& brightness=matrix_console_field(F::matrix_qr_brightness);
     const auto& eme=matrix_console_command(C::matrix_load_eme_preset);
     const auto& console_controls=ui::console_screen();
     const auto sizing=app.window_sizing();
@@ -3306,10 +3383,27 @@ void matrix_console_applies_link_presets() {
         check(last_preset_bottom<=security_layout.label.y,
               "Matrix Console preset column overlaps the Security row at minimum window size");
     };
-    check_command_geometry();
+    check(!app.control(command).visible&&!app.control(load).visible&&
+          app.control(qr).visible&&app.control(brightness).visible&&
+          app.field(F::matrix_qr_brightness).selected=="dark",
+          "Matrix Console did not replace Link command with the default message QR outside Developer mode");
+    const auto qr_layout=app.control_layout(qr,sizing.min_width,sizing.min_height,console_controls).widget;
+    const auto brightness_layout=app.control_layout(brightness,sizing.min_width,sizing.min_height,console_controls).widget;
+    const auto first_preset=app.control_layout(acoustic,sizing.min_width,sizing.min_height,console_controls).widget;
+    check(qr_layout.w>0&&qr_layout.w==qr_layout.h&&qr_layout.x+qr_layout.w<=first_preset.x&&
+          brightness_layout.y<=qr_layout.y&&brightness_layout.y<first_preset.y&&
+          brightness_layout.x>=first_preset.x,
+          "Matrix Console QR is not square beside presets with brightness above the preset column");
     app.toggle(F::developer_mode,true);
+    check(app.control(command).visible&&app.control(load).visible&&
+          !app.control(qr).visible&&!app.control(brightness).visible,
+          "Developer mode did not replace the QR area with Link command controls");
     check_command_geometry();
     app.toggle(F::developer_mode,false);
+    check(!app.control(command).visible&&!app.control(load).visible&&app.control(qr).visible&&
+          app.control(brightness).visible,
+          "Leaving Developer mode did not restore the Matrix message QR");
+    app.toggle(F::developer_mode,true);
 
     const auto settle=[&] {
         const auto deadline=std::chrono::steady_clock::now()+2s;
@@ -3325,7 +3419,10 @@ void matrix_console_applies_link_presets() {
     app.activate(load);
     settle();
 
+    app.toggle(F::developer_mode,false);
     const auto check_preset=[&](const ui::Control& button,std::string_view input) {
+        check(app.control(button).visible&&app.control(button).enabled,
+              "Matrix Console preset was unavailable outside Developer mode");
         app.activate(button);
         check(app.field(F::matrix_link_status).text=="Applying…",
               "Matrix Console preset did not show its Applying status");
@@ -3868,6 +3965,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
           "The EME case leaked into the HF or Sub9 family suite actions");
 
     app.select_page(ui::Page::console);
+    app.toggle(F::developer_mode,true);
     const auto& console_command_control=matrix_console_field(F::matrix_link_command);
     app.activate(matrix_console_command(C::matrix_load_sub9_preset));
     const auto wait_link_accepted=[&] {
@@ -4376,6 +4474,7 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
     app.select(F::fast_mode,"matrix");
     app.start();
     app.select_page(ui::Page::console);
+    app.toggle(F::developer_mode,true);
     app.select(F::matrix_compute,"cpu");
     check(app.field(F::matrix_link_status).text=="Accepted",
           "Matrix did not apply the default link before the simulation fixture");
@@ -4593,6 +4692,7 @@ int main(int argc,char* argv[]) {
         automatic_scope_tracks_visible_tones();
         live_is_the_default();
         matrix_console_key_workflow();
+        matrix_console_qr_preview_tracks_text_draft();
         matrix_console_applies_only_supported_plans();
         matrix_console_applies_sub9_carrier_presets();
         matrix_console_applies_sub9_link_budget_presets();

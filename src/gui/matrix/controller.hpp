@@ -39,6 +39,7 @@ public:
     void end_history_drag();
     void activate(ui::Command);
     bool enabled(ui::Command) const;
+    bool qr_available() const;
     std::string command_label(ui::Command) const;
     const ui::FieldState& field(ui::Field) const;
     void report_error(std::string);

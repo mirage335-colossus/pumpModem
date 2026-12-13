@@ -85,8 +85,9 @@ HF group shows the link settings and 210 dB ceiling shared by its four
 oscillator suites. The boxed Sub-9kHz group shows the fixed 109 dB link and
 directional combined electrical and magnetic receiving antenna used for its
 GPSDO TCXO and OCXO suites. The boxed Earth–Moon–Earth group runs the fixed
-5.8 GHz GPSDO OCXO focused test. The Console's Link command area has
-Acoustic, Sub9, EME and HF presets.
+5.8 GHz GPSDO OCXO focused test. The Console has Acoustic, Sub9, EME and HF
+presets in both views. The normal view shows the outgoing text QR and
+brightness selector. Developer mode shows Link command and Load in that area.
 The tab runs individual suites, the HF or Sub-9kHz group, or all suites.
 It shows CPU and GPU activity and admits concurrent cases on native builds.
 [Matrix Test Suites](matrix-modem.md#test-suites)

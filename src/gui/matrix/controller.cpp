@@ -2,6 +2,7 @@
 
 #include "../audio_controls.hpp"
 #include "../launch_command.hpp"
+#include "../plot_render.hpp"
 #include "activity_window.hpp"
 #include "message_history.hpp"
 #include "screen.hpp"
@@ -10,6 +11,7 @@
 #include "waterfall.hpp"
 #include "tone_scope.hpp"
 #include "datapump/crypto.hpp"
+#include "datapump/qr.hpp"
 #include "datapump/execution.hpp"
 #include "datapump/matrix/link_plan.hpp"
 #include "datapump/matrix/radio.hpp"
@@ -285,6 +287,8 @@ struct Controller::Impl {
         choice(fields[index(Field::matrix_source)],simulationOnly?"simulation":"live",{{"simulation","Simulation"},{"live","Live audio"}});
         if(simulation_only)fields[index(Field::matrix_source)].options[1].enabled=false;
         choice(fields[index(Field::matrix_editor_mode)],"text",{{"text","Text"},{"bits","Raw bits"}});
+        choice(fields[index(Field::matrix_qr_brightness)],"dark",{{"normal","Normal"},{"dim","Dim"},
+            {"dark","Dark"},{"off","Off"}});
         choice(fields[index(Field::matrix_scope_view)],"auto",{{"auto","Auto"},{"input","Captured I/Q"},
                {"tones","Decoded tones"},{"transmit","Transmit output"}});
         transmit_waterfall.set_view(WaterfallView::fft_power);
@@ -428,6 +432,7 @@ struct Controller::Impl {
         fields[index(Field::matrix_radio_readout)].text="Radio calibration Off · live transmit uses the existing 0.7 amplitude path";
         update_radio_fields();
         update_helper_fields();
+        refresh_qr();
         accepted_link_settings=link_settings();
         refresh_link_plan();
         if(draft_link&&draft_link->fits)apply_link_plan();
@@ -492,6 +497,10 @@ struct Controller::Impl {
     std::vector<std::uint16_t> queued_words;
     std::string error;
     std::uint64_t revision=0, bitmap_revision=0;
+    plots::PlotSnapshot qr;
+    std::string qr_text,qr_brightness,qr_error;
+    std::uint64_t qr_revision=0;
+    bool qr_drawable=false;
     std::uint64_t decision_bitmap_revision=std::numeric_limits<std::uint64_t>::max();
     Waterfall waterfall;
     Waterfall transmit_waterfall;
@@ -555,6 +564,7 @@ struct Controller::Impl {
             datapump::matrix::MessageKind::raw_bits:datapump::matrix::MessageKind::text;
     }
     void refresh_draft() {
+        refresh_qr();
         auto& editor=fields[index(Field::matrix_message_bits)];
         draft_words.clear();
         draft_error.clear();
@@ -591,6 +601,24 @@ struct Controller::Impl {
             draft_error=error.what();
             editor.display_text=draft_error;
         }
+    }
+    void refresh_qr() {
+        const auto text=message_kind()==datapump::matrix::MessageKind::text?
+            std::string_view(fields[index(Field::matrix_message_text)].text):std::string_view{};
+        const auto& brightness=fields[index(Field::matrix_qr_brightness)].selected;
+        if(text==qr_text&&brightness==qr_brightness)return;
+        qr_text=text;
+        qr_brightness=brightness;
+        qr_error.clear();
+        const auto mode=brightness=="normal"?plots::QrBrightness::normal:
+            brightness=="dim"?plots::QrBrightness::dim:
+            brightness=="off"?plots::QrBrightness::off:plots::QrBrightness::dark;
+        std::optional<QrCode> code;
+        try {if(!text.empty()&&mode!=plots::QrBrightness::off)code=encode_qr(text);}
+        catch(const Error& error) {qr_error=error.what();}
+        qr_drawable=code.has_value();
+        qr=plots::PlotSnapshot::qr(std::move(code),mode);
+        ++qr_revision;
     }
     std::vector<std::uint16_t> compose_message() const {
         if(!draft_error.empty())throw datapump::Error(draft_error);
@@ -2469,6 +2497,11 @@ void Controller::select(Field field,std::string value) {
     if(state.selected==value)return;
     const auto previous=state.selected;
     state.selected=std::move(value);
+    if(field==Field::matrix_qr_brightness) {
+        impl_->refresh_qr();
+        ++impl_->revision;
+        return;
+    }
     if(field==Field::matrix_link_environment)
         impl_->fields[index(Field::matrix_link_carrier_slew)].text=state.selected=="offset-only"?"unknown":"preset";
     if(field==Field::matrix_start_mode&&state.selected=="aligned")simulation_model="manual";
@@ -3325,6 +3358,7 @@ bool Controller::enabled(Command command) const {
         return impl_->plot_history().history_size()>0;
     return command==Command::matrix_follow||command==Command::matrix_previous||command==Command::matrix_next;
 }
+bool Controller::qr_available() const { return impl_->qr_drawable; }
 std::string Controller::command_label(Command command) const {
     if(command==Command::matrix_run_operation)
         return impl_->console_operation()==Command::matrix_transmit?"Transmit message":"Run simulation";
@@ -3344,6 +3378,7 @@ void Controller::report_error(std::string error) {
 }
 std::uint64_t Controller::revision() const {return impl_->revision;}
 BitmapSource Controller::bitmap(Bitmap bitmap) const {
+    if(bitmap==Bitmap::matrix_qr)return BitmapSource(impl_->qr);
     if(bitmap==Bitmap::matrix_waterfall)return impl_->plot_history().source();
     if(bitmap==Bitmap::matrix_detector_phase)return impl_->plot_history().phase_source();
     if(bitmap==Bitmap::matrix_tx_preview)return impl_->waterfall.transmit_preview_source();
@@ -3356,11 +3391,13 @@ BitmapSource Controller::bitmap(Bitmap bitmap) const {
     return {};
 }
 std::uint64_t Controller::bitmap_revision(Bitmap bitmap) const {
+    if(bitmap==Bitmap::matrix_qr)return impl_->qr_revision;
     return bitmap==Bitmap::matrix_waterfall||bitmap==Bitmap::matrix_scope||
         bitmap==Bitmap::matrix_search_observation||bitmap==Bitmap::matrix_tx_preview||
         bitmap==Bitmap::matrix_detector_phase?impl_->bitmap_revision:0;
 }
 std::string Controller::bitmap_caption(Bitmap bitmap,unsigned) const {
+    if(bitmap==Bitmap::matrix_qr)return impl_->qr_error;
     if(impl_->showing_transmit()) {
         const auto prefix=std::string(impl_->transmit_caption())+" · ";
         if(bitmap==Bitmap::matrix_scope)return impl_->transmit_scope_caption();
@@ -3379,6 +3416,7 @@ std::string Controller::bitmap_caption(Bitmap bitmap,unsigned) const {
     return {};
 }
 std::string Controller::bitmap_title(Bitmap bitmap) const {
+    if(bitmap==Bitmap::matrix_qr)return "Message QR code";
     if(bitmap==Bitmap::matrix_waterfall)
         return impl_->showing_transmit()?"TX waterfall":std::string(impl_->waterfall.view_title());
     if(bitmap==Bitmap::matrix_detector_phase)
