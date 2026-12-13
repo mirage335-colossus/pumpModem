@@ -1,5 +1,6 @@
 #include "datapump/matrix/link_plan.hpp"
 
+#include "datapump/matrix/workspace.hpp"
 #include "datapump/tuning.hpp"
 #include "matrix/carrier_trajectory.hpp"
 #include "matrix/long_diffuse.hpp"
@@ -11,6 +12,7 @@
 #include <limits>
 #include <locale>
 #include <numbers>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -23,6 +25,7 @@ constexpr double nominal_required_en0_db = 26.;
 constexpr double reference_cells = 64.;
 constexpr double nominal_clock_loss_limit_db = 1.;
 constexpr double comparable_receive_work = 1.15;
+constexpr double comparable_workspace = 1.15;
 constexpr double wider_trajectory_projection_loss_db = 1.;
 constexpr double ordinary_carrier_limit_hz = 31.25;
 constexpr std::array rolling_waveforms{Waveform::standard, Waveform::mid_15, Waveform::mid_15_31,
@@ -509,13 +512,40 @@ bool prefer_airtime(const LinkPlan& left, const LinkPlan& right) {
     return left.margin_db > right.margin_db;
 }
 
-bool prefer_held_plan(const LinkPlan& left, const LinkPlan& right) {
-    // When processing costs are comparable, use shorter emissions on any
-    // individual tone. Both plans retain the wide keyed position pool.
+bool prefer_keyed_geometry(const LinkPlan& left, const LinkPlan& right) {
+    // Preserve frequency diversity and limit individual tone exposure among
+    // plans with comparable receiver costs. Neither predicts an observer ROC.
+    if (left.profile.position_count() != right.profile.position_count())
+        return left.profile.position_count() > right.profile.position_count();
     const auto left_dwell = tone_seconds(left.profile);
     const auto right_dwell = tone_seconds(right.profile);
     if (left_dwell != right_dwell) return left_dwell < right_dwell;
     return prefer_airtime(left, right);
+}
+
+std::uint64_t reference_workspace(const LinkPlan& plan) {
+    const WorkspaceCarrier carrier{plan.estimated_carrier_paths, plan.estimated_carrier_centers,
+        plan.estimated_carrier_projection_rows};
+    // One CPU lane without stacks or adapters compares the geometry at both
+    // peers. Live DSP admission still charges the workers and devices used.
+    return estimate_workspace_bytes(plan.profile, plan.search, {.workers = 1}, carrier);
+}
+
+LinkPlan& select_automatic_plan(std::span<LinkPlan> candidates) {
+    const auto lowest = std::ranges::min_element(candidates, {}, &LinkPlan::estimated_receiver_work);
+    const auto work_limit = lowest->estimated_receiver_work * comparable_receive_work;
+    using Candidate = std::pair<LinkPlan*, std::uint64_t>;
+    std::vector<Candidate> comparable;
+    for (auto& candidate : candidates)
+        if (candidate.estimated_receiver_work <= work_limit)
+            comparable.emplace_back(&candidate, reference_workspace(candidate));
+    const auto smallest = std::ranges::min_element(comparable, {}, &Candidate::second);
+    const auto workspace_limit = static_cast<double>(smallest->second) * comparable_workspace;
+    auto* best = smallest->first;
+    for (const auto& [candidate, bytes] : comparable)
+        if (static_cast<double>(bytes) <= workspace_limit && prefer_keyed_geometry(*candidate, *best))
+            best = candidate;
+    return *best;
 }
 
 struct WideOffsetCapture {
@@ -928,8 +958,10 @@ LinkPlan plan_wide_offset(LinkPlan base, const LinkInputs& inputs, const tuning:
                 candidate.minimum_capture_audio_hz = capture.low_hz;
                 candidate.maximum_capture_audio_hz = capture.high_hz;
                 candidate.tx_joules_per_bit = watts * candidate.word_seconds / 10.;
-                candidate.estimated_receiver_work = quote->work.relative;
-                candidate.estimated_word_scores_per_second = quote->work.word_scores;
+                const auto work = candidate.search.carrier_restart_bins ?
+                    estimate_receive_work(profile, candidate.search, quote->trajectory) : quote->work;
+                candidate.estimated_receiver_work = work.relative;
+                candidate.estimated_word_scores_per_second = work.word_scores;
                 candidate.estimated_carrier_paths = quote->trajectory.paths;
                 candidate.estimated_carrier_centers = quote->trajectory.centers;
                 candidate.estimated_carrier_projection_rows = quote->trajectory.rows;
@@ -956,20 +988,13 @@ LinkPlan plan_wide_offset(LinkPlan base, const LinkInputs& inputs, const tuning:
     }
 
     if (!viable.empty()) {
+        if (!waveform) return std::move(select_automatic_plan(viable));
         const auto lowest = std::ranges::min_element(viable, {}, &LinkPlan::estimated_receiver_work);
         const auto comparable = lowest->estimated_receiver_work * comparable_receive_work;
         auto best = lowest;
-        for (auto candidate = viable.begin(); candidate != viable.end(); ++candidate) {
-            if (candidate->estimated_receiver_work > comparable) continue;
-            const auto positions = candidate->profile.position_count();
-            const auto best_positions = best->profile.position_count();
-            if (positions > best_positions || (positions == best_positions && prefer_airtime(*candidate, *best)))
+        for (auto candidate = viable.begin(); candidate != viable.end(); ++candidate)
+            if (candidate->estimated_receiver_work <= comparable && prefer_airtime(*candidate, *best))
                 best = candidate;
-        }
-        const auto combined = estimate_receive_work(best->profile, best->search,
-            {best->estimated_carrier_paths, best->estimated_carrier_centers, best->estimated_carrier_projection_rows});
-        best->estimated_receiver_work = combined.relative;
-        best->estimated_word_scores_per_second = combined.word_scores;
         return std::move(*best);
     }
     if (closest) {
@@ -1406,6 +1431,10 @@ LinkPlan plan_link_impl(const LinkInputs& inputs, Profile profile, std::optional
         // The added holds extend the four-tone operating range. Preserve an
         // already feasible, shorter full pool within the nominal fast-link
         // work estimate. More costly full pools still compete on receiver work.
+        if (!waveform && full_plan.fits && compact.fits && !preserve_shorter_full_pool) {
+            std::array candidates{std::move(full_plan), std::move(compact)};
+            return std::move(select_automatic_plan(candidates));
+        }
         if (full_plan.fits && (!compact.fits || compact.profile.wide_if_capture ||
             preserve_shorter_full_pool ||
             full_plan.estimated_receiver_work <= comparable_receive_work * compact.estimated_receiver_work))
@@ -1458,6 +1487,9 @@ LinkPlan plan_link_impl(const LinkInputs& inputs, Profile profile, std::optional
         candidate.tx_joules_per_bit = transmit_watts * seconds / 10.;
         candidate.estimated_receiver_work = work.relative;
         candidate.estimated_word_scores_per_second = work.word_scores;
+        candidate.estimated_carrier_paths = trajectory.paths;
+        candidate.estimated_carrier_centers = trajectory.centers;
+        candidate.estimated_carrier_projection_rows = trajectory.rows;
         candidate.oscillator_motion_loss_db = motion_loss;
         return candidate;
     };
@@ -1660,23 +1692,12 @@ LinkPlan plan_link_impl(const LinkInputs& inputs, Profile profile, std::optional
     }
 
     if (!viable.empty()) {
-        if (std::ranges::any_of(viable, [](const auto& plan) { return plan.profile.waveform != Waveform::wide_125; }))
-            std::erase_if(viable, [](const auto& plan) { return plan.profile.waveform == Waveform::wide_125; });
-        const auto lowest = std::ranges::min_element(viable, {}, &LinkPlan::estimated_receiver_work);
-        const auto ceiling = lowest->estimated_receiver_work * comparable_receive_work;
-        auto best = lowest;
-        const bool compare_held = std::ranges::any_of(viable, [ceiling](const auto& candidate) {
-            return candidate.profile.cells_per_tone > 1 && candidate.estimated_receiver_work <= ceiling;
-        });
-        for (auto candidate = viable.begin(); candidate != viable.end(); ++candidate)
-            if (candidate->estimated_receiver_work <= ceiling &&
-                (compare_held ? prefer_held_plan(*candidate, *best) : prefer_airtime(*candidate, *best)))
-                best = candidate;
-        if (best->profile.long_tone_energy()) {
+        auto& best = select_automatic_plan(viable);
+        if (best.profile.long_tone_energy()) {
             // Keep the selected energy, UTC calendar and carrier route.
             // More visits share the same FFT history and trajectory sections.
             // Bound the extra keyed scoring at an absolute search-work limit.
-            const auto baseline = *best;
+            const auto& baseline = best;
             auto interleaved = baseline;
             const auto diffuse = baseline.search.long_diffuse_projection ?
                 std::optional{diffuse_plan(baseline.profile, baseline.search)} : std::nullopt;
@@ -1697,12 +1718,15 @@ LinkPlan plan_link_impl(const LinkInputs& inputs, Profile profile, std::optional
                 const auto required = held_energy_target(interleaved.profile, channel, baseband.clock_error_ppm,
                     translated, &*diffuse);
                 auto candidate = quote(interleaved.profile, translated, required, interleaved.carrier_error_hz, 0.);
-                if (candidate.fits && candidate.estimated_receiver_work <= max_long_interleaved_work)
+                const auto workspace_limit =
+                    static_cast<double>(reference_workspace(interleaved)) * comparable_workspace;
+                if (candidate.fits && candidate.estimated_receiver_work <= max_long_interleaved_work &&
+                    static_cast<double>(reference_workspace(candidate)) <= workspace_limit)
                     interleaved = std::move(candidate);
             }
             return interleaved;
         }
-        return std::move(*best);
+        return std::move(best);
     }
     if (viable.empty() && (limited_by_rolling_carrier || uses_environment(inputs)) &&
         profile.position_pool == PositionPool::hf_wide_352) {

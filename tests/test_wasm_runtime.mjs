@@ -323,6 +323,7 @@ assert.equal(control('Test to Fail')?.checked,false,'Matrix Test Suites defaulte
 const groupFrames=snapshot.controls.filter(item=>item.kind==='label'&&!item.label&&item.geometry.border)
     .map(item=>item.geometry.frame);
 const suiteSettings='1 mW TX · −174 dBm/Hz noise · 3 dB reserve · 30 MHz shift · Auto waveform · Up to 210 dB path loss';
+const sub9SuiteTitle='Sub-9kHz Test Suites · Directional combined electrical and magnetic receiving antenna';
 const sub9SuiteSettings='50 mW TX · 109 dB loss · −89 dBm/Hz noise · 8125.00 Hz carrier · 3 dB reserve · 0 Hz shift · Shared baseband · Auto waveform';
 const emeSuiteSettings='25 m TX dish · 3 m RX dish · 1.5 kW · 186 dB loss · −178 dBm/Hz noise · 5.8 GHz shift · Verified GPSDO OCXO lock · 3 dB reserve · Auto waveform';
 const insideGroup=(groupFrame,item)=>{
@@ -331,7 +332,7 @@ const insideGroup=(groupFrame,item)=>{
         box.x+box.w<groupFrame.x+groupFrame.w&&box.y+box.h<groupFrame.y+groupFrame.h;
 };
 const hfFrame=groupFrames.find(box=>insideGroup(box,control('HF Test Suites')));
-const sub9Frame=groupFrames.find(box=>insideGroup(box,control('Sub-9kHz Test Suites')));
+const sub9Frame=groupFrames.find(box=>insideGroup(box,control(sub9SuiteTitle)));
 const emeFrame=groupFrames.find(box=>insideGroup(box,control('Earth–Moon–Earth Test Suites')));
 assert(hfFrame&&sub9Frame&&emeFrame&&hfFrame!==sub9Frame&&sub9Frame!==emeFrame&&
     hfFrame.y+hfFrame.h<=sub9Frame.y&&sub9Frame.y+sub9Frame.h<=emeFrame.y,
@@ -340,8 +341,9 @@ assert([suiteSettings,'HF - All Test Suites',...hfSuiteActions].every(label=>ins
     'The boxed HF group omitted a suite action, title, or the shared link configuration');
 assert([sub9SuiteSettings,'Sub9kHz - All Test Suites',...sub9SuiteActions].every(label=>insideGroup(sub9Frame,control(label))),
     'The boxed Sub-9kHz group omitted a suite action or the fixed link configuration');
-assert([emeSuiteSettings,emeSuiteAction,'Load EME in Console'].every(label=>insideGroup(emeFrame,control(label))),
-    'The boxed EME group omitted its suite action, Console loader, or link configuration');
+assert([emeSuiteSettings,emeSuiteAction].every(label=>insideGroup(emeFrame,control(label))),
+    'The boxed EME group omitted its suite action or link configuration');
+assert.equal(control('Load EME in Console'),undefined,'The Test Suites tab retained a redundant EME Console loader');
 assert(['All Test Suites','Cancel','Test to Fail',...suiteGraphs.map(graph=>graph.label)].every(label=>
     control(label).geometry.frame.y>=emeFrame.y+emeFrame.h),'A global control is inside a Matrix suite group');
 const suiteStart=received.length;
@@ -641,13 +643,45 @@ for(const [label,presets] of sub9BudgetPresets) {
 }
 const sub9ReplayLink=control('Link command').text;
 const sub9ReplayBudget=sub9BudgetPresets.map(([label])=>control(label).text);
-await act(11,matrixSuiteTab.id);
-await act(4,control('Load EME in Console').id);
-await wait(()=>control('TX power')?.text==='1500'&&control('Unit')?.selected==='w'&&
-    control('Loss (dB)')?.text==='186'&&control('Noise (dBm/Hz)')?.text==='-178'&&
-    Number(control('RF shift (Hz)')?.text)===5.8e9&&
-    control('Link command')?.text.includes('--oscillator-environment verified-lock'));
-assert.equal(control('Carrier frequency')?.text,'Auto','EME Console loader kept the previous explicit carrier');
+const matrixPresets=[
+    ['Acoustic',{power:'1',unit:'w',loss:'4.21',noise:'-73.5',margin:'20',baseband:'crystal',rf:'crystal',
+        spread:'acoustic-worst',shift:0,carrier:'Auto',command:'--tx-power 1W --path-loss-db 4.21 --noise-dbm-hz -73.5'}],
+    ['Sub9',{power:'50',unit:'mw',loss:'109',noise:'-89',margin:'3',baseband:'gpsdo-xo',rf:'baseband-clock',
+        spread:'sub9-best',shift:0,carrier:8125,command:'--tx-power 50mW --path-loss-db 109 --noise-dbm-hz -89'}],
+    ['EME',{power:'1500',unit:'w',loss:'186',noise:'-178',margin:'3',baseband:'crystal',rf:'gpsdo-xo',
+        spread:'eme-focused',shift:5.8e9,carrier:'Auto',command:'--tx-power 1500W --path-loss-db 186 --noise-dbm-hz -178'}],
+    ['HF',{power:'2',unit:'mw',loss:'150',noise:'-170',margin:'3',baseband:'crystal',rf:'cb-ssb',
+        spread:'hf-worst',shift:3e7,carrier:'Auto',command:'--tx-power 2mW --path-loss-db 150 --noise-dbm-hz -170'}]
+];
+const linkCommandGeometry=control('Link command').geometry;
+const loadLinkBox=control('Load').geometry.widget;
+assert.equal(loadLinkBox.y,linkCommandGeometry.label.y,'Load is outside the Link command label row');
+assert.equal(loadLinkBox.h,linkCommandGeometry.label.h,'Load does not fit the label row');
+const presetBoxes=matrixPresets.map(([name])=>control(name).geometry.widget);
+const firstPreset=presetBoxes[0];
+assert.equal(firstPreset.y,linkCommandGeometry.label.y,'The preset column starts below the Link command label');
+assert(presetBoxes.every((box,i)=>box.x===firstPreset.x&&box.w===firstPreset.w&&
+    (!i||box.y>=presetBoxes[i-1].y+presetBoxes[i-1].h)),'Matrix presets do not form one vertical column');
+for(const [id,expected] of matrixPresets) {
+    const button=control(id);
+    assert(button?.enabled,`Console omitted configuration preset ${id}`);
+    await act(4,button.id);
+    await wait(()=>control('Link command')?.text.includes(expected.command));
+    assert.equal(control('TX power').text,expected.power,`${id} set the wrong TX power`);
+    assert.equal(control('Unit').selected,expected.unit,`${id} set the wrong TX power unit`);
+    assert.equal(control('Loss (dB)').text,expected.loss,`${id} set the wrong path loss`);
+    assert.equal(control('Noise (dBm/Hz)').text,expected.noise,`${id} set the wrong noise density`);
+    assert.equal(control('Margin (dB)').text,expected.margin,`${id} set the wrong reserve`);
+    assert.equal(control('Baseband osc.').selected,expected.baseband,`${id} set the wrong baseband reference`);
+    assert.equal(control('Shift osc.').selected,expected.rf,`${id} set the wrong RF reference`);
+    assert.equal(control('Doppler / delay').selected,expected.spread,`${id} set the wrong spread`);
+    assert.equal(Number(control('RF shift (Hz)').text),expected.shift,`${id} set the wrong RF shift`);
+    const carrier=control('Carrier frequency').text;
+    assert.equal(carrier==='Auto'?carrier:Number(carrier),expected.carrier,`${id} set the wrong carrier`);
+    assert.match(control('Link command').text,/--waveform auto/);
+    assert.match(control('Link command').text,/--oscillator-environment verified-lock/);
+}
+assert.equal(control('Carrier frequency').text,'Auto','Loading HF after Sub9 left the explicit carrier behind');
 await act(1,control('Link command').id,sub9ReplayLink);
 await act(4,control('Load').id);
 await act(2,control('Unit').id,'w');

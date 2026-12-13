@@ -506,6 +506,70 @@ void spread_selection_plan() {
     }
 }
 
+void automatic_plan_respects_work_and_workspace_bands() {
+    using namespace datapump::matrix;
+    LinkInputs link;
+    link.path_loss_db = 100;
+    link.spread = "hf-midlatitude-moderate";
+    constexpr Profile automatic{.address_mode = AddressMode::utc};
+
+    struct Candidate {
+        LinkPlan plan;
+        std::uint64_t one_lane_workspace = 0;
+    };
+    std::vector<Candidate> candidates;
+    for (const auto waveform : supported_waveforms) {
+        if (waveform == Waveform::sub9) continue;
+        auto candidate = plan_link(link, automatic, waveform);
+        if (!candidate.fits) continue;
+        const WorkspaceCarrier carrier{candidate.estimated_carrier_paths, candidate.estimated_carrier_centers,
+            candidate.estimated_carrier_projection_rows};
+        candidates.push_back({std::move(candidate), 0});
+        // The candidate's own profile and search are needed for a comparable
+        // peer-independent workspace estimate. Store it after insertion so no
+        // hardware-specific admission state enters this planner regression.
+        auto& added = candidates.back();
+        added.one_lane_workspace = estimate_workspace_bytes(added.plan.profile, added.plan.search,
+            {.workers = 1}, carrier);
+    }
+    require(!candidates.empty(), "Matrix automatic rank fixture has no fitting explicit waveform");
+
+    const auto selected = plan_link(link, automatic);
+    require(selected.fits, "Matrix automatic rank fixture was rejected");
+    const auto minimum_work = std::ranges::min_element(candidates, {}, [](const Candidate& item) {
+        return item.plan.estimated_receiver_work;
+    })->plan.estimated_receiver_work;
+    constexpr double rank_band = 1.15;
+    require(selected.estimated_receiver_work <= minimum_work * rank_band + 1.e-12,
+            "Matrix Auto selected a waveform outside the comparable receiver-work band");
+
+    std::vector<const Candidate*> work_comparable;
+    for (const auto& candidate : candidates)
+        if (candidate.plan.estimated_receiver_work <= minimum_work * rank_band + 1.e-12)
+            work_comparable.push_back(&candidate);
+    const auto minimum_workspace = std::ranges::min_element(work_comparable, {}, [](const Candidate* item) {
+        return item->one_lane_workspace;
+    });
+    const WorkspaceCarrier selected_carrier{selected.estimated_carrier_paths, selected.estimated_carrier_centers,
+        selected.estimated_carrier_projection_rows};
+    const auto selected_workspace = estimate_workspace_bytes(selected.profile, selected.search, {.workers = 1},
+        selected_carrier);
+    require(selected_workspace <= static_cast<double>((*minimum_workspace)->one_lane_workspace) * rank_band,
+            "Matrix Auto selected a geometry outside the comparable one-lane DSP-workspace band");
+
+    const auto tone_seconds = [](const Profile& profile) {
+        return static_cast<double>(profile.tone_samples()) / profile.iq_rate_hz();
+    };
+    for (const auto* candidate : work_comparable) {
+        if (candidate->one_lane_workspace > static_cast<double>((*minimum_workspace)->one_lane_workspace) * rank_band)
+            continue;
+        require(candidate->plan.profile.position_count() < selected.profile.position_count() ||
+                    (candidate->plan.profile.position_count() == selected.profile.position_count() &&
+                     tone_seconds(candidate->plan.profile) >= tone_seconds(selected.profile)),
+                "Matrix Auto ignored a higher-diversity geometry inside both priority bands");
+    }
+}
+
 void utc_calendar_reacquires_from_capture() {
     using namespace datapump::matrix;
     using namespace std::chrono;
@@ -4833,6 +4897,7 @@ int main(int argc, const char* const* argv) {
         rolling_stationary_gpu_reception();
         rolling_interleaved_tone_reception();
         spread_selection_plan();
+        automatic_plan_respects_work_and_workspace_bands();
         cover_geometry();
         helper_is_independent();
         simulated_tx_scope_bound();

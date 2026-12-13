@@ -82,9 +82,11 @@ Matrix Simulation holds channel and receiver settings plus the emitted
 composite preview. Matrix Processing holds processing details and the raw
 acquisition aperture diagnostic. Test Suites is the last Matrix tab. The boxed
 HF group shows the link settings and 210 dB ceiling shared by its four
-oscillator suites. The boxed Sub-9kHz group shows the fixed 109 dB link used
-for its GPSDO TCXO and OCXO suites. The boxed Earth–Moon–Earth group runs the
-fixed 5.8 GHz GPSDO OCXO focused test and can load its settings into Console.
+oscillator suites. The boxed Sub-9kHz group shows the fixed 109 dB link and
+directional combined electrical and magnetic receiving antenna used for its
+GPSDO TCXO and OCXO suites. The boxed Earth–Moon–Earth group runs the fixed
+5.8 GHz GPSDO OCXO focused test. The Console's Link command area has
+Acoustic, Sub9, EME and HF presets.
 The tab runs individual suites, the HF or Sub-9kHz group, or all suites.
 It shows CPU and GPU activity and admits concurrent cases on native builds.
 [Matrix Test Suites](matrix-modem.md#test-suites)

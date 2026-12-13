@@ -2695,25 +2695,40 @@ void Controller::activate(Command command) {
         impl_->move_history(command==Command::matrix_previous?current+1:(current?current-1:0));
         return;
     }
-    if(command==Command::matrix_load_link_command||command==Command::matrix_load_eme_link) {
+    if(command==Command::matrix_load_link_command||
+       (command>=Command::matrix_load_acoustic_preset&&command<=Command::matrix_load_hf_preset)) {
         if(!enabled(command))return;
         impl_->begin_link_feedback();
         try {
-            if(command==Command::matrix_load_eme_link) {
-                const auto eme=spread_test_suite_link_inputs(SpreadTestSuite::eme_ocxo,eme_suite_spread,
-                    eme_suite_loss_db);
-                load_link_settings({
-                    .transmit_power=launch_command::MatrixPower{eme_suite_power_watts,"w"},
-                    .path_loss_db=eme.path_loss_db,.noise_dbm_hz=eme.noise_dbm_hz,
-                    .reserve_db=eme.reserve_db,.shift_hz=eme.shift_hz,
-                    .baseband_oscillator=std::string(eme.baseband_oscillator),
-                    .shift_oscillator=std::string(eme.shift_oscillator),.spread=std::string(eme.spread),
-                    .waveform="auto",.carrier_motion=launch_command::MatrixCarrierMotion{
-                        .environment=std::string(datapump::matrix::oscillator_environment_id(eme.oscillator_environment))},
-                    .carrier=launch_command::MatrixCarrier{},
-                });
-            } else
+            if(command==Command::matrix_load_link_command) {
                 load_link_settings(launch_command::parse_matrix_link(impl_->fields[index(Field::matrix_link_command)].text));
+            } else {
+                std::string_view preset;
+                switch(command) {
+                case Command::matrix_load_acoustic_preset:
+                    preset="--modem matrix --tx-power 1W --path-loss-db 4.21 --noise-dbm-hz -73.5 --extra-margin-db 20 "
+                        "--oscillator crystal --rf-oscillator crystal --spread-preset acoustic-worst "
+                        "--waveform auto --shift 0 --carrier auto --oscillator-environment verified-lock";
+                    break;
+                case Command::matrix_load_sub9_preset:
+                    preset="--modem matrix --tx-power 50mW --path-loss-db 109 --noise-dbm-hz -89 --extra-margin-db 3 "
+                        "--oscillator gpsdo-xo --rf-oscillator baseband-clock --spread-preset sub9-best "
+                        "--waveform auto --shift 0 --carrier 8125 --oscillator-environment verified-lock";
+                    break;
+                case Command::matrix_load_eme_preset:
+                    preset="--modem matrix --tx-power 1500W --path-loss-db 186 --noise-dbm-hz -178 --extra-margin-db 3 "
+                        "--oscillator crystal --rf-oscillator gpsdo-xo --spread-preset eme-focused "
+                        "--waveform auto --shift 5.8e+09 --carrier auto --oscillator-environment verified-lock";
+                    break;
+                case Command::matrix_load_hf_preset:
+                    preset="--modem matrix --tx-power 2mW --path-loss-db 150 --noise-dbm-hz -170 --extra-margin-db 3 "
+                        "--oscillator crystal --rf-oscillator cb-ssb --spread-preset hf-worst "
+                        "--waveform auto --shift 3e+07 --carrier auto --oscillator-environment verified-lock";
+                    break;
+                default:break;
+                }
+                load_link_settings(launch_command::parse_matrix_link(preset));
+            }
         } catch(const std::exception& error) {
             // An earlier text edit can still settle, but its result belongs to
             // that edit and must not replace the command's feedback.
@@ -3281,7 +3296,7 @@ void Controller::activate(Command command) {
 }
 bool Controller::enabled(Command command) const {
     if(command==Command::matrix_run_operation)return enabled(impl_->console_operation());
-    if(selected_suite(command)||command==Command::matrix_load_eme_link)
+    if(selected_suite(command)||(command>=Command::matrix_load_acoustic_preset&&command<=Command::matrix_load_hf_preset))
         return impl_->selected&&!impl_->closing&&!impl_->suite_active()&&
         !impl_->queued_transmit&&(!impl_->running||impl_->live_listener);
     if(command==Command::matrix_cancel_suite)return impl_->requested_suite.has_value()||

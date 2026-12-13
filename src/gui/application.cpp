@@ -389,10 +389,6 @@ void Application::activate(ui::Command command) {
     }
     if(matrix_ui::owns(command)) {
         if(!impl_->matrix_selected())return;
-        if(command==ui::Command::matrix_load_eme_link) {
-            if(!enabled(command))return;
-            select_page(ui::Page::console);
-        }
         impl_->matrix_controller.activate(command);
         return;
     }

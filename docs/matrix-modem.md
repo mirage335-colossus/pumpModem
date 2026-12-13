@@ -26,10 +26,11 @@ An entered carrier is the absolute frequency including RF shift. The local
 audio center is the entered carrier minus the shift. The same carrier field
 accepts manual entries and the [Sub9 presets](#sub9-waveform-and-carrier).
 **Link command** exports the accepted declarations as a launch command.
-Paste a Matrix link command and choose **Load** to validate and restore its
-declarations together. Its options describe the link budget and oscillator
-and spread settings. Advanced waveform overrides and message drafts are
-configured separately.
+Choose **Acoustic**, **Sub9**, **EME**, or **HF** from the stacked presets
+beside the box to apply a complete link configuration. Paste a Matrix link
+command and choose **Load** on the label row to validate and apply its link
+budget, oscillator and spread settings.
+Advanced waveform overrides and message drafts are configured separately.
 The Console action follows **Operation**. It shows **Transmit message** for
 Live audio and **Run simulation** for Simulation. Switching into Simulation
 clears the plots and their cursors. Completed entries stay in the received
@@ -1986,12 +1987,19 @@ run, including when switching between a single suite and **All Test Suites**.
 ### Choose a waveform from the declared spread
 
 Matrix offers the full set of Fast spread declarations. For ordinary links,
-**Auto** considers the HF waveform profiles and ranks the configurations that meet the
-requested modeled margin by estimated continuous UTC acquisition work. It
+**Auto** compares compatible profiles that meet the modeled reserve. It
 uses power-of-two copy counts from 1 through 64 where the position pool
-permits and launch periods up to 2.048 seconds. Within 15% of the lowest
-estimated work it prefers the shorter airtime. The 15% window reflects the
-timing variation seen in brief matched replays on the same CPU.
+permits and launch periods up to 2.048 seconds. It first keeps plans within
+15% of the lowest estimated receiver work. Within that set it keeps plans
+within 15% of the smallest reference DSP workspace estimate. The work band
+reflects timing variation in brief matched CPU replays. The workspace band
+is a planning allowance based on one CPU lane, before local worker stacks
+and accelerator staging. Both peers use the same ranking. The operation
+still checks the workspace available locally. The long-word equal-airtime
+interleaving refinement uses its existing absolute work cap to preserve
+interruption tolerance. The wide-offset planner retains the shorter full-pool
+alternative to extended four-tone holds when it fits the nominal receiver
+work reference. These refinements have separate bounds from the base ranking.
 
 | FSK rate (Hz) | Tone spacing (Hz) | One-copy DATA airtime |
 | ---: | ---: | ---: |
@@ -2013,8 +2021,9 @@ delay. Temporal coherence can degrade even when the tone positions are well
 separated. HF Worst declares 30 Hz and 7 ms, so 15.625 Hz rate with 62.5 Hz
 spacing is eligible. Aurora Worst declares 55 Hz and 11 ms, so it needs the
 125 Hz spacing and still benefits from short coherent windows and spread
-combining. Auto uses 125 Hz when the preferred spacings cannot meet the link
-requirements. These are engineering limits for geometry selection. [ITU-R F.1487 spread convention](https://www.itu.int/dms_pubrec/itu-r/rec/F/R-REC-F.1487-0-200005-I%21%21PDF-E.pdf#page=11) · [Coherence and spread](https://web.stanford.edu/~dntse/papers/main.pdf#page=51) · [Matrix tone-spacing analysis](../_ref/algorithms-matrixModem/fsk-lattice-validity.md#adjacent-tones-under-diffuse-doppler)
+combining. Auto also considers 125 Hz where it offers enough receiver
+headroom to take priority over a larger tone pool. These are engineering limits
+for geometry selection. [ITU-R F.1487 spread convention](https://www.itu.int/dms_pubrec/itu-r/rec/F/R-REC-F.1487-0-200005-I%21%21PDF-E.pdf#page=11) · [Coherence and spread](https://web.stanford.edu/~dntse/papers/main.pdf#page=51) · [Matrix tone-spacing analysis](../_ref/algorithms-matrixModem/fsk-lattice-validity.md#adjacent-tones-under-diffuse-doppler)
 
 Selecting a waveform explicitly restricts the plan to that geometry. The
 planner rejects a spread where no available geometry meets both conditions.
@@ -2029,10 +2038,10 @@ for affine projections. The displayed **Receive work** index is relative to
 nominal one-copy 62.5 Hz operation. The same link declarations select the
 same geometry on both peers. Local scheduling still selects CPU and GPU
 strategies independently. The estimate ranks profiles and cannot certify
-sustained real-time capacity on a given processor. For competing weak-link
-plans within the same work band, favor shorter individual tone dwell as a
-limited proxy for reduced exposure to a frequency-selective observer. Then
-favor less airtime. The weak-link path retains the wide pool and does not
+sustained real-time capacity on a given processor. Among plans with comparable
+work and workspace, Auto favors more keyed frequency positions and then
+shorter individual tone dwell as practical measures of exposure. It then favors
+less airtime and energy at the declared power. The weak-link path does not
 enable Helper or cover. An observer's detection probability needs its own
 measured signal, noise, observation length and decision model.
 A 64-cell hold gives an observer with a stable channel and a correctly
@@ -2040,7 +2049,7 @@ placed matched aperture 18.06 dB more energy in one tone than a one-cell
 hold at the same power. At equal word airtime it gives the same observer
 3.01 dB more energy per tone than a 32-cell hold.
 The position pool, fading and the observer's time-frequency uncertainty
-also affect activity detection. [Observer trade-offs in wideband signaling](https://weizmann.elsevierpure.com/en/publications/interception-probability-versus-capacity-in-wideband-systems-the-/)
+also affect activity detection. [Observer trade-offs in wideband signaling](https://doi.org/10.1109/ACCESS.2023.3255181)
 
 The planner sets carrier search from oscillator error, clock trials at zero
 and their signed endpoints, and the spread energy aperture from the declared
@@ -2282,8 +2291,9 @@ loss can differ with the platform's supported sample range.
 The **Sub9kHz GPSDO TCXO - All Spreads** and **Sub9kHz GPSDO OCXO - All
 Spreads** buttons each run **None**, **Sub9 Best** and **Sub9 Moderate**.
 Both suites use 50 mW TX power, a fixed 109 dB path loss, −89 dBm/Hz noise,
-and an 8125.00 Hz absolute carrier. They use a 3 dB planning reserve, the
-same baseband reference for the shift oscillator, zero RF shift, and Auto
+and an 8125.00 Hz absolute carrier. The model uses a directional receiving
+antenna that combines electric and magnetic fields. The suites use a 3 dB
+planning reserve, a shared baseband reference, zero RF shift, and Auto
 waveform and oscillator environment. TCXO uses the Console's **GPSDO:
 TCXO (no oven)** model. OCXO uses **GPSDO: OCXO**. A rejected plan is
 reported as skipped at the configured loss.
@@ -2302,9 +2312,11 @@ assumed to be compensated by the station.
 In the modeled case Auto selects 15.625 Hz rate and spacing, with 2.048 s
 of DATA airtime and 30.94 dB estimated margin.
 
-**Load EME in Console** applies those declarations together. The Console
-also offers independent editable EME presets for TX power, loss, noise and
-RF shift. Selecting **EME 1.5 kW** enters 1500 and sets the unit to W.
+The Console's **EME** button uses a crystal baseband clock and an
+independent GPSDO XO RF reference with verified lock. The **Sub9**
+Console preset uses a shared GPSDO XO reference and the Sub9 Best spread.
+The Console also offers independent editable EME presets for TX power,
+loss, noise and RF shift. **EME 1.5 kW** enters 1500 and sets the unit to W.
 
 **HF - All Test Suites** queues all four HF suites. **Sub9kHz - All Test
 Suites** queues both Sub-9kHz suites. **All Test Suites** also includes the

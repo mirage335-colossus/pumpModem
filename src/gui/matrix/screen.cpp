@@ -133,7 +133,8 @@ bool owns(Field field) {
 bool owns(Command command) {
     return (command >= Command::matrix_start && command <= Command::matrix_next)||
            (command >= Command::matrix_delete_signal && command <= Command::matrix_use_bits_draft)||
-           command==Command::matrix_load_link_command||command==Command::matrix_load_eme_link||
+           command==Command::matrix_load_link_command||
+           (command>=Command::matrix_load_acoustic_preset&&command<=Command::matrix_load_hf_preset)||
            command==Command::matrix_run_operation||
            command==Command::matrix_zoom_in||command==Command::matrix_zoom_out||
            command==Command::matrix_run_suite||command==Command::matrix_cancel_suite||
@@ -178,7 +179,7 @@ const std::vector<Control>& screen() {
                     "Uses the Fast Modem spread declarations. Auto chooses an FSK rate and spacing that fit the declared Doppler and delay.");
             c.slot=Slot::matrix_link_spread;return c;}(),
         [] {auto c=matrix_page(Kind::text,Field::matrix_link_rf_shift,Command::none,Page::console,1,"RF shift (Hz)",
-                    "Physical RF shift used to calculate oscillator error. Load EME in Console from Test Suites to apply the 5.8 GHz link with its verified GPSDO lock model. Nominal shift below is a small audio-grid translation used by Matrix addressing.");
+                    "Physical RF shift used to calculate oscillator error. Presets beside the Link command load common operating configurations. Nominal shift below is a small audio-grid translation used by Matrix addressing.");
             c.slot=Slot::matrix_link_rf_shift;return c;}(),
         [] {auto c=matrix_page(Kind::label,Field::matrix_link_status,Command::none,Page::console,0,"",
                     "Matrix applies valid link settings automatically. The Matrix Modem tab shows the detailed estimate.");
@@ -189,6 +190,14 @@ const std::vector<Control>& screen() {
             c.byte_limit=8192;c.font_size=12;return c;}(),
         console_header_action(Command::matrix_load_link_command,Slot::matrix_load_link_command,"Load",
                               "Load a Matrix link configuration from the command box."),
+        console_header_action(Command::matrix_load_acoustic_preset,Slot::matrix_link_acoustic_preset,"Acoustic",
+                              "Load the Acoustic operating preset into the Console link settings."),
+        console_header_action(Command::matrix_load_sub9_preset,Slot::matrix_link_sub9_preset,"Sub9",
+                              "Load the Sub-9kHz operating preset into the Console link settings."),
+        console_header_action(Command::matrix_load_eme_preset,Slot::matrix_link_eme_preset,"EME",
+                              "Load the Earth–Moon–Earth operating preset into the Console link settings."),
+        console_header_action(Command::matrix_load_hf_preset,Slot::matrix_link_hf_preset,"HF",
+                              "Load the HF operating preset into the Console link settings."),
         [] {auto c=matrix_page(Kind::choice,Field::matrix_security,Command::none,Page::console,2,"Security",
                     "Public Amateur uses a publicly known waveform key. Select Private keyfile to open a validated Data Pump keyfile.");
             c.slot=Slot::matrix_security;return c;}(),
@@ -398,7 +407,8 @@ const std::vector<Control>& screen() {
         suite_panel_control(Slot::matrix_hf_suite_frame,Kind::action,Slot::matrix_hf_suite_crystal,Command::matrix_run_hf_crystal_suite,"HF Free-Running Crystal - All Spreads",
             "Run each declared spread at its highest accepted loss using independent free-running crystal baseband and RF oscillators."),
         suite_panel_control(Slot::matrix_sub9_suite_frame,Kind::label,Slot::matrix_sub9_suite_frame,Command::none,""),
-        suite_panel_control(Slot::matrix_sub9_suite_frame,Kind::label,Slot::matrix_sub9_suite_title,Command::none,"Sub-9kHz Test Suites"),
+        suite_panel_control(Slot::matrix_sub9_suite_frame,Kind::label,Slot::matrix_sub9_suite_title,Command::none,
+            "Sub-9kHz Test Suites · Directional combined electrical and magnetic receiving antenna"),
         suite_panel_control(Slot::matrix_sub9_suite_frame,Kind::action,Slot::matrix_sub9_suite_all,Command::matrix_run_sub9_all_suites,
             "Sub9kHz - All Test Suites","Queue both Sub9 oscillator suites."),
         suite_panel_control(Slot::matrix_sub9_suite_frame,Kind::label,Slot::matrix_sub9_suite_settings,Command::none,
@@ -415,9 +425,6 @@ const std::vector<Control>& screen() {
         suite_panel_control(Slot::matrix_eme_suite_frame,Kind::action,Slot::matrix_eme_suite_ocxo,
             Command::matrix_run_eme_ocxo_suite,"EME GPSDO OCXO - Focused",
             "Run the EME focused spread using the GPSDO OCXO reference at the stated link settings."),
-        suite_panel_control(Slot::matrix_eme_suite_frame,Kind::action,Slot::matrix_eme_suite_load,
-            Command::matrix_load_eme_link,"Load EME in Console",
-            "Load the EME link settings into the Console for review and adjustment."),
         suite_action(Command::matrix_run_all_suites,"All Test Suites",4,
                      "Queue the HF, Sub-9kHz and Earth–Moon–Earth test suites."),
         suite_action(Command::matrix_cancel_suite,"Cancel",2),

@@ -3260,7 +3260,7 @@ void matrix_console_applies_sub9_link_budget_presets() {
     app.close();
 }
 
-void matrix_console_applies_eme_link_budget_presets() {
+void matrix_console_applies_link_presets() {
     using F = ui::Field;
     using C = ui::Command;
     using namespace std::chrono_literals;
@@ -3269,23 +3269,47 @@ void matrix_console_applies_eme_link_budget_presets() {
     app.start();
     app.select_page(ui::Page::console);
 
-    const auto& power=matrix_console_field(F::matrix_radio_fsk);
-    const auto& loss=matrix_console_field(F::matrix_link_loss);
-    const auto& noise=matrix_console_field(F::matrix_link_noise);
-    const auto& shift=matrix_console_field(F::matrix_link_rf_shift);
     const auto& command=matrix_console_field(F::matrix_link_command);
     const auto& load=matrix_console_command(C::matrix_load_link_command);
-    const auto has_preset=[&](const ui::Control& control,std::string_view id,std::string_view label) {
-        const auto view=app.control(control);
-        return view.visible&&view.enabled&&control.kind==ui::Kind::text&&!control.read_only&&
-            std::ranges::any_of(view.state.options,[&](const auto& option) {
-                return option.id==id&&option.label==label&&option.enabled;
-            });
+    const auto& sub9=matrix_console_command(C::matrix_load_sub9_preset);
+    const auto& acoustic=matrix_console_command(C::matrix_load_acoustic_preset);
+    const auto& hf=matrix_console_command(C::matrix_load_hf_preset);
+    const auto& eme=matrix_console_command(C::matrix_load_eme_preset);
+    const auto& console_controls=ui::console_screen();
+    const auto sizing=app.window_sizing();
+    for(const auto [action,label]:{std::pair{&sub9,"Sub9"},std::pair{&acoustic,"Acoustic"},
+                                   std::pair{&eme,"EME"},std::pair{&hf,"HF"}}) {
+        const auto view=app.control(*action);
+        check(view.visible&&view.enabled&&view.label==label,
+              "Matrix Console omitted a labeled link configuration preset");
+    }
+    const auto check_command_geometry=[&] {
+        const auto command_layout=app.control_layout(command,sizing.min_width,sizing.min_height,console_controls);
+        const auto load_layout=app.control_layout(load,sizing.min_width,sizing.min_height,console_controls);
+        const auto security_layout=app.control_layout(matrix_console_field(F::matrix_security),
+            sizing.min_width,sizing.min_height,console_controls);
+        check(command_layout.has_label&&command_layout.widget.w>0&&command_layout.widget.h>0&&
+              load_layout.widget.y==command_layout.label.y&&load_layout.widget.h==command_layout.label.h&&
+              load_layout.widget.x+load_layout.widget.w==command_layout.widget.x+command_layout.widget.w,
+              "Matrix Console Load must be a compact control on the Link command label row, aligned to the editor edge");
+        const auto first_preset=app.control_layout(acoustic,sizing.min_width,sizing.min_height,console_controls).widget;
+        check(first_preset.y==command_layout.label.y&&
+              first_preset.x>=command_layout.widget.x+command_layout.widget.w,
+              "Matrix Console preset column must begin beside the Link command label");
+        int last_preset_bottom=first_preset.y;
+        for(const auto* preset:{&acoustic,&sub9,&eme,&hf}) {
+            const auto box=app.control_layout(*preset,sizing.min_width,sizing.min_height,console_controls).widget;
+            check(box.w>0&&box.h>0&&box.y>=last_preset_bottom&&box.x==first_preset.x&&box.w==first_preset.w,
+                  "Matrix Console presets must form one aligned vertical column beside Link command");
+            last_preset_bottom=box.y+box.h;
+        }
+        check(last_preset_bottom<=security_layout.label.y,
+              "Matrix Console preset column overlaps the Security row at minimum window size");
     };
-    check(has_preset(power,"1500","EME 1.5 kW")&&has_preset(loss,"186","EME 186 dB")&&
-          has_preset(noise,"-178","EME -178 dBm/Hz")&&
-          has_preset(shift,"5800000000","EME 5.8 GHz"),
-          "Matrix Console did not expose the labeled EME link presets");
+    check_command_geometry();
+    app.toggle(F::developer_mode,true);
+    check_command_geometry();
+    app.toggle(F::developer_mode,false);
 
     const auto settle=[&] {
         const auto deadline=std::chrono::steady_clock::now()+2s;
@@ -3293,43 +3317,43 @@ void matrix_console_applies_eme_link_budget_presets() {
             app.tick();
             std::this_thread::sleep_for(10ms);
         }
-        check(app.field(F::matrix_link_status).text=="Accepted","Matrix rejected the EME link settings");
+        check(app.field(F::matrix_link_status).text=="Accepted","Matrix rejected the Console link preset");
     };
-    app.edit(command,"--tx-power 1000mW --path-loss-db 185 --noise-dbm-hz -177 --extra-margin-db 3 "
-        "--shift 5.79e9 --oscillator gpsdo-ocxo --rf-oscillator baseband-clock "
-        "--oscillator-environment verified-lock --spread-preset eme-focused --waveform auto");
+    app.edit(command,"--tx-power 1W --path-loss-db 4.21 --noise-dbm-hz -73.5 --extra-margin-db 20 "
+        "--oscillator crystal --rf-oscillator crystal --spread-preset acoustic-worst --waveform auto "
+        "--shift 0 --carrier auto --oscillator-environment verified-lock");
     app.activate(load);
     settle();
 
-    auto expected=launch_command::parse_matrix_link(app.field(F::matrix_link_command).text);
-    app.preset(power,"1500");
-    check(app.field(F::matrix_radio_fsk).text=="1500"&&app.field(F::matrix_radio_fsk_unit).selected=="w"&&
-          app.field(F::matrix_link_status).text=="Applying…",
-          "Selecting the EME TX preset did not set 1.5 kW");
-    expected.transmit_power=launch_command::MatrixPower{1500.,"w"};
-    settle();
-    check(launch_command::parse_matrix_link(app.field(F::matrix_link_command).text)==expected,
-          "The EME TX preset changed another link setting or exported the wrong power");
-
-    using Patch=launch_command::MatrixLinkPatch;
-    const auto check_preset=[&](const ui::Control& control,const char* id,
-                                std::optional<double> Patch::* member,double value) {
-        app.preset(control,id);
-        check(app.field(control.field).text==id&&app.field(F::matrix_link_status).text=="Applying…",
-              "Selecting an EME link preset did not apply immediately");
-        expected.*member=value;
+    const auto check_preset=[&](const ui::Control& button,std::string_view input) {
+        app.activate(button);
+        check(app.field(F::matrix_link_status).text=="Applying…",
+              "Matrix Console preset did not show its Applying status");
         settle();
-        check(launch_command::parse_matrix_link(app.field(F::matrix_link_command).text)==expected,
-              "An EME link preset changed another link declaration or encoded the wrong value");
+        check(launch_command::parse_matrix_link(app.field(F::matrix_link_command).text)==
+              launch_command::parse_matrix_link(input),
+              "Matrix Console preset did not apply the exact declared link configuration");
     };
-    check_preset(loss,"186",&Patch::path_loss_db,186.);
-    check_preset(noise,"-178",&Patch::noise_dbm_hz,-178.);
-    check_preset(shift,"5800000000",&Patch::shift_hz,5.8e9);
-    check(app.field(F::matrix_link_shift_oscillator).selected=="baseband-clock"&&
-          app.field(F::matrix_link_spread).selected=="eme-focused"&&
-          app.field(F::matrix_profile).selected=="auto"&&
-          app.field(F::matrix_link_command).text.find("--oscillator-environment verified-lock")!=std::string::npos,
-          "Applying EME budget presets changed oscillator, spread, or Auto waveform choices");
+    check_preset(sub9,"--tx-power 50mW --path-loss-db 109 --noise-dbm-hz -89 --extra-margin-db 3 "
+        "--oscillator gpsdo-xo --rf-oscillator baseband-clock --spread-preset sub9-best --waveform auto "
+        "--shift 0 --carrier 8125 --oscillator-environment verified-lock");
+    check_preset(acoustic,"--tx-power 1W --path-loss-db 4.21 --noise-dbm-hz -73.5 --extra-margin-db 20 "
+        "--oscillator crystal --rf-oscillator crystal --spread-preset acoustic-worst --waveform auto "
+        "--shift 0 --carrier auto --oscillator-environment verified-lock");
+    check(app.field(F::matrix_link_carrier).text=="Auto",
+          "Switching from Sub9 did not reset its absolute carrier for Acoustic");
+    check_preset(hf,"--tx-power 2mW --path-loss-db 150 --noise-dbm-hz -170 --extra-margin-db 3 "
+        "--oscillator crystal --rf-oscillator cb-ssb --spread-preset hf-worst --waveform auto "
+        "--shift 3e7 --carrier auto --oscillator-environment verified-lock");
+    check(app.field(F::matrix_link_carrier).text=="Auto",
+          "The HF preset did not keep an automatic absolute carrier");
+    check_preset(eme,"--tx-power 1500W --path-loss-db 186 --noise-dbm-hz -178 --extra-margin-db 3 "
+        "--oscillator crystal --rf-oscillator gpsdo-xo --spread-preset eme-focused --waveform auto "
+        "--shift 5.8e9 --carrier auto --oscillator-environment verified-lock");
+    check(app.field(F::matrix_link_baseband).selected=="crystal"&&
+          app.field(F::matrix_link_shift_oscillator).selected=="gpsdo-xo"&&
+          app.field(F::matrix_profile).selected=="auto"&&app.field(F::matrix_link_carrier).text=="Auto",
+          "EME did not use the declared baseband, independent GPSDO XO and Auto selections");
     app.close();
 }
 
@@ -3670,12 +3694,6 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     app.select(F::matrix_compute,"cpu");
     app.edit(F::matrix_message_bits,"1010100101");
     app.select(F::matrix_quiet_slots,"2");
-    const auto console_command=app.field(F::matrix_link_command).text;
-    const auto console_spread=app.field(F::matrix_link_spread).selected;
-    const auto console_loss=app.field(F::matrix_link_loss).text;
-    const auto console_payload=app.field(F::matrix_message_bits).text;
-    check(!console_payload.empty(),"Matrix test suite did not capture the Console preservation fixture");
-
     const auto tab_is_visible=[&] {
         return std::ranges::any_of(app.tab_layout(1100,760),[](const auto& tab) {return tab.page==page&&tab.visible;});
     };
@@ -3690,7 +3708,6 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     const auto& run_tcxo=matrix_page_action(C::matrix_run_sub9_tcxo_suite,page);
     const auto& run_ocxo=matrix_page_action(C::matrix_run_sub9_ocxo_suite,page);
     const auto& run_eme=matrix_page_action(C::matrix_run_eme_ocxo_suite,page);
-    const auto& load_eme=matrix_page_action(C::matrix_load_eme_link,page);
     const auto& run_all=matrix_page_action(C::matrix_run_all_suites,page);
     const auto& cancel=matrix_page_action(C::matrix_cancel_suite,page);
     const auto& status=matrix_page_control(F::matrix_suite_status,page);
@@ -3711,7 +3728,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
                      &run_crystal},
     };
     const auto runs_enabled=[&](bool enabled) {
-        return std::ranges::all_of(std::array{&run_all,&run_hf_all,&run_sub9_all,&run_tcxo,&run_ocxo,&run_eme,&load_eme},
+        return std::ranges::all_of(std::array{&run_all,&run_hf_all,&run_sub9_all,&run_tcxo,&run_ocxo,&run_eme},
             [&](const auto* action) {return app.control(*action).enabled==enabled;})&&
             std::ranges::all_of(suites,[&](const auto& suite) {
                 return app.control(*suite.action).enabled==enabled;
@@ -3771,6 +3788,9 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
           app.control(*eme_settings).label.find("1.5 kW · 186 dB loss · −178 dBm/Hz noise")!=std::string::npos&&
           app.control(*eme_settings).label.find("5.8 GHz shift")!=std::string::npos,
           "Matrix did not box the EME suite with the stated antenna configuration");
+    check(std::ranges::none_of(controls,[&](const auto& item) {
+              return item.page==page&&item.label=="Load EME in Console";
+          }),"The EME suite group retained its redundant Console loader");
     const auto eme_panel=layout_of(*eme_frame_control);
     const auto eme_button_layout=layout_of(run_eme);
     const auto in_eme_panel=[&](const ui::Control& item) {
@@ -3782,8 +3802,6 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     check(eme_panel.border&&in_eme_panel(run_eme)&&eme_button_layout.frame.y>=panel.frame.y+panel.frame.h&&
           layout_of(run_all).frame.y>=eme_panel.frame.y+eme_panel.frame.h,
           "The EME suite group overlaps the earlier groups or global actions");
-    check(in_eme_panel(load_eme)&&app.control(load_eme).label=="Load EME in Console",
-          "The EME suite group omitted its Console configuration loader");
     const auto cpu_layout=app.control_layout(cpu_activity,sizing.min_width,sizing.min_height,controls);
     const auto gpu_layout=app.control_layout(gpu_activity,sizing.min_width,sizing.min_height,controls);
     check(cpu_layout.widget.y==gpu_layout.widget.y&&cpu_layout.widget.h==gpu_layout.widget.h&&
@@ -3849,13 +3867,9 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
           matrix_ui::plan_spread_test_suite(Suite::sub9_all).size()==6,
           "The EME case leaked into the HF or Sub9 family suite actions");
 
-    const auto& console_command_control=matrix_console_field(F::matrix_link_command);
-    const auto& load_link_command=matrix_console_command(C::matrix_load_link_command);
     app.select_page(ui::Page::console);
-    app.edit(console_command_control,"--tx-power 50mW --path-loss-db 165 --noise-dbm-hz -127 --extra-margin-db 3 "
-        "--carrier 8.12515kHz --shift 0 --oscillator gpsdo-ocxo --rf-oscillator baseband-clock "
-        "--spread-preset sub9-best --waveform auto");
-    app.activate(load_link_command);
+    const auto& console_command_control=matrix_console_field(F::matrix_link_command);
+    app.activate(matrix_console_command(C::matrix_load_sub9_preset));
     const auto wait_link_accepted=[&] {
         const auto deadline=std::chrono::steady_clock::now()+2s;
         while(app.field(F::matrix_link_status).text!="Accepted"&&
@@ -3864,26 +3878,24 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             app.tick();
             std::this_thread::sleep_for(10ms);
         }
-        check(app.field(F::matrix_link_status).text=="Accepted","Matrix test link command was rejected");
+        check(app.field(F::matrix_link_status).text=="Accepted","Matrix Sub9 Console preset was rejected");
     };
     wait_link_accepted();
+    const auto loaded_sub9=launch_command::parse_matrix_link(app.field(F::matrix_link_command).text);
+    check(loaded_sub9.transmit_power==launch_command::MatrixPower{50.,"mw"}&&loaded_sub9.path_loss_db==109.&&
+          loaded_sub9.noise_dbm_hz==-89.&&loaded_sub9.reserve_db==3.&&loaded_sub9.shift_hz==0.&&
+          loaded_sub9.baseband_oscillator=="gpsdo-xo"&&loaded_sub9.shift_oscillator=="baseband-clock"&&
+          loaded_sub9.spread=="sub9-best"&&loaded_sub9.waveform=="auto"&&
+          loaded_sub9.carrier==launch_command::MatrixCarrier{8125.}&&
+          loaded_sub9.carrier_motion&&loaded_sub9.carrier_motion->environment=="verified-lock"&&
+          std::stod(app.field(F::matrix_link_carrier).text)==8125.,
+          "Sub9 Console preset did not retain its explicit carrier or requested link settings");
     app.select_page(page);
-    app.activate(load_eme);
-    check(app.page()==ui::Page::console,"EME link loader did not open the Console tab");
-    wait_link_accepted();
-    auto loaded_eme=launch_command::parse_matrix_link(app.field(F::matrix_link_command).text);
-    check(loaded_eme.transmit_power==launch_command::MatrixPower{1500.,"w"}&&
-          loaded_eme.path_loss_db==186.&&loaded_eme.noise_dbm_hz==-178.&&loaded_eme.reserve_db==3.&&
-          loaded_eme.shift_hz==5.8e9&&loaded_eme.baseband_oscillator=="gpsdo-ocxo"&&
-          loaded_eme.shift_oscillator=="baseband-clock"&&loaded_eme.spread=="eme-focused"&&
-          loaded_eme.waveform=="auto"&&loaded_eme.carrier==launch_command::MatrixCarrier{}&&
-          loaded_eme.carrier_motion&&loaded_eme.carrier_motion->environment=="verified-lock"&&
-          app.field(F::matrix_link_carrier).text=="Auto",
-          "Load EME in Console did not apply the full EME profile or reset an explicit Sub9 carrier");
-    app.edit(console_command_control,console_command);
-    app.activate(load_link_command);
-    wait_link_accepted();
-    app.select_page(page);
+    const auto console_command=app.field(F::matrix_link_command).text;
+    const auto console_spread=app.field(F::matrix_link_spread).selected;
+    const auto console_loss=app.field(F::matrix_link_loss).text;
+    const auto console_payload=app.field(F::matrix_message_bits).text;
+    check(!console_payload.empty(),"Matrix test suite did not capture the Console preservation fixture");
     const auto cases=std::span(all_cases).first(hf_count);
     if(sizeof(std::size_t)>4) {
         auto gpsdo=cases[spread_count];
@@ -4254,7 +4266,8 @@ void matrix_sub9_test_suites() {
     check(frame!=controls.end()&&app.control(*frame).visible,"Matrix Test Suites has no visible Sub-9kHz panel");
     const auto group=layout(*frame);
     check(group.border,"Matrix Sub-9kHz suite area has no border");
-    for(const auto label:{"Sub-9kHz Test Suites","Sub9kHz - All Test Suites",
+    for(const auto label:{"Sub-9kHz Test Suites · Directional combined electrical and magnetic receiving antenna",
+        "Sub9kHz - All Test Suites",
         "Sub9kHz GPSDO TCXO - All Spreads","Sub9kHz GPSDO OCXO - All Spreads",
         "50 mW TX · 109 dB loss · −89 dBm/Hz noise · 8125.00 Hz carrier · 3 dB reserve · 0 Hz shift · Shared baseband · Auto waveform"}) {
         const auto item=find_label(label);
@@ -4583,7 +4596,7 @@ int main(int argc,char* argv[]) {
         matrix_console_applies_only_supported_plans();
         matrix_console_applies_sub9_carrier_presets();
         matrix_console_applies_sub9_link_budget_presets();
-        matrix_console_applies_eme_link_budget_presets();
+        matrix_console_applies_link_presets();
         matrix_receiver_assignments_expire_by_wall_time();
         matrix_test_suite_checks_data_and_scored_quiet();
         matrix_test_suite_admits_long_cases_with_headroom();
