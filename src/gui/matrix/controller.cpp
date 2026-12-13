@@ -84,6 +84,7 @@ constexpr std::pair<OscillatorEnvironment,std::string_view> oscillator_environme
     {OscillatorEnvironment::steady_room,"Steady room"},
     {OscillatorEnvironment::indoor_hvac,"Indoor HVAC"},
     {OscillatorEnvironment::rapid_thermal,"Rapid thermal change"},
+    {OscillatorEnvironment::verified_lock,"Verified GPSDO lock"},
     {OscillatorEnvironment::offset_only,"Offset only"},
 };
 std::string environment_interval(double seconds) {
@@ -138,6 +139,8 @@ std::string simulation_description(const datapump::matrix::Simulation& simulatio
         return text.str();
     };
     std::string text=simulation.oscillators?(simulation.oscillators->wander?"Declared":"Stationary control"):"Manual";
+    if(simulation.radio_restart)
+        text+=" · RF restart after "+number(simulation.radio_restart->duration_seconds)+" s off";
     text+=" · ";text+=law;
     text+=" · "+number(simulation.spread_hz)+" Hz / "+number(simulation.delay_ms)+" ms";
     text+=" · E/N₀ "+number(simulation.block_en0_db)+" dB";
@@ -308,7 +311,8 @@ struct Controller::Impl {
         volume.options=audio_controls::volume_options();
         volume.selected="100";
         choice(fields[index(Field::matrix_simulation_model)],"declared",
-            {{"declared","Declared"},{"stationary","Stationary control"},{"manual","Manual"}});
+            {{"declared","Declared"},{"restart","Declared · Radio restart"},
+                {"stationary","Stationary control"},{"manual","Manual"}});
         choice(fields[index(Field::matrix_channel)],"diffuse",{{"flat","Flat"},{"two-ray","Two-ray"},
             {"diffuse","Gaussian rays"},{"bounded","Bounded rays"}});
         choice(fields[index(Field::matrix_copies)],"2",{{"1","1"},{"2","2"},{"4","4"},{"8","8"},{"16","16"},{"32","32"},{"64","64"}});
@@ -894,15 +898,16 @@ struct Controller::Impl {
         const auto option=std::ranges::find_if(oscillator_environments,[&](const auto& entry){return entry.first==environment;});
         if(option==std::end(oscillator_environments))return;
         display<<"Oscillator environment · "<<option->second;
-        if(environment==OscillatorEnvironment::automatic)display<<" (Indoor HVAC)";
+        if(environment==OscillatorEnvironment::automatic)display<<" (Indoor operation)";
         display<<'\n';
         if(environment==OscillatorEnvironment::offset_only)return;
         const auto estimate=datapump::matrix::estimate_oscillator_motion(inputs);
         if(inputs.baseband_oscillator.starts_with("gpsdo-") ||
            (inputs.shift_hz!=0. && inputs.shift_oscillator.starts_with("gpsdo-"))) {
-            const auto ppm=inputs.baseband_oscillator.starts_with("gpsdo-")?estimate.baseband.ppm:estimate.rf.ppm;
-            display<<"GPSDO requires steady lock within ±"<<launch_command::format_number(1000.*ppm)
-                <<" ppb pairwise offset\n";
+            if(environment==OscillatorEnvironment::verified_lock)
+                display<<"Verified GPSDO lock requires ±0.1 ppb pairwise offset\n";
+            else
+                display<<"GPSDO limits apply to the usable output. Verify cold start and holdover separately.\n";
         }
         const auto describe=[&](std::string_view label,const auto& component) {
             if(component.ppm==0.)return;
@@ -1031,6 +1036,8 @@ struct Controller::Impl {
                         <<*slew<<" Hz/s · arbitrary direction\n"<<std::fixed<<std::setprecision(2);
                 if(plan.oscillator_motion_loss_db>0.)
                     display<<"Oscillator motion adds "<<plan.oscillator_motion_loss_db<<" dB to the receiver target\n";
+                if(plan.search.carrier_restart_bins)
+                    display<<"One RF restart search across the declared carrier range\n";
             }
             display<<"Planning estimate · clock trials are discrete\n";
             if(fields[index(Field::matrix_radio_mode)].selected!="calibrated")
@@ -1346,7 +1353,7 @@ struct Controller::Impl {
             out<<"\nHighest planned loss on a 0.1 dB grid up to "<<launch_command::format_number(hf_suite_loss_ceiling_db)
                 <<" dB · assignment counts describe batches · case wall times can overlap"
                 <<" · launch offsets from start of simulation batch\n"
-                <<"Oscillator environment · Auto (Indoor HVAC)\n";
+                <<"Oscillator environment · Auto (Indoor operation)\n";
             ActivityWindow::Counts assignments{};
             for(std::size_t i=0;i<cases.size();++i) {
                 const auto& test=cases[i];
@@ -1605,6 +1612,9 @@ struct Controller::Impl {
         if(processing.helper_carrier_hz)
             text<<" · measured Helper carrier "<<*processing.helper_carrier_hz<<" Hz through "
                 <<static_cast<double>(processing.helper_observed_through)/rate<<" s";
+        if(processing.carrier_restart.assignments||processing.carrier_restart_quiet_bounds)
+            text<<"\nRF restart search · "<<processing.carrier_restart.assignments<<" CPU batches · "
+                <<processing.carrier_restart_words<<" recovered words";
         if(!processing.device.empty())text<<" · "<<processing.device;
         if(!processing.device_status.empty())text<<" · "<<processing.device_status;
         unsigned adapter_number=0;
@@ -1625,6 +1635,8 @@ struct Controller::Impl {
         if(receipt.decision==datapump::matrix::Decision::data&&receipt.payload) {
             open_message_ordinal=receipt.ordinal;
             line<<"DATA "<<address_label<<receipt.ordinal<<" · word "<<*receipt.payload;
+            if(receipt.carrier_restart_tone)line<<" · RF carrier change "<<receipt.carrier_hz<<" to "
+                <<receipt.carrier_after_restart_hz<<" Hz";
             if(receipt.helper_aided)line<<" · Helper-aided carrier hypothesis";
             if(receipt.clock_ppm!=0||receipt.drift_hz_per_second!=0)
                 line<<std::showpos<<std::setprecision(2)<<" · clock "<<receipt.clock_ppm
@@ -1992,13 +2004,17 @@ void Controller::poll() {
             const auto normalized=[](double value) {return value==0.?0.:value;};
             std::ostringstream report;
             report<<impl_->applied_simulation_description<<std::setprecision(5)
-                  <<"\nObserved carrier center "<<normalized(model->minimum_carrier_hz)<<" to "
+                  <<(model->radio_restart?"\nSimulated carrier envelope ":"\nObserved carrier center ")
+                  <<normalized(model->minimum_carrier_hz)<<" to "
                   <<normalized(model->maximum_carrier_hz)<<" Hz"
                   <<" · RF "<<normalized(model->minimum_rf_hz)<<" to "<<normalized(model->maximum_rf_hz)<<" Hz"
                   <<" · Clock "<<normalized(model->minimum_clock_ppm)<<" to "<<normalized(model->maximum_clock_ppm)<<" ppm";
             if(model->carrier_slew_hz_per_second)
                 report<<"\nSimulated carrier slew "<<normalized(model->minimum_carrier_slew_hz_per_second)<<" to "
                       <<normalized(model->maximum_carrier_slew_hz_per_second)<<" Hz/s";
+            if(const auto& restart=model->radio_restart;restart&&restart->rf_before_hz&&restart->rf_after_hz)
+                report<<"\nRF offset at interruption "<<*restart->rf_before_hz<<" Hz · at return "
+                      <<*restart->rf_after_hz<<" Hz";
             impl_->fields[index(Field::matrix_simulation_applied)].text=report.str();
             ++impl_->revision;
         }
@@ -2497,11 +2513,15 @@ void Controller::activate(Command command) {
     }
     const bool aligned=source=="simulation"&&impl_->fields[index(Field::matrix_start_mode)].selected=="aligned";
     search.configured_start=aligned;
-    if(aligned)search.ordinal_count=1;
+    if(aligned) {
+        search.ordinal_count=1;
+        search.carrier_restart_bins.reset();
+    }
     const auto& acquisition=impl_->fields[index(Field::matrix_search_kind)].selected;
     const bool automatic_acquisition=acquisition=="automatic"&&!aligned;
     if(source=="simulation"&&!preview&&(!automatic_acquisition||impl_->simulation_search_edited||
         impl_->fields[index(Field::matrix_covariance_mode)].selected=="on")) {
+        search.carrier_restart_bins.reset();
         try {
             search.carrier_radius_hz=static_cast<float>(std::stod(
                 impl_->fields[index(Field::matrix_carrier_radius)].text));
@@ -2631,10 +2651,17 @@ void Controller::activate(Command command) {
         if(declared) {
             try {
                 if(impl_->applied_link)
-                    datapump::matrix::apply_declared_simulation(simulation,*impl_->applied_link,model=="declared");
+                    datapump::matrix::apply_declared_simulation(simulation,*impl_->applied_link,model!="stationary");
                 else {
                     const auto plan=Impl::plan_for(impl_->accepted_link_settings,profile);
-                    datapump::matrix::apply_declared_simulation(simulation,plan,model=="declared");
+                    datapump::matrix::apply_declared_simulation(simulation,plan,model!="stationary");
+                }
+                if(model=="restart") {
+                    const auto word=double(profile.block_samples())/profile.iq_rate();
+                    const auto& oscillator=*simulation.oscillators;
+                    const bool independent=!oscillator.shared_reference&&oscillator.rf_bound_ppm>0.&&oscillator.shift_hz!=0.;
+                    simulation.radio_restart=datapump::matrix::SimulationRadioRestart{
+                        3.*word/8.,word/4.,independent?-.95:0.,independent?.95:0.};
                 }
             } catch(const std::exception& error) {
                 report_error(std::string("Cannot use the declared simulation model: ")+error.what());

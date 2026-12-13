@@ -331,6 +331,15 @@ Before coding, XOR the payload with AES-256-CTR and Serpent-256-CTR keystreams, 
 
 **The FSK receiver must acquire and track its own timing from DATA, with Helper off or on.** Search unknown arrival, the keyed UTC addresses within at least several seconds in either direction from each capture-time hypothesis, and carrier error, drift and sample-clock uncertainty within the declared local profile. A configured schedule defines candidate geometry. Receiver evidence establishes its alignment. Acquisition after a missed message or restart needs no previously observed address and adds no wire bits. Preserve a usable acquisition route when the pilot pair is absent, weak, unrelated, stale or inconsistent with DATA. Search bounds are local configuration and must be reported when exhausted. [Production UTC calendar](../docs/matrix-modem.md#utc-addressing-and-acquisition)
 
+A transmitter can resume RF at another offset within its declared tolerance
+while its DATA timing continues. For admitted rolling profiles, the receiver
+may combine power on either side of one fitted change of carrier. The same
+DATA word, onset and UTC address must account for both fragments. Score against
+the enlarged hypothesis family and charge the work against receiver capacity.
+The restart search changes receiver processing only. Capture loss clears
+uncommitted support, and message completion still uses scored physical quiet.
+[Production radio restart search](../docs/matrix-modem.md#radio-restart-during-data)
+
 Use Helper only for frequency and phase assistance. A Helper leading edge, Auxiliary metadata or successful pilot fit cannot establish a DATA slot boundary or DATA ordinal. Helper may begin before FSK so receivers can develop frequency and phase estimates. Configure the lead to the requested precision, pilot strength and propagation conditions, and show when a usable estimate is actually available. An ongoing pair may provide assistance even when its beginning was outside the recording. A separately qualified frequency-scale or sample-clock estimate from differential pilot frequency may correct that scale; DATA still establishes time alignment and ordinal, with the correction's uncertainty included in its search.
 
 Preserve the independent DATA frequency correction and scoring path when evaluating an aided path. An unrelated or biased Helper estimate must not replace a successful independent DATA decision. Channel phase at the DATA frequencies requires a qualified transfer model and fallback. A deep fade near a word edge must not automatically exclude otherwise sufficient whole-word evidence. Qualify any candidate-pruning rule against full DATA recovery under partial support, fading, wrong keys and the complete false-admission budget. [Acquisition, phase transfer and search research](../_ref/algorithms-matrixModem/fsk-blind-helper-acquisition.md) · [Same-IQ failure controls](algorithms-matrixModem/detector-ui/blind-fsk-check.md)

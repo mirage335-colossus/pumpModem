@@ -65,6 +65,7 @@ struct Options {
     double common_doppler_hz = 0.;
     std::vector<SimulationPathGain> path_gains;
     std::vector<SimulationImpulse> impulses;
+    std::optional<SimulationRadioRestart> radio_restart;
     std::optional<double> helper_db;
     double helper_lead = .64;
     double helper_tail = 0;
@@ -150,13 +151,14 @@ Options parse(int argc, char** argv) {
                          "[--channel flat|two-ray|diffuse|bounded-rays] [--seed N] [--trials N] [--jobs N] [--payload 0..1023] "
                          "[--link-auto [--tx-dbm DBM --path-loss-db DB --noise-dbm-hz DBM_HZ --extra-margin-db DB] [--at-reserve]] "
                          "[--oscillator ID --rf-oscillator ID --shift HZ --spread-preset ID] "
-                         "[--oscillator-environment auto|steady-room|indoor-hvac|rapid-thermal|offset-only "
+                         "[--oscillator-environment auto|steady-room|indoor-hvac|rapid-thermal|verified-lock|offset-only "
                          "| --carrier-slew-hz-per-second HZ_PER_S|unknown | --experimental-daily-carrier] "
                          "[--oscillator-motion daily|stationary] "
                          "[--long-carrier-wander-hz HZ] "
                          "[--waveform ID] "
                          "[--copies N] [--hold CELLS] [--position-pool wide|guarded] [--spread HZ] [--delay MS] "
                          "[--path-gain START_S:DURATION_S:DB|off] [--impulse START_S:DURATION_S:DB] [--common-doppler-hz HZ] "
+                         "[--radio-restart START_S:DURATION_S:FROM:TO] "
                          "[--spread-bins N] "
                          "[--helper-db DB] [--helper-lead SECONDS] [--helper-tail SECONDS] "
                          "[--helper-aux-db DB|off] [--helper-assist] "
@@ -179,7 +181,8 @@ Options parse(int argc, char** argv) {
                          "--plan-only prints the --link-auto decision and exits before simulation.\n"
                          "--at-reserve subtracts the requested margin from the link C/N0 for the test.\n"
                          "--oscillator-environment selects an engineering slew allowance for the named oscillators.\n"
-                         "Auto is the default for a declared link and uses indoor HVAC allowances.\n"
+                         "Auto is the default for a declared link and uses equipment-specific operating allowances.\n"
+                         "Verified lock uses the tight envelope for a qualified GPSDO output.\n"
                          "--carrier-slew-hz-per-second overrides the allowance with a measured relative rate.\n"
                          "Use 'unknown' as an alias for the offset-only environment.\n"
                          "--experimental-daily-carrier enables the historical daily-motion comparison.\n"
@@ -195,6 +198,9 @@ Options parse(int argc, char** argv) {
                          "--clock-tolerance-ppm allows tracked timing slip without resampling in blind held-tone search.\n"
                          "--path-gain changes received signal power (off for blackout). --impulse adds broadband noise\n"
                          "power relative to the background. Both are repeatable and timed from the first capture sample.\n"
+                         "--radio-restart interrupts RF from a time measured from first DATA, then resumes the same word\n"
+                         "with independent phase. FROM and TO are signed fractions of the declared RF tolerance.\n"
+                         "Use zero for both with a shared reference to reset only phase.\n"
                          "--seed sets the propagation realization. Every trial uses fresh cryptographic background noise.\n"
                          "Supported --waveform IDs\n";
             for (auto waveform : supported_waveforms)
@@ -331,6 +337,15 @@ Options parse(int argc, char** argv) {
                 throw std::invalid_argument("Too many --impulse intervals");
             options.impulses.push_back({interval, number<double>(level, flag)});
         }
+        else if (flag == "--radio-restart") {
+            if (options.radio_restart) throw std::invalid_argument("Specify only one Matrix radio restart");
+            const auto [interval, offsets] = interval_argument(value, flag);
+            const auto separator = offsets.find(':');
+            if (separator == offsets.npos)
+                throw std::invalid_argument("Expected START_S:DURATION_S:FROM:TO for --radio-restart");
+            options.radio_restart = SimulationRadioRestart{interval.start_seconds, interval.duration_seconds,
+                number<double>(offsets.substr(0, separator), flag), number<double>(offsets.substr(separator + 1), flag)};
+        }
         else if (flag == "--helper-db") { options.helper_db = number<double>(value, flag); options.helper_tx_option_seen = true; }
         else if (flag == "--helper-lead") { options.helper_lead = number<double>(value, flag); options.helper_tx_option_seen = true; }
         else if (flag == "--helper-tail") { options.helper_tail = number<double>(value, flag); options.helper_tx_option_seen = true; }
@@ -435,6 +450,8 @@ Options parse(int argc, char** argv) {
         throw std::invalid_argument("--wrong-key cannot be combined with --quiet");
     if (options.quiet && (!options.path_gains.empty() || !options.impulses.empty()))
         throw std::invalid_argument("Capture stress intervals require transmitted DATA; --quiet times the receiver alone");
+    if (options.radio_restart && (!options.declaration || options.quiet || options.plan_only || options.configured_start))
+        throw std::invalid_argument("--radio-restart requires a declared oscillator and a blind DATA replay");
     if (options.quiet_slots && *options.quiet_slots != 1 && *options.quiet_slots != 2)
         throw std::invalid_argument("--quiet-slots must be one or two");
     if ((options.energy_cutoff && !std::isfinite(*options.energy_cutoff)) ||
@@ -509,6 +526,8 @@ struct Trial {
     unsigned helper_aided_count = 0;
     unsigned correct_wander_words = 0;
     double data_wander_hz = 0., data_drift_hz_per_second = 0.;
+    unsigned data_restart_tone = 0;
+    double data_before_restart_hz = 0., data_after_restart_hz = 0.;
     unsigned completion_count = 0;
     std::uint64_t samples = 0;
     double block_en0_db = 0;
@@ -623,6 +642,7 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
         channel.spread_hz = options.spread_hz.value_or(options.channel == Channel::flat ? 0.0 : .5);
         channel.path_gains = options.path_gains;
         channel.impulses = options.impulses;
+        channel.radio_restart = options.radio_restart;
         if (planned) {
             apply_declared_simulation(channel, *planned, options.oscillator_wander);
         } else if (options.declaration) {
@@ -694,6 +714,11 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
                         ++result.correct_wander_words;
                         result.data_wander_hz = receipt.carrier_wander_hz;
                         result.data_drift_hz_per_second = receipt.drift_hz_per_second;
+                    }
+                    if (correct && receipt.carrier_restart_tone) {
+                        result.data_restart_tone = receipt.carrier_restart_tone;
+                        result.data_before_restart_hz = receipt.carrier_hz;
+                        result.data_after_restart_hz = receipt.carrier_after_restart_hz;
                     }
                     result.wrong_data = result.wrong_data || !correct;
                     result.data = result.data && correct;
@@ -918,6 +943,8 @@ int main(int argc, char** argv) {
                       << " estimated_word_scores_per_second=" << planned->estimated_word_scores_per_second
                       << " planned_carrier_radius_hz=" << planned->search.carrier_radius_hz
                       << " planned_carrier_wander_hz=" << planned->search.long_carrier_wander_hz
+                      << " planned_carrier_restart_bins=" << (planned->search.carrier_restart_bins ?
+                          std::to_string(*planned->search.carrier_restart_bins) : "none")
                       << " planned_tone_positions=" << profile.position_count()
                       << " planned_full_rolling_pool=" << (profile.position_pool == PositionPool::hf_full_rolling)
                       << " planned_carrier_paths=" << planned->estimated_carrier_paths
@@ -1039,9 +1066,20 @@ int main(int argc, char** argv) {
                     std::cout << " simulated_carrier_slew_bound_hz_per_second=" << *oscillator.carrier_slew_hz_per_second
                               << " min_simulated_carrier_slew_hz_per_second=" << oscillator.minimum_carrier_slew_hz_per_second
                               << " max_simulated_carrier_slew_hz_per_second=" << oscillator.maximum_carrier_slew_hz_per_second;
+                if (oscillator.radio_restart) {
+                    const auto& restart = *oscillator.radio_restart;
+                    std::cout << " radio_restart_start_seconds=" << restart.start_seconds
+                              << " radio_restart_duration_seconds=" << restart.duration_seconds;
+                    if (restart.rf_before_hz && restart.rf_after_hz)
+                        std::cout << " radio_restart_rf_before_hz=" << *restart.rf_before_hz
+                                  << " radio_restart_rf_after_hz=" << *restart.rf_after_hz;
+                }
             }
             std::cout << " data_words=" << result.data_count << " completion_count=" << result.completion_count
                       << " scored_through=" << result.processing.scored_through << " input_gaps=" << result.processing.input_gaps
+                      << " carrier_restart_words=" << result.processing.carrier_restart_words
+                      << " carrier_restart_quiet_bounds=" << result.processing.carrier_restart_quiet_bounds
+                      << " carrier_restart_assignments=" << result.processing.carrier_restart.assignments
                       << " coherent_words=" << result.coherent_count << " statistical_words=" << result.statistical_count
                       << " helper_aided_words=" << result.helper_aided_count
                       << " energy_cutoff=" << energy_cutoff << " acquisition_energy_cutoff=" << acquisition_cutoff
@@ -1061,6 +1099,10 @@ int main(int argc, char** argv) {
                       << " samples=" << result.samples << " route=" << result.processing.route
                       << " device=" << (result.processing.device.empty() ? "unavailable" : result.processing.device)
                       << " device_status=" << (result.processing.device_status.empty() ? "none" : result.processing.device_status);
+            if (result.data_restart_tone)
+                std::cout << " data_restart_tone=" << result.data_restart_tone
+                          << " data_before_restart_hz=" << result.data_before_restart_hz
+                          << " data_after_restart_hz=" << result.data_after_restart_hz;
             if (result.search.long_carrier_wander_hz > 0)
                 std::cout << " correct_wander_words=" << result.correct_wander_words
                           << " data_wander_hz=" << result.data_wander_hz

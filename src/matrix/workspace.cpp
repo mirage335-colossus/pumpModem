@@ -7,6 +7,7 @@
 
 #include "carrier_correction.hpp"
 #include "carrier_trajectory.hpp"
+#include "restart_scoring.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -124,6 +125,13 @@ std::uint64_t estimate_workspace_bytes(const Profile& profile, const Search& sea
     const auto scoring_devices = std::min({use.workers, search.vulkan_adapter_limit, use.scoring_adapters});
     auto bytes = add(receiver_base_bytes, add(maps, tile));
     bytes = add(bytes, multiply(adapter_host_workspace_bytes, scoring_devices));
+    if (search.carrier_restart_bins) {
+        const auto planes = *search.carrier_restart_bins ? 2u : 1u;
+        const auto power_rows = multiply(multiply(tones, bins), sizeof(float));
+        const auto jobs = std::min<std::uint64_t>(use.workers, addresses);
+        bytes = add(bytes, multiply(planes, power_rows));
+        bytes = add(bytes, multiply(jobs, detail::carrier_restart_scratch_bytes(profile.tone_count())));
+    }
 
     if (rolling) {
         const auto step = profile.acquisition_step_samples();

@@ -11,6 +11,7 @@
 #include "../src/matrix/cover.hpp"
 #include "../src/matrix/fractional.hpp"
 #include "matrix/long_power.hpp"
+#include "matrix/restart_scoring.hpp"
 #include "../src/matrix/strategy_costs.hpp"
 #include "../src/matrix/tone_observation.hpp"
 
@@ -110,6 +111,7 @@ void declared_channel_simulation() {
     inputs.spread = "none";
     inputs.baseband_oscillator = "gpsdo-ocxo";
     inputs.shift_oscillator = "baseband-clock";
+    inputs.oscillator_environment = OscillatorEnvironment::verified_lock;
     apply_declared_simulation(simulation, plan_link(inputs), false);
     const auto shared = run_declared();
     require(simulation.channel == Channel::flat && shared.shared_reference && !shared.wander &&
@@ -2247,7 +2249,8 @@ void deep_utc_acquisition() {
 void gpsdo_diffuse_link_plan() {
     using namespace datapump::matrix;
     LinkInputs link{.path_loss_db = 190., .shift_hz = 30.e6,
-        .baseband_oscillator = "gpsdo-ocxo", .shift_oscillator = "baseband-clock"};
+        .baseband_oscillator = "gpsdo-ocxo", .shift_oscillator = "baseband-clock",
+        .oscillator_environment = OscillatorEnvironment::verified_lock};
     const Profile deepest{.copies = 1, .cells_per_tone = legacy_max_long_tone_cells, .address_mode = AddressMode::utc};
     const auto plan = plan_link(link, deepest);
     if (!deepest.audio_samples_fit(deepest.block_samples())) {
@@ -2301,7 +2304,8 @@ void interleaved_weak_link_boundary() {
     if (!visits.long_waveform_samples_fit()) return;
 
     LinkInputs link{.path_loss_db = 193.9, .shift_hz = 30.e6,
-        .baseband_oscillator = "gpsdo-xo", .shift_oscillator = "baseband-clock", .spread = "none"};
+        .baseband_oscillator = "gpsdo-xo", .shift_oscillator = "baseband-clock", .spread = "none",
+        .oscillator_environment = OscillatorEnvironment::verified_lock};
     const auto established = plan_link(link, {.address_mode = AddressMode::utc});
     link.path_loss_db = 194.;
     const auto boundary = plan_link(link, {.address_mode = AddressMode::utc});
@@ -2413,7 +2417,8 @@ void diffuse_rolling_checkpoint() {
 void declared_spread_weak_link_planning() {
     using namespace datapump::matrix;
     LinkInputs link{.path_loss_db = 190., .shift_hz = 30.e6,
-        .baseband_oscillator = "gpsdo-xo", .shift_oscillator = "baseband-clock"};
+        .baseband_oscillator = "gpsdo-xo", .shift_oscillator = "baseband-clock",
+        .oscillator_environment = OscillatorEnvironment::verified_lock};
     const Profile geometry{.address_mode = AddressMode::utc};
     for (const auto label : {"sub9-best", "sub9-moderate", "sub9-worst", "hf-best",
                              "hf-midlatitude-moderate", "ft8-disturbed", "acoustic-worst"}) {
@@ -2517,6 +2522,7 @@ void compact_rolling_link_for_ic7100() {
     link.baseband_oscillator = "gpsdo-xo";
     link.shift_oscillator = "baseband-clock";
     link.experimental_daily_carrier = false;
+    link.oscillator_environment = OscillatorEnvironment::verified_lock;
     link.spread = "aurora-worst";
     for (double loss : {158.9, 159., 159.9, 160., 160.1}) {
         link.path_loss_db = loss;
@@ -3060,7 +3066,7 @@ void held_common_doppler_acquisition() {
     using namespace std::chrono_literals;
     const Profile profile{.copies = 1, .cells_per_tone = 400, .address_mode = AddressMode::utc};
     const LinkInputs inputs{.shift_hz = 30.e6, .baseband_oscillator = "gpsdo-xo",
-        .shift_oscillator = "baseband-clock"};
+        .shift_oscillator = "baseband-clock", .oscillator_environment = OscillatorEnvironment::verified_lock};
     auto search = plan_search_for_profile(inputs, profile);
     const auto ordinary_cutoff = search.energy_cutoff_for(profile, true);
     search.long_diffuse_translations = true;
@@ -3858,6 +3864,37 @@ void rate_only_carrier_reception() {
     replay(false, true);
 }
 
+void carrier_restart_nominates_both_fragments() {
+    using namespace datapump::matrix;
+    using namespace datapump::matrix::detail;
+    constexpr auto tones = 32u;
+    constexpr auto encoded = 341u;
+    constexpr int before_shift = -8, after_shift = 8;
+    constexpr float admission_power = 100.f;
+    const auto schedule = make_schedule(Profile{.copies = 1}, datapump::Crypto::amateur(), 43);
+    std::vector<std::uint32_t> positions;
+    std::vector<float> before(tones * projection_bins, 1.f), after = before;
+    for (unsigned tone = 0; tone < tones; ++tone) {
+        const auto& choices = schedule.tones[tone].position;
+        positions.insert(positions.end(), choices.begin(), choices.end());
+        const auto shift = tone < tones / 2 ? before_shift : after_shift;
+        const auto bin = unsigned(2 * (first_bin + choices[encoded]) + shift) & (projection_bins - 1);
+        auto& row = tone < tones / 2 ? before : after;
+        row[tone * projection_bins + bin] = 4.f;
+    }
+    const auto nominate = [&](std::span<const float> rows) {
+        return nominate_carrier_restarts(rows, positions, tones, before_shift, after_shift, admission_power, {});
+    };
+    require(nominate(before).empty() && nominate(after).empty(),
+            "A Matrix restart nomination counted enough power from a single fragment");
+    for (std::size_t bin = before.size() / 2; bin < before.size(); ++bin) before[bin] = after[bin];
+    const auto nominees = nominate(before);
+    require(std::ranges::any_of(nominees, [](const auto& x) {
+        return x.split == tones / 2 && x.word == encoded && x.before_shift == before_shift &&
+               x.after_shift == after_shift && x.power == 128.f;
+    }), "Matrix restart nomination did not combine the same keyed word at opposite carrier centers");
+}
+
 void environmental_carrier_planning() {
     using namespace datapump::matrix;
     using namespace std::chrono_literals;
@@ -3865,13 +3902,13 @@ void environmental_carrier_planning() {
     const LinkInputs ic7100{.path_loss_db = 154., .shift_hz = 30.e6, .shift_oscillator = "ic-7100"};
     const auto indoor = estimate_oscillator_motion(ic7100);
     require(!indoor.shared_reference && indoor.baseband.ppm == 100. && indoor.baseband.percent == 4. &&
-            indoor.baseband.seconds == 300. && indoor.rf.ppm == 1. && indoor.rf.percent == 30. &&
-            indoor.rf.seconds == 300., "Matrix Auto did not use the two named indoor oscillator allowances");
+            indoor.baseband.seconds == 300. && indoor.rf.ppm == 1. && indoor.rf.percent == 24. &&
+            indoor.rf.seconds == 60., "Matrix Auto did not use the two named indoor oscillator allowances");
     const auto short_link = plan_link(ic7100, geometry);
     const auto& oscillator = short_link.declared_oscillators;
     require(short_link.fits && !short_link.profile.wide_offset_pool() && !short_link.search.carrier_slew_hz_per_second &&
-            oscillator.carrier_slew_hz_per_second && *oscillator.carrier_slew_hz_per_second > .03 &&
-            *oscillator.carrier_slew_hz_per_second < .0301 &&
+            oscillator.carrier_slew_hz_per_second && *oscillator.carrier_slew_hz_per_second > .12 &&
+            *oscillator.carrier_slew_hz_per_second < .1201 &&
             oscillator.clock_slew_ppm_per_second == indoor.baseband.ppm_per_second() &&
             oscillator.rf_slew_ppm_per_second == indoor.rf.ppm_per_second(),
             "Matrix Auto lost the bounded ordinary IC-7100 link or sent the wrong clock budgets to simulation");
@@ -3884,6 +3921,31 @@ void environmental_carrier_planning() {
     const auto local = plan_link(opposite, geometry).declared_oscillators;
     require(local.rf_slew_ppm_per_second == 0. && local.carrier_slew_hz_per_second &&
             *local.carrier_slew_hz_per_second < .0001, "Matrix included RF motion in a sound-card-only link");
+
+    constexpr std::array gpsdo_models{
+        std::tuple{"gpsdo-xo", .5, .005, .0001},
+        std::tuple{"gpsdo-tcxo", .2, .004, .00005},
+        std::tuple{"gpsdo-ocxo", .1, .002, .00001}};
+    for (const auto& [id, ppm, rate, verified_rate] : gpsdo_models) {
+        auto gpsdo = ic7100;
+        gpsdo.baseband_oscillator = id;
+        gpsdo.shift_oscillator = "baseband-clock";
+        const auto practical = plan_link(gpsdo, geometry);
+        require(practical.fits && practical.declared_clock_error_ppm == ppm &&
+                practical.declared_oscillators.clock_bound_ppm == ppm &&
+                practical.declared_oscillators.rf_bound_ppm == ppm &&
+                practical.declared_oscillators.rf_slew_ppm_per_second &&
+                std::abs(*practical.declared_oscillators.rf_slew_ppm_per_second - rate) < 1.e-14 &&
+                practical.carrier_error_hz >= 30. * ppm &&
+                plan_search_for_profile(gpsdo, practical.profile).carrier_radius_hz >= 30. * ppm,
+                "Matrix Auto used verified-lock tolerances for a GPSDO of unknown lock quality");
+        gpsdo.oscillator_environment = OscillatorEnvironment::verified_lock;
+        const auto verified = plan_link(gpsdo, geometry);
+        require(verified.fits && verified.declared_oscillators.rf_bound_ppm == .0001 &&
+                verified.declared_oscillators.rf_slew_ppm_per_second &&
+                std::abs(*verified.declared_oscillators.rf_slew_ppm_per_second - verified_rate) < 1.e-14,
+                "Matrix did not preserve the explicitly verified GPSDO envelope");
+    }
 
     auto shared = ic7100;
     shared.shift_oscillator = "baseband-clock";
@@ -3964,6 +4026,7 @@ int main() {
         simulation_admits_workspace_before_rendering();
         rate_only_carrier_geometry();
         rate_only_carrier_reception();
+        carrier_restart_nominates_both_fragments();
         environmental_carrier_planning();
         automatic_link_plan();
         declared_channel_simulation();

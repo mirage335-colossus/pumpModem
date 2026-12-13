@@ -157,13 +157,13 @@ const std::vector<Control>& screen() {
                     "Requested margin above the current provisional receiver requirement. A calculation is not a delivery guarantee.");
             c.slot=Slot::matrix_link_margin;return c;}(),
         [] {auto c=matrix_page(Kind::choice,Field::matrix_link_baseband,Command::none,Page::console,1,"Baseband osc.",
-                    "Sets the relative audio-clock error used by the receiver's clock trials. GPSDO requires steady lock within the pairwise tolerance shown on Matrix Modem.");
+                    "Sets the relative audio-clock error used by the receiver's clock trials. GPSDO estimates apply to usable output within the tolerance shown on Matrix Modem.");
             c.slot=Slot::matrix_link_baseband;return c;}(),
         [] {auto c=matrix_page(Kind::choice,Field::matrix_link_shift_oscillator,Command::none,Page::console,1,"Shift osc.",
-                    "Sets RF oscillator uncertainty. Same Baseband reference uses the baseband clock's ppm at the RF shift frequency. GPSDO requires steady lock within the pairwise tolerance shown on Matrix Modem.");
+                    "Sets RF oscillator uncertainty. Same Baseband reference uses the baseband clock's ppm at the RF shift frequency. GPSDO estimates apply to usable output within the tolerance shown on Matrix Modem.");
             c.slot=Slot::matrix_link_shift_oscillator;return c;}(),
         [] {auto c=matrix_page(Kind::choice,Field::matrix_link_environment,Command::none,Page::console,1,"Osc. environment",
-                    "Auto uses the indoor HVAC allowance for the selected oscillators. The menu shows a fraction of each pairwise ppm tolerance over the stated time. When two percentages appear, the baseband clock comes first and RF second. See Matrix Modem for the complete allowances.");
+                    "Auto uses allowances for ordinary indoor operation. The menu shows a fraction of each pairwise ppm tolerance over the stated time. When two percentages appear, the baseband clock comes first and RF second. Verified GPSDO lock requires a measured ±0.1 ppb pairwise offset envelope.");
             c.slot=Slot::matrix_link_environment;return c;}(),
         [] {auto c=matrix_page(Kind::choice,Field::matrix_link_spread,Command::none,Page::console,1,"Doppler / delay",
                     "Uses the Fast Modem spread declarations. Auto chooses an FSK rate and spacing that fit the declared Doppler and delay.");
@@ -282,7 +282,7 @@ const std::vector<Control>& screen() {
         matrix_page(Kind::choice, Field::matrix_device, Command::none, Page::matrix_setup, 4,
                     "Audio device", "Live operation uses the selected native audio route."),
         matrix_page(Kind::choice, Field::matrix_simulation_model, Command::none, Page::matrix_simulation, 0,
-                    "Simulation model", "Declared applies the link's oscillator and spread settings. A declared slew bound selects an aperiodic stress. Stationary control retains static offsets and spread. Manual uses the values below."),
+                    "Simulation model", "Declared applies the link's oscillator and spread settings. Radio restart silences the middle quarter of the first word and resumes at the opposite RF offset. A shared reference keeps its offset and resets output phase. Stationary control retains static offsets and spread. Manual uses the values below."),
         matrix_page(Kind::choice, Field::matrix_channel, Command::none, Page::matrix_simulation, 0,
                     "Manual channel", "Changing this field selects Manual. Flat forces zero excess delay and Doppler width."),
         simulation_diagnostic(Kind::choice,Field::matrix_start_mode,0,

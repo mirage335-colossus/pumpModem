@@ -10,7 +10,7 @@ namespace datapump::matrix {
 
 inline constexpr double max_link_path_loss_db = 600.;
 
-enum class OscillatorEnvironment { automatic, steady_room, indoor_hvac, rapid_thermal, offset_only };
+enum class OscillatorEnvironment { automatic, steady_room, indoor_hvac, rapid_thermal, verified_lock, offset_only };
 
 std::string_view oscillator_environment_id(OscillatorEnvironment);
 OscillatorEnvironment parse_oscillator_environment(std::string_view);

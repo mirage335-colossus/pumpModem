@@ -39,6 +39,12 @@ period = 2_000_000_000  # Standard waveform opening period in nanoseconds.
 last_opening = str((2**63 - 1) // period * period)
 assert_rejected("quiet capture start lies outside", "--quiet", "--data-utc-ns", last_opening, "--utc-clock-offset", "60")
 assert_rejected("quiet capture exceeds", "--quiet", "--data-utc-ns", last_opening)
+assert_rejected("requires a declared oscillator and a blind DATA replay",
+                "--radio-restart", "0.05:0.05:-1:1")
+assert_rejected("Specify only one Matrix radio restart", "--link-auto",
+                "--radio-restart", "0.05:0.05:0:0", "--radio-restart", "0.1:0.05:0:0")
+assert_rejected("use zero fractions for a phase-only restart", "--link-auto", "--path-loss-db", "100",
+                "--rf-oscillator", "baseband-clock", "--radio-restart", "0.05:0.05:-1:1")
 
 
 def plan(*arguments):
@@ -77,3 +83,19 @@ for declarations in (
     ("--oscillator-environment", "offset-only", "--oscillator-motion", "daily"),
 ):
     assert_rejected("Select one Matrix carrier motion declaration", "--link-auto", "--plan-only", *declarations)
+
+# A transmitter can lose RF while the sample stream and the DATA calendar
+# keep running. Leave plenty of signal for this receiver/simulator smoke test.
+restarted = run("--link-auto", "--path-loss-db", "157", "--rf-oscillator", "cb-ssb", "--shift", "3e7",
+                "--seed", "12050", "--payload", "341", "--arrival", "2.23", "--arrival-window", "6.144",
+                "--utc-clock-offset", "-5.75", "--data-utc-ns", "1800000000000000000", "--quiet-slots", "1",
+                "--radio-restart", "70.804:55:-0.95:0.95")
+assert restarted.returncode == 0, restarted
+header, trial, *_ = restarted.stdout.splitlines()
+planned = fields_from(header)
+assert planned["planned_carrier_restart_bins"] != "none" and planned["hold"] == "96", header
+fields = fields_from(trial)
+assert fields["admitted_data_address"] == "878906250" and fields["completion_address"] == "878906346", trial
+assert fields["data_words"] == fields["completion_count"] == "1" and fields["wrong_data"] == "0", trial
+assert fields["input_gaps"] == "0" and float(fields["radio_restart_duration_seconds"]) == 55., trial
+assert float(fields["radio_restart_rf_before_hz"]) < -1100 and float(fields["radio_restart_rf_after_hz"]) > 1100, trial

@@ -120,6 +120,10 @@ struct Search {
     bool grouped_carrier_corrections = true;
     // Wide-offset search with a measured maximum slew and no assumed shape.
     std::optional<float> carrier_slew_hz_per_second;
+    // Search one RF restart with independent carrier centers on either side.
+    // Zero adds only the single-bin search. A positive value also permits a
+    // flat aperture of this many physical Fourier bins on each side.
+    std::optional<unsigned> carrier_restart_bins;
     void validate(std::uint32_t iq_rate = sample_rate) const;
     unsigned tracking_radius_steps(const Profile&) const;
     // The stationary energy threshold before any carrier-trajectory allowance.
@@ -249,6 +253,10 @@ struct Receipt {
     double carrier_wander_hz = 0;
     double carrier_wander_phase_radians = 0;
     bool section_tracked_carrier = false;
+    // Independent frequency fit for the remainder of this DATA word. The
+    // split is a scored tone boundary, not a measured RF interruption time.
+    unsigned carrier_restart_tone = 0;
+    double carrier_after_restart_hz = 0.;
     std::uint64_t address_step = 1; // Address difference from the preceding tracked opportunity.
     // This DATA independently established a UTC receive alignment.
     bool acquired = false;
@@ -364,6 +372,9 @@ struct Processing {
     std::shared_ptr<const Receipt> acquisition_observation;
     Work long_wander; // Full carrier-trajectory stage, including accelerator work.
     Work long_wander_vulkan; // Carrier-trajectory subset of GPU work.
+    Work carrier_restart; // Additional host scoring for one carrier restart.
+    std::uint64_t carrier_restart_quiet_bounds = 0;
+    std::uint64_t carrier_restart_words = 0;
     std::uint64_t long_wander_support_pruned = 0; // CPU hypotheses proved below the exact incumbent.
     std::uint64_t long_wander_admission_certified = 0; // CPU hypotheses proved below the admission cutoff.
     std::uint64_t long_wander_grouped_paths = 0; // Adaptive paths corrected in CPU groups before dispatch.

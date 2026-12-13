@@ -1288,10 +1288,10 @@ and finite receiver have a lower sensitivity ceiling.
 ##### Carrier slew without a prescribed shape
 
 On the Matrix Console, **Osc. environment** defaults to **Auto**. Auto
-uses the **Indoor HVAC** allowances for the named baseband and RF oscillators.
+uses the **Indoor operation** allowances for the named baseband and RF oscillators.
 Choose **Steady room** for settled equipment in a sheltered room with slow
-temperature change, or **Rapid thermal change** for stronger airflow, warm-up,
-or transmit-duty changes. The dropdown gives the percentage, declared ppm
+temperature change. **Rapid thermal change** increases the continuous-motion
+allowance for stronger airflow, warm-up and changing transmit duty. The dropdown gives the percentage, declared ppm
 and interval for the selected references, with the baseband clock first if
 the values differ.
 **Matrix Modem** shows the corresponding ppm changes
@@ -1299,29 +1299,45 @@ in the link estimate. The environmental allowances are engineering estimates
 drawn from measurements of the named or comparable devices.
 [Measurements and scope](../_ref/algorithms-matrixModem/fsk-long-duration.md#oscillator-environment-estimates)
 
-| Reference | Declared pairwise offset magnitude | Steady room | Indoor HVAC (Auto) | Rapid thermal change |
+| Reference | Declared pairwise offset magnitude | Steady room | Indoor operation (Auto) | Rapid thermal change |
 | --- | ---: | ---: | ---: | ---: |
 | Free-running crystal | 100 ppm | 1% / 5 min | 4% / 5 min | 20% / 5 min |
 | CB SSB / ATS Mini V4 | 40 ppm | 2% / 5 min | 10% / 5 min | 20% / 5 min |
-| IC-7100 | 1 ppm | 10% / 5 min | 30% / 5 min | 50% / 1 min |
-| GPSDO XO, locked | 0.0001 ppm | 100% / 15 s | 100% / 1 s | 100% / 0.25 s |
-| GPSDO TCXO, locked | 0.0001 ppm | 100% / 30 s | 100% / 2 s | 100% / 0.5 s |
-| GPSDO OCXO, locked | 0.0001 ppm | 100% / 60 s | 100% / 10 s | 100% / 2 s |
+| IC-7100 | 1 ppm | 30% / 5 min | 24% / 1 min | 100% / 1 min |
+| GPSDO XO | 0.5 ppm | 3% / 30 s | 30% / 30 s | 100% / 25 s |
+| GPSDO TCXO | 0.2 ppm | 6% / 30 s | 60% / 30 s | 100% / 10 s |
+| GPSDO OCXO | 0.1 ppm | 6% / 30 s | 60% / 30 s | 100% / 10 s |
+
+IC-7100 Auto budgets 4 ppb/s pairwise. A comparable IC-705 measured
+about 1.57 ppb/s during continuous 10 W transmit over a 30 s interval.
+Two opposing endpoints at that rate give 3.14 ppb/s. The remaining allowance
+covers some additional variability in the reference and operating conditions.
+[IC-705 measurements, Fig. 53](https://www.qsl.net/ab4oj/icom/ic705/705notes.pdf#page=53)
 
 The percentage uses the magnitude of the existing ±ppm allowance. For
 example, 20% of a **pairwise** ±200 ppm declaration means 40 ppm over five
 minutes, or 4 Hz/s at a 30 MHz translation. For two independent references
 each rated ±200 ppm, the pairwise magnitude is 400 ppm, so the same
 percentage gives 8 Hz/s. The standard free-running crystal declaration
-remains ±100 ppm pairwise. Matrix scales RF motion by the RF translation
+uses ±100 ppm pairwise. At 30 MHz, a ±200 ppm pair needs ±6 kHz of receive
+reach before the tones and guards, exceeding the current ±3.5 kHz wide IF.
+Matrix scales RF motion by the RF translation
 and clock motion by the sampled audio frequencies. It keeps the shared
-reference relationship when both effects use the same clock. The GPSDO
-rows require equipment that stays within the existing locked-reference
-offset envelope. Startup, holdover and reacquisition require separate
-qualification.
+reference relationship when both effects use the same clock. The practical
+GPSDO presets apply to usable output within the stated offset and rate.
+Matrix Auto budgets 5, 4 and 2 ppb/s for XO, TCXO and OCXO respectively.
+Published unlocked output specifications for comparable warmed TCXO and OCXO
+equipment give single-unit offsets of 75 and 25 ppb. Actual cold start,
+output muting and relock depend on the hardware and its controller. Select
+**Verified GPSDO lock** for the explicit ±0.1 ppb pairwise reference. This
+uses the earlier 0.1, 0.05 and 0.01 ppb/s bounds and retains the narrowband
+planning options for qualified equipment.
+[TCXO output specifications](https://www.ettus.com/all-products/gpsdo-tcxo-module/) ·
+[OCXO output specifications](https://www.ettus.com/all-products/gpsdo-mini/) ·
+[GPSDO oscillator and loop measurements](https://ietresearch.onlinelibrary.wiley.com/doi/10.1049/rsn2.12475)
 
 Use the same declarations at both stations. The link command exports the
-environment with `--oscillator-environment auto|steady-room|indoor-hvac|rapid-thermal|offset-only`.
+environment with `--oscillator-environment auto|steady-room|indoor-hvac|rapid-thermal|offset-only|verified-lock`.
 **Offset only** quotes a link using the entire declared offset envelope
 where the receiver supports it. An explicit measured override remains under
 **Developer mode → Matrix Modem → Slew override (Hz/s)** or via
@@ -1364,9 +1380,67 @@ bounded-rate motion. With the 0.18 Hz/s test limit below and the same
 159.6 dB and rejects 159.7 dB at the requested 3 dB reserve. The modeled
 boundary uses a 393.216-second DATA word.
 
+###### Radio restart during DATA
+
+Eligible rolling-power plans can recover one change of carrier within a DATA
+word. The fallback runs after the continuous search when it has no admitted
+word. At every physical tone boundary it searches the full captured carrier
+range independently on either side. Both fragments must support the same
+word and UTC address. It nominates a center pair by their combined power,
+then scores all words at that fixed pair to check keyed contrast. The search
+charges all split and pair opportunities in its provisional cutoff. A
+legal-tone power bound can rule out restart hypotheses before keyed scoring.
+The CPU handles this stage, including under GPU only. Normal projection and
+continuous search retain their configured backends. Matrix accounts for the
+stage's work and scratch and omits it when the eligible geometry or work
+budget would be exceeded. The ordinary link margin estimates continuous
+operation. In particular, restart split timing is limited to tone edges,
+the two carrier estimates are constant within their fragments, and a flat
+aperture can absorb some residual motion. A return inside a tone can lose
+some of that tone's evidence.
+
+**Matrix Simulation → Simulation model → Declared · Radio restart** switches
+off the middle quarter of the first DATA word. An independent RF reference
+returns near the opposite edge of its pairwise tolerance with independent
+phase. A shared reference keeps its ongoing clock and resets only the radio
+output phase. The simulator applies the outage before propagation, leaving
+the delayed tail, receive noise and UTC timing intact. The native CLI accepts
+`--radio-restart START_S:DURATION_S:FROM:TO`, in transmitter seconds after
+first DATA with signed offset fractions between −1 and 1. Use `0:0` for the
+fraction pair of a shared reference. Reception uses the samples alone.
+
+Loss of local capture still clears the interrupted word. A whole scored
+quiet opportunity can close an episode during an RF-only outage, according
+to the selected quiet-slot count. Repeated power cycles or a change in
+sample timing from restarting the modem itself need separate qualification.
+
+In a native CPU screening at 157 dB path loss, the Crystal/CB-SSB Auto plan
+used a 196.608 s word at 30 MHz with HF Typical Gaussian diffuse spread.
+The transmitter dropped RF for 55 s, then changed from about −1,139 to
++1,140 Hz. The replay used the 3 dB reserve, another 5 dB of path attenuation,
+2.23 s arrival, −5.75 s capture offset, and fresh background noise. Across
+two matched batches of five channel traces starting at seed 12050, restart
+scoring recovered the word and scored quiet in seven of ten replays. The
+same-center outage with an output phase reset passed seven of ten. A separate
+pure attenuation control passed four of five. Neither isolated fragment
+admitted DATA in either batch, and quiet and unrelated-key controls admitted
+none. These are small receiver screens at one operating point. One additional
+end-to-end check reversed exactly +1,200 to −1,200 Hz, used the reserve without
+the additional attenuation and passed through the restart search with a
+diagnostic energy cutoff of 13.5.
+
+Two longer HF Typical CPU replays each used 13,107.2 s of DATA, a 3,276.8 s
+interruption starting at 4,325.376 s, and `FROM:TO` of `-.95:.95`. The IC-7100
+case at 165 dB changed from −27.76 to +28.5 Hz. The practical TCXO GPSDO case
+at 167 dB changed from −5.55 to +5.7 Hz. Each recovered DATA and scored quiet
+under the continuous search's existing power aperture, with zero input gaps.
+These replays exercise multi-hour elapsed time with synthetic propagation and
+oscillators. Field delivery, repeating restarts and multi-day interrupted
+words remain unqualified.
+
 ###### Native coverage and replay checks
 
-With Auto, 1 mW transmit power, 154 dB loss, −174 dBm/Hz noise,
+In the earlier Auto calibration, with 1 mW transmit power, 154 dB loss, −174 dBm/Hz noise,
 3 dB reserve, 30 MHz RF shift and HF Typical diffuse spread, the native
 planner selected 10.24 s of DATA for the IC-7100, with 3.69 dB modeled
 margin. CB/ATS and the shared free-running crystal each selected 196.608 s,
@@ -1886,8 +1960,10 @@ updated timing and margin. The link command carries the declarations. Set the
 manual visit length at each endpoint before loading a command for the higher
 loss. The prefix grows to about **400 MiB** before tracking,
 worker and renderer memory. Each per-visit power query retains the original Q12
-range. The GPSDO None example quotes **195.5 dB** at 1 mW, −174 dBm/Hz, a 30 MHz
-shared reference and 3 dB reserve, compared with the **194.0 dB** Auto quote.
+range. With **Verified GPSDO lock**, the GPSDO None example quotes **195.5 dB**
+at 1 mW, −174 dBm/Hz, a 30 MHz shared reference and 3 dB reserve, compared
+with the **194.0 dB** quote for automatic waveform selection under the same
+verified reference assumption.
 It takes about **48.5 days per DATA word**. These are modeled values. The suite
 keeps the existing Auto catalogue and its single replay per case.
 [Measured diurnal HF Doppler variation](https://www.frontiersin.org/journals/astronomy-and-space-sciences/articles/10.3389/fspas.2026.1713968/full) ·

@@ -11,6 +11,7 @@
 #include "matrix/energy_search.hpp"
 #include "matrix/fractional.hpp"
 #include "matrix/long_power.hpp"
+#include "matrix/restart_scoring.hpp"
 #include "matrix/statistical.hpp"
 #include "matrix/strategy_costs.hpp"
 #include "matrix/tone_observation.hpp"
@@ -252,6 +253,8 @@ struct Peak {
     unsigned long_wander_path = 0; // One-based; zero selects the stationary projection.
     unsigned long_diffuse_plane = long_diffuse_nominal_plane;
     bool carrier_score_bounded = false;
+    unsigned restart_tone = 0;
+    int restart_shift = 0;
 };
 
 struct WanderPruning {
@@ -344,6 +347,32 @@ void wander_support_upper(std::span<const float> values, const Profile& profile,
         score = absolute_energy_score(wander_energy_support(score, tones, scale, gain));
 }
 
+bool restart_below_admission(std::span<const float> rows, const Profile& profile, int shift_count, float minimum_sum) {
+    const auto tones = profile.tone_count();
+    const auto centers = 1 + 2 * shift_count;
+    const auto beginning = fft_bin(profile.position_begin(), -shift_count);
+    std::array<float, projection_bins> row_maxima{};
+    auto maxima = std::span(row_maxima).first(centers);
+    std::vector<double> totals(centers), prefix(tones - 1);
+    const auto add_tone = [&](std::size_t tone) {
+        if (!detail::rolling_carrier_pool_maxima(rows.subspan(tone * projection_bins).first<projection_bins>(),
+                                               profile, beginning, maxima)) return false;
+        std::ranges::transform(totals, maxima, totals.begin(), std::plus<>{});
+        return true;
+    };
+    for (std::size_t tone = 0; tone + 1 < tones; ++tone) {
+        if (!add_tone(tone)) return false;
+        prefix[tone] = *std::ranges::max_element(totals);
+    }
+    std::ranges::fill(totals, 0.);
+    const auto roundoff = 2. * tones * std::numeric_limits<float>::epsilon() * std::abs(minimum_sum);
+    for (auto tone = tones - 1; tone > 0; --tone) {
+        if (!add_tone(tone) || prefix[tone - 1] + *std::ranges::max_element(totals) >= minimum_sum - roundoff)
+            return false;
+    }
+    return true;
+}
+
 Search normalized_search(Search search, double frequency_scale) {
     // The transforms and coherent kernels advance on the same 512-sample
     // grid for every profile. Convert physical units once to that reference
@@ -392,6 +421,9 @@ void Search::validate(std::uint32_t iq_rate) const {
         throw Error("Matrix acquisition start window exceeds 20 seconds.");
     if (spread_bins == 0 || spread_bins > 16)
         throw Error("Matrix spread aperture requires 1–16 bins on each side of the center.");
+    if (carrier_restart_bins && (*carrier_restart_bins > 16 || !carrier_radius_hz || long_diffuse_projection ||
+        clock_trial_ppm || drift_trial_hz_per_second || fine_phase_search))
+        throw Error("Matrix carrier restart requires bounded nominal-rate power apertures.");
     if (wide_offset_flat_spread && (!spread || wide_offset_guard_hz <= 0.f || iq_rate != 8000))
         throw Error("Matrix flat spread weighting requires the guarded wide-offset spread aperture.");
     if (!wide_offset_section_bins.empty() && (!wide_offset_flat_spread ||
@@ -3137,6 +3169,77 @@ struct Receiver::Impl {
         return best;
     }
 
+    Peak score_carrier_restart(std::uint64_t start, unsigned count, std::span<const StartAddress> pairs,
+                               float stationary_cutoff, std::stop_token stop) {
+        const auto started = Clock::now();
+        const auto spread_bins = *search.carrier_restart_bins;
+        const auto centers = unsigned(1 + 2 * shift_count);
+        const auto planes = spread_bins ? 2u : 1u;
+        const auto cutoff = detail::carrier_restart_cutoff(stationary_cutoff, tones, centers, planes);
+        const auto scale = std::sqrt(float(profile.cells_per_tone) / float(tones));
+        const auto row_width = std::size_t(tones) * projection_bins;
+        std::vector<float> raw(row_width), smooth(spread_bins ? row_width : 0);
+        std::size_t work = 0;
+        Peak best;
+        for (unsigned timing = 0; timing < count; ++timing) {
+            if (stop.stop_requested()) throw Error("Matrix carrier restart search was cancelled.");
+            const auto addresses = std::ranges::equal_range(pairs, timing, {}, &StartAddress::row);
+            if (addresses.empty()) continue;
+            for (unsigned tone = 0; tone < tones; ++tone) {
+                const auto row = std::span(tile.energy).subspan((timing + tone * tile.stride) * projection_bins,
+                                                               projection_bins);
+                std::ranges::copy(row, raw.begin() + tone * projection_bins);
+                if (spread_bins) spread_power(row, std::span(smooth).subspan(tone * projection_bins, projection_bins),
+                                              spread_bins, SpreadAperture::flat);
+            }
+            for (unsigned plane = 0; plane < planes; ++plane) {
+                const auto& power = plane ? smooth : raw;
+                const auto gain = plane ? std::sqrt(2.f * spread_bins + 1.f) : 1.f;
+                const auto minimum = float(tones) + cutoff * wide_energy_support_cutoff / (energy_reference * scale * gain);
+                if (restart_below_admission(power, profile, shift_count, minimum)) {
+                    ++stats.carrier_restart_quiet_bounds;
+                    continue;
+                }
+                std::vector<Peak> peaks(addresses.size());
+                energy_search.parallel(peaks.size(), stop, [&](std::size_t index) {
+                    const auto address = addresses[index].address;
+                    const auto maps_for_address = std::span(maps).subspan(std::size_t(address) * tones * words,
+                                                                         std::size_t(tones) * words);
+                    const auto nominees = detail::nominate_carrier_restarts(power, maps_for_address, tones,
+                                                                           -shift_count, shift_count, minimum, stop);
+                    if (nominees.empty()) return;
+                    std::array<std::uint32_t, 64> offsets{};
+                    auto& peak = peaks[index];
+                    for (const auto& candidate : nominees) {
+                        // Confirm every competing keyed word at the same
+                        // split and center pair as the nominated word.
+                        const auto bins = std::span(offsets).first(tones);
+                        std::ranges::fill(bins.first(candidate.split), std::uint32_t(candidate.before_shift));
+                        std::ranges::fill(bins.subspan(candidate.split), std::uint32_t(candidate.after_shift));
+                        const auto result = detail::score_cpu({.rows = power, .positions = maps_for_address,
+                            .hypotheses = {}, .tone_count = tones, .map_bank = {}, .bin_offsets = bins}, {0, 0, 0});
+                        const auto z = keyed_energy_score(result, wander_energy_support(result.score, tones, scale, gain));
+                        if (result.word == candidate.word && z > cutoff && z > peak.score)
+                            peak = Peak{.start = start + std::uint64_t(timing) * aperture_step, .schedule = address,
+                                .word = result.word, .frequency = candidate.before_shift * double(bin_hz),
+                                .score = z, .cutoff = cutoff, .spread = plane != 0, .affine = {},
+                                .restart_tone = candidate.split, .restart_shift = candidate.after_shift};
+                    }
+                });
+                work += addresses.size() * centers;
+                for (const auto& peak : peaks)
+                    if (peak.score > best.score) best = peak;
+            }
+        }
+        if (work) {
+            const auto elapsed = seconds(started);
+            add_work(stats.cpu, work, elapsed);
+            add_work(stats.carrier_restart, work, elapsed);
+            host_scoring_seconds += elapsed;
+        }
+        return best;
+    }
+
     SearchPeaks score_tile(std::uint64_t start, unsigned count, std::stop_token stop, Affine affine,
                            bool require_exact_projection = false, CoarseGroups groups = {}) {
         const auto energy_cutoff = search.energy_cutoff_for(profile, !aligned);
@@ -3248,6 +3351,10 @@ struct Receiver::Impl {
                 }
             }
             if (long_wander) output.front().wander = score_long_wander(start, count, pairs, energy_cutoff, stop);
+            if (search.carrier_restart_bins && ratio(output.front().energy) <= 1.f && ratio(output.front().wander) <= 1.f) {
+                const auto restarted = score_carrier_restart(start, count, pairs, energy_cutoff, stop);
+                if (restarted.restart_tone) output.front().wander = restarted;
+            }
             return output.front();
         }
         std::vector<detail::CoherentMaximum> coherent(families);
@@ -3633,7 +3740,7 @@ struct Receiver::Impl {
         // Keep the admitted word and branch. This fit uses nothing outside the
         // bounded local observed support. It adjusts display/tracking, not the
         // whole-search decision. Only DATA decisions can steer the calendar.
-        if (long_power || fixed_timing || peak.affine != Affine{}) return peak;
+        if (long_power || fixed_timing || peak.affine != Affine{} || peak.restart_tone) return peak;
         const auto started_timing = Clock::now();
         constexpr int frequency_steps = 6;
         const auto first = peak.start - std::min<std::uint64_t>(fit_radius, peak.start - origin);
@@ -3707,7 +3814,7 @@ struct Receiver::Impl {
         std::vector<DetectorRow> rows(std::min(tones, 512u));
         const auto& schedule = schedules[peak.schedule];
         const auto start_row = (peak.start - projected_group_start) / projected_start_step;
-        const int shift = search.long_diffuse_translations ? 0 : static_cast<int>(std::lround(peak.frequency / bin_hz));
+        const int initial_shift = search.long_diffuse_translations ? 0 : static_cast<int>(std::lround(peak.frequency / bin_hz));
         // Both planes must use the winning trajectory's corrected bins. The
         // power display keeps the narrow projection, while evidence uses the
         // aperture (narrow or spread) that supplied the decision.
@@ -3719,11 +3826,17 @@ struct Receiver::Impl {
             const auto slot = index + tones - rows.size();
             const auto offset = (start_row + slot * tile.stride) * projection_bins;
             const auto display_offset = moving ? slot * projection_bins : offset;
+            const int shift = peak.restart_tone && slot >= peak.restart_tone ? peak.restart_shift : initial_shift;
+            std::array<float, projection_bins> restart_spread;
+            if (peak.restart_tone && peak.spread)
+                spread_power(std::span(tile.energy).subspan(offset, projection_bins), restart_spread,
+                             *search.carrier_restart_bins, SpreadAperture::flat);
             auto& display = rows[index];
             for (unsigned p = 0; p < grid_positions; ++p) {
-                const auto bin = display_offset + fft_bin(p, shift);
+                const auto physical_bin = fft_bin(p, shift);
+                const auto bin = display_offset + physical_bin;
                 display.power_db[p] = 10.f * std::log10(std::max(1.e-8f, power[bin]));
-                display.evidence[p] = evidence[bin] / power_cap;
+                display.evidence[p] = (peak.restart_tone && peak.spread ? restart_spread[physical_bin] : evidence[bin]) / power_cap;
             }
             const auto& tone = schedule.tones[slot];
             display.position = tone.position[peak.word];
@@ -3879,7 +3992,8 @@ struct Receiver::Impl {
             if (!excerpt) continue;
 
             const auto clip_offset = excerpt->first_sample - onset;
-            auto carrier = receipt.scope_carrier_hz;
+            auto carrier = peak.restart_tone && slot >= peak.restart_tone ?
+                physical_frequency(peak.restart_shift * bin_hz) : receipt.scope_carrier_hz;
             double carrier_phase_offset = 0.;
             if (path) {
                 const auto& edges = geometry->cell_edges;
@@ -4007,6 +4121,10 @@ struct Receiver::Impl {
         receipt.score_first_sample = winner.start;
         receipt.scored_through = support_end;
         receipt.carrier_hz = physical_frequency(winner.frequency);
+        if (winner.restart_tone) {
+            receipt.carrier_restart_tone = winner.restart_tone;
+            receipt.carrier_after_restart_hz = physical_frequency(winner.restart_shift * bin_hz);
+        }
         receipt.drift_hz_per_second = physical_drift(winner.affine.drift);
         if (winner.long_wander_path) {
             const auto& path = long_wander->geometry.paths[winner.long_wander_path - 1];
@@ -4046,6 +4164,7 @@ struct Receiver::Impl {
         }
         stats.acquisition_observation.reset();
         if (admitted) {
+            if (winner.restart_tone) ++stats.carrier_restart_words;
             if (!fixed_timing) retire_prefetch();
             if (!aligned && profile.address_mode == AddressMode::utc &&
                 (profile.bounded_carrier_scoring() || search.carrier_slew_hz_per_second) &&
@@ -4228,6 +4347,10 @@ struct Receiver::Impl {
 Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
     profile.validate();
     search.validate(profile.iq_rate());
+    if (search.carrier_restart_bins && (!profile.long_tone_energy() || profile.tone_count() > 64 ||
+        2 * std::ceil(search.carrier_radius_hz / (profile.bin_spacing_hz() / 2.)) + 1 > projection_bins ||
+        (profile.wide_offset_pool() && *search.carrier_restart_bins * profile.bin_spacing_hz() > search.wide_offset_guard_hz)))
+        throw Error("Matrix carrier restart exceeds the rolling tone or capture bounds.");
     if (profile.wide_offset_pool()) {
         const auto center = profile.receive_audio_center_hz();
         const auto first = profile.position_hz(profile.position_begin());

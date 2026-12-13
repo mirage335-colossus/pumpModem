@@ -740,7 +740,8 @@ void require_wide_long_audio_capture(double carrier_hz = 0.) {
     const LinkInputs inputs = wide_if ? LinkInputs{.path_loss_db = 130., .shift_hz = 30.e6,
         .baseband_oscillator = "crystal", .shift_oscillator = "crystal", .experimental_daily_carrier = true} :
         LinkInputs{.shift_hz = 30.e6, .baseband_oscillator = "gpsdo-xo",
-                   .shift_oscillator = "baseband-clock", .spread = "aurora-worst"};
+                   .shift_oscillator = "baseband-clock", .spread = "aurora-worst",
+                   .oscillator_environment = OscillatorEnvironment::verified_lock};
     auto search = plan_search_for_profile(inputs, profile);
     search.compute = Compute::cpu;
     search.keep_detector = false;

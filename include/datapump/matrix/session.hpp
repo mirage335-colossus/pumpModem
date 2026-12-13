@@ -41,6 +41,21 @@ struct SimulationOscillators {
     std::optional<double> clock_slew_ppm_per_second, rf_slew_ppm_per_second;
 };
 
+struct SimulationRadioRestart {
+    // Transmitter time relative to the first DATA sample. Capture continues.
+    double start_seconds = 0, duration_seconds = 0;
+    // Signed fractions of the declared pairwise RF tolerance. Use zero for
+    // both to restart output phase while retaining a shared RF reference.
+    double before_fraction = -.9, after_fraction = .9;
+};
+
+struct SimulationRadioRestartReport {
+    double start_seconds = 0, duration_seconds = 0;
+    // The independent RF contribution at the edges of the outage. Shared
+    // reference restarts keep the original common frequency curve.
+    std::optional<double> rf_before_hz, rf_after_hz;
+};
+
 struct SimulationOscillatorReport {
     double clock_bound_ppm = 0, rf_bound_ppm = 0, shift_hz = 0, phase_rad_sqrt_s = 0;
     bool shared_reference = false, wander = true;
@@ -52,6 +67,7 @@ struct SimulationOscillatorReport {
     std::uint64_t observed_samples = 0;
     std::optional<double> carrier_slew_hz_per_second;
     double minimum_carrier_slew_hz_per_second = 0, maximum_carrier_slew_hz_per_second = 0;
+    std::optional<SimulationRadioRestartReport> radio_restart = {};
 };
 
 struct SimulationInterval {
@@ -105,6 +121,7 @@ struct Simulation {
     std::vector<SimulationPathGain> path_gains = {};
     std::vector<SimulationImpulse> impulses = {};
     double common_doppler_hz = 0; // Separate constant propagation offset, in received Hz.
+    std::optional<SimulationRadioRestart> radio_restart = {};
 };
 
 struct SessionUpdate {

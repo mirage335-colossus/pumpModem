@@ -2281,7 +2281,7 @@ void matrix_console_applies_only_supported_plans() {
           app.field(F::matrix_link_shift_oscillator).selected=="ic-7100"&&
           app.field(F::matrix_link_environment).selected=="auto"&&
           std::ranges::any_of(app.field(F::matrix_link_environment).options,[](const auto& option) {
-              return option.id=="indoor-hvac"&&option.label.find("4%/100 ppm & 30%/1 ppm/5 min")!=std::string::npos;
+              return option.id=="indoor-hvac"&&option.label.find("4%/100 ppm/5 min & 24%/1 ppm/1 min")!=std::string::npos;
           })&&
           app.field(F::matrix_link_plan).text.find("RF oscillator · ")!=std::string::npos&&
           ic7100_command.find("--oscillator-environment auto")!=std::string::npos&&
@@ -2539,10 +2539,11 @@ void matrix_console_applies_only_supported_plans() {
         DiffuseLink{190,"gpsdo-xo","hf-best","Declared · Gaussian rays · 0.1 Hz / 0.5 ms",3200},
         DiffuseLink{170,"gpsdo-xo","hf-moderate","Declared · Gaussian rays · 10 Hz / 6 ms",8000}}) {
         const auto plan=matrix::plan_link({.path_loss_db=double(loss),.shift_hz=30.e6,
-            .baseband_oscillator=oscillator,.shift_oscillator="baseband-clock",.spread=spread},geometry);
+            .baseband_oscillator=oscillator,.shift_oscillator="baseband-clock",.spread=spread,
+            .oscillator_environment=matrix::OscillatorEnvironment::verified_lock},geometry);
         app.edit(command,"--tx-power 1mW --path-loss-db "+std::to_string(loss)+
             " --noise-dbm-hz -174 --extra-margin-db 3 --oscillator "+oscillator+
-            " --rf-oscillator baseband-clock --spread-preset "+spread+" --waveform auto --shift 3e7 --oscillator-environment auto");
+            " --rf-oscillator baseband-clock --spread-preset "+spread+" --waveform auto --shift 3e7 --oscillator-environment verified-lock");
         app.activate(load);
         settle();
         check(plan.fits&&plan.search.long_diffuse_projection&&app.field(F::matrix_link_status).text=="Accepted"&&
@@ -2551,7 +2552,8 @@ void matrix_console_applies_only_supported_plans() {
               app.field(F::matrix_copies).selected==std::to_string(plan.profile.copies)&&
               app.field(F::matrix_console_status).text.starts_with(matrix_fsk_prefix(plan.profile))&&
               app.field(F::matrix_link_plan).text.find("3.0 mHz declared carrier envelope")!=std::string::npos&&
-              app.field(F::matrix_link_plan).text.find("GPSDO requires steady lock within ±0.1 ppb pairwise offset")!=std::string::npos,
+              app.field(F::matrix_link_plan).text.find("Verified GPSDO lock requires ±0.1 ppb pairwise offset")!=std::string::npos&&
+              app.field(F::matrix_link_command).text.find("--oscillator-environment verified-lock")!=std::string::npos,
               "Matrix did not apply the loaded GPSDO long link plan");
         app.activate(run);
         check(app.field(F::matrix_status).text=="Matrix simulation running"&&
@@ -2568,6 +2570,14 @@ void matrix_console_applies_only_supported_plans() {
               "Matrix did not run the declared diffuse projection from the Console");
         cancel_run();
     }
+    app.edit(command,"--tx-power 1mW --path-loss-db 154 --oscillator gpsdo-tcxo "
+        "--rf-oscillator baseband-clock --shift 30MHz --oscillator-environment auto");
+    app.activate(load);
+    settle();
+    check(app.field(F::matrix_link_status).text=="Accepted"&&
+          app.field(F::matrix_link_plan).text.find("60% of 0.2 ppm / 30 s")!=std::string::npos&&
+          app.field(F::matrix_link_plan).text.find("GPSDO limits apply to the usable output")!=std::string::npos,
+          "Matrix Auto did not report the observed-output GPSDO envelope separately from verified lock");
     const std::string broad_link="--tx-power 1mW --path-loss-db 154 --noise-dbm-hz -174 --extra-margin-db 3 "
         "--oscillator crystal --rf-oscillator cb-ssb --spread-preset hf-midlatitude-moderate --waveform auto --shift 3e7";
     app.edit(command,broad_link+" --carrier-slew-hz-per-second unknown");
@@ -2669,7 +2679,7 @@ void matrix_console_applies_only_supported_plans() {
         .address_mode=matrix::AddressMode::utc};
     if(deep_profile.long_waveform_samples_fit()) {
         app.edit(command,"--tx-power 1mW --path-loss-db 194 --oscillator gpsdo-xo "
-            "--rf-oscillator baseband-clock --shift 3e+07 --spread-preset none --waveform auto");
+            "--rf-oscillator baseband-clock --shift 3e+07 --spread-preset none --waveform auto --oscillator-environment verified-lock");
         app.activate(load);
         settle();
         check(app.field(F::matrix_link_status).text=="Accepted"&&app.field(F::matrix_copies).selected=="4",
@@ -3060,20 +3070,21 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     const auto spread_count=spreads.size();
     check(spread_count==13&&cases.size()==suites.size()*spread_count,
           "Matrix did not plan all thirteen declared spreads for each of the four HF suites");
+    const matrix::Profile geometry{.address_mode=matrix::AddressMode::utc};
     if(sizeof(std::size_t)>4) {
-        const auto& gpsdo=cases[spread_count];
+        auto gpsdo=cases[spread_count];
+        auto precise=matrix_ui::spread_test_suite_link_inputs(Suite::hf_gpsdo,"none",194.);
+        precise.oscillator_environment=matrix::OscillatorEnvironment::verified_lock;
+        gpsdo.plan=matrix::plan_link(precise,geometry);
         const auto cpu_memory=matrix_ui::suite_case_memory(gpsdo,2,0,0,0);
         const auto scoring_memory=matrix_ui::suite_case_memory(gpsdo,2,0,0,2);
         const auto gpu_memory=matrix_ui::suite_case_memory(gpsdo,2,0,2,2);
-        check(gpsdo.plan.profile.block_samples()>std::numeric_limits<std::uint32_t>::max()&&
+        check(gpsdo.plan.fits&&gpsdo.plan.profile.block_samples()>std::numeric_limits<std::uint32_t>::max()&&
               scoring_memory==cpu_memory+2*96ULL*1024*1024&&
               gpu_memory==scoring_memory+2*96ULL*1024*1024,
               "Deep GPSDO suite admission omitted mapped GPU workspace or render staging");
     }
-    matrix::Profile geometry;
-    geometry.address_mode=matrix::AddressMode::utc;
     check(matrix_ui::hf_suite_loss_ceiling_db==210.,"Matrix HF suites did not adopt the 210 dB ceiling");
-    bool gpsdo_above_former_cap=false;
     for(std::size_t i=0;i<cases.size();++i) {
         const auto& test_case=cases[i];
         const auto& spread=spreads[i%spread_count];
@@ -3093,6 +3104,10 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
         check(direct.declared_oscillators.carrier_slew_hz_per_second&&
               test_case.plan.declared_oscillators.carrier_slew_hz_per_second==direct.declared_oscillators.carrier_slew_hz_per_second,
               "A Matrix HF suite did not resolve the same oscillator environment as ordinary operation");
+        if(suite.suite==Suite::hf_gpsdo)
+            check(direct.declared_oscillators.rf_bound_ppm==.5&&direct.declared_oscillators.clock_bound_ppm==.5&&
+                  direct.carrier_error_hz>=15.,
+                  "The Matrix GPSDO suite substituted an implicitly verified reference");
         if(!direct.fits) {
             // There is currently no wide-IF geometry for this combination
             // of maximum spread, slew and offset, even at high C/N₀.
@@ -3129,14 +3144,11 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
                   direct.simulation_channel==(spread.id=="none"?matrix::Channel::flat:matrix::Channel::diffuse),
                   "The Free-Running Crystal suite narrowed the oscillator search or changed the diffuse declaration");
         }
-        gpsdo_above_former_cap|=suite.suite==Suite::hf_gpsdo&&test_case.path_loss_db>190.;
         if(test_case.path_loss_db<matrix_ui::hf_suite_loss_ceiling_db) {
             inputs.path_loss_db=(std::lround(test_case.path_loss_db*10.)+1)/10.;
             check(!matrix::plan_link(inputs,geometry).fits,"A Matrix test suite skipped the next acceptable tenth of a dB");
         }
     }
-    if(sizeof(std::size_t)>4)
-        check(gpsdo_above_former_cap,"The native GPSDO suite remained capped at 190 dB");
 
     const auto host=execution::host_resources();
     constexpr std::uint64_t overlap_memory=4ULL*1024*1024*1024;
@@ -3155,7 +3167,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
         check(log.find("One replay per case at nominal link SNR")!=std::string::npos&&
               log.find("Highest planned loss on a 0.1 dB grid up to 210 dB")!=std::string::npos&&
               log.find("launch offsets from start of simulation batch")!=std::string::npos&&
-              log.find("Oscillator environment · Auto (Indoor HVAC)")!=std::string::npos,
+              log.find("Oscillator environment · Auto (Indoor operation)")!=std::string::npos,
               "Matrix Test Suites did not distinguish simulation trials from the planner grid");
         for(const auto& suite:suites) {
             const bool expected_heading=std::ranges::any_of(expected,[&](const auto& test) {return test.suite==suite.suite;});
@@ -3286,6 +3298,7 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
           "Matrix hid or missed the declared-link decode and its physical closure during paced replay");
     const auto& model=app.field(F::matrix_simulation_applied).text;
     check(app.field(F::matrix_simulation_model).selected=="declared"&&
+          std::ranges::any_of(app.field(F::matrix_simulation_model).options,[](const auto& item) {return item.id=="restart";})&&
           model.starts_with("Declared · flat · 0 Hz / 0 ms")&&
           model.find("Clock ±0 ppm")!=std::string::npos&&
           model.find("Observed carrier center 0 to 0 Hz")!=std::string::npos,

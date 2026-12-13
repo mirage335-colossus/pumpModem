@@ -500,7 +500,7 @@ void matrix_link_commands() {
           parse_matrix_link(format_matrix_link(unknown))==unknown&&
           parse_matrix_link(format_matrix_link(stationary))==stationary&&parse_matrix_link(format_matrix_link(daily))==daily,
           "Matrix lost the distinction between unknown, zero and experimental daily carrier motion");
-    for(const auto id:{"auto","steady-room","indoor-hvac","rapid-thermal","offset-only"}) {
+    for(const auto id:{"auto","steady-room","indoor-hvac","rapid-thermal","verified-lock","offset-only"}) {
         const auto scenario=parse_matrix_link(std::string("--oscillator-environment ")+id);
         check(scenario.carrier_motion==MatrixCarrierMotion{.environment=id}&&
               parse_matrix_link(format_matrix_link(scenario))==scenario,

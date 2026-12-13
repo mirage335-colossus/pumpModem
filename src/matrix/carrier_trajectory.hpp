@@ -667,6 +667,12 @@ inline float carrier_trajectory_cutoff(float stationary_cutoff, std::size_t path
     return std::sqrt(stationary_cutoff * stationary_cutoff + 2.f * std::log1p(float(path_count)));
 }
 
+// Time splits and distinct before/after centers are separate false-alarm
+// opportunities even though the raw power search factors the pair.
+inline float carrier_restart_cutoff(float stationary, unsigned tones, unsigned centers, unsigned planes) {
+    return carrier_trajectory_cutoff(stationary, std::size_t(tones - 1) * centers * (centers - 1) * planes);
+}
+
 // The coarser blind aperture increases the number of UTC addresses per
 // onset by at most its checkpoint factor. Use the same provisional
 // Gaussian-tail allowance as for the additional carrier paths.

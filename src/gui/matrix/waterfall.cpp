@@ -171,7 +171,9 @@ int capture_tone_position(int position, const matrix::Receipt& receipt, const ma
         (profile.long_tone_energy() && receipt.drift_hz_per_second != 0)) return -1;
     const auto start = branch ? branch->first_sample : receipt.score_first_sample;
     const auto elapsed = static_cast<double>((static_cast<long double>(sample) - start) / profile.iq_rate());
-    const auto carrier = branch ? branch->carrier_hz : receipt.carrier_hz;
+    const bool returned = !branch && receipt.carrier_restart_tone && sample >= start &&
+        sample - start >= profile.tone_offset(receipt.carrier_restart_tone);
+    const auto carrier = branch ? branch->carrier_hz : returned ? receipt.carrier_after_restart_hz : receipt.carrier_hz;
     const auto drift = branch ? branch->drift_hz_per_second : receipt.drift_hz_per_second;
     const auto clock = branch ? branch->clock_ppm : receipt.clock_ppm;
     const auto offset = profile.position_hz(static_cast<std::size_t>(position));
