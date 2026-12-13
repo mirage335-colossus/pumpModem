@@ -80,7 +80,8 @@ enum class Command {
     matrix_run_hf_mediocre_suite, matrix_run_hf_crystal_suite,
     matrix_run_hf_all_suites, matrix_run_sub9_all_suites, matrix_run_sub9_tcxo_suite, matrix_run_sub9_ocxo_suite,
     matrix_run_eme_ocxo_suite,
-    matrix_load_acoustic_preset, matrix_load_sub9_preset, matrix_load_eme_preset, matrix_load_hf_preset
+    matrix_load_acoustic_preset, matrix_load_sub9_preset, matrix_load_eme_preset, matrix_load_hf_preset,
+    matrix_run_acoustic_suite, matrix_run_eme_xo_suite
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,

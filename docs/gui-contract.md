@@ -85,7 +85,9 @@ HF group shows the link settings and 210 dB ceiling shared by its four
 oscillator suites. The boxed Sub-9kHz group shows the fixed 109 dB link and
 directional combined electrical and magnetic receiving antenna used for its
 GPSDO TCXO and OCXO suites. The boxed Earth–Moon–Earth group runs the fixed
-5.8 GHz GPSDO OCXO focused test. The Console has Acoustic, Sub9, EME and HF
+5.8 GHz focused test with GPSDO OCXO or GPSDO hobbyist XO. The boxed Acoustic
+group runs None and Acoustic Worst at the 96 dB sensitivity ceiling with Auto
+waveform selection. The Console has Acoustic, Sub9, EME and HF
 presets in both views. The normal view shows the outgoing text QR and
 brightness selector. Developer mode shows Link command and Load in that area.
 The tab runs individual suites, the HF or Sub-9kHz group, or all suites.

@@ -78,6 +78,8 @@ std::optional<SpreadTestSuite> selected_suite(Command command) {
     case Command::matrix_run_sub9_tcxo_suite:return SpreadTestSuite::sub9_tcxo;
     case Command::matrix_run_sub9_ocxo_suite:return SpreadTestSuite::sub9_ocxo;
     case Command::matrix_run_eme_ocxo_suite:return SpreadTestSuite::eme_ocxo;
+    case Command::matrix_run_eme_xo_suite:return SpreadTestSuite::eme_xo;
+    case Command::matrix_run_acoustic_suite:return SpreadTestSuite::acoustic;
     case Command::matrix_run_sub9_all_suites:return SpreadTestSuite::sub9_all;
     case Command::matrix_run_all_suites:return SpreadTestSuite::all;
     default:return std::nullopt;
@@ -543,7 +545,7 @@ struct Controller::Impl {
     datapump::matrix::Processing processing;
     std::vector<datapump::matrix::SessionUpdate> pending;
     std::string terminal_status;
-    std::deque<std::shared_ptr<const datapump::matrix::CaptureRow>> replay_captures;
+    std::vector<std::shared_ptr<const datapump::matrix::CaptureRow>> replay_captures;
     std::size_t replay_index=0,replay_capture_index=0;
     std::uint64_t replay_end_sample=0;
     double replay_position_seconds=0;
@@ -1412,7 +1414,8 @@ struct Controller::Impl {
     static void write_suite_row(std::ostream& out,const SuiteCase& test,const SuiteRow& row) {
         out<<'\n'<<test.label;
         if(test.plan.fits) {
-            out<<" · planned "<<std::fixed<<std::setprecision(1)<<test.path_loss_db<<" dB loss · DATA ";
+            out<<" · planned "<<std::fixed<<std::setprecision(test.suite==SpreadTestSuite::acoustic?2:1)
+                <<test.path_loss_db<<" dB loss · DATA ";
             write_airtime(out,test.plan.word_seconds);
             if(test.plan.profile.wide_if_capture)out<<" · Wide IF";
             if(test.plan.profile.sub9())
@@ -1426,6 +1429,12 @@ struct Controller::Impl {
             if(test.plan.uninterrupted_margin_db)
                 out<<" · contrast modeled with "<<100.*test.plan.modeled_outage_fraction<<"% tone loss"
                     <<" · uninterrupted margin "<<*test.plan.uninterrupted_margin_db<<" dB";
+        }
+        if(test.attenuation_db>0.) {
+            out<<" · "<<launch_command::format_number(test.attenuation_db)<<" dB simulated attenuation";
+            if(test.plan.fits)
+                out<<" · "<<std::fixed<<std::setprecision(2)<<test.plan.cn0_db_hz-test.attenuation_db
+                    <<" dB-Hz replay C/N₀";
         }
         if(const auto slew=test.plan.declared_oscillators.carrier_slew_hz_per_second)
             out<<" · slew ≤"<<launch_command::format_number(*slew)<<" Hz/s";
@@ -1457,10 +1466,11 @@ struct Controller::Impl {
             out<<" · "<<std::setprecision(2)<<100.*energy.lost_fraction<<"% nominal TX energy lost ("
                 <<std::scientific<<std::setprecision(3)<<energy.lost_joules<<" J)"
                 <<" · energy penalty "<<std::fixed<<std::setprecision(2)<<energy.penalty_db<<" dB"
-                <<" · effective loss "<<test.path_loss_db+energy.penalty_db<<" dB"
+                <<" · effective loss "<<test.path_loss_db+test.attenuation_db+energy.penalty_db<<" dB"
                 <<" · energy-only margin "
-                <<test.plan.uninterrupted_margin_db.value_or(test.plan.margin_db)-energy.penalty_db<<" dB"
-                <<" · energy-loss limit "<<100.*suite_outage_energy_limit(test.plan)<<"% of nominal TX energy";
+                <<test.plan.uninterrupted_margin_db.value_or(test.plan.margin_db)-test.attenuation_db-energy.penalty_db<<" dB"
+                <<" · energy-loss limit "<<100.*suite_outage_energy_limit(test.plan,test.attenuation_db)
+                <<"% of nominal TX energy";
             if(outage.return_rf_fraction) {
                 const auto& oscillator=test.plan.declared_oscillators;
                 if(suite_has_independent_rf_reference(oscillator)) {
@@ -1542,11 +1552,12 @@ struct Controller::Impl {
 
     static std::string suite_report(std::span<const SuiteCase> cases,std::span<const SuiteRow> rows,
         Compute compute,const SuiteBatchStatus& batch,bool finished,double elapsed,
-        bool includes_hf,bool includes_sub9,bool includes_eme) {
+        bool includes_hf,bool includes_sub9,bool includes_eme,bool includes_acoustic) {
         std::ostringstream out;
         out.imbue(std::locale::classic());
-        out<<"One replay per case at nominal link SNR · DATA 0101010101 · 1 scored quiet slot · "
-            <<compute_name(compute);
+        out<<"One replay per case";
+        if(!includes_acoustic)out<<" at nominal link SNR";
+        out<<" · DATA 0101010101 · 1 scored quiet slot · "<<compute_name(compute);
         if(batch.workspace_budget_bytes) {
             out<<" · DSP "<<workspace_size_text(batch.workspace_budget_bytes);
             if(batch.workspace_leased_bytes)
@@ -1575,7 +1586,13 @@ struct Controller::Impl {
             out<<"\nOscillator environment · Auto (Indoor operation)";
         if(includes_eme)
             out<<"\nEME · 1.5 kW TX · "<<launch_command::format_number(eme_suite_loss_db)
-                <<" dB loss · −178 dBm/Hz noise · 5.8 GHz RF shift · Verified GPSDO OCXO lock";
+                <<" dB loss · −178 dBm/Hz noise · 5.8 GHz RF shift · Verified GPSDO lock";
+        if(includes_acoustic) {
+            out<<"\nAcoustic · 1 W TX · "<<launch_command::format_number(acoustic_suite_loss_db)
+                <<" dB loss · −73.5 dBm/Hz noise · "<<launch_command::format_number(acoustic_suite_margin_ceiling_db)
+                <<" dB sensitivity ceiling applied as attenuation";
+            if(includes_hf||includes_sub9||includes_eme)out<<" · Other suites use nominal link SNR";
+        }
         out<<"\nAssignment counts describe batches · case wall times can overlap"
             <<" · launch offsets from start of simulation batch\n"
             <<"One scheduled RF interruption per DATA word · up to one third of modeled TX energy headroom · radio restarts on return\n"
@@ -1618,7 +1635,10 @@ struct Controller::Impl {
             return is_sub9_spread_test_suite(test.suite);
         });
         const bool includes_eme=std::ranges::any_of(cases,[](const auto& test) {
-            return test.suite==SpreadTestSuite::eme_ocxo;
+            return is_eme_spread_test_suite(test.suite);
+        });
+        const bool includes_acoustic=std::ranges::any_of(cases,[](const auto& test) {
+            return test.suite==SpreadTestSuite::acoustic;
         });
         SuiteFailureLog failures;
         ActivityWindow::Counts completed_work{};
@@ -1674,7 +1694,7 @@ struct Controller::Impl {
                         std::to_string(running_count)+" running · "+std::to_string(queued)+" queued";
                     text=suite_report(cases,rows,request.compute,batch,finished,
                         std::chrono::duration<double>(ReplayClock::now()-suite_started).count(),
-                        includes_hf,includes_sub9,includes_eme);
+                        includes_hf,includes_sub9,includes_eme,includes_acoustic);
                 }
                 switch(batch.wait_reason) {
                 case SuiteWaitReason::none:break;
@@ -1984,8 +2004,7 @@ struct Controller::Impl {
         if(!simulation_ready||running)return;
         replay_position_seconds=0;
         replay_index=replay_capture_index=0;
-        waterfall.clear();
-        waterfall.set_replay_position(0);
+        waterfall.begin_replay(replay_captures);
         waterfall.set_follow(true);
         auto& scope=fields[index(Field::matrix_scope_view)].selected;
         if(scope=="transmit")scope=receive_scope_view;
@@ -2739,8 +2758,8 @@ void Controller::activate(Command command) {
                 std::string_view preset;
                 switch(command) {
                 case Command::matrix_load_acoustic_preset:
-                    preset="--modem matrix --tx-power 1W --path-loss-db 4.21 --noise-dbm-hz -73.5 --extra-margin-db 20 "
-                        "--oscillator crystal --rf-oscillator crystal --spread-preset acoustic-worst "
+                    preset="--modem matrix --tx-power 1W --path-loss-db 4.21 --noise-dbm-hz -73.5 --extra-margin-db 60 "
+                        "--oscillator crystal --rf-oscillator crystal --spread-preset none "
                         "--waveform auto --shift 0 --carrier auto --oscillator-environment verified-lock";
                     break;
                 case Command::matrix_load_sub9_preset:
@@ -3187,7 +3206,12 @@ void Controller::activate(Command command) {
             const auto guard_hz=double(search.carrier_radius_hz)+
                 (profile.wide_offset_pool()?search.wide_offset_guard_hz:0.)+
                 (profile.hopping?6*profile.bin_spacing_hz():0.);
-            impl_->waterfall.configure_profile(profile,guard_hz,source=="simulation"&&(long_tone||profile.sub9()));
+            const auto declared_slew=impl_->applied_link?
+                impl_->applied_link->declared_oscillators.carrier_slew_hz_per_second.value_or(0.):0.;
+            const auto search_slew=std::max(double(search.drift_trial_hz_per_second),
+                double(search.carrier_slew_hz_per_second.value_or(0.f)));
+            impl_->waterfall.configure_profile(profile,guard_hz,source=="simulation"&&(long_tone||profile.sub9()),
+                                               std::max(declared_slew,search_slew));
             impl_->refresh_processing();
             ++impl_->bitmap_revision;
             if(source=="simulation") {

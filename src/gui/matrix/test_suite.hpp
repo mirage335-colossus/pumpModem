@@ -28,18 +28,19 @@ inline bool suite_has_independent_rf_reference(const matrix::SimulationOscillato
     return !oscillator.shared_reference && oscillator.rf_bound_ppm > 0. && oscillator.shift_hz != 0.;
 }
 
-inline double suite_outage_energy_limit(const matrix::LinkPlan& plan) {
-    return matrix::interruption_energy_limit(plan.uninterrupted_margin_db.value_or(plan.margin_db));
+inline double suite_outage_energy_limit(const matrix::LinkPlan& plan, double attenuation_db = 0.) {
+    const auto remaining_margin = plan.uninterrupted_margin_db.value_or(plan.margin_db) - attenuation_db;
+    return matrix::interruption_energy_limit(remaining_margin);
 }
 
 inline std::vector<matrix::SimulationDataOutage> suite_data_outages(const matrix::LinkPlan& plan,
-        std::size_t word_count, std::uint64_t case_seed) {
+        std::size_t word_count, std::uint64_t case_seed, double attenuation_db = 0.) {
     const auto& profile = plan.profile;
     const auto tones = static_cast<unsigned>(profile.tone_count());
     if (profile.hopping || tones < 3)
         throw std::invalid_argument("Matrix suite interruptions require nonhopping DATA tones");
     if (!word_count) return {};
-    const auto max_muted = static_cast<unsigned>(suite_outage_energy_limit(plan) * tones);
+    const auto max_muted = static_cast<unsigned>(suite_outage_energy_limit(plan, attenuation_db) * tones);
     if (!max_muted)
         throw std::invalid_argument("Matrix suite interruption budget cannot mute one DATA tone");
 
@@ -114,10 +115,12 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
 
     Simulation channel;
     apply_declared_simulation(channel, plan);
-    channel.block_en0_db = std::min(100., plan.block_en0_db);
+    // Keep the planned link quote intact for reports; attenuation models the
+    // test's stated sensitivity endpoint on the generated receive signal.
+    channel.block_en0_db = std::min(100., plan.block_en0_db - test.attenuation_db);
     channel.seed = seed;
     if (outages.empty()) {
-        channel.data_outages = suite_data_outages(plan, payloads.size(), seed);
+        channel.data_outages = suite_data_outages(plan, payloads.size(), seed, test.attenuation_db);
     } else {
         if (outages.size() != payloads.size())
             throw std::invalid_argument("Matrix suite requires one interruption per DATA word");

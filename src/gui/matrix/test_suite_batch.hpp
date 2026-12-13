@@ -336,7 +336,8 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                 const auto date = std::chrono::time_point_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now());
                 const auto launch = Clock::now();
                 try {
-                    auto outages = suite_data_outages(cases[i].plan, suite_words.size(), seed);
+                    auto outages = suite_data_outages(cases[i].plan, suite_words.size(), seed,
+                        cases[i].attenuation_db);
                     execution::Task worker([&, i, lanes, seed, date, memory, outages,
                                              grouped = search.grouped_carrier_corrections](std::stop_token child_stop) {
                         std::stop_source cancellation;

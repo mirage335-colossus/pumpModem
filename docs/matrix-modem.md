@@ -111,9 +111,28 @@ before the channel.
 power from the receiver's actual input across the configured search band,
 within the retained capture bins. Simulation uses the modeled noise power per
 FFT bin as a common reference. Live audio tracks a smoothed noise estimate
-across the receive band and keeps each estimate with its captured row. The
-caption gives the reference and resolution. Retuning future link settings
-keeps the original capture geometry when replaying a completed simulation.
+across the receive band. The estimate rises gradually and falls more quickly
+after the input quiets down. Noise and weak tones use a narrow color scale
+relative to that floor. When a strong input would clip a substantial part of
+the band, the live display extends the upper scale immediately and returns
+gradually as the input quiets. Each captured row keeps its noise reference
+and upper scale, so later input cannot recolor earlier rows. The caption
+gives the reference and resolution. Retuning future link settings keeps the
+original capture geometry when replaying a completed simulation.
+
+For long held tones in live HF, Receive spectrum averages recent full FFTs
+in linear power relative to their stored noise estimates. The lookback is
+bounded to 256 FFTs and a quarter of one tone. A declared carrier slew
+shortens it further to limit motion during the lookback to half a bin. The
+caption reports the lookback, and the display uses a narrower −1 to +3 dB
+noise-relative scale once 16 looks are available. Gaps, partial rows and
+broadband overload reset the average. Power averaging reduces noise
+variation at the raw FFT resolution. Each result is displayed at the time
+of the newest contributing row. Captured FFT shows individual measurements.
+A native synthetic check used a stable tone 9 dB below one FFT bin's noise.
+Across 128 displayed rows, 256-look averaging put the tone above the local
+background in 75% of rows versus 40% for individual FFTs. The line remained
+faint in some rows. The lookback was 40.96 seconds at 6.25 Hz spacing.
 
 For long simulations, the receive spectrum averages up to 256 evenly spaced,
 non-overlapping FFTs per time interval in linear power. Each interval uses
@@ -124,9 +143,14 @@ interval it represents.
 This makes sustained weak tones easier to see against noise without using
 decoded tone identities to build the spectrum. Narrow, stable tones benefit
 from a longer FFT aperture, while spread and drift limit that aperture.
-The noise-relative scale is −3 to +9 dB for a single FFT and −1 to +3 dB
-for the long replay averages. Sub9 averages use shorter replay intervals
-when the tone hold is short and a fixed −5 to +10 dB scale. Zero padding
+The noise-relative scale is normally −3 to +9 dB for a single FFT and
+−1 to +3 dB for the long replay averages. For a strong single-FFT simulation,
+Receive spectrum and Captured FFT use a higher ceiling fixed from the peak
+measured above modeled noise across the replay. Levels through +3 dB keep
+their original color scale and higher values share the upper half of the
+palette. Both views report their display range in the caption. Sub9 averages
+use shorter replay intervals when the tone hold is short and a fixed −5 to
++10 dB scale. Zero padding
 samples each 200-second spectrum at 1.25 mHz steps. The aperture's 5 mHz
 resolution remains the same. When pixels are wider than the frequency bins,
 each pixel keeps the strongest included bin so narrow lines remain visible.
@@ -2000,8 +2024,15 @@ within 15% of the smallest reference DSP workspace estimate. The work band
 reflects timing variation in brief matched CPU replays. The workspace band
 is a planning allowance based on one CPU lane, before local worker stacks
 and accelerator staging. Both peers use the same ranking. The operation
-still checks the workspace available locally. The long-word equal-airtime
-interleaving refinement uses its existing absolute work cap to preserve
+still checks the workspace available locally. A selected one-copy 15.625 Hz
+word without a tone hold can switch to 31.25 Hz rate and spacing. The faster
+plan must meet the requested reserve, keep the nominal keyed bandwidth and
+clock and drift trials, and stay within the baseline workspace band and the
+nominal fast-link work reference. With **None** spread, Auto can shorten an
+unheld single-copy baseline to 62.5 Hz rate and spacing when the one-copy
+candidate meets the reserve and both receive-work and workspace bounds with
+nominal clock and drift trials. The long-word equal-airtime interleaving
+refinement uses its existing absolute work cap to preserve
 interruption tolerance. The wide-offset planner retains the shorter full-pool
 alternative to extended four-tone holds when it fits the nominal receiver
 work reference. These refinements have separate bounds from the base ranking.
@@ -2125,6 +2156,57 @@ full clock search took 0.56–0.66 s/s. These short timing checks used UTC
 acquisition, 20 ms input chunks, CPU processing and fresh quiet noise. They
 show the compute cost of the faster search on this host. Finite samples,
 over-the-air sensitivity and broader hardware capacity remain distinct.
+
+The Console EME preset with a verified GPSDO and EME Focused spread uses
+31.25 Hz rate and spacing. Compared with 15.625 Hz, it reduces DATA and each
+quiet slot from 2.048 to 1.024 seconds with about 28.0 dB modeled margin
+against a 3 dB reserve. The 2 kHz nominal placement band has 64 positions
+instead of 128. Peers using Auto need the same selection rules to agree on
+the waveform. At 1.5 kW, DATA energy falls from 3,072 to 1,536 joules per
+word. This reduces transmission exposure time and energy. Interception
+probability also depends on the observer and frequency grid.
+
+Two warmed 2-second blind quiet windows on the Ryzen 5 PRO 5650U used
+0.390–0.410 receiver seconds per input second for the faster EME profile
+with all 12 logical cores and 24 software workers, versus 0.116–0.122
+for the slower one. Both kept the full ±100 ppm clock trials and scored
+the complete windows without input gaps. On two physical cores with four
+workers the faster profile took about 0.77 s/s. One worker on one core took
+1.67–1.71 s/s in shorter 1.1-second windows. The two profiles quote the same
+150.4 MiB reference workspace. These replay timings characterize the scoped
+CPU allocation and blind quiet search.
+
+The Console **Acoustic** preset leaves the waveform on **Auto** and sets
+**None** spread and a 60 dB reserve. Auto selects 62.5 Hz rate and spacing
+for the preset's declared budget. One DATA word and
+each quiet slot last 0.512 seconds. The 1 W, 4.21 dB loss and −73.5 dBm/Hz
+declarations give about 69.8 dB of modeled margin. The flat-link planner
+accounts for the declared crystal clock tolerance using the nominal clock
+trial. This preset assumes a strong direct path. The 60 dB reserve is an
+energy allowance. With **None** spread, the nominal simulation uses a flat
+channel. For substantial delayed paths, select
+**Acoustic Worst** and **Auto** in Matrix Modem. Its 35 ms differential delay
+requires at least 140 ms per tone under the ordinary guard, which selects
+160 ms tones and a 5.120-second single-copy DATA word at the same link budget.
+
+The Acoustic message `the quick brown fox jumps over the lazy dog lorem ipsum`
+compresses to 30 DATA words and takes 15.360 seconds of DATA airtime.
+In nominal simulation its measured FFT peaks are about 81 dB above the
+modeled noise. The extended replay scale separates the strong tones and
+their FFT leakage while showing the same input power values.
+
+On the Ryzen 5 PRO 5650U with 24 receiver workers, two warmed 2-second quiet
+windows fed in 20 ms IQ chunks took 0.420–0.433 compute seconds per scored
+second with detector history enabled. A matched recheck with history enabled
+across 20, 50, 128 and 512 ms chunks and full 2-second pushes took
+0.414–0.472 s/s with the same scored coverage and no input gaps. The 512 ms
+chunks match the maximum IQ prefix the native live queue can combine for
+this waveform. An earlier history-off bulk run took 1.05–1.08 s/s, compared
+with 0.424–0.430 s/s on recheck. A separate native IQ check with a single 35 ms echo at −12 dB,
+±100 ppm clock offsets, and ±5.75 s UTC mismatch recovered DATA and scored
+quiet in both runs. Room performance depends on the actual echo strength,
+phase and delay.
+
 For native planning with three drift trials, the largest
 centered residual is a quarter of the drift bound times the word duration.
 The automatic model admits durations with a residual of at most half the
@@ -2276,8 +2358,8 @@ uses the existing Auto catalogue and runs one replay per case by default.
 
 ### Test Suites
 
-The last Matrix tab, **Test Suites**, has separate HF, Sub-9kHz and
-Earth–Moon–Earth groups. Each HF oscillator suite covers every
+The last Matrix tab, **Test Suites**, has separate HF, Sub-9kHz,
+Earth–Moon–Earth and Acoustic groups. Each HF oscillator suite covers every
 Console Doppler / delay declaration, including None.
 
 | HF suite | Baseband clock | RF shift oscillator |
@@ -2304,18 +2386,33 @@ TCXO (no oven)** model. OCXO uses **GPSDO: OCXO**. A rejected plan is
 reported as skipped at the configured loss.
 
 The boxed **Earth–Moon–Earth Test Suites** group models a 25 m transmitting
-dish and a 3 m receiving dish. **EME GPSDO OCXO - Focused** runs the **EME
-focused** declaration (6 Hz Doppler, 0.5 ms delay) at 1.5 kW TX power,
+dish and a 3 m receiving dish. **EME GPSDO OCXO - Focused** and
+**EME GPSDO hobbyist XO - Focused** each run the **EME focused** declaration
+(6 Hz Doppler, 0.5 ms delay) at 1.5 kW TX power,
 186 dB equivalent path loss, −178 dBm/Hz noise density and a 5.8 GHz RF
 shift. The dish sizes describe the equivalent link loss.
-The test uses a shared GPSDO OCXO with **Verified GPSDO lock**, Auto carrier
-and waveform, and a 3 dB planning reserve. At 5.8 GHz the ordinary OCXO
+Each test uses its named GPSDO as the shared baseband and RF reference,
+with **Verified GPSDO lock**, Auto carrier and waveform, and a 3 dB planning
+reserve. At 5.8 GHz the ordinary OCXO
 environment's ±580 Hz bound exceeds the current receiver search budget.
 The verified-lock model budgets about ±0.58 Hz of reference error. The
 focused spread applies around the tuned carrier, with bulk lunar Doppler
 assumed to be compensated by the station.
-In the modeled case Auto selects 15.625 Hz rate and spacing, with 2.048 s
-of DATA airtime and 30.94 dB estimated margin.
+Auto selects 31.25 Hz rate and spacing for both profiles, with 1.024 s of
+DATA airtime and 28.01 dB estimated margin. The verified OCXO allowance is
+0.058 Hz/s carrier slew. The verified hobbyist XO allowance is 0.58 Hz/s.
+
+**Acoustic - All Spreads** runs **None** and **Acoustic Worst** at fixed
+1 W TX power, 4.21 dB path loss, −73.5 dBm/Hz noise, independent crystal
+references, zero RF shift, Auto carrier and waveform, and the supplied
+verified-lock setting. Each case asks the planner for the full **96 dB
+sensitivity ceiling** and applies 96 dB additional attenuation in the replay.
+The log shows the nominal link margin, applied attenuation and remaining
+headroom after the scheduled interruption. Both current plans use 6.25 Hz
+spacing with four copies of 16-cell tones, giving 327.68 seconds of DATA
+airtime and 3.29 dB-Hz replay C/N₀. A bounded native check recovered DATA
+and scored quiet for both spreads with a six-tone phase-reset interruption
+at that attenuation. The suite reports each fresh replay's own result.
 
 The Console's **EME** button uses a crystal baseband clock and an
 independent GPSDO XO RF reference with verified lock. The **Sub9**
@@ -2324,8 +2421,8 @@ The Console also offers independent editable EME presets for TX power,
 loss, noise and RF shift. **EME 1.5 kW** enters 1500 and sets the unit to W.
 
 **HF - All Test Suites** queues all four HF suites. **Sub9kHz - All Test
-Suites** queues both Sub-9kHz suites. **All Test Suites** also includes the
-EME case. The results stay grouped by suite.
+Suites** queues both Sub-9kHz suites. **All Test Suites** also queues the
+two EME suites and the two Acoustic cases. The results stay grouped by suite.
 
 Enable **Test to Fail** before starting a suite to repeat that selection
 until you press **Cancel**. Each round uses fresh simulation inputs. The
@@ -2347,8 +2444,9 @@ replay recovered the scheduled DATA and one scored quiet slot with no
 extra DATA or input gaps. That replay used the full 55 Hz Gaussian spread,
 11 ms delay, independent aperiodic clock and RF motion, a −5.75 s UTC
 capture offset and fresh background noise.
-Each round runs the accepted cases once at the selected loss and nominal C/N₀ using
-the declared propagation and oscillator models with fresh background noise.
+Each round runs the accepted cases once using the declared propagation and
+oscillator models with fresh background noise. HF, Sub-9kHz and EME use the
+nominal C/N₀ at their selected loss. Acoustic uses 96 dB of added attenuation.
 Each case uses the public Amateur key and sends `0101010101` in simulation.
 Sub-9kHz cases use blind UTC acquisition over the first 20 seconds of
 capture, which cover the one scheduled DATA opening. A missed word fails

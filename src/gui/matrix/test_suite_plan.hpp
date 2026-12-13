@@ -31,16 +31,19 @@ inline std::vector<tuning::SpreadPreset> matrix_spread_options() {
     return spreads;
 }
 
-enum class SpreadTestSuite { hf, hf_gpsdo, hf_mediocre, hf_crystal, all, sub9_tcxo, sub9_ocxo, hf_all, sub9_all, eme_ocxo };
+enum class SpreadTestSuite { hf, hf_gpsdo, hf_mediocre, hf_crystal, all, sub9_tcxo, sub9_ocxo, hf_all, sub9_all, eme_ocxo, acoustic, eme_xo };
 
 inline constexpr double hf_suite_loss_ceiling_db = 210.;
 inline constexpr double sub9_suite_loss_db = 109.;
 inline constexpr double eme_suite_loss_db = 186.;
 inline constexpr double eme_suite_power_watts = 1500.;
+inline constexpr double acoustic_suite_loss_db = 4.21;
+inline constexpr double acoustic_suite_margin_ceiling_db = 96.;
 inline constexpr std::string_view eme_suite_spread = "eme-focused";
 inline constexpr std::array spread_test_suites{SpreadTestSuite::hf, SpreadTestSuite::hf_gpsdo,
     SpreadTestSuite::hf_mediocre, SpreadTestSuite::hf_crystal, SpreadTestSuite::sub9_tcxo,
-    SpreadTestSuite::sub9_ocxo, SpreadTestSuite::eme_ocxo};
+    SpreadTestSuite::sub9_ocxo, SpreadTestSuite::eme_ocxo, SpreadTestSuite::eme_xo,
+    SpreadTestSuite::acoustic};
 
 inline constexpr bool is_sub9_spread_test_suite(SpreadTestSuite suite) {
     return suite == SpreadTestSuite::sub9_tcxo || suite == SpreadTestSuite::sub9_ocxo;
@@ -49,6 +52,10 @@ inline constexpr bool is_sub9_spread_test_suite(SpreadTestSuite suite) {
 inline constexpr bool is_hf_spread_test_suite(SpreadTestSuite suite) {
     return suite == SpreadTestSuite::hf || suite == SpreadTestSuite::hf_gpsdo ||
         suite == SpreadTestSuite::hf_mediocre || suite == SpreadTestSuite::hf_crystal;
+}
+
+inline constexpr bool is_eme_spread_test_suite(SpreadTestSuite suite) {
+    return suite == SpreadTestSuite::eme_ocxo || suite == SpreadTestSuite::eme_xo;
 }
 
 inline constexpr bool includes_spread_test_suite(SpreadTestSuite requested, SpreadTestSuite individual) {
@@ -72,6 +79,8 @@ inline constexpr SpreadTestSettings spread_test_settings(SpreadTestSuite suite) 
     case SpreadTestSuite::sub9_tcxo: return {"Sub9kHz GPSDO TCXO", "gpsdo-tcxo", "baseband-clock"};
     case SpreadTestSuite::sub9_ocxo: return {"Sub9kHz GPSDO OCXO", "gpsdo-ocxo", "baseband-clock"};
     case SpreadTestSuite::eme_ocxo: return {"EME GPSDO OCXO", "gpsdo-ocxo", "baseband-clock"};
+    case SpreadTestSuite::acoustic: return {"Acoustic", "crystal", "crystal"};
+    case SpreadTestSuite::eme_xo: return {"EME GPSDO hobbyist XO", "gpsdo-xo", "baseband-clock"};
     case SpreadTestSuite::hf_all:
     case SpreadTestSuite::sub9_all:
     case SpreadTestSuite::all: break;
@@ -91,8 +100,13 @@ inline constexpr std::string_view spread_test_suite_name(SpreadTestSuite suite) 
 inline matrix::LinkInputs spread_test_suite_link_inputs(SpreadTestSuite suite, std::string_view spread,
                                                       double path_loss_db) {
     const auto settings = spread_test_settings(suite);
+    if (suite == SpreadTestSuite::acoustic)
+        return {.transmit_dbm = 30., .path_loss_db = path_loss_db, .noise_dbm_hz = -73.5,
+            .reserve_db = acoustic_suite_margin_ceiling_db, .shift_hz = 0.,
+            .baseband_oscillator = settings.baseband_oscillator, .shift_oscillator = settings.shift_oscillator,
+            .spread = spread, .oscillator_environment = matrix::OscillatorEnvironment::verified_lock};
     const bool sub9 = is_sub9_spread_test_suite(suite);
-    const bool eme = suite == SpreadTestSuite::eme_ocxo;
+    const bool eme = is_eme_spread_test_suite(suite);
     return {.transmit_dbm = eme ? 10. * std::log10(eme_suite_power_watts * 1000.) :
             (sub9 ? 10. * std::log10(50.) : 0.), .path_loss_db = path_loss_db,
         .noise_dbm_hz = eme ? -178. : (sub9 ? -89. : -174.), .reserve_db = 3.,
@@ -108,6 +122,7 @@ struct SuiteCase {
     double path_loss_db;
     matrix::LinkPlan plan;
     SpreadTestSuite suite;
+    double attenuation_db = 0.;
 };
 
 inline std::vector<SuiteCase> plan_spread_test_suite(SpreadTestSuite selected, std::stop_token stop = {}) {
@@ -118,19 +133,25 @@ inline std::vector<SuiteCase> plan_spread_test_suite(SpreadTestSuite selected, s
     for (const auto suite : spread_test_suites) {
         if (!includes_spread_test_suite(selected, suite)) continue;
         const bool sub9 = is_sub9_spread_test_suite(suite);
-        const bool eme = suite == SpreadTestSuite::eme_ocxo;
+        const bool eme = is_eme_spread_test_suite(suite);
+        const bool acoustic = suite == SpreadTestSuite::acoustic;
+        std::optional<double> fixed_loss;
+        if (acoustic) fixed_loss = acoustic_suite_loss_db;
+        else if (sub9) fixed_loss = sub9_suite_loss_db;
+        else if (eme) fixed_loss = eme_suite_loss_db;
         for (const auto& spread : spreads) {
             if (sub9 && spread.id != "none" && spread.id != "sub9-best" && spread.id != "sub9-moderate") continue;
             if (eme && spread.id != eme_suite_spread) continue;
-            int loss = static_cast<int>((eme ? eme_suite_loss_db :
-                (sub9 ? sub9_suite_loss_db : hf_suite_loss_ceiling_db)) * tenths_per_db);
+            if (acoustic && spread.id != "none" && spread.id != "acoustic-worst") continue;
+            int loss = static_cast<int>(hf_suite_loss_ceiling_db * tenths_per_db);
             for (;;) {
                 execution::checkpoint();
                 if (stop.stop_requested()) return {};
-                const auto path_loss_db = double(loss) / tenths_per_db;
+                const auto path_loss_db = fixed_loss.value_or(double(loss) / tenths_per_db);
                 auto plan = matrix::plan_link(spread_test_suite_link_inputs(suite, spread.id, path_loss_db), geometry);
-                if (sub9 || eme || plan.fits || !loss || plan.word_seconds == 0.) {
-                    cases.push_back({spread.id, spread.name, path_loss_db, std::move(plan), suite});
+                if (fixed_loss || plan.fits || !loss || plan.word_seconds == 0.) {
+                    cases.push_back({spread.id, spread.name, path_loss_db, std::move(plan), suite,
+                        acoustic ? acoustic_suite_margin_ceiling_db : 0.});
                     break;
                 }
                 // A rejection considers all eligible profiles. Lowering loss

@@ -487,6 +487,228 @@ void receive_spectrum_keeps_noise_scale_and_guarded_frequency_bins() {
           "Matrix score disclosure changed the received spectral baseline or frequency grid");
 }
 
+void replay_waterfall_extends_its_scale_for_strong_measured_bins() {
+    using namespace matrix;
+    using namespace matrix_ui;
+    constexpr unsigned width=grid_positions, height=1;
+    constexpr unsigned noise_bin=21, leakage_bin=22, strong_bin=23;
+    constexpr float noise_db=-100.f;
+    Profile profile;
+    const auto make_capture=[&](std::uint64_t first_sample, bool leakage, bool strong) {
+        auto capture=std::make_shared<CaptureRow>();
+        capture->first_sample=first_sample;
+        capture->noise_reference_db=noise_db;
+        capture->power_db.fill(noise_db);
+        if(leakage)capture->power_db[leakage_bin]=noise_db+8.f;
+        if(strong)capture->power_db[strong_bin]=noise_db+83.f;
+        return std::shared_ptr<const CaptureRow>(std::move(capture));
+    };
+    const auto quiet=make_capture(0,false,false);
+    const auto leakage=make_capture(cell_samples,true,false);
+    const auto strong=make_capture(2*cell_samples,false,true);
+    const std::array<std::shared_ptr<const CaptureRow>,3> captures{quiet,leakage,strong};
+
+    Waterfall baseline;
+    baseline.configure_profile(profile);
+    baseline.set_view(WaterfallView::receive_spectrum);
+    baseline.begin_replay(std::span{captures}.first(1));
+    baseline.push_live(quiet);
+    baseline.set_replay_position(cell_samples);
+    const auto baseline_image=paint_waterfall(baseline,width,height);
+
+    Waterfall replay;
+    replay.configure_profile(profile);
+    replay.set_view(WaterfallView::receive_spectrum);
+    replay.begin_replay(captures);
+    for(const auto& capture:captures)replay.push_live(capture);
+    replay.set_replay_position(3*cell_samples);
+    const auto receive_image=paint_waterfall(replay,width,height);
+    const auto noise_pixel=waterfall_pixel(receive_image,noise_bin,0);
+    const auto leakage_pixel=waterfall_pixel(receive_image,leakage_bin,0);
+    const auto strong_pixel=waterfall_pixel(receive_image,strong_bin,0);
+    const auto luminance=[](const auto& rgb) {return 77*rgb[0]+150*rgb[1]+29*rgb[2];};
+    check(noise_pixel==waterfall_pixel(baseline_image,noise_bin,0)&&
+          luminance(noise_pixel)<luminance(leakage_pixel)&&
+          luminance(leakage_pixel)<luminance(strong_pixel),
+          "Matrix replay scale changed its noise color or failed to separate leakage from strong bins");
+    const auto receive_caption=replay.band_caption();
+    check(receive_caption.find("6.25 Hz bins")!=std::string::npos&&
+          receive_caption.find("-3 to +84 dB vs modeled noise")!=std::string::npos&&
+          receive_caption.find("20.48 s window")!=std::string::npos,
+          "Matrix strong replay caption omitted its measured bin spacing, fixed range, or physical duration");
+
+    replay.select_row(1);
+    check(replay.band_caption().find("-3 to +84 dB vs modeled noise")!=std::string::npos,
+          "Matrix replay scroll selection changed the waterfall scale derived from the whole capture");
+    replay.set_follow(true);
+    replay.set_view(WaterfallView::fft_power);
+    const auto fft_image=paint_waterfall(replay,width,height);
+    check(waterfall_pixel(fft_image,strong_bin,0)[2]>waterfall_pixel(fft_image,noise_bin,0)[2]&&
+          replay.band_caption().find("-12 to +84 dB vs modeled noise")!=std::string::npos,
+          "Matrix captured FFT did not share the strong replay ceiling");
+
+    replay.begin_replay(std::span{captures}.first(1));
+    replay.set_follow(true);
+    replay.set_view(WaterfallView::receive_spectrum);
+    replay.push_live(quiet);
+    replay.set_replay_position(cell_samples);
+    check(replay.band_caption().find("-3 to +9 dB vs modeled noise")!=std::string::npos&&
+          replay.band_caption().find("+84 dB") == std::string::npos,
+          "Matrix weak replay retained the previous strong replay's waterfall ceiling");
+}
+
+void live_waterfall_adapts_high_contrast_without_recoloring_history() {
+    using namespace matrix;
+    using namespace matrix_ui;
+    constexpr unsigned width=grid_positions, height=128;
+    constexpr unsigned noise_bin=80, leakage_bin=20, strong_bin=60;
+    constexpr float floor_db=-40.f;
+    const auto make_capture=[&](std::uint64_t first_sample, bool many_leaks, bool strong,
+                                bool gap=false) {
+        CaptureRow capture;
+        capture.first_sample=first_sample;
+        capture.gap_before=gap;
+        capture.power_db.fill(floor_db);
+        if(many_leaks)for(unsigned bin=0;bin<50;++bin)capture.power_db[bin]=floor_db+12.f;
+        if(strong)capture.power_db[strong_bin]=floor_db+30.f;
+        return capture;
+    };
+    const auto luminance=[](const auto& rgb) {return 77*rgb[0]+150*rgb[1]+29*rgb[2];};
+
+    Waterfall waterfall;
+    waterfall.set_view(WaterfallView::receive_spectrum);
+    waterfall.push_live(make_capture(0,false,false));
+    waterfall.select_row(0);
+    const auto old_row=paint_waterfall(waterfall,width,height);
+    waterfall.push_live(make_capture(cell_samples,true,true));
+    check(paint_waterfall(waterfall,width,height).pixels()==old_row.pixels(),
+          "Matrix live contrast update recolored a historical row while it was selected");
+    waterfall.set_follow(true);
+    const auto live_caption=waterfall.band_caption();
+    const auto live_image=paint_waterfall(waterfall,width,height);
+    const auto noise=luminance(waterfall_pixel(live_image,noise_bin,height-1));
+    const auto leakage=luminance(waterfall_pixel(live_image,leakage_bin,height-1));
+    const auto strong=luminance(waterfall_pixel(live_image,strong_bin,height-1));
+    check(live_caption.find("dB vs estimated noise")!=std::string::npos&&
+          live_caption.find("adaptive highs")!=std::string::npos&&noise<leakage&&leakage<strong,
+          "Matrix live adaptive scale did not expose broad leakage and strong bins above the unchanged floor");
+
+    Waterfall isolated;
+    isolated.set_view(WaterfallView::receive_spectrum);
+    isolated.push_live(make_capture(0,false,false));
+    isolated.push_live(make_capture(cell_samples,false,true));
+    check(isolated.band_caption().find("-3 to +9 dB vs estimated noise")!=std::string::npos&&
+          isolated.band_caption().find("adaptive highs")==std::string::npos,
+          "Matrix live waterfall expanded its scale for one isolated strong line");
+
+    for(unsigned row=2;row<12;++row)
+        waterfall.push_live(make_capture(row*cell_samples,false,false));
+    check(waterfall.band_caption().find("-3 to +9 dB vs estimated noise")!=std::string::npos&&
+          waterfall.band_caption().find("adaptive highs")==std::string::npos,
+          "Matrix live waterfall did not release its high-end expansion during sustained quiet input");
+
+    Waterfall discontinuous;
+    discontinuous.set_view(WaterfallView::receive_spectrum);
+    discontinuous.push_live(make_capture(0,false,false));
+    discontinuous.push_live(make_capture(cell_samples,true,true));
+    check(discontinuous.band_caption().find("adaptive highs")!=std::string::npos,
+          "Matrix live fixture did not first establish adaptive headroom");
+    discontinuous.push_live(make_capture(2*cell_samples,false,false,true));
+    check(discontinuous.band_caption().find("-3 to +9 dB vs estimated noise")!=std::string::npos&&
+          discontinuous.band_caption().find("adaptive highs")==std::string::npos,
+          "Matrix input gap did not reset its live adaptive waterfall scale");
+}
+
+void long_live_waterfall_averages_weak_tones_in_linear_power() {
+    using namespace matrix;
+    using namespace matrix_ui;
+    constexpr unsigned width=grid_positions, height=1;
+    constexpr unsigned noise_bin=80, tone_bin=21;
+    constexpr float background_db=-100.f;
+    Profile profile;
+    profile.cells_per_tone=400;
+    Waterfall waterfall;
+    waterfall.configure_profile(profile);
+    waterfall.set_view(WaterfallView::receive_spectrum);
+    const auto capture=[&](std::uint64_t index, bool tone=false, bool broadband=false, bool gap=false) {
+        CaptureRow row;
+        row.first_sample=index*cell_samples;
+        row.gap_before=gap;
+        row.power_db.fill(background_db);
+        if(tone)row.power_db[tone_bin]=background_db+6.f;
+        if(broadband)row.power_db.fill(background_db+30.f);
+        return row;
+    };
+    for(std::uint64_t index=0;index<100;++index)
+        waterfall.push_live(capture(index,index%2==0));
+    waterfall.set_zoom(waterfall.maximum_zoom());
+    waterfall.select_row(0);
+    const auto averaged_caption=waterfall.band_caption();
+    const auto averaged=paint_waterfall(waterfall,width,height);
+    check(averaged_caption.find("100 recent FFTs")!=std::string::npos&&
+          waterfall_pixel(averaged,tone_bin,0)[2]>waterfall_pixel(averaged,noise_bin,0)[2],
+          "Matrix long-tone live spectrum did not average alternating weak-bin evidence over 100 FFTs");
+
+    waterfall.set_view(WaterfallView::fft_power);
+    const auto raw=paint_waterfall(waterfall,width,height);
+    check(waterfall_pixel(raw,tone_bin,0)==waterfall_pixel(raw,noise_bin,0),
+          "Matrix captured FFT did not retain the latest quiet frame while receive spectrum averaged history");
+
+    waterfall.set_view(WaterfallView::receive_spectrum);
+    waterfall.set_follow(true);
+    for(std::uint64_t index=100;index<200;++index)waterfall.push_live(capture(index));
+    waterfall.select_row(0);
+    const auto quiet_history=paint_waterfall(waterfall,width,height);
+    check(waterfall.band_caption().find("100 recent FFTs")!=std::string::npos&&
+          waterfall_pixel(quiet_history,tone_bin,0)==waterfall_pixel(quiet_history,noise_bin,0),
+          "Matrix live average retained an old tone after a full 100-frame quiet eviction");
+
+    waterfall.set_follow(true);
+    waterfall.push_live(capture(200,false,true));
+    check(waterfall.band_caption().find("recent FFTs")==std::string::npos,
+          "Matrix strong broadband input did not reset the weak-tone spectrum average");
+    waterfall.push_live(capture(201,false,false,true));
+    check(waterfall.band_caption().find("recent FFTs")==std::string::npos&&
+          waterfall.band_caption().find("-3 to +9 dB vs estimated noise")!=std::string::npos,
+          "Matrix live input gap did not reset the recent FFT average and narrow single-frame scale");
+}
+
+void long_live_waterfall_rebuilds_recent_average_after_scrollback_replacement() {
+    using namespace matrix;
+    using namespace matrix_ui;
+    constexpr unsigned width=grid_positions, height=1;
+    constexpr unsigned tone_bin=21, noise_bin=80;
+    constexpr float background_db=-100.f;
+    Profile profile;
+    profile.cells_per_tone=400;
+    Waterfall waterfall;
+    waterfall.configure_profile(profile);
+    waterfall.set_view(WaterfallView::receive_spectrum);
+    const auto capture=[&](std::uint64_t index) {
+        CaptureRow row;
+        row.first_sample=index*cell_samples;
+        row.power_db.fill(background_db);
+        if(index%2==0)row.power_db[tone_bin]=background_db+6.f;
+        return row;
+    };
+    for(std::uint64_t index=0;index<514;++index)waterfall.push_live(capture(index));
+    check(waterfall.history_size()==Waterfall::history_capacity&&
+          waterfall.band_caption().find("100 recent FFTs")!=std::string::npos,
+          "Matrix long live average did not mature after its raw history rolled");
+    waterfall.set_zoom(waterfall.maximum_zoom());
+    const auto before_caption=waterfall.band_caption();
+    const auto before=paint_waterfall(waterfall,width,height);
+
+    // Replace the second retained cell. Its predecessor still has a 100-look
+    // accumulator that includes cells already discarded from raw history.
+    waterfall.push_live(capture(3));
+    const auto after_caption=waterfall.band_caption();
+    const auto after=paint_waterfall(waterfall,width,height);
+    check(after_caption==before_caption&&after.pixels()==before.pixels()&&
+          waterfall_pixel(after,tone_bin,0)[2]>waterfall_pixel(after,noise_bin,0)[2],
+          "Matrix long live average changed at the newest row after replacing an early retained cell");
+}
+
 void receive_spectrum_integrates_compressed_time_in_power() {
     using namespace matrix;
     using namespace matrix_ui;
@@ -3434,9 +3656,16 @@ void matrix_console_applies_link_presets() {
     check_preset(sub9,"--tx-power 50mW --path-loss-db 109 --noise-dbm-hz -89 --extra-margin-db 3 "
         "--oscillator gpsdo-xo --rf-oscillator baseband-clock --spread-preset sub9-best --waveform auto "
         "--shift 0 --carrier 8125 --oscillator-environment verified-lock");
-    check_preset(acoustic,"--tx-power 1W --path-loss-db 4.21 --noise-dbm-hz -73.5 --extra-margin-db 20 "
-        "--oscillator crystal --rf-oscillator crystal --spread-preset acoustic-worst --waveform auto "
+    check_preset(acoustic,"--tx-power 1W --path-loss-db 4.21 --noise-dbm-hz -73.5 --extra-margin-db 60 "
+        "--oscillator crystal --rf-oscillator crystal --spread-preset none --waveform auto "
         "--shift 0 --carrier auto --oscillator-environment verified-lock");
+    const auto& acoustic_estimate=app.field(F::matrix_link_plan).text;
+    check(acoustic_estimate.find("62.5 Hz rate / 62.5 Hz spacing")!=std::string::npos&&
+          acoustic_estimate.find("1 copies · 1 cells per tone · 0.51 s per 10-bit word")!=std::string::npos&&
+          acoustic_estimate.find("requested 60.00 dB")!=std::string::npos&&
+          app.field(F::matrix_profile).selected=="auto"&&
+          app.field(F::matrix_console_status).text.starts_with("FSK 62.5 Hz rate / 62.5 Hz spacing"),
+          "Acoustic Auto preset did not resolve to 62.5 Hz or retain its requested reserve");
     check(app.field(F::matrix_link_carrier).text=="Auto",
           "Switching from Sub9 did not reset its absolute carrier for Acoustic");
     check_preset(hf,"--tx-power 2mW --path-loss-db 150 --noise-dbm-hz -170 --extra-margin-db 3 "
@@ -3447,6 +3676,12 @@ void matrix_console_applies_link_presets() {
     check_preset(eme,"--tx-power 1500W --path-loss-db 186 --noise-dbm-hz -178 --extra-margin-db 3 "
         "--oscillator crystal --rf-oscillator gpsdo-xo --spread-preset eme-focused --waveform auto "
         "--shift 5.8e9 --carrier auto --oscillator-environment verified-lock");
+    const auto& eme_estimate=app.field(F::matrix_link_plan).text;
+    check(eme_estimate.find("31.25 Hz rate / 31.25 Hz spacing")!=std::string::npos&&
+          eme_estimate.find("1 copies · 1 cells per tone · 1.02 s per 10-bit word")!=std::string::npos&&
+          eme_estimate.find("requested 3.00 dB")!=std::string::npos&&
+          app.field(F::matrix_console_status).text.starts_with("FSK 31.25 Hz rate / 31.25 Hz spacing"),
+          "EME Auto did not select the shorter rate while preserving its requested reserve");
     check(app.field(F::matrix_link_baseband).selected=="crystal"&&
           app.field(F::matrix_link_shift_oscillator).selected=="gpsdo-xo"&&
           app.field(F::matrix_profile).selected=="auto"&&app.field(F::matrix_link_carrier).text=="Auto",
@@ -3805,6 +4040,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     const auto& run_tcxo=matrix_page_action(C::matrix_run_sub9_tcxo_suite,page);
     const auto& run_ocxo=matrix_page_action(C::matrix_run_sub9_ocxo_suite,page);
     const auto& run_eme=matrix_page_action(C::matrix_run_eme_ocxo_suite,page);
+    const auto& run_eme_xo=matrix_page_action(C::matrix_run_eme_xo_suite,page);
+    const auto& run_acoustic=matrix_page_action(C::matrix_run_acoustic_suite,page);
     const auto& run_all=matrix_page_action(C::matrix_run_all_suites,page);
     const auto& cancel=matrix_page_action(C::matrix_cancel_suite,page);
     const auto& status=matrix_page_control(F::matrix_suite_status,page);
@@ -3825,7 +4062,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
                      &run_crystal},
     };
     const auto runs_enabled=[&](bool enabled) {
-        return std::ranges::all_of(std::array{&run_all,&run_hf_all,&run_sub9_all,&run_tcxo,&run_ocxo,&run_eme},
+        return std::ranges::all_of(std::array{&run_all,&run_hf_all,&run_sub9_all,&run_tcxo,&run_ocxo,&run_eme,
+                                               &run_eme_xo,&run_acoustic},
             [&](const auto* action) {return app.control(*action).enabled==enabled;})&&
             std::ranges::all_of(suites,[&](const auto& suite) {
                 return app.control(*suite.action).enabled==enabled;
@@ -3838,6 +4076,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     check(app.control(run_all).visible&&app.control(run_all).label=="All Test Suites"&&
           app.control(run_hf_all).visible&&app.control(run_hf_all).label=="HF - All Test Suites"&&
           app.control(run_eme).visible&&app.control(run_eme).label=="EME GPSDO OCXO - Focused"&&
+          app.control(run_eme_xo).visible&&app.control(run_eme_xo).label=="EME GPSDO hobbyist XO - Focused"&&
+          app.control(run_acoustic).visible&&app.control(run_acoustic).label=="Acoustic - All Spreads"&&
           std::ranges::all_of(suites,[&](const auto& suite) {
         const auto action=app.control(*suite.action);
         return action.visible&&action.label==suite.button&&matrix_ui::spread_test_suite_name(suite.suite)==suite.heading;
@@ -3899,6 +4139,32 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     check(eme_panel.border&&in_eme_panel(run_eme)&&eme_button_layout.frame.y>=panel.frame.y+panel.frame.h&&
           layout_of(run_all).frame.y>=eme_panel.frame.y+eme_panel.frame.h,
           "The EME suite group overlaps the earlier groups or global actions");
+    const auto acoustic_frame_control=std::ranges::find_if(controls,[](const auto& item) {
+        return item.page==page&&ui::panel_frame(item)&&item.slot==ui::Slot::matrix_acoustic_suite_frame;
+    });
+    const auto acoustic_title=std::ranges::find_if(controls,[](const auto& item) {
+        return item.page==page&&item.slot==ui::Slot::matrix_acoustic_suite_title;
+    });
+    const auto acoustic_settings=std::ranges::find_if(controls,[](const auto& item) {
+        return item.page==page&&item.slot==ui::Slot::matrix_acoustic_suite_settings;
+    });
+    check(acoustic_frame_control!=controls.end()&&acoustic_title!=controls.end()&&
+          acoustic_settings!=controls.end()&&app.control(*acoustic_frame_control).visible&&
+          app.control(*acoustic_title).label=="Acoustic Test Suites"&&
+          app.control(*acoustic_settings).label.find("1 W TX · 4.21 dB loss · −73.5 dBm/Hz noise")!=std::string::npos&&
+          app.control(*acoustic_settings).label.find("96 dB sensitivity ceiling")!=std::string::npos,
+          "Matrix did not box the acoustic suite with its link settings and 96 dB sensitivity ceiling");
+    const auto acoustic_panel=layout_of(*acoustic_frame_control);
+    const auto in_acoustic_panel=[&](const ui::Control& item) {
+        const auto bounds=layout_of(item).frame;
+        return acoustic_panel.frame.x<bounds.x&&acoustic_panel.frame.y<bounds.y&&
+            bounds.x+bounds.w<acoustic_panel.frame.x+acoustic_panel.frame.w&&
+            bounds.y+bounds.h<acoustic_panel.frame.y+acoustic_panel.frame.h;
+    };
+    check(acoustic_panel.border&&in_acoustic_panel(run_acoustic)&&
+          acoustic_panel.frame.y>=eme_panel.frame.y+eme_panel.frame.h&&
+          layout_of(run_all).frame.y>=acoustic_panel.frame.y+acoustic_panel.frame.h,
+          "The acoustic suites do not fit in a separate boxed area after EME");
     const auto cpu_layout=app.control_layout(cpu_activity,sizing.min_width,sizing.min_height,controls);
     const auto gpu_layout=app.control_layout(gpu_activity,sizing.min_width,sizing.min_height,controls);
     check(cpu_layout.widget.y==gpu_layout.widget.y&&cpu_layout.widget.h==gpu_layout.widget.h&&
@@ -3937,16 +4203,21 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
           "Matrix planned spread cases after suite preparation was cancelled");
     const auto all_cases=matrix_ui::plan_spread_test_suite(Suite::all);
     const auto eme_cases=matrix_ui::plan_spread_test_suite(Suite::eme_ocxo);
+    const auto eme_xo_cases=matrix_ui::plan_spread_test_suite(Suite::eme_xo);
+    const auto acoustic_cases=matrix_ui::plan_spread_test_suite(Suite::acoustic);
     const matrix::Profile geometry{.address_mode=matrix::AddressMode::utc};
     const auto& spreads=app.field(F::matrix_link_spread).options;
     const auto spread_count=spreads.size();
     const auto hf_count=suites.size()*spread_count;
-    check(spread_count==13&&all_cases.size()==hf_count+7&&eme_cases.size()==1&&
+    check(spread_count==13&&all_cases.size()==hf_count+10&&eme_cases.size()==1&&eme_xo_cases.size()==1&&
+          acoustic_cases.size()==2&&acoustic_cases[0].spread_id=="none"&&
+          acoustic_cases[1].spread_id=="acoustic-worst"&&
           std::ranges::all_of(std::span(all_cases).subspan(hf_count),[](const auto& test) {
-              return test.suite==Suite::eme_ocxo||
+              return test.suite==Suite::eme_ocxo||test.suite==Suite::eme_xo||test.suite==Suite::acoustic||
                   (test.plan.profile.sub9()&&matrix_ui::includes_spread_test_suite(Suite::sub9_all,test.suite));
-          })&&all_cases.back().suite==Suite::eme_ocxo,
-          "Matrix All Test Suites did not plan HF, Sub9, and the EME focused case");
+          })&&all_cases[all_cases.size()-3].suite==Suite::eme_xo&&
+          all_cases[all_cases.size()-2].suite==Suite::acoustic&&all_cases.back().suite==Suite::acoustic,
+          "Matrix All Test Suites did not include the EME XO and both acoustic spread cases at the end");
     const auto eme_inputs=matrix_ui::spread_test_suite_link_inputs(Suite::eme_ocxo,"eme-focused",186.);
     const auto eme_direct=matrix::plan_link(eme_inputs,geometry);
     check(eme_cases.front().spread_id=="eme-focused"&&eme_cases.front().label=="EME focused 6Hz 0.5ms"&&
@@ -3960,9 +4231,47 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
           eme_cases.front().plan.profile.fsk_rate_hz()==eme_direct.profile.fsk_rate_hz()&&
           eme_cases.front().plan.profile.tone_spacing_hz()==eme_direct.profile.tone_spacing_hz(),
           "Matrix EME suite did not preserve its requested power, link, verified GPSDO, spread, and Auto profile");
+    const auto eme_xo_inputs=matrix_ui::spread_test_suite_link_inputs(Suite::eme_xo,"eme-focused",186.);
+    const auto eme_xo_direct=matrix::plan_link(eme_xo_inputs,geometry);
+    check(eme_xo_cases.front().spread_id=="eme-focused"&&eme_xo_cases.front().path_loss_db==186.&&
+          eme_xo_cases.front().plan.fits&&eme_xo_direct.fits&&
+          std::abs(eme_xo_inputs.transmit_dbm-10.*std::log10(1.5e6))<1.e-12&&
+          eme_xo_inputs.path_loss_db==186.&&eme_xo_inputs.noise_dbm_hz==-178.&&eme_xo_inputs.reserve_db==3.&&
+          eme_xo_inputs.shift_hz==5.8e9&&eme_xo_inputs.baseband_oscillator=="gpsdo-xo"&&
+          eme_xo_inputs.shift_oscillator=="baseband-clock"&&eme_xo_inputs.spread=="eme-focused"&&
+          eme_xo_inputs.oscillator_environment==matrix::OscillatorEnvironment::verified_lock&&
+          eme_xo_cases.front().plan.profile.waveform==eme_xo_direct.profile.waveform&&
+          eme_xo_cases.front().plan.profile.fsk_rate_hz()==eme_xo_direct.profile.fsk_rate_hz()&&
+          eme_xo_cases.front().plan.profile.tone_spacing_hz()==eme_xo_direct.profile.tone_spacing_hz(),
+          "EME hobbyist XO suite did not preserve its link or verified GPSDO XO declaration");
+    for(std::size_t i=0;i<acoustic_cases.size();++i) {
+        const auto& test_case=acoustic_cases[i];
+        const auto acoustic_inputs=matrix_ui::spread_test_suite_link_inputs(Suite::acoustic,test_case.spread_id,
+                                                                              matrix_ui::acoustic_suite_loss_db);
+        const auto direct=matrix::plan_link(acoustic_inputs,geometry);
+        check(test_case.suite==Suite::acoustic&&test_case.path_loss_db==4.21&&test_case.plan.fits&&direct.fits&&
+              test_case.attenuation_db==96.&&acoustic_inputs.transmit_dbm==30.&&
+              acoustic_inputs.noise_dbm_hz==-73.5&&acoustic_inputs.reserve_db==96.&&
+              acoustic_inputs.baseband_oscillator=="crystal"&&acoustic_inputs.shift_oscillator=="crystal"&&
+              acoustic_inputs.spread==test_case.spread_id&&acoustic_inputs.shift_hz==0.&&
+              !acoustic_inputs.carrier_hz&&
+              acoustic_inputs.oscillator_environment==matrix::OscillatorEnvironment::verified_lock&&
+              test_case.plan.margin_db>=96.&&
+              test_case.plan.cn0_db_hz==direct.cn0_db_hz&&
+              test_case.plan.profile.fsk_rate_hz()==direct.profile.fsk_rate_hz()&&
+              test_case.plan.profile.tone_spacing_hz()==direct.profile.tone_spacing_hz(),
+              "Acoustic suite did not hold the accepted 96 dB attenuation ceiling and requested link settings");
+        const auto nominal_outage_limit=matrix_ui::suite_outage_energy_limit(test_case.plan);
+        const auto attenuated_outage_limit=matrix_ui::suite_outage_energy_limit(test_case.plan,test_case.attenuation_db);
+        const auto outage=matrix_ui::suite_data_outages(test_case.plan,1,0xacc0571cULL,test_case.attenuation_db);
+        const auto lost=matrix_ui::suite_outage_energy(test_case.plan,outage.front()).lost_fraction;
+        check(attenuated_outage_limit<nominal_outage_limit&&lost<=attenuated_outage_limit,
+              "Acoustic sensitivity attenuation did not reduce its interruption budget or simulated C/N0");
+    }
     check(matrix_ui::plan_spread_test_suite(Suite::hf_all).size()==hf_count&&
-          matrix_ui::plan_spread_test_suite(Suite::sub9_all).size()==6,
-          "The EME case leaked into the HF or Sub9 family suite actions");
+          matrix_ui::plan_spread_test_suite(Suite::sub9_all).size()==6&&
+          matrix_ui::plan_spread_test_suite(Suite::eme_xo).size()==1,
+          "EME XO or acoustic cases leaked into unrelated family suite actions");
 
     app.select_page(ui::Page::console);
     app.toggle(F::developer_mode,true);
@@ -4088,10 +4397,14 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     const auto heading=[](Suite suite) {return "\n"+std::string(matrix_ui::spread_test_suite_name(suite))+"\n";};
     const auto check_report=[&](std::span<const matrix_ui::SuiteCase> expected) {
         const auto log="\n"+app.field(F::matrix_suite_results).text;
-        check(log.find("One replay per case at nominal link SNR")!=std::string::npos&&
-              log.find("Highest planned loss on a 0.1 dB grid up to 210 dB")!=std::string::npos&&
+        const bool includes_acoustic=std::ranges::any_of(expected,[](const auto& test_case) {
+            return test_case.suite==Suite::acoustic;
+        });
+        check(log.find(includes_acoustic?"One replay per case · DATA 0101010101":
+                                           "One replay per case at nominal link SNR")!=std::string::npos&&
+              (includes_acoustic||log.find("Highest planned loss on a 0.1 dB grid up to 210 dB")!=std::string::npos)&&
               log.find("launch offsets from start of simulation batch")!=std::string::npos&&
-              log.find("Oscillator environment · Auto (Indoor operation)")!=std::string::npos&&
+              (includes_acoustic||log.find("Oscillator environment · Auto (Indoor operation)")!=std::string::npos)&&
               log.find("One scheduled RF interruption per DATA word")!=std::string::npos&&
               log.find("up to one third of modeled TX energy headroom")!=std::string::npos,
               "Matrix Test Suites did not distinguish simulation trials from the planner grid");
@@ -4103,6 +4416,11 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
         check((log.find(heading(Suite::eme_ocxo))!=std::string::npos)==
               std::ranges::any_of(expected,[](const auto& test_case) {return test_case.suite==Suite::eme_ocxo;}),
               "A Matrix Test Suites action included or omitted the EME focused case");
+        check((log.find(heading(Suite::eme_xo))!=std::string::npos)==
+              std::ranges::any_of(expected,[](const auto& test_case) {return test_case.suite==Suite::eme_xo;}),
+              "A Matrix Test Suites action included or omitted the EME hobbyist XO case");
+        check((log.find(heading(Suite::acoustic))!=std::string::npos)==includes_acoustic,
+              "A Matrix Test Suites action included or omitted the acoustic suite");
         check(log.find(heading(Suite::sub9_tcxo))==std::string::npos&&
               log.find(heading(Suite::sub9_ocxo))==std::string::npos,
               "A Matrix HF action included a Sub9 case");
@@ -4126,16 +4444,25 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
                 continue;
             }
             const auto tenths=std::lround(test_case.path_loss_db*10.);
-            const auto loss="planned "+std::to_string(tenths/10)+"."+std::to_string(tenths%10)+" dB loss";
+            const bool acoustic=test_case.suite==Suite::acoustic;
+            const auto loss=acoustic?"planned 4.21 dB loss":
+                "planned "+std::to_string(tenths/10)+"."+std::to_string(tenths%10)+" dB loss";
             check(line.find(loss)!=std::string::npos&&line.find("modeled margin")!=std::string::npos&&
                   line.find("requested reserve")!=std::string::npos,
                   "Matrix Test Suites displayed a different loss or omitted the modeled margin");
+            if(acoustic)
+                check(line.find(" · 96 dB simulated attenuation")!=std::string::npos&&
+                      line.find(" · requested reserve 96 dB")!=std::string::npos,
+                      "Acoustic suite did not display the sensitivity attenuation and 96 dB reserve");
             if(line.find(" · Running")!=std::string::npos)
                 check(line.find(" worker lanes · launch +")!=std::string::npos,
                       "A running Matrix Test Suite case omitted its worker allocation or launch time");
             const auto detail_start=search_from==std::string::npos?log.size():search_from+1;
             const auto detail=log.substr(detail_start,log.find('\n',detail_start)-detail_start);
             if(line.find(" · propagation seed ")!=std::string::npos) {
+                const auto rf_detail=acoustic?" · no RF shift":
+                    (test_case.suite==Suite::hf_gpsdo||matrix_ui::is_eme_spread_test_suite(test_case.suite)?
+                        " · shared reference":" · RF return offset ");
                 check(detail.starts_with("  Scheduled RF interruption · DATA word 1 · tones ")&&
                       detail.find(" · --data-outage ")!=std::string::npos&&
                       detail.find(" · starts at +")!=std::string::npos&&detail.find(" · duration ")!=std::string::npos&&
@@ -4146,9 +4473,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
                       detail.find(" · energy-loss limit ")!=std::string::npos&&
                       detail.find("% of nominal TX energy")!=std::string::npos&&
                       detail.find(" · phase reset")!=std::string::npos&&
-                      (test_case.suite==Suite::hf_gpsdo||test_case.suite==Suite::eme_ocxo ?
-                          detail.find(" · shared reference")!=std::string::npos :
-                          detail.find(" · RF return offset ")!=std::string::npos),
+                      detail.find(rf_detail)!=std::string::npos,
                       "A launched Matrix Test Suite case omitted its reproducible outage and energy budget");
             } else {
                 check(!detail.starts_with("  Scheduled RF interruption"),
@@ -4198,6 +4523,23 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     for(std::size_t i=0;i<suites.size();++i)
         run_and_cancel(*suites[i].action,std::span(cases).subspan(i*spread_count,spread_count));
     run_and_cancel(run_hf_all,cases);
+    app.activate(run_acoustic);
+    check(!runs_enabled(true)&&app.control(cancel).enabled&&!app.enabled(C::matrix_run_operation),
+          "Acoustic Test Suites did not interlock the Console and sibling suite actions");
+    const auto acoustic_done=[&] {
+        if(!runs_enabled(true)||app.control(cancel).enabled)return false;
+        const auto& log=app.field(F::matrix_suite_results).text;
+        return std::ranges::all_of(acoustic_cases,[&](const auto& test_case) {
+            const auto start=log.find("\n"+std::string(test_case.label)+" · ");
+            if(start==std::string::npos)return false;
+            const auto end=log.find('\n',start+1);
+            const auto line=log.substr(start,end-start);
+            return line.find(" · Passed")!=std::string::npos||line.find(" · Failed")!=std::string::npos;
+        });
+    };
+    check(poll_until(acoustic_done),
+          "Acoustic Test Suites did not attempt both fresh-noise sensitivity replays to a terminal result");
+    check_report(acoustic_cases);
     app.activate(run_eme);
     check(poll_until([&] {
         const auto& log=app.field(F::matrix_suite_results).text;
@@ -4210,6 +4552,18 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
           eme_report.find("Scheduled RF interruption · DATA word 1")!=std::string::npos&&
           eme_report.find(" · shared reference")!=std::string::npos,
           "Completed EME suite did not report the supplied link and its scheduled interruption");
+    app.activate(run_eme_xo);
+    check(!runs_enabled(true)&&app.control(cancel).enabled,
+          "The EME hobbyist XO action was not interlocked with the other test-suite controls");
+    check(poll_until([&] {
+        if(!runs_enabled(true)||app.control(cancel).enabled)return false;
+        const auto& log=app.field(F::matrix_suite_results).text;
+        const bool terminal=log.find("Passed · DATA 1/1 · scored quiet")!=std::string::npos||
+            log.find(" · Failed · DATA ")!=std::string::npos;
+        return log.find("\nEME GPSDO hobbyist XO\n")!=std::string::npos&&
+            log.find("EME focused 6Hz 0.5ms · planned 186.0 dB loss")!=std::string::npos&&
+            terminal;
+    }),"EME GPSDO hobbyist XO focused suite did not report a replay result and restore suite controls");
     check(app.field(F::matrix_source).selected=="simulation"&&app.field(F::matrix_compute).selected=="cpu"&&
           app.field(F::matrix_link_command).text==console_command&&app.field(F::matrix_link_spread).selected==console_spread&&
           app.field(F::matrix_link_loss).text==console_loss&&app.field(F::matrix_message_bits).text==console_payload&&
@@ -4673,6 +5027,10 @@ int main(int argc,char* argv[]) {
         waterfall_palette_preserves_fixed_power_scales();
         long_waterfall_scale_keeps_weak_tone_visible();
         receive_spectrum_keeps_noise_scale_and_guarded_frequency_bins();
+        replay_waterfall_extends_its_scale_for_strong_measured_bins();
+        live_waterfall_adapts_high_contrast_without_recoloring_history();
+        long_live_waterfall_averages_weak_tones_in_linear_power();
+        long_live_waterfall_rebuilds_recent_average_after_scrollback_replacement();
         receive_spectrum_integrates_compressed_time_in_power();
         receive_spectrum_maps_full_cell_fft_and_retains_live_floor();
         sub9_waterfall_preserves_millihertz_and_physical_time();

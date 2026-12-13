@@ -141,7 +141,8 @@ bool owns(Command command) {
            command==Command::matrix_run_suite||command==Command::matrix_cancel_suite||
            command==Command::matrix_run_hf_suite||command==Command::matrix_run_all_suites||
            command==Command::matrix_run_hf_mediocre_suite||command==Command::matrix_run_hf_crystal_suite||
-           (command>=Command::matrix_run_hf_all_suites&&command<=Command::matrix_run_eme_ocxo_suite);
+           (command>=Command::matrix_run_hf_all_suites&&command<=Command::matrix_run_eme_ocxo_suite)||
+           command==Command::matrix_run_acoustic_suite||command==Command::matrix_run_eme_xo_suite;
 }
 
 const std::vector<Control>& screen() {
@@ -200,7 +201,7 @@ const std::vector<Control>& screen() {
                               "QR brightness","Choose Normal for scanning, or reduce or turn off the optical preview.");
             c.slot=Slot::matrix_qr_brightness;c.hide_label=true;c.font_size=12;return c;}(),
         console_header_action(Command::matrix_load_acoustic_preset,Slot::matrix_link_acoustic_preset,"Acoustic",
-                              "Load the Acoustic operating preset into the Console link settings."),
+                              "Load Auto rate and spacing with None spread and a 60 dB reserve."),
         console_header_action(Command::matrix_load_sub9_preset,Slot::matrix_link_sub9_preset,"Sub9",
                               "Load the Sub-9kHz operating preset into the Console link settings."),
         console_header_action(Command::matrix_load_eme_preset,Slot::matrix_link_eme_preset,"EME",
@@ -430,12 +431,23 @@ const std::vector<Control>& screen() {
         suite_panel_control(Slot::matrix_eme_suite_frame,Kind::label,Slot::matrix_eme_suite_title,Command::none,
             "Earth–Moon–Earth Test Suites"),
         suite_panel_control(Slot::matrix_eme_suite_frame,Kind::label,Slot::matrix_eme_suite_settings,Command::none,
-            "25 m TX dish · 3 m RX dish · 1.5 kW · 186 dB loss · −178 dBm/Hz noise · 5.8 GHz shift · Verified GPSDO OCXO lock · 3 dB reserve · Auto waveform"),
+            "25 m TX dish · 3 m RX dish · 1.5 kW · 186 dB loss · −178 dBm/Hz noise · 5.8 GHz shift · Verified GPSDO lock · 3 dB reserve · Auto waveform"),
         suite_panel_control(Slot::matrix_eme_suite_frame,Kind::action,Slot::matrix_eme_suite_ocxo,
             Command::matrix_run_eme_ocxo_suite,"EME GPSDO OCXO - Focused",
             "Run the EME focused spread using the GPSDO OCXO reference at the stated link settings."),
+        suite_panel_control(Slot::matrix_eme_suite_frame,Kind::action,Slot::matrix_eme_suite_xo,
+            Command::matrix_run_eme_xo_suite,"EME GPSDO hobbyist XO - Focused",
+            "Run the EME focused spread using the GPSDO hobbyist XO reference at the stated link settings."),
+        suite_panel_control(Slot::matrix_acoustic_suite_frame,Kind::label,Slot::matrix_acoustic_suite_frame,Command::none,""),
+        suite_panel_control(Slot::matrix_acoustic_suite_frame,Kind::label,Slot::matrix_acoustic_suite_title,Command::none,
+            "Acoustic Test Suites"),
+        suite_panel_control(Slot::matrix_acoustic_suite_frame,Kind::label,Slot::matrix_acoustic_suite_settings,Command::none,
+            "1 W TX · 4.21 dB loss · −73.5 dBm/Hz noise · 0 Hz shift · Free-running crystals · Verified lock · Auto waveform · 96 dB sensitivity ceiling"),
+        suite_panel_control(Slot::matrix_acoustic_suite_frame,Kind::action,Slot::matrix_acoustic_suite_all,
+            Command::matrix_run_acoustic_suite,"Acoustic - All Spreads",
+            "Run Acoustic Worst and None spread cases. Each case tests sensitivity through 96 dB extra margin using the 1 W, 4.21 dB loss and −73.5 dBm/Hz noise settings."),
         suite_action(Command::matrix_run_all_suites,"All Test Suites",4,
-                     "Queue the HF, Sub-9kHz and Earth–Moon–Earth test suites."),
+                     "Queue the HF, Sub-9kHz, Earth–Moon–Earth and Acoustic test suites."),
         suite_action(Command::matrix_cancel_suite,"Cancel",2),
         [] {
             auto value=matrix_page(Kind::toggle,Field::matrix_suite_test_to_fail,Command::none,Page::matrix_test_suite,

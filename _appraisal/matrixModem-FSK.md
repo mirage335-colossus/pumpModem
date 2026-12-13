@@ -168,8 +168,15 @@ the observation duration. [ITU-R F.1487 spread convention](https://www.itu.int/d
 Among geometries meeting the modeled margin and the receiver search constraints,
 choose for sustained receiver headroom. Account for full acquisition, including
 timing rows, UTC candidates, carrier and clock hypotheses, projections and
-scoring. Choose the shorter word among plans within 15% of the minimum modeled
-work. Make the waveform and UTC choice deterministic from shared link settings.
+scoring. Use the comparable work and workspace bands for the baseline. A
+one-copy 15.625 Hz word without a tone hold can switch to 31.25 Hz rate and
+spacing if it keeps the nominal keyed bandwidth, the clock and drift trials,
+and the requested reserve within the nominal fast-link work and baseline
+workspace bounds. With zero declared spread, a one-copy word at 62.5 Hz
+rate and spacing can replace an unheld single-copy baseline when the
+nominal-clock and drift search meets the same reserve, work and workspace
+bounds. Acoustic Worst retains 160 ms tones to cover its 35 ms delay.
+Make the waveform and UTC choice deterministic from shared link settings.
 Both stations use that geometry while their CPU and GPU assignments adapt
 locally. The estimate ranks candidates. Actual realtime capacity requires
 complete-receiver measurements. The 62.5/62.5 Hz geometry with affine search

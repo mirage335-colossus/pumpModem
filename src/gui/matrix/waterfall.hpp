@@ -43,11 +43,12 @@ public:
     // Raw input observations advance the waterfall before scoring is done.
     void push_live(datapump::matrix::CaptureRow);
     void push_live(std::shared_ptr<const datapump::matrix::CaptureRow>);
+    void begin_replay(std::span<const std::shared_ptr<const datapump::matrix::CaptureRow>>);
     // Follow a paced capture using its sample clock. Manual inspection still
     // follows the selected capture row and its original detector aperture.
     void set_replay_position(std::uint64_t through) { replay_through_ = through; }
     void configure_profile(const datapump::matrix::Profile&, double carrier_guard_hz = 0,
-                           bool averaged_replay = false);
+                           bool averaged_replay = false, double carrier_slew_hz_per_second = 0.);
     void clear();
     void set_view(WaterfallView);
     void set_track(WaterfallTrack);
@@ -92,12 +93,19 @@ private:
         std::shared_ptr<const datapump::matrix::Receipt> receipt;
         std::size_t index = 0;
     };
+    struct LiveSpectrumAverage {
+        std::vector<double> power_sum;
+        std::vector<float> relative_power_db;
+        std::size_t looks = 0;
+    };
     struct LiveRow {
         std::shared_ptr<const datapump::matrix::CaptureRow> capture;
         std::shared_ptr<const datapump::matrix::Receipt> receipt;
         std::size_t detector_index = 0;
         // Smoothed noise estimate, on the full 512-sample reference.
         std::optional<float> live_bin_noise_db;
+        std::optional<double> live_spectrum_ceiling_db;
+        std::shared_ptr<const LiveSpectrumAverage> spectrum_average;
     };
     struct SpectrumRef {
         std::span<const float> power_db;
@@ -105,6 +113,8 @@ private:
         std::size_t fft_samples, aperture_samples, looks;
         std::uint64_t first, end;
         bool modeled_noise;
+        std::optional<double> ceiling_db;
+        std::shared_ptr<const LiveSpectrumAverage> live_average;
     };
     struct LiveSeek {
         std::uint64_t sample;
@@ -117,7 +127,8 @@ private:
     };
     void reset_iq_summary();
     void append_iq_summary(const datapump::matrix::CaptureRow&);
-    void estimate_live_noise(LiveRow&, const LiveRow* previous) const;
+    void calibrate_live_spectrum(LiveRow&, std::span<const LiveRow> preceding) const;
+    void average_live_spectrum(LiveRow&, std::span<const LiveRow> preceding, bool contiguous) const;
     std::optional<SpectrumRef> receive_spectrum(const LiveRow&) const;
     std::optional<SpectrumRef> selected_receive_spectrum() const;
     std::size_t observation_capacity() const;
@@ -152,6 +163,7 @@ private:
     std::size_t selected_row_ = 0;
     std::uint64_t selected_sample_ = 0;
     std::optional<std::uint64_t> replay_through_;
+    std::optional<double> replay_spectrum_ceiling_db_;
     WaterfallView view_ = WaterfallView::detector;
     WaterfallTrack track_ = WaterfallTrack::automatic;
     WaterfallPhase phase_ = WaterfallPhase::corrected;
@@ -159,6 +171,7 @@ private:
     unsigned zoom_ = 0;
     std::size_t position_begin_ = 0, position_count_ = datapump::matrix::grid_positions;
     double carrier_guard_hz_ = 0;
+    std::size_t live_spectrum_look_limit_ = 0;
     bool averaged_replay_ = false;
 };
 

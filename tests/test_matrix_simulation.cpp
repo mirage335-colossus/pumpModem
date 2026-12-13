@@ -570,6 +570,79 @@ void automatic_plan_respects_work_and_workspace_bands() {
     }
 }
 
+void automatic_compact_word_respects_reserve_and_search_work() {
+    using namespace datapump::matrix;
+    const LinkInputs eme{.transmit_dbm = 30. + 10. * std::log10(1500.), .path_loss_db = 186.,
+        .noise_dbm_hz = -178., .shift_hz = 5.8e9, .shift_oscillator = "gpsdo-xo", .spread = "eme-focused",
+        .oscillator_environment = OscillatorEnvironment::verified_lock};
+    constexpr Profile utc{.address_mode = AddressMode::utc};
+    const auto fast = plan_link(eme, utc);
+    const auto slow = plan_link(eme, utc, Waveform::mid_15);
+    require(fast.fits && slow.fits && fast.profile.waveform == Waveform::fast_31 &&
+                fast.word_seconds * 2. == slow.word_seconds && fast.profile.tone_count() == slow.profile.tone_count() &&
+                fast.search.clock_trial_ppm == 100. && fast.estimated_receiver_work <= 1.,
+            "Matrix did not shorten the compact EME word within the ordinary receive work budget");
+
+    auto weak = eme;
+    weak.path_loss_db += fast.margin_db - weak.reserve_db + .1;
+    const auto reserve_limited = plan_link(weak, utc);
+    require(reserve_limited.fits && reserve_limited.margin_db >= weak.reserve_db &&
+                reserve_limited.word_seconds > fast.word_seconds,
+            "Matrix shortened the compact word without the requested energy reserve");
+
+    auto drifting = eme;
+    drifting.drift_hz_per_second = .1;
+    const auto explicit_fast = plan_link(drifting, utc, Waveform::fast_31);
+    const auto work_limited = plan_link(drifting, utc);
+    require(explicit_fast.fits && explicit_fast.estimated_receiver_work > 1. && work_limited.fits &&
+                work_limited.estimated_receiver_work < explicit_fast.estimated_receiver_work &&
+                work_limited.word_seconds > fast.word_seconds,
+            "Matrix shortened the compact word despite a broader and more expensive affine search");
+}
+
+void automatic_flat_word_respects_reserve_and_search_work() {
+    using namespace datapump::matrix;
+    const LinkInputs acoustic{.transmit_dbm = 30., .path_loss_db = 4.21, .noise_dbm_hz = -73.5,
+        .reserve_db = 20., .shift_oscillator = "crystal", .spread = "none",
+        .oscillator_environment = OscillatorEnvironment::verified_lock};
+    constexpr Profile utc{.address_mode = AddressMode::utc};
+    const auto fast = plan_link(acoustic, utc);
+    require(fast.fits && fast.profile.waveform == Waveform::fast_62 && fast.profile.copies == 1 &&
+                fast.profile.cells_per_tone == 1 && fast.word_seconds == .512 && fast.margin_db >= acoustic.reserve_db &&
+                fast.search.clock_trial_ppm == 0. && fast.declared_clock_error_ppm == 100. &&
+                fast.estimated_receiver_work <= 1.,
+            "Matrix failed to select the half-second flat word within the receive and energy budgets");
+
+    constexpr Profile previous{.copies = 4, .address_mode = AddressMode::utc, .waveform = Waveform::wide_125};
+    const auto peer = plan_link(acoustic, previous);
+    require(peer.fits && peer.profile.waveform == fast.profile.waveform && peer.word_seconds == fast.word_seconds &&
+                peer.profile.utc_opening_period() == fast.profile.utc_opening_period() &&
+                peer.profile.utc_key_slot() == fast.profile.utc_key_slot(),
+            "Matrix peers disagreed on the automatic fast flat waveform or its UTC calendar");
+
+    auto boundary = acoustic;
+    boundary.path_loss_db += fast.margin_db - acoustic.reserve_db + .1;
+    const auto reserve_limited = plan_link(boundary, utc);
+    require(reserve_limited.fits && reserve_limited.profile.waveform != Waveform::fast_62 &&
+                reserve_limited.margin_db >= acoustic.reserve_db && reserve_limited.word_seconds > fast.word_seconds,
+            "Matrix used the half-second flat word with too little energy reserve");
+
+    boundary = acoustic;
+    boundary.drift_hz_per_second = .1;
+    const auto work_limited = plan_link(boundary, utc);
+    require(work_limited.fits && work_limited.profile.waveform != Waveform::fast_62 &&
+                work_limited.search.drift_trial_hz_per_second > 0.,
+            "Matrix promoted the half-second waveform when it required affine drift trials");
+
+    boundary = acoustic;
+    boundary.spread = "hf-midlatitude-moderate";
+    boundary.baseband_oscillator = "off";
+    const auto spread_limited = plan_link(boundary, utc);
+    require(spread_limited.fits && spread_limited.profile.waveform != Waveform::fast_62 &&
+                spread_limited.search.clock_trial_ppm == 0. && spread_limited.doppler_hz > 0.,
+            "Matrix promoted the half-second waveform on a dispersed link with a nominal clock trial");
+}
+
 void utc_calendar_reacquires_from_capture() {
     using namespace datapump::matrix;
     using namespace std::chrono;
@@ -4898,6 +4971,8 @@ int main(int argc, const char* const* argv) {
         rolling_interleaved_tone_reception();
         spread_selection_plan();
         automatic_plan_respects_work_and_workspace_bands();
+        automatic_compact_word_respects_reserve_and_search_work();
+        automatic_flat_word_respects_reserve_and_search_work();
         cover_geometry();
         helper_is_independent();
         simulated_tx_scope_bound();

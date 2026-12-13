@@ -26,6 +26,9 @@ constexpr double reference_cells = 64.;
 constexpr double nominal_clock_loss_limit_db = 1.;
 constexpr double comparable_receive_work = 1.15;
 constexpr double comparable_workspace = 1.15;
+// Bound shorter words by the nominal fast-link work reference. The faster
+// 62.5 Hz lattice fits this budget with nominal clock and drift only.
+constexpr double short_compact_word_work_limit = 1.;
 constexpr double wider_trajectory_projection_loss_db = 1.;
 constexpr double ordinary_carrier_limit_hz = 31.25;
 constexpr std::array rolling_waveforms{Waveform::standard, Waveform::mid_15, Waveform::mid_15_31,
@@ -546,6 +549,46 @@ LinkPlan& select_automatic_plan(std::span<LinkPlan> candidates) {
         if (static_cast<double>(bytes) <= workspace_limit && prefer_keyed_geometry(*candidate, *best))
             best = candidate;
     return *best;
+}
+
+LinkPlan& select_ordinary_plan(std::span<LinkPlan> candidates) {
+    auto& baseline = select_automatic_plan(candidates);
+    const auto one_cell_word = [](const Profile& profile) {
+        return profile.copies == 1 && profile.cells_per_tone == 1;
+    };
+    if (!one_cell_word(baseline.profile)) return baseline;
+
+    const auto workspace_limit = static_cast<double>(reference_workspace(baseline)) * comparable_workspace;
+    const auto within_receive_budget = [&](const LinkPlan& candidate) {
+        return candidate.estimated_receiver_work <= short_compact_word_work_limit &&
+            static_cast<double>(reference_workspace(candidate)) <= workspace_limit;
+    };
+    if (baseline.doppler_hz == 0. && baseline.delay_ms == 0.) {
+        const auto fast = std::ranges::find_if(candidates, [&](const LinkPlan& candidate) {
+            return one_cell_word(candidate.profile) && candidate.profile.waveform == Waveform::fast_62 &&
+                candidate.word_seconds < baseline.word_seconds && !candidate.search.clock_trial_ppm &&
+                !candidate.search.drift_trial_hz_per_second && within_receive_budget(candidate);
+        });
+        if (fast != candidates.end()) return *fast;
+    }
+
+    if (baseline.profile.fsk_rate_hz() != 15.625) return baseline;
+
+    // Keep the same nominal keyed band and number of transmitted tones.
+    // The shorter dwell halves word energy at the declared transmit power.
+    const auto bandwidth = [](const Profile& profile) {
+        return profile.position_count() * profile.tone_spacing_hz();
+    };
+    for (auto& candidate : candidates) {
+        if (!one_cell_word(candidate.profile) || candidate.profile.waveform != Waveform::fast_31 ||
+            bandwidth(candidate.profile) != bandwidth(baseline.profile) ||
+            candidate.search.clock_trial_ppm != baseline.search.clock_trial_ppm ||
+            candidate.search.drift_trial_hz_per_second != baseline.search.drift_trial_hz_per_second ||
+            !within_receive_budget(candidate))
+            continue;
+        return candidate;
+    }
+    return baseline;
 }
 
 struct WideOffsetCapture {
@@ -1692,7 +1735,7 @@ LinkPlan plan_link_impl(const LinkInputs& inputs, Profile profile, std::optional
     }
 
     if (!viable.empty()) {
-        auto& best = select_automatic_plan(viable);
+        auto& best = select_ordinary_plan(viable);
         if (best.profile.long_tone_energy()) {
             // Keep the selected energy, UTC calendar and carrier route.
             // More visits share the same FFT history and trajectory sections.
