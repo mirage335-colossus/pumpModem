@@ -78,7 +78,8 @@ enum class Command {
     matrix_load_link_command, matrix_run_operation,
     matrix_run_suite, matrix_cancel_suite, matrix_run_hf_suite, matrix_run_all_suites,
     matrix_run_hf_mediocre_suite, matrix_run_hf_crystal_suite,
-    matrix_run_hf_all_suites, matrix_run_sub9_all_suites, matrix_run_sub9_tcxo_suite, matrix_run_sub9_ocxo_suite
+    matrix_run_hf_all_suites, matrix_run_sub9_all_suites, matrix_run_sub9_tcxo_suite, matrix_run_sub9_ocxo_suite,
+    matrix_run_eme_ocxo_suite, matrix_load_eme_link
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,

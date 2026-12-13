@@ -75,12 +75,14 @@ std::optional<SpreadTestSuite> selected_suite(Command command) {
     case Command::matrix_run_hf_all_suites:return SpreadTestSuite::hf_all;
     case Command::matrix_run_sub9_tcxo_suite:return SpreadTestSuite::sub9_tcxo;
     case Command::matrix_run_sub9_ocxo_suite:return SpreadTestSuite::sub9_ocxo;
+    case Command::matrix_run_eme_ocxo_suite:return SpreadTestSuite::eme_ocxo;
     case Command::matrix_run_sub9_all_suites:return SpreadTestSuite::sub9_all;
     case Command::matrix_run_all_suites:return SpreadTestSuite::all;
     default:return std::nullopt;
     }
 }
 std::size_t index(Field field) { return static_cast<std::size_t>(field); }
+constexpr std::string_view eme_power_preset = "1500";
 void choice(FieldState& state,std::string selected,std::initializer_list<std::pair<const char*,const char*>> options) {
     state.selected=std::move(selected);
     for(const auto& [id,label]:options)state.options.push_back({id,label,true});
@@ -359,15 +361,19 @@ struct Controller::Impl {
         fields[index(Field::matrix_cover_ratio)].text="0";
         fields[index(Field::matrix_energy_aperture)].text="1";
         fields[index(Field::matrix_radio_fsk)].text="1";
-        fields[index(Field::matrix_radio_fsk)].options={{"50","Sub9kHz 50mW"}};
+        fields[index(Field::matrix_radio_fsk)].options={
+            {"50","Sub9kHz 50mW"},{std::string(eme_power_preset),"EME 1.5 kW"}};
         fields[index(Field::matrix_radio_cover)].text="0";
         fields[index(Field::matrix_radio_reference)].text="100";
         fields[index(Field::matrix_link_loss)].text="154";
-        fields[index(Field::matrix_link_loss)].options={{"109","Sub9kHz Night 109dB"},{"117","Sub9kHz Day 117dB"}};
+        fields[index(Field::matrix_link_loss)].options={
+            {"109","Sub9kHz Night 109dB"},{"117","Sub9kHz Day 117dB"},{"186","EME 186 dB"}};
         fields[index(Field::matrix_link_noise)].text="-174";
-        fields[index(Field::matrix_link_noise)].options={{"-89","Sub9kHz Night -89dBm/Hz"},{"-94","Sub9kHz Day -94dBm/Hz"}};
+        fields[index(Field::matrix_link_noise)].options={
+            {"-89","Sub9kHz Night -89dBm/Hz"},{"-94","Sub9kHz Day -94dBm/Hz"},{"-178","EME -178 dBm/Hz"}};
         fields[index(Field::matrix_link_reserve)].text="3";
         fields[index(Field::matrix_link_rf_shift)].text="0";
+        fields[index(Field::matrix_link_rf_shift)].options={{"5800000000","EME 5.8 GHz"}};
         auto& carrier=fields[index(Field::matrix_link_carrier)];
         carrier.text="Auto";
         carrier.options.push_back({"Auto","Auto"});
@@ -1507,7 +1513,8 @@ struct Controller::Impl {
     }
 
     static std::string suite_report(std::span<const SuiteCase> cases,std::span<const SuiteRow> rows,
-        Compute compute,const SuiteBatchStatus& batch,bool finished,double elapsed,bool includes_hf,bool includes_sub9) {
+        Compute compute,const SuiteBatchStatus& batch,bool finished,double elapsed,
+        bool includes_hf,bool includes_sub9,bool includes_eme) {
         std::ostringstream out;
         out.imbue(std::locale::classic());
         out<<"One replay per case at nominal link SNR · DATA 0101010101 · 1 scored quiet slot · "
@@ -1536,9 +1543,13 @@ struct Controller::Impl {
         if(includes_sub9)
             out<<"\nSub-9kHz · 50 mW TX · "<<launch_command::format_number(sub9_suite_loss_db)
                 <<" dB loss · −89 dBm/Hz noise · 8125.00 Hz carrier · 0 Hz shift";
+        if(includes_hf||includes_sub9)
+            out<<"\nOscillator environment · Auto (Indoor operation)";
+        if(includes_eme)
+            out<<"\nEME · 1.5 kW TX · "<<launch_command::format_number(eme_suite_loss_db)
+                <<" dB loss · −178 dBm/Hz noise · 5.8 GHz RF shift · Verified GPSDO OCXO lock";
         out<<"\nAssignment counts describe batches · case wall times can overlap"
             <<" · launch offsets from start of simulation batch\n"
-            <<"Oscillator environment · Auto (Indoor operation)\n"
             <<"One scheduled RF interruption per DATA word · up to one third of modeled TX energy headroom · radio restarts on return\n"
             <<"Energy-only margin accounts for remaining energy. Decoding also depends on which tones survive and on fading.\n";
         for(std::size_t i=0;i<cases.size();++i) {
@@ -1573,10 +1584,13 @@ struct Controller::Impl {
         }
         if(!combined.empty())cases=combined;
         const bool includes_hf=std::ranges::any_of(cases,[](const auto& test) {
-            return !is_sub9_spread_test_suite(test.suite);
+            return is_hf_spread_test_suite(test.suite);
         });
         const bool includes_sub9=std::ranges::any_of(cases,[](const auto& test) {
             return is_sub9_spread_test_suite(test.suite);
+        });
+        const bool includes_eme=std::ranges::any_of(cases,[](const auto& test) {
+            return test.suite==SpreadTestSuite::eme_ocxo;
         });
         SuiteFailureLog failures;
         ActivityWindow::Counts completed_work{};
@@ -1631,7 +1645,8 @@ struct Controller::Impl {
                     status=finished?(stop.stop_requested()||cancelled?"Cancelled":"Finished"):
                         std::to_string(running_count)+" running · "+std::to_string(queued)+" queued";
                     text=suite_report(cases,rows,request.compute,batch,finished,
-                        std::chrono::duration<double>(ReplayClock::now()-suite_started).count(),includes_hf,includes_sub9);
+                        std::chrono::duration<double>(ReplayClock::now()-suite_started).count(),
+                        includes_hf,includes_sub9,includes_eme);
                 }
                 switch(batch.wait_reason) {
                 case SuiteWaitReason::none:break;
@@ -2422,12 +2437,13 @@ void Controller::edit(Field field,std::string value) {
     if(field==Field::matrix_shift)impl_->update_helper_fields();
     if(field==Field::matrix_shift||field==Field::matrix_epoch)restart_live();
 }
-void Controller::preset_transmit_power_mw(std::string value) {
+void Controller::preset_transmit_power(std::string value) {
     auto& power=impl_->fields[index(Field::matrix_radio_fsk)].text;
     auto& unit=impl_->fields[index(Field::matrix_radio_fsk_unit)].selected;
-    if(power==value&&unit=="mw")return;
+    const auto preset_unit=value==eme_power_preset?"w":"mw";
+    if(power==value&&unit==preset_unit)return;
     power=std::move(value);
-    unit="mw";
+    unit=preset_unit;
     impl_->refresh_link_draft(Field::matrix_radio_fsk,false);
     apply_pending_link();
     ++impl_->revision;
@@ -2679,10 +2695,25 @@ void Controller::activate(Command command) {
         impl_->move_history(command==Command::matrix_previous?current+1:(current?current-1:0));
         return;
     }
-    if(command==Command::matrix_load_link_command) {
+    if(command==Command::matrix_load_link_command||command==Command::matrix_load_eme_link) {
+        if(!enabled(command))return;
         impl_->begin_link_feedback();
         try {
-            load_link_settings(launch_command::parse_matrix_link(impl_->fields[index(Field::matrix_link_command)].text));
+            if(command==Command::matrix_load_eme_link) {
+                const auto eme=spread_test_suite_link_inputs(SpreadTestSuite::eme_ocxo,eme_suite_spread,
+                    eme_suite_loss_db);
+                load_link_settings({
+                    .transmit_power=launch_command::MatrixPower{eme_suite_power_watts,"w"},
+                    .path_loss_db=eme.path_loss_db,.noise_dbm_hz=eme.noise_dbm_hz,
+                    .reserve_db=eme.reserve_db,.shift_hz=eme.shift_hz,
+                    .baseband_oscillator=std::string(eme.baseband_oscillator),
+                    .shift_oscillator=std::string(eme.shift_oscillator),.spread=std::string(eme.spread),
+                    .waveform="auto",.carrier_motion=launch_command::MatrixCarrierMotion{
+                        .environment=std::string(datapump::matrix::oscillator_environment_id(eme.oscillator_environment))},
+                    .carrier=launch_command::MatrixCarrier{},
+                });
+            } else
+                load_link_settings(launch_command::parse_matrix_link(impl_->fields[index(Field::matrix_link_command)].text));
         } catch(const std::exception& error) {
             // An earlier text edit can still settle, but its result belongs to
             // that edit and must not replace the command's feedback.
@@ -3250,7 +3281,8 @@ void Controller::activate(Command command) {
 }
 bool Controller::enabled(Command command) const {
     if(command==Command::matrix_run_operation)return enabled(impl_->console_operation());
-    if(selected_suite(command))return impl_->selected&&!impl_->closing&&!impl_->suite_active()&&
+    if(selected_suite(command)||command==Command::matrix_load_eme_link)
+        return impl_->selected&&!impl_->closing&&!impl_->suite_active()&&
         !impl_->queued_transmit&&(!impl_->running||impl_->live_listener);
     if(command==Command::matrix_cancel_suite)return impl_->requested_suite.has_value()||
         (impl_->suite_running&&impl_->running&&!impl_->suite_cancelling);

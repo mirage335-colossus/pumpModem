@@ -133,12 +133,13 @@ bool owns(Field field) {
 bool owns(Command command) {
     return (command >= Command::matrix_start && command <= Command::matrix_next)||
            (command >= Command::matrix_delete_signal && command <= Command::matrix_use_bits_draft)||
-           command==Command::matrix_load_link_command||command==Command::matrix_run_operation||
+           command==Command::matrix_load_link_command||command==Command::matrix_load_eme_link||
+           command==Command::matrix_run_operation||
            command==Command::matrix_zoom_in||command==Command::matrix_zoom_out||
            command==Command::matrix_run_suite||command==Command::matrix_cancel_suite||
            command==Command::matrix_run_hf_suite||command==Command::matrix_run_all_suites||
            command==Command::matrix_run_hf_mediocre_suite||command==Command::matrix_run_hf_crystal_suite||
-           (command>=Command::matrix_run_hf_all_suites&&command<=Command::matrix_run_sub9_ocxo_suite);
+           (command>=Command::matrix_run_hf_all_suites&&command<=Command::matrix_run_eme_ocxo_suite);
 }
 
 const std::vector<Control>& screen() {
@@ -177,7 +178,7 @@ const std::vector<Control>& screen() {
                     "Uses the Fast Modem spread declarations. Auto chooses an FSK rate and spacing that fit the declared Doppler and delay.");
             c.slot=Slot::matrix_link_spread;return c;}(),
         [] {auto c=matrix_page(Kind::text,Field::matrix_link_rf_shift,Command::none,Page::console,1,"RF shift (Hz)",
-                    "Physical RF shift used to calculate oscillator error. Nominal shift below is a small audio-grid translation used by Matrix addressing.");
+                    "Physical RF shift used to calculate oscillator error. Load EME in Console from Test Suites to apply the 5.8 GHz link with its verified GPSDO lock model. Nominal shift below is a small audio-grid translation used by Matrix addressing.");
             c.slot=Slot::matrix_link_rf_shift;return c;}(),
         [] {auto c=matrix_page(Kind::label,Field::matrix_link_status,Command::none,Page::console,0,"",
                     "Matrix applies valid link settings automatically. The Matrix Modem tab shows the detailed estimate.");
@@ -406,8 +407,19 @@ const std::vector<Control>& screen() {
             "Sub9kHz GPSDO TCXO - All Spreads","Run None, Sub9 Best and Sub9 Moderate using the GPSDO TCXO (no oven) declaration."),
         suite_panel_control(Slot::matrix_sub9_suite_frame,Kind::action,Slot::matrix_sub9_suite_ocxo,Command::matrix_run_sub9_ocxo_suite,
             "Sub9kHz GPSDO OCXO - All Spreads","Run None, Sub9 Best and Sub9 Moderate using the GPSDO OCXO declaration."),
+        suite_panel_control(Slot::matrix_eme_suite_frame,Kind::label,Slot::matrix_eme_suite_frame,Command::none,""),
+        suite_panel_control(Slot::matrix_eme_suite_frame,Kind::label,Slot::matrix_eme_suite_title,Command::none,
+            "Earth–Moon–Earth Test Suites"),
+        suite_panel_control(Slot::matrix_eme_suite_frame,Kind::label,Slot::matrix_eme_suite_settings,Command::none,
+            "25 m TX dish · 3 m RX dish · 1.5 kW · 186 dB loss · −178 dBm/Hz noise · 5.8 GHz shift · Verified GPSDO OCXO lock · 3 dB reserve · Auto waveform"),
+        suite_panel_control(Slot::matrix_eme_suite_frame,Kind::action,Slot::matrix_eme_suite_ocxo,
+            Command::matrix_run_eme_ocxo_suite,"EME GPSDO OCXO - Focused",
+            "Run the EME focused spread using the GPSDO OCXO reference at the stated link settings."),
+        suite_panel_control(Slot::matrix_eme_suite_frame,Kind::action,Slot::matrix_eme_suite_load,
+            Command::matrix_load_eme_link,"Load EME in Console",
+            "Load the EME link settings into the Console for review and adjustment."),
         suite_action(Command::matrix_run_all_suites,"All Test Suites",4,
-                     "Queue the HF and Sub9 test suites and group the results by suite."),
+                     "Queue the HF, Sub-9kHz and Earth–Moon–Earth test suites."),
         suite_action(Command::matrix_cancel_suite,"Cancel",2),
         [] {
             auto value=matrix_page(Kind::toggle,Field::matrix_suite_test_to_fail,Command::none,Page::matrix_test_suite,

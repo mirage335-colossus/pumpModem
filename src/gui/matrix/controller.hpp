@@ -31,7 +31,7 @@ public:
     bool ready_to_close() const;
     bool active() const;
     void edit(ui::Field, std::string);
-    void preset_transmit_power_mw(std::string);
+    void preset_transmit_power(std::string);
     void select(ui::Field, std::string);
     void load_link_settings(const launch_command::MatrixLinkPatch&);
     void toggle(ui::Field, bool);

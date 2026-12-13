@@ -3260,6 +3260,79 @@ void matrix_console_applies_sub9_link_budget_presets() {
     app.close();
 }
 
+void matrix_console_applies_eme_link_budget_presets() {
+    using F = ui::Field;
+    using C = ui::Command;
+    using namespace std::chrono_literals;
+    Application app({.simulation_only = true});
+    app.select(F::fast_mode,"matrix");
+    app.start();
+    app.select_page(ui::Page::console);
+
+    const auto& power=matrix_console_field(F::matrix_radio_fsk);
+    const auto& loss=matrix_console_field(F::matrix_link_loss);
+    const auto& noise=matrix_console_field(F::matrix_link_noise);
+    const auto& shift=matrix_console_field(F::matrix_link_rf_shift);
+    const auto& command=matrix_console_field(F::matrix_link_command);
+    const auto& load=matrix_console_command(C::matrix_load_link_command);
+    const auto has_preset=[&](const ui::Control& control,std::string_view id,std::string_view label) {
+        const auto view=app.control(control);
+        return view.visible&&view.enabled&&control.kind==ui::Kind::text&&!control.read_only&&
+            std::ranges::any_of(view.state.options,[&](const auto& option) {
+                return option.id==id&&option.label==label&&option.enabled;
+            });
+    };
+    check(has_preset(power,"1500","EME 1.5 kW")&&has_preset(loss,"186","EME 186 dB")&&
+          has_preset(noise,"-178","EME -178 dBm/Hz")&&
+          has_preset(shift,"5800000000","EME 5.8 GHz"),
+          "Matrix Console did not expose the labeled EME link presets");
+
+    const auto settle=[&] {
+        const auto deadline=std::chrono::steady_clock::now()+2s;
+        while(app.field(F::matrix_link_status).text=="Applying…"&&std::chrono::steady_clock::now()<deadline) {
+            app.tick();
+            std::this_thread::sleep_for(10ms);
+        }
+        check(app.field(F::matrix_link_status).text=="Accepted","Matrix rejected the EME link settings");
+    };
+    app.edit(command,"--tx-power 1000mW --path-loss-db 185 --noise-dbm-hz -177 --extra-margin-db 3 "
+        "--shift 5.79e9 --oscillator gpsdo-ocxo --rf-oscillator baseband-clock "
+        "--oscillator-environment verified-lock --spread-preset eme-focused --waveform auto");
+    app.activate(load);
+    settle();
+
+    auto expected=launch_command::parse_matrix_link(app.field(F::matrix_link_command).text);
+    app.preset(power,"1500");
+    check(app.field(F::matrix_radio_fsk).text=="1500"&&app.field(F::matrix_radio_fsk_unit).selected=="w"&&
+          app.field(F::matrix_link_status).text=="Applying…",
+          "Selecting the EME TX preset did not set 1.5 kW");
+    expected.transmit_power=launch_command::MatrixPower{1500.,"w"};
+    settle();
+    check(launch_command::parse_matrix_link(app.field(F::matrix_link_command).text)==expected,
+          "The EME TX preset changed another link setting or exported the wrong power");
+
+    using Patch=launch_command::MatrixLinkPatch;
+    const auto check_preset=[&](const ui::Control& control,const char* id,
+                                std::optional<double> Patch::* member,double value) {
+        app.preset(control,id);
+        check(app.field(control.field).text==id&&app.field(F::matrix_link_status).text=="Applying…",
+              "Selecting an EME link preset did not apply immediately");
+        expected.*member=value;
+        settle();
+        check(launch_command::parse_matrix_link(app.field(F::matrix_link_command).text)==expected,
+              "An EME link preset changed another link declaration or encoded the wrong value");
+    };
+    check_preset(loss,"186",&Patch::path_loss_db,186.);
+    check_preset(noise,"-178",&Patch::noise_dbm_hz,-178.);
+    check_preset(shift,"5800000000",&Patch::shift_hz,5.8e9);
+    check(app.field(F::matrix_link_shift_oscillator).selected=="baseband-clock"&&
+          app.field(F::matrix_link_spread).selected=="eme-focused"&&
+          app.field(F::matrix_profile).selected=="auto"&&
+          app.field(F::matrix_link_command).text.find("--oscillator-environment verified-lock")!=std::string::npos,
+          "Applying EME budget presets changed oscillator, spread, or Auto waveform choices");
+    app.close();
+}
+
 void matrix_receiver_assignments_expire_by_wall_time() {
     using namespace std::chrono_literals;
     using matrix_ui::ActivityWindow;
@@ -3391,6 +3464,7 @@ void matrix_test_suite_checks_data_and_scored_quiet() {
     const auto multi=matrix_ui::simulate_suite_case(shared,matrix::Compute::cpu,seed,start,
         [](unsigned,const matrix::Processing&) {},{},1,0,true,phase_resets,payloads);
     check(multi.passed&&multi.detail.starts_with("Passed · DATA 3/3 · scored quiet"),multi.detail.c_str());
+
 }
 
 void matrix_test_suite_admits_long_cases_with_headroom() {
@@ -3615,6 +3689,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     const auto& run_sub9_all=matrix_page_action(C::matrix_run_sub9_all_suites,page);
     const auto& run_tcxo=matrix_page_action(C::matrix_run_sub9_tcxo_suite,page);
     const auto& run_ocxo=matrix_page_action(C::matrix_run_sub9_ocxo_suite,page);
+    const auto& run_eme=matrix_page_action(C::matrix_run_eme_ocxo_suite,page);
+    const auto& load_eme=matrix_page_action(C::matrix_load_eme_link,page);
     const auto& run_all=matrix_page_action(C::matrix_run_all_suites,page);
     const auto& cancel=matrix_page_action(C::matrix_cancel_suite,page);
     const auto& status=matrix_page_control(F::matrix_suite_status,page);
@@ -3635,7 +3711,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
                      &run_crystal},
     };
     const auto runs_enabled=[&](bool enabled) {
-        return std::ranges::all_of(std::array{&run_all,&run_hf_all,&run_sub9_all,&run_tcxo,&run_ocxo},
+        return std::ranges::all_of(std::array{&run_all,&run_hf_all,&run_sub9_all,&run_tcxo,&run_ocxo,&run_eme,&load_eme},
             [&](const auto* action) {return app.control(*action).enabled==enabled;})&&
             std::ranges::all_of(suites,[&](const auto& suite) {
                 return app.control(*suite.action).enabled==enabled;
@@ -3647,6 +3723,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
           "Matrix Test Suites did not show idle run actions and scrollable results");
     check(app.control(run_all).visible&&app.control(run_all).label=="All Test Suites"&&
           app.control(run_hf_all).visible&&app.control(run_hf_all).label=="HF - All Test Suites"&&
+          app.control(run_eme).visible&&app.control(run_eme).label=="EME GPSDO OCXO - Focused"&&
           std::ranges::all_of(suites,[&](const auto& suite) {
         const auto action=app.control(*suite.action);
         return action.visible&&action.label==suite.button&&matrix_ui::spread_test_suite_name(suite.suite)==suite.heading;
@@ -3679,6 +3756,34 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
           layout_of(cancel).frame.y>=panel.frame.y+panel.frame.h&&
           layout_of(status).frame.y>=panel.frame.y+panel.frame.h,
           "HF suite controls did not fit in their own group at the minimum window size");
+    const auto eme_frame_control=std::ranges::find_if(controls,[](const auto& item) {
+        return item.page==page&&ui::panel_frame(item)&&item.slot==ui::Slot::matrix_eme_suite_frame;
+    });
+    const auto eme_title=std::ranges::find_if(controls,[](const auto& item) {
+        return item.page==page&&item.slot==ui::Slot::matrix_eme_suite_title;
+    });
+    const auto eme_settings=std::ranges::find_if(controls,[](const auto& item) {
+        return item.page==page&&item.slot==ui::Slot::matrix_eme_suite_settings;
+    });
+    check(eme_frame_control!=controls.end()&&eme_title!=controls.end()&&eme_settings!=controls.end()&&
+          app.control(*eme_frame_control).visible&&app.control(*eme_title).label=="Earth–Moon–Earth Test Suites"&&
+          app.control(*eme_settings).label.find("25 m TX dish · 3 m RX dish")!=std::string::npos&&
+          app.control(*eme_settings).label.find("1.5 kW · 186 dB loss · −178 dBm/Hz noise")!=std::string::npos&&
+          app.control(*eme_settings).label.find("5.8 GHz shift")!=std::string::npos,
+          "Matrix did not box the EME suite with the stated antenna configuration");
+    const auto eme_panel=layout_of(*eme_frame_control);
+    const auto eme_button_layout=layout_of(run_eme);
+    const auto in_eme_panel=[&](const ui::Control& item) {
+        const auto bounds=layout_of(item).frame;
+        return eme_panel.frame.x<bounds.x&&eme_panel.frame.y<bounds.y&&
+            bounds.x+bounds.w<eme_panel.frame.x+eme_panel.frame.w&&
+            bounds.y+bounds.h<eme_panel.frame.y+eme_panel.frame.h;
+    };
+    check(eme_panel.border&&in_eme_panel(run_eme)&&eme_button_layout.frame.y>=panel.frame.y+panel.frame.h&&
+          layout_of(run_all).frame.y>=eme_panel.frame.y+eme_panel.frame.h,
+          "The EME suite group overlaps the earlier groups or global actions");
+    check(in_eme_panel(load_eme)&&app.control(load_eme).label=="Load EME in Console",
+          "The EME suite group omitted its Console configuration loader");
     const auto cpu_layout=app.control_layout(cpu_activity,sizing.min_width,sizing.min_height,controls);
     const auto gpu_layout=app.control_layout(gpu_activity,sizing.min_width,sizing.min_height,controls);
     check(cpu_layout.widget.y==gpu_layout.widget.y&&cpu_layout.widget.h==gpu_layout.widget.h&&
@@ -3716,15 +3821,70 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     check(matrix_ui::plan_spread_test_suite(Suite::all,cancelled_plan.get_token()).empty(),
           "Matrix planned spread cases after suite preparation was cancelled");
     const auto all_cases=matrix_ui::plan_spread_test_suite(Suite::all);
+    const auto eme_cases=matrix_ui::plan_spread_test_suite(Suite::eme_ocxo);
+    const matrix::Profile geometry{.address_mode=matrix::AddressMode::utc};
     const auto& spreads=app.field(F::matrix_link_spread).options;
     const auto spread_count=spreads.size();
     const auto hf_count=suites.size()*spread_count;
-    check(spread_count==13&&all_cases.size()==hf_count+6&&
+    check(spread_count==13&&all_cases.size()==hf_count+7&&eme_cases.size()==1&&
           std::ranges::all_of(std::span(all_cases).subspan(hf_count),[](const auto& test) {
-              return test.plan.profile.sub9()&&matrix_ui::includes_spread_test_suite(Suite::sub9_all,test.suite);
-          }),"Matrix All Test Suites did not plan four thirteen-spread HF suites followed by six Sub9 cases");
+              return test.suite==Suite::eme_ocxo||
+                  (test.plan.profile.sub9()&&matrix_ui::includes_spread_test_suite(Suite::sub9_all,test.suite));
+          })&&all_cases.back().suite==Suite::eme_ocxo,
+          "Matrix All Test Suites did not plan HF, Sub9, and the EME focused case");
+    const auto eme_inputs=matrix_ui::spread_test_suite_link_inputs(Suite::eme_ocxo,"eme-focused",186.);
+    const auto eme_direct=matrix::plan_link(eme_inputs,geometry);
+    check(eme_cases.front().spread_id=="eme-focused"&&eme_cases.front().label=="EME focused 6Hz 0.5ms"&&
+          eme_cases.front().path_loss_db==186.&&eme_cases.front().plan.fits&&eme_direct.fits&&
+          std::abs(eme_inputs.transmit_dbm-10.*std::log10(1.5e6))<1.e-12&&
+          eme_inputs.path_loss_db==186.&&eme_inputs.noise_dbm_hz==-178.&&eme_inputs.reserve_db==3.&&
+          eme_inputs.shift_hz==5.8e9&&eme_inputs.baseband_oscillator=="gpsdo-ocxo"&&
+          eme_inputs.shift_oscillator=="baseband-clock"&&eme_inputs.spread=="eme-focused"&&
+          eme_inputs.oscillator_environment==matrix::OscillatorEnvironment::verified_lock&&
+          eme_cases.front().plan.profile.waveform==eme_direct.profile.waveform&&
+          eme_cases.front().plan.profile.fsk_rate_hz()==eme_direct.profile.fsk_rate_hz()&&
+          eme_cases.front().plan.profile.tone_spacing_hz()==eme_direct.profile.tone_spacing_hz(),
+          "Matrix EME suite did not preserve its requested power, link, verified GPSDO, spread, and Auto profile");
+    check(matrix_ui::plan_spread_test_suite(Suite::hf_all).size()==hf_count&&
+          matrix_ui::plan_spread_test_suite(Suite::sub9_all).size()==6,
+          "The EME case leaked into the HF or Sub9 family suite actions");
+
+    const auto& console_command_control=matrix_console_field(F::matrix_link_command);
+    const auto& load_link_command=matrix_console_command(C::matrix_load_link_command);
+    app.select_page(ui::Page::console);
+    app.edit(console_command_control,"--tx-power 50mW --path-loss-db 165 --noise-dbm-hz -127 --extra-margin-db 3 "
+        "--carrier 8.12515kHz --shift 0 --oscillator gpsdo-ocxo --rf-oscillator baseband-clock "
+        "--spread-preset sub9-best --waveform auto");
+    app.activate(load_link_command);
+    const auto wait_link_accepted=[&] {
+        const auto deadline=std::chrono::steady_clock::now()+2s;
+        while(app.field(F::matrix_link_status).text!="Accepted"&&
+              app.field(F::matrix_link_status).text!="Rejected"&&
+              std::chrono::steady_clock::now()<deadline) {
+            app.tick();
+            std::this_thread::sleep_for(10ms);
+        }
+        check(app.field(F::matrix_link_status).text=="Accepted","Matrix test link command was rejected");
+    };
+    wait_link_accepted();
+    app.select_page(page);
+    app.activate(load_eme);
+    check(app.page()==ui::Page::console,"EME link loader did not open the Console tab");
+    wait_link_accepted();
+    auto loaded_eme=launch_command::parse_matrix_link(app.field(F::matrix_link_command).text);
+    check(loaded_eme.transmit_power==launch_command::MatrixPower{1500.,"w"}&&
+          loaded_eme.path_loss_db==186.&&loaded_eme.noise_dbm_hz==-178.&&loaded_eme.reserve_db==3.&&
+          loaded_eme.shift_hz==5.8e9&&loaded_eme.baseband_oscillator=="gpsdo-ocxo"&&
+          loaded_eme.shift_oscillator=="baseband-clock"&&loaded_eme.spread=="eme-focused"&&
+          loaded_eme.waveform=="auto"&&loaded_eme.carrier==launch_command::MatrixCarrier{}&&
+          loaded_eme.carrier_motion&&loaded_eme.carrier_motion->environment=="verified-lock"&&
+          app.field(F::matrix_link_carrier).text=="Auto",
+          "Load EME in Console did not apply the full EME profile or reset an explicit Sub9 carrier");
+    app.edit(console_command_control,console_command);
+    app.activate(load_link_command);
+    wait_link_accepted();
+    app.select_page(page);
     const auto cases=std::span(all_cases).first(hf_count);
-    const matrix::Profile geometry{.address_mode=matrix::AddressMode::utc};
     if(sizeof(std::size_t)>4) {
         auto gpsdo=cases[spread_count];
         auto precise=matrix_ui::spread_test_suite_link_inputs(Suite::hf_gpsdo,"none",194.);
@@ -3830,6 +3990,9 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             check((log.find(heading(suite.suite))!=std::string::npos)==expected_heading,
                   "A Matrix Test Suites action included or omitted the wrong suite");
         }
+        check((log.find(heading(Suite::eme_ocxo))!=std::string::npos)==
+              std::ranges::any_of(expected,[](const auto& test_case) {return test_case.suite==Suite::eme_ocxo;}),
+              "A Matrix Test Suites action included or omitted the EME focused case");
         check(log.find(heading(Suite::sub9_tcxo))==std::string::npos&&
               log.find(heading(Suite::sub9_ocxo))==std::string::npos,
               "A Matrix HF action included a Sub9 case");
@@ -3873,7 +4036,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
                       detail.find(" · energy-loss limit ")!=std::string::npos&&
                       detail.find("% of nominal TX energy")!=std::string::npos&&
                       detail.find(" · phase reset")!=std::string::npos&&
-                      (test_case.suite==Suite::hf_gpsdo ? detail.find(" · shared reference")!=std::string::npos :
+                      (test_case.suite==Suite::hf_gpsdo||test_case.suite==Suite::eme_ocxo ?
+                          detail.find(" · shared reference")!=std::string::npos :
                           detail.find(" · RF return offset ")!=std::string::npos),
                       "A launched Matrix Test Suite case omitted its reproducible outage and energy budget");
             } else {
@@ -3924,6 +4088,18 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     for(std::size_t i=0;i<suites.size();++i)
         run_and_cancel(*suites[i].action,std::span(cases).subspan(i*spread_count,spread_count));
     run_and_cancel(run_hf_all,cases);
+    app.activate(run_eme);
+    check(poll_until([&] {
+        const auto& log=app.field(F::matrix_suite_results).text;
+        return log.find("\nEME GPSDO OCXO\n")!=std::string::npos&&
+            log.find("EME focused 6Hz 0.5ms · planned 186.0 dB loss")!=std::string::npos&&
+            log.find("Passed · DATA 1/1 · scored quiet")!=std::string::npos;
+    }),"EME GPSDO OCXO focused suite did not complete a DATA and physical-quiet replay");
+    const auto& eme_report=app.field(F::matrix_suite_results).text;
+    check(eme_report.find("186.0 dB loss")!=std::string::npos&&
+          eme_report.find("Scheduled RF interruption · DATA word 1")!=std::string::npos&&
+          eme_report.find(" · shared reference")!=std::string::npos,
+          "Completed EME suite did not report the supplied link and its scheduled interruption");
     check(app.field(F::matrix_source).selected=="simulation"&&app.field(F::matrix_compute).selected=="cpu"&&
           app.field(F::matrix_link_command).text==console_command&&app.field(F::matrix_link_spread).selected==console_spread&&
           app.field(F::matrix_link_loss).text==console_loss&&app.field(F::matrix_message_bits).text==console_payload&&
@@ -4407,6 +4583,7 @@ int main(int argc,char* argv[]) {
         matrix_console_applies_only_supported_plans();
         matrix_console_applies_sub9_carrier_presets();
         matrix_console_applies_sub9_link_budget_presets();
+        matrix_console_applies_eme_link_budget_presets();
         matrix_receiver_assignments_expire_by_wall_time();
         matrix_test_suite_checks_data_and_scored_quiet();
         matrix_test_suite_admits_long_cases_with_headroom();

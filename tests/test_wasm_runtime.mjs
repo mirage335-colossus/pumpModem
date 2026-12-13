@@ -311,7 +311,8 @@ assert.equal(suiteGraphs[0].geometry.widget.y,suiteGraphs[1].geometry.widget.y);
 const hfSuiteActions=['HF IC-7100 All Spreads','HF GPSDO - All Spreads','HF Mediocre - All Spreads',
     'HF Free-Running Crystal - All Spreads'];
 const sub9SuiteActions=['Sub9kHz GPSDO TCXO - All Spreads','Sub9kHz GPSDO OCXO - All Spreads'];
-const suiteActions=[...hfSuiteActions,...sub9SuiteActions,'HF - All Test Suites','Sub9kHz - All Test Suites',
+const emeSuiteAction='EME GPSDO OCXO - Focused';
+const suiteActions=[...hfSuiteActions,...sub9SuiteActions,emeSuiteAction,'HF - All Test Suites','Sub9kHz - All Test Suites',
     'All Test Suites'];
 const suiteHeadings=['HF IC-7100','HF GPSDO','HF Mediocre','HF Free-Running Crystal'];
 const sub9SuiteHeadings=['Sub9kHz GPSDO TCXO','Sub9kHz GPSDO OCXO'];
@@ -323,6 +324,7 @@ const groupFrames=snapshot.controls.filter(item=>item.kind==='label'&&!item.labe
     .map(item=>item.geometry.frame);
 const suiteSettings='1 mW TX · −174 dBm/Hz noise · 3 dB reserve · 30 MHz shift · Auto waveform · Up to 210 dB path loss';
 const sub9SuiteSettings='50 mW TX · 109 dB loss · −89 dBm/Hz noise · 8125.00 Hz carrier · 3 dB reserve · 0 Hz shift · Shared baseband · Auto waveform';
+const emeSuiteSettings='25 m TX dish · 3 m RX dish · 1.5 kW · 186 dB loss · −178 dBm/Hz noise · 5.8 GHz shift · Verified GPSDO OCXO lock · 3 dB reserve · Auto waveform';
 const insideGroup=(groupFrame,item)=>{
     const box=item?.geometry.frame;
     return box&&box.x>groupFrame.x&&box.y>groupFrame.y&&
@@ -330,14 +332,18 @@ const insideGroup=(groupFrame,item)=>{
 };
 const hfFrame=groupFrames.find(box=>insideGroup(box,control('HF Test Suites')));
 const sub9Frame=groupFrames.find(box=>insideGroup(box,control('Sub-9kHz Test Suites')));
-assert(hfFrame&&sub9Frame&&hfFrame!==sub9Frame&&hfFrame.y+hfFrame.h<=sub9Frame.y,
-    'The browser did not publish two separate Matrix Test Suites groups');
+const emeFrame=groupFrames.find(box=>insideGroup(box,control('Earth–Moon–Earth Test Suites')));
+assert(hfFrame&&sub9Frame&&emeFrame&&hfFrame!==sub9Frame&&sub9Frame!==emeFrame&&
+    hfFrame.y+hfFrame.h<=sub9Frame.y&&sub9Frame.y+sub9Frame.h<=emeFrame.y,
+    'The browser did not publish three separate Matrix Test Suites groups');
 assert([suiteSettings,'HF - All Test Suites',...hfSuiteActions].every(label=>insideGroup(hfFrame,control(label))),
     'The boxed HF group omitted a suite action, title, or the shared link configuration');
 assert([sub9SuiteSettings,'Sub9kHz - All Test Suites',...sub9SuiteActions].every(label=>insideGroup(sub9Frame,control(label))),
     'The boxed Sub-9kHz group omitted a suite action or the fixed link configuration');
+assert([emeSuiteSettings,emeSuiteAction,'Load EME in Console'].every(label=>insideGroup(emeFrame,control(label))),
+    'The boxed EME group omitted its suite action, Console loader, or link configuration');
 assert(['All Test Suites','Cancel','Test to Fail',...suiteGraphs.map(graph=>graph.label)].every(label=>
-    control(label).geometry.frame.y>=sub9Frame.y+sub9Frame.h),'A global control is inside a Matrix suite group');
+    control(label).geometry.frame.y>=emeFrame.y+emeFrame.h),'A global control is inside a Matrix suite group');
 const suiteStart=received.length;
 await act(4,control('All Test Suites').id);
 await wait(()=>suiteResults()?.includes('\nSub9kHz GPSDO OCXO\n')&&suiteResults()?.includes('Running'));
@@ -350,7 +356,8 @@ assert.match(combinedReport,/One scheduled RF interruption per DATA word · up t
 assert.match(combinedReport,/Scheduled RF interruption · DATA word 1.*--data-outage \d+:\d+:[\d.eE+-]+.*duration .*nominal TX energy lost.*energy-only margin /);
 assert.match(combinedReport,/Scheduled RF interruption · DATA word 1.*energy-loss limit \d+\.\d+% of nominal TX energy/);
 assert.match(combinedReport,/Highest planned loss on a 0\.1 dB grid up to 210 dB/);
-const suiteOffsets=[...suiteHeadings,...sub9SuiteHeadings].map(heading=>combinedReport.indexOf(`\n${heading}\n`));
+const suiteOffsets=[...suiteHeadings,...sub9SuiteHeadings,'EME GPSDO OCXO']
+    .map(heading=>combinedReport.indexOf(`\n${heading}\n`));
 assert(suiteOffsets.every((offset,index)=>offset>=0&&(index===0||offset>suiteOffsets[index-1])),
     'The combined cases omitted a suite or displayed the suite headings out of order');
 const sections=suiteOffsets.map((start,index)=>combinedReport.slice(start,suiteOffsets[index+1]??combinedReport.length));
@@ -360,7 +367,7 @@ for(const section of sections.slice(0,suiteHeadings.length)) {
     assert.equal(losses.length,13,'An accepted HF suite omitted a declared spread');
     assert(losses.every(loss=>loss<=210)&&losses.some(loss=>loss<210),'An HF suite ignored the loss ceiling');
 }
-for(const section of sections.slice(suiteHeadings.length)) {
+for(const section of sections.slice(suiteHeadings.length,-1)) {
     assert.deepEqual(suiteLosses(section),[109,109,109],'A Sub-9kHz suite changed the fixed path loss or compatible spread count');
     assert.match(section,/\nNone 0Hz 0ms · /);
     assert.match(section,/\nSub9 best .* · /);
@@ -368,6 +375,8 @@ for(const section of sections.slice(suiteHeadings.length)) {
     assert(moderate&&Number(moderate[1])>=3&&Number(moderate[2])>=Number(moderate[1]),
         'Sub9 Moderate omitted its two-round geometry or its separate interruption and energy margins');
 }
+assert.deepEqual(suiteLosses(sections.at(-1)),[186],'All Test Suites did not queue the fixed EME case');
+assert.match(sections.at(-1),/\nEME focused 6Hz 0\.5ms · /);
 const checkWideIf=section=>{
     assert.equal([...section.matchAll(/ · Wide IF\b/g)].length,13,'A Free-Running Crystal case omitted its receive band requirement');
 };
@@ -619,9 +628,10 @@ for(const label of ['Copies per word','Cells per tone visit']) {
 }
 await act(11,matrixConsoleTab.id);
 const sub9BudgetPresets=[
-    ['TX power',[['50','Sub9kHz 50mW']]],
-    ['Loss (dB)',[['109','Sub9kHz Night 109dB'],['117','Sub9kHz Day 117dB']]],
-    ['Noise (dBm/Hz)',[['-89','Sub9kHz Night -89dBm/Hz'],['-94','Sub9kHz Day -94dBm/Hz']]]
+    ['TX power',[['50','Sub9kHz 50mW'],['1500','EME 1.5 kW']]],
+    ['Loss (dB)',[['109','Sub9kHz Night 109dB'],['117','Sub9kHz Day 117dB'],['186','EME 186 dB']]],
+    ['Noise (dBm/Hz)',[['-89','Sub9kHz Night -89dBm/Hz'],['-94','Sub9kHz Day -94dBm/Hz'],['-178','EME -178 dBm/Hz']]],
+    ['RF shift (Hz)',[['5800000000','EME 5.8 GHz']]]
 ];
 for(const [label,presets] of sub9BudgetPresets) {
     const field=control(label);
@@ -631,6 +641,15 @@ for(const [label,presets] of sub9BudgetPresets) {
 }
 const sub9ReplayLink=control('Link command').text;
 const sub9ReplayBudget=sub9BudgetPresets.map(([label])=>control(label).text);
+await act(11,matrixSuiteTab.id);
+await act(4,control('Load EME in Console').id);
+await wait(()=>control('TX power')?.text==='1500'&&control('Unit')?.selected==='w'&&
+    control('Loss (dB)')?.text==='186'&&control('Noise (dBm/Hz)')?.text==='-178'&&
+    Number(control('RF shift (Hz)')?.text)===5.8e9&&
+    control('Link command')?.text.includes('--oscillator-environment verified-lock'));
+assert.equal(control('Carrier frequency')?.text,'Auto','EME Console loader kept the previous explicit carrier');
+await act(1,control('Link command').id,sub9ReplayLink);
+await act(4,control('Load').id);
 await act(2,control('Unit').id,'w');
 await act(5,control('TX power').id,'50');
 assert.equal(control('TX power').text,'50');

@@ -17,7 +17,7 @@ inline constexpr int body_growth_width = 1030;
 inline constexpr int margin = 16, field_height = 27, label_height = 16;
 inline constexpr int action_height = 29, compact_action_height = 20;
 inline constexpr int fast_page_top = 86, unslotted_top = 24, unslotted_row_spacing = 56, unslotted_height = 28;
-inline constexpr unsigned matrix_suite_toolbar_row=4;
+inline constexpr unsigned matrix_suite_toolbar_row=6;
 inline constexpr int fast_signal_row_height = 72;
 inline constexpr int transmit_scope_rows = 6, transmit_scope_row_height = 17;
 
@@ -61,7 +61,10 @@ enum class Slot {
     matrix_hf_suite_frame, matrix_hf_suite_title, matrix_hf_suite_settings,
     matrix_hf_suite_ic7100, matrix_hf_suite_gpsdo, matrix_hf_suite_mediocre, matrix_hf_suite_crystal,
     matrix_hf_suite_all, matrix_sub9_suite_frame, matrix_sub9_suite_title, matrix_sub9_suite_settings,
-    matrix_sub9_suite_tcxo, matrix_sub9_suite_ocxo, matrix_sub9_suite_all, matrix_suite_results,
+    matrix_sub9_suite_tcxo, matrix_sub9_suite_ocxo, matrix_sub9_suite_all,
+    matrix_eme_suite_frame, matrix_eme_suite_title, matrix_eme_suite_settings,
+    matrix_eme_suite_ocxo, matrix_eme_suite_load,
+    matrix_suite_results,
     count
 };
 inline constexpr bool persistent_slot(Slot slot) {
@@ -120,18 +123,23 @@ struct DesktopLayout {
         constexpr int matrix_sub9_suite_y=matrix_suite_y+matrix_suite_height+matrix_suite_gap;
         const int matrix_suite_width=std::max(0,width-2*matrix_suite_x);
         const int matrix_suite_all_width=std::min(220,matrix_suite_width/3);
-        const auto suite_panel=[&](int y,Slot frame,Slot title,Slot settings,Slot all) {
+        const auto suite_panel=[&](int y,Slot frame,Slot title,Slot settings,Slot all=Slot::none) {
             out[frame]={margin,y,std::max(0,width-2*margin),matrix_suite_height};
+            const int action_width=all==Slot::none?0:matrix_suite_all_width+matrix_suite_gap;
             out[title]={matrix_suite_x,y+matrix_suite_pad,
-                std::max(0,matrix_suite_width-matrix_suite_all_width-matrix_suite_gap),action_height};
+                std::max(0,matrix_suite_width-action_width),action_height};
             out[settings]={matrix_suite_x,y+matrix_suite_settings_offset,matrix_suite_width,20};
-            out[all]={matrix_suite_x+matrix_suite_width-matrix_suite_all_width,y+matrix_suite_pad,
-                matrix_suite_all_width,action_height};
+            if(all!=Slot::none)
+                out[all]={matrix_suite_x+matrix_suite_width-matrix_suite_all_width,y+matrix_suite_pad,
+                    matrix_suite_all_width,action_height};
         };
         suite_panel(matrix_suite_y,Slot::matrix_hf_suite_frame,Slot::matrix_hf_suite_title,
             Slot::matrix_hf_suite_settings,Slot::matrix_hf_suite_all);
         suite_panel(matrix_sub9_suite_y,Slot::matrix_sub9_suite_frame,Slot::matrix_sub9_suite_title,
             Slot::matrix_sub9_suite_settings,Slot::matrix_sub9_suite_all);
+        constexpr int matrix_eme_suite_y=matrix_sub9_suite_y+matrix_suite_height+matrix_suite_gap;
+        suite_panel(matrix_eme_suite_y,Slot::matrix_eme_suite_frame,Slot::matrix_eme_suite_title,
+            Slot::matrix_eme_suite_settings);
         // Leave the most width for the Free-Running Crystal label.
         constexpr int matrix_suite_actions_y=matrix_suite_y+matrix_suite_actions_offset;
         const int matrix_suite_action_space=std::max(0,matrix_suite_width-3*matrix_suite_gap);
@@ -149,6 +157,12 @@ struct DesktopLayout {
             matrix_sub9_suite_left_width,action_height};
         out[Slot::matrix_sub9_suite_ocxo]={matrix_sub9_suite_right_x,matrix_sub9_suite_actions_y,
             std::max(0,matrix_suite_x+matrix_suite_width-matrix_sub9_suite_right_x),action_height};
+        const int matrix_eme_suite_button_width=std::max(0,(matrix_suite_width-matrix_suite_gap)/2);
+        out[Slot::matrix_eme_suite_ocxo]={matrix_suite_x,matrix_eme_suite_y+matrix_suite_actions_offset,
+            matrix_eme_suite_button_width,action_height};
+        out[Slot::matrix_eme_suite_load]={matrix_suite_x+matrix_eme_suite_button_width+matrix_suite_gap,
+            matrix_eme_suite_y+matrix_suite_actions_offset,
+            std::max(0,matrix_suite_width-matrix_eme_suite_button_width-matrix_suite_gap),action_height};
         constexpr int matrix_suite_results_y=fast_page_top+unslotted_top+
             (matrix_suite_toolbar_row+1)*unslotted_row_spacing;
         out[Slot::matrix_suite_results]={margin+8,matrix_suite_results_y,std::max(0,width-2*(margin+8)),

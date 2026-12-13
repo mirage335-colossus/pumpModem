@@ -2262,8 +2262,8 @@ uses the existing Auto catalogue and runs one replay per case by default.
 
 ### Test Suites
 
-The last Matrix tab, **Test Suites**, has separate **HF Test Suites** and
-**Sub-9kHz Test Suites** groups. Each HF oscillator suite covers every
+The last Matrix tab, **Test Suites**, has separate HF, Sub-9kHz and
+Earth–Moon–Earth groups. Each HF oscillator suite covers every
 Console Doppler / delay declaration, including None.
 
 | HF suite | Baseband clock | RF shift oscillator |
@@ -2288,9 +2288,27 @@ waveform and oscillator environment. TCXO uses the Console's **GPSDO:
 TCXO (no oven)** model. OCXO uses **GPSDO: OCXO**. A rejected plan is
 reported as skipped at the configured loss.
 
+The boxed **Earth–Moon–Earth Test Suites** group models a 25 m transmitting
+dish and a 3 m receiving dish. **EME GPSDO OCXO - Focused** runs the **EME
+focused** declaration (6 Hz Doppler, 0.5 ms delay) at 1.5 kW TX power,
+186 dB equivalent path loss, −178 dBm/Hz noise density and a 5.8 GHz RF
+shift. The dish sizes describe the equivalent link loss.
+The test uses a shared GPSDO OCXO with **Verified GPSDO lock**, Auto carrier
+and waveform, and a 3 dB planning reserve. At 5.8 GHz the ordinary OCXO
+environment's ±580 Hz bound exceeds the current receiver search budget.
+The verified-lock model budgets about ±0.58 Hz of reference error. The
+focused spread applies around the tuned carrier, with bulk lunar Doppler
+assumed to be compensated by the station.
+In the modeled case Auto selects 15.625 Hz rate and spacing, with 2.048 s
+of DATA airtime and 30.94 dB estimated margin.
+
+**Load EME in Console** applies those declarations together. The Console
+also offers independent editable EME presets for TX power, loss, noise and
+RF shift. Selecting **EME 1.5 kW** enters 1500 and sets the unit to W.
+
 **HF - All Test Suites** queues all four HF suites. **Sub9kHz - All Test
-Suites** queues both Sub-9kHz suites. **All Test Suites** queues both
-groups. The results stay grouped by oscillator suite.
+Suites** queues both Sub-9kHz suites. **All Test Suites** also includes the
+EME case. The results stay grouped by suite.
 
 Enable **Test to Fail** before starting a suite to repeat that selection
 until you press **Cancel**. Each round uses fresh simulation inputs. The

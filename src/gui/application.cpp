@@ -279,7 +279,7 @@ void Application::preset(const ui::Control& declaration,const std::string& id) {
     if(found==options.end())return;
     if(declaration.field==ui::Field::matrix_radio_fsk) {
         if(const auto problem=ui::edit_error(declaration,found->id);!problem.empty()) {report_error(problem);return;}
-        impl_->matrix_controller.preset_transmit_power_mw(found->id);
+        impl_->matrix_controller.preset_transmit_power(found->id);
         return;
     }
     edit(declaration,found->id);
@@ -388,7 +388,12 @@ void Application::activate(ui::Command command) {
         return;
     }
     if(matrix_ui::owns(command)) {
-        if(impl_->matrix_selected())impl_->matrix_controller.activate(command);
+        if(!impl_->matrix_selected())return;
+        if(command==ui::Command::matrix_load_eme_link) {
+            if(!enabled(command))return;
+            select_page(ui::Page::console);
+        }
+        impl_->matrix_controller.activate(command);
         return;
     }
     if(!impl_->regular_selected()||impl_->auxiliary_active())return;
