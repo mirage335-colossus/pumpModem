@@ -442,8 +442,9 @@ ReceiveWork estimate_receive_work(const Profile& profile, const Search& search, 
     constexpr double reference = 500. * (24. * 3. * 32. + projection_weight);
     if (profile.sub9()) {
         // Budget full independent FFTs even when adjacent starts can reuse a cell.
-        // A clipped but inconclusive search can score a second power plane.
-        const auto scoring = 2. * families * (search.spread ? 2. : 1.);
+        // Budget ordinary and contrast scores for both apertures, plus the
+        // noise-weighted retry when spread processing is enabled.
+        const auto scoring = families * (search.spread ? 5. : 2.);
         const auto projection = starts * tones * profile.cells_per_tone;
         return {(scoring * tones + projection_weight * projection) / reference, scoring * words};
     }

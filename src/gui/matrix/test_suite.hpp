@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cmath>
 #include <functional>
+#include <iomanip>
 #include <locale>
 #include <optional>
 #include <random>
@@ -27,18 +28,28 @@ inline bool suite_has_independent_rf_reference(const matrix::SimulationOscillato
     return !oscillator.shared_reference && oscillator.rf_bound_ppm > 0. && oscillator.shift_hz != 0.;
 }
 
+inline double suite_outage_energy_limit(const matrix::LinkPlan& plan) {
+    if (!(plan.margin_db > 0.)) return 0.;
+    // A margin of M dB leaves 10^(-M/10) of nominal energy needed by the
+    // model. Spend up to one third of the surplus above that requirement.
+    return -std::expm1(-plan.margin_db * (std::log(10.) / 10.)) / 3.;
+}
+
 inline std::vector<matrix::SimulationDataOutage> suite_data_outages(const matrix::LinkPlan& plan,
         std::size_t word_count, std::uint64_t case_seed) {
     const auto& profile = plan.profile;
     const auto tones = static_cast<unsigned>(profile.tone_count());
     if (profile.hopping || tones < 3)
         throw std::invalid_argument("Matrix suite interruptions require nonhopping DATA tones");
+    const auto max_muted = static_cast<unsigned>(suite_outage_energy_limit(plan) * tones);
+    if (!max_muted && word_count)
+        throw std::invalid_argument("Matrix suite interruption budget cannot mute one DATA tone");
 
     // Keep the outage and return streams independent of each other and of
     // the modeled channel and oscillator motion.
     std::mt19937_64 random(case_seed ^ 0x27b074fe732f8b33ULL);
     std::mt19937_64 rf_random(case_seed ^ 0x8fc327137be4d769ULL);
-    std::uniform_int_distribution<unsigned> duration(1, tones / 3);
+    std::uniform_int_distribution<unsigned> duration(1, max_muted);
     std::uniform_real_distribution<double> rf_fraction(-1., 1.);
     const auto independent = suite_has_independent_rf_reference(plan.declared_oscillators);
     std::vector<matrix::SimulationDataOutage> outages;
@@ -151,6 +162,8 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
     detail.imbue(std::locale::classic());
     detail << (passed ? "Passed" : "Failed") << " · DATA " << received << '/' << payloads.size()
            << " · " << (closed && completions == 1 ? "scored quiet" : "closure missing or unexpected");
+    if (received < payloads.size() && processing.energy_maximum)
+        detail << " · peak RX energy score " << std::fixed << std::setprecision(3) << *processing.energy_maximum;
     if (unexpected) detail << " · " << unexpected << " unexpected DATA";
     if (processing.input_gaps) detail << " · " << processing.input_gaps << " input gaps";
     return {passed, detail.str(), data, channel.scheduled_data_utc};

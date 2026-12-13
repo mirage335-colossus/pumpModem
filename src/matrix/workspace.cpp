@@ -121,8 +121,9 @@ std::uint64_t estimate_workspace_bytes(const Profile& profile, const Search& sea
     const auto rows = multiply(tones, rolling ? tracked_starts : std::max(tracked_starts, coarse_starts));
     const auto map_per_tone = sizeof(Tone) + (std::uint64_t{words} + 1) * sizeof(std::uint32_t);
     const auto maps = multiply(multiply(addresses, tones), map_per_tone);
-    // Sub9 can hold its raw powers and both scoring caps at once.
-    const auto tile_bytes_per_cell = (rolling ? 2 : profile.sub9() ? 7 : 6) * sizeof(float);
+    // Sub9 retains raw power, both contrast planes and the noise-weighted retry.
+    const auto sub9_planes = search.spread ? 8u : 7u;
+    const auto tile_bytes_per_cell = (rolling ? 2u : profile.sub9() ? sub9_planes : 6u) * sizeof(float);
     const auto tile = multiply(multiply(rows, bins), tile_bytes_per_cell);
     const auto scoring_devices = std::min({use.workers, search.vulkan_adapter_limit, use.scoring_adapters});
     auto bytes = add(receiver_base_bytes, add(maps, tile));

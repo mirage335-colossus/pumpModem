@@ -1432,7 +1432,8 @@ struct Controller::Impl {
             out<<"\nAssignment counts describe batches · case wall times can overlap"
                 <<" · launch offsets from start of simulation batch\n"
                 <<"Oscillator environment · Auto (Indoor operation)\n"
-                <<"One scheduled RF interruption per DATA word · up to one third of nominal TX energy · radio restarts on return\n";
+                <<"One scheduled RF interruption per DATA word · up to one third of modeled TX energy headroom · radio restarts on return\n"
+                <<"Energy-only margin accounts for remaining energy. Decoding also depends on which tones survive and on fading.\n";
             ActivityWindow::Counts assignments{};
             for(std::size_t i=0;i<cases.size();++i) {
                 const auto& test=cases[i];
@@ -1482,7 +1483,8 @@ struct Controller::Impl {
                         <<std::scientific<<std::setprecision(3)<<energy.lost_joules<<" J)"
                         <<" · energy penalty "<<std::fixed<<std::setprecision(2)<<energy.penalty_db<<" dB"
                         <<" · effective loss "<<test.path_loss_db+energy.penalty_db<<" dB"
-                        <<" · energy-only margin "<<test.plan.margin_db-energy.penalty_db<<" dB";
+                        <<" · energy-only margin "<<test.plan.margin_db-energy.penalty_db<<" dB"
+                        <<" · energy-loss limit "<<100.*suite_outage_energy_limit(test.plan)<<"% of nominal TX energy";
                     if(outage.return_rf_fraction) {
                         const auto& oscillator=test.plan.declared_oscillators;
                         if(suite_has_independent_rf_reference(oscillator)) {

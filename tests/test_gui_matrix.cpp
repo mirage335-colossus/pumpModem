@@ -3974,6 +3974,8 @@ void matrix_sub9_test_suites() {
           miss_progress==100&&exhausted&&projection_cells>0&&
           projection_cells<=starts*missed_profile.tone_count()*missed_profile.cells_per_tone,
           "Matrix Sub9 suite searched for new DATA through the quiet interval after a scheduled miss");
+    check(miss.detail.find(" · peak RX energy score ")!=std::string::npos,
+          "Matrix Sub9 suite omitted the receiver's observed score on a DATA miss");
 
     Application app({.simulation_only=true});
     app.select(F::fast_mode,"matrix");

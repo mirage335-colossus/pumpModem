@@ -228,10 +228,13 @@ bool sane(Sample sample) {
     return std::abs(sample.real()) <= bound && std::abs(sample.imag()) <= bound;
 }
 
+enum class Sub9Evidence { ordinary, contrast, noise_weighted };
+
 struct Tile {
     std::vector<Sample> complex;
     std::vector<float> energy, spread, observed, coherent_gain;
     std::vector<float> contrast_energy, contrast_spread;
+    std::vector<float> noise_weighted;
     // Radially clipped copy of complex with signed bins in ascending order,
     // for scoring adjacent carrier shifts in one pass.
     std::vector<float> clipped_real, clipped_imag;
@@ -262,7 +265,7 @@ struct Peak {
     bool carrier_score_bounded = false;
     unsigned restart_tone = 0;
     int restart_shift = 0;
-    bool contrast_capped = false;
+    Sub9Evidence sub9_evidence = Sub9Evidence::ordinary;
 };
 
 struct WanderPruning {
@@ -1236,6 +1239,7 @@ struct Receiver::Impl {
         if (search.keep_detector || profile.sub9()) retain_rows(tile.observed);
         tile.contrast_energy.clear();
         tile.contrast_spread.clear();
+        tile.noise_weighted.clear();
         if (search.fine_phase_search) retain_rows(tile.coherent_gain);
         if (clip_rows) {
             retain_rows(tile.clipped_real);
@@ -1845,6 +1849,37 @@ struct Receiver::Impl {
         });
     }
 
+    void prepare_sub9_noise_weighted(std::stop_token stop) {
+        if (!tile.noise_weighted.empty()) return;
+        tile.noise_weighted.resize(tile.observed.size());
+        const auto first = fft_bin(profile.position_begin(), -shift_count);
+        const auto count = 2 * (profile.position_extent() - 1) + 2 * shift_count + 1;
+        // A unit-noise periodogram mean has nominal deviation 1/sqrt(cells).
+        // Keep rows near that floor quiet, then limit the contribution of a
+        // strong tone. This is a weight, not a test for a physical quiet slot.
+        const auto noise_edge = 1.f + 2.f / std::sqrt(float(profile.cells_per_tone));
+        energy_search.parallel(tile.observed.size() / projection_bins, stop, [&](std::size_t row) {
+            const auto offset = row * projection_bins;
+            const auto observed = std::span(tile.observed).subspan(offset).first<projection_bins>();
+            const auto evidence = std::span(tile.noise_weighted).subspan(offset).first<projection_bins>();
+            const auto local = [&](unsigned bin) {
+                // Use half-bin shoulders, leaving the adjacent FSK centers
+                // outside the sum. This integrates diffuse energy with less
+                // direct leakage between labels than the full-bin aperture.
+                return .5f * observed[bin] + .25f *
+                    (observed[(bin - 1) & (projection_bins - 1)] +
+                     observed[(bin + 1) & (projection_bins - 1)]);
+            };
+            auto scale = noise_edge;
+            for (std::size_t i = 0; i < count; ++i)
+                scale = std::max(scale, local((first + i) & (projection_bins - 1)) - noise_edge);
+            for (unsigned bin = 0; bin < projection_bins; ++bin) {
+                const auto excess = std::clamp((local(bin) - noise_edge) / scale, 0.f, 1.f);
+                evidence[bin] = (power_cap - 1.f) * excess * excess;
+            }
+        });
+    }
+
     bool routing_pressure() const {
         const auto needed_through = ready_through();
         if (!needed_through) return false;
@@ -1927,7 +1962,8 @@ struct Receiver::Impl {
         namespace assign = detail::assignment;
         const auto started = Clock::now();
         detail::EnergySearch::validate(narrow);
-        if (search.spread) detail::EnergySearch::validate(wide);
+        const bool score_spread = !wide_results.empty();
+        if (score_spread) detail::EnergySearch::validate(wide);
         const bool energy_forced = search.compute == Compute::gpu;
         const bool score_coherence = !coherent.empty();
         const bool coherent_required = score_coherence && search.coherent_compute == StageCompute::accelerator;
@@ -2052,7 +2088,7 @@ struct Receiver::Impl {
             };
         };
         add_energy(narrow, narrow_results);
-        if (search.spread) add_energy(wide, wide_results);
+        if (score_spread) add_energy(wide, wide_results);
         const auto coherent_index = job_count;
         const detail::CoherentScoreBatch coherent_batch{tile.complex, maps, phase_map, hypotheses, tones,
             profile.cells_per_tone, map_bank, bounded_matrix_ready ? bounded_matrix_norm : 0.f, tones_per_hop,
@@ -2273,7 +2309,7 @@ struct Receiver::Impl {
                 host_energy_seconds += (job.host_lane_seconds + job.audit_lane_seconds) * lane_share;
             }
         }
-        const auto energy_total = hypotheses.size() * (search.spread ? 2 : 1);
+        const auto energy_total = hypotheses.size() * (score_spread ? 2 : 1);
         if (host_energy || confirmed_energy || host_energy_seconds > 0.)
             add_work(stats.cpu, host_energy + confirmed_energy, host_energy_seconds);
         const auto status_of = [&](assign::Kind kind) -> std::string {
@@ -3348,15 +3384,33 @@ struct Receiver::Impl {
         const double energy_roundoff = additions / (1. - additions);
         const auto consume_energy = [&](std::span<const detail::Maximum> energies, bool spread,
                                         unsigned diffuse_plane = long_diffuse_nominal_plane,
-                                        bool contrast_capped = false) {
+                                        Sub9Evidence sub9_evidence = Sub9Evidence::ordinary) {
             const double translated_hz = search.long_diffuse_translations ?
                 (int(diffuse_plane) - int(long_diffuse_nominal_plane)) * detail::LongDiffuse::translated_step_hz : 0.;
-            const auto cutoff = contrast_capped ? detail::carrier_trajectory_cutoff(energy_cutoff, 1) : energy_cutoff;
+            // Retain the existing decisions while charging the additional
+            // evidence families under the same provisional trial allowance.
+            const auto cutoff = sub9_evidence == Sub9Evidence::ordinary ? energy_cutoff :
+                detail::carrier_trajectory_cutoff(energy_cutoff, unsigned(sub9_evidence));
             for (std::size_t index = 0; index < hypotheses.size(); ++index) {
                 const auto& hypothesis = hypotheses[index];
+                auto& best = output[hypothesis.first_row / starts_per_group].energy;
+                if (sub9_evidence != Sub9Evidence::ordinary && ratio(best) > 1.f &&
+                    best.sub9_evidence < sub9_evidence) continue;
                 const auto& result = energies[index];
                 const float scale = std::sqrt(float(profile.cells_per_tone) / float(tones));
-                const float support = (result.score - float(tones)) * scale * (spread ? spread_support_gain : 1.f);
+                auto power = result.score;
+                if (sub9_evidence == Sub9Evidence::noise_weighted) {
+                    // Weights are useful for comparing words. Absolute
+                    // support still comes from the unweighted receiver power.
+                    power = 0;
+                    const auto& schedule = schedules[hypothesis.first_tone / tones];
+                    for (unsigned tone = 0; tone < tones; ++tone) {
+                        const auto row = hypothesis.first_row + tone * hypothesis.row_stride;
+                        const auto bin = fft_bin(schedule.tones[tone].position[result.word], hypothesis.shift);
+                        power += tile.energy[std::size_t(row) * projection_bins + bin];
+                    }
+                }
+                const float support = (power - float(tones)) * scale * (spread ? spread_support_gain : 1.f);
                 if (certify) {
                     const double root = std::sqrt(std::max(0., double(result.score)) / (1. - energy_roundoff));
                     const double amplitude_upper = root + bounded_matrix_norm;
@@ -3369,9 +3423,7 @@ struct Receiver::Impl {
                 Peak peak{start + hypothesis.first_row * sample_step, hypothesis.first_tone / tones,
                     result.word, 0, hypothesis.shift * double(bin_hz) + translated_hz, z, cutoff, spread, 0, affine};
                 peak.long_diffuse_plane = diffuse_plane;
-                peak.contrast_capped = contrast_capped;
-                auto& best = output[hypothesis.first_row / starts_per_group].energy;
-                if (contrast_capped && !best.contrast_capped && ratio(best) > 1.f) continue;
+                peak.sub9_evidence = sub9_evidence;
                 if (ratio(peak) > ratio(best)) best = peak;
             }
         };
@@ -3424,9 +3476,10 @@ struct Receiver::Impl {
         score_coarse(hypotheses, narrow, wide, narrow_results, wide_results, coherent, tones_per_hop, stop);
         consume_energy(narrow_results, false);
         if (search.spread) consume_energy(wide_results, true);
-        if (profile.sub9() && std::ranges::any_of(output, [](const SearchPeaks& peaks) {
-                    return ratio(peaks.energy) <= 1.f;
-                }) && sub9_clipped()) {
+        const auto energy_rejected = [&] {
+            return std::ranges::any_of(output, [](const SearchPeaks& peaks) { return ratio(peaks.energy) <= 1.f; });
+        };
+        if (profile.sub9() && energy_rejected() && sub9_clipped()) {
             // A fixed per-bin cap protects weak neighbors from an unrelated
             // carrier, but can flatten all candidates under a strong wanted
             // signal. Retry the same menu from the retained raw energies.
@@ -3436,8 +3489,15 @@ struct Receiver::Impl {
             contrast.rows = tile.contrast_energy;
             contrast_wide.rows = tile.contrast_spread;
             score_coarse(hypotheses, contrast, contrast_wide, narrow_results, wide_results, {}, 0, stop);
-            consume_energy(narrow_results, false, long_diffuse_nominal_plane, true);
-            if (search.spread) consume_energy(wide_results, true, long_diffuse_nominal_plane, true);
+            consume_energy(narrow_results, false, long_diffuse_nominal_plane, Sub9Evidence::contrast);
+            if (search.spread)
+                consume_energy(wide_results, true, long_diffuse_nominal_plane, Sub9Evidence::contrast);
+            if (search.spread && energy_rejected()) {
+                prepare_sub9_noise_weighted(stop);
+                contrast.rows = tile.noise_weighted;
+                score_coarse(hypotheses, contrast, {}, narrow_results, {}, {}, 0, stop);
+                consume_energy(narrow_results, false, long_diffuse_nominal_plane, Sub9Evidence::noise_weighted);
+            }
         }
         auto& independent = output.front().coherent;
         auto& statistical = output.front().statistical;
@@ -3889,7 +3949,8 @@ struct Receiver::Impl {
     }
 
     std::vector<DetectorRow> detector(const Peak& peak, std::stop_token stop) {
-        if (peak.contrast_capped) prepare_sub9_contrast(stop);
+        if (peak.sub9_evidence == Sub9Evidence::contrast) prepare_sub9_contrast(stop);
+        if (peak.sub9_evidence == Sub9Evidence::noise_weighted) prepare_sub9_noise_weighted(stop);
         std::vector<DetectorRow> rows(std::min(tones, 512u));
         const auto& schedule = schedules[peak.schedule];
         const auto start_row = (peak.start - projected_group_start) / projected_start_step;
@@ -3900,7 +3961,8 @@ struct Receiver::Impl {
         const auto* moving = peak.long_wander_path ? &long_wander->lanes.front() : nullptr;
         const auto& power = moving ? moving->energy : (long_power ? tile.energy : tile.observed);
         const auto& evidence = moving ? (peak.spread ? moving->spread : moving->energy) :
-            peak.contrast_capped ? (peak.spread ? tile.contrast_spread : tile.contrast_energy) :
+            peak.sub9_evidence == Sub9Evidence::noise_weighted ? tile.noise_weighted :
+            peak.sub9_evidence == Sub9Evidence::contrast ? (peak.spread ? tile.contrast_spread : tile.contrast_energy) :
             (peak.spread ? tile.spread : tile.energy);
         energy_search.parallel(rows.size(), stop, [&](std::size_t index) {
             const auto slot = index + tones - rows.size();

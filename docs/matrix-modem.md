@@ -293,6 +293,28 @@ Sub9 Best recovered 15 of 16 words at the shorter hold and 16 at the fixed
 hold. Sub9 Moderate recovered seven of 16 at both holds. These counts are
 for a single payload and outage placement using fresh noise in each run.
 
+For clipped Sub9 captures with spread processing, the receiver can now try
+one more noncoherent score when its existing energy searches miss. It uses
+the existing 200-second FFTs to include the shoulders at ±2.5 mHz, halfway
+to the adjacent 5 mHz tone centers. The noise-weighted
+score discounts near-floor tone intervals and limits the influence of strong
+ones. The receiver scores all the same UTC, timing, carrier and word candidates
+and checks absolute power from the original spectrum before accepting DATA.
+The additional family uses the provisional trial-count allowance. Its weights
+come from the captured spectra. Related noncoherent combining
+research discusses normalization under fading and tone interference in a
+different waveform geometry. [Chen and Wang, 2002](https://hub.hku.hk/handle/10722/42925)
+
+At the fixed 109 dB Sub9 Moderate suite settings, all three reported
+phase-reset cases missed on the prior CPU receiver on 16 fresh-noise replays
+each. The updated receiver recovered all 48, with the exact DATA address and
+one scored quiet slot. Another 48 channel scenarios with 8–10 interrupted
+tones and different seeds returned 4 passes before and 23 after. Both runs
+used the declared diffuse channel, aperiodic oscillator motion and fresh
+noise in each replay. None of 24 wrong-key and 24 quiet controls admitted
+DATA. These checks cover one payload at this budget. They leave delivery
+under deeper fading and the field false-admission rate unqualified.
+
 Enter site and receiver noise as input-referred density in dBm/Hz, at the
 same reference plane as the received signal after path loss. For total noise
 measured in dBm over an equivalent noise bandwidth of `B` Hz, subtract
@@ -2241,7 +2263,9 @@ energy penalty for each word. The penalty is `−10 log₁₀(1−lost fraction)
 and is at most 1.76 dB. The reported energy-adjusted margin deducts that
 penalty from the modeled margin at the selected path loss. Actual reception
 also depends on which tones were lost and on the channel realization. The
-case seed and recorded zero-based first tone, tone count and RF return
+result log includes the peak reported receiver energy score when DATA is
+missed and an energy score is available. The case seed and recorded
+zero-based first tone, tone count and RF return
 fraction make the outage reproducible.
 `matrix_simulation --data-outage FIRST_TONE:TONE_COUNT:RETURN_FRACTION`
 applies that outage and radio return in a one-word replay. Omitting the
