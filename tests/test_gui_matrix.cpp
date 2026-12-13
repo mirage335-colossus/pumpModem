@@ -3586,6 +3586,10 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     const auto& run_gpsdo=matrix_page_action(C::matrix_run_suite,page);
     const auto& run_mediocre=matrix_page_action(C::matrix_run_hf_mediocre_suite,page);
     const auto& run_crystal=matrix_page_action(C::matrix_run_hf_crystal_suite,page);
+    const auto& run_hf_all=matrix_page_action(C::matrix_run_hf_all_suites,page);
+    const auto& run_sub9_all=matrix_page_action(C::matrix_run_sub9_all_suites,page);
+    const auto& run_tcxo=matrix_page_action(C::matrix_run_sub9_tcxo_suite,page);
+    const auto& run_ocxo=matrix_page_action(C::matrix_run_sub9_ocxo_suite,page);
     const auto& run_all=matrix_page_action(C::matrix_run_all_suites,page);
     const auto& cancel=matrix_page_action(C::matrix_cancel_suite,page);
     const auto& status=matrix_page_control(F::matrix_suite_status,page);
@@ -3606,18 +3610,22 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
                      &run_crystal},
     };
     const auto runs_enabled=[&](bool enabled) {
-        return app.control(run_all).enabled==enabled&&std::ranges::all_of(suites,[&](const auto& suite) {
-            return app.control(*suite.action).enabled==enabled;
-        });
+        return std::ranges::all_of(std::array{&run_all,&run_hf_all,&run_sub9_all,&run_tcxo,&run_ocxo},
+            [&](const auto* action) {return app.control(*action).enabled==enabled;})&&
+            std::ranges::all_of(suites,[&](const auto& suite) {
+                return app.control(*suite.action).enabled==enabled;
+            });
     };
     check(app.page()==page&&app.control(status).visible&&app.control(results).visible&&results.read_only&&
           results.multiline&&results.scrollable&&runs_enabled(true)&&!app.control(cancel).enabled&&
           app.field(F::matrix_suite_status).text.starts_with("Ready"),
           "Matrix Test Suites did not show idle run actions and scrollable results");
-    check(app.control(run_all).visible&&app.control(run_all).label=="All Test Suites"&&std::ranges::all_of(suites,[&](const auto& suite) {
+    check(app.control(run_all).visible&&app.control(run_all).label=="All Test Suites"&&
+          app.control(run_hf_all).visible&&app.control(run_hf_all).label=="HF - All Test Suites"&&
+          std::ranges::all_of(suites,[&](const auto& suite) {
         const auto action=app.control(*suite.action);
         return action.visible&&action.label==suite.button&&matrix_ui::spread_test_suite_name(suite.suite)==suite.heading;
-    }),"Matrix suite action labels did not identify the four HF runs and global run");
+    }),"Matrix suite action labels did not identify the individual HF runs and aggregate runs");
     const auto sizing=app.window_sizing();
     const auto& controls=ui::console_screen();
     const auto frame=std::ranges::find_if(controls,[&](const auto& item) {
@@ -3640,7 +3648,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
         check(item!=controls.end()&&app.control(*item).visible&&in_panel(*item),
               "HF title or link configuration was missing from the boxed group");
     }
-    check(panel.border&&std::ranges::all_of(suites,[&](const auto& suite) {return in_panel(*suite.action);})&&
+    check(panel.border&&in_panel(run_hf_all)&&
+          std::ranges::all_of(suites,[&](const auto& suite) {return in_panel(*suite.action);})&&
           layout_of(run_all).frame.y>=panel.frame.y+panel.frame.h&&
           layout_of(cancel).frame.y>=panel.frame.y+panel.frame.h&&
           layout_of(status).frame.y>=panel.frame.y+panel.frame.h,
@@ -3681,11 +3690,15 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     cancelled_plan.request_stop();
     check(matrix_ui::plan_spread_test_suite(Suite::all,cancelled_plan.get_token()).empty(),
           "Matrix planned spread cases after suite preparation was cancelled");
-    const auto cases=matrix_ui::plan_spread_test_suite(Suite::all);
+    const auto all_cases=matrix_ui::plan_spread_test_suite(Suite::all);
     const auto& spreads=app.field(F::matrix_link_spread).options;
     const auto spread_count=spreads.size();
-    check(spread_count==13&&cases.size()==suites.size()*spread_count,
-          "Matrix did not plan all thirteen declared spreads for each of the four HF suites");
+    const auto hf_count=suites.size()*spread_count;
+    check(spread_count==13&&all_cases.size()==hf_count+6&&
+          std::ranges::all_of(std::span(all_cases).subspan(hf_count),[](const auto& test) {
+              return test.plan.profile.sub9()&&matrix_ui::includes_spread_test_suite(Suite::sub9_all,test.suite);
+          }),"Matrix All Test Suites did not plan four thirteen-spread HF suites followed by six Sub9 cases");
+    const auto cases=std::span(all_cases).first(hf_count);
     const matrix::Profile geometry{.address_mode=matrix::AddressMode::utc};
     if(sizeof(std::size_t)>4) {
         auto gpsdo=cases[spread_count];
@@ -3791,6 +3804,9 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             check((log.find(heading(suite.suite))!=std::string::npos)==expected_heading,
                   "A Matrix Test Suites action included or omitted the wrong suite");
         }
+        check(log.find(heading(Suite::sub9_tcxo))==std::string::npos&&
+              log.find(heading(Suite::sub9_ocxo))==std::string::npos,
+              "A Matrix HF action included a Sub9 case");
         std::size_t search_from=0;
         std::optional<Suite> suite;
         for(const auto& test_case:expected) {
@@ -3879,7 +3895,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     };
     for(std::size_t i=0;i<suites.size();++i)
         run_and_cancel(*suites[i].action,std::span(cases).subspan(i*spread_count,spread_count));
-    run_and_cancel(run_all,cases);
+    run_and_cancel(run_hf_all,cases);
     check(app.field(F::matrix_source).selected=="simulation"&&app.field(F::matrix_compute).selected=="cpu"&&
           app.field(F::matrix_link_command).text==console_command&&app.field(F::matrix_link_spread).selected==console_spread&&
           app.field(F::matrix_link_loss).text==console_loss&&app.field(F::matrix_message_bits).text==console_payload&&
@@ -3887,6 +3903,149 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
           "Matrix Test Suite changed the Console settings, draft or received messages");
     app.select(F::fast_mode,"fast");
     check(!tab_is_visible()&&!app.control(run_all).visible,"Matrix Test Suites remained visible outside Matrix Modem");
+    app.close();
+}
+
+void matrix_sub9_test_suites() {
+    using F=ui::Field;
+    using C=ui::Command;
+    using Suite=matrix_ui::SpreadTestSuite;
+    using namespace std::chrono_literals;
+    constexpr auto page=ui::Page::matrix_test_suite;
+    constexpr std::array<std::string_view,3> spread_ids{"none","sub9-best","sub9-moderate"};
+    constexpr std::array sub_suites{Suite::sub9_tcxo,Suite::sub9_ocxo};
+    constexpr std::array<std::string_view,2> oscillator_ids{"gpsdo-tcxo","gpsdo-ocxo"};
+    constexpr std::array<std::string_view,2> headings{"Sub9kHz GPSDO TCXO","Sub9kHz GPSDO OCXO"};
+    const auto cases=matrix_ui::plan_spread_test_suite(Suite::sub9_all);
+    check(cases.size()==sub_suites.size()*spread_ids.size(),"Matrix Sub9 aggregate did not plan exactly six cases");
+    for(std::size_t i=0;i<sub_suites.size();++i) {
+        const auto single=matrix_ui::plan_spread_test_suite(sub_suites[i]);
+        check(single.size()==spread_ids.size()&&matrix_ui::spread_test_suite_name(sub_suites[i])==headings[i],
+              "A Matrix Sub9 oscillator action did not select exactly its own three spreads");
+        for(std::size_t j=0;j<spread_ids.size();++j) {
+            const auto& test=cases[i*spread_ids.size()+j];
+            const auto inputs=matrix_ui::spread_test_suite_link_inputs(test.suite,test.spread_id,test.path_loss_db);
+            check(test.suite==sub_suites[i]&&test.spread_id==spread_ids[j]&&
+                  single[j].suite==test.suite&&single[j].spread_id==test.spread_id&&
+                  single[j].path_loss_db==test.path_loss_db&&single[j].plan.fits==test.plan.fits&&
+                  std::abs(inputs.transmit_dbm-10.*std::log10(50.))<1.e-12&&
+                  test.path_loss_db==109.&&inputs.path_loss_db==109.&&inputs.noise_dbm_hz==-89.&&
+                  inputs.carrier_hz==8125.&&inputs.shift_hz==0.&&inputs.reserve_db==3.&&
+                  inputs.baseband_oscillator==oscillator_ids[i]&&inputs.shift_oscillator=="baseband-clock"&&
+                  inputs.spread==spread_ids[j]&&inputs.oscillator_environment==matrix::OscillatorEnvironment::automatic,
+                  "Matrix Sub9 suite changed a fixed Console declaration");
+            const auto direct=matrix::plan_link(inputs,matrix::Profile{.address_mode=matrix::AddressMode::utc});
+            check(test.plan.fits&&direct.fits&&test.plan.profile.sub9()&&
+                  test.plan.profile.address_mode==matrix::AddressMode::utc&&
+                  test.plan.profile.transmit_audio_center_hz()==8125.&&
+                  test.plan.profile.cells_per_tone==direct.profile.cells_per_tone&&
+                  test.plan.cn0_db_hz==direct.cn0_db_hz&&test.plan.delay_ms==direct.delay_ms&&
+                  test.plan.doppler_hz==direct.doppler_hz&&test.plan.margin_db==direct.margin_db&&
+                  test.plan.declared_oscillators.phase_rad_sqrt_s==direct.declared_oscillators.phase_rad_sqrt_s&&
+                  test.plan.simulation_channel==(j==0?matrix::Channel::flat:matrix::Channel::diffuse),
+                  "Matrix Sub9 suite did not use the Console's Auto waveform and declared channel");
+            const auto outages=matrix_ui::suite_data_outages(test.plan,1,0x3025de34);
+            check(outages.size()==1&&outages.front().return_rf_fraction==0.,
+                  "Matrix Sub9 suite omitted the random outage or gave its shared clock an independent RF jump");
+            const auto& outage=outages.front();
+            const auto energy=matrix_ui::suite_outage_energy(test.plan,outage);
+            const auto tone_seconds=test.plan.word_seconds/test.plan.profile.tone_count();
+            check(energy.start_seconds==tone_seconds*outage.first_tone&&
+                  energy.duration_seconds==tone_seconds*outage.tone_count&&energy.lost_fraction<=1./3.&&
+                  std::abs(energy.lost_joules-.05*energy.duration_seconds)<1.e-10,
+                  "Matrix Sub9 suite logged an outage in logical samples instead of physical seconds and joules");
+        }
+    }
+
+    auto missed_case=cases.front();
+    missed_case.plan.block_en0_db=-40.;
+    unsigned miss_progress=0;
+    bool exhausted=false;
+    std::uint64_t projection_cells=0;
+    const auto miss=matrix_ui::simulate_suite_case(missed_case,matrix::Compute::cpu,0x3025de34,
+        matrix::UtcTime{1'800'000'000s},[&](unsigned progress,const matrix::Processing& work) {
+            miss_progress=progress;
+            exhausted=work.acquisition_exhausted;
+            projection_cells=work.projection.units;
+        },{},2);
+    const auto& missed_profile=missed_case.plan.profile;
+    const auto starts=1+static_cast<unsigned>(20.*missed_profile.iq_rate_hz())/missed_profile.acquisition_step_samples();
+    check(!miss.passed&&!miss.data&&miss.detail.starts_with("Failed · DATA 0/1 · closure missing")&&
+          miss_progress==100&&exhausted&&projection_cells>0&&
+          projection_cells<=starts*missed_profile.tone_count()*missed_profile.cells_per_tone,
+          "Matrix Sub9 suite searched for new DATA through the quiet interval after a scheduled miss");
+
+    Application app({.simulation_only=true});
+    app.select(F::fast_mode,"matrix");
+    app.start();
+    app.select(F::matrix_compute,"cpu");
+    const auto console_command=app.field(F::matrix_link_command).text;
+    app.select_page(page);
+    const auto& run=matrix_page_action(C::matrix_run_sub9_all_suites,page);
+    const auto& run_all=matrix_page_action(C::matrix_run_all_suites,page);
+    const auto& cancel=matrix_page_action(C::matrix_cancel_suite,page);
+    const auto& controls=ui::console_screen();
+    const auto find_label=[&](std::string_view label) {
+        return std::ranges::find_if(controls,[&](const auto& control) {
+            return control.page==page&&app.control(control).label==label;
+        });
+    };
+    const auto frame=std::ranges::find_if(controls,[](const auto& control) {
+        return control.page==page&&control.slot==ui::Slot::matrix_sub9_suite_frame&&ui::panel_frame(control);
+    });
+    const auto sizing=app.window_sizing();
+    const auto layout=[&](const auto& control) {
+        return app.control_layout(control,sizing.min_width,sizing.min_height,controls);
+    };
+    check(frame!=controls.end()&&app.control(*frame).visible,"Matrix Test Suites has no visible Sub-9kHz panel");
+    const auto group=layout(*frame);
+    check(group.border,"Matrix Sub-9kHz suite area has no border");
+    for(const auto label:{"Sub-9kHz Test Suites","Sub9kHz - All Test Suites",
+        "Sub9kHz GPSDO TCXO - All Spreads","Sub9kHz GPSDO OCXO - All Spreads",
+        "50 mW TX · 109 dB loss · −89 dBm/Hz noise · 8125.00 Hz carrier · 3 dB reserve · 0 Hz shift · Shared baseband · Auto waveform"}) {
+        const auto item=find_label(label);
+        check(item!=controls.end()&&app.control(*item).visible,"Matrix Sub-9kHz suite panel omitted a label or action");
+        const auto bounds=layout(*item).frame;
+        check(group.frame.x<bounds.x&&group.frame.y<bounds.y&&
+              bounds.x+bounds.w<group.frame.x+group.frame.w&&bounds.y+bounds.h<group.frame.y+group.frame.h,
+              "A Matrix Sub-9kHz suite item is outside its panel at minimum window size");
+    }
+    check(layout(run_all).frame.y>=group.frame.y+group.frame.h&&
+          layout(cancel).frame.y>=group.frame.y+group.frame.h&&app.control(run).enabled,
+          "Matrix Sub-9kHz suite panel displaced a global control");
+
+    app.activate(run);
+    check(!app.control(run).enabled&&!app.control(run_all).enabled&&app.control(cancel).enabled,
+          "Matrix Sub-9kHz runs did not use the existing suite interlock and cancellation control");
+    const auto deadline=std::chrono::steady_clock::now()+15s;
+    while(!app.control(run).enabled&&std::chrono::steady_clock::now()<deadline) {
+        app.tick();
+        std::this_thread::sleep_for(10ms);
+    }
+    const auto& status=app.field(F::matrix_suite_status).text;
+    const auto& log=app.field(F::matrix_suite_results).text;
+    const auto count=[&](std::string_view marker) {
+        unsigned found=0;
+        for(auto at=log.find(marker);at!=std::string::npos;at=log.find(marker,at+marker.size()))++found;
+        return found;
+    };
+    const auto passed=count(" · Passed · DATA ");
+    const auto failed=count(" · Failed · DATA ");
+    const auto planned=count("planned 109.0 dB loss");
+    const auto interruptions=count("  Scheduled RF interruption · DATA word 1");
+    const auto outcome="Matrix Sub-9kHz did not complete one pass/fail replay per case and record its interruption\n"+
+        status+"\n"+std::to_string(passed)+" passed, "+std::to_string(failed)+" failed with a DATA verdict, "+
+        std::to_string(planned)+" planned 109 dB losses, "+std::to_string(interruptions)+" interruptions\n"+log;
+    check(app.control(run).enabled&&!app.control(cancel).enabled&&status.starts_with("Finished · ")&&
+          status.find(" · 0 skipped")!=std::string::npos&&
+          passed+failed==cases.size()&&planned==cases.size()&&interruptions==cases.size(),outcome.c_str());
+    check(log.find("Sub-9kHz · 50 mW TX · 109 dB loss · −89 dBm/Hz noise · 8125.00 Hz carrier · 0 Hz shift")!=std::string::npos&&
+          count("\nSub9kHz GPSDO TCXO\n")==1&&count("\nSub9kHz GPSDO OCXO\n")==1&&
+          log.find("Highest planned loss")==std::string::npos&&log.find("\nHF ")==std::string::npos&&
+          log.find("RX batches CPU")!=std::string::npos&&log.find("Rendered IQ samples CPU")!=std::string::npos,
+          "Matrix Sub-9kHz report included HF cases, lost its fixed settings or missed shared processing activity");
+    check(app.field(F::matrix_link_command).text==console_command&&app.field(F::matrix_compute).selected=="cpu",
+          "Matrix Sub-9kHz suite changed the Console declarations or Compute selection");
     app.close();
 }
 
@@ -4082,6 +4241,11 @@ int main(int argc,char* argv[]) {
             std::cout << "Matrix Sub9 GUI checks passed\n";
             return 0;
         }
+        if(argc==2&&std::string_view(argv[1])=="--sub9-suites") {
+            matrix_sub9_test_suites();
+            std::cout << "Matrix Sub9 Test Suites checks passed\n";
+            return 0;
+        }
         provisional_message_history();
         utc_message_history_reacquires_after_a_gap();
         fast_waveform_history_and_axes();
@@ -4116,6 +4280,7 @@ int main(int argc,char* argv[]) {
         matrix_test_suite_checks_data_and_scored_quiet();
         matrix_test_suite_admits_long_cases_with_headroom();
         matrix_test_suite_runs_the_accepted_spread_plans();
+        matrix_sub9_test_suites();
         matrix_applied_link_simulation_reports_scored_outcome();
         simulation_through_application();
         std::cout << "Matrix GUI Application checks passed\n";

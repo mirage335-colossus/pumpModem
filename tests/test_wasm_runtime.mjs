@@ -310,25 +310,35 @@ assert(suiteGraphs.every(graph=>graph?.kind==='bitmap'&&graph.bitmap?.width>0&&g
 assert.equal(suiteGraphs[0].geometry.widget.y,suiteGraphs[1].geometry.widget.y);
 const hfSuiteActions=['HF IC-7100 All Spreads','HF GPSDO - All Spreads','HF Mediocre - All Spreads',
     'HF Free-Running Crystal - All Spreads'];
-const suiteActions=[...hfSuiteActions,'All Test Suites'];
+const sub9SuiteActions=['Sub9kHz GPSDO TCXO - All Spreads','Sub9kHz GPSDO OCXO - All Spreads'];
+const suiteActions=[...hfSuiteActions,...sub9SuiteActions,'HF - All Test Suites','Sub9kHz - All Test Suites',
+    'All Test Suites'];
 const suiteHeadings=['HF IC-7100','HF GPSDO','HF Mediocre','HF Free-Running Crystal'];
+const sub9SuiteHeadings=['Sub9kHz GPSDO TCXO','Sub9kHz GPSDO OCXO'];
 assert(suiteActions.every(label=>control(label)?.enabled),'A Matrix test suite action is unavailable');
 assert.equal(control('Cancel')?.enabled,false);
-const groupFrame=snapshot.controls.find(item=>item.kind==='label'&&!item.label&&item.geometry.border)?.geometry.frame;
-assert(groupFrame,'The browser did not publish an outlined HF Test Suites group');
+const groupFrames=snapshot.controls.filter(item=>item.kind==='label'&&!item.label&&item.geometry.border)
+    .map(item=>item.geometry.frame);
 const suiteSettings='1 mW TX · −174 dBm/Hz noise · 3 dB reserve · 30 MHz shift · Auto waveform · Up to 210 dB path loss';
-const insideGroup=item=>{
+const sub9SuiteSettings='50 mW TX · 109 dB loss · −89 dBm/Hz noise · 8125.00 Hz carrier · 3 dB reserve · 0 Hz shift · Shared baseband · Auto waveform';
+const insideGroup=(groupFrame,item)=>{
     const box=item?.geometry.frame;
     return box&&box.x>groupFrame.x&&box.y>groupFrame.y&&
         box.x+box.w<groupFrame.x+groupFrame.w&&box.y+box.h<groupFrame.y+groupFrame.h;
 };
-assert(['HF Test Suites',suiteSettings,...hfSuiteActions].every(label=>insideGroup(control(label))),
+const hfFrame=groupFrames.find(box=>insideGroup(box,control('HF Test Suites')));
+const sub9Frame=groupFrames.find(box=>insideGroup(box,control('Sub-9kHz Test Suites')));
+assert(hfFrame&&sub9Frame&&hfFrame!==sub9Frame&&hfFrame.y+hfFrame.h<=sub9Frame.y,
+    'The browser did not publish two separate Matrix Test Suites groups');
+assert([suiteSettings,'HF - All Test Suites',...hfSuiteActions].every(label=>insideGroup(hfFrame,control(label))),
     'The boxed HF group omitted a suite action, title, or the shared link configuration');
+assert([sub9SuiteSettings,'Sub9kHz - All Test Suites',...sub9SuiteActions].every(label=>insideGroup(sub9Frame,control(label))),
+    'The boxed Sub-9kHz group omitted a suite action or the fixed link configuration');
 assert(['All Test Suites','Cancel',...suiteGraphs.map(graph=>graph.label)].every(label=>
-    control(label).geometry.frame.y>=groupFrame.y+groupFrame.h),'A global control is inside the HF group');
+    control(label).geometry.frame.y>=sub9Frame.y+sub9Frame.h),'A global control is inside a Matrix suite group');
 const suiteStart=received.length;
 await act(4,control('All Test Suites').id);
-await wait(()=>suiteResults()?.includes('\nHF Free-Running Crystal\n')&&suiteResults()?.includes('Running'));
+await wait(()=>suiteResults()?.includes('\nSub9kHz GPSDO OCXO\n')&&suiteResults()?.includes('Running'));
 assert.equal([...suiteResults().matchAll(/ · Running\b/g)].length,1,'Browser suite admitted more than one simulation');
 assert(snapshot.controls.some(item=>item.kind==='label'&&item.text?.includes('Browser runs one case at a time')),
     'Browser suite did not explain why the other cases are queued');
@@ -337,15 +347,21 @@ assert.match(combinedReport,/One replay per case at nominal link SNR/);
 assert.match(combinedReport,/One scheduled RF interruption per DATA word · up to one third of nominal TX energy/);
 assert.match(combinedReport,/Scheduled RF interruption · DATA word 1.*--data-outage \d+:\d+:[\d.eE+-]+.*duration .*nominal TX energy lost.*energy-only margin /);
 assert.match(combinedReport,/Highest planned loss on a 0\.1 dB grid up to 210 dB/);
-const suiteOffsets=suiteHeadings.map(heading=>combinedReport.indexOf(`\n${heading}\n`));
+const suiteOffsets=[...suiteHeadings,...sub9SuiteHeadings].map(heading=>combinedReport.indexOf(`\n${heading}\n`));
 assert(suiteOffsets.every((offset,index)=>offset>=0&&(index===0||offset>suiteOffsets[index-1])),
     'The combined cases omitted a suite or displayed the suite headings out of order');
 const sections=suiteOffsets.map((start,index)=>combinedReport.slice(start,suiteOffsets[index+1]??combinedReport.length));
 const suiteLosses=results=>[...results.matchAll(/planned (\d+\.\d) dB loss/g)].map(match=>Number(match[1]));
-for(const section of sections) {
+for(const section of sections.slice(0,suiteHeadings.length)) {
     const losses=suiteLosses(section);
     assert.equal(losses.length,13,'An accepted HF suite omitted a declared spread');
     assert(losses.every(loss=>loss<=210)&&losses.some(loss=>loss<210),'An HF suite ignored the loss ceiling');
+}
+for(const section of sections.slice(suiteHeadings.length)) {
+    assert.deepEqual(suiteLosses(section),[109,109,109],'A Sub-9kHz suite changed the fixed path loss or compatible spread count');
+    assert.match(section,/\nNone 0Hz 0ms · /);
+    assert.match(section,/\nSub9 best .* · /);
+    assert.match(section,/\nSub9 moderate .* · /);
 }
 const checkWideIf=section=>{
     assert.equal([...section.matchAll(/ · Wide IF\b/g)].length,13,'A Free-Running Crystal case omitted its receive band requirement');

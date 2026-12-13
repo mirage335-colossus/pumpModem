@@ -101,10 +101,10 @@ Control console_bottom_control(Kind kind,Field field,Command command,Slot slot,c
     value.open_upward=kind==Kind::choice;
     return value;
 }
-Control hf_suite_control(Kind kind,Slot slot,Command command,const char* label,const char* help="") {
+Control suite_panel_control(Slot panel,Kind kind,Slot slot,Command command,const char* label,const char* help="") {
     auto value=matrix_page(kind,Field::count,command,Page::matrix_test_suite,0,label,help);
     value.slot=slot;
-    value.panel=Slot::matrix_hf_suite_frame;
+    value.panel=panel;
     if(kind==Kind::label) {
         value.purpose=ControlPurpose::presentation;
         value.instance=static_cast<unsigned>(slot);
@@ -112,12 +112,12 @@ Control hf_suite_control(Kind kind,Slot slot,Command command,const char* label,c
     return value;
 }
 Control suite_action(Command command,const char* label,unsigned stretch,const char* help="") {
-    auto value=matrix_page(Kind::action,Field::count,command,Page::matrix_test_suite,2,label,help);
+    auto value=matrix_page(Kind::action,Field::count,command,Page::matrix_test_suite,matrix_suite_toolbar_row,label,help);
     value.stretch=stretch;
     return value;
 }
 Control suite_activity(Bitmap bitmap,const char* label,const char* help) {
-    auto value=control(Kind::bitmap,Field::count,Command::none,bitmap,Page::matrix_test_suite,2,label,help);
+    auto value=control(Kind::bitmap,Field::count,Command::none,bitmap,Page::matrix_test_suite,matrix_suite_toolbar_row,label,help);
     value.stretch=3;
     value.unslotted_height=unslotted_height;
     value.hide_label=true;
@@ -137,7 +137,8 @@ bool owns(Command command) {
            command==Command::matrix_zoom_in||command==Command::matrix_zoom_out||
            command==Command::matrix_run_suite||command==Command::matrix_cancel_suite||
            command==Command::matrix_run_hf_suite||command==Command::matrix_run_all_suites||
-           command==Command::matrix_run_hf_mediocre_suite||command==Command::matrix_run_hf_crystal_suite;
+           command==Command::matrix_run_hf_mediocre_suite||command==Command::matrix_run_hf_crystal_suite||
+           (command>=Command::matrix_run_hf_all_suites&&command<=Command::matrix_run_sub9_ocxo_suite);
 }
 
 const std::vector<Control>& screen() {
@@ -381,24 +382,35 @@ const std::vector<Control>& screen() {
         matrix_page(Kind::text,Field::matrix_helper_high_db,Command::none,Page::matrix_simulation,7,"High pilot / DATA (dB)"),
         matrix_page(Kind::choice,Field::matrix_helper_aux_mode,Command::none,Page::matrix_simulation,7,"Auxiliary tone"),
         matrix_page(Kind::text,Field::matrix_helper_aux_db,Command::none,Page::matrix_simulation,7,"Auxiliary / DATA (dB)"),
-        hf_suite_control(Kind::label,Slot::matrix_hf_suite_frame,Command::none,""),
-        hf_suite_control(Kind::label,Slot::matrix_hf_suite_title,Command::none,"HF Test Suites"),
-        hf_suite_control(Kind::label,Slot::matrix_hf_suite_settings,Command::none,
-            "1 mW TX · −174 dBm/Hz noise · 3 dB reserve · 30 MHz shift · Auto waveform · Up to 210 dB path loss",
-            "Replays use the historical daily oscillator stress. Wide-carrier results are conditional on that model."),
-        hf_suite_control(Kind::action,Slot::matrix_hf_suite_ic7100,Command::matrix_run_hf_suite,"HF IC-7100 All Spreads",
+        suite_panel_control(Slot::matrix_hf_suite_frame,Kind::label,Slot::matrix_hf_suite_frame,Command::none,""),
+        suite_panel_control(Slot::matrix_hf_suite_frame,Kind::label,Slot::matrix_hf_suite_title,Command::none,"HF Test Suites"),
+        suite_panel_control(Slot::matrix_hf_suite_frame,Kind::action,Slot::matrix_hf_suite_all,Command::matrix_run_hf_all_suites,
+            "HF - All Test Suites","Queue the four HF oscillator suites."),
+        suite_panel_control(Slot::matrix_hf_suite_frame,Kind::label,Slot::matrix_hf_suite_settings,Command::none,
+            "1 mW TX · −174 dBm/Hz noise · 3 dB reserve · 30 MHz shift · Auto waveform · Up to 210 dB path loss"),
+        suite_panel_control(Slot::matrix_hf_suite_frame,Kind::action,Slot::matrix_hf_suite_ic7100,Command::matrix_run_hf_suite,"HF IC-7100 All Spreads",
             "Run each declared spread at its highest accepted loss using a free-running crystal baseband and IC-7100 RF oscillator."),
-        hf_suite_control(Kind::action,Slot::matrix_hf_suite_gpsdo,Command::matrix_run_suite,"HF GPSDO - All Spreads",
+        suite_panel_control(Slot::matrix_hf_suite_frame,Kind::action,Slot::matrix_hf_suite_gpsdo,Command::matrix_run_suite,"HF GPSDO - All Spreads",
             "Run each declared spread at its highest accepted loss using the GPSDO XO model and its shared RF reference."),
-        hf_suite_control(Kind::action,Slot::matrix_hf_suite_mediocre,Command::matrix_run_hf_mediocre_suite,"HF Mediocre - All Spreads",
+        suite_panel_control(Slot::matrix_hf_suite_frame,Kind::action,Slot::matrix_hf_suite_mediocre,Command::matrix_run_hf_mediocre_suite,"HF Mediocre - All Spreads",
             "Run each declared spread at its highest accepted loss using a free-running crystal baseband and CB / SSB, ATS Mini V4 RF model (±20 ppm per radio)."),
-        hf_suite_control(Kind::action,Slot::matrix_hf_suite_crystal,Command::matrix_run_hf_crystal_suite,"HF Free-Running Crystal - All Spreads",
+        suite_panel_control(Slot::matrix_hf_suite_frame,Kind::action,Slot::matrix_hf_suite_crystal,Command::matrix_run_hf_crystal_suite,"HF Free-Running Crystal - All Spreads",
             "Run each declared spread at its highest accepted loss using independent free-running crystal baseband and RF oscillators."),
+        suite_panel_control(Slot::matrix_sub9_suite_frame,Kind::label,Slot::matrix_sub9_suite_frame,Command::none,""),
+        suite_panel_control(Slot::matrix_sub9_suite_frame,Kind::label,Slot::matrix_sub9_suite_title,Command::none,"Sub-9kHz Test Suites"),
+        suite_panel_control(Slot::matrix_sub9_suite_frame,Kind::action,Slot::matrix_sub9_suite_all,Command::matrix_run_sub9_all_suites,
+            "Sub9kHz - All Test Suites","Queue both Sub9 oscillator suites."),
+        suite_panel_control(Slot::matrix_sub9_suite_frame,Kind::label,Slot::matrix_sub9_suite_settings,Command::none,
+            "50 mW TX · 109 dB loss · −89 dBm/Hz noise · 8125.00 Hz carrier · 3 dB reserve · 0 Hz shift · Shared baseband · Auto waveform"),
+        suite_panel_control(Slot::matrix_sub9_suite_frame,Kind::action,Slot::matrix_sub9_suite_tcxo,Command::matrix_run_sub9_tcxo_suite,
+            "Sub9kHz GPSDO TCXO - All Spreads","Run None, Sub9 Best and Sub9 Moderate using the GPSDO TCXO (no oven) declaration."),
+        suite_panel_control(Slot::matrix_sub9_suite_frame,Kind::action,Slot::matrix_sub9_suite_ocxo,Command::matrix_run_sub9_ocxo_suite,
+            "Sub9kHz GPSDO OCXO - All Spreads","Run None, Sub9 Best and Sub9 Moderate using the GPSDO OCXO declaration."),
         suite_action(Command::matrix_run_all_suites,"All Test Suites",4,
-                     "Queue every test suite and group the results by suite."),
+                     "Queue the HF and Sub9 test suites and group the results by suite."),
         suite_action(Command::matrix_cancel_suite,"Cancel",2),
         [] {
-            auto value=matrix_page(Kind::label,Field::matrix_suite_status,Command::none,Page::matrix_test_suite,2,"");
+            auto value=matrix_page(Kind::label,Field::matrix_suite_status,Command::none,Page::matrix_test_suite,matrix_suite_toolbar_row,"");
             value.stretch=9;
             return value;
         }(),
@@ -407,8 +419,8 @@ const std::vector<Control>& screen() {
         suite_activity(Bitmap::matrix_suite_gpu_activity,"GPU activity",
             "Suite GPU assignments completed over ten seconds. The trace shows mean utilization across reporting adapters."),
         [] {
-            auto value=readout(Field::matrix_suite_results,"Spread results",Page::matrix_test_suite,3);
-            value.unslotted_height=500;
+            auto value=readout(Field::matrix_suite_results,"Spread results",Page::matrix_test_suite,matrix_suite_toolbar_row+1);
+            value.slot=Slot::matrix_suite_results;
             value.scrollable=true;
             return value;
         }(),

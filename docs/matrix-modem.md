@@ -2177,8 +2177,9 @@ keeps the existing Auto catalogue and its single replay per case.
 
 ### Test Suites
 
-The last Matrix tab, **Test Suites**, has an **HF Test Suites** group. Each
-button covers every Console Doppler / delay declaration, including None.
+The last Matrix tab, **Test Suites**, has separate **HF Test Suites** and
+**Sub-9kHz Test Suites** groups. Each HF oscillator suite covers every
+Console Doppler / delay declaration, including None.
 
 | HF suite | Baseband clock | RF shift oscillator |
 | --- | --- | --- |
@@ -2191,8 +2192,20 @@ The HF group uses 1 mW TX power, −174 dBm/Hz noise density, a 3 dB planning
 reserve, a 30 MHz RF shift, Auto waveform selection and the Auto oscillator
 environment for each equipment pair. Each case chooses
 the highest accepted path loss at or below 210 dB in 0.1 dB steps. Accepted
-loss can differ with the platform's supported sample range. **All Test
-Suites** queues every suite and groups the results by suite.
+loss can differ with the platform's supported sample range.
+
+The **Sub9kHz GPSDO TCXO - All Spreads** and **Sub9kHz GPSDO OCXO - All
+Spreads** buttons each run **None**, **Sub9 Best** and **Sub9 Moderate**.
+Both suites use 50 mW TX power, a fixed 109 dB path loss, −89 dBm/Hz noise,
+and an 8125.00 Hz absolute carrier. They use a 3 dB planning reserve, the
+same baseband reference for the shift oscillator, zero RF shift, and Auto
+waveform and oscillator environment. TCXO uses the Console's **GPSDO:
+TCXO (no oven)** model. OCXO uses **GPSDO: OCXO**. A rejected plan is
+reported as skipped at the configured loss.
+
+**HF - All Test Suites** queues all four HF suites. **Sub9kHz - All Test
+Suites** queues both Sub-9kHz suites. **All Test Suites** queues both
+groups. The results stay grouped by oscillator suite.
 
 At a 30 MHz shift, the Mediocre declaration permits ±1,200 Hz of pairwise
 RF error. Its cases use the [wide-offset SSB planner](#wide-offset-ssb-links).
@@ -2211,6 +2224,9 @@ capture offset and fresh background noise.
 Accepted cases run once at the selected loss and nominal C/N₀ using
 the declared propagation and oscillator models with fresh background noise.
 Each case uses the public Amateur key and sends `0101010101` in simulation.
+Sub-9kHz cases use blind UTC acquisition over the first 20 seconds of
+capture, which cover the one scheduled DATA opening. A missed word fails
+the case without searching for further openings in the trailing quiet.
 A fresh case seed selects one contiguous RF interruption per 10-bit word.
 The start and duration are drawn at tone boundaries, with a surviving tone
 at each end. Up to one third of the word's nominal energy can be removed,

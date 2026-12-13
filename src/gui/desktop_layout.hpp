@@ -17,6 +17,7 @@ inline constexpr int body_growth_width = 1030;
 inline constexpr int margin = 16, field_height = 27, label_height = 16;
 inline constexpr int action_height = 29, compact_action_height = 20;
 inline constexpr int fast_page_top = 86, unslotted_top = 24, unslotted_row_spacing = 56, unslotted_height = 28;
+inline constexpr unsigned matrix_suite_toolbar_row=4;
 inline constexpr int fast_signal_row_height = 72;
 inline constexpr int transmit_scope_rows = 6, transmit_scope_row_height = 17;
 
@@ -59,6 +60,8 @@ enum class Slot {
     matrix_cpu_activity, matrix_gpu_activity, matrix_volume,
     matrix_hf_suite_frame, matrix_hf_suite_title, matrix_hf_suite_settings,
     matrix_hf_suite_ic7100, matrix_hf_suite_gpsdo, matrix_hf_suite_mediocre, matrix_hf_suite_crystal,
+    matrix_hf_suite_all, matrix_sub9_suite_frame, matrix_sub9_suite_title, matrix_sub9_suite_settings,
+    matrix_sub9_suite_tcxo, matrix_sub9_suite_ocxo, matrix_sub9_suite_all, matrix_suite_results,
     count
 };
 inline constexpr bool persistent_slot(Slot slot) {
@@ -107,27 +110,49 @@ struct DesktopLayout {
         out[Slot::developer_mode] = {width - 463, 12, 150, 28};
         out[Slot::shellcode_mode] = {width - 313, 12, 150, 28};
         out[Slot::clear] = {width - 153, 12, 137, 28};
-        // The HF settings and actions sit above the global Test Suites row.
+        // Family settings and actions sit above the global Test Suites row.
         constexpr int matrix_suite_pad=12,matrix_suite_gap=8;
         constexpr int matrix_suite_y=fast_page_top+matrix_suite_pad;
         constexpr int matrix_suite_x=margin+matrix_suite_pad;
-        constexpr int matrix_suite_title_y=matrix_suite_y+matrix_suite_pad;
-        constexpr int matrix_suite_settings_y=matrix_suite_title_y+22;
-        constexpr int matrix_suite_actions_y=matrix_suite_settings_y+30;
-        constexpr int matrix_suite_bottom=matrix_suite_actions_y+action_height+matrix_suite_pad;
+        constexpr int matrix_suite_settings_offset=matrix_suite_pad+action_height+3;
+        constexpr int matrix_suite_actions_offset=matrix_suite_settings_offset+22;
+        constexpr int matrix_suite_height=matrix_suite_actions_offset+action_height+matrix_suite_pad;
+        constexpr int matrix_sub9_suite_y=matrix_suite_y+matrix_suite_height+matrix_suite_gap;
         const int matrix_suite_width=std::max(0,width-2*matrix_suite_x);
-        const int matrix_suite_action_space=std::max(0,matrix_suite_width-3*matrix_suite_gap);
+        const int matrix_suite_all_width=std::min(220,matrix_suite_width/3);
+        const auto suite_panel=[&](int y,Slot frame,Slot title,Slot settings,Slot all) {
+            out[frame]={margin,y,std::max(0,width-2*margin),matrix_suite_height};
+            out[title]={matrix_suite_x,y+matrix_suite_pad,
+                std::max(0,matrix_suite_width-matrix_suite_all_width-matrix_suite_gap),action_height};
+            out[settings]={matrix_suite_x,y+matrix_suite_settings_offset,matrix_suite_width,20};
+            out[all]={matrix_suite_x+matrix_suite_width-matrix_suite_all_width,y+matrix_suite_pad,
+                matrix_suite_all_width,action_height};
+        };
+        suite_panel(matrix_suite_y,Slot::matrix_hf_suite_frame,Slot::matrix_hf_suite_title,
+            Slot::matrix_hf_suite_settings,Slot::matrix_hf_suite_all);
+        suite_panel(matrix_sub9_suite_y,Slot::matrix_sub9_suite_frame,Slot::matrix_sub9_suite_title,
+            Slot::matrix_sub9_suite_settings,Slot::matrix_sub9_suite_all);
         // Leave the most width for the Free-Running Crystal label.
+        constexpr int matrix_suite_actions_y=matrix_suite_y+matrix_suite_actions_offset;
+        const int matrix_suite_action_space=std::max(0,matrix_suite_width-3*matrix_suite_gap);
         const int matrix_suite_action_width=23*matrix_suite_action_space/100;
         const int matrix_suite_stride=matrix_suite_action_width+matrix_suite_gap;
-        out[Slot::matrix_hf_suite_frame]={margin,matrix_suite_y,std::max(0,width-2*margin),matrix_suite_bottom-matrix_suite_y};
-        out[Slot::matrix_hf_suite_title]={matrix_suite_x,matrix_suite_title_y,matrix_suite_width,20};
-        out[Slot::matrix_hf_suite_settings]={matrix_suite_x,matrix_suite_settings_y,matrix_suite_width,20};
         out[Slot::matrix_hf_suite_ic7100]={matrix_suite_x,matrix_suite_actions_y,matrix_suite_action_width,action_height};
         out[Slot::matrix_hf_suite_gpsdo]={matrix_suite_x+matrix_suite_stride,matrix_suite_actions_y,matrix_suite_action_width,action_height};
         out[Slot::matrix_hf_suite_mediocre]={matrix_suite_x+2*matrix_suite_stride,matrix_suite_actions_y,matrix_suite_action_width,action_height};
         out[Slot::matrix_hf_suite_crystal]={matrix_suite_x+3*matrix_suite_stride,matrix_suite_actions_y,
             matrix_suite_action_space-3*matrix_suite_action_width,action_height};
+        constexpr int matrix_sub9_suite_actions_y=matrix_sub9_suite_y+matrix_suite_actions_offset;
+        const int matrix_sub9_suite_left_width=std::max(0,matrix_suite_width-matrix_suite_gap)/2;
+        const int matrix_sub9_suite_right_x=matrix_suite_x+matrix_sub9_suite_left_width+matrix_suite_gap;
+        out[Slot::matrix_sub9_suite_tcxo]={matrix_suite_x,matrix_sub9_suite_actions_y,
+            matrix_sub9_suite_left_width,action_height};
+        out[Slot::matrix_sub9_suite_ocxo]={matrix_sub9_suite_right_x,matrix_sub9_suite_actions_y,
+            std::max(0,matrix_suite_x+matrix_suite_width-matrix_sub9_suite_right_x),action_height};
+        constexpr int matrix_suite_results_y=fast_page_top+unslotted_top+
+            (matrix_suite_toolbar_row+1)*unslotted_row_spacing;
+        out[Slot::matrix_suite_results]={margin+8,matrix_suite_results_y,std::max(0,width-2*(margin+8)),
+            std::max(0,height-margin-matrix_suite_results_y)};
         // Matrix's Console gives the receiver plots the full tab body.
         constexpr int matrix_inset=margin+8,matrix_gap=12,matrix_label_gap=26;
         const int matrix_width=std::max(0,width-2*matrix_inset);

@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <iterator>
+#include <optional>
 #include <stop_token>
 #include <stdexcept>
 #include <string_view>
@@ -30,39 +31,62 @@ inline std::vector<tuning::SpreadPreset> matrix_spread_options() {
     return spreads;
 }
 
-enum class SpreadTestSuite { hf, hf_gpsdo, hf_mediocre, hf_crystal, all };
+enum class SpreadTestSuite { hf, hf_gpsdo, hf_mediocre, hf_crystal, all, sub9_tcxo, sub9_ocxo, hf_all, sub9_all };
 
 inline constexpr double hf_suite_loss_ceiling_db = 210.;
-inline constexpr std::array hf_spread_test_suites{SpreadTestSuite::hf, SpreadTestSuite::hf_gpsdo,
-    SpreadTestSuite::hf_mediocre, SpreadTestSuite::hf_crystal};
+inline constexpr double sub9_suite_loss_db = 109.;
+inline constexpr std::array spread_test_suites{SpreadTestSuite::hf, SpreadTestSuite::hf_gpsdo,
+    SpreadTestSuite::hf_mediocre, SpreadTestSuite::hf_crystal, SpreadTestSuite::sub9_tcxo,
+    SpreadTestSuite::sub9_ocxo};
 
-struct HfSpreadTestSettings {
+inline constexpr bool is_sub9_spread_test_suite(SpreadTestSuite suite) {
+    return suite == SpreadTestSuite::sub9_tcxo || suite == SpreadTestSuite::sub9_ocxo;
+}
+
+inline constexpr bool includes_spread_test_suite(SpreadTestSuite requested, SpreadTestSuite individual) {
+    if (std::ranges::find(spread_test_suites, individual) == spread_test_suites.end()) return false;
+    if (requested == individual || requested == SpreadTestSuite::all) return true;
+    return requested == (is_sub9_spread_test_suite(individual) ? SpreadTestSuite::sub9_all : SpreadTestSuite::hf_all);
+}
+
+struct SpreadTestSettings {
     std::string_view name, baseband_oscillator, shift_oscillator;
 };
 
-inline constexpr HfSpreadTestSettings hf_spread_test_settings(SpreadTestSuite suite) {
+inline constexpr SpreadTestSettings spread_test_settings(SpreadTestSuite suite) {
     switch (suite) {
     case SpreadTestSuite::hf: return {"HF IC-7100", "crystal", "ic-7100"};
     case SpreadTestSuite::hf_gpsdo: return {"HF GPSDO", "gpsdo-xo", "baseband-clock"};
     case SpreadTestSuite::hf_mediocre: return {"HF Mediocre", "crystal", "cb-ssb"};
     case SpreadTestSuite::hf_crystal: return {"HF Free-Running Crystal", "crystal", "crystal"};
+    case SpreadTestSuite::sub9_tcxo: return {"Sub9kHz GPSDO TCXO", "gpsdo-tcxo", "baseband-clock"};
+    case SpreadTestSuite::sub9_ocxo: return {"Sub9kHz GPSDO OCXO", "gpsdo-ocxo", "baseband-clock"};
+    case SpreadTestSuite::hf_all:
+    case SpreadTestSuite::sub9_all:
     case SpreadTestSuite::all: break;
     }
-    throw std::invalid_argument("Select an individual Matrix HF test suite");
+    throw std::invalid_argument("Select an individual Matrix test suite");
 }
 
 inline constexpr std::string_view spread_test_suite_name(SpreadTestSuite suite) {
-    return suite == SpreadTestSuite::all ? "All Test Suites" : hf_spread_test_settings(suite).name;
+    switch (suite) {
+    case SpreadTestSuite::all: return "All Test Suites";
+    case SpreadTestSuite::hf_all: return "HF - All Test Suites";
+    case SpreadTestSuite::sub9_all: return "Sub9kHz - All Test Suites";
+    default: return spread_test_settings(suite).name;
+    }
 }
 
 inline matrix::LinkInputs spread_test_suite_link_inputs(SpreadTestSuite suite, std::string_view spread,
                                                       double path_loss_db) {
-    const auto settings = hf_spread_test_settings(suite);
-    // Reproduce today's ordinary operating assumptions for each named radio.
-    return {.transmit_dbm = 0., .path_loss_db = path_loss_db, .noise_dbm_hz = -174., .reserve_db = 3.,
-        .shift_hz = 30.e6, .baseband_oscillator = settings.baseband_oscillator,
+    const auto settings = spread_test_settings(suite);
+    const bool sub9 = is_sub9_spread_test_suite(suite);
+    return {.transmit_dbm = sub9 ? 10. * std::log10(50.) : 0., .path_loss_db = path_loss_db,
+        .noise_dbm_hz = sub9 ? -89. : -174., .reserve_db = 3.,
+        .shift_hz = sub9 ? 0. : 30.e6, .baseband_oscillator = settings.baseband_oscillator,
         .shift_oscillator = settings.shift_oscillator, .spread = spread,
-        .oscillator_environment = matrix::OscillatorEnvironment::automatic};
+        .oscillator_environment = matrix::OscillatorEnvironment::automatic,
+        .carrier_hz = sub9 ? std::optional{matrix::sub9_default_carrier_hz} : std::nullopt};
 }
 
 struct SuiteCase {
@@ -77,17 +101,18 @@ inline std::vector<SuiteCase> plan_spread_test_suite(SpreadTestSuite selected, s
     const matrix::Profile geometry{.address_mode = matrix::AddressMode::utc};
     const auto spreads = matrix_spread_options();
     std::vector<SuiteCase> cases;
-    cases.reserve(spreads.size() * (selected == SpreadTestSuite::all ? hf_spread_test_suites.size() : 1));
-    for (const auto suite : hf_spread_test_suites) {
-        if (selected != suite && selected != SpreadTestSuite::all) continue;
+    for (const auto suite : spread_test_suites) {
+        if (!includes_spread_test_suite(selected, suite)) continue;
+        const bool sub9 = is_sub9_spread_test_suite(suite);
         for (const auto& spread : spreads) {
-            int loss = static_cast<int>(hf_suite_loss_ceiling_db * tenths_per_db);
+            if (sub9 && spread.id != "none" && spread.id != "sub9-best" && spread.id != "sub9-moderate") continue;
+            int loss = static_cast<int>((sub9 ? sub9_suite_loss_db : hf_suite_loss_ceiling_db) * tenths_per_db);
             for (;;) {
                 execution::checkpoint();
                 if (stop.stop_requested()) return {};
                 const auto path_loss_db = double(loss) / tenths_per_db;
                 auto plan = matrix::plan_link(spread_test_suite_link_inputs(suite, spread.id, path_loss_db), geometry);
-                if (plan.fits || !loss || plan.word_seconds == 0.) {
+                if (sub9 || plan.fits || !loss || plan.word_seconds == 0.) {
                     cases.push_back({spread.id, spread.name, path_loss_db, std::move(plan), suite});
                     break;
                 }

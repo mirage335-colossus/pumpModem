@@ -82,8 +82,10 @@ Matrix Simulation holds channel and receiver settings plus the emitted
 composite preview. Matrix Processing holds processing details and the raw
 acquisition aperture diagnostic. Test Suites is the last Matrix tab. The boxed
 HF group shows the link settings and 210 dB ceiling shared by its four
-oscillator suites. The tab runs suites together or individually, shows CPU and
-GPU activity, and admits concurrent cases on native builds. [Matrix operation](matrix-modem.md#operation)
+oscillator suites. The boxed Sub-9kHz group shows the fixed 109 dB link used
+for its GPSDO TCXO and OCXO suites. The tab runs individual suites, all
+suites in either group, or both groups together. It shows CPU and GPU
+activity and admits concurrent cases on native builds. [Matrix Test Suites](matrix-modem.md#test-suites)
 
 A new modem declares its simulation capability and startup state in
 the shared C++ application alongside its normal controller. The desktop and

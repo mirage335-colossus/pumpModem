@@ -71,6 +71,10 @@ std::optional<SpreadTestSuite> selected_suite(Command command) {
     case Command::matrix_run_suite:return SpreadTestSuite::hf_gpsdo;
     case Command::matrix_run_hf_mediocre_suite:return SpreadTestSuite::hf_mediocre;
     case Command::matrix_run_hf_crystal_suite:return SpreadTestSuite::hf_crystal;
+    case Command::matrix_run_hf_all_suites:return SpreadTestSuite::hf_all;
+    case Command::matrix_run_sub9_tcxo_suite:return SpreadTestSuite::sub9_tcxo;
+    case Command::matrix_run_sub9_ocxo_suite:return SpreadTestSuite::sub9_ocxo;
+    case Command::matrix_run_sub9_all_suites:return SpreadTestSuite::sub9_all;
     case Command::matrix_run_all_suites:return SpreadTestSuite::all;
     default:return std::nullopt;
     }
@@ -458,7 +462,7 @@ struct Controller::Impl {
     bool suite_running=false, suite_cancelling=false;
     // Fixed declarations and platform limits give one immutable plan per suite.
     // Only the joined suite worker reads or fills this cache.
-    std::array<std::vector<SuiteCase>,hf_spread_test_suites.size()> suite_plans;
+    std::array<std::vector<SuiteCase>,spread_test_suites.size()> suite_plans;
     std::optional<std::string> pending_suite_status, pending_suite_results;
     std::optional<std::string> pending_operation_workspace;
     std::string operation_workspace;
@@ -1369,9 +1373,9 @@ struct Controller::Impl {
         const auto suite_started=ReplayClock::now();
         std::vector<SuiteCase> combined;
         std::span<const SuiteCase> cases;
-        for(std::size_t i=0;i<hf_spread_test_suites.size();++i) {
-            const auto suite=hf_spread_test_suites[i];
-            if(request.suite!=SpreadTestSuite::all&&request.suite!=suite)continue;
+        for(std::size_t i=0;i<spread_test_suites.size();++i) {
+            const auto suite=spread_test_suites[i];
+            if(!includes_spread_test_suite(request.suite,suite))continue;
             auto& cached=suite_plans[i];
             if(cached.empty()) {
                 auto planned=plan_spread_test_suite(suite,stop);
@@ -1384,10 +1388,16 @@ struct Controller::Impl {
                 }
                 cached=std::move(planned);
             }
-            if(request.suite==SpreadTestSuite::all)combined.insert(combined.end(),cached.begin(),cached.end());
-            else cases=cached;
+            if(request.suite==suite)cases=cached;
+            else combined.insert(combined.end(),cached.begin(),cached.end());
         }
-        if(request.suite==SpreadTestSuite::all)cases=combined;
+        if(!combined.empty())cases=combined;
+        const bool includes_hf=std::ranges::any_of(cases,[](const auto& test) {
+            return !is_sub9_spread_test_suite(test.suite);
+        });
+        const bool includes_sub9=std::ranges::any_of(cases,[](const auto& test) {
+            return is_sub9_spread_test_suite(test.suite);
+        });
         run_suite_batch(cases,request.compute,resource_history,[&](std::span<const SuiteRow> rows,bool finished,
                                                                   const SuiteBatchStatus& batch) {
             std::ostringstream out;
@@ -1413,8 +1423,13 @@ struct Controller::Impl {
                 out<<" · "<<std::fixed<<std::setprecision(1)<<elapsed<<" s suite wall";
                 if(batch.worker_budget)out<<" · "<<batch.worker_budget<<" worker lane budget";
             }
-            out<<"\nHighest planned loss on a 0.1 dB grid up to "<<launch_command::format_number(hf_suite_loss_ceiling_db)
-                <<" dB · assignment counts describe batches · case wall times can overlap"
+            if(includes_hf)
+                out<<"\nHF · Highest planned loss on a 0.1 dB grid up to "
+                    <<launch_command::format_number(hf_suite_loss_ceiling_db)<<" dB";
+            if(includes_sub9)
+                out<<"\nSub-9kHz · 50 mW TX · "<<launch_command::format_number(sub9_suite_loss_db)
+                    <<" dB loss · −89 dBm/Hz noise · 8125.00 Hz carrier · 0 Hz shift";
+            out<<"\nAssignment counts describe batches · case wall times can overlap"
                 <<" · launch offsets from start of simulation batch\n"
                 <<"Oscillator environment · Auto (Indoor operation)\n"
                 <<"One scheduled RF interruption per DATA word · up to one third of nominal TX energy · radio restarts on return\n";
@@ -1428,6 +1443,8 @@ struct Controller::Impl {
                     out<<" · planned "<<std::fixed<<std::setprecision(1)<<test.path_loss_db<<" dB loss · DATA ";
                     write_airtime(out,test.plan.word_seconds);
                     if(test.plan.profile.wide_if_capture)out<<" · Wide IF";
+                    if(test.plan.profile.sub9())
+                        out<<" · "<<launch_command::format_number(test.plan.profile.fsk_rate_hz())<<" Hz rate";
                     out<<" · "<<launch_command::format_number(test.plan.profile.tone_spacing_hz())<<" Hz spacing · "
                         <<test.plan.profile.cells_per_tone<<" cells per tone";
                     if(test.plan.profile.copies!=1)out<<" × "<<test.plan.profile.copies<<" copies";
@@ -1473,6 +1490,7 @@ struct Controller::Impl {
                             out<<" · RF return offset "<<std::showpos<<std::setprecision(6)<<rf_hz<<std::noshowpos
                                 <<" Hz · phase reset";
                         } else if(oscillator.shared_reference)out<<" · phase reset · shared reference";
+                        else if(oscillator.shift_hz==0.)out<<" · phase reset · no RF shift";
                         else out<<" · phase reset · RF reference stays on";
                     }
                 }

@@ -59,7 +59,7 @@ struct SuiteOutageEnergy {
 inline SuiteOutageEnergy suite_outage_energy(const matrix::LinkPlan& plan,
                                              const matrix::SimulationDataOutage& outage) {
     const auto& profile = plan.profile;
-    const auto tone_seconds = double(profile.tone_samples()) / profile.iq_rate();
+    const auto tone_seconds = double(profile.tone_samples()) / profile.iq_rate_hz();
     const auto lost_fraction = double(outage.tone_count) / profile.tone_count();
     return {outage.first_tone * tone_seconds, outage.tone_count * tone_seconds,
         lost_fraction, 10. * plan.tx_joules_per_bit * lost_fraction, -10. * std::log10(1. - lost_fraction)};
@@ -95,6 +95,12 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
     search.keep_detector = false;
     search.keep_tone_scope = false;
     search.quiet_slots = 1;
+    if (profile.sub9()) {
+        // The suite injects one DATA opening near the start of capture. Keep
+        // blind UTC acquisition around it without searching for new openings
+        // hours into the trailing quiet interval if that word is missed.
+        search.acquisition_window_samples = static_cast<unsigned>(20. * profile.iq_rate_hz());
+    }
 
     Simulation channel;
     apply_declared_simulation(channel, plan);
