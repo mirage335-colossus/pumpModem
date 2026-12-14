@@ -166,7 +166,7 @@ raise SystemExit(1)
     def test_quiet_remote_configure_failure_reports_cmake_signal_without_probe_output(self):
         # Reuse the deployer's measured subprocess code and remote wrapper.
         # The fixture stops a local stand-in for CMake after verbose probes.
-        measure = deploy.REMOTE_BUILD.partition('measure_stage() {')[2].partition("\nprintf 'PUMP_LAB_STAGE=configure")[0]
+        measure = deploy.REMOTE_BUILD.partition('measure_stage() {')[2].partition('\n}\n')[0] + '\n}'
         source = (
             "import os, signal, sys;"
             "print('-- Performing Test HAVE_COMPILER_OPTION_-Wflexible-array-extensions - Failed\\n' * 100, end='');"
@@ -345,6 +345,7 @@ echo PUMP_LAB_MODE=vulkan
         cases = itertools.product(('cuda', 'vulkan', 'gpu'), ('simulation', 'live'),
                                   ('ninja', 'make', 'existing-make'))
         for requested, profile, generator_case in (*cases, ('native-cpu', 'simulation', 'ninja'),
+                                                    ('native-cpu-prepared', 'simulation', 'ninja'),
                                                     ('cuda-unavailable', 'simulation', 'ninja'),
                                                     ('gpu-no-icd-or-toolkit', 'simulation', 'ninja'),
                                                     ('gpu-no-icd-or-toolkit', 'live', 'ninja'),
@@ -356,7 +357,9 @@ echo PUMP_LAB_MODE=vulkan
             no_nvidia_icd = no_toolkit or requested == 'gpu-cuda-no-icd'
             preparation_fails = requested == 'gpu-cuda-preparation-fails'
             configure_fails = requested == 'gpu-cuda-configure-fails'
-            mode = 'cuda' if cuda_unavailable else 'gpu' if requested.startswith('gpu-') else requested
+            native_prepared = requested == 'native-cpu-prepared'
+            mode = ('cuda' if cuda_unavailable else 'gpu' if requested.startswith('gpu-')
+                    else 'native-cpu' if native_prepared else requested)
             with self.subTest(mode=requested, profile=profile, generator=generator_case):
                 home = self.root / (requested + '-' + profile + '-' + generator_case)
                 home.mkdir(mode=0o700)
@@ -429,6 +432,11 @@ def compiled_with_cxx11_abi(): return True
                 apt_get = bin_dir / 'apt-get'
                 apt_get.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$APT_LOG"\n')
                 apt_get.chmod(0o755)
+                if mode == 'native-cpu':
+                    dpkg_query = bin_dir / 'dpkg-query'
+                    status = 'installed' if native_prepared else 'not-installed'
+                    dpkg_query.write_text(f'#!/bin/sh\nprintf "%s" {status}\n')
+                    dpkg_query.chmod(0o755)
                 # A retry's prior CMake cache survives extraction. Seed it
                 # immediately after the mocked source unpack, matching that
                 # remote lifecycle rather than creating it before upload.
@@ -531,7 +539,12 @@ for arg do package=$arg; done
                     self.assertIn('-DDATAPUMP_TRIAD_TENSOR=OFF', flags)
                     self.assertIn('-DDATAPUMP_TRIAD_VULKAN=OFF', flags)
                     self.assertIn('--target datapump-worker triad_receiver_probe', flags)
-                    self.assertIn('build-essential', (home / 'apt.log').read_text())
+                    if native_prepared:
+                        self.assertFalse((home / 'apt.log').exists())
+                    else:
+                        self.assertIn('build-essential', (home / 'apt.log').read_text())
+                        self.assertIn('PUMP_LAB_MEASURE=apt-update ', output)
+                        self.assertIn('PUMP_LAB_MEASURE=apt-install ', output)
                     self.assertTrue((revision / 'build/lab/triad_receiver_probe').is_file())
                     self.assertIn('PUMP_LAB_DEVICE=CPU-only worker', output)
                 else:
@@ -547,7 +560,10 @@ for arg do package=$arg; done
                     self.assertIn('PUMP_LAB_CXX_COMPILER_ID=GNU', output)
                     self.assertIn('PUMP_LAB_CXX_COMPILER_VERSION=14.2.0', output)
                     self.assertIn('PUMP_LAB_COMPILER_CACHE=ccache', output)
-                for stage in ('configure', 'compile'):
+                measured_stages = ['configure', 'compile']
+                if prepare_vulkan:
+                    measured_stages += ['dependencies']
+                for stage in measured_stages:
                     metric = next(line for line in output.splitlines()
                                   if line.startswith(f'PUMP_LAB_MEASURE={stage} '))
                     self.assertRegex(metric, r'wall_seconds=[0-9.]+ child_user_cpu_seconds=[0-9.]+ '
@@ -1139,6 +1155,90 @@ echo PUMP_LAB_MODE=vulkan
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((self.root / 'build').exists())
+
+    def test_remote_wrapper_requests_source_only_when_cached_archive_is_unusable(self):
+        destination = self.root / 'managed-upload-gate'
+        build = r'''set -eu
+tar --extract --gzip --file source.tar.gz --no-same-owner --no-same-permissions
+if [ "${FAIL_BUILD:-0}" = 1 ]; then exit 1; fi
+mkdir -p build/lab
+printf '#!/bin/sh\nexit 0\n' > build/lab/datapump-worker
+chmod +x build/lab/datapump-worker
+printf 'PUMP_LAB_MODE=vulkan\n'
+worker_hash=$(sha256sum build/lab/datapump-worker)
+printf 'PUMP_LAB_WORKER_SHA256=%s\n' "${worker_hash%% *}"
+'''
+        relay = {'_zLab/worker_relay.py': b'# relay fixture\n'}
+
+        def invoke(archive, *, supplied_input, fail=False):
+            digest = hashlib.sha256(archive).hexdigest()
+            code = ('BUILD = ' + repr(build) + '\nRESOURCES = ' + repr("print('resource check')") + '\n'
+                    + remote_wrapper(destination))
+            stages = []
+            sent = 0
+            pipe_write = os.write
+
+            def count_bytes(fd, chunk):
+                nonlocal sent
+                written = pipe_write(fd, chunk)
+                sent += written
+                return written
+
+            environment = dict(os.environ, FAIL_BUILD='1' if fail else '0')
+            with patch.dict(os.environ, environment, clear=True), patch.object(deploy.os, 'write', count_bytes):
+                status, output = deploy._bounded_process(
+                    [sys.executable, '-c', code, digest, 'gpu', 'simulation', str(len(archive))],
+                    supplied_input, 10, request_input=True, on_progress=stages.append)
+            return status, output.decode('utf-8', 'replace'), stages, sent
+
+        # A new revision asks for bytes and commits a worker receipt.
+        first_archive = fixture_archive({**relay, 'source.txt': b'first source'})
+        status, output, stages, sent = invoke(first_archive, supplied_input=first_archive)
+        self.assertEqual(status, 0, output)
+        self.assertEqual(sent, len(first_archive))
+        self.assertTrue(any(stage.startswith('Uploading the source bundle') for stage in stages))
+        self.assertIn(f'PUMP_LAB_SOURCE_TRANSFER=bytes={len(first_archive)} ', output)
+        self.assertEqual((revision_path(destination, first_archive, 'gpu', 'simulation', build)
+                          / 'source.tar.gz').read_bytes(), first_archive)
+
+        # A valid receipt returns without the client writing to the pipe.
+        status, output, stages, sent = invoke(first_archive, supplied_input=first_archive)
+        self.assertEqual(status, 0, output)
+        self.assertEqual(sent, 0)
+        self.assertTrue(any(stage.startswith('Checking the existing worker') for stage in stages))
+        self.assertFalse(any(stage.startswith('Uploading the source bundle') for stage in stages))
+        self.assertIn('PUMP_LAB_SOURCE_TRANSFER=bytes=0 ', output)
+
+        # An interrupted build retains its verified archive. Resuming the
+        # same request consumes no new source bytes even without a receipt.
+        retry_archive = fixture_archive({**relay, 'source.txt': b'retry source'})
+        retry_revision = revision_path(destination, retry_archive, 'gpu', 'simulation', build)
+        status, output, stages, sent = invoke(retry_archive, supplied_input=retry_archive, fail=True)
+        self.assertNotEqual(status, 0, output)
+        self.assertEqual(sent, len(retry_archive))
+        self.assertTrue(any(stage.startswith('Uploading the source bundle') for stage in stages))
+        self.assertFalse((retry_revision / '.worker-receipt.json').exists())
+        status, output, stages, sent = invoke(retry_archive, supplied_input=retry_archive)
+        self.assertEqual(status, 0, output)
+        self.assertEqual(sent, 0)
+        self.assertFalse(any(stage.startswith('Uploading the source bundle') for stage in stages))
+        self.assertIn('PUMP_LAB_SOURCE_TRANSFER=bytes=0 ', output)
+        self.assertEqual((retry_revision / 'source.tar.gz').read_bytes(), retry_archive)
+
+        # A stale or damaged archive fails the size/hash preflight and asks for
+        # a fresh copy before extraction resumes.
+        damaged_archive = fixture_archive({**relay, 'source.txt': b'damaged cache'})
+        damaged_revision = revision_path(destination, damaged_archive, 'gpu', 'simulation', build)
+        status, output, stages, sent = invoke(damaged_archive, supplied_input=damaged_archive, fail=True)
+        self.assertNotEqual(status, 0, output)
+        self.assertEqual(sent, len(damaged_archive))
+        (damaged_revision / 'source.tar.gz').write_bytes(bytes(len(damaged_archive)))
+        status, output, stages, sent = invoke(damaged_archive, supplied_input=damaged_archive)
+        self.assertEqual(status, 0, output)
+        self.assertEqual(sent, len(damaged_archive))
+        self.assertTrue(any(stage.startswith('Uploading the source bundle') for stage in stages))
+        self.assertIn(f'PUMP_LAB_SOURCE_TRANSFER=bytes={len(damaged_archive)} ', output)
+        self.assertEqual((damaged_revision / 'source.tar.gz').read_bytes(), damaged_archive)
 
 
 if __name__ == '__main__':

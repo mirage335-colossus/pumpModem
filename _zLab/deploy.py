@@ -61,11 +61,27 @@ profile=$3
 unset requested_mode PUMP_LAB_OPTIONAL_NVIDIA_ICD
 case "$mode" in cuda|vulkan|gpu|native-cpu) ;; *) exit 2 ;; esac
 case "$profile" in simulation|live) ;; *) exit 2 ;; esac
+measure_stage() {
+  stage=$1
+  shift
+  python3 - "$stage" "$@" <<'PUMP_LAB_MEASURE_EOF'
+import resource, subprocess, sys, time
+stage, *command = sys.argv[1:]
+start = time.monotonic()
+result = subprocess.run(command, check=False)
+usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+rss = int(usage.ru_maxrss * 1024)
+print('PUMP_LAB_MEASURE=' + stage +
+      ' wall_seconds={:.3f} child_user_cpu_seconds={:.3f} child_system_cpu_seconds={:.3f} child_peak_rss_bytes={}'.format(
+          time.monotonic() - start, usage.ru_utime, usage.ru_stime, rss), flush=True)
+raise SystemExit(result.returncode)
+PUMP_LAB_MEASURE_EOF
+}
 # REMOTE_DEPLOY selected and opened this private revision under its deployment lock.
 directory=$(pwd -P)
 export CCACHE_BASEDIR="$directory"
 printf '%s  %s\n' "$1" source.tar.gz | sha256sum -c -
-tar --extract --gzip --file source.tar.gz --no-same-owner --no-same-permissions
+measure_stage unpack tar --extract --gzip --file source.tar.gz --no-same-owner --no-same-permissions
 set -- -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DDATAPUMP_BUILD_GUI=OFF \
   -DDATAPUMP_BUILD_CLI=ON -DDATAPUMP_BUILD_WEB_WORKER=ON -DDATAPUMP_PORTABLE=OFF \
   -DDATAPUMP_COMPILER_CACHE=ON
@@ -92,10 +108,18 @@ fi
 if [ "$mode" = native-cpu ]; then
   requested_mode=native-cpu
   printf 'PUMP_LAB_STAGE=dependencies\n'
-  command -v apt-get >/dev/null 2>&1 || { echo 'Native CPU builds require apt-get on Ubuntu 24.04.' >&2; exit 78; }
-  timeout -k 10 900 apt-get -o DPkg::Lock::Timeout=90 update
-  DEBIAN_FRONTEND=noninteractive timeout -k 10 900 apt-get -o DPkg::Lock::Timeout=90 install -y --no-install-recommends \
-    build-essential ccache cmake libssl-dev ninja-build python3
+  missing=
+  for package in build-essential ccache cmake libssl-dev ninja-build python3; do
+    if [ "$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null || true)" != installed ]; then
+      missing="$missing $package"
+    fi
+  done
+  if [ -n "$missing" ]; then
+    command -v apt-get >/dev/null 2>&1 || { echo 'Native CPU builds require apt-get on Ubuntu 24.04.' >&2; exit 78; }
+    measure_stage apt-update timeout -k 10 900 apt-get -o DPkg::Lock::Timeout=90 update
+    DEBIAN_FRONTEND=noninteractive measure_stage apt-install timeout -k 10 900 apt-get -o DPkg::Lock::Timeout=90 \
+      install -y --no-install-recommends $missing
+  fi
   mode=cpu
 fi
 if [ "$mode" = cuda ] || [ "$mode" = gpu ]; then
@@ -132,7 +156,7 @@ if [ "$mode" = vulkan ]; then
   if [ "${requested_mode:-}" = gpu ]; then
     export PUMP_LAB_OPTIONAL_NVIDIA_ICD=1
   fi
-  timeout -k 10 480 sh _zLab/prepare_vulkan.sh
+  measure_stage dependencies timeout -k 10 480 sh _zLab/prepare_vulkan.sh
   unset PUMP_LAB_OPTIONAL_NVIDIA_ICD
   vulkan=ON
   require_vulkan=ON
@@ -140,7 +164,7 @@ elif [ "$mode" = cuda ] && [ "$requested_mode" = gpu ]; then
   # CUDA discovery selects the primary backend, but Matrix also needs the
   # Vulkan scorer. A CUDA-capable worker remains usable if those extras fail.
   printf 'PUMP_LAB_STAGE=dependencies\n'
-  if PUMP_LAB_OPTIONAL_NVIDIA_ICD=1 timeout -k 10 480 sh _zLab/prepare_vulkan.sh; then
+  if PUMP_LAB_OPTIONAL_NVIDIA_ICD=1 measure_stage dependencies timeout -k 10 480 sh _zLab/prepare_vulkan.sh; then
     vulkan=ON
   else
     vulkan_status='unavailable: optional Vulkan preparation failed'
@@ -148,10 +172,29 @@ elif [ "$mode" = cuda ] && [ "$requested_mode" = gpu ]; then
   fi
 fi
 if [ "$mode" = cuda ]; then
-  python3 -c 'import torch; assert torch.cuda.is_available() and torch.compiled_with_cxx11_abi(); print(torch.__version__, torch.version.cuda, torch.cuda.get_device_name())'
-  torch_prefix=$(python3 -c 'from torch.utils import cmake_prefix_path; print(cmake_prefix_path)')
-  native_sm=$(python3 -c 'import torch; print("".join(map(str,torch.cuda.get_device_capability())))')
-  export TORCH_CUDA_ARCH_LIST="$(python3 -c 'import torch; print(".".join(map(str,torch.cuda.get_device_capability())))')"
+  torch_metadata=$(python3 - <<'PUMP_LAB_TORCH_EOF'
+import torch
+from torch.utils import cmake_prefix_path
+
+major, minor = torch.cuda.get_device_capability()
+print(cmake_prefix_path)
+print(f'{major}.{minor}')
+print(torch.cuda.get_device_name())
+print(torch.__version__)
+print(torch.version.cuda)
+PUMP_LAB_TORCH_EOF
+  )
+  {
+    IFS= read -r torch_prefix
+    IFS= read -r torch_arch
+    IFS= read -r torch_device
+    IFS= read -r torch_version
+    IFS= read -r torch_cuda
+  } <<PUMP_LAB_TORCH_EOF
+$torch_metadata
+PUMP_LAB_TORCH_EOF
+  native_sm=${torch_arch%.*}${torch_arch##*.}
+  export TORCH_CUDA_ARCH_LIST="$torch_arch"
   set -- "$@" -DDATAPUMP_TRIAD_TENSOR=ON -DDATAPUMP_TRIAD_TENSOR_REQUIRE_CUDA=ON \
     "-DCMAKE_CUDA_COMPILER=$nvcc" "-DCUDAToolkit_ROOT=$cuda_root" "-DCUDA_TOOLKIT_ROOT_DIR=$cuda_root" \
     "-DCMAKE_PREFIX_PATH=$torch_prefix" "-DCMAKE_CUDA_ARCHITECTURES=$native_sm"
@@ -182,22 +225,6 @@ else
   generator="Unix Makefiles"
 fi
 set -- "$@" -G "$generator"
-measure_stage() {
-  stage=$1
-  shift
-  python3 - "$stage" "$@" <<'PUMP_LAB_MEASURE_EOF'
-import resource, subprocess, sys, time
-stage, *command = sys.argv[1:]
-start = time.monotonic()
-result = subprocess.run(command, check=False)
-usage = resource.getrusage(resource.RUSAGE_CHILDREN)
-rss = int(usage.ru_maxrss * 1024)
-print('PUMP_LAB_MEASURE=' + stage +
-      ' wall_seconds={:.3f} child_user_cpu_seconds={:.3f} child_system_cpu_seconds={:.3f} child_peak_rss_bytes={}'.format(
-          time.monotonic() - start, usage.ru_utime, usage.ru_stime, rss), flush=True)
-raise SystemExit(result.returncode)
-PUMP_LAB_MEASURE_EOF
-}
 printf 'PUMP_LAB_STAGE=configure\n'
 configure() {
   measure_stage configure cmake -S . -B build/lab "$@" \
@@ -252,7 +279,7 @@ printf 'PUMP_LAB_PROFILE=%s\n' "$profile"
 printf 'PUMP_LAB_MODE=%s\n' "$mode"
 printf 'PUMP_LAB_VULKAN=%s\n' "$vulkan_status"
 if [ "$mode" = cuda ]; then
-  python3 -c 'import torch; print("PUMP_LAB_DEVICE=" + str(torch.cuda.get_device_name())); print("PUMP_LAB_TORCH=" + str(torch.__version__)); print("PUMP_LAB_CUDA=" + str(torch.version.cuda))'
+  printf 'PUMP_LAB_DEVICE=%s\nPUMP_LAB_TORCH=%s\nPUMP_LAB_CUDA=%s\n' "$torch_device" "$torch_version" "$torch_cuda"
 else
   if [ "$mode" = cpu ]; then
     printf 'PUMP_LAB_DEVICE=CPU-only worker\nPUMP_LAB_TORCH=not requested\nPUMP_LAB_CUDA=not selected\n'
@@ -450,7 +477,7 @@ REMOTE_BUILD += "\nPUMP_LAB_RECEIPT_MODE=\"$mode\" python3 - <<'PUMP_LAB_RESOURC
 # One SSH process owns the lock from archive upload through build completion.
 # A disconnected attempt can therefore finish safely while a retry waits for
 # that lock to be released. Receipts are published only after a successful build.
-REMOTE_DEPLOY = r'''import fcntl, hashlib, json, os, re, stat, subprocess, sys, tempfile
+REMOTE_DEPLOY = r'''import fcntl, hashlib, json, os, re, stat, subprocess, sys, tempfile, time
 from pathlib import Path
 
 digest, mode, profile, size_text = sys.argv[1:]
@@ -579,6 +606,8 @@ if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode 
 cache_fd = private_directory(root_fd, 'ccache')
 os.close(cache_fd)
 os.environ.setdefault('CCACHE_DIR', directory + '/ccache')
+uploaded_bytes = 0
+upload_seconds = 0.0
 
 def publish():
     # Atomically select only a complete revision. Interactive workers use the
@@ -610,28 +639,9 @@ def publish():
         except FileNotFoundError:
             pass
     os.fsync(root_fd)
+    print(f'PUMP_LAB_SOURCE_TRANSFER=bytes={uploaded_bytes} wall_seconds={upload_seconds:.3f}', flush=True)
     print('PUMP_LAB_SOURCE_SHA256=' + digest, flush=True)
     print('PUMP_LAB_REVISION=' + revision, flush=True)
-
-print('PUMP_LAB_STAGE=upload', flush=True)
-fd, temporary = tempfile.mkstemp(prefix='.upload-', dir='.')
-try:
-    checksum = hashlib.sha256()
-    remaining = size
-    with os.fdopen(fd, 'wb') as out:
-        while remaining:
-            chunk = sys.stdin.buffer.read(min(1024 * 1024, remaining))
-            if not chunk: raise SystemExit('Source upload ended early. Retry deployment.')
-            out.write(chunk)
-            checksum.update(chunk)
-            remaining -= len(chunk)
-        if sys.stdin.buffer.read(1) or checksum.hexdigest() != digest:
-            raise SystemExit('Source archive checksum mismatch')
-        out.flush()
-        os.fsync(out.fileno())
-    os.replace(temporary, 'source.tar.gz')
-finally:
-    if os.path.exists(temporary): os.unlink(temporary)
 
 worker = Path('build/lab/datapump-lab-worker' if profile == 'live' else 'build/lab/datapump-worker')
 probe = Path('build/lab/triad_receiver_probe') if mode == 'native-cpu' else None
@@ -640,8 +650,8 @@ try:
 except FileNotFoundError:
     receipt = None
 relay = Path('_zLab/worker_relay.py')
-def file_hash(path):
-    # Hash only regular repository outputs below the selected revision.
+def file_hash(path, expected_size=None):
+    # Hash only regular files below the selected revision.
     parent = os.dup(directory_fd)
     try:
         for part in path.parts[:-1]:
@@ -652,6 +662,8 @@ def file_hash(path):
         with os.fdopen(fd, 'rb') as source:
             info = os.fstat(source.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+                return None
+            if expected_size is not None and info.st_size != expected_size:
                 return None
             result = hashlib.sha256()
             for block in iter(lambda: source.read(1024 * 1024), b''):
@@ -684,11 +696,37 @@ try:
 except BlockingIOError:
     raise SystemExit('This worker revision is active. Its build cannot be repaired while in use.')
 
+# Keep the archive from an interrupted build if it matches this request.
+# Verified worker reuse bypasses the archive entirely.
+if file_hash(Path('source.tar.gz'), size) != digest:
+    started = time.monotonic()
+    print('PUMP_LAB_STAGE=upload', flush=True)
+    fd, temporary = tempfile.mkstemp(prefix='.upload-', dir='.')
+    try:
+        checksum = hashlib.sha256()
+        remaining = size
+        with os.fdopen(fd, 'wb') as out:
+            while remaining:
+                chunk = sys.stdin.buffer.read(min(1024 * 1024, remaining))
+                if not chunk: raise SystemExit('Source upload ended early. Retry deployment.')
+                out.write(chunk)
+                checksum.update(chunk)
+                remaining -= len(chunk)
+            if sys.stdin.buffer.read(1) or checksum.hexdigest() != digest:
+                raise SystemExit('Source archive checksum mismatch')
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(temporary, 'source.tar.gz')
+        uploaded_bytes = size
+        upload_seconds = time.monotonic() - started
+    finally:
+        if os.path.exists(temporary): os.unlink(temporary)
+
 # Keep the builder identity bound to its commands. These fixed writes only
 # report progress and need not invalidate a matching checked binary.
 reported_build = BUILD.replace("printf 'PUMP_LAB_STAGE=build-plan\\n'\n", '')
 for stage, command in (
-    ('unpack', 'tar --extract --gzip '),
+    ('unpack', 'measure_stage unpack tar --extract --gzip '),
     ('environment', 'cuda_root=${CUDAToolkit_ROOT:-${CUDA_HOME:-${CUDA_PATH:-}}}\n'),
     ('build-plan', 'build_jobs=$(python3 -B tools/build_capacity.py --runpod '),
     ('compile', 'measure_stage compile cmake --build build/lab '),
@@ -700,6 +738,8 @@ reported_build = reported_build.replace(
     "if result.returncode: print(f'PUMP_LAB_COMMAND_STATUS={stage} {result.returncode}', flush=True)\n"
     'raise SystemExit(result.returncode)')
 prefixes = (b'PUMP_LAB_BUILD_JOBS=', b'PUMP_LAB_BUILD_GENERATOR=',
+            b'PUMP_LAB_MEASURE=unpack ',
+            b'PUMP_LAB_MEASURE=dependencies ', b'PUMP_LAB_MEASURE=apt-update ', b'PUMP_LAB_MEASURE=apt-install ',
             b'PUMP_LAB_MEASURE=configure ', b'PUMP_LAB_MEASURE=compile ',
             b'PUMP_LAB_PROFILE=', b'PUMP_LAB_MODE=', b'PUMP_LAB_DEVICE=', b'PUMP_LAB_TORCH=',
             b'PUMP_LAB_CUDA=', b'PUMP_LAB_VULKAN=', b'PUMP_LAB_WORKER_SHA256=', b'PUMP_LAB_CXX_COMPILER=',
@@ -817,7 +857,7 @@ def _connection(host, user, port, known_hosts, identity):
     return host, user, options
 
 
-def _stage_reader(callback):
+def _stage_reader(callback, *, on_upload=None):
     """Recognize short, complete and allowlisted progress lines."""
     pending = b''
     oversized = False
@@ -841,10 +881,13 @@ def _stage_reader(callback):
                     code = stage[len(prefix):]
                     if code in _STAGE_MESSAGES and code not in reported:
                         reported.add(code)
+                        if code == b'upload' and on_upload is not None:
+                            on_upload()
                         message = _STAGE_MESSAGES[code]
                         if code == b'compile' and build_jobs is not None:
                             message += f' ({build_jobs} parallel jobs)'
-                        callback(message)
+                        if callback is not None:
+                            callback(message)
             pending, oversized = b'', False
         trailing = lines[-1]
         if not oversized and len(pending) + len(trailing) <= limit:
@@ -979,7 +1022,8 @@ def _render_output(raw):
                    for c in raw.decode('utf-8', 'replace'))
 
 
-def _bounded_process(argv, input_data, timeout, *, on_progress=None, cancelled=None, diagnostics=None):
+def _bounded_process(argv, input_data, timeout, *, request_input=False, on_progress=None,
+                     cancelled=None, diagnostics=None):
     """Drain a child and return at most the last 4 KiB of output."""
     if cancelled is not None and cancelled.is_set():
         raise DeployError('Deployment cancelled before starting SSH.')
@@ -990,15 +1034,24 @@ def _bounded_process(argv, input_data, timeout, *, on_progress=None, cancelled=N
     deadline = time.monotonic() + timeout
     output_eof = False
     tail_starts_midline = False
-    read_progress = _stage_reader(on_progress) if on_progress is not None else None
+    input_requested = not request_input
     try:
         with selectors.DefaultSelector() as selector:
+            def start_upload():
+                nonlocal input_requested
+                input_requested = True
+                if pending:
+                    selector.register(child.stdin, selectors.EVENT_WRITE)
+
+            read_progress = (_stage_reader(on_progress, on_upload=start_upload if request_input else None)
+                             if request_input or on_progress is not None else None)
             os.set_blocking(child.stdout.fileno(), False)
             selector.register(child.stdout, selectors.EVENT_READ)
             if child.stdin is not None:
                 os.set_blocking(child.stdin.fileno(), False)
                 if pending:
-                    selector.register(child.stdin, selectors.EVENT_WRITE)
+                    if input_requested:
+                        selector.register(child.stdin, selectors.EVENT_WRITE)
                 else:
                     child.stdin.close()
             while True:
@@ -1008,8 +1061,8 @@ def _bounded_process(argv, input_data, timeout, *, on_progress=None, cancelled=N
                 if left <= 0:
                     raise subprocess.TimeoutExpired(argv, timeout)
                 if child.poll() is not None and output_eof:
-                    if pending and child.returncode == 0:
-                        raise DeployError('Remote input closed before the build script was sent; remote state is uncertain.',
+                    if pending and input_requested and child.returncode == 0:
+                        raise DeployError('Remote input closed before all deployment data was sent; remote state is uncertain.',
                                           uncertain=True)
                     break
                 # A subprocess inheriting stdout must not keep us past timeout.
@@ -1061,11 +1114,11 @@ def _bounded_process(argv, input_data, timeout, *, on_progress=None, cancelled=N
         child.stdout.close()
 
 
-def _run(argv, *, stage, timeout, runner, input_data=None, on_progress=None, cancelled=None):
+def _run(argv, *, stage, timeout, runner, input_data=None, request_input=False, on_progress=None, cancelled=None):
     diagnostics = _BuildDiagnostics()
     try:
         if runner is None:
-            code, raw_tail = _bounded_process(argv, input_data, timeout, on_progress=on_progress,
+            code, raw_tail = _bounded_process(argv, input_data, timeout, request_input=request_input, on_progress=on_progress,
                                               cancelled=cancelled, diagnostics=diagnostics)
         else:
             # Injected runners are only used by local tests.
@@ -1143,6 +1196,7 @@ def deploy(host, user, port, known_hosts, *, mode=DEFAULT_MODE, profile='simulat
         raise DeployError('Deployment cancelled before starting SSH.')
     if on_progress is not None:
         on_progress('Preparing the source bundle…')
+    started = time.monotonic() if on_output is not None else None
     with tempfile.TemporaryDirectory(prefix='datapump-lab-') as staging:
         archive = Path(staging) / 'source.tar.gz'
         if mode == 'native-cpu':
@@ -1151,6 +1205,8 @@ def deploy(host, user, port, known_hosts, *, mode=DEFAULT_MODE, profile='simulat
             bundle.create_bundle(ROOT, archive)
         payload = archive.read_bytes()
         digest = hashlib.sha256(payload).hexdigest()
+        if started is not None:
+            preparation = f'PUMP_LAB_SOURCE_PREPARE=bytes={len(payload)} wall_seconds={time.monotonic() - started:.3f}'
         # The command contains only our fixed wrapper, checked mode/profile,
         # and locally computed digest/length. The archive travels over stdin.
         script = 'BUILD = ' + repr(REMOTE_BUILD) + '\nRESOURCES = ' + repr(RESOURCE_RECEIPT) + '\n' + REMOTE_DEPLOY
@@ -1158,10 +1214,10 @@ def deploy(host, user, port, known_hosts, *, mode=DEFAULT_MODE, profile='simulat
         if on_progress is not None:
             on_progress('Connecting to the compute host for worker setup…')
         output = _run(ssh + [command], stage='Deploying the remote worker',
-                      timeout=remaining(), runner=runner, input_data=payload,
+                      timeout=remaining(), runner=runner, input_data=payload, request_input=True,
                       on_progress=on_progress, cancelled=cancelled)
         if on_output is not None:
-            on_output(output)
+            on_output(preparation + '\n' + output)
     worker = 'datapump-lab-worker' if profile == 'live' else 'datapump-worker'
     revision = deployment_revision(digest, mode, profile, hashlib.sha256(REMOTE_BUILD.encode()).hexdigest())
     return directory + '/revisions/' + revision + '/build/lab/' + worker

@@ -13307,6 +13307,34 @@ RunPod confirmed termination of the test pods. This check covers worker setup
 and readiness. The local relay fixture completed a message through the
 allowlisted worker. GPU scoring and sustained capacity require separate checks.
 
+### zLab checkout deployment latency — 14 December 2026
+
+The allowlisted archive grew from 2,392,910 bytes at `b8b4d8a8` to
+3,862,817 bytes at `f7b45b39`. Matrix Modem, signature libraries, and Fast and
+GUI source account for most of the growth. The latter revision prepared its
+3.86 MB archive in one 1.08 s local observation.
+
+A local subprocess check used the deployment protocol to send a fresh
+archive, transmit zero bytes when reopening a verified worker, reuse the
+verified archive after an interrupted build, and replace a damaged archive.
+One local Release Vulkan compilation of `src/matrix/receiver.cpp` took
+16.121 s with an empty compiler cache. The corresponding command took
+0.010 s with a direct cache hit from a second extracted revision whose only
+change was a relay comment. This covers one C++ object. The fresh hosted
+checkout time after these changes remains unmeasured.
+
+A read-only check of the December 14 RunPod deployment matched its revision to
+the `f7b45b39` archive and GPU Simulation builder. The host took 63.160 s from
+archive receipt to complete worker receipt. APT began
+the Vulkan package install 24.232 s after archive receipt and reported a
+one-second install transaction. The retained receipt shows 12.514 s for CMake
+configuration and 24.370 s for compilation without ccache. The EPYC 7V13 host
+provided an 81.6-core CPU quota and Ninja used 81 jobs. The longest compilation
+actions started about three seconds into Ninja and took 20.379 s for
+`triad_vulkan_core.cpp`, 18.395 s for `triad_receiver_fine.cpp`, and 17.698 s
+for `matrix/receiver.cpp`. This deployment recorded neither upload time nor
+APT index fetch time separately.
+
 ## Native Link Planner — 24 November 2026
 
 The GUI/receiver working tree based on `27950e9f` exercised the native planner

@@ -553,7 +553,10 @@ class Tests(unittest.TestCase):
                 live = kwargs['profile'] == 'live'
                 root = '/workspace/pump-lab-live' if live else '/workspace/pump-lab'
                 name = 'datapump-lab-worker' if live else 'datapump-worker'
-                kwargs['on_output']('sensitive build log\nPUMP_LAB_MODE=cuda\nPUMP_LAB_DEVICE=secretTOKEN\nPUMP_LAB_WORKER_SHA256=abcd')
+                kwargs['on_output']('sensitive build log\nPUMP_LAB_MODE=cuda\nPUMP_LAB_DEVICE=secretTOKEN\n'
+                                    'PUMP_LAB_WORKER_SHA256=abcd\n'
+                                    'PUMP_LAB_SOURCE_PREPARE=bytes=120 wall_seconds=0.004\n'
+                                    'PUMP_LAB_SOURCE_TRANSFER=bytes=0 wall_seconds=0.000')
                 return root + '/revisions/' + 'a' * 64 + '/build/lab/' + name
             record = {'compute_kind':'gpu','compute_id':'g1','deadline':time.time()+60, 'cloud':'SECURE'}
             for tier in (None, 'COMMUNITY'):
@@ -581,6 +584,8 @@ class Tests(unittest.TestCase):
             self.assertNotIn('secretTOKEN', receipt)
             self.assertIn('[redacted]', receipt)
             self.assertIn('PUMP_LAB_WORKER_SHA256=abcd', receipt)
+            self.assertIn('PUMP_LAB_SOURCE_PREPARE=bytes=120 wall_seconds=0.004', receipt)
+            self.assertIn('PUMP_LAB_SOURCE_TRANSFER=bytes=0 wall_seconds=0.000', receipt)
             pod.pop('gpu'); pod['cpu'] = {'id':'c1', 'vcpuCount':32, 'memory':128}
             record.update(compute_kind='cpu', compute_id='c1', requested_vcpu=32, minimum_memory_gb=128,
                           deadline=time.time()+1800)

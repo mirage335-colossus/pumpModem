@@ -1217,6 +1217,7 @@ def deploy_selected(pod, record, known_hosts, identity, secret='', deploy_func=N
                             'PUMP_LAB_GPU_VISIBLE_MEMORY_BYTES=', 'PUMP_LAB_GPU_VISIBLE_UUID=',
                             'PUMP_LAB_GPU_PARTITION_STATUS=', 'PUMP_LAB_GPU_INVENTORY=',
                             'PUMP_LAB_BUILD_JOBS=', 'PUMP_LAB_BUILD_GENERATOR=', 'PUMP_LAB_MEASURE=',
+                            'PUMP_LAB_SOURCE_PREPARE=', 'PUMP_LAB_SOURCE_TRANSFER=',
                             'PUMP_LAB_CXX_COMPILER=', 'PUMP_LAB_CXX_COMPILER_ID=',
                             'PUMP_LAB_CXX_COMPILER_VERSION=', 'PUMP_LAB_COMPILER_CACHE=')):
             clean = ''.join(ch if 32 <= ord(ch) < 127 else '?' for ch in line[:250])
@@ -1224,7 +1225,7 @@ def deploy_selected(pod, record, known_hosts, identity, secret='', deploy_func=N
                 clean = clean.replace(secret, '[redacted]')
             if clean not in lines:
                 lines.append(clean)
-    return Deployment(path, web_assets, '\n'.join(lines[:32]))
+    return Deployment(path, web_assets, '\n'.join(lines[:40]))
 
 
 def device_query(argv, _input, timeout):

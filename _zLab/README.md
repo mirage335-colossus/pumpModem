@@ -410,16 +410,23 @@ for a broad-search simulation and its measured workload.
 Check the receiver's backend, scored rows and stage counters to see where GPU
 work ran. Each checkout deployment has its own revision directory, keyed by
 the source archive, builder, build mode and profile. Reopening it verifies
-the worker and relay before reuse. An interrupted matching build can resume.
-Changing source builds a new revision on the same managed host. Running sessions
-keep their pinned executable and relay. If the deployment directory belongs
-to another installation, use a fresh instance. A timeout or lost SSH connection may leave remote
-work active.
+the worker and relay without transmitting the bundle. A matching interrupted
+build can reuse its verified archive. Changing source builds a new revision on
+the same managed host and can reuse compilation results in the compiler cache.
+Linode CPU builds skip APT when the required packages are already installed.
+Running sessions keep their pinned executable and relay. If the deployment
+directory belongs to another installation, use a fresh instance. A timeout or
+lost SSH connection may leave remote work active.
 The remote deployment lock prevents two attempts from building concurrently.
 When a worker build fails, zLab shows the failed stage and the error or exit
 status it received. Double-click the status to copy it. The command-line
 deployer also prints recent bounded output. Compiler-option checks can
 report unsupported flags during normal configuration.
+The receipt distinguishes local archive preparation, transferred bytes and
+upload wall time, unpacking, dependency preparation, CMake configuration and
+compilation. Reopening a verified worker reports zero transferred bytes and
+retains the original build measurements. The reported parallel job count
+reflects CPU affinity, quota and available memory.
 The helper does not stop the pod. On retained storage, remove superseded
 revisions once their sessions, command-line probes and validation work have
 finished. Keep the shared compiler cache while compatible builds use it, or
