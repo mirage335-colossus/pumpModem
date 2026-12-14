@@ -440,12 +440,12 @@ struct Controller::Impl {
         fields[index(Field::matrix_covariance_delay)].text="0";
         fields[index(Field::matrix_cover_ratio)].text="0";
         fields[index(Field::matrix_energy_aperture)].text="1";
-        fields[index(Field::matrix_radio_fsk)].text="1";
+        fields[index(Field::matrix_radio_fsk)].text="2";
         for(const auto& preset:power_presets)
             fields[index(Field::matrix_radio_fsk)].options.push_back({std::string(preset.id),std::string(preset.label)});
         fields[index(Field::matrix_radio_cover)].text="0";
         fields[index(Field::matrix_radio_reference)].text="100";
-        fields[index(Field::matrix_link_loss)].text="154";
+        fields[index(Field::matrix_link_loss)].text="130";
         auto& loss_options=fields[index(Field::matrix_link_loss)].options;
         for(const auto loss:{60,90,120,130,140,150,170,180,200,220,250,270}) {
             const auto value=std::to_string(loss);
@@ -453,7 +453,7 @@ struct Controller::Impl {
         }
         loss_options.insert(loss_options.end(),{
             {"109","Sub9kHz Night 109dB"},{"117","Sub9kHz Day 117dB"},{"186","EME 186 dB"}});
-        fields[index(Field::matrix_link_noise)].text="-174";
+        fields[index(Field::matrix_link_noise)].text="-137";
         fields[index(Field::matrix_link_noise)].options={
             {"-108","HF 1.8MHz -108 dBm/Hz"},
             {"-118","HF 3.5MHz -118 dBm/Hz"},
@@ -469,12 +469,20 @@ struct Controller::Impl {
             {"-165","HF 144.0MHz -165 dBm/Hz"},
             {"-173","VHF 420.0MHz -173 dBm/Hz"},
             {"-89","Sub9kHz Night -89dBm/Hz"},{"-94","Sub9kHz Day -94dBm/Hz"},{"-178","EME -178 dBm/Hz"}};
-        fields[index(Field::matrix_link_reserve)].text="3";
+        fields[index(Field::matrix_link_reserve)].text="10";
         auto& rf_shift=fields[index(Field::matrix_link_rf_shift)];
-        rf_shift.text=launch_command::format_matrix_rf_shift(0.);
+        rf_shift.text=launch_command::format_matrix_rf_shift(14'000'000.);
         for(const auto hz:{0,1'000'000,3'500'000,7'000'000,10'000'000,14'000'000,28'000'000})
             rf_shift.options.push_back({std::to_string(hz),launch_command::format_matrix_rf_shift(hz)});
-        rf_shift.options.insert(rf_shift.options.end(),{{"30000000","HF 30 MHz"},{"144000000","VHF 144 MHz"},
+        rf_shift.options.insert(rf_shift.options.end(),{
+            {"164000","LowFER 164 kHz"},{"169000","LowFER 169 kHz"},{"172000","LowFER 172 kHz"},
+            {"175000","LowFER 175 kHz"},{"177000","LowFER 177 kHz"},{"525000","MedFER 525 kHz"},
+            {"13553500","HiFER ISM 13,553.5 kHz"},{"13563500","HiFER ISM 13,563.5 kHz"},
+            {"32000","Limited ISM 32 kHz"},{"6766500","ISM 6,766.5 kHz"},{"6790500","ISM 6,790.5 kHz"},
+            {"13560000","ISM 13,560 kHz"},{"26968500","ISM 26,968.5 kHz"},{"27268500","ISM 27,268.5 kHz"},
+            {"40664500","ISM 40,664.5 kHz"},{"40692500","ISM 40,692.5 kHz"},
+            {"169423500","EU ISM 169,423.5 kHz"},{"169448500","EU ISM 169,448.5 kHz"},
+            {"30000000","HF 30 MHz"},{"144000000","VHF 144 MHz"},
             {"450000000","UHF 450 MHz"},{"5800000000","EME 5.8 GHz"}});
         auto& doppler=fields[index(Field::matrix_link_doppler)];
         doppler.text=zero_doppler;
@@ -511,7 +519,7 @@ struct Controller::Impl {
         auto& if_oscillator=fields[index(Field::matrix_link_if_oscillator)];
         auto& spread=fields[index(Field::matrix_link_spread)];
         choice(baseband,"crystal",{{"off","Off · no oscillator error"}});
-        choice(shift,"baseband-clock",{{"baseband-clock","Same Baseband reference"},
+        choice(shift,"ic-7100",{{"baseband-clock","Same Baseband reference"},
             {"off","Off · no oscillator error"}});
         for(const auto& preset:tuning::oscillator_presets()) {
             const Option option{std::string(preset.id),std::string(preset.name)};
@@ -520,7 +528,7 @@ struct Controller::Impl {
             if_oscillator.options.push_back(option);
         }
         if_oscillator.selected="ic-7100";
-        spread.selected="hf-midlatitude-moderate";
+        spread.selected="ft8-disturbed";
         for(const auto& preset:matrix_spread_options())
             spread.options.push_back({std::string(preset.id),std::string(preset.name)});
         fields[index(Field::matrix_helper_lead)].text="0.64";

@@ -201,6 +201,12 @@ assert(!snapshot.controls.some(item=>item.label==='Receiver decision'),
     'Matrix receiver display leaked into Console before selecting Matrix');
 await act(2,modem.id,matrixOption.id);
 await act(11,matrixConsoleTab.id);
+for(const [label,property,expected] of [
+    ['TX power','text','2'],['Unit','selected','mw'],['Loss (dB)','text','130'],
+    ['Noise (dBm/Hz)','text','-137'],['Margin (dB)','text','10'],['Baseband osc.','selected','crystal'],
+    ['Shift osc.','selected','ic-7100'],['Doppler / delay','selected','ft8-disturbed'],
+    ['RF shift','text','14,000 kHz'],['Carrier frequency','text','Auto']
+])assert.equal(control(label)?.[property],expected,`Matrix started with the wrong ${label}`);
 await act(2,control('Operation').id,'simulation');
 assert(snapshot.controls.some(item=>item.kind==='bitmap'&&item.label==='Observed IQ trace'),
     'Matrix receiver scope is missing from Console');
@@ -338,7 +344,15 @@ const leadFrame=control('Lead-in repeats').geometry.frame,workspaceFrame=control
 assert(leadFrame.y===workspaceFrame.y&&leadFrame.x+leadFrame.w<workspaceFrame.x&&
     workspaceFrame.x+workspaceFrame.w===snapshot.layout.width-24,
     'Matrix EME lead-in and DSP workspace are not adjacent at the right of the operation row');
-assert.match(control('Link command').text,/--modem matrix.*--tx-power/,'Developer mode did not show the link declarations');
+assert(snapshot.controls.some(item=>item.kind==='label'&&item.text==='Accepted'),
+    'The default Matrix link plan was rejected');
+const defaultLink=control('Link command').text;
+assert.match(defaultLink,/--modem matrix --tx-power 2mW --path-loss-db 130 --noise-dbm-hz -137 --extra-margin-db 10 /);
+assert.match(defaultLink,/--oscillator crystal --rf-oscillator ic-7100 --spread-preset ft8-disturbed --waveform auto /);
+assert.equal(Number(defaultLink.match(/--shift (\S+)/)?.[1]),14e6);
+assert.match(defaultLink,/--carrier auto(?:\s|$)/);
+assert.match(defaultLink,/--oscillator-environment auto(?:\s|$)/);
+assert.equal(control('RF env.')?.selected,'inherit','Matrix did not inherit the automatic oscillator environment');
 assert(control('Load')?.enabled,'Developer mode did not expose Link command loading');
 assert.equal(matrixMessageText().text,'Matrix message QR draft','Developer mode toggle lost the text draft');
 assert.equal(matrixTransmitBits().text,encodedTextBits,'Developer mode toggle changed the transmit bits');
@@ -352,13 +366,25 @@ assert.equal(bitmapPixels(),restoredTextQr,'Developer mode toggle changed the Ma
 await act(3,control('Developer mode').id,'',1);
 assert.deepEqual(matrixPreset().geometry.frame,developerPresetFrame,
     'Developer mode moved the preset selector away from its tab-row position');
+await act(5,control('RF shift').id,'13553500');
+await wait(()=>Number(control('Link command')?.text.match(/--shift (\S+)/)?.[1])===13553500);
+assert.equal(control('RF shift').text,'13,553.5 kHz','Matrix truncated a fractional-kHz shift preset');
+
+// Use a fixed link for the subsequent live and replay waveform assertions.
+await act(1,control('Link command').id,
+    '--modem matrix --tx-power 1mW --path-loss-db 154 --noise-dbm-hz -174 --extra-margin-db 3 '+
+    '--oscillator crystal --rf-oscillator baseband-clock --spread-preset hf-midlatitude-moderate '+
+    '--waveform auto --shift 0 --carrier auto --oscillator-environment auto');
+await act(4,control('Load').id);
+await wait(()=>snapshot.controls.some(item=>item.kind==='label'&&item.text==='Accepted')&&
+    control('RF shift').text==='0 kHz');
 await act(3,control('Developer mode').id,'',0);
 assert.equal(control('Apply link settings'),undefined);
 assert.equal(control('Play'),undefined);
 assert.equal(control('Pause'),undefined);
 
 // One second of capture is enough to show progress, and too short to score a
-// word with the default waveform. Exercise the shared footer through real PCM.
+// word with the fixture waveform. Exercise the shared footer through real PCM.
 await send(encodeAudio({kind:'configure',generation:1,rate:48000}));
 const firstLiveMessage=received.length;
 await act(2,control('Operation').id,'live');
@@ -770,6 +796,13 @@ const matrixBudgetPresets=[
     ['RF shift',[
         ['0','0 kHz'],['1000000','1,000 kHz'],['3500000','3,500 kHz'],['7000000','7,000 kHz'],
         ['10000000','10,000 kHz'],['14000000','14,000 kHz'],['28000000','28,000 kHz'],
+        ['164000','LowFER 164 kHz'],['169000','LowFER 169 kHz'],['172000','LowFER 172 kHz'],
+        ['175000','LowFER 175 kHz'],['177000','LowFER 177 kHz'],['525000','MedFER 525 kHz'],
+        ['13553500','HiFER ISM 13,553.5 kHz'],['13563500','HiFER ISM 13,563.5 kHz'],
+        ['32000','Limited ISM 32 kHz'],['6766500','ISM 6,766.5 kHz'],['6790500','ISM 6,790.5 kHz'],
+        ['13560000','ISM 13,560 kHz'],['26968500','ISM 26,968.5 kHz'],['27268500','ISM 27,268.5 kHz'],
+        ['40664500','ISM 40,664.5 kHz'],['40692500','ISM 40,692.5 kHz'],
+        ['169423500','EU ISM 169,423.5 kHz'],['169448500','EU ISM 169,448.5 kHz'],
         ['30000000','HF 30 MHz'],['144000000','VHF 144 MHz'],['450000000','UHF 450 MHz'],['5800000000','EME 5.8 GHz']]]
 ];
 for(const [label,presets] of matrixBudgetPresets) {

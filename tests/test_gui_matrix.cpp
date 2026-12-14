@@ -1715,6 +1715,13 @@ std::string matrix_fsk_prefix(const matrix::Profile& profile) {
         " Hz rate / "+launch_command::format_number(profile.tone_spacing_hz())+" Hz spacing";
 }
 
+matrix::LinkPlan default_matrix_link_plan() {
+    const matrix::Profile profile{.address_mode=matrix::AddressMode::utc};
+    return matrix::plan_link({.transmit_dbm=10.*std::log10(2.),.path_loss_db=130.,
+        .noise_dbm_hz=-137.,.reserve_db=10.,.shift_hz=14'000'000.,.baseband_oscillator="crystal",
+        .shift_oscillator="ic-7100",.spread="ft8-disturbed"},profile);
+}
+
 void tone_scope_displays_the_measured_fixed_if() {
     using namespace datapump::matrix;
     ScopeTone tone;
@@ -2131,7 +2138,7 @@ void live_is_the_default() {
     receiver.poll();
     check(receiver.field(F::matrix_message_bits).text=="0101111111"&&
           receiver.field(F::matrix_message_bits).display_text=="10 bits"&&
-          receiver.field(F::matrix_operation_status).text=="TX ~10.2 s · quiet 10.2 s",
+          receiver.field(F::matrix_operation_status).text=="TX ~4.4 h · quiet 4.4 h",
           "Matrix t did not fit one DATA word with its quiet slot timed separately");
     check(receiver.enabled(C::matrix_run_operation),"Matrix disabled a valid live transmission");
     receiver.activate(C::matrix_run_operation);
@@ -2857,7 +2864,7 @@ void matrix_console_applies_only_supported_plans() {
     };
     matrix::Profile geometry;
     geometry.address_mode=matrix::AddressMode::utc;
-    const auto default_plan=matrix::plan_link({},geometry);
+    const auto default_plan=default_matrix_link_plan();
     const auto& default_status=app.field(F::matrix_console_status).text;
     check(app.control(power).visible&&
           app.field(F::matrix_link_status).text=="Accepted"&&
@@ -2888,6 +2895,13 @@ void matrix_console_applies_only_supported_plans() {
     app.select(environment,"rapid-thermal");
     check(environment_state.selected=="auto","Matrix accepted a hidden oscillator environment edit");
     app.toggle(F::developer_mode,true);
+    check(app.control(rf_environment).visible&&app.control(rf_environment).enabled,
+          "Developer mode did not expose the default independent RF environment");
+    app.edit(command,"--tx-power 1mW --path-loss-db 154 --noise-dbm-hz -174 --extra-margin-db 3 "
+        "--oscillator crystal --rf-oscillator baseband-clock --spread-preset hf-midlatitude-moderate "
+        "--waveform auto --shift 0 --carrier auto --oscillator-environment auto");
+    app.activate(load);
+    settle();
     check(app.control(environment).visible&&app.control(environment).enabled&&
           app.control(rf_environment).visible&&!app.control(rf_environment).enabled,
           "Developer mode did not expose both environments and identify the shared reference");
@@ -3391,7 +3405,8 @@ void matrix_console_applies_sub9_carrier_presets() {
         }
     };
     constexpr auto fast_sub9_fsk="FSK 0.0025 Hz rate / 0.005 Hz spacing";
-    app.edit(command,"--carrier 8.12515kHz --shift 100 --oscillator off --rf-oscillator off "
+    app.edit(command,"--tx-power 1mW --path-loss-db 154 --noise-dbm-hz -174 --extra-margin-db 3 "
+        "--carrier 8.12515kHz --shift 100 --oscillator off --rf-oscillator off "
         "--spread-preset sub9-moderate --waveform auto");
     app.activate(load);
     settle();
@@ -3602,7 +3617,15 @@ void matrix_console_applies_rf_and_doppler_presets() {
         std::pair{"-94","Sub9kHz Day -94dBm/Hz"},std::pair{"-178","EME -178 dBm/Hz"}};
     constexpr std::array shift_presets{std::pair{"0","0 kHz"},std::pair{"1000000","1,000 kHz"},
         std::pair{"3500000","3,500 kHz"},std::pair{"7000000","7,000 kHz"},std::pair{"10000000","10,000 kHz"},
-        std::pair{"14000000","14,000 kHz"},std::pair{"28000000","28,000 kHz"},std::pair{"30000000","HF 30 MHz"},
+        std::pair{"14000000","14,000 kHz"},std::pair{"28000000","28,000 kHz"},
+        std::pair{"164000","LowFER 164 kHz"},std::pair{"169000","LowFER 169 kHz"},std::pair{"172000","LowFER 172 kHz"},
+        std::pair{"175000","LowFER 175 kHz"},std::pair{"177000","LowFER 177 kHz"},std::pair{"525000","MedFER 525 kHz"},
+        std::pair{"13553500","HiFER ISM 13,553.5 kHz"},std::pair{"13563500","HiFER ISM 13,563.5 kHz"},
+        std::pair{"32000","Limited ISM 32 kHz"},std::pair{"6766500","ISM 6,766.5 kHz"},std::pair{"6790500","ISM 6,790.5 kHz"},
+        std::pair{"13560000","ISM 13,560 kHz"},std::pair{"26968500","ISM 26,968.5 kHz"},std::pair{"27268500","ISM 27,268.5 kHz"},
+        std::pair{"40664500","ISM 40,664.5 kHz"},std::pair{"40692500","ISM 40,692.5 kHz"},
+        std::pair{"169423500","EU ISM 169,423.5 kHz"},std::pair{"169448500","EU ISM 169,448.5 kHz"},
+        std::pair{"30000000","HF 30 MHz"},
         std::pair{"144000000","VHF 144 MHz"},std::pair{"450000000","UHF 450 MHz"},std::pair{"5800000000","EME 5.8 GHz"}};
     constexpr std::array doppler_presets{std::pair{"0.000000c","0.000000c"},std::pair{"100 knots","100 knots"},
         std::pair{"-100 knots","-100 knots"},std::pair{"100 mph","100 mph"},std::pair{"-100 mph","-100 mph"},
@@ -3611,8 +3634,9 @@ void matrix_console_applies_rf_and_doppler_presets() {
     check_presets(loss,loss_presets,"Matrix Console path loss presets are missing or out of order");
     check_presets(noise,noise_presets,"Matrix Console noise presets are missing or out of order");
     check_presets(shift,shift_presets,"Matrix Console RF shift presets are missing or out of order");
-    check(app.control(doppler).visible&&!app.control(doppler).enabled&&app.field(F::matrix_link_rf_shift).text=="0 kHz",
-          "Matrix did not show an inactive fixed Doppler control for zero RF shift");
+    check(app.control(doppler).visible&&app.control(doppler).enabled&&app.field(F::matrix_link_rf_shift).text=="14,000 kHz"&&
+          app.field(F::matrix_link_doppler).text=="0.000000c",
+          "Matrix did not show the default 14 MHz shift with zero Doppler adjustment");
 
     app.toggle(F::developer_mode,true);
     const auto settle=[&] {
@@ -3629,6 +3653,10 @@ void matrix_console_applies_rf_and_doppler_presets() {
         settle();
     };
     const auto settings=[&] {return launch_command::parse_matrix_link(app.field(F::matrix_link_command).text);};
+    app.preset(shift,"13553500");
+    settle();
+    check(app.field(F::matrix_link_rf_shift).text=="13,553.5 kHz"&&settings().shift_hz==13'553'500.,
+          "Matrix rounded the HiFER preset's fractional kHz value");
     constexpr std::string_view direct_audio="--tx-power 1W --path-loss-db 60 --noise-dbm-hz -174 --extra-margin-db 3 "
         "--oscillator off --rf-oscillator off --spread-preset none --waveform auto --shift 0 --carrier auto";
     load_command(direct_audio);
@@ -5406,9 +5434,10 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
           "Matrix did not apply the default link before the simulation fixture");
     // Exercise an automatically selected waveform through the same
     // simulation startup, physical completion, and replay as live settings.
-    app.select(F::matrix_link_spread,"none");
-    app.select(F::matrix_link_baseband,"off");
-    app.edit(F::matrix_radio_fsk,"40000");
+    app.edit(matrix_console_field(F::matrix_link_command),
+        "--tx-power 40W --path-loss-db 154 --noise-dbm-hz -174 --extra-margin-db 3 "
+        "--oscillator off --rf-oscillator baseband-clock --spread-preset none --waveform auto --shift 0");
+    app.activate(matrix_console_command(C::matrix_load_link_command));
     app.edit(F::matrix_arrival,"0.037");
     matrix::Profile geometry;
     geometry.address_mode=matrix::AddressMode::utc;

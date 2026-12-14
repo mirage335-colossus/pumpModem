@@ -5186,10 +5186,16 @@ completion in 0.304 s. It recorded 40 CPU assignments, zero GPU assignments,
 and deferred accelerator initialization. The worker saw utilization from both
 GPUs.
 
-For the broader case from the default Matrix settings, load
-`--modem matrix --path-loss-db 100 --spread-preset none --waveform 62.5`
-in Console and enter `fox`. Enable Developer mode, then choose Flat, Blind
-and Coarse in Matrix Simulation.
+For the broader case, load this link command in Console and enter `fox`.
+
+```sh
+./datapump-gui --modem matrix --tx-power 1mW --path-loss-db 100 \
+  --noise-dbm-hz -174 --extra-margin-db 3 --oscillator crystal \
+  --rf-oscillator baseband-clock --spread-preset none --waveform 62.5 \
+  --shift 0 --carrier auto --oscillator-environment auto
+```
+
+Enable Developer mode, then choose Flat, Blind and Coarse in Matrix Simulation.
 Set arrival offset to 18.037 s and block E/N₀ to 43 dB. Use a 31.25 Hz carrier
 search radius, ±100 ppm receiver clock trials and ±0.08 Hz/s drift trials.
 The injected errors were 17.2 Hz carrier, 50 ppm clock and 0.04 Hz/s drift.

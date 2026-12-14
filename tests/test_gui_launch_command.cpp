@@ -659,6 +659,19 @@ void startup() {
     })==27&&called==1,"GUI startup callback must run once with the parsed settings");
     check(invoke({},[&](Launch launch){++called;check(!launch.settings&&!launch.simulation,
         "ordinary GUI startup defaults must remain unchanged");return 0;})==0,"empty startup failed");
+    check(invoke({"--modem=matrix"},[](Launch launch) {
+        Application app(std::move(launch));
+        using F=ui::Field;
+        const auto expected=launch_command::parse_matrix_link(
+            "--tx-power 2mW --path-loss-db 130 --noise-dbm-hz -137 --extra-margin-db 10 "
+            "--oscillator crystal --rf-oscillator ic-7100 --spread-preset ft8-disturbed --waveform auto "
+            "--shift 14000000 --carrier auto --oscillator-environment auto");
+        check(app.field(F::fast_mode).selected=="matrix"&&
+              app.field(F::matrix_link_plan).text.starts_with("Link settings accepted")&&
+              launch_command::parse_matrix_link(app.field(F::matrix_link_command).text)==expected,
+              "Matrix startup did not accept and export its default link settings");
+        return 0;
+    })==0,"Matrix default configuration failed through the actual launcher");
     check(invoke({"--modem=matrix","--simulation","--experimental-daily-carrier","--tx-power","2mW",
                   "--noise-dbm-hz","-175"},[](Launch launch) {
         check(!launch.settings&&launch.simulation&&launch.matrix_link&&
@@ -669,6 +682,8 @@ void startup() {
         check(app.page()==ui::Page::console&&app.field(ui::Field::fast_mode).selected=="matrix"&&
               app.field(ui::Field::matrix_source).selected=="simulation"&&
               app.field(ui::Field::matrix_radio_fsk).text=="2"&&app.field(ui::Field::matrix_link_noise).text=="-175"&&
+              app.field(ui::Field::matrix_link_loss).text=="130"&&app.field(ui::Field::matrix_link_rf_shift).text=="14,000 kHz"&&
+              app.field(ui::Field::matrix_link_spread).selected=="ft8-disturbed"&&
               app.field(ui::Field::matrix_link_carrier_slew).text=="daily",
               "Matrix startup did not apply its link settings on Console");
         return 39;
