@@ -6,6 +6,7 @@
 #include "matrix/fractional.hpp"
 #include "matrix/long_power.hpp"
 #include "matrix/scoring.hpp"
+#include "matrix/vulkan_placement.hpp"
 
 #include <algorithm>
 #include <array>
@@ -2491,10 +2492,31 @@ void last_units_go_to_the_faster_finisher() {
     }
 }
 
+void concurrent_cases_rotate_equivalent_vulkan_adapters() {
+    std::vector<MatrixVulkanAdapter> adapters{
+        {.index = 0, .name = "matching discrete", .local_bytes = 16},
+        {.index = 1, .name = "matching discrete", .local_bytes = 16},
+        {.index = 2, .name = "matching discrete", .local_bytes = 16},
+        {.index = 3, .name = "different discrete", .local_bytes = 16},
+        {.index = 4, .name = "matching discrete", .integrated = true, .local_bytes = 16},
+    };
+    const auto verify_order = [&](unsigned case_index, const std::array<unsigned, 5>& expected) {
+        auto order = adapters;
+        rotate_vulkan_adapters(order, case_index);
+        require(std::ranges::equal(order, expected, {}, &MatrixVulkanAdapter::index),
+                "Matrix suite did not rotate adapters within equivalent hardware");
+    };
+    verify_order(0, {0, 1, 2, 3, 4});
+    verify_order(1, {1, 2, 0, 3, 4});
+    verify_order(2, {2, 0, 1, 3, 4});
+    verify_order(3, {0, 1, 2, 3, 4});
+}
+
 } // namespace
 
 int main() {
     try {
+        concurrent_cases_rotate_equivalent_vulkan_adapters();
         lanes_wake_from_their_own_places();
         last_units_go_to_the_faster_finisher();
         pool_starts_every_lane();

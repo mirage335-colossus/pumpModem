@@ -102,6 +102,8 @@ struct Search {
     StageCompute tensor_compute = StageCompute::automatic;
     bool projection_lookahead = true;
     unsigned vulkan_adapter_limit = 4;
+    // Offset the initial order only among equally preferred physical devices.
+    unsigned vulkan_adapter_rotation = 0;
     bool coarse_group_batching = true;
     // Optional explicit energy cutoff for blind acquisition only. By default,
     // compact profiles use at least compact_acquisition_energy_cutoff.

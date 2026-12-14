@@ -98,6 +98,15 @@ shared = plan("--oscillator", "gpsdo-xo", "--shift", "3e7", *reference_options)
 assert shared["rf_oscillator_environment"] == "rapid-thermal", shared
 assert shared["resolved_clock_slew_ppm_per_second"] == shared["resolved_rf_slew_ppm_per_second"], shared
 
+mixed = plan("--oscillator", "crystal", "--rf-oscillator", "gpsdo-tcxo", "--shift", "3e7")
+assert (mixed["effective_baseband_oscillator_environment"],
+        mixed["effective_rf_oscillator_environment"]) == ("auto", "verified-lock"), mixed
+assert mixed["declared_clock_bound_ppm"] == "100" and mixed["declared_rf_bound_ppm"] == "0.0001", mixed
+mixed_indoor = plan("--oscillator", "crystal", "--rf-oscillator", "gpsdo-tcxo", "--shift", "3e7",
+                    "--rf-oscillator-environment", "indoor-hvac")
+assert mixed_indoor["effective_rf_oscillator_environment"] == "indoor-hvac", mixed_indoor
+assert mixed_indoor["declared_rf_bound_ppm"] == "0.2", mixed_indoor
+
 assert_rejected("Unknown Matrix oscillator environment", "--link-auto", "--plan-only", "--oscillator-environment", "outdoors")
 for declarations in (
     ("--oscillator-environment", "auto", "--carrier-slew-hz-per-second", "1.25"),
@@ -110,6 +119,8 @@ for declaration in (("--oscillator-environment", "offset-only"), ("--carrier-sle
                     ("--experimental-daily-carrier",)):
     assert_rejected("cannot be combined with offset-only, measured slew or experimental daily motion",
                     "--link-auto", "--plan-only", *reference_options, *declaration)
+    gpsdo_override = plan("--oscillator", "gpsdo-xo", *declaration)
+    assert gpsdo_override["declared_clock_bound_ppm"] == "0.5", gpsdo_override
 assert_rejected("offset-only applies to the whole link", "--link-auto", "--plan-only",
                 "--baseband-oscillator-environment", "offset-only")
 assert_rejected("Repeated option --rf-oscillator-environment", "--link-auto", "--plan-only",
@@ -132,6 +143,44 @@ assert fields["input_gaps"] == "0" and float(fields["radio_restart_duration_seco
 assert fields["carrier_range_kind"] == "bound", trial
 assert float(fields["radio_restart_rf_before_hz"]) < -1100 and float(fields["radio_restart_rf_after_hz"]) > 1100, trial
 
+# A shared GPSDO resolves to verified lock in Auto, with blind UTC acquisition
+# and a phase reset in the middle of the transmitted word.
+locked = run("--link-auto", "--tx-dbm", "0", "--path-loss-db", "178", "--noise-dbm-hz", "-174",
+             "--extra-margin-db", "3", "--oscillator", "gpsdo-xo", "--rf-oscillator", "baseband-clock",
+             "--shift", "30e6", "--spread-preset", "none", "--workers", "4", "--seed", "12050",
+             "--payload", "341", "--arrival", "2.23", "--utc-clock-offset", "-5.75",
+             "--data-utc-ns", "1800000000000000000", "--quiet-slots", "1", "--data-outage", "11:3:phase")
+assert locked.returncode == 0, locked
+header, trial, summary, *_ = locked.stdout.splitlines()
+planned = fields_from(header)
+assert (planned["oscillator_environment"], planned["effective_baseband_oscillator_environment"],
+        planned["effective_rf_oscillator_environment"]) == ("auto", "verified-lock", "verified-lock"), header
+assert planned["declared_clock_bound_ppm"] == planned["declared_rf_bound_ppm"] == "0.0001", header
+assert planned["planned_diffuse_projection"] == "1" and planned["word_seconds"] == "2048", header
+fields = fields_from(trial)
+assert fields["simulated_clock_bound_ppm"] == fields["simulated_rf_bound_ppm"] == "0.0001", trial
+assert fields["admitted_data_address"] == "878906250" and fields["completion_address"] == "878907250", trial
+assert fields["data_words"] == fields["completion_count"] == "1", trial
+assert fields["wrong_data"] == fields["input_gaps"] == "0", trial
+assert fields_from(summary)["data_outage_phase_only"] == "1", summary
+
+# An independent RF GPSDO can return at the other edge of the locked
+# envelope after an outage; the ordinary audio clock keeps its own bound.
+relock = run("--link-auto", "--path-loss-db", "165", "--rf-oscillator", "gpsdo-ocxo",
+             "--shift", "30e6", "--spread-preset", "none", "--seed", "12050", "--payload", "341",
+             "--arrival", "2.23", "--utc-clock-offset", "-5.75", "--data-utc-ns", "1800000000000000000",
+             "--quiet-slots", "1", "--radio-restart", "14.08:3.84:-.95:.95")
+assert relock.returncode == 0, relock
+header, trial, *_ = relock.stdout.splitlines()
+planned = fields_from(header)
+assert planned["declared_clock_bound_ppm"] == "100" and planned["declared_rf_bound_ppm"] == "0.0001", header
+fields = fields_from(trial)
+assert -.003 <= float(fields["radio_restart_rf_before_hz"]) < -.0025, trial
+assert .0025 < float(fields["radio_restart_rf_after_hz"]) <= .003, trial
+assert float(fields["radio_restart_duration_seconds"]) >= 3.84, trial
+assert fields["admitted_data_address"] == "21972656" and fields["completion_address"] == "21972657", trial
+assert fields["data_words"] == fields["completion_count"] == "1" and fields["wrong_data"] == fields["input_gaps"] == "0", trial
+
 # The same 20-second acquisition start window used by the Sub9 test suite
 # must be valid at 2.56 IQ samples/s, with blind DATA and physical quiet.
 sub9 = ("--link-auto", "--tx-dbm", "17", "--path-loss-db", "100", "--noise-dbm-hz", "-89",
@@ -141,7 +190,8 @@ sub9 = ("--link-auto", "--tx-dbm", "17", "--path-loss-db", "100", "--noise-dbm-h
 result = run(*sub9, "--arrival-window", "20")
 assert result.returncode == 0, result
 header, trial, *_ = result.stdout.splitlines()
-assert fields_from(header)["waveform"] == "sub9", header
+planned = fields_from(header)
+assert planned["waveform"] == "sub9" and planned["effective_baseband_oscillator_environment"] == "verified-lock", header
 fields = fields_from(trial)
 assert fields["admitted_data_address"] == "1" and fields["completion_address"] == "6251", trial
 assert fields["data_words"] == fields["completion_count"] == "1" and fields["input_gaps"] == "0", trial

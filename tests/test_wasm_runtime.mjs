@@ -509,6 +509,7 @@ assert.match(combinedReport,/One scheduled RF interruption per DATA word · up t
 assert.match(combinedReport,/Scheduled RF interruption · DATA word 1.*--data-outage \d+:\d+:[\d.eE+-]+.*duration .*nominal TX energy lost.*energy-only margin /);
 assert.match(combinedReport,/Scheduled RF interruption · DATA word 1.*energy-loss limit \d+\.\d+% of nominal TX energy/);
 assert.match(combinedReport,/Highest planned loss on a 0\.1 dB grid up to 210 dB/);
+assert.match(combinedReport,/Oscillator environment · Auto \(verified GPSDO lock, indoor operation otherwise\)/);
 const vhfUhfCeiling=/VHF\/UHF · 40 W TX · 144\/450 MHz RF shift · Highest planned loss on a 0\.1 dB grid up to 250 dB/;
 assert.match(combinedReport,vhfUhfCeiling);
 assert(!combinedReport.includes('\nUHF CB-class\n'),'All Test Suites scheduled the removed UHF CB-class suite');

@@ -11,7 +11,8 @@ namespace datapump::matrix::detail {
 // through its session. All passed tiles remain borrowed until a call returns.
 class EnergySearch {
 public:
-    EnergySearch(Compute, unsigned workers, bool require_coherent = false, unsigned adapter_limit = 2);
+    EnergySearch(Compute, unsigned workers, bool require_coherent = false, unsigned adapter_limit = 2,
+                 unsigned adapter_rotation = 0);
     ~EnergySearch();
     // Checks an energy batch against its rows and maps before it is scored.
     static void validate(const ScoreBatch&);

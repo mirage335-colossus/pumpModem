@@ -1106,6 +1106,7 @@ int main(int argc, char** argv) {
         if (planned) {
             const auto& inputs = options.declaration.value();
             const auto& oscillators = planned->declared_oscillators;
+            const auto motion = estimate_oscillator_motion(inputs);
             const auto environment = inputs.experimental_daily_carrier ? std::string_view{"experimental-daily"} :
                 inputs.carrier_slew_hz_per_second ? std::string_view{"custom"} :
                 oscillator_environment_id(inputs.oscillator_environment);
@@ -1156,7 +1157,11 @@ int main(int argc, char** argv) {
             std::cout << " oscillator_environment=" << environment
                       << " baseband_oscillator_environment=" << oscillator_environment_id(inputs.baseband_environment())
                       << " rf_oscillator_environment=" << oscillator_environment_id(inputs.rf_environment())
-                      << " declared_clock_bound_ppm=" << oscillators.clock_bound_ppm
+                      << " effective_baseband_oscillator_environment=" << oscillator_environment_id(motion.baseband.environment)
+                      << " effective_rf_oscillator_environment=" << oscillator_environment_id(motion.rf.environment);
+            if (motion.if_radio)
+                std::cout << " effective_if_oscillator_environment=" << oscillator_environment_id(motion.if_radio->environment);
+            std::cout << " declared_clock_bound_ppm=" << oscillators.clock_bound_ppm
                       << " declared_rf_bound_ppm=" << oscillators.rf_bound_ppm
                       << " declared_carrier_slew_hz_per_second=";
             if (inputs.carrier_slew_hz_per_second) std::cout << *inputs.carrier_slew_hz_per_second;

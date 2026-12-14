@@ -168,6 +168,8 @@ struct SuiteResult {
     std::optional<matrix::UtcTime> scheduled_data_utc;
     std::optional<SuiteReceiverService> receive_service{};
     std::optional<matrix::SimulationOscillatorReport> oscillators{};
+    std::vector<matrix::AdapterWork> receiver_adapters{};
+    std::vector<matrix::SimulationAdapterWork> render_adapters{};
 };
 
 inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute compute, std::uint64_t seed,
@@ -176,7 +178,7 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
                                      std::stop_token stop, unsigned workers = 0,
                                      std::size_t workspace_bytes = 0, bool grouped_carrier_corrections = true,
                                      std::span<const matrix::SimulationDataOutage> outages = {},
-                                     std::span<const std::uint16_t> payloads = {}) {
+                                     std::span<const std::uint16_t> payloads = {}, unsigned adapter_rotation = 0) {
     using namespace matrix;
     const auto suffix_words = payloads.empty() ? eme_suite_late_entry_word_count(test) : 0;
     if (payloads.empty()) payloads = suite_case_payloads(test);
@@ -187,6 +189,7 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
     const auto& profile = plan.profile;
     auto search = plan.search;
     search.compute = compute;
+    search.vulkan_adapter_rotation = adapter_rotation;
     search.grouped_carrier_corrections = grouped_carrier_corrections;
     if (workers) search.workers = workers;
     if (workspace_bytes) search.workspace_bytes = workspace_bytes;
@@ -239,7 +242,7 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
         }
         return std::nullopt;
     };
-    const auto processing = simulate(profile, Crypto::amateur(), search, payloads, channel,
+    auto processing = simulate(profile, Crypto::amateur(), search, payloads, channel,
         [&](SessionUpdate update) {
             if (update.tuning) tuning = update.tuning;
             if (update.oscillators && update.oscillators->observed_samples) oscillators = update.oscillators;
@@ -305,7 +308,8 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
     if (!gaps_match) detail << " · " << processing.input_gaps << " input gaps";
     SuiteResult result{passed, detail.str(), data, channel.scheduled_data_utc};
     result.oscillators = oscillators;
-    if (const auto& work = processing.simulation_work) {
+    result.receiver_adapters = std::move(processing.adapters);
+    if (auto& work = processing.simulation_work) {
         result.receive_service = SuiteReceiverService{
             .capture_seconds = double(processing.received) / profile.iq_rate_hz(),
             .service_seconds = work->receiver_seconds + work->receiver_setup_seconds,
@@ -314,6 +318,7 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
             .acquisition_exhausted = processing.acquisition_exhausted,
             .projection_prefetch_wait_seconds = processing.projection_queue_wait_seconds,
             .scoring_contention = processing.scoring_contention};
+        result.render_adapters = std::move(work->render_adapters);
     }
     return result;
 }

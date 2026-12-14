@@ -703,8 +703,9 @@ struct Receiver::Impl {
               // for the variance of the different weighted bin sums.
               return 1.4f * std::sqrt(3.f / 8 * (3 * n * n * n) / (2 * n * n + 1));
           }()),
-          energy_search(s.compute, workers, s.coherent_compute == StageCompute::accelerator, s.vulkan_adapter_limit),
-          projection_device(s.vulkan_adapter_limit),
+          energy_search(s.compute, workers, s.coherent_compute == StageCompute::accelerator,
+                        s.vulkan_adapter_limit, s.vulkan_adapter_rotation),
+          projection_device(s.vulkan_adapter_limit, s.vulkan_adapter_rotation),
           next(left_support), ordinal(s.first_ordinal),
           aligned(s.configured_start), fixed_timing(s.configured_start) {
         stats.workers = workers;

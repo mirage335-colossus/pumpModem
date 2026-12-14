@@ -61,7 +61,7 @@ struct ProjectionAssignment {
 // caller supplies the number of available coordinators, including itself.
 class ProjectionPool {
 public:
-    explicit ProjectionPool(unsigned adapter_limit);
+    explicit ProjectionPool(unsigned adapter_limit, unsigned adapter_rotation = 0);
     ~ProjectionPool();
     ProjectionPool(const ProjectionPool&) = delete;
     ProjectionPool& operator=(const ProjectionPool&) = delete;

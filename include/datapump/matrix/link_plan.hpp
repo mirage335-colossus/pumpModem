@@ -71,6 +71,7 @@ struct LinkInputs {
 
 struct OscillatorSlewEstimate {
     double percent = 0, ppm = 0, seconds = 1;
+    OscillatorEnvironment environment = OscillatorEnvironment::automatic;
 
     constexpr double ppm_per_second() const { return ppm * (.01 * percent) / seconds; }
 };

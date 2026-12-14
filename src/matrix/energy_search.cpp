@@ -1,6 +1,7 @@
 #include "matrix/energy_search.hpp"
 
 #include "matrix/lanes.hpp"
+#include "matrix/vulkan_placement.hpp"
 #include "datapump/execution.hpp"
 #include "datapump/execution_resources.hpp"
 #include "datapump/types.hpp"
@@ -236,12 +237,19 @@ private:
 
 // Opens the preferred physical adapters, one scorer each. Every adapter
 // later takes its own share of a scoring round.
-Scorers make_adapter_scorers(std::string& error, unsigned limit) {
-    Scorers scorers;
-    for (const auto& adapter : matrix_vulkan_adapters(error)) {
+struct AdapterScorer {
+    MatrixVulkanAdapter adapter;
+    std::shared_ptr<DeviceScorer> scorer;
+};
+
+std::vector<AdapterScorer> make_adapter_scorers(std::string& error, unsigned limit, unsigned rotation = 0) {
+    std::vector<AdapterScorer> scorers;
+    auto adapters = matrix_vulkan_adapters(error);
+    rotate_vulkan_adapters(adapters, rotation);
+    for (auto& adapter : adapters) {
         if (scorers.size() >= limit) break;
         if (auto device = make_device_scorer(error, adapter.index))
-            scorers.push_back(std::make_shared<ExclusiveScorer>(std::move(device)));
+            scorers.push_back({std::move(adapter), std::make_shared<ExclusiveScorer>(std::move(device))});
     }
     if (!scorers.empty()) error.clear();
     return scorers;
@@ -253,7 +261,7 @@ struct SharedDeviceState {
 #ifdef DATAPUMP_MATRIX_VULKAN
     std::thread worker;
 #endif
-    Scorers devices;
+    std::vector<AdapterScorer> devices;
     std::string error;
     std::chrono::steady_clock::time_point requested;
     bool started = false;
@@ -272,7 +280,7 @@ SharedDeviceState& shared_device_state(unsigned adapter_limit) {
 }
 
 struct DeviceSnapshot {
-    Scorers devices;
+    std::vector<AdapterScorer> devices;
     std::string error;
     bool started = false;
     bool finished = false;
@@ -294,7 +302,7 @@ bool request_device_initialization(unsigned adapter_limit) {
     try {
         state.worker = std::thread([&state, adapter_limit] {
             std::string error;
-            Scorers devices;
+            std::vector<AdapterScorer> devices;
             try {
                 devices = make_adapter_scorers(error, adapter_limit);
             } catch (const std::exception& exception) {
@@ -434,12 +442,12 @@ void score_cpu_shifts(const ScoreBatch& batch, std::span<const Hypothesis> run, 
 }
 
 struct EnergySearch::Impl {
-    explicit Impl(Compute requested, unsigned count, bool require_coherent, unsigned limit)
-        : compute(requested), lanes(count), adapter_limit(limit) {
+    explicit Impl(Compute requested, unsigned count, bool require_coherent, unsigned limit, unsigned rotation)
+        : compute(requested), lanes(count), adapter_limit(limit), adapter_rotation(rotation) {
         if (lanes == 0 || lanes > 4096) throw Error("Matrix worker budget is outside the supported range.");
         if (adapter_limit == 0 || adapter_limit > 4) throw Error("Matrix Vulkan scoring supports one to four adapters.");
         if (requested == Compute::gpu || require_coherent) {
-            devices = make_adapter_scorers(device_status, adapter_limit);
+            adopt_scorers(make_adapter_scorers(device_status, adapter_limit, adapter_rotation));
             if (devices.empty())
                 throw Error("Matrix GPU scoring was required but is unavailable: " + device_status);
         }
@@ -581,12 +589,18 @@ struct EnergySearch::Impl {
         if (cancelled) throw Error("Matrix scoring was cancelled.");
     }
 
+    void adopt_scorers(std::vector<AdapterScorer> ready) {
+        devices.reserve(ready.size());
+        for (auto& entry : ready) devices.push_back(std::move(entry.scorer));
+    }
+
     // Adopt the adapters once background initialization has finished.
     const Scorers& scorers() {
         if (compute != Compute::cpu && devices.empty()) {
             auto snapshot = device_snapshot(adapter_limit);
             if (snapshot.finished) {
-                devices = std::move(snapshot.devices);
+                rotate_vulkan_adapters(snapshot.devices, adapter_rotation, &AdapterScorer::adapter);
+                adopt_scorers(std::move(snapshot.devices));
                 if (devices.empty()) device_status = std::move(snapshot.error);
             } else if (snapshot.started) {
                 device_status = "Matrix GPU initialization is running in the background.";
@@ -615,7 +629,7 @@ struct EnergySearch::Impl {
     }
 
     Compute compute;
-    unsigned lanes, adapter_limit;
+    unsigned lanes, adapter_limit, adapter_rotation;
     // Processors the lanes can keep busy, within affinity and any time quota.
     // Lanes beyond a quota would spend it and stop the initializer with them.
     unsigned processors = execution::host_resources(false).hardware_threads;
@@ -635,8 +649,9 @@ struct EnergySearch::Impl {
     std::exception_ptr failure;
 };
 
-EnergySearch::EnergySearch(Compute compute, unsigned workers, bool require_coherent, unsigned adapter_limit)
-    : impl_(std::make_unique<Impl>(compute, workers, require_coherent, adapter_limit)) {}
+EnergySearch::EnergySearch(Compute compute, unsigned workers, bool require_coherent, unsigned adapter_limit,
+                           unsigned adapter_rotation)
+    : impl_(std::make_unique<Impl>(compute, workers, require_coherent, adapter_limit, adapter_rotation)) {}
 EnergySearch::~EnergySearch() = default;
 void EnergySearch::parallel(std::size_t count, std::stop_token stop,
                             const std::function<void(std::size_t)>& action) {

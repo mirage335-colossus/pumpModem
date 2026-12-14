@@ -115,8 +115,8 @@ struct ReferenceSlew {
 
 // Pairwise engineering stresses for settled equipment, ordinary operation
 // and stronger thermal forcing. The IC-7100 Auto value covers paired motion
-// at the observed IC-705 key-down rate with margin. GPSDO rows declare a
-// usable RF output envelope, with verified tight lock selected explicitly.
+// at the observed IC-705 key-down rate with margin. GPSDO rows retain a
+// broader usable-output envelope for explicit environmental stresses.
 // See _ref/oscillator/ for the device evidence and observation intervals.
 constexpr std::array reference_slew{
     ReferenceSlew{"crystal", {{{1, 300}, {4, 300}, {20, 300}}}},
@@ -127,34 +127,41 @@ constexpr std::array reference_slew{
     ReferenceSlew{"gpsdo-ocxo", {{{6, 30}, {60, 30}, {100, 10}}}, .1, 10.}};
 constexpr double verified_gpsdo_pairwise_ppm = .0001;
 
-tuning::OscillatorPreset oscillator(std::string_view id, bool baseband, OscillatorEnvironment environment) {
+bool uses_environment(const LinkInputs& inputs) {
+    return !inputs.experimental_daily_carrier && !inputs.carrier_slew_hz_per_second &&
+        inputs.oscillator_environment != OscillatorEnvironment::offset_only;
+}
+
+tuning::OscillatorPreset oscillator(std::string_view id, bool baseband) {
     if (id == "off") return {"off", "Off", 0, 0, true};
     if (id == "baseband-clock") {
         if (baseband) throw std::invalid_argument("The baseband oscillator cannot reference itself");
         return {"baseband-clock", "Same Baseband reference", 0, 0, true};
     }
-    auto result = tuning::parse_oscillator_preset(id);
+    const auto result = tuning::parse_oscillator_preset(id);
     if (baseband && !result.baseband_supported)
         throw std::invalid_argument("This oscillator preset cannot declare the Matrix baseband clock");
-    const auto reference = std::ranges::find(reference_slew, result.id, &ReferenceSlew::oscillator);
-    if (reference != reference_slew.end() && reference->operating_ppm)
-        result.clock_error_ppm = environment == OscillatorEnvironment::verified_lock ?
-            verified_gpsdo_pairwise_ppm : reference->operating_ppm;
     return result;
 }
 
-OscillatorSlewEstimate reference_motion(const tuning::OscillatorPreset& oscillator, OscillatorEnvironment environment) {
-    if (!oscillator.clock_error_ppm || environment == OscillatorEnvironment::offset_only)
-        return {.ppm = oscillator.clock_error_ppm};
+OscillatorSlewEstimate reference_motion(const tuning::OscillatorPreset& oscillator, OscillatorEnvironment environment,
+                                        bool automatic_lock) {
+    if (!oscillator.clock_error_ppm) return {.environment = environment};
     const auto reference = std::ranges::find(reference_slew, oscillator.id, &ReferenceSlew::oscillator);
+    const bool gpsdo = reference != reference_slew.end() && reference->verified_seconds > 0.;
+    if (gpsdo && (environment == OscillatorEnvironment::verified_lock ||
+                  (automatic_lock && environment == OscillatorEnvironment::automatic)))
+        return {100., verified_gpsdo_pairwise_ppm, reference->verified_seconds, OscillatorEnvironment::verified_lock};
+    if (environment == OscillatorEnvironment::verified_lock)
+        environment = OscillatorEnvironment::indoor_hvac;
+    const auto ppm = gpsdo ? reference->operating_ppm : oscillator.clock_error_ppm;
+    if (environment == OscillatorEnvironment::offset_only) return {.ppm = ppm, .environment = environment};
     if (reference == reference_slew.end())
         throw std::invalid_argument("Matrix needs an environmental slew estimate for this reference.");
-    if (environment == OscillatorEnvironment::verified_lock && reference->verified_seconds)
-        return {100., oscillator.clock_error_ppm, reference->verified_seconds};
     const auto condition = environment == OscillatorEnvironment::steady_room ? 0u :
         environment == OscillatorEnvironment::rapid_thermal ? 2u : 1u;
     const auto [percent, seconds] = reference->conditions[condition];
-    return {percent, oscillator.clock_error_ppm, seconds};
+    return {percent, ppm, seconds, environment};
 }
 
 struct OscillatorReferences {
@@ -181,15 +188,17 @@ OscillatorReferences oscillator_references(const LinkInputs& inputs) {
     const auto baseband_environment = inputs.baseband_environment();
     const auto rf_environment = inputs.rf_environment();
     const bool shared = inputs.shift_oscillator == "baseband-clock";
-    const auto baseband = oscillator(inputs.baseband_oscillator, true, baseband_environment);
-    const auto shift = oscillator(inputs.shift_oscillator, false, rf_environment);
-    const auto clock = reference_motion(baseband, baseband_environment);
-    OscillatorMotionEstimate motion{clock, shared ? clock : reference_motion(shift, rf_environment), shared};
+    const auto automatic_lock = uses_environment(inputs);
+    auto baseband = oscillator(inputs.baseband_oscillator, true);
+    const auto shift = oscillator(inputs.shift_oscillator, false);
+    const auto clock = reference_motion(baseband, baseband_environment, automatic_lock);
+    baseband.clock_error_ppm = clock.ppm;
+    OscillatorMotionEstimate motion{clock, shared ? clock : reference_motion(shift, rf_environment, automatic_lock), shared};
     auto phase_degrees = std::hypot(baseband.phase_noise_degrees_per_sqrt_second,
         inputs.shift_hz == 0. || shared ? 0. : shift.phase_noise_degrees_per_sqrt_second);
     if (inputs.if_radio) {
-        const auto radio = oscillator(inputs.if_radio->oscillator, false, rf_environment);
-        motion.if_radio = reference_motion(radio, rf_environment);
+        const auto radio = oscillator(inputs.if_radio->oscillator, false);
+        motion.if_radio = reference_motion(radio, rf_environment, automatic_lock);
         phase_degrees = std::hypot(phase_degrees, radio.phase_noise_degrees_per_sqrt_second);
     }
     return {baseband, motion, phase_degrees * std::numbers::pi / 180.};
@@ -227,11 +236,6 @@ double maximum_audio_frequency(const Profile& profile) {
     const auto first = profile.position_begin();
     return std::max(std::abs(center + profile.position_hz(first)),
                     std::abs(center + profile.position_hz(first + profile.position_extent() - 1)));
-}
-
-bool uses_environment(const LinkInputs& inputs) {
-    return !inputs.experimental_daily_carrier && !inputs.carrier_slew_hz_per_second &&
-        inputs.oscillator_environment != OscillatorEnvironment::offset_only;
 }
 
 std::optional<double> carrier_slew_for_profile(const LinkInputs& inputs, const Profile& profile,

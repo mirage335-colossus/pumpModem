@@ -8,6 +8,7 @@
 #include "long_power_tensor_shader.hpp"
 #include "scoring.hpp"
 #include "triad_vulkan_core.hpp"
+#include "vulkan_placement.hpp"
 #include "vulkan_shader.hpp"
 
 #include <algorithm>
@@ -464,7 +465,8 @@ struct ProjectionPool::Impl {
         std::array<Measurement, 1u << max_devices> routes;
     };
 
-    explicit Impl(unsigned adapter_limit) : limit(std::min(adapter_limit, max_devices)) {}
+    Impl(unsigned adapter_limit, unsigned adapter_rotation)
+        : limit(std::min(adapter_limit, max_devices)), rotation(adapter_rotation) {}
 
     void prepare(unsigned width, std::string& error) {
         while (active < width && next_candidate < candidates.size()) {
@@ -532,6 +534,7 @@ struct ProjectionPool::Impl {
     void enumerate(std::string& error) {
         if (!enumerated) {
             candidates = matrix_vulkan_adapters(error);
+            rotate_vulkan_adapters(candidates, rotation);
             enumerated = true;
         }
     }
@@ -556,7 +559,7 @@ struct ProjectionPool::Impl {
         }
     }
 
-    unsigned limit;
+    unsigned limit, rotation;
     unsigned active = 0;
     bool enumerated = false;
     std::vector<MatrixVulkanAdapter> candidates;
@@ -566,7 +569,8 @@ struct ProjectionPool::Impl {
     std::array<std::array<Shape, batch_checkpoints>, rolling_route_count> long_shapes{};
 };
 
-ProjectionPool::ProjectionPool(unsigned adapter_limit) : impl_(std::make_unique<Impl>(adapter_limit)) {}
+ProjectionPool::ProjectionPool(unsigned adapter_limit, unsigned adapter_rotation)
+    : impl_(std::make_unique<Impl>(adapter_limit, adapter_rotation)) {}
 ProjectionPool::~ProjectionPool() = default;
 
 bool ProjectionPool::ready() const noexcept { return impl_->active != 0; }
@@ -885,7 +889,7 @@ std::shared_ptr<ProjectionDevice> make_projection_device(std::string& error, std
 
 struct ProjectionPool::Impl {};
 
-ProjectionPool::ProjectionPool(unsigned) {}
+ProjectionPool::ProjectionPool(unsigned, unsigned) {}
 ProjectionPool::~ProjectionPool() = default;
 bool ProjectionPool::ready() const noexcept { return false; }
 bool ProjectionPool::has_rolling_fft_adapter() const noexcept { return false; }

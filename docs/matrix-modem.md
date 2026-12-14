@@ -1642,8 +1642,8 @@ and finite receiver have a lower sensitivity ceiling.
 
 ##### Carrier slew without a prescribed shape
 
-Matrix defaults to **Auto**, which resolves the **Indoor operation** allowance
-separately for each named oscillator. Enable **Developer mode** to see
+Matrix defaults to **Auto**, which resolves **Verified GPSDO lock** for a
+GPSDO and **Indoor operation** for other oscillators. Enable **Developer mode** to see
 **Baseband env.** and **RF env.** on the Console. An independent RF reference
 can use its own environment or **Match baseband** to use the same conditions
 with its own oscillator model. A shared physical reference uses the baseband
@@ -1659,7 +1659,7 @@ contributions in the link estimate. The environmental allowances are engineering
 drawn from measurements of the named or comparable devices.
 [Measurements and scope](../_ref/algorithms-matrixModem/fsk-long-duration.md#oscillator-environment-estimates)
 
-| Reference | Declared pairwise offset magnitude | Steady room | Indoor operation (Auto) | Rapid thermal change |
+| Reference | Declared pairwise offset magnitude | Steady room | Indoor operation | Rapid thermal change |
 | --- | ---: | ---: | ---: | ---: |
 | Free-running crystal | 100 ppm | 1% / 5 min | 4% / 5 min | 20% / 5 min |
 | CB SSB / ATS Mini V4 | 40 ppm | 2% / 5 min | 10% / 5 min | 20% / 5 min |
@@ -1689,13 +1689,15 @@ reference relationship when both effects use the same clock. For example, at
 ±0.28 Hz at the audio-band edge of the HF Typical 175 dB Auto plan. The same
 ±100 ppm allowance also governs sample timing. The practical
 GPSDO presets apply to usable output within the stated offset and rate.
-Matrix Auto budgets 5, 4 and 2 ppb/s for XO, TCXO and OCXO respectively.
+**Indoor operation** budgets 5, 4 and 2 ppb/s for XO, TCXO and OCXO respectively.
 Published unlocked output specifications for comparable warmed TCXO and OCXO
 equipment give single-unit offsets of 75 and 25 ppb. Actual cold start,
-output muting and relock depend on the hardware and its controller. Select
-**Verified GPSDO lock** for the explicit ±0.1 ppb pairwise reference. This
-uses the earlier 0.1, 0.05 and 0.01 ppb/s bounds and retains the narrowband
-planning options for qualified equipment.
+output muting and relock depend on the hardware and its controller. The
+**Verified GPSDO lock** model uses ±0.1 ppb pairwise offset and 0.1, 0.05
+and 0.01 ppb/s bounds for XO, TCXO and OCXO, respectively. Establish a usable
+lock at both stations before starting DATA and before resuming RF after a
+loss of lock. Matrix plans from the declaration. Choose an explicit wider
+environment for reception during holdover or before relock.
 [TCXO output specifications](https://www.ettus.com/all-products/gpsdo-tcxo-module/) ·
 [OCXO output specifications](https://www.ettus.com/all-products/gpsdo-mini/) ·
 [GPSDO oscillator and loop measurements](https://ietresearch.onlinelibrary.wiley.com/doi/10.1049/rsn2.12475)
@@ -2494,23 +2496,32 @@ loss can differ with the platform's supported sample range.
 
 The earlier 52-case runs used the experimental daily carrier family for
 independent RF clocks and tight locked-reference allowances for GPSDO.
-The 130-case run uses bounded irregular motion under Auto and tests RF
-interruptions. Matched native plan-only checks used None, 1 mW, 30 MHz,
+The earlier 130-case run used the Indoor operation bounds for every
+oscillator and tested RF interruptions. GPSDO Auto now selects the locked
+envelope. Matched native plan-only checks used None, 1 mW, 30 MHz,
 −174 dBm/Hz and a 3 dB reserve.
 
-| Equipment | Current Auto quote | Conditional comparison |
+| Equipment | Auto quote | Conditional comparison |
 | --- | --- | --- |
-| GPSDO XO | 179.8 dB, 9.71 days, 409,600 cells at 15.625 Hz spacing | 194.0 dB, 24.27 days, four 102,400-cell visits at 6.25 Hz with Verified GPSDO Lock |
+| GPSDO XO | 194.0 dB, 24.27 days, four 102,400-cell visits at 6.25 Hz spacing | 179.8 dB, 9.71 days, 409,600 cells at 15.625 Hz spacing with Indoor operation |
 | IC-7100 | 178.6 dB, 9.71 days under bounded slew | 184.2 dB, 12.14 days under the experimental daily model |
 | CB SSB and free-running crystal | 157.2 dB, 98.304 s, 48 cells | Earlier 176.2 and 175.2 dB quotes each used a 409,600-cell daily trajectory |
 
-At 30 MHz, the declared GPSDO XO envelope is about ±15 Hz in Auto and
-±0.003 Hz with verified lock. The latter qualifies the existing centered
+At 30 MHz, the declared GPSDO XO envelope is about ±15 Hz with Indoor
+operation and ±0.003 Hz in Auto. The locked envelope enables the centered
 diffuse projection. Both quoted words contain about 6.71 billion IQ
 samples. The 14.2 dB quote difference comes from about 4 dB of airtime
 and about 10.2 dB of modeled required E/N₀. Verify the reference stability
 over the operating interval before applying the locked estimate.
 [GPS-disciplined clock response to environmental transients](https://www.nist.gov/publications/measurement-transient-environmental-effects-gps-disciplined-clocks)
+
+A bounded 178 dB CPU replay of the shared-reference Auto plan recovered the
+scheduled DATA and scored quiet after an oscillator phase interruption. A
+165 dB replay with a separate RF GPSDO and ordinary crystal audio clock did
+the same after a 3.84 s RF outage and a return from −2.80 mHz to +2.85 mHz.
+Both replays used blind UTC acquisition with −5.75 s of clock mismatch.
+A wrong-key control on the shared-reference case admitted zero DATA.
+The deep 194.0 dB quote describes a 24.27-day word under the locked model.
 
 Under the declared CB and crystal bounds, the native rate-only search
 must cover a pairwise RF range of about ±1.2 or ±3 kHz and slew near
@@ -2552,14 +2563,13 @@ converter passband for 44.1 kHz hardware capture. Matrix converts that input
 to its 48 kHz internal PCM rate. The radio must also pass the indicated band.
 Common narrow SSB audio cannot supply it.
 
-The IC-class and GPSDO Auto quotes use different slew allowances. At
-144 MHz these are about 0.576 and 0.720 Hz/s, respectively. At 450 MHz they
-are 1.800 and 2.250 Hz/s. The GPSDO declaration has half the static RF
-error and 25% more slew. In None-spread planning controls with GPSDO slew
-set to the IC-class values, the GPSDO quotes met the 3 dB reserve at the
-IC-class points of 204.0 dB VHF and 201.4 dB UHF, with the same geometry.
-These controls isolate the slew assumption. The suites continue to use
-their declared environmental motion and restart rules.
+The IC-class Auto slew allowances are about 0.576 Hz/s at 144 MHz and
+1.800 Hz/s at 450 MHz. The locked GPSDO XO Auto allowances at those shifts
+are about 0.0144 Hz/s and 0.0450 Hz/s. Earlier suites used the Indoor operation
+GPSDO allowance of 0.720 Hz/s and 2.250 Hz/s. In those earlier None-spread
+controls, setting GPSDO slew to the IC-class bounds met the 3 dB reserve
+at the IC-class points of 204.0 dB VHF and 201.4 dB UHF with the same
+geometry. Those controls isolated the effect of the former slew assumption.
 
 For non-EME direct wide IF, Auto quotes 62.5 Hz and 125 Hz tone spacing with
 32- and 64-cell holds. These yield 1.953125 Hz and 0.9765625 Hz actual FSK
@@ -3306,6 +3316,29 @@ concurrency. For a matched workload, the log now counts the Gaussian
 phase increments alongside the two timing fields. With a streamed source,
 phase preparation stops after the source and delayed tail, while the IQ
 count includes the remaining quiet interval.
+
+The subsequent 130-case run passed every case, including the two misses
+from the 349.3 s run. Both runs rendered about 349.3 billion IQ samples.
+The later run took 635.4 s with three Vulkan GPUs and up to 92 active cases,
+compared with two GPUs and 27 active cases in the earlier run. It recorded
+380 render-buffer allocation retries to host-visible memory across 42 cases,
+and GPU receive scoring handled a much smaller share of the work. Hardware,
+concurrency and background noise differed, so the totals do not isolate a
+single performance cause. An allocation retry can indicate pressure on the
+mappable Vulkan heap even when the adapter has other free memory.
+
+Concurrent suite cases now rotate the preferred starting adapter among
+equivalent Vulkan devices. A case using two devices can therefore use a
+different pair from another case on a three-GPU host. Rendering, receive
+projection and scoring retain their respective adapter limits and existing
+fallback policies. The change addresses a shared preference for the same
+adapters. On a multi-GPU host, the suite log identifies each participating
+adapter by a stable UUID prefix and shows rendered samples, receive work,
+and render-buffer retries on that adapter. Allocation result masks use
+`0x02` for Vulkan out-of-host-memory and `0x04` for out-of-device-memory.
+Heap indices are local to each adapter. The throughput effect of the
+placement change remains unmeasured.
+[Vulkan heap budgets and usage](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceMemoryBudgetPropertiesEXT.html)
 
 In the 178.6 dB HF Worst replay, complete wall time was 208.19 s.
 Rendering took 167.32 s and receiver pushes 38.76 s. GPU rendering

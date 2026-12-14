@@ -630,7 +630,6 @@ void eme_rf_references_and_external_tuning() {
 
         auto converted = link;
         converted.shift_oscillator = "gpsdo-ocxo";
-        converted.rf_oscillator_environment = OscillatorEnvironment::verified_lock;
         converted.if_radio = IfRadio{radio.if_hz, radio.oscillator};
         converted.receive_tuned_rf_error_hz = radio.tuned_error;
         const auto plan = plan_link(converted, utc);
@@ -640,7 +639,9 @@ void eme_rf_references_and_external_tuning() {
         const auto rf_slew = lo_hz * 1.e-11 + radio.if_hz * 1.e-6 * radio.slew_ppm_per_second;
         require(plan.fits && plan.simulation_channel == Channel::diffuse &&
                 plan.doppler_hz == 6. && plan.delay_ms == .5 && plan.declared_oscillators.shift_hz == 5.8e9 &&
-                motion.rf.ppm == .0001 && motion.if_radio && motion.if_radio->ppm == radio.pairwise_ppm &&
+                motion.rf.environment == OscillatorEnvironment::verified_lock && motion.rf.ppm == .0001 &&
+                motion.if_radio && motion.if_radio->environment == OscillatorEnvironment::automatic &&
+                motion.if_radio->ppm == radio.pairwise_ppm &&
                 !plan.declared_oscillators.shared_reference && plan.declared_oscillators.tuned_rf_error_hz == radio.tuned_error &&
                 std::abs(plan.uncompensated_rf_error_hz - rf_bound) < 1.e-8 &&
                 std::abs(plan.declared_oscillators.rf_bound_ppm * 5800. - rf_bound) < 1.e-8 &&
@@ -658,9 +659,19 @@ void eme_rf_references_and_external_tuning() {
                 "Matrix replanned a different receive offset for the same EME waveform");
     }
 
+    auto locked_if = link;
+    locked_if.shift_oscillator = "ic-7100";
+    locked_if.if_radio = IfRadio{144.e6, "gpsdo-tcxo"};
+    const auto if_motion = estimate_oscillator_motion(locked_if);
+    require(if_motion.rf.environment == OscillatorEnvironment::automatic && if_motion.rf.ppm == 1. &&
+            if_motion.if_radio && if_motion.if_radio->environment == OscillatorEnvironment::verified_lock &&
+            if_motion.if_radio->ppm == .0001,
+            "Matrix Auto did not resolve an independent locked IF reference");
+
     link.receive_tuned_rf_error_hz = 15.;
     auto holdover = link;
     holdover.shift_oscillator = "gpsdo-ocxo";
+    holdover.rf_oscillator_environment = OscillatorEnvironment::indoor_hvac;
     const auto ocxo = plan_link(holdover, utc);
     require(ocxo.fits && std::abs(ocxo.uncompensated_rf_error_hz - 580.) < 1.e-8 &&
             ocxo.declared_oscillators.rf_bound_ppm == .1 &&
@@ -2405,7 +2416,8 @@ void sub9_link_budget_shortfall() {
     using namespace datapump::matrix;
     LinkInputs inputs{.transmit_dbm = 10. * std::log10(50.), .path_loss_db = 165., .noise_dbm_hz = -80.,
         .reserve_db = 3., .baseband_oscillator = "gpsdo-ocxo", .shift_oscillator = "baseband-clock",
-        .spread = "sub9-best", .carrier_hz = 8125.};
+        .spread = "sub9-best", .oscillator_environment = OscillatorEnvironment::indoor_hvac,
+        .carrier_hz = 8125.};
     const Profile automatic{.address_mode = AddressMode::utc};
     const auto quote = plan_link(inputs, automatic);
     require(!quote.fits && quote.profile.sub9() && std::abs(quote.margin_shortfall_db - 46.87) < .01 &&
@@ -2424,7 +2436,8 @@ void sub9_automatic_tone_hold() {
     using namespace std::chrono_literals;
     LinkInputs inputs{.transmit_dbm = 10. * std::log10(50.), .path_loss_db = 109., .noise_dbm_hz = -89.,
         .reserve_db = 3., .baseband_oscillator = "gpsdo-ocxo", .shift_oscillator = "baseband-clock",
-        .spread = "sub9-best", .carrier_hz = 8125.};
+        .spread = "sub9-best", .oscillator_environment = OscillatorEnvironment::indoor_hvac,
+        .carrier_hz = 8125.};
     const Profile utc{.address_mode = AddressMode::utc};
     const auto legacy = plan_link(inputs, utc, Waveform::sub9);
     const auto best = plan_link(inputs, utc);
@@ -2548,7 +2561,8 @@ void sub9_best_interrupted_acquisition() {
     constexpr unsigned acquisition_samples = 51;
     const LinkInputs inputs{.transmit_dbm = 10. * std::log10(50.), .path_loss_db = 109.,
         .noise_dbm_hz = -89., .reserve_db = 3., .baseband_oscillator = "gpsdo-ocxo",
-        .shift_oscillator = "baseband-clock", .spread = "sub9-best", .carrier_hz = 8125.};
+        .shift_oscillator = "baseband-clock", .spread = "sub9-best",
+        .oscillator_environment = OscillatorEnvironment::indoor_hvac, .carrier_hz = 8125.};
     const auto plan = plan_link(inputs, Profile{.address_mode = AddressMode::utc});
     const auto& profile = plan.profile;
     require(plan.fits && profile.sub9() && profile.tone_count() == 32 && profile.cells_per_tone == 2 &&
@@ -2641,7 +2655,8 @@ void sub9_moderate_interrupted_acquisition() {
     for (const auto& test : cases) {
         const LinkInputs inputs{.transmit_dbm = 10. * std::log10(50.), .path_loss_db = 109.,
             .noise_dbm_hz = -89., .reserve_db = 3., .baseband_oscillator = test.oscillator,
-            .shift_oscillator = "baseband-clock", .spread = "sub9-moderate", .carrier_hz = 8125.};
+            .shift_oscillator = "baseband-clock", .spread = "sub9-moderate",
+            .oscillator_environment = OscillatorEnvironment::indoor_hvac, .carrier_hz = 8125.};
         const auto plan = plan_link(inputs, Profile{.address_mode = AddressMode::utc});
         auto profile = plan.profile;
         if (test.copies == 1) {
@@ -2804,7 +2819,7 @@ void sub9_no_spread_simulation() {
     Simulation channel{.block_en0_db = automatic.block_en0_db, .arrival_seconds = 2.2};
     apply_declared_simulation(channel, automatic);
     require(channel.channel == Channel::flat && channel.spread_hz == 0. && channel.delay_ms == 0. &&
-            channel.oscillators && channel.oscillators->clock_bound_ppm > 0.,
+            channel.oscillators && channel.oscillators->clock_bound_ppm == .0001,
             "Matrix Sub9 None did not remove spread independently of the declared oscillator model");
     channel.scheduled_data_utc = UtcTime{1'800'000'000s + 29ms};
     channel.capture_clock_offset = 5750ms;
@@ -3387,8 +3402,7 @@ void deep_utc_acquisition() {
 void gpsdo_diffuse_link_plan() {
     using namespace datapump::matrix;
     LinkInputs link{.path_loss_db = 190., .shift_hz = 30.e6,
-        .baseband_oscillator = "gpsdo-ocxo", .shift_oscillator = "baseband-clock",
-        .oscillator_environment = OscillatorEnvironment::verified_lock};
+        .baseband_oscillator = "gpsdo-ocxo", .shift_oscillator = "baseband-clock"};
     const Profile deepest{.copies = 1, .cells_per_tone = legacy_max_long_tone_cells, .address_mode = AddressMode::utc};
     const auto plan = plan_link(link, deepest);
     if (!deepest.audio_samples_fit(deepest.block_samples())) {
@@ -3442,8 +3456,7 @@ void interleaved_weak_link_boundary() {
     if (!visits.long_waveform_samples_fit()) return;
 
     LinkInputs link{.path_loss_db = 193.9, .shift_hz = 30.e6,
-        .baseband_oscillator = "gpsdo-xo", .shift_oscillator = "baseband-clock", .spread = "none",
-        .oscillator_environment = OscillatorEnvironment::verified_lock};
+        .baseband_oscillator = "gpsdo-xo", .shift_oscillator = "baseband-clock", .spread = "none"};
     const auto established = plan_link(link, {.address_mode = AddressMode::utc});
     link.path_loss_db = 194.;
     const auto boundary = plan_link(link, {.address_mode = AddressMode::utc});
@@ -5093,8 +5106,20 @@ void environmental_carrier_planning() {
             "Matrix did not apply the two independent oscillator environments to simulation");
 
     auto independent_gpsdo = ic7100;
-    independent_gpsdo.baseband_oscillator = "gpsdo-xo";
     independent_gpsdo.shift_oscillator = "gpsdo-xo";
+    const auto rf_auto = plan_link(independent_gpsdo, geometry);
+    require(rf_auto.fits && rf_auto.declared_oscillators.clock_bound_ppm == 100. &&
+            rf_auto.declared_oscillators.rf_bound_ppm == .0001,
+            "Matrix Auto narrowed an ordinary audio clock alongside an independent locked RF reference");
+    independent_gpsdo.shift_oscillator = "ic-7100";
+    independent_gpsdo.baseband_oscillator = "gpsdo-xo";
+    const auto clock_auto = plan_link(independent_gpsdo, geometry);
+    require(clock_auto.fits && clock_auto.declared_oscillators.clock_bound_ppm == .0001 &&
+            clock_auto.declared_oscillators.rf_bound_ppm == 1. &&
+            clock_auto.carrier_error_hz >= 30.,
+            "Matrix Auto narrowed an ordinary RF reference alongside an independent locked audio clock");
+    independent_gpsdo.shift_oscillator = "gpsdo-xo";
+    independent_gpsdo.oscillator_environment = OscillatorEnvironment::indoor_hvac;
     const auto both_practical = plan_search_for_profile(independent_gpsdo, geometry);
     independent_gpsdo.rf_oscillator_environment = OscillatorEnvironment::verified_lock;
     const auto independent_gpsdo_plan = plan_link(independent_gpsdo, geometry);
@@ -5123,6 +5148,23 @@ void environmental_carrier_planning() {
         auto gpsdo = ic7100;
         gpsdo.baseband_oscillator = id;
         gpsdo.shift_oscillator = "baseband-clock";
+        const auto automatic = plan_link(gpsdo, geometry);
+        const auto motion = estimate_oscillator_motion(gpsdo);
+        require(automatic.fits && motion.baseband.environment == OscillatorEnvironment::verified_lock &&
+                motion.shared_reference && motion.rf.environment == OscillatorEnvironment::verified_lock &&
+                automatic.declared_clock_error_ppm == .0001 &&
+                automatic.declared_oscillators.clock_bound_ppm == .0001 &&
+                automatic.declared_oscillators.rf_bound_ppm == .0001 &&
+                automatic.declared_oscillators.rf_slew_ppm_per_second &&
+                std::abs(*automatic.declared_oscillators.rf_slew_ppm_per_second - verified_rate) < 1.e-14,
+                "Matrix Auto did not use the verified GPSDO envelope for a shared reference");
+        gpsdo.oscillator_environment = OscillatorEnvironment::verified_lock;
+        const auto verified = plan_link(gpsdo, geometry);
+        require(verified.fits && automatic.search.carrier_radius_hz == verified.search.carrier_radius_hz &&
+                automatic.search.clock_tolerance_ppm == verified.search.clock_tolerance_ppm &&
+                automatic.word_seconds == verified.word_seconds && automatic.margin_db == verified.margin_db,
+                "Matrix Auto and explicit verified lock resolved different GPSDO waveforms or searches");
+        gpsdo.oscillator_environment = OscillatorEnvironment::indoor_hvac;
         const auto practical = plan_link(gpsdo, geometry);
         require(practical.fits && practical.declared_clock_error_ppm == ppm &&
                 practical.declared_oscillators.clock_bound_ppm == ppm &&
@@ -5131,13 +5173,7 @@ void environmental_carrier_planning() {
                 std::abs(*practical.declared_oscillators.rf_slew_ppm_per_second - rate) < 1.e-14 &&
                 practical.carrier_error_hz >= 30. * ppm &&
                 plan_search_for_profile(gpsdo, practical.profile).carrier_radius_hz >= 30. * ppm,
-                "Matrix Auto used verified-lock tolerances for a GPSDO of unknown lock quality");
-        gpsdo.oscillator_environment = OscillatorEnvironment::verified_lock;
-        const auto verified = plan_link(gpsdo, geometry);
-        require(verified.fits && verified.declared_oscillators.rf_bound_ppm == .0001 &&
-                verified.declared_oscillators.rf_slew_ppm_per_second &&
-                std::abs(*verified.declared_oscillators.rf_slew_ppm_per_second - verified_rate) < 1.e-14,
-                "Matrix did not preserve the explicitly verified GPSDO envelope");
+                "Matrix did not retain the broader GPSDO envelope for explicit Indoor HVAC");
     }
 
     auto shared = ic7100;
@@ -5527,6 +5563,11 @@ void vhf_cb_wide_if_and_rf_restart(bool aurora_worst = false, bool check_wrong_k
 
 int main(int argc, const char* const* argv) {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--oscillator-planning") {
+            environmental_carrier_planning();
+            std::cout << "Matrix oscillator planning validation passed\n";
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--vhf") {
             ic7100_link_and_reception(144e6);
             vhf_cb_wide_if_and_rf_restart();

@@ -3295,14 +3295,22 @@ void matrix_console_applies_only_supported_plans() {
               "Matrix did not run the declared diffuse projection from the Console");
         cancel_run();
     }
-    app.edit(command,"--tx-power 1mW --path-loss-db 154 --oscillator gpsdo-tcxo "
-        "--rf-oscillator baseband-clock --shift 30MHz --oscillator-environment auto");
+    const std::string tcxo_link="--tx-power 1mW --path-loss-db 154 --oscillator gpsdo-tcxo "
+        "--rf-oscillator baseband-clock --shift 30MHz --oscillator-environment ";
+    app.edit(command,tcxo_link+"auto");
+    app.activate(load);
+    settle();
+    check(app.field(F::matrix_link_status).text=="Accepted"&&
+          app.field(F::matrix_link_plan).text.find("Verified GPSDO lock requires ±0.1 ppb pairwise offset")!=std::string::npos&&
+          app.field(F::matrix_link_command).text.find("--oscillator-environment auto")!=std::string::npos,
+          "Matrix did not disclose the resolved GPSDO lock while preserving the Auto command");
+    app.edit(command,tcxo_link+"indoor-hvac");
     app.activate(load);
     settle();
     check(app.field(F::matrix_link_status).text=="Accepted"&&
           app.field(F::matrix_link_plan).text.find("60% of 0.2 ppm / 30 s")!=std::string::npos&&
           app.field(F::matrix_link_plan).text.find("GPSDO limits apply to the usable output")!=std::string::npos,
-          "Matrix Auto did not report the observed-output GPSDO envelope separately from verified lock");
+          "Matrix did not report the explicit observed-output GPSDO envelope");
     const std::string broad_link="--tx-power 1mW --path-loss-db 154 --noise-dbm-hz -174 --extra-margin-db 3 "
         "--oscillator crystal --rf-oscillator cb-ssb --spread-preset hf-midlatitude-moderate --waveform auto --shift 3e7";
     app.edit(command,broad_link+" --carrier-slew-hz-per-second unknown");
@@ -3310,7 +3318,7 @@ void matrix_console_applies_only_supported_plans() {
     settle();
     check(app.field(F::matrix_link_status).text=="Rejected command"&&
           app.field(F::matrix_status).text.find("slew")!=std::string::npos&&
-          app.field(F::matrix_link_environment).selected=="auto",
+          app.field(F::matrix_link_environment).selected=="indoor-hvac",
           "Matrix treated a wide-offset oscillator tolerance as a measured carrier slew bound");
 
     app.edit(command,broad_link+" --carrier-slew-hz-per-second 0.005");
@@ -3523,8 +3531,8 @@ void matrix_console_applies_sub9_carrier_presets() {
           "Matrix did not keep the longest Sub9 hold near the noise limit");
     app.edit(matrix_console_field(F::matrix_link_noise),"-80");
     settle();
-    check(app.field(F::matrix_link_status).text=="Rejected · 46.9 dB short"&&
-          app.field(F::matrix_link_plan).text.find("-126.87 dBm/Hz")!=std::string::npos,
+    check(app.field(F::matrix_link_status).text=="Rejected · 46.4 dB short"&&
+          app.field(F::matrix_link_plan).text.find("-126.39 dBm/Hz")!=std::string::npos,
           "Matrix did not show the Sub9 energy shortfall and noise density limit");
     app.close();
 }
@@ -5040,9 +5048,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
               test_case.plan.declared_oscillators.carrier_slew_hz_per_second==direct.declared_oscillators.carrier_slew_hz_per_second,
               "A Matrix HF suite did not resolve the same oscillator environment as ordinary operation");
         if(suite.suite==Suite::hf_gpsdo)
-            check(direct.declared_oscillators.rf_bound_ppm==.5&&direct.declared_oscillators.clock_bound_ppm==.5&&
-                  direct.carrier_error_hz>=15.,
-                  "The Matrix GPSDO suite substituted an implicitly verified reference");
+            check(direct.declared_oscillators.rf_bound_ppm==.0001&&direct.declared_oscillators.clock_bound_ppm==.0001,
+                  "The Matrix GPSDO suite did not use the Auto verified-lock envelope");
         if(!direct.fits) {
             // There is currently no wide-IF geometry for this combination
             // of maximum spread, slew and offset, even at high C/N₀.
@@ -5134,7 +5141,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
               (log.find("Highest planned loss on a 0.1 dB grid up to 210 dB")!=std::string::npos)==includes_hf&&
               (log.find("Highest planned loss on a 0.1 dB grid up to 250 dB")!=std::string::npos)==includes_vhf_uhf&&
               log.find("launch offsets from start of simulation batch")!=std::string::npos&&
-              (log.find("Oscillator environment · Auto (Indoor operation)")!=std::string::npos)==(includes_hf||includes_vhf_uhf)&&
+              (log.find("Oscillator environment · Auto (verified GPSDO lock, indoor operation otherwise)")!=
+                  std::string::npos)==(includes_hf||includes_vhf_uhf)&&
               log.find("One scheduled RF interruption per DATA word")!=std::string::npos&&
               log.find("up to one third of modeled TX energy headroom")!=std::string::npos,
               "Matrix Test Suites did not distinguish simulation trials from the planner grid");
@@ -5503,6 +5511,7 @@ void matrix_sub9_test_suites() {
                   "Matrix Sub9 suite changed a fixed Console declaration");
             const auto direct=matrix::plan_link(inputs,matrix::Profile{.address_mode=matrix::AddressMode::utc});
             check(test.plan.fits&&direct.fits&&test.plan.profile.sub9()&&test.plan.margin_db>=inputs.reserve_db&&
+                  test.plan.declared_oscillators.clock_bound_ppm==.0001&&
                   test.plan.profile.address_mode==matrix::AddressMode::utc&&
                   test.plan.profile.transmit_audio_center_hz()==8125.&&
                   test.plan.profile.copies==direct.profile.copies&&
@@ -5629,6 +5638,7 @@ void matrix_sub9_test_suites() {
           passed+failed==cases.size()&&planned==cases.size()&&interruptions==cases.size()&&
           count(" · energy-loss limit ")==cases.size(),outcome.c_str());
     check(log.find("Sub-9kHz · 50 mW TX · 109 dB loss · −89 dBm/Hz noise · 8125.00 Hz carrier · 0 Hz shift")!=std::string::npos&&
+          log.find("Oscillator environment · Auto (verified GPSDO lock, indoor operation otherwise)")!=std::string::npos&&
           count("\nSub9kHz GPSDO TCXO\n")==1&&count("\nSub9kHz GPSDO OCXO\n")==1&&
           log.find("Highest planned loss")==std::string::npos&&log.find("\nHF ")==std::string::npos&&
           log.find("RX batches CPU")!=std::string::npos&&log.find("Rendered IQ samples CPU")!=std::string::npos,

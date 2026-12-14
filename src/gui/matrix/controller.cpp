@@ -1194,13 +1194,14 @@ struct Controller::Impl {
             return;
         }
         const auto estimate=datapump::matrix::estimate_oscillator_motion(inputs);
-        const auto baseband_environment=inputs.baseband_environment();
-        const auto rf_environment=inputs.rf_environment();
+        const auto baseband_environment=estimate.baseband.environment;
+        const auto rf_environment=estimate.rf.environment;
         const auto is_verified=[](OscillatorEnvironment environment) {return environment==OscillatorEnvironment::verified_lock;};
         const bool gpsdo_baseband=inputs.baseband_oscillator.starts_with("gpsdo-");
         const bool gpsdo_rf=inputs.shift_hz!=0.&&inputs.shift_oscillator.starts_with("gpsdo-");
-        if((gpsdo_baseband&&is_verified(baseband_environment))||(gpsdo_rf&&is_verified(rf_environment)))
-            display<<"Verified GPSDO lock requires ±0.1 ppb pairwise offset\n";
+        if(is_verified(baseband_environment)||(inputs.shift_hz!=0.&&is_verified(rf_environment))||
+           (estimate.if_radio&&is_verified(estimate.if_radio->environment)))
+            display<<"Verified GPSDO lock requires ±0.1 ppb pairwise offset · Establish lock at both stations before DATA and after a loss of lock\n";
         if((gpsdo_baseband&&!is_verified(baseband_environment))||(gpsdo_rf&&!is_verified(rf_environment)))
             display<<"GPSDO limits apply to the usable output. Verify cold start and holdover separately.\n";
         const auto describe=[&](std::string_view label,OscillatorEnvironment environment,
@@ -1225,7 +1226,8 @@ struct Controller::Impl {
         if(inputs.if_radio&&estimate.if_radio) {
             describe("Converter oscillator",rf_environment,estimate.rf,
                 inputs.shift_hz-inputs.if_radio->frequency_hz,"at the converter LO");
-            describe("IF radio oscillator",rf_environment,*estimate.if_radio,inputs.if_radio->frequency_hz,"at the radio IF");
+            describe("IF radio oscillator",estimate.if_radio->environment,*estimate.if_radio,
+                inputs.if_radio->frequency_hz,"at the radio IF");
         } else if(inputs.shift_hz!=0.)describe(shared?"Shared clock at RF":"RF oscillator",rf_environment,estimate.rf,
             std::abs(inputs.shift_hz),"at the RF shift");
     }
@@ -1932,6 +1934,35 @@ struct Controller::Impl {
                 out<<" · "<<row.render_workspace_deferrals<<" setup deferrals / "
                     <<row.render_workspace_recoveries<<" recoveries";
         }
+        const auto adapter_id=[&](const auto& uuid) {
+            constexpr std::string_view digits="0123456789abcdef";
+            for(const auto byte:std::span(uuid).first(6))
+                out<<digits[byte>>4]<<digits[byte&15];
+        };
+        for(const auto& adapter:row.render_adapters) {
+            out<<"\n  Render adapter ";
+            adapter_id(adapter.uuid);
+            out<<" · "<<adapter.render.units<<" IQ samples";
+            const auto& memory=adapter.memory;
+            if(memory.allocation_retries||memory.mapping_retries) {
+                out<<" · "<<memory.allocation_retries<<" allocation / "<<memory.mapping_retries<<" mapping retries"
+                    <<" · "<<memory.host_fallback_buffers<<" host fallback buffers";
+                if(memory.allocation_retries)
+                    out<<" · allocation heap mask 0x"<<std::hex<<memory.allocation_rejected.heap_mask
+                        <<" / result mask 0x"<<memory.allocation_rejected.result_mask<<std::dec;
+                if(memory.mapping_retries)
+                    out<<" · mapping heap mask 0x"<<std::hex<<memory.mapping_rejected.heap_mask
+                        <<" / result mask 0x"<<memory.mapping_rejected.result_mask<<std::dec;
+            }
+        }
+        for(const auto& adapter:row.receiver_adapters) {
+            out<<"\n  RX adapter ";
+            adapter_id(adapter.uuid);
+            if(adapter.energy.assignments)out<<" · energy "<<adapter.energy.assignments<<" / "<<adapter.energy.units;
+            if(adapter.projection.assignments)out<<" · projection "<<adapter.projection.assignments<<" / "<<adapter.projection.units;
+            if(adapter.coherent.assignments)out<<" · coherent "<<adapter.coherent.assignments<<" / "<<adapter.coherent.units;
+            if(adapter.tensor.assignments)out<<" · tensor "<<adapter.tensor.assignments<<" / "<<adapter.tensor.units;
+        }
         const auto& timing=row.vulkan_timing;
         if(timing.submissions) {
             out<<"\n  Vulkan render timings (overlapping per-adapter sums) · "<<std::fixed<<std::setprecision(2)
@@ -1985,7 +2016,7 @@ struct Controller::Impl {
             out<<"\nSub-9kHz · 50 mW TX · "<<launch_command::format_number(sub9_suite_loss_db)
                 <<" dB loss · −89 dBm/Hz noise · 8125.00 Hz carrier · 0 Hz shift";
         if(includes_hf||includes_sub9||includes_vhf_uhf)
-            out<<"\nOscillator environment · Auto (Indoor operation)";
+            out<<"\nOscillator environment · Auto (verified GPSDO lock, indoor operation otherwise)";
         if(includes_eme)
             out<<"\nEME · 1.5 kW TX · "<<launch_command::format_number(eme_suite_loss_db)
                 <<" dB loss · −178 dBm/Hz noise · 5.8 GHz RF shift";

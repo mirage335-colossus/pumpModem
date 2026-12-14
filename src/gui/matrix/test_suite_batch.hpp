@@ -51,6 +51,8 @@ struct SuiteRow {
     matrix::Work carrier_restart;
     std::uint64_t carrier_restart_quiet_bounds = 0, carrier_restart_words = 0;
     SuiteVulkanMemory vulkan_memory;
+    std::vector<matrix::AdapterWork> receiver_adapters;
+    std::vector<matrix::SimulationAdapterWork> render_adapters;
     unsigned render_workspace_deferrals = 0, render_workspace_recoveries = 0;
     std::string projection_route, projection_status, render_status;
     std::optional<SuiteStageTimes> stages;
@@ -408,7 +410,7 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                                         current.render_status = render->render_status;
                                     }
                                     progress_pending = true;
-                                }, cancellation.get_token(), lanes, std::size_t(memory), grouped, outages);
+                                }, cancellation.get_token(), lanes, std::size_t(memory), grouped, outages, {}, unsigned(i));
                         } catch (const std::exception& error) {
                             result.detail = std::string("Failed · ") + error.what();
                         }
@@ -423,7 +425,13 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                         current.data = result.data;
                         current.oscillators = result.oscillators;
                         current.scheduled_data_utc = result.scheduled_data_utc;
-                        if (current.phase != SuitePhase::cancelled) current.receive_service = result.receive_service;
+                        if (current.phase != SuitePhase::cancelled) {
+                            current.receive_service = result.receive_service;
+                            if (adapters.size() > 1) {
+                                current.receiver_adapters = std::move(result.receiver_adapters);
+                                current.render_adapters = std::move(result.render_adapters);
+                            }
+                        }
                         current.detail = current.phase == SuitePhase::cancelled ? "Cancelled" : std::move(result.detail);
                         updated.notify_one();
                     });

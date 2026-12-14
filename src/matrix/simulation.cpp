@@ -16,6 +16,7 @@
 #include "matrix/scoring.hpp"
 #include "matrix/simulation_vulkan.hpp"
 #include "matrix/tone_observation.hpp"
+#include "matrix/vulkan_placement.hpp"
 
 #include <algorithm>
 #include <array>
@@ -2022,7 +2023,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             const auto setup_started = Clock::now();
             vulkan_lanes.reserve(capacity);
             std::string error, workspace_error;
-            const auto adapters = detail::matrix_vulkan_adapters(error);
+            auto adapters = detail::matrix_vulkan_adapters(error);
+            detail::rotate_vulkan_adapters(adapters, search.vulkan_adapter_rotation);
             for (const auto& adapter : adapters) {
                 if (vulkan_lanes.size() == capacity || stop.stop_requested()) break;
                 if (!adapter.renderer_capable) continue;
