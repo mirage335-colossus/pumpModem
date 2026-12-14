@@ -269,13 +269,10 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
     if (!closed) detail << " · closure missing or unexpected";
     else if (expected_completions == 1) detail << " · scored quiet";
     else detail << " · " << completions << " scored quiet slots";
-    if (suffix_words) {
-        detail << " · late-entry lead-in " << suffix_words << " words";
-        if (!closed) detail << " · scored quiet " << completions << '/' << expected_completions;
-    }
+    if (suffix_words && !closed) detail << " · scored quiet " << completions << '/' << expected_completions;
     if (tuning) {
-        detail << " · Auto tuning " << (tuned ? "confirmed" : "unconfirmed") << " · "
-               << tuning->commands << " commands · " << std::fixed << std::setprecision(0)
+        detail << " · Auto tuning " << (tuning->confirmed ? "confirmed" : "unconfirmed") << " · "
+               << tuning->commands << " commands · final RX correction " << std::fixed << std::setprecision(0)
                << std::showpos << tuning->offset_hz << std::noshowpos << " Hz";
         if (planned_gaps) detail << " · " << planned_gaps << " tuning gaps";
         if (tuned && received_lead_in) detail << " · opens during lead-in";

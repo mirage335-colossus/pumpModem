@@ -5139,6 +5139,34 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             if(line.find(" · Running")!=std::string::npos)
                 check(line.find(" worker lanes · launch +")!=std::string::npos,
                       "A running Matrix Test Suite case omitted its worker allocation or launch time");
+            check(line.find(completed_replay(line)?" · RF setup used":" · RF setup planned")!=std::string::npos,
+                  "Matrix Test Suites did not distinguish planned RF setup from executed setup");
+            const auto& profile=test_case.plan.profile;
+            if(profile.wide_audio_capture())
+                check(line.find(" · Wide IF on (")!=std::string::npos&&
+                      line.find(launch_command::format_number(profile.receive_audio_center_hz())+" Hz center")!=std::string::npos&&
+                      line.find("Hz receive audio")!=std::string::npos,
+                      "Matrix Test Suites omitted the wide IF center or required receive band");
+            else check(line.find(" · Wide IF off")!=std::string::npos,
+                       "Matrix Test Suites did not identify ordinary IF capture");
+            const auto suffix_words=matrix_ui::eme_suite_late_entry_word_count(test_case.suite);
+            const auto preamble=suffix_words?
+                " · Preamble "+std::to_string(suffix_words)+" of "+std::to_string(matrix::acquisition_words().size())+
+                    " words (late-entry suffix)":
+                " · Preamble off";
+            check(line.find(preamble)!=std::string::npos,"Matrix Test Suites omitted the replayed preamble geometry");
+            if(test_case.suite==Suite::eme_cb_lead_in)
+                check(line.find(" · Shift tuning automatic RX sweep")!=std::string::npos,
+                      "Matrix Test Suites did not identify the CB-class automatic tuning sweep");
+            else {
+                const auto dial_offset=profile.transmit_audio_center_hz()-profile.receive_audio_center_hz();
+                const auto tuning=dial_offset!=0.?
+                    std::string(" · Shift tuning fixed USB RX ")+(dial_offset>0.?"+":"")+
+                        launch_command::format_number(dial_offset)+" Hz":
+                    " · Shift tuning off";
+                check(line.find(tuning)!=std::string::npos,
+                      "Matrix Test Suites did not identify the planned receive-dial adjustment");
+            }
             const auto detail_start=search_from==std::string::npos?log.size():search_from+1;
             const auto detail=log.substr(detail_start,log.find('\n',detail_start)-detail_start);
             if(require_terminal) {
@@ -5169,11 +5197,6 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
                 check(!detail.starts_with("  Scheduled RF interruption"),
                       "Matrix Test Suites attached an interruption to a case without a launch seed");
             }
-            if(test_case.suite==Suite::hf_crystal)
-                check(line.find(" · Wide IF")!=std::string::npos,"Matrix Test Suites omitted the wide IF requirement");
-            if(matrix_ui::is_eme_acquisition_spread_test_suite(test_case.suite))
-                check(line.find("capture joins lead-in before quiet and payload")!=std::string::npos,
-                      "Matrix Test Suites omitted the late-entry conditions of the EME lead-in case");
         }
     };
     const auto run_and_cancel=[&](const ui::Control& run, std::span<const matrix_ui::SuiteCase> expected,
@@ -5269,9 +5292,10 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     }),"EME GPSDO OCXO focused suite did not complete a DATA and physical-quiet replay");
     const auto& eme_report=app.field(F::matrix_suite_results).text;
     check(eme_report.find("186.0 dB loss")!=std::string::npos&&
+          eme_report.find(" · RF setup used · Wide IF off · Preamble off · Shift tuning off")!=std::string::npos&&
           eme_report.find("Scheduled RF interruption · DATA word 1")!=std::string::npos&&
           eme_report.find(" · shared reference")!=std::string::npos,
-          "Completed EME suite did not report the supplied link and its scheduled interruption");
+          "Completed EME suite did not report the applied RF setup and its scheduled interruption");
     check_processing_estimate(eme_report);
     app.activate(run_eme_xo);
     check(!runs_enabled(true)&&app.control(cancel).enabled,

@@ -1706,14 +1706,41 @@ struct Controller::Impl {
     unsigned configured_workspace_percent() const {
         return workspace_percent(fields[index(Field::matrix_workspace)].selected);
     }
+    static void write_suite_rf_setup(std::ostream& out,const SuiteCase& test,const SuiteRow& row) {
+        const auto& plan=test.plan;
+        const auto& profile=plan.profile;
+        out<<(row.receive_service?" · RF setup used":" · RF setup planned")<<" · Wide IF ";
+        if(profile.wide_audio_capture()) {
+            out<<"on ("<<launch_command::format_number(profile.receive_audio_center_hz())<<" Hz center";
+            if(plan.maximum_capture_audio_hz>plan.minimum_capture_audio_hz)
+                out<<", "<<static_cast<int>(std::floor(plan.minimum_capture_audio_hz))<<"–"
+                    <<static_cast<int>(std::ceil(plan.maximum_capture_audio_hz))<<" Hz receive audio";
+            out<<')';
+        } else out<<"off";
+        out<<" · Preamble ";
+        if(const auto words=eme_suite_late_entry_word_count(test.suite))
+            out<<words<<" of "<<datapump::matrix::acquisition_words().size()<<" words (late-entry suffix)";
+        else out<<"off";
+
+        const bool automatic=test.suite==SpreadTestSuite::eme_cb_lead_in;
+        const auto residual=plan.declared_oscillators.tuned_rf_error_hz;
+        const auto dial_offset=profile.transmit_audio_center_hz()-profile.receive_audio_center_hz();
+        out<<" · Shift tuning ";
+        if(automatic) {
+            out<<"automatic RX sweep";
+            if(residual)out<<" to ±"<<launch_command::format_number(*residual)<<" Hz residual";
+        } else if(residual)out<<"assumed external tuning to ±"<<launch_command::format_number(*residual)<<" Hz residual";
+        if(dial_offset!=0.) {
+            if(automatic||residual)out<<", ";
+            out<<"fixed USB RX "<<(dial_offset>0.?"+":"")<<launch_command::format_number(dial_offset)<<" Hz";
+        } else if(!automatic&&!residual)out<<"off";
+    }
     static void write_suite_row(std::ostream& out,const SuiteCase& test,const SuiteRow& row) {
         out<<'\n'<<test.label;
         if(test.plan.fits) {
             out<<" · planned "<<std::fixed<<std::setprecision(test.suite==SpreadTestSuite::acoustic?2:1)
                 <<test.path_loss_db<<" dB loss · DATA ";
             write_airtime(out,test.plan.word_seconds);
-            if(test.plan.profile.wide_eme_capture)out<<(test.spread_id=="eme-focused"?" · Wide EME IF":" · Wide IF");
-            else if(test.plan.profile.wide_if_capture)out<<" · Wide IF";
             if(test.plan.profile.sub9())
                 out<<" · "<<launch_command::format_number(test.plan.profile.fsk_rate_hz())<<" Hz rate";
             out<<" · "<<launch_command::format_number(test.plan.profile.tone_spacing_hz())<<" Hz spacing · "
@@ -1722,26 +1749,17 @@ struct Controller::Impl {
             const auto settings=spread_test_suite_link_inputs(test.suite,test.spread_id,test.path_loss_db);
             out<<" · modeled margin "<<std::setprecision(2)<<test.plan.margin_db<<" dB · requested reserve "
                 <<launch_command::format_number(settings.reserve_db)<<" dB";
-            if(test.plan.profile.wide_eme_capture)
-                out<<" · ±"<<test.plan.uncompensated_rf_error_hz<<" Hz RF envelope · "
-                    <<static_cast<int>(std::floor(test.plan.minimum_capture_audio_hz))<<"–"
-                    <<static_cast<int>(std::ceil(test.plan.maximum_capture_audio_hz))<<" Hz receive audio";
             if(settings.if_radio)
-                out<<" · IF "<<launch_command::format_number(settings.if_radio->frequency_hz/1.e6)<<" MHz"
-                    <<" · ±"<<test.plan.uncompensated_rf_error_hz<<" Hz RF envelope";
-            if(const auto tuned=test.plan.declared_oscillators.tuned_rf_error_hz)
-                out<<" · RX tuned to ±"<<launch_command::format_number(*tuned)<<" Hz"
-                    <<" · ±"<<test.plan.uncompensated_rf_error_hz<<" Hz before tuning";
+                out<<" · IF "<<launch_command::format_number(settings.if_radio->frequency_hz/1.e6)<<" MHz";
+            if(test.plan.profile.wide_audio_capture()||settings.if_radio||test.plan.declared_oscillators.tuned_rf_error_hz)
+                out<<" · ±"<<test.plan.uncompensated_rf_error_hz<<" Hz RF envelope";
             if(is_eme_extended_spread_test_suite(test.suite))
                 out<<" · 2.56 s lunar delay (--utc-clock-offset 2.56)";
-            if(is_eme_acquisition_spread_test_suite(test.suite))
-                out<<" · capture joins lead-in before quiet and payload";
-            if(test.suite==SpreadTestSuite::eme_cb_lead_in)
-                out<<" · automatic RX sweep";
             if(test.plan.uninterrupted_margin_db)
                 out<<" · contrast modeled with "<<100.*test.plan.modeled_outage_fraction<<"% tone loss"
                     <<" · uninterrupted margin "<<*test.plan.uninterrupted_margin_db<<" dB";
-        }
+            write_suite_rf_setup(out,test,row);
+        } else out<<" · RF setup unavailable";
         if(test.attenuation_db>0.) {
             out<<" · "<<launch_command::format_number(test.attenuation_db)<<" dB simulated attenuation";
             if(test.plan.fits)

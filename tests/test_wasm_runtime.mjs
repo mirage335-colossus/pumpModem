@@ -541,8 +541,15 @@ for(const section of sections.slice(emeStart,acousticIndex)) {
     assert.deepEqual(suiteLosses(section),[186],'All Test Suites did not queue a fixed EME focused case');
     assert.match(section,/\nEME focused 6Hz 0\.5ms · /);
 }
-for(const section of sections.slice(acousticIndex-2,acousticIndex))
-    assert.match(section,/capture joins lead-in before quiet and payload/);
+for(const section of sections.slice(emeStart,emeStart+2))
+    assert.match(section,/ · RF setup planned · Wide IF off · Preamble off · Shift tuning off/,
+        'An ordinary EME case did not identify its planned RF setup');
+assert.match(sections[emeStart+2],/ · Wide IF on \(12000 Hz center[^\n]* · Preamble off · Shift tuning fixed USB RX -10450 Hz/,
+    'Direct Wide IF did not identify capture geometry, preamble status or the fixed receive-dial adjustment');
+assert.match(sections[emeStart+3],/ · Wide IF on \(12000 Hz center[^\n]* · Preamble 10 of 35 words \(late-entry suffix\) · Shift tuning automatic RX sweep/,
+    'The CB-class replay did not identify its lead-in suffix and automatic tuning sweep');
+assert.match(sections[emeStart+4],/ · Wide IF on \(12000 Hz center[^\n]* · Preamble 3 of 35 words \(late-entry suffix\) · Shift tuning fixed USB RX -10450 Hz/,
+    'The IC-class replay did not distinguish its shorter preamble and fixed receive-dial adjustment');
 const acousticSection=sections[acousticIndex];
 assert.deepEqual(suiteLosses(acousticSection),[4.21,4.21],
     'The Acoustic suite did not test both spreads at its fixed path loss');
@@ -560,7 +567,7 @@ const checkVhfUhfSections=vhfUhfSections=>{
 };
 checkVhfUhfSections(sections.slice(earlierSuiteHeadings.length));
 const checkWideIf=section=>{
-    assert.equal([...section.matchAll(/ · Wide IF\b/g)].length,13,'A Free-Running Crystal case omitted its receive band requirement');
+    assert.equal([...section.matchAll(/ · Wide IF on\b/g)].length,13,'A Free-Running Crystal case omitted its receive band requirement');
 };
 checkWideIf(sections[3]);
 assert(suiteActions.every(label=>!control(label).enabled),'Matrix allowed another suite while one was running');

@@ -2450,6 +2450,13 @@ uses the existing Auto catalogue and runs one replay per case by default.
 The last Matrix tab, **Test Suites**, has separate HF, Sub-9kHz,
 Earth–Moon–Earth, Acoustic, and VHF/UHF groups. Each HF, VHF, and UHF
 oscillator suite covers every Console Doppler / delay declaration, including None.
+Each case logs its Wide IF, preamble and shift-tuning settings. Wide IF rows
+include the receive center and required audio band. Preamble rows give the
+number of lead-in words included in the late-entry replay. Fixed USB
+receive-dial offsets are relative to the transmit dial. Completed automatic
+sweeps include the command count, final correction relative to the configured
+receive dial, and confirmation state. Unfinished replays label the RF setup
+as planned.
 
 | HF suite | Baseband clock | RF shift oscillator |
 | --- | --- | --- |
