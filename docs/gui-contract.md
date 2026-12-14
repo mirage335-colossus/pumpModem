@@ -82,9 +82,8 @@ shows possible text interpretations. Both peers use the same quiet-slot
 count, defaulting to one.
 Console holds Security, the named key entry selector, and the keyfile open
 and generation actions. **Observer/RX** on that row compares modeled signal
-detection time with one DATA word in the accepted link plan. Private keyfiles
-show the same-site wideband radiometer estimate. Public Amateur shows **≤1×**
-because an observer with the public key can use the same decoder.
+detection time for a same-site wideband radiometer with one DATA word in the
+accepted link plan. Both security modes show the same estimate for a given link.
 [Observer/RX assumptions](matrix-modem.md#observerrx-time)
 Matrix Setup holds calendar, audio, compute,
 wide EME capture, independent IF-radio and external receive-tuning declarations.

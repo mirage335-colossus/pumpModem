@@ -2380,9 +2380,10 @@ stops computation or replay, and **Replay** starts the retained episode again.
 
 ### Observer/RX time
 
-The Console security row shows **Observer/RX** for the accepted link plan.
-With a private keyfile it compares a same-site radiometer's modeled time
-to detect continuous DATA with the airtime of one planned 10-bit DATA word.
+The Console security row shows **Observer/RX** for the accepted link plan in
+both Public Amateur and Private keyfile modes. It compares a same-site
+radiometer's modeled time to detect continuous DATA with the airtime of one
+planned 10-bit DATA word.
 The calculation uses the plan's nominal received C/N₀ and an observer that
 knows the DATA band and noise level. Bandwidth is the number of tone positions
 times tone spacing. The model uses independent Gaussian signal and noise
@@ -2392,11 +2393,12 @@ use the Wilson–Hilferty approximation to its quantiles.
 [Radiometer reference](lpi-estimates.md#ideal-radiometer-comparison) · [Wilson and Hilferty](https://pmc.ncbi.nlm.nih.gov/articles/PMC1076144/)
 
 The estimate concerns continuous DATA. A ratio above 1 assumes the emission
-continues beyond one word. Preambles, Helper, cover, quiet, noise uncertainty
-and correlated fading can change observed detection time. An observer using
-other signal features may detect the transmission sooner. Public Amateur
-shows **≤1×**, since an observer at the same site can use the public key to
-run the same decoder. A dash marks an unavailable plan or key.
+continues beyond one word. It gives a reference for how readily a casual
+observer might notice added energy. Perceived interference also depends on
+the observer's receiver and any wanted signal. Preambles, Helper, cover,
+quiet, noise uncertainty and correlated fading can change detection time.
+An observer with the public key can also use the Matrix decoder. A dash marks
+an unavailable plan or key.
 
 ### DSP workspace
 

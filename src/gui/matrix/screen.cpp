@@ -227,9 +227,9 @@ const std::vector<Control>& screen() {
             c.slot=Slot::matrix_key_status;c.font_size=12;c.purpose=ControlPurpose::presentation;return c;}(),
         [] {auto c=matrix_page(Kind::label,Field::matrix_observer_ratio,Command::none,Page::console,2,"",
                     "Estimated observer detection time divided by one 10-bit DATA word in the accepted link plan. "
-                    "The private-key estimate uses a same-site radiometer over the DATA band with known noise, "
-                    "1% false alarm and 90% detection per observation window. With the public key an observer "
-                    "can use the same decoder. Other detectors can find the signal sooner.");
+                    "Uses a same-site radiometer over the DATA band with known noise, 1% false alarm and "
+                    "90% detection per observation window. The same estimate applies in both security modes. "
+                    "An observer using the public key can also run the Matrix decoder.");
             c.slot=Slot::matrix_observer_ratio;c.font_size=12;c.purpose=ControlPurpose::presentation;return c;}(),
         console_header_action(Command::acknowledge_key_failure,Slot::matrix_resume_key,"Resume key",
                               "Acknowledge the keyfile failure and resume using the previously loaded key.",1),

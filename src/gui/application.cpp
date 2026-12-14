@@ -635,13 +635,9 @@ const ui::FieldState& Application::field(ui::Field field) const {
         state.text="Observer/RX —";
         const auto ratio=impl_->matrix_controller.observer_time_ratio();
         if(!ratio||!impl_->controller.matrix_key_ready())return state;
-        if(impl_->controller.matrix_key_security()=="amateur") {
-            state.text="Observer/RX ≤1×";
-        } else {
-            char buffer[32];
-            const auto number=std::to_chars(buffer,buffer+sizeof(buffer),*ratio,std::chars_format::general,2);
-            if(number.ec==std::errc{})state.text="Observer/RX ≈"+std::string(buffer,number.ptr)+"×";
-        }
+        char buffer[32];
+        const auto number=std::to_chars(buffer,buffer+sizeof(buffer),*ratio,std::chars_format::general,2);
+        if(number.ec==std::errc{})state.text="Observer/RX ≈"+std::string(buffer,number.ptr)+"×";
         return state;
     }
     if(matrix_ui::owns(field))return impl_->matrix_controller.field(field);

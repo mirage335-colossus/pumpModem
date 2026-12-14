@@ -226,9 +226,10 @@ assert.equal(control('Security')?.kind,'choice','Matrix Console has no Security 
 assert.equal(control('Encryption key entry')?.kind,'choice','Matrix Console has no named key selector');
 assert.equal(control('Open keyfile…')?.kind,'action','Matrix Console has no Open keyfile action');
 assert.equal(control('Generate keyfile…')?.kind,'action','Matrix Console has no Generate keyfile action');
-const matrixObserverRatio=()=>control('Observer/RX ≤1×');
+const matrixObserverRatio=()=>snapshot.controls.find(item=>item.kind==='label'&&
+    /^Observer\/RX ≈\d+(?:\.\d+)?(?:e[+-]\d+)?×$/.test(item.label));
 assert.equal(control('Security').selected,'amateur','Matrix Console did not default to Public Amateur');
-assert.equal(matrixObserverRatio()?.kind,'label','Matrix Console omitted the public-key observer ratio');
+assert(matrixObserverRatio(),'Matrix Console omitted the modeled observer ratio for Public Amateur');
 assert.equal(control('TX Volume')?.kind,'choice','Matrix Console has no TX Volume selector');
 assert.equal(control('TX Volume').selected,'100','Matrix TX Volume did not default to unchanged output level');
 await act(2,control('TX Volume').id,'50');

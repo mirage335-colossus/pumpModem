@@ -2174,9 +2174,20 @@ void matrix_console_key_workflow() {
     check(app.control(security).visible&&app.control(key).visible&&app.control(open).enabled&&app.control(generate).enabled&&
           app.field(F::matrix_security).selected=="amateur"&&app.field(F::matrix_key_status).text.find("public")!=std::string::npos,
           "Matrix Console key actions or public status were missing");
+    const auto original_ratio=app.control(ratio).label;
+    constexpr std::string_view ratio_prefix="Observer/RX ≈";
     check(ratio.kind==ui::Kind::label&&std::string_view(ratio.help).find("radiometer")!=std::string_view::npos&&
-          app.control(ratio).label=="Observer/RX ≤1×",
-          "Matrix Console did not identify the public-key observer ratio and its model");
+          original_ratio.starts_with(ratio_prefix)&&original_ratio.ends_with("×"),
+          "Matrix Console did not show a modeled observer ratio for Public Amateur");
+    // The default link is in the large-observation regime. Compare the
+    // presented ratio with the documented normal approximation at this link.
+    const auto plan=default_matrix_link_plan();
+    const auto band_hz=plan.profile.position_count()*plan.profile.tone_spacing_hz();
+    const auto snr=std::pow(10.,plan.cn0_db_hz/10.)/band_hz;
+    const auto expected_ratio=std::pow((2.326347874+(1.+snr)*1.281551566)/snr,2.)/(band_hz*plan.word_seconds);
+    const auto displayed_ratio=std::stod(original_ratio.substr(ratio_prefix.size()));
+    check(std::abs(displayed_ratio/expected_ratio-1.)<.05,
+          "Matrix observer ratio did not reflect the declared C/N₀, DATA band and word airtime");
     const auto sizing=app.window_sizing();
     const auto frame=[&](const ui::Control& control) {
         return app.control_layout(control,sizing.min_width,sizing.min_height).frame;
@@ -2224,23 +2235,13 @@ void matrix_console_key_workflow() {
     check(app.field(F::matrix_key).selected=="key:Matrix fixture"&&
           app.field(F::matrix_key_status).text==fixture.path.filename().string(),
           "Matrix did not publish the validated private keyfile and selected entry");
-    const auto original_ratio=app.control(ratio).label;
-    check(original_ratio.starts_with("Observer/RX ≈")&&original_ratio.ends_with("×"),
-          "Matrix did not report a modeled observer ratio for the private key");
-    // The default link is in the large-observation regime. Compare the
-    // presented ratio with the documented normal approximation at this link.
-    const auto plan=default_matrix_link_plan();
-    const auto band_hz=plan.profile.position_count()*plan.profile.tone_spacing_hz();
-    const auto snr=std::pow(10.,plan.cn0_db_hz/10.)/band_hz;
-    const auto expected_ratio=std::pow((2.326347874+(1.+snr)*1.281551566)/snr,2.)/(band_hz*plan.word_seconds);
-    const auto displayed_ratio=std::stod(original_ratio.substr(std::string_view("Observer/RX ≈").size()));
-    check(std::abs(displayed_ratio/expected_ratio-1.)<.05,
-          "Matrix observer ratio did not reflect the declared C/N₀, DATA band and word airtime");
+    check(app.control(ratio).label==original_ratio,
+          "Switching to a private key changed the modeled observer ratio for the same link");
     app.edit(F::matrix_link_loss,"128");
     check(app.control(ratio).label==original_ratio,"Matrix applied an unaccepted link to the observer ratio");
     wait_for([&]{return app.field(F::matrix_link_status).text=="Accepted";});
     const auto revised_ratio=app.control(ratio).label;
-    check(revised_ratio.starts_with("Observer/RX ≈")&&revised_ratio!=original_ratio,
+    check(revised_ratio.starts_with(ratio_prefix)&&revised_ratio!=original_ratio,
           "Matrix did not refresh the observer ratio after accepting a changed link");
     app.edit(F::matrix_link_loss,"601");
     wait_for([&]{return app.field(F::matrix_link_status).text.starts_with("Rejected");});
@@ -2261,8 +2262,8 @@ void matrix_console_key_workflow() {
           "Matrix did not restore the normal security row after keyfile recovery");
     app.select(security,"amateur");
     check(app.field(F::matrix_security).selected=="amateur"&&app.field(F::matrix_key).selected=="key:WARNING-Amateur"&&
-          app.control(ratio).label=="Observer/RX ≤1×",
-          "Matrix did not restore the public Amateur key");
+          app.control(ratio).label==original_ratio,
+          "Matrix did not restore Public Amateur with the modeled observer ratio");
     app.close();
 }
 
