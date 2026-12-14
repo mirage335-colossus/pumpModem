@@ -29,7 +29,8 @@ audio center is the entered carrier minus the shift. The same carrier field
 accepts manual entries and the [Sub9 presets](#sub9-waveform-and-carrier).
 Choose **Acoustic**, **Sub9**, **EME**, **HF**, **VHF**, or **UHF** from
 **Select preset** at the right of the tabs to apply a complete link
-configuration. The VHF and UHF presets use 144 MHz and 450 MHz RF shifts,
+configuration. This selector and the QR brightness dropdown appear on Console.
+The VHF and UHF presets use 144 MHz and 450 MHz RF shifts,
 respectively. Both use 40 W, 200 dB path loss, −174 dBm/Hz noise, a 3 dB
 reserve, a crystal baseband, an IC-7100-class RF reference, and HF Best
 spread. Waveform, carrier, and oscillator environments are set to Auto.

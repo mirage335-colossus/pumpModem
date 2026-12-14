@@ -422,7 +422,9 @@ await act(11,matrixSuiteTab.id);
 const {width:suiteWidth,height:suiteHeight}=snapshot.layout;
 await send(encodeViewport(1194,800));
 await wait(()=>snapshot.layout.width===1194&&snapshot.layout.height===800);
-assert(matrixHeader()&&matrixPreset(),'Matrix session status or preset selector disappeared on Test Suites');
+assert(matrixHeader(),'Matrix session status disappeared on Test Suites');
+assert.equal(matrixPreset(),undefined,'Test Suites showed the Console preset selector');
+assert.equal(control('QR brightness'),undefined,'Test Suites showed the Console QR control');
 const suiteResults=()=>control('Test suite results')?.text;
 assert.equal(control('Test suite results')?.readOnly,true);
 const suiteGraphs=['CPU activity','GPU activity'].map(label=>control(label));
@@ -617,6 +619,8 @@ await wait(()=>received.slice(suiteStart).filter(message=>message.type===102)
     .map(message=>decodeFrame(frame(102,message.bytes)).event)
     .some(event=>event.kind===0&&event.stream!==stream));
 await act(11,matrixConsoleTab.id);
+assert(matrixPreset()&&control('QR brightness'),'Returning to Console did not restore its tab-row controls');
+assert.equal(control('QR brightness').selected,'dark','Changing tabs lost the QR brightness selection');
 assert.equal(control('Operation').selected,'live','Matrix suite changed the Console operation');
 assert.equal(control('DSP workspace'),undefined,'Matrix Console showed DSP workspace outside Developer mode');
 assert.equal(control('Baseband env.'),undefined,'Matrix Console showed the baseband environment outside Developer mode');

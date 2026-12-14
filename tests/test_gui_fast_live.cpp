@@ -196,6 +196,12 @@ void playback(std::uint32_t rate,const std::string& device,const PlaybackCallbac
               std::stop_token stop,StreamFormatCallback format,ChannelMode channels) {
     playback(rate,device,source,stop,std::move(format),channels,{});
 }
+void playback(std::uint32_t rate,const std::string& device,const PlaybackCallback& source,
+              std::stop_token stop,StreamFormatCallback format,double transmit_gain,ChannelMode channels) {
+    Options options;
+    options.transmit_gain=transmit_gain;
+    playback(rate,device,source,stop,std::move(format),channels,std::move(options));
+}
 void capture(std::uint32_t rate,const std::string& device,const CaptureCallback& consume,
              std::stop_token stop,StreamFormatCallback format,Options options) {
     if(fixture::capture_active.fetch_add(1))fixture::capture_overlap=true;

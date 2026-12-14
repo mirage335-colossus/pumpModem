@@ -3807,13 +3807,30 @@ void matrix_console_applies_link_presets() {
                   return option.id==expected.first&&option.label==expected.second;
               });
           }),"Matrix omitted a labeled link preset or its initial placeholder");
+    app.select(brightness,"dim");
     for(const auto page:{ui::Page::matrix_setup,ui::Page::matrix_simulation,ui::Page::matrix_processing,
-                        ui::Page::matrix_transmission,ui::Page::matrix_test_suite}) {
+                        ui::Page::matrix_test_suite}) {
         app.select_page(page);
-        check(app.control(preset).visible&&app.control(header_status).visible,
-              "Changing Matrix tabs hid the preset selector or session header");
+        check(app.page()==page&&!app.control(preset).visible&&!app.control(brightness).visible&&
+              app.control(header_status).visible,
+              "A non-Console Matrix tab showed Console controls or hid the session header");
+        app.select(preset,"hf");
+        app.select(brightness,"normal");
+        check(app.field(F::matrix_link_preset).selected=="select"&&
+              app.field(F::matrix_qr_brightness).selected=="dim",
+              "Hidden Console controls accepted input on another Matrix tab");
     }
     app.select_page(ui::Page::console);
+    check(app.control(preset).visible&&app.control(brightness).visible&&
+          app.field(F::matrix_link_preset).selected=="select"&&app.field(F::matrix_qr_brightness).selected=="dim",
+          "Returning to Console did not restore its controls and selections");
+    app.select(brightness,"dark");
+    Application live_app({});
+    live_app.select(F::fast_mode,"matrix");
+    live_app.select_page(ui::Page::matrix_transmission);
+    check(live_app.page()==ui::Page::matrix_transmission&&!live_app.control(preset).visible&&
+          !live_app.control(brightness).visible,
+          "Matrix Transmission showed Console controls");
     const auto check_command_geometry=[&] {
         const auto command_layout=app.control_layout(command,sizing.min_width,sizing.min_height,console_controls);
         const auto load_layout=app.control_layout(load,sizing.min_width,sizing.min_height,console_controls);
@@ -3845,6 +3862,12 @@ void matrix_console_applies_link_presets() {
     check(app.control(command).visible&&app.control(load).visible&&
           !app.control(qr).visible&&!app.control(brightness).visible&&app.control(lead_in).visible,
           "Developer mode did not replace the QR area with Link command controls");
+    app.select_page(ui::Page::matrix_setup);
+    check(!app.control(preset).visible&&!app.control(brightness).visible,
+          "Developer mode showed Console controls on another Matrix tab");
+    app.select_page(ui::Page::console);
+    check(app.control(preset).visible&&!app.control(brightness).visible,
+          "Developer mode did not restore its Console controls");
     check_command_geometry();
     app.toggle(F::developer_mode,false);
     check(!app.control(command).visible&&!app.control(load).visible&&app.control(qr).visible&&

@@ -103,8 +103,8 @@ focused tests with verified GPSDO references, custom wide EME capture, and
 late entry during an IC-class lead-in and automatic tuning during a CB-class
 lead-in. The boxed Acoustic
 group runs None and Acoustic Worst at the 96 dB sensitivity ceiling with Auto
-waveform selection. The preset selector at the right end of the tabs offers
-Acoustic, Sub9, EME, HF and VHF. It briefly shows the selected preset before
+waveform selection. On Console, the preset selector at the right end of the tabs offers
+Acoustic, Sub9, EME, HF, VHF and UHF. It briefly shows the selected preset before
 returning to **Select preset**. In normal view, QR brightness sits to its left
 and the larger outgoing text QR stays on the Console. Developer mode shows
 **Link command** and **Load** in the preview area.

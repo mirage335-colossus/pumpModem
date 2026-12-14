@@ -527,6 +527,11 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
     if(impl_->developer_mode.checked&&
        (declaration.field==ui::Field::matrix_qr_brightness||declaration.bitmap==ui::Bitmap::matrix_qr))
         view.visible=false;
+    // These controls sit in the tab bar, outside the Console page's widget
+    // container, but their contents belong only to the Console.
+    if((declaration.field==ui::Field::matrix_qr_brightness||declaration.field==ui::Field::matrix_link_preset)&&
+       page()!=ui::Page::console)
+        view.visible=false;
     if(!declaration.surface&&!declaration.persistent&&!page_visible(declaration.page))view.visible=false;
     if(!declaration.surface&&(declaration.field==ui::Field::planner_target||declaration.field==ui::Field::planner_command||
                              declaration.field==ui::Field::search_arithmetic||declaration.field==ui::Field::receiver_strategy||
