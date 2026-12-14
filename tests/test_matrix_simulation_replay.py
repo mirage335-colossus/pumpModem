@@ -181,6 +181,21 @@ assert float(fields["radio_restart_duration_seconds"]) >= 3.84, trial
 assert fields["admitted_data_address"] == "21972656" and fields["completion_address"] == "21972657", trial
 assert fields["data_words"] == fields["completion_count"] == "1" and fields["wrong_data"] == fields["input_gaps"] == "0", trial
 
+# The logged VHF miss had a deep, slowly varying fade across the DATA word.
+# Compensation makes this a positive replay while leaving the sampled fade,
+# RF restart and UTC calendar intact.
+faded = run("--link-auto", "--tx-dbm", "46.0205999132796", "--path-loss-db", "199", "--noise-dbm-hz", "-174",
+            "--extra-margin-db", "3", "--oscillator", "crystal", "--rf-oscillator", "cb-ssb", "--shift", "144e6",
+            "--spread-preset", "sub9-best", "--seed", "16748855933552565483", "--payload", "341",
+            "--quiet-slots", "1", "--data-utc-ns", "1797235470336000000",
+            "--data-outage", "9:3:0.5465514574076675", "--path-gain", "0:34:15")
+assert faded.returncode == 0, faded
+trial = next(line for line in faded.stdout.splitlines() if line.startswith("trial="))
+fields = fields_from(trial)
+assert -15.1 < float(fields["channel_center_fading_db"]) < -14.8, trial
+assert fields["admitted_data_address"] == "877556382" and fields["completion_address"] == "877556398", trial
+assert fields["data_words"] == fields["completion_count"] == "1" and fields["wrong_data"] == fields["input_gaps"] == "0", trial
+
 # The same 20-second acquisition start window used by the Sub9 test suite
 # must be valid at 2.56 IQ samples/s, with blind DATA and physical quiet.
 sub9 = ("--link-auto", "--tx-dbm", "17", "--path-loss-db", "100", "--noise-dbm-hz", "-89",

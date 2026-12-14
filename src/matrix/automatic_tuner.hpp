@@ -130,14 +130,18 @@ private:
     }
 
     void tune_to_scan_step() {
-        const auto offset = scan_steps_ == 1 ? 0. :
-            2. * half_range_hz_ * scan_step_ / (scan_steps_ - 1u) - half_range_hz_;
+        const auto last_step = scan_steps_ - 1u;
+        const auto step = std::min(scan_step_, 2 * last_step - scan_step_);
+        const auto offset = last_step == 0 ? 0. :
+            2. * half_range_hz_ * step / last_step - half_range_hz_;
         tune(offset);
     }
 
     void tune_next() {
         mode_ = Mode::scan;
-        scan_step_ = (scan_step_ + 1u) % scan_steps_;
+        // Reverse without repeating the edge dwell. Changing when a dial
+        // position is revisited can keep an outage from masking both passes.
+        if (scan_steps_ > 1u) scan_step_ = (scan_step_ + 1u) % (2 * (scan_steps_ - 1u));
         tune_to_scan_step();
     }
 

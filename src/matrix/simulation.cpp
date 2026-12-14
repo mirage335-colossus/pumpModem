@@ -927,6 +927,45 @@ struct SimulationLane {
 
 };
 
+std::optional<double> sample_channel_center_fading(const Profile& profile, const Simulation& settings,
+        std::span<const std::uint16_t> payloads, std::size_t data_start,
+        std::complex<double> static_direct, std::complex<double> static_delayed) {
+    const auto word_seconds = profile.block_samples() / profile.iq_rate_hz();
+    // Sparse samples explain near-static fades. Rapidly changing channels
+    // need a different estimator to report a useful realized power average.
+    if (settings.channel != Channel::diffuse || settings.spread_hz * word_seconds > 1.) return {};
+    const auto last = std::ranges::find_if(payloads.rbegin(), payloads.rend(), [](auto word) {
+        return word != quiet_transmit_slot;
+    });
+    if (last == payloads.rend()) return {};
+    const auto word = std::size_t(last.base() - payloads.begin() - 1);
+    const auto outage = std::ranges::find(settings.data_outages, word, &SimulationDataOutage::word_index);
+    if (settings.spread_hz == 0.) {
+        const auto power = .5 * std::norm(static_direct + static_delayed);
+        return power > 0. ? std::optional{10. * std::log10(power)} : std::nullopt;
+    }
+
+    // Separate ray instances keep the renderer's sampled sequence and caches
+    // independent of this diagnostic. At baseband center both taps add at
+    // zero relative delay phase. Individual occupied tones can differ.
+    channel_model::detail::FixedGaussianRay direct(settings.spread_hz, settings.seed ^ direct_seed_mask);
+    channel_model::detail::FixedGaussianRay delayed(settings.spread_hz, settings.seed ^ delayed_seed_mask);
+    const auto first = data_start / profile.iq_rate_hz() + word * word_seconds;
+    constexpr unsigned samples = 128;
+    unsigned used = 0;
+    double power = 0.;
+    for (unsigned i = 0; i < samples; ++i) {
+        const auto position = (i + .5) / samples;
+        const auto tone = static_cast<unsigned>(position * profile.tone_count());
+        if (outage != settings.data_outages.end() && tone >= outage->first_tone &&
+            tone - outage->first_tone < outage->tone_count) continue;
+        const auto time = first + position * word_seconds;
+        power += .5 * std::norm(direct.value(time) + delayed.value(time));
+        ++used;
+    }
+    return used && power > 0. ? std::optional{10. * std::log10(power / used)} : std::nullopt;
+}
+
 struct SimulationBlock {
     IntegratedChunk clock, carrier;
     bool source_finished = false;
@@ -1693,6 +1732,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         static_direct = {ray(propagation_random), ray(propagation_random)};
         static_delayed = {ray(propagation_random), ray(propagation_random)};
     }
+    work.channel_center_fading_db = sample_channel_center_fading(profile, settings, payloads, source.data_start,
+                                                                 static_direct, static_delayed);
     const auto noise_variance = static_cast<double>(profile.block_samples()) /
                                 std::pow(10.0, settings.block_en0_db / 10.0);
     const background_noise::Config noise_config{.mode = background_noise::Mode::RelativeWatts,

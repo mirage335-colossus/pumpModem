@@ -50,6 +50,8 @@ struct SuiteRow {
     std::uint64_t admission_certificates = 0;
     matrix::Work carrier_restart;
     std::uint64_t carrier_restart_quiet_bounds = 0, carrier_restart_words = 0;
+    std::optional<float> carrier_restart_maximum, carrier_restart_maximum_cutoff;
+    std::optional<double> channel_center_fading_db;
     SuiteVulkanMemory vulkan_memory;
     std::vector<matrix::AdapterWork> receiver_adapters;
     std::vector<matrix::SimulationAdapterWork> render_adapters;
@@ -379,9 +381,12 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                                     current.carrier_restart = work.carrier_restart;
                                     current.carrier_restart_quiet_bounds = work.carrier_restart_quiet_bounds;
                                     current.carrier_restart_words = work.carrier_restart_words;
+                                    current.carrier_restart_maximum = work.carrier_restart_maximum;
+                                    current.carrier_restart_maximum_cutoff = work.carrier_restart_maximum_cutoff;
                                     current.projection_route = work.projection_route;
                                     current.projection_status = work.projection_status;
                                     if (const auto& render = work.simulation_work) {
+                                        current.channel_center_fading_db = render->channel_center_fading_db;
                                         current.render_assignments = {render->render_cpu.assignments, render->render_vulkan.assignments};
                                         current.rendered_samples = {render->render_cpu.units, render->render_vulkan.units};
                                         current.stages = SuiteStageTimes{.phase = render->phase_seconds,

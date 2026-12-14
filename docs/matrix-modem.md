@@ -2571,6 +2571,13 @@ controls, setting GPSDO slew to the IC-class bounds met the 3 dB reserve
 at the IC-class points of 204.0 dB VHF and 201.4 dB UHF with the same
 geometry. Those controls isolated the effect of the former slew assumption.
 
+All 39 HF, VHF and UHF GPSDO cases passed in the fifth-generation run under
+the verified-lock declaration. VHF and UHF both reached a 231.8 dB planner
+quote with the same transmit power, noise density and spread declarations.
+These are modeled operating points. The RF offset and slew allowances still
+use the respective 144 MHz and 450 MHz shifts. In RF suites, **Sub9 Best**
+names a spread declaration. The waveform follows the selected RF plan.
+
 For non-EME direct wide IF, Auto quotes 62.5 Hz and 125 Hz tone spacing with
 32- and 64-cell holds. These yield 1.953125 Hz and 0.9765625 Hz actual FSK
 rates and 16.384 s and 32.768 s DATA words on the 2.048 s UTC opening grid.
@@ -2621,6 +2628,33 @@ with 6 dB of diagnostic input gain. With 12 dB of gain the split restart
 scorer recovered DATA and scored quiet. The 3 dB planning reserve uses
 nominal channel power, so this replay remains a failure at its original
 settings.
+
+The fifth-generation HF Mediocre and VHF CB-class misses used this same
+low-spread channel at 157.2 dB and 199.0 dB, respectively. Each missed with
+the logged restart, a phase-only interruption and uninterrupted RF. The
+seeded channel-center power averaged about −19.6 dB and −15.0 dB before
+muting. The separate UHF IC-class miss at 201.4 dB had about −12.6 dB of
+channel-center fading and also missed with the RF jump removed. Restoring
+approximately the lost power with diagnostic input gains recovered all
+three DATA addresses and their scored quiet slots with their original RF
+jumps. The suite reports sampled channel-center fading for slowly varying
+diffuse channels over the final DATA word's unmuted portions. This estimate
+excludes the scheduled RF mute and any manual path-gain adjustment. Actual
+tone power also depends on frequency and delay. The two-ray gain can remain
+low across a whole word even when the modeled average link reserve is met.
+[ITU-R F.1487 Gaussian-scatter channel model](https://www.itu.int/rec/R-REC-F.1487/en)
+
+A separate V5 UHF IC-class control used an unmodified 201.4 dB Auto link at
+seed `16000171924217470505` and opening `1797235474432000000` Unix ns. The
+correct key recovered DATA and scored quiet. Substituting the unrelated key
+admitted DATA at address `877556400` with no closure. The continuous carrier
+route admitted it before any split-restart scoring. Compensated HF and UHF
+fade controls also admitted one false DATA each with an unrelated key. These
+replays expose active wrong-key false admission in supported configurations.
+The false-admission rate remains unmeasured. Keyed contrast provides
+statistical evidence of a word. Message authentication would require
+separate integrity evidence.
+[Noise and wrong-key controls](../_ref/algorithms-matrixModem/fsk-presence-calibration.md#noise-reference-and-wrong-key-calibration)
 
 The earlier 62.5 Hz/16.384 s VHF CB-class plan admitted 12 of the 13 suite
 spreads at 190 dB and quoted an upper audio edge as high as 18.811 kHz. Native
@@ -2798,7 +2832,9 @@ external tuner. Allow separate headroom for bulk lunar Doppler.
 For a declared-model simulation of a link that needs tuning, Matrix
 retains the full RF oscillator envelope. A simulated receiver sweeps
 overlapping 4 kHz dial steps, settles for 128 ms and compares two spectral
-looks at each position. The sampled IF supplies the evidence for a
+looks at each position. At each edge, it reverses direction without repeating
+the edge dwell. The return scan revisits frequencies at different times
+within the transmitted lead-in. The sampled IF supplies the evidence for a
 provisional correction. The normal keyed receiver confirms DATA at the
 adjusted center and the simulation records the tune attempts. Time spent
 tuning provides no quiet-slot evidence. The lead-in gives the sweep and
@@ -2806,6 +2842,27 @@ DATA confirmation time before the actual payload. The simulation checks the
 payload and its physical closure even when acquisition misses early lead-in
 words. The nominal CB-class plan quotes about 45 seconds for one sweep. One
 repeat takes about 287 seconds of DATA.
+
+In the logged CB-class Round 7 replay, two outbound passes met the signal
+during outages. The bidirectional scan recovered the payload and both scored
+quiet slots with the same seed, UTC opening and outage schedule. In Round 8,
+the tuner had already confirmed the carrier and scored the preamble's quiet
+slot. The correct payload candidate was below cutoff after a 10-tone mute.
+A fresh receiver on the same samples also found the right address and
+payload. Its keyed contrast was 8.87 and its noise-support score was 47.64,
+against a 9.70 cutoff. Shortening the mute to three tones recovered DATA and
+closure. A separate control kept the 10 muted tones and the phase reset and
+attenuated only the final DATA by 10 dB. Keyed contrast rose to 13.06,
+noise-support score rose to 54.23, and both receivers recovered DATA and
+quiet. This single draw points to strong-signal loss of spectral contrast
+in the clipped, centered projection. The existing Sub9 contrast fallback
+requires preclip observations from its short projector. A private native
+trial moved similar bounded contrast scaling ahead of long projection
+clipping. The tuner confirmed on a false DATA receipt, and isolated receivers
+on the same payload IQ admitted wrong words with both the intended and
+unrelated keys. That variant was rejected. Qualifying an EME alternative requires
+wanted weak-signal and active wrong-key controls.
+Test Suites report the measured pass/fail result of one replay per case.
 
 The current model uses an idealized receive passband and a fixed settling
 interval. After acquisition, the receiver uses measured carrier error from
@@ -2901,6 +2958,13 @@ estimate and is identified in the log. Projection prefetch start delay can
 overlap other work. A single replay estimates capacity for its workload and
 resource allocation. A continuous busy stream or a capture that never
 acquires DATA can have a different cost.
+
+The peak RX energy score reports the ordinary energy route. The RF restart
+line separately reports the best fully scored restart candidate and its
+cutoff when one reached scoring, alongside the number of restart apertures
+excluded by their power bound. Busy GPU attempts count locks on shared
+receiver scoring sessions. Render submission, device execution and fence
+observation have their own timings.
 
 In a bounded local check, a 150 dB HF Typical replay and two concurrent
 copies of it each used one worker, pinned to the same logical CPU on a
@@ -3339,6 +3403,25 @@ and render-buffer retries on that adapter. Allocation result masks use
 Heap indices are local to each adapter. The throughput effect of the
 placement change remains unmeasured.
 [Vulkan heap budgets and usage](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceMemoryBudgetPropertiesEXT.html)
+
+The fifth-generation run passed 128 of 130 cases. It rendered 590.91 billion
+IQ samples in 646.8 s, compared with 349.34 billion in 635.4 s in V4. The
+new VHF and UHF GPSDO geometries accounted for about 241.57 billion extra
+samples. All three adapters executed render and RX work. Reported render
+allocation retries fell from 380 to zero. GPU energy evaluations rose from
+2,494 to 32.26 million, and the GPU rolling-cell share moved from 3.49% to
+4.02%. The median host submit/fence interval per GPU batch on the 13
+unchanged HF IC-7100 geometries was 24.19 ms in V4 and 24.58 ms in V5.
+Hardware and concurrent load differed. The interval includes host waiting
+around submission and fence observation.
+[Vulkan queue submission](https://docs.vulkan.org/refpages/latest/refpages/source/vkQueueSubmit.html) ·
+[Vulkan fence waiting](https://docs.vulkan.org/refpages/latest/refpages/source/vkWaitForFences.html)
+
+Long projection now counts devices that can execute its selected route when
+deciding to probe another adapter. A context retired for that route or one
+lacking its arithmetic no longer fills the requested route width. The
+existing device limit still bounds the number of open contexts. Physical
+GPU throughput for this change remains unmeasured.
 
 In the 178.6 dB HF Worst replay, complete wall time was 208.19 s.
 Rendering took 167.32 s and receiver pushes 38.76 s. GPU rendering

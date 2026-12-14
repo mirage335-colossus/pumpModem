@@ -1345,6 +1345,8 @@ int main(int argc, char** argv) {
                           << " simulation_peak_buffer_bytes=" << work->peak_buffer_bytes;
                 print_work("simulation_render_cpu", work->render_cpu);
                 print_work("simulation_render_vulkan", work->render_vulkan);
+                if (work->channel_center_fading_db)
+                    std::cout << " channel_center_fading_db=" << *work->channel_center_fading_db;
                 if (const auto& stages = work->render_vulkan_stages; stages.batches) {
                     std::cout << " simulation_vulkan_batches=" << stages.batches
                               << " simulation_vulkan_failed_batches=" << stages.failed_batches
@@ -1452,6 +1454,11 @@ int main(int argc, char** argv) {
                 std::cout << " helper_carrier_hz=" << *result.helper_carrier_hz
                           << " helper_observed_through=" << result.helper_observed_through;
             if(result.processing.energy_maximum) std::cout << " energy_max=" << *result.processing.energy_maximum;
+            if (result.processing.energy_maximum_cutoff)
+                std::cout << " energy_max_cutoff=" << *result.processing.energy_maximum_cutoff;
+            if (result.processing.carrier_restart_maximum && result.processing.carrier_restart_maximum_cutoff)
+                std::cout << " carrier_restart_max=" << *result.processing.carrier_restart_maximum
+                          << " carrier_restart_max_cutoff=" << *result.processing.carrier_restart_maximum_cutoff;
             if(result.processing.coherent_maximum) std::cout << " coherent_max=" << *result.processing.coherent_maximum;
             if(result.processing.statistical_maximum) std::cout << " statistical_max=" << *result.processing.statistical_maximum;
             if (!result.error.empty()) std::cout << " error=" << result.error;

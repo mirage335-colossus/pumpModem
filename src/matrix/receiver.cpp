@@ -3414,7 +3414,7 @@ struct Receiver::Impl {
                         const auto result = detail::score_cpu({.rows = power, .positions = maps_for_address,
                             .hypotheses = {}, .tone_count = tones, .map_bank = {}, .bin_offsets = bins}, {0, 0, 0});
                         const auto z = keyed_energy_score(result, wander_energy_support(result.score, tones, scale, gain));
-                        if (result.word == candidate.word && z > cutoff && z > peak.score)
+                        if (result.word == candidate.word && z > peak.score)
                             peak = Peak{.start = start + std::uint64_t(timing) * aperture_step, .schedule = address,
                                 .word = result.word, .frequency = candidate.before_shift * double(bin_hz),
                                 .score = z, .cutoff = cutoff, .spread = plane != 0, .affine = {},
@@ -3432,7 +3432,11 @@ struct Receiver::Impl {
             add_work(stats.carrier_restart, work, elapsed);
             host_scoring_seconds += elapsed;
         }
-        return best;
+        if (std::isfinite(best.score) && (!stats.carrier_restart_maximum || best.score > *stats.carrier_restart_maximum)) {
+            stats.carrier_restart_maximum = best.score;
+            stats.carrier_restart_maximum_cutoff = cutoff;
+        }
+        return best.score > cutoff ? best : Peak{};
     }
 
     SearchPeaks score_tile(std::uint64_t start, unsigned count, std::stop_token stop, Affine affine,

@@ -4336,26 +4336,35 @@ void matrix_eme_suite_acquires_after_a_missed_sweep() {
     const auto& test=cases.front();
     const auto& profile=test.plan.profile;
     const auto suffix_words=eme_suite_late_entry_word_count(test);
-    constexpr matrix::UtcTime opening{1'797'225'779'200'000'000ns};
-    constexpr matrix::UtcTime suffix_opening{1'797'225'951'232'000'000ns};
-    constexpr std::uint64_t seed=12392118959969779172ull;
+    struct Replay {
+        matrix::UtcTime opening, suffix_opening;
+        std::uint64_t seed;
+    };
+    constexpr std::array replays{
+        Replay{matrix::UtcTime{1'797'225'779'200'000'000ns},matrix::UtcTime{1'797'225'951'232'000'000ns},
+            12392118959969779172ull},
+        // The outages masked the carrier on both ascending sweeps. The
+        // reversed sweep crosses it while DATA is on the air.
+        Replay{matrix::UtcTime{1'797'236'987'904'000'000ns},matrix::UtcTime{1'797'237'159'936'000'000ns},
+            9697306124153257753ull},
+    };
     constexpr unsigned workers=2;
     const auto workspace=suite_case_memory(test,workers,execution::worker_stack_bytes(),0,0);
-    // The seeded outage masks the carrier at the first sweep's dial crossing.
-    // Preserve the logged suffix opening while allowing a second sweep.
-    const auto result=simulate_suite_case(test,matrix::Compute::cpu,seed,opening,
-        [](unsigned,const matrix::Processing&) {},{},workers,std::size_t(workspace));
-    check(result.passed&&result.detail.find(" · 2 scored quiet slots")!=std::string::npos&&
-          result.detail.find(" · opens during lead-in")!=std::string::npos&&
-          result.detail.find(" · payload received")!=std::string::npos,result.detail.c_str());
-    const auto payload_address=matrix::utc_transmit_word_address(profile,suffix_opening,suffix_words+1);
-    check(result.scheduled_data_utc==suffix_opening&&result.data&&result.data->address==payload_address&&
-          result.data->score>result.data->cutoff,
-          "Matrix EME replay lost the scheduled UTC address or the final decoded payload");
-    check(result.receive_service&&result.receive_service->tuning_gaps>0&&
-          result.receive_service->input_gaps==result.receive_service->tuning_gaps&&
-          !result.receive_service->estimated_ceiling(),
-          "Matrix EME replay did not distinguish its tuning gaps from unexpected input loss");
+    for(const auto& replay:replays) {
+        const auto result=simulate_suite_case(test,matrix::Compute::cpu,replay.seed,replay.opening,
+            [](unsigned,const matrix::Processing&) {},{},workers,std::size_t(workspace));
+        check(result.passed&&result.detail.find(" · 2 scored quiet slots")!=std::string::npos&&
+              result.detail.find(" · opens during lead-in")!=std::string::npos&&
+              result.detail.find(" · payload received")!=std::string::npos,result.detail.c_str());
+        const auto payload_address=matrix::utc_transmit_word_address(profile,replay.suffix_opening,suffix_words+1);
+        check(result.scheduled_data_utc==replay.suffix_opening&&result.data&&result.data->address==payload_address&&
+              result.data->score>result.data->cutoff,
+              "Matrix EME replay lost the scheduled UTC address or the final decoded payload");
+        check(result.receive_service&&result.receive_service->tuning_gaps>0&&
+              result.receive_service->input_gaps==result.receive_service->tuning_gaps&&
+              !result.receive_service->estimated_ceiling(),
+              "Matrix EME replay did not distinguish its tuning gaps from unexpected input loss");
+    }
 }
 
 void matrix_test_suite_admits_long_cases_with_headroom() {

@@ -296,6 +296,7 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
         detail << " · Auto tuning " << (tuning->confirmed ? "confirmed" : "unconfirmed") << " · "
                << tuning->commands << " commands · final RX correction " << std::fixed << std::setprecision(0)
                << std::showpos << tuning->offset_hz << std::noshowpos << " Hz";
+        if (tuning->recenter_commands) detail << " · " << tuning->recenter_commands << " tracking retunes";
         if (planned_gaps) detail << " · " << planned_gaps << " tuning gaps";
         if (tuned && received_lead_in) detail << " · opens during lead-in";
     }

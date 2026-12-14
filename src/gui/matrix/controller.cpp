@@ -1850,6 +1850,9 @@ struct Controller::Impl {
                     <<model->maximum_carrier_slew_hz_per_second<<" Hz/s";
             out<<std::fixed<<std::setprecision(2);
         }
+        if(row.channel_center_fading_db)
+            out<<"\n  Sampled channel-center fading · "<<std::fixed<<std::setprecision(2)<<std::showpos
+                <<*row.channel_center_fading_db<<std::noshowpos<<" dB over unmuted final DATA";
         if(row.receive_assignments[0]||row.receive_assignments[1]||!row.projection_route.empty()) {
             out<<"\n  RX batches CPU "<<row.receive_assignments[0]<<" / GPU "<<row.receive_assignments[1];
             if(row.energy_hypotheses[0]||row.energy_hypotheses[1])
@@ -1867,6 +1870,9 @@ struct Controller::Impl {
                     <<" search units · "<<row.carrier_restart_words<<" recovered words";
             if(row.carrier_restart_quiet_bounds)
                 out<<" · "<<row.carrier_restart_quiet_bounds<<" ruled out by restart bound";
+            if(row.carrier_restart_maximum&&row.carrier_restart_maximum_cutoff)
+                out<<" · best fully scored candidate "<<std::fixed<<std::setprecision(3)
+                    <<*row.carrier_restart_maximum<<" / cutoff "<<*row.carrier_restart_maximum_cutoff;
         }
         if(row.rendered_samples[0]||row.rendered_samples[1]) {
             out<<"\n  Rendered IQ samples CPU "<<row.rendered_samples[0]<<" / GPU "<<row.rendered_samples[1]
@@ -1910,7 +1916,7 @@ struct Controller::Impl {
                     out<<" · "<<scoring.quota_throttled_rounds<<'/'<<scoring.quota_observed_rounds
                         <<" measured rounds overlapped CPU cgroup throttling";
                 else out<<" · CPU quota telemetry unavailable";
-                out<<" · "<<scoring.gpu_busy_sessions<<" busy GPU attempts";
+                out<<" · "<<scoring.gpu_busy_sessions<<" busy GPU attempts (shared receiver scorer)";
             } else out<<" · no scoring rounds measured";
             if(rx.projection_prefetch_wait_seconds>0.)
                 out<<" · "<<rx.projection_prefetch_wait_seconds<<" s projection prefetch start delay (may overlap)";

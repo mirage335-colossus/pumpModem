@@ -742,6 +742,7 @@ bool ProjectionPool::project_long(std::span<const Sample> input, std::span<std::
     const auto strategy = diffuse ? rolling_diffuse : tensor ? rolling_tensor : rolling_fft;
     auto& shape = state.long_shapes[strategy][count - 1];
     auto eligible = state.long_adapters(strategy);
+    const auto eligible_count = static_cast<unsigned>(std::popcount(eligible));
     if (max_width && !eligible) {
         // Keep each arithmetic route independent. Continue discovery across
         // adapters when an already prepared one cannot supply this route.
@@ -749,7 +750,10 @@ bool ProjectionPool::project_long(std::span<const Sample> input, std::span<std::
             state.prepare(state.active + 1, error);
             eligible = state.long_adapters(strategy);
         }
-    } else if (state.active < max_width && shape.samples >= 4 * state.active) {
+    } else if (eligible_count < max_width && state.active < state.limit && state.next_candidate < state.candidates.size() &&
+               shape.samples >= 4 * eligible_count) {
+        // An open adapter can be incompatible with this route or retired for
+        // it after a failure. Give a remaining adapter the chance to fill it.
         state.prepare(state.active + 1, error);
         eligible = state.long_adapters(strategy);
     }

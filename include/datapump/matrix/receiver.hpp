@@ -313,6 +313,9 @@ struct SimulationWork {
     // Overlap already included in render_seconds, not added to the wall total.
     double phase_overlap_seconds = 0;
     std::uint64_t phase_increments = 0; // Gaussian phase draws formed during preparation.
+    // Near-static diffuse power at the simulated channel center, sampled over
+    // unmuted portions of the last DATA word. Diagnostic only.
+    std::optional<double> channel_center_fading_db;
     double source_seconds = 0, vulkan_setup_seconds = 0; // Subsets of render_seconds.
     // Per-batch sums can overlap across devices and with phase preparation.
     // Byte counts describe mapped buffer traffic, not physical PCIe transfers.
@@ -394,6 +397,9 @@ struct Processing {
     Work carrier_restart; // Additional host scoring for one carrier restart.
     std::uint64_t carrier_restart_quiet_bounds = 0;
     std::uint64_t carrier_restart_words = 0;
+    // Best re-scored nomination and its cutoff. A bound can exclude a split
+    // before a keyed score is computed, so these can be absent.
+    std::optional<float> carrier_restart_maximum, carrier_restart_maximum_cutoff;
     std::uint64_t long_wander_support_pruned = 0; // CPU hypotheses proved below the exact incumbent.
     std::uint64_t long_wander_admission_certified = 0; // CPU hypotheses proved below the admission cutoff.
     std::uint64_t long_wander_grouped_paths = 0; // Adaptive paths corrected in CPU groups before dispatch.
