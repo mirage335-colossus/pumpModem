@@ -1096,6 +1096,7 @@ void assignment_rounds_share_work() {
             const std::array jobs{bench.job()};
             const auto report = run(ledger, knowledge, jobs, 4, 1);
             require(bench.each_once(), "Matrix assignment round on a throttled host lost or repeated a unit");
+            require(report.quota_observed, "Matrix lost available quota contention telemetry");
             if (round < 8) continue;
             shared += report.jobs[0].device[0].sessions != 0;
             unjudged += report.unjudged;
@@ -1853,6 +1854,9 @@ void post_dispatch_service_cost_reverses_optional_device_gain() {
     require(confirmed.report.audited > 0 && confirmed.audit_count == confirmed.report.audited &&
             confirmed.callback_input_seconds == confirmed.report.seconds,
             "Matrix confirmation did not follow audit checks or changed raw round timing");
+    require(raw.report.completion_seconds >= raw.report.seconds &&
+            confirmed.report.completion_seconds >= confirmed.report.seconds && !raw.report.quota_observed,
+            "Matrix scoring completion or quota telemetry reported an unobserved interval");
     const auto& job = confirmed.report.jobs[0];
     require(job.host_units > 0 && confirmed.host_unit == job.host_lane_seconds / job.host_units,
             "Matrix confirmation time contaminated host per-unit calibration");
@@ -2128,6 +2132,7 @@ void busy_device_preserves_host_service_and_calibration() {
     const auto probe_interval = cost.probe_interval;
     ledger.health[0][0].status = "receipt from a previous session";
     bool busy = true;
+    bool empty_dispatch = false;
     unsigned attempts = 0;
     std::array<unsigned, 8> scored{};
     const std::array jobs{Job{
@@ -2138,6 +2143,7 @@ void busy_device_preserves_host_service_and_calibration() {
         .session = [&](unsigned, const Claim& claim, std::string&) -> std::optional<bool> {
             ++attempts;
             if (busy) return std::nullopt;
+            if (empty_dispatch) return true;
             for (auto range = claim(8); range.count; range = claim(8))
                 for (auto unit = range.first; unit < range.first + range.count; ++unit) ++scored[unit];
             return true;
@@ -2146,13 +2152,21 @@ void busy_device_preserves_host_service_and_calibration() {
     auto report = run(ledger, knowledge, jobs, 1, 1);
     const auto each_once = [&] { return std::ranges::all_of(scored, [](unsigned count) { return count == 1; }); };
     require(attempts == 1 && each_once() && report.jobs[0].host_units == scored.size() &&
+            report.gpu_busy_sessions == 1 &&
             report.jobs[0].device[0].sessions == 0 && !cost.warmed && cost.probe_interval == probe_interval &&
             !ledger.health[0][0].rest && ledger.health[0][0].status == "receipt from a previous session",
-            "Matrix learned from a busy adapter or withheld its work from the host");
+            "Matrix did not count a busy adapter separately from dispatched work");
     busy = false;
+    empty_dispatch = true;
     scored.fill(0);
     report = run(ledger, knowledge, jobs, 1, 1);
-    require(attempts == 2 && each_once() && report.jobs[0].device[0].units == scored.size() && cost.warmed,
+    require(attempts == 2 && each_once() && report.gpu_busy_sessions == 0 &&
+            report.jobs[0].device[0].sessions == 0 && !cost.warmed,
+            "Matrix counted an empty successful adapter session as contention");
+    empty_dispatch = false;
+    scored.fill(0);
+    report = run(ledger, knowledge, jobs, 1, 1);
+    require(attempts == 3 && each_once() && report.jobs[0].device[0].units == scored.size() && cost.warmed,
             "Matrix did not reuse a formerly busy adapter when it returned");
 }
 

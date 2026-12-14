@@ -540,17 +540,19 @@ struct Report {
     // Device units whose results were withdrawn. Score them on the host.
     std::vector<std::pair<unsigned, std::uint32_t>> repair;
     double seconds = 0.;
+    double completion_seconds = 0.; // Wall time through the end of finish().
     std::uint32_t background_units = 0;
     std::uint32_t audited = 0, disagreed = 0; // Units compared with the host reference.
+    std::uint32_t gpu_busy_sessions = 0; // Optional sessions that found a busy shared adapter.
     unsigned lanes = 1;
     unsigned yielding = 0; // Host lanes that stood aside during device sessions.
     // Seconds in which no host lane finished anything, as under a processor
     // quota or a suspended process. They are left out of what a device is
     // judged by and of its tile timings.
     double paused_seconds = 0.;
-    // The kernel stopped the process for its processor quota during the
-    // round, and the round was not used to judge a device.
-    bool throttled = false, unjudged = false;
+    // The kernel reported a process CPU quota stop during this round.
+    // An unjudged round omits the device gain sample from calibration.
+    bool quota_observed = false, throttled = false, unjudged = false;
 };
 
 class Round {
@@ -669,6 +671,7 @@ private:
     std::array<Session, device_limit> sessions_{};
     // One writer per device until the last coordinator takes over recovery.
     std::array<std::uint32_t, device_limit> failed_device_jobs_{};
+    std::array<std::uint32_t, device_limit> busy_device_sessions_{};
     std::array<std::array<DeviceWork, device_limit>, job_limit> device_work_{};
     std::array<std::array<bool, kind_count>, device_limit> explored_{}, eligible_{}, ran_{}, tried_{}, shared_{};
     bool solo_ = false;

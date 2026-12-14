@@ -4176,13 +4176,18 @@ void matrix_test_suite_checks_data_and_scored_quiet() {
     const matrix_ui::SuiteCase test{inputs.spread,"None",inputs.path_loss_db,std::move(plan),suite};
     std::uint64_t cpu_assignments=0, gpu_assignments=0;
     std::uint64_t rendered_samples=0, received_samples=0;
+    double receiver_seconds=0., receiver_setup_seconds=0.;
     unsigned last_progress=0;
     const auto result=matrix_ui::simulate_suite_case(test,matrix::Compute::cpu,0x65a733f24b180027ull,
         matrix::UtcTime{1'800'000'000s},[&](unsigned progress,const matrix::Processing& processing) {
             cpu_assignments=processing.cpu_assignments();
             gpu_assignments=processing.gpu_assignments();
             received_samples=processing.received;
-            if(const auto& work=processing.simulation_work)rendered_samples=work->render_cpu.units;
+            if(const auto& work=processing.simulation_work) {
+                rendered_samples=work->render_cpu.units;
+                receiver_seconds=work->receiver_seconds;
+                receiver_setup_seconds=work->receiver_setup_seconds;
+            }
             last_progress=progress;
         },{});
     check(result.passed&&result.detail.starts_with("Passed · DATA 1/1 · scored quiet"),
@@ -4194,6 +4199,17 @@ void matrix_test_suite_checks_data_and_scored_quiet() {
     check(last_progress==100&&cpu_assignments>0&&gpu_assignments==0&&
           rendered_samples==received_samples&&rendered_samples>test.plan.profile.block_samples(),
           "Completed CPU suite simulation did not publish its actual work totals");
+    check(result.receive_service&&result.receive_service->estimated_ceiling()&&
+          receiver_seconds>0.&&result.receive_service->setup_seconds==receiver_setup_seconds&&
+          result.receive_service->service_seconds==receiver_seconds+receiver_setup_seconds&&
+          result.receive_service->capture_seconds==double(received_samples)/test.plan.profile.iq_rate_hz(),
+          "Completed CPU replay did not use its physical capture duration and full receiver service for its ceiling");
+    const matrix_ui::SuiteReceiverService service{.capture_seconds=12.,.service_seconds=3.,.setup_seconds=.5};
+    auto gapped=service;
+    gapped.input_gaps=1;
+    check(service.estimated_ceiling()==4.&&!gapped.estimated_ceiling()&&
+          !matrix_ui::SuiteReceiverService{}.estimated_ceiling(),
+          "Matrix suite misquoted measured service or assigned a ceiling to a gapped or unmeasured replay");
 
     constexpr std::array<std::uint16_t,3> payloads{matrix_ui::suite_payload,0x2cd,0x121};
     constexpr std::uint64_t seed=0x65a733f24b180027ull;
@@ -4381,6 +4397,7 @@ void matrix_test_suite_admits_long_cases_with_headroom() {
         std::optional<std::size_t> initial_case;
         bool saw_ram_wait=false, spared_workers=false, started_extra_under_pressure=false;
         bool overlapped=false, cancelled_all=false, invalid_worker_totals=false, invalid_workspace_totals=false;
+        bool measured_overlap=false, cancelled_without_estimates=false;
         bool restored_headroom=false;
         std::optional<std::chrono::steady_clock::time_point> pressure_started;
         const SuiteResources resources=[&]() -> std::shared_ptr<const ResourceHistory> {
@@ -4408,6 +4425,9 @@ void matrix_test_suite_admits_long_cases_with_headroom() {
                 cancelled_all=status.workers_leased==0&&status.workspace_leased_bytes==0&&
                     status.peak_workspace_leased_bytes>=first_case_minimum&&
                     std::ranges::all_of(rows,[](const auto& row) {return row.phase==SuitePhase::cancelled;});
+                cancelled_without_estimates=std::ranges::none_of(rows,[](const auto& row) {
+                    return row.receive_service.has_value();
+                });
                 return;
             }
             const auto making_progress=[](const auto& row) {
@@ -4431,6 +4451,9 @@ void matrix_test_suite_admits_long_cases_with_headroom() {
             if((unrelated_gpu||(initial_case&&making_progress(rows[*initial_case])))&&
                std::ranges::count_if(rows,making_progress)>1) {
                 overlapped=true;
+                measured_overlap=std::ranges::all_of(rows|std::views::filter(making_progress),[](const auto& row) {
+                    return row.peak_concurrent_cases>=2;
+                });
                 cancellation.request_stop();
             }
         },cancellation.get_token());
@@ -4442,6 +4465,8 @@ void matrix_test_suite_admits_long_cases_with_headroom() {
         check(overlapped,unrelated_gpu?"An unrelated low-VRAM adapter serialized the HF suite":
             "HF suite kept other cases queued after RAM returned while the first case was still running");
         check(cancelled_all,"Cancelling the overlapping long HF cases did not retire the whole queue");
+        check(measured_overlap&&cancelled_without_estimates,
+              "Matrix lost replay overlap context or counted cancelled work as complete receiver service");
     }
 }
 
@@ -5005,6 +5030,23 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
         return done();
     };
     const auto heading=[](Suite suite) {return "\n"+std::string(matrix_ui::spread_test_suite_name(suite))+"\n";};
+    const auto check_processing_estimate=[](std::string_view details) {
+        constexpr std::string_view estimate="\n  Estimated processing ceiling ";
+        const auto ceiling_at=details.find(estimate);
+        check(ceiling_at!=std::string_view::npos,"A completed Matrix replay omitted its processing ceiling");
+        const auto value_at=ceiling_at+estimate.size();
+        const auto ceiling_line=details.substr(value_at,details.find('\n',value_at)-value_at);
+        const auto unit_at=ceiling_line.find("× real time");
+        check(unit_at!=0&&unit_at!=std::string_view::npos,
+              "A completed Matrix replay omitted its numeric real-time ceiling");
+        const auto value=ceiling_line.substr(0,unit_at);
+        double ceiling=0.;
+        const auto parsed=std::from_chars(value.data(),value.data()+value.size(),ceiling);
+        check(parsed.ec==std::errc{}&&parsed.ptr==value.data()+value.size()&&std::isfinite(ceiling)&&ceiling>0.,
+              "Matrix reported an invalid processing ceiling for a completed replay");
+        check(details.find("\n  Scoring contention")!=std::string_view::npos,
+              "A completed Matrix replay omitted its scoring contention telemetry");
+    };
     const auto check_report=[&](std::span<const matrix_ui::SuiteCase> expected,bool require_terminal=false) {
         const auto log="\n"+app.field(F::matrix_suite_results).text;
         check(log.find("\nUHF CB-class\n")==std::string::npos,
@@ -5061,7 +5103,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             })==std::ssize(expected),"Matrix family suite replayed the wrong number of cases");
         std::size_t search_from=0;
         std::optional<Suite> suite;
-        for(const auto& test_case:expected) {
+        for(auto it=expected.begin();it!=expected.end();++it) {
+            const auto& test_case=*it;
             if(suite!=test_case.suite) {
                 suite=test_case.suite;
                 search_from=log.find(heading(*suite),search_from);
@@ -5098,6 +5141,13 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
                       "A running Matrix Test Suite case omitted its worker allocation or launch time");
             const auto detail_start=search_from==std::string::npos?log.size():search_from+1;
             const auto detail=log.substr(detail_start,log.find('\n',detail_start)-detail_start);
+            if(require_terminal) {
+                const auto next=it+1;
+                const auto next_at=next==expected.end()?log.size():
+                    log.find("\n"+std::string(next->label)+" · ",detail_start);
+                check(next_at!=std::string::npos,"Matrix report omitted the next completed replay");
+                check_processing_estimate(std::string_view(log).substr(search_from,next_at-search_from));
+            }
             if(line.find(" · propagation seed ")!=std::string::npos) {
                 const bool shared=test_case.plan.declared_oscillators.shared_reference;
                 const bool eme=matrix_ui::is_eme_spread_test_suite(test_case.suite);
@@ -5222,6 +5272,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
           eme_report.find("Scheduled RF interruption · DATA word 1")!=std::string::npos&&
           eme_report.find(" · shared reference")!=std::string::npos,
           "Completed EME suite did not report the supplied link and its scheduled interruption");
+    check_processing_estimate(eme_report);
     app.activate(run_eme_xo);
     check(!runs_enabled(true)&&app.control(cancel).enabled,
           "The EME hobbyist XO action was not interlocked with the other test-suite controls");
@@ -5359,6 +5410,9 @@ void matrix_sub9_test_suites() {
           miss_progress==100&&exhausted&&projection_cells>0&&
           projection_cells<=starts*missed_profile.tone_count()*missed_profile.cells_per_tone,
           "Matrix Sub9 suite searched for new DATA through the quiet interval after a scheduled miss");
+    check(miss.receive_service&&miss.receive_service->acquisition_exhausted&&
+          !miss.receive_service->estimated_ceiling(),
+          "An exhausted bounded Sub9 replay reported an unrestricted processing ceiling");
     const auto peak=miss.detail.find(" · peak RX energy score ");
     check(peak!=std::string::npos&&miss.detail.find(" / cutoff ",peak)!=std::string::npos,
           "Matrix Sub9 suite omitted the receiver's observed score or its cutoff on a DATA miss");
@@ -5438,6 +5492,8 @@ void matrix_sub9_test_suites() {
           log.find("Highest planned loss")==std::string::npos&&log.find("\nHF ")==std::string::npos&&
           log.find("RX batches CPU")!=std::string::npos&&log.find("Rendered IQ samples CPU")!=std::string::npos,
           "Matrix Sub-9kHz report included HF cases, lost its fixed settings or missed shared processing activity");
+    check(count("\n  Estimated processing ceiling ")==cases.size()&&count("\n  Scoring contention")==cases.size(),
+          "Completed Sub9 replays did not report processing evidence alongside their DATA verdicts");
     check(count(" · contrast modeled with 33.33% tone loss · uninterrupted margin ")==sub_suites.size()&&
           count(" of 32 · --data-outage ")==cases.size()-sub_suites.size()&&
           count(" of 64 · --data-outage ")==sub_suites.size(),

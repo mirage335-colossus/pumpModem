@@ -624,6 +624,8 @@ const verifyFailureLog=()=>{
     assert.doesNotMatch(report,/ · (?:Passed|Skipped|Cancelled|Running|Queued)\b/,
         'Matrix continuous testing logged an incomplete or nonfailure case');
     if(report)assert.match(report,/ · Failed\b/,'Matrix continuous results lack a failure record');
+    if(report.includes(' s case wall'))assert.match(report,/\n  Estimated processing ceiling /,
+        'Matrix continuous results omitted processing evidence for an executed failure');
 };
 verifyFailureLog();
 await act(4,control('Cancel').id);

@@ -1612,6 +1612,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     };
     std::optional<detail::AutomaticTuner> tuner;
     if (settings.automatic_tuning) {
+        const auto setup_started = Clock::now();
         static_assert(detail::AutomaticTuner::look_samples == input_chunk);
         // Include the declared device allowance and the public bounds for
         // receiver audio-clock contribution and bulk Doppler. No realized
@@ -1624,6 +1625,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         const auto word_budget = 1.25 * word_seconds * requested.carrier_slew_hz_per_second.value_or(0.f) +
             profile.tone_spacing_hz();
         tuner.emplace(envelope, profile.block_samples(), requested.carrier_radius_hz, word_budget, stop);
+        work.receiver_setup_seconds += elapsed(setup_started);
     }
     const auto tuning_report = [&]() -> std::optional<SimulationTuningReport> {
         if (tuner) return tuner->report();
@@ -1658,6 +1660,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         search.first_ordinal = schedule.first_ordinal;
         search.configured_utc_opening = utc_opening;
     }
+    const auto receiver_setup_started = Clock::now();
     Receiver receiver(profile, key, search);
     const auto elapsed_capture = [&](std::size_t frame) -> long double {
         if (declared) return declared->source_sample(frame, iq_rate) / iq_rate;
@@ -1671,6 +1674,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                                              elapsed_capture(output_count - 1));
         receiver.set_capture_utc(*capture_utc);
     }
+    work.receiver_setup_seconds += elapsed(receiver_setup_started);
     std::optional<modem::detail::SpreadRay> two_ray;
     if (settings.channel == Channel::two_ray) {
         two_ray.emplace(iq_rate, settings.spread_hz, settings.seed ^ 0x4d41545249585452ULL);
@@ -2255,8 +2259,11 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     }
     if (stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");
     std::vector<Receipt> final_receipts;
-    if (auto missed = finish_capture_gap())
-        final_receipts.push_back(std::move(*missed));
+    if (unobserved_samples) {
+        const auto receiver_started = Clock::now();
+        if (auto missed = finish_capture_gap()) final_receipts.push_back(std::move(*missed));
+        work.receiver_seconds += elapsed(receiver_started);
+    }
     auto result = snapshot();
     update({std::move(final_receipts), result, output_count, output_count, oscillator_report(output_count), tuning_report()});
     return result;

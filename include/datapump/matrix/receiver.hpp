@@ -276,6 +276,11 @@ struct Work {
     double last_seconds = 0, total_seconds = 0;
 };
 
+struct ScoringContention {
+    std::uint64_t rounds = 0, quota_observed_rounds = 0, quota_throttled_rounds = 0, gpu_busy_sessions = 0;
+    double completion_seconds = 0., host_pause_seconds = 0.;
+};
+
 struct AdapterWork {
     std::array<std::uint8_t, 16> uuid{};
     std::string name;
@@ -302,6 +307,7 @@ struct SimulationAdapterWork {
 struct SimulationWork {
     // Disjoint wall intervals for simulation work. Receiver timing includes its DSP stages below.
     double phase_seconds = 0, render_seconds = 0, receiver_seconds = 0, observer_seconds = 0;
+    double receiver_setup_seconds = 0;
     // Overlap already included in render_seconds, not added to the wall total.
     double phase_overlap_seconds = 0;
     double source_seconds = 0, vulkan_setup_seconds = 0; // Subsets of render_seconds.
@@ -334,6 +340,7 @@ struct Processing {
     Work projection_prefetch, projection_prefetch_gpu;
     Work projection_clock;
     Work scoring_overlap; // Coarse scoring rounds shared by host lanes and devices.
+    ScoringContention scoring_contention; // Scoring round service and observed contention.
     // Shift runs a device scored that the host also scored for comparison,
     // and those whose comparison exceeded the dispatch guard.
     std::uint64_t scoring_audits = 0, scoring_audit_failures = 0;

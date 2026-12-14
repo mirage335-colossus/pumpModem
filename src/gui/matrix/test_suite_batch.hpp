@@ -40,8 +40,10 @@ struct SuiteRow {
     SuitePhase phase = SuitePhase::queued;
     unsigned percent = 0;
     unsigned worker_lanes = 0;
+    unsigned peak_concurrent_cases = 0;
     std::uint64_t workspace_leased_bytes = 0;
     double launch_offset_seconds = 0;
+    double overlapping_case_seconds = 0;
     std::array<std::uint64_t, 2> receive_assignments{}, render_assignments{};
     std::array<std::uint64_t, 2> energy_hypotheses{}, rolling_cells{}, rendered_samples{};
     std::uint64_t admission_certificates = 0;
@@ -51,6 +53,7 @@ struct SuiteRow {
     unsigned render_workspace_deferrals = 0, render_workspace_recoveries = 0;
     std::string projection_route, projection_status, render_status;
     std::optional<SuiteStageTimes> stages;
+    std::optional<SuiteReceiverService> receive_service;
     matrix::SimulationWork::VulkanStages vulkan_timing;
     std::optional<double> wall_seconds;
     std::optional<SuiteDataEvidence> data;
@@ -165,6 +168,19 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
     execution::Mutex mutex;
     execution::StopCondition updated;
     bool progress_pending = false;
+    unsigned in_flight = 0;
+    auto last_case_transition = batch_started;
+    // Called with the results lock held, before changing which cases have
+    // been admitted and are still outstanding. This measures suite overlap,
+    // independent of whether the cases used the same device at that instant.
+    const auto record_overlap = [&](Clock::time_point now) {
+        if (in_flight > 1) {
+            const auto seconds = std::chrono::duration<double>(now - last_case_transition).count();
+            for (auto& row : rows)
+                if (row.phase == SuitePhase::running) row.overlapping_case_seconds += seconds;
+        }
+        last_case_transition = now;
+    };
     std::vector<ActiveCase> active;
     active.reserve(case_limit);
     std::random_device entropy;
@@ -329,12 +345,13 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                     if (search.grouped_carrier_corrections) memory = grouped;
                 }
 
-                row.phase = SuitePhase::running;
-                changed = true;
-                --waiting;
                 const auto seed = seeds();
                 const auto date = std::chrono::time_point_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now());
                 const auto launch = Clock::now();
+                record_overlap(launch);
+                row.phase = SuitePhase::running;
+                changed = true;
+                --waiting;
                 try {
                     auto outages = suite_data_outages(cases[i], suite_case_payloads(cases[i].suite), seed);
                     execution::Task worker([&, i, lanes, seed, date, memory, outages,
@@ -394,11 +411,15 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                         }
                         std::lock_guard guard(mutex);
                         auto& current = rows[i];
+                        const auto finished = Clock::now();
+                        record_overlap(finished);
+                        --in_flight;
                         current.phase = result.passed ? SuitePhase::passed : cancellation.stop_requested()
                             ? SuitePhase::cancelled : SuitePhase::failed;
-                        current.wall_seconds = std::chrono::duration<double>(Clock::now() - started).count();
+                        current.wall_seconds = std::chrono::duration<double>(finished - started).count();
                         current.data = result.data;
                         current.scheduled_data_utc = result.scheduled_data_utc;
+                        if (current.phase != SuitePhase::cancelled) current.receive_service = result.receive_service;
                         current.detail = current.phase == SuitePhase::cancelled ? "Cancelled" : std::move(result.detail);
                         updated.notify_one();
                     });
@@ -407,6 +428,10 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                     status.workspace_leased_bytes = reserved;
                     if (headroom.vram_available) vram_leased_since_sample += suite_gpu_case_memory;
                     active.push_back({i, lanes, memory, std::move(worker)});
+                    ++in_flight;
+                    for (auto& other : rows)
+                        if (other.phase == SuitePhase::running)
+                            other.peak_concurrent_cases = std::max(other.peak_concurrent_cases, in_flight);
                     row.worker_lanes = lanes;
                     row.workspace_leased_bytes = memory;
                     row.launch_offset_seconds = std::chrono::duration<double>(launch - batch_started).count();

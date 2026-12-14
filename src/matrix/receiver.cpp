@@ -128,6 +128,15 @@ void add_work(Work& work, std::size_t units, double elapsed) {
     work.total_seconds += elapsed;
 }
 
+void record_scoring_contention(ScoringContention& contention, const detail::assignment::Report& report) {
+    ++contention.rounds;
+    contention.completion_seconds += report.completion_seconds;
+    contention.host_pause_seconds += report.paused_seconds;
+    contention.quota_observed_rounds += report.quota_observed;
+    contention.quota_throttled_rounds += report.throttled;
+    contention.gpu_busy_sessions += report.gpu_busy_sessions;
+}
+
 void record(Work& work, Clock::time_point start, std::size_t units) {
     work.last_seconds = seconds(start);
     work.total_seconds += work.last_seconds;
@@ -2340,6 +2349,7 @@ struct Receiver::Impl {
             return seconds(finalize_started);
         };
         const auto report = devices || !device_ahead.coordinates.empty() ? round.finish(finalize) : round.finish();
+        record_scoring_contention(stats.scoring_contention, report);
         stats.scoring_audits += report.audited;
         stats.scoring_audit_failures += report.disagreed;
         stats.scoring_audit_energy_difference = std::max(stats.scoring_audit_energy_difference, energy_difference);
@@ -3072,6 +3082,7 @@ struct Receiver::Impl {
             repair_seconds = seconds(started);
             return repair_seconds;
         });
+        record_scoring_contention(stats.scoring_contention, report);
         stats.scoring_audits += report.audited;
         stats.scoring_audit_failures += report.disagreed;
         stats.scoring_audit_energy_difference = std::max(stats.scoring_audit_energy_difference, difference);

@@ -135,11 +135,27 @@ struct SuiteDataEvidence {
     bool keyed_placement = false;
 };
 
+struct SuiteReceiverService {
+    double capture_seconds = 0, service_seconds = 0, setup_seconds = 0;
+    std::uint64_t input_gaps = 0;
+    bool acquisition_exhausted = false;
+    double projection_prefetch_wait_seconds = 0;
+    matrix::ScoringContention scoring_contention;
+
+    std::optional<double> estimated_ceiling() const {
+        if (input_gaps || acquisition_exhausted || !(capture_seconds > 0.) || !(service_seconds > 0.) ||
+            !std::isfinite(service_seconds)) return {};
+        const auto rate = capture_seconds / service_seconds;
+        return std::isfinite(rate) ? std::optional{rate} : std::nullopt;
+    }
+};
+
 struct SuiteResult {
     bool passed = false;
     std::string detail;
     std::optional<SuiteDataEvidence> data;
     std::optional<matrix::UtcTime> scheduled_data_utc;
+    std::optional<SuiteReceiverService> receive_service{};
 };
 
 inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute compute, std::uint64_t seed,
@@ -271,7 +287,17 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
     if (unexpected_data) detail << " · " << unexpected_data << " unexpected DATA";
     if (unexpected_closures) detail << " · " << unexpected_closures << " unexpected closures";
     if (!gaps_match) detail << " · " << processing.input_gaps << " input gaps";
-    return {passed, detail.str(), data, channel.scheduled_data_utc};
+    SuiteResult result{passed, detail.str(), data, channel.scheduled_data_utc};
+    if (const auto& work = processing.simulation_work) {
+        result.receive_service = SuiteReceiverService{
+            .capture_seconds = double(processing.received) / profile.iq_rate_hz(),
+            .service_seconds = work->receiver_seconds + work->receiver_setup_seconds,
+            .setup_seconds = work->receiver_setup_seconds, .input_gaps = processing.input_gaps,
+            .acquisition_exhausted = processing.acquisition_exhausted,
+            .projection_prefetch_wait_seconds = processing.projection_queue_wait_seconds,
+            .scoring_contention = processing.scoring_contention};
+    }
+    return result;
 }
 
 } // namespace datapump::gui::matrix_ui

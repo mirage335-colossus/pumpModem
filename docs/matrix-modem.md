@@ -2768,6 +2768,34 @@ results record failed cases only, while the status shows progress, completed
 rounds, failures and skips. When the failure log reaches 256 KiB, it drops the
 oldest entries and shows how many were omitted in the status.
 
+The **Estimated processing ceiling** is the number of seconds of captured IQ
+processed per second of receiver service, expressed as a multiple of real
+time. The numerator uses the physical IQ rate of the replayed profile,
+including Sub9. Service time includes receiver setup once, sample ingest,
+search, decisions and any tuner work. Rendering and display callbacks have
+separate timings. Contention encountered by the receiver is already in its
+elapsed service time. The ceiling is unavailable when the replay ends early,
+has input gaps or stops scoring after exhausting bounded acquisition. A DATA
+miss can still produce an estimate if the configured search ran to completion.
+
+For relative comparisons, match the waveform, search and reception outcome,
+and check worker lanes, DSP lease and suite overlap. The log shows peak cases
+in flight and time with a peer case in flight. The **Scoring contention** line
+shows elapsed completed scoring rounds, gaps in host progress detected by the
+scheduler, and optional GPU scoring attempts declined because the adapter was
+already in use. CPU quota stops are counted over rounds with usable quota
+telemetry. Projection prefetch start delay can overlap other work. A single
+replay estimates capacity for its workload and resource allocation. A
+continuous busy stream or a capture that never acquires DATA can have a
+different cost.
+
+In a bounded local check, a 150 dB HF Typical replay and two concurrent
+copies of it each used one worker, pinned to the same logical CPU on a
+Ryzen 5650U. All three captures recovered DATA and scored quiet, with 18 CPU
+assignments and six scoring rounds per 11.11 s capture. The estimated ceiling
+was 27.2× real time with one replay and 13.4–13.6× per replay with two. The
+replays shared the propagation seed and used fresh background noise.
+
 At a 30 MHz shift, the Mediocre declaration permits ±1,200 Hz of pairwise
 RF error. Its cases use the [wide-offset SSB planner](#wide-offset-ssb-links).
 The Free-Running Crystal declaration permits ±3,000 Hz of RF error and its

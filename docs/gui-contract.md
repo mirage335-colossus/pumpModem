@@ -112,6 +112,8 @@ A complete pasted link command starts from the default IF and tuner settings.
 A partial command edits its supplied fields.
 The tab runs individual suites, all suites in a selected group, or all suites.
 It shows CPU and GPU activity and admits concurrent cases on native builds.
+Completed replays log an estimated processing ceiling relative to real time,
+with receiver timing, scoring contention and concurrent-case overlap.
 [Matrix Test Suites](matrix-modem.md#test-suites)
 
 A new modem declares its simulation capability and startup state in

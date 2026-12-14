@@ -373,6 +373,7 @@ void Round::run_session(unsigned device, Choice choice) {
     // A busy adapter, or an adapter that reached the queue after its last
     // claim was taken, measured neither a device dispatch nor a failure.
     if (!session.tiles && (!result || *result)) {
+        if (!result) ++busy_device_sessions_[device];
         if (choice.trial) trial_taken_.store(false, std::memory_order_relaxed);
         return;
     }
@@ -1041,6 +1042,7 @@ Report Round::finish(const std::function<double(const Report&)>& finalize) {
     report.lanes = lanes_;
     report.yielding = yield_;
     report.background_units = std::min(background_next_.load(std::memory_order_relaxed), background_units_);
+    for (const auto sessions : busy_device_sessions_) report.gpu_busy_sessions += sessions;
     std::array<double, kind_count> host_seconds{};
     std::array<std::uint64_t, kind_count> host_units{};
     std::array<std::array<std::uint32_t, kind_count>, device_limit> device_units{};
@@ -1116,6 +1118,7 @@ Report Round::finish(const std::function<double(const Report&)>& finalize) {
     // limit keeps a host that is stopped in every round from hiding one.
     if (intact && throttles_before_ && ledger_.throttles) {
         const auto after = ledger_.throttles();
+        report.quota_observed = after.has_value();
         report.throttled = after && *after != *throttles_before_;
     }
     report.unjudged = report.throttled && devices_scored && ledger_.unjudged_rounds < unjudged_round_limit;
@@ -1241,6 +1244,7 @@ Report Round::finish(const std::function<double(const Report&)>& finalize) {
                     ? probe_interval_minimum : std::min(probe_interval_limit, 2 * cost.probe_interval);
         }
     ++knowledge_.rounds;
+    report.completion_seconds = seconds(Clock::now() - started_);
     return report;
 }
 
