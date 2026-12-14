@@ -5,12 +5,18 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <limits>
 #include <span>
 #include <stop_token>
 #include <vector>
+
+#if (defined(__GNUC__) || defined(__clang__)) && (defined(__x86_64__) || defined(__i386__))
+#include <immintrin.h>
+#define DATAPUMP_MATRIX_RESTART_AVX2 1
+#endif
 
 namespace datapump::matrix::detail {
 
@@ -40,6 +46,53 @@ struct FragmentChoices {
         }
     }
 };
+
+#if defined(DATAPUMP_MATRIX_RESTART_AVX2)
+// In a broad search a word has contiguous power bins across carrier centers.
+// Accumulate these in parallel, retaining the exact scalar tone order. Only
+// centers above the current runner-up can change the two choices. Visiting
+// those mask bits from low to high preserves the earlier center on ties.
+__attribute__((target("avx2")))
+inline void collect_centers(std::span<const float> power, std::span<const std::uint32_t> positions,
+                            unsigned tones, unsigned word, int first, int last, bool reverse,
+                            FragmentChoices* choices) {
+    constexpr int tile = 128;
+    for (int base = first; base <= last; base += tile) {
+        alignas(32) double sums[tile]{};
+        const int count = std::min(tile, last + 1 - base);
+        for (unsigned step = 0; step < tones - 1; ++step) {
+            const auto tone = reverse ? tones - 1 - step : step;
+            auto& best = choices[reverse ? tone - 1 : tone];
+            const auto* row = power.data() + std::size_t(tone) * projection_bins;
+            const unsigned bin = unsigned(2 * first_bin + base) + 2 * positions[std::size_t(tone) * words + word];
+            for (int offset = 0; offset < count; offset += 8) {
+                const auto index = (bin + unsigned(offset)) & (projection_bins - 1);
+                const auto* values = row + index;
+                float wrapped[8];
+                if (index + 8 > projection_bins) [[unlikely]] {
+                    for (unsigned lane = 0; lane < 8; ++lane)
+                        wrapped[lane] = row[(index + lane) & (projection_bins - 1)];
+                    values = wrapped;
+                }
+                auto* totals = sums + offset;
+                const auto low = _mm256_add_pd(_mm256_load_pd(totals), _mm256_cvtps_pd(_mm_loadu_ps(values)));
+                const auto high = _mm256_add_pd(_mm256_load_pd(totals + 4), _mm256_cvtps_pd(_mm_loadu_ps(values + 4)));
+                _mm256_store_pd(totals, low);
+                _mm256_store_pd(totals + 4, high);
+                const auto second = _mm256_set1_pd(best.power[1]);
+                unsigned eligible = _mm256_movemask_pd(_mm256_cmp_pd(low, second, _CMP_GT_OQ)) |
+                    (_mm256_movemask_pd(_mm256_cmp_pd(high, second, _CMP_GT_OQ)) << 4);
+                while (eligible) {
+                    const auto lane = std::countr_zero(eligible);
+                    if (offset + lane >= count) break;
+                    best.consider(totals[lane], base + offset + lane);
+                    eligible &= eligible - 1;
+                }
+            }
+        }
+    }
+}
+#endif
 
 } // namespace carrier_restart_detail
 
@@ -73,12 +126,25 @@ inline std::vector<CarrierRestartCandidate> nominate_carrier_restarts(
     const auto splits = tones - 1;
     std::vector<CarrierRestartCandidate> result(splits);
     std::vector<double> best(splits, no_power);
-    std::vector<FragmentChoices> before(std::size_t(splits) * word_tile);
+    unsigned tile_words = word_tile;
+#if defined(DATAPUMP_MATRIX_RESTART_AVX2)
+    // One word's two choice rows and the center tile fit within the existing
+    // word-tiled scratch allowance, including the smallest admitted split.
+    if (last_shift - first_shift >= 32 && __builtin_cpu_supports("avx2")) tile_words = 1;
+#endif
+    std::vector<FragmentChoices> before(std::size_t(splits) * tile_words);
     std::vector<FragmentChoices> after(before.size());
     static_assert(words % word_tile == 0);
-    for (unsigned first_word = 0; first_word < words; first_word += word_tile) {
+    for (unsigned first_word = 0; first_word < words; first_word += tile_words) {
         std::ranges::fill(before, FragmentChoices{});
         std::ranges::fill(after, FragmentChoices{});
+#if defined(DATAPUMP_MATRIX_RESTART_AVX2)
+        if (tile_words == 1) {
+            if (stop.stop_requested()) throw Error("Matrix carrier restart search was cancelled.");
+            collect_centers(power, positions, tones, first_word, first_shift, last_shift, false, before.data());
+            collect_centers(power, positions, tones, first_word, first_shift, last_shift, true, after.data());
+        } else
+#endif
         for (int shift = first_shift; shift <= last_shift; ++shift) {
             if (stop.stop_requested()) throw Error("Matrix carrier restart search was cancelled.");
             std::array<double, word_tile> prefix{}, suffix{};
@@ -99,8 +165,8 @@ inline std::vector<CarrierRestartCandidate> nominate_carrier_restarts(
         }
 
         for (unsigned split = 0; split < splits; ++split) {
-            const auto offset = std::size_t(split) * word_tile;
-            for (unsigned word = 0; word < word_tile; ++word) {
+            const auto offset = std::size_t(split) * tile_words;
+            for (unsigned word = 0; word < tile_words; ++word) {
                 const auto& left = before[offset + word];
                 const auto& right = after[offset + word];
                 unsigned l = 0, r = 0;

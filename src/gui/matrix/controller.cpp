@@ -1766,6 +1766,23 @@ struct Controller::Impl {
         if(test.admission_test&&test.plan.fits) {
             out<<" · Target "<<std::defaultfloat<<std::setprecision(6);
             write_airtime(out,false_admission_duration(test.plan.profile));
+            if(row.phase==SuitePhase::running) {
+                out<<" · Running · ";
+                if(row.percent<=0.)out<<"filling receiver";
+                else {
+                    out<<std::fixed<<std::setprecision(2)<<row.percent<<"% · ";
+                    write_airtime(out,false_admission_duration(test.plan.profile)*row.percent/100.);
+                    out<<" searched";
+                    if(row.progress_seconds>=5.&&row.percent>=1.&&row.percent<99.99) {
+                        const auto remaining=row.progress_seconds*(100.-row.percent)/row.percent;
+                        out<<" · ~";
+                        write_airtime(out<<std::setprecision(1),remaining);
+                        out<<" to full coverage";
+                        if(std::chrono::duration<double>(row.progress_seconds+remaining)>false_admission_compute_limit)
+                            out<<" (beyond compute limit)";
+                    }
+                }
+            }
         }
         if(test.plan.fits) {
             out<<" · planned "<<std::fixed<<std::setprecision(test.suite==SpreadTestSuite::acoustic?2:1)
@@ -1803,10 +1820,10 @@ struct Controller::Impl {
                 <<*test.observer_time_ratio<<"×"<<std::fixed<<std::setprecision(2);
         if(const auto slew=test.plan.declared_oscillators.carrier_slew_hz_per_second)
             out<<" · slew ≤"<<launch_command::format_number(*slew)<<" Hz/s";
-        out<<" · ";
-        if(row.phase==SuitePhase::running)out<<"Running · "<<row.percent<<'%';
-        else if(row.phase==SuitePhase::queued)out<<"Queued";
-        else out<<row.detail;
+        if(row.phase==SuitePhase::running) {
+            if(!test.admission_test)out<<" · Running · "<<unsigned(row.percent)<<'%';
+        } else if(row.phase==SuitePhase::queued)out<<" · Queued";
+        else out<<" · "<<row.detail;
         if(row.wall_seconds)out<<" · "<<std::fixed<<std::setprecision(2)<<*row.wall_seconds<<" s case wall";
         if(row.worker_lanes)out<<" · "<<row.worker_lanes<<" worker lanes · launch +"
             <<std::fixed<<std::setprecision(2)<<row.launch_offset_seconds<<" s";
@@ -1882,7 +1899,8 @@ struct Controller::Impl {
             out<<"\n  RF restart scoring on CPU";
             if(row.carrier_restart.assignments)
                 out<<" · "<<row.carrier_restart.assignments<<" batches · "<<row.carrier_restart.units
-                    <<" search units · "<<row.carrier_restart_words<<" recovered words";
+                    <<" search units · "<<std::fixed<<std::setprecision(3)<<row.carrier_restart.total_seconds
+                    <<" s restart scoring · "<<row.carrier_restart_words<<" recovered words";
             if(row.carrier_restart_quiet_bounds)
                 out<<" · "<<row.carrier_restart_quiet_bounds<<" ruled out by restart bound";
             if(row.carrier_restart_maximum&&row.carrier_restart_maximum_cutoff)
@@ -2006,7 +2024,8 @@ struct Controller::Impl {
         std::ostringstream out;
         out.imbue(std::locale::classic());
         const bool false_admissions=!cases.empty()&&cases.front().admission_test.has_value();
-        if(false_admissions)out<<"False Admissions · None spread · ≥60 h and ≥3000 DATA intervals per case";
+        if(false_admissions)out<<"False Admissions · None spread · 20 min or 5 DATA intervals per case, whichever is longer"
+            <<" · "<<false_admission_compute_limit.count()<<" min compute limit after 2 intervals";
         else {
             out<<"One replay per case";
             if(!includes_acoustic)out<<" at nominal link SNR";
@@ -2162,6 +2181,15 @@ struct Controller::Impl {
                     text=suite_report(cases,rows,request.compute,batch,finished,
                         std::chrono::duration<double>(ReplayClock::now()-suite_started).count(),
                         includes_hf,includes_sub9,includes_eme,includes_acoustic,includes_vhf_uhf);
+                }
+                if(request.false_admissions&&!finished&&!rows.empty()) {
+                    double progress=0.;
+                    for(const auto& row:rows)
+                        progress+=row.phase==SuitePhase::queued?0.:row.phase==SuitePhase::running?row.percent:100.;
+                    std::ostringstream fraction;
+                    fraction.imbue(std::locale::classic());
+                    fraction<<" · "<<std::fixed<<std::setprecision(2)<<std::min(99.99,progress/rows.size())<<"% of round";
+                    status+=fraction.str();
                 }
                 switch(batch.wait_reason) {
                 case SuiteWaitReason::none:break;

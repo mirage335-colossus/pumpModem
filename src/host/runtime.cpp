@@ -70,7 +70,7 @@ struct Runtime::Impl {
             if(i->type==Type::snapshot && !i->offset){queued_bytes-=i->bytes.size();i=queue.erase(i);}else ++i;
         }
         auto bytes=protocol::encode(frame);
-        if(bytes.size()>2*protocol::max_frame-queued_bytes)throw Error("host stopped consuming bounded output");
+        if(bytes.size()>2*protocol::max_frame-queued_bytes)throw OutputQueueFull();
         queued_bytes+=bytes.size();
         // Audio and clock messages may pass a whole, unsent presentation, but
         // never a partly written frame or another ordered audio message.

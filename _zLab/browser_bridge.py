@@ -26,7 +26,12 @@ import threading
 import time
 from types import SimpleNamespace
 
-from worker_relay import SIMULATION_NATIVE_FAILURE, SIMULATION_NATIVE_SIGNALS, SIMULATION_SIGNAL_BASE
+from worker_relay import (
+    SIMULATION_NATIVE_ALLOCATION_FAILED, SIMULATION_NATIVE_FAILURE,
+    SIMULATION_NATIVE_OUTPUT_CLOSED, SIMULATION_NATIVE_OUTPUT_QUEUE_FULL,
+    SIMULATION_NATIVE_OUTPUT_STALLED, SIMULATION_NATIVE_OUTPUT_WRITE_FAILED,
+    SIMULATION_NATIVE_SIGNALS, SIMULATION_SIGNAL_BASE,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 _spec = importlib.util.spec_from_file_location('datapump_lab_preview', ROOT / 'tools' / 'preview.py')
@@ -43,6 +48,13 @@ _BROWSER_OUTPUT_FULL = 'Browser output queue is full'
 _SIMULATION_DISCONNECTED = 'The native simulation worker disconnected.'
 _SIMULATION_CONNECTION_FAILED = 'The simulation SSH connection failed (exit 255).'
 _SIMULATION_WORKER_FAILED = 'The native simulation worker exited with an error.'
+_SIMULATION_NATIVE_EXIT_DETAILS = {
+    SIMULATION_NATIVE_OUTPUT_STALLED: 'The simulation worker stopped because its output pipe stalled.',
+    SIMULATION_NATIVE_OUTPUT_CLOSED: 'The simulation worker output pipe was closed.',
+    SIMULATION_NATIVE_OUTPUT_WRITE_FAILED: 'The simulation worker could not write to its output pipe.',
+    SIMULATION_NATIVE_ALLOCATION_FAILED: 'The simulation worker could not allocate memory.',
+    SIMULATION_NATIVE_OUTPUT_QUEUE_FULL: 'The simulation worker output queue filled because the host was not consuming results.',
+}
 _SIMULATION_SIGNAL_FAILURES = {
     sig: f'The native simulation worker stopped ({sig.name}).' for sig in SIMULATION_NATIVE_SIGNALS
 }
@@ -54,7 +66,8 @@ def is_simulation_failure_detail(detail):
     return isinstance(detail, str) and (detail in (
         _BROWSER_OUTPUT_FULL, _SIMULATION_DISCONNECTED, _SIMULATION_CONNECTION_FAILED,
         _SIMULATION_WORKER_FAILED,
-    ) or detail in _SIMULATION_SIGNAL_FAILURES.values())
+    ) or detail in _SIMULATION_SIGNAL_FAILURES.values() or
+        detail in _SIMULATION_NATIVE_EXIT_DETAILS.values())
 
 
 class ErrorRetainingQueue(_preview.OutputQueue):
@@ -359,6 +372,8 @@ class SimulationWorker(_preview.Worker):
                 return _SIMULATION_CONNECTION_FAILED
             if status.si_status == SIMULATION_NATIVE_FAILURE:
                 return _SIMULATION_WORKER_FAILED
+            if status.si_status in _SIMULATION_NATIVE_EXIT_DETAILS:
+                return _SIMULATION_NATIVE_EXIT_DETAILS[status.si_status]
             return _SIMULATION_SIGNAL_FAILURES.get(
                 status.si_status - SIMULATION_SIGNAL_BASE, _SIMULATION_DISCONNECTED)
         if status and not self.ssh_transport and status.si_code in (os.CLD_KILLED, os.CLD_DUMPED):

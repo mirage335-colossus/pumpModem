@@ -1025,6 +1025,11 @@ class ManagedBrowserTests(unittest.TestCase):
     def test_managed_failure_reports_only_fixed_relay_or_ssh_detail(self):
         cases = (
             ('simulation-worker', 'sys.exit(7)', 'The native simulation worker exited with an error.'),
+            ('simulation-worker', 'sys.exit(71)', 'The simulation worker stopped because its output pipe stalled.'),
+            ('simulation-worker', 'sys.exit(72)', 'The simulation worker output pipe was closed.'),
+            ('simulation-worker', 'sys.exit(73)', 'The simulation worker could not write to its output pipe.'),
+            ('simulation-worker', 'sys.exit(74)', 'The simulation worker could not allocate memory.'),
+            ('simulation-worker', 'sys.exit(75)', 'The simulation worker output queue filled because the host was not consuming results.'),
             ('simulation-worker', 'os.kill(os.getpid(), signal.SIGSEGV)',
              'The native simulation worker stopped (SIGSEGV).'),
             ('ssh', 'sys.exit(255)', 'The simulation SSH connection failed (exit 255).'),

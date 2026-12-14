@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Bounded relay and real native-worker smoke tests (no network or pod)."""
 import fcntl
+import json
 import os
 from pathlib import Path
 import select
@@ -258,6 +259,49 @@ while True:
         self.assertEqual(p.returncode, 0, err.decode())
         self.assertEqual(out, frame(2, payload))
 
+    def test_simulation_keeps_partial_snapshot_and_ordered_frames(self):
+        first = frame(101, b'first')
+        latest = frame(101, b'latest')
+        barrier = frame(103, b'error')
+        final = frame(101, b'final')
+        done = frame(104, b'done')
+        with tempfile.TemporaryFile() as source, tempfile.TemporaryFile() as sink:
+            source.write(first + frame(101, b'old') + latest + barrier +
+                         frame(101, b'outdated') + final + done)
+            source.seek(0)
+            outgoing = worker_relay.SimulationOutput(source.fileno(), sink.fileno())
+            outgoing.read()  # header
+            outgoing.read()  # payload
+            with mock.patch.object(worker_relay, "CHUNK", 5):
+                outgoing.write()  # part of the header is already on the wire
+            # The ordered frame must not stop the relay draining the worker.
+            while outgoing.readable:
+                outgoing.read()
+            self.assertTrue(outgoing.reading.eof)
+            while outgoing.ready:
+                outgoing.write()
+            self.assertTrue(outgoing.eof)
+            sink.seek(0)
+            self.assertEqual(sink.read(), first + latest + barrier + final + done)
+
+    def test_simulation_applies_bounded_backpressure_to_ordered_output(self):
+        stream = b"".join(frame(103, bytes([n])) for n in range(128))
+        with tempfile.TemporaryFile() as source, tempfile.TemporaryFile() as sink:
+            source.write(stream)
+            source.seek(0)
+            outgoing = worker_relay.SimulationOutput(source.fileno(), sink.fileno())
+            while outgoing.readable:
+                outgoing.read()
+            self.assertEqual(len(outgoing.pending), 64)
+            self.assertFalse(outgoing.reading.eof)
+            while not outgoing.eof:
+                if outgoing.ready:
+                    outgoing.write()
+                if outgoing.readable:
+                    outgoing.read()
+            sink.seek(0)
+            self.assertEqual(sink.read(), stream)
+
     def test_rejects_oversize_and_truncated_input(self):
         for bad, expected in [(b"DPW1" + struct.pack("<II", 1, 8*1024*1024+1), b"exceeds"),
                               (frame(2, b"abcd")[:-1], b"truncated"),
@@ -282,6 +326,10 @@ while True:
         incomplete = frame(103, b'partial')[:-1]
         for action, native_status, relay_status in (
             ('sys.exit(7)', 7, worker_relay.SIMULATION_NATIVE_FAILURE),
+            *((f'sys.exit({code})', code, code) for code in (
+                worker_relay.SIMULATION_NATIVE_OUTPUT_STALLED, worker_relay.SIMULATION_NATIVE_OUTPUT_CLOSED,
+                worker_relay.SIMULATION_NATIVE_OUTPUT_WRITE_FAILED, worker_relay.SIMULATION_NATIVE_ALLOCATION_FAILED,
+                worker_relay.SIMULATION_NATIVE_OUTPUT_QUEUE_FULL)),
             ('os.kill(os.getpid(), signal.SIGSEGV)', -signal.SIGSEGV,
              worker_relay.SIMULATION_SIGNAL_BASE + signal.SIGSEGV),
         ):
@@ -406,6 +454,39 @@ sys.exit(0)
         finally:
             if p.poll() is None:
                 p.kill(); p.wait()
+
+    @unittest.skipUnless(REAL_WORKER.exists(), "native worker not built")
+    def test_real_simulation_survives_slow_snapshot_reader(self):
+        p = self.launch(worker=REAL_WORKER)
+        try:
+            self.assertEqual(read_frame(p.stdout)[0], 101)
+            fcntl.fcntl(p.stdout, fcntl.F_SETPIPE_SZ, 4096)
+            # Emulate SSH stalling mid-frame. Each resize publishes a new
+            # snapshot while the remote worker's three-second watchdog runs.
+            for width in range(1400, 1410):
+                p.stdin.write(frame(1, struct.pack("<II", width, 860)))
+                time.sleep(.05)
+            self.assertTrue(select.select([p.stdout], [], [], 5)[0])
+            time.sleep(3.6)
+            deadline = time.monotonic() + 10
+            while True:
+                kind, payload = read_frame(p.stdout, deadline - time.monotonic())
+                self.assertEqual(kind, 101)
+                if json.loads(payload)["layout"]["width"] == 1409:
+                    break
+            p.stdin.write(frame(15, struct.pack("<Qd", 42, 1.5)))
+            while True:
+                kind, payload = read_frame(p.stdout, deadline - time.monotonic())
+                if kind == 108:
+                    self.assertEqual(struct.unpack_from("<Qd", payload), (42, 1.5))
+                    break
+            _, err = p.communicate(timeout=10)
+            self.assertEqual(p.returncode, 0, err.decode())
+        finally:
+            if p.poll() is None:
+                p.terminate()
+                p.wait(timeout=5)
+            p.stdin.close(); p.stdout.close(); p.stderr.close()
 
     @unittest.skipUnless(REAL_WORKER.exists(), "native worker not built")
     def test_real_worker_snapshot_and_clock(self):

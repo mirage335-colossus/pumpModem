@@ -504,15 +504,15 @@ assert(resultsFrame.y>=control('All Test Suites').geometry.frame.y+control('All 
     'The suite results are too small or overlap controls at minimum window size');
 await send(encodeViewport(suiteWidth,suiteHeight));
 await wait(()=>snapshot.layout.width===suiteWidth&&snapshot.layout.height===suiteHeight);
-// Acoustic needs 6.912 billion IQ samples for the target alone. Observe
-// the renderer make progress before cancelling the full-length case.
+// Observe the renderer make progress on the shorter Acoustic round before cancelling.
 const falseAcoustic=falseActions.find(item=>item.label==='Acoustic');
 await act(4,falseAcoustic.id);
 await wait(()=>suiteResults()?.startsWith('False Admissions')&&
-    suiteResults().includes('Wrong-key transmission · Target 2.5 d')&&/Rendered IQ samples CPU [1-9]/.test(suiteResults()));
+    suiteResults().includes('Wrong-key transmission · Target 1200 s')&&
+    /Rendered IQ samples CPU [1-9]/.test(suiteResults()));
 await act(4,control('Cancel').id);
 await wait(()=>suiteResults()?.includes('Cancelled')&&control('False Admissions All Test Suites')?.enabled);
-assert(!suiteResults().includes(' · Failed'),'The browser could not start the long Acoustic plan');
+assert(!suiteResults().includes(' · Failed'),'The browser could not start the Acoustic plan');
 const suiteStart=received.length;
 await act(4,control('All Test Suites').id);
 await wait(()=>suiteResults()?.includes('\nUHF GPSDO\n')&&suiteResults()?.includes(' · Running'));

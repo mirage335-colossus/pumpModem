@@ -1,9 +1,15 @@
 #pragma once
 #include "datapump/host/protocol.hpp"
+#include "datapump/types.hpp"
 #include <filesystem>
 #include <memory>
 
 namespace datapump::host {
+class OutputQueueFull : public Error {
+public:
+    OutputQueueFull() : Error("host stopped consuming bounded output") {}
+};
+
 // The same local framed interface drives native inherited pipes and a Wasm
 // Worker. file_authority is supplied by the embedding host, never a frame bit.
 class Runtime {

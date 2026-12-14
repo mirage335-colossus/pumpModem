@@ -62,7 +62,7 @@ try:
     with subprocess.Popen([worker, "--simulation-only"], stdin=subprocess.PIPE,
                           stdout=output_writer, stderr=subprocess.PIPE) as stalled:
         try:
-            assert stalled.wait(timeout=10) == 1
+            assert stalled.wait(timeout=10) == 71
             assert b"host output pipe stalled" in stalled.stderr.read()
         finally:
             if stalled.poll() is None:

@@ -11,8 +11,9 @@ CPU, or ``--require-gpu`` for strict qualification.
 Omit both to start on the CPU. This is a transport adapter, not
 authentication or a provider launcher. A separate local adapter is required for
 physical audio and its dated sample transport.
-Each direction accepts one frame of at most 8 MiB at a time and propagates
-backpressure. EOF is transport shutdown, never a receiver completion event.
+Frames are limited to 8 MiB. Simulation output can coalesce unsent
+snapshots during SSH backpressure. EOF is transport shutdown, never a
+receiver completion event.
 With --file-channel, stdin carries DPL1 + little-endian channel and byte count
 + one complete DPW1 frame; channel 0 carries ordinary UI and, in live mode,
 the lab's dated audio messages. Channel 1 carries trusted file imports. Only an
@@ -40,9 +41,17 @@ MAX_PAYLOAD = 8 * 1024 * 1024
 HEADER_SIZE = 12
 CHUNK = 65536
 SHUTDOWN_SECONDS = 10
+SNAPSHOT_PREFIX = struct.pack("<4sI", b"DPW1", 101)
 # These simulation-only exit codes also cross the SSH channel intact. Keep
 # them distinct from ordinary relay errors (1) and SSH errors (255).
 SIMULATION_NATIVE_FAILURE = 70
+# Fixed worker diagnoses that can safely cross the SSH relay as exit status.
+# Unknown native exits keep using SIMULATION_NATIVE_FAILURE.
+SIMULATION_NATIVE_OUTPUT_STALLED = 71
+SIMULATION_NATIVE_OUTPUT_CLOSED = 72
+SIMULATION_NATIVE_OUTPUT_WRITE_FAILED = 73
+SIMULATION_NATIVE_ALLOCATION_FAILED = 74
+SIMULATION_NATIVE_OUTPUT_QUEUE_FULL = 75
 SIMULATION_SIGNAL_BASE = 128
 SIMULATION_NATIVE_SIGNALS = (
     signal.SIGABRT, signal.SIGBUS, signal.SIGFPE, signal.SIGILL, signal.SIGINT,
@@ -81,6 +90,10 @@ class Direction:
     def ready(self):
         return self.total is not None and len(self.buffer) == self.total
 
+    @property
+    def readable(self):
+        return not self.eof and not self.ready
+
     def read(self):
         need = (self.total if self.total is not None else HEADER_SIZE) - len(self.buffer)
         try:
@@ -117,6 +130,53 @@ class Direction:
             self.buffer = bytearray()
             self.total = None
             self.sent = 0
+
+
+class SimulationOutput:
+    """Keep draining replaceable UI snapshots even while SSH is stalled.
+
+    The worker enforces a three-second pipe watchdog. One partly forwarded
+    snapshot may be pinned. Keep only the newest unsent snapshot between
+    ordered frames and never replace any bytes already on the wire.
+    """
+    def __init__(self, source, destination):
+        self.source, self.destination = source, destination
+        self.reading = Direction(source, destination, "worker output")
+        self.pending = []
+
+    @property
+    def eof(self):
+        return self.reading.eof and not self.pending
+
+    @property
+    def ready(self):
+        return bool(self.pending)
+
+    @property
+    def readable(self):
+        # Bound the number of small ordered messages as well as their bytes.
+        if self.reading.eof or len(self.pending) >= 64:
+            return False
+        # Bound queued and assembling frames together. Read the header first
+        # so a maximum-size frame can apply backpressure before its payload.
+        return (sum(len(frame.buffer) for frame in self.pending) +
+                (self.reading.total or HEADER_SIZE) <= 2 * MAX_PAYLOAD)
+
+    def read(self):
+        self.reading.read()
+        if not self.reading.ready:
+            return
+        if (self.pending and not self.pending[-1].sent and
+                self.pending[-1].buffer.startswith(SNAPSHOT_PREFIX) and
+                self.reading.buffer.startswith(SNAPSHOT_PREFIX)):
+            self.pending.pop()
+        self.pending.append(self.reading)
+        self.reading = Direction(self.source, self.destination, "worker output")
+
+    def write(self):
+        self.pending[0].write()
+        if not self.pending[0].ready:
+            self.pending.pop(0)
 
 
 class MuxDirection(Direction):
@@ -353,7 +413,8 @@ def _run_worker(worker, stop_requested, require_gpu, file_channel, live, prefer_
         incoming = (MuxDirection(sys.stdin.fileno(), child.stdin.fileno(), file_write, live=live)
                     if file_channel else Direction(sys.stdin.fileno(), child.stdin.fileno(), "input",
                                                   allowed=(1, 2, 15, *range(220, 230)) if live else None))
-        outgoing = Direction(child.stdout.fileno(), sys.stdout.fileno(), "worker output")
+        outgoing = (Direction(child.stdout.fileno(), sys.stdout.fileno(), "worker output") if live
+                    else SimulationOutput(child.stdout.fileno(), sys.stdout.fileno()))
         fds = [incoming.source, incoming.destination, outgoing.source, outgoing.destination]
         if file_channel:
             fds.append(file_write)
@@ -387,7 +448,7 @@ def _run_worker(worker, stop_requested, require_gpu, file_channel, live, prefer_
             # poll(2) also supports ordinary files used for controlled replay.
             with selectors.PollSelector() as selector:
                 for direction in (incoming, outgoing):
-                    if not direction.eof and not direction.ready:
+                    if direction.readable:
                         selector.register(direction.source, selectors.EVENT_READ, (direction, "read"))
                     if direction.ready:
                         selector.register(direction.destination, selectors.EVENT_WRITE, (direction, "write"))
@@ -401,7 +462,7 @@ def _run_worker(worker, stop_requested, require_gpu, file_channel, live, prefer_
         if not _wait_for_exit(child.pid, SHUTDOWN_SECONDS, stop_requested):
             raise RelayError("worker closed output but did not exit")
     except (RelayError, BrokenPipeError):
-        if not live and (worker_input_broken or (outgoing is not None and outgoing.eof)):
+        if not live and (worker_input_broken or (outgoing is not None and outgoing.reading.eof)):
             # A dead worker can truncate output or close its input before
             # the relay polls output. Identify only a confirmed natural exit.
             _raise_if_native_worker_failed(child, stop_requested)
@@ -450,6 +511,10 @@ def main():
             return 1
         if -exc.status in SIMULATION_NATIVE_SIGNALS:
             return SIMULATION_SIGNAL_BASE - exc.status
+        if exc.status in (SIMULATION_NATIVE_OUTPUT_STALLED, SIMULATION_NATIVE_OUTPUT_CLOSED,
+                          SIMULATION_NATIVE_OUTPUT_WRITE_FAILED, SIMULATION_NATIVE_ALLOCATION_FAILED,
+                          SIMULATION_NATIVE_OUTPUT_QUEUE_FULL):
+            return exc.status
         return SIMULATION_NATIVE_FAILURE
     except (RelayError, OSError) as exc:
         print(f"worker relay: {exc}", file=sys.stderr)

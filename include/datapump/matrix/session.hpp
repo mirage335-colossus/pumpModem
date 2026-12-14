@@ -119,6 +119,9 @@ struct FalseAdmissionSimulation {
     FalseAdmissionStimulus stimulus;
     double seconds;
     bool lead_in = false;
+    // Elapsed time in this simulation, excluding any wait in the suite queue.
+    // Zero leaves direct probes unrestricted. A partial capture cannot pass.
+    std::chrono::milliseconds compute_limit{};
 };
 
 struct FalseAdmissionReport {
@@ -126,7 +129,7 @@ struct FalseAdmissionReport {
     unsigned impulses = 0;
     std::uint64_t required_samples = 0, scored_samples = 0, scanned_samples = 0, settling_samples = 0;
     std::uint64_t transmitted_words = 0, in_band_words = 0;
-    bool completed = false;
+    bool completed = false, compute_limit_reached = false;
 };
 
 struct SimulationDataOutage {

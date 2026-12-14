@@ -1565,6 +1565,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             !settings.impulses.empty() || !settings.path_gains.empty() || settings.inter_message_quiet_slots ||
             observe || observe_tone || observe_received)
             throw std::invalid_argument("Matrix false-admission simulation requires continuous blind UTC flat-channel capture");
+        if (endurance->compute_limit.count() < 0)
+            throw std::invalid_argument("Matrix false-admission simulation needs a nonnegative compute limit");
         if (!(endurance->seconds > 0.) || !std::isfinite(endurance->seconds))
             throw std::invalid_argument("Matrix false-admission simulation requires a positive duration");
         if (endurance->stimulus != FalseAdmissionStimulus::background &&
@@ -2208,8 +2210,10 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         const auto now = Clock::now();
         processed = offset + count;
         if (wrong_source) advance_wrong_source(offset - first, first, count, prepared, dispatching);
+        const bool limit_elapsed = endurance && endurance->compute_limit.count() &&
+            std::chrono::duration_cast<std::chrono::milliseconds>(now - source_started) >= endurance->compute_limit;
         const bool inspect_endurance = endurance_report &&
-            (tuner || processed >= endurance_report->required_samples);
+            (tuner || limit_elapsed || processed >= endurance_report->required_samples);
         if (!receipts.empty() || now >= next_progress || inspect_endurance) {
             const auto observer_started = Clock::now();
             auto processing = snapshot();
@@ -2223,10 +2227,16 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                 const bool exercised = !wrong_source || (endurance_report->in_band_words &&
                     endurance_report->scored_samples >= std::min<SampleIndex>(
                         profile.block_samples(), endurance_report->required_samples));
+                const auto watched = endurance_report->scanned_samples + endurance_report->scored_samples;
                 endurance_report->completed = !received_data && !processing.acquisition_exhausted && exercised &&
-                    endurance_report->scanned_samples + endurance_report->scored_samples >=
-                        endurance_report->required_samples;
+                    watched >= endurance_report->required_samples;
                 endurance_done = received_data || processing.acquisition_exhausted || endurance_report->completed;
+                // Allow at least two full monitored intervals even on slow hosts.
+                // Completion and actual admissions take precedence at the boundary.
+                if (!endurance_done && limit_elapsed && watched >= 2ULL * profile.block_samples()) {
+                    endurance_report->compute_limit_reached = true;
+                    endurance_done = true;
+                }
             }
             if (!receipts.empty() || now >= next_progress || endurance_done) {
                 update({std::move(receipts), std::move(processing), processed, output_count,

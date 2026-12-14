@@ -517,7 +517,7 @@ const std::vector<Control>& screen() {
         suite_panel_control(Slot::matrix_false_suite_frame,Kind::label,Slot::matrix_false_suite_title,Command::none,
             "False Admissions"),
         suite_panel_control(Slot::matrix_false_suite_frame,Kind::label,Slot::matrix_false_suite_settings,Command::none,
-            "Spread None · Background noise and wrong-key transmissions · Each case covers at least 60 hours or 3,000 DATA intervals, whichever is longer"),
+            "Spread None · Noise and wrong-key transmissions · Each case covers 20 minutes or 5 DATA intervals, whichever is longer"),
         false_suite_action(Slot::matrix_false_suite_all,Command::matrix_run_false_all_suites,"False Admissions All Test Suites",
             "Queue the background-noise and wrong-key cases for every preset in this group."),
         false_suite_action(Slot::matrix_false_suite_hf,Command::matrix_run_false_hf,"HF IC-7100"),

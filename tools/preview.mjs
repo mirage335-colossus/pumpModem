@@ -2,6 +2,7 @@
 import {createHostedFrontend} from '../web/hosted.mjs';
 
 const maximumFrame=8*1024*1024+12;
+const maximumRetainedSuiteText=256*1024;
 
 export class InputBatcher {
     constructor(post,{delay=4,limit=2*maximumFrame}={}) {
@@ -71,6 +72,8 @@ export async function boot(document,environment=window,frontend=createHostedFron
     let managed=false;
     let client='';
     let session='',view,stopped=false,heartbeat,resourcesTimer,files=null,snapshot=null;
+    let terminalErrorTimer,heartbeatTerminalError;
+    let simulationProfile=false,outputFailed=false,lastMatrixSuiteResults='';
     let startResolve;const started=new Promise(resolve=>startResolve=resolve);
     let serviceBarrier=Promise.resolve(),gatedBytes=0,gatedCount=0;
     const report=error=>{status.textContent=error?.message||String(error);};
@@ -143,9 +146,46 @@ export async function boot(document,environment=window,frontend=createHostedFron
         } finally {signal.removeEventListener('abort',cancel);release();}
     };
     const close=()=>{
-        if(stopped)return;stopped=true;clearInterval(heartbeat);clearInterval(resourcesTimer);inputs.close();
+        if(stopped)return;stopped=true;environment.clearInterval(heartbeat);environment.clearInterval(resourcesTimer);
+        clearTimeout(terminalErrorTimer);inputs.close();
         if(session&&!managed)environment.navigator.sendBeacon('/close',JSON.stringify({token,session}));
-        view?.dispose();audio.disabled=true;stop.disabled=true;
+        view?.dispose();audio.disabled=true;stop.disabled=true;snapshot=null;lastMatrixSuiteResults='';
+    };
+    const retainSuiteResults=next=>{
+        if(next.length<=maximumRetainedSuiteText){lastMatrixSuiteResults=next;return;}
+        const notice='[Earlier test results omitted]\n';
+        const first=4096;
+        lastMatrixSuiteResults=next.slice(0,first)+notice+
+            next.slice(-(maximumRetainedSuiteText-first-notice.length));
+    };
+    const showWorkerFailure=()=>{
+        if(!managed||!simulationProfile||!outputFailed)return false;
+        const retainedResults=lastMatrixSuiteResults;
+        close();
+        const root=document.querySelector('#root');
+        const section=document.createElement('section');
+        const heading=document.createElement('h2');
+        heading.textContent='Simulation connection ended';
+        const explanation=document.createElement('p');
+        explanation.textContent=retainedResults?
+            'You can copy the last Test Suites report below. Running cases have no final result.':
+            'No Matrix Test Suites results were available in the last worker update.';
+        section.setAttribute('aria-label','Last Matrix Test Suites results');
+        section.style.maxHeight='100%';section.style.overflow='auto';
+        section.append(heading,explanation);
+        if(retainedResults){
+            const label=document.createElement('label');
+            label.textContent='Last Matrix Test Suites results';
+            const results=document.createElement('textarea');
+            results.readOnly=true;
+            results.setAttribute('aria-label','Last Matrix Test Suites results');
+            results.value=retainedResults;
+            results.style.boxSizing='border-box';results.style.width='100%';results.style.height='min(70vh,36rem)';
+            results.style.whiteSpace='pre';results.style.userSelect='text';
+            label.append(results);section.append(label);
+        }
+        root.replaceChildren(section);
+        return true;
     };
     environment.addEventListener('pagehide',()=>{
         if(managed&&!stopped&&session)request('/detach',empty,undefined,true).catch(()=>{});
@@ -159,6 +199,7 @@ export async function boot(document,environment=window,frontend=createHostedFron
                 (config.profile==='preview'&&config.managed))throw new Error('Invalid worker host configuration');
         const lab=config.profile!=='preview',live=config.profile==='lab-live';
         managed=config.managed;
+        simulationProfile=config.profile==='lab-simulation';
         if(lab){
             document.documentElement.style.colorScheme='dark';
             const title=live?'zLab Live/Duplex':'zLab simulation';
@@ -203,8 +244,19 @@ export async function boot(document,environment=window,frontend=createHostedFron
             else environment.navigator.sendBeacon('/close',JSON.stringify({token,session}));
             return;
         }
-        heartbeat=setInterval(()=>request('/heartbeat',empty).catch(error=>{
-            if(!managed||error.status===410){report(error);close();}
+        heartbeat=environment.setInterval(()=>request('/heartbeat',empty).catch(error=>{
+            if(stopped||(managed&&error.status!==410))return;
+            report(error);
+            if(!managed||!simulationProfile){close();return;}
+            // Let an outstanding output poll supply the worker's specific
+            // exit reason if the heartbeat saw session expiry first.
+            heartbeatTerminalError=error;
+            terminalErrorTimer=setTimeout(()=>{
+                if(stopped)return;
+                outputFailed=true;
+                report(error);
+                showWorkerFailure();
+            },500);
         }),4000);
         if(!lab){audio.disabled=false;audio.onclick=()=>view.enableAudio().catch(report);}
         if(live){
@@ -215,7 +267,7 @@ export async function boot(document,environment=window,frontend=createHostedFron
                         'Local audio resources (bytes unless stated; workspace includes its buffer cap; process baseline excluded; this is not a total): '+JSON.stringify(receipt);
                 }catch(error){if(!stopped)report(error);}
             };
-            showResources();resourcesTimer=setInterval(showResources,2000);
+            showResources();resourcesTimer=environment.setInterval(showResources,2000);
         }
         stop.disabled=false;stop.onclick=async()=>{
             try{
@@ -233,15 +285,23 @@ export async function boot(document,environment=window,frontend=createHostedFron
             let bytes;
             try{bytes=new Uint8Array(await (await request('/output')).arrayBuffer());}
             catch(error){
-                if(!managed||!(error instanceof TypeError)||++failures>30)throw error;
+                if(!managed||!(error instanceof TypeError)||++failures>30){
+                    outputFailed=true;
+                    throw heartbeatTerminalError&&(!error.status||!error.message)?heartbeatTerminalError:error;
+                }
                 if(!reconnecting&&!stopped){report('Reconnecting to the simulation…');reconnecting=true;}
                 await pause(1000);
                 continue;
             }
             if(reconnecting&&!stopped){reconnecting=false;failures=0;connected();}
             if(!stopped)feedFrames(bytes,frame=>{
-                if(new DataView(frame.buffer,frame.byteOffset,12).getUint32(4,true)===101)
+                if(new DataView(frame.buffer,frame.byteOffset,12).getUint32(4,true)===101) {
                     snapshot=JSON.parse(new TextDecoder().decode(frame.subarray(12)));
+                    if(managed&&simulationProfile&&Array.isArray(snapshot.controls)) {
+                        const result=snapshot.controls.find(control=>control?.label==='Test suite results');
+                        if(result&&typeof result.text==='string')retainSuiteResults(result.text);
+                    }
+                }
                 view.feed(frame);
             });
         }
@@ -249,7 +309,8 @@ export async function boot(document,environment=window,frontend=createHostedFron
         if(!stopped){
             if(managed&&client&&!(error.status>=400))
                 request('/browser-error',empty,undefined,true).catch(()=>{});
-            report(error);close();
+            report(error);
+            if(!showWorkerFailure())close();
         }
     }
     finally {startResolve();}

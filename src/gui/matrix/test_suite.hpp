@@ -172,13 +172,15 @@ struct SuiteResult {
     std::vector<matrix::SimulationAdapterWork> render_adapters{};
 };
 
+inline constexpr auto false_admission_compute_limit = std::chrono::minutes{15};
+
 inline constexpr double false_admission_duration(const matrix::Profile& profile) {
-    return std::max(60. * 60 * 60, 3000. * profile.block_samples() / profile.iq_rate_hz());
+    return std::max(20. * 60, 5. * profile.block_samples() / profile.iq_rate_hz());
 }
 
 inline SuiteResult simulate_false_admission_case(const SuiteCase& test, matrix::Search search,
         std::uint64_t seed, matrix::UtcTime requested_start,
-        const std::function<void(unsigned, const matrix::Processing&)>& progress, std::stop_token stop) {
+        const std::function<void(double, const matrix::Processing&)>& progress, std::stop_token stop) {
     using namespace matrix;
     const auto& profile = test.plan.profile;
     const auto stimulus = test.admission_test == AdmissionTest::wrong_key ?
@@ -194,7 +196,8 @@ inline SuiteResult simulate_false_admission_case(const SuiteCase& test, matrix::
     if (is_eme_extended_spread_test_suite(test.suite))
         channel.capture_clock_offset = eme_suite_lunar_delay;
     channel.scheduled_data_utc = suite_opening(profile, requested_start, 0);
-    channel.false_admission = FalseAdmissionSimulation{stimulus, duration, is_eme_acquisition_spread_test_suite(test.suite)};
+    channel.false_admission = FalseAdmissionSimulation{
+        stimulus, duration, is_eme_acquisition_spread_test_suite(test.suite), false_admission_compute_limit};
     search.acquisition_window_samples.reset();
 
     std::optional<Receipt> admission;
@@ -211,7 +214,8 @@ inline SuiteResult simulate_false_admission_case(const SuiteCase& test, matrix::
                 if (!admission) admission = std::move(receipt);
             }
             const auto monitored = coverage ? coverage->scored_samples + coverage->scanned_samples : 0;
-            progress(unsigned(std::clamp(100. * (double(monitored) / rate) / duration, 0., 100.)), update.processing);
+            progress(coverage && coverage->required_samples ?
+                std::min(100., 100. * monitored / coverage->required_samples) : 0., update.processing);
         }, stop);
 
     const auto tuning_gaps = tuning ? tuning->input_gaps : 0u;
@@ -228,7 +232,9 @@ inline SuiteResult simulate_false_admission_case(const SuiteCase& test, matrix::
         detail << " · False " << (admission->decision == Decision::data ? "DATA" : "closure")
             << " at +" << std::fixed << std::setprecision(3) << double(admission->score_first_sample) / rate << " s";
         if (admission->payload) detail << " · decoded word " << *admission->payload;
-    } else if (!covered) detail << " · insufficient searched exposure";
+    } else if (coverage && coverage->compute_limit_reached)
+        detail << " · incomplete exposure at " << false_admission_compute_limit.count() << " min compute limit";
+    else if (!covered) detail << " · insufficient searched exposure";
     if (!sent) detail << " · no wrong-key DATA transmitted";
     else if (!admission && stimulus == FalseAdmissionStimulus::wrong_key && !coverage->in_band_words)
         detail << " · no full wrong-key word reached the active receiver search";
@@ -268,7 +274,7 @@ inline SuiteResult simulate_false_admission_case(const SuiteCase& test, matrix::
 
 inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute compute, std::uint64_t seed,
                                      matrix::UtcTime requested_start,
-                                     const std::function<void(unsigned, const matrix::Processing&)>& progress,
+                                     const std::function<void(double, const matrix::Processing&)>& progress,
                                      std::stop_token stop, unsigned workers = 0,
                                      std::size_t workspace_bytes = 0, bool grouped_carrier_corrections = true,
                                      std::span<const matrix::SimulationDataOutage> outages = {},

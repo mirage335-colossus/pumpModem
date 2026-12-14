@@ -149,8 +149,11 @@ Output queues are bounded to 16 MiB; wholly unsent snapshots can coalesce, audio
 and partial frames cannot. Audio/clock messages take priority over an entirely
 unsent snapshot. Identical presentations are omitted; their revision advances
 only when their contents change, including event acknowledgments and services.
-A native output stall exceeding three seconds closes
-the worker. File bytes are never included in ordinary snapshots. An accepted
+A native output stall exceeding three seconds closes the worker. The
+zLab simulation relay drains the worker pipe independently of SSH writes,
+coalescing consecutive unsent snapshots within a 64-frame, 16 MiB bound.
+It preserves partial frames and ordered messages. Live audio is unchanged.
+File bytes are never included in ordinary snapshots. An accepted
 save request first chooses an isolated output object; bytes become exportable
 only after the C++ controller reports actual completion of the synchronous or
 asynchronous write. A chooser cancelled before authorization starts no export;

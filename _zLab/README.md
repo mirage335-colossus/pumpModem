@@ -470,6 +470,19 @@ An actual pipe blockage still times out. A matched native worker check with
 a 3.25-second delay and a draining reader reproduced the old false timeout
 and delivered the next snapshot with the repair.
 
+The simulation SSH relay also drains worker output when its own reader
+slows down. It keeps a partly sent frame intact and replaces only entirely
+unsent, consecutive UI snapshots. Ordered replies are preserved. Its queue
+is bounded to 64 frames and 16 MiB. Live audio keeps its ordered transport.
+In a local check with the same native worker, a 4 KiB output pipe, ten
+viewport updates and a 3.6-second reader pause, the old relay reported
+exit 70 after the worker's output watchdog fired. The revised relay delivered
+the last viewport, answered a clock probe and exited normally. In a separate
+local check the native worker and relay completed both Acoustic spread
+cases, idled with the reader connected for 16 minutes, then acknowledged
+navigation back to the Console. This exercises the worker and relay alone.
+It does not test a suspended browser or loss of the browser heartbeat.
+
 On a fresh RunPod instance with three full RTX 5090 GPUs and driver 595.112.13,
 the watchdog repair completed **All Test Suites** in Automatic mode through
 zLab's managed HTTP bridge. All 52 cases passed in 1,074.8 seconds with the
@@ -480,7 +493,12 @@ terminal result. The container recorded zero memory or process limit events.
 failure, when it occurred, elapsed session time, and the deployed worker
 SHA-256 when available. zLab saves one local receipt before automatic pod
 cleanup. It records an allowlisted exit or connection reason and excludes
-remote stderr and modem data.
+remote stderr and modem data. New workers distinguish stalled, closed and
+failed output pipes, an exhausted output queue and memory allocation
+failure. Earlier generic receipts cannot identify which condition occurred.
+If a managed simulation disconnects, the browser keeps a read-only copy of
+the last Matrix Test Suites report it received on that page. Copy it before
+reloading or closing the page. Unfinished rows have no final result.
 
 The short RunPod fixture covers one
 simulation configuration. On a full RTX PRO 6000 Blackwell Server Edition,

@@ -42,12 +42,26 @@ console.log('Preview batching, admission credits, frame boundaries, bounds and s
 // pagehide during startup and the adapter's abort on native acknowledgment.
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
 const response=value=>({ok:true,text:async()=>'',json:async()=>value,arrayBuffer:async()=>value});
+const snapshotFrame=(controls,extra={})=>{
+    const payload=new TextEncoder().encode(JSON.stringify({version:1,generation:'1',ack:'0',title:'Data Pump',controls,...extra}));
+    const bytes=new Uint8Array(12+payload.length);
+    new DataView(bytes.buffer).setUint32(0,0x31575044,true);
+    new DataView(bytes.buffer).setUint32(4,101,true);
+    new DataView(bytes.buffer).setUint32(8,payload.length,true);bytes.set(payload,12);
+    return bytes.buffer;
+};
 function harness(profile='preview',managed=false) {
-    const elements=new Map(),events={},calls=[],beacons=[],requests=[];
-    const document={documentElement:{style:{}},querySelector:id=>{if(!elements.has(id))elements.set(id,{disabled:true});return elements.get(id);}};
+    const elements=new Map(),events={},calls=[],beacons=[],requests=[],intervals=[];
+    const makeElement=tag=>({tagName:tag.toUpperCase(),children:[],style:{},textContent:'',value:'',disabled:true,
+        setAttribute(name,value){this[name]=value;},append(...nodes){this.children.push(...nodes);},
+        replaceChildren(...nodes){this.children=nodes;}});
+    const document={documentElement:{style:{}},createElement:makeElement,
+        querySelector:id=>{if(!elements.has(id))elements.set(id,id==='#root'?makeElement('main'):{disabled:true});return elements.get(id);}};
     const start=deferred(),output=deferred(),service=deferred(),ready=deferred(),seenStart=deferred(),seenService=deferred(),seenOutput=deferred();
     const environment={location:{hash:'#token'},navigator:{sendBeacon:(path,body)=>beacons.push(JSON.parse(body)),clipboard:{writeText:async()=>{}}},
         addEventListener:(event,handler)=>events[event]=handler,
+        setInterval:(callback,delay)=>{const id=intervals.length;intervals.push({callback,delay,cleared:false});return id;},
+        clearInterval:id=>{if(intervals[id])intervals[id].cleared=true;},
         fetch:async(path,options)=>{
             calls.push(path);requests.push({path,options});
             if(path==='/host-config')return response({profile,managed});
@@ -56,10 +70,10 @@ function harness(profile='preview',managed=false) {
             if(path==='/service'){seenService.resolve();return service.promise;}
             return response(null);
         }};
-    let options,controller;
-    const frontend=value=>{options=value;return {ready:ready.promise,dispose(){},feed(){controller?.abort();}};};
-    return {document,environment,frontend,start,output,service,ready,seenStart,seenService,seenOutput,events,calls,beacons,requests,
-        get options(){return options;},set controller(value){controller=value;}};
+    let options,controller,disposed=0;
+    const frontend=value=>{options=value;return {ready:ready.promise,dispose(){disposed++;},feed(){controller?.abort();}};};
+    return {document,environment,frontend,start,output,service,ready,seenStart,seenService,seenOutput,events,calls,beacons,requests,intervals,
+        get options(){return options;},get disposed(){return disposed;},set controller(value){controller=value;}};
 }
 {
     const h=harness();const running=boot(h.document,h.environment,h.frontend);
@@ -131,6 +145,106 @@ for(const [profile,managed] of [['preview',false],['lab-simulation',false],['lab
     assert.equal(detach.options.keepalive,true);
     assert.equal(detach.options.headers['X-Preview-Session'],'late-session');
     assert.deepEqual(h.beacons,[]);
+}
+{
+    const h=labHarness();
+    const resultText='Round 3 · Acoustic · Passed\n'+('completed result row\n'.repeat(20000));
+    const frame=snapshotFrame([
+        {label:'Encryption key entry',text:'SECRET-MUST-NOT-BE-SHOWN'},
+        {label:'Link command',text:'PRIVATE-COMMAND-MUST-NOT-BE-SHOWN'},
+        {label:'Test suite results',text:resultText},
+    ],{user:'PRIVATE-USER-FIELD-MUST-NOT-BE-SHOWN'});
+    let polls=0;const fetch=h.environment.fetch;
+    h.environment.fetch=async(path,options)=>{
+        if(path==='/output'&&++polls===1){h.seenOutput.resolve();return response(frame);}
+        if(path==='/output')return {ok:false,status:500,text:async()=>'The native simulation worker exited with an error.'};
+        return fetch(path,options);
+    };
+    const running=boot(h.document,h.environment,h.frontend);
+    h.ready.resolve();h.start.resolve(response({session:'failed-session',simulation:true}));
+    await h.seenStart.promise;
+    await h.seenOutput.promise;
+    await running;
+    const root=h.document.querySelector('#root'),panel=root.children[0],textarea=panel.children[2].children[0];
+    assert.equal(panel['aria-label'],'Last Matrix Test Suites results');
+    assert.equal(textarea.readOnly,true);
+    assert.ok(textarea.value.includes('Round 3 · Acoustic · Passed'));
+    assert.ok(textarea.value.includes('completed result row'));
+    assert.ok(textarea.value.length<=256*1024);
+    assert.ok(textarea.value.includes('[Earlier test results omitted]'));
+    assert.ok(!textarea.value.includes('SECRET-MUST-NOT-BE-SHOWN'));
+    assert.ok(!textarea.value.includes('PRIVATE-COMMAND-MUST-NOT-BE-SHOWN'));
+    assert.ok(!textarea.value.includes('PRIVATE-USER-FIELD-MUST-NOT-BE-SHOWN'));
+    assert.equal(h.disposed,1,'worker failure must dispose the stale interactive frontend');
+    assert.equal(h.document.querySelector('#status').textContent,'The native simulation worker exited with an error.');
+}
+{
+    const h=labHarness(),heartbeatSeen=deferred(),pendingOutput=deferred();
+    const fetch=h.environment.fetch;
+    let outputPolls=0;
+    h.environment.fetch=async(path,options)=>{
+        if(path==='/output'&&++outputPolls===1){h.seenOutput.resolve();return response(snapshotFrame([
+            {label:'Test suite results',text:'Round 1 · Acoustic · Passed'}]));}
+        if(path==='/output')return pendingOutput.promise;
+        if(path==='/heartbeat'){
+            heartbeatSeen.resolve();
+            return {ok:false,status:410,text:async()=>'The simulation page closed.'};
+        }
+        return fetch(path,options);
+    };
+    const running=boot(h.document,h.environment,h.frontend);
+    h.ready.resolve();h.start.resolve(response({session:'heartbeat-expired',simulation:true}));
+    await h.seenStart.promise;await h.seenOutput.promise;
+    const heartbeat=h.intervals.find(interval=>interval.delay===4000);
+    assert.ok(heartbeat,'managed simulation must register a session heartbeat');
+    heartbeat.callback();await heartbeatSeen.promise;
+    const deadline=Date.now()+2000;
+    while(!h.document.querySelector('#root').children.length&&Date.now()<deadline)
+        await new Promise(resolve=>setTimeout(resolve,20));
+    pendingOutput.resolve(response(new ArrayBuffer(0)));
+    await running;
+    const panel=h.document.querySelector('#root').children[0];
+    assert.equal(h.document.querySelector('#status').textContent,'The simulation page closed.');
+    assert.ok(panel.children[2].children[0].value.includes('Round 1 · Acoustic · Passed'));
+    assert.equal(h.disposed,1,'heartbeat expiry must dispose the interactive worker view');
+}
+{
+    const h=labHarness(),heartbeatSeen=deferred(),pendingOutput=deferred();
+    const fetch=h.environment.fetch;
+    let outputPolls=0;
+    h.environment.fetch=async(path,options)=>{
+        if(path==='/output'&&++outputPolls===1){h.seenOutput.resolve();return response(snapshotFrame([
+            {label:'Test suite results',text:'Round 2 · EME · Failed'}]));}
+        if(path==='/output')return pendingOutput.promise;
+        if(path==='/heartbeat'){
+            heartbeatSeen.resolve();
+            return {ok:false,status:410,text:async()=>'The simulation page closed.'};
+        }
+        return fetch(path,options);
+    };
+    const running=boot(h.document,h.environment,h.frontend);
+    h.ready.resolve();h.start.resolve(response({session:'terminal-error-race',simulation:true}));
+    await h.seenStart.promise;await h.seenOutput.promise;
+    h.intervals.find(interval=>interval.delay===4000).callback();await heartbeatSeen.promise;
+    pendingOutput.resolve({ok:false,status:410,
+        text:async()=>'The simulation worker stopped because its output pipe stalled.'});
+    await running;
+    assert.equal(h.document.querySelector('#status').textContent,
+        'The simulation worker stopped because its output pipe stalled.');
+    const panel=h.document.querySelector('#root').children[0];
+    assert.ok(panel.children[2].children[0].value.includes('Round 2 · EME · Failed'));
+}
+{
+    const h=labHarness('lab-live',true);
+    const frame=snapshotFrame([{label:'Test suite results',text:'not retained for live'}]);
+    let polls=0;const fetch=h.environment.fetch;
+    h.environment.fetch=async(path,options)=>path==='/output'&&++polls===1?(h.seenOutput.resolve(),response(frame)):
+        path==='/output'?{ok:false,status:500,text:async()=>'worker failed'}:fetch(path,options);
+    const running=boot(h.document,h.environment,h.frontend);
+    h.ready.resolve();h.start.resolve(response({session:'failed-live-session',simulation:false}));
+    await h.seenStart.promise;await h.seenOutput.promise;
+    await running;
+    assert.equal(h.document.querySelector('#root').children.length,0,'live worker failure must not expose Matrix suite output');
 }
 {
     const h=labHarness();

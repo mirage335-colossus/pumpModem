@@ -1788,6 +1788,25 @@ the two carrier estimates are constant within their fragments, and a flat
 aperture can absorb some residual motion. A return inside a tone can lose
 some of that tone's evidence.
 
+For 33 or more carrier centers on an AVX2 host, restart nomination
+accumulates eight adjacent center powers at a time for each keyed word.
+It preserves the double-precision prefix and suffix summation order.
+A center that cannot beat the current second choice cannot displace
+either retained center. Testing eligible centers in ascending order keeps
+the earlier one on ties. The last vector excludes padding and wraps only
+within the same FFT row. Shorter searches and other CPUs retain the
+word-tiled implementation. The suite reports restart scoring time separately
+from the continuous carrier search.
+
+On a Ryzen 5 PRO 5650U, 72 comparisons with the previous nomination code
+covered 2–64 tones, up to 1,024 centers, equal powers, different power
+scales and partial vectors. All returned identical splits, words, center
+pairs and FP32 powers. A five-lane CPU probe of EME Wide IF wrong-key
+traffic searched 43.264 seconds in 36.6 seconds before this change and
+19.6 seconds afterward. Restart scoring accounted for 30.4 and 13.6
+seconds respectively. The captures used fresh keys and noise, so these
+are illustrative timings. The deterministic comparisons check equivalence.
+
 **Matrix Simulation → Simulation model → Declared · Radio restart** switches
 off the middle quarter of the first DATA word. An independent RF reference
 returns near the opposite edge of its pairwise tolerance with independent
@@ -2935,19 +2954,33 @@ preset with the spread set to **None**. One contains background noise
 alone. The other adds repeated transmissions under a fresh unrelated key
 at the modeled receive level. The receiver uses its usual suite key and
 the preset's waveform, oscillator declarations and capture setup. Each
-case requires at least **60 simulated hours or 3,000 ten-bit DATA
+case requires at least **20 simulated minutes or five ten-bit DATA
 intervals, whichever is longer**. A received word or message closure
 fails the case immediately. The report shows the first admission and its
 receive time, or the exposure completed. **False Admissions All Test
 Suites** runs all 34 cases. Each suite can be cancelled from the same
 toolbar.
 
+While running, each row reports the fraction of its required observation
+time already searched. The initial receiver fill does not count. After five
+seconds of computation and 1% progress, the row estimates the time left at
+the average rate so far. The round percentage weights each case equally.
+A case has a **15-minute compute limit** measured from simulation setup,
+excluding queue time. It stops at the first processing boundary after that
+limit and two complete monitored DATA intervals. A run that reaches this
+limit without full coverage fails with an incomplete-exposure diagnostic.
+This is distinct from a false reception. The limit applies to suite runs,
+including Test to Fail. Direct simulation callers can set their own limit.
+
 The false-admission settings use a nominal 154 dB HF link and a 200 dB
 VHF/UHF link, reducing loss where needed for an accepted quote. Sub9, EME
 and Acoustic retain their family power, loss and noise settings. Acoustic
-uses a 60 dB reserve at nominal receive level. The two Sub9 presets with a
-12,800-second word require about 444 simulated days each at 2.56 IQ
-samples per second.
+uses a 60 dB reserve at nominal receive level. Each Acoustic case now
+targets 1,200 seconds (38.4 million nominal IQ samples at 32 kHz).
+For a 12,800-second Sub9 word the five-interval minimum instead requires
+64,000 seconds (17 h 46 min 40 s) per case. These are regression checks.
+A clean round does not establish a daily false-admission rate. Use
+**Test to Fail** for repeated, independently randomized exposure.
 
 The renderer adds fresh Gaussian noise throughout each capture and
 randomly chooses no, few or many short bursts of excess broadband
@@ -2958,9 +2991,28 @@ scoring and excludes tuning settling from the searched exposure. A
 wrong-key case requires at least one full transmission word within the
 active keyed search before it can pass.
 
-The bounded implementation checks exercise both stimuli, cancellation
-with a 6.912-billion-sample target and early exit on an induced false
-admission. A 45-second EME CB-class wrong-key probe used the full declared
+In one **False Admissions All Test Suites** round, the native zLab
+worker completed all 34 cases in **604.1 seconds** in Automatic mode.
+All reached their exposure targets, including 64,196.875 seconds of
+scored input in each Sub9 case. All 17 wrong-key cases searched at
+least one complete unrelated word. No case timed out or admitted DATA.
+Acoustic took 498.45 seconds for noise and 507.30 seconds for wrong-key
+traffic. The longest case was EME IC-class Lead-in with wrong-key traffic
+at 591.48 seconds. The cases overlapped. An earlier pilot had two
+[wrong-key EME admissions](#coherent-only-openings-in-white-noise).
+The detector cutoffs did not change between runs.
+
+This run used the Test Suites controls through the simulation bridge and
+SSH relay on an AMD EPYC 7V13 with a 92.65-core quota, 184 worker lanes,
+a 200.2 GiB memory limit and three full GeForce RTX 5090 GPUs (32,607 MiB
+each, driver 595.112.13). Peak DSP leases totaled 20.9 GiB. All three
+adapters reported Vulkan receiver work. Suite wall time excludes deployment
+and build time. This is one concurrent regression run on that hardware.
+
+The bounded implementation checks exercise both stimuli, the compute
+limit, cancellation of a separate 6.912-billion-sample direct probe and
+early exit on an induced false admission. A 45-second EME CB-class
+wrong-key probe used the full declared
 RF envelope. It accumulated 34.944 seconds of tuning scan and 10.112
 seconds of keyed scoring. Two complete wrong-key words reached that search
 and there were no admissions. These checks exercise progress and
@@ -3095,7 +3147,10 @@ Native builds start up to three cases together
 and admit more while CPU or compatible-device utilization and memory leave
 room. Cases share the receiver worker budget. When all cases can fit the CPU
 concurrency limit, each gets its base share and spare lanes go to cases with
-the most estimated work per lane. The leases stay fixed once each case starts.
+the most estimated work per lane. False Admissions ranks receiver work and
+IQ ingestion over the entire requested exposure. A single short DATA word
+can underestimate the cost of thousands of consecutive intervals.
+The leases stay fixed once each case starts.
 The suite checks for memory headroom while cases run and reports why cases
 are queued. GPU-only
 admission uses available memory on compatible discrete adapters when their
@@ -4189,6 +4244,17 @@ and from 485 to 430 for EME. At 18 and 20 dB each retained 512/512.
 These counts exclude the independent energy fallback.
 Run `build/dev/test_matrix_simulation --coherent-openings` for these
 [native controls](../tests/test_matrix_simulation.cpp).
+
+The 20-minute False Admissions pilot found actual wrong-key openings on
+both EME GPSDO presets with spread set to None and 53.76 dB-Hz C/N₀.
+The OCXO case admitted word 667 at +1,122.620 s with a coherent score of
+20.521. The hobbyist XO case admitted word 390 at +538.876 s with a score
+of 20.835. The initial cutoff was 20 in each case. The latter capture had
+no added impulses. A strong unrelated FSK waveform falls outside the
+white-noise model above. The log identifies the winning branch but does
+not record the second check's tail value. The propagation seed alone
+cannot reproduce the temporary wrong key or thermal noise. These are
+individual failures, insufficient to estimate a rate.
 
 #### Measuring false openings on Console presets
 

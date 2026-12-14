@@ -39,7 +39,7 @@ struct SuiteVulkanMemory {
 
 struct SuiteRow {
     SuitePhase phase = SuitePhase::queued;
-    unsigned percent = 0;
+    double percent = 0, progress_seconds = 0;
     unsigned worker_lanes = 0;
     unsigned peak_concurrent_cases = 0;
     std::uint64_t workspace_leased_bytes = 0;
@@ -101,8 +101,14 @@ inline std::vector<unsigned> suite_lane_targets(std::span<const SuiteCase> cases
     for (std::size_t i = 0; i < cases.size(); ++i) {
         if (!lanes[i]) continue;
         const auto& plan = cases[i].plan;
-        work[i] = plan.estimated_receiver_work * plan.word_seconds +
-            double(plan.profile.block_samples()) / matrix::sample_rate;
+        // A fast waveform may require thousands of words of continuous
+        // observation even though one word is inexpensive to process.
+        if (cases[i].admission_test)
+            work[i] = false_admission_duration(plan.profile) *
+                (plan.estimated_receiver_work + plan.profile.iq_rate_hz() / matrix::sample_rate);
+        else
+            work[i] = plan.estimated_receiver_work * plan.word_seconds +
+                double(plan.profile.block_samples()) / matrix::sample_rate;
     }
     for (auto spare = worker_budget - accepted * base; spare; --spare) {
         auto best = cases.size();
@@ -371,10 +377,11 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                         SuiteResult result;
                         try {
                             result = simulate_suite_case(cases[i], compute, seed, date,
-                                [&](unsigned percent, const matrix::Processing& work) {
+                                [&](double percent, const matrix::Processing& work) {
                                     std::lock_guard guard(mutex);
                                     auto& current = rows[i];
-                                    current.percent = std::min(percent, 99u);
+                                    current.percent = std::min(percent, cases[i].admission_test ? 99.99 : 99.);
+                                    current.progress_seconds = std::chrono::duration<double>(Clock::now() - started).count();
                                     current.receive_assignments = {work.cpu_assignments(), work.gpu_assignments()};
                                     current.energy_hypotheses = {work.cpu.units, work.gpu.units};
                                     if (work.rolling_projection) current.rolling_cells = rolling_cell_counts(work);

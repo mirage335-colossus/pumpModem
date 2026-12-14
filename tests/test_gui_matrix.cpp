@@ -4566,12 +4566,27 @@ void matrix_false_admission_suites() {
             "False Admissions selected an unsupported or unequal no-spread plan");
         const auto word_seconds=background.plan.word_seconds;
         const auto duration=false_admission_duration(background.plan.profile);
-        check(duration>=216000.&&std::abs(duration-std::max(216000.,3000.*word_seconds))<1.e-6,
-            "False Admissions shortened a preset's required duration");
+        check(std::abs(duration-std::max(1200.,5.*word_seconds))<1.e-6&&
+            duration==false_admission_duration(wrong_key.plan.profile),
+            "False Admissions must test each stimulus for 20 minutes or five DATA intervals, whichever is longer");
     }
     check(std::ranges::any_of(cases,[](const auto& test) {
             return test.suite==SpreadTestSuite::eme_cb_lead_in&&test.plan.requires_automatic_tuning;
         }),"False Admissions lost EME CB-class automatic tuning");
+
+    std::array<SuiteCase,2> ranking{};
+    ranking[1].plan.profile={.copies=1,.waveform=matrix::Waveform::fast_62};
+    for(auto& test:ranking) {
+        auto& plan=test.plan;
+        plan.fits=true;
+        plan.word_seconds=plan.profile.block_samples()/plan.profile.iq_rate_hz();
+        plan.estimated_receiver_work=plan.profile.waveform==matrix::Waveform::fast_62?2.:1.;
+    }
+    check(suite_lane_targets(ranking,5,2)==std::vector<unsigned>{3,2},
+        "Single-word cases did not give the spare lane to the more expensive long word");
+    for(auto& test:ranking)test.admission_test=AdmissionTest::background;
+    check(suite_lane_targets(ranking,5,2)==std::vector<unsigned>{2,3},
+        "False Admissions did not give the spare lane to the more expensive full capture");
 
     Application app({.simulation_only=true});
     app.select(F::fast_mode,"matrix");
@@ -4607,10 +4622,13 @@ void matrix_false_admission_suites() {
     app.activate(run_acoustic);
     const auto started=poll([&] {
         const auto& log=app.field(F::matrix_suite_results).text;
-        return log.starts_with("False Admissions")&&log.find("Background noise · Target 2.5 d")!=std::string::npos&&
-            log.find("Wrong-key transmission · Target 2.5 d")!=std::string::npos&&log.find(" · Running")!=std::string::npos;
+        return log.starts_with("False Admissions")&&log.find("15 min compute limit after 2 intervals")!=std::string::npos&&
+            log.find("Background noise · Target 1200 s")!=std::string::npos&&
+            log.find("Wrong-key transmission · Target 1200 s")!=std::string::npos&&
+            log.find(" · Running")!=std::string::npos&&log.find(" s searched")!=std::string::npos&&
+            app.field(F::matrix_suite_status).text.find("% of round")!=std::string::npos;
     });
-    if(!started)throw std::runtime_error("Matrix False Admissions action did not launch both long Acoustic cases. "+
+    if(!started)throw std::runtime_error("Matrix False Admissions did not show Acoustic search progress. "+
         app.field(F::matrix_suite_status).text+"\n"+app.field(F::matrix_suite_results).text);
     check(!app.control(run_all).enabled&&app.control(cancel).enabled,
         "Matrix False Admissions did not interlock suite actions");

@@ -2010,7 +2010,18 @@ void false_admission_simulation() {
             background.interference == wrong_key.interference && background.impulses == wrong_key.impulses,
             "Matching false-admission seeds changed the impulse scenario between stimuli");
 
-    // Plan the actual 60-hour 32 kHz Acoustic-class horizon, then cancel
+    channel.false_admission = FalseAdmissionSimulation{FalseAdmissionStimulus::background, 1200.,
+        false, std::chrono::milliseconds{1}};
+    FalseAdmissionReport limited;
+    (void)simulate(profile, key, search, {}, channel, [&](SessionUpdate update) {
+        limited = update.false_admission.value();
+    });
+    require(limited.compute_limit_reached && !limited.completed &&
+            limited.scored_samples >= 2ULL * profile.block_samples() && limited.scored_samples < limited.required_samples,
+            "False-admission compute limit stopped too early or passed incomplete exposure");
+
+    // Retain coverage for large, explicitly requested direct simulations.
+    // Plan a 60-hour 32 kHz Acoustic-class horizon, then cancel
     // cooperatively after the first nonempty capture update.
     channel.seed = 92319;
     channel.false_admission = FalseAdmissionSimulation{FalseAdmissionStimulus::background, 60. * 3600};
@@ -5205,6 +5216,67 @@ void rate_only_carrier_reception() {
     replay(false, true);
 }
 
+void check_restart_centers(unsigned tones, int low, int high, bool flat) {
+    using namespace datapump::matrix;
+    using namespace datapump::matrix::detail;
+    std::mt19937 random(90851);
+    std::vector<std::uint32_t> positions(tones * words);
+    std::vector<float> power(tones * projection_bins, 1.f);
+    for (auto& position : positions) position = random() % grid_positions;
+    const auto bin = [&](unsigned tone, unsigned word, int shift) {
+        const int center = 2 * (first_bin + int(positions[tone * words + word]));
+        return tone * projection_bins + unsigned(center + shift + int(projection_bins)) % projection_bins;
+    };
+    if (!flat) {
+        for (auto& value : power) value = float(random() % 4096) / 997.f;
+        // Cross bin zero and put the second fragment at the end of the
+        // non-tile-aligned carrier range. Also force a competing peak.
+        for (unsigned tone = 0; tone < tones; ++tone) {
+            positions[tone * words + 341] = unsigned(-first_bin) + tone % 7;
+            power[bin(tone, 341, tone < tones / 2 ? low : high)] += 100.f;
+            power[bin(tone, 799, 0)] += 75.f;
+        }
+    }
+
+    // For each possible left center, choose the strongest allowed right
+    // center. Only the maximum's own index needs the runner-up. Enumerate
+    // words and left centers in order so ties keep the first admissible pair.
+    const auto width = unsigned(high - low + 1);
+    std::vector<double> suffix(tones * width), prefix(width), best(tones - 1, -1.);
+    std::vector<CarrierRestartCandidate> expected(tones - 1);
+    for (unsigned word = 0; word < words; ++word) {
+        for (unsigned tone = tones - 1; tone > 0; --tone)
+            for (unsigned j = 0; j < width; ++j)
+                suffix[(tone - 1) * width + j] = suffix[tone * width + j] + power[bin(tone, word, low + int(j))];
+        std::ranges::fill(prefix, 0.);
+        for (unsigned i = 0; i < tones - 1; ++i) {
+            auto right = std::span(suffix).subspan(i * width, width);
+            auto maximum = std::ranges::max_element(right);
+            const auto saved = std::exchange(*maximum, -1.);
+            const auto alternate = std::ranges::max_element(right);
+            *maximum = saved;
+            for (unsigned j = 0; j < width; ++j) {
+                prefix[j] += power[bin(i, word, low + int(j))];
+                const auto partner = maximum == right.begin() + j ? alternate : maximum;
+                const auto sum = prefix[j] + *partner;
+                if (sum > best[i]) {
+                    best[i] = sum;
+                    expected[i] = {i + 1, word, low + int(j), low + int(partner - right.begin()), float(sum)};
+                }
+            }
+        }
+    }
+    const auto actual = nominate_carrier_restarts(power, positions, tones, low, high, 0.f, {});
+    require(actual.size() == expected.size(), "Matrix carrier restart lost a split in a broad search");
+    for (unsigned i = 0; i < expected.size(); ++i) {
+        const auto& a = actual[i];
+        const auto& e = expected[i];
+        require(a.split == e.split && a.word == e.word && a.before_shift == e.before_shift &&
+                a.after_shift == e.after_shift && a.before_shift != a.after_shift && a.power == e.power,
+                "Matrix carrier restart disagreed with scalar distinct-center enumeration");
+    }
+}
+
 void carrier_restart_nominates_both_fragments() {
     using namespace datapump::matrix;
     using namespace datapump::matrix::detail;
@@ -5234,6 +5306,8 @@ void carrier_restart_nominates_both_fragments() {
         return x.split == tones / 2 && x.word == encoded && x.before_shift == before_shift &&
                x.after_shift == after_shift && x.power == 128.f;
     }), "Matrix restart nomination did not combine the same keyed word at opposite carrier centers");
+    check_restart_centers(32, -186, 186, false);
+    check_restart_centers(5, -81, 98, true);
 }
 
 void environmental_carrier_planning() {
@@ -5753,6 +5827,11 @@ void vhf_cb_wide_if_and_rf_restart(bool aurora_worst = false, bool check_wrong_k
 
 int main(int argc, const char* const* argv) {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--carrier-restart") {
+            carrier_restart_nominates_both_fragments();
+            std::cout << "Matrix carrier restart validation passed\n";
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--false-admissions") {
             false_admission_simulation();
             std::cout << "Matrix false-admission simulation validation passed\n";

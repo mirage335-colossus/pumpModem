@@ -19,6 +19,18 @@
 #endif
 
 namespace {
+constexpr int native_output_stalled = 71;
+constexpr int native_output_closed = 72;
+constexpr int native_output_write_failed = 73;
+constexpr int native_allocation_failed = 74;
+constexpr int native_output_queue_full = 75;
+
+class WorkerFailure : public datapump::Error {
+public:
+    WorkerFailure(int status, const char* message) : datapump::Error(message), status(status) {}
+    int status;
+};
+
 struct Workspace {
     std::filesystem::path path;
     ~Workspace(){if(!path.empty()){std::error_code ignored;std::filesystem::remove_all(path,ignored);}}
@@ -46,12 +58,12 @@ int run(int file_fd,bool simulation,bool require_gpu,bool simulation_only) {
         auto output=runtime.output();
         std::array<pollfd,3> descriptors{{{input_open?STDIN_FILENO:-1,POLLIN,0},{STDOUT_FILENO,static_cast<short>(output.empty()?0:POLLOUT),0},{files_open?file_fd:-1,POLLIN,0}}};
         const int ready=poll(descriptors.data(),descriptors.size(),10);if(ready<0){if(errno==EINTR)continue;throw Error("worker pipe poll failed");}
-        if(descriptors[1].revents&(POLLERR|POLLHUP|POLLNVAL))throw Error("host output pipe closed");
+        if(descriptors[1].revents&(POLLERR|POLLHUP|POLLNVAL))throw WorkerFailure(native_output_closed,"host output pipe closed");
         bool wrote_output=false;
         if(descriptors[1].revents&POLLOUT) {
             const auto count=write(STDOUT_FILENO,output.data(),output.size());
             if(count>0){runtime.consume(static_cast<std::size_t>(count));wrote_output=true;}
-            else if(count<0 && errno!=EINTR && errno!=EAGAIN)throw Error("worker pipe write failed");
+            else if(count<0 && errno!=EINTR && errno!=EAGAIN)throw WorkerFailure(native_output_write_failed,"worker pipe write failed");
         }
         // Start the stall timer only after pending output had a chance to
         // write. A slow application tick can produce output after a long idle
@@ -60,7 +72,7 @@ int run(int file_fd,bool simulation,bool require_gpu,bool simulation_only) {
         else {
             const auto now=Clock::now();
             if(!blocked_output_since)blocked_output_since=now;
-            else if(now-*blocked_output_since>std::chrono::seconds(3))throw Error("host output pipe stalled");
+            else if(now-*blocked_output_since>std::chrono::seconds(3))throw WorkerFailure(native_output_stalled,"host output pipe stalled");
         }
         for(unsigned i:{0U,2U}) {
             if(descriptors[i].revents&(POLLERR|POLLNVAL))throw Error("host input pipe failed");
@@ -76,8 +88,9 @@ int run(int file_fd,bool simulation,bool require_gpu,bool simulation_only) {
 #endif
 }
 int main(int argc,char** argv) {
+    bool simulation_only=false;
     try {
-        int file_fd=-1;bool simulation=false,simulation_only=false,require_gpu=false,prefer_gpu=false,version=false,check=false,help=false;
+        int file_fd=-1;bool simulation=false,require_gpu=false,prefer_gpu=false,version=false,check=false,help=false;
         for(int i=1;i<argc;++i) {
             const std::string_view arg=argv[i];
             if(arg=="--version")version=true;
@@ -105,5 +118,13 @@ int main(int argc,char** argv) {
 #else
         throw datapump::Error("no-socket worker is not qualified for this platform");
 #endif
-    }catch(const std::exception& error){std::cerr<<"datapump-worker: "<<error.what()<<'\n';return 1;}
+    }catch(const std::exception& error){
+        std::cerr<<"datapump-worker: "<<error.what()<<'\n';
+        if(simulation_only) {
+            if(const auto* failure=dynamic_cast<const WorkerFailure*>(&error))return failure->status;
+            if(dynamic_cast<const std::bad_alloc*>(&error))return native_allocation_failed;
+            if(dynamic_cast<const datapump::host::OutputQueueFull*>(&error))return native_output_queue_full;
+        }
+        return 1;
+    }
 }
