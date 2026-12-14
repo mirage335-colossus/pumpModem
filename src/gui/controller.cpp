@@ -2661,6 +2661,7 @@ std::optional<Crypto> Controller::selected_matrix_key() const {
     if(!key)return {};
     return key->key;
 }
+bool Controller::matrix_key_ready() const { return impl_->key_ready(); }
 std::string_view Controller::matrix_key_security() const {
     switch(impl_->key_origin) {
     case Impl::KeyOrigin::amateur: return "amateur";

@@ -575,6 +575,7 @@ struct Controller::Impl {
     ActivityWindow assignment_activity, suite_assignment_activity;
     std::optional<datapump::matrix::LinkPlan> draft_link, applied_link;
     std::optional<double> applied_fsk_watts;
+    std::optional<double> observer_time_ratio;
     struct ConsoleLink {
         datapump::matrix::Profile profile;
         std::optional<double> margin_db;
@@ -1438,6 +1439,7 @@ struct Controller::Impl {
         }
         applied_link=plan;
         applied_fsk_watts=declared_fsk_watts();
+        observer_time_ratio=datapump::matrix::radiometer_data_time_ratio(plan);
         accepted_link_settings=link_settings();
         fields[index(Field::matrix_link_rf_shift)].text=launch_command::format_matrix_rf_shift(*accepted_link_settings.shift_hz);
         fields[index(Field::matrix_link_doppler)].text=fixed_doppler_text(accepted_link_settings);
@@ -1472,6 +1474,7 @@ struct Controller::Impl {
             begin_link_feedback();
             applied_link.reset();
             applied_fsk_watts.reset();
+            observer_time_ratio.reset();
             link_apply_at.reset();
             link_draft_changed=false;
             update_helper_fields();
@@ -3867,6 +3870,7 @@ std::string Controller::command_label(Command command) const {
     }
     return {};
 }
+std::optional<double> Controller::observer_time_ratio() const { return impl_->observer_time_ratio; }
 const FieldState& Controller::field(Field field) const {
     static const FieldState empty;
     if(!owns(field))return empty;

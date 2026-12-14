@@ -2166,12 +2166,29 @@ void matrix_console_key_workflow() {
     app.start();
     const auto& security=matrix_console_field(F::matrix_security);
     const auto& key=matrix_console_field(F::matrix_key);
+    const auto& key_status=matrix_console_field(F::matrix_key_status);
+    const auto& ratio=matrix_console_field(F::matrix_observer_ratio);
     const auto& open=matrix_console_command(C::open_keyfile);
     const auto& generate=matrix_console_command(C::generate_keyfile);
     const auto& resume=matrix_console_command(C::acknowledge_key_failure);
     check(app.control(security).visible&&app.control(key).visible&&app.control(open).enabled&&app.control(generate).enabled&&
           app.field(F::matrix_security).selected=="amateur"&&app.field(F::matrix_key_status).text.find("public")!=std::string::npos,
           "Matrix Console key actions or public status were missing");
+    check(ratio.kind==ui::Kind::label&&std::string_view(ratio.help).find("radiometer")!=std::string_view::npos&&
+          app.control(ratio).label=="Observer/RX ≤1×",
+          "Matrix Console did not identify the public-key observer ratio and its model");
+    const auto sizing=app.window_sizing();
+    const auto frame=[&](const ui::Control& control) {
+        return app.control_layout(control,sizing.min_width,sizing.min_height).frame;
+    };
+    for(const bool developer_mode:{false,true}) {
+        app.toggle(F::developer_mode,developer_mode);
+        const auto placement=frame(ratio),status=frame(key_status),key_row=frame(security);
+        check(app.control(ratio).visible&&placement.y==key_row.y&&
+              placement.x>=status.x+status.w&&placement.w>0&&placement.x+placement.w<=sizing.min_width,
+              "Matrix observer ratio does not fit to the right of the key status on the security row");
+    }
+    app.toggle(F::developer_mode,false);
     const auto service=[&](S kind) {
         auto requests=app.take_services();
         check(requests.size()==1&&requests.front().kind==kind,"Unexpected Matrix keyfile service");
@@ -2207,6 +2224,30 @@ void matrix_console_key_workflow() {
     check(app.field(F::matrix_key).selected=="key:Matrix fixture"&&
           app.field(F::matrix_key_status).text==fixture.path.filename().string(),
           "Matrix did not publish the validated private keyfile and selected entry");
+    const auto original_ratio=app.control(ratio).label;
+    check(original_ratio.starts_with("Observer/RX ≈")&&original_ratio.ends_with("×"),
+          "Matrix did not report a modeled observer ratio for the private key");
+    // The default link is in the large-observation regime. Compare the
+    // presented ratio with the documented normal approximation at this link.
+    const auto plan=default_matrix_link_plan();
+    const auto band_hz=plan.profile.position_count()*plan.profile.tone_spacing_hz();
+    const auto snr=std::pow(10.,plan.cn0_db_hz/10.)/band_hz;
+    const auto expected_ratio=std::pow((2.326347874+(1.+snr)*1.281551566)/snr,2.)/(band_hz*plan.word_seconds);
+    const auto displayed_ratio=std::stod(original_ratio.substr(std::string_view("Observer/RX ≈").size()));
+    check(std::abs(displayed_ratio/expected_ratio-1.)<.05,
+          "Matrix observer ratio did not reflect the declared C/N₀, DATA band and word airtime");
+    app.edit(F::matrix_link_loss,"128");
+    check(app.control(ratio).label==original_ratio,"Matrix applied an unaccepted link to the observer ratio");
+    wait_for([&]{return app.field(F::matrix_link_status).text=="Accepted";});
+    const auto revised_ratio=app.control(ratio).label;
+    check(revised_ratio.starts_with("Observer/RX ≈")&&revised_ratio!=original_ratio,
+          "Matrix did not refresh the observer ratio after accepting a changed link");
+    app.edit(F::matrix_link_loss,"601");
+    wait_for([&]{return app.field(F::matrix_link_status).text.starts_with("Rejected");});
+    check(app.control(ratio).label==revised_ratio,"A rejected edit replaced the active observer ratio");
+    app.edit(F::matrix_link_loss,"130");
+    wait_for([&]{return app.field(F::matrix_link_status).text=="Accepted";});
+    check(app.control(ratio).label==original_ratio,"Matrix did not restore the ratio for the original link");
 
     app.activate(open);
     request=service(S::open_file);
@@ -2214,10 +2255,13 @@ void matrix_console_key_workflow() {
     wait_for([&]{return app.control(resume).visible;});
     check(app.field(F::matrix_security).selected=="private"&&app.field(F::matrix_key).selected=="key:Matrix fixture",
           "A failed Matrix keyfile load changed the installed key");
+    check(!app.control(ratio).visible,"Matrix observer ratio overlaps the keyfile recovery action");
     app.activate(resume);
-    check(!app.control(resume).visible,"Matrix did not dismiss the keyfile failure after acknowledgment");
+    check(!app.control(resume).visible&&app.control(ratio).visible&&app.control(ratio).label==original_ratio,
+          "Matrix did not restore the normal security row after keyfile recovery");
     app.select(security,"amateur");
-    check(app.field(F::matrix_security).selected=="amateur"&&app.field(F::matrix_key).selected=="key:WARNING-Amateur",
+    check(app.field(F::matrix_security).selected=="amateur"&&app.field(F::matrix_key).selected=="key:WARNING-Amateur"&&
+          app.control(ratio).label=="Observer/RX ≤1×",
           "Matrix did not restore the public Amateur key");
     app.close();
 }

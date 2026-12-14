@@ -74,6 +74,7 @@ enum class Slot {
     matrix_vhf_uhf_suite_frame, matrix_vhf_uhf_suite_title, matrix_vhf_uhf_suite_settings, matrix_vhf_uhf_suite_all,
     matrix_vhf_suite_cb, matrix_vhf_suite_ic, matrix_vhf_suite_gpsdo,
     matrix_uhf_suite_ic, matrix_uhf_suite_gpsdo,
+    matrix_observer_ratio,
     count
 };
 inline constexpr bool persistent_slot(Slot slot) {
@@ -334,11 +335,15 @@ struct DesktopLayout {
             out[matrix_key_controls[i]]={matrix_key_x,matrix_key_y,matrix_key_widths[i],matrix_link_control_height};
             matrix_key_x+=matrix_key_widths[i]+matrix_control_gap;
         }
-        constexpr int matrix_resume_width=100;
+        constexpr int matrix_resume_width=100,matrix_observer_ratio_width=152;
         const int matrix_key_right=matrix_developer_mode?width-matrix_inset:matrix_command_x-matrix_gap;
+        const int matrix_observer_ratio_x=matrix_key_right-matrix_observer_ratio_width;
         const int matrix_resume_x=matrix_key_right-matrix_resume_width;
         out[Slot::matrix_key_status]={matrix_key_x,matrix_key_y,
-            std::max(0,matrix_resume_x-matrix_control_gap-matrix_key_x),matrix_link_control_height};
+            std::max(0,matrix_observer_ratio_x-matrix_control_gap-matrix_key_x),matrix_link_control_height};
+        // The ratio occupies this space when there is no keyfile failure to acknowledge.
+        out[Slot::matrix_observer_ratio]={matrix_observer_ratio_x,matrix_key_y,
+            matrix_observer_ratio_width,matrix_link_control_height};
         out[Slot::matrix_resume_key]={matrix_resume_x,matrix_key_y,matrix_resume_width,matrix_link_control_height};
         const int matrix_operation_width=std::clamp(matrix_width/5,138,196);
         constexpr int matrix_cancel_width=160; // Leaves room for "Cancel quiet wait" and button padding.

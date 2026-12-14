@@ -43,6 +43,7 @@ public:
     bool qr_available() const;
     std::string command_label(ui::Command) const;
     const ui::FieldState& field(ui::Field) const;
+    std::optional<double> observer_time_ratio() const;
     void report_error(std::string);
     std::uint64_t revision() const;
     BitmapSource bitmap(ui::Bitmap) const;

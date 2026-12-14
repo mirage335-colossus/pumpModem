@@ -81,7 +81,12 @@ to Simulation or clears the plots. The receiver retains exact bits and
 shows possible text interpretations. Both peers use the same quiet-slot
 count, defaulting to one.
 Console holds Security, the named key entry selector, and the keyfile open
-and generation actions. Matrix Setup holds calendar, audio, compute,
+and generation actions. **Observer/RX** on that row compares modeled signal
+detection time with one DATA word in the accepted link plan. Private keyfiles
+show the same-site wideband radiometer estimate. Public Amateur shows **≤1×**
+because an observer with the public key can use the same decoder.
+[Observer/RX assumptions](matrix-modem.md#observerrx-time)
+Matrix Setup holds calendar, audio, compute,
 wide EME capture, independent IF-radio and external receive-tuning declarations.
 **Lead-in repeats** sits beside **DSP workspace** in Developer mode. Its
 default Auto adds airtime when the selected Wide EME link needs coarse receiver

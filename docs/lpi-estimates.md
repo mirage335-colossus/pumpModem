@@ -25,9 +25,10 @@ For a 1% false alarm and 90% detection normal approximation:
 T90 = ((2.326347874 + (1+rho)*1.281551566) / rho)^2 / B
 ```
 
-This is a model equation, not a current planner estimate. The removed estimator
-normalized the intended receiver to an assumed 18 dB one-symbol energy; that
-number was never a measured threshold of the current triad receiver.
+The removed Robust estimator normalized the intended receiver to an assumed
+18 dB one-symbol energy. That number was never a measured threshold of the
+current triad receiver. The [Matrix Console estimate](matrix-modem.md#observerrx-time)
+uses the planned DATA word and the gamma quantiles for the same ideal detector.
 
 The approximation depends on time-bandwidth product and the signal-present
 variance. Deterministic fixed-energy signals, correlated amplitude envelopes,

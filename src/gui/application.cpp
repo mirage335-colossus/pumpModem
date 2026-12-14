@@ -116,6 +116,7 @@ struct Application::Impl {
     }
     ui::FieldState matrix_security{.options={{"amateur","Public Amateur"},{"private","Private keyfile"}}};
     ui::FieldState matrix_key_status;
+    ui::FieldState matrix_observer_ratio;
     std::pair<std::string,std::string> matrix_key_selection;
     ui::Page regular_page=ui::Page::console;
     std::uint64_t mode_generation=0,next_service=0;
@@ -594,6 +595,8 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
         view.visible=view.visible&&impl_->matrix_selected();
         view.enabled=view.enabled&&!impl_->fast_controller.active()&&!impl_->legacy_controller.active();
         if(declaration.field==ui::Field::matrix_key)view.enabled=view.enabled&&impl_->matrix_key_controls_available();
+        if(declaration.field==ui::Field::matrix_observer_ratio&&enabled(ui::Command::acknowledge_key_failure))
+            view.visible=false;
         if(declaration.command==ui::Command::acknowledge_key_failure)view.label=declaration.label;
     } else if(declaration.scope==ui::ScreenScope::legacy)view.visible=view.visible&&impl_->legacy_selected();
     return view;
@@ -626,6 +629,20 @@ const ui::FieldState& Application::field(ui::Field field) const {
     if(field==ui::Field::matrix_key_status) {
         impl_->matrix_key_status.text=impl_->controller.matrix_key_status();
         return impl_->matrix_key_status;
+    }
+    if(field==ui::Field::matrix_observer_ratio) {
+        auto& state=impl_->matrix_observer_ratio;
+        state.text="Observer/RX —";
+        const auto ratio=impl_->matrix_controller.observer_time_ratio();
+        if(!ratio||!impl_->controller.matrix_key_ready())return state;
+        if(impl_->controller.matrix_key_security()=="amateur") {
+            state.text="Observer/RX ≤1×";
+        } else {
+            char buffer[32];
+            const auto number=std::to_chars(buffer,buffer+sizeof(buffer),*ratio,std::chars_format::general,2);
+            if(number.ec==std::errc{})state.text="Observer/RX ≈"+std::string(buffer,number.ptr)+"×";
+        }
+        return state;
     }
     if(matrix_ui::owns(field))return impl_->matrix_controller.field(field);
     if(field==ui::Field::gpu&&!impl_->regular_selected()) {

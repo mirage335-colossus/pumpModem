@@ -60,6 +60,7 @@ public:
     std::chrono::steady_clock::time_point presentation_time() const;
     const live::Settings& settings() const;
     std::optional<Crypto> selected_matrix_key() const;
+    bool matrix_key_ready() const;
     std::string_view matrix_key_security() const;
     const std::string& matrix_key_status() const;
     // Configured receive-domain union in audio Hz; computed on settings changes.

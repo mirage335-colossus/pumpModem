@@ -1432,6 +1432,62 @@ LinkPlan plan_link_impl(const LinkInputs&, Profile, std::optional<Waveform>, std
 
 } // namespace
 
+std::optional<double> radiometer_data_time_ratio(const LinkPlan& plan) {
+    if (!plan.fits || !(plan.word_seconds > 0.)) return {};
+    const auto band_hz = plan.profile.position_count() * plan.profile.tone_spacing_hz();
+    const auto rho = std::pow(10., plan.cn0_db_hz / 10.) / band_hz;
+    if (!(rho > 0.) || !std::isfinite(rho)) return {};
+
+    // Independent complex Gaussian cells. The power sum has unit scale
+    // in noise and scale 1+rho under signal plus noise. Estimate the noise
+    // dimensions needed for 1% false alarm and 90% detection.
+    constexpr double z_false_alarm = 2.326347874, z_detection = 1.281551566;
+    // Equate the Wilson–Hilferty gamma quantiles after scaling the
+    // signal-present quantile by 1+rho. The factored cube root avoids
+    // cancellation when the signal is far below the integrated noise.
+    const auto scale_root = std::cbrt(1. + rho);
+    const auto inverse_delta = (scale_root * scale_root + scale_root + 1.) / rho;
+    const auto q = (z_false_alarm + z_detection * scale_root) * (inverse_delta / 3.);
+    const auto root_looks = .5 * (q + std::hypot(q, 2. / 3.));
+    auto looks = std::ceil(root_looks * root_looks);
+    constexpr unsigned exact_look_limit = 128;
+    if (looks <= 2 * exact_look_limit) {
+        // Use the exact gamma tails for short observations, where the
+        // normal approximation would give poorly resolved times.
+        const auto survival = [](unsigned dimensions, double x) {
+            auto term = std::exp(-x);
+            auto sum = term;
+            for (unsigned k = 1; k < dimensions; ++k) {
+                term *= x / k;
+                sum += term;
+            }
+            return sum;
+        };
+        const auto detects = [&](unsigned dimensions) {
+            double low = 0., high = dimensions + 10. * std::sqrt(double(dimensions)) + 20.;
+            for (unsigned i = 0; i < 40; ++i) {
+                const auto mid = (low + high) / 2.;
+                if (survival(dimensions, mid) > .01) low = mid;
+                else high = mid;
+            }
+            return survival(dimensions, high / (1. + rho)) >= .9;
+        };
+        if (detects(exact_look_limit)) {
+            unsigned low = 1, high = exact_look_limit;
+            while (low < high) {
+                const auto mid = (low + high) / 2;
+                if (detects(mid)) high = mid;
+                else low = mid + 1;
+            }
+            looks = low;
+        } else {
+            looks = std::max(looks, double(exact_look_limit + 1));
+        }
+    }
+    const auto ratio = looks / (band_hz * plan.word_seconds);
+    return std::isfinite(ratio) && ratio > 0. ? std::optional{ratio} : std::nullopt;
+}
+
 double interruption_energy_limit(double uninterrupted_margin_db) {
     if (!(uninterrupted_margin_db > 0.)) return 0.;
     return -std::expm1(-uninterrupted_margin_db * (std::log(10.) / 10.)) / 3.;

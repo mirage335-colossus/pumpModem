@@ -226,6 +226,9 @@ assert.equal(control('Security')?.kind,'choice','Matrix Console has no Security 
 assert.equal(control('Encryption key entry')?.kind,'choice','Matrix Console has no named key selector');
 assert.equal(control('Open keyfile…')?.kind,'action','Matrix Console has no Open keyfile action');
 assert.equal(control('Generate keyfile…')?.kind,'action','Matrix Console has no Generate keyfile action');
+const matrixObserverRatio=()=>control('Observer/RX ≤1×');
+assert.equal(control('Security').selected,'amateur','Matrix Console did not default to Public Amateur');
+assert.equal(matrixObserverRatio()?.kind,'label','Matrix Console omitted the public-key observer ratio');
 assert.equal(control('TX Volume')?.kind,'choice','Matrix Console has no TX Volume selector');
 assert.equal(control('TX Volume').selected,'100','Matrix TX Volume did not default to unchanged output level');
 await act(2,control('TX Volume').id,'50');
@@ -242,6 +245,10 @@ const matrixReplayComplete=()=>matrixStatus()?.text.includes(' · Sim 1/1 words 
 const matrixTransmitBits=()=>snapshot.controls.find(item=>item.kind==='text'&&item.label.startsWith('Transmit bits'));
 const matrixMessageText=()=>snapshot.controls.find(item=>item.kind==='text'&&item.label.startsWith('Message text'));
 const matrixLayout=()=>{
+    const ratio=matrixObserverRatio().geometry.frame,security=control('Security').geometry.frame;
+    const keyfile=control('Generate keyfile…').geometry.frame;
+    assert(ratio.y===security.y&&ratio.x>=keyfile.x+keyfile.w&&ratio.w>0&&ratio.x+ratio.w<=snapshot.layout.width,
+        'Matrix observer ratio does not fit on the keyfile row');
     const scope=matrixScope().geometry.frame,waterfall=matrixWaterfall().geometry.frame;
     const phase=matrixPhase().geometry.frame,decision=matrixDecision().geometry;
     const scroll=matrixScroll().geometry.frame;
