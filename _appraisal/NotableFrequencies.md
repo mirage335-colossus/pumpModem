@@ -1,0 +1,28 @@
+
+LowFER 164 kHz
+LowFER 169 kHz
+LowFER 172 kHz
+LowFER 175 kHz
+LowFER 177 kHz
+
+MedFER 525 kHz
+
+HiFER ISM 13,553.5 kHz
+HiFER ISM 13,563.5 kHz
+
+Limited ISM 32 kHz
+
+ISM 6,766.5 kHz
+ISM 6,790.5 kHz
+
+ISM 13,560 kHz
+
+ISM 26,968.5 kHz
+ISM 27,268.5 kHz
+
+ISM 40,664.5 kHz
+ISM 40,692.5 kHz
+
+EU ISM 169,423.5 kHz
+EU ISM 169,448.5 kHz
+
