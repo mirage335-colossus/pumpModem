@@ -70,6 +70,12 @@ std::string workspace_size_text(std::uint64_t bytes) {
     return text.str();
 }
 std::optional<SpreadTestSuite> selected_suite(Command command) {
+    constexpr auto first_false=static_cast<std::size_t>(Command::matrix_run_false_hf);
+    constexpr auto all_false=static_cast<std::size_t>(Command::matrix_run_false_all_suites);
+    static_assert(all_false-first_false==spread_test_suites.size());
+    if(command>=Command::matrix_run_false_hf&&command<Command::matrix_run_false_all_suites)
+        return spread_test_suites[static_cast<std::size_t>(command)-first_false];
+    if(command==Command::matrix_run_false_all_suites)return SpreadTestSuite::all;
     switch(command) {
     case Command::matrix_run_hf_suite:return SpreadTestSuite::hf;
     case Command::matrix_run_suite:return SpreadTestSuite::hf_gpsdo;
@@ -601,12 +607,14 @@ struct Controller::Impl {
         Compute compute;
         unsigned workspace_percent;
         bool test_to_fail;
+        bool false_admissions;
     };
     std::optional<SuiteRequest> requested_suite;
     bool suite_running=false, suite_cancelling=false;
     // Fixed declarations and platform limits give one immutable plan per suite.
     // Only the joined suite worker reads or fills this cache.
     std::array<std::vector<SuiteCase>,spread_test_suites.size()> suite_plans;
+    std::array<std::vector<SuiteCase>,spread_test_suites.size()> false_admission_plans;
     std::optional<std::string> pending_suite_status, pending_suite_results;
     std::optional<std::string> pending_operation_workspace;
     std::string operation_workspace;
@@ -1733,11 +1741,14 @@ struct Controller::Impl {
             out<<')';
         } else out<<"off";
         out<<" · Preamble ";
-        if(const auto words=eme_suite_late_entry_word_count(test))
+        if(test.admission_test) {
+            out<<(*test.admission_test==AdmissionTest::wrong_key&&is_eme_acquisition_spread_test_suite(test.suite)?
+                "unrelated-key lead-in":"off");
+        } else if(const auto words=eme_suite_late_entry_word_count(test))
             out<<words<<" of "<<datapump::matrix::acquisition_words().size()<<" words (late-entry suffix)";
         else out<<"off";
 
-        const bool automatic=test.suite==SpreadTestSuite::eme_cb_lead_in;
+        const bool automatic=test.admission_test?plan.requires_automatic_tuning:test.suite==SpreadTestSuite::eme_cb_lead_in;
         const auto residual=plan.declared_oscillators.tuned_rf_error_hz;
         const auto dial_offset=profile.transmit_audio_center_hz()-profile.receive_audio_center_hz();
         out<<" · Shift tuning ";
@@ -1752,6 +1763,10 @@ struct Controller::Impl {
     }
     static void write_suite_row(std::ostream& out,const SuiteCase& test,const SuiteRow& row) {
         out<<'\n'<<test.label;
+        if(test.admission_test&&test.plan.fits) {
+            out<<" · Target "<<std::defaultfloat<<std::setprecision(6);
+            write_airtime(out,false_admission_duration(test.plan.profile));
+        }
         if(test.plan.fits) {
             out<<" · planned "<<std::fixed<<std::setprecision(test.suite==SpreadTestSuite::acoustic?2:1)
                 <<test.path_loss_db<<" dB loss · DATA ";
@@ -1761,7 +1776,7 @@ struct Controller::Impl {
             out<<" · "<<launch_command::format_number(test.plan.profile.tone_spacing_hz())<<" Hz spacing · "
                 <<test.plan.profile.cells_per_tone<<" cells per tone";
             if(test.plan.profile.copies!=1)out<<" × "<<test.plan.profile.copies<<" copies";
-            const auto settings=spread_test_suite_link_inputs(test.suite,test.spread_id,test.path_loss_db);
+            const auto settings=suite_case_link_inputs(test);
             out<<" · modeled margin "<<std::setprecision(2)<<test.plan.margin_db<<" dB · requested reserve "
                 <<launch_command::format_number(settings.reserve_db)<<" dB";
             if(settings.if_radio)
@@ -1806,7 +1821,7 @@ struct Controller::Impl {
             else out<<" · continuous carrier fit";
         }
         if(row.propagation_seed)out<<" · propagation seed "<<*row.propagation_seed;
-        const auto lead_in_words=eme_suite_late_entry_word_count(test);
+        const auto lead_in_words=test.admission_test?0:eme_suite_late_entry_word_count(test);
         for(const auto& outage:row.data_outages) {
             const auto energy=suite_outage_energy(test.plan,outage);
             const auto data_word=outage.word_index+1-
@@ -1990,9 +2005,14 @@ struct Controller::Impl {
         bool includes_hf,bool includes_sub9,bool includes_eme,bool includes_acoustic,bool includes_vhf_uhf) {
         std::ostringstream out;
         out.imbue(std::locale::classic());
-        out<<"One replay per case";
-        if(!includes_acoustic)out<<" at nominal link SNR";
-        out<<" · DATA 0101010101 · 1 scored quiet slot · "<<compute_name(compute);
+        const bool false_admissions=!cases.empty()&&cases.front().admission_test.has_value();
+        if(false_admissions)out<<"False Admissions · None spread · ≥60 h and ≥3000 DATA intervals per case";
+        else {
+            out<<"One replay per case";
+            if(!includes_acoustic)out<<" at nominal link SNR";
+            out<<" · DATA 0101010101 · 1 scored quiet slot";
+        }
+        out<<" · "<<compute_name(compute);
         if(batch.workspace_budget_bytes) {
             out<<" · DSP "<<workspace_size_text(batch.workspace_budget_bytes);
             if(batch.workspace_leased_bytes)
@@ -2011,10 +2031,12 @@ struct Controller::Impl {
             out<<" · "<<std::fixed<<std::setprecision(1)<<elapsed<<" s suite wall";
             if(batch.worker_budget)out<<" · "<<batch.worker_budget<<" worker lane budget";
         }
-        if(includes_hf)
+        if(false_admissions)
+            out<<"\nBackground noise alone and repeated wrong-key DATA · Fresh noise and randomized impulses per case";
+        if(includes_hf&&!false_admissions)
             out<<"\nHF · Highest planned loss on a 0.1 dB grid up to "
                 <<launch_command::format_number(hf_suite_loss_ceiling_db)<<" dB";
-        if(includes_vhf_uhf)
+        if(includes_vhf_uhf&&!false_admissions)
             out<<"\nVHF/UHF · "<<launch_command::format_number(vhf_uhf_suite_power_watts)
                 <<" W TX · 144/450 MHz RF shift · Highest planned loss on a 0.1 dB grid up to "
                 <<launch_command::format_number(vhf_uhf_suite_loss_ceiling_db)<<" dB";
@@ -2026,19 +2048,21 @@ struct Controller::Impl {
         if(includes_eme)
             out<<"\nEME · 1.5 kW TX · "<<launch_command::format_number(eme_suite_loss_db)
                 <<" dB loss · −178 dBm/Hz noise · 5.8 GHz RF shift";
-        if(includes_acoustic) {
+        if(includes_acoustic&&!false_admissions) {
             out<<"\nAcoustic · 1 W TX · "<<launch_command::format_number(acoustic_suite_loss_db)
                 <<" dB loss · −73.5 dBm/Hz noise · "<<launch_command::format_number(acoustic_suite_margin_ceiling_db)
                 <<" dB sensitivity ceiling applied as attenuation";
             if(includes_hf||includes_sub9||includes_eme||includes_vhf_uhf)out<<" · Other suites use nominal link SNR";
         }
         out<<"\nAssignment counts describe batches · case wall times can overlap"
-            <<" · launch offsets from start of simulation batch\n"
-            <<"One scheduled RF interruption per DATA word · up to one third of modeled TX energy headroom · radio restarts on return\n"
-            <<"Energy-only margin accounts for remaining energy. Decoding also depends on which tones survive and on fading.\n";
+            <<" · launch offsets from start of simulation batch\n";
+        if(!false_admissions)
+            out<<"One scheduled RF interruption per DATA word · up to one third of modeled TX energy headroom · radio restarts on return\n"
+                <<"Energy-only margin accounts for remaining energy. Decoding also depends on which tones survive and on fading.\n";
         for(std::size_t i=0;i<cases.size();++i) {
             const auto& test=cases[i];
-            if(i==0||test.suite!=cases[i-1].suite)out<<'\n'<<spread_test_suite_name(test.suite);
+            if(i==0||test.suite!=cases[i-1].suite)
+                out<<'\n'<<(false_admissions?false_admission_suite_name(test.suite):spread_test_suite_name(test.suite));
             write_suite_row(out,test,rows[i]);
         }
         return std::move(out).str();
@@ -2051,9 +2075,9 @@ struct Controller::Impl {
         for(std::size_t i=0;i<spread_test_suites.size();++i) {
             const auto suite=spread_test_suites[i];
             if(!includes_spread_test_suite(request.suite,suite))continue;
-            auto& cached=suite_plans[i];
+            auto& cached=request.false_admissions?false_admission_plans[i]:suite_plans[i];
             if(cached.empty()) {
-                auto planned=plan_spread_test_suite(suite,stop);
+                auto planned=request.false_admissions?plan_false_admission_suite(suite,stop):plan_spread_test_suite(suite,stop);
                 if(stop.stop_requested()) {
                     std::lock_guard lock(mutex);
                     pending_suite_status="Cancelled";
@@ -2118,7 +2142,8 @@ struct Controller::Impl {
                     if(failures.observe(rows,[&](std::size_t i) {
                         std::ostringstream entry;
                         entry.imbue(std::locale::classic());
-                        entry<<"Round "<<round<<" · "<<spread_test_suite_name(cases[i].suite);
+                        entry<<"Round "<<round<<" · "<<(request.false_admissions?
+                            false_admission_suite_name(cases[i].suite):spread_test_suite_name(cases[i].suite));
                         write_suite_row(entry,cases[i],rows[i]);
                         return std::move(entry).str();
                     }))text=failures.text();
@@ -3268,11 +3293,13 @@ void Controller::end_history_drag() {
 void Controller::activate(Command command) {
     if(const auto suite=selected_suite(command)) {
         if(!enabled(command))return;
+        const bool false_admissions=command>=Command::matrix_run_false_hf&&command<=Command::matrix_run_false_all_suites;
         impl_->requested_suite=Impl::SuiteRequest{*suite,impl_->configured_compute(),
-            impl_->configured_workspace_percent(),impl_->fields[index(Field::matrix_suite_test_to_fail)].checked};
+            impl_->configured_workspace_percent(),impl_->fields[index(Field::matrix_suite_test_to_fail)].checked,false_admissions};
         impl_->suite_assignment_activity.reset();
         impl_->suite_work_total={};
-        impl_->fields[index(Field::matrix_suite_status)].text="Preparing spread tests…";
+        impl_->fields[index(Field::matrix_suite_status)].text=false_admissions?
+            "Preparing false admission tests…":"Preparing spread tests…";
         impl_->fields[index(Field::matrix_suite_results)].text.clear();
         if(impl_->live_listener) {
             impl_->live_start_pending=true;

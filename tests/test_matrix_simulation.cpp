@@ -1956,6 +1956,107 @@ void simulation_uses_fresh_gaussian_background() {
     }
 }
 
+void false_admission_simulation() {
+    using namespace datapump::matrix;
+    const auto key = datapump::Crypto::amateur();
+    const Profile profile{.copies = 1, .address_mode = AddressMode::utc, .waveform = Waveform::fast_62};
+    constexpr double short_seconds = 2.048;
+    const auto short_samples = static_cast<std::uint64_t>(short_seconds * profile.iq_rate_hz());
+    Search search;
+    search.carrier_radius_hz = 0;
+    search.workers = 2;
+    search.compute = Compute::cpu;
+    search.keep_detector = false;
+    search.spread = false;
+    // These controls exercise transport and coverage with fresh noise and a
+    // fresh wrong key. Suppress DATA decisions so their result is repeatable.
+    search.acquisition_energy_cutoff = 1.e9f;
+    search.coherent_cutoff = 1.e9f;
+    Simulation channel{.channel = Channel::flat, .block_en0_db = 30, .seed = 92318,
+        .arrival_seconds = 0, .delay_ms = 0, .spread_hz = 0,
+        .scheduled_data_utc = UtcTime{std::chrono::seconds{1'800'000'000}},
+        .oscillators = SimulationOscillators{.wander = false}};
+
+    const auto run = [&](FalseAdmissionStimulus stimulus) {
+        channel.false_admission = FalseAdmissionSimulation{stimulus, short_seconds};
+        FalseAdmissionReport report;
+        std::uint64_t processed = 0, horizon = 0;
+        unsigned updates = 0;
+        const auto work = simulate(profile, key, search, {}, channel, [&](SessionUpdate update) {
+            ++updates;
+            require(update.false_admission.has_value(), "False-admission capture omitted coverage");
+            if (!horizon) horizon = update.input_frames_total;
+            require(horizon == update.input_frames_total && update.input_frames_processed >= processed &&
+                    update.input_frames_processed <= horizon && update.receipts.empty(),
+                    "False-admission capture changed its horizon, moved backward, or unexpectedly admitted DATA");
+            require(update.false_admission->scored_samples >= report.scored_samples,
+                    "False-admission searched exposure moved backward");
+            processed = update.input_frames_processed;
+            report = *update.false_admission;
+        });
+        require(updates >= 2 && !work.input_gaps && !work.acquisition_exhausted && processed == work.received &&
+                horizon > processed && processed >= short_samples + profile.block_samples() &&
+                work.scored_through > profile.block_samples() && report.required_samples == short_samples &&
+                report.completed && report.scored_samples >= short_samples && report.scored_samples < processed &&
+                !report.scanned_samples && !report.settling_samples &&
+                (report.in_band_words > 0) == (stimulus == FalseAdmissionStimulus::wrong_key) &&
+                report.transmitted_words == report.in_band_words,
+                "False-admission capture did not cover the required searched time and source activity");
+        return report;
+    };
+    const auto background = run(FalseAdmissionStimulus::background);
+    const auto wrong_key = run(FalseAdmissionStimulus::wrong_key);
+    require(background.interference == FalseAdmissionInterference::few && background.impulses > 0 &&
+            background.interference == wrong_key.interference && background.impulses == wrong_key.impulses,
+            "Matching false-admission seeds changed the impulse scenario between stimuli");
+
+    // Plan the actual 60-hour 32 kHz Acoustic-class horizon, then cancel
+    // cooperatively after the first nonempty capture update.
+    channel.seed = 92319;
+    channel.false_admission = FalseAdmissionSimulation{FalseAdmissionStimulus::background, 60. * 3600};
+    std::stop_source cancellation;
+    bool cancelled = false, progressed = false;
+    try {
+        (void)simulate(profile, key, search, {}, channel, [&](SessionUpdate update) {
+            require(update.false_admission && update.false_admission->required_samples == 6'912'000'000ULL &&
+                    update.input_frames_total >= update.false_admission->required_samples &&
+                    update.false_admission->interference == FalseAdmissionInterference::none &&
+                    !update.false_admission->impulses,
+                    "False-admission capture truncated the 60-hour sample coordinates");
+            if (update.input_frames_processed) {
+                require(update.input_frames_processed < 30 * profile.iq_rate_hz(),
+                        "False-admission simulation did not publish cancellable progress promptly");
+                progressed = true;
+                cancellation.request_stop();
+            }
+        }, cancellation.get_token());
+    } catch (const std::runtime_error& error) {
+        if (std::string_view(error.what()) != "Matrix simulation cancelled") throw;
+        cancelled = true;
+    }
+    require(progressed && cancelled, "False-admission capture ignored cooperative cancellation");
+
+    // Bypass the ordinary keyed opening check through the existing manual
+    // Helper-assisted search, with Helper TX off and permissive DATA
+    // thresholds. Noise alone must stop the trial on a real DATA receipt.
+    const Profile permissive{.copies = 2, .position_pool = PositionPool::hf_guarded_128,
+        .address_mode = AddressMode::utc};
+    search.helper_assistance = true;
+    search.acquisition_energy_cutoff = .01f;
+    search.coherent_cutoff = .01f;
+    unsigned admissions = 0;
+    FalseAdmissionReport stopped;
+    const auto work = simulate(permissive, key, search, {}, channel, [&](SessionUpdate update) {
+        require(update.false_admission.has_value(), "False-admission failure omitted coverage");
+        admissions += static_cast<unsigned>(std::ranges::count(update.receipts, Decision::data, &Receipt::decision));
+        stopped = *update.false_admission;
+    });
+    require(admissions && !stopped.completed && !stopped.transmitted_words &&
+            stopped.scored_samples < stopped.required_samples &&
+            work.received < 3 * permissive.block_samples(),
+            "False-admission simulation continued after admitting background noise");
+}
+
 void simulation_interleaved_transmit_source() {
     using namespace datapump::matrix;
     const auto key = datapump::Crypto::amateur();
@@ -5652,6 +5753,11 @@ void vhf_cb_wide_if_and_rf_restart(bool aurora_worst = false, bool check_wrong_k
 
 int main(int argc, const char* const* argv) {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--false-admissions") {
+            false_admission_simulation();
+            std::cout << "Matrix false-admission simulation validation passed\n";
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--coherent-openings") {
             coherent_utc_openings();
             std::cout << "Matrix coherent UTC opening validation passed\n";
@@ -5748,6 +5854,7 @@ int main(int argc, const char* const* argv) {
         helper_is_independent();
         simulated_tx_scope_bound();
         simulation_uses_fresh_gaussian_background();
+        false_admission_simulation();
         simulation_interleaved_transmit_source();
         parallel_long_simulation_preserves_channel();
         simulated_path_gain_and_impulses();

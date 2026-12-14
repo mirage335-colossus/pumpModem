@@ -423,8 +423,8 @@ const {width:suiteWidth,height:suiteHeight}=snapshot.layout;
 await send(encodeViewport(1194,800));
 await wait(()=>snapshot.layout.width===1194&&snapshot.layout.height===800);
 assert(matrixHeader()&&matrixPreset(),'Matrix session status or preset selector disappeared on Test Suites');
-const suiteResults=()=>control('Spread results')?.text;
-assert.equal(control('Spread results')?.readOnly,true);
+const suiteResults=()=>control('Test suite results')?.text;
+assert.equal(control('Test suite results')?.readOnly,true);
 const suiteGraphs=['CPU activity','GPU activity'].map(label=>control(label));
 assert(suiteGraphs.every(graph=>graph?.kind==='bitmap'&&graph.bitmap?.width>0&&graph.bitmap?.height>0&&
     graph.geometry.widget.h<=32),'Test Suites did not publish two compact activity graphs');
@@ -473,9 +473,18 @@ const sub9Frame=groupFrames.find(box=>insideGroup(box,control(sub9SuiteTitle)));
 const emeFrame=groupFrames.find(box=>insideGroup(box,control('Earth–Moon–Earth Test Suites')));
 const acousticFrame=groupFrames.find(box=>insideGroup(box,control(acousticSuiteTitle)));
 const vhfUhfFrame=groupFrames.find(box=>insideGroup(box,control('VHF and UHF Test Suites')));
-const orderedFrames=[hfFrame,sub9Frame,emeFrame,acousticFrame,vhfUhfFrame];
+const falseAdmissionsFrame=groupFrames.find(box=>insideGroup(box,control('False Admissions')));
+const orderedFrames=[hfFrame,sub9Frame,emeFrame,acousticFrame,vhfUhfFrame,falseAdmissionsFrame];
 assert(orderedFrames.every((box,index)=>box&&(index===0||orderedFrames[index-1].y+orderedFrames[index-1].h<=box.y)),
-    'The browser did not publish five separate Matrix Test Suites groups in order');
+    'The browser did not publish six separate Matrix Test Suites groups in order');
+const falseActions=snapshot.controls.filter(item=>item.kind==='action'&&insideGroup(falseAdmissionsFrame,item));
+assert.deepEqual(falseActions.map(item=>item.label).sort(),[
+    'False Admissions All Test Suites','HF IC-7100','HF GPSDO','HF Mediocre','HF Free-Running Crystal',
+    'Sub9kHz GPSDO TCXO','Sub9kHz GPSDO OCXO','EME GPSDO OCXO','EME GPSDO hobbyist XO',
+    'EME Wide IF','EME CB-class Lead-in','EME IC-class Lead-in','Acoustic','VHF CB-class',
+    'VHF IC-class','VHF GPSDO','UHF IC-class','UHF GPSDO'
+].sort(),'The browser omitted a False Admissions preset');
+assert(falseActions.every(item=>item.enabled),'A False Admissions action was disabled while idle');
 assert([suiteSettings,'HF - All Test Suites',...hfSuiteActions].every(label=>insideGroup(hfFrame,control(label))),
     'The boxed HF group omitted a suite action, title, or the shared link configuration');
 assert([sub9SuiteSettings,'Sub9kHz - All Test Suites',...sub9SuiteActions].every(label=>insideGroup(sub9Frame,control(label))),
@@ -488,13 +497,22 @@ assert([vhfUhfSuiteSettings,...vhfUhfActions,vhfUhfAllAction].every(label=>insid
     'The VHF/UHF box omitted its settings, 250 dB ceiling, or a suite action');
 assert.equal(control('Load EME in Console'),undefined,'The Test Suites tab retained a redundant EME Console loader');
 assert(['All Test Suites','Cancel','Test to Fail',...suiteGraphs.map(graph=>graph.label)].every(label=>
-    control(label).geometry.frame.y>=vhfUhfFrame.y+vhfUhfFrame.h),'A global control is inside a Matrix suite group');
-const resultsFrame=control('Spread results').geometry.frame;
+    control(label).geometry.frame.y>=falseAdmissionsFrame.y+falseAdmissionsFrame.h),'A global control is inside a Matrix suite group');
+const resultsFrame=control('Test suite results').geometry.frame;
 assert(resultsFrame.y>=control('All Test Suites').geometry.frame.y+control('All Test Suites').geometry.frame.h&&
     resultsFrame.y+resultsFrame.h<=snapshot.layout.height&&resultsFrame.h>=80,
     'The suite results are too small or overlap controls at minimum window size');
 await send(encodeViewport(suiteWidth,suiteHeight));
 await wait(()=>snapshot.layout.width===suiteWidth&&snapshot.layout.height===suiteHeight);
+// Acoustic needs 6.912 billion IQ samples for the target alone. Observe
+// the renderer make progress before cancelling the full-length case.
+const falseAcoustic=falseActions.find(item=>item.label==='Acoustic');
+await act(4,falseAcoustic.id);
+await wait(()=>suiteResults()?.startsWith('False Admissions')&&
+    suiteResults().includes('Wrong-key transmission · Target 2.5 d')&&/Rendered IQ samples CPU [1-9]/.test(suiteResults()));
+await act(4,control('Cancel').id);
+await wait(()=>suiteResults()?.includes('Cancelled')&&control('False Admissions All Test Suites')?.enabled);
+assert(!suiteResults().includes(' · Failed'),'The browser could not start the long Acoustic plan');
 const suiteStart=received.length;
 await act(4,control('All Test Suites').id);
 await wait(()=>suiteResults()?.includes('\nUHF GPSDO\n')&&suiteResults()?.includes(' · Running'));

@@ -23,6 +23,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <deque>
 #include <limits>
 #include <memory>
 #include <numeric>
@@ -51,6 +52,7 @@ struct detail::SimulationPreparation {
 namespace {
 
 using Clock = std::chrono::steady_clock;
+using SampleIndex = std::uint64_t;
 
 double elapsed(Clock::time_point started) {
     return std::chrono::duration<double>(Clock::now() - started).count();
@@ -249,7 +251,7 @@ public:
           block_samples_(block_samples), max_leg_(std::max<std::size_t>(1, leg_samples / block_samples_)),
           slot_samples_((4 * max_leg_ + 1) * block_samples_), rate_(rate) {}
 
-    FrequencyPoint at(std::size_t sample) const {
+    FrequencyPoint at(SampleIndex sample) const {
         if (slew_ == 0 || headroom_ == 0) return {};
         const auto event = excursion(sample / slot_samples_);
         auto local = sample % slot_samples_;
@@ -267,9 +269,9 @@ public:
     }
 
     template<class Visit>
-    void visit_turns(std::size_t last, Visit visit) const {
+    void visit_turns(SampleIndex last, Visit visit) const {
         if (slew_ == 0 || headroom_ == 0) return;
-        for (std::size_t slot = 0; slot <= last / slot_samples_; ++slot) {
+        for (SampleIndex slot = 0; slot <= last / slot_samples_; ++slot) {
             const auto event = excursion(slot);
             const auto base = slot * slot_samples_;
             for (std::size_t turn = 0; turn <= 4; ++turn) {
@@ -286,7 +288,7 @@ private:
         double amplitude;
     };
 
-    Excursion excursion(std::size_t slot) const {
+    Excursion excursion(SampleIndex slot) const {
         using channel_model::detail::random_process_mix;
         const auto bits = random_process_mix(seed_ ^ random_process_mix(slot));
         const auto half = max_leg_ / 2;
@@ -313,7 +315,7 @@ public:
           slow_(.75 * (bound - std::abs(bias)), .75 * slew, seed ^ 0x33b3723f129bd754ULL,
                 profile.block_samples() / 4, simulation_chunk_samples(profile), rate_) {}
 
-    FrequencyPoint at(std::size_t sample) const {
+    FrequencyPoint at(SampleIndex sample) const {
         const auto baseline = FrequencyPoint{bias_, bias_ * (double(sample) / rate_), 0.};
         // Independent short disturbances ride on sustained drift across
         // several tones. The two slew and amplitude budgets sum to the cap.
@@ -321,7 +323,7 @@ public:
     }
 
     template<class Visit>
-    void visit_turns(std::size_t last, const Visit& visit) const {
+    void visit_turns(SampleIndex last, const Visit& visit) const {
         fast_.visit_turns(last, visit);
         slow_.visit_turns(last, visit);
     }
@@ -339,7 +341,7 @@ struct IntegratedChunk {
     double at(double index) const { return initial + index * (step + index * (quadratic + index * cubic)); }
 };
 
-IntegratedChunk integrated_chunk(const DailyCurve& curve, std::size_t offset, std::size_t count,
+IntegratedChunk integrated_chunk(const DailyCurve& curve, SampleIndex offset, std::size_t count,
                                  double rate, double scale) {
     const auto first = double(offset) / rate;
     const auto after = (double(offset) + count) / rate;
@@ -417,7 +419,7 @@ struct DeclaredOscillators {
         return full;
     }
 
-    FrequencyPoint rf_at(std::size_t sample) const {
+    FrequencyPoint rf_at(SampleIndex sample) const {
         const auto& curve = bounded_rf_clock ? *bounded_rf_clock : *bounded_clock;
         return curve.at(sample).scaled(rf_scale);
     }
@@ -428,13 +430,13 @@ struct DeclaredOscillators {
         return std::abs(carrier.bias + propagation_hz) + std::hypot(carrier.sine, carrier.cosine);
     }
 
-    IntegratedChunk clock_chunk(std::size_t offset, std::size_t count, double rate) const {
+    IntegratedChunk clock_chunk(SampleIndex offset, std::size_t count, double rate) const {
         const auto scale = rate * fraction_per_ppm;
         if (bounded_clock) return integrated_chunk(bounded_clock->at(offset), rate, scale);
         return integrated_chunk(clock, offset, count, rate, scale);
     }
 
-    IntegratedChunk carrier_chunk(std::size_t offset, std::size_t count, double rate, double propagation_hz,
+    IntegratedChunk carrier_chunk(SampleIndex offset, std::size_t count, double rate, double propagation_hz,
                                   bool include_rf = true) const {
         if (bounded_clock) {
             auto value = bounded_clock->at(offset).scaled(audio_scale);
@@ -447,7 +449,7 @@ struct DeclaredOscillators {
         return integrated_chunk(shifted, offset, count, rate, tau);
     }
 
-    SimulationOscillatorReport report(std::size_t count, double rate) const {
+    SimulationOscillatorReport report(SampleIndex count, double rate) const {
         SimulationOscillatorReport result{
             .clock_bound_ppm = settings.clock_bound_ppm,
             .rf_bound_ppm = settings.shift_hz == 0 ? 0 : declared_rf_ppm(),
@@ -460,7 +462,7 @@ struct DeclaredOscillators {
             .tuned_rf_error_hz = settings.tuned_rf_error_hz ?
                 std::optional{captured_rf_ppm() * std::abs(rf_scale)} : std::nullopt};
         if (count && bounded_clock) {
-            const auto observe = [&](std::size_t sample, bool first = false) {
+            const auto observe = [&](SampleIndex sample, bool first = false) {
                 const auto clock_point = bounded_clock->at(sample);
                 const auto rf_point = rf_at(sample);
                 const auto common = rf_point + clock_point.scaled(audio_scale);
@@ -492,7 +494,7 @@ struct DeclaredOscillators {
         return result;
     }
 
-    double source_sample(std::size_t index, double rate) const {
+    double source_sample(SampleIndex index, double rate) const {
         const auto integral = bounded_clock ? bounded_clock->at(index).integral : clock.integral(double(index) / rate);
         return double(index) + integral * rate * fraction_per_ppm;
     }
@@ -506,13 +508,13 @@ Crypto wrong_key_fixture() {
 }
 
 struct CaptureLevel {
-    std::size_t first, after;
+    SampleIndex first, after;
     double scale;
 };
 
 template<class Event, class Scale>
 std::vector<CaptureLevel> capture_levels(const std::vector<Event>& events, double rate,
-                                         std::size_t samples, Scale scale) {
+                                         SampleIndex samples, Scale scale) {
     if (events.size() > simulation_interval_limit)
         throw std::invalid_argument("Too many Matrix simulation stress intervals");
     std::vector<CaptureLevel> levels;
@@ -524,7 +526,7 @@ std::vector<CaptureLevel> capture_levels(const std::vector<Event>& events, doubl
         if (!(start >= 0 && duration > 0 && first < after &&
               static_cast<long double>(after) <= static_cast<long double>(samples)))
             throw std::invalid_argument("Matrix simulation stress interval must cover at least one sample inside the capture");
-        levels.push_back({static_cast<std::size_t>(first), static_cast<std::size_t>(after), scale(event)});
+        levels.push_back({static_cast<SampleIndex>(first), static_cast<SampleIndex>(after), scale(event)});
     }
     std::ranges::sort(levels, {}, &CaptureLevel::first);
     for (std::size_t i = 1; i < levels.size(); ++i) {
@@ -535,7 +537,7 @@ std::vector<CaptureLevel> capture_levels(const std::vector<Event>& events, doubl
 }
 
 double capture_level_at(const std::vector<CaptureLevel>& levels, std::size_t& next,
-                        std::size_t first, std::size_t& after, double baseline) {
+                        SampleIndex first, SampleIndex& after, double baseline) {
     while (next < levels.size() && levels[next].after <= first) ++next;
     if (next == levels.size()) return baseline;
     const auto& level = levels[next];
@@ -686,15 +688,129 @@ private:
 struct RenderedSource {
     std::vector<Sample> samples;
     std::optional<LongSource> long_source;
-    std::size_t data_start = 0;
-    std::size_t physical_end = 0;
-    std::size_t horizon = 0; // Includes logical DATA quiet slots, not stored zeros.
+    SampleIndex data_start = 0;
+    SampleIndex physical_end = 0;
+    SampleIndex horizon = 0; // Includes logical DATA quiet slots, not stored zeros.
 
     std::complex<double> sample(double index) const {
         if (long_source) return long_source->sample(index);
         return detail::sample_bandlimited(samples, index);
     }
 };
+
+class FalseAdmissionSource {
+public:
+    FalseAdmissionSource(const Profile& profile, UtcTime first, std::uint64_t seed, bool lead_in,
+                         unsigned quiet_slots)
+        : profile_(profile), start_(first), next_(first), random_(seed ^ 0x9eba71695befc421ULL),
+          lead_in_(lead_in), quiet_slots_(quiet_slots) {}
+
+    void prepare(double first, double last, std::stop_token stop) {
+        while (!bursts_.empty() && after(bursts_.front()) + detail::fractional_support_samples < first)
+            bursts_.pop_front();
+        while (sample_at(next_) <= last + detail::fractional_support_samples) {
+            execution::checkpoint();
+            if (stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");
+            std::array<std::uint16_t, 3> random_words;
+            for (auto& word : random_words) word = static_cast<std::uint16_t>(random_() % words);
+            const auto random_size = lead_in_ ? 1 : std::size_t(1 + random_() % random_words.size());
+            const auto payloads = lead_in_ && send_lead_in_ ? acquisition_words() :
+                std::span<const std::uint16_t>(random_words).first(random_size);
+            send_lead_in_ = !send_lead_in_;
+            const auto first_sample = sample_at(next_);
+            const auto opening = utc_opening_address(next_, profile_.utc_opening_period());
+            const auto first_ordinal = utc_transmit_word_address(profile_, next_, 0);
+            const auto gap = quiet_slots_ + (lead_in_ ? 0 : random_() % 3);
+            const auto delta = profile_.utc_slot() * static_cast<std::int64_t>(payloads.size() + gap);
+            if (delta > UtcTime::max() - next_) throw std::length_error("Matrix false-admission UTC source horizon overflows");
+            next_ = utc_data_start_at_or_after(next_ + delta, profile_.utc_opening_period());
+            // After a front-end hiatus, skip schedules that cannot contribute
+            // even an interpolation tail to the requested slab.
+            if (first_sample + double(profile_.block_samples()) * payloads.size() +
+                detail::fractional_support_samples < first) continue;
+            bursts_.emplace_back(first_sample, payloads.size(), profile_, key_, first_ordinal, opening, payloads, stop);
+        }
+    }
+
+    std::complex<double> sample(double index) const {
+        // Consecutive bursts are separated by at least one word. An aperture's
+        // bounded sinc support can therefore intersect only one burst.
+        const auto next = std::ranges::upper_bound(bursts_, index, {}, &Burst::first);
+        if (next == bursts_.begin()) return {};
+        const auto& burst = *std::prev(next);
+        if (index < after(burst) + detail::fractional_support_samples)
+            return burst.waveform.sample(index - burst.first);
+        return {};
+    }
+
+    void advance(double through, std::optional<double> in_band_since) {
+        for (auto& burst : bursts_) {
+            const auto complete_words = static_cast<std::size_t>(std::clamp(
+                (through - burst.first) / profile_.block_samples(), 0., double(burst.words)));
+            transmitted_words_ += complete_words - burst.counted;
+            if (in_band_since) {
+                const auto first_in_band = static_cast<std::size_t>(std::ceil(std::clamp(
+                    (*in_band_since - burst.first) / profile_.block_samples(), 0., double(burst.words))));
+                const auto eligible = std::max(first_in_band, burst.counted);
+                if (complete_words > eligible) in_band_words_ += complete_words - eligible;
+            }
+            burst.counted = complete_words;
+        }
+    }
+
+    std::uint64_t transmitted_words() const { return transmitted_words_; }
+    std::uint64_t in_band_words() const { return in_band_words_; }
+
+private:
+    struct Burst {
+        Burst(double start, std::size_t count, const Profile& profile, const Crypto& key, std::uint64_t ordinal,
+              std::uint64_t opening, std::span<const std::uint16_t> payloads, std::stop_token stop)
+            : first(start), words(count), waveform(profile, key, ordinal, opening, payloads, {}, stop) {}
+        double first;
+        std::size_t words, counted = 0;
+        LongSource waveform;
+    };
+
+    double sample_at(UtcTime time) const { return double((time - start_).count()) / profile_.iq_sample_period_ns(); }
+    double after(const Burst& burst) const { return burst.first + double(burst.words) * profile_.block_samples(); }
+
+    const Profile& profile_;
+    UtcTime start_, next_;
+    std::mt19937_64 random_;
+    const Crypto key_ = Crypto::temporary();
+    const bool lead_in_;
+    const unsigned quiet_slots_;
+    bool send_lead_in_ = true;
+    std::uint64_t transmitted_words_ = 0, in_band_words_ = 0;
+    std::deque<Burst> bursts_;
+};
+
+std::vector<SimulationImpulse> false_admission_impulses(double seconds, double iq_rate, std::uint64_t seed,
+                                                       FalseAdmissionReport& report) {
+    std::mt19937_64 random(seed ^ 0x173d26d9b258bf64ULL);
+    report.interference = static_cast<FalseAdmissionInterference>(random() % 3);
+    const auto count = report.interference == FalseAdmissionInterference::many ? 24u + unsigned(random() % 41) :
+        report.interference == FalseAdmissionInterference::few ? 1u + unsigned(random() % 5) : 0u;
+    // Split the horizon into disjoint time bands. The event position within
+    // each band is random, with no overlap after rounding to IQ samples.
+    const auto samples = static_cast<SampleIndex>(std::floor(seconds * iq_rate));
+    const auto bands = std::min<SampleIndex>(count, samples);
+    std::uniform_real_distribution<double> unit(0., 1.);
+    std::vector<SimulationImpulse> impulses;
+    impulses.reserve(static_cast<unsigned>(bands));
+    for (unsigned i = 0; i < bands; ++i) {
+        const auto first = i * samples / bands;
+        const auto end = (i + 1) * samples / bands;
+        const auto nominal_length = static_cast<SampleIndex>(std::ceil(iq_rate * (.0005 + .0495 * unit(random))));
+        const auto length = std::clamp<SampleIndex>(nominal_length, 1, end - first);
+        const auto start = first + random() % (1 + end - first - length);
+        const double excess_db = 12. + 28. * unit(random);
+        // Use times in the interiors of the integer sample rounding bins.
+        impulses.push_back({{(double(start) - (start ? .25 : 0.)) / iq_rate, double(length) / iq_rate}, excess_db});
+    }
+    report.impulses = static_cast<unsigned>(impulses.size());
+    return impulses;
+}
 
 class RadioRestart {
 public:
@@ -1002,7 +1118,7 @@ struct SimulationVulkanLane {
         return bytes;
     }
 
-    bool render(std::size_t first, std::span<const SimulationBlock> prepared, std::span<const double> diffusion,
+    bool render(SampleIndex first, std::span<const SimulationBlock> prepared, std::span<const double> diffusion,
                 const detail::SimulationVulkanChannel& channel, std::span<Sample> output,
                 const std::optional<DataOutageRestarts>& restarts, std::size_t source_extent,
                 std::stop_token stop, std::string& error, SimulationWork::VulkanStages& stages) {
@@ -1013,7 +1129,7 @@ struct SimulationVulkanLane {
         for (const auto& block : prepared)
             blocks.push_back({coefficients(block.clock), coefficients(block.carrier), block.source_finished});
 
-        detail::SimulationVulkanBatch batch{first, blocks, diffusion, {}, {}};
+        detail::SimulationVulkanBatch batch{static_cast<std::size_t>(first), blocks, diffusion, {}, {}};
         const auto final_signal_block = stochastic.direct || restarts ?
             std::find_if(prepared.rbegin(), prepared.rend(),
                 [](const SimulationBlock& block) { return !block.source_finished; }) : prepared.rend();
@@ -1255,7 +1371,7 @@ void observe_transmitted_tail(RenderedSource& source, const Profile& profile, co
         if (observe) plan.emplace(cell_samples);
         detail::TransmitToneObserver tones(profile, key, first_ordinal, payloads, data_start, observe_tone,
                                            false, utc_opening);
-        for (auto index = rows - std::min(rows, max_rows); index < rows; ++index) {
+        for (auto index = rows - std::min<SampleIndex>(rows, max_rows); index < rows; ++index) {
             if (index % 32 == 0) execution::checkpoint();
             if (stop.stop_requested()) return;
             CaptureRow row;
@@ -1373,6 +1489,16 @@ std::uint64_t simulation_source_workspace_bytes(const Profile& profile, std::siz
     return payload_count * block_bytes + halo_bytes;
 }
 
+std::uint64_t simulation_false_admission_source_workspace_bytes(const Profile& profile) {
+    // Complete bursts at both slab edges plus an interpolation halo.
+    const auto batch = detail::simulation_vulkan_maximum_samples;
+    const auto visits = profile.tone_count();
+    const auto burst_words = std::max<std::size_t>(3, acquisition_words().size());
+    const auto slab_words = batch / profile.block_samples() + 4;
+    return std::uint64_t(slab_words + 2 * burst_words) * visits * sizeof(std::uint32_t) +
+        simulation_interval_limit * (sizeof(SimulationImpulse) + sizeof(CaptureLevel)) + 64 * 1024;
+}
+
 std::vector<SimulationAdapter> simulation_adapters() {
     std::vector<SimulationAdapter> adapters;
     const auto add = [&](SimulationAdapter candidate) {
@@ -1429,8 +1555,24 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     const auto track_steps = requested.tracking_radius_steps(profile);
     const auto iq_rate = profile.iq_rate_hz();
     const auto render_block_samples = simulation_chunk_samples(profile);
-    const auto streamed_source = uses_streamed_source(profile);
-    if (payloads.empty()) throw std::invalid_argument("Matrix simulation requires at least one word");
+    const auto& endurance = settings.false_admission;
+    const auto streamed_source = endurance || uses_streamed_source(profile);
+    if (endurance) {
+        if (!payloads.empty() || profile.address_mode != AddressMode::utc || profile.hopping ||
+            requested.configured_start || requested.acquisition_window_samples ||
+            settings.channel != Channel::flat || !settings.oscillators || settings.wrong_key_control ||
+            settings.helper || settings.cover_power_ratio || settings.radio_restart || !settings.data_outages.empty() ||
+            !settings.impulses.empty() || !settings.path_gains.empty() || settings.inter_message_quiet_slots ||
+            observe || observe_tone || observe_received)
+            throw std::invalid_argument("Matrix false-admission simulation requires continuous blind UTC flat-channel capture");
+        if (!(endurance->seconds > 0.) || !std::isfinite(endurance->seconds))
+            throw std::invalid_argument("Matrix false-admission simulation requires a positive duration");
+        if (endurance->stimulus != FalseAdmissionStimulus::background &&
+            endurance->stimulus != FalseAdmissionStimulus::wrong_key)
+            throw std::invalid_argument("Unknown Matrix false-admission stimulus");
+    } else if (payloads.empty()) {
+        throw std::invalid_argument("Matrix simulation requires at least one word");
+    }
     if (settings.channel != Channel::flat && settings.channel != Channel::two_ray &&
         settings.channel != Channel::diffuse && settings.channel != Channel::bounded_rays)
         throw std::invalid_argument("Unknown Matrix simulation channel");
@@ -1583,8 +1725,33 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     SimulationWork work;
     const auto source_started = Clock::now();
     auto search = requested;
-    auto source = render_source(profile, tx_key, schedule.first_ordinal, utc_opening, payloads,
-                                search, settings, stop, observe, observe_tone);
+    auto source = endurance ? RenderedSource{} :
+        render_source(profile, tx_key, schedule.first_ordinal, utc_opening, payloads,
+                      search, settings, stop, observe, observe_tone);
+    std::optional<FalseAdmissionReport> endurance_report;
+    std::optional<FalseAdmissionSource> wrong_source;
+    std::vector<SimulationImpulse> endurance_impulses;
+    if (endurance) {
+        const auto rendered_target = std::ceil(endurance->seconds * iq_rate /
+            (1. - declared->settings.clock_bound_ppm * fraction_per_ppm));
+        const bool wrong = endurance->stimulus == FalseAdmissionStimulus::wrong_key;
+        // Bound time spent in tune settling and repeated aperture fill, and
+        // bound integer coordinates to exactly representable doubles.
+        const auto slots_to_fill = settings.automatic_tuning ? 8. : 2.;
+        const auto extra = slots_to_fill * profile.block_samples() + 2. * iq_rate;
+        const auto horizon = (settings.automatic_tuning ? 3. : 1.) * rendered_target + extra;
+        if (!std::isfinite(horizon) || horizon >= detail::simulation_vulkan_coordinate_limit ||
+            horizon / iq_rate > std::chrono::duration<double>(UtcTime::max() - *schedule.first_data_utc).count())
+            throw std::length_error("Matrix false-admission simulation exceeds the UTC or sample range");
+        endurance_report.emplace();
+        endurance_report->required_samples = static_cast<SampleIndex>(rendered_target);
+        source.horizon = static_cast<SampleIndex>(horizon);
+        source.physical_end = wrong ? source.horizon : 0;
+        if (wrong) wrong_source.emplace(profile, *schedule.first_data_utc, settings.seed, endurance->lead_in,
+                                        search.quiet_slots);
+        endurance_impulses = false_admission_impulses(endurance->seconds, iq_rate, settings.seed, *endurance_report);
+        check_operation_workspace(profile, search, simulation_false_admission_source_workspace_bytes(profile));
+    }
     std::optional<RadioRestart> restart;
     if (settings.radio_restart) {
         restart.emplace(*settings.radio_restart, *declared, profile, source,
@@ -1617,14 +1784,16 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     const auto target = arrival + source.horizon + tail_samples;
     const auto slowest = declared ? 1. - clock_bound_ppm * fraction_per_ppm : clock_scale;
     const double output_samples = std::ceil(target / slowest);
+    const auto sample_limit = endurance ? detail::simulation_vulkan_coordinate_limit :
+        static_cast<SampleIndex>(std::numeric_limits<std::size_t>::max());
     if (!std::isfinite(output_samples) || output_samples <= 0 ||
-        output_samples >= static_cast<double>(std::numeric_limits<std::size_t>::max()))
+        output_samples >= static_cast<double>(sample_limit))
         throw std::length_error("Matrix simulation exceeds sample index range");
-    auto output_count = static_cast<std::size_t>(output_samples);
+    auto output_count = static_cast<SampleIndex>(output_samples);
     if (declared && clock_bound_ppm != 0) {
         // The source mapping has strictly positive rate. Solve for the first
         // capture coordinate beyond the full delayed-tail and quiet support.
-        std::size_t first = 0;
+        SampleIndex first = 0;
         while (first < output_count) {
             const auto middle = std::midpoint(first, output_count);
             if (declared->source_sample(middle, iq_rate) < target) first = middle + 1;
@@ -1634,10 +1803,11 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     const auto path_levels = capture_levels(settings.path_gains, iq_rate, output_count, [](const auto& event) {
         return event.gain_db ? amplitude_scale(*event.gain_db) : 0.;
     });
-    const auto impulse_levels = capture_levels(settings.impulses, iq_rate, output_count, [](const auto& event) {
+    const auto impulse_levels = capture_levels(endurance ? endurance_impulses : settings.impulses,
+        iq_rate, output_count, [](const auto& event) {
         return amplitude_scale(event.excess_db);
     });
-    const auto oscillator_report = [&](std::size_t count) -> std::optional<SimulationOscillatorReport> {
+    const auto oscillator_report = [&](SampleIndex count) -> std::optional<SimulationOscillatorReport> {
         if (!declared) return {};
         auto report = declared->report(count, iq_rate);
         if (restart) {
@@ -1671,7 +1841,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         if (tuner) return tuner->report();
         return {};
     };
-    update({{}, {}, 0, output_count, oscillator_report(0), tuning_report()});
+    update({{}, {}, 0, output_count, oscillator_report(0), tuning_report(), 0., endurance_report});
 
     // Keep measured rows throughout the receive timeline, including the first
     // and last cell. Long profiles skip whole rows and preserve sample offsets.
@@ -1691,8 +1861,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             catch (...) { /* Keep the ordinary capture observations. */ }
         }
     }
-    std::size_t last_capture_input_end = 0;
-    std::size_t unobserved_samples = 0;
+    SampleIndex last_capture_input_end = 0;
+    SampleIndex unobserved_samples = 0;
     bool capture_gap = false;
     unsigned previous_capture_command = 0;
 
@@ -1702,7 +1872,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     }
     const auto receiver_setup_started = Clock::now();
     Receiver receiver(profile, key, search);
-    const auto elapsed_capture = [&](std::size_t frame) -> long double {
+    const auto elapsed_capture = [&](SampleIndex frame) -> long double {
         if (declared) return declared->source_sample(frame, iq_rate) / iq_rate;
         return static_cast<long double>(frame) * (streamed_source ? clock_scale : 1.) / iq_rate;
     };
@@ -1748,7 +1918,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     const auto channel_end = streamed_source ? source.physical_end : source.horizon;
     const auto support_end = channel_end + delay_samples + detail::fractional_support_samples;
     const auto rf_in_carrier = !(restart && restart->replaces_rf()) && !(data_restarts && data_restarts->replaces_rf());
-    const auto prepare = [&](std::size_t offset, std::size_t count, std::span<double> diffusion) {
+    const auto prepare = [&](SampleIndex offset, std::size_t count, std::span<double> diffusion) {
         SimulationBlock block;
         if (!declared) return block;
         block.clock = declared->clock_chunk(offset, count, iq_rate);
@@ -1787,7 +1957,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         return block;
     };
 
-    const auto render_sampled_source = [&](std::size_t offset, std::span<Sample> chunk, std::span<const double> diffusion,
+    const auto render_sampled_source = [&](SampleIndex offset, std::span<Sample> chunk, std::span<const double> diffusion,
                                            const SimulationBlock& block, SimulationLane& lane, const auto& emitted) {
         const auto propagated = [&](std::size_t i) {
             if (block.source_finished) return std::complex<double>{};
@@ -1841,7 +2011,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                     store(i, propagated(i) + noise[i]);
             }
         } else {
-            for (std::size_t first = offset, after; first < offset + chunk.size(); first = after) {
+            for (SampleIndex first = offset, after; first < offset + chunk.size(); first = after) {
                 after = offset + chunk.size();
                 const auto gain = capture_level_at(path_levels, lane.path_interval, first, after, 1.);
                 const auto impulse = capture_level_at(impulse_levels, lane.impulse_interval, first, after, 0.);
@@ -1853,9 +2023,12 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             }
         }
     };
-    const auto render = [&](std::size_t offset, std::span<Sample> chunk, std::span<const double> diffusion,
+    const auto render = [&](SampleIndex offset, std::span<Sample> chunk, std::span<const double> diffusion,
                             const SimulationBlock& block, SimulationLane& lane) {
-        if (restart) {
+        if (wrong_source) {
+            render_sampled_source(offset, chunk, diffusion, block, lane,
+                                  [&](double index) { return wrong_source->sample(index); });
+        } else if (restart) {
             render_sampled_source(offset, chunk, diffusion, block, lane,
                                   [&](double index) { return restart->sample(source, index); });
         } else if (data_restarts && !block.source_finished) {
@@ -1897,14 +2070,57 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     };
     const auto finish_capture_gap = [&]() -> std::optional<Receipt> {
         if (!unobserved_samples) return {};
-        auto missed = receiver.skip_input(unobserved_samples);
-        tuner->account_gap(std::exchange(unobserved_samples, 0));
+        std::optional<Receipt> missed;
+        while (unobserved_samples) {
+            const auto skip = static_cast<std::size_t>(std::min<SampleIndex>(
+                unobserved_samples, std::numeric_limits<std::size_t>::max()));
+            missed = receiver.skip_input(skip);
+            tuner->account_gap(skip);
+            unobserved_samples -= skip;
+        }
         // Once DATA is admitted, show any interruption in message history.
         // Before acquisition, scan gaps are already described by the tuner.
         if (tuner->report().confirmed_sample) return missed;
         return {};
     };
-    const auto consume = [&](std::size_t offset, std::span<const Sample> chunk) {
+    SampleIndex processed = 0;
+    SampleIndex scored_before_gap = 0, segment_first = 0;
+    bool endurance_done = false;
+    const auto fill_samples = receiver.processing().acquisition_fill_samples;
+    std::optional<double> in_band_since;
+    const auto advance_wrong_source = [&](SampleIndex slab_offset, std::size_t first, std::size_t count,
+                                          std::span<const SimulationBlock> prepared, bool dispatching) {
+        const auto tx_sample = [&](SampleIndex receive_sample) {
+            return double(elapsed_capture(receive_sample) * iq_rate) - arrival;
+        };
+        const auto limit = requested.carrier_radius_hz * tau / iq_rate;
+        // A word qualifies only when its full RF duration passed the sampled
+        // IF and lay within the active keyed receive search. Scanning or
+        // settling does not qualify, even if a word was transmitted then.
+        for (auto local = first; local < first + count;) {
+            const auto block_index = local / render_block_samples;
+            const auto next = std::min(first + count, (block_index + 1) * render_block_samples);
+            const auto& block = prepared[block_index];
+            const auto begin = double(local % render_block_samples);
+            const auto end = begin + (next - local);
+            const auto frequency = [&](double n) {
+                return block.carrier.step + n * (2. * block.carrier.quadratic + 3. * n * block.carrier.cubic);
+            };
+            auto highest = std::max(std::abs(frequency(begin)), std::abs(frequency(end)));
+            if (block.carrier.cubic != 0.) {
+                const auto turn = -block.carrier.quadratic / (3. * block.carrier.cubic);
+                if (turn > begin && turn < end) highest = std::max(highest, std::abs(frequency(turn)));
+            }
+            if (!dispatching || block.source_finished || highest > limit) in_band_since.reset();
+            else if (!in_band_since) in_band_since = tx_sample(slab_offset + local);
+            wrong_source->advance(tx_sample(slab_offset + next), in_band_since);
+            local = next;
+        }
+        endurance_report->transmitted_words = wrong_source->transmitted_words();
+        endurance_report->in_band_words = wrong_source->in_band_words();
+    };
+    const auto consume = [&](SampleIndex offset, std::span<const Sample> chunk,
+                             std::size_t first, std::span<const SimulationBlock> prepared) {
         const auto count = chunk.size();
         if (capture_plan && (!tuner || !tuner->settling()) && !stop.stop_requested()) {
             const auto observer_started = Clock::now();
@@ -1958,11 +2174,22 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         }
         const auto receiver_started = Clock::now();
         std::vector<Receipt> receipts;
-        if (tuner && !tuner->dispatching_data()) {
+        const bool dispatching = !tuner || tuner->dispatching_data();
+        if (!dispatching) {
             unobserved_samples += count;
+            if (endurance_report) {
+                if (tuner->settling()) endurance_report->settling_samples += count;
+                // A partial FFT look does not observe this interval.
+                else if (count == detail::AutomaticTuner::look_samples)
+                    endurance_report->scanned_samples += count;
+            }
         } else {
             const bool resumed_capture = unobserved_samples != 0;
             auto missed = finish_capture_gap();
+            if (resumed_capture && endurance_report) {
+                scored_before_gap = endurance_report->scored_samples;
+                segment_first = offset;
+            }
             if (dated && offset && (resumed_capture || offset % refresh_period == 0)) {
                 // Refresh as a dated live input would, following the actual
                 // simulated device clock instead of the nominal IQ period.
@@ -1979,11 +2206,34 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             work.receiver_seconds += elapsed(tuner_started);
         }
         const auto now = Clock::now();
-        if (!receipts.empty() || now >= next_progress) {
+        processed = offset + count;
+        if (wrong_source) advance_wrong_source(offset - first, first, count, prepared, dispatching);
+        const bool inspect_endurance = endurance_report &&
+            (tuner || processed >= endurance_report->required_samples);
+        if (!receipts.empty() || now >= next_progress || inspect_endurance) {
             const auto observer_started = Clock::now();
-            update({std::move(receipts), snapshot(), offset + count, output_count, {}, tuning_report()});
+            auto processing = snapshot();
+            if (endurance_report) {
+                const auto start = segment_first + fill_samples;
+                endurance_report->scored_samples = scored_before_gap +
+                    (processing.scored_through > start ? processing.scored_through - start : 0);
+                const bool received_data = std::ranges::any_of(receipts, [](const Receipt& receipt) {
+                    return receipt.decision == Decision::data || receipt.decision == Decision::complete;
+                });
+                const bool exercised = !wrong_source || (endurance_report->in_band_words &&
+                    endurance_report->scored_samples >= std::min<SampleIndex>(
+                        profile.block_samples(), endurance_report->required_samples));
+                endurance_report->completed = !received_data && !processing.acquisition_exhausted && exercised &&
+                    endurance_report->scanned_samples + endurance_report->scored_samples >=
+                        endurance_report->required_samples;
+                endurance_done = received_data || processing.acquisition_exhausted || endurance_report->completed;
+            }
+            if (!receipts.empty() || now >= next_progress || endurance_done) {
+                update({std::move(receipts), std::move(processing), processed, output_count,
+                        {}, tuning_report(), 0., endurance_report});
+                next_progress = now + progress_interval;
+            }
             work.observer_seconds += elapsed(observer_started);
-            next_progress = now + progress_interval;
         }
     };
 
@@ -1993,7 +2243,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     static_assert(batch_blocks * input_chunk == detail::simulation_vulkan_maximum_samples);
     const auto use_batches = profile.long_tone_energy() && declared && !two_ray;
     const auto batches = use_batches ? batch_blocks : 1u;
-    const auto buffer_samples = std::min(output_count, std::size_t(batches) * render_block_samples);
+    const auto buffer_samples = static_cast<std::size_t>(std::min<SampleIndex>(output_count,
+        std::size_t(batches) * render_block_samples));
     const unsigned max_lanes = std::min(batches, receiver.processing().workers);
     std::vector<SimulationLane> lanes;
     lanes.reserve(max_lanes);
@@ -2008,7 +2259,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     const auto base_buffer_bytes = input.capacity() * sizeof(Sample) + phase_buffer.diffusion.capacity() * sizeof(double) +
         (tuner ? tuner->working_bytes() : 0);
     work.peak_buffer_bytes = base_buffer_bytes;
-    const auto prepare_slab = [&](SimulationPhaseSlab& slab, std::size_t first, std::size_t count) {
+    const auto prepare_slab = [&](SimulationPhaseSlab& slab, SampleIndex first, std::size_t count) {
         for (std::size_t position = 0; position < count && !stop.stop_requested(); position += render_block_samples) {
             const auto size = std::min(render_block_samples, count - position);
             slab.blocks[position / render_block_samples] = prepare(first + position, size, slab.phase(position, size));
@@ -2091,14 +2342,14 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     std::array<SimulationRenderCosts, 2> render_costs{};
     auto retry_delay = std::chrono::seconds{2};
     auto next_retry = Clock::now() + retry_delay;
-    for (std::size_t offset = 0; offset < output_count && !stop.stop_requested();) {
+    for (SampleIndex offset = 0; offset < output_count && !stop.stop_requested() && !endurance_done;) {
         const bool searching_rf = tuner && !tuner->report().confirmed;
         // An ordinary render slab can span several DATA words. Bound tune
         // feedback latency to part of a word so a measured correction takes
         // effect before later slots are sampled using the old LO.
         const auto tracked_slab = tuner ? std::min(input.size(), profile.block_samples() / 4) : input.size();
         const auto render_limit = searching_rf ? render_block_samples : tracked_slab;
-        const auto count = std::min(render_limit, output_count - offset);
+        const auto count = static_cast<std::size_t>(std::min<SampleIndex>(render_limit, output_count - offset));
         const auto blocks = unsigned(1 + (count - 1) / render_block_samples);
         // Sufficient memory can return when another case finishes. Keep
         // consuming input between attempts, and keep setup out of the
@@ -2130,6 +2381,14 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         }
         if (stop.stop_requested()) break;
         const auto chunk = std::span(input).first(count);
+        if (wrong_source) {
+            const auto prepare_started = Clock::now();
+            wrong_source->prepare(double(elapsed_capture(offset) * iq_rate) - arrival,
+                                  double(elapsed_capture(offset + count) * iq_rate) - arrival, stop);
+            const auto duration = elapsed(prepare_started);
+            work.source_seconds += duration;
+            work.render_seconds += duration;
+        }
         const auto& prepared = current_phase->blocks;
         if (!phase_ready) {
             const auto phase_started = Clock::now();
@@ -2164,7 +2423,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             using Interval = std::pair<Clock::time_point, Clock::time_point>;
             std::array<Interval, batch_blocks> render_intervals;
             Interval ahead;
-            const auto ahead_count = std::min(buffer_samples, output_count - next_offset);
+            const auto ahead_count = static_cast<std::size_t>(
+                std::min<SampleIndex>(buffer_samples, output_count - next_offset));
             const auto prepare_next_phase = [&] {
                 ahead.first = Clock::now();
                 prepare_slab(*next_phase, next_offset, ahead_count);
@@ -2292,10 +2552,11 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         work.peak_buffer_bytes = std::max(work.peak_buffer_bytes, std::accumulate(vulkan_lanes.begin(), vulkan_lanes.end(),
             base_buffer_bytes + ahead_bytes, [](std::size_t sum, const auto& lane) { return sum + lane.staging_bytes(); }));
         work.render_seconds += elapsed(render_started) - exclusive_phase_seconds;
-        for (std::size_t first = 0; first < count && !stop.stop_requested();) {
+        for (std::size_t first = 0; first < count && !stop.stop_requested() && !endurance_done;) {
             const auto absolute = offset + first;
-            const auto size = dated ? std::min(count - first, refresh_period - absolute % refresh_period) : count - first;
-            consume(absolute, chunk.subspan(first, size));
+            const auto until_refresh = static_cast<std::size_t>(refresh_period - absolute % refresh_period);
+            const auto size = dated ? std::min(count - first, until_refresh) : count - first;
+            consume(absolute, chunk.subspan(first, size), first, prepared);
             first += size;
         }
         if (phase_ready) std::swap(current_phase, next_phase);
@@ -2309,7 +2570,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         work.receiver_seconds += elapsed(receiver_started);
     }
     auto result = snapshot();
-    update({std::move(final_receipts), result, output_count, output_count, oscillator_report(output_count), tuning_report()});
+    update({std::move(final_receipts), result, processed, output_count,
+            oscillator_report(processed), tuning_report(), 0., endurance_report});
     return result;
 }
 

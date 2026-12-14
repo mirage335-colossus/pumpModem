@@ -1046,8 +1046,8 @@ LinkPlan apply_wide_offset_quote(LinkPlan candidate, const Profile& profile, con
 
 void validate_wide_eme_link(const LinkInputs& inputs, const tuning::SpreadPreset& channel,
                             std::optional<double> slew) {
-    if (inputs.wide_eme_coarse && channel.id != "eme-focused")
-        throw std::invalid_argument("Matrix coarse tuning requires the EME Focused spread declaration.");
+    if (inputs.wide_eme_coarse && channel.id != "eme-focused" && channel.id != "none")
+        throw std::invalid_argument("Matrix coarse tuning supports the EME Focused and None spread declarations.");
     if (inputs.receive_tuned_rf_error_hz)
         throw std::invalid_argument("Matrix wide EME capture searches the full RF oscillator envelope. Clear the tuned residual.");
     if (!slew)

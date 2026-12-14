@@ -111,14 +111,20 @@ Control suite_panel_control(Slot panel,Kind kind,Slot slot,Command command,const
     }
     return value;
 }
-Control suite_action(Command command,const char* label,unsigned stretch,const char* help="") {
-    auto value=matrix_page(Kind::action,Field::count,command,Page::matrix_test_suite,matrix_suite_toolbar_row,label,help);
-    value.stretch=stretch;
+Control false_suite_action(Slot slot,Command command,const char* label,
+                           const char* help="Run the background-noise and wrong-key cases for this preset.") {
+    auto value=suite_panel_control(Slot::matrix_false_suite_frame,Kind::action,slot,command,label,help);
+    value.font_size=12;
     return value;
 }
-Control suite_activity(Bitmap bitmap,const char* label,const char* help) {
-    auto value=control(Kind::bitmap,Field::count,Command::none,bitmap,Page::matrix_test_suite,matrix_suite_toolbar_row,label,help);
-    value.stretch=3;
+Control suite_action(Slot slot,Command command,const char* label,const char* help="") {
+    auto value=matrix_page(Kind::action,Field::count,command,Page::matrix_test_suite,0,label,help);
+    value.slot=slot;
+    return value;
+}
+Control suite_activity(Slot slot,Bitmap bitmap,const char* label,const char* help) {
+    auto value=control(Kind::bitmap,Field::count,Command::none,bitmap,Page::matrix_test_suite,0,label,help);
+    value.slot=slot;
     value.unslotted_height=unslotted_height;
     value.hide_label=true;
     value.bitmap_caption=BitmapCaption::overlay_error;
@@ -144,7 +150,8 @@ bool owns(Command command) {
            command==Command::matrix_run_hf_suite||command==Command::matrix_run_all_suites||
            command==Command::matrix_run_hf_mediocre_suite||command==Command::matrix_run_hf_crystal_suite||
            (command>=Command::matrix_run_hf_all_suites&&command<=Command::matrix_run_eme_ocxo_suite)||
-           (command>=Command::matrix_run_acoustic_suite&&command<=Command::matrix_run_vhf_uhf_all_suites);
+           (command>=Command::matrix_run_acoustic_suite&&command<=Command::matrix_run_vhf_uhf_all_suites)||
+           (command>=Command::matrix_run_false_hf&&command<=Command::matrix_run_false_all_suites);
 }
 
 const std::vector<Control>& screen() {
@@ -506,27 +513,52 @@ const std::vector<Control>& screen() {
         suite_panel_control(Slot::matrix_vhf_uhf_suite_frame,Kind::action,Slot::matrix_uhf_suite_gpsdo,
             Command::matrix_run_uhf_gpsdo_suite,"UHF GPSDO All-Spreads",
             "Test each declared spread at 450 MHz with the GPSDO XO model and its shared RF reference."),
-        suite_action(Command::matrix_run_all_suites,"All Test Suites",4,
+        suite_panel_control(Slot::matrix_false_suite_frame,Kind::label,Slot::matrix_false_suite_frame,Command::none,""),
+        suite_panel_control(Slot::matrix_false_suite_frame,Kind::label,Slot::matrix_false_suite_title,Command::none,
+            "False Admissions"),
+        suite_panel_control(Slot::matrix_false_suite_frame,Kind::label,Slot::matrix_false_suite_settings,Command::none,
+            "Spread None · Background noise and wrong-key transmissions · Each case covers at least 60 hours or 3,000 DATA intervals, whichever is longer"),
+        false_suite_action(Slot::matrix_false_suite_all,Command::matrix_run_false_all_suites,"False Admissions All Test Suites",
+            "Queue the background-noise and wrong-key cases for every preset in this group."),
+        false_suite_action(Slot::matrix_false_suite_hf,Command::matrix_run_false_hf,"HF IC-7100"),
+        false_suite_action(Slot::matrix_false_suite_hf_gpsdo,Command::matrix_run_false_hf_gpsdo,"HF GPSDO"),
+        false_suite_action(Slot::matrix_false_suite_hf_mediocre,Command::matrix_run_false_hf_mediocre,"HF Mediocre"),
+        false_suite_action(Slot::matrix_false_suite_hf_crystal,Command::matrix_run_false_hf_crystal,"HF Free-Running Crystal"),
+        false_suite_action(Slot::matrix_false_suite_sub9_tcxo,Command::matrix_run_false_sub9_tcxo,"Sub9kHz GPSDO TCXO"),
+        false_suite_action(Slot::matrix_false_suite_sub9_ocxo,Command::matrix_run_false_sub9_ocxo,"Sub9kHz GPSDO OCXO"),
+        false_suite_action(Slot::matrix_false_suite_eme_ocxo,Command::matrix_run_false_eme_ocxo,"EME GPSDO OCXO"),
+        false_suite_action(Slot::matrix_false_suite_eme_xo,Command::matrix_run_false_eme_xo,"EME GPSDO hobbyist XO"),
+        false_suite_action(Slot::matrix_false_suite_eme_wide_if,Command::matrix_run_false_eme_wide_if,"EME Wide IF"),
+        false_suite_action(Slot::matrix_false_suite_eme_cb_lead_in,Command::matrix_run_false_eme_cb_lead_in,"EME CB-class Lead-in"),
+        false_suite_action(Slot::matrix_false_suite_eme_ic_lead_in,Command::matrix_run_false_eme_ic_lead_in,"EME IC-class Lead-in"),
+        false_suite_action(Slot::matrix_false_suite_acoustic,Command::matrix_run_false_acoustic,"Acoustic"),
+        false_suite_action(Slot::matrix_false_suite_vhf_cb,Command::matrix_run_false_vhf_cb,"VHF CB-class",
+            "Run both cases with the VHF CB-class oscillator model at 144 MHz."),
+        false_suite_action(Slot::matrix_false_suite_vhf_ic,Command::matrix_run_false_vhf_ic,"VHF IC-class"),
+        false_suite_action(Slot::matrix_false_suite_vhf_gpsdo,Command::matrix_run_false_vhf_gpsdo,"VHF GPSDO"),
+        false_suite_action(Slot::matrix_false_suite_uhf_ic,Command::matrix_run_false_uhf_ic,"UHF IC-class"),
+        false_suite_action(Slot::matrix_false_suite_uhf_gpsdo,Command::matrix_run_false_uhf_gpsdo,"UHF GPSDO"),
+        suite_action(Slot::matrix_suite_run_all,Command::matrix_run_all_suites,"All Test Suites",
                      "Queue the HF, Sub-9kHz, Earth–Moon–Earth, Acoustic, VHF and UHF test suites."),
-        suite_action(Command::matrix_cancel_suite,"Cancel",2),
+        suite_action(Slot::matrix_suite_cancel,Command::matrix_cancel_suite,"Cancel"),
         [] {
             auto value=matrix_page(Kind::toggle,Field::matrix_suite_test_to_fail,Command::none,Page::matrix_test_suite,
-                                   matrix_suite_toolbar_row,"Test to Fail",
+                                   0,"Test to Fail",
                                    "Repeat the selected test suite until cancelled and log only failures.");
-            value.stretch=3;
+            value.slot=Slot::matrix_suite_test_to_fail;
             return value;
         }(),
         [] {
-            auto value=matrix_page(Kind::label,Field::matrix_suite_status,Command::none,Page::matrix_test_suite,matrix_suite_toolbar_row,"");
-            value.stretch=9;
+            auto value=matrix_page(Kind::label,Field::matrix_suite_status,Command::none,Page::matrix_test_suite,0,"");
+            value.slot=Slot::matrix_suite_status;
             return value;
         }(),
-        suite_activity(Bitmap::matrix_suite_cpu_activity,"CPU activity",
+        suite_activity(Slot::matrix_suite_cpu_activity,Bitmap::matrix_suite_cpu_activity,"CPU activity",
             "Suite CPU assignments completed over ten seconds. The trace shows Data Pump's CPU utilization."),
-        suite_activity(Bitmap::matrix_suite_gpu_activity,"GPU activity",
+        suite_activity(Slot::matrix_suite_gpu_activity,Bitmap::matrix_suite_gpu_activity,"GPU activity",
             "Suite GPU assignments completed over ten seconds. The trace shows mean utilization across reporting adapters."),
         [] {
-            auto value=readout(Field::matrix_suite_results,"Spread results",Page::matrix_test_suite,matrix_suite_toolbar_row+1);
+            auto value=readout(Field::matrix_suite_results,"Test suite results",Page::matrix_test_suite,0);
             value.slot=Slot::matrix_suite_results;
             value.scrollable=true;
             return value;

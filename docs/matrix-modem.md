@@ -2927,8 +2927,44 @@ Each boxed group has its own **All Test Suites** button. **HF - All Test
 Suites** queues all four HF suites. **Sub9kHz - All Test Suites** queues both
 Sub-9kHz suites. **EME - All Test Suites** queues the five focused cases.
 **Acoustic - All Test Suites** queues both Acoustic spreads. **VHF and UHF
-All Test Suites** queues all five VHF and UHF suites. The global **All Test
-Suites** button queues every group and reports results by suite.
+All Test Suites** queues all five VHF and UHF suites. The **All Test
+Suites** button queues all spread groups and reports results by suite.
+
+**False Admissions** queues two separate simulations for each selected
+preset with the spread set to **None**. One contains background noise
+alone. The other adds repeated transmissions under a fresh unrelated key
+at the modeled receive level. The receiver uses its usual suite key and
+the preset's waveform, oscillator declarations and capture setup. Each
+case requires at least **60 simulated hours or 3,000 ten-bit DATA
+intervals, whichever is longer**. A received word or message closure
+fails the case immediately. The report shows the first admission and its
+receive time, or the exposure completed. **False Admissions All Test
+Suites** runs all 34 cases. Each suite can be cancelled from the same
+toolbar.
+
+The false-admission settings use a nominal 154 dB HF link and a 200 dB
+VHF/UHF link, reducing loss where needed for an accepted quote. Sub9, EME
+and Acoustic retain their family power, loss and noise settings. Acoustic
+uses a 60 dB reserve at nominal receive level. The two Sub9 presets with a
+12,800-second word require about 444 simulated days each at 2.56 IQ
+samples per second.
+
+The renderer adds fresh Gaussian noise throughout each capture and
+randomly chooses no, few or many short bursts of excess broadband
+noise. These impulses are a synthetic disturbance model. The results
+include the impulse scenario and simulation seed. For the automatic
+EME tuner, the report separates its scan time from keyed receiver
+scoring and excludes tuning settling from the searched exposure. A
+wrong-key case requires at least one full transmission word within the
+active keyed search before it can pass.
+
+The bounded implementation checks exercise both stimuli, cancellation
+with a 6.912-billion-sample target and early exit on an induced false
+admission. A 45-second EME CB-class wrong-key probe used the full declared
+RF envelope. It accumulated 34.944 seconds of tuning scan and 10.112
+seconds of keyed scoring. Two complete wrong-key words reached that search
+and there were no admissions. These checks exercise progress and
+coverage accounting for the longer tests.
 
 Enable **Test to Fail** before starting a suite to repeat that selection
 until you press **Cancel**. Each round uses fresh simulation inputs. The

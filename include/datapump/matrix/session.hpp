@@ -112,6 +112,23 @@ struct SimulationImpulse {
     double excess_db = 0; // Added broadband power relative to the background.
 };
 
+enum class FalseAdmissionStimulus { background, wrong_key };
+enum class FalseAdmissionInterference { none, few, many };
+
+struct FalseAdmissionSimulation {
+    FalseAdmissionStimulus stimulus;
+    double seconds;
+    bool lead_in = false;
+};
+
+struct FalseAdmissionReport {
+    FalseAdmissionInterference interference = FalseAdmissionInterference::none;
+    unsigned impulses = 0;
+    std::uint64_t required_samples = 0, scored_samples = 0, scanned_samples = 0, settling_samples = 0;
+    std::uint64_t transmitted_words = 0, in_band_words = 0;
+    bool completed = false;
+};
+
 struct SimulationDataOutage {
     // Zero-based DATA word and physical tone visit. The outage ends after
     // tone_count visits. The receiver's capture and transmitter's sample
@@ -174,6 +191,9 @@ struct Simulation {
     // Make tuning decisions from the sampled IF, with a physical settling gap.
     // The simulated RF reference continues across its full declared envelope.
     bool automatic_tuning = false;
+    // Blind UTC flat-channel endurance simulation. Supply an empty payload
+    // span. The source, when present, uses an independent temporary key.
+    std::optional<FalseAdmissionSimulation> false_admission{};
 };
 
 struct SessionUpdate {
@@ -186,6 +206,7 @@ struct SessionUpdate {
     // The larger fraction of the occupied PCM or IQ receive queue. Both
     // packet count and sample storage can limit a queue.
     double live_capture_queue_load = 0.;
+    std::optional<FalseAdmissionReport> false_admission{};
 };
 
 class CaptureOverflow : public Error {
@@ -204,6 +225,7 @@ using PlaybackProgress = std::function<void(std::uint64_t supplied_frames,
 // rolling holds stream the samples from a bounded tone representation.
 std::uint64_t simulation_source_workspace_bytes(const Profile&, std::size_t payload_count,
                                                 const std::optional<HelperTransmit>& = {});
+std::uint64_t simulation_false_admission_source_workspace_bytes(const Profile&);
 
 // Transmit observers see the bounded pre-channel display. The final observer
 // receives measured post-channel IQ and FFT rows for paced replay, sampled

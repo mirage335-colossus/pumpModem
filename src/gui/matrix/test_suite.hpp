@@ -172,6 +172,100 @@ struct SuiteResult {
     std::vector<matrix::SimulationAdapterWork> render_adapters{};
 };
 
+inline constexpr double false_admission_duration(const matrix::Profile& profile) {
+    return std::max(60. * 60 * 60, 3000. * profile.block_samples() / profile.iq_rate_hz());
+}
+
+inline SuiteResult simulate_false_admission_case(const SuiteCase& test, matrix::Search search,
+        std::uint64_t seed, matrix::UtcTime requested_start,
+        const std::function<void(unsigned, const matrix::Processing&)>& progress, std::stop_token stop) {
+    using namespace matrix;
+    const auto& profile = test.plan.profile;
+    const auto stimulus = test.admission_test == AdmissionTest::wrong_key ?
+        FalseAdmissionStimulus::wrong_key : FalseAdmissionStimulus::background;
+    const auto duration = false_admission_duration(profile);
+    const auto rate = profile.iq_rate_hz();
+    Simulation channel;
+    apply_declared_simulation(channel, test.plan);
+    channel.channel = Channel::flat;
+    channel.block_en0_db = test.replay_block_en0_db();
+    channel.seed = seed;
+    channel.automatic_tuning = test.plan.requires_automatic_tuning;
+    if (is_eme_extended_spread_test_suite(test.suite))
+        channel.capture_clock_offset = eme_suite_lunar_delay;
+    channel.scheduled_data_utc = suite_opening(profile, requested_start, 0);
+    channel.false_admission = FalseAdmissionSimulation{stimulus, duration, is_eme_acquisition_spread_test_suite(test.suite)};
+    search.acquisition_window_samples.reset();
+
+    std::optional<Receipt> admission;
+    std::optional<FalseAdmissionReport> coverage;
+    std::optional<SimulationTuningReport> tuning;
+    std::optional<SimulationOscillatorReport> oscillators;
+    auto processing = simulate(profile, Crypto::amateur(), search, {}, channel,
+        [&](SessionUpdate update) {
+            if (update.tuning) tuning = update.tuning;
+            if (update.oscillators && update.oscillators->observed_samples) oscillators = update.oscillators;
+            if (update.false_admission) coverage = update.false_admission;
+            for (auto& receipt : update.receipts) {
+                if (receipt.decision != Decision::data && receipt.decision != Decision::complete) continue;
+                if (!admission) admission = std::move(receipt);
+            }
+            const auto monitored = coverage ? coverage->scored_samples + coverage->scanned_samples : 0;
+            progress(unsigned(std::clamp(100. * (double(monitored) / rate) / duration, 0., 100.)), update.processing);
+        }, stop);
+
+    const auto tuning_gaps = tuning ? tuning->input_gaps : 0u;
+    const auto watched = coverage ? coverage->scored_samples + coverage->scanned_samples : 0;
+    const bool covered = coverage && coverage->completed && watched >= coverage->required_samples;
+    const bool sent = stimulus == FalseAdmissionStimulus::background || (coverage && coverage->transmitted_words);
+    const bool continuous = !processing.acquisition_exhausted && processing.input_gaps == tuning_gaps;
+    const bool passed = !stop.stop_requested() && !admission && covered && sent && continuous;
+
+    std::ostringstream detail;
+    detail.imbue(std::locale::classic());
+    detail << (passed ? "Passed" : "Failed");
+    if (admission) {
+        detail << " · False " << (admission->decision == Decision::data ? "DATA" : "closure")
+            << " at +" << std::fixed << std::setprecision(3) << double(admission->score_first_sample) / rate << " s";
+        if (admission->payload) detail << " · decoded word " << *admission->payload;
+    } else if (!covered) detail << " · insufficient searched exposure";
+    if (!sent) detail << " · no wrong-key DATA transmitted";
+    else if (!admission && stimulus == FalseAdmissionStimulus::wrong_key && !coverage->in_band_words)
+        detail << " · no full wrong-key word reached the active receiver search";
+    if (!continuous) detail << " · receiver lost input or exhausted acquisition";
+    if (coverage) {
+        const auto density = coverage->interference == FalseAdmissionInterference::none ? "none" :
+            coverage->interference == FalseAdmissionInterference::few ? "few" : "many";
+        detail << " · " << std::fixed << std::setprecision(3) << double(coverage->scored_samples) / rate << " s scored"
+            << " · impulses " << density << " (" << coverage->impulses << ')';
+        if (tuning) detail << " · " << double(coverage->scanned_samples) / rate << " s tuning scan · "
+            << double(coverage->settling_samples) / rate << " s settling";
+        if (stimulus == FalseAdmissionStimulus::wrong_key)
+            detail << " · " << coverage->transmitted_words << " wrong-key DATA words · "
+                << coverage->in_band_words << " within keyed search · "
+                << std::setprecision(2) << test.replay_cn0_db_hz() << " dB-Hz C/N₀";
+    }
+    SuiteResult result{.passed = passed, .detail = detail.str(), .data = std::nullopt,
+        .scheduled_data_utc = channel.scheduled_data_utc, .oscillators = oscillators,
+        .receiver_adapters = std::move(processing.adapters)};
+    if (admission)
+        result.data = SuiteDataEvidence{.address = admission->ordinal, .score = admission->score,
+            .cutoff = admission->cutoff, .keyed_placement = admission->keyed_placement,
+            .statistical = admission->statistical, .coherent_window = admission->coherent_window,
+            .carrier_restart_tone = admission->carrier_restart_tone};
+    if (auto& work = processing.simulation_work) {
+        result.receive_service = SuiteReceiverService{
+            .capture_seconds = passed ? double(coverage->scored_samples) / rate : 0.,
+            .service_seconds = work->receiver_seconds + work->receiver_setup_seconds,
+            .setup_seconds = work->receiver_setup_seconds, .input_gaps = processing.input_gaps, .tuning_gaps = tuning_gaps,
+            .acquisition_exhausted = processing.acquisition_exhausted,
+            .projection_prefetch_wait_seconds = processing.projection_queue_wait_seconds,
+            .scoring_contention = processing.scoring_contention};
+        result.render_adapters = std::move(work->render_adapters);
+    }
+    return result;
+}
+
 inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute compute, std::uint64_t seed,
                                      matrix::UtcTime requested_start,
                                      const std::function<void(unsigned, const matrix::Processing&)>& progress,
@@ -180,11 +274,6 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
                                      std::span<const matrix::SimulationDataOutage> outages = {},
                                      std::span<const std::uint16_t> payloads = {}, unsigned adapter_rotation = 0) {
     using namespace matrix;
-    const auto suffix_words = payloads.empty() ? eme_suite_late_entry_word_count(test) : 0;
-    if (payloads.empty()) payloads = suite_case_payloads(test);
-    const auto quiet_count = std::size_t(std::ranges::count(payloads, quiet_transmit_slot));
-    const auto expected_data = payloads.size() - quiet_count;
-    const auto expected_completions = quiet_count + 1;
     const auto& plan = test.plan;
     const auto& profile = plan.profile;
     auto search = plan.search;
@@ -196,6 +285,14 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
     search.keep_detector = false;
     search.keep_tone_scope = false;
     search.quiet_slots = 1;
+    if (test.admission_test)
+        return simulate_false_admission_case(test, std::move(search), seed, requested_start, progress, stop);
+
+    const auto suffix_words = payloads.empty() ? eme_suite_late_entry_word_count(test) : 0;
+    if (payloads.empty()) payloads = suite_case_payloads(test);
+    const auto quiet_count = std::size_t(std::ranges::count(payloads, quiet_transmit_slot));
+    const auto expected_data = payloads.size() - quiet_count;
+    const auto expected_completions = quiet_count + 1;
     if (profile.sub9()) {
         // The suite injects one DATA opening near the start of capture. Keep
         // blind UTC acquisition around it without searching for new openings

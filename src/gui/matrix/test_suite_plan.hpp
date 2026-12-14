@@ -45,6 +45,9 @@ inline constexpr double eme_suite_loss_db = 186.;
 inline constexpr double eme_suite_power_watts = 1500.;
 inline constexpr double acoustic_suite_loss_db = 4.21;
 inline constexpr double acoustic_suite_margin_ceiling_db = 96.;
+inline constexpr double false_admission_hf_loss_db = 154.;
+inline constexpr double false_admission_vhf_uhf_loss_db = 200.;
+inline constexpr double false_admission_acoustic_reserve_db = 60.;
 inline constexpr std::string_view eme_suite_spread = "eme-focused";
 inline constexpr std::array spread_test_suites{SpreadTestSuite::hf, SpreadTestSuite::hf_gpsdo,
     SpreadTestSuite::hf_mediocre, SpreadTestSuite::hf_crystal, SpreadTestSuite::sub9_tcxo,
@@ -137,12 +140,21 @@ inline constexpr std::string_view spread_test_suite_name(SpreadTestSuite suite) 
     }
 }
 
+inline constexpr std::string_view false_admission_suite_name(SpreadTestSuite suite) {
+    switch (suite) {
+    case SpreadTestSuite::all: return "False Admissions All Test Suites";
+    case SpreadTestSuite::eme_ic7100_if: return "EME Wide IF";
+    default: return spread_test_suite_name(suite);
+    }
+}
+
 inline matrix::LinkInputs spread_test_suite_link_inputs(SpreadTestSuite suite, std::string_view spread,
-                                                      double path_loss_db) {
+                                                      double path_loss_db, bool false_admissions = false) {
     const auto settings = spread_test_settings(suite);
     if (suite == SpreadTestSuite::acoustic)
         return {.transmit_dbm = 30., .path_loss_db = path_loss_db, .noise_dbm_hz = -73.5,
-            .reserve_db = acoustic_suite_margin_ceiling_db, .shift_hz = settings.shift_hz,
+            .reserve_db = false_admissions ? false_admission_acoustic_reserve_db : acoustic_suite_margin_ceiling_db,
+            .shift_hz = settings.shift_hz,
             .baseband_oscillator = settings.baseband_oscillator, .shift_oscillator = settings.shift_oscillator,
             .spread = spread, .oscillator_environment = matrix::OscillatorEnvironment::verified_lock};
     const bool sub9 = is_sub9_spread_test_suite(suite);
@@ -162,6 +174,8 @@ inline matrix::LinkInputs spread_test_suite_link_inputs(SpreadTestSuite suite, s
         .wide_eme_capture = wide_eme, .wide_eme_coarse = suite == SpreadTestSuite::eme_cb_lead_in};
 }
 
+enum class AdmissionTest { background, wrong_key };
+
 struct SuiteCase {
     std::string_view spread_id, label;
     double path_loss_db;
@@ -169,6 +183,7 @@ struct SuiteCase {
     SpreadTestSuite suite;
     double attenuation_db = 0.;
     std::optional<double> observer_time_ratio{};
+    std::optional<AdmissionTest> admission_test{};
 
     double replay_block_en0_db() const { return std::min(100., plan.block_en0_db - attenuation_db); }
     double replay_cn0_db_hz() const {
@@ -176,9 +191,70 @@ struct SuiteCase {
     }
 };
 
-inline std::vector<SuiteCase> plan_spread_test_suite(SpreadTestSuite selected, std::stop_token stop = {}) {
+inline matrix::LinkInputs suite_case_link_inputs(const SuiteCase& test) {
+    return spread_test_suite_link_inputs(test.suite, test.spread_id, test.path_loss_db, test.admission_test.has_value());
+}
+
+inline std::optional<SuiteCase> plan_suite_case(SpreadTestSuite suite, std::string_view spread,
+                                               std::string_view label, std::stop_token stop,
+                                               std::optional<AdmissionTest> admission_test = {}) {
     constexpr int tenths_per_db = 10;
     const matrix::Profile geometry{.address_mode = matrix::AddressMode::utc};
+    const bool acoustic = suite == SpreadTestSuite::acoustic;
+    const bool vhf_uhf = is_vhf_uhf_spread_test_suite(suite);
+    const auto ceiling = admission_test ?
+        (vhf_uhf ? false_admission_vhf_uhf_loss_db : false_admission_hf_loss_db) :
+        (vhf_uhf ? vhf_uhf_suite_loss_ceiling_db : hf_suite_loss_ceiling_db);
+    std::optional<double> fixed_loss;
+    if (acoustic) fixed_loss = acoustic_suite_loss_db;
+    else if (is_sub9_spread_test_suite(suite)) fixed_loss = sub9_suite_loss_db;
+    else if (is_eme_spread_test_suite(suite)) fixed_loss = eme_suite_loss_db;
+    int loss = static_cast<int>(ceiling * tenths_per_db);
+    int rejected_loss = loss + 1;
+    const auto quote = [&](double path_loss_db) {
+        return matrix::plan_link(spread_test_suite_link_inputs(suite, spread, path_loss_db, admission_test.has_value()),
+                                 geometry);
+    };
+    for (;;) {
+        execution::checkpoint();
+        if (stop.stop_requested()) return {};
+        auto path_loss_db = fixed_loss.value_or(double(loss) / tenths_per_db);
+        auto plan = quote(path_loss_db);
+        if (vhf_uhf && plan.fits && !plan.requires_automatic_tuning) {
+            // A rejected Auto quote can describe coarse tuning even when
+            // direct capture fits at a higher loss than it quotes.
+            auto trial = loss + 1;
+            while (rejected_loss - loss > 1) {
+                execution::checkpoint();
+                if (stop.stop_requested()) return {};
+                const auto trial_loss_db = double(trial) / tenths_per_db;
+                auto candidate = quote(trial_loss_db);
+                if (candidate.fits && !candidate.requires_automatic_tuning) {
+                    loss = trial;
+                    path_loss_db = trial_loss_db;
+                    plan = std::move(candidate);
+                } else rejected_loss = trial;
+                trial = loss + (rejected_loss - loss) / 2;
+            }
+        }
+        if (fixed_loss || plan.fits || !loss || plan.word_seconds == 0.) {
+            SuiteCase test{.spread_id = spread, .label = label, .path_loss_db = path_loss_db,
+                .plan = std::move(plan), .suite = suite,
+                .attenuation_db = acoustic && !admission_test ? acoustic_suite_margin_ceiling_db : 0.,
+                .admission_test = admission_test};
+            test.observer_time_ratio = matrix::radiometer_data_time_ratio(test.plan, test.replay_cn0_db_hz());
+            return test;
+        }
+        // A rejection considers all eligible profiles. Lowering loss
+        // adds that relief to their margins. Allow for roundoff at a tenth.
+        const auto shortfall = std::clamp(tenths_per_db * plan.margin_shortfall_db, 0., double(loss));
+        constexpr double roundoff_tenths = 1.e-8;
+        rejected_loss = loss;
+        loss -= std::max(1, static_cast<int>(std::ceil(shortfall - roundoff_tenths)));
+    }
+}
+
+inline std::vector<SuiteCase> plan_spread_test_suite(SpreadTestSuite selected, std::stop_token stop = {}) {
     const auto spreads = matrix_spread_options();
     std::vector<SuiteCase> cases;
     for (const auto suite : spread_test_suites) {
@@ -186,62 +262,34 @@ inline std::vector<SuiteCase> plan_spread_test_suite(SpreadTestSuite selected, s
         const bool sub9 = is_sub9_spread_test_suite(suite);
         const bool eme = is_eme_spread_test_suite(suite);
         const bool acoustic = suite == SpreadTestSuite::acoustic;
-        const bool vhf_uhf = is_vhf_uhf_spread_test_suite(suite);
-        const auto ceiling = vhf_uhf ? vhf_uhf_suite_loss_ceiling_db : hf_suite_loss_ceiling_db;
-        std::optional<double> fixed_loss;
-        if (acoustic) fixed_loss = acoustic_suite_loss_db;
-        else if (sub9) fixed_loss = sub9_suite_loss_db;
-        else if (eme) fixed_loss = eme_suite_loss_db;
         for (const auto& spread : spreads) {
             if (sub9 && spread.id != "none" && spread.id != "sub9-best" && spread.id != "sub9-moderate") continue;
             if (eme && spread.id != eme_suite_spread) continue;
             if (acoustic && spread.id != "none" && spread.id != "acoustic-worst") continue;
-            int loss = static_cast<int>(ceiling * tenths_per_db);
-            int rejected_loss = loss + 1;
-            const auto quote = [&](double path_loss_db) {
-                return matrix::plan_link(spread_test_suite_link_inputs(suite, spread.id, path_loss_db), geometry);
-            };
-            for (;;) {
-                execution::checkpoint();
-                if (stop.stop_requested()) return {};
-                auto path_loss_db = fixed_loss.value_or(double(loss) / tenths_per_db);
-                auto plan = quote(path_loss_db);
-                if (vhf_uhf && plan.fits && !plan.requires_automatic_tuning) {
-                    // A rejected Auto quote can describe coarse tuning, even
-                    // when direct capture fits at a higher loss than it quotes.
-                    auto trial = loss + 1;
-                    while (rejected_loss - loss > 1) {
-                        execution::checkpoint();
-                        if (stop.stop_requested()) return {};
-                        const auto trial_loss_db = double(trial) / tenths_per_db;
-                        auto candidate = quote(trial_loss_db);
-                        if (candidate.fits && !candidate.requires_automatic_tuning) {
-                            loss = trial;
-                            path_loss_db = trial_loss_db;
-                            plan = std::move(candidate);
-                        } else rejected_loss = trial;
-                        trial = loss + (rejected_loss - loss) / 2;
-                    }
-                }
-                if (fixed_loss || plan.fits || !loss || plan.word_seconds == 0.) {
-                    if (plan.fits && plan.requires_automatic_tuning && suite != SpreadTestSuite::eme_cb_lead_in) {
-                        plan.fits = false;
-                        plan.limit = "This suite cannot replay automatic receiver tuning with its scheduled RF restarts.";
-                    }
-                    auto& test = cases.emplace_back(SuiteCase{spread.id, spread.name, path_loss_db,
-                        std::move(plan), suite, acoustic ? acoustic_suite_margin_ceiling_db : 0.});
-                    test.observer_time_ratio = matrix::radiometer_data_time_ratio(test.plan, test.replay_cn0_db_hz());
-                    break;
-                }
-                // A rejection considers all eligible profiles. Lowering loss
-                // adds that relief to their margins. Keep a tenth on the
-                // boundary when roundoff makes its status ambiguous.
-                const auto shortfall = std::clamp(tenths_per_db * plan.margin_shortfall_db, 0., double(loss));
-                constexpr double roundoff_tenths = 1.e-8;
-                rejected_loss = loss;
-                loss -= std::max(1, static_cast<int>(std::ceil(shortfall - roundoff_tenths)));
+            auto test = plan_suite_case(suite, spread.id, spread.name, stop);
+            if (!test) return {};
+            auto& plan = test->plan;
+            if (plan.fits && plan.requires_automatic_tuning && suite != SpreadTestSuite::eme_cb_lead_in) {
+                plan.fits = false;
+                plan.limit = "This suite cannot replay automatic receiver tuning with its scheduled RF restarts.";
+                test->observer_time_ratio.reset();
             }
+            cases.push_back(std::move(*test));
         }
+    }
+    return cases;
+}
+
+inline std::vector<SuiteCase> plan_false_admission_suite(SpreadTestSuite selected, std::stop_token stop = {}) {
+    std::vector<SuiteCase> cases;
+    for (const auto suite : spread_test_suites) {
+        if (!includes_spread_test_suite(selected, suite)) continue;
+        auto test = plan_suite_case(suite, "none", "Background noise", stop, AdmissionTest::background);
+        if (!test) return {};
+        cases.push_back(*test);
+        test->label = "Wrong-key transmission";
+        test->admission_test = AdmissionTest::wrong_key;
+        cases.push_back(std::move(*test));
     }
     return cases;
 }

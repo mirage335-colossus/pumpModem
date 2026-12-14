@@ -4548,6 +4548,79 @@ void matrix_test_suite_admits_long_cases_with_headroom() {
     }
 }
 
+void matrix_false_admission_suites() {
+    using F=ui::Field;
+    using C=ui::Command;
+    using namespace matrix_ui;
+    using namespace std::chrono_literals;
+    constexpr auto page=ui::Page::matrix_test_suite;
+    const auto cases=plan_false_admission_suite(SpreadTestSuite::all);
+    check(cases.size()==34,"Matrix did not plan two false admission cases for all 17 presets");
+    for(std::size_t i=0;i<spread_test_suites.size();++i) {
+        const auto& background=cases[2*i];
+        const auto& wrong_key=cases[2*i+1];
+        check(background.suite==spread_test_suites[i]&&wrong_key.suite==background.suite&&
+            background.admission_test==AdmissionTest::background&&wrong_key.admission_test==AdmissionTest::wrong_key&&
+            background.spread_id=="none"&&wrong_key.spread_id=="none"&&background.plan.fits&&wrong_key.plan.fits&&
+            background.plan.simulation_channel==matrix::Channel::flat&&wrong_key.path_loss_db==background.path_loss_db,
+            "False Admissions selected an unsupported or unequal no-spread plan");
+        const auto word_seconds=background.plan.word_seconds;
+        const auto duration=false_admission_duration(background.plan.profile);
+        check(duration>=216000.&&std::abs(duration-std::max(216000.,3000.*word_seconds))<1.e-6,
+            "False Admissions shortened a preset's required duration");
+    }
+    check(std::ranges::any_of(cases,[](const auto& test) {
+            return test.suite==SpreadTestSuite::eme_cb_lead_in&&test.plan.requires_automatic_tuning;
+        }),"False Admissions lost EME CB-class automatic tuning");
+
+    Application app({.simulation_only=true});
+    app.select(F::fast_mode,"matrix");
+    app.start();
+    app.select(F::matrix_compute,"cpu");
+    app.select_page(page);
+    const auto& run_all=matrix_page_action(C::matrix_run_false_all_suites,page);
+    const auto& run_acoustic=matrix_page_action(C::matrix_run_false_acoustic,page);
+    const auto& cancel=matrix_page_action(C::matrix_cancel_suite,page);
+    const auto& controls=ui::console_screen();
+    const auto frame=std::ranges::find(controls,ui::Slot::matrix_false_suite_frame,&ui::Control::slot);
+    check(frame!=controls.end(),"Matrix omitted the False Admissions box");
+    const auto sizing=app.window_sizing();
+    const auto box=app.control_layout(*frame,sizing.min_width,sizing.min_height,controls);
+    check(box.border,"Matrix False Admissions panel has no border");
+    for(auto command=static_cast<int>(C::matrix_run_false_hf);
+        command<=static_cast<int>(C::matrix_run_false_all_suites);++command) {
+        const auto& action=matrix_page_action(static_cast<C>(command),page);
+        const auto bounds=app.control_layout(action,sizing.min_width,sizing.min_height,controls).frame;
+        check(app.control(action).enabled&&bounds.w>0&&bounds.h>0&&
+            bounds.x>box.frame.x&&bounds.y>box.frame.y&&
+            bounds.x+bounds.w<box.frame.x+box.frame.w&&bounds.y+bounds.h<box.frame.y+box.frame.h,
+            "Matrix False Admissions preset does not fit inside its panel");
+    }
+    const auto poll=[&](const auto& predicate) {
+        const auto deadline=std::chrono::steady_clock::now()+15s;
+        while(!predicate()&&std::chrono::steady_clock::now()<deadline) {
+            app.tick();
+            std::this_thread::sleep_for(10ms);
+        }
+        return predicate();
+    };
+    app.activate(run_acoustic);
+    const auto started=poll([&] {
+        const auto& log=app.field(F::matrix_suite_results).text;
+        return log.starts_with("False Admissions")&&log.find("Background noise · Target 2.5 d")!=std::string::npos&&
+            log.find("Wrong-key transmission · Target 2.5 d")!=std::string::npos&&log.find(" · Running")!=std::string::npos;
+    });
+    if(!started)throw std::runtime_error("Matrix False Admissions action did not launch both long Acoustic cases. "+
+        app.field(F::matrix_suite_status).text+"\n"+app.field(F::matrix_suite_results).text);
+    check(!app.control(run_all).enabled&&app.control(cancel).enabled,
+        "Matrix False Admissions did not interlock suite actions");
+    app.activate(cancel);
+    check(poll([&] {return app.control(run_all).enabled&&!app.control(cancel).enabled;}),
+        "Matrix False Admissions did not cancel and restore its actions");
+    check(app.field(F::matrix_suite_results).text.find(" · Queued")==std::string::npos,
+        "Matrix False Admissions cancellation left work queued");
+}
+
 void matrix_test_suite_runs_the_accepted_spread_plans() {
     using F=ui::Field;
     using C=ui::Command;
@@ -6008,6 +6081,11 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
 
 int main(int argc,char* argv[]) {
     try {
+        if(argc==2&&std::string_view(argv[1])=="--false-admissions") {
+            matrix_false_admission_suites();
+            std::cout << "Matrix False Admissions panel, planning and cancellation passed\n";
+            return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--eme-controls") {
             matrix_eme_auto_capture_keeps_the_declared_reference();
             matrix_console_applies_link_presets();
@@ -6086,6 +6164,7 @@ int main(int argc,char* argv[]) {
         matrix_test_suite_checks_data_and_scored_quiet();
         matrix_eme_suite_acquires_after_a_missed_sweep();
         matrix_test_suite_admits_long_cases_with_headroom();
+        matrix_false_admission_suites();
         matrix_test_suite_runs_the_accepted_spread_plans();
         matrix_test_to_fail_keeps_only_distinct_failures();
         matrix_sub9_test_suites();

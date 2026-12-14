@@ -17,7 +17,6 @@ inline constexpr int body_growth_width = 1030;
 inline constexpr int margin = 16, field_height = 27, label_height = 16;
 inline constexpr int action_height = 29, compact_action_height = 20;
 inline constexpr int fast_page_top = 86, unslotted_top = 24, unslotted_row_spacing = 56, unslotted_height = 28;
-inline constexpr unsigned matrix_suite_toolbar_row=8;
 inline constexpr int fast_signal_row_height = 72;
 inline constexpr int transmit_scope_rows = 6, transmit_scope_row_height = 17;
 
@@ -75,6 +74,15 @@ enum class Slot {
     matrix_vhf_suite_cb, matrix_vhf_suite_ic, matrix_vhf_suite_gpsdo,
     matrix_uhf_suite_ic, matrix_uhf_suite_gpsdo,
     matrix_observer_ratio,
+    matrix_false_suite_frame, matrix_false_suite_title, matrix_false_suite_settings, matrix_false_suite_all,
+    matrix_false_suite_hf, matrix_false_suite_hf_gpsdo, matrix_false_suite_hf_mediocre, matrix_false_suite_hf_crystal,
+    matrix_false_suite_sub9_tcxo, matrix_false_suite_sub9_ocxo,
+    matrix_false_suite_eme_ocxo, matrix_false_suite_eme_xo, matrix_false_suite_eme_wide_if,
+    matrix_false_suite_eme_cb_lead_in, matrix_false_suite_eme_ic_lead_in, matrix_false_suite_acoustic,
+    matrix_false_suite_vhf_cb, matrix_false_suite_vhf_ic, matrix_false_suite_vhf_gpsdo,
+    matrix_false_suite_uhf_ic, matrix_false_suite_uhf_gpsdo,
+    matrix_suite_run_all, matrix_suite_cancel, matrix_suite_test_to_fail, matrix_suite_status,
+    matrix_suite_cpu_activity, matrix_suite_gpu_activity,
     count
 };
 inline constexpr bool persistent_slot(Slot slot) {
@@ -129,12 +137,12 @@ struct DesktopLayout {
         out[Slot::matrix_header_status]={matrix_header_status_x,out[Slot::fast_mode].y,
             std::max(0,out[Slot::gpu].x-12-matrix_header_status_x),out[Slot::fast_mode].h};
         // Family settings and actions sit above the global Test Suites row.
-        constexpr int matrix_suite_pad_x=12,matrix_suite_pad_y=6,matrix_suite_gap=6;
-        constexpr int matrix_suite_button_height=24;
-        constexpr int matrix_suite_y=fast_page_top+12;
+        constexpr int matrix_suite_pad_x=12,matrix_suite_pad_y=4,matrix_suite_gap=6;
+        constexpr int matrix_suite_button_height=22;
+        constexpr int matrix_suite_y=fast_page_top+6;
         constexpr int matrix_suite_x=margin+matrix_suite_pad_x;
-        constexpr int matrix_suite_settings_offset=matrix_suite_pad_y+matrix_suite_button_height+2;
-        constexpr int matrix_suite_actions_offset=matrix_suite_settings_offset+label_height+2;
+        constexpr int matrix_suite_settings_offset=matrix_suite_pad_y+matrix_suite_button_height+1;
+        constexpr int matrix_suite_actions_offset=matrix_suite_settings_offset+label_height+1;
         constexpr int matrix_suite_height=matrix_suite_actions_offset+matrix_suite_button_height+matrix_suite_pad_y;
         constexpr int matrix_sub9_suite_y=matrix_suite_y+matrix_suite_height+matrix_suite_gap;
         const int matrix_suite_width=std::max(0,width-2*matrix_suite_x);
@@ -212,8 +220,42 @@ struct DesktopLayout {
             matrix_vhf_actions_y);
         layout_suite_row(std::array{Slot::matrix_uhf_suite_ic,Slot::matrix_uhf_suite_gpsdo},
             matrix_vhf_actions_y+matrix_suite_action_row_step);
-        constexpr int matrix_suite_results_y=fast_page_top+unslotted_top+
-            (matrix_suite_toolbar_row+1)*unslotted_row_spacing;
+
+        constexpr int matrix_false_suite_y=matrix_vhf_uhf_suite_y+matrix_suite_height+
+            matrix_suite_action_row_step+matrix_suite_gap;
+        constexpr int matrix_false_suite_actions_y=matrix_false_suite_y+matrix_suite_actions_offset;
+        suite_panel(matrix_false_suite_y,Slot::matrix_false_suite_frame,Slot::matrix_false_suite_title,
+            Slot::matrix_false_suite_settings,Slot::matrix_false_suite_all);
+        out[Slot::matrix_false_suite_frame].h+=2*matrix_suite_action_row_step;
+        layout_suite_row(std::array{Slot::matrix_false_suite_hf,Slot::matrix_false_suite_hf_gpsdo,
+            Slot::matrix_false_suite_hf_mediocre,Slot::matrix_false_suite_hf_crystal,
+            Slot::matrix_false_suite_sub9_tcxo,Slot::matrix_false_suite_sub9_ocxo},matrix_false_suite_actions_y);
+        layout_suite_row(std::array{Slot::matrix_false_suite_eme_ocxo,Slot::matrix_false_suite_eme_xo,
+            Slot::matrix_false_suite_eme_wide_if,Slot::matrix_false_suite_eme_cb_lead_in,
+            Slot::matrix_false_suite_eme_ic_lead_in,Slot::matrix_false_suite_acoustic},
+            matrix_false_suite_actions_y+matrix_suite_action_row_step);
+        layout_suite_row(std::array{Slot::matrix_false_suite_vhf_cb,Slot::matrix_false_suite_vhf_ic,
+            Slot::matrix_false_suite_vhf_gpsdo,Slot::matrix_false_suite_uhf_ic,Slot::matrix_false_suite_uhf_gpsdo},
+            matrix_false_suite_actions_y+2*matrix_suite_action_row_step);
+
+        constexpr std::array suite_toolbar{
+            std::pair{Slot::matrix_suite_run_all,4},std::pair{Slot::matrix_suite_cancel,2},
+            std::pair{Slot::matrix_suite_test_to_fail,3},std::pair{Slot::matrix_suite_status,9},
+            std::pair{Slot::matrix_suite_cpu_activity,3},std::pair{Slot::matrix_suite_gpu_activity,3}};
+        constexpr int matrix_suite_toolbar_y=matrix_false_suite_y+matrix_suite_height+
+            2*matrix_suite_action_row_step+matrix_suite_gap;
+        const int toolbar_width=std::max(0,matrix_suite_width-int(suite_toolbar.size()-1)*matrix_suite_gap);
+        int toolbar_weight=0;
+        for(const auto& [slot,weight]:suite_toolbar)toolbar_weight+=weight;
+        int toolbar_left=0,toolbar_x=matrix_suite_x;
+        for(const auto& [slot,weight]:suite_toolbar) {
+            const int next=toolbar_left+weight;
+            const int w=next*toolbar_width/toolbar_weight-toolbar_left*toolbar_width/toolbar_weight;
+            out[slot]={toolbar_x,matrix_suite_toolbar_y,w,unslotted_height};
+            toolbar_left=next;
+            toolbar_x+=w+matrix_suite_gap;
+        }
+        constexpr int matrix_suite_results_y=matrix_suite_toolbar_y+unslotted_height+label_height+8;
         out[Slot::matrix_suite_results]={margin+8,matrix_suite_results_y,std::max(0,width-2*(margin+8)),
             std::max(0,height-margin-matrix_suite_results_y)};
         // Matrix's Console gives the receiver plots the full tab body.
