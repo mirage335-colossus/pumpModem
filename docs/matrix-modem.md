@@ -2425,8 +2425,8 @@ uses the existing Auto catalogue and runs one replay per case by default.
 ### Test Suites
 
 The last Matrix tab, **Test Suites**, has separate HF, Sub-9kHz,
-Earth–Moon–Earth and Acoustic groups. Each HF oscillator suite covers every
-Console Doppler / delay declaration, including None.
+Earth–Moon–Earth, Acoustic, and VHF/UHF groups. Each HF, VHF, and UHF
+oscillator suite covers every Console Doppler / delay declaration, including None.
 
 | HF suite | Baseband clock | RF shift oscillator |
 | --- | --- | --- |
@@ -2440,6 +2440,18 @@ reserve, a 30 MHz RF shift, Auto waveform selection and the Auto oscillator
 environment for each equipment pair. Each case chooses
 the highest accepted path loss at or below 210 dB in 0.1 dB steps. Accepted
 loss can differ with the platform's supported sample range.
+
+The **VHF and UHF Test Suites** group uses 40 W TX power, −174 dBm/Hz noise
+density, a 3 dB planning reserve, and Auto waveform, carrier, and oscillator
+environments. The VHF suites use 144 MHz RF shift and the UHF suites use
+450 MHz. CB-class and IC-class use a free-running crystal baseband clock and
+the corresponding CB SSB / ATS Mini V4 or IC-7100 RF oscillator declaration.
+GPSDO uses a GPSDO XO with a shared RF reference. Each case searches the 0.1 dB
+grid up to **250 dB path loss**. The results report the planned loss or the
+reason a case was skipped. The full CB-class frequency tolerance can exceed
+the available capture. These suites model RF restart interruptions, which the
+current automatic tuning simulator cannot combine with a frequency-changing
+return.
 
 The **Sub9kHz GPSDO TCXO - All Spreads** and **Sub9kHz GPSDO OCXO - All
 Spreads** buttons each run **None**, **Sub9 Best** and **Sub9 Moderate**.
@@ -2662,8 +2674,9 @@ loss, noise and RF shift. **EME 1.5 kW** enters 1500 and sets the unit to W.
 Each boxed group has its own **All Test Suites** button. **HF - All Test
 Suites** queues all four HF suites. **Sub9kHz - All Test Suites** queues both
 Sub-9kHz suites. **EME - All Test Suites** queues the five focused cases.
-**Acoustic - All Test Suites** queues both Acoustic spreads. The global
-**All Test Suites** button queues every group and reports results by suite.
+**Acoustic - All Test Suites** queues both Acoustic spreads. **VHF and UHF
+All Test Suites** queues all six VHF and UHF suites. The global **All Test
+Suites** button queues every group and reports results by suite.
 
 Enable **Test to Fail** before starting a suite to repeat that selection
 until you press **Cancel**. Each round uses fresh simulation inputs. The

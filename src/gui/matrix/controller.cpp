@@ -86,6 +86,13 @@ std::optional<SpreadTestSuite> selected_suite(Command command) {
     case Command::matrix_run_eme_all_suites:return SpreadTestSuite::eme_all;
     case Command::matrix_run_acoustic_all_suites:return SpreadTestSuite::acoustic_all;
     case Command::matrix_run_sub9_all_suites:return SpreadTestSuite::sub9_all;
+    case Command::matrix_run_vhf_cb_suite:return SpreadTestSuite::vhf_cb;
+    case Command::matrix_run_vhf_ic_suite:return SpreadTestSuite::vhf_ic;
+    case Command::matrix_run_vhf_gpsdo_suite:return SpreadTestSuite::vhf_gpsdo;
+    case Command::matrix_run_uhf_cb_suite:return SpreadTestSuite::uhf_cb;
+    case Command::matrix_run_uhf_ic_suite:return SpreadTestSuite::uhf_ic;
+    case Command::matrix_run_uhf_gpsdo_suite:return SpreadTestSuite::uhf_gpsdo;
+    case Command::matrix_run_vhf_uhf_all_suites:return SpreadTestSuite::vhf_uhf_all;
     case Command::matrix_run_all_suites:return SpreadTestSuite::all;
     default:return std::nullopt;
     }
@@ -1853,7 +1860,7 @@ struct Controller::Impl {
 
     static std::string suite_report(std::span<const SuiteCase> cases,std::span<const SuiteRow> rows,
         Compute compute,const SuiteBatchStatus& batch,bool finished,double elapsed,
-        bool includes_hf,bool includes_sub9,bool includes_eme,bool includes_acoustic) {
+        bool includes_hf,bool includes_sub9,bool includes_eme,bool includes_acoustic,bool includes_vhf_uhf) {
         std::ostringstream out;
         out.imbue(std::locale::classic());
         out<<"One replay per case";
@@ -1880,10 +1887,14 @@ struct Controller::Impl {
         if(includes_hf)
             out<<"\nHF · Highest planned loss on a 0.1 dB grid up to "
                 <<launch_command::format_number(hf_suite_loss_ceiling_db)<<" dB";
+        if(includes_vhf_uhf)
+            out<<"\nVHF/UHF · "<<launch_command::format_number(vhf_uhf_suite_power_watts)
+                <<" W TX · 144/450 MHz RF shift · Highest planned loss on a 0.1 dB grid up to "
+                <<launch_command::format_number(vhf_uhf_suite_loss_ceiling_db)<<" dB";
         if(includes_sub9)
             out<<"\nSub-9kHz · 50 mW TX · "<<launch_command::format_number(sub9_suite_loss_db)
                 <<" dB loss · −89 dBm/Hz noise · 8125.00 Hz carrier · 0 Hz shift";
-        if(includes_hf||includes_sub9)
+        if(includes_hf||includes_sub9||includes_vhf_uhf)
             out<<"\nOscillator environment · Auto (Indoor operation)";
         if(includes_eme)
             out<<"\nEME · 1.5 kW TX · "<<launch_command::format_number(eme_suite_loss_db)
@@ -1892,7 +1903,7 @@ struct Controller::Impl {
             out<<"\nAcoustic · 1 W TX · "<<launch_command::format_number(acoustic_suite_loss_db)
                 <<" dB loss · −73.5 dBm/Hz noise · "<<launch_command::format_number(acoustic_suite_margin_ceiling_db)
                 <<" dB sensitivity ceiling applied as attenuation";
-            if(includes_hf||includes_sub9||includes_eme)out<<" · Other suites use nominal link SNR";
+            if(includes_hf||includes_sub9||includes_eme||includes_vhf_uhf)out<<" · Other suites use nominal link SNR";
         }
         out<<"\nAssignment counts describe batches · case wall times can overlap"
             <<" · launch offsets from start of simulation batch\n"
@@ -1940,6 +1951,9 @@ struct Controller::Impl {
         });
         const bool includes_acoustic=std::ranges::any_of(cases,[](const auto& test) {
             return test.suite==SpreadTestSuite::acoustic;
+        });
+        const bool includes_vhf_uhf=std::ranges::any_of(cases,[](const auto& test) {
+            return is_vhf_uhf_spread_test_suite(test.suite);
         });
         SuiteFailureLog failures;
         ActivityWindow::Counts completed_work{};
@@ -1995,7 +2009,7 @@ struct Controller::Impl {
                         std::to_string(running_count)+" running · "+std::to_string(queued)+" queued";
                     text=suite_report(cases,rows,request.compute,batch,finished,
                         std::chrono::duration<double>(ReplayClock::now()-suite_started).count(),
-                        includes_hf,includes_sub9,includes_eme,includes_acoustic);
+                        includes_hf,includes_sub9,includes_eme,includes_acoustic,includes_vhf_uhf);
                 }
                 switch(batch.wait_reason) {
                 case SuiteWaitReason::none:break;

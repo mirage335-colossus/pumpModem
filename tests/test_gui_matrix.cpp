@@ -4452,6 +4452,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     const auto& run_eme_all=matrix_page_action(C::matrix_run_eme_all_suites,page);
     const auto& run_acoustic=matrix_page_action(C::matrix_run_acoustic_suite,page);
     const auto& run_acoustic_all=matrix_page_action(C::matrix_run_acoustic_all_suites,page);
+    const auto& run_vhf_uhf_all=matrix_page_action(C::matrix_run_vhf_uhf_all_suites,page);
     const auto& run_all=matrix_page_action(C::matrix_run_all_suites,page);
     const auto& cancel=matrix_page_action(C::matrix_cancel_suite,page);
     const auto& status=matrix_page_control(F::matrix_suite_status,page);
@@ -4471,13 +4472,29 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
         SuiteFixture{Suite::hf_crystal,"HF Free-Running Crystal","HF Free-Running Crystal - All Spreads","crystal","crystal",
                      &run_crystal},
     };
+    struct VhfUhfFixture {
+        Suite suite;
+        C command;
+        std::string_view button, baseband, rf;
+        double shift_hz;
+    };
+    constexpr std::array vhf_uhf_suites{
+        VhfUhfFixture{Suite::vhf_cb,C::matrix_run_vhf_cb_suite,"VHF CB-class All-Spreads","crystal","cb-ssb",144e6},
+        VhfUhfFixture{Suite::vhf_ic,C::matrix_run_vhf_ic_suite,"VHF IC-class All-Spreads","crystal","ic-7100",144e6},
+        VhfUhfFixture{Suite::vhf_gpsdo,C::matrix_run_vhf_gpsdo_suite,"VHF GPSDO All-Spreads","gpsdo-xo","baseband-clock",144e6},
+        VhfUhfFixture{Suite::uhf_cb,C::matrix_run_uhf_cb_suite,"UHF CB-Class All-Spreads","crystal","cb-ssb",450e6},
+        VhfUhfFixture{Suite::uhf_ic,C::matrix_run_uhf_ic_suite,"UHF IC-class All-Spreads","crystal","ic-7100",450e6},
+        VhfUhfFixture{Suite::uhf_gpsdo,C::matrix_run_uhf_gpsdo_suite,"UHF GPSDO All-Spreads","gpsdo-xo","baseband-clock",450e6},
+    };
     const auto runs_enabled=[&](bool enabled) {
         return std::ranges::all_of(std::array{&run_all,&run_hf_all,&run_sub9_all,&run_tcxo,&run_ocxo,&run_eme,
                                                &run_eme_xo,&run_eme_ic7100,&run_eme_cb,&run_eme_ic_lead,
-                                               &run_eme_all,&run_acoustic,&run_acoustic_all},
+                                               &run_eme_all,&run_acoustic,&run_acoustic_all,&run_vhf_uhf_all},
             [&](const auto* action) {return app.control(*action).enabled==enabled;})&&
             std::ranges::all_of(suites,[&](const auto& suite) {
                 return app.control(*suite.action).enabled==enabled;
+            })&&std::ranges::all_of(vhf_uhf_suites,[&](const auto& suite) {
+                return app.control(matrix_page_action(suite.command,page)).enabled==enabled;
             });
     };
     check(app.page()==page&&app.control(status).visible&&app.control(results).visible&&results.read_only&&
@@ -4585,6 +4602,31 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
           acoustic_panel.frame.y>=eme_panel.frame.y+eme_panel.frame.h&&
           layout_of(run_all).frame.y>=acoustic_panel.frame.y+acoustic_panel.frame.h,
           "The acoustic suites do not fit in a separate boxed area after EME");
+    const auto vhf_uhf_frame=std::ranges::find_if(controls,[](const auto& item) {
+        return item.page==page&&item.slot==ui::Slot::matrix_vhf_uhf_suite_frame&&ui::panel_frame(item);
+    });
+    const auto vhf_uhf_settings=std::ranges::find_if(controls,[](const auto& item) {
+        return item.page==page&&item.slot==ui::Slot::matrix_vhf_uhf_suite_settings;
+    });
+    check(vhf_uhf_frame!=controls.end()&&app.control(*vhf_uhf_frame).visible&&
+          vhf_uhf_settings!=controls.end()&&app.control(*vhf_uhf_settings).visible&&
+          app.control(*vhf_uhf_settings).label.find("250 dB")!=std::string::npos,
+          "Matrix did not show a boxed VHF and UHF group with its 250 dB ceiling");
+    const auto vhf_uhf_panel=layout_of(*vhf_uhf_frame);
+    const auto in_vhf_uhf_panel=[&](const ui::Control& item) {
+        const auto bounds=layout_of(item).frame;
+        const auto& box=vhf_uhf_panel.frame;
+        return box.x<bounds.x&&box.y<bounds.y&&bounds.x+bounds.w<box.x+box.w&&bounds.y+bounds.h<box.y+box.h;
+    };
+    check(vhf_uhf_panel.border&&in_vhf_uhf_panel(*vhf_uhf_settings)&&in_vhf_uhf_panel(run_vhf_uhf_all)&&
+          app.control(run_vhf_uhf_all).visible&&app.control(run_vhf_uhf_all).label=="VHF and UHF All Test Suites"&&
+          std::ranges::all_of(vhf_uhf_suites,[&](const auto& suite) {
+              const auto& action=matrix_page_action(suite.command,page);
+              const auto control=app.control(action);
+              return control.visible&&control.label==suite.button&&in_vhf_uhf_panel(action);
+          })&&layout_of(run_all).frame.y>=vhf_uhf_panel.frame.y+vhf_uhf_panel.frame.h&&
+          layout_of(results).frame.h>0,
+          "VHF and UHF actions did not fit in their box above the global toolbar and results");
     const auto cpu_layout=app.control_layout(cpu_activity,sizing.min_width,sizing.min_height,controls);
     const auto gpu_layout=app.control_layout(gpu_activity,sizing.min_width,sizing.min_height,controls);
     check(cpu_layout.widget.y==gpu_layout.widget.y&&cpu_layout.widget.h==gpu_layout.widget.h&&
@@ -4631,18 +4673,52 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     const auto& spreads=app.field(F::matrix_link_spread).options;
     const auto spread_count=spreads.size();
     const auto hf_count=suites.size()*spread_count;
+    const auto vhf_uhf_count=vhf_uhf_suites.size()*spread_count;
+    constexpr std::size_t fixed_count=13; // Sub9, EME and Acoustic cases.
     constexpr std::array eme_variants{Suite::eme_ocxo,Suite::eme_xo,Suite::eme_ic7100_if,
                                       Suite::eme_cb_lead_in,Suite::eme_ic_lead_in};
-    check(spread_count==13&&all_cases.size()==hf_count+13&&eme_cases.size()==1&&eme_xo_cases.size()==1&&
+    check(spread_count==13&&all_cases.size()==hf_count+fixed_count+vhf_uhf_count&&
+          eme_cases.size()==1&&eme_xo_cases.size()==1&&
           acoustic_cases.size()==2&&acoustic_cases[0].spread_id=="none"&&
           acoustic_cases[1].spread_id=="acoustic-worst"&&
-          std::ranges::all_of(std::span(all_cases).subspan(hf_count),[](const auto& test) {
+          std::ranges::all_of(std::span(all_cases).subspan(hf_count,fixed_count),[](const auto& test) {
               return matrix_ui::is_eme_spread_test_suite(test.suite)||test.suite==Suite::acoustic||
                   (test.plan.profile.sub9()&&matrix_ui::includes_spread_test_suite(Suite::sub9_all,test.suite));
           })&&std::ranges::equal(std::span(all_cases).subspan(hf_count+6,eme_variants.size()),eme_variants,
                                 {},&matrix_ui::SuiteCase::suite)&&
-          all_cases[all_cases.size()-2].suite==Suite::acoustic&&all_cases.back().suite==Suite::acoustic,
+          all_cases[hf_count+fixed_count-2].suite==Suite::acoustic&&
+          all_cases[hf_count+fixed_count-1].suite==Suite::acoustic,
           "Matrix All Test Suites did not include all EME and both acoustic spread cases in order");
+    const auto vhf_uhf_cases=std::span(all_cases).last(vhf_uhf_count);
+    const auto vhf_uhf_ceiling=matrix_ui::vhf_uhf_suite_loss_ceiling_db;
+    check(vhf_uhf_ceiling==250.,"Matrix VHF and UHF suites did not set the requested 250 dB ceiling");
+    for(std::size_t i=0;i<vhf_uhf_cases.size();++i) {
+        const auto& test_case=vhf_uhf_cases[i];
+        const auto& suite=vhf_uhf_suites[i/spread_count];
+        const auto& spread=spreads[i%spread_count];
+        const auto inputs=matrix_ui::spread_test_suite_link_inputs(test_case.suite,test_case.spread_id,test_case.path_loss_db);
+        check(test_case.suite==suite.suite&&test_case.spread_id==spread.id&&test_case.label==spread.label&&
+              matrix_ui::includes_spread_test_suite(Suite::vhf_uhf_all,test_case.suite)&&
+              std::abs(inputs.transmit_dbm-10.*std::log10(40000.))<1.e-12&&
+              inputs.noise_dbm_hz==-174.&&inputs.reserve_db==3.&&inputs.shift_hz==suite.shift_hz&&
+              inputs.baseband_oscillator==suite.baseband&&inputs.shift_oscillator==suite.rf&&
+              inputs.oscillator_environment==matrix::OscillatorEnvironment::automatic&&
+              !inputs.carrier_hz&&!inputs.receive_tuned_rf_error_hz&&!inputs.if_radio&&test_case.attenuation_db==0.&&
+              test_case.path_loss_db<=vhf_uhf_ceiling&&
+              (test_case.plan.fits?test_case.plan.margin_db>=inputs.reserve_db:!test_case.plan.limit.empty()),
+              "A VHF or UHF suite did not preserve its spread, declared reference, loss ceiling or link settings");
+    }
+    for(const auto& fixture:vhf_uhf_suites) {
+        const auto accepted=std::ranges::find_if(vhf_uhf_cases,[&](const auto& test_case) {
+            return test_case.suite==fixture.suite&&test_case.plan.fits;
+        });
+        if(accepted==vhf_uhf_cases.end()||accepted->path_loss_db==vhf_uhf_ceiling)continue;
+        const auto next_loss=(std::lround(accepted->path_loss_db*10.)+1)/10.;
+        const auto next=matrix_ui::spread_test_suite_link_inputs(fixture.suite,accepted->spread_id,next_loss);
+        const auto next_plan=matrix::plan_link(next,geometry);
+        check(!next_plan.fits||next_plan.requires_automatic_tuning,
+              "A VHF or UHF suite skipped the next acceptable tenth of a dB");
+    }
     check(std::ranges::equal(eme_all_cases,eme_variants,{},&matrix_ui::SuiteCase::suite)&&
           std::ranges::all_of(eme_all_cases,[](const auto& test_case) {
               return test_case.spread_id=="eme-focused"&&test_case.path_loss_db==186.&&test_case.attenuation_db==0.&&
@@ -4867,11 +4943,15 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
         const bool includes_acoustic=std::ranges::any_of(expected,[](const auto& test_case) {
             return test_case.suite==Suite::acoustic;
         });
+        const bool includes_vhf_uhf=std::ranges::any_of(expected,[](const auto& test_case) {
+            return matrix_ui::is_vhf_uhf_spread_test_suite(test_case.suite);
+        });
         check(log.find(includes_acoustic?"One replay per case · DATA 0101010101":
                                            "One replay per case at nominal link SNR")!=std::string::npos&&
               (log.find("Highest planned loss on a 0.1 dB grid up to 210 dB")!=std::string::npos)==includes_hf&&
+              (log.find("Highest planned loss on a 0.1 dB grid up to 250 dB")!=std::string::npos)==includes_vhf_uhf&&
               log.find("launch offsets from start of simulation batch")!=std::string::npos&&
-              (log.find("Oscillator environment · Auto (Indoor operation)")!=std::string::npos)==includes_hf&&
+              (log.find("Oscillator environment · Auto (Indoor operation)")!=std::string::npos)==(includes_hf||includes_vhf_uhf)&&
               log.find("One scheduled RF interruption per DATA word")!=std::string::npos&&
               log.find("up to one third of modeled TX energy headroom")!=std::string::npos,
               "Matrix Test Suites did not distinguish simulation trials from the planner grid");
@@ -4884,6 +4964,16 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             check((log.find(heading(variant))!=std::string::npos)==
                   std::ranges::any_of(expected,[&](const auto& test_case) {return test_case.suite==variant;}),
                   "A Matrix Test Suites action included or omitted an EME case");
+        for(const auto& fixture:vhf_uhf_suites) {
+            const auto label=heading(fixture.suite);
+            const auto first=log.find(label);
+            const bool requested=std::ranges::any_of(expected,[&](const auto& test_case) {
+                return test_case.suite==fixture.suite;
+            });
+            check((first!=std::string::npos)==requested&&
+                  (!requested||log.find(label,first+label.size())==std::string::npos),
+                  "A Matrix Test Suites action included, omitted or duplicated the wrong VHF or UHF suite");
+        }
         check((log.find(heading(Suite::acoustic))!=std::string::npos)==includes_acoustic,
               "A Matrix Test Suites action included or omitted the acoustic suite");
         check(log.find(heading(Suite::sub9_tcxo))==std::string::npos&&
@@ -4912,8 +5002,9 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             if(require_terminal)
                 check(completed_replay(line),
                       "Matrix family suite did not complete a replay for the expected case");
-            check(line.find(" · slew ≤")!=std::string::npos,
-                  "Matrix Test Suites omitted its planned slew allowance");
+            if(test_case.plan.declared_oscillators.carrier_slew_hz_per_second)
+                check(line.find(" · slew ≤")!=std::string::npos,
+                      "Matrix Test Suites omitted its planned slew allowance");
             if(!test_case.plan.fits) {
                 check(line.find("Skipped · "+test_case.plan.limit)!=std::string::npos,
                       "Matrix Test Suites lost the explanation for an unsupported geometry");
@@ -4963,7 +5054,9 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
                       "Matrix Test Suites omitted the late-entry conditions of the EME lead-in case");
         }
     };
-    const auto run_and_cancel=[&](const ui::Control& run, std::span<const matrix_ui::SuiteCase> expected) {
+    const auto run_and_cancel=[&](const ui::Control& run, std::span<const matrix_ui::SuiteCase> expected,
+                                 bool check_parallelism=true) {
+        const bool expect_overlap=check_parallelism&&require_overlap;
         app.activate(run);
         check(runs_enabled(false)&&app.control(cancel).enabled&&!app.enabled(C::matrix_run_operation),
               "Matrix Test Suites did not interlock Console operations and allow cancellation");
@@ -4972,8 +5065,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             constexpr std::string_view running=" · Running";
             const auto first=log.find(running);
             return log.find(heading(expected.back().suite))!=std::string::npos&&first!=std::string::npos&&
-                (!require_overlap||log.find(running,first+running.size())!=std::string::npos);
-        }),require_overlap?"Matrix Test Suites did not overlap native simulations with spare resources":
+                (!expect_overlap||log.find(running,first+running.size())!=std::string::npos);
+        }),expect_overlap?"Matrix Test Suites did not overlap native simulations with spare resources":
             "Matrix Test Suites did not resolve the plans and start a native simulation");
         check_report(expected);
         if(run.command==C::matrix_run_hf_suite&&require_overlap) {
@@ -4989,6 +5082,10 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
                   cpu_label(console_cpu_activity)==initial_cpu_label,
                   "Active suite work did not show separate receive and render assignments with independent activity");
         }
+        if(run.command==C::matrix_run_vhf_ic_suite)
+            check(poll_until([&] {
+                return app.field(F::matrix_suite_results).text.find("Rendered IQ samples CPU")!=std::string::npos;
+            }),"Matrix VHF IC-class suite did not render captures through the shared simulator");
         app.activate(cancel);
         check(poll_until([&] { return runs_enabled(true)&&!app.control(cancel).enabled; }),
               "Matrix Test Suites did not stop after cancellation");
@@ -5003,6 +5100,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     for(std::size_t i=0;i<suites.size();++i)
         run_and_cancel(*suites[i].action,std::span(cases).subspan(i*spread_count,spread_count));
     run_and_cancel(run_hf_all,cases);
+    run_and_cancel(matrix_page_action(C::matrix_run_vhf_ic_suite,page),vhf_uhf_cases.subspan(spread_count,spread_count),false);
+    run_and_cancel(run_vhf_uhf_all,vhf_uhf_cases,false);
     const auto run_family=[&](const ui::Control& action,std::span<const matrix_ui::SuiteCase> expected) {
         app.activate(action);
         check(runs_enabled(false)&&app.control(cancel).enabled&&!app.enabled(C::matrix_run_operation),

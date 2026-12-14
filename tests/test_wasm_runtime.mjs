@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
 import {performance} from 'node:perf_hooks';
-import {decodeFrame, encodeAudio} from '../web/protocol.mjs';
+import {decodeFrame, encodeAudio, encodeViewport} from '../web/protocol.mjs';
 
 const [factoryPath,wasmPath]=process.argv.slice(2);
 assert(factoryPath&&wasmPath,'usage: node test_wasm_runtime.mjs factory.js module.wasm');
@@ -411,6 +411,9 @@ assert.equal(matrixSuiteTab?.label,'Test Suites','Test Suites is not the last Ma
 assert(snapshot.tabs.slice(0,-1).every(tab=>tab.frame.x+tab.frame.w<=matrixSuiteTab.frame.x),
     'Test Suites is not at the right end of the Matrix tab row');
 await act(11,matrixSuiteTab.id);
+const {width:suiteWidth,height:suiteHeight}=snapshot.layout;
+await send(encodeViewport(1194,800));
+await wait(()=>snapshot.layout.width===1194&&snapshot.layout.height===800);
 assert(matrixHeader()&&matrixPreset(),'Matrix session status or preset selector disappeared on Test Suites');
 const suiteResults=()=>control('Spread results')?.text;
 assert.equal(control('Spread results')?.readOnly,true);
@@ -426,13 +429,18 @@ const emeSuiteActions=['EME GPSDO OCXO - Focused','EME GPSDO hobbyist XO - Focus
 const emeAllAction='EME - All Test Suites';
 const acousticSuiteAction='Acoustic - All Spreads';
 const acousticAllAction='Acoustic - All Test Suites';
+const vhfUhfActions=['VHF CB-class All-Spreads','VHF IC-class All-Spreads','VHF GPSDO All-Spreads',
+    'UHF CB-Class All-Spreads','UHF IC-class All-Spreads','UHF GPSDO All-Spreads'];
+const vhfUhfAllAction='VHF and UHF All Test Suites';
 const suiteActions=[...hfSuiteActions,...sub9SuiteActions,...emeSuiteActions,emeAllAction,acousticSuiteAction,acousticAllAction,
-    'HF - All Test Suites','Sub9kHz - All Test Suites','All Test Suites'];
+    ...vhfUhfActions,vhfUhfAllAction,'HF - All Test Suites','Sub9kHz - All Test Suites','All Test Suites'];
 const suiteHeadings=['HF IC-7100','HF GPSDO','HF Mediocre','HF Free-Running Crystal'];
 const sub9SuiteHeadings=['Sub9kHz GPSDO TCXO','Sub9kHz GPSDO OCXO'];
 const emeSuiteHeadings=['EME GPSDO OCXO','EME GPSDO hobbyist XO','EME IC-7100-class Wide IF',
     'EME CB-class Lead-in','EME IC-class Lead-in'];
 const acousticSuiteHeading='Acoustic';
+const vhfUhfHeadings=['VHF CB-class','VHF IC-class','VHF GPSDO','UHF CB-class','UHF IC-class','UHF GPSDO'];
+const earlierSuiteHeadings=[...suiteHeadings,...sub9SuiteHeadings,...emeSuiteHeadings,acousticSuiteHeading];
 assert(suiteActions.every(label=>control(label)?.enabled),'A Matrix test suite action is unavailable');
 assert.equal(control('Cancel')?.enabled,false);
 assert.equal(control('Test to Fail')?.kind,'toggle','Matrix Test Suites omitted the browser toggle');
@@ -445,6 +453,7 @@ const sub9SuiteSettings='50 mW TX · 109 dB loss · −89 dBm/Hz noise · 8125.0
 const emeSuiteSettings='25 m TX dish · 3 m RX dish · 1.5 kW · 186 dB loss · −178 dBm/Hz noise · 5.8 GHz shift · 3 dB reserve · Auto waveform';
 const acousticSuiteTitle='Acoustic Test Suites';
 const acousticSuiteSettings='1 W TX · 4.21 dB loss · −73.5 dBm/Hz noise · 0 Hz shift · Free-running crystals · Verified lock · Auto waveform · 96 dB sensitivity ceiling';
+const vhfUhfSuiteSettings='40 W TX · −174 dBm/Hz noise · 3 dB reserve · 144/450 MHz shift · Auto waveform · Up to 250 dB path loss';
 const insideGroup=(groupFrame,item)=>{
     const box=item?.geometry.frame;
     return box&&box.x>groupFrame.x&&box.y>groupFrame.y&&
@@ -454,10 +463,10 @@ const hfFrame=groupFrames.find(box=>insideGroup(box,control('HF Test Suites')));
 const sub9Frame=groupFrames.find(box=>insideGroup(box,control(sub9SuiteTitle)));
 const emeFrame=groupFrames.find(box=>insideGroup(box,control('Earth–Moon–Earth Test Suites')));
 const acousticFrame=groupFrames.find(box=>insideGroup(box,control(acousticSuiteTitle)));
-assert(hfFrame&&sub9Frame&&emeFrame&&acousticFrame&&hfFrame!==sub9Frame&&sub9Frame!==emeFrame&&
-    emeFrame!==acousticFrame&&hfFrame.y+hfFrame.h<=sub9Frame.y&&sub9Frame.y+sub9Frame.h<=emeFrame.y&&
-    emeFrame.y+emeFrame.h<=acousticFrame.y,
-    'The browser did not publish four separate Matrix Test Suites groups in order');
+const vhfUhfFrame=groupFrames.find(box=>insideGroup(box,control('VHF and UHF Test Suites')));
+const orderedFrames=[hfFrame,sub9Frame,emeFrame,acousticFrame,vhfUhfFrame];
+assert(orderedFrames.every((box,index)=>box&&(index===0||orderedFrames[index-1].y+orderedFrames[index-1].h<=box.y)),
+    'The browser did not publish five separate Matrix Test Suites groups in order');
 assert([suiteSettings,'HF - All Test Suites',...hfSuiteActions].every(label=>insideGroup(hfFrame,control(label))),
     'The boxed HF group omitted a suite action, title, or the shared link configuration');
 assert([sub9SuiteSettings,'Sub9kHz - All Test Suites',...sub9SuiteActions].every(label=>insideGroup(sub9Frame,control(label))),
@@ -466,12 +475,20 @@ assert([emeSuiteSettings,emeAllAction,...emeSuiteActions].every(label=>insideGro
     'The boxed EME group omitted a suite action or link configuration');
 assert([acousticSuiteSettings,acousticSuiteAction,acousticAllAction].every(label=>insideGroup(acousticFrame,control(label))),
     'The boxed Acoustic group omitted its fixed link settings or a suite action');
+assert([vhfUhfSuiteSettings,...vhfUhfActions,vhfUhfAllAction].every(label=>insideGroup(vhfUhfFrame,control(label))),
+    'The VHF/UHF box omitted its settings, 250 dB ceiling, or a suite action');
 assert.equal(control('Load EME in Console'),undefined,'The Test Suites tab retained a redundant EME Console loader');
 assert(['All Test Suites','Cancel','Test to Fail',...suiteGraphs.map(graph=>graph.label)].every(label=>
-    control(label).geometry.frame.y>=acousticFrame.y+acousticFrame.h),'A global control is inside a Matrix suite group');
+    control(label).geometry.frame.y>=vhfUhfFrame.y+vhfUhfFrame.h),'A global control is inside a Matrix suite group');
+const resultsFrame=control('Spread results').geometry.frame;
+assert(resultsFrame.y>=control('All Test Suites').geometry.frame.y+control('All Test Suites').geometry.frame.h&&
+    resultsFrame.y+resultsFrame.h<=snapshot.layout.height&&resultsFrame.h>=80,
+    'The suite results are too small or overlap controls at minimum window size');
+await send(encodeViewport(suiteWidth,suiteHeight));
+await wait(()=>snapshot.layout.width===suiteWidth&&snapshot.layout.height===suiteHeight);
 const suiteStart=received.length;
 await act(4,control('All Test Suites').id);
-await wait(()=>suiteResults()?.includes('\nSub9kHz GPSDO OCXO\n')&&suiteResults()?.includes('Running'));
+await wait(()=>suiteResults()?.includes('\nUHF GPSDO\n')&&suiteResults()?.includes(' · Running'));
 assert.equal([...suiteResults().matchAll(/ · Running\b/g)].length,1,'Browser suite admitted more than one simulation');
 assert(snapshot.controls.some(item=>item.kind==='label'&&item.text?.includes('Browser runs one case at a time')),
     'Browser suite did not explain why the other cases are queued');
@@ -483,12 +500,18 @@ assert.match(combinedReport,/One scheduled RF interruption per DATA word · up t
 assert.match(combinedReport,/Scheduled RF interruption · DATA word 1.*--data-outage \d+:\d+:[\d.eE+-]+.*duration .*nominal TX energy lost.*energy-only margin /);
 assert.match(combinedReport,/Scheduled RF interruption · DATA word 1.*energy-loss limit \d+\.\d+% of nominal TX energy/);
 assert.match(combinedReport,/Highest planned loss on a 0\.1 dB grid up to 210 dB/);
-const suiteOffsets=[...suiteHeadings,...sub9SuiteHeadings,...emeSuiteHeadings,acousticSuiteHeading]
-    .map(heading=>combinedReport.indexOf(`\n${heading}\n`));
-assert(suiteOffsets.every((offset,index)=>offset>=0&&(index===0||offset>suiteOffsets[index-1])),
-    'The combined cases omitted a suite or displayed the suite headings out of order');
-const sections=suiteOffsets.map((start,index)=>combinedReport.slice(start,suiteOffsets[index+1]??combinedReport.length));
+const vhfUhfCeiling=/VHF\/UHF · 40 W TX · 144\/450 MHz RF shift · Highest planned loss on a 0\.1 dB grid up to 250 dB/;
+assert.match(combinedReport,vhfUhfCeiling);
+const suiteSections=(report,headings)=>{
+    const offsets=headings.map(heading=>report.indexOf(`\n${heading}\n`));
+    assert(offsets.every((offset,index)=>offset>=0&&(index===0||offset>offsets[index-1])),
+        'The report omitted a suite or displayed the suite headings out of order');
+    return offsets.map((start,index)=>report.slice(start,offsets[index+1]??report.length));
+};
+const sections=suiteSections(combinedReport,[...earlierSuiteHeadings,...vhfUhfHeadings]);
 const suiteLosses=results=>[...results.matchAll(/planned (\d+\.\d+) dB loss/g)].map(match=>Number(match[1]));
+const suiteSpreads=section=>section.split('\n').filter(line=>/^\S.* · /.test(line))
+    .map(line=>line.split(' · ',1)[0]);
 for(const section of sections.slice(0,suiteHeadings.length)) {
     const losses=suiteLosses(section);
     assert.equal(losses.length,13,'An accepted HF suite omitted a declared spread');
@@ -502,20 +525,30 @@ for(const section of sections.slice(suiteHeadings.length,suiteHeadings.length+su
     assert(moderate&&Number(moderate[1])>=3&&Number(moderate[2])>=Number(moderate[1]),
         'Sub9 Moderate omitted its two-round geometry or its separate interruption and energy margins');
 }
-for(const section of sections.slice(suiteHeadings.length+sub9SuiteHeadings.length,
-    suiteHeadings.length+sub9SuiteHeadings.length+emeSuiteHeadings.length)) {
+const emeStart=suiteHeadings.length+sub9SuiteHeadings.length;
+const acousticIndex=emeStart+emeSuiteHeadings.length;
+for(const section of sections.slice(emeStart,acousticIndex)) {
     assert.deepEqual(suiteLosses(section),[186],'All Test Suites did not queue a fixed EME focused case');
     assert.match(section,/\nEME focused 6Hz 0\.5ms · /);
 }
-for(const section of sections.slice(-3,-1))
+for(const section of sections.slice(acousticIndex-2,acousticIndex))
     assert.match(section,/capture joins lead-in before quiet and payload/);
-const acousticSection=sections.at(-1);
+const acousticSection=sections[acousticIndex];
 assert.deepEqual(suiteLosses(acousticSection),[4.21,4.21],
     'The Acoustic suite did not test both spreads at its fixed path loss');
 assert.match(acousticSection,/\nNone 0Hz 0ms · /);
 assert.match(acousticSection,/\nAcoustic worst 0\.5Hz 35ms · /);
 assert.match(acousticSection,/requested reserve 96 dB/);
 assert.match(acousticSection,/96 dB simulated attenuation · 3\.29 dB-Hz replay C\/N₀/);
+const expectedSpreads=suiteSpreads(sections[0]);
+const checkVhfUhfSections=vhfUhfSections=>{
+    assert(vhfUhfSections.some(section=>suiteLosses(section).length>0),'VHF/UHF did not plan a runnable case');
+    for(const section of vhfUhfSections) {
+        assert.deepEqual(suiteSpreads(section),expectedSpreads,'A VHF/UHF suite omitted or duplicated a declared spread');
+        assert(suiteLosses(section).every(loss=>loss<=250),'A VHF/UHF case exceeded its loss ceiling');
+    }
+};
+checkVhfUhfSections(sections.slice(earlierSuiteHeadings.length));
 const checkWideIf=section=>{
     assert.equal([...section.matchAll(/ · Wide IF\b/g)].length,13,'A Free-Running Crystal case omitted its receive band requirement');
 };
@@ -545,6 +578,16 @@ assert.equal(control('Baseband env.'),undefined,'Matrix Console kept showing the
 assert.equal(control('RF env.'),undefined,'Matrix Console kept showing the RF environment after leaving Developer mode');
 await act(2,control('Operation').id,'simulation');
 await act(11,matrixSuiteTab.id);
+await act(4,control(vhfUhfAllAction).id);
+await wait(()=>suiteResults()?.includes('\nUHF GPSDO\n')&&suiteResults()?.includes(' · Running'));
+const vhfUhfReport=suiteResults();
+assert.match(vhfUhfReport,vhfUhfCeiling);
+assert(earlierSuiteHeadings.every(heading=>!vhfUhfReport.includes(`\n${heading}\n`)),
+    'VHF and UHF All Test Suites also queued another test family');
+checkVhfUhfSections(suiteSections(vhfUhfReport,vhfUhfHeadings));
+await act(4,control('Cancel').id);
+await wait(()=>suiteActions.every(label=>control(label)?.enabled)&&suiteResults()?.includes('Cancelled'));
+assert(!suiteResults().includes('Queued'),'Cancellation left a VHF/UHF case queued');
 for(const index of [2,3]) {
     await act(4,control(hfSuiteActions[index]).id);
     await wait(()=>suiteResults()?.includes(`\n${suiteHeadings[index]}\n`)&&suiteResults()?.includes(' · Running'));

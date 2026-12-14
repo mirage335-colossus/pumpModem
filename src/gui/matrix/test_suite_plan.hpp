@@ -33,10 +33,13 @@ inline std::vector<tuning::SpreadPreset> matrix_spread_options() {
 
 enum class SpreadTestSuite {
     hf, hf_gpsdo, hf_mediocre, hf_crystal, all, sub9_tcxo, sub9_ocxo, hf_all, sub9_all,
-    eme_ocxo, acoustic, eme_xo, eme_all, acoustic_all, eme_ic7100_if, eme_cb_lead_in, eme_ic_lead_in
+    eme_ocxo, acoustic, eme_xo, eme_all, acoustic_all, eme_ic7100_if, eme_cb_lead_in, eme_ic_lead_in,
+    vhf_cb, vhf_ic, vhf_gpsdo, uhf_cb, uhf_ic, uhf_gpsdo, vhf_uhf_all
 };
 
 inline constexpr double hf_suite_loss_ceiling_db = 210.;
+inline constexpr double vhf_uhf_suite_loss_ceiling_db = 250.;
+inline constexpr double vhf_uhf_suite_power_watts = 40.;
 inline constexpr double sub9_suite_loss_db = 109.;
 inline constexpr double eme_suite_loss_db = 186.;
 inline constexpr double eme_suite_power_watts = 1500.;
@@ -47,7 +50,8 @@ inline constexpr std::array spread_test_suites{SpreadTestSuite::hf, SpreadTestSu
     SpreadTestSuite::hf_mediocre, SpreadTestSuite::hf_crystal, SpreadTestSuite::sub9_tcxo,
     SpreadTestSuite::sub9_ocxo, SpreadTestSuite::eme_ocxo, SpreadTestSuite::eme_xo,
     SpreadTestSuite::eme_ic7100_if, SpreadTestSuite::eme_cb_lead_in, SpreadTestSuite::eme_ic_lead_in,
-    SpreadTestSuite::acoustic};
+    SpreadTestSuite::acoustic, SpreadTestSuite::vhf_cb, SpreadTestSuite::vhf_ic, SpreadTestSuite::vhf_gpsdo,
+    SpreadTestSuite::uhf_cb, SpreadTestSuite::uhf_ic, SpreadTestSuite::uhf_gpsdo};
 
 inline constexpr bool is_sub9_spread_test_suite(SpreadTestSuite suite) {
     return suite == SpreadTestSuite::sub9_tcxo || suite == SpreadTestSuite::sub9_ocxo;
@@ -56,6 +60,12 @@ inline constexpr bool is_sub9_spread_test_suite(SpreadTestSuite suite) {
 inline constexpr bool is_hf_spread_test_suite(SpreadTestSuite suite) {
     return suite == SpreadTestSuite::hf || suite == SpreadTestSuite::hf_gpsdo ||
         suite == SpreadTestSuite::hf_mediocre || suite == SpreadTestSuite::hf_crystal;
+}
+
+inline constexpr bool is_vhf_uhf_spread_test_suite(SpreadTestSuite suite) {
+    return suite == SpreadTestSuite::vhf_cb || suite == SpreadTestSuite::vhf_ic ||
+        suite == SpreadTestSuite::vhf_gpsdo || suite == SpreadTestSuite::uhf_cb ||
+        suite == SpreadTestSuite::uhf_ic || suite == SpreadTestSuite::uhf_gpsdo;
 }
 
 inline constexpr bool is_eme_acquisition_spread_test_suite(SpreadTestSuite suite) {
@@ -76,6 +86,7 @@ inline constexpr bool includes_spread_test_suite(SpreadTestSuite requested, Spre
     if (requested == individual || requested == SpreadTestSuite::all) return true;
     if (requested == SpreadTestSuite::sub9_all) return is_sub9_spread_test_suite(individual);
     if (requested == SpreadTestSuite::hf_all) return is_hf_spread_test_suite(individual);
+    if (requested == SpreadTestSuite::vhf_uhf_all) return is_vhf_uhf_spread_test_suite(individual);
     if (requested == SpreadTestSuite::eme_all) return is_eme_spread_test_suite(individual);
     if (requested == SpreadTestSuite::acoustic_all) return individual == SpreadTestSuite::acoustic;
     return false;
@@ -83,6 +94,7 @@ inline constexpr bool includes_spread_test_suite(SpreadTestSuite requested, Spre
 
 struct SpreadTestSettings {
     std::string_view name, baseband_oscillator, shift_oscillator;
+    double shift_hz = 30.e6;
 };
 
 inline constexpr SpreadTestSettings spread_test_settings(SpreadTestSuite suite) {
@@ -91,18 +103,25 @@ inline constexpr SpreadTestSettings spread_test_settings(SpreadTestSuite suite) 
     case SpreadTestSuite::hf_gpsdo: return {"HF GPSDO", "gpsdo-xo", "baseband-clock"};
     case SpreadTestSuite::hf_mediocre: return {"HF Mediocre", "crystal", "cb-ssb"};
     case SpreadTestSuite::hf_crystal: return {"HF Free-Running Crystal", "crystal", "crystal"};
-    case SpreadTestSuite::sub9_tcxo: return {"Sub9kHz GPSDO TCXO", "gpsdo-tcxo", "baseband-clock"};
-    case SpreadTestSuite::sub9_ocxo: return {"Sub9kHz GPSDO OCXO", "gpsdo-ocxo", "baseband-clock"};
-    case SpreadTestSuite::eme_ocxo: return {"EME GPSDO OCXO", "gpsdo-ocxo", "baseband-clock"};
-    case SpreadTestSuite::acoustic: return {"Acoustic", "crystal", "crystal"};
-    case SpreadTestSuite::eme_xo: return {"EME GPSDO hobbyist XO", "gpsdo-xo", "baseband-clock"};
-    case SpreadTestSuite::eme_ic7100_if: return {"EME IC-7100-class Wide IF", "crystal", "ic-7100"};
-    case SpreadTestSuite::eme_cb_lead_in: return {"EME CB-class Lead-in", "crystal", "cb-ssb"};
-    case SpreadTestSuite::eme_ic_lead_in: return {"EME IC-class Lead-in", "crystal", "ic-7100"};
+    case SpreadTestSuite::sub9_tcxo: return {"Sub9kHz GPSDO TCXO", "gpsdo-tcxo", "baseband-clock", 0.};
+    case SpreadTestSuite::sub9_ocxo: return {"Sub9kHz GPSDO OCXO", "gpsdo-ocxo", "baseband-clock", 0.};
+    case SpreadTestSuite::eme_ocxo: return {"EME GPSDO OCXO", "gpsdo-ocxo", "baseband-clock", 5.8e9};
+    case SpreadTestSuite::acoustic: return {"Acoustic", "crystal", "crystal", 0.};
+    case SpreadTestSuite::eme_xo: return {"EME GPSDO hobbyist XO", "gpsdo-xo", "baseband-clock", 5.8e9};
+    case SpreadTestSuite::eme_ic7100_if: return {"EME IC-7100-class Wide IF", "crystal", "ic-7100", 5.8e9};
+    case SpreadTestSuite::eme_cb_lead_in: return {"EME CB-class Lead-in", "crystal", "cb-ssb", 5.8e9};
+    case SpreadTestSuite::eme_ic_lead_in: return {"EME IC-class Lead-in", "crystal", "ic-7100", 5.8e9};
+    case SpreadTestSuite::vhf_cb: return {"VHF CB-class", "crystal", "cb-ssb", 144.e6};
+    case SpreadTestSuite::vhf_ic: return {"VHF IC-class", "crystal", "ic-7100", 144.e6};
+    case SpreadTestSuite::vhf_gpsdo: return {"VHF GPSDO", "gpsdo-xo", "baseband-clock", 144.e6};
+    case SpreadTestSuite::uhf_cb: return {"UHF CB-class", "crystal", "cb-ssb", 450.e6};
+    case SpreadTestSuite::uhf_ic: return {"UHF IC-class", "crystal", "ic-7100", 450.e6};
+    case SpreadTestSuite::uhf_gpsdo: return {"UHF GPSDO", "gpsdo-xo", "baseband-clock", 450.e6};
     case SpreadTestSuite::hf_all:
     case SpreadTestSuite::sub9_all:
     case SpreadTestSuite::eme_all:
     case SpreadTestSuite::acoustic_all:
+    case SpreadTestSuite::vhf_uhf_all:
     case SpreadTestSuite::all: break;
     }
     throw std::invalid_argument("Select an individual Matrix test suite");
@@ -115,6 +134,7 @@ inline constexpr std::string_view spread_test_suite_name(SpreadTestSuite suite) 
     case SpreadTestSuite::sub9_all: return "Sub9kHz - All Test Suites";
     case SpreadTestSuite::eme_all: return "EME - All Test Suites";
     case SpreadTestSuite::acoustic_all: return "Acoustic - All Test Suites";
+    case SpreadTestSuite::vhf_uhf_all: return "VHF and UHF All Test Suites";
     default: return spread_test_settings(suite).name;
     }
 }
@@ -124,18 +144,20 @@ inline matrix::LinkInputs spread_test_suite_link_inputs(SpreadTestSuite suite, s
     const auto settings = spread_test_settings(suite);
     if (suite == SpreadTestSuite::acoustic)
         return {.transmit_dbm = 30., .path_loss_db = path_loss_db, .noise_dbm_hz = -73.5,
-            .reserve_db = acoustic_suite_margin_ceiling_db, .shift_hz = 0.,
+            .reserve_db = acoustic_suite_margin_ceiling_db, .shift_hz = settings.shift_hz,
             .baseband_oscillator = settings.baseband_oscillator, .shift_oscillator = settings.shift_oscillator,
             .spread = spread, .oscillator_environment = matrix::OscillatorEnvironment::verified_lock};
     const bool sub9 = is_sub9_spread_test_suite(suite);
     const bool eme = is_eme_spread_test_suite(suite);
+    const bool vhf_uhf = is_vhf_uhf_spread_test_suite(suite);
     const bool wide_eme = is_eme_extended_spread_test_suite(suite);
     const auto environment = eme && !wide_eme ? matrix::OscillatorEnvironment::verified_lock :
         matrix::OscillatorEnvironment::automatic;
-    return {.transmit_dbm = eme ? 10. * std::log10(eme_suite_power_watts * 1000.) :
-            (sub9 ? 10. * std::log10(50.) : 0.), .path_loss_db = path_loss_db,
+    const auto transmit_mw = eme ? eme_suite_power_watts * 1000. :
+        (vhf_uhf ? vhf_uhf_suite_power_watts * 1000. : (sub9 ? 50. : 1.));
+    return {.transmit_dbm = 10. * std::log10(transmit_mw), .path_loss_db = path_loss_db,
         .noise_dbm_hz = eme ? -178. : (sub9 ? -89. : -174.), .reserve_db = 3.,
-        .shift_hz = eme ? 5.8e9 : (sub9 ? 0. : 30.e6), .baseband_oscillator = settings.baseband_oscillator,
+        .shift_hz = settings.shift_hz, .baseband_oscillator = settings.baseband_oscillator,
         .shift_oscillator = settings.shift_oscillator, .spread = spread,
         .oscillator_environment = environment,
         .carrier_hz = sub9 ? std::optional{matrix::sub9_default_carrier_hz} : std::nullopt,
@@ -160,6 +182,8 @@ inline std::vector<SuiteCase> plan_spread_test_suite(SpreadTestSuite selected, s
         const bool sub9 = is_sub9_spread_test_suite(suite);
         const bool eme = is_eme_spread_test_suite(suite);
         const bool acoustic = suite == SpreadTestSuite::acoustic;
+        const bool vhf_uhf = is_vhf_uhf_spread_test_suite(suite);
+        const auto ceiling = vhf_uhf ? vhf_uhf_suite_loss_ceiling_db : hf_suite_loss_ceiling_db;
         std::optional<double> fixed_loss;
         if (acoustic) fixed_loss = acoustic_suite_loss_db;
         else if (sub9) fixed_loss = sub9_suite_loss_db;
@@ -168,13 +192,38 @@ inline std::vector<SuiteCase> plan_spread_test_suite(SpreadTestSuite selected, s
             if (sub9 && spread.id != "none" && spread.id != "sub9-best" && spread.id != "sub9-moderate") continue;
             if (eme && spread.id != eme_suite_spread) continue;
             if (acoustic && spread.id != "none" && spread.id != "acoustic-worst") continue;
-            int loss = static_cast<int>(hf_suite_loss_ceiling_db * tenths_per_db);
+            int loss = static_cast<int>(ceiling * tenths_per_db);
+            int rejected_loss = loss + 1;
+            const auto quote = [&](double path_loss_db) {
+                return matrix::plan_link(spread_test_suite_link_inputs(suite, spread.id, path_loss_db), geometry);
+            };
             for (;;) {
                 execution::checkpoint();
                 if (stop.stop_requested()) return {};
-                const auto path_loss_db = fixed_loss.value_or(double(loss) / tenths_per_db);
-                auto plan = matrix::plan_link(spread_test_suite_link_inputs(suite, spread.id, path_loss_db), geometry);
+                auto path_loss_db = fixed_loss.value_or(double(loss) / tenths_per_db);
+                auto plan = quote(path_loss_db);
+                if (vhf_uhf && plan.fits && !plan.requires_automatic_tuning) {
+                    // A rejected Auto quote can describe coarse tuning, even
+                    // when direct capture fits at a higher loss than it quotes.
+                    auto trial = loss + 1;
+                    while (rejected_loss - loss > 1) {
+                        execution::checkpoint();
+                        if (stop.stop_requested()) return {};
+                        const auto trial_loss_db = double(trial) / tenths_per_db;
+                        auto candidate = quote(trial_loss_db);
+                        if (candidate.fits && !candidate.requires_automatic_tuning) {
+                            loss = trial;
+                            path_loss_db = trial_loss_db;
+                            plan = std::move(candidate);
+                        } else rejected_loss = trial;
+                        trial = loss + (rejected_loss - loss) / 2;
+                    }
+                }
                 if (fixed_loss || plan.fits || !loss || plan.word_seconds == 0.) {
+                    if (plan.fits && plan.requires_automatic_tuning && suite != SpreadTestSuite::eme_cb_lead_in) {
+                        plan.fits = false;
+                        plan.limit = "This suite cannot replay automatic receiver tuning with its scheduled RF restarts.";
+                    }
                     cases.push_back({spread.id, spread.name, path_loss_db, std::move(plan), suite,
                         acoustic ? acoustic_suite_margin_ceiling_db : 0.});
                     break;
@@ -184,6 +233,7 @@ inline std::vector<SuiteCase> plan_spread_test_suite(SpreadTestSuite selected, s
                 // boundary when roundoff makes its status ambiguous.
                 const auto shortfall = std::clamp(tenths_per_db * plan.margin_shortfall_db, 0., double(loss));
                 constexpr double roundoff_tenths = 1.e-8;
+                rejected_loss = loss;
                 loss -= std::max(1, static_cast<int>(std::ceil(shortfall - roundoff_tenths)));
             }
         }

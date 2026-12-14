@@ -144,7 +144,7 @@ bool owns(Command command) {
            command==Command::matrix_run_hf_suite||command==Command::matrix_run_all_suites||
            command==Command::matrix_run_hf_mediocre_suite||command==Command::matrix_run_hf_crystal_suite||
            (command>=Command::matrix_run_hf_all_suites&&command<=Command::matrix_run_eme_ocxo_suite)||
-           (command>=Command::matrix_run_acoustic_suite&&command<=Command::matrix_run_eme_ic_lead_in_suite);
+           (command>=Command::matrix_run_acoustic_suite&&command<=Command::matrix_run_vhf_uhf_all_suites);
 }
 
 const std::vector<Control>& screen() {
@@ -477,8 +477,34 @@ const std::vector<Control>& screen() {
         suite_panel_control(Slot::matrix_acoustic_suite_frame,Kind::action,Slot::matrix_acoustic_suite_spreads,
             Command::matrix_run_acoustic_suite,"Acoustic - All Spreads",
             "Run Acoustic Worst and None spread cases. Each case tests sensitivity through 96 dB extra margin using the 1 W, 4.21 dB loss and −73.5 dBm/Hz noise settings."),
+        suite_panel_control(Slot::matrix_vhf_uhf_suite_frame,Kind::label,Slot::matrix_vhf_uhf_suite_frame,Command::none,""),
+        suite_panel_control(Slot::matrix_vhf_uhf_suite_frame,Kind::label,Slot::matrix_vhf_uhf_suite_title,Command::none,
+            "VHF and UHF Test Suites"),
+        suite_panel_control(Slot::matrix_vhf_uhf_suite_frame,Kind::action,Slot::matrix_vhf_uhf_suite_all,
+            Command::matrix_run_vhf_uhf_all_suites,"VHF and UHF All Test Suites",
+            "Queue all six VHF and UHF oscillator suites."),
+        suite_panel_control(Slot::matrix_vhf_uhf_suite_frame,Kind::label,Slot::matrix_vhf_uhf_suite_settings,Command::none,
+            "40 W TX · −174 dBm/Hz noise · 3 dB reserve · 144/450 MHz shift · Auto waveform · Up to 250 dB path loss"),
+        suite_panel_control(Slot::matrix_vhf_uhf_suite_frame,Kind::action,Slot::matrix_vhf_suite_cb,
+            Command::matrix_run_vhf_cb_suite,"VHF CB-class All-Spreads",
+            "Test each declared spread at 144 MHz with a free-running crystal baseband and a CB / SSB, ATS Mini V4 class RF oscillator."),
+        suite_panel_control(Slot::matrix_vhf_uhf_suite_frame,Kind::action,Slot::matrix_vhf_suite_ic,
+            Command::matrix_run_vhf_ic_suite,"VHF IC-class All-Spreads",
+            "Test each declared spread at 144 MHz with a free-running crystal baseband and an IC-7100-class RF oscillator."),
+        suite_panel_control(Slot::matrix_vhf_uhf_suite_frame,Kind::action,Slot::matrix_vhf_suite_gpsdo,
+            Command::matrix_run_vhf_gpsdo_suite,"VHF GPSDO All-Spreads",
+            "Test each declared spread at 144 MHz with the GPSDO XO model and its shared RF reference."),
+        suite_panel_control(Slot::matrix_vhf_uhf_suite_frame,Kind::action,Slot::matrix_uhf_suite_cb,
+            Command::matrix_run_uhf_cb_suite,"UHF CB-Class All-Spreads",
+            "Test each declared spread at 450 MHz with a free-running crystal baseband and a CB / SSB, ATS Mini V4 class RF oscillator."),
+        suite_panel_control(Slot::matrix_vhf_uhf_suite_frame,Kind::action,Slot::matrix_uhf_suite_ic,
+            Command::matrix_run_uhf_ic_suite,"UHF IC-class All-Spreads",
+            "Test each declared spread at 450 MHz with a free-running crystal baseband and an IC-7100-class RF oscillator."),
+        suite_panel_control(Slot::matrix_vhf_uhf_suite_frame,Kind::action,Slot::matrix_uhf_suite_gpsdo,
+            Command::matrix_run_uhf_gpsdo_suite,"UHF GPSDO All-Spreads",
+            "Test each declared spread at 450 MHz with the GPSDO XO model and its shared RF reference."),
         suite_action(Command::matrix_run_all_suites,"All Test Suites",4,
-                     "Queue the HF, Sub-9kHz, Earth–Moon–Earth and Acoustic test suites."),
+                     "Queue the HF, Sub-9kHz, Earth–Moon–Earth, Acoustic, VHF and UHF test suites."),
         suite_action(Command::matrix_cancel_suite,"Cancel",2),
         [] {
             auto value=matrix_page(Kind::toggle,Field::matrix_suite_test_to_fail,Command::none,Page::matrix_test_suite,
