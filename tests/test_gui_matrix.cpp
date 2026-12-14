@@ -3570,6 +3570,7 @@ void matrix_console_applies_rf_and_doppler_presets() {
 
     const auto& power=matrix_console_field(F::matrix_radio_fsk);
     const auto& loss=matrix_console_field(F::matrix_link_loss);
+    const auto& noise=matrix_console_field(F::matrix_link_noise);
     const auto& shift=matrix_console_field(F::matrix_link_rf_shift);
     const auto& doppler=matrix_console_field(F::matrix_link_doppler);
     const auto& command=matrix_console_field(F::matrix_link_command);
@@ -3586,9 +3587,19 @@ void matrix_console_applies_rf_and_doppler_presets() {
         std::pair{"100mW","100 mW"},std::pair{"2mW","2 mW"},std::pair{"1mW","1 mW"},std::pair{"30uW","30 uW"},
         std::pair{"1uW","1 uW"},std::pair{"50","Sub9kHz 50mW"},std::pair{"1500","EME 1.5 kW"}};
     constexpr std::array loss_presets{std::pair{"60","60 dB"},std::pair{"90","90 dB"},std::pair{"120","120 dB"},
+        std::pair{"130","130 dB"},std::pair{"140","140 dB"},
         std::pair{"150","150 dB"},std::pair{"170","170 dB"},std::pair{"180","180 dB"},std::pair{"200","200 dB"},
         std::pair{"220","220 dB"},std::pair{"250","250 dB"},std::pair{"270","270 dB"},
         std::pair{"109","Sub9kHz Night 109dB"},std::pair{"117","Sub9kHz Day 117dB"},std::pair{"186","EME 186 dB"}};
+    constexpr std::array noise_presets{
+        std::pair{"-108","HF 1.8MHz -108 dBm/Hz"},std::pair{"-118","HF 3.5MHz -118 dBm/Hz"},
+        std::pair{"-124","HF 5.3MHz -124 dBm/Hz"},std::pair{"-127","HF 7.0MHz -127 dBm/Hz"},
+        std::pair{"-132","HF 10.1MHz -132 dBm/Hz"},std::pair{"-137","HF 14.0MHz -137 dBm/Hz"},
+        std::pair{"-140","HF 18.0MHz -140 dBm/Hz"},std::pair{"-143","HF 21.0MHz -143 dBm/Hz"},
+        std::pair{"-144","HF 24.0MHz -144 dBm/Hz"},std::pair{"-146","HF 28.0MHz -146 dBm/Hz"},
+        std::pair{"-153","HF 50.0MHz -153 dBm/Hz"},std::pair{"-165","HF 144.0MHz -165 dBm/Hz"},
+        std::pair{"-173","VHF 420.0MHz -173 dBm/Hz"},std::pair{"-89","Sub9kHz Night -89dBm/Hz"},
+        std::pair{"-94","Sub9kHz Day -94dBm/Hz"},std::pair{"-178","EME -178 dBm/Hz"}};
     constexpr std::array shift_presets{std::pair{"0","0 kHz"},std::pair{"1000000","1,000 kHz"},
         std::pair{"3500000","3,500 kHz"},std::pair{"7000000","7,000 kHz"},std::pair{"10000000","10,000 kHz"},
         std::pair{"14000000","14,000 kHz"},std::pair{"28000000","28,000 kHz"},std::pair{"30000000","HF 30 MHz"},
@@ -3598,6 +3609,7 @@ void matrix_console_applies_rf_and_doppler_presets() {
         std::pair{"100 kph","100 kph"},std::pair{"-100 kph","-100 kph"}};
     check_presets(power,power_presets,"Matrix Console power presets are missing or out of order");
     check_presets(loss,loss_presets,"Matrix Console path loss presets are missing or out of order");
+    check_presets(noise,noise_presets,"Matrix Console noise presets are missing or out of order");
     check_presets(shift,shift_presets,"Matrix Console RF shift presets are missing or out of order");
     check(app.control(doppler).visible&&!app.control(doppler).enabled&&app.field(F::matrix_link_rf_shift).text=="0 kHz",
           "Matrix did not show an inactive fixed Doppler control for zero RF shift");
@@ -3629,6 +3641,10 @@ void matrix_console_applies_rf_and_doppler_presets() {
     settle();
     check(app.field(F::matrix_link_loss).text=="90"&&settings().path_loss_db==90.,
           "Matrix did not apply the path loss preset");
+    app.preset(noise,"-165");
+    settle();
+    check(app.field(F::matrix_link_noise).text=="-165"&&settings().noise_dbm_hz==-165.,
+          "Matrix did not apply the noise density preset");
 
     load_command("--tx-power 40W --path-loss-db 200 --noise-dbm-hz -174 --extra-margin-db 3 "
         "--oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-best --waveform auto "

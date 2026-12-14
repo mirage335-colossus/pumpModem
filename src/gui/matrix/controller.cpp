@@ -447,7 +447,7 @@ struct Controller::Impl {
         fields[index(Field::matrix_radio_reference)].text="100";
         fields[index(Field::matrix_link_loss)].text="154";
         auto& loss_options=fields[index(Field::matrix_link_loss)].options;
-        for(const auto loss:{60,90,120,150,170,180,200,220,250,270}) {
+        for(const auto loss:{60,90,120,130,140,150,170,180,200,220,250,270}) {
             const auto value=std::to_string(loss);
             loss_options.push_back({value,value+" dB"});
         }
@@ -455,6 +455,19 @@ struct Controller::Impl {
             {"109","Sub9kHz Night 109dB"},{"117","Sub9kHz Day 117dB"},{"186","EME 186 dB"}});
         fields[index(Field::matrix_link_noise)].text="-174";
         fields[index(Field::matrix_link_noise)].options={
+            {"-108","HF 1.8MHz -108 dBm/Hz"},
+            {"-118","HF 3.5MHz -118 dBm/Hz"},
+            {"-124","HF 5.3MHz -124 dBm/Hz"},
+            {"-127","HF 7.0MHz -127 dBm/Hz"},
+            {"-132","HF 10.1MHz -132 dBm/Hz"},
+            {"-137","HF 14.0MHz -137 dBm/Hz"},
+            {"-140","HF 18.0MHz -140 dBm/Hz"},
+            {"-143","HF 21.0MHz -143 dBm/Hz"},
+            {"-144","HF 24.0MHz -144 dBm/Hz"},
+            {"-146","HF 28.0MHz -146 dBm/Hz"},
+            {"-153","HF 50.0MHz -153 dBm/Hz"},
+            {"-165","HF 144.0MHz -165 dBm/Hz"},
+            {"-173","VHF 420.0MHz -173 dBm/Hz"},
             {"-89","Sub9kHz Night -89dBm/Hz"},{"-94","Sub9kHz Day -94dBm/Hz"},{"-178","EME -178 dBm/Hz"}};
         fields[index(Field::matrix_link_reserve)].text="3";
         auto& rf_shift=fields[index(Field::matrix_link_rf_shift)];

@@ -756,9 +756,17 @@ const matrixBudgetPresets=[
         ['100W','100 W'],['4W','4 W'],['1W','1 W'],['100mW','100 mW'],['2mW','2 mW'],['1mW','1 mW'],
         ['30uW','30 uW'],['1uW','1 uW'],['50','Sub9kHz 50mW'],['1500','EME 1.5 kW']]],
     ['Loss (dB)',[
-        ...[60,90,120,150,170,180,200,220,250,270].map(loss=>[String(loss),`${loss} dB`]),
+        ...[60,90,120,130,140,150,170,180,200,220,250,270].map(loss=>[String(loss),`${loss} dB`]),
         ['109','Sub9kHz Night 109dB'],['117','Sub9kHz Day 117dB'],['186','EME 186 dB']]],
-    ['Noise (dBm/Hz)',[['-89','Sub9kHz Night -89dBm/Hz'],['-94','Sub9kHz Day -94dBm/Hz'],['-178','EME -178 dBm/Hz']]],
+    ['Noise (dBm/Hz)',[
+        ['-108','HF 1.8MHz -108 dBm/Hz'],['-118','HF 3.5MHz -118 dBm/Hz'],
+        ['-124','HF 5.3MHz -124 dBm/Hz'],['-127','HF 7.0MHz -127 dBm/Hz'],
+        ['-132','HF 10.1MHz -132 dBm/Hz'],['-137','HF 14.0MHz -137 dBm/Hz'],
+        ['-140','HF 18.0MHz -140 dBm/Hz'],['-143','HF 21.0MHz -143 dBm/Hz'],
+        ['-144','HF 24.0MHz -144 dBm/Hz'],['-146','HF 28.0MHz -146 dBm/Hz'],
+        ['-153','HF 50.0MHz -153 dBm/Hz'],['-165','HF 144.0MHz -165 dBm/Hz'],
+        ['-173','VHF 420.0MHz -173 dBm/Hz'],['-89','Sub9kHz Night -89dBm/Hz'],
+        ['-94','Sub9kHz Day -94dBm/Hz'],['-178','EME -178 dBm/Hz']]],
     ['RF shift',[
         ['0','0 kHz'],['1000000','1,000 kHz'],['3500000','3,500 kHz'],['7000000','7,000 kHz'],
         ['10000000','10,000 kHz'],['14000000','14,000 kHz'],['28000000','28,000 kHz'],
@@ -839,6 +847,11 @@ assert.equal(control('Receive IF').selected,'auto','The UHF preset forced a rece
 assert.match(control('Link estimate and selected settings').text,/^\d+ tone positions · \S+ Hz audio center$/m,
     'The UHF plan did not fit ordinary audio capture');
 await act(11,matrixConsoleTab.id);
+await act(5,control('Noise (dBm/Hz)').id,'-173');
+assert.equal(control('Noise (dBm/Hz)').text,'-173');
+await wait(()=>control('Link command')?.text.includes('--noise-dbm-hz -173 '));
+assert.equal(control('Link command').text,savedUhfCommand.replace('--noise-dbm-hz -174 ','--noise-dbm-hz -173 '),
+    'Selecting a frequency-labeled noise preset changed another link setting');
 await act(5,fixedDoppler().id,'100 knots');
 await wait(()=>/--doppler \S+/.test(control('Link command')?.text??''));
 assert.equal(control('RF shift').text,'450,000 kHz','Fixed Doppler changed the nominal RF shift');
