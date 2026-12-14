@@ -223,8 +223,9 @@ struct ScopeTone {
 struct CoherentOpeningEvidence {
     // Natural-log evidence for a blind coherent opening, before tracking.
     double noise = 0, required = 0;
-    unsigned strong_rows = 0;
-    std::optional<double> placement{};
+    unsigned strong_rows = 0, concentrated_rows = 0;
+    double placement = 0;
+    bool placement_checked = false;
 };
 
 struct Receipt {

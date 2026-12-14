@@ -81,6 +81,20 @@ using SuiteResources = std::function<std::shared_ptr<const ResourceHistory>()>;
 // Search validates the explicit worker count of each receiver separately.
 inline constexpr unsigned suite_case_worker_limit = 1024;
 
+// Unrelated DATA defeats the cheap quiet bound on a broad restart search.
+// The CPU can then score the UTC addresses of one onset in parallel. Give
+// that work room even when the ordinary fair share is only two lanes.
+inline unsigned suite_restart_lanes(const SuiteCase& test, unsigned worker_budget) {
+    const auto& plan = test.plan;
+    if (test.admission_test != AdmissionTest::wrong_key || !plan.search.carrier_restart_bins)
+        return 0;
+    const auto slots = 2 * matrix::utc_search_radius / plan.profile.utc_key_slot();
+    const auto limit = std::min(worker_budget / 2, unsigned(slots + 1));
+    // The planner's work ratio ranks pressure relative to a fast waveform.
+    // It is a scheduling hint, never an exemption from a resource check.
+    return unsigned(std::ceil(std::min(double(limit), plan.estimated_receiver_work)));
+}
+
 inline std::vector<unsigned> suite_lane_targets(std::span<const SuiteCase> cases,
                                                 unsigned worker_budget, unsigned case_limit) {
     const auto base = std::min(worker_budget / case_limit, suite_case_worker_limit);
@@ -314,10 +328,18 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                 // Keep at least one hardware thread's worth of software lanes
                 // for another case while the queue is non-empty. A case that
                 // starts during memory pressure can still use all logical CPUs.
-                auto wanted = lane_targets[i];
+                const auto restart_lanes = suite_restart_lanes(cases[i], worker_budget);
+                auto wanted = std::max(lane_targets[i], restart_lanes);
                 if (case_limit == 1 || (waiting == 1 && active.empty())) wanted = spare;
                 else if (tight_start) wanted = worker_budget / 2;
                 else if (constrained_cpu && active.size() < initial) wanted = worker_budget / initial;
+                // Leases are fixed until completion. Leave a short remainder
+                // to a lighter queued case instead of stranding this search
+                // at two lanes for the entire exposure.
+                if (spare < restart_lanes) {
+                    status.wait_reason = SuiteWaitReason::cpu_workers;
+                    continue;
+                }
                 auto lanes = std::min({wanted, spare, suite_case_worker_limit});
                 auto memory = estimate(lanes);
                 // Reduce concurrency only when the workspace lease requires it.

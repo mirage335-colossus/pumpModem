@@ -4583,6 +4583,11 @@ void matrix_false_admission_suites() {
         check(std::abs(duration-std::max(1200.,5.*word_seconds))<1.e-6&&
             duration==false_admission_duration(wrong_key.plan.profile),
             "False Admissions must test each stimulus for 20 minutes or five DATA intervals, whichever is longer");
+        check(!suite_restart_lanes(background,54),"Background work claimed a wrong-key restart lease");
+        if (wrong_key.suite==SpreadTestSuite::eme_ic7100_if || wrong_key.suite==SpreadTestSuite::eme_ic_lead_in) {
+            check(suite_restart_lanes(wrong_key,54)==6 && suite_restart_lanes(wrong_key,8)==4,
+                  "Wide wrong-key search lost UTC parallelism or crowded out other cases");
+        }
     }
     check(std::ranges::any_of(cases,[](const auto& test) {
             return test.suite==SpreadTestSuite::eme_cb_lead_in&&test.plan.requires_automatic_tuning;
@@ -4754,6 +4759,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
           app.field(F::matrix_suite_status).text.starts_with("Ready"),
           "Matrix Test Suites did not show idle run actions and scrollable results");
     check(app.control(run_all).visible&&app.control(run_all).label=="All Test Suites"&&
+          std::string_view(run_all.help).find("False Admissions runs separately")!=std::string_view::npos&&
           app.control(run_hf_all).visible&&app.control(run_hf_all).label=="HF - All Test Suites"&&
           app.control(run_eme).visible&&app.control(run_eme).label=="EME GPSDO OCXO - Focused"&&
           app.control(run_eme_xo).visible&&app.control(run_eme_xo).label=="EME GPSDO hobbyist XO - Focused"&&
@@ -5239,6 +5245,9 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     const auto check_report=[&](std::span<const matrix_ui::SuiteCase> expected,bool require_terminal=false) {
         const auto previous_seed_count=seen_seeds.size();
         const auto log="\n"+app.field(F::matrix_suite_results).text;
+        check(log.find("Background noise · Target")==std::string::npos&&
+              log.find("Wrong-key transmission · Target")==std::string::npos,
+              "A spread suite queued False Admissions cases");
         check(log.find("\nUHF CB-class\n")==std::string::npos,
               "Matrix reported a case from the removed UHF CB-class suite");
         const bool includes_hf=std::ranges::any_of(expected,[](const auto& test_case) {
@@ -5281,9 +5290,10 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
         }
         check((log.find(heading(Suite::acoustic))!=std::string::npos)==includes_acoustic,
               "A Matrix Test Suites action included or omitted the acoustic suite");
-        check(log.find(heading(Suite::sub9_tcxo))==std::string::npos&&
-              log.find(heading(Suite::sub9_ocxo))==std::string::npos,
-              "A Matrix HF action included a Sub9 case");
+        for(const auto sub9:{Suite::sub9_tcxo,Suite::sub9_ocxo})
+            check((log.find(heading(sub9))!=std::string::npos)==
+                  std::ranges::any_of(expected,[&](const auto& row){return row.suite==sub9;}),
+                  "A Matrix Test Suites action included or omitted the wrong Sub9 suite");
         const auto completed_replay=[](std::string_view line) {
             return line.find(" · Passed · DATA ")!=std::string_view::npos||
                 line.find(" · Failed · DATA ")!=std::string_view::npos;
@@ -5493,6 +5503,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     run_and_cancel(run_hf_all,cases);
     run_and_cancel(matrix_page_action(C::matrix_run_vhf_ic_suite,page),vhf_uhf_cases.subspan(spread_count,spread_count),false);
     run_and_cancel(run_vhf_uhf_all,vhf_uhf_cases,false);
+    run_and_cancel(run_all,all_cases,false);
     const auto run_family=[&](const ui::Control& action,std::span<const matrix_ui::SuiteCase> expected) {
         app.activate(action);
         check(runs_enabled(false)&&app.control(cancel).enabled&&!app.enabled(C::matrix_run_operation),

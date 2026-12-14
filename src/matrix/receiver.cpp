@@ -3593,12 +3593,12 @@ struct Receiver::Impl {
             if (!placement.add(positions, selected, undo_phase[phase], reference, end_group)) return false;
         }
         evidence.strong_rows = placement.strong_rows();
-        // Isolated loud tones and weak, noise-limited captures retain
-        // their original decision. Require recurrent spectral peaks.
-        if (8 * evidence.strong_rows < tones) return true;
-        ++stats.coherent_placement_checks;
+        evidence.concentrated_rows = placement.concentrated_rows();
         evidence.placement = placement.log_evidence();
-        if (*evidence.placement > evidence.required) return true;
+        evidence.placement_checked = placement.requires_check(tones);
+        if (!evidence.placement_checked) return true;
+        ++stats.coherent_placement_checks;
+        if (evidence.placement > evidence.required) return true;
         ++stats.coherent_placement_rejections;
         return false;
     }

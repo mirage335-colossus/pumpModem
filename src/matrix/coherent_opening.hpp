@@ -124,7 +124,7 @@ class CoherentPlacement {
 
     double tilt_;
     Model bounded_, blanked_;
-    unsigned strong_rows_ = 0;
+    unsigned strong_rows_ = 0, concentrated_rows_ = 0;
 
 public:
     // Fix the tilt using the search geometry alone, before measuring the
@@ -135,11 +135,23 @@ public:
              std::complex<float> undo_phase, std::span<double> scratch, bool end_group) {
         if (selected >= row.size() || scratch.size() < row.size()) return false;
         auto powers = scratch.first(row.size());
+        double total = 0.;
         for (std::size_t i = 0; i < row.size(); ++i) {
-            powers[i] = std::norm(Complex(row[i]));
-            if (!std::isfinite(powers[i])) return false;
+            const auto power = std::norm(Complex(row[i]));
+            if (!std::isfinite(power)) return false;
+            powers[i] = power;
+            total += power;
         }
         const CoherentRowScale scale(powers);
+        // Across an FSK transition two partial tones and their sidelobes
+        // can raise the robust floor enough to hide both individual peaks.
+        // The scale partition already places the strongest eighth last.
+        // Compare their uncapped power to the entire row, independently
+        // of the keyed choice. Smaller alphabets are not calibrated here.
+        if (row.size() >= 32) {
+            const auto upper = std::accumulate(powers.begin() + scale.k, powers.end(), 0.);
+            concentrated_rows_ += upper > .70 * total;
+        }
         bool strong_row = false;
         std::array<double, axes> bounded{}, blanked{};
         for (std::size_t p = 0; p < row.size(); ++p) {
@@ -174,6 +186,10 @@ public:
     }
 
     unsigned strong_rows() const { return strong_rows_; }
+    unsigned concentrated_rows() const { return concentrated_rows_; }
+    bool requires_check(unsigned tones) const {
+        return 8 * strong_rows_ >= tones || 4 * concentrated_rows_ >= 3 * tones;
+    }
     double log_evidence() const {
         // Mix the two whole-word alternatives with equal prior weight.
         // Taking the better result for free would double the null allowance.

@@ -142,9 +142,10 @@ into the conditioning data.
 
 For each row compute the capped sum S and order k above with **all P**
 powers. Apply the same bounded-power transform to every coefficient,
-keeping its phase. Call a bin loud when its power exceeds 32 S/k. This
-heuristic and the requirement that at least one eighth of rows contain a
-loud bin depend on the spectra alone. Use two versions of the row z,
+keeping its phase. Call a bin loud when its power exceeds 32 S/k. Use
+the conditional check if at least one eighth of rows contain a loud bin
+or if the [concentration condition](#asynchronous-tone-transitions) below
+holds. Both triggers depend on the spectra alone. Use two versions of the row z,
 one retaining the bounded phasors and one setting loud phasors to zero.
 For trial charge C in natural logs and N tones, fix λ = 2√(C/N).
 For each of 16 equally spaced directions d around the circle compute
@@ -165,10 +166,37 @@ fixed averages preserve. Markov's inequality gives
 existing trial charge covers the candidate menu. Picking the best angle
 or model for free would invalidate the argument. The check applies only
 to a coherent finalist already passing the white-noise rule and meeting
-the strong-row requirement. No independence between these two checks
-is assumed. The conditional bound does not cover inactive rows as a
-separate admission route, a specific fixed key against arbitrary traffic,
+one of the spectral triggers. No independence between these two checks
+is assumed. The conditional bound does not cover openings with neither
+trigger active, a specific fixed key against arbitrary traffic,
 or deliberate use of the receiver's key.
+
+### Asynchronous tone transitions
+
+An FFT aperture that straddles an unrelated FSK transition can contain
+two partial tones and substantial sidelobes. Both peaks can fall below
+the loud-bin threshold because the sidelobes also raise S. Asynchronous
+partial hits also occur in [Tan and Shea's slow FHSS analysis](https://citeseerx.ist.psu.edu/document?doi=0492e7f7688ae0b19c253736001b110e10561b65&repid=rep1&type=pdf).
+Their binary FSK detector and its performance figures do not calibrate
+this receiver.
+
+On grids with P ≥ 32, count a row if the strongest ⌈P/8⌉ powers together
+exceed 70% of total **uncapped** power. Require at least three quarters
+of rows to meet this condition. The scale calculation already partitions
+these powers. Including the selected bin in the total and in the same
+ranking as all other bins keeps the trigger invariant under relabeling.
+It only activates the conditional check. It never admits a word.
+
+For a fixed row of 32 independent circular white Gaussian coefficients
+the normalized powers are uniform on the simplex. The share of a fixed
+four-bin subset is Beta(4,28) by independence of the two gamma sums.
+A union bound over subsets gives
+`choose(32,4) × sum(j=0…3) choose(31,j) 0.7^j 0.3^(31−j) ≈ 1.33e−7`.
+This is a reference for how selective the trigger is in white noise.
+It is neither the probability for an already selected finalist nor a
+bound on admissions under interference. The cutoff is empirical. The
+[matched controls](../../_appraisal/algorithms-matrixModem/coherent-openings/README.md#asynchronous-overlap)
+also show why a more permissive trigger can damage reception.
 
 ## Two consecutive quiet decisions
 

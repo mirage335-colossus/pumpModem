@@ -72,6 +72,39 @@ unsigned bin(int position) {
     return unsigned(2 * (first_bin + position)) & (detail::projection_bins - 1);
 }
 
+// A receive cell begins 'offset' samples into an unrelated tone. The
+// remaining samples come from the next tone. Tabulate the two normalized
+// rectangular-window DFTs over the possible differences of 64 bins.
+struct Overlap {
+    int offset;
+    double relative;
+    std::array<Complex, 127> left{}, right{};
+
+    Overlap(int samples, double amplitude) : offset(samples), relative(amplitude) {
+        if (!offset) return;
+        for (int d = -63; d <= 63; ++d)
+            for (int n = 0; n < cell_samples; ++n)
+                (n < cell_samples - offset ? left : right)[63 + d] +=
+                    std::polar(1. / cell_samples, 2 * std::numbers::pi * d * n / cell_samples);
+    }
+
+    void add(std::span<Complex> row, int first, const Tone& a, const Tone& b, int word, double amplitude) const {
+        const int i = a.position[word] - first, j = b.position[word] - first;
+        if (!offset) {
+            row[i] += relative * amplitude * phase[a.phase_quarters];
+            return;
+        }
+        const auto shifted = [&](const Tone& tone) {
+            const int k = first_bin + int(tone.position[word]);
+            return relative * amplitude * phase[tone.phase_quarters] *
+                std::polar(1., 2 * std::numbers::pi * k * offset / cell_samples);
+        };
+        const auto x = shifted(a), y = shifted(b);
+        for (int k = 0; k < int(row.size()); ++k)
+            row[k] += x * left[63 + i - k] + y * right[63 + j - k];
+    }
+};
+
 struct Draw {
     const Profile& p;
     std::mt19937_64 rng;
@@ -83,7 +116,7 @@ struct Draw {
     // Replace just the normalized matched component of this isotropic
     // Gaussian vector. The perpendicular residual is independent of it.
     void generate(std::span<const Tone> tones, unsigned target, double a, double b, double signal = 0.,
-                  std::span<const Tone> other = {}, unsigned other_word = 0) {
+                  std::span<const Tone> other = {}, unsigned other_word = 0, const Overlap& overlap = {0, 0.}) {
         const auto first = p.position_begin(), count = p.position_count();
         const double x = a - std::log1p(uniform(rng) * std::expm1(a - b));
         const auto desired = std::polar(std::sqrt(x), 2 * std::numbers::pi * uniform(rng)) + signal;
@@ -104,7 +137,8 @@ struct Draw {
             selected += correction * rotation;
             check += selected * std::conj(rotation);
             if (!other.empty())
-                raw[t][other[t].position[other_word] - first] += 10 * signal * phase[other[t].phase_quarters] / root;
+                overlap.add(std::span(raw[t]).first(count), first, other[t], other[(t + 1) % symbols],
+                            other_word, signal / root);
             // Match the receiver's FP32 upper-median normalization.
             std::array<float, 64> power;
             for (unsigned k = 0; k < count; ++k) power[k] = std::norm(Sample(raw[t][k]));
@@ -148,7 +182,8 @@ struct Draw {
     }
 };
 
-void estimate(std::string_view name, const LinkInputs& inputs, unsigned seed, Waveform expected, bool wanted) {
+void estimate(std::string_view name, const LinkInputs& inputs, unsigned seed, Waveform expected,
+              bool wanted, bool staggered) {
     const auto plan = plan_link(inputs, Profile{.address_mode = AddressMode::utc});
     const auto& p = plan.profile;
     const auto& search = plan.search;
@@ -163,7 +198,7 @@ void estimate(std::string_view name, const LinkInputs& inputs, unsigned seed, Wa
         schedules[i] = make_utc_opening_schedule(p, key, opening + i);
     Draw draw{p, std::mt19937_64(seed)};
     const auto cutoff = charge(p, search);
-    if (wanted) {
+    if (wanted || staggered) {
         std::array<std::uint8_t, 64> a{}, b{};
         a.fill(0x5a);
         b.fill(0x93);
@@ -173,30 +208,41 @@ void estimate(std::string_view name, const LinkInputs& inputs, unsigned seed, Wa
             other[i] = make_utc_opening_schedule(p, other_key, opening + i);
         // Matched, unfaded template. Count only correct, full-rung wins.
         // The receiver's separate energy fallback is deliberately excluded.
-        for (bool overlap : {false, true}) {
+        const auto compare = [&](int offset, int excess_db) {
+            const Overlap overlap(offset, std::pow(10., excess_db / 20.));
             draw.rng.seed(seed);
             draw.normal.reset();
             for (const auto db : {16., 18., 20.}) {
-                unsigned before = 0, after = 0, checked = 0, retained = 0;
+                unsigned before = 0, after = 0, checked = 0, previous = 0, retained = 0;
                 for (unsigned i = 0; i < 512; ++i) {
                     const auto index = draw.rng() % schedules.size();
                     const auto& tones = schedules[index].tones;
                     const unsigned target = draw.rng() % words;
                     draw.generate(tones, target, 0., edges.back(), std::pow(10., db / 20.),
-                                  overlap ? std::span<const Tone>(other[index].tones) : std::span<const Tone>{}, i);
+                                  excess_db ? std::span<const Tone>(other[index].tones) : std::span<const Tone>{},
+                                  i, overlap);
                     const auto winner = detail::score_coherent(draw.rows, {0, 0, 0}, tones, cell_samples);
                     if (winner.word != target || winner.window != symbols || winner.score <= search.coherent_cutoff) continue;
                     ++before;
                     if (draw.evidence(tones, target) <= cutoff) continue;
                     ++after;
                     const auto placement = draw.placement(tones, target, cutoff);
-                    const bool active = placement.strong_rows() * 8 >= symbols;
+                    const bool active = placement.requires_check(symbols);
                     checked += active;
+                    previous += 8 * placement.strong_rows() < symbols || placement.log_evidence() > cutoff;
                     retained += !active || placement.log_evidence() > cutoff;
                 }
-                std::cout << name << " overlap=" << overlap << " en0_db=" << db << " draws=512 before=" << before
-                          << " after_noise=" << after << " checked=" << checked << " retained=" << retained << '\n';
+                std::cout << name << " interferer_db=" << excess_db << " offset=" << offset << " en0_db=" << db
+                          << " draws=512 before=" << before << " after_noise=" << after << " checked=" << checked
+                          << " previous=" << previous << " retained=" << retained << '\n';
             }
+        };
+        if (staggered) {
+            for (int offset : {cell_samples / 2, 5 * cell_samples / 8})
+                for (int excess : {10, 13, 16, 20}) compare(offset, excess);
+        } else {
+            compare(0, 0);
+            compare(0, 20);
         }
         return;
     }
@@ -232,7 +278,8 @@ void estimate(std::string_view name, const LinkInputs& inputs, unsigned seed, Wa
 int main(int argc, char** argv) {
     using namespace datapump::matrix;
     const bool wanted = argc == 2 && std::string_view(argv[1]) == "--wanted";
-    if (argc > 1 && !wanted) return 2;
+    const bool staggered = argc == 2 && std::string_view(argv[1]) == "--staggered";
+    if (argc > 1 && !wanted && !staggered) return 2;
     std::cout << std::setprecision(12);
     LinkInputs acoustic;
     acoustic.transmit_dbm = 30;
@@ -241,7 +288,7 @@ int main(int argc, char** argv) {
     acoustic.reserve_db = 60;
     acoustic.shift_oscillator = "crystal";
     acoustic.spread = "none";
-    estimate("Acoustic", acoustic, 963251, Waveform::fast_62, wanted);
+    estimate("Acoustic", acoustic, 963251, Waveform::fast_62, wanted, staggered);
 
     LinkInputs eme;
     eme.transmit_dbm = 30 + 10 * std::log10(1500.);
@@ -251,5 +298,5 @@ int main(int argc, char** argv) {
     eme.shift_oscillator = "gpsdo-xo";
     eme.spread = "eme-focused";
     eme.oscillator_environment = OscillatorEnvironment::verified_lock;
-    estimate("EME", eme, 780372, Waveform::fast_31, wanted);
+    estimate("EME", eme, 780372, Waveform::fast_31, wanted, staggered);
 }

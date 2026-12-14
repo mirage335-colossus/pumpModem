@@ -18,6 +18,34 @@ outputs here. Follow the material lifecycle in docs/development.md.
 
 
 
+Matrix Modem Limited Overlapping Transmission Tolerance
+============================================================
+
+For all but the shortest range communications, quiet spectrum is a very good expectation. Other FSK transmissions, etc, will not be occurring in the same bandwidth.
+
+There are just two possible exceptions, for which disregarding wrong key overlapping signals may be important.
+
+
+One is a crowded office space, using very sensitive FSK, which might pick up on distant transmissions, as well as the intended nearby transmissions, as multiple users with different keys attempt to transfer files, clipboard content, etc, simultaneously.
+
+The other is the deliberate use of Matrix Modem FSK as the underlying higher frequency AC, which is regulated by connected or disconnecting from a small inductive transformer, as a regulated switching power supply. The result would be desirable spreading of the switching power supply noise, as well as the ability to trace any remaining noise through more than 200dB attenuation to diagnose whether that specific noise was to blame for poor sensitivity in any other analog circuits.
+
+
+Please test and quantify the ability of Matrix Modem to receive the intended transmission, with overlapping wrong-key transmissions of varying relative signal strength, given varying path loss Margin (db) and sensitivity, etc.
+
+
+-
+
+Please add three dropdowns to the Test Suites to test wrong-key Overlapping Transmissions. Dropdown options are, 'skip', 'no overlap', '+3dB', '-3dB', '-10dB', '-20dB' . Each dropdown controls whether to do an overlap test on the first, second, or third run. First dropdown default is '-20db'. Second dropdown default is '-3dB'. Third dropdown default is 'no overlap'.
+
+This is indeed expected to roughly triple the test time.
+
+
+
+
+
+
+
 Matrix Modem Oscillator Slew Tweaking
 =============================================================================================================
 The oscillator models are explicitly named, and oscillator drift is extremely well researched. Typical PC clock, audio clock, etc, free-running crystals with +/-200ppm stability, typical cheap SSB radio crystals (eg. ATS Mini V4), typical high quality amateur radio oscillators especially such as the IC-7100, and GPS DO, etc, under various reasonable environmental conditions, are all well studied in community and academic research. Plausible somewhat worse than typical slew can be established.

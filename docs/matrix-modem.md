@@ -2948,6 +2948,7 @@ Sub-9kHz suites. **EME - All Test Suites** queues the five focused cases.
 **Acoustic - All Test Suites** queues both Acoustic spreads. **VHF and UHF
 All Test Suites** queues all five VHF and UHF suites. The **All Test
 Suites** button queues all spread groups and reports results by suite.
+It excludes **False Admissions**, including when **Test to Fail** is checked.
 
 **False Admissions** queues two separate simulations for each selected
 preset with the spread set to **None**. One contains background noise
@@ -2995,10 +2996,10 @@ If an admission ends a case early, the log retains the scored seconds.
 With continuous receiver service it shows the observed partial rate
 separately from the full-exposure ceiling estimate. Scan and settling
 time never add to the scored numerator. Coherent failures report the
-winning window and, where verification ran, the two log evidence values
-or an inactive placement check, the number of strong rows and the
-required evidence. The rejection count includes finalists, so several
-rejections can refer to the same burst.
+winning window and, where verification ran, both log evidence values,
+whether placement affected the decision, counts of strong and concentrated
+rows and the required evidence. The two counts can overlap. The rejection
+count includes finalists, so several rejections can refer to the same burst.
 
 In one **False Admissions All Test Suites** round, the native zLab
 worker completed all 34 cases in **604.1 seconds** in Automatic mode.
@@ -3017,6 +3018,31 @@ a 200.2 GiB memory limit and three full GeForce RTX 5090 GPUs (32,607 MiB
 each, driver 595.112.13). Peak DSP leases totaled 20.9 GiB. All three
 adapters reported Vulkan receiver work. Suite wall time excludes deployment
 and build time. This is one concurrent regression run on that hardware.
+
+After the [coherent opening change](#coherent-only-openings-in-white-noise),
+all eight fresh EME checks below passed through the dedicated native
+zLab controls in Automatic mode. Times are wall seconds per case.
+Both stimuli reached the full target. Every transmitted wrong-key
+word reached the keyed search.
+
+| EME case | Lanes per case | Scored seconds each | Background | Wrong key | Unrelated words |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| GPSDO OCXO | 13 | 1200.094 | 377.87 | 384.41 | 862 |
+| GPSDO hobbyist XO | 13 | 1200.094 | 283.40 | 281.92 | 869 |
+| Wide IF | 6 | 1220.096 | 251.76 | 556.53 | 39 |
+| IC-class Lead-in | 6 | 1220.096 | 266.03 | 660.56 | 72 |
+
+Three native workers shared an AMD EPYC 9335 (13.6-core quota,
+175 GiB RAM limit) and one full NVIDIA RTX PRO 6000 Blackwell Server
+Edition (97,887 MiB, driver 595.112.07). Wide IF and IC-class started
+alongside the GPSDO worker, which ran OCXO then hobbyist XO. The
+stimuli in each pair ran concurrently. Load varied during the run.
+All eight reported CPU and Vulkan energy evaluations. CPU restart
+scoring took 382.0 s and 499.8 s in the two wide searches with wrong-key
+traffic. The OCXO run rejected one finalist at the placement check.
+The log cannot attribute that rejection to a particular trigger.
+These individual preset runs check the affected cases. They do not
+measure the false-admission rate or the scheduling of all 34 cases together.
 
 The bounded implementation checks exercise both stimuli, the compute
 limit, cancellation of a separate 6.912-billion-sample direct probe and
@@ -3159,7 +3185,28 @@ concurrency limit, each gets its base share and spare lanes go to cases with
 the most estimated work per lane. False Admissions ranks receiver work and
 IQ ingestion over the entire requested exposure. A single short DATA word
 can underestimate the cost of thousands of consecutive intervals.
-The leases stay fixed once each case starts.
+The leases stay fixed once each case starts. Wrong-key DATA can keep
+the CPU restart search busy even when the background-only case can skip
+most of that work. For those wrong-key cases the scheduler raises a small
+fair share toward the rounded-up relative work estimate, limited by the
+number of UTC addresses across the clock window and half the worker budget.
+It may start a lighter case while waiting for that many spare lanes.
+The same workspace checks can still reduce a lease. This changes neither
+the suite worker budget nor the link plan.
+
+In a failure-only log, EME Wide IF and IC-class Lead-in each twice
+reached the 15-minute limit with two lanes and up to 27 cases in flight.
+They searched 764–1097 of 1200 seconds. Restart scoring used 564–595
+seconds. These were incomplete tests with no admission observed.
+Both geometries now request at least six lanes with that 54-lane budget.
+On a Ryzen 5 PRO 5650U, two short CPU-only Wide IF wrong-key replays per
+allocation searched 43.264 seconds each. Two lanes took 32.50–32.58 s,
+four took 22.32–22.34 s and six took 14.67–14.79 s. The order was
+2/4/6/6/4/2 with a 36 s development target, fresh keys and noise, identical
+oscillator seed and no other suite cases. These timings measure the
+effect of one case's allocation. They do not predict full-suite service
+under contention. The GUI still requires the entire exposure.
+
 The suite checks for memory headroom while cases run and reports why cases
 are queued. GPU-only
 admission uses available memory on compatible discrete adapters when their
@@ -4281,10 +4328,39 @@ It combines two readings of the word, one retaining bounded peaks
 and one ignoring very loud bins. The latter preserves weak signals
 overlapping a stronger transmission. The extra decision applies if at
 least one eighth of the tone rows contain a bin above 32 times the
-robust power estimate. This trigger is a heuristic. The search still
+robust power estimate. It also applies on grids with at least 32 positions
+if the strongest eighth of bins carry more than 70% of the total raw
+power in at least three quarters of the rows. This catches power split
+across a tone transition. Both triggers are heuristics. The search still
 tries the other retained finalists on rejection. No new on-air data,
 lookahead, thresholds on the primary scores or extra suite passes are
 required. [Conditional calculation and limits](../_ref/algorithms-matrixModem/fsk-presence-calibration.md#conditional-check-under-strong-interference)
+
+The second trigger addresses three later wrong-key openings from EME
+GPSDO OCXO and hobbyist XO with spread None. All cleared the white-noise
+check but had only 2, 3 and 0 strong rows. Accounting for the 370 ms
+arrival delay, the scheduled transmissions covered the three receive
+windows, which started about 5/8, 5/8 and 1/2 of a tone into a source
+symbol. Seeds reconstruct burst timing. The ephemeral keys and noise
+cannot be reconstructed. A failure-only log supplies no denominator for
+an admission rate.
+
+The [regression fixtures](../tests/test_matrix_simulation.cpp) use
+unrelated tone positions with deliberately aligned leakage phases.
+At those two timing offsets, the previous code accepted three examples
+as word 173. The revised receiver rejected them. A broader two-peak
+trigger discarded too many weak wanted words under asynchronous overlap
+and was dropped. The [paired sensitivity controls](../_appraisal/algorithms-matrixModem/coherent-openings/README.md#asynchronous-overlap)
+found no additional lost winners with the retained rule. They do not
+establish reliable reception under arbitrary overlap.
+
+For a short check of the common search path, a Ryzen 5 PRO 5650U with
+six CPU lanes searched 12.126 s of EME GPSDO OCXO wrong-key input per
+run. In original/revised/revised/original order, wall times were 5.93,
+6.28, 6.23 and 6.29 s with fresh keys and noise. No candidate reached
+verification in those runs. They check ordinary search cost only. For
+a finalist, the added work uses the measured bins and their existing
+partition, with no additional FFT or search workspace.
 
 * A [controlled leakage fixture](../tests/test_matrix_simulation.cpp)
   uses an unrelated schedule's positions and deliberately aligns its

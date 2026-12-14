@@ -43,6 +43,7 @@ subprocess.run(["c++", "-std=c++20", "-O3", "-ffp-contract=off", "-fno-fast-math
 PY
 /tmp/matrix-preset-tilt/estimate
 /tmp/matrix-preset-tilt/estimate --wanted
+/tmp/matrix-preset-tilt/estimate --staggered
 ```
 
 ## Method
@@ -125,3 +126,32 @@ the two Console geometries above. The EME **False Admissions** suite
 uses spread None and 32 positions, like the Acoustic column. No clock,
 delay or frequency mismatch was injected. This development calculation
 does not change the one-replay GUI suites.
+
+## Asynchronous overlap
+
+`--staggered` uses the same centered wanted signals and draws, beginning
+the receive aperture either 256 or 320 samples into an unrelated 512-sample
+tone. The interference consists of the suffix of that tone followed by the
+prefix of the next, wrapping to the first tone at the end of the word.
+The two finite Fourier sums preserve the phase at the start of each
+fragment. Interference is 10, 13, 16 or 20 dB stronger than the wanted
+signal. The two profiles, two offsets, four levels and three wanted
+energies give 48 paired comparisons with 512 draws each.
+
+The `previous` column applies placement verification only for recurrent
+individual loud bins. The `retained` column adds the
+[spectral concentration trigger](../../../_ref/algorithms-matrixModem/fsk-presence-calibration.md#asynchronous-tone-transitions).
+All 48 counts agreed, as did all 12 clean and aligned controls in
+`--wanted`. The new rule can only remove previous winners. Equal counts
+therefore mean equal decisions on the measured candidates. This checks
+the incremental cost to sensitivity, with no claim of equivalence for
+other geometries or channels.
+
+An earlier trial triggered on two bins exceeding 40% of the row power
+in at least one quarter of rows. For a 32-position, 20 dB wanted word
+with a 13 dB stronger interferer at 256 samples, it retained just 86
+of the previous 443 winners. The retained rule kept all 443. Severe
+overlap can still defeat the original receiver. At 64 positions, 18 dB
+wanted and 20 dB stronger interference at 256 samples, the original
+placement test rejected all 234 white-verified winners. The concentration
+change leaves that limitation in place.

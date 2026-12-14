@@ -3158,6 +3158,20 @@ void coherent_placement_scalar_check() {
             placement.strong_rows() == 2, "Matrix zero-power row changed coherent evidence or strong-row count");
     blank.back() = std::numeric_limits<float>::infinity();
     require(!placement.add(blank, 0, 1.f, scratch, true), "Matrix accepted a nonfinite coherent reference bin");
+
+    // No bin is individually loud. The four strongest bins carry 36/64
+    // then 100/128 of the raw power, independent of the selected position.
+    detail::CoherentPlacement split(31., 32);
+    std::array<Sample, 32> paired;
+    std::array<double, 32> powers;
+    paired.fill(1.f);
+    for (unsigned i = 0; i < 32; ++i) {
+        paired[0] = paired[10] = paired[20] = paired[31] = (i < 8 ? 3.f : 5.f);
+        require(split.add(paired, i, 1.f, powers, i == 31) && split.requires_check(32) == (i == 31),
+                "Matrix changed the recurrent spectral concentration trigger");
+    }
+    require(!split.strong_rows() && split.concentrated_rows() == 24,
+            "Matrix confused split spectral power with a single loud bin");
 }
 
 datapump::matrix::Sample coherent_fixture_noise(std::mt19937_64& random) {
@@ -3245,6 +3259,32 @@ void coherent_interference_finalists() {
             processing.coherent_placement_rejections > 0 && receipts.empty(),
             "Matrix admitted coherent FSK leakage that passed the white-noise check");
 
+    // Place the receive aperture across two successive unrelated tones.
+    // Each string freezes quarter-turn corrections to the 33 source tones,
+    // chosen by rounding each fragment's matched phase toward word 173.
+    // The earlier receiver admitted all three with 0, 2 and 3 loud rows.
+    const auto asynchronous = [&](unsigned payload, unsigned slip, std::string_view turns,
+                                  unsigned seed, float floor) {
+        const auto waveform = modulate(profile, other, payload);
+        constexpr std::array<Sample, 4> rotate{{{1, 0}, {0, 1}, {-1, 0}, {0, -1}}};
+        std::mt19937_64 noise(seed);
+        std::vector<Sample> capture(waveform.size() + cell_samples);
+        for (auto& z : capture) z = floor * coherent_fixture_noise(noise);
+        for (std::size_t i = 0; i < waveform.size(); ++i) {
+            const auto j = i + slip;
+            capture[i] += waveform[j % waveform.size()] * rotate[turns.at(j / cell_samples) - '0'];
+        }
+        Receiver rx(profile, key, search);
+        rx.set_capture_utc(opening);
+        const auto events = rx.push(capture);
+        require(events.empty() && rx.processing().coherent_placement_rejections > 0 &&
+                rx.processing().coherent_maximum > search.coherent_cutoff,
+                "Matrix admitted a coherent wrong-key finalist straddling FSK transitions");
+    };
+    asynchronous(735, cell_samples / 2, "232001133232103200001102131303210", 714, .55f);
+    asynchronous(586, cell_samples / 2, "011202120300223122011202112221232", 123, .37f);
+    asynchronous(495, 5 * cell_samples / 8, "313311001131031012112001022100033", 123, .37f);
+
     // Unmodified schedules. A 20 dB stronger other-key word overlaps
     // the wanted signal throughout, including the missing wanted tones.
     const auto source = modulate(profile, wanted, 173);
@@ -3269,7 +3309,8 @@ void coherent_interference_finalists() {
                 events.back().decision == Decision::complete,
                 "Matrix lost a wanted UTC word or its quiet closure under overlapping other-key FSK");
         const auto& evidence = events.front().coherent_opening;
-        require(evidence && evidence->noise > evidence->required && evidence->placement > evidence->required &&
+        require(evidence && evidence->noise > evidence->required && evidence->placement_checked &&
+                evidence->placement > evidence->required &&
                 rx.processing().coherent_placement_checks > 0,
                 "Matrix failed to check and report placement on a strong-interference coherent opening");
     };
@@ -3319,7 +3360,7 @@ void coherent_utc_openings() {
                 "Matrix lost a coherent-only UTC word, its clock hypothesis or its physical quiet closure");
         const auto& evidence = receipts.front().coherent_opening;
         require(evidence && evidence->noise > evidence->required &&
-                evidence->placement.has_value() == (blocker != 0.),
+                evidence->placement_checked == (blocker != 0.) && std::isfinite(evidence->placement),
                 "Matrix incorrectly applied the strong-interference test to a coherent UTC opening");
     };
     replay(16., 0., 0.); // Near-threshold word with insufficient per-tone energy evidence.

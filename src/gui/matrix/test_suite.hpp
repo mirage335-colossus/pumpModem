@@ -248,10 +248,9 @@ inline SuiteResult simulate_false_admission_case(const SuiteCase& test, matrix::
         if (admission->coherent_window)
             detail << " · coherent window " << admission->coherent_window << " tones";
         if (const auto& e = admission->coherent_opening) {
-            detail << " · log evidence noise " << e->noise << " · " << e->strong_rows << " strong rows";
-            if (e->placement) detail << " · placement " << *e->placement;
-            else detail << " · placement check inactive";
-            detail << " · required " << e->required;
+            detail << " · log evidence noise " << e->noise << " · " << e->strong_rows << " strong rows"
+                << " · " << e->concentrated_rows << " concentrated rows · placement " << e->placement
+                << (e->placement_checked ? " (checked)" : " (inactive)") << " · required " << e->required;
         }
     } else if (coverage && coverage->compute_limit_reached)
         detail << " · incomplete exposure at " << false_admission_compute_limit.count() << " min compute limit";

@@ -539,7 +539,7 @@ const std::vector<Control>& screen() {
         false_suite_action(Slot::matrix_false_suite_uhf_ic,Command::matrix_run_false_uhf_ic,"UHF IC-class"),
         false_suite_action(Slot::matrix_false_suite_uhf_gpsdo,Command::matrix_run_false_uhf_gpsdo,"UHF GPSDO"),
         suite_action(Slot::matrix_suite_run_all,Command::matrix_run_all_suites,"All Test Suites",
-                     "Queue the HF, Sub-9kHz, Earth–Moon–Earth, Acoustic, VHF and UHF test suites."),
+                     "Run the HF, Sub-9kHz, Earth–Moon–Earth, Acoustic, VHF and UHF spread suites. False Admissions runs separately."),
         suite_action(Slot::matrix_suite_cancel,Command::matrix_cancel_suite,"Cancel"),
         [] {
             auto value=matrix_page(Kind::toggle,Field::matrix_suite_test_to_fail,Command::none,Page::matrix_test_suite,
