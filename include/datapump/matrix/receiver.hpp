@@ -220,6 +220,13 @@ struct ScopeTone {
     double excerpt_carrier_hz = 0;
 };
 
+struct CoherentOpeningEvidence {
+    // Natural-log evidence for a blind coherent opening, before tracking.
+    double noise = 0, required = 0;
+    unsigned strong_rows = 0;
+    std::optional<double> placement{};
+};
+
 struct Receipt {
     Decision decision = Decision::quiet;
     std::optional<std::uint16_t> payload;
@@ -271,6 +278,7 @@ struct Receipt {
     AddressMode address_mode = AddressMode::ordinal;
     // Score and cutoff are negative log10 conditional placement tails.
     bool keyed_placement = false;
+    std::optional<CoherentOpeningEvidence> coherent_opening{};
 };
 
 struct Work {
@@ -338,6 +346,7 @@ struct Processing {
     Work schedule, projection, cpu, gpu, coherent, statistical, timing, helper;
     Work opening_verification, coherent_opening_verification;
     std::uint64_t opening_rejections = 0, coherent_opening_rejections = 0;
+    std::uint64_t coherent_placement_checks = 0, coherent_placement_rejections = 0;
     // Accelerator work overlaps these stage totals, rather than adding to them.
     Work projection_vulkan, coherent_vulkan, coherent_tensor;
     Work projection_cuda_fft, projection_matrix_dft, projection_bounded_matrix, projection_split, projection_split_cpu;

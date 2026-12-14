@@ -4239,9 +4239,23 @@ void matrix_test_suite_checks_data_and_scored_quiet() {
     const matrix_ui::SuiteReceiverService service{.capture_seconds=12.,.service_seconds=3.,.setup_seconds=.5};
     auto gapped=service;
     gapped.input_gaps=1;
-    check(service.estimated_ceiling()==4.&&!gapped.estimated_ceiling()&&
-          !matrix_ui::SuiteReceiverService{}.estimated_ceiling(),
-          "Matrix suite misquoted measured service or assigned a ceiling to a gapped or unmeasured replay");
+    auto exhausted=service;
+    exhausted.acquisition_exhausted=true;
+    auto tuning_gaps=service;
+    tuning_gaps.input_gaps=tuning_gaps.tuning_gaps=2;
+    auto early_false_admission=service;
+    early_false_admission.partial=true;
+    auto gapped_partial=early_false_admission;
+    gapped_partial.input_gaps=1;
+    check(service.estimated_ceiling()==4.&&!service.observed_partial_rate()&&
+          !gapped_partial.estimated_ceiling()&&!gapped_partial.observed_partial_rate()&&
+          !gapped.estimated_ceiling()&&!gapped.observed_partial_rate()&&
+          !exhausted.estimated_ceiling()&&!exhausted.observed_partial_rate()&&
+          !tuning_gaps.estimated_ceiling()&&!tuning_gaps.observed_partial_rate()&&
+          !early_false_admission.estimated_ceiling()&&early_false_admission.observed_partial_rate()==4.&&
+          !matrix_ui::SuiteReceiverService{}.estimated_ceiling()&&
+          !matrix_ui::SuiteReceiverService{}.observed_partial_rate(),
+          "Matrix suite lost an ungapped partial diagnostic rate or assigned it a capacity estimate");
 
     constexpr std::array<std::uint16_t,3> payloads{matrix_ui::suite_payload,0x2cd,0x121};
     constexpr std::uint64_t seed=0x65a733f24b180027ull;

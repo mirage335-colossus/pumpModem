@@ -2991,6 +2991,15 @@ scoring and excludes tuning settling from the searched exposure. A
 wrong-key case requires at least one full transmission word within the
 active keyed search before it can pass.
 
+If an admission ends a case early, the log retains the scored seconds.
+With continuous receiver service it shows the observed partial rate
+separately from the full-exposure ceiling estimate. Scan and settling
+time never add to the scored numerator. Coherent failures report the
+winning window and, where verification ran, the two log evidence values
+or an inactive placement check, the number of strong rows and the
+required evidence. The rejection count includes finalists, so several
+rejections can refer to the same burst.
+
 In one **False Admissions All Test Suites** round, the native zLab
 worker completed all 34 cases in **604.1 seconds** in Automatic mode.
 All reached their exposure targets, including 64,196.875 seconds of
@@ -4255,6 +4264,61 @@ white-noise model above. The log identifies the winning branch but does
 not record the second check's tail value. The propagation seed alone
 cannot reproduce the temporary wrong key or thermal noise. These are
 individual failures, insufficient to estimate a rate.
+
+#### Coherent openings under strong unrelated transmissions
+
+A later 34-case report had 32 passes. Noise alone passed on all presets.
+Wrong-key EME GPSDO hobbyist XO admitted word 6 at +509.582 s (20.268
+against 20). Acoustic admitted word 422 at +2.462 s (20.388 against 20).
+Both used 32 tones at 62.5 Hz with one cell per tone. Their fresh keys
+and noise were unavailable for an exact replay.
+
+For the same blind UTC openings, a coherent finalist that clears the
+white-noise check now has to fit the keyed positions and phases when
+strong peaks recur. The receiver compares the selected projection
+with all allowed positions and quarter turns on each measured row.
+It combines two readings of the word, one retaining bounded peaks
+and one ignoring very loud bins. The latter preserves weak signals
+overlapping a stronger transmission. The extra decision applies if at
+least one eighth of the tone rows contain a bin above 32 times the
+robust power estimate. This trigger is a heuristic. The search still
+tries the other retained finalists on rejection. No new on-air data,
+lookahead, thresholds on the primary scores or extra suite passes are
+required. [Conditional calculation and limits](../_ref/algorithms-matrixModem/fsk-presence-calibration.md#conditional-check-under-strong-interference)
+
+* A [controlled leakage fixture](../tests/test_matrix_simulation.cpp)
+  uses an unrelated schedule's positions and deliberately aligns its
+  quarter turns at a quarter-bin carrier offset. The earlier receiver
+  admitted word 173 with a score of 20.596. The new check rejects it.
+  This constructed case tests the mechanism, not its frequency.
+* With unmodified keys, a 20 dB stronger overlapping word and four
+  of 32 wanted tones erased at 18 dB nominal word E/N₀, using bounded
+  peaks alone lost the wanted word. The combined check recovered it
+  and physical quiet closure. It also recovered the 20 dB word with
+  eight tones erased. After four erased tones and a half-turn phase
+  reset, the 20 dB word passed using two 16-tone windows. The
+  [paired projection checks](../_appraisal/algorithms-matrixModem/coherent-openings/README.md#overlap-check)
+  show a remaining sensitivity cost near threshold under overlap.
+* A fresh zLab regression ran the Acoustic and EME GPSDO hobbyist XO
+  False Admissions buttons once each, using Automatic and spread None.
+  All four cases passed. Acoustic scored 1,200.222 s per case, including
+  885 in-band wrong-key words in its transmission case, in 57.1 s wall.
+  EME scored 1,200.094 s per case, including 864 such words, in 57.8 s
+  wall. The EME placement check rejected one of one eligible finalists.
+  Neither wrong-key case had added impulses. The noise cases had four
+  and 60 respectively. This was a pair of concurrent cases per preset,
+  on an EPYC 9535 with a 54.4-core quota, 108 lanes, 351.1 GiB memory
+  limit and two RTX PRO 6000 Blackwell Server Edition GPUs (97,887 MiB
+  each, MIG disabled, driver 595.112.07). Both adapters reported Vulkan
+  scoring work. These runs exercise the two affected buttons and do
+  not establish a long-term admission rate.
+
+Two preliminary CPU-only wrong-key checks on the Ryzen 5 PRO 5650U
+shared the host with builds and tests, using five lanes per case and
+the earlier bounded-only check. They reached 867.934 s (Acoustic) and
+863.966 s (EME) without an admission. Both failed for incomplete
+exposure at the 15-minute limit. Neither measures isolated throughput
+or qualifies the final receiver.
 
 #### Measuring false openings on Console presets
 

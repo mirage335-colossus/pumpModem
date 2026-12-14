@@ -3097,6 +3097,75 @@ void fast_waveform_affine_reception() {
             "Matrix fast waveform used the wrong carrier units or did not execute the explicit clock trials");
 }
 
+void coherent_placement_scalar_check() {
+    using namespace datapump::matrix;
+    using Complex = std::complex<double>;
+    using Row = std::array<Sample, 4>;
+    const std::array rows{Row{{{1, 2}, {2, -1}, {0, 0}, {-18, 7}}},
+                          Row{{{0, 1}, {-2, 3}, {1, 0}, {.5f, .5f}}},
+                          Row{{{0, 0}, {1, -2}, {2, 2}, {0, 40}}}};
+    const std::array selected{3u, 1u, 2u};
+    const std::array<Sample, 3> undo{{{0, -1}, {-1, 0}, {0, 1}}};
+    constexpr double cutoff = 7.;
+    detail::CoherentPlacement placement(cutoff, rows.size());
+    std::array<double, 4> scratch{};
+    // The first outlier is selected, the final outlier is a reference.
+    // Keep the two products separate until the whole-word mixture.
+    std::array<std::array<double, 16>, 2> weights;
+    for (auto& model : weights) model.fill(1.);
+    std::array<double, 2> evidence{1., 1.};
+    const auto expected = [&] { return std::log((evidence[0] + evidence[1]) / 2); };
+    for (unsigned t = 0; t < rows.size(); ++t) {
+        const bool end = t == 1 || t + 1 == rows.size();
+        require(placement.add(rows[t], selected[t], undo[t], scratch, end),
+                "Matrix rejected a valid coherent placement row");
+        // Four positions give k=3. Cap the largest at the third order
+        // statistic, then enumerate every direction and phase explicitly.
+        std::array<double, 4> powers;
+        std::ranges::transform(rows[t], powers.begin(), [](Sample z) { return std::norm(Complex(z)); });
+        std::ranges::sort(powers);
+        const double total = powers[0] + powers[1] + 2 * powers[2];
+        const auto weight = [&](Complex z, unsigned direction, bool blank) {
+            const double power = std::norm(z);
+            if (!power || (blank && power > 32 * total / 3)) return 1.;
+            const double bounded = -std::log(std::exp(-8.) + (1. - std::exp(-8.)) * std::pow(total / (total + power), 3));
+            const double angle = std::arg(z) - 2 * std::numbers::pi * direction / weights.front().size();
+            return std::exp(2 * std::sqrt(cutoff * bounded / rows.size()) * std::cos(angle));
+        };
+        for (unsigned m = 0; m < weights.size(); ++m) {
+            auto& directions = weights[m];
+            for (unsigned d = 0; d < directions.size(); ++d) {
+                double sum = 0.;
+                for (auto z : rows[t])
+                    for (unsigned q = 0; q < 4; ++q)
+                        sum += weight(Complex(z) * std::polar(1., q * std::numbers::pi / 2), d, m != 0);
+                const auto keyed = Complex(rows[t][selected[t]]) * Complex(undo[t]);
+                directions[d] *= weight(keyed, d, m != 0) * (4 * rows[t].size()) / sum;
+            }
+            if (end) {
+                double sum = 0.;
+                for (double value : directions) sum += value;
+                evidence[m] *= sum / directions.size();
+                directions.fill(1.);
+            }
+        }
+        if (end)
+            require(std::abs(placement.log_evidence() - expected()) < 1.e-10,
+                    "Matrix coherent placement disagrees with direct phase and position enumeration");
+    }
+    Row blank{};
+    require(placement.add(blank, 0, 1.f, scratch, true) && std::abs(placement.log_evidence() - expected()) < 1.e-10 &&
+            placement.strong_rows() == 2, "Matrix zero-power row changed coherent evidence or strong-row count");
+    blank.back() = std::numeric_limits<float>::infinity();
+    require(!placement.add(blank, 0, 1.f, scratch, true), "Matrix accepted a nonfinite coherent reference bin");
+}
+
+datapump::matrix::Sample coherent_fixture_noise(std::mt19937_64& random) {
+    const double power = -std::log((.5 + double(random() >> 12)) * 0x1p-52);
+    const double phase = 2 * std::numbers::pi * double(random() >> 12) * 0x1p-52;
+    return datapump::matrix::Sample(std::polar(std::sqrt(power), phase));
+}
+
 void coherent_noise_finalist() {
     using namespace datapump::matrix;
     // A rare Gaussian draw conditioned on one template's complex projection.
@@ -3111,11 +3180,7 @@ void coherent_noise_finalist() {
     const auto scale = std::sqrt(double(direction.size()));
     std::vector<Sample> iq(direction.size() + cell_samples);
     std::mt19937_64 random(4);
-    for (auto& sample : iq) {
-        const double power = -std::log((.5 + double(random() >> 12)) * 0x1p-52);
-        const double phase = 2 * std::numbers::pi * double(random() >> 12) * 0x1p-52;
-        sample = Sample(std::polar(std::sqrt(power), phase));
-    }
+    for (auto& sample : iq) sample = coherent_fixture_noise(random);
     std::complex<double> projection{};
     for (std::size_t i = 0; i < direction.size(); ++i)
         projection += std::complex<double>(iq[i]) * std::conj(std::complex<double>(direction[i]));
@@ -3141,9 +3206,83 @@ void coherent_noise_finalist() {
             "Matrix coherent opening tail used the wrong partial-window normalization");
 }
 
+void coherent_interference_finalists() {
+    using namespace datapump::matrix;
+    const Profile profile{.copies = 1, .address_mode = AddressMode::utc, .waveform = Waveform::fast_62};
+    const auto opening = utc_data_start_at_or_after(UtcTime{std::chrono::seconds{1'800'000'000}},
+                                                    profile.utc_opening_period());
+    const auto address = utc_opening_address(opening, profile.utc_opening_period());
+    const auto key = datapump::Crypto::amateur();
+    std::array<std::uint8_t, 64> a{}, b{};
+    a.fill(0x5a);
+    b.fill(0x93);
+    const auto wanted = make_utc_opening_schedule(profile, key, address);
+    const auto other = make_utc_opening_schedule(profile, datapump::Crypto::from_independent_roots(a, b), address);
+    const Search search{.ordinal_count = 1, .quiet_slots = 1, .carrier_radius_hz = 15.625f, .workers = 1,
+                        .compute = Compute::cpu, .acquisition_window_samples = 0};
+
+    // Condition the unrelated waveform's quarter turns so leakage at a
+    // quarter-bin offset adds towards word 173. Preserve its positions.
+    // No wanted signal is transmitted. This tests a failure, not its rate.
+    auto conditioned = other;
+    for (unsigned t = 0; t < profile.tone_count(); ++t) {
+        auto& tone = conditioned.tones[t];
+        const auto& ref = wanted.tones[t];
+        const bool below = tone.position[969 ^ other.word_mask] < ref.position[173 ^ wanted.word_mask];
+        tone.phase_quarters = (ref.phase_quarters + 3 * t + 2 * below) & 3;
+    }
+    auto iq = modulate(profile, conditioned, 969);
+    iq.resize(iq.size() + cell_samples);
+    std::mt19937_64 random(4);
+    for (std::size_t i = 0; i < iq.size(); ++i)
+        iq[i] = iq[i] * Sample(std::polar(1., std::numbers::pi * i / (2 * cell_samples))) +
+                .002f * coherent_fixture_noise(random);
+    Receiver receiver(profile, key, search);
+    receiver.set_capture_utc(opening);
+    const auto receipts = receiver.push(iq);
+    const auto& processing = receiver.processing();
+    require(processing.coherent_maximum > search.coherent_cutoff && processing.acquisition_exhausted &&
+            processing.coherent_placement_rejections > 0 && receipts.empty(),
+            "Matrix admitted coherent FSK leakage that passed the white-noise check");
+
+    // Unmodified schedules. A 20 dB stronger other-key word overlaps
+    // the wanted signal throughout, including the missing wanted tones.
+    const auto source = modulate(profile, wanted, 173);
+    const auto interference = modulate(profile, other, 542);
+    const auto overlap = [&](double db, unsigned erased, bool reverse_phase = false) {
+        const auto amplitude = std::pow(10., db / 20.) / std::sqrt(profile.block_samples());
+        std::vector<Sample> capture(2 * source.size() + 2048);
+        std::mt19937_64 noise(8675309);
+        for (auto& sample : capture) sample = coherent_fixture_noise(noise);
+        for (std::size_t i = 0; i < source.size(); ++i) {
+            capture[i] += float(10 * amplitude) * interference[i];
+            if (i < 12 * cell_samples || i >= (12 + erased) * cell_samples) {
+                const bool reversed = reverse_phase && i >= source.size() / 2;
+                capture[i] += float(reversed ? -amplitude : amplitude) * source[i];
+            }
+        }
+        Receiver rx(profile, key, search);
+        rx.set_capture_utc(opening);
+        const auto events = rx.push(capture);
+        require(events.size() == 2 && events.front().decision == Decision::data &&
+                events.front().payload == 173 && events.front().coherent_window == (reverse_phase ? 16u : 32u) &&
+                events.back().decision == Decision::complete,
+                "Matrix lost a wanted UTC word or its quiet closure under overlapping other-key FSK");
+        const auto& evidence = events.front().coherent_opening;
+        require(evidence && evidence->noise > evidence->required && evidence->placement > evidence->required &&
+                rx.processing().coherent_placement_checks > 0,
+                "Matrix failed to check and report placement on a strong-interference coherent opening");
+    };
+    overlap(18., 4);
+    overlap(20., 8);
+    overlap(20., 4, true); // Half-turn on return needs independent 16-tone windows.
+}
+
 void coherent_utc_openings() {
     using namespace datapump::matrix;
+    coherent_placement_scalar_check();
     coherent_noise_finalist();
+    coherent_interference_finalists();
     const Profile profile{.address_mode = AddressMode::utc};
     const UtcTime opening{std::chrono::seconds{1'797'235'474}};
     const auto key = datapump::Crypto::amateur();
@@ -3178,6 +3317,10 @@ void coherent_utc_openings() {
                 receipts[0].alternate && receipts[0].alternate->score < receipts[0].alternate->cutoff &&
                 receipts[1].decision == Decision::quiet && receipts[2].decision == Decision::complete,
                 "Matrix lost a coherent-only UTC word, its clock hypothesis or its physical quiet closure");
+        const auto& evidence = receipts.front().coherent_opening;
+        require(evidence && evidence->noise > evidence->required &&
+                evidence->placement.has_value() == (blocker != 0.),
+                "Matrix incorrectly applied the strong-interference test to a coherent UTC opening");
     };
     replay(16., 0., 0.); // Near-threshold word with insufficient per-tone energy evidence.
     replay(18., 0., 20.); // Persistent narrow carrier, 26 dB above the wanted signal.

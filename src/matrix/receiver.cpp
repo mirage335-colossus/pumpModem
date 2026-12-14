@@ -353,7 +353,11 @@ struct LongWanderSearch {
     detail::assignment::Ledger ledger;
 };
 
-struct SearchPeaks { Peak energy, coherent, statistical, wander; };
+struct SearchPeaks {
+    Peak energy, coherent, statistical, wander;
+    // Keep these diagnostics out of the per-path carrier search scratch.
+    std::optional<CoherentOpeningEvidence> coherent_opening{};
+};
 
 struct CoarseGroups {
     std::span<SearchPeaks> results;
@@ -3542,7 +3546,7 @@ struct Receiver::Impl {
         fft(scratch, false, fft_plan, stop);
     }
 
-    bool confirm_coherent_opening(const Peak& peak, std::stop_token stop) const {
+    bool confirm_coherent_opening(const Peak& peak, CoherentOpeningEvidence& evidence, std::stop_token stop) {
         const auto first_row = (peak.start - projected_group_start) / projected_start_step;
         const auto shift = int(std::lround(peak.frequency / bin_hz));
         const auto& schedule = schedules[peak.schedule];
@@ -3567,14 +3571,46 @@ struct Receiver::Impl {
             const bool end_group = (slot + 1) % peak.window == 0 || slot + 1 == tones;
             if (!tail.add(keyed, std::span(reference).first(count), end_group)) return false;
         }
-        return tail.negative_log_bound() > opening_cutoff(peak);
+        evidence.noise = tail.negative_log_bound();
+        evidence.required = opening_cutoff(peak);
+        if (!(evidence.noise > evidence.required)) return false;
+
+        // Only revisit a finalist that passed the white-noise test. Use
+        // the common affine tile even for clock trials: the disjoint FFT
+        // above was rotated for the selected bin and would bias the null.
+        detail::CoherentPlacement placement(evidence.required, tones);
+        const auto first = profile.position_begin(), step = profile.position_stride();
+        auto positions = std::span(scratch).first(profile.position_count());
+        for (unsigned slot = 0; slot < tones; ++slot) {
+            if (stop.stop_requested()) throw Error("Matrix coherent placement verification was cancelled.");
+            const auto& tone = schedule.tones[slot];
+            const auto offset = (first_row + slot * tile.stride) * projection_bins;
+            for (unsigned p = 0; p < positions.size(); ++p)
+                positions[p] = tile.complex[offset + fft_bin(first + p * step, shift)];
+            const auto selected = (tone.position[peak.word] - first) / step;
+            const auto phase = (tone.phase_quarters + ((slot & unsigned(shift) & 1u) << 1)) & 3;
+            const bool end_group = (slot + 1) % peak.window == 0 || slot + 1 == tones;
+            if (!placement.add(positions, selected, undo_phase[phase], reference, end_group)) return false;
+        }
+        evidence.strong_rows = placement.strong_rows();
+        // Isolated loud tones and weak, noise-limited captures retain
+        // their original decision. Require recurrent spectral peaks.
+        if (8 * evidence.strong_rows < tones) return true;
+        ++stats.coherent_placement_checks;
+        evidence.placement = placement.log_evidence();
+        if (*evidence.placement > evidence.required) return true;
+        ++stats.coherent_placement_rejections;
+        return false;
     }
 
-    void verify_opening(Peak& peak, std::uint64_t start, unsigned count, std::stop_token stop) {
+    void verify_opening(Peak& peak, std::uint64_t start, unsigned count, std::stop_token stop,
+                        std::optional<CoherentOpeningEvidence>* opening = nullptr) {
         if (!(ratio(peak) > 1.f)) return;
         const auto began = Clock::now();
         if (peak.window) {
-            peak.opening_rejected = !confirm_coherent_opening(peak, stop);
+            CoherentOpeningEvidence evidence;
+            peak.opening_rejected = !confirm_coherent_opening(peak, evidence, stop);
+            if (opening && !peak.opening_rejected) *opening = evidence;
             record(stats.coherent_opening_verification, began, 1);
             stats.coherent_opening_rejections += peak.opening_rejected;
             return;
@@ -3617,13 +3653,14 @@ struct Receiver::Impl {
     }
 
     void verify_opening_finalists(Peak& best, const OpeningFinalists& finalists,
-                                  std::uint64_t start, unsigned count, std::stop_token stop) {
-        verify_opening(best, start, count, stop);
+                                  std::uint64_t start, unsigned count, std::stop_token stop,
+                                  std::optional<CoherentOpeningEvidence>* opening = nullptr) {
+        verify_opening(best, start, count, stop, opening);
         if (!best.opening_rejected) return;
         for (auto candidate : finalists.peaks) {
             if (ratio(candidate) <= 1.f) break;
             if (candidate.schedule == best.schedule && candidate.word == best.word) continue;
-            verify_opening(candidate, start, count, stop);
+            verify_opening(candidate, start, count, stop, opening);
             if (candidate.opening_rejected) continue;
             best = candidate;
             return;
@@ -4133,7 +4170,8 @@ struct Receiver::Impl {
             for (std::size_t i = 0; i < output.size(); ++i) {
                 verify_opening_finalists(output[i].energy, energy_finalists[i], start, count, stop);
                 if (check_coherent && ratio(output[i].energy) <= 1.f)
-                    verify_opening_finalists(output[i].coherent, coherent_finalists[i], start, count, stop);
+                    verify_opening_finalists(output[i].coherent, coherent_finalists[i], start, count, stop,
+                                             &output[i].coherent_opening);
             }
         }
         return output.front();
@@ -4156,7 +4194,10 @@ struct Receiver::Impl {
                     auto& result = groups.results[i];
                     const auto& trial = trials[i];
                     if (ratio(trial.energy) > ratio(result.energy)) result.energy = trial.energy;
-                    if (ratio(trial.coherent) > ratio(result.coherent)) result.coherent = trial.coherent;
+                    if (ratio(trial.coherent) > ratio(result.coherent)) {
+                        result.coherent = trial.coherent;
+                        result.coherent_opening = trial.coherent_opening;
+                    }
                     if (ratio(trial.statistical) > ratio(result.statistical)) result.statistical = trial.statistical;
                 }
             }
@@ -4624,6 +4665,7 @@ struct Receiver::Impl {
         receipt.clock_ppm = winner.affine.clock_ppm;
         receipt.score = peak.score;
         receipt.cutoff = peak.cutoff;
+        if (admitted && &winner == &peaks.coherent) receipt.coherent_opening = peaks.coherent_opening;
         receipt.keyed_placement = peak.keyed_placement;
         receipt.carrier_score_bounded = !admitted && peaks.wander.carrier_score_bounded;
         receipt.spread = peak.spread;

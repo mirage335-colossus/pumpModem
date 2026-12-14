@@ -1927,15 +1927,22 @@ struct Controller::Impl {
         }
         if(row.receive_service) {
             const auto& rx=*row.receive_service;
-            out<<"\n  Estimated processing ceiling ";
-            if(const auto rate=rx.estimated_ceiling())
-                out<<std::defaultfloat<<std::setprecision(4)<<*rate<<"× real time under replay load";
-            else if(rx.input_gaps==rx.tuning_gaps&&rx.tuning_gaps)
-                out<<"unavailable · "<<rx.tuning_gaps<<" simulated tuning gap"<<(rx.tuning_gaps==1?"":"s");
-            else if(rx.input_gaps)out<<"unavailable · "<<rx.input_gaps<<" input gaps";
-            else if(rx.acquisition_exhausted)out<<"unavailable · bounded acquisition stopped scoring";
-            else out<<"unavailable · insufficient receiver timing";
-            out<<" · "<<std::fixed<<std::setprecision(3)<<rx.capture_seconds<<" s capture / "
+            out<<"\n  ";
+            const auto rate=rx.estimated_ceiling();
+            if(rate)
+                out<<"Estimated processing ceiling "<<std::defaultfloat<<std::setprecision(4)<<*rate<<"× real time under replay load";
+            else if(const auto partial_rate=rx.observed_partial_rate()) {
+                out<<"Partial RX rate "<<std::defaultfloat<<std::setprecision(4)<<*partial_rate
+                   <<"× real time · estimated processing ceiling unavailable";
+            } else out<<"Estimated processing ceiling unavailable";
+            if(rx.input_gaps==rx.tuning_gaps&&rx.tuning_gaps)
+                out<<" · "<<rx.tuning_gaps<<" simulated tuning gap"<<(rx.tuning_gaps==1?"":"s");
+            else if(rx.input_gaps)out<<" · "<<rx.input_gaps<<" input gaps";
+            else if(rx.acquisition_exhausted)out<<" · bounded acquisition stopped scoring";
+            else if(rx.partial)out<<" · observation ended before full exposure";
+            else if(!rate)out<<" · insufficient receiver timing";
+            out<<" · "<<std::fixed<<std::setprecision(3)<<rx.capture_seconds
+                <<(rx.partial?" s scored / ":" s capture / ")
                 <<rx.service_seconds<<" s RX service (including "<<rx.setup_seconds<<" s setup)";
             if(row.peak_concurrent_cases)
                 out<<" · peak "<<row.peak_concurrent_cases<<" cases in flight · "

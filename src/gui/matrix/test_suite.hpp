@@ -149,15 +149,28 @@ struct SuiteReceiverService {
     double capture_seconds = 0, service_seconds = 0, setup_seconds = 0;
     std::uint64_t input_gaps = 0;
     unsigned tuning_gaps = 0;
-    bool acquisition_exhausted = false;
+    bool acquisition_exhausted = false, partial = false;
     double projection_prefetch_wait_seconds = 0;
     matrix::ScoringContention scoring_contention;
 
-    std::optional<double> estimated_ceiling() const {
-        if (input_gaps || acquisition_exhausted || !(capture_seconds > 0.) || !(service_seconds > 0.) ||
-            !std::isfinite(service_seconds)) return {};
+private:
+    std::optional<double> measured_rate() const {
+        if (!(capture_seconds > 0.) || !std::isfinite(capture_seconds) ||
+            !(service_seconds > 0.) || !std::isfinite(service_seconds)) return {};
         const auto rate = capture_seconds / service_seconds;
         return std::isfinite(rate) ? std::optional{rate} : std::nullopt;
+    }
+
+public:
+    // Diagnostic only. A nonzero searched prefix is useful for explaining an
+    // early false admission or incomplete exposure, but cannot qualify capacity.
+    std::optional<double> observed_partial_rate() const {
+        return partial && !input_gaps && !acquisition_exhausted ? measured_rate() : std::nullopt;
+    }
+
+    std::optional<double> estimated_ceiling() const {
+        if (partial || input_gaps || acquisition_exhausted) return {};
+        return measured_rate();
     }
 };
 
@@ -232,6 +245,14 @@ inline SuiteResult simulate_false_admission_case(const SuiteCase& test, matrix::
         detail << " · False " << (admission->decision == Decision::data ? "DATA" : "closure")
             << " at +" << std::fixed << std::setprecision(3) << double(admission->score_first_sample) / rate << " s";
         if (admission->payload) detail << " · decoded word " << *admission->payload;
+        if (admission->coherent_window)
+            detail << " · coherent window " << admission->coherent_window << " tones";
+        if (const auto& e = admission->coherent_opening) {
+            detail << " · log evidence noise " << e->noise << " · " << e->strong_rows << " strong rows";
+            if (e->placement) detail << " · placement " << *e->placement;
+            else detail << " · placement check inactive";
+            detail << " · required " << e->required;
+        }
     } else if (coverage && coverage->compute_limit_reached)
         detail << " · incomplete exposure at " << false_admission_compute_limit.count() << " min compute limit";
     else if (!covered) detail << " · insufficient searched exposure";
@@ -239,6 +260,9 @@ inline SuiteResult simulate_false_admission_case(const SuiteCase& test, matrix::
     else if (!admission && stimulus == FalseAdmissionStimulus::wrong_key && !coverage->in_band_words)
         detail << " · no full wrong-key word reached the active receiver search";
     if (!continuous) detail << " · receiver lost input or exhausted acquisition";
+    if (processing.coherent_placement_checks)
+        detail << " · coherent placement rejected " << processing.coherent_placement_rejections
+            << '/' << processing.coherent_placement_checks;
     if (coverage) {
         const auto density = coverage->interference == FalseAdmissionInterference::none ? "none" :
             coverage->interference == FalseAdmissionInterference::few ? "few" : "many";
@@ -261,10 +285,10 @@ inline SuiteResult simulate_false_admission_case(const SuiteCase& test, matrix::
             .carrier_restart_tone = admission->carrier_restart_tone};
     if (auto& work = processing.simulation_work) {
         result.receive_service = SuiteReceiverService{
-            .capture_seconds = passed ? double(coverage->scored_samples) / rate : 0.,
+            .capture_seconds = coverage ? double(coverage->scored_samples) / rate : 0.,
             .service_seconds = work->receiver_seconds + work->receiver_setup_seconds,
             .setup_seconds = work->receiver_setup_seconds, .input_gaps = processing.input_gaps, .tuning_gaps = tuning_gaps,
-            .acquisition_exhausted = processing.acquisition_exhausted,
+            .acquisition_exhausted = processing.acquisition_exhausted, .partial = !covered,
             .projection_prefetch_wait_seconds = processing.projection_queue_wait_seconds,
             .scoring_contention = processing.scoring_contention};
         result.render_adapters = std::move(work->render_adapters);

@@ -1,17 +1,41 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
+#include <numbers>
 #include <numeric>
 #include <span>
 
 namespace datapump::matrix::detail {
 
+// Cap the highest eighth at the kth order statistic. For white noise
+// the sum is Gamma(k), since each spacing enters with multiplicity equal
+// to its exponential rate. The input span is scratch and must be nonempty.
+struct CoherentRowScale {
+    static constexpr double cap = 8.;
+    double total;
+    std::size_t k;
+
+    explicit CoherentRowScale(std::span<double> powers) {
+        k = std::max<std::size_t>(1, 7 * powers.size() / 8);
+        const auto limit = powers.begin() + (k - 1);
+        std::nth_element(powers.begin(), limit, powers.end());
+        total = std::accumulate(powers.begin(), limit, (powers.size() - k + 1) * *limit);
+    }
+
+    double bounded_power(double power) const {
+        if (power == 0.) return 0.;
+        if (total == 0.) return cap;
+        const auto q = k * std::log1p(power / total);
+        return -std::log1p(-std::expm1(-cap) * std::expm1(-q));
+    }
+};
+
 // Applied only to a shortlisted coherent opening. See the white-IQ model
 // and the separate trial-count correction in docs/matrix-modem.md.
 class CoherentOpeningTail {
-    static constexpr double cap = 8.;
     std::complex<double> sum_{};
     double power_ = 0.;
     unsigned in_group_ = 0, groups_ = 0, tones_ = 0;
@@ -25,21 +49,8 @@ public:
             !std::ranges::all_of(references, [](double p) { return p >= 0 && std::isfinite(p); }))
             return false;
         if (power > 0.) {
-            const auto m = references.size();
-            const auto k = std::max<std::size_t>(1, 7 * m / 8);
-            const auto limit = references.begin() + (k - 1);
-            std::nth_element(references.begin(), limit, references.end());
-            // Limit the highest eighth to the kth order statistic. Under
-            // white noise the sum is Gamma(k), since each spacing enters
-            // with multiplicity equal to its exponential rate.
-            const double total = std::accumulate(references.begin(), limit, (m - k + 1) * *limit);
-            double bounded = cap;
-            if (total > 0.) {
-                // Map the power ratio to a unit exponential conditioned
-                // below cap. A single loud bin cannot dominate the word.
-                const auto q = k * std::log1p(power / total);
-                bounded = -std::log1p(-std::expm1(-cap) * std::expm1(-q));
-            }
+            // Only the white-noise check excludes the selected position.
+            const double bounded = CoherentRowScale(references).bounded_power(power);
             sum_ += keyed * std::sqrt(bounded / power);
         }
         ++tones_;
@@ -64,7 +75,110 @@ public:
             sum += term;
         }
         return std::max(0., power_ - last * std::log(power_) + std::lgamma(double(groups_)) -
-            std::log(sum) + tones_ * std::log1p(-std::exp(-cap)));
+            std::log(sum) + tones_ * std::log1p(-std::exp(-CoherentRowScale::cap)));
+    }
+};
+
+// A strong unrelated FSK transmission can violate the white-noise model.
+// Condition instead on each *entire* measured row. For a fixed direction,
+// divide the exponential of the keyed projection by its mean over every
+// permitted position and quarter turn. The resulting ratio has mean one
+// under independent keyed placement and phase. Average directions within
+// each coherent window, then multiply across disjoint windows.
+class CoherentPlacement {
+    using Complex = std::complex<double>;
+    // The other three quadrants have the same normalizers.
+    static constexpr std::size_t axes = 4;
+    static const auto& directions() {
+        static const auto values = [] {
+            std::array<Complex, axes> result;
+            for (unsigned i = 0; i < axes; ++i)
+                result[i] = std::polar(1., -std::numbers::pi * i / (2 * axes));
+            return result;
+        }();
+        return values;
+    }
+
+    struct Model {
+        double log_evidence = 0.;
+        Complex sum{};
+        std::array<double, axes> log_normalizer{};
+
+        void finish_window() {
+            std::array<double, 4 * axes> weights;
+            for (unsigned i = 0; i < axes; ++i) {
+                const auto z = sum * directions()[i];
+                weights[4 * i] = z.real() - log_normalizer[i];
+                weights[4 * i + 1] = -z.real() - log_normalizer[i];
+                weights[4 * i + 2] = z.imag() - log_normalizer[i];
+                weights[4 * i + 3] = -z.imag() - log_normalizer[i];
+            }
+            const auto maximum = *std::ranges::max_element(weights);
+            double total = 0.;
+            for (double weight : weights) total += std::exp(weight - maximum);
+            log_evidence += maximum + std::log(total / weights.size());
+            sum = {};
+            log_normalizer.fill(0.);
+        }
+    };
+
+    double tilt_;
+    Model bounded_, blanked_;
+    unsigned strong_rows_ = 0;
+
+public:
+    // Fix the tilt using the search geometry alone, before measuring the
+    // candidate. This is the Gaussian matched tilt at the full-word cutoff.
+    CoherentPlacement(double cutoff, unsigned tones) : tilt_(2 * std::sqrt(cutoff / tones)) {}
+
+    bool add(std::span<const std::complex<float>> row, unsigned selected,
+             std::complex<float> undo_phase, std::span<double> scratch, bool end_group) {
+        if (selected >= row.size() || scratch.size() < row.size()) return false;
+        auto powers = scratch.first(row.size());
+        for (std::size_t i = 0; i < row.size(); ++i) {
+            powers[i] = std::norm(Complex(row[i]));
+            if (!std::isfinite(powers[i])) return false;
+        }
+        const CoherentRowScale scale(powers);
+        bool strong_row = false;
+        std::array<double, axes> bounded{}, blanked{};
+        for (std::size_t p = 0; p < row.size(); ++p) {
+            Complex z(row[p]);
+            const double power = std::norm(z);
+            const bool loud = power * scale.k > 32 * scale.total;
+            strong_row |= loud;
+            if (power > 0.) z *= tilt_ * std::sqrt(scale.bounded_power(power) / power);
+            if (p == selected) {
+                bounded_.sum += z * Complex(undo_phase);
+                if (!loud) blanked_.sum += z * Complex(undo_phase);
+            }
+            for (unsigned i = 0; i < axes; ++i) {
+                const auto rotated = z * directions()[i];
+                const auto weight = std::cosh(rotated.real()) + std::cosh(rotated.imag());
+                bounded[i] += weight;
+                // A weak wanted word may share rows with a strong unrelated
+                // carrier. Zero that phasor in both numerator and denominator.
+                blanked[i] += loud ? 2. : weight;
+            }
+        }
+        strong_rows_ += strong_row;
+        for (unsigned i = 0; i < axes; ++i) {
+            bounded_.log_normalizer[i] += std::log(bounded[i] / (2 * row.size()));
+            blanked_.log_normalizer[i] += std::log(blanked[i] / (2 * row.size()));
+        }
+        if (end_group) {
+            bounded_.finish_window();
+            blanked_.finish_window();
+        }
+        return std::isfinite(bounded_.log_evidence) && std::isfinite(blanked_.log_evidence);
+    }
+
+    unsigned strong_rows() const { return strong_rows_; }
+    double log_evidence() const {
+        // Mix the two whole-word alternatives with equal prior weight.
+        // Taking the better result for free would double the null allowance.
+        const auto [lo, hi] = std::minmax(bounded_.log_evidence, blanked_.log_evidence);
+        return hi + std::log1p(std::exp(lo - hi)) - std::numbers::ln2;
     }
 };
 

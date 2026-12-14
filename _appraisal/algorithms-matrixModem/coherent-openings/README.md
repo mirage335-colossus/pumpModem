@@ -101,3 +101,27 @@ the top eighth capped at a common order statistic. This retains more
 noise information and needs only one log-ratio evaluation per cell.
 The small paired differences do not demonstrate a general advantage in
 colored noise or dense interference.
+
+## Overlap check
+
+`--wanted` repeats the same noise projections with a second, independently
+keyed, perfectly aligned FSK word 20 dB stronger than the wanted word.
+The interferer uses the same UTC opening, test roots filled with 0x5a and
+0x93 and successive coded word indices 0 through 511. Each entry counts
+correct full-window winners among 512 draws after white-noise verification
+and then after the [conditional placement check](../../../_ref/algorithms-matrixModem/fsk-presence-calibration.md#conditional-check-under-strong-interference).
+
+| Nominal word E/N₀ | Acoustic, 32 positions | EME focused, 64 positions |
+| --- | ---: | ---: |
+| 16 dB | 320 → 270 | 387 → 329 |
+| 18 dB | 503 → 501 | 509 → 509 |
+| 20 dB | 512 → 512 | 512 → 512 |
+
+Without the interferer the additional decision was inactive throughout
+the original wanted controls, preserving all the earlier counts. Under
+overlap it applied to every surviving candidate. At 16 dB some genuine
+near-threshold nominations were lost. These are central-bin results for
+the two Console geometries above. The EME **False Admissions** suite
+uses spread None and 32 positions, like the Acoustic column. No clock,
+delay or frequency mismatch was injected. This development calculation
+does not change the one-replay GUI suites.

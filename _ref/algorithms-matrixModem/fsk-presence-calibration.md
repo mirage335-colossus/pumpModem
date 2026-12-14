@@ -119,6 +119,57 @@ overlapping apertures and other forms of correlation can change the
 tail. The calculation is for exact arithmetic. It does not bound a
 particular sound card or an active wrong-key signal.
 
+### Conditional check under strong interference
+
+A high-power unrelated FSK signal can contribute a few direct matches
+and many correlated sidelobes. The noise calculation alone need not
+describe their sum. The supplementary check conditions on the entire
+measured spectrum for each tone, including the selected bin. This follows
+the normalization principle in [Koning, Measuring Evidence against
+Exchangeability and Group Invariance with E-values](https://arxiv.org/abs/2310.01153).
+[Chen and Wang's FFH/MFSK analysis](https://hub.hku.hk/handle/10722/42925)
+also motivates limiting the influence of concentrated interference. Its
+error calculations concern a different detector.
+
+Fix a public onset, address, coded word, carrier, affine correction and
+window length. Assume the unrelated capture is independent of the receive
+key and that each physical tone has an independent uniform placement among
+its P allowed positions and an independent uniform quarter turn. The
+[schedule](../../src/matrix/modem.cpp) uses separate streams for these
+choices. Use the common projected row even on clock trials. A projection
+rotated specifically for the selected position could leak that choice
+into the conditioning data.
+
+For each row compute the capped sum S and order k above with **all P**
+powers. Apply the same bounded-power transform to every coefficient,
+keeping its phase. Call a bin loud when its power exceeds 32 S/k. This
+heuristic and the requirement that at least one eighth of rows contain a
+loud bin depend on the spectra alone. Use two versions of the row z,
+one retaining the bounded phasors and one setting loud phasors to zero.
+For trial charge C in natural logs and N tones, fix λ = 2√(C/N).
+For each of 16 equally spaced directions d around the circle compute
+
+```text
+w(z,d) = exp(λ Re(z exp(−i d)))
+R(t,d) = w(z[t,selected] × undo_phase,d)
+         / mean_{p=1…P,q=0…3} w(z[t,p] × i^q,d)
+E(model) = product_{disjoint windows G} mean_d product_{t in G} R(t,d)
+E = (E(bounded) + E(blanked)) / 2
+```
+
+The denominator includes the blanked positions with weight one. The
+deterministic half-bin phase reversal just permutes the four rotations.
+Each ratio has conditional mean one, which the disjoint products and
+fixed averages preserve. Markov's inequality gives
+`Pr(log E > C | spectra) ≤ exp(−C)` for this fixed hypothesis. The
+existing trial charge covers the candidate menu. Picking the best angle
+or model for free would invalidate the argument. The check applies only
+to a coherent finalist already passing the white-noise rule and meeting
+the strong-row requirement. No independence between these two checks
+is assumed. The conditional bound does not cover inactive rows as a
+separate admission route, a specific fixed key against arbitrary traffic,
+or deliberate use of the receiver's key.
+
 ## Two consecutive quiet decisions
 
 Continue the public calendar and decide each observed slot. Confirm completion only after two consecutive physically scored absences. Erasure, missing input and resource exhaustion supply no evidence of physical quiet. Test resumed transmission after an interior fade and continue through the channel and receiver filter tails after the final payload. Score exact payload and completion by a stated horizon. A deep enough fade of a still-transmitting source really can yield receiver observations indistinguishable from quiet. [Physical-completion contract](../../docs/robust-manual-capacity.md#physical-completion-and-security).

@@ -82,7 +82,8 @@ struct Draw {
 
     // Replace just the normalized matched component of this isotropic
     // Gaussian vector. The perpendicular residual is independent of it.
-    void generate(std::span<const Tone> tones, unsigned target, double a, double b, double signal = 0.) {
+    void generate(std::span<const Tone> tones, unsigned target, double a, double b, double signal = 0.,
+                  std::span<const Tone> other = {}, unsigned other_word = 0) {
         const auto first = p.position_begin(), count = p.position_count();
         const double x = a - std::log1p(uniform(rng) * std::expm1(a - b));
         const auto desired = std::polar(std::sqrt(x), 2 * std::numbers::pi * uniform(rng)) + signal;
@@ -102,6 +103,8 @@ struct Draw {
             auto& selected = raw[t][tones[t].position[target] - first];
             selected += correction * rotation;
             check += selected * std::conj(rotation);
+            if (!other.empty())
+                raw[t][other[t].position[other_word] - first] += 10 * signal * phase[other[t].phase_quarters] / root;
             // Match the receiver's FP32 upper-median normalization.
             std::array<float, 64> power;
             for (unsigned k = 0; k < count; ++k) power[k] = std::norm(Sample(raw[t][k]));
@@ -129,6 +132,20 @@ struct Draw {
         }
         return tail.negative_log_bound();
     }
+
+    detail::CoherentPlacement placement(std::span<const Tone> tones, unsigned target, double cutoff) const {
+        detail::CoherentPlacement result(cutoff, symbols);
+        std::array<Sample, 64> row;
+        std::array<double, 64> scratch;
+        for (int t = 0; t < symbols; ++t) {
+            for (std::size_t k = 0; k < p.position_count(); ++k)
+                row[k] = rows[t * detail::projection_bins + bin(p.position_begin() + k)];
+            if (!result.add(std::span(row).first(p.position_count()), tones[t].position[target] - p.position_begin(),
+                            Sample(std::conj(phase[tones[t].phase_quarters])), scratch, t + 1 == symbols))
+                throw std::logic_error("Invalid placement row");
+        }
+        return result;
+    }
 };
 
 void estimate(std::string_view name, const LinkInputs& inputs, unsigned seed, Waveform expected, bool wanted) {
@@ -147,20 +164,39 @@ void estimate(std::string_view name, const LinkInputs& inputs, unsigned seed, Wa
     Draw draw{p, std::mt19937_64(seed)};
     const auto cutoff = charge(p, search);
     if (wanted) {
+        std::array<std::uint8_t, 64> a{}, b{};
+        a.fill(0x5a);
+        b.fill(0x93);
+        const auto other_key = datapump::Crypto::from_independent_roots(a, b);
+        std::array<Schedule, 16> other;
+        for (unsigned i = 0; i < other.size(); ++i)
+            other[i] = make_utc_opening_schedule(p, other_key, opening + i);
         // Matched, unfaded template. Count only correct, full-rung wins.
         // The receiver's separate energy fallback is deliberately excluded.
-        for (const auto db : {16., 18., 20.}) {
-            unsigned before = 0, after = 0;
-            for (unsigned i = 0; i < 512; ++i) {
-                const auto& tones = schedules[draw.rng() % schedules.size()].tones;
-                const unsigned target = draw.rng() % words;
-                draw.generate(tones, target, 0., edges.back(), std::pow(10., db / 20.));
-                const auto winner = detail::score_coherent(draw.rows, {0, 0, 0}, tones, cell_samples);
-                if (winner.word != target || winner.window != symbols || winner.score <= search.coherent_cutoff) continue;
-                ++before;
-                after += draw.evidence(tones, target) > cutoff;
+        for (bool overlap : {false, true}) {
+            draw.rng.seed(seed);
+            draw.normal.reset();
+            for (const auto db : {16., 18., 20.}) {
+                unsigned before = 0, after = 0, checked = 0, retained = 0;
+                for (unsigned i = 0; i < 512; ++i) {
+                    const auto index = draw.rng() % schedules.size();
+                    const auto& tones = schedules[index].tones;
+                    const unsigned target = draw.rng() % words;
+                    draw.generate(tones, target, 0., edges.back(), std::pow(10., db / 20.),
+                                  overlap ? std::span<const Tone>(other[index].tones) : std::span<const Tone>{}, i);
+                    const auto winner = detail::score_coherent(draw.rows, {0, 0, 0}, tones, cell_samples);
+                    if (winner.word != target || winner.window != symbols || winner.score <= search.coherent_cutoff) continue;
+                    ++before;
+                    if (draw.evidence(tones, target) <= cutoff) continue;
+                    ++after;
+                    const auto placement = draw.placement(tones, target, cutoff);
+                    const bool active = placement.strong_rows() * 8 >= symbols;
+                    checked += active;
+                    retained += !active || placement.log_evidence() > cutoff;
+                }
+                std::cout << name << " overlap=" << overlap << " en0_db=" << db << " draws=512 before=" << before
+                          << " after_noise=" << after << " checked=" << checked << " retained=" << retained << '\n';
             }
-            std::cout << name << " en0_db=" << db << " draws=512 before=" << before << " after=" << after << '\n';
         }
         return;
     }
