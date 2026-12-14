@@ -2906,7 +2906,7 @@ void matrix_console_applies_only_supported_plans() {
     settle();
     const auto& ic7100_command=app.field(F::matrix_link_command).text;
     check(app.field(F::matrix_link_status).text=="Accepted"&&
-          app.field(F::matrix_link_loss).text=="175"&&std::stod(app.field(F::matrix_link_rf_shift).text)==30.e6&&
+          app.field(F::matrix_link_loss).text=="175"&&app.field(F::matrix_link_rf_shift).text=="30,000 kHz"&&
           app.field(F::matrix_link_shift_oscillator).selected=="ic-7100"&&
           app.field(F::matrix_link_environment).selected=="auto"&&
           std::ranges::any_of(app.field(F::matrix_link_rf_environment).options,[](const auto& option) {
@@ -3006,7 +3006,7 @@ void matrix_console_applies_only_supported_plans() {
     check(app.field(F::matrix_link_status).text=="Rejected command"&&
           app.field(F::matrix_link_plan).text.starts_with("Link settings accepted")&&
           app.field(F::matrix_link_loss).text=="153"&&app.field(F::matrix_radio_fsk).text=="40"&&
-          app.field(F::matrix_link_rf_shift).text=="0",
+          app.field(F::matrix_link_rf_shift).text=="0 kHz",
           "Matrix lost the command rejection or the earlier valid link edit");
 
     app.edit(command,"--spread-preset aurora-worst --waveform auto");
@@ -3555,6 +3555,129 @@ void matrix_console_applies_sub9_link_budget_presets() {
     expected.noise_dbm_hz=-91.5;
     settle();
     check(settings()==expected,"Matrix link budget fields did not accept manual values after preset selection");
+    app.close();
+}
+
+void matrix_console_applies_rf_and_doppler_presets() {
+    using F = ui::Field;
+    using C = ui::Command;
+    using namespace std::chrono_literals;
+    using namespace std::string_view_literals;
+    Application app({.simulation_only = true});
+    app.select(F::fast_mode,"matrix");
+    app.start();
+    app.select_page(ui::Page::console);
+
+    const auto& power=matrix_console_field(F::matrix_radio_fsk);
+    const auto& loss=matrix_console_field(F::matrix_link_loss);
+    const auto& shift=matrix_console_field(F::matrix_link_rf_shift);
+    const auto& doppler=matrix_console_field(F::matrix_link_doppler);
+    const auto& command=matrix_console_field(F::matrix_link_command);
+    const auto& load=matrix_console_command(C::matrix_load_link_command);
+    const auto check_presets=[&](const ui::Control& control,const auto& expected,const char* message) {
+        const auto view=app.control(control);
+        check(view.visible&&control.kind==ui::Kind::text&&!control.read_only&&view.state.options.size()>=expected.size()&&
+              std::ranges::equal(view.state.options|std::views::take(expected.size()),expected,
+                  [](const auto& option,const auto& pair) {
+                      return option.id==pair.first&&option.label==pair.second&&option.enabled;
+                  }),message);
+    };
+    constexpr std::array power_presets{std::pair{"100W","100 W"},std::pair{"4W","4 W"},std::pair{"1W","1 W"},
+        std::pair{"100mW","100 mW"},std::pair{"2mW","2 mW"},std::pair{"1mW","1 mW"},std::pair{"30uW","30 uW"},
+        std::pair{"1uW","1 uW"},std::pair{"50","Sub9kHz 50mW"},std::pair{"1500","EME 1.5 kW"}};
+    constexpr std::array loss_presets{std::pair{"60","60 dB"},std::pair{"90","90 dB"},std::pair{"120","120 dB"},
+        std::pair{"150","150 dB"},std::pair{"170","170 dB"},std::pair{"180","180 dB"},std::pair{"200","200 dB"},
+        std::pair{"220","220 dB"},std::pair{"250","250 dB"},std::pair{"270","270 dB"},
+        std::pair{"109","Sub9kHz Night 109dB"},std::pair{"117","Sub9kHz Day 117dB"},std::pair{"186","EME 186 dB"}};
+    constexpr std::array shift_presets{std::pair{"0","0 kHz"},std::pair{"1000000","1,000 kHz"},
+        std::pair{"3500000","3,500 kHz"},std::pair{"7000000","7,000 kHz"},std::pair{"10000000","10,000 kHz"},
+        std::pair{"14000000","14,000 kHz"},std::pair{"28000000","28,000 kHz"},std::pair{"30000000","HF 30 MHz"},
+        std::pair{"144000000","VHF 144 MHz"},std::pair{"450000000","UHF 450 MHz"},std::pair{"5800000000","EME 5.8 GHz"}};
+    constexpr std::array doppler_presets{std::pair{"0.000000c","0.000000c"},std::pair{"100 knots","100 knots"},
+        std::pair{"-100 knots","-100 knots"},std::pair{"100 mph","100 mph"},std::pair{"-100 mph","-100 mph"},
+        std::pair{"100 kph","100 kph"},std::pair{"-100 kph","-100 kph"}};
+    check_presets(power,power_presets,"Matrix Console power presets are missing or out of order");
+    check_presets(loss,loss_presets,"Matrix Console path loss presets are missing or out of order");
+    check_presets(shift,shift_presets,"Matrix Console RF shift presets are missing or out of order");
+    check(app.control(doppler).visible&&!app.control(doppler).enabled&&app.field(F::matrix_link_rf_shift).text=="0 kHz",
+          "Matrix did not show an inactive fixed Doppler control for zero RF shift");
+
+    app.toggle(F::developer_mode,true);
+    const auto settle=[&] {
+        const auto deadline=std::chrono::steady_clock::now()+2s;
+        while(app.field(F::matrix_link_status).text=="Applying…"&&std::chrono::steady_clock::now()<deadline) {
+            app.tick();
+            std::this_thread::sleep_for(10ms);
+        }
+        check(app.field(F::matrix_link_status).text.starts_with("Accepted"),"Matrix did not accept the RF preset fixture");
+    };
+    const auto load_command=[&](std::string_view declaration) {
+        app.edit(command,std::string(declaration));
+        app.activate(load);
+        settle();
+    };
+    const auto settings=[&] {return launch_command::parse_matrix_link(app.field(F::matrix_link_command).text);};
+    constexpr std::string_view direct_audio="--tx-power 1W --path-loss-db 60 --noise-dbm-hz -174 --extra-margin-db 3 "
+        "--oscillator off --rf-oscillator off --spread-preset none --waveform auto --shift 0 --carrier auto";
+    load_command(direct_audio);
+    app.preset(power,"30uW");
+    settle();
+    check(app.field(F::matrix_radio_fsk).text=="30"&&app.field(F::matrix_radio_fsk_unit).selected=="uw"&&
+          settings().transmit_power==launch_command::MatrixPower{30,"uw"},
+          "Matrix did not apply the microwatt value and unit together");
+    app.preset(loss,"90");
+    settle();
+    check(app.field(F::matrix_link_loss).text=="90"&&settings().path_loss_db==90.,
+          "Matrix did not apply the path loss preset");
+
+    load_command("--tx-power 40W --path-loss-db 200 --noise-dbm-hz -174 --extra-margin-db 3 "
+        "--oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-best --waveform auto "
+        "--shift 144MHz --carrier auto --oscillator-environment auto");
+    app.preset(shift,"450000000");
+    settle();
+    check(app.field(F::matrix_link_rf_shift).text=="450,000 kHz"&&settings().shift_hz==450e6&&
+          app.control(doppler).enabled,"Matrix RF shift preset did not apply a nominal 450 MHz shift");
+    check_presets(doppler,doppler_presets,"Matrix fixed Doppler presets are missing or out of order");
+    const auto adjusted_shift=[&] {
+        const std::string_view estimate=app.field(F::matrix_link_plan).text;
+        constexpr auto label="Adjusted RF shift"sv;
+        const auto at=estimate.find(label);
+        check(at!=std::string_view::npos,"Matrix link estimate omitted the adjusted RF shift");
+        const auto start=estimate.find_first_of("+-0123456789",at+label.size());
+        const auto end=estimate.find("kHz",at+label.size());
+        check(start!=std::string_view::npos&&end!=std::string_view::npos&&start<end,
+              "Matrix link estimate did not show the adjusted RF shift in kHz");
+        return launch_command::parse_matrix_rf_shift(estimate.substr(start,end+3-start));
+    };
+    for(const auto velocity:{"100 knots","-100 knots"}) {
+        app.preset(doppler,velocity);
+        settle();
+        const auto motion=tuning::parse_doppler(velocity);
+        const auto adjusted=adjusted_shift();
+        check(std::abs(adjusted-tuning::doppler_carrier_hz(450e6,motion))<.002&&
+              settings().shift_hz==450e6&&settings().doppler==motion.canonical,
+              "Matrix fixed Doppler shifted the wrong frequency or rewrote its nominal RF shift");
+        const auto exported=app.field(F::matrix_link_command).text;
+        load_command(exported);
+        load_command(exported);
+        check(adjusted_shift()==adjusted&&settings().shift_hz==450e6,
+              "Reapplying the same Matrix command accumulated Doppler adjustment");
+    }
+    load_command("--carrier 450001850Hz --doppler '100 knots'");
+    check(settings().carrier==launch_command::MatrixCarrier{450001850.}&&
+          app.field(F::matrix_link_plan).text.find("Carrier "+launch_command::format_number(450001850.)+" Hz")!=std::string::npos,
+          "Matrix fixed Doppler did not preserve the explicit absolute carrier");
+
+    load_command(std::string(direct_audio)+" --doppler '100 knots'");
+    check(!app.control(doppler).enabled&&app.field(F::matrix_link_plan).text.find("Adjusted RF shift")==std::string::npos,
+          "Matrix applied fixed Doppler when RF shift was zero");
+    load_command("--tx-power 50mW --path-loss-db 109 --noise-dbm-hz -89 --extra-margin-db 3 "
+        "--oscillator gpsdo-xo --rf-oscillator baseband-clock --spread-preset sub9-best "
+        "--waveform auto --shift 10Hz --carrier 8125 --doppler '100 knots' --oscillator-environment verified-lock");
+    check(!app.control(doppler).enabled&&settings().shift_hz==10.&&
+          settings().carrier==launch_command::MatrixCarrier{8125.}&&
+          app.field(F::matrix_link_plan).text.find("Adjusted RF shift")==std::string::npos,
+          "Matrix fixed Doppler remained active for Sub9");
     app.close();
 }
 
@@ -5441,6 +5564,7 @@ int main(int argc,char* argv[]) {
         if(argc==2&&std::string_view(argv[1])=="--eme-controls") {
             matrix_eme_auto_capture_keeps_the_declared_reference();
             matrix_console_applies_link_presets();
+            matrix_console_applies_rf_and_doppler_presets();
             std::cout << "Matrix EME Console checks passed\n";
             return 0;
         }
@@ -5505,6 +5629,7 @@ int main(int argc,char* argv[]) {
         matrix_console_applies_sub9_link_budget_presets();
         matrix_eme_auto_capture_keeps_the_declared_reference();
         matrix_console_applies_link_presets();
+        matrix_console_applies_rf_and_doppler_presets();
         matrix_receiver_assignments_expire_by_wall_time();
         matrix_test_suite_checks_data_and_scored_quiet();
         matrix_test_suite_admits_long_cases_with_headroom();

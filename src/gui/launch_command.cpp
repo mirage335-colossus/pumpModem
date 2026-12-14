@@ -174,9 +174,10 @@ std::string format_arguments(std::span<const std::string> arguments) {
     for(const auto& argument:arguments){result+=' ';result+=quoted_argument(argument);}
     return result;
 }
-constexpr std::array<std::pair<std::string_view,std::string_view>,3> matrix_power_units{{
-    {"dbm","dBm"},{"mw","mW"},{"w","W"}
+constexpr std::array<std::pair<std::string_view,std::string_view>,4> matrix_power_units{{
+    {"dbm","dBm"},{"mw","mW"},{"uw","uW"},{"w","W"}
 }};
+constexpr double maximum_matrix_rf_shift_hz=300.e9;
 MatrixPower matrix_power(std::string_view value) {
     constexpr auto largest=std::numeric_limits<double>::max();
     for(const auto& [id,label]:matrix_power_units) {
@@ -186,7 +187,7 @@ MatrixPower matrix_power(std::string_view value) {
         const auto dbm=id=="dbm";
         return {number(value,"--tx-power",dbm?-largest:0,largest,!dbm),std::string(id)};
     }
-    invalid("--tx-power requires a value ending in W, mW, or dBm.");
+    invalid("--tx-power requires a value ending in W, mW, uW, or dBm.");
 }
 void validate_matrix_carrier_motion(const MatrixCarrierMotion& motion) {
     const auto modes=static_cast<unsigned>(motion.experimental_daily)+
@@ -521,6 +522,57 @@ MatrixCarrier parse_matrix_carrier(std::string_view text) {
     return {frequency(text,"--carrier",0,true,std::numeric_limits<double>::max())};
 }
 
+double parse_matrix_rf_shift(std::string_view text) {
+    constexpr auto limit=maximum_matrix_rf_shift_hz;
+    if(text.find(',')==std::string_view::npos)return frequency(text,"--shift",-limit,true,limit);
+
+    while(!text.empty()&&space(text.front()))text.remove_prefix(1);
+    const auto first_digit=std::size_t{text.front()=='+'||text.front()=='-'};
+    const auto end=text.find_first_not_of("0123456789,",first_digit);
+    const auto integer=text.substr(first_digit,end==std::string_view::npos?end:end-first_digit);
+    const auto first_group=integer.find(',');
+    const auto invalid_grouping=[] {invalid("--shift requires comma groups of three digits in the integer part.");};
+    if(first_group==0||first_group>3||
+       (end!=std::string_view::npos&&text.find(',',end)!=std::string_view::npos))invalid_grouping();
+    for(auto comma=first_group;comma!=std::string_view::npos;) {
+        const auto start=comma+1;
+        comma=integer.find(',',start);
+        const auto group_end=comma==std::string_view::npos?integer.size():comma;
+        if(group_end-start!=3)invalid_grouping();
+    }
+    std::string ungrouped(text);
+    std::erase(ungrouped,',');
+    return frequency(ungrouped,"--shift",-limit,true,limit);
+}
+
+std::string format_matrix_rf_shift(double hz) {
+    if(!std::isfinite(hz)||std::abs(hz)>maximum_matrix_rf_shift_hz)
+        invalid("--shift is outside its supported frequency range.");
+    // Shift the decimal point in the round-trippable Hz spelling. Dividing
+    // the double by 1000 first can round a fractional-Hz value a second time.
+    std::array<char,384> buffer{};
+    const auto printed=std::to_chars(buffer.data(),buffer.data()+buffer.size(),std::abs(hz),std::chars_format::fixed);
+    if(printed.ec!=std::errc{})invalid("Cannot format the Matrix RF shift.");
+    std::string digits(buffer.data(),printed.ptr);
+    const auto point=digits.find('.');
+    auto integer_digits=point==std::string::npos?digits.size():point;
+    if(point!=std::string::npos)digits.erase(point,1);
+    if(integer_digits<=3) {
+        digits.insert(0,4-integer_digits,'0');
+        integer_digits=4;
+    }
+    const auto khz_digits=integer_digits-3;
+    digits.insert(khz_digits,1,'.');
+    while(digits.back()=='0')digits.pop_back();
+    if(digits.back()=='.')digits.pop_back();
+    for(auto comma=khz_digits;comma>3;) {
+        comma-=3;
+        digits.insert(comma,1,',');
+    }
+    if(hz<0)digits.insert(0,1,'-');
+    return digits+" kHz";
+}
+
 MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> arguments) {
     validate_arguments(arguments);
     MatrixLinkPatch result;
@@ -546,7 +598,7 @@ MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> argumen
         }
         const bool known=flag=="--modem"||flag=="--tx-power"||flag=="--path-loss-db"||
             flag=="--noise-dbm-hz"||flag=="--extra-margin-db"||flag=="--oscillator"||
-            flag=="--rf-oscillator"||flag=="--spread-preset"||flag=="--shift"||flag=="--waveform"||flag=="--carrier"||
+            flag=="--rf-oscillator"||flag=="--spread-preset"||flag=="--shift"||flag=="--waveform"||flag=="--carrier"||flag=="--doppler"||
             flag=="--carrier-slew-hz-per-second"||flag=="--oscillator-environment"||
             flag=="--baseband-oscillator-environment"||flag=="--rf-oscillator-environment"||
             flag=="--rx-tuning-error-hz"||flag=="--if-frequency"||flag=="--if-oscillator"||flag=="--receive-if";
@@ -561,7 +613,8 @@ MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> argumen
         else if(flag=="--path-loss-db")result.path_loss_db=number(value,flag,0,largest);
         else if(flag=="--noise-dbm-hz")result.noise_dbm_hz=number(value,flag,-largest,largest);
         else if(flag=="--extra-margin-db")result.reserve_db=number(value,flag,0,largest);
-        else if(flag=="--shift")result.shift_hz=frequency(value,flag,-largest,true,largest);
+        else if(flag=="--shift")result.shift_hz=parse_matrix_rf_shift(value);
+        else if(flag=="--doppler")result.doppler=tuning::parse_doppler(value).canonical;
         else if(flag=="--carrier")result.carrier=parse_matrix_carrier(value);
         else if(flag=="--rx-tuning-error-hz")
             result.receive_tuned_rf_error_hz=value=="auto"?0.:number(value,flag,0,3500.);
@@ -621,7 +674,7 @@ std::string format_matrix_link(const MatrixLinkPatch& settings) {
     if(settings.transmit_power) {
         const auto& power=*settings.transmit_power;
         const auto unit=std::ranges::find_if(matrix_power_units,[&](const auto& entry){return entry.first==power.unit;});
-        if(unit==matrix_power_units.end())invalid("Matrix power unit must be w, mw, or dbm.");
+        if(unit==matrix_power_units.end())invalid("Matrix power unit must be w, mw, uw, or dbm.");
         add("--tx-power",numeric(power.value)+std::string(unit->second));
     }
     if(settings.path_loss_db)add("--path-loss-db",numeric(*settings.path_loss_db));
@@ -632,6 +685,7 @@ std::string format_matrix_link(const MatrixLinkPatch& settings) {
     if(settings.spread)add("--spread-preset",*settings.spread);
     if(settings.waveform)add("--waveform",*settings.waveform);
     if(settings.shift_hz)add("--shift",numeric(*settings.shift_hz));
+    if(settings.doppler)add("--doppler",tuning::parse_doppler(*settings.doppler).canonical);
     if(settings.carrier)add("--carrier",settings.carrier->hz?numeric(*settings.carrier->hz):"auto");
     if(settings.receive_tuned_rf_error_hz)add("--rx-tuning-error-hz",
         *settings.receive_tuned_rf_error_hz==0.?"auto":numeric(*settings.receive_tuned_rf_error_hz));

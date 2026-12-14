@@ -751,20 +751,32 @@ for(const label of ['Copies per word','Cells per tone visit']) {
     assert(geometry?.selected==='2'&&!geometry.enabled,'Sub9 Moderate lost its protected Auto geometry');
 }
 await act(11,matrixConsoleTab.id);
-const sub9BudgetPresets=[
-    ['TX power',[['50','Sub9kHz 50mW'],['1500','EME 1.5 kW']]],
-    ['Loss (dB)',[['109','Sub9kHz Night 109dB'],['117','Sub9kHz Day 117dB'],['186','EME 186 dB']]],
+const matrixBudgetPresets=[
+    ['TX power',[
+        ['100W','100 W'],['4W','4 W'],['1W','1 W'],['100mW','100 mW'],['2mW','2 mW'],['1mW','1 mW'],
+        ['30uW','30 uW'],['1uW','1 uW'],['50','Sub9kHz 50mW'],['1500','EME 1.5 kW']]],
+    ['Loss (dB)',[
+        ...[60,90,120,150,170,180,200,220,250,270].map(loss=>[String(loss),`${loss} dB`]),
+        ['109','Sub9kHz Night 109dB'],['117','Sub9kHz Day 117dB'],['186','EME 186 dB']]],
     ['Noise (dBm/Hz)',[['-89','Sub9kHz Night -89dBm/Hz'],['-94','Sub9kHz Day -94dBm/Hz'],['-178','EME -178 dBm/Hz']]],
-    ['RF shift (Hz)',[['5800000000','EME 5.8 GHz']]]
+    ['RF shift',[
+        ['0','0 kHz'],['1000000','1,000 kHz'],['3500000','3,500 kHz'],['7000000','7,000 kHz'],
+        ['10000000','10,000 kHz'],['14000000','14,000 kHz'],['28000000','28,000 kHz'],
+        ['30000000','HF 30 MHz'],['144000000','VHF 144 MHz'],['450000000','UHF 450 MHz'],['5800000000','EME 5.8 GHz']]]
 ];
-for(const [label,presets] of sub9BudgetPresets) {
+for(const [label,presets] of matrixBudgetPresets) {
     const field=control(label);
     assert.equal(field.kind,'text');
     assert.equal(field.readOnly,false);
     assert.deepEqual(field.options.filter(option=>option.enabled).map(option=>[option.id,option.label]),presets);
 }
+const fixedDoppler=()=>control('Fixed Doppler');
+const dopplerPresets=['0.000000c','100 knots','-100 knots','100 mph','-100 mph','100 kph','-100 kph'];
+assert.equal(fixedDoppler().kind,'text');
+assert.deepEqual(fixedDoppler().options.map(option=>[option.id,option.label]),dopplerPresets.map(value=>[value,value]));
+assert.equal(fixedDoppler().enabled,false,'Sub9 exposed an active RF shift adjustment');
 const sub9ReplayLink=control('Link command').text;
-const sub9ReplayBudget=sub9BudgetPresets.map(([label])=>control(label).text);
+const sub9ReplayBudget=matrixBudgetPresets.map(([label])=>control(label).text);
 const matrixPresets=[
     ['Acoustic',{power:'1',unit:'w',loss:'4.21',noise:'-73.5',margin:'60',baseband:'crystal',rf:'crystal',
         spread:'none',shift:0,carrier:'Auto',waveform:'auto',
@@ -805,7 +817,9 @@ for(const [id,expected] of matrixPresets) {
     assert.equal(control('Baseband osc.').selected,expected.baseband,`${id} set the wrong baseband reference`);
     assert.equal(control('Shift osc.').selected,expected.rf,`${id} set the wrong RF reference`);
     assert.equal(control('Doppler / delay').selected,expected.spread,`${id} set the wrong spread`);
-    assert.equal(Number(control('RF shift (Hz)').text),expected.shift,`${id} set the wrong RF shift`);
+    const displayShift=`${(expected.shift/1000).toLocaleString('en-US')} kHz`;
+    assert.equal(control('RF shift').text,displayShift,`${id} set the wrong RF shift or displayed it without kHz`);
+    assert.equal(fixedDoppler().enabled,expected.shift!==0,`${id} set the wrong availability for fixed Doppler`);
     const carrier=control('Carrier frequency').text;
     assert.equal(carrier==='Auto'?carrier:Number(carrier),expected.carrier,`${id} set the wrong carrier`);
     assert(control('Link command').text.includes(`--waveform ${expected.waveform} `),
@@ -825,6 +839,19 @@ assert.equal(control('Receive IF').selected,'auto','The UHF preset forced a rece
 assert.match(control('Link estimate and selected settings').text,/^\d+ tone positions · \S+ Hz audio center$/m,
     'The UHF plan did not fit ordinary audio capture');
 await act(11,matrixConsoleTab.id);
+await act(5,fixedDoppler().id,'100 knots');
+await wait(()=>/--doppler \S+/.test(control('Link command')?.text??''));
+assert.equal(control('RF shift').text,'450,000 kHz','Fixed Doppler changed the nominal RF shift');
+assert.equal(Number(control('Link command').text.match(/--shift (\S+)/)?.[1]),450e6,
+    'Fixed Doppler overwrote the nominal RF shift in the saved link command');
+await act(11,matrixSetupTab.id);
+const adjustedShift=control('Link estimate and selected settings').text.match(/^Adjusted RF shift[^\n]*?([\d,]+(?:\.\d+)?)\s*kHz\b/m);
+assert(adjustedShift,'Matrix did not show the effective RF shift for external tuning');
+assert(Math.abs(Number(adjustedShift[1].replaceAll(',',''))-449999.92278)<.001,
+    'A positive receding velocity did not lower the RF shift by the expected amount');
+await act(11,matrixConsoleTab.id);
+await act(5,control('RF shift').id,'144000000');
+await wait(()=>control('RF shift')?.text==='144,000 kHz'&&Number(control('Link command')?.text.match(/--shift (\S+)/)?.[1])===144e6);
 await chooseMatrixPreset('EME');
 await wait(()=>control('Link command')?.text.includes('--rf-oscillator gpsdo-xo'));
 assert.equal(control('Lead-in repeats').displayText,'Auto · Off','Verified-lock EME added a lead-in');
@@ -868,6 +895,13 @@ assert(acousticEstimate.includes('62.5 Hz rate / 62.5 Hz spacing')&&
 await act(11,matrixConsoleTab.id);
 await act(1,control('Link command').id,sub9ReplayLink);
 await act(4,control('Load').id);
+await act(5,control('Loss (dB)').id,'60');
+await act(5,control('TX power').id,'30uW');
+assert.equal(control('TX power').text,'30');
+assert.equal(control('Unit').selected,'uw','The microwatt preset did not set its unit');
+await wait(()=>control('Link command')?.text.includes('--tx-power 30uW --path-loss-db 60'));
+await act(1,control('Link command').id,sub9ReplayLink);
+await act(4,control('Load').id);
 await act(2,control('Unit').id,'w');
 await act(5,control('TX power').id,'50');
 assert.equal(control('TX power').text,'50');
@@ -877,7 +911,7 @@ await act(5,control('Noise (dBm/Hz)').id,'-94');
 await wait(()=>control('Link command')?.text.includes('--tx-power 50mW --path-loss-db 117 --noise-dbm-hz -94'));
 await act(1,control('Link command').id,sub9ReplayLink);
 await act(4,control('Load').id);
-assert.deepEqual(sub9BudgetPresets.map(([label])=>control(label).text),sub9ReplayBudget);
+assert.deepEqual(matrixBudgetPresets.map(([label])=>control(label).text),sub9ReplayBudget);
 await act(2,control('Waterfall plane').id,'spectrum');
 await act(4,control('Run simulation').id);
 await wait(()=>matrixDecision()?.text.includes('DATA accepted · word 173'),15000);

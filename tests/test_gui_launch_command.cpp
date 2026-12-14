@@ -488,6 +488,22 @@ void matrix_link_commands() {
           parse_matrix_link(format_matrix_link(carrier))==carrier&&
           carrier_auto.carrier==MatrixCarrier{}&&parse_matrix_link(format_matrix_link(carrier_auto))==carrier_auto,
           "Absolute Matrix carrier, RF translation and explicit Auto must round trip independently");
+    const auto grouped=parse_matrix_link("--shift '450,000 kHz' --tx-power 30uW --doppler '100 knots'");
+    const auto grouped_command=format_matrix_link(grouped);
+    check(grouped.shift_hz==450e6&&grouped.transmit_power==MatrixPower{30,"uw"}&&
+          grouped.doppler==datapump::tuning::parse_doppler("100 knots").canonical&&
+          grouped_command.find("--tx-power 30uW")!=std::string::npos&&parse_matrix_link(grouped_command)==grouped,
+          "Grouped Matrix RF shift, microwatts and fixed Doppler did not round trip independently");
+    const auto doppler_reset=parse_matrix_link("--doppler 0.000000c");
+    check(doppler_reset.doppler=="0.000000c"&&!partial.doppler&&
+          parse_matrix_link(format_matrix_link(doppler_reset))==doppler_reset,
+          "Matrix lost the distinction between omitting and explicitly clearing fixed Doppler");
+    check(parse_matrix_rf_shift("4.5e8")==450e6&&format_matrix_rf_shift(450e6)=="450,000 kHz"&&
+          format_matrix_rf_shift(0)=="0 kHz",
+          "Matrix RF shift did not support legacy bare Hz and present grouped kHz");
+    for(const auto hz:{119.375,-125.,30'000'001.125,-449'999'922.7804,5.8e9})
+        check(parse_matrix_rf_shift(format_matrix_rf_shift(hz))==hz,
+              "Matrix grouped RF shift formatting changed the input frequency");
     const auto eme=parse_matrix_link("--shift 5.8GHz --rf-oscillator gpsdo-ocxo --if-frequency '432 MHz' "
         "--if-oscillator ic-7100 --rx-tuning-error-hz 15");
     const auto eme_reset=parse_matrix_link("--if-frequency off --rx-tuning-error-hz auto");
@@ -553,8 +569,9 @@ void matrix_link_commands() {
     check(rf_only.carrier_motion==MatrixCarrierMotion{.rf_environment="steady-room"}&&
           parse_matrix_link(format_matrix_link(rf_only))==rf_only,
           "An RF-only Matrix declaration did not preserve the common Auto preset");
-    for(const auto bad:{"--tx-power -1W","--tx-power 0mW","--tx-power 1","--noise-dbm-hz nan",
+    for(const auto bad:{"--tx-power -1W","--tx-power 0mW","--tx-power 0uW","--tx-power 1","--noise-dbm-hz nan",
                         "--modem robust --tx-power 1W","--shift --path-loss-db 5","--oscillator baseband-clock",
+                        "--shift '45,00 kHz'","--shift '1,,000 kHz'","--shift '4.5e,8 Hz'","--doppler 1c",
                         "--carrier -1Hz","--carrier nAn","--carrier 1e10000Hz","--carrier ' '",
                         "--spread-preset 'unknown'","--waveform 15.625-22","--path-loss-db 150;echo","--rate 3600",
                         "--carrier-slew-hz-per-second -0.01","--oscillator-environment snow",
@@ -586,6 +603,11 @@ void matrix_carrier_control_layout() {
     const auto carrier=std::ranges::find(controls,ui::Field::matrix_link_carrier,&ui::Control::field);
     check(carrier!=controls.end()&&carrier->kind==ui::Kind::text&&carrier->slot==ui::Slot::matrix_link_carrier,
           "Matrix Console did not expose an editable absolute carrier control");
+    const auto rf_shift=std::ranges::find(controls,ui::Field::matrix_link_rf_shift,&ui::Control::field);
+    const auto doppler=std::ranges::find(controls,ui::Field::matrix_link_doppler,&ui::Control::field);
+    check(rf_shift!=controls.end()&&rf_shift->kind==ui::Kind::text&&rf_shift->slot==ui::Slot::matrix_link_rf_shift&&
+          doppler!=controls.end()&&doppler->kind==ui::Kind::text&&doppler->slot==ui::Slot::matrix_link_doppler&&
+          !doppler->developer_only,"Matrix Console failed to expose RF shift and fixed Doppler separately");
     for(const auto width:{900,ui::min_width,ui::default_width}) {
         for(const bool developer:{false,true}) {
             const ui::DesktopLayout layout(width,ui::matrix_min_height,true,false,developer);
@@ -594,6 +616,10 @@ void matrix_carrier_control_layout() {
             const auto& side=layout[developer?ui::Slot::matrix_link_command:ui::Slot::matrix_qr];
             check(field.w>=110&&field.x+field.w<=status.x&&status.w>=104&&status.x+status.w<=side.x,
                   "Matrix Carrier compressed the link status or collided with the adjacent Console panel");
+            const auto& shift=layout[rf_shift->slot];
+            const auto& fixed=layout[doppler->slot];
+            check(shift.w>0&&fixed.w>0&&shift.y==fixed.y&&shift.x+shift.w<=fixed.x&&fixed.x+fixed.w<=side.x,
+                  "Matrix RF shift and fixed Doppler overlapped or extended into the adjacent Console panel");
         }
     }
 }
@@ -660,6 +686,14 @@ void startup() {
               "Matrix startup sent the absolute carrier to the wrong modem or lost its precision");
         return 26;
     })==26,"The Matrix carrier command failed through the actual launcher");
+    check(invoke({"--modem=matrix","--simulation","--shift","450,000 kHz","--tx-power","1uW",
+                  "--doppler","-100 kph"},[](Launch launch) {
+        check(!launch.settings&&launch.simulation&&launch.matrix_link&&launch.matrix_link->shift_hz==450e6&&
+              launch.matrix_link->transmit_power==launch_command::MatrixPower{1,"uw"}&&
+              launch.matrix_link->doppler==datapump::tuning::parse_doppler("-100 kph").canonical,
+              "Matrix startup did not forward grouped RF shift, microwatts and fixed Doppler separately");
+        return 26;
+    })==26,"The Matrix grouped shift and Doppler command failed through the actual launcher");
     check(invoke({"--modem","matrix","--tx-power","1500W","--path-loss-db","186","--noise-dbm-hz","-178",
                   "--extra-margin-db","3","--oscillator","crystal","--rf-oscillator","gpsdo-xo",
                   "--spread-preset","eme-focused","--waveform","auto","--shift","5.8e+09",

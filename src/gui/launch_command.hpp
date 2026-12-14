@@ -93,6 +93,9 @@ struct MatrixLinkPatch {
     std::optional<bool> wide_eme_capture;
     std::optional<bool> wide_eme_coarse;
     std::optional<bool> ordinary_eme_capture;
+    // Fixed radial adjustment to the RF translation. Omission preserves the
+    // current selection when applying a partial declaration.
+    std::optional<std::string> doppler;
     bool operator==(const MatrixLinkPatch&) const = default;
 };
 // Matrix accepts partial declarations. The Matrix controller validates the
@@ -100,6 +103,8 @@ struct MatrixLinkPatch {
 MatrixLinkPatch parse_matrix_link(std::string_view command);
 MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> arguments);
 MatrixCarrier parse_matrix_carrier(std::string_view text);
+double parse_matrix_rf_shift(std::string_view text);
+std::string format_matrix_rf_shift(double hz);
 std::string format_matrix_link(const MatrixLinkPatch& settings);
 std::string format_number(double value);
 }

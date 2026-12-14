@@ -91,7 +91,33 @@ std::optional<SpreadTestSuite> selected_suite(Command command) {
     }
 }
 std::size_t index(Field field) { return static_cast<std::size_t>(field); }
-constexpr std::string_view eme_power_preset = "1500";
+struct PowerPreset {
+    std::string_view id, value, unit, label;
+};
+constexpr PowerPreset power_presets[]{
+    {"100W","100","w","100 W"},{"4W","4","w","4 W"},{"1W","1","w","1 W"},
+    {"100mW","100","mw","100 mW"},{"2mW","2","mw","2 mW"},{"1mW","1","mw","1 mW"},
+    {"30uW","30","uw","30 uW"},{"1uW","1","uw","1 uW"},
+    {"50","50","mw","Sub9kHz 50mW"},{"1500","1500","w","EME 1.5 kW"}
+};
+constexpr std::string_view zero_doppler="0.000000c";
+constexpr std::string_view fixed_doppler_presets[]{zero_doppler,"100 knots","-100 knots",
+    "100 mph","-100 mph","100 kph","-100 kph"};
+bool fixed_doppler_available(const launch_command::MatrixLinkPatch& settings) {
+    return settings.shift_hz.value_or(0.)!=0.&&settings.waveform!="sub9"&&
+        (!settings.carrier||!settings.carrier->hz||*settings.carrier->hz>=9000.);
+}
+double effective_rf_shift(const launch_command::MatrixLinkPatch& settings) {
+    const auto nominal=*settings.shift_hz;
+    if(!settings.doppler||!fixed_doppler_available(settings))return nominal;
+    return std::copysign(tuning::doppler_carrier_hz(std::abs(nominal),tuning::parse_doppler(*settings.doppler)),nominal);
+}
+std::string fixed_doppler_text(const launch_command::MatrixLinkPatch& settings) {
+    if(!settings.doppler||!fixed_doppler_available(settings))return std::string(zero_doppler);
+    for(const auto preset:fixed_doppler_presets)
+        if(tuning::parse_doppler(preset).canonical==*settings.doppler)return std::string(preset);
+    return *settings.doppler;
+}
 struct LinkPreset {
     std::string_view id, label, command;
 };
@@ -135,7 +161,7 @@ std::string environment_interval(double seconds) {
 bool link_declaration(Field field) {
     return field==Field::matrix_profile||(field>=Field::matrix_link_loss&&field<=Field::matrix_link_carrier_slew)||
         field==Field::matrix_link_tuned_rf_error||field==Field::matrix_link_if_frequency||
-        field==Field::matrix_link_if_oscillator||field==Field::matrix_link_capture;
+        field==Field::matrix_link_if_oscillator||field==Field::matrix_link_capture||field==Field::matrix_link_doppler;
 }
 bool conditional_carrier_motion(const datapump::matrix::LinkPlan& plan) {
     return plan.search.long_carrier_wander_hz>0.f&&!plan.search.carrier_slew_hz_per_second;
@@ -203,7 +229,7 @@ std::string simulation_description(const datapump::matrix::Simulation& simulatio
     if(const auto& model=simulation.oscillators) {
         const auto phase=model->phase_rad_sqrt_s*180./std::numbers::pi;
         text+="\nClock ±"+number(model->clock_bound_ppm)+" ppm";
-        text+=" · RF shift "+number(model->shift_hz)+" Hz";
+        text+=" · RF shift "+launch_command::format_matrix_rf_shift(model->shift_hz);
         if(model->shift_hz!=0.) {
             const auto ppm=model->shared_reference?model->clock_bound_ppm:model->rf_bound_ppm;
             text+=" ±"+number(ppm)+" ppm";
@@ -258,6 +284,7 @@ std::optional<double> unit_value_to_watts(std::string_view text,std::string_view
         if(used!=text.size())return {};
         if(unit=="w")return value;
         if(unit=="mw")return value/1000.;
+        if(unit=="uw")return value/1'000'000.;
         if(unit=="dbm") {
             if(allow_zero&&value==-std::numeric_limits<double>::infinity())return 0.;
             return std::pow(10.,(value-30.)/10.);
@@ -271,7 +298,7 @@ std::string watts_to_unit(double watts,std::string_view unit) {
         if(watts>0&&std::isfinite(watts))return launch_command::format_number(10.*std::log10(watts)+30.);
         return std::to_string(10.*std::log10(watts)+30.);
     }
-    const auto value=unit=="mw"?watts*1000.:watts;
+    const auto value=unit=="uw"?watts*1'000'000.:unit=="mw"?watts*1000.:watts;
     return std::isfinite(value)?launch_command::format_number(value):std::to_string(value);
 }
 std::string power_triplet(double watts) {
@@ -350,7 +377,7 @@ struct Controller::Impl {
             {"fine","Fine phase acquire"},{"trajectories","Carrier trajectories"}});
         choice(fields[index(Field::matrix_covariance_mode)],"off",{{"off","Off"},{"on","On"}});
         choice(fields[index(Field::matrix_radio_mode)],"off",{{"off","Off · existing 0.7 transmit path"},{"calibrated","Radio calibrated"}});
-        choice(fields[index(Field::matrix_radio_fsk_unit)],"mw",{{"w","W"},{"mw","mW"},{"dbm","dBm"}});
+        choice(fields[index(Field::matrix_radio_fsk_unit)],"mw",{{"w","W"},{"mw","mW"},{"uw","uW"},{"dbm","dBm"}});
         choice(fields[index(Field::matrix_radio_cover_unit)],"mw",{{"w","W"},{"mw","mW"},{"dbm","dBm"}});
         choice(fields[index(Field::matrix_radio_reference_unit)],"w",{{"w","W"},{"mw","mW"},{"dbm","dBm"}});
         choice(fields[index(Field::matrix_helper_tx)],"off",{{"off","Off"},{"on","On · experimental Helper waveform"}});
@@ -414,19 +441,33 @@ struct Controller::Impl {
         fields[index(Field::matrix_cover_ratio)].text="0";
         fields[index(Field::matrix_energy_aperture)].text="1";
         fields[index(Field::matrix_radio_fsk)].text="1";
-        fields[index(Field::matrix_radio_fsk)].options={
-            {"50","Sub9kHz 50mW"},{std::string(eme_power_preset),"EME 1.5 kW"}};
+        for(const auto& preset:power_presets)
+            fields[index(Field::matrix_radio_fsk)].options.push_back({std::string(preset.id),std::string(preset.label)});
         fields[index(Field::matrix_radio_cover)].text="0";
         fields[index(Field::matrix_radio_reference)].text="100";
         fields[index(Field::matrix_link_loss)].text="154";
-        fields[index(Field::matrix_link_loss)].options={
-            {"109","Sub9kHz Night 109dB"},{"117","Sub9kHz Day 117dB"},{"186","EME 186 dB"}};
+        auto& loss_options=fields[index(Field::matrix_link_loss)].options;
+        for(const auto loss:{60,90,120,150,170,180,200,220,250,270}) {
+            const auto value=std::to_string(loss);
+            loss_options.push_back({value,value+" dB"});
+        }
+        loss_options.insert(loss_options.end(),{
+            {"109","Sub9kHz Night 109dB"},{"117","Sub9kHz Day 117dB"},{"186","EME 186 dB"}});
         fields[index(Field::matrix_link_noise)].text="-174";
         fields[index(Field::matrix_link_noise)].options={
             {"-89","Sub9kHz Night -89dBm/Hz"},{"-94","Sub9kHz Day -94dBm/Hz"},{"-178","EME -178 dBm/Hz"}};
         fields[index(Field::matrix_link_reserve)].text="3";
-        fields[index(Field::matrix_link_rf_shift)].text="0";
-        fields[index(Field::matrix_link_rf_shift)].options={{"5800000000","EME 5.8 GHz"}};
+        auto& rf_shift=fields[index(Field::matrix_link_rf_shift)];
+        rf_shift.text=launch_command::format_matrix_rf_shift(0.);
+        for(const auto hz:{0,1'000'000,3'500'000,7'000'000,10'000'000,14'000'000,28'000'000})
+            rf_shift.options.push_back({std::to_string(hz),launch_command::format_matrix_rf_shift(hz)});
+        rf_shift.options.insert(rf_shift.options.end(),{{"30000000","HF 30 MHz"},{"144000000","VHF 144 MHz"},
+            {"450000000","UHF 450 MHz"},{"5800000000","EME 5.8 GHz"}});
+        auto& doppler=fields[index(Field::matrix_link_doppler)];
+        doppler.text=zero_doppler;
+        doppler.enabled=false;
+        for(const auto value:fixed_doppler_presets)
+            doppler.options.push_back({std::string(value),std::string(value)});
         auto& if_frequency=fields[index(Field::matrix_link_if_frequency)];
         if_frequency.text="Off";
         if_frequency.options={{"Off","Off"},{"27000000","27 MHz"},{"144000000","144 MHz"},{"432000000","432 MHz"}};
@@ -1027,12 +1068,12 @@ struct Controller::Impl {
         };
         const auto if_frequency=optional_number(Field::matrix_link_if_frequency,"Off","Radio IF");
         const auto& capture=fields[index(Field::matrix_link_capture)].selected;
-        return {.transmit_power=launch_command::MatrixPower{number(Field::matrix_radio_fsk,"TX power"),
+        launch_command::MatrixLinkPatch settings{.transmit_power=launch_command::MatrixPower{number(Field::matrix_radio_fsk,"TX power"),
                 fields[index(Field::matrix_radio_fsk_unit)].selected},
             .path_loss_db=number(Field::matrix_link_loss,"Path loss"),
             .noise_dbm_hz=number(Field::matrix_link_noise,"Receiver noise density"),
             .reserve_db=number(Field::matrix_link_reserve,"Extra margin"),
-            .shift_hz=number(Field::matrix_link_rf_shift,"RF shift"),
+            .shift_hz=launch_command::parse_matrix_rf_shift(fields[index(Field::matrix_link_rf_shift)].text),
             .baseband_oscillator=fields[index(Field::matrix_link_baseband)].selected,
             .shift_oscillator=fields[index(Field::matrix_link_shift_oscillator)].selected,
             .spread=fields[index(Field::matrix_link_spread)].selected,
@@ -1044,7 +1085,12 @@ struct Controller::Impl {
                 std::optional{fields[index(Field::matrix_link_if_oscillator)].selected}:std::nullopt,
             .wide_eme_capture=capture=="wide-eme"||capture=="wide-eme-coarse"?std::optional{true}:std::nullopt,
             .wide_eme_coarse=capture=="wide-eme-coarse"?std::optional{true}:std::nullopt,
-            .ordinary_eme_capture=capture=="ordinary"?std::optional{true}:std::nullopt};
+            .ordinary_eme_capture=capture=="ordinary"?std::optional{true}:std::nullopt,.doppler={}};
+        if(fixed_doppler_available(settings)) {
+            const auto doppler=tuning::parse_doppler(fields[index(Field::matrix_link_doppler)].text);
+            if(doppler.velocity_c!=0.)settings.doppler=doppler.canonical;
+        }
+        return settings;
     }
     static datapump::matrix::LinkInputs link_inputs(const launch_command::MatrixLinkPatch& settings) {
         if(!settings.transmit_power||!settings.path_loss_db||!settings.noise_dbm_hz||!settings.reserve_db||
@@ -1053,9 +1099,9 @@ struct Controller::Impl {
         const auto& power=*settings.transmit_power;
         const auto watts=unit_value_to_watts(launch_command::format_number(power.value),power.unit,false);
         if(!watts||!std::isfinite(*watts)||*watts<=0)
-            throw std::invalid_argument("TX power must be positive in W, mW or dBm");
+            throw std::invalid_argument("TX power must be positive in W, mW, uW or dBm");
         datapump::matrix::LinkInputs inputs{.transmit_dbm=10.*std::log10(*watts)+30.,.path_loss_db=*settings.path_loss_db,
-            .noise_dbm_hz=*settings.noise_dbm_hz,.reserve_db=*settings.reserve_db,.shift_hz=*settings.shift_hz,
+            .noise_dbm_hz=*settings.noise_dbm_hz,.reserve_db=*settings.reserve_db,.shift_hz=effective_rf_shift(settings),
             .baseband_oscillator=*settings.baseband_oscillator,.shift_oscillator=*settings.shift_oscillator,
             .spread=*settings.spread};
         if(settings.carrier)inputs.carrier_hz=settings.carrier->hz;
@@ -1190,6 +1236,7 @@ struct Controller::Impl {
         link_error.clear();
         try {
             const auto settings=link_settings();
+            fields[index(Field::matrix_link_doppler)].enabled=fixed_doppler_available(settings);
             const auto inputs=link_inputs(settings);
             refresh_oscillator_options(&inputs);
             const auto active=profile();
@@ -1203,6 +1250,14 @@ struct Controller::Impl {
                 display<<'\n';
             }
             display<<"Received "<<plan.received_dbm<<" dBm · C/N₀ "<<plan.cn0_db_hz<<" dB-Hz\n";
+            if(inputs.shift_hz!=*settings.shift_hz) {
+                display<<"Adjusted RF shift "<<launch_command::format_matrix_rf_shift(inputs.shift_hz);
+                if(inputs.if_radio)
+                    display<<" · set converter oscillator to "<<launch_command::format_matrix_rf_shift(
+                        inputs.shift_hz-inputs.if_radio->frequency_hz);
+                else display<<" · set on external oscillator";
+                display<<'\n';
+            }
             describe_oscillator_environment(display,inputs,plan.profile);
             if(plan.requires_automatic_tuning)
                 display<<"Receiver tuning required · modeled acquisition "<<plan.estimated_tuning_seconds<<" s · "
@@ -1352,9 +1407,16 @@ struct Controller::Impl {
         applied_link=plan;
         applied_fsk_watts=declared_fsk_watts();
         accepted_link_settings=link_settings();
+        fields[index(Field::matrix_link_rf_shift)].text=launch_command::format_matrix_rf_shift(*accepted_link_settings.shift_hz);
+        fields[index(Field::matrix_link_doppler)].text=fixed_doppler_text(accepted_link_settings);
         link_draft_changed=false;
         link_apply_at.reset();
         std::string feedback=conditional_carrier_motion(plan)?"Daily model only":"Accepted";
+        const auto rf_shift=plan.declared_oscillators.shift_hz;
+        if(rf_shift!=*accepted_link_settings.shift_hz) {
+            const auto external=rf_shift-accepted_link_settings.if_frequency_hz.value_or(0.);
+            feedback+=" · Set RF "+launch_command::format_matrix_rf_shift(std::round(external*1000.)/1000.);
+        }
         if(plan.profile.wide_if_capture||plan.profile.wide_eme_capture) {
             const auto usb_retune=plan.profile.transmit_audio_center_hz()-
                 plan.profile.receive_audio_center_hz();
@@ -2447,6 +2509,7 @@ void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch
         // Partial edits below preserve the other settings.
         settings.carrier.reset();
         settings.carrier_motion.reset();
+        settings.doppler.reset();
         settings.receive_tuned_rf_error_hz.reset();
         settings.if_frequency_hz.reset();
         settings.if_oscillator.reset();
@@ -2465,6 +2528,7 @@ void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch
     merge(&Patch::waveform);
     merge(&Patch::carrier_motion);
     merge(&Patch::carrier);
+    merge(&Patch::doppler);
     merge(&Patch::receive_tuned_rf_error_hz);
     merge(&Patch::if_frequency_hz);
     merge(&Patch::if_oscillator);
@@ -2485,7 +2549,8 @@ void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch
     set_number(Field::matrix_link_loss,*settings.path_loss_db);
     set_number(Field::matrix_link_noise,*settings.noise_dbm_hz);
     set_number(Field::matrix_link_reserve,*settings.reserve_db);
-    set_number(Field::matrix_link_rf_shift,*settings.shift_hz);
+    impl_->fields[index(Field::matrix_link_rf_shift)].text=launch_command::format_matrix_rf_shift(*settings.shift_hz);
+    impl_->fields[index(Field::matrix_link_doppler)].text=fixed_doppler_text(settings);
     impl_->fields[index(Field::matrix_link_tuned_rf_error)].text=settings.receive_tuned_rf_error_hz.value_or(0.)==0.?
         "Auto":launch_command::format_number(*settings.receive_tuned_rf_error_hz);
     impl_->fields[index(Field::matrix_link_if_frequency)].text=settings.if_frequency_hz.value_or(0.)==0.?
@@ -2803,6 +2868,7 @@ void Controller::edit(Field field,std::string value) {
     if((impl_->wide_offset_active()||impl_->sub9_active())&&manual_search_control(field))return;
     if(impl_->sub9_active()&&manual_link_geometry(field))return;
     auto& state=impl_->fields[index(field)];
+    if(field==Field::matrix_link_doppler&&!state.enabled)return;
     if(state.text==value)return;
     state.text=std::move(value);++impl_->revision;
     if(field==Field::matrix_link_command) {
@@ -2829,12 +2895,13 @@ void Controller::edit(Field field,std::string value) {
     if(field==Field::matrix_shift||field==Field::matrix_epoch)restart_live();
 }
 void Controller::preset_transmit_power(std::string value) {
+    const auto preset=std::ranges::find(power_presets,value,&PowerPreset::id);
+    if(preset==std::end(power_presets))return;
     auto& power=impl_->fields[index(Field::matrix_radio_fsk)].text;
     auto& unit=impl_->fields[index(Field::matrix_radio_fsk_unit)].selected;
-    const auto preset_unit=value==eme_power_preset?"w":"mw";
-    if(power==value&&unit==preset_unit)return;
-    power=std::move(value);
-    unit=preset_unit;
+    if(power==preset->value&&unit==preset->unit)return;
+    power=preset->value;
+    unit=preset->unit;
     impl_->refresh_link_draft(Field::matrix_radio_fsk,false);
     apply_pending_link();
     ++impl_->revision;

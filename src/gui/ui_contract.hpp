@@ -56,7 +56,7 @@ enum class Field {
     matrix_security, matrix_key_status, matrix_volume,
     matrix_suite_status, matrix_suite_results, matrix_suite_test_to_fail, matrix_qr_brightness,
     matrix_link_tuned_rf_error, matrix_link_if_frequency, matrix_link_if_oscillator, matrix_link_capture,
-    matrix_preamble_repeats, matrix_header_status, matrix_link_preset, count
+    matrix_preamble_repeats, matrix_header_status, matrix_link_preset, matrix_link_doppler, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,

@@ -21,7 +21,9 @@ active plane's scale. Thin amber brackets sit outside the detected tone's
 frequency bin so its intensity remains visible.
 
 The compact link declarations at the top of Console apply automatically.
-Normally leave **Carrier frequency** on **Auto** and set **RF shift (Hz)**.
+Normally leave **Carrier frequency** on **Auto** and set **RF shift**. The
+Console displays shifts in kHz. Bare inputs and saved `--shift` values
+are in Hz. You can also enter a frequency with units, such as `450,000 kHz`.
 An entered carrier is the absolute frequency including RF shift. The local
 audio center is the entered carrier minus the shift. The same carrier field
 accepts manual entries and the [Sub9 presets](#sub9-waveform-and-carrier).
@@ -610,7 +612,7 @@ Direct scoring stays in production.
 
 ### Configure from the link budget
 
-Enter DATA transmit power in W, mW or dBm, net path loss, input-referred
+Enter DATA transmit power in W, mW, uW or dBm, net path loss, input-referred
 receiver noise density and the extra margin to budget. The default −174 dBm/Hz
 is an ideal thermal reference near 290 K. Enter a higher noise density for
 receiver noise figure and site noise as appropriate. Spread, baseband oscillator
@@ -620,7 +622,14 @@ nominal audio shift still addresses and places the keyed Matrix tones. The
 oscillator presets supply pairwise ppm allowances and illustrative phase
 diffusion parameters. The spread preset supplies the Doppler law, width and
 path delay. Constant radial motion shifts the
-carrier. A deterministic rate of change requires separate information about
+carrier. **Fixed Doppler** calculates an external RF oscillator setting for
+constant radial motion. Positive velocity means receding and lowers the
+magnitude of the shift. The link estimate shows the adjusted setting to use on
+the radio or converter. At 450 MHz, 100 knots gives about 449,999.922780 kHz.
+The launch command keeps the nominal `--shift` and the separate `--doppler`
+value. Zero RF shift and Sub9 disable the adjustment. The modeled spread
+remains governed by the selected spread preset.
+A deterministic rate of change requires separate information about
 motion or the oscillator, so routine link setup uses no linear drift trial.
 Matrix Simulation retains independent actual drift and receiver drift trials
 for stress tests. [ITU-R HF channel model](https://www.itu.int/dms_pubrec/itu-r/rec/f/R-REC-F.1487-0-200005-I%21%21PDF-E.pdf#page=4)

@@ -282,6 +282,10 @@ void Application::preset(const ui::Control& declaration,const std::string& id) {
         impl_->matrix_controller.preset_transmit_power(found->id);
         return;
     }
+    if(declaration.field==ui::Field::matrix_link_rf_shift) {
+        edit(declaration,launch_command::format_matrix_rf_shift(launch_command::parse_matrix_rf_shift(found->id)));
+        return;
+    }
     edit(declaration,found->id);
     if(!fast_ui::owns(declaration.field)&&!legacy_ui::owns(declaration.field))impl_->controller.commit_target(declaration.field);
 }
@@ -931,6 +935,7 @@ int gui_main(int argc,char** argv,const char* backend,const std::function<int(La
                     <<"--noise-dbm-hz -174 --extra-margin-db 3 --oscillator crystal\n"
                     <<"--rf-oscillator baseband-clock --spread-preset hf-midlatitude-moderate --shift 0].\n"
                     <<"  --carrier auto|FREQUENCY selects the absolute carrier including RF shift.\n"
+                    <<"  --doppler VELOCITY gives a fixed external RF shift adjustment, e.g. \"100 knots\".\n"
                     <<"  --oscillator-environment auto|steady-room|indoor-hvac|rapid-thermal|verified-lock|offset-only (default auto).\n"
                     <<"  --baseband-oscillator-environment ID and --rf-oscillator-environment ID override the common preset for each reference.\n"
                     <<"  --carrier-slew-hz-per-second 0.005 supplies a measured override in Hz/s.\n"

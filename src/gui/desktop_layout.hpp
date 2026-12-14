@@ -70,7 +70,7 @@ enum class Slot {
     matrix_suite_results,
     matrix_eme_suite_all, matrix_acoustic_suite_spreads,
     matrix_eme_suite_ic7100_if, matrix_eme_suite_cb_lead_in, matrix_eme_suite_ic_lead_in,
-    matrix_preamble_repeats, matrix_header_status, matrix_link_preset,
+    matrix_preamble_repeats, matrix_header_status, matrix_link_preset, matrix_link_doppler,
     count
 };
 inline constexpr bool persistent_slot(Slot slot) {
@@ -268,12 +268,25 @@ struct DesktopLayout {
             {Slot::matrix_link_loss,92},{Slot::matrix_link_noise,112},{Slot::matrix_link_margin,96},
             {Slot::matrix_link_carrier,172}},104+matrix_gap);
         if(matrix_developer_mode) {
-            place_row(matrix_link_second_y,{{Slot::matrix_link_baseband,194},{Slot::matrix_link_environment,140},
-                {Slot::matrix_link_shift_oscillator,208},{Slot::matrix_link_rf_environment,140},
-                {Slot::matrix_link_spread,202},{Slot::matrix_link_rf_shift,106}});
+            constexpr int baseband_width=172,shift_width=190,environment_width=120,environment_min_width=80;
+            place_row(matrix_link_second_y,{{Slot::matrix_link_baseband,baseband_width+environment_width+matrix_link_gap},
+                {Slot::matrix_link_shift_oscillator,shift_width+environment_width+matrix_link_gap},
+                {Slot::matrix_link_spread,182},{Slot::matrix_link_rf_shift,140},{Slot::matrix_link_doppler,136}});
+            // Keep each environment legible as its pair compresses on narrow windows.
+            const auto place_environment=[&](Slot oscillator_slot,Slot environment_slot,int oscillator_width) {
+                auto& oscillator=out[oscillator_slot];
+                const int gap=std::min(matrix_link_gap,oscillator.w);
+                const int available=oscillator.w-gap;
+                const int environment=std::clamp(available*environment_width/(oscillator_width+environment_width),
+                    std::min(available,environment_min_width),available);
+                oscillator.w=available-environment;
+                out[environment_slot]={oscillator.x+oscillator.w+gap,oscillator.y,environment,oscillator.h};
+            };
+            place_environment(Slot::matrix_link_baseband,Slot::matrix_link_environment,baseband_width);
+            place_environment(Slot::matrix_link_shift_oscillator,Slot::matrix_link_rf_environment,shift_width);
         } else {
             place_row(matrix_link_second_y,{{Slot::matrix_link_baseband,194},{Slot::matrix_link_shift_oscillator,208},
-                {Slot::matrix_link_spread,202},{Slot::matrix_link_rf_shift,106}});
+                {Slot::matrix_link_spread,202},{Slot::matrix_link_rf_shift,140},{Slot::matrix_link_doppler,120}});
         }
         const auto& link_carrier=out[Slot::matrix_link_carrier];
         const int matrix_link_status_x=link_carrier.x+link_carrier.w+matrix_gap;

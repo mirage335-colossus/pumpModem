@@ -132,7 +132,7 @@ bool owns(Field field) {
            field==Field::matrix_qr_brightness||field==Field::matrix_link_tuned_rf_error||
            field==Field::matrix_link_if_frequency||field==Field::matrix_link_if_oscillator||
            field==Field::matrix_link_capture||field==Field::matrix_preamble_repeats||
-           field==Field::matrix_header_status||field==Field::matrix_link_preset;
+           field==Field::matrix_header_status||field==Field::matrix_link_preset||field==Field::matrix_link_doppler;
 }
 bool owns(Command command) {
     return (command >= Command::matrix_start && command <= Command::matrix_next)||
@@ -185,9 +185,13 @@ const std::vector<Control>& screen() {
         [] {auto c=matrix_page(Kind::choice,Field::matrix_link_spread,Command::none,Page::console,1,"Doppler / delay",
                     "Uses the Fast Modem spread declarations. Auto chooses an FSK rate and spacing that fit the declared Doppler and delay.");
             c.slot=Slot::matrix_link_spread;return c;}(),
-        [] {auto c=matrix_page(Kind::text,Field::matrix_link_rf_shift,Command::none,Page::console,1,"RF shift (Hz)",
-                    "Physical RF shift used to calculate oscillator error. The preset dropdown loads common operating configurations. Nominal shift is a small audio-grid translation used by Matrix addressing.");
+        [] {auto c=matrix_page(Kind::text,Field::matrix_link_rf_shift,Command::none,Page::console,1,"RF shift",
+                    "Physical RF shift used to calculate oscillator error. Values display in kHz. Enter a frequency with units or a bare number in Hz.");
             c.slot=Slot::matrix_link_rf_shift;return c;}(),
+        [] {auto c=matrix_page(Kind::text,Field::matrix_link_doppler,Command::none,Page::console,1,"Fixed Doppler",
+                    "Calculates a fixed adjustment for the external RF shift oscillator. Positive velocity means receding and lowers the frequency magnitude. "
+                    "Inactive at zero RF shift and for Sub9. The link estimate shows the adjusted oscillator setting.");
+            c.slot=Slot::matrix_link_doppler;c.byte_limit=128;return c;}(),
         [] {auto c=matrix_page(Kind::label,Field::matrix_link_status,Command::none,Page::console,0,"",
                     "Matrix applies valid link settings automatically. The Matrix Modem tab shows the detailed estimate.");
             c.slot=Slot::matrix_link_status;c.font_size=12;c.purpose=ControlPurpose::presentation;return c;}(),
