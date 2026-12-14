@@ -5285,41 +5285,48 @@ void sub9_blind_utc_capture() {
         }), "Matrix Sub9 admitted a mismatched UTC address");
 }
 
-void uhf_ic7100_link_and_reception() {
+void ic7100_link_and_reception(double shift_hz) {
     using namespace datapump::matrix;
     using namespace std::chrono_literals;
     const Profile geometry{.address_mode = AddressMode::utc};
     const LinkInputs link{.transmit_dbm = 46.020599913279625, .path_loss_db = 200., .noise_dbm_hz = -174.,
-        .reserve_db = 3., .shift_hz = 450e6, .baseband_oscillator = "crystal", .shift_oscillator = "ic-7100",
+        .reserve_db = 3., .shift_hz = shift_hz, .baseband_oscillator = "crystal", .shift_oscillator = "ic-7100",
         .spread = "hf-best"};
+    const auto band = "Matrix " + std::to_string(static_cast<unsigned>(shift_hz / 1e6)) + " MHz";
+    const bool uhf = shift_hz == 450e6;
+    const double rf_tolerance = shift_hz / 1e6; // Two endpoints each within 0.5 ppm.
     const auto plan = plan_link(link, geometry);
-    require(plan.fits, "Matrix rejected the 450 MHz IC-7100 link: " + plan.limit);
+    require(plan.fits, band + " rejected the IC-7100 link: " + plan.limit);
 
     const auto& profile = plan.profile;
     const auto center = profile.receive_audio_center_hz();
     const auto first = profile.position_begin();
     const auto last = first + profile.position_extent() - 1;
-    require(!profile.wide_audio_capture() && !plan.requires_automatic_tuning && !plan.recommended_lead_in_repeats &&
-            plan.uncompensated_rf_error_hz == 450. && plan.search.carrier_radius_hz > 450.f &&
-            plan.search.carrier_slew_hz_per_second && *plan.search.carrier_slew_hz_per_second >= 1.8 &&
+    require(profile.iq_rate() == 8000 && profile.copies == 1 && profile.position_count() == 128 &&
+            profile.cells_per_tone == (uhf ? 48u : 64u) && !profile.wide_audio_capture() &&
+            !plan.requires_automatic_tuning && !plan.recommended_lead_in_repeats &&
+            plan.uncompensated_rf_error_hz == rf_tolerance && plan.search.carrier_radius_hz > rf_tolerance &&
+            plan.search.carrier_slew_hz_per_second && *plan.search.carrier_slew_hz_per_second >= .004 * rf_tolerance &&
             plan.search.clock_tolerance_ppm == 100.f && plan.margin_db >= link.reserve_db &&
             plan.minimum_capture_audio_hz <= center + profile.position_hz(first) - plan.carrier_error_hz &&
             plan.maximum_capture_audio_hz >= center + profile.position_hz(last) + plan.carrier_error_hz &&
             plan.minimum_capture_audio_hz >= wide_offset_audio_low_hz &&
             plan.maximum_capture_audio_hz <= wide_offset_audio_high_hz && spread_compatible(profile, link.spread),
-            "Matrix 450 MHz plan lost ordinary SSB capture, the declared oscillator allowances or link reserve");
+            band + " plan lost the short full-pool SSB waveform, declared oscillator allowances or link reserve");
     const auto explicit_search = plan_search_for_profile(link, profile);
     require(explicit_search.carrier_radius_hz == plan.search.carrier_radius_hz &&
             explicit_search.carrier_slew_hz_per_second == plan.search.carrier_slew_hz_per_second &&
             explicit_search.wide_offset_guard_hz == plan.search.wide_offset_guard_hz &&
             explicit_search.spread_bins == plan.search.spread_bins &&
             explicit_search.wide_offset_section_bins == plan.search.wide_offset_section_bins,
-            "Matrix manual receive planning changed the Auto search at 450 MHz");
+            band + " manual receive planning changed the Auto search");
 
-    auto outside_capture = link;
-    outside_capture.shift_oscillator = "cb-ssb";
-    const auto rejected = plan_link(outside_capture, geometry);
-    require(!rejected.fits, "Matrix accepted ±18 kHz of RF uncertainty in its SSB receive capture");
+    if (uhf) {
+        auto outside_capture = link;
+        outside_capture.shift_oscillator = "cb-ssb";
+        const auto rejected = plan_link(outside_capture, geometry);
+        require(!rejected.fits, "Matrix accepted ±18 kHz of RF uncertainty in its SSB receive capture");
+    }
 
     constexpr std::array<std::uint16_t, 1> word_341{341}, word_173{173};
     constexpr std::array<std::uint16_t, 2> continued_words{341, 173};
@@ -5330,9 +5337,12 @@ void uhf_ic7100_link_and_reception() {
         std::chrono::milliseconds scheduled_offset;
         double arrival_seconds;
     };
-    const std::array cases{Case{16176, -1, word_173, 0ms, 2.23}, Case{16176, -1, word_173, 0ms, 10.1},
-        Case{16176, -1, word_173, 0ms, 60.}, Case{16176, -1, word_341, 29ms, 2.23},
-        Case{7633, 1, continued_words, 29ms, 2.23}};
+    const Case late_cold_arrival{16176, -1, word_173, 0ms, 60.};
+    const Case stronger_continuation{7633, 1, continued_words, 29ms, 2.23};
+    const std::array vhf_cases{late_cold_arrival, stronger_continuation};
+    const std::array uhf_cases{Case{16176, -1, word_173, 0ms, 2.23}, Case{16176, -1, word_173, 0ms, 10.1},
+        late_cold_arrival, Case{16176, -1, word_341, 29ms, 2.23}, stronger_continuation};
+    const auto cases = uhf ? std::span<const Case>(uhf_cases) : std::span<const Case>(vhf_cases);
     const auto key = datapump::Crypto::amateur();
     auto search = plan.search;
     search.compute = Compute::cpu;
@@ -5364,10 +5374,10 @@ void uhf_ic7100_link_and_reception() {
                     events.push_back(std::move(event));
         });
         require(oscillator && oscillator->observed_samples == processing.received &&
-                sign * (sign > 0 ? oscillator->maximum_rf_hz : oscillator->minimum_rf_hz) > 430. &&
+                sign * (sign > 0 ? oscillator->maximum_rf_hz : oscillator->minimum_rf_hz) > (430. / 450.) * rf_tolerance &&
                 std::max(-oscillator->minimum_carrier_slew_hz_per_second,
-                         oscillator->maximum_carrier_slew_hz_per_second) > .1,
-                "Matrix 450 MHz replay missed oscillator motion near the signed RF tolerance edge");
+                         oscillator->maximum_carrier_slew_hz_per_second) > (.1 / 450.) * rf_tolerance,
+                band + " replay missed oscillator motion near the signed RF tolerance edge");
         const auto opening = utc_data_start_at_or_after(*channel.scheduled_data_utc, profile.utc_opening_period());
         const auto data_address = utc_transmit_word_address(profile, opening, 0);
         const auto quiet_address = utc_transmit_word_address(profile, opening, payloads.size());
@@ -5383,7 +5393,7 @@ void uhf_ic7100_link_and_reception() {
                 events.back().scored_through > events[payloads.size() - 1].scored_through + profile.block_samples() / 2;
         }();
         if (!recovered) {
-            auto diagnostic = "Matrix 450 MHz replay lost DATA at address " + std::to_string(data_address) +
+            auto diagnostic = band + " replay lost DATA at address " + std::to_string(data_address) +
                 " or quiet at address " + std::to_string(quiet_address) + " with seed " + std::to_string(seed) +
                 ", arrival " + std::to_string(arrival_seconds) + " s and " + std::to_string(processing.input_gaps) +
                 " gaps. Expected words";
@@ -5404,8 +5414,13 @@ void uhf_ic7100_link_and_reception() {
 
 int main(int argc, const char* const* argv) {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--vhf") {
+            ic7100_link_and_reception(144e6);
+            std::cout << "Matrix VHF simulation validation passed\n";
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--uhf") {
-            uhf_ic7100_link_and_reception();
+            ic7100_link_and_reception(450e6);
             std::cout << "Matrix UHF simulation validation passed\n";
             return 0;
         }
@@ -5445,7 +5460,8 @@ int main(int argc, const char* const* argv) {
         rate_only_carrier_reception();
         carrier_restart_nominates_both_fragments();
         environmental_carrier_planning();
-        uhf_ic7100_link_and_reception();
+        ic7100_link_and_reception(144e6);
+        ic7100_link_and_reception(450e6);
         automatic_tuner_recenters_from_keyed_data();
         eme_rf_references_and_external_tuning();
         coarse_wide_eme_half_tone_acquisition();

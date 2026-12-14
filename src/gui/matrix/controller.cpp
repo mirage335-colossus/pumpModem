@@ -110,7 +110,10 @@ constexpr LinkPreset link_presets[]{
         "--waveform auto --shift 3e+07 --carrier auto --oscillator-environment auto"},
     {"vhf","VHF","--tx-power 40W --path-loss-db 200 --noise-dbm-hz -174 --extra-margin-db 3 "
         "--oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-best "
-        "--waveform auto --shift 1.44e+08 --carrier auto --oscillator-environment auto"}
+        "--waveform auto --shift 1.44e+08 --carrier auto --oscillator-environment auto"},
+    {"uhf","UHF","--tx-power 40W --path-loss-db 200 --noise-dbm-hz -174 --extra-margin-db 3 "
+        "--oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-best "
+        "--waveform auto --shift 4.5e+08 --carrier auto --oscillator-environment auto"}
 };
 void choice(FieldState& state,std::string selected,std::initializer_list<std::pair<const char*,const char*>> options) {
     state.selected=std::move(selected);

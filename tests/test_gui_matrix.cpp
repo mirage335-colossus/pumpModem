@@ -3577,7 +3577,7 @@ void matrix_console_applies_link_presets() {
     const auto& console_controls=ui::console_screen();
     const auto sizing=app.window_sizing();
     constexpr std::array expected_presets{std::pair{"select","Select preset"},std::pair{"acoustic","Acoustic"},
-        std::pair{"sub9","Sub9"},std::pair{"eme","EME"},std::pair{"hf","HF"},std::pair{"vhf","VHF"}};
+        std::pair{"sub9","Sub9"},std::pair{"eme","EME"},std::pair{"hf","HF"},std::pair{"vhf","VHF"},std::pair{"uhf","UHF"}};
     const auto preset_view=app.control(preset);
     check(preset_view.visible&&preset_view.enabled&&preset_view.state.selected=="select"&&
           preset_view.state.options.size()==expected_presets.size()&&
@@ -3680,6 +3680,9 @@ void matrix_console_applies_link_presets() {
         "--shift 3e7 --carrier auto --oscillator-environment auto");
     check(app.field(F::matrix_link_carrier).text=="Auto",
           "The HF preset did not keep an automatic absolute carrier");
+    check_preset("uhf","--tx-power 40W --path-loss-db 200 --noise-dbm-hz -174 --extra-margin-db 3 "
+        "--oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-best --waveform auto "
+        "--shift 4.5e+08 --carrier auto --oscillator-environment auto");
     check_preset("vhf","--tx-power 40W --path-loss-db 200 --noise-dbm-hz -174 --extra-margin-db 3 "
         "--oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-best --waveform auto "
         "--shift 1.44e+08 --carrier auto --oscillator-environment auto",true);

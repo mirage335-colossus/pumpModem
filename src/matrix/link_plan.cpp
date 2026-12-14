@@ -1129,13 +1129,14 @@ LinkPlan plan_wide_offset(LinkPlan base, const LinkInputs& inputs, const tuning:
             base.carrier_error_hz = std::max(base.carrier_error_hz, carrier_error);
             for (const auto cells : wide_offset_long_tone_holds) {
                 const bool is_longer_two_visit = profile.copies == 2 && cells > wide_offset_extended_two_visit_hold;
-                if (cells < first || cells > last ||
-                    is_longer_two_visit != longer_two_visits ||
-                    !valid_wide_offset_long_tone_hold(profile.copies, cells)) continue;
+                if (cells < first || cells > last || is_longer_two_visit != longer_two_visits) continue;
                 profile.cells_per_tone = cells;
-                if (!compatible(profile, channel)) continue;
+                if (!profile.valid_rolling_tone_hold() || !compatible(profile, channel)) continue;
                 compatible_pool = true;
                 const auto slew = carrier_slew_for_profile(inputs, profile, motion);
+                // The shorter SSB visits share DATA-anchored tracking and
+                // use the declared slew bank for their sensitivity estimate.
+                if (profile.short_ssb_rolling_waveform() && !slew) continue;
                 Search search;
                 try {
                     profile.validate();

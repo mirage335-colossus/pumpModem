@@ -25,11 +25,13 @@ Normally leave **Carrier frequency** on **Auto** and set **RF shift (Hz)**.
 An entered carrier is the absolute frequency including RF shift. The local
 audio center is the entered carrier minus the shift. The same carrier field
 accepts manual entries and the [Sub9 presets](#sub9-waveform-and-carrier).
-Choose **Acoustic**, **Sub9**, **EME**, **HF**, or **VHF** from **Select preset**
-at the right of the tabs to apply a complete link configuration. The
-VHF preset uses 40 W at 144 MHz with 200 dB path loss, −174 dBm/Hz noise,
-a 3 dB reserve, a crystal baseband, an IC-7100-class RF reference and HF Best
-spread. The QR preview shows the active outgoing text draft. Use the
+Choose **Acoustic**, **Sub9**, **EME**, **HF**, **VHF**, or **UHF** from
+**Select preset** at the right of the tabs to apply a complete link
+configuration. The VHF and UHF presets use 144 MHz and 450 MHz RF shifts,
+respectively. Both use 40 W, 200 dB path loss, −174 dBm/Hz noise, a 3 dB
+reserve, a crystal baseband, an IC-7100-class RF reference, and HF Best
+spread. Waveform, carrier, and oscillator environments are set to Auto.
+The QR preview shows the active outgoing text draft. Use the
 dropdown to the left of **Select preset** to set
 **Normal**, **Dim**, **Dark**, or **Off**. Click the preview to enlarge it
 for scanning. [Optical QR transfers](qr.md)
@@ -1447,10 +1449,24 @@ reference, and abrupt radio retuning lies outside the declared
 continuous-motion envelope.
 [Measured HF Doppler and delay](https://www.frontiersin.org/journals/astronomy-and-space-sciences/articles/10.3389/fspas.2026.1848834/full)
 
-For the VHF preset's link budget with **RF shift** edited to **450 MHz**,
-Auto can retain all 128 positions at 15.625 Hz spacing in ordinary SSB
-capture. The IC-7100-class declaration requires ±450 Hz of relative RF
-offset and about 1.8 Hz/s of slew. When the established holds cannot meet
+For the **VHF** preset at **144 MHz**, Auto uses a 64-cell visit with
+2.048 s checkpoints, taking 131.072 s per DATA word at 4.96 dB modeled
+margin. The previous 96-cell plan took 196.608 s. Both plans use the full
+128-position pool. On a Ryzen 5 PRO 5650U with four CPU workers, two
+30 s noise-only windows took 0.027–0.028 compute seconds per scored
+second with the 64-cell plan, compared with 0.030 for the previous plan.
+The 48-cell candidate at 144 MHz also met the reserve, with quiet service
+of 0.041–0.060 compute seconds per scored second.
+Bounded confirmation added about 0.17 s of receiver time to a matched
+short-lead DATA replay. It also recovered a diffuse 60 s arrival and
+scored quiet, where the old waveform admitted a false DATA word. Use
+matching Auto plans at both peers because the 64-cell VHF timing differs
+from the earlier plan.
+
+For the **UHF** preset at **450 MHz**, Auto can retain all 128 positions
+at 15.625 Hz spacing in ordinary SSB capture. The IC-7100-class
+declaration requires ±450 Hz of relative RF offset and about 1.8 Hz/s of
+slew. When the established holds cannot meet
 the reserve, Auto can use a single 48-cell visit per tone with 1.024 s
 checkpoints. The shorter word limits the excursion that any one carrier
 search must cover. A passing cold search compares a further timing

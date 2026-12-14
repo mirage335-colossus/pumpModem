@@ -287,7 +287,7 @@ const matrixHeader=()=>snapshot.controls.find(item=>item.persistent&&item.kind==
     item.geometry.frame.y===12&&item.text.startsWith('Matrix '));
 assert.equal(matrixPreset()?.selected,'select','Matrix preset did not start on Select preset');
 assert.deepEqual(matrixPreset().options.map(option=>[option.id,option.label]),
-    [['select','Select preset'],['acoustic','Acoustic'],['sub9','Sub9'],['eme','EME'],['hf','HF'],['vhf','VHF']]);
+    [['select','Select preset'],['acoustic','Acoustic'],['sub9','Sub9'],['eme','EME'],['hf','HF'],['vhf','VHF'],['uhf','UHF']]);
 assert(matrixHeader(),'Matrix did not publish its session status in the top row');
 assert(matrixQr()?.bitmap?.width>0&&matrixQr()?.bitmap?.height>0&&matrixBrightness,
     'Matrix Console did not show its message QR preview and brightness choice');
@@ -776,7 +776,9 @@ const matrixPresets=[
     ['HF',{power:'2',unit:'mw',loss:'150',noise:'-170',margin:'3',baseband:'crystal',rf:'cb-ssb',
         spread:'hf-worst',shift:3e7,carrier:'Auto',waveform:'auto',command:'--tx-power 2mW --path-loss-db 150 --noise-dbm-hz -170'}],
     ['VHF',{power:'40',unit:'w',loss:'200',noise:'-174',margin:'3',baseband:'crystal',rf:'ic-7100',
-        spread:'hf-best',shift:1.44e8,carrier:'Auto',waveform:'auto',command:'--tx-power 40W --path-loss-db 200 --noise-dbm-hz -174'}]
+        spread:'hf-best',shift:1.44e8,carrier:'Auto',waveform:'auto',command:'--tx-power 40W --path-loss-db 200 --noise-dbm-hz -174'}],
+    ['UHF',{power:'40',unit:'w',loss:'200',noise:'-174',margin:'3',baseband:'crystal',rf:'ic-7100',
+        spread:'hf-best',shift:4.5e8,carrier:'Auto',waveform:'auto',command:'--tx-power 40W --path-loss-db 200 --noise-dbm-hz -174'}]
 ];
 const linkCommandGeometry=control('Link command').geometry;
 const loadLinkBox=control('Load').geometry.widget;
@@ -791,7 +793,10 @@ const chooseMatrixPreset=async(id)=>{
 };
 for(const [id,expected] of matrixPresets) {
     await chooseMatrixPreset(id);
-    await wait(()=>control('Link command')?.text.includes(expected.command));
+    await wait(()=>{
+        const command=control('Link command')?.text;
+        return command?.includes(expected.command)&&Number(command.match(/--shift (\S+)/)?.[1])===expected.shift;
+    });
     assert.equal(control('TX power').text,expected.power,`${id} set the wrong TX power`);
     assert.equal(control('Unit').selected,expected.unit,`${id} set the wrong TX power unit`);
     assert.equal(control('Loss (dB)').text,expected.loss,`${id} set the wrong path loss`);
@@ -809,10 +814,17 @@ for(const [id,expected] of matrixPresets) {
     assert(control('Link command').text.includes(`--oscillator-environment ${environment}`),
         `${id} exported the wrong oscillator environment`);
 }
-const savedVhfCommand=control('Link command').text;
+const savedUhfCommand=control('Link command').text;
+assert.match(savedUhfCommand,/--carrier auto(?:\s|$)/,'UHF exported the wrong carrier selection');
+await wait(()=>snapshot.controls.some(item=>item.kind==='label'&&item.text==='Accepted'));
 await wait(()=>matrixPreset()?.selected==='select',2500);
-assert.equal(control('Link command').text,savedVhfCommand,'Returning to Select preset reloaded the link');
-assert.equal(control('Carrier frequency').text,'Auto','Loading VHF after Sub9 left the explicit carrier behind');
+assert.equal(control('Link command').text,savedUhfCommand,'Returning to Select preset reloaded the link');
+assert.equal(control('Lead-in repeats').enabled,false,'UHF enabled a tuning preamble');
+await act(11,matrixSetupTab.id);
+assert.equal(control('Receive IF').selected,'auto','The UHF preset forced a receive IF');
+assert.match(control('Link estimate and selected settings').text,/^\d+ tone positions · \S+ Hz audio center$/m,
+    'The UHF plan did not fit ordinary audio capture');
+await act(11,matrixConsoleTab.id);
 await chooseMatrixPreset('EME');
 await wait(()=>control('Link command')?.text.includes('--rf-oscillator gpsdo-xo'));
 assert.equal(control('Lead-in repeats').displayText,'Auto · Off','Verified-lock EME added a lead-in');
