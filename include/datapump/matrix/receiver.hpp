@@ -336,8 +336,8 @@ struct SimulationWork {
 
 struct Processing {
     Work schedule, projection, cpu, gpu, coherent, statistical, timing, helper;
-    Work opening_verification;
-    std::uint64_t opening_rejections = 0;
+    Work opening_verification, coherent_opening_verification;
+    std::uint64_t opening_rejections = 0, coherent_opening_rejections = 0;
     // Accelerator work overlaps these stage totals, rather than adding to them.
     Work projection_vulkan, coherent_vulkan, coherent_tensor;
     Work projection_cuda_fft, projection_matrix_dft, projection_bounded_matrix, projection_split, projection_split_cpu;
@@ -388,6 +388,8 @@ struct Processing {
     std::optional<double> helper_carrier_hz;
     std::uint64_t helper_observed_through = 0;
     std::uint64_t received = 0, scored_through = 0;
+    // One DATA aperture with both guards, before additional onset hypotheses.
+    std::uint64_t acquisition_fill_samples = 0;
     std::uint64_t input_gaps = 0;
     CaptureUtcSource capture_utc_source = CaptureUtcSource::unavailable;
     bool acquisition_exhausted = false;
@@ -410,7 +412,8 @@ struct Processing {
     bool long_wander_maximum_bounded = false; // Maximum of measured candidates in a partly certified search.
 
     std::uint64_t cpu_assignments() const {
-        return cpu.assignments + host_projection_assignments + host_coherent_assignments + opening_verification.assignments;
+        return cpu.assignments + host_projection_assignments + host_coherent_assignments +
+            opening_verification.assignments + coherent_opening_verification.assignments;
     }
     std::uint64_t gpu_assignments() const {
         return gpu.assignments + projection_vulkan.assignments + coherent_vulkan.assignments +

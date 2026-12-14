@@ -4043,9 +4043,10 @@ maximum of one covered false opening per day, or one per 10,000 word
 durations when that interval is longer. This is a bound under the model of
 independent receive-key placements for a fixed capture and opening lattice.
 The live rate for a fixed key and real background interference remains
-unmeasured. Coherent-only and statistical decisions, already aligned DATA,
-and the separate Sub9, hopping, Helper-aided and fine-phase searches retain
-their own admission rules.
+unmeasured. The [coherent check](#coherent-only-openings-in-white-noise)
+shares this budget on eligible one-cell words. Statistical decisions,
+already aligned DATA, Sub9, hopping, Helper-aided and fine-phase searches
+retain their own admission rules.
 
 The receiver checks passing energy, trajectory and restart finalists from
 the search. If the highest-scoring energy or trajectory candidate fails,
@@ -4109,8 +4110,109 @@ and 3.69 against 6.70. Combined directional and placement evidence was
 opening budget assigned to phase. The 18 dB case cleared that bound with
 45.18. The 18 dB replay's same-noise quiet control admitted no DATA under
 the current rule. The combined calculation remains experimental.
-The documented coherent-only quiet admissions remain an open source of false
-openings. [Quadratic tail bound, Remark 2.3](https://www.cs.columbia.edu/~djhsu/papers/quadratic-ecp.pdf)
+The directional approach was therefore not adopted.
+[Quadratic tail bound, Remark 2.3](https://www.cs.columbia.edu/~djhsu/papers/quadratic-ecp.pdf)
+
+#### Coherent-only openings in white noise
+
+The ordinary blind UTC receiver now checks coherent candidates that could
+open a message when no energy candidate passed in their group. It retains
+up to three distinct address/word finalists per group and affine trial.
+The same check covers both the CPU and accelerator search after projection
+confirmation. It applies to one-cell tones with at most 1/16 cell of
+accumulated clock slip at the outer trial. This includes Acoustic and EME.
+It does not change the transmitted bits, power, duration, public search
+menu, tracking or physical quiet-slot rules.
+
+For each finalist the receiver compares each keyed bin with the other
+orthogonal bins in its row, keeping the measured phase. The phase test
+can succeed even when the energy test fails. A smooth power limit reduces
+the influence of isolated loud bins. Only a nonzero clock trial needs
+fresh FFTs, to keep the samples disjoint and avoid interpolation-induced
+noise correlations. The check charges every searched coherent window,
+word, address, carrier, clock, drift and timing choice. On these profiles
+the two families each receive half the opening allowance. This is a
+white-Gaussian model for phase and an independent-placement model for
+energy. Neither certifies a rate in live interference or authenticates the
+sender. [Derivation and assumptions](../_ref/algorithms-matrixModem/fsk-presence-calibration.md#coherent-opening-verification)
+
+In a [stratified calculation](../_appraisal/algorithms-matrixModem/coherent-openings/README.md)
+with 108,000 paired draws per preset, estimated passing **full-window
+nominees per day at the center carrier and zero clock trial** fell from
+4.36 to 0.0247 for Acoustic and from 1.23 to 0.00784 for EME. These are
+counts for one part of the search. An operator sees only the winners
+after the receiver compares overlapping trials and enters tracking.
+The old cutoff alone admitted a conditioned Acoustic noise candidate
+scoring 20.42 against 20. The new check rejected it. The 16 dB UTC
+control above retained payload 173 and physical completion. Separate
+18 dB controls passed with a 26 dB stronger stationary tone and with
+each sign of 100 ppm clock error at a half-bin carrier offset.
+There is a sensitivity cost near threshold. In 512 matched draws at
+16 dB, correct full-window nominations fell from 471 to 413 for Acoustic
+and from 485 to 430 for EME. At 18 and 20 dB each retained 512/512.
+These counts exclude the independent energy fallback.
+Run `build/dev/test_matrix_simulation --coherent-openings` for these
+[native controls](../tests/test_matrix_simulation.cpp).
+
+#### Measuring false openings on Console presets
+
+Use the native simulator with the [Console declarations](../src/gui/matrix/controller.cpp),
+converting TX power to dBm. For example, this tests Acoustic.
+
+```sh
+build/dev/matrix_simulation --link-auto --waveform auto --tx-dbm 30 \
+  --path-loss-db 4.21 --noise-dbm-hz -73.5 --extra-margin-db 60 \
+  --oscillator crystal --rf-oscillator crystal --spread-preset none \
+  --shift 0 --carrier auto --oscillator-environment auto --quiet-slots 1 \
+  --quiet --quiet-listen-seconds 60 --compute cpu --workers 2 --no-detector
+```
+
+`--quiet-listen-seconds` feeds a continuous stream of fresh Gaussian IQ
+through one receiver. The requested interval follows one word plus both
+acquisition guards. The reported exposure excludes this fill and the
+unscored tail. Each first DATA counts once until physical completion,
+with separate counts by admitting branch. A gap, exhausted search, zero
+scored span or any opening fails the check. The interval can be up to
+seven days of simulated input. This developer probe leaves the GUI Test
+Suites at one replay per case.
+
+These two-worker CPU replays on a Ryzen 5 PRO 5650U each produced **zero
+openings and zero input gaps**. Times are scored onset spans in seconds.
+Scores are raw detector maxima before the finalist checks.
+
+| Console setting | Requested s | Scored s | Energy peak / cutoff | Coherent peak / cutoff |
+| --- | ---: | ---: | ---: | ---: |
+| Acoustic | 60 | 60.00 | 5.48 / 8.50 | 17.37 / 20 |
+| EME | 60 | 59.96 | 5.81 / 8.50 | 16.92 / 20 |
+| Sub9 | 12800 | 12796.88 | 3.40 / 8.50 | — |
+| HF | 196.608 | 196.61 | 3.87 / 9.33 | — |
+| VHF | 131.072 | 129.02 | 4.40 / 9.33 | — |
+| UHF | 98.304 | 97.28 | 4.30 / 9.26 | — |
+| Startup | 15728.64 | 15728.64 | 4.08 / 9.55 | — |
+
+No quiet finalist crossed the ordinary trigger in this screen. To stress
+the second check, three-second runs lowered only the coherent trigger to
+9. It rejected all 279 Acoustic and 414 EME finalists in 0.009 and
+0.145 s of verification time respectively. Both of these presets also recovered
+one wanted transmission and admitted no DATA on a separate unrelated-key
+transmission at nominal level (payload 173, propagation seed 32531).
+The two checks used independent background noise. These short replays
+cannot establish a daily false-opening rate. Compare exposure and counts
+per preset, without pooling different searches or treating adjacent
+trials as independent.
+
+The [audio fixture](../tests/test_matrix_audio.cpp) also tests the
+production capture path with dated 48 kHz real PCM. It mixes and filters
+to 4 kHz before interpolating to 32 kHz for Acoustic or 16 kHz for EME.
+At the relaxed trigger of 9, white Gaussian PCM and a separate colored
+stream with impulses each produced 87 rejected Acoustic nominees over
+0.926 s and 126 rejected EME nominees over 0.892 s. There were no openings
+or input gaps. The colored fixture adds half the previous innovation and
+a 40-standard-deviation impulse every 19,313 samples. Reproduce with
+`build/dev/test_matrix_audio --quiet-presets`. Physical devices and
+long-term rates under live interference remain unqualified.
+
+#### Optional fine phase and covariance searches
 
 The optional simulation and command-line **Fine phase acquire** searches
 integer sample apertures, sub-sample signed phase slopes, and residual carrier

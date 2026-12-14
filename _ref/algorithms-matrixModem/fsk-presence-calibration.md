@@ -62,6 +62,63 @@ If the wanted and D decoy **whole-block scores** are exchangeable under a declar
 
 One affordable route is to derive conservative family bounds for a stated noise model, then exercise a relaxed, measurable false rate on held-out complete receiver episodes through all admission and selection steps. Exact marginal bounds with a union budget do not require independent hypotheses. They do require valid single-attempt tails after every data-dependent operation. Model-based numbers should carry their noise law. For comparison, zero exceedances of a *frozen* threshold in n independent, identically distributed null blocks gives a one-sided 95% binomial upper bound of `1−0.05^(1/n)`. A zero-event demonstration needs 29,956 independent quiet blocks at 10⁻⁴ or 2,995,731 at 10⁻⁶. Reuse the frozen threshold on independent new blocks. Multiple keys, overlapping alignments and scores from the same received episode do not multiply the number of independent operating episodes. The count explains the value of proving what is tractable and reporting the attainable holdout bound. [Prior episode-level validation guidance](../highFidelity-triple_Robust_Modem/Fable-5.2/86-statistics-and-calculation-checks.md).
 
+## Coherent opening verification
+
+**Theoretical white-IQ calculation.** Fix the UTC template, onset, affine
+correction, carrier, word and dyadic window before observing noise. Assume
+independent, zero-mean circular Gaussian samples, white within each
+nonoverlapping rectangular cell. The scale may differ between cells.
+The selected complex FFT coefficient and its orthogonal references are
+independent before common normalization. The two-times oversampled FFT
+contributes only every second bin at the same carrier offset. Exclude the
+selected bin from the references. For nonzero clock error use disjoint raw
+apertures and a unit-modulus rotation fixed by the template. Interpolating
+the noise would not preserve the independence assumption.
+
+Let X be the selected power. Order the other m powers and cap each at
+the kth smallest, k = floor(7m/8). This limits the influence of a few
+strong unrelated bins. Write S for the sum after capping. In units of
+the actual mean power, exponential order-statistic spacing j has rate
+m − j + 1. [The spacings are independent](https://www.stat.purdue.edu/~dasgupta/orderstats.pdf#page=12).
+Each spacing through j = k
+appears exactly m − j + 1 times in S, so S has the Gamma(k,1) law.
+Independence of X gives P(X/S ≥ r) = (1 + r)⁻ᵏ by the gamma Laplace
+transform. Thus q = k log(1 + X/S) has the unit exponential law. The
+selected phase remains uniform and independent of q. Compare the
+single-order-statistic calculation above and the background in
+[Rohling, 1983](https://ece.iisc.ac.in/~cmurthy/E1_244/Slides/Rohling.pdf#page=9).
+
+To limit the influence of a single interferer, set
+`q' = −log(exp(−8) + (1 − exp(−8)) exp(−q))`.
+The new phasor has the keyed, carrier-corrected phase and magnitude
+√q′. This is exactly a unit circular Gaussian conditioned on power
+below eight under the model. Simply clipping at eight would create an
+atom there. Sum the phasors within each of g disjoint groups, including
+any partial last group. T is the sum of their squared magnitudes divided
+by the individual group lengths. Before conditioning, T is Gamma(g,1).
+For N tones the probability of all caps holding is (1 − exp(−8))ᴺ.
+Consequently the conditioned upper tail is bounded by
+
+```text
+min(1, exp(−T) × Σ[j=0…g−1] T^j/j! / (1 − exp(−8))^N).
+```
+
+Compare its negative log with the log of the full public trial count
+over the longer of one day and 10,000 word durations, charging the
+coherent branch its share. This union bound requires no independence
+between overlapping hypotheses. Checking the selected winners only is
+safe for this upper bound because they are a subset of the charged
+templates. The code uses the trivial bound one when T ≤ g. The
+[paired calculation](../../_appraisal/algorithms-matrixModem/coherent-openings/README.md)
+estimates the full-window contribution at the center carrier and nominal
+clock using the native scorer.
+
+These assumptions are stronger than mere absence of a wanted signal.
+Passband ripple, persistent emissions, clipping, noncircular noise,
+overlapping apertures and other forms of correlation can change the
+tail. The calculation is for exact arithmetic. It does not bound a
+particular sound card or an active wrong-key signal.
+
 ## Two consecutive quiet decisions
 
 Continue the public calendar and decide each observed slot. Confirm completion only after two consecutive physically scored absences. Erasure, missing input and resource exhaustion supply no evidence of physical quiet. Test resumed transmission after an interior fade and continue through the channel and receiver filter tails after the final payload. Score exact payload and completion by a stated horizon. A deep enough fade of a still-transmitting source really can yield receiver observations indistinguishable from quiet. [Physical-completion contract](../../docs/robust-manual-capacity.md#physical-completion-and-security).

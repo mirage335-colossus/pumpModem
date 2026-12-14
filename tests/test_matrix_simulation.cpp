@@ -10,6 +10,7 @@
 #include "channel_random_process.hpp"
 #include "matrix/automatic_tuner.hpp"
 #include "../src/matrix/carrier_trajectory.hpp"
+#include "matrix/coherent_opening.hpp"
 #include "../src/matrix/cover.hpp"
 #include "../src/matrix/fractional.hpp"
 #include "matrix/long_power.hpp"
@@ -2984,6 +2985,94 @@ void fast_waveform_affine_reception() {
             "Matrix fast waveform used the wrong carrier units or did not execute the explicit clock trials");
 }
 
+void coherent_noise_finalist() {
+    using namespace datapump::matrix;
+    // A rare Gaussian draw conditioned on one template's complex projection.
+    // Replace just that component, preserving the orthogonal noise. This is a
+    // counterexample at the real trigger, not an unweighted rate measurement.
+    const Profile profile{.copies = 1, .address_mode = AddressMode::utc, .waveform = Waveform::fast_62};
+    const auto opening = utc_data_start_at_or_after(UtcTime{std::chrono::seconds{1'800'000'000}},
+                                                    profile.utc_opening_period());
+    const auto key = datapump::Crypto::amateur();
+    const auto schedule = make_utc_opening_schedule(profile, key, utc_opening_address(opening, profile.utc_opening_period()));
+    const auto direction = modulate(profile, schedule, 173);
+    const auto scale = std::sqrt(double(direction.size()));
+    std::vector<Sample> iq(direction.size() + cell_samples);
+    std::mt19937_64 random(4);
+    for (auto& sample : iq) {
+        const double power = -std::log((.5 + double(random() >> 12)) * 0x1p-52);
+        const double phase = 2 * std::numbers::pi * double(random() >> 12) * 0x1p-52;
+        sample = Sample(std::polar(std::sqrt(power), phase));
+    }
+    std::complex<double> projection{};
+    for (std::size_t i = 0; i < direction.size(); ++i)
+        projection += std::complex<double>(iq[i]) * std::conj(std::complex<double>(direction[i]));
+    const auto correction = Sample((std::polar(std::sqrt(28.), .625) - projection / scale) / scale);
+    for (std::size_t i = 0; i < direction.size(); ++i) iq[i] += correction * direction[i];
+
+    const Search search{.ordinal_count = 1, .carrier_radius_hz = 15.625f, .workers = 2,
+                        .compute = Compute::cpu, .acquisition_window_samples = 0};
+    Receiver receiver(profile, key, search);
+    receiver.set_capture_utc(opening);
+    const auto receipts = receiver.push(iq);
+    const auto processing = receiver.processing();
+    require(processing.coherent_maximum > search.coherent_cutoff && processing.acquisition_exhausted &&
+            processing.coherent_opening_rejections > 0 && receipts.empty(),
+            "Matrix admitted an Acoustic noise finalist above the ordinary coherent cutoff");
+
+    // Two independent groups, the last partial. An isolated bin with no
+    // background is capped at eight, so the sum has power 16 + 8.
+    detail::CoherentOpeningTail tail;
+    std::array<double, 3> reference{};
+    require(tail.add(1., reference, false) && tail.add(1., reference, true) && tail.add(1., reference, true) &&
+            std::abs(tail.negative_log_bound() - (24. - std::log(25.) + 3 * std::log1p(-std::exp(-8.)))) < 1.e-10,
+            "Matrix coherent opening tail used the wrong partial-window normalization");
+}
+
+void coherent_utc_openings() {
+    using namespace datapump::matrix;
+    coherent_noise_finalist();
+    const Profile profile{.address_mode = AddressMode::utc};
+    const UtcTime opening{std::chrono::seconds{1'797'235'474}};
+    const auto key = datapump::Crypto::amateur();
+    constexpr std::uint16_t payload = 173;
+    const auto schedule = make_utc_opening_schedule(profile, key, utc_opening_address(opening, profile.utc_opening_period()));
+    const auto source = modulate(profile, schedule, payload);
+
+    const auto replay = [&](double block_en0_db, double clock_ppm, double blocker) {
+        Search search{.ordinal_count = 1, .quiet_slots = 2, .workers = 2, .compute = Compute::cpu,
+                      .acquisition_window_samples = 64, .clock_trial_ppm = float(std::abs(clock_ppm))};
+        const double variance = profile.block_samples() / std::pow(10., block_en0_db / 10.);
+        std::mt19937_64 rng(1);
+        std::normal_distribution<double> noise(0, std::sqrt(variance / 2));
+        const double arrival = clock_ppm ? detail::fractional_support_samples : 0.;
+        const double carrier = clock_ppm ? 3.125 : 0.; // Half-bin shift reverses phase on odd slots.
+        std::vector<Sample> capture(3 * profile.block_samples() + profile.tone_samples() + 1024);
+        for (std::size_t i = 0; i < capture.size(); ++i) {
+            const double time = (double(i) - arrival) * (1. + clock_ppm * 1.e-6);
+            const auto signal = detail::sample_bandlimited(source, time);
+            capture[i] = Sample(signal * std::polar(1., 2 * std::numbers::pi * carrier * time / sample_rate) +
+                                blocker + std::complex<double>{noise(rng), noise(rng)});
+        }
+        Receiver receiver(profile, key, search);
+        receiver.set_capture_utc(opening);
+        const auto receipts = receiver.push(capture);
+        const auto& processing = receiver.processing();
+        require(processing.coherent_opening_verification.assignments > 0,
+                "Matrix UTC coherent opening bypassed verification");
+        require(receipts.size() == 3 && receipts[0].decision == Decision::data && receipts[0].acquired &&
+                receipts[0].payload == payload && receipts[0].coherent_window == profile.tone_count() &&
+                receipts[0].clock_ppm == clock_ppm && receipts[0].carrier_hz == carrier &&
+                receipts[0].alternate && receipts[0].alternate->score < receipts[0].alternate->cutoff &&
+                receipts[1].decision == Decision::quiet && receipts[2].decision == Decision::complete,
+                "Matrix lost a coherent-only UTC word, its clock hypothesis or its physical quiet closure");
+    };
+    replay(16., 0., 0.); // Near-threshold word with insufficient per-tone energy evidence.
+    replay(18., 0., 20.); // Persistent narrow carrier, 26 dB above the wanted signal.
+    replay(18., -100., 0.);
+    replay(18., 100., 0.);
+}
+
 void fine_phase_acquisition() {
     using namespace datapump::matrix;
     const Profile profile;
@@ -5563,6 +5652,11 @@ void vhf_cb_wide_if_and_rf_restart(bool aurora_worst = false, bool check_wrong_k
 
 int main(int argc, const char* const* argv) {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--coherent-openings") {
+            coherent_utc_openings();
+            std::cout << "Matrix coherent UTC opening validation passed\n";
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--oscillator-planning") {
             environmental_carrier_planning();
             std::cout << "Matrix oscillator planning validation passed\n";
@@ -5665,6 +5759,7 @@ int main(int argc, const char* const* argv) {
         waveform_spread_reception();
         fast_waveform_affine_reception();
         run();
+        coherent_utc_openings();
         fine_phase_acquisition();
         utc_calendar_reacquires_from_capture();
         coarse_group_ordering();

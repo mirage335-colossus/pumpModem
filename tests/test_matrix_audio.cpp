@@ -457,6 +457,64 @@ void require_utc_capture() {
         throw std::runtime_error("Matrix live UTC capture mishandled muted, renewed, or discontinuous provider dates");
 }
 
+void require_quiet_preset_audio() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    const auto key = Crypto::amateur();
+    for (bool eme : {false, true}) {
+        const LinkInputs inputs = eme ?
+            LinkInputs{.transmit_dbm = 30 + 10 * std::log10(1500.), .path_loss_db = 186., .noise_dbm_hz = -178.,
+                       .shift_hz = 5.8e9, .shift_oscillator = "gpsdo-xo", .spread = "eme-focused",
+                       .oscillator_environment = OscillatorEnvironment::verified_lock} :
+            LinkInputs{.transmit_dbm = 30., .path_loss_db = 4.21, .noise_dbm_hz = -73.5, .reserve_db = 60.,
+                       .shift_oscillator = "crystal", .spread = "none"};
+        const auto plan = plan_link(inputs, Profile{.address_mode = AddressMode::utc});
+        if (!plan.fits) throw std::runtime_error("Matrix quiet PCM preset failed planning");
+        auto search = plan.search;
+        search.compute = Compute::cpu;
+        search.workers = 2;
+        // Exercise the second gate frequently through live downmix, filtering
+        // and interpolation. Only the provisional nomination cutoff is relaxed.
+        search.coherent_cutoff = 9.f;
+        fixture_iq_rate = plan.profile.iq_rate();
+        const auto frames = plan.profile.audio_samples(plan.profile.block_samples()) + rate;
+        for (bool colored : {false, true}) {
+            std::mt19937 random(1543 + 2 * eme + colored);
+            std::normal_distribution<float> noise(0.f, .01f);
+            float previous = 0.f;
+            streaming_capture = StreamingCaptureFixture{frames, [&](std::span<float> pcm, std::size_t first) {
+                for (auto& sample : pcm) {
+                    const float innovation = noise(random);
+                    sample = colored ? innovation + .5f * previous : innovation;
+                    if (colored && first % 19313 == 431) sample += .4f;
+                    previous = innovation;
+                    ++first;
+                }
+            }};
+            capture_segments = {{0, UtcTime{std::chrono::seconds{1'800'000'000}}}};
+            Processing stats;
+            unsigned admissions = 0;
+            listen(plan.profile, key, search, "fixture", [&](SessionUpdate update) {
+                processed_iq_samples.store(update.processing.received);
+                stats = std::move(update.processing);
+                for (const auto& receipt : update.receipts)
+                    if (receipt.decision == Decision::data || receipt.decision == Decision::complete) ++admissions;
+            });
+            streaming_capture.reset();
+            capture_segments.clear();
+            const auto checked = stats.coherent_opening_verification.assignments;
+            if (admissions || stats.input_gaps || stats.acquisition_exhausted ||
+                stats.scored_through < stats.acquisition_fill_samples + fixture_iq_rate / 2 ||
+                !checked || checked != stats.coherent_opening_rejections)
+                throw std::runtime_error("Matrix PCM noise opened DATA or did not exercise coherent verification");
+            std::cout << (eme ? "EME" : "Acoustic") << (colored ? " colored/impulsive" : " white")
+                      << " PCM rejected " << checked << " coherent nominees in "
+                      << double(stats.scored_through - stats.acquisition_fill_samples) / fixture_iq_rate << " s\n";
+        }
+    }
+    fixture_iq_rate = sample_rate;
+}
+
 void require_fast_utc_audio() {
     using namespace std::chrono;
     using namespace datapump;
@@ -1129,6 +1187,10 @@ int main(int argc, char* argv[]) {
     using namespace datapump;
     using namespace datapump::matrix;
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--quiet-presets") {
+            require_quiet_preset_audio();
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--wide-long") {
             require_wide_long_audio_capture();
             std::cout << "Matrix wide long audio round-trip and physical quiet completion passed.\n";
@@ -1578,6 +1640,7 @@ int main(int argc, char* argv[]) {
             throw std::runtime_error("Matrix UTC reservation incorrectly restricted an independently keyed transmission");
 
         require_fast_utc_audio();
+        require_quiet_preset_audio();
         require_eme_train_playback(false);
         require_eme_train_playback(true);
         require_utc_same_bucket_restart();

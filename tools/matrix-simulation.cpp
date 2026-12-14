@@ -90,6 +90,7 @@ struct Options {
     std::optional<unsigned> quiet_slots;
     double quiet_advance = 0;
     std::optional<double> quiet_window;
+    std::optional<double> quiet_listen;
     bool detector = true;
     bool fine_phase = false;
     StageCompute projection = StageCompute::automatic;
@@ -196,6 +197,7 @@ Options parse(int argc, char** argv) {
                          "[--drift HZ_PER_S] [--drift-trial HZ_PER_S] "
                          "[--covariance-width HZ] [--covariance-delay MS] "
                          "[--quiet-slots 1|2] [--quiet] [--quiet-advance SECONDS] [--quiet-window-seconds SECONDS] [--no-detector]\n"
+                         "[--quiet-listen-seconds SECONDS]\n"
                          "--link-auto applies the declared link's waveform and receiver search on the UTC calendar.\n"
                          "With --link-auto, --carrier is the absolute RF frequency, including --shift. Otherwise it is the manual offset in Hz.\n"
                          "With --link-auto, --if-frequency and --if-oscillator declare an independent IF radio in the positive RF shift.\n"
@@ -219,6 +221,7 @@ Options parse(int argc, char** argv) {
                          "For rolling long holds, vulkan selects GPU FFT and matrix-dft selects Vulkan Tensor projection.\n"
                          "--quiet-window-seconds times two consecutive receiver pushes after the first scored group.\n"
                          "With this option --quiet-advance supplies extra warm-up before timing.\n"
+                         "--quiet-listen-seconds streams fresh Gaussian noise through one receiver for a continuous interval.\n"
                          "--arrival is the first transmitted sample; with Helper enabled it is the Helper lead start.\n"
                          "--utc-clock-offset selects the UTC calendar instead of ordinal controls. A positive value makes\n"
                          "the receiver clock read later. The test input range is -60 to +60 seconds.\n"
@@ -464,6 +467,7 @@ Options parse(int argc, char** argv) {
         else if (flag == "--quiet-slots") options.quiet_slots = number<unsigned>(value, flag);
         else if (flag == "--quiet-advance") options.quiet_advance = number<double>(value, flag);
         else if (flag == "--quiet-window-seconds") options.quiet_window = number<double>(value, flag);
+        else if (flag == "--quiet-listen-seconds") options.quiet_listen = number<double>(value, flag);
         else if (flag == "--arrival-window") options.arrival_window = number<double>(value, flag);
         else if (flag == "--utc-clock-offset") options.utc_clock_offset = number<double>(value, flag);
         else if (flag == "--clock-ppm") options.clock_ppm = number<double>(value, flag);
@@ -603,6 +607,11 @@ Options parse(int argc, char** argv) {
     if (options.quiet_window && (!options.quiet ||
         !(*options.quiet_window > 0 && *options.quiet_window <= 120)))
         throw std::invalid_argument("Quiet timing window needs --quiet and must be greater than zero and at most 120 seconds");
+    if (options.quiet_listen && (!options.quiet || !std::isfinite(*options.quiet_listen) ||
+        !(*options.quiet_listen > 0 && *options.quiet_listen <= 604800) ||
+        options.quiet_window || options.quiet_advance > 0 || options.configured_start || options.arrival_window ||
+        options.plan_only))
+        throw std::invalid_argument("Quiet listening needs --quiet, 0 < seconds <= 604800, and no quiet window, advance, configured start, arrival window or plan-only mode");
     if (options.arrival_window && !(*options.arrival_window >= 0 && *options.arrival_window <= max_arrival_window_seconds))
         throw std::invalid_argument("Arrival search window must be between zero and 20 seconds");
     if (options.utc_clock_offset &&
@@ -656,6 +665,12 @@ struct Trial {
     std::uint64_t quiet_warmup_samples = 0;
     double quiet_warmup_push_seconds = 0.;
     std::array<QuietWindow, 2> quiet_windows;
+    std::uint64_t quiet_openings = 0, quiet_coherent_openings = 0, quiet_statistical_openings = 0,
+                  quiet_energy_openings = 0, quiet_helper_openings = 0;
+    std::optional<std::uint64_t> first_quiet_opening_sample;
+    std::optional<float> first_quiet_opening_score, first_quiet_opening_cutoff;
+    std::optional<unsigned> first_quiet_opening_window;
+    bool quiet_message_open = false;
     Processing processing;
     std::optional<SimulationOscillatorReport> oscillators;
     std::optional<SimulationTuningReport> tuning;
@@ -861,6 +876,24 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
                 result.helper_observed_through = processing.helper_observed_through;
             }
             for (const auto& receipt : receipts) {
+                if (options.quiet_listen) {
+                    if (receipt.decision == Decision::data && !result.quiet_message_open) {
+                        ++result.quiet_openings;
+                        result.quiet_message_open = true;
+                        if (receipt.helper_aided) ++result.quiet_helper_openings;
+                        else if (receipt.coherent_window) ++result.quiet_coherent_openings;
+                        else if (receipt.statistical) ++result.quiet_statistical_openings;
+                        else ++result.quiet_energy_openings;
+                        if (!result.first_quiet_opening_sample) {
+                            result.first_quiet_opening_sample = receipt.score_first_sample;
+                            result.first_quiet_opening_score = receipt.score;
+                            result.first_quiet_opening_cutoff = receipt.cutoff;
+                            result.first_quiet_opening_window = receipt.coherent_window;
+                        }
+                    } else if (receipt.decision == Decision::complete) {
+                        result.quiet_message_open = false;
+                    }
+                }
                 if (!options.wrong_key && payload_index && receipt.ordinal < *expected_payload_address) {
                     if (receipt.decision != Decision::data && receipt.decision != Decision::complete)
                         continue;
@@ -961,7 +994,15 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
                 }
             };
             const auto extra = std::size_t(std::ceil(options.quiet_advance * iq_rate));
-            if (options.quiet_window) {
+            if (options.quiet_listen) {
+                feed_chunks(receiver.processing().acquisition_fill_samples);
+                const auto listen_samples_double = std::ceil(*options.quiet_listen * iq_rate);
+                if (!std::isfinite(listen_samples_double) || listen_samples_double < 1 ||
+                    listen_samples_double > static_cast<double>(std::numeric_limits<std::size_t>::max()))
+                    throw std::invalid_argument("Quiet listening duration is outside the supported sample range");
+                const auto listen_samples = static_cast<std::size_t>(listen_samples_double);
+                feed_chunks(listen_samples);
+            } else if (options.quiet_window) {
                 const auto window_samples = static_cast<std::size_t>(std::llround(*options.quiet_window * iq_rate));
                 if (window_samples == 0)
                     throw std::invalid_argument("Quiet timing window is shorter than half an IQ sample");
@@ -1013,6 +1054,10 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
             result.data = false;
             result.complete = result.completion_count > 0;
             result.success = result.data_count == 0 && result.completion_count == 0;
+            if (options.quiet_listen)
+                result.success = result.success && result.quiet_openings == 0 &&
+                    !result.processing.acquisition_exhausted && result.processing.input_gaps == 0 &&
+                    result.processing.scored_through > result.processing.acquisition_fill_samples;
             if (options.quiet_window) {
                 result.success = result.success && std::ranges::all_of(result.quiet_windows, [](const auto& window) {
                     return window.scored_samples > 0 && window.input_gaps == 0 && !window.acquisition_exhausted;
@@ -1397,6 +1442,8 @@ int main(int argc, char** argv) {
             print_work("statistical", result.processing.statistical);
             print_work("opening_verification", result.processing.opening_verification);
             std::cout << " opening_rejections=" << result.processing.opening_rejections;
+            print_work("coherent_opening_verification", result.processing.coherent_opening_verification);
+            std::cout << " coherent_opening_rejections=" << result.processing.coherent_opening_rejections;
             print_work("projection", result.processing.projection);
             print_work("projection_vulkan", result.processing.projection_vulkan);
             print_work("projection_cuda_fft", result.processing.projection_cuda_fft);
@@ -1465,6 +1512,27 @@ int main(int argc, char** argv) {
             if(result.processing.statistical_maximum) std::cout << " statistical_max=" << *result.processing.statistical_maximum;
             if (!result.error.empty()) std::cout << " error=" << result.error;
             std::cout << '\n';
+            if (options.quiet_listen) {
+                const auto through = result.processing.scored_through;
+                const auto scored_samples = through - std::min(through, result.processing.acquisition_fill_samples);
+                const double requested = *options.quiet_listen;
+                const double captured = double(result.samples) / profile.iq_rate_hz();
+                const double exposure = double(scored_samples) / profile.iq_rate_hz();
+                std::cout << "quiet_trial=" << trial << " quiet_capture_seconds=" << captured << " quiet_exposure_seconds=" << exposure
+                          << " quiet_exposure_samples=" << scored_samples
+                          << " quiet_requested_seconds=" << requested
+                          << " false_openings=" << result.quiet_openings
+                          << " false_coherent_openings=" << result.quiet_coherent_openings
+                          << " false_statistical_openings=" << result.quiet_statistical_openings
+                          << " false_energy_openings=" << result.quiet_energy_openings
+                          << " false_helper_openings=" << result.quiet_helper_openings;
+                if (result.first_quiet_opening_sample)
+                    std::cout << " first_false_opening_sample=" << *result.first_quiet_opening_sample
+                              << " first_false_opening_score=" << *result.first_quiet_opening_score
+                              << " first_false_opening_cutoff=" << *result.first_quiet_opening_cutoff
+                              << " first_false_opening_window=" << *result.first_quiet_opening_window;
+                std::cout << '\n';
+            }
             if (options.quiet_window && result.quiet_warmup_samples > 0) {
                 const auto rate = profile.iq_rate_hz();
                 std::cout << "quiet_warmup_trial=" << trial << " samples=" << result.quiet_warmup_samples

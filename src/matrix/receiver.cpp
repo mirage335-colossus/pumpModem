@@ -7,6 +7,7 @@
 #include "matrix/carrier_correction.hpp"
 #include "matrix/carrier_trajectory.hpp"
 #include "matrix/coherent.hpp"
+#include "matrix/coherent_opening.hpp"
 #include "matrix/coherent_tensor.hpp"
 #include "matrix/energy_search.hpp"
 #include "matrix/fractional.hpp"
@@ -26,6 +27,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <deque>
@@ -735,6 +737,7 @@ struct Receiver::Impl {
           aligned(s.configured_start), fixed_timing(s.configured_start) {
         stats.workers = workers;
         stats.compute = search.compute;
+        stats.acquisition_fill_samples = left_support + block + (fixed_timing ? 0 : fit_radius + clock_support);
         if (profile.long_tone_energy()) {
             // Retain a word and the full left/right tracking support. One
             // ingest chunk may finish several checkpoints before scoring.
@@ -3483,14 +3486,17 @@ struct Receiver::Impl {
     }
 
     bool verify_openings() const {
-        // Phase-only decisions can detect a word whose per-tone powers
-        // carry insufficient evidence on their own. Leave those decisions
-        // and the separately calibrated Sub9 placements to their own rules.
         return !aligned && profile.address_mode == AddressMode::utc && !profile.sub9() &&
             !profile.hopping && !search.fine_phase_search && !search.helper_assistance;
     }
 
-    double opening_placement_cutoff(const Peak& peak) const {
+    bool verify_coherent_openings() const {
+        // Clock trials use disjoint nominal apertures for this test. Do not
+        // apply that approximation if a word can slip over 1/16 of a cell.
+        return profile.cells_per_tone == 1 && search.clock_trial_ppm * 1.e-6 * tones <= 1. / 16;
+    }
+
+    double opening_cutoff(const Peak& peak) const {
         const auto rate = profile.iq_rate_hz();
         // Preserve the design's per-word allowance as well as an expected
         // one admission per day under the independent-placement model.
@@ -3504,21 +3510,75 @@ struct Receiver::Impl {
             1. + std::ceil(padded_ns / std::chrono::nanoseconds(utc_data_start_period).count());
         const auto centers = 1. + 2. * shift_count;
         double geometries = centers * (search.spread ? 2. : 1.);
-        if (peak.long_wander_path) {
+        if (peak.window) {
+            geometries = centers * std::bit_width(tones - 1);
+        } else if (peak.long_wander_path) {
             geometries = long_wander->centers * (search.spread ? 2. : 1.);
         } else if (peak.restart_tone) {
             geometries = (tones - 1.) * centers * (centers - 1.) * (*search.carrier_restart_bins ? 2. : 1.);
         } else if (search.long_diffuse_translations) {
             geometries *= detail::LongDiffuse::translated_planes;
         }
-        const auto families = 1u + unsigned(bool(long_wander)) + unsigned(bool(search.carrier_restart_bins));
+        const auto families = 1u + unsigned(bool(long_wander)) + unsigned(bool(search.carrier_restart_bins)) +
+            unsigned(verify_coherent_openings());
         const auto affine = (search.clock_trial_ppm ? 3u : 1u) * (search.drift_trial_hz_per_second ? 3u : 1u);
         return std::log(starts * (continuations + openings) * words * geometries * families * affine);
+    }
+
+    void coherent_clock_row(const Peak& peak, unsigned slot, int shift, unsigned position,
+                            std::span<Sample, projection_bins> scratch, std::stop_token stop) const {
+        // Interpolating the clock would correlate the noise bins. Instead
+        // rotate this entire raw cell by the clock error at the keyed bin.
+        // Use elapsed time from the word origin to preserve phase across hops.
+        const auto offset = std::size_t(slot) * cell_samples;
+        const auto samples = aperture(peak.start + offset, cell_samples);
+        const double extra = (first_bin + int(position) + .5 * shift) * peak.affine.clock_ppm * 1.e-6 / cell_samples;
+        for (unsigned i = 0; i < cell_samples; ++i) {
+            const double n = offset + i;
+            const double t = n / sample_rate;
+            scratch[i] = samples[i] * Sample(std::polar(1., -tau * (extra * n + .5 * peak.affine.drift * t * t)));
+        }
+        std::fill(scratch.begin() + cell_samples, scratch.end(), Sample{});
+        fft(scratch, false, fft_plan, stop);
+    }
+
+    bool confirm_coherent_opening(const Peak& peak, std::stop_token stop) const {
+        const auto first_row = (peak.start - projected_group_start) / projected_start_step;
+        const auto shift = int(std::lround(peak.frequency / bin_hz));
+        const auto& schedule = schedules[peak.schedule];
+        std::array<Sample, projection_bins> scratch;
+        std::array<double, grid_positions> reference;
+        detail::CoherentOpeningTail tail;
+        for (unsigned slot = 0; slot < tones; ++slot) {
+            if (stop.stop_requested()) throw Error("Matrix coherent opening verification was cancelled.");
+            const auto& tone = schedule.tones[slot];
+            const auto position = tone.position[peak.word];
+            const auto offset = (first_row + slot * tile.stride) * projection_bins;
+            auto row = std::span(tile.complex).subspan(offset, projection_bins);
+            if (peak.affine.clock_ppm) {
+                coherent_clock_row(peak, slot, shift, position, scratch, stop);
+                row = scratch;
+            }
+            unsigned count = 0;
+            for (auto p = profile.position_begin(); p < profile.position_begin() + profile.position_extent(); ++p)
+                if (p != position) reference[count++] = std::norm(std::complex<double>(row[fft_bin(p, shift)]));
+            const auto phase = (tone.phase_quarters + ((slot & unsigned(shift) & 1u) << 1)) & 3;
+            const auto keyed = row[fft_bin(position, shift)] * undo_phase[phase];
+            const bool end_group = (slot + 1) % peak.window == 0 || slot + 1 == tones;
+            if (!tail.add(keyed, std::span(reference).first(count), end_group)) return false;
+        }
+        return tail.negative_log_bound() > opening_cutoff(peak);
     }
 
     void verify_opening(Peak& peak, std::uint64_t start, unsigned count, std::stop_token stop) {
         if (!(ratio(peak) > 1.f)) return;
         const auto began = Clock::now();
+        if (peak.window) {
+            peak.opening_rejected = !confirm_coherent_opening(peak, stop);
+            record(stats.coherent_opening_verification, began, 1);
+            stats.coherent_opening_rejections += peak.opening_rejected;
+            return;
+        }
         if (long_power && projected_diffuse_plane != peak.long_diffuse_plane)
             project_long(start, count, stop, peak.long_diffuse_plane);
         const auto start_row = (peak.start - projected_group_start) / projected_start_step;
@@ -3551,7 +3611,7 @@ struct Receiver::Impl {
             const auto placed = schedule.tones[tone].position[peak.word];
             if (!tail.add(std::span(marks).first(positions), unsigned((placed - first) / step))) break;
         }
-        peak.opening_rejected = !(tail.negative_log_bound() > opening_placement_cutoff(peak));
+        peak.opening_rejected = !(tail.negative_log_bound() > opening_cutoff(peak));
         record(stats.opening_verification, began, 1);
         stats.opening_rejections += peak.opening_rejected;
     }
@@ -3594,7 +3654,9 @@ struct Receiver::Impl {
         SearchPeaks single;
         const auto output = groups.results.empty() ? std::span(&single, 1) : groups.results;
         const bool check_opening = verify_openings();
+        const bool check_coherent = check_opening && verify_coherent_openings();
         std::array<OpeningFinalists, max_coarse_groups> energy_finalists;
+        std::array<OpeningFinalists, max_coarse_groups> coherent_finalists;
         const auto starts_per_group = groups.starts_per_group ? groups.starts_per_group : count;
         const auto sample_step = groups.calendar_step ? groups.calendar_step : aperture_step;
         std::ranges::fill(output, SearchPeaks{});
@@ -3769,7 +3831,9 @@ struct Receiver::Impl {
             const Peak peak{start + hypothesis.first_row * sample_step, hypothesis.first_tone / tones,
                             result.word, result.window, hypothesis.shift * double(bin_hz),
                             result.score, search.coherent_cutoff, false, 0, affine};
-            auto& best = output[hypothesis.first_row / starts_per_group].coherent;
+            const auto group = hypothesis.first_row / starts_per_group;
+            if (check_coherent && peak.score > peak.cutoff) coherent_finalists[group].offer(peak);
+            auto& best = output[group].coherent;
             if (ratio(peak) > ratio(best)) best = peak;
         }
         if (covariance) {
@@ -4065,9 +4129,13 @@ struct Receiver::Impl {
             })) {
             return score_exact();
         }
-        if (check_opening)
-            for (std::size_t i = 0; i < output.size(); ++i)
+        if (check_opening) {
+            for (std::size_t i = 0; i < output.size(); ++i) {
                 verify_opening_finalists(output[i].energy, energy_finalists[i], start, count, stop);
+                if (check_coherent && ratio(output[i].energy) <= 1.f)
+                    verify_opening_finalists(output[i].coherent, coherent_finalists[i], start, count, stop);
+            }
+        }
         return output.front();
     }
 

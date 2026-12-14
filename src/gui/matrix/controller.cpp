@@ -2310,6 +2310,9 @@ struct Controller::Impl {
         if(processing.opening_verification.assignments)
             text<<"\nOpening placement · "<<processing.opening_verification.assignments<<" checked · "
                 <<processing.opening_rejections<<" rejected · "<<processing.opening_verification.total_seconds<<" s";
+        if(processing.coherent_opening_verification.assignments)
+            text<<"\nCoherent openings · "<<processing.coherent_opening_verification.assignments<<" checked · "
+                <<processing.coherent_opening_rejections<<" rejected · "<<processing.coherent_opening_verification.total_seconds<<" s";
         if(processing.long_wander.assignments)
             text<<"\nCarrier trajectories: "<<processing.long_wander.units<<" hypotheses · "
                 <<processing.long_wander_vulkan.units<<" on Vulkan · "<<processing.long_wander.total_seconds<<" s";

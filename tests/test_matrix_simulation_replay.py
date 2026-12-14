@@ -35,6 +35,43 @@ assert_rejected("has no legal physical opening", "--waveform", "62.5", "--copies
 assert_rejected("has multiple legal openings", "--data-address", "1")
 assert_rejected("exact time grid", "--data-utc-ns", "1")
 assert_rejected("clock offset within 1000 ppm", "--quiet", "--data-address", "1", "--clock-ppm", "-1000000")
+assert_rejected("Quiet listening needs --quiet", "--quiet-listen-seconds", "1")
+assert_rejected("Quiet listening needs --quiet", "--quiet", "--quiet-listen-seconds", "1",
+                "--quiet-window-seconds", "1")
+assert_rejected("Quiet listening needs --quiet", "--quiet", "--quiet-listen-seconds", "1",
+                "--configured-start")
+assert_rejected("Quiet listening needs --quiet", "--quiet", "--quiet-listen-seconds", "604801")
+
+quiet = run("--link-auto", "--tx-dbm", "0", "--path-loss-db", "100", "--noise-dbm-hz", "-174",
+            "--extra-margin-db", "3", "--oscillator", "crystal", "--rf-oscillator", "gpsdo-xo",
+            "--spread-preset", "hf-best", "--waveform", "auto", "--shift", "1.44e8",
+            "--oscillator-environment", "verified-lock", "--energy-cutoff", "1e9", "--coherent-cutoff", "1e9",
+            "--quiet", "--quiet-listen-seconds", "1")
+assert quiet.returncode == 0, quiet
+quiet_trial = fields_from(next(line for line in quiet.stdout.splitlines() if line.startswith("trial=")))
+quiet_result = fields_from(next(line for line in quiet.stdout.splitlines() if line.startswith("quiet_trial=")))
+assert "background_noise=fresh_cryptographic" in quiet.stdout, quiet.stdout
+assert quiet_trial["quiet_input"] == "1", quiet_trial
+assert float(quiet_result["quiet_capture_seconds"]) > 1, quiet_result
+assert 0 < float(quiet_result["quiet_exposure_seconds"]) <= 1 and quiet_result["false_openings"] == "0", quiet_result
+assert quiet_result["false_helper_openings"] == "0" and quiet_result["quiet_trial"] == "0", quiet_result
+
+short_quiet = run("--waveform", "62.5", "--copies", "1", "--quiet", "--quiet-listen-seconds", "0.00001",
+                  "--energy-cutoff", "1e9", "--coherent-cutoff", "1e9")
+assert short_quiet.returncode != 0, short_quiet
+short_result = fields_from(next(line for line in short_quiet.stdout.splitlines() if line.startswith("quiet_trial=")))
+assert float(short_result["quiet_exposure_seconds"]) == 0, short_result
+
+# A deliberately permissive comparison produces several tracked words in
+# the same episode. Every additional DATA must not count as a fresh opening.
+ongoing = run("--waveform", "62.5", "--copies", "1", "--quiet", "--quiet-listen-seconds", "2",
+              "--energy-cutoff", "1e-6", "--coherent-cutoff", "1e-6", "--ordinals", "1")
+assert ongoing.returncode == 1, ongoing
+ongoing_trial = fields_from(next(line for line in ongoing.stdout.splitlines() if line.startswith("trial=")))
+ongoing_result = fields_from(next(line for line in ongoing.stdout.splitlines() if line.startswith("quiet_trial=")))
+assert int(ongoing_trial["data_words"]) > 1 and ongoing_trial["completion_count"] == "0", ongoing_trial
+assert ongoing_result["false_openings"] == "1" and "first_false_opening_score" in ongoing_result, ongoing_result
+
 period = 2_000_000_000  # Standard waveform opening period in nanoseconds.
 last_opening = str((2**63 - 1) // period * period)
 assert_rejected("quiet capture start lies outside", "--quiet", "--data-utc-ns", last_opening, "--utc-clock-offset", "60")
