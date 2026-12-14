@@ -35,6 +35,7 @@ namespace {
 using namespace datapump::matrix;
 
 constexpr UtcTime synthetic_utc_start{std::chrono::seconds{1'800'000'000}};
+constexpr double max_arrival_window_seconds = 20.;
 
 struct Options {
     Compute compute = Compute::automatic;
@@ -602,7 +603,7 @@ Options parse(int argc, char** argv) {
     if (options.quiet_window && (!options.quiet ||
         !(*options.quiet_window > 0 && *options.quiet_window <= 120)))
         throw std::invalid_argument("Quiet timing window needs --quiet and must be greater than zero and at most 120 seconds");
-    if (options.arrival_window && !(*options.arrival_window >= 0 && *options.arrival_window <= 20))
+    if (options.arrival_window && !(*options.arrival_window >= 0 && *options.arrival_window <= max_arrival_window_seconds))
         throw std::invalid_argument("Arrival search window must be between zero and 20 seconds");
     if (options.utc_clock_offset &&
         (!std::isfinite(*options.utc_clock_offset) || std::abs(*options.utc_clock_offset) > 60 ||
@@ -748,8 +749,12 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
         if (options.long_carrier_wander_hz) search.long_carrier_wander_hz = *options.long_carrier_wander_hz;
         if (options.covariance_width) search.diffuse_covariance_hz = options.covariance_width;
         if (!planned || options.covariance_delay != 0.) search.covariance_delay_ms = options.covariance_delay;
-        if (options.arrival_window)
-            search.acquisition_window_samples = unsigned(std::ceil(*options.arrival_window * iq_rate));
+        if (options.arrival_window) {
+            // Sub9's fractional IQ rate cannot round up at the physical cap.
+            const auto requested = unsigned(std::ceil(*options.arrival_window * iq_rate));
+            const auto limit = unsigned(max_arrival_window_seconds * iq_rate);
+            search.acquisition_window_samples = std::min(requested, limit);
+        }
         Simulation channel;
         channel.channel = options.channel;
         channel.block_en0_db = block_en0;

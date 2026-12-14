@@ -1717,6 +1717,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         block.carrier = declared->carrier_chunk(offset, count, iq_rate, settings.common_doppler_hz, rf_in_carrier);
         if (!diffusion.empty()) {
             const auto sigma = nominal_diffusion * std::sqrt(1. + block.clock.step);
+            if (sigma > 0) work.phase_increments += count - (offset == 0);
             for (std::size_t i = 0; i < count; ++i) {
                 if (sigma > 0 && offset + i) {
                     phase += sigma * phase_noise(phase_random);

@@ -26,6 +26,7 @@ struct SuiteStageTimes {
     double phase = 0, render = 0, receiver = 0, observer = 0, phase_overlap = 0;
     double projection = 0, carrier_search = 0;
     double vulkan_setup = 0;
+    std::uint64_t phase_increments = 0;
     std::size_t peak_host_render_buffers = 0;
 };
 
@@ -387,6 +388,7 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                                             .projection = work.projection.total_seconds,
                                             .carrier_search = work.long_wander.total_seconds,
                                             .vulkan_setup = render->vulkan_setup_seconds,
+                                            .phase_increments = render->phase_increments,
                                             .peak_host_render_buffers = render->peak_buffer_bytes};
                                         current.vulkan_timing = render->render_vulkan_stages;
                                         auto& memory = current.vulkan_memory;

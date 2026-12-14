@@ -310,6 +310,7 @@ struct SimulationWork {
     double receiver_setup_seconds = 0;
     // Overlap already included in render_seconds, not added to the wall total.
     double phase_overlap_seconds = 0;
+    std::uint64_t phase_increments = 0; // Gaussian phase draws formed during preparation.
     double source_seconds = 0, vulkan_setup_seconds = 0; // Subsets of render_seconds.
     // Per-batch sums can overlap across devices and with phase preparation.
     // Byte counts describe mapped buffer traffic, not physical PCIe transfers.

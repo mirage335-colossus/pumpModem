@@ -4182,7 +4182,7 @@ void matrix_test_suite_checks_data_and_scored_quiet() {
     check(capped.replay_block_en0_db()==100.&&capped.replay_cn0_db_hz()==90.,
           "Matrix suite observer estimate did not account for the replay energy cap");
     std::uint64_t cpu_assignments=0, gpu_assignments=0;
-    std::uint64_t rendered_samples=0, received_samples=0;
+    std::uint64_t rendered_samples=0, received_samples=0, phase_increments=0;
     double receiver_seconds=0., receiver_setup_seconds=0.;
     unsigned last_progress=0;
     const auto result=matrix_ui::simulate_suite_case(test,matrix::Compute::cpu,0x65a733f24b180027ull,
@@ -4192,6 +4192,7 @@ void matrix_test_suite_checks_data_and_scored_quiet() {
             received_samples=processing.received;
             if(const auto& work=processing.simulation_work) {
                 rendered_samples=work->render_cpu.units;
+                phase_increments=work->phase_increments;
                 receiver_seconds=work->receiver_seconds;
                 receiver_setup_seconds=work->receiver_setup_seconds;
             }
@@ -4202,10 +4203,14 @@ void matrix_test_suite_checks_data_and_scored_quiet() {
     const auto start=matrix::utc_data_start_at_or_after(matrix::UtcTime{1'800'000'000s},test.plan.profile.utc_opening_period());
     check(result.scheduled_data_utc==start&&result.data&&
           result.data->address==matrix::utc_transmit_word_address(test.plan.profile,start,0)&&
-          result.data->score>result.data->cutoff,"Matrix suite lost its admitted DATA score and cutoff");
+          result.data->score>result.data->cutoff&&!result.data->carrier_restart_tone,
+          "Matrix short suite replay lost its admitted score or reported a split carrier");
     check(last_progress==100&&cpu_assignments>0&&gpu_assignments==0&&
           rendered_samples==received_samples&&rendered_samples>test.plan.profile.block_samples(),
           "Completed CPU suite simulation did not publish its actual work totals");
+    check(!test.plan.profile.long_tone_energy()&&test.plan.declared_oscillators.phase_rad_sqrt_s>0.&&
+          phase_increments==received_samples-1,
+          "A short replay with phase diffusion did not account for each increment after its initial sample");
     const auto& oscillator=result.oscillators;
     const auto within=[](double low,double high,double bound) {
         return low<=high&&low>=-bound&&high<=bound;
@@ -5225,6 +5230,17 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             check(line.find(completed_replay(line)?" · RF setup used":" · RF setup planned")!=std::string::npos,
                   "Matrix Test Suites did not distinguish planned RF setup from executed setup");
             const auto& profile=test_case.plan.profile;
+            check(line.find(" · RX plan ")!=std::string::npos&&
+                  line.find(" · "+launch_command::format_number(profile.iq_rate_hz())+" Hz IQ · ±")!=std::string::npos&&
+                  line.find(" Hz RX carrier · ±")!=std::string::npos&&
+                  line.find(" Hz RF envelope · ±")!=std::string::npos&&line.find(" ppm clock")!=std::string::npos,
+                  "Matrix Test Suites omitted the planned physical IQ rate or oscillator allowances");
+            if(test_case.plan.search.carrier_slew_hz_per_second)
+                check(line.find(" · RX plan bounded slew · ")!=std::string::npos,
+                      "Matrix Test Suites did not identify its bounded slew search");
+            if(test_case.plan.search.long_diffuse_projection)
+                check(line.find(" · RX plan centered diffuse")!=std::string::npos,
+                      "Matrix Test Suites did not identify its centered diffuse projection");
             if(profile.wide_audio_capture())
                 check(line.find(" · Wide IF on (")!=std::string::npos&&
                       line.find(launch_command::format_number(profile.receive_audio_center_hz())+" Hz center")!=std::string::npos&&
@@ -5391,6 +5407,12 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
           eme_report.find("Scheduled RF interruption · DATA word 1")!=std::string::npos&&
           eme_report.find(" · shared reference")!=std::string::npos,
           "Completed EME suite did not report the applied RF setup and its scheduled interruption");
+    constexpr std::array<std::string_view,4> score_families{"(energy)","(coherent)","(statistical)","(keyed placement)"};
+    check(eme_report.find(" · score ")!=std::string::npos&&
+          std::ranges::any_of(score_families,[&](auto family) {return eme_report.find(family)!=std::string::npos;})&&
+          eme_report.find(" · continuous carrier fit")!=std::string::npos&&
+          eme_report.find(" Gaussian phase increments")!=std::string::npos,
+          "Completed EME suite omitted its admitted score family, continuous carrier or phase work");
     check_processing_estimate(eme_report);
     app.activate(run_eme_xo);
     check(!runs_enabled(true)&&app.control(cancel).enabled,

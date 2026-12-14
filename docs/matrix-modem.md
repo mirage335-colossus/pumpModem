@@ -2464,6 +2464,19 @@ configured C/N₀, including Acoustic attenuation and any simulator energy cap.
 The ratio compares continuous DATA detection time with one planned DATA word's
 airtime. The log reports random interruptions and receive results separately.
 
+The planned RX line gives the carrier search family, physical IQ rate and
+declared RF and sample-clock allowances. A successful DATA receipt names
+the detector statistic and whether it used a continuous carrier fit or a
+split carrier fit. A split's tone boundary is the receiver's fit. The
+scheduled RF interruption has its own timing in the log. Scores are
+detector quantities, with keyed placement reported as a conditional tail
+score. Their distance above cutoff gives no conversion to dB or to a
+field delivery probability. One logged near-cutoff EME Wide IF replay and
+one Sub9 OCXO Moderate replay both recovered DATA and scored quiet in
+separate CPU controls with fresh noise. For a Sub9 suite replay use the
+logged UTC opening and seed with `--arrival-window 20` to reproduce its
+51-sample acquisition start window.
+
 | HF suite | Baseband clock | RF shift oscillator |
 | --- | --- | --- |
 | IC-7100 | Free-running crystal | IC-7100, ±0.5 ppm per radio |
@@ -2476,6 +2489,54 @@ reserve, a 30 MHz RF shift, Auto waveform selection and the Auto oscillator
 environment for each equipment pair. Each case chooses
 the highest accepted path loss at or below 210 dB in 0.1 dB steps. Accepted
 loss can differ with the platform's supported sample range.
+
+#### Comparing the earlier HF suites with Auto
+
+The earlier 52-case runs used the experimental daily carrier family for
+independent RF clocks and tight locked-reference allowances for GPSDO.
+The 130-case run uses bounded irregular motion under Auto and tests RF
+interruptions. Matched native plan-only checks used None, 1 mW, 30 MHz,
+−174 dBm/Hz and a 3 dB reserve.
+
+| Equipment | Current Auto quote | Conditional comparison |
+| --- | --- | --- |
+| GPSDO XO | 179.8 dB, 9.71 days, 409,600 cells at 15.625 Hz spacing | 194.0 dB, 24.27 days, four 102,400-cell visits at 6.25 Hz with Verified GPSDO Lock |
+| IC-7100 | 178.6 dB, 9.71 days under bounded slew | 184.2 dB, 12.14 days under the experimental daily model |
+| CB SSB and free-running crystal | 157.2 dB, 98.304 s, 48 cells | Earlier 176.2 and 175.2 dB quotes each used a 409,600-cell daily trajectory |
+
+At 30 MHz, the declared GPSDO XO envelope is about ±15 Hz in Auto and
+±0.003 Hz with verified lock. The latter qualifies the existing centered
+diffuse projection. Both quoted words contain about 6.71 billion IQ
+samples. The 14.2 dB quote difference comes from about 4 dB of airtime
+and about 10.2 dB of modeled required E/N₀. Verify the reference stability
+over the operating interval before applying the locked estimate.
+[GPS-disciplined clock response to environmental transients](https://www.nist.gov/publications/measurement-transient-environmental-effects-gps-disciplined-clocks)
+
+Under the declared CB and crystal bounds, the native rate-only search
+must cover a pairwise RF range of about ±1.2 or ±3 kHz and slew near
+0.4 Hz/s. It approximates arbitrary bounded motion with a whole-word
+chord and a conservative frequency allowance in each section. At 8 kHz
+IQ, the residual response grid spans eight 15.625 Hz bins. The long
+chord can exceed that range even when input buffers fit. The 48-cell
+choice is the supported operating point in this search, and longer
+holds stay in the catalogue for compatible motion. The earlier multi-day daily
+replays used a prescribed family of continuous curves without scheduled RF interruptions.
+The [rate-only analysis and frequency-state tracking limits](../_ref/algorithms-matrixModem/fsk-long-duration.md#bounded-trajectory-and-projection-loss)
+describe the separate search and false-admission work for longer holds.
+
+A forced full tone pool with the 4.5 kHz-centered wide IF quoted 158.9 dB
+for CB HF Typical under the same Auto oscillator bounds. Its 393.216 s,
+192-cell word requires receive audio from about 2.20 to 6.79 kHz. A native
+CPU replay used seed `12050`, UTC opening `1800000000000000000` Unix ns,
+2.23 s arrival, −5.75 s capture offset and a 49.152 s mute starting at
++147.456 s. The carrier returned from about −1,131 to +1,140 Hz. The
+intended key decoded DATA 341 and scored quiet with zero input gaps. An
+unrelated-key control with fresh background noise admitted DATA 586 and
+scored quiet. The profile remains an experimental comparison. The pair
+exercises one propagation realization and separate noise draws.
+The ordinary 48-cell Auto plan at 157.2 dB used the same seed, UTC opening,
+and fractional outage. It recovered DATA and scored quiet with the intended
+key. Its unrelated-key control produced zero DATA and zero closures.
 
 The **VHF and UHF Test Suites** group uses 40 W TX power, −174 dBm/Hz noise
 density, a 3 dB planning reserve, and Auto waveform, carrier, and oscillator
@@ -2490,6 +2551,15 @@ admits the final guarded audio band only when it fits the 19.845 kHz
 converter passband for 44.1 kHz hardware capture. Matrix converts that input
 to its 48 kHz internal PCM rate. The radio must also pass the indicated band.
 Common narrow SSB audio cannot supply it.
+
+The IC-class and GPSDO Auto quotes use different slew allowances. At
+144 MHz these are about 0.576 and 0.720 Hz/s, respectively. At 450 MHz they
+are 1.800 and 2.250 Hz/s. The GPSDO declaration has half the static RF
+error and 25% more slew. In None-spread planning controls with GPSDO slew
+set to the IC-class values, the GPSDO quotes met the 3 dB reserve at the
+IC-class points of 204.0 dB VHF and 201.4 dB UHF, with the same geometry.
+These controls isolate the slew assumption. The suites continue to use
+their declared environmental motion and restart rules.
 
 For non-EME direct wide IF, Auto quotes 62.5 Hz and 125 Hz tone spacing with
 32- and 64-cell holds. These yield 1.953125 Hz and 0.9765625 Hz actual FSK
@@ -3225,6 +3295,17 @@ of output. Their reported AES preparation, mapped-buffer handling and
 receiver projection costs were larger than the recorded GPU render command
 time. This run points to host preparation, transfer volume and receiver
 projection as performance costs on those profiles.
+
+The 441.4 s and 349.3 s runs served different IQ workloads. Including phase
+work overlapped with rendering, the median phase seconds per billion
+rendered IQ were 11.03 in the earlier run and 11.65 in the later run for
+IC-7100. GPSDO was 10.78 and 11.81. The later
+critical case overlapped 148.12 s of phase preparation and spent 10.94 s
+on it outside rendering. These runs used different hardware, geometry and
+concurrency. For a matched workload, the log now counts the Gaussian
+phase increments alongside the two timing fields. With a streamed source,
+phase preparation stops after the source and delayed tail, while the IQ
+count includes the remaining quiet interval.
 
 In the 178.6 dB HF Worst replay, complete wall time was 208.19 s.
 Rendering took 167.32 s and receiver pushes 38.76 s. GPU rendering

@@ -141,6 +141,8 @@ struct SuiteDataEvidence {
     std::uint64_t address;
     float score, cutoff;
     bool keyed_placement = false;
+    bool statistical = false;
+    unsigned coherent_window = 0, carrier_restart_tone = 0;
 };
 
 struct SuiteReceiverService {
@@ -254,7 +256,10 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
                 if (data_decision) {
                     if (*slot < suffix_words) ++received_lead_in;
                     if (suffix_words ? *slot == payloads.size() - 1 : !data)
-                        data = SuiteDataEvidence{receipt.ordinal, receipt.score, receipt.cutoff, receipt.keyed_placement};
+                        data = SuiteDataEvidence{.address = receipt.ordinal, .score = receipt.score,
+                            .cutoff = receipt.cutoff, .keyed_placement = receipt.keyed_placement,
+                            .statistical = receipt.statistical, .coherent_window = receipt.coherent_window,
+                            .carrier_restart_tone = receipt.carrier_restart_tone};
                     ++received;
                 } else {
                     ++completions;

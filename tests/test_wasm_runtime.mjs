@@ -549,6 +549,8 @@ for(const section of sections.slice(suiteHeadings.length,suiteHeadings.length+su
     assert.deepEqual(suiteLosses(section),[109,109,109],'A Sub-9kHz suite changed the fixed path loss or compatible spread count');
     assert.match(section,/\nNone 0Hz 0ms · /);
     assert.match(section,/\nSub9 best .* · /);
+    assert.match(section,/ · RX plan [^·\n]+ · 2\.56 Hz IQ · ±[\d.e+-]+ Hz RX carrier · ±[\d.e+-]+ Hz RF envelope · ±[\d.e+-]+ ppm clock/,
+        'The planned Sub9 case omitted its physical IQ rate or declared oscillator allowances');
     const moderate=section.match(/\nSub9 moderate .* × 2 copies · modeled margin (\d+\.\d+) dB · requested reserve 3 dB · contrast modeled with 33\.33% tone loss · uninterrupted margin (\d+\.\d+) dB/);
     assert(moderate&&Number(moderate[1])>=3&&Number(moderate[2])>=Number(moderate[1]),
         'Sub9 Moderate omitted its two-round geometry or its separate interruption and energy margins');

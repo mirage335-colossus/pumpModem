@@ -131,3 +131,18 @@ assert fields["data_words"] == fields["completion_count"] == "1" and fields["wro
 assert fields["input_gaps"] == "0" and float(fields["radio_restart_duration_seconds"]) == 55., trial
 assert fields["carrier_range_kind"] == "bound", trial
 assert float(fields["radio_restart_rf_before_hz"]) < -1100 and float(fields["radio_restart_rf_after_hz"]) > 1100, trial
+
+# The same 20-second acquisition start window used by the Sub9 test suite
+# must be valid at 2.56 IQ samples/s, with blind DATA and physical quiet.
+sub9 = ("--link-auto", "--tx-dbm", "17", "--path-loss-db", "100", "--noise-dbm-hz", "-89",
+        "--oscillator", "gpsdo-ocxo", "--rf-oscillator", "baseband-clock", "--shift", "0",
+        "--spread-preset", "none", "--carrier", "8125", "--seed", "12050", "--payload", "341",
+        "--data-utc-ns", "2048000000", "--quiet-slots", "1")
+result = run(*sub9, "--arrival-window", "20")
+assert result.returncode == 0, result
+header, trial, *_ = result.stdout.splitlines()
+assert fields_from(header)["waveform"] == "sub9", header
+fields = fields_from(trial)
+assert fields["admitted_data_address"] == "1" and fields["completion_address"] == "6251", trial
+assert fields["data_words"] == fields["completion_count"] == "1" and fields["input_gaps"] == "0", trial
+assert_rejected("Arrival search window must be between zero and 20 seconds", *sub9, "--arrival-window", "20.01")

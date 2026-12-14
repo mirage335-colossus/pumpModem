@@ -1706,6 +1706,19 @@ struct Controller::Impl {
     unsigned configured_workspace_percent() const {
         return workspace_percent(fields[index(Field::matrix_workspace)].selected);
     }
+    static std::string_view suite_carrier_plan(const datapump::matrix::Search& search) {
+        if(search.long_diffuse_projection)
+            return search.long_diffuse_translations?"centered diffuse with translations":"centered diffuse";
+        if(search.carrier_slew_hz_per_second)return "bounded slew";
+        if(search.long_carrier_wander_hz>0.)return "daily trajectory";
+        return "fixed carrier bank";
+    }
+    static std::string_view suite_score_family(const SuiteDataEvidence& data) {
+        if(data.keyed_placement)return "keyed placement";
+        if(data.statistical)return "statistical";
+        if(data.coherent_window)return "coherent";
+        return "energy";
+    }
     static void write_suite_rf_setup(std::ostream& out,const SuiteCase& test,const SuiteRow& row) {
         const auto& plan=test.plan;
         const auto& profile=plan.profile;
@@ -1751,14 +1764,18 @@ struct Controller::Impl {
                 <<launch_command::format_number(settings.reserve_db)<<" dB";
             if(settings.if_radio)
                 out<<" · IF "<<launch_command::format_number(settings.if_radio->frequency_hz/1.e6)<<" MHz";
-            if(test.plan.profile.wide_audio_capture()||settings.if_radio||test.plan.declared_oscillators.tuned_rf_error_hz)
-                out<<" · ±"<<test.plan.uncompensated_rf_error_hz<<" Hz RF envelope";
             if(is_eme_extended_spread_test_suite(test.suite))
                 out<<" · 2.56 s lunar delay (--utc-clock-offset 2.56)";
             if(test.plan.uninterrupted_margin_db)
                 out<<" · contrast modeled with "<<100.*test.plan.modeled_outage_fraction<<"% tone loss"
                     <<" · uninterrupted margin "<<*test.plan.uninterrupted_margin_db<<" dB";
             write_suite_rf_setup(out,test,row);
+            out<<" · RX plan "<<suite_carrier_plan(test.plan.search)<<std::defaultfloat<<std::setprecision(6)
+                <<" · "<<test.plan.profile.iq_rate_hz()<<" Hz IQ"
+                <<" · ±"<<test.plan.search.carrier_radius_hz<<" Hz RX carrier"
+                <<" · ±"<<test.plan.uncompensated_rf_error_hz<<" Hz RF envelope"
+                <<" · ±"<<test.plan.declared_clock_error_ppm<<" ppm clock"
+                <<std::fixed<<std::setprecision(2);
         } else out<<" · RF setup unavailable";
         if(test.attenuation_db>0.)
             out<<" · "<<launch_command::format_number(test.attenuation_db)<<" dB simulated attenuation";
@@ -1779,9 +1796,13 @@ struct Controller::Impl {
         if(row.workspace_leased_bytes)out<<" · "<<workspace_size_text(row.workspace_leased_bytes)<<" DSP lease";
         if(row.scheduled_data_utc)
             out<<" · DATA opening Unix ns "<<row.scheduled_data_utc->time_since_epoch().count();
-        if(row.data)out<<" · DATA UTC address "<<row.data->address<<" · score "<<std::setprecision(3)
-            <<row.data->score<<" / cutoff "<<row.data->cutoff
-            <<(row.data->keyed_placement?" (keyed placement)":"");
+        if(row.data) {
+            out<<" · DATA UTC address "<<row.data->address<<" · score "<<std::setprecision(3)
+                <<row.data->score<<" / cutoff "<<row.data->cutoff<<" ("<<suite_score_family(*row.data)<<')';
+            if(row.data->carrier_restart_tone)
+                out<<" · split carrier at tone boundary "<<row.data->carrier_restart_tone;
+            else out<<" · continuous carrier fit";
+        }
         if(row.propagation_seed)out<<" · propagation seed "<<*row.propagation_seed;
         const auto lead_in_words=eme_suite_late_entry_word_count(test);
         for(const auto& outage:row.data_outages) {
@@ -1859,6 +1880,7 @@ struct Controller::Impl {
             if(time.projection>0)out<<" · RX projection "<<time.projection;
             if(time.carrier_search>0)out<<" · RX carrier search "<<time.carrier_search;
             if(time.phase_overlap>0)out<<" · phase within render "<<time.phase_overlap<<" (overlap)";
+            if(time.phase_increments)out<<" · "<<time.phase_increments<<" Gaussian phase increments";
             if(time.vulkan_setup>0)out<<" · Vulkan setup within render "<<time.vulkan_setup;
             out<<" · "<<time.peak_host_render_buffers/mib<<" MiB peak host render buffers";
         }
@@ -1873,7 +1895,7 @@ struct Controller::Impl {
             else if(rx.acquisition_exhausted)out<<"unavailable · bounded acquisition stopped scoring";
             else out<<"unavailable · insufficient receiver timing";
             out<<" · "<<std::fixed<<std::setprecision(3)<<rx.capture_seconds<<" s capture / "
-                <<rx.service_seconds<<" s RX service ("<<rx.setup_seconds<<" s setup)";
+                <<rx.service_seconds<<" s RX service (including "<<rx.setup_seconds<<" s setup)";
             if(row.peak_concurrent_cases)
                 out<<" · peak "<<row.peak_concurrent_cases<<" cases in flight · "
                     <<row.overlapping_case_seconds<<" s overlap";
