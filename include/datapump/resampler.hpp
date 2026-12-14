@@ -7,6 +7,7 @@
 
 namespace datapump::audio {
 enum class ResamplingBand { standard, wide_audio };
+inline constexpr double wide_audio_passband_fraction = .45;
 
 // Streaming rational-rate conversion. Samples keep their original timestamps;
 // the finite stream has ceil(input_count * output_rate / input_rate) samples.

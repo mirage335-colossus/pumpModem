@@ -430,7 +430,7 @@ const emeAllAction='EME - All Test Suites';
 const acousticSuiteAction='Acoustic - All Spreads';
 const acousticAllAction='Acoustic - All Test Suites';
 const vhfUhfActions=['VHF CB-class All-Spreads','VHF IC-class All-Spreads','VHF GPSDO All-Spreads',
-    'UHF CB-Class All-Spreads','UHF IC-class All-Spreads','UHF GPSDO All-Spreads'];
+    'UHF IC-class All-Spreads','UHF GPSDO All-Spreads'];
 const vhfUhfAllAction='VHF and UHF All Test Suites';
 const suiteActions=[...hfSuiteActions,...sub9SuiteActions,...emeSuiteActions,emeAllAction,acousticSuiteAction,acousticAllAction,
     ...vhfUhfActions,vhfUhfAllAction,'HF - All Test Suites','Sub9kHz - All Test Suites','All Test Suites'];
@@ -439,9 +439,10 @@ const sub9SuiteHeadings=['Sub9kHz GPSDO TCXO','Sub9kHz GPSDO OCXO'];
 const emeSuiteHeadings=['EME GPSDO OCXO','EME GPSDO hobbyist XO','EME IC-7100-class Wide IF',
     'EME CB-class Lead-in','EME IC-class Lead-in'];
 const acousticSuiteHeading='Acoustic';
-const vhfUhfHeadings=['VHF CB-class','VHF IC-class','VHF GPSDO','UHF CB-class','UHF IC-class','UHF GPSDO'];
+const vhfUhfHeadings=['VHF CB-class','VHF IC-class','VHF GPSDO','UHF IC-class','UHF GPSDO'];
 const earlierSuiteHeadings=[...suiteHeadings,...sub9SuiteHeadings,...emeSuiteHeadings,acousticSuiteHeading];
 assert(suiteActions.every(label=>control(label)?.enabled),'A Matrix test suite action is unavailable');
+assert.equal(control('UHF CB-Class All-Spreads'),undefined,'Matrix still displays the unsupported UHF CB-class action');
 assert.equal(control('Cancel')?.enabled,false);
 assert.equal(control('Test to Fail')?.kind,'toggle','Matrix Test Suites omitted the browser toggle');
 assert.equal(control('Test to Fail')?.checked,false,'Matrix Test Suites defaulted to continuous mode');
@@ -502,6 +503,7 @@ assert.match(combinedReport,/Scheduled RF interruption · DATA word 1.*energy-lo
 assert.match(combinedReport,/Highest planned loss on a 0\.1 dB grid up to 210 dB/);
 const vhfUhfCeiling=/VHF\/UHF · 40 W TX · 144\/450 MHz RF shift · Highest planned loss on a 0\.1 dB grid up to 250 dB/;
 assert.match(combinedReport,vhfUhfCeiling);
+assert(!combinedReport.includes('\nUHF CB-class\n'),'All Test Suites scheduled the removed UHF CB-class suite');
 const suiteSections=(report,headings)=>{
     const offsets=headings.map(heading=>report.indexOf(`\n${heading}\n`));
     assert(offsets.every((offset,index)=>offset>=0&&(index===0||offset>offsets[index-1])),
@@ -582,6 +584,7 @@ await act(4,control(vhfUhfAllAction).id);
 await wait(()=>suiteResults()?.includes('\nUHF GPSDO\n')&&suiteResults()?.includes(' · Running'));
 const vhfUhfReport=suiteResults();
 assert.match(vhfUhfReport,vhfUhfCeiling);
+assert(!vhfUhfReport.includes('\nUHF CB-class\n'),'VHF and UHF All Test Suites scheduled the removed UHF CB-class suite');
 assert(earlierSuiteHeadings.every(heading=>!vhfUhfReport.includes(`\n${heading}\n`)),
     'VHF and UHF All Test Suites also queued another test family');
 checkVhfUhfSections(suiteSections(vhfUhfReport,vhfUhfHeadings));
@@ -799,10 +802,11 @@ await act(2,control('Compute').id,'automatic');
 // acknowledging the device's frames in place of a physical output device.
 const matrixProfiles=control('Waveform profile').options;
 assert.deepEqual(matrixProfiles.map(option=>option.id),
-    ['auto','6.25','15.625','15.625-31.25','15.625-62.5','15.625/125','31.25','31.25-62.5','62.5','sub9']);
+    ['auto','6.25','15.625','15.625-31.25','15.625-62.5','15.625/125','31.25','31.25-62.5','62.5','62.5-125','sub9']);
 assert.equal(matrixProfiles[0].label,'Auto');
 assert.equal(matrixProfiles.find(option=>option.id==='6.25').label,'6.25 Hz rate / 6.25 Hz spacing');
 assert.equal(matrixProfiles.find(option=>option.id==='15.625-62.5').label,'15.625 Hz rate / 62.5 Hz spacing');
+assert.equal(matrixProfiles.find(option=>option.id==='62.5-125').label,'62.5 Hz rate / 125 Hz spacing');
 await act(11,matrixConsoleTab.id);
 const carrierPresets=control('Carrier frequency').options;
 assert.equal(carrierPresets.length,21);

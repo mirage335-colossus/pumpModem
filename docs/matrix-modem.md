@@ -2113,8 +2113,9 @@ work reference. These refinements have separate bounds from the base ranking.
 | 31.25 | 31.25 | 1.024 s |
 | 31.25 | 62.5 | 1.024 s |
 | 62.5 | 62.5 | 0.512 s |
+| 62.5 | 125 | 0.512 s |
 
-For these HF profiles, tone spacing must be at least twice the declared Doppler value. For Gaussian
+For these profiles, tone spacing must be at least twice the declared Doppler value. For Gaussian
 spread B = 2σ, the midpoint is at least two standard deviations from either
 tone center. For a bounded deviation, the declared extent can reach the
 midpoint at equality. Tone duration must be at least four times the
@@ -2448,10 +2449,70 @@ environments. The VHF suites use 144 MHz RF shift and the UHF suites use
 the corresponding CB SSB / ATS Mini V4 or IC-7100 RF oscillator declaration.
 GPSDO uses a GPSDO XO with a shared RF reference. Each case searches the 0.1 dB
 grid up to **250 dB path loss**. The results report the planned loss or the
-reason a case was skipped. The full CB-class frequency tolerance can exceed
-the available capture. These suites model RF restart interruptions, which the
-current automatic tuning simulator cannot combine with a frequency-changing
-return.
+reason a case was skipped. At 144 MHz, Auto can use the 12 kHz-centered direct
+wide IF for compatible spreads. It keeps the ±5.76 kHz RF declaration and
+admits the final guarded audio band only when it fits the 19.845 kHz
+converter passband for 44.1 kHz hardware capture. Matrix converts that input
+to its 48 kHz internal PCM rate. The radio must also pass the indicated band.
+Common narrow SSB audio cannot supply it.
+
+For non-EME direct wide IF, Auto quotes 62.5 Hz and 125 Hz tone spacing with
+32- and 64-cell holds. These yield 1.953125 Hz and 0.9765625 Hz actual FSK
+rates and 16.384 s and 32.768 s DATA words on the 2.048 s UTC opening grid.
+The receiver shares short power projections, with two timing checkpoints per
+tone. Auto checks the modeled reserve and the full guarded capture band,
+then ranks the candidates by receiver work and DSP workspace before comparing
+frequency diversity, tone dwell and airtime. The 125 Hz lattice keeps 16
+keyed positions inside the nominal 2 kHz transmit allocation. This covers
+Aurora Worst's 55 Hz Doppler width and 11 ms differential delay. The keyed
+geometry provides frequency diversity. Interception probabilities require a
+separate observer model.
+
+The direct wide IF can run the split-carrier restart scorer within its quoted
+receiver work limit. This scorer can recover evidence on both sides of an RF
+restart. The modeled link margin still describes continuous reception.
+The 450 MHz suites use IC-class and GPSDO references. The CB-class pair's
+±18 kHz tolerance at 450 MHz spans 36 kHz even before tones and guards,
+beyond the usable passband of a 44.1 kHz real-audio input. The current tuner
+also cannot reacquire a frequency-changing restart in this setup.
+
+The updated 144 MHz CB-class Auto planner admits all 13 spreads at 190 dB.
+Aurora Worst selects 0.9765625 Hz rate and 125 Hz spacing, with a guarded
+audio band of 5.101–18.774 kHz. With the same reserve, HF Typical selects
+0.9765625 Hz rate and retains 32 keyed positions at 62.5 Hz spacing. Its
+estimated receiver work drops from 4.51 to 2.81 relative units as DATA
+airtime increases from 16.384 to 32.768 s. The one-lane reference DSP
+workspace is about 104 MiB for both plans. These estimates rank the
+configurations on the same workload model.
+
+Two 198.7 dB Aurora Worst replays with fresh noise, 55 Hz Gaussian Doppler
+spread and 11 ms differential delay recovered DATA with the split scorer
+after opposing RF changes about 10.94 kHz apart and a 7.168 s outage. Both
+scored quiet at the next word. With four CPU workers on a Ryzen 5650U, each
+replay processed about 69 s of input in 0.39 s wall time. Two repeats with
+opposing receiver clock errors of ±5.8 s also recovered DATA and scored
+quiet. A wrong-key replay at 190 dB took about 20 s of receiver time for the
+same input duration and admitted neither DATA nor closure. Separate 44.1 kHz PCM fixtures with
+stationary tones recovered DATA and scored quiet at both signed RF edges.
+Validation used controlled replays and software-generated PCM.
+
+The earlier 62.5 Hz/16.384 s VHF CB-class plan admitted 12 of the 13 suite
+spreads at 190 dB and quoted an upper audio edge as high as 18.811 kHz. Native
+44.1 kHz PCM fixtures recovered DATA and scored quiet at both signed carrier
+edges. At a 197 dB HF Typical quote, two four-worker Ryzen 5650U
+replays used fresh noise, 3 dB additional attenuation, and a 4.096 s
+interruption with opposing RF returns about 10.94 kHz apart. Both recovered
+the scheduled DATA with the split scorer and completed on quiet, with zero
+input gaps or unexpected DATA. A 30 Hz HF Worst replay also recovered one
+word and scored quiet with the return near a half-step carrier offset.
+One restarted wrong-key control admitted no DATA or closure with the split
+search enabled. It took 11.1 s wall time for 34.7 s of input on four workers.
+These checks cover specific simulated channels and capture fixtures.
+
+During this integration, the existing 144 MHz IC-7100 regression at a 60 s
+arrival and propagation seed 16176 recovered word 173, then admitted word
+235 in the scheduled quiet slot. The full native simulation validation passed
+on rerun with fresh background noise.
 
 The **Sub9kHz GPSDO TCXO - All Spreads** and **Sub9kHz GPSDO OCXO - All
 Spreads** buttons each run **None**, **Sub9 Best** and **Sub9 Moderate**.
@@ -2542,11 +2603,12 @@ temperature and outage length. An error bound chosen while locked does
 not establish the bound after loss of lock. At 5.8 GHz two radios using
 ±0.5 ppm references across the full translation may differ by ±5.8 kHz.
 For two ±20 ppm references, that reaches ±232 kHz. Both untuned envelopes
-exceed the legacy 1000–8000 Hz wide receive audio path. **Wide EME (48 kHz)**
-in **Receive IF** selects a purpose-built wide front end and a 12 kHz receive
-center. It uses 32 kHz complex processing and the bounded rolling carrier
-search. The planner verifies the entire carrier envelope and tone allocation
-against the capture band. Use `--receive-if wide-eme` in a link command.
+exceed the legacy 1000–8000 Hz wide receive audio path. **Wide IF (12 kHz
+center)** in **Receive IF** selects the wide front end with the bounded rolling
+carrier search and 32 kHz complex processing. The planner verifies the entire
+carrier envelope and tone allocation against the capture band. The audio
+device must pass the indicated receive span. Use `--receive-if wide-eme` in a
+link command.
 At the stated EME link it plans a 16.384 s DATA word with 62.5 Hz tone spacing
 and approximately 4.92–19.02 kHz of received audio. The 0.256 s acquisition
 grid covers the full UTC search. After DATA establishes sample timing, the
@@ -2675,7 +2737,7 @@ Each boxed group has its own **All Test Suites** button. **HF - All Test
 Suites** queues all four HF suites. **Sub9kHz - All Test Suites** queues both
 Sub-9kHz suites. **EME - All Test Suites** queues the five focused cases.
 **Acoustic - All Test Suites** queues both Acoustic spreads. **VHF and UHF
-All Test Suites** queues all six VHF and UHF suites. The global **All Test
+All Test Suites** queues all five VHF and UHF suites. The global **All Test
 Suites** button queues every group and reports results by suite.
 
 Enable **Test to Fail** before starting a suite to repeat that selection

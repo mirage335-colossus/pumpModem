@@ -3942,7 +3942,7 @@ void matrix_console_applies_link_presets() {
     check(station.wide_eme_capture==true&&station.shift_hz==5.8e9&&station.shift_oscillator=="ic-7100"&&
           !station.if_frequency_hz&&!station.receive_tuned_rf_error_hz&&
           app.field(F::matrix_link_capture).selected=="wide-eme"&&
-          app.field(F::matrix_link_plan).text.find("custom wide EME IF, 48 kHz audio required")!=std::string::npos,
+          app.field(F::matrix_link_plan).text.find("custom wide EME IF · 44.1 kHz audio with the stated passband")!=std::string::npos,
           "Matrix did not load or disclose the custom wide IF for the full 5.8 GHz IC-7100 class reference");
 
     const auto refreshed_airtime=[&](std::string_view previous) {
@@ -4011,7 +4011,7 @@ void matrix_console_applies_link_presets() {
     app.activate(load);
     settle(true);
     check(app.field(F::matrix_link_capture).selected=="auto"&&app.control(lead_in).enabled&&
-          app.field(F::matrix_link_plan).text.find("custom wide EME IF, 48 kHz audio required")!=std::string::npos,
+          app.field(F::matrix_link_plan).text.find("custom wide EME IF · 44.1 kHz audio with the stated passband")!=std::string::npos,
           "Auto did not select the feasible full wide capture for the IC class microwave reference");
     app.select(lead_in,"auto");
     check(app.field(F::matrix_preamble_repeats).display_text=="Auto · Off",
@@ -4482,7 +4482,6 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
         VhfUhfFixture{Suite::vhf_cb,C::matrix_run_vhf_cb_suite,"VHF CB-class All-Spreads","crystal","cb-ssb",144e6},
         VhfUhfFixture{Suite::vhf_ic,C::matrix_run_vhf_ic_suite,"VHF IC-class All-Spreads","crystal","ic-7100",144e6},
         VhfUhfFixture{Suite::vhf_gpsdo,C::matrix_run_vhf_gpsdo_suite,"VHF GPSDO All-Spreads","gpsdo-xo","baseband-clock",144e6},
-        VhfUhfFixture{Suite::uhf_cb,C::matrix_run_uhf_cb_suite,"UHF CB-Class All-Spreads","crystal","cb-ssb",450e6},
         VhfUhfFixture{Suite::uhf_ic,C::matrix_run_uhf_ic_suite,"UHF IC-class All-Spreads","crystal","ic-7100",450e6},
         VhfUhfFixture{Suite::uhf_gpsdo,C::matrix_run_uhf_gpsdo_suite,"UHF GPSDO All-Spreads","gpsdo-xo","baseband-clock",450e6},
     };
@@ -4517,6 +4516,9 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     }),"Matrix suite action labels did not identify the individual HF runs and aggregate runs");
     const auto sizing=app.window_sizing();
     const auto& controls=ui::console_screen();
+    check(std::ranges::none_of(controls,[&](const ui::Control& item) {
+        return item.page==page&&item.kind==ui::Kind::action&&app.control(item).label=="UHF CB-Class All-Spreads";
+    }),"Matrix still exposes the unsupported UHF CB-class action");
     const auto frame=std::ranges::find_if(controls,[&](const auto& item) {
         return item.page==page&&ui::panel_frame(item)&&item.slot==ui::Slot::matrix_hf_suite_frame;
     });
@@ -4694,6 +4696,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     check(vhf_uhf_ceiling==250.,"Matrix VHF and UHF suites did not set the requested 250 dB ceiling");
     for(std::size_t i=0;i<vhf_uhf_cases.size();++i) {
         const auto& test_case=vhf_uhf_cases[i];
+        const auto& plan=test_case.plan;
         const auto& suite=vhf_uhf_suites[i/spread_count];
         const auto& spread=spreads[i%spread_count];
         const auto inputs=matrix_ui::spread_test_suite_link_inputs(test_case.suite,test_case.spread_id,test_case.path_loss_db);
@@ -4705,8 +4708,30 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
               inputs.oscillator_environment==matrix::OscillatorEnvironment::automatic&&
               !inputs.carrier_hz&&!inputs.receive_tuned_rf_error_hz&&!inputs.if_radio&&test_case.attenuation_db==0.&&
               test_case.path_loss_db<=vhf_uhf_ceiling&&
-              (test_case.plan.fits?test_case.plan.margin_db>=inputs.reserve_db:!test_case.plan.limit.empty()),
+              (plan.fits?plan.margin_db>=inputs.reserve_db:!plan.limit.empty()),
               "A VHF or UHF suite did not preserve its spread, declared reference, loss ceiling or link settings");
+        if(suite.suite!=Suite::vhf_cb)continue;
+        check(plan.fits&&test_case.path_loss_db>=190.,
+              "The VHF CB-class suite did not plan every spread at 190 dB loss or higher");
+        if(spread.id=="aurora-worst")
+            check(plan.profile.waveform==matrix::Waveform::fast_62_125&&plan.profile.tone_spacing_hz()==125.&&
+                  plan.doppler_hz==55.&&plan.delay_ms==11.,
+                  "The VHF CB-class suite did not plan Aurora Worst with 125 Hz tone spacing and its declared spread");
+        if(spread.id=="hf-midlatitude-moderate")
+            check(plan.doppler_hz==.5&&plan.delay_ms==1.,
+                  "The VHF CB-class suite did not admit HF Typical with its declared spread");
+        const auto center=plan.profile.receive_audio_center_hz();
+        const auto& oscillators=plan.declared_oscillators;
+        check(plan.profile.wide_eme_capture&&plan.profile.iq_rate()==32000&&
+              matrix::spread_compatible(plan.profile,spread.id)&&
+              plan.simulation_channel==(spread.id=="none"?matrix::Channel::flat:matrix::Channel::diffuse)&&
+              !plan.requires_automatic_tuning&&!plan.recommended_lead_in_repeats&&
+              !oscillators.shared_reference&&oscillators.rf_bound_ppm==40.&&!oscillators.tuned_rf_error_hz&&
+              std::abs(plan.uncompensated_rf_error_hz-5'760.)<1.e-8&&plan.search.carrier_radius_hz>=5'760.f&&
+              plan.minimum_capture_audio_hz>=plan.profile.capture_audio_low_hz()&&
+              plan.minimum_capture_audio_hz<=center-5'760.&&plan.maximum_capture_audio_hz>=center+5'760.&&
+              plan.maximum_capture_audio_hz<=19'845.,
+              "The VHF CB-class suite changed its diffuse spread or admitted only a tuned part of the RF envelope");
     }
     for(const auto& fixture:vhf_uhf_suites) {
         const auto accepted=std::ranges::find_if(vhf_uhf_cases,[&](const auto& test_case) {
@@ -4937,6 +4962,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     const auto heading=[](Suite suite) {return "\n"+std::string(matrix_ui::spread_test_suite_name(suite))+"\n";};
     const auto check_report=[&](std::span<const matrix_ui::SuiteCase> expected,bool require_terminal=false) {
         const auto log="\n"+app.field(F::matrix_suite_results).text;
+        check(log.find("\nUHF CB-class\n")==std::string::npos,
+              "Matrix reported a case from the removed UHF CB-class suite");
         const bool includes_hf=std::ranges::any_of(expected,[](const auto& test_case) {
             return matrix_ui::is_hf_spread_test_suite(test_case.suite);
         });
@@ -5086,6 +5113,19 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             check(poll_until([&] {
                 return app.field(F::matrix_suite_results).text.find("Rendered IQ samples CPU")!=std::string::npos;
             }),"Matrix VHF IC-class suite did not render captures through the shared simulator");
+        if(run.command==C::matrix_run_vhf_uhf_all_suites) {
+            const auto cb_heading=heading(Suite::vhf_cb);
+            const auto ic_heading=heading(Suite::vhf_ic);
+            check(poll_until([&] {
+                const std::string_view log=app.field(F::matrix_suite_results).text;
+                const auto first=log.find(cb_heading);
+                const auto end=log.find(ic_heading);
+                if(first==std::string_view::npos||end==std::string_view::npos||first>=end)return false;
+                const auto cb_report=log.substr(first,end-first);
+                return cb_report.find("Rendered IQ samples CPU")!=std::string_view::npos&&
+                       cb_report.find("RF return offset")!=std::string_view::npos;
+            }),"The combined Matrix suite did not render a VHF CB-class capture with an RF restart");
+        }
         app.activate(cancel);
         check(poll_until([&] { return runs_enabled(true)&&!app.control(cancel).enabled; }),
               "Matrix Test Suites did not stop after cancellation");

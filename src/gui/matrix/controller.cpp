@@ -18,6 +18,7 @@
 #include "datapump/matrix/preview.hpp"
 #include "datapump/matrix/session.hpp"
 #include "datapump/matrix/workspace.hpp"
+#include "datapump/resampler.hpp"
 #include "datapump/tuning.hpp"
 
 #include <algorithm>
@@ -89,7 +90,6 @@ std::optional<SpreadTestSuite> selected_suite(Command command) {
     case Command::matrix_run_vhf_cb_suite:return SpreadTestSuite::vhf_cb;
     case Command::matrix_run_vhf_ic_suite:return SpreadTestSuite::vhf_ic;
     case Command::matrix_run_vhf_gpsdo_suite:return SpreadTestSuite::vhf_gpsdo;
-    case Command::matrix_run_uhf_cb_suite:return SpreadTestSuite::uhf_cb;
     case Command::matrix_run_uhf_ic_suite:return SpreadTestSuite::uhf_ic;
     case Command::matrix_run_uhf_gpsdo_suite:return SpreadTestSuite::uhf_gpsdo;
     case Command::matrix_run_vhf_uhf_all_suites:return SpreadTestSuite::vhf_uhf_all;
@@ -503,7 +503,7 @@ struct Controller::Impl {
         tuned_error.text="Auto";
         tuned_error.options={{"Auto","Auto"},{"15","±15 Hz"},{"30","±30 Hz"},{"100","±100 Hz"}};
         choice(fields[index(Field::matrix_link_capture)],"auto",
-            {{"auto","Auto"},{"ordinary","Ordinary IF"},{"wide-eme","Wide EME (48 kHz)"},
+            {{"auto","Auto"},{"ordinary","Ordinary IF"},{"wide-eme","Wide IF (12 kHz center)"},
              {"wide-eme-coarse","Wide EME · coarse tune"}});
         auto& carrier=fields[index(Field::matrix_link_carrier)];
         carrier.text="Auto";
@@ -779,14 +779,14 @@ struct Controller::Impl {
         return draft_words;
     }
     unsigned preamble_repeats() const {
-        if(!applied_link||!applied_link->profile.wide_eme_capture)return 0;
+        if(!applied_link||!applied_link->profile.wide_eme_capture||!applied_link->profile.eme_rolling_waveform())return 0;
         const auto& selection=fields[index(Field::matrix_preamble_repeats)].selected;
         if(selection=="auto")return applied_link->recommended_lead_in_repeats;
         return static_cast<unsigned>(selection.front()-'0');
     }
     void update_preamble_readout() {
         auto& field=fields[index(Field::matrix_preamble_repeats)];
-        field.enabled=applied_link&&applied_link->profile.wide_eme_capture;
+        field.enabled=applied_link&&applied_link->profile.wide_eme_capture&&applied_link->profile.eme_rolling_waveform();
         const auto repeats=preamble_repeats();
         field.display_text=field.selected=="auto"?
             (repeats?"Auto · "+std::to_string(repeats):"Auto · Off"):"";
@@ -1309,8 +1309,12 @@ struct Controller::Impl {
                         <<"–"<<static_cast<int>(std::ceil(plan.maximum_capture_audio_hz))<<" Hz\n";
                     if(wide_capture) {
                         const auto usb_retune=tx_center-rx_center;
-                        display<<launch_command::format_number(rx_center)<<" Hz receive mixer · "
-                            <<(plan.profile.wide_eme_capture?"custom wide EME IF, 48 kHz audio required\n":"wide IF required\n");
+                        display<<launch_command::format_number(rx_center)<<" Hz receive mixer · ";
+                        if(plan.profile.wide_eme_capture) {
+                            display<<(inputs.spread=="eme-focused"?"custom wide EME IF":"custom wide IF")
+                                <<" · "<<(plan.maximum_capture_audio_hz<=44100*audio::wide_audio_passband_fraction?
+                                    "44.1 kHz audio with the stated passband\n":"48 kHz audio with the stated passband\n");
+                        } else display<<"wide IF required\n";
                         if(usb_retune==0.)display<<"For USB, use the same external receive and transmit dial.\n";
                         else display<<"For USB, set the external receive dial "
                             <<launch_command::format_number(std::abs(usb_retune))
@@ -1448,7 +1452,8 @@ struct Controller::Impl {
         if(plan.profile.wide_if_capture||plan.profile.wide_eme_capture) {
             const auto usb_retune=plan.profile.transmit_audio_center_hz()-
                 plan.profile.receive_audio_center_hz();
-            feedback+=plan.profile.wide_eme_capture?" · Wide EME IF · USB RX ":" · Wide IF · USB RX ";
+            feedback+=plan.profile.wide_eme_capture&&accepted_link_settings.spread=="eme-focused"?
+                " · Wide EME IF · USB RX ":" · Wide IF · USB RX ";
             if(usb_retune>0.)feedback+='+';
             feedback+=launch_command::format_number(usb_retune)+" Hz";
             if(plan.requires_automatic_tuning)feedback+=" · tune required";
@@ -1704,7 +1709,7 @@ struct Controller::Impl {
             out<<" · planned "<<std::fixed<<std::setprecision(test.suite==SpreadTestSuite::acoustic?2:1)
                 <<test.path_loss_db<<" dB loss · DATA ";
             write_airtime(out,test.plan.word_seconds);
-            if(test.plan.profile.wide_eme_capture)out<<" · Wide EME IF";
+            if(test.plan.profile.wide_eme_capture)out<<(test.spread_id=="eme-focused"?" · Wide EME IF":" · Wide IF");
             else if(test.plan.profile.wide_if_capture)out<<" · Wide IF";
             if(test.plan.profile.sub9())
                 out<<" · "<<launch_command::format_number(test.plan.profile.fsk_rate_hz())<<" Hz rate";

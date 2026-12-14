@@ -1047,8 +1047,6 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
             [&](const audio::StreamFormat& format) {
                 if (format.logical_rate != audio_sample_rate)
                     throw Error("Matrix requires 48 kHz logical audio capture");
-                if (profile.wide_eme_capture && format.hardware_rate < audio_sample_rate)
-                    throw Error("Matrix wide EME IF requires at least 48 kHz hardware capture");
                 const auto guard_hz = double(search.carrier_radius_hz) +
                     (profile.wide_offset_pool() ? search.wide_offset_guard_hz : 0.) +
                     (profile.sub9() ? 2 * profile.tone_spacing_hz() : 0.);
@@ -1064,7 +1062,8 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                     ? std::min(low_edge, helper::low_pilot_frequency_hz - search.carrier_radius_hz) : low_edge;
                 const auto required_high = search.helper_assistance
                     ? std::max(high_edge, helper_high_audio_hz + search.carrier_radius_hz) : high_edge;
-                if (required_low < 175 || !(format.usable_passband_hz >= required_high))
+                if (required_low < 175 || !(format.usable_passband_hz >= required_high) ||
+                    (profile.wide_eme_capture && !(required_high < format.hardware_rate / 2.)))
                     throw Error("Selected audio device cannot pass both Matrix band edges and the configured search guard");
                 capture_may_block.store(format.capture_callback_may_block);
                 configured.store(true, std::memory_order_release);

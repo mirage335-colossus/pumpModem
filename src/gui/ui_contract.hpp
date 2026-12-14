@@ -86,7 +86,7 @@ enum class Command {
     matrix_run_eme_all_suites, matrix_run_acoustic_all_suites,
     matrix_run_eme_ic7100_if_suite, matrix_run_eme_cb_lead_in_suite, matrix_run_eme_ic_lead_in_suite,
     matrix_run_vhf_cb_suite, matrix_run_vhf_ic_suite, matrix_run_vhf_gpsdo_suite,
-    matrix_run_uhf_cb_suite, matrix_run_uhf_ic_suite, matrix_run_uhf_gpsdo_suite, matrix_run_vhf_uhf_all_suites
+    matrix_run_uhf_ic_suite, matrix_run_uhf_gpsdo_suite, matrix_run_vhf_uhf_all_suites
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,

@@ -403,7 +403,7 @@ Search normalized_search(Search search, double frequency_scale) {
 void Search::validate(std::uint32_t iq_rate) const {
     // Profile-specific capture bounds are checked by Receiver after the
     // public Search settings have been validated in physical units.
-    if (wide_eme_carrier_bank && (iq_rate != 32000 || !carrier_slew_hz_per_second || carrier_restart_bins))
+    if (wide_eme_carrier_bank && (iq_rate != 32000 || !carrier_slew_hz_per_second))
         throw Error("Matrix wide EME requires a 32 kHz rate-bounded carrier bank.");
     const auto guarded_rolling = wide_offset_guard_hz > 0 && (iq_rate == 8000 || wide_eme_carrier_bank);
     const auto max_carrier = wide_eme_carrier_bank ? wide_eme_iq_edge_hz :
@@ -4658,9 +4658,9 @@ struct Receiver::Impl {
 Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
     profile.validate();
     search.validate(profile.iq_rate());
-    if (profile.eme_rolling_waveform() != search.wide_eme_carrier_bank ||
+    if (profile.wide_capture_rolling_waveform() != search.wide_eme_carrier_bank ||
         profile.wide_eme_capture != search.wide_eme_carrier_bank)
-        throw Error("Matrix wide EME reception requires its dedicated real IF and carrier bank.");
+        throw Error("Matrix wide IF reception requires its dedicated real IF and carrier bank.");
     if (profile.sub9()) {
         if (search.carrier_radius_hz > sub9_max_carrier_hz)
             throw Error("Matrix Sub9 carrier search exceeds the qualified ±0.9 Hz baseband range.");
@@ -4672,6 +4672,7 @@ Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
             throw Error("Matrix Sub9 acquisition start window exceeds 20 seconds.");
     }
     if (search.carrier_restart_bins && (!profile.long_tone_energy() || profile.tone_count() > 64 ||
+        (profile.wide_eme_capture && profile.cells_per_tone == wide_eme_coarse_hold) ||
         2 * std::ceil(search.carrier_radius_hz / (profile.bin_spacing_hz() / 2.)) + 1 > projection_bins ||
         (profile.wide_offset_pool() && *search.carrier_restart_bins * profile.bin_spacing_hz() > search.wide_offset_guard_hz)))
         throw Error("Matrix carrier restart exceeds the rolling tone or capture bounds.");

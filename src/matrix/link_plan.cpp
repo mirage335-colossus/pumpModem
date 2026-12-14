@@ -2,6 +2,7 @@
 
 #include "datapump/matrix/message.hpp"
 #include "datapump/matrix/workspace.hpp"
+#include "datapump/resampler.hpp"
 #include "datapump/tuning.hpp"
 #include "matrix/carrier_trajectory.hpp"
 #include "matrix/long_diffuse.hpp"
@@ -41,6 +42,7 @@ constexpr double max_long_interleaved_work = 3.;
 // history and an acquisition-work estimate inside this ceiling.
 constexpr double max_wide_offset_work = 4.8;
 constexpr double max_wide_if_affine_work = 28.;
+constexpr std::array wide_spread_hold_options{short_wide_offset_hold, short_wide_offset_two_checkpoint_hold};
 constexpr double max_deep_wide_offset_work = 9.;
 constexpr double max_extended_wide_offset_work = 20.;
 // The wide-IF receiver certifies bounded misses before keyed scoring and
@@ -543,11 +545,14 @@ ReceiveWork estimate_receive_work(const Profile& profile, const Search& search, 
 Search with_carrier_restart(const Profile& profile, Search search, const LinkInputs& inputs,
                             double available_extra_work = .3) {
     search.carrier_restart_bins.reset();
-    if (!uses_environment(inputs) || profile.wide_eme_capture || !profile.long_tone_energy() || profile.tone_count() > 64 ||
+    if (!uses_environment(inputs) || (profile.wide_eme_capture && profile.cells_per_tone == wide_eme_coarse_hold) ||
+        !profile.long_tone_energy() || profile.tone_count() > 64 ||
         profile.hopping || search.long_diffuse_projection || search.clock_trial_ppm || search.drift_trial_hz_per_second ||
         !search.carrier_radius_hz || search.configured_start) return search;
 
-    const auto maximum_extra_work = std::min(.3, available_extra_work);
+    // A direct wide capture retains both sides of the RF restart. Charge
+    // its larger center bank against the full remaining wide-IF work quote.
+    const auto maximum_extra_work = profile.wide_eme_capture ? available_extra_work : std::min(.3, available_extra_work);
     const auto original_work = estimate_receive_work(profile, search, {}).relative;
     // Keep the existing capture guard. The restart's raw plane localizes
     // settled fragments; a uniform flat plane also tolerates their motion.
@@ -655,6 +660,11 @@ struct WideOffsetCapture {
         return low_hz >= profile.capture_audio_low_hz() && high_hz <= profile.capture_audio_high_hz() &&
             std::max(center - low_hz, high_hz - center) <= profile.capture_iq_edge_hz();
     }
+
+    bool fits_wide_audio_rate(const Profile& profile, std::string_view spread_id) const {
+        constexpr auto non_eme_passband_hz = 44'100 * audio::wide_audio_passband_fraction;
+        return !profile.wide_eme_capture || spread_id == "eme-focused" || high_hz <= non_eme_passband_hz;
+    }
 };
 
 float upward_float_bound(double value) {
@@ -712,13 +722,16 @@ Search wide_offset_search(const Profile& profile, const tuning::SpreadPreset& ch
     search.wide_offset_guard_hz = upward_float_bound(
         channel.doppler_hz + profile.bin_spacing_hz() / 2. + wide_offset_filter_guard_hz);
 
-    if (!wide_offset_capture(profile, search).fits(profile)) {
+    const auto capture = wide_offset_capture(profile, search);
+    if (!capture.fits(profile)) {
         if (profile.wide_eme_capture)
             throw std::invalid_argument("Matrix wide EME carrier search exceeds the 2500–21500 Hz receive band or its guarded I/Q capture.");
         throw std::invalid_argument(profile.wide_if_capture ?
             "Matrix carrier search exceeds the 1000–8000 Hz wide receive IF or its guarded I/Q capture." :
             "Matrix carrier search exceeds the 250–3500 Hz wide SSB passband or its guarded I/Q capture.");
     }
+    if (!capture.fits_wide_audio_rate(profile, channel.id))
+        throw std::invalid_argument("Matrix guarded receive band exceeds the 44.1 kHz audio passband for this spread.");
 
     search.validate(profile.iq_rate());
     (void)search.tracking_radius_steps(profile);
@@ -870,7 +883,8 @@ std::optional<WideOffsetQuote> quote_deep_wide_offset(const Profile& profile, co
         candidate.spread_bins = std::max(1u, side);
         candidate.wide_offset_guard_hz = std::max(search.wide_offset_guard_hz,
             upward_float_bound(detail::wide_offset_center_guard_hz(geometry) + candidate.spread_bins * bin_width));
-        return wide_offset_capture(profile, candidate).fits(profile);
+        const auto capture = wide_offset_capture(profile, candidate);
+        return capture.fits(profile) && capture.fits_wide_audio_rate(profile, channel.id);
     };
     const auto consider = [&](Search candidate, const TrajectoryWork& proposed, double response, double fixed) {
         if (!(response > 0.)) return;
@@ -1028,8 +1042,8 @@ LinkPlan apply_wide_offset_quote(LinkPlan candidate, const Profile& profile, con
 
 void validate_wide_eme_link(const LinkInputs& inputs, const tuning::SpreadPreset& channel,
                             std::optional<double> slew) {
-    if (channel.id != "eme-focused")
-        throw std::invalid_argument("Matrix wide EME capture requires the EME Focused spread declaration.");
+    if (inputs.wide_eme_coarse && channel.id != "eme-focused")
+        throw std::invalid_argument("Matrix coarse tuning requires the EME Focused spread declaration.");
     if (inputs.receive_tuned_rf_error_hz)
         throw std::invalid_argument("Matrix wide EME capture searches the full RF oscillator envelope. Clear the tuned residual.");
     if (!slew)
@@ -1047,8 +1061,9 @@ double tuning_scan_cn0_floor(double reserve_db) {
         simulation_tuning_look_seconds) + half_bin_loss_db + reserve_db;
 }
 
-LinkPlan plan_wide_eme(LinkPlan base, const LinkInputs& inputs, const tuning::SpreadPreset& channel,
-                       double rf_error_hz, const OscillatorMotionEstimate& motion) {
+LinkPlan plan_wide_capture_geometry(LinkPlan base, const LinkInputs& inputs, const tuning::SpreadPreset& channel,
+                                    double rf_error_hz, const OscillatorMotionEstimate& motion,
+                                    std::optional<WideOffsetPowerResponse>& power) {
     const auto profile = base.profile;
     const auto slew = base.declared_oscillators.carrier_slew_hz_per_second;
     const auto dial_ppm = motion.if_radio ? motion.if_radio->ppm : motion.rf.ppm;
@@ -1057,6 +1072,8 @@ LinkPlan plan_wide_eme(LinkPlan base, const LinkInputs& inputs, const tuning::Sp
     Search search;
     try {
         validate_wide_eme_link(inputs, channel, slew);
+        if (!compatible(profile, channel))
+            throw std::invalid_argument("Matrix wide IF waveform is incompatible with the declared Doppler and delay.");
         search = wide_offset_search(profile, channel, base.carrier_error_hz, clock_ppm, inputs, slew);
     } catch (const std::invalid_argument& error) {
         base.limit = error.what();
@@ -1064,11 +1081,10 @@ LinkPlan plan_wide_eme(LinkPlan base, const LinkInputs& inputs, const tuning::Sp
     }
     const auto seconds = double(profile.block_samples()) / profile.iq_rate_hz();
     const auto available = base.cn0_db_hz + 10. * std::log10(seconds);
-    std::optional<WideOffsetPowerResponse> power;
     auto quote = quote_wide_offset(profile, channel, search, base.declared_oscillators.phase_rad_sqrt_s,
         available, inputs.reserve_db, power);
     if (!quote) {
-        base.limit = "Matrix wide EME capture exceeds the bounded carrier trajectory, projection or receiver work budget.";
+        base.limit = "Matrix wide IF capture exceeds the bounded carrier trajectory, projection or receiver work budget.";
         return base;
     }
     const auto carrier_error = base.carrier_error_hz;
@@ -1077,7 +1093,7 @@ LinkPlan plan_wide_eme(LinkPlan base, const LinkInputs& inputs, const tuning::Sp
         plan.margin_shortfall_db = inputs.reserve_db - plan.margin_db;
         std::ostringstream detail;
         detail.imbue(std::locale::classic());
-        detail << std::fixed << std::setprecision(2) << "Matrix wide EME capture is " << plan.margin_shortfall_db
+        detail << std::fixed << std::setprecision(2) << "Matrix wide IF capture is " << plan.margin_shortfall_db
                << " dB short of the requested reserve at " << plan.word_seconds << " s per DATA word.";
         plan.limit = detail.str();
     }
@@ -1098,6 +1114,44 @@ LinkPlan plan_wide_eme(LinkPlan base, const LinkInputs& inputs, const tuning::Sp
             plan.recommended_lead_in_repeats = static_cast<unsigned>(repeats);
     }
     return plan;
+}
+
+LinkPlan plan_wide_capture(LinkPlan base, const LinkInputs& inputs, const tuning::SpreadPreset& channel,
+                           double rf_error_hz, const OscillatorMotionEstimate& motion,
+                           std::optional<Waveform> waveform) {
+    // All these lattices have the same projection rate. Share the diffuse
+    // response grid while comparing actual received work and their guards.
+    std::optional<WideOffsetPowerResponse> power;
+    const auto quote = [&](const LinkPlan& shape) {
+        return plan_wide_capture_geometry(shape, inputs, channel, rf_error_hz, motion, power);
+    };
+    if (inputs.wide_eme_coarse || waveform == Waveform::fast_62 || (!waveform && channel.id == "eme-focused"))
+        return quote(base);
+
+    std::vector<LinkPlan> viable;
+    std::optional<LinkPlan> closest;
+    const auto consider = [&] {
+        if (!compatible(base.profile, channel)) return;
+        auto candidate = quote(base);
+        if (candidate.fits) viable.push_back(std::move(candidate));
+        else if (!closest || (candidate.word_seconds > 0. &&
+                              (!closest->word_seconds || candidate.margin_db > closest->margin_db)))
+            closest = std::move(candidate);
+    };
+    if (!waveform) {
+        consider();
+        base.profile.cells_per_tone = short_wide_offset_two_checkpoint_hold;
+        base.profile.validate();
+        consider();
+    }
+    base.profile.waveform = Waveform::fast_62_125;
+    for (const auto cells : wide_spread_hold_options) {
+        base.profile.cells_per_tone = cells;
+        base.profile.validate();
+        consider();
+    }
+    if (!viable.empty()) return std::move(select_automatic_plan(viable));
+    return closest ? std::move(*closest) : quote(base);
 }
 
 LinkPlan plan_wide_offset(LinkPlan base, const LinkInputs& inputs, const tuning::SpreadPreset& channel,
@@ -1506,15 +1560,24 @@ Search plan_search_for_profile(const LinkInputs& inputs, const Profile& profile)
 LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Waveform> waveform) {
     auto plan = plan_link_impl(inputs, profile, waveform, std::nullopt);
     if (plan.fits || waveform || inputs.wide_eme_capture || profile.wide_audio_capture() ||
-        !inputs.allow_automatic_eme_capture || inputs.spread != "eme-focused" ||
+        !inputs.allow_automatic_eme_capture ||
         inputs.shift_hz == 0. || inputs.receive_tuned_rf_error_hz ||
         (inputs.carrier_hz && *inputs.carrier_hz < 9000.) || profile.position_pool != PositionPool::hf_wide_352)
+        return plan;
+
+    const bool eme_focused = inputs.spread == "eme-focused";
+    // Auto can reuse the direct wide IF for the qualified CB-class reference
+    // when the ordinary IF cannot cover its offset. Include the full tone
+    // and filter guard in the resulting wide plan.
+    if (!eme_focused && (inputs.shift_oscillator != "cb-ssb" || inputs.if_radio ||
+                         plan.uncompensated_rf_error_hz <= wide_if_iq_edge_hz ||
+                         plan.uncompensated_rf_error_hz >= wide_eme_iq_edge_hz))
         return plan;
 
     auto wide = inputs;
     wide.wide_eme_capture = true;
     auto wide_plan = plan_link_impl(wide, profile, std::nullopt, std::nullopt);
-    if (wide_plan.fits) return wide_plan;
+    if (wide_plan.fits || !eme_focused) return wide_plan;
     // Honor an independent IF declaration and leave the declared RF offset
     // intact when the residual bank could not shrink its search.
     if (inputs.if_radio || inputs.shift_oscillator == "baseband-clock" ||
@@ -1543,9 +1606,12 @@ LinkPlan plan_link_impl(const LinkInputs& inputs, Profile profile, std::optional
     const bool sub9_carrier = inputs.carrier_hz && *inputs.carrier_hz < 9000.;
     const bool sub9 = waveform == Waveform::sub9 || (!waveform && sub9_carrier);
     const bool wide_eme = inputs.wide_eme_capture || profile.wide_eme_capture;
-    if (wide_eme && (sub9_carrier || (waveform && *waveform != Waveform::fast_62))) {
+    if (wide_eme && (sub9_carrier || (waveform && *waveform != Waveform::fast_62 &&
+                                     (*waveform != Waveform::fast_62_125 || inputs.wide_eme_coarse)))) {
         LinkPlan result;
-        result.limit = "Matrix wide EME capture uses its fixed 62.5 Hz-spacing waveform with Auto or 62.5 selected.";
+        result.limit = inputs.wide_eme_coarse ?
+            "Matrix coarse EME tuning uses its 62.5 Hz-spacing waveform with Auto or 62.5 selected." :
+            "Matrix direct wide IF uses Auto, 62.5, or 62.5-125.";
         return result;
     }
     if (sub9_carrier && waveform && *waveform != Waveform::sub9) {
@@ -1630,7 +1696,7 @@ LinkPlan plan_link_impl(const LinkInputs& inputs, Profile profile, std::optional
     // diffuse stress with a full 2-sigma width. The manual fixed-ray fixture
     // is separate from this operating declaration.
     if (channel.doppler_hz != 0. || channel.delay_ms != 0.) result.simulation_channel = Channel::diffuse;
-    if (wide_eme) return plan_wide_eme(std::move(result), inputs, channel, rf_clock_error, motion);
+    if (wide_eme) return plan_wide_capture(std::move(result), inputs, channel, rf_clock_error, motion, waveform);
     if (sub9) {
         auto reference = plan_sub9(result, inputs, channel, rf_clock_error, 0., sub9_hold.has_value());
         if (waveform) return reference;
@@ -1782,7 +1848,7 @@ LinkPlan plan_link_impl(const LinkInputs& inputs, Profile profile, std::optional
     };
     const auto minimum_copies = profile.copies;
     for (const auto geometry : supported_waveforms) {
-        if (geometry == Waveform::sub9) continue;
+        if (geometry == Waveform::sub9 || (!waveform && geometry == Waveform::fast_62_125)) continue;
         if (waveform && geometry != *waveform) continue;
         if (geometry != Waveform::standard && profile.position_pool != PositionPool::hf_wide_352) continue;
         profile.waveform = geometry;

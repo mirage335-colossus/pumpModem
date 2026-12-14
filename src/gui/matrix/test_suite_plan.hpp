@@ -34,7 +34,7 @@ inline std::vector<tuning::SpreadPreset> matrix_spread_options() {
 enum class SpreadTestSuite {
     hf, hf_gpsdo, hf_mediocre, hf_crystal, all, sub9_tcxo, sub9_ocxo, hf_all, sub9_all,
     eme_ocxo, acoustic, eme_xo, eme_all, acoustic_all, eme_ic7100_if, eme_cb_lead_in, eme_ic_lead_in,
-    vhf_cb, vhf_ic, vhf_gpsdo, uhf_cb, uhf_ic, uhf_gpsdo, vhf_uhf_all
+    vhf_cb, vhf_ic, vhf_gpsdo, uhf_ic, uhf_gpsdo, vhf_uhf_all
 };
 
 inline constexpr double hf_suite_loss_ceiling_db = 210.;
@@ -51,7 +51,7 @@ inline constexpr std::array spread_test_suites{SpreadTestSuite::hf, SpreadTestSu
     SpreadTestSuite::sub9_ocxo, SpreadTestSuite::eme_ocxo, SpreadTestSuite::eme_xo,
     SpreadTestSuite::eme_ic7100_if, SpreadTestSuite::eme_cb_lead_in, SpreadTestSuite::eme_ic_lead_in,
     SpreadTestSuite::acoustic, SpreadTestSuite::vhf_cb, SpreadTestSuite::vhf_ic, SpreadTestSuite::vhf_gpsdo,
-    SpreadTestSuite::uhf_cb, SpreadTestSuite::uhf_ic, SpreadTestSuite::uhf_gpsdo};
+    SpreadTestSuite::uhf_ic, SpreadTestSuite::uhf_gpsdo};
 
 inline constexpr bool is_sub9_spread_test_suite(SpreadTestSuite suite) {
     return suite == SpreadTestSuite::sub9_tcxo || suite == SpreadTestSuite::sub9_ocxo;
@@ -64,8 +64,7 @@ inline constexpr bool is_hf_spread_test_suite(SpreadTestSuite suite) {
 
 inline constexpr bool is_vhf_uhf_spread_test_suite(SpreadTestSuite suite) {
     return suite == SpreadTestSuite::vhf_cb || suite == SpreadTestSuite::vhf_ic ||
-        suite == SpreadTestSuite::vhf_gpsdo || suite == SpreadTestSuite::uhf_cb ||
-        suite == SpreadTestSuite::uhf_ic || suite == SpreadTestSuite::uhf_gpsdo;
+        suite == SpreadTestSuite::vhf_gpsdo || suite == SpreadTestSuite::uhf_ic || suite == SpreadTestSuite::uhf_gpsdo;
 }
 
 inline constexpr bool is_eme_acquisition_spread_test_suite(SpreadTestSuite suite) {
@@ -114,7 +113,6 @@ inline constexpr SpreadTestSettings spread_test_settings(SpreadTestSuite suite) 
     case SpreadTestSuite::vhf_cb: return {"VHF CB-class", "crystal", "cb-ssb", 144.e6};
     case SpreadTestSuite::vhf_ic: return {"VHF IC-class", "crystal", "ic-7100", 144.e6};
     case SpreadTestSuite::vhf_gpsdo: return {"VHF GPSDO", "gpsdo-xo", "baseband-clock", 144.e6};
-    case SpreadTestSuite::uhf_cb: return {"UHF CB-class", "crystal", "cb-ssb", 450.e6};
     case SpreadTestSuite::uhf_ic: return {"UHF IC-class", "crystal", "ic-7100", 450.e6};
     case SpreadTestSuite::uhf_gpsdo: return {"UHF GPSDO", "gpsdo-xo", "baseband-clock", 450.e6};
     case SpreadTestSuite::hf_all:

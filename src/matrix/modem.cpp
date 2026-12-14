@@ -324,6 +324,7 @@ std::string_view waveform_id(Waveform waveform) {
     case Waveform::standard: return "6.25";
     case Waveform::fast_31: return "31.25";
     case Waveform::fast_62: return "62.5";
+    case Waveform::fast_62_125: return "62.5-125";
     case Waveform::wide_125: return "15.625/125";
     case Waveform::mid_15: return "15.625";
     case Waveform::mid_15_31: return "15.625-31.25";
@@ -339,6 +340,7 @@ std::string_view waveform_label(Waveform waveform) {
     case Waveform::standard: return "6.25 Hz rate / 6.25 Hz spacing";
     case Waveform::fast_31: return "31.25 Hz rate / 31.25 Hz spacing";
     case Waveform::fast_62: return "62.5 Hz rate / 62.5 Hz spacing";
+    case Waveform::fast_62_125: return "62.5 Hz rate / 125 Hz spacing";
     case Waveform::wide_125: return "15.625 Hz rate / 125 Hz spacing";
     case Waveform::mid_15: return "15.625 Hz rate / 15.625 Hz spacing";
     case Waveform::mid_15_31: return "15.625 Hz rate / 31.25 Hz spacing";
@@ -427,9 +429,10 @@ void Profile::validate() const {
          std::ranges::find(sub9_tone_holds, cells_per_tone) == sub9_tone_holds.end() ||
          hopping || position_pool != PositionPool::hf_wide_352 || wide_audio_capture()))
         throw std::invalid_argument("Matrix Sub9 requires one or two copies and a supported tone hold, with hopping and wide IF off");
-    if (wide_eme_capture && (wide_if_capture || !eme_rolling_waveform()))
-        throw std::invalid_argument("Matrix wide EME capture requires its UTC rolling waveform and a dedicated IF");
-    if (wide_offset_pool() && ((iq_rate() != 8000 && !eme_rolling_waveform()) || hopping))
+    const bool wide_capture_rolling = wide_capture_rolling_waveform();
+    if (wide_eme_capture && (wide_if_capture || !wide_capture_rolling))
+        throw std::invalid_argument("Matrix 32 kHz IQ capture requires a supported UTC rolling waveform and a dedicated IF");
+    if (wide_offset_pool() && ((iq_rate() != 8000 && !wide_capture_rolling) || hopping))
         throw std::invalid_argument("Matrix wide-offset position pools require a supported rolling waveform without hopping");
     if (wide_if_capture && (!wide_offset_pool() || iq_rate() != 8000))
         throw std::invalid_argument("Matrix wide IF capture requires the 8 kHz wide-offset tone pool");

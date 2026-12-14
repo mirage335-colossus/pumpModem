@@ -134,13 +134,14 @@ static_assert(std::ranges::all_of(wide_offset_long_tone_holds, [](unsigned cells
 // Position pool values are part of the keyed schedule's wire domain.
 enum class PositionPool : std::uint8_t { hf_wide_352, hf_guarded_128, hf_wide_offset, hf_full_rolling };
 enum class AddressMode : std::uint8_t { ordinal, utc };
+// Append new waveforms to preserve the existing keyed schedule identities.
 enum class Waveform : std::uint8_t {
-    standard, fast_31, fast_62, wide_125, mid_15, mid_15_31, mid_15_62, fast_31_62, sub9
+    standard, fast_31, fast_62, wide_125, mid_15, mid_15_31, mid_15_62, fast_31_62, sub9, fast_62_125
 };
 
 inline constexpr std::array supported_waveforms{
     Waveform::standard, Waveform::mid_15, Waveform::mid_15_31, Waveform::mid_15_62, Waveform::wide_125,
-    Waveform::fast_31, Waveform::fast_31_62, Waveform::fast_62, Waveform::sub9
+    Waveform::fast_31, Waveform::fast_31_62, Waveform::fast_62, Waveform::fast_62_125, Waveform::sub9
 };
 
 std::string_view waveform_id(Waveform);
@@ -197,7 +198,7 @@ struct Profile {
     // Explicit local audio carrier after subtracting the external RF shift.
     // Frequency translation does not change the waveform's keyed geometry.
     std::optional<double> audio_carrier_hz{};
-    // Receive-only selection for the independent wideband microwave IF.
+    // Receive-only selection for the independent wide IF with 32 kHz IQ.
     bool wide_eme_capture = false;
 
     constexpr bool sub9() const { return waveform == Waveform::sub9; }
@@ -213,12 +214,20 @@ struct Profile {
             (cells_per_tone == short_wide_offset_hold || cells_per_tone == wide_eme_coarse_hold) &&
             copies == 1 && !hopping;
     }
+    constexpr bool wide_capture_rolling_waveform() const {
+        if (eme_rolling_waveform()) return true;
+        if (position_pool != PositionPool::hf_wide_offset || address_mode != AddressMode::utc ||
+            copies != 1 || hopping) return false;
+        const auto longer_hold = cells_per_tone == short_wide_offset_two_checkpoint_hold;
+        return waveform == Waveform::fast_62_125 ? longer_hold || cells_per_tone == short_wide_offset_hold :
+            waveform == Waveform::fast_62 && longer_hold;
+    }
     constexpr bool short_ssb_rolling_waveform() const {
-        return wide_offset_pool() && (cells_per_tone == short_wide_offset_single_visit_hold ||
+        return iq_rate() == 8000 && wide_offset_pool() && (cells_per_tone == short_wide_offset_single_visit_hold ||
             cells_per_tone == short_wide_offset_two_checkpoint_hold);
     }
     constexpr bool valid_rolling_tone_hold() const {
-        return eme_rolling_waveform() || (iq_rate() == 8000 && copies == compact_rolling_copies() &&
+        return wide_capture_rolling_waveform() || (iq_rate() == 8000 && copies == compact_rolling_copies() &&
             (cells_per_tone != short_wide_offset_two_checkpoint_hold || position_pool == PositionPool::hf_full_rolling) &&
             valid_wide_offset_long_tone_hold(copies, cells_per_tone));
     }
@@ -253,7 +262,8 @@ struct Profile {
         case Waveform::sub9: return sample_rate;
         case Waveform::fast_31:
         case Waveform::fast_31_62: return 16000;
-        case Waveform::fast_62: return 32000;
+        case Waveform::fast_62:
+        case Waveform::fast_62_125: return 32000;
         case Waveform::mid_15:
         case Waveform::mid_15_31:
         case Waveform::mid_15_62:
@@ -268,7 +278,8 @@ struct Profile {
     constexpr std::size_t position_stride() const {
         switch (waveform) {
         case Waveform::mid_15_31:
-        case Waveform::fast_31_62: return 2;
+        case Waveform::fast_31_62:
+        case Waveform::fast_62_125: return 2;
         case Waveform::mid_15_62: return 4;
         case Waveform::wide_125: return 8;
         default: return 1;
@@ -293,6 +304,7 @@ struct Profile {
         case Waveform::fast_31: return 64;
         case Waveform::fast_31_62:
         case Waveform::fast_62: return 32;
+        case Waveform::fast_62_125: return 16;
         case Waveform::sub9: return sub9_tone_positions;
         }
         return grid_positions;
@@ -340,6 +352,9 @@ struct Profile {
     constexpr unsigned long_checkpoint_factor() const {
         // Dedicated EME waveforms retain each rolling checkpoint.
         if (eme_rolling_waveform()) return 1;
+        // Direct wide capture keeps two timing looks per held tone.
+        if (wide_capture_rolling_waveform())
+            return cells_per_tone / (2 * long_tone_checkpoint_cells);
         if (wide_offset_pool()) return wide_offset_checkpoint_factor(cells_per_tone);
         return long_tone_checkpoint_factor(copies * cells_per_tone, iq_rate());
     }

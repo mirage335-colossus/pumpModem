@@ -73,7 +73,7 @@ enum class Slot {
     matrix_preamble_repeats, matrix_header_status, matrix_link_preset, matrix_link_doppler,
     matrix_vhf_uhf_suite_frame, matrix_vhf_uhf_suite_title, matrix_vhf_uhf_suite_settings, matrix_vhf_uhf_suite_all,
     matrix_vhf_suite_cb, matrix_vhf_suite_ic, matrix_vhf_suite_gpsdo,
-    matrix_uhf_suite_cb, matrix_uhf_suite_ic, matrix_uhf_suite_gpsdo,
+    matrix_uhf_suite_ic, matrix_uhf_suite_gpsdo,
     count
 };
 inline constexpr bool persistent_slot(Slot slot) {
@@ -196,18 +196,21 @@ struct DesktopLayout {
         }
         out[Slot::matrix_acoustic_suite_spreads]={matrix_suite_x,matrix_acoustic_suite_y+matrix_suite_actions_offset,
             matrix_suite_width,matrix_suite_button_height};
-        constexpr std::array vhf_uhf_suite_actions{Slot::matrix_vhf_suite_cb,Slot::matrix_vhf_suite_ic,
-            Slot::matrix_vhf_suite_gpsdo,Slot::matrix_uhf_suite_cb,Slot::matrix_uhf_suite_ic,Slot::matrix_uhf_suite_gpsdo};
-        constexpr int matrix_vhf_uhf_columns=3;
-        const int matrix_vhf_uhf_action_space=std::max(0,matrix_suite_width-(matrix_vhf_uhf_columns-1)*matrix_suite_gap);
-        for(int i=0;i<static_cast<int>(vhf_uhf_suite_actions.size());++i) {
-            const int column=i%matrix_vhf_uhf_columns;
-            const int left=column*matrix_vhf_uhf_action_space/matrix_vhf_uhf_columns;
-            const int right=(column+1)*matrix_vhf_uhf_action_space/matrix_vhf_uhf_columns;
-            out[vhf_uhf_suite_actions[i]]={matrix_suite_x+left+column*matrix_suite_gap,
-                matrix_vhf_uhf_suite_y+matrix_suite_actions_offset+(i/matrix_vhf_uhf_columns)*matrix_suite_action_row_step,
-                right-left,matrix_suite_button_height};
-        }
+        const auto layout_suite_row=[&](const auto& actions,int y) {
+            const auto columns=static_cast<int>(actions.size());
+            const int action_space=std::max(0,matrix_suite_width-(columns-1)*matrix_suite_gap);
+            for(int column=0;column<columns;++column) {
+                const int left=column*action_space/columns;
+                const int right=(column+1)*action_space/columns;
+                out[actions[column]]={matrix_suite_x+left+column*matrix_suite_gap,y,
+                    right-left,matrix_suite_button_height};
+            }
+        };
+        constexpr int matrix_vhf_actions_y=matrix_vhf_uhf_suite_y+matrix_suite_actions_offset;
+        layout_suite_row(std::array{Slot::matrix_vhf_suite_cb,Slot::matrix_vhf_suite_ic,Slot::matrix_vhf_suite_gpsdo},
+            matrix_vhf_actions_y);
+        layout_suite_row(std::array{Slot::matrix_uhf_suite_ic,Slot::matrix_uhf_suite_gpsdo},
+            matrix_vhf_actions_y+matrix_suite_action_row_step);
         constexpr int matrix_suite_results_y=fast_page_top+unslotted_top+
             (matrix_suite_toolbar_row+1)*unslotted_row_spacing;
         out[Slot::matrix_suite_results]={margin+8,matrix_suite_results_y,std::max(0,width-2*(margin+8)),

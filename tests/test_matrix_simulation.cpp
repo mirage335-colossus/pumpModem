@@ -5410,13 +5410,132 @@ void ic7100_link_and_reception(double shift_hz) {
     }
 }
 
+void vhf_cb_wide_if_and_rf_restart(bool aurora_worst = false, bool check_wrong_key = false) {
+    using namespace datapump::matrix;
+    using namespace std::chrono_literals;
+    const Profile geometry{.address_mode = AddressMode::utc};
+    const LinkInputs link{.transmit_dbm = 46.020599913279625, .path_loss_db = 190., .noise_dbm_hz = -174.,
+        .reserve_db = 3., .shift_hz = 144e6, .baseband_oscillator = "crystal", .shift_oscillator = "cb-ssb",
+        .spread = aurora_worst ? "aurora-worst" : "hf-midlatitude-moderate"};
+    auto legacy = link;
+    legacy.wide_eme_capture = true;
+    const auto legacy_plan = plan_link(legacy, geometry, Waveform::fast_62);
+    const auto plan = aurora_worst ? plan_link(link, geometry) : legacy_plan;
+    require(plan.fits, "Matrix VHF CB-class rejected " + std::string(link.spread) + ": " + plan.limit);
+    const auto& profile = plan.profile;
+    constexpr double rf_tolerance = 5760.; // Pairwise 40 ppm at 144 MHz.
+    if (aurora_worst) {
+        require(!legacy_plan.fits && profile.waveform == Waveform::fast_62_125 &&
+                profile.tone_spacing_hz() == 125. && spread_compatible(profile, link.spread) &&
+                (profile.cells_per_tone == 32 || profile.cells_per_tone == 64) &&
+                plan.search.wide_offset_flat_spread && plan.doppler_hz == 55. && plan.delay_ms == 11.,
+                "Matrix did not select a direct wide waveform with adequate Aurora Worst spacing and hold");
+        auto beyond_audio_band = link;
+        beyond_audio_band.shift_hz = 200e6;
+        const auto out_of_band = plan_link(beyond_audio_band, geometry);
+        require(!out_of_band.fits && out_of_band.limit.find("44.1 kHz") != std::string::npos,
+                "Matrix reported a spread mismatch when the compatible waveform exceeds the 44.1 kHz passband");
+    } else {
+        require(profile.waveform == Waveform::fast_62 && plan.word_seconds == 16.384 &&
+                plan.doppler_hz == .5 && plan.delay_ms == 1.,
+                "Matrix changed the explicit VHF CB-class HF Typical waveform");
+        auto outside_capture = link;
+        outside_capture.shift_hz = 450e6;
+        const auto uhf = plan_link(outside_capture, geometry);
+        require(!uhf.fits && std::abs(uhf.uncompensated_rf_error_hz - 18'000.) < 1.e-8,
+                "Matrix accepted the UHF CB-class envelope inside a narrower untuned capture");
+        const auto automatic = plan_link(link, geometry);
+        require(automatic.fits && automatic.profile.tone_spacing_hz() == 62.5 &&
+                automatic.profile.position_count() == 32 && automatic.profile.cells_per_tone == 64 &&
+                automatic.estimated_receiver_work < legacy_plan.estimated_receiver_work &&
+                plan_search_for_profile(link, automatic.profile).carrier_restart_bins.has_value(),
+                "Matrix did not preserve the larger keyed pool while gaining receiver headroom on HF Typical");
+    }
+    require(profile.wide_eme_capture && profile.iq_rate() == 32000 &&
+            plan.margin_db >= link.reserve_db && plan.simulation_channel == Channel::diffuse &&
+            !plan.requires_automatic_tuning &&
+            !plan.recommended_lead_in_repeats && std::abs(plan.uncompensated_rf_error_hz - rf_tolerance) < 1.e-8 &&
+            plan.search.carrier_radius_hz >= rf_tolerance && plan.search.carrier_slew_hz_per_second &&
+            *plan.search.carrier_slew_hz_per_second >= 1.92f && !plan.declared_oscillators.tuned_rf_error_hz &&
+            plan.search.carrier_restart_bins.has_value() &&
+            plan.minimum_capture_audio_hz >= profile.capture_audio_low_hz() &&
+            plan.maximum_capture_audio_hz <= 19'845.,
+            "Matrix VHF CB-class plan lost its direct wide capture, diffuse spread or full oscillator allowance");
+    const auto explicit_search = plan_search_for_profile(link, profile);
+    require(explicit_search.wide_eme_carrier_bank && explicit_search.carrier_radius_hz == plan.search.carrier_radius_hz &&
+            explicit_search.carrier_slew_hz_per_second == plan.search.carrier_slew_hz_per_second &&
+            explicit_search.wide_offset_guard_hz == plan.search.wide_offset_guard_hz &&
+            explicit_search.spread_bins == plan.search.spread_bins &&
+            explicit_search.carrier_restart_bins == plan.search.carrier_restart_bins,
+            "Matrix VHF CB-class manual receive planning changed the Auto search");
+
+    auto search = plan.search;
+    search.compute = Compute::cpu;
+    search.workers = 4;
+    search.quiet_slots = 1;
+    search.keep_detector = false;
+    search.keep_tone_scope = false;
+    const auto key = datapump::Crypto::amateur();
+    constexpr std::array<std::uint16_t, 1> payloads{341};
+    constexpr auto opening = UtcTime{1'800'000'000s};
+    const auto replay = [&](double direction, bool wrong_key) {
+        Simulation channel{.block_en0_db = plan.block_en0_db, .seed = 151795, .arrival_seconds = .37};
+        apply_declared_simulation(channel, plan);
+        channel.scheduled_data_utc = opening;
+        channel.wrong_key_control = wrong_key;
+        channel.radio_restart = SimulationRadioRestart{
+            5. / 16. * plan.word_seconds, 7. / 32. * plan.word_seconds, -.95 * direction, .95 * direction};
+        std::vector<Receipt> events;
+        std::optional<SimulationOscillatorReport> oscillator;
+        const auto processing = simulate(profile, key, search, payloads, channel, [&](SessionUpdate update) {
+            if (update.oscillators) oscillator = std::move(update.oscillators);
+            for (auto& receipt : update.receipts)
+                if (receipt.decision == Decision::data || receipt.decision == Decision::complete)
+                    events.push_back(std::move(receipt));
+        });
+        require(oscillator && oscillator->observed_samples == processing.received && oscillator->rf_bound_ppm == 40. &&
+                oscillator->wander && !oscillator->tuned_rf_error_hz && oscillator->radio_restart &&
+                -direction * oscillator->radio_restart->rf_before_hz.value_or(0.) > .9 * rf_tolerance &&
+                direction * oscillator->radio_restart->rf_after_hz.value_or(0.) > .9 * rf_tolerance,
+                "Matrix VHF CB-class simulation did not restart near the opposite end of its RF tolerance");
+        if (aurora_worst) {
+            std::cout << "Matrix VHF CB-class Aurora Worst " << (wrong_key ? "wrong key, " : "")
+                      << (direction > 0. ? "upward" : "downward") << " RF return: "
+                      << events.size() << " DATA and closure receipts, " << processing.carrier_restart_words
+                      << " split-restart words, " << processing.simulation_work->receiver_seconds << " s receiver time for "
+                      << processing.received / profile.iq_rate_hz() << " s of input\n";
+        }
+        if (wrong_key) {
+            require(!processing.input_gaps && events.empty() &&
+                    (processing.carrier_restart.assignments > 0 || processing.carrier_restart_quiet_bounds > 0),
+                    "Matrix VHF CB-class admitted wrong-key DATA or closure");
+            return;
+        }
+        require(!processing.input_gaps && events.size() == 2 &&
+                events[0].decision == Decision::data && events[0].acquired && events[0].payload == payloads.front() &&
+                events[0].ordinal == utc_transmit_word_address(profile, opening, 0) &&
+                events[1].decision == Decision::complete && events[1].ordinal == utc_transmit_word_address(profile, opening, 1) &&
+                events[1].scored_through > events[0].scored_through + profile.block_samples() / 2,
+                "Matrix VHF CB-class replay lost DATA or physical quiet after a frequency-changing restart");
+    };
+    replay(-1., false);
+    replay(1., false);
+    if (check_wrong_key) replay(1., true);
+}
+
 } // namespace
 
 int main(int argc, const char* const* argv) {
     try {
         if (argc == 2 && std::string_view(argv[1]) == "--vhf") {
             ic7100_link_and_reception(144e6);
+            vhf_cb_wide_if_and_rf_restart();
             std::cout << "Matrix VHF simulation validation passed\n";
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--vhf-aurora") {
+            vhf_cb_wide_if_and_rf_restart(true, true);
+            std::cout << "Matrix VHF CB-class Aurora Worst simulation validation passed\n";
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--uhf") {
@@ -5462,6 +5581,8 @@ int main(int argc, const char* const* argv) {
         environmental_carrier_planning();
         ic7100_link_and_reception(144e6);
         ic7100_link_and_reception(450e6);
+        vhf_cb_wide_if_and_rf_restart();
+        vhf_cb_wide_if_and_rf_restart(true);
         automatic_tuner_recenters_from_keyed_data();
         eme_rf_references_and_external_tuning();
         coarse_wide_eme_half_tone_acquisition();

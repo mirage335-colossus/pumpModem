@@ -569,7 +569,7 @@ void check_waveform_profiles(const datapump::Crypto& key) {
         std::chrono::nanoseconds word_duration, key_slot;
         std::size_t positions;
     };
-    const std::array<Geometry, supported_waveforms.size() - 2> geometries{{
+    const std::array<Geometry, 7> geometries{{
         {{"31.25 Hz UTC", utc_profile(Waveform::fast_31), 878'906'251, 0x16d,
           0xb841ad57U, 0x14aa2fb5f3c936b7ULL, 0x0198, {0, 1, 7, 16, 31, 63},
           {207, 162, 146, 179, 153, 161}, {29, 15, 23, 21, 5, 31}, {1, 1, 2, 2, 2, 1}},
@@ -663,6 +663,84 @@ void check_waveform_profiles(const datapump::Crypto& key) {
                     std::abs(adjacent / double(cell_samples)) < 1.e-4,
                     "Matrix waveform I/Q did not agree with its scheduled frequency bin and phase");
         }
+    }
+}
+
+void check_wide_capture_waveform(const datapump::Crypto& key) {
+    using namespace std::chrono_literals;
+    constexpr auto variant = Waveform::fast_62_125;
+    constexpr Profile base{.waveform = variant};
+    static_assert(base.iq_rate() == 32000 && base.fsk_rate_hz() == 62.5 && base.tone_spacing_hz() == 125.);
+    static_assert(base.position_count() == 16 && base.position_stride() == 2);
+    static_assert(base.position_hz(base.position_begin()) == -1000. &&
+                  base.position_hz(base.position_begin() + base.position_extent() - 1) == 875.);
+    base.validate();
+    require(parse_waveform("62.5-125") == variant && waveform_id(variant) == "62.5-125" &&
+            waveform_label(variant) == "62.5 Hz rate / 125 Hz spacing",
+            "Matrix wide capture did not have a distinct waveform selection");
+
+    constexpr std::uint16_t payload = 0x16d;
+    constexpr auto instant = UtcTime{std::chrono::seconds{1'800'000'000}};
+    for (const auto hold : {short_wide_offset_hold, short_wide_offset_two_checkpoint_hold}) {
+        const Profile receive{.copies = 1, .cells_per_tone = hold, .epoch = 0x1020304050607080ULL,
+            .position_pool = PositionPool::hf_wide_offset, .address_mode = AddressMode::utc,
+            .waveform = variant, .wide_eme_capture = true};
+        auto transmit = receive;
+        transmit.wide_eme_capture = false;
+        require(receive.wide_capture_rolling_waveform() && transmit.wide_capture_rolling_waveform() &&
+                receive.long_tone_energy() && !receive.eme_rolling_waveform() &&
+                !receive.short_ssb_rolling_waveform() &&
+                2 * receive.acquisition_step_samples() == receive.tone_samples() &&
+                receive.fsk_rate_hz() == 62.5 / hold && receive.tone_spacing_hz() == 125. &&
+                receive.utc_slot() == hold * 512ms && receive.utc_opening_period() == 2048ms &&
+                receive.utc_key_slot() == 2048ms,
+                "Matrix wide capture did not preserve its rolling hold and UTC geometry");
+
+        const auto start = utc_data_start_at_or_after(instant, receive.utc_opening_period());
+        const auto opening = utc_opening_address(start, receive.utc_opening_period());
+        const auto ordinal = utc_transmit_word_address(transmit, start, 0);
+        const auto rx_schedule = make_schedule(receive, key, ordinal);
+        const auto tx_schedule = make_utc_opening_schedule(transmit, key, opening);
+        require(rx_schedule.ordinal == tx_schedule.ordinal && rx_schedule.word_mask == tx_schedule.word_mask &&
+                std::ranges::equal(rx_schedule.tones, tx_schedule.tones, [](const Tone& a, const Tone& b) {
+                    return a.symbol == b.symbol && a.phase_quarters == b.phase_quarters && a.position == b.position;
+                }),
+                "Matrix wide capture changed the keyed transmit schedule");
+        if (hold == short_wide_offset_hold) {
+            auto legacy = receive;
+            legacy.waveform = Waveform::fast_62;
+            const auto legacy_schedule = make_schedule(legacy, key, ordinal);
+            require(legacy_schedule.word_mask != rx_schedule.word_mask ||
+                    !std::ranges::equal(legacy_schedule.tones, rx_schedule.tones, [](const Tone& a, const Tone& b) {
+                        return a.symbol == b.symbol && a.phase_quarters == b.phase_quarters;
+                    }),
+                    "Matrix wide capture reused the 62.5 Hz spacing waveform's keyed domain");
+        }
+
+        const AudioWaveform rx_audio(receive, rx_schedule, payload), tx_audio(transmit, tx_schedule, payload);
+        const auto frames_per_tone = std::size_t{768} * hold;
+        require(rx_audio.size_samples() == symbols * frames_per_tone &&
+                tx_audio.size_samples() == rx_audio.size_samples(),
+                "Matrix wide capture changed the 48 kHz transmit duration");
+        const auto check_audio = [&](std::size_t first) {
+            std::array<float, 128> rx_pcm{}, tx_pcm{};
+            require(rx_audio.render(rx_pcm, first) == rx_pcm.size() &&
+                    tx_audio.render(tx_pcm, first) == tx_pcm.size() && rx_pcm == tx_pcm,
+                    "Matrix wide capture changed transmitted audio samples");
+            constexpr auto tau = 2 * std::numbers::pi_v<double>;
+            for (std::size_t i = 0; i < tx_pcm.size(); ++i) {
+                const auto frame = first + i;
+                const auto& tone = tx_schedule.tones[frame / frames_per_tone];
+                const auto position = tone.position[payload ^ tx_schedule.word_mask];
+                require(transmit.contains_position(position), "Matrix wide capture emitted a tone outside its pool");
+                const auto cycles = (transmit.transmit_audio_center_hz() * frame +
+                    transmit.position_hz(position) * (frame % frames_per_tone)) / audio_rate;
+                require(std::abs(tx_pcm[i] - std::cos(tau * (cycles + tone.phase_quarters / 4.))) < 1.e-6,
+                        "Matrix wide capture did not render its scheduled physical tone");
+            }
+        };
+        check_audio(frames_per_tone - 64);
+        check_audio(tx_audio.size_samples() - 128);
     }
 }
 
@@ -821,6 +899,7 @@ int main() {
     check_utc_compatible_periods(key);
     check_long_tone_visits(key);
     check_waveform_profiles(key);
+    check_wide_capture_waveform(key);
     check_sub9_waveform(key);
     std::cout << "Matrix experimental wire vectors passed\n";
 }

@@ -182,6 +182,14 @@ locally. The estimate ranks candidates. Actual realtime capacity requires
 complete-receiver measurements. The 62.5/62.5 Hz geometry with affine search
 currently requires explicit selection. [Matrix planner and current limits](../docs/matrix-modem.md#choose-a-waveform-from-the-declared-spread)
 
+For direct wide IF, a 32 kHz IQ lattice can also place tones 125 Hz apart
+using stride two and 16 keyed positions within the existing 2 kHz transmit
+allocation. Holds of 0.512 s or 1.024 s meet the Aurora Worst delay rule,
+while 16 ms power projections limit the loss from phase variation within a
+tone. Quote 62.5 Hz and 125 Hz spacing at both hold lengths against the
+full carrier, restart and capture bounds before ranking receiver work,
+workspace, keyed diversity, and airtime. [Wide-IF suite geometry and limits](../docs/matrix-modem.md#test-suites)
+
 **Configure FSK spacing `Δf` and flat-interval tone rate `r`.** With analysis-bin spacing `1/T`, set the frequency stride to an integer `Δf T` and the whole-cell hold to an integer `C = 1/(rT) ≥ 1`. The mixed 31.25/62.5 Hz profile uses 16 kHz I/Q, stride two, and a 32 ms cell. Its tone frequencies match the existing 62.5/62.5 Hz profile. A two-cell hold on the latter would keep its denser timing lattice.
 
 | Control | Effect and selection |

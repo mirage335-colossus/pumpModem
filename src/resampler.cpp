@@ -187,7 +187,7 @@ Resampler::Progress Resampler::process_stages(std::span<const float> input,std::
     return progress;
 }
 double Resampler::passband_hz() const noexcept {
-    const auto fraction=band_==ResamplingBand::wide_audio?.45:.42;
+    const auto fraction=band_==ResamplingBand::wide_audio?wide_audio_passband_fraction:.42;
     return (input_rate_==output_rate_ && !adjustable_?.5:fraction)*std::min(input_rate_,output_rate_);
 }
 Resampler::ResponseBound Resampler::response_bound(double low_hz,double high_hz,double target_grid_step_hz) const {
