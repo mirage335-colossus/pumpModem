@@ -9,6 +9,7 @@
 #include <cmath>
 #include <iterator>
 #include <optional>
+#include <span>
 #include <stop_token>
 #include <stdexcept>
 #include <string_view>
@@ -176,6 +177,17 @@ inline matrix::LinkInputs spread_test_suite_link_inputs(SpreadTestSuite suite, s
 
 enum class AdmissionTest { background, wrong_key };
 
+struct WrongKeyOverlapChoice {
+    std::string_view name;
+    std::optional<double> relative_received_power_db;
+};
+inline constexpr std::array wrong_key_overlap_choices{
+    WrongKeyOverlapChoice{"skip",{}}, WrongKeyOverlapChoice{"no overlap",{}},
+    WrongKeyOverlapChoice{"+3dB",3.}, WrongKeyOverlapChoice{"-3dB",-3.},
+    WrongKeyOverlapChoice{"-10dB",-10.}, WrongKeyOverlapChoice{"-20dB",-20.}};
+inline constexpr std::array<std::string_view,3> default_wrong_key_overlap_choices{
+    "-20dB","-3dB","no overlap"};
+
 struct SuiteCase {
     std::string_view spread_id, label;
     double path_loss_db;
@@ -184,12 +196,35 @@ struct SuiteCase {
     double attenuation_db = 0.;
     std::optional<double> observer_time_ratio{};
     std::optional<AdmissionTest> admission_test{};
+    unsigned overlap_run = 0;
+    std::optional<double> overlap_db{};
 
     double replay_block_en0_db() const { return std::min(100., plan.block_en0_db - attenuation_db); }
     double replay_cn0_db_hz() const {
         return plan.cn0_db_hz + (replay_block_en0_db() - plan.block_en0_db);
     }
 };
+
+template<class Choice>
+inline std::vector<SuiteCase> expand_wrong_key_overlaps(std::span<const SuiteCase> planned,
+        const std::array<Choice,3>& choices) {
+    std::vector<SuiteCase> expanded;
+    if(planned.empty())return expanded;
+    for(const auto& base:planned) {
+        for(std::size_t index=0;index<choices.size();++index) {
+            const auto& choice=choices[index];
+            const auto selected=std::ranges::find(wrong_key_overlap_choices,choice,&WrongKeyOverlapChoice::name);
+            if(selected==wrong_key_overlap_choices.end())
+                throw std::invalid_argument("Unknown Matrix wrong-key overlap choice");
+            if(selected->name=="skip")continue;
+            auto test=base;
+            test.overlap_run=unsigned(index+1);
+            test.overlap_db=selected->relative_received_power_db;
+            expanded.push_back(std::move(test));
+        }
+    }
+    return expanded;
+}
 
 inline matrix::LinkInputs suite_case_link_inputs(const SuiteCase& test) {
     return spread_test_suite_link_inputs(test.suite, test.spread_id, test.path_loss_db, test.admission_test.has_value());

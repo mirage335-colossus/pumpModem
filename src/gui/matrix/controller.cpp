@@ -555,6 +555,12 @@ struct Controller::Impl {
         choice(fields[index(Field::matrix_track)],"automatic",{{"automatic","Automatic"},{"energy","Per-tone maximum"},{"coherent","Coherent maximum"}});
         choice(fields[index(Field::matrix_phase)],"corrected",{{"corrected","Corrected"},{"raw","Raw projection"}});
         choice(fields[index(Field::matrix_playback)],"fit3",{{"fit3","3 s"},{"fit30","30 s"},{"0.2","0.20×"},{"1","1×"},{"5","5×"}});
+        for(std::size_t i=0;i<default_wrong_key_overlap_choices.size();++i) {
+            auto& field=fields[index(Field::matrix_suite_overlap_1)+i];
+            field.selected=std::string(default_wrong_key_overlap_choices[i]);
+            for(const auto& option:wrong_key_overlap_choices)
+                field.options.push_back({std::string(option.name),std::string(option.name),true});
+        }
         fields[index(Field::matrix_history_scroll)].scroll.page=Waterfall::live_viewport_rows;
         for(const auto field:{Field::matrix_source,Field::matrix_profile,Field::matrix_position_pool,Field::matrix_compute,Field::matrix_channel,Field::matrix_device,
             Field::matrix_start_mode,Field::matrix_hopping,Field::matrix_search_kind,Field::matrix_covariance_mode,
@@ -608,6 +614,7 @@ struct Controller::Impl {
         unsigned workspace_percent;
         bool test_to_fail;
         bool false_admissions;
+        std::array<std::string,3> overlap_choices;
     };
     std::optional<SuiteRequest> requested_suite;
     bool suite_running=false, suite_cancelling=false;
@@ -1762,7 +1769,16 @@ struct Controller::Impl {
         } else if(!automatic&&!residual)out<<"off";
     }
     static void write_suite_row(std::ostream& out,const SuiteCase& test,const SuiteRow& row) {
-        out<<'\n'<<test.label;
+        out<<'\n';
+        if(test.overlap_run) {
+            out<<"Run "<<test.overlap_run<<" · ";
+            if(test.overlap_db) {
+                out<<"wrong key "<<(*test.overlap_db>0.?"+":"")
+                    <<launch_command::format_number(*test.overlap_db)<<"dB";
+            } else out<<"no overlap";
+            out<<" · ";
+        }
+        out<<test.label;
         if(test.admission_test&&test.plan.fits) {
             out<<" · Target "<<std::defaultfloat<<std::setprecision(6);
             write_airtime(out,false_admission_duration(test.plan.profile));
@@ -1912,6 +1928,10 @@ struct Controller::Impl {
                 <<" · batches CPU "<<row.render_assignments[0]<<" / GPU "<<row.render_assignments[1];
         }
         if(!row.render_status.empty())out<<" · "<<row.render_status;
+        if(row.overlap_mix.assignments)
+            out<<"\n  Wrong-key mixing on CPU · "<<row.overlap_mix.units<<" IQ samples · "
+                <<row.overlap_mix.assignments<<" batches · "<<std::fixed<<std::setprecision(3)
+                <<row.overlap_mix.total_seconds<<" s within render";
         constexpr double mib=1024.*1024.;
         if(row.stages) {
             const auto& time=*row.stages;
@@ -2083,7 +2103,8 @@ struct Controller::Impl {
         out<<"\nAssignment counts describe batches · case wall times can overlap"
             <<" · launch offsets from start of simulation batch\n";
         if(!false_admissions)
-            out<<"One scheduled RF interruption per DATA word · up to one third of modeled TX energy headroom · radio restarts on return\n"
+            out<<"Wrong-key overlap is relative to intended received power before fading and interruption\n"
+                <<"One scheduled RF interruption per DATA word · up to one third of modeled TX energy headroom · radio restarts on return\n"
                 <<"Energy-only margin accounts for remaining energy. Decoding also depends on which tones survive and on fading.\n";
         for(std::size_t i=0;i<cases.size();++i) {
             const auto& test=cases[i];
@@ -2117,6 +2138,11 @@ struct Controller::Impl {
             else combined.insert(combined.end(),cached.begin(),cached.end());
         }
         if(!combined.empty())cases=combined;
+        std::vector<SuiteCase> overlap_cases;
+        if(!request.false_admissions) {
+            overlap_cases=expand_wrong_key_overlaps(cases,request.overlap_choices);
+            cases=overlap_cases;
+        }
         const bool includes_hf=std::ranges::any_of(cases,[](const auto& test) {
             return is_hf_spread_test_suite(test.suite);
         });
@@ -3136,6 +3162,7 @@ void Controller::preset_transmit_power(std::string value) {
 }
 void Controller::select(Field field,std::string value) {
     if(!owns(field))return;
+    if(field>=Field::matrix_suite_overlap_1&&field<=Field::matrix_suite_overlap_3&&impl_->suite_active())return;
     if((impl_->wide_offset_active()||impl_->sub9_active())&&manual_search_control(field))return;
     if(impl_->sub9_active()&&manual_link_geometry(field))return;
     if(field==Field::matrix_scope_view&&impl_->transmitting_plots())return;
@@ -3329,8 +3356,21 @@ void Controller::activate(Command command) {
     if(const auto suite=selected_suite(command)) {
         if(!enabled(command))return;
         const bool false_admissions=command>=Command::matrix_run_false_hf&&command<=Command::matrix_run_false_all_suites;
+        if(!false_admissions&&
+           impl_->fields[index(Field::matrix_suite_overlap_1)].selected=="skip"&&
+           impl_->fields[index(Field::matrix_suite_overlap_2)].selected=="skip"&&
+           impl_->fields[index(Field::matrix_suite_overlap_3)].selected=="skip") {
+            impl_->fields[index(Field::matrix_suite_status)].text="No regular reception runs selected";
+            impl_->fields[index(Field::matrix_suite_results)].text=
+                "No regular reception runs selected. All three wrong-key overlap runs are set to skip. False Admissions runs separately.";
+            ++impl_->revision;
+            return;
+        }
         impl_->requested_suite=Impl::SuiteRequest{*suite,impl_->configured_compute(),
-            impl_->configured_workspace_percent(),impl_->fields[index(Field::matrix_suite_test_to_fail)].checked,false_admissions};
+            impl_->configured_workspace_percent(),impl_->fields[index(Field::matrix_suite_test_to_fail)].checked,false_admissions,
+            {impl_->fields[index(Field::matrix_suite_overlap_1)].selected,
+             impl_->fields[index(Field::matrix_suite_overlap_2)].selected,
+             impl_->fields[index(Field::matrix_suite_overlap_3)].selected}};
         impl_->suite_assignment_activity.reset();
         impl_->suite_work_total={};
         impl_->fields[index(Field::matrix_suite_status)].text=false_admissions?
@@ -4063,6 +4103,8 @@ const FieldState& Controller::field(Field field) const {
     if(!owns(field))return empty;
     if(field==Field::matrix_console_status)impl_->refresh_console_status();
     if(field==Field::matrix_suite_test_to_fail)impl_->fields[index(field)].enabled=!impl_->suite_active();
+    if(field>=Field::matrix_suite_overlap_1&&field<=Field::matrix_suite_overlap_3)
+        impl_->fields[index(field)].enabled=!impl_->suite_active();
     if(field==Field::matrix_link_preset)impl_->fields[index(field)].enabled=impl_->preset_available();
     return impl_->fields[index(field)];
 }

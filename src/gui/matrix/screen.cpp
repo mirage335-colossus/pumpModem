@@ -122,6 +122,13 @@ Control suite_action(Slot slot,Command command,const char* label,const char* hel
     value.slot=slot;
     return value;
 }
+Control suite_overlap(Slot slot,Field field,const char* label) {
+    auto value=matrix_page(Kind::choice,field,Command::none,Page::matrix_test_suite,0,label,
+        "Set wrong-key power relative to the intended signal. Skip omits the run. No overlap tests the intended signal alone. False Admissions ignores these settings.");
+    value.slot=slot;
+    value.open_upward=true;
+    return value;
+}
 Control suite_activity(Slot slot,Bitmap bitmap,const char* label,const char* help) {
     auto value=control(Kind::bitmap,Field::count,Command::none,bitmap,Page::matrix_test_suite,0,label,help);
     value.slot=slot;
@@ -135,6 +142,7 @@ bool owns(Field field) {
     return (field>=Field::matrix_source&&field<=Field::matrix_processing)||
            (field>=Field::matrix_decision&&field<=Field::matrix_operation_status)||field==Field::matrix_volume||
            field==Field::matrix_suite_status||field==Field::matrix_suite_results||field==Field::matrix_suite_test_to_fail||
+           (field>=Field::matrix_suite_overlap_1&&field<=Field::matrix_suite_overlap_3)||
            field==Field::matrix_qr_brightness||field==Field::matrix_link_tuned_rf_error||
            field==Field::matrix_link_if_frequency||field==Field::matrix_link_if_oscillator||
            field==Field::matrix_link_capture||field==Field::matrix_preamble_repeats||
@@ -541,6 +549,11 @@ const std::vector<Control>& screen() {
         suite_action(Slot::matrix_suite_run_all,Command::matrix_run_all_suites,"All Test Suites",
                      "Run the HF, Sub-9kHz, Earth–Moon–Earth, Acoustic, VHF and UHF spread suites. False Admissions runs separately."),
         suite_action(Slot::matrix_suite_cancel,Command::matrix_cancel_suite,"Cancel"),
+        suite_overlap(Slot::matrix_suite_overlap_1,Field::matrix_suite_overlap_1,"Run 1 wrong-key overlap"),
+        suite_overlap(Slot::matrix_suite_overlap_2,Field::matrix_suite_overlap_2,"Run 2 wrong-key overlap"),
+        suite_overlap(Slot::matrix_suite_overlap_3,Field::matrix_suite_overlap_3,"Run 3 wrong-key overlap"),
+        suite_panel_control(Slot::none,Kind::label,Slot::matrix_suite_overlap_note,Command::none,
+                            "Relative to intended signal · False Admissions ignores these settings"),
         [] {
             auto value=matrix_page(Kind::toggle,Field::matrix_suite_test_to_fail,Command::none,Page::matrix_test_suite,
                                    0,"Test to Fail",

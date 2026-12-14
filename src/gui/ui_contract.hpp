@@ -54,7 +54,8 @@ enum class Field {
     matrix_signals, matrix_signal_detail, matrix_gpu, matrix_quiet_slots, matrix_scope_view,
     matrix_console_status, matrix_link_status, matrix_link_command, matrix_operation_status,
     matrix_security, matrix_key_status, matrix_volume,
-    matrix_suite_status, matrix_suite_results, matrix_suite_test_to_fail, matrix_qr_brightness,
+    matrix_suite_status, matrix_suite_results, matrix_suite_test_to_fail,
+    matrix_suite_overlap_1, matrix_suite_overlap_2, matrix_suite_overlap_3, matrix_qr_brightness,
     matrix_link_tuned_rf_error, matrix_link_if_frequency, matrix_link_if_oscillator, matrix_link_capture,
     matrix_preamble_repeats, matrix_header_status, matrix_link_preset, matrix_link_doppler,
     matrix_observer_ratio, count

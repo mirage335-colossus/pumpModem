@@ -110,7 +110,11 @@ and the larger outgoing text QR stays on the Console. Developer mode shows
 **Link command** and **Load** in the preview area.
 A complete pasted link command starts from the default IF and tuner settings.
 A partial command edits its supplied fields.
-The tab runs individual suites, all suites in a selected group, or all suites.
+The tab runs individual suites, all suites in a selected group, or all regular
+reception suites. Three wrong-key selectors default to −20 dB, −3 dB and
+no overlap. Each enabled run tests the same intended link at the selected
+relative interference power. Skip omits a run. The separate False Admissions
+group always runs its own background and wrong-key controls.
 It shows CPU and GPU activity and admits concurrent cases on native builds.
 Completed replays log an estimated processing ceiling relative to real time,
 with receiver timing, scoring contention and concurrent-case overlap.

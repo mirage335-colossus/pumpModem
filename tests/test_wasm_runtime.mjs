@@ -456,6 +456,11 @@ assert.equal(control('UHF CB-Class All-Spreads'),undefined,'Matrix still display
 assert.equal(control('Cancel')?.enabled,false);
 assert.equal(control('Test to Fail')?.kind,'toggle','Matrix Test Suites omitted the browser toggle');
 assert.equal(control('Test to Fail')?.checked,false,'Matrix Test Suites defaulted to continuous mode');
+const overlapLabels=[1,2,3].map(n=>`Run ${n} wrong-key overlap`);
+assert.deepEqual(overlapLabels.map(label=>control(label)?.selected),['-20dB','-3dB','no overlap']);
+for(const label of overlapLabels) {
+    assert.deepEqual(control(label).options.map(o=>o.label),['skip','no overlap','+3dB','-3dB','-10dB','-20dB']);
+}
 const groupFrames=snapshot.controls.filter(item=>item.kind==='label'&&!item.label&&item.geometry.border)
     .map(item=>item.geometry.frame);
 const suiteSettings='1 mW TX · −174 dBm/Hz noise · 3 dB reserve · 30 MHz shift · Auto waveform · Up to 210 dB path loss';
@@ -512,16 +517,23 @@ await act(4,falseAcoustic.id);
 await wait(()=>suiteResults()?.startsWith('False Admissions')&&
     suiteResults().includes('Wrong-key transmission · Target 1200 s')&&
     /Rendered IQ samples CPU [1-9]/.test(suiteResults()));
+assert.doesNotMatch(suiteResults(),/Run [123] · /);
 await act(4,control('Cancel').id);
 await wait(()=>suiteResults()?.includes('Cancelled')&&control('False Admissions All Test Suites')?.enabled);
 assert(!suiteResults().includes(' · Failed'),'The browser could not start the Acoustic plan');
+// Keep the full spread/plan checks below on the standalone baseline.
+await act(2,control(overlapLabels[0]).id,'skip');
+await act(2,control(overlapLabels[1]).id,'skip');
 const suiteStart=received.length;
 await act(4,control('All Test Suites').id);
 await wait(()=>suiteResults()?.includes('\nUHF GPSDO\n')&&suiteResults()?.includes(' · Running'));
 assert.equal([...suiteResults().matchAll(/ · Running\b/g)].length,1,'Browser suite admitted more than one simulation');
 assert(snapshot.controls.some(item=>item.kind==='label'&&item.text?.includes('Browser runs one case at a time')),
     'Browser suite did not explain why the other cases are queued');
-const combinedReport=suiteResults();
+assert(overlapLabels.every(label=>!control(label).enabled));
+assert.doesNotMatch(suiteResults(),/^Run [12] · /m);
+assert.equal([...suiteResults().matchAll(/^Run 3 · no overlap · /gm)].length,130);
+const combinedReport=suiteResults().replace(/^Run 3 · no overlap · /gm,'');
 assert.match(combinedReport,/One replay per case · DATA 0101010101/,
     'The combined run did not identify its non-nominal Acoustic stress case');
 assert.match(combinedReport,/Acoustic · 1 W TX · 4\.21 dB loss · −73\.5 dBm\/Hz noise · 96 dB sensitivity ceiling applied as attenuation/);
@@ -640,7 +652,7 @@ await act(2,control('Operation').id,'simulation');
 await act(11,matrixSuiteTab.id);
 await act(4,control(vhfUhfAllAction).id);
 await wait(()=>suiteResults()?.includes('\nUHF GPSDO\n')&&suiteResults()?.includes(' · Running'));
-const vhfUhfReport=suiteResults();
+const vhfUhfReport=suiteResults().replace(/^Run 3 · no overlap · /gm,'');
 checkFreshSuiteSeeds(vhfUhfReport);
 assert.match(vhfUhfReport,vhfUhfCeiling);
 assert(!vhfUhfReport.includes('\nUHF CB-class\n'),'VHF and UHF All Test Suites scheduled the removed UHF CB-class suite');

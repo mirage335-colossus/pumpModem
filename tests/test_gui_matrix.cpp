@@ -4638,12 +4638,25 @@ void matrix_false_admission_suites() {
     const auto& run_all=matrix_page_action(C::matrix_run_false_all_suites,page);
     const auto& run_acoustic=matrix_page_action(C::matrix_run_false_acoustic,page);
     const auto& cancel=matrix_page_action(C::matrix_cancel_suite,page);
+    const std::array<const ui::Control*,3> overlap_controls{
+        &matrix_page_control(F::matrix_suite_overlap_1,page),
+        &matrix_page_control(F::matrix_suite_overlap_2,page),
+        &matrix_page_control(F::matrix_suite_overlap_3,page)};
     const auto& controls=ui::console_screen();
     const auto frame=std::ranges::find(controls,ui::Slot::matrix_false_suite_frame,&ui::Control::slot);
     check(frame!=controls.end(),"Matrix omitted the False Admissions box");
     const auto sizing=app.window_sizing();
     const auto box=app.control_layout(*frame,sizing.min_width,sizing.min_height,controls);
     check(box.border,"Matrix False Admissions panel has no border");
+    for(const auto* control:overlap_controls) {
+        const auto layout=app.control_layout(*control,sizing.min_width,sizing.min_height,controls);
+        check(app.control(*control).visible&&app.control(*control).enabled&&layout.has_label&&
+              layout.label.y>=box.frame.y+box.frame.h,
+              "Matrix overlap selector is unavailable or obscures the False Admissions box");
+    }
+    app.select(F::matrix_suite_overlap_1,"+3dB");
+    app.select(F::matrix_suite_overlap_2,"-10dB");
+    app.select(F::matrix_suite_overlap_3,"-20dB");
     for(auto command=static_cast<int>(C::matrix_run_false_hf);
         command<=static_cast<int>(C::matrix_run_false_all_suites);++command) {
         const auto& action=matrix_page_action(static_cast<C>(command),page);
@@ -4672,6 +4685,10 @@ void matrix_false_admission_suites() {
     });
     if(!started)throw std::runtime_error("Matrix False Admissions did not show Acoustic search progress. "+
         app.field(F::matrix_suite_status).text+"\n"+app.field(F::matrix_suite_results).text);
+    check(app.field(F::matrix_suite_results).text.find("Run 1 · wrong key")==std::string::npos&&
+          app.field(F::matrix_suite_results).text.find("Run 2 · wrong key")==std::string::npos&&
+          app.field(F::matrix_suite_results).text.find("Run 3 · wrong key")==std::string::npos,
+          "False Admissions applied the regular-suite wrong-key overlap selectors");
     check(!app.control(run_all).enabled&&app.control(cancel).enabled,
         "Matrix False Admissions did not interlock suite actions");
     app.activate(cancel);
@@ -4712,6 +4729,17 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     app.select(F::matrix_compute,"cpu");
     app.edit(F::matrix_message_bits,"1010100101");
     app.select(F::matrix_quiet_slots,"2");
+    const std::array overlap_fields{F::matrix_suite_overlap_1,F::matrix_suite_overlap_2,F::matrix_suite_overlap_3};
+    constexpr std::array<std::string_view,6> overlap_options{"skip","no overlap","+3dB","-3dB","-10dB","-20dB"};
+    for(const auto field:overlap_fields) {
+        const auto& state=app.field(field);
+        check(state.options.size()==overlap_options.size()&&
+              std::ranges::equal(state.options,overlap_options,{},&ui::Option::id),
+              "Matrix wrong-key overlap dropdown has the wrong options or order");
+    }
+    check(app.field(overlap_fields[0]).selected=="-20dB"&&app.field(overlap_fields[1]).selected=="-3dB"&&
+          app.field(overlap_fields[2]).selected=="no overlap",
+          "Matrix wrong-key overlap defaults changed");
     const auto tab_is_visible=[&] {
         return std::ranges::any_of(app.tab_layout(1100,760),[](const auto& tab) {return tab.page==page&&tab.visible;});
     };
@@ -4738,6 +4766,10 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     const auto& cancel=matrix_page_action(C::matrix_cancel_suite,page);
     const auto& status=matrix_page_control(F::matrix_suite_status,page);
     const auto& results=matrix_page_control(F::matrix_suite_results,page);
+    const std::array<const ui::Control*,3> overlap_controls{
+        &matrix_page_control(F::matrix_suite_overlap_1,page),
+        &matrix_page_control(F::matrix_suite_overlap_2,page),
+        &matrix_page_control(F::matrix_suite_overlap_3,page)};
     const auto& cpu_activity=matrix_page_bitmap(ui::Bitmap::matrix_suite_cpu_activity,page);
     const auto& gpu_activity=matrix_page_bitmap(ui::Bitmap::matrix_suite_gpu_activity,page);
     const auto& console_cpu_activity=matrix_bitmap(ui::Bitmap::matrix_cpu_activity);
@@ -4777,10 +4809,23 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
                 return app.control(matrix_page_action(suite.command,page)).enabled==enabled;
             });
     };
+    const auto overlap_controls_enabled=[&](bool enabled) {
+        return std::ranges::all_of(overlap_controls,[&](const auto* control) {
+            return app.control(*control).enabled==enabled;
+        });
+    };
     check(app.page()==page&&app.control(status).visible&&app.control(results).visible&&results.read_only&&
           results.multiline&&results.scrollable&&runs_enabled(true)&&!app.control(cancel).enabled&&
           app.field(F::matrix_suite_status).text.starts_with("Ready"),
           "Matrix Test Suites did not show idle run actions and scrollable results");
+    for(unsigned i=0;i<overlap_controls.size();++i)
+        check(overlap_controls[i]->kind==ui::Kind::choice&&app.control(*overlap_controls[i]).visible&&
+              app.control(*overlap_controls[i]).enabled&&app.control(*overlap_controls[i]).label==
+                  "Run "+std::to_string(i+1)+" wrong-key overlap",
+              "Matrix omitted or mislabeled an editable run-specific overlap selector");
+    app.select(overlap_fields[0],"skip");
+    app.select(overlap_fields[1],"skip");
+    app.select(overlap_fields[2],"no overlap");
     check(app.control(run_all).visible&&app.control(run_all).label=="All Test Suites"&&
           std::string_view(run_all.help).find("False Admissions runs separately")!=std::string_view::npos&&
           app.control(run_hf_all).visible&&app.control(run_hf_all).label=="HF - All Test Suites"&&
@@ -4808,6 +4853,15 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     const auto layout_of=[&](const ui::Control& item) {
         return app.control_layout(item,sizing.min_width,sizing.min_height,controls);
     };
+    const auto overlap_layout0=layout_of(*overlap_controls[0]).frame;
+    const auto overlap_layout1=layout_of(*overlap_controls[1]).frame;
+    const auto overlap_layout2=layout_of(*overlap_controls[2]).frame;
+    check(overlap_layout0.w>0&&overlap_layout0.h>0&&overlap_layout1.w>0&&overlap_layout1.h>0&&
+          overlap_layout2.w>0&&overlap_layout2.h>0&&overlap_layout0.y==overlap_layout1.y&&
+          overlap_layout1.y==overlap_layout2.y&&overlap_layout0.x<overlap_layout1.x&&
+          overlap_layout1.x<overlap_layout2.x&&overlap_layout2.x+overlap_layout2.w<=sizing.min_width&&
+          layout_of(run_all).frame.y>=overlap_layout0.y+overlap_layout0.h,
+          "Matrix overlap selectors do not fit together above the test-suite toolbar");
     const auto panel=layout_of(*frame);
     const auto in_panel=[&](const ui::Control& item) {
         const auto bounds=layout_of(item).frame;
@@ -4909,7 +4963,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
               const auto control=app.control(action);
               return control.visible&&control.label==suite.button&&in_vhf_uhf_panel(action);
           })&&layout_of(run_all).frame.y>=vhf_uhf_panel.frame.y+vhf_uhf_panel.frame.h&&
-          layout_of(results).frame.h>0,
+          layout_of(results).frame.h>=80,
           "VHF and UHF actions did not fit in their box above the global toolbar and results");
     const auto cpu_layout=app.control_layout(cpu_activity,sizing.min_width,sizing.min_height,controls);
     const auto gpu_layout=app.control_layout(gpu_activity,sizing.min_width,sizing.min_height,controls);
@@ -5335,7 +5389,17 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
                 search_from=log.find(heading(*suite),search_from);
                 check(search_from!=std::string::npos,"Matrix Test Suites displayed suites out of order");
             }
-            const auto label=log.find("\n"+std::string(test_case.label)+" · ",search_from);
+            std::string run_label;
+            if(test_case.overlap_run) {
+                run_label="Run "+std::to_string(test_case.overlap_run)+" · ";
+                if(test_case.overlap_db) {
+                    const auto db=*test_case.overlap_db;
+                    run_label+="wrong key "+std::string(db>0?"+":"")+
+                        launch_command::format_number(db)+"dB";
+                } else run_label+="no overlap";
+                run_label+=" · ";
+            } else run_label="Run 3 · no overlap · ";
+            const auto label=log.find("\n"+run_label+std::string(test_case.label)+" · ",search_from);
             check(label!=std::string::npos,"Matrix Test Suites results omitted a planned spread");
             search_from=log.find('\n',label+1);
             const auto line=log.substr(label,search_from-label);
@@ -5424,12 +5488,12 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             const auto detail_start=search_from==std::string::npos?log.size():search_from+1;
             const auto detail=log.substr(detail_start,log.find('\n',detail_start)-detail_start);
             if(require_terminal) {
-                const auto next=it+1;
-                const auto next_at=next==expected.end()?log.size():
-                    log.find("\n"+std::string(next->label)+" · ",detail_start);
+                const auto next_at=it+1==expected.end()?log.size():log.find("\nRun ",detail_start);
                 check(next_at!=std::string::npos,"Matrix report omitted the next completed replay");
                 const auto details=std::string_view(log).substr(search_from,next_at-search_from);
                 check_processing_estimate(details);
+                check((details.find("\n  Wrong-key mixing on CPU")!=std::string_view::npos)==test_case.overlap_db.has_value(),
+                      "The completed run did not apply the selected interference setting");
                 check(details.find("\n  Simulated oscillators · Clock ")!=std::string_view::npos,
                       "A completed Matrix replay omitted its simulated oscillator ranges");
             }
@@ -5469,7 +5533,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
                                  bool check_parallelism=true) {
         const bool expect_overlap=check_parallelism&&require_overlap;
         app.activate(run);
-        check(runs_enabled(false)&&app.control(cancel).enabled&&!app.enabled(C::matrix_run_operation),
+        check(runs_enabled(false)&&overlap_controls_enabled(false)&&app.control(cancel).enabled&&
+              !app.enabled(C::matrix_run_operation),
               "Matrix Test Suites did not interlock Console operations and allow cancellation");
         check(poll_until([&] {
             const auto& log=app.field(F::matrix_suite_results).text;
@@ -5511,7 +5576,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             }),"The combined Matrix suite did not render a VHF CB-class capture with an RF restart");
         }
         app.activate(cancel);
-        check(poll_until([&] { return runs_enabled(true)&&!app.control(cancel).enabled; }),
+        check(poll_until([&] { return runs_enabled(true)&&overlap_controls_enabled(true)&&!app.control(cancel).enabled; }),
               "Matrix Test Suites did not stop after cancellation");
         const auto& cancelled=app.field(F::matrix_suite_results).text;
         check(app.field(F::matrix_suite_status).text.find("Cancelled")!=std::string::npos&&
@@ -5537,7 +5602,25 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
               "Matrix family suite did not finish its replays");
         check_report(expected,true);
     };
-    run_family(run_acoustic_all,acoustic_all_cases);
+    app.select(overlap_fields[0],"skip");
+    app.select(overlap_fields[1],"skip");
+    app.select(overlap_fields[2],"skip");
+    app.activate(run_acoustic);
+    check(poll_until([&] {return runs_enabled(true)&&!app.control(cancel).enabled&&
+        app.field(F::matrix_suite_status).text=="No regular reception runs selected";}),
+        "Matrix did not explain that all regular reception runs were skipped");
+    check(app.field(F::matrix_suite_results).text.find("No regular reception runs selected")!=std::string::npos&&
+          app.field(F::matrix_suite_results).text.find("propagation seed")==std::string::npos,
+          "Matrix all-skipped selection unexpectedly started a simulation");
+    app.select(overlap_fields[0],"-20dB");
+    app.select(overlap_fields[1],"-3dB");
+    app.select(overlap_fields[2],"no overlap");
+    constexpr std::array<std::string_view,3> acoustic_overlap_choices{"-20dB","-3dB","no overlap"};
+    const auto acoustic_overlap_cases=matrix_ui::expand_wrong_key_overlaps(acoustic_all_cases,
+                                                                            acoustic_overlap_choices);
+    run_family(run_acoustic_all,acoustic_overlap_cases);
+    app.select(overlap_fields[0],"skip");
+    app.select(overlap_fields[1],"skip");
     app.activate(run_eme_all);
     check(runs_enabled(false)&&app.control(cancel).enabled&&!app.enabled(C::matrix_run_operation),
           "EME aggregate did not interlock other operations");
@@ -5759,6 +5842,9 @@ void matrix_sub9_test_suites() {
           app.control(*repeat).visible&&app.control(*repeat).enabled&&!app.field(F::matrix_suite_test_to_fail).checked,
           "Matrix Test Suites omitted its unchecked Test to Fail control");
 
+    app.select(F::matrix_suite_overlap_1,"skip");
+    app.select(F::matrix_suite_overlap_2,"skip");
+    app.select(F::matrix_suite_overlap_3,"no overlap");
     app.activate(run);
     check(!app.control(run).enabled&&!app.control(run_all).enabled&&app.control(cancel).enabled,
           "Matrix Sub-9kHz runs did not use the existing suite interlock and cancellation control");
@@ -6147,6 +6233,11 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
 
 int main(int argc,char* argv[]) {
     try {
+        if(argc==2&&std::string_view(argv[1])=="--overlap") {
+            matrix_test_suite_runs_the_accepted_spread_plans();
+            std::cout << "Matrix Test Suites overlap selection and replay passed\n";
+            return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--false-admissions") {
             matrix_false_admission_suites();
             std::cout << "Matrix False Admissions panel, planning and cancellation passed\n";

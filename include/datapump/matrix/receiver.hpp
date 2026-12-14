@@ -339,6 +339,9 @@ struct SimulationWork {
     unsigned render_workspace_deferrals = 0, render_workspace_recoveries = 0;
     std::size_t peak_buffer_bytes = 0;
     Work render_cpu, render_vulkan;
+    // Additional CPU mixing is included in render_seconds. The receiver
+    // still consumes a single capture and a single realization of noise.
+    Work overlap_mix;
     std::vector<SimulationAdapterWork> render_adapters;
     std::string render_status;
 };

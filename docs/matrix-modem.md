@@ -2463,7 +2463,7 @@ at 1 mW, −174 dBm/Hz, a 30 MHz shared reference and 3 dB reserve, compared
 with the **194.0 dB** quote for automatic waveform selection under the same
 verified reference assumption.
 It takes about **48.5 days per DATA word**. These are modeled values. The suite
-uses the existing Auto catalogue and runs one replay per case by default.
+uses the existing Auto catalogue and runs one replay per enabled overlap setting for each case.
 [Measured diurnal HF Doppler variation](https://www.frontiersin.org/journals/astronomy-and-space-sciences/articles/10.3389/fspas.2026.1713968/full) ·
 [Waveform specification](../_appraisal/matrixModem-FSK.md#interleaver-span-and-lost-hops)
 
@@ -2480,11 +2480,46 @@ sweeps include the command count, final correction relative to the configured
 receive dial, and confirmation state. Unfinished replays label the RF setup
 as planned.
 
+**Wrong-key overlap** controls three runs of each regular reception case.
+The defaults are **−20 dB**, **−3 dB** and **no overlap**. Each dropdown
+offers skip, no overlap, +3 dB, −3 dB, −10 dB and −20 dB. A positive value
+makes the unwanted station stronger. The setting compares nominal received
+powers before fading and interruptions. **No overlap** retains the ordinary
+noise, channel and scheduled outage. **Skip** omits that run. Select skip,
+skip, no overlap for a single baseline. Skipping all three leaves regular
+suites idle. Neither False Admissions test reads these settings.
+
+Starting a suite fixes the selection for that batch and all its Test to Fail
+rounds. Runs have independent seeds and can execute concurrently. The report
+keeps their run numbers, including after a skip. For each enabled run the
+receiver must still recover the intended DATA and satisfy the existing
+physical completion, tuning and input coverage checks. An unexpected word
+fails the replay even if the intended word also arrived.
+
+An overlapping station sends continuous random DATA with one fresh unrelated
+key on the planned FSK grid. It starts with a fractional-tone timing offset
+and independent phase, stays active through the wanted outage and closing
+slot, and has separate diffuse fading. The two stations start on the same
+RF shift trajectory so a wide IF cannot silently separate them. Audio clocks
+are independent unless they also set a nonzero shared RF shift. A restart
+of the wanted radio can separate the two carriers. Both signals pass through
+the same simulated receive tuning. The CPU mixer shares the receiver's
+worker allocation and adds the second waveform to the existing noisy IQ
+buffer before acquisition. The receiver has no access to the interfering
+key, payload or timing. The log separates mixing work from receive work.
+
+A [five-profile CPU comparison](../_appraisal/algorithms-matrixModem/keyed-overlap/README.md)
+recovered the intended word and scored closure in 60 of 60 overlaps at the
+four dropdown power levels and 15 of 15 standalone controls. Stronger
+interferers beyond the menu exposed losses, including a long blind search
+when Acoustic Worst missed the opening. These are individual simulated
+outcomes. They do not establish a delivery probability or a hardware limit.
+
 Accepted cases log **Modeled LPI Observer/RX** using the same [radiometer
 estimate as the Console](#observerrx-time). The suites use the replay's
 configured C/N₀, including Acoustic attenuation and any simulator energy cap.
 The ratio compares continuous DATA detection time with one planned DATA word's
-airtime. The log reports random interruptions and receive results separately.
+airtime. It describes the intended link alone, excluding the interfering station. The log reports random interruptions and receive results separately.
 
 The planned RX line gives the carrier search family, physical IQ rate and
 declared RF and sample-clock allowances. A successful DATA receipt names
@@ -2882,7 +2917,7 @@ clipping. The tuner confirmed on a false DATA receipt, and isolated receivers
 on the same payload IQ admitted wrong words with both the intended and
 unrelated keys. That variant was rejected. Qualifying an EME alternative requires
 wanted weak-signal and active wrong-key controls.
-Test Suites report the measured pass/fail result of one replay per case.
+Test Suites report the measured pass/fail result of each enabled replay.
 
 The current model uses an idealized receive passband and a fixed settling
 interval. After acquisition, the receiver uses measured carrier error from

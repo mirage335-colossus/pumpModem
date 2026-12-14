@@ -335,6 +335,7 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
     // test's stated sensitivity endpoint on the generated receive signal.
     channel.block_en0_db = test.replay_block_en0_db();
     channel.seed = seed;
+    channel.wrong_key_overlap_db = test.overlap_db;
     channel.automatic_tuning = suffix_words && test.suite == SpreadTestSuite::eme_cb_lead_in;
     if (is_eme_extended_spread_test_suite(test.suite))
         channel.capture_clock_offset = eme_suite_lunar_delay;

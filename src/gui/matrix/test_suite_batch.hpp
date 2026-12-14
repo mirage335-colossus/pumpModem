@@ -46,6 +46,7 @@ struct SuiteRow {
     double launch_offset_seconds = 0;
     double overlapping_case_seconds = 0;
     std::array<std::uint64_t, 2> receive_assignments{}, render_assignments{};
+    matrix::Work overlap_mix;
     std::array<std::uint64_t, 2> energy_hypotheses{}, rolling_cells{}, rendered_samples{};
     std::uint64_t admission_certificates = 0;
     matrix::Work carrier_restart;
@@ -417,7 +418,9 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                                     current.projection_status = work.projection_status;
                                     if (const auto& render = work.simulation_work) {
                                         current.channel_center_fading_db = render->channel_center_fading_db;
-                                        current.render_assignments = {render->render_cpu.assignments, render->render_vulkan.assignments};
+                                        current.overlap_mix = render->overlap_mix;
+                                        current.render_assignments = {render->render_cpu.assignments + render->overlap_mix.assignments,
+                                                                      render->render_vulkan.assignments};
                                         current.rendered_samples = {render->render_cpu.units, render->render_vulkan.units};
                                         current.stages = SuiteStageTimes{.phase = render->phase_seconds,
                                             .render = render->render_seconds, .receiver = render->receiver_seconds,

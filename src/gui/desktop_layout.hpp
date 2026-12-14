@@ -81,6 +81,7 @@ enum class Slot {
     matrix_false_suite_eme_cb_lead_in, matrix_false_suite_eme_ic_lead_in, matrix_false_suite_acoustic,
     matrix_false_suite_vhf_cb, matrix_false_suite_vhf_ic, matrix_false_suite_vhf_gpsdo,
     matrix_false_suite_uhf_ic, matrix_false_suite_uhf_gpsdo,
+    matrix_suite_overlap_1, matrix_suite_overlap_2, matrix_suite_overlap_3, matrix_suite_overlap_note,
     matrix_suite_run_all, matrix_suite_cancel, matrix_suite_test_to_fail, matrix_suite_status,
     matrix_suite_cpu_activity, matrix_suite_gpu_activity,
     count
@@ -137,7 +138,7 @@ struct DesktopLayout {
         out[Slot::matrix_header_status]={matrix_header_status_x,out[Slot::fast_mode].y,
             std::max(0,out[Slot::gpu].x-12-matrix_header_status_x),out[Slot::fast_mode].h};
         // Family settings and actions sit above the global Test Suites row.
-        constexpr int matrix_suite_pad_x=12,matrix_suite_pad_y=4,matrix_suite_gap=6;
+        constexpr int matrix_suite_pad_x=12,matrix_suite_pad_y=2,matrix_suite_gap=6;
         constexpr int matrix_suite_button_height=22;
         constexpr int matrix_suite_y=fast_page_top+6;
         constexpr int matrix_suite_x=margin+matrix_suite_pad_x;
@@ -238,12 +239,22 @@ struct DesktopLayout {
             Slot::matrix_false_suite_vhf_gpsdo,Slot::matrix_false_suite_uhf_ic,Slot::matrix_false_suite_uhf_gpsdo},
             matrix_false_suite_actions_y+2*matrix_suite_action_row_step);
 
+        constexpr int matrix_overlap_y=matrix_false_suite_y+matrix_suite_height+
+            2*matrix_suite_action_row_step+matrix_suite_gap+label_height;
+        constexpr std::array overlap_slots{Slot::matrix_suite_overlap_1,Slot::matrix_suite_overlap_2,
+                                           Slot::matrix_suite_overlap_3};
+        const int overlap_width=std::max(0,std::min(196,(matrix_suite_width-2*matrix_suite_gap)/3));
+        for(std::size_t i=0;i<overlap_slots.size();++i)
+            out[overlap_slots[i]]={matrix_suite_x+int(i)*(overlap_width+matrix_suite_gap),
+                matrix_overlap_y,overlap_width,unslotted_height};
+        const int note_offset=int(overlap_slots.size())*(overlap_width+matrix_suite_gap);
+        out[Slot::matrix_suite_overlap_note]={matrix_suite_x+note_offset,matrix_overlap_y,
+            std::max(0,matrix_suite_width-note_offset),unslotted_height};
         constexpr std::array suite_toolbar{
             std::pair{Slot::matrix_suite_run_all,4},std::pair{Slot::matrix_suite_cancel,2},
             std::pair{Slot::matrix_suite_test_to_fail,3},std::pair{Slot::matrix_suite_status,9},
             std::pair{Slot::matrix_suite_cpu_activity,3},std::pair{Slot::matrix_suite_gpu_activity,3}};
-        constexpr int matrix_suite_toolbar_y=matrix_false_suite_y+matrix_suite_height+
-            2*matrix_suite_action_row_step+matrix_suite_gap;
+        constexpr int matrix_suite_toolbar_y=matrix_overlap_y+unslotted_height+matrix_suite_gap;
         const int toolbar_width=std::max(0,matrix_suite_width-int(suite_toolbar.size()-1)*matrix_suite_gap);
         int toolbar_weight=0;
         for(const auto& [slot,weight]:suite_toolbar)toolbar_weight+=weight;

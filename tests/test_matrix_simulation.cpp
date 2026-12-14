@@ -2365,6 +2365,114 @@ void simulated_data_outages() {
     check(Profile{.copies = 4, .cells_per_tone = 400});
 }
 
+void simulated_wrong_key_overlap_levels() {
+    using namespace datapump::matrix;
+    using namespace std::chrono;
+    const Profile profile{.copies = 1, .address_mode = AddressMode::utc, .waveform = Waveform::fast_62};
+    const auto key = datapump::Crypto::amateur();
+    constexpr std::array<std::uint16_t, 5> payloads{0x155, 0x2a3, 0x0c7, 0x31d, 0x188};
+    Search search{.ordinal_count = 1, .quiet_slots = 1, .carrier_radius_hz = 0,
+        .workers = 2, .compute = Compute::cpu, .keep_detector = false, .spread = false,
+        .configured_start = true};
+    const auto opening = utc_data_start_at_or_after(UtcTime{seconds{1'800'000'000}}, profile.utc_opening_period());
+    const auto tones = static_cast<unsigned>(profile.tone_count());
+    const auto tone_samples = profile.tone_samples();
+    const auto block = profile.block_samples();
+    const auto data_samples = payloads.size() * block;
+    const auto outage_count = tones / 16;
+    Simulation base{.channel = Channel::flat, .block_en0_db = 100., .arrival_seconds = 0.,
+        .delay_ms = 0., .spread_hz = 0., .scheduled_data_utc = opening,
+        .oscillators = SimulationOscillators{.wander = false}};
+    base.data_outages.reserve(payloads.size());
+    for (std::size_t word = 0; word < payloads.size(); ++word)
+        base.data_outages.push_back({word, unsigned(2 + word % (tones - outage_count - 4)), outage_count});
+
+    std::vector<Sample> wanted;
+    for (std::size_t i = 0; i < payloads.size(); ++i) {
+        const auto schedule = i ? make_schedule(profile, key, utc_transmit_word_address(profile, opening, i)) :
+            make_utc_opening_schedule(profile, key, utc_opening_address(opening, profile.utc_opening_period()));
+        const auto samples = modulate(profile, schedule, payloads[i]);
+        wanted.insert(wanted.end(), samples.begin(), samples.end());
+    }
+    struct Powers {
+        double residual = 0.;
+        double outage = 0., quiet = 0.;
+        std::uint64_t outage_samples = 0, quiet_samples = 0;
+    };
+    constexpr std::array levels{std::optional<double>{}, std::optional<double>{-20.},
+        std::optional<double>{-10.}, std::optional<double>{-3.}, std::optional<double>{3.}};
+    for (const auto level : levels) {
+        auto simulation = base;
+        simulation.wrong_key_overlap_db = level;
+        Powers measured;
+        std::vector<std::uint16_t> received;
+        unsigned quiet = 0, unexpected = 0;
+        const auto result = simulate(profile, key, search, payloads, simulation, [&](SessionUpdate update) {
+            for (const auto& receipt : update.receipts) {
+                if (receipt.decision == Decision::data) {
+                    if (receipt.payload) received.push_back(*receipt.payload);
+                    else ++unexpected;
+                } else if (receipt.decision == Decision::complete) ++quiet;
+            }
+        }, {}, {}, {}, [&](CaptureRow row) {
+            for (std::size_t i = 0; i < row.sample_count; ++i) {
+                const auto sample = row.first_sample + i;
+                const auto power = double(std::norm(row.iq[i]));
+                if (sample < data_samples) {
+                    const auto word = static_cast<std::size_t>(sample / block);
+                    const auto within = static_cast<std::size_t>(sample % block);
+                    const auto tone = static_cast<unsigned>(within / tone_samples);
+                    const auto& outage = simulation.data_outages[word];
+                    if (tone >= outage.first_tone && tone - outage.first_tone < outage.tone_count) {
+                        measured.outage += power;
+                        ++measured.outage_samples;
+                    } else measured.residual += std::norm(row.iq[i] - wanted[sample]);
+                } else if (sample < data_samples + block) {
+                    measured.quiet += power;
+                    ++measured.quiet_samples;
+                }
+            }
+        });
+        // Acquisition and fit support can extend the capture beyond closure.
+        require(result.received >= data_samples + block && measured.outage_samples == payloads.size() * outage_count * tone_samples &&
+                measured.quiet_samples == block,
+                "Matrix overlap measurement did not cover DATA, its outage and the scored quiet slot");
+        require(result.simulation_work && result.simulation_work->overlap_mix.units == (level ? result.received : 0),
+                "Matrix overlap mixer accounting did not match the observed capture");
+        const auto interference = level ? std::pow(10., *level / 10.) : 0.;
+        const auto outage_power = measured.outage / measured.outage_samples;
+        const auto quiet_power = measured.quiet / measured.quiet_samples;
+        const auto close = [](double actual, double expected, double relative = .12) {
+            return std::abs(actual - expected) <= std::max(.0015, relative * expected);
+        };
+        require(close(outage_power, interference) && close(quiet_power, interference) &&
+                close(measured.residual / (data_samples - measured.outage_samples), interference),
+                "Matrix wrong-key overlap changed the requested received power or stopped during an outage/quiet slot");
+        if (!level)
+            require(std::ranges::equal(received, payloads) && quiet == 1 && !unexpected,
+                    "Matrix no-overlap control changed wanted DATA or physical completion");
+    }
+
+    const auto rejects = [&](Simulation simulation) {
+        try {
+            (void)simulate(profile, key, search, payloads, simulation, [](SessionUpdate) {});
+        } catch (const std::invalid_argument&) {
+            return true;
+        }
+        return false;
+    };
+    auto invalid = base;
+    invalid.wrong_key_overlap_db = std::numeric_limits<double>::quiet_NaN();
+    require(rejects(invalid), "Matrix accepted NaN wrong-key overlap strength");
+    invalid = base;
+    invalid.wrong_key_overlap_db = 101.;
+    require(rejects(invalid), "Matrix accepted an out-of-range wrong-key overlap strength");
+    invalid = base;
+    invalid.wrong_key_overlap_db = 0.;
+    invalid.false_admission = FalseAdmissionSimulation{FalseAdmissionStimulus::background, 1., false, seconds{1}};
+    require(rejects(invalid), "Matrix accepted simultaneous false-admission and wanted-overlap modes");
+}
+
 void simulated_data_outage_rf_returns() {
     using namespace datapump::matrix;
     const Profile profile{.copies = 1};
@@ -6011,6 +6119,11 @@ void vhf_cb_wide_if_and_rf_restart(bool aurora_worst = false, bool check_wrong_k
 
 int main(int argc, const char* const* argv) {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--overlap") {
+            simulated_wrong_key_overlap_levels();
+            std::cout << "Matrix wrong-key overlap validation passed\n";
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--carrier-restart") {
             carrier_restart_nominates_both_fragments();
             std::cout << "Matrix carrier restart validation passed\n";
@@ -6122,6 +6235,7 @@ int main(int argc, const char* const* argv) {
         parallel_long_simulation_preserves_channel();
         simulated_path_gain_and_impulses();
         simulated_data_outages();
+        simulated_wrong_key_overlap_levels();
         simulated_data_outage_rf_returns();
         utc_simulation_clocks();
         sub9_simulated_channel();

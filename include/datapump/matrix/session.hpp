@@ -197,6 +197,9 @@ struct Simulation {
     // Blind UTC flat-channel endurance simulation. Supply an empty payload
     // span. The source, when present, uses an independent temporary key.
     std::optional<FalseAdmissionSimulation> false_admission{};
+    // Continuous unrelated UTC DATA. Received power in dB relative to the
+    // nominal wanted signal, before either channel fades or the TX drops out.
+    std::optional<double> wrong_key_overlap_db{};
 };
 
 struct SessionUpdate {
@@ -227,7 +230,7 @@ using PlaybackProgress = std::function<void(std::uint64_t supplied_frames,
 // A compact simulation materializes its DATA and optional Helper, while
 // rolling holds stream the samples from a bounded tone representation.
 std::uint64_t simulation_source_workspace_bytes(const Profile&, std::size_t payload_count,
-                                                const std::optional<HelperTransmit>& = {});
+                                                const std::optional<HelperTransmit>& = {}, bool overlap = false);
 std::uint64_t simulation_false_admission_source_workspace_bytes(const Profile&);
 
 // Transmit observers see the bounded pre-channel display. The final observer

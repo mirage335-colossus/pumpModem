@@ -368,14 +368,16 @@ struct DeclaredOscillators {
     double rf_scale, audio_scale;
     double independent_rf_slew_ppm = 0.;
 
-    DeclaredOscillators(const SimulationOscillators& requested, const Profile& profile, std::uint64_t seed)
+    DeclaredOscillators(const SimulationOscillators& requested, const Profile& profile, std::uint64_t seed,
+                        std::optional<std::uint64_t> common_rf_seed = {})
         : settings(requested),
           clock(oscillator_curve(settings.clock_bound_ppm, daily_wander(), seed ^ clock_seed_mask)),
           rf_scale(fraction_per_ppm * settings.shift_hz),
           audio_scale(fraction_per_ppm * profile.receive_audio_center_hz()) {
         const auto captured_rf_bound = captured_rf_ppm();
+        const auto rf_seed = common_rf_seed.value_or(seed) ^ rf_seed_mask;
         const auto rf_clock = settings.shared_reference ? clock :
-            oscillator_curve(captured_rf_bound, daily_wander(), seed ^ rf_seed_mask);
+            oscillator_curve(captured_rf_bound, daily_wander(), rf_seed);
         rf = rf_clock.scaled(rf_scale);
         carrier = rf + clock.scaled(audio_scale);
         if (!settings.wander || !settings.carrier_slew_hz_per_second) return;
@@ -402,7 +404,7 @@ struct DeclaredOscillators {
                               seed ^ clock_seed_mask, profile);
         if (!settings.shared_reference)
             bounded_rf_clock.emplace(captured_rf_bound, rf_clock.bias, independent_rf_slew_ppm,
-                                     seed ^ rf_seed_mask, profile);
+                                     rf_seed, profile);
     }
 
     bool daily_wander() const { return settings.wander && !settings.carrier_slew_hz_per_second; }
@@ -1026,18 +1028,25 @@ SourcePhaseCells source_phase_cells(double first, double last, double delay, std
 }
 
 // Every lane owns its fading and noise caches. The waveform is shared read-only.
-struct SimulationLane {
+struct SimulationRays {
     std::optional<channel_model::detail::FixedGaussianRay> direct, delayed;
+
+    SimulationRays(double spread, std::uint64_t seed) {
+        if (spread > 0.) {
+            direct.emplace(spread, seed ^ direct_seed_mask);
+            delayed.emplace(spread, seed ^ delayed_seed_mask);
+        }
+    }
+};
+
+struct SimulationLane : SimulationRays {
     background_noise::Generator noise;
     std::optional<background_noise::Generator> impulse;
     std::size_t path_interval = 0, impulse_interval = 0;
 
     SimulationLane(const Simulation& settings, const background_noise::Config& config, bool has_impulses)
-        : noise(config) {
-        if (settings.channel == Channel::diffuse && settings.spread_hz > 0) {
-            direct.emplace(settings.spread_hz, settings.seed ^ direct_seed_mask);
-            delayed.emplace(settings.spread_hz, settings.seed ^ delayed_seed_mask);
-        }
+        : SimulationRays(settings.channel == Channel::diffuse ? settings.spread_hz : 0., settings.seed),
+          noise(config) {
         if (has_impulses) impulse.emplace(config);
     }
 
@@ -1085,6 +1094,98 @@ std::optional<double> sample_channel_center_fading(const Profile& profile, const
 struct SimulationBlock {
     IntegratedChunk clock, carrier;
     bool source_finished = false;
+};
+
+struct SourceSchedule {
+    std::uint64_t first_ordinal;
+    std::optional<UtcTime> first_data_utc;
+};
+
+struct PhaseProcess {
+    explicit PhaseProcess(std::uint64_t seed) : random(seed ^ 0xf9d7e8fc076f3714ULL) {}
+    double phase = 0.;
+    std::mt19937_64 random;
+    std::normal_distribution<double> noise;
+};
+
+// The two clocks can separate by at most 1000 ppm each. Allow another
+// word for rounding, the leading fractional tone, both quiet slots and
+// tracking/filter support. The actual last source sample is checked below.
+std::uint64_t overlap_word_bound(const Profile& profile, std::size_t payloads) {
+    if (payloads > std::numeric_limits<std::uint64_t>::max() / 2)
+        throw std::length_error("Matrix overlap source exceeds its address range");
+    return payloads + payloads / 100 + 8 + std::uint64_t(std::ceil(
+        (max_simulation_arrival_seconds + 1.) * profile.iq_rate_hz() / profile.block_samples()));
+}
+
+// One continuously transmitting station in the same band. Only selected
+// tones are stored, even for multi-day words. No key, payload or alignment
+// from this source is passed to the receiver or the tuner.
+struct OverlapSource {
+    static constexpr std::uint64_t seed_mask = 0x78f45a450deb2413ULL;
+    DeclaredOscillators clocks;
+    PhaseProcess diffusion;
+    std::vector<SimulationRays> rays;
+    std::complex<double> gain, static_direct{}, static_delayed{};
+    double advance;
+    LongSource waveform;
+
+    OverlapSource(const Profile& profile, const Simulation& settings, const SimulationOscillators& model,
+                  const SourceSchedule& schedule, SampleIndex frames, unsigned lanes, std::size_t payloads,
+                  std::stop_token stop)
+        // Start on the same RF shift even with a wide or scanning IF. Two
+        // independent RF offsets could put the stations in separate bands.
+        // Keep separate audio clocks unless they also supply that RF shift.
+        // A subsequent wanted-radio power cycle never retunes the interferer.
+        : clocks(model, profile, model.shared_reference && model.shift_hz != 0. ?
+                 settings.seed : settings.seed ^ seed_mask, settings.seed),
+          diffusion(settings.seed ^ seed_mask),
+          waveform([&] {
+              std::mt19937_64 random(settings.seed ^ seed_mask);
+              gain = std::polar(amplitude_scale(*settings.wrong_key_overlap_db),
+                                tau * std::generate_canonical<double, 53>(random));
+              advance = settings.delay_ms * profile.iq_rate_hz() / 1000. + detail::fractional_support_samples +
+                  profile.tone_samples() * std::generate_canonical<double, 53>(random);
+              const auto end = clocks.source_sample(frames, profile.iq_rate_hz()) + advance +
+                               detail::fractional_support_samples;
+              const auto count = std::ceil(end / profile.block_samples());
+              if (!(count > 0 && count <= overlap_word_bound(profile, payloads)) ||
+                  count > std::numeric_limits<SampleIndex>::max() / profile.block_samples())
+                  throw std::length_error("Matrix overlap exceeds its reserved source horizon");
+              std::vector<std::uint16_t> data(static_cast<std::size_t>(count));
+              for (auto& word : data) word = static_cast<std::uint16_t>(random() % words);
+              const auto opening = utc_opening_address(*schedule.first_data_utc, profile.utc_opening_period());
+              return LongSource(profile, Crypto::temporary(), schedule.first_ordinal, opening, data, {}, stop);
+          }()) {
+        if (settings.channel != Channel::diffuse) return;
+        if (settings.spread_hz > 0.) {
+            rays.reserve(lanes);
+            for (unsigned i = 0; i < lanes; ++i)
+                rays.emplace_back(settings.spread_hz, settings.seed ^ seed_mask);
+        } else {
+            std::mt19937_64 random(settings.seed ^ seed_mask ^ direct_seed_mask);
+            std::normal_distribution<double> ray(0, .7071067811865475244);
+            static_direct = {ray(random), ray(random)};
+            static_delayed = {ray(random), ray(random)};
+        }
+    }
+
+    void add(SampleIndex offset, std::span<Sample> input, const SimulationBlock& block,
+             std::span<const double> phase, std::size_t lane, double rate, double delay, bool diffuse) {
+        if (block.source_finished) return; // Outside the current IF or settling.
+        for (std::size_t i = 0; i < input.size(); ++i) {
+            const double index = double(offset + i) + block.clock.at(double(i)) + advance;
+            auto value = waveform.sample(index);
+            if (diffuse) {
+                const auto seconds = index / rate;
+                const auto d = rays.empty() ? static_direct : rays[lane].direct->value(seconds);
+                const auto r = rays.empty() ? static_delayed : rays[lane].delayed->value(seconds);
+                value = (value * d + waveform.sample(index - delay) * r) * .7071067811865475244;
+            }
+            const auto angle = block.carrier.at(double(i)) + (phase.empty() ? 0. : phase[i]);
+            input[i] += static_cast<Sample>(value * std::polar(1., angle) * gain);
+        }
+    }
 };
 
 struct SimulationPhaseSlab {
@@ -1303,11 +1404,6 @@ void record_render(Work& work, std::size_t samples, double seconds) {
     work.total_seconds += seconds;
 }
 
-struct SourceSchedule {
-    std::uint64_t first_ordinal;
-    std::optional<UtcTime> first_data_utc;
-};
-
 SourceSchedule simulation_source_schedule(const Profile& profile, const Search& search,
                                           const Simulation& settings, std::size_t slots) {
     if (profile.address_mode == AddressMode::utc) {
@@ -1435,11 +1531,13 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
     rendered.data_start = data_start;
     rendered.physical_end = physical_end;
     rendered.horizon = data_end + trailing;
+    const auto source_bytes = simulation_source_workspace_bytes(profile, payloads.size(), settings.helper,
+                                                                settings.wrong_key_overlap_db.has_value());
     if (uses_streamed_source(profile)) {
         const bool device_render = !profile.sub9() && settings.oscillators &&
             (settings.channel == Channel::diffuse || settings.channel == Channel::flat) &&
             settings.path_gains.empty() && settings.impulses.empty() && !settings.radio_restart;
-        check_operation_workspace(profile, search, 0, device_render);
+        check_operation_workspace(profile, search, source_bytes, device_render);
         rendered.long_source.emplace(profile, key, first_ordinal, utc_opening, payloads, settings.data_outages, stop);
         observe_transmitted_tail(rendered, profile, key, first_ordinal, utc_opening, payloads, data_start,
                                  !settings.data_outages.empty(), observe, observe_tone, stop);
@@ -1447,7 +1545,6 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
     }
     if (physical_end > source.max_size() - sinc_padding)
         throw std::length_error("Matrix simulation source exceeds the platform sample range");
-    const auto source_bytes = simulation_source_workspace_bytes(profile, payloads.size(), settings.helper);
     if (!search.workspace_bytes && source_bytes > 512ULL * 1024 * 1024)
         throw std::length_error("Matrix simulation source samples exceed their 512 MiB bound");
     check_operation_workspace(profile, search, source_bytes);
@@ -1479,14 +1576,25 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
 } // namespace
 
 std::uint64_t simulation_source_workspace_bytes(const Profile& profile, std::size_t payload_count,
-                                                const std::optional<HelperTransmit>& helper) {
-    if (uses_streamed_source(profile)) return 0;
+                                                const std::optional<HelperTransmit>& helper, bool overlap) {
+    std::uint64_t extra = 0;
+    if (overlap) {
+        const auto lanes = profile.long_tone_energy() ? batch_blocks : 1u;
+        const auto bytes = profile.tone_count() * sizeof(std::uint32_t) + sizeof(std::uint16_t);
+        const auto count = overlap_word_bound(profile, payload_count);
+        extra = sizeof(OverlapSource) + lanes * sizeof(SimulationRays) + profile.tone_count() * sizeof(Tone);
+        if (count > (std::numeric_limits<std::uint64_t>::max() - extra) / bytes)
+            throw std::length_error("Matrix overlap source workspace exceeds its address range");
+        extra += count * bytes;
+    }
+    if (uses_streamed_source(profile)) return extra;
     const auto halo = detail::fractional_support_samples + (helper ? helper->lead_samples() + helper->tail_samples() : 0);
     const auto block_bytes = std::uint64_t{profile.block_samples()} * sizeof(Sample);
     const auto halo_bytes = std::uint64_t{halo} * sizeof(Sample);
-    if (block_bytes && payload_count > (std::numeric_limits<std::uint64_t>::max() - halo_bytes) / block_bytes)
+    if (extra > std::numeric_limits<std::uint64_t>::max() - halo_bytes ||
+        (block_bytes && payload_count > (std::numeric_limits<std::uint64_t>::max() - halo_bytes - extra) / block_bytes))
         throw std::length_error("Matrix simulation source workspace exceeds its address range");
-    return payload_count * block_bytes + halo_bytes;
+    return payload_count * block_bytes + halo_bytes + extra;
 }
 
 std::uint64_t simulation_false_admission_source_workspace_bytes(const Profile& profile) {
@@ -1557,6 +1665,13 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     const auto render_block_samples = simulation_chunk_samples(profile);
     const auto& endurance = settings.false_admission;
     const auto streamed_source = endurance || uses_streamed_source(profile);
+    if (settings.wrong_key_overlap_db) {
+        if (endurance || settings.wrong_key_control || !settings.oscillators ||
+            profile.address_mode != AddressMode::utc || profile.hopping ||
+            (settings.channel != Channel::flat && settings.channel != Channel::diffuse))
+            throw std::invalid_argument("Matrix overlap requires wanted UTC DATA with declared clocks and a flat or diffuse channel");
+        (void)amplitude_scale(*settings.wrong_key_overlap_db);
+    }
     if (endurance) {
         if (!payloads.empty() || profile.address_mode != AddressMode::utc || profile.hopping ||
             requested.configured_start || requested.acquisition_window_samples ||
@@ -1913,31 +2028,33 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     double phase = 0;
     double previous_frequency = 0;
     const auto nominal_diffusion = declared ? declared->settings.phase_rad_sqrt_s / std::sqrt(iq_rate) : 0.;
-    std::mt19937_64 phase_random(settings.seed ^ 0xf9d7e8fc076f3714ULL);
-    std::normal_distribution<double> phase_noise;
+    PhaseProcess wanted_phase(settings.seed);
     constexpr auto progress_interval = std::chrono::milliseconds(250);
     auto next_progress = Clock::now() + progress_interval;
     const auto channel_end = streamed_source ? source.physical_end : source.horizon;
     const auto support_end = channel_end + delay_samples + detail::fractional_support_samples;
     const auto rf_in_carrier = !(restart && restart->replaces_rf()) && !(data_restarts && data_restarts->replaces_rf());
-    const auto prepare = [&](SampleIndex offset, std::size_t count, std::span<double> diffusion) {
+    const auto prepare = [&](SampleIndex offset, std::size_t count, std::span<double> diffusion,
+                             OverlapSource* other = nullptr) {
         SimulationBlock block;
         if (!declared) return block;
-        block.clock = declared->clock_chunk(offset, count, iq_rate);
+        const auto& clocks = other ? other->clocks : *declared;
+        block.clock = clocks.clock_chunk(offset, count, iq_rate);
         // The source time is strictly increasing. No later sample needs the
         // oscillator once the entire declared source and delay support ended.
-        block.source_finished = streamed_source && double(offset) + block.clock.initial - arrival >= support_end;
+        block.source_finished = !other && streamed_source && double(offset) + block.clock.initial - arrival >= support_end;
         if (block.source_finished) return block;
-        block.carrier = declared->carrier_chunk(offset, count, iq_rate, settings.common_doppler_hz, rf_in_carrier);
+        block.carrier = clocks.carrier_chunk(offset, count, iq_rate, settings.common_doppler_hz, other || rf_in_carrier);
         if (!diffusion.empty()) {
+            auto& process = other ? other->diffusion : wanted_phase;
             const auto sigma = nominal_diffusion * std::sqrt(1. + block.clock.step);
             if (sigma > 0) work.phase_increments += count - (offset == 0);
             for (std::size_t i = 0; i < count; ++i) {
                 if (sigma > 0 && offset + i) {
-                    phase += sigma * phase_noise(phase_random);
-                    if (std::abs(phase) >= tau) phase = std::remainder(phase, tau);
+                    process.phase += sigma * process.noise(process.random);
+                    if (std::abs(process.phase) >= tau) process.phase = std::remainder(process.phase, tau);
                 }
-                diffusion[i] = phase;
+                diffusion[i] = process.phase;
             }
         }
         if (tuner) {
@@ -2256,6 +2373,15 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     const auto buffer_samples = static_cast<std::size_t>(std::min<SampleIndex>(output_count,
         std::size_t(batches) * render_block_samples));
     const unsigned max_lanes = std::min(batches, receiver.processing().workers);
+    std::unique_ptr<OverlapSource> overlap;
+    if (settings.wrong_key_overlap_db) {
+        const auto started = Clock::now();
+        overlap = std::make_unique<OverlapSource>(profile, settings, declared->settings, schedule, output_count,
+                                                   max_lanes, payloads.size(), stop);
+        const auto seconds = elapsed(started);
+        work.source_seconds += seconds;
+        work.render_seconds += seconds;
+    }
     std::vector<SimulationLane> lanes;
     lanes.reserve(max_lanes);
     for (unsigned i = 0; i < max_lanes; ++i)
@@ -2556,6 +2682,31 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             }
             // Compare wall time with the same next-phase work on both routes.
             if (complete) cost.record(mask, count, elapsed(render_started));
+        }
+        if (overlap && !stop.stop_requested()) {
+            // The wanted renderers have joined, including Vulkan readback
+            // and any fallback. Reuse this slab's scratch. Ahead preparation
+            // writes a different slab and has already joined here.
+            const auto started = Clock::now();
+            for (unsigned i = 0; i < blocks && !stop.stop_requested(); ++i) {
+                const auto first = i * render_block_samples;
+                const auto size = std::min(render_block_samples, count - first);
+                current_phase->blocks[i] = prepare(offset + first, size, current_phase->phase(first, size), overlap.get());
+            }
+            const auto active = std::min({blocks, max_lanes, available_lanes});
+            const auto mix = [&](std::size_t lane) {
+                for (auto i = lane; i < blocks && !stop.stop_requested(); i += active) {
+                    const auto first = i * render_block_samples;
+                    const auto size = std::min(render_block_samples, count - first);
+                    overlap->add(offset + first, chunk.subspan(first, size), prepared[i],
+                                 current_phase->phase(first, size), lane, iq_rate, delay_samples,
+                                 settings.channel == Channel::diffuse);
+                }
+            };
+            if (active == 1) mix(0);
+            else detail::SimulationPreparation::run(receiver, active, stop, mix);
+            if (stop.stop_requested()) break;
+            record_render(work.overlap_mix, count, elapsed(started));
         }
         const auto ahead_bytes = ahead_buffer ? ahead_buffer->diffusion.capacity() * sizeof(double) +
             sizeof(ahead_buffer->blocks) : 0;
