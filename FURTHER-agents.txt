@@ -34,11 +34,9 @@ The other is the deliberate use of Matrix Modem FSK as the underlying higher fre
 Please test and quantify the ability of Matrix Modem to receive the intended transmission, with overlapping wrong-key transmissions of varying relative signal strength, given varying path loss Margin (db) and sensitivity, etc.
 
 
--
+Please add three dropdowns to the Test Suites to test wrong-key overlapping transmissions. Dropdown options are, 'skip', 'no overlap', '+3dB', '-3dB', '-10dB', '-20dB' . Each dropdown controls whether to do an overlap test on the first, second, or third run. First dropdown default is '-20db'. Second dropdown default is '-3dB'. Third dropdown default is 'no overlap'.
 
-Please add three dropdowns to the Test Suites to test wrong-key Overlapping Transmissions. Dropdown options are, 'skip', 'no overlap', '+3dB', '-3dB', '-10dB', '-20dB' . Each dropdown controls whether to do an overlap test on the first, second, or third run. First dropdown default is '-20db'. Second dropdown default is '-3dB'. Third dropdown default is 'no overlap'.
-
-This is indeed expected to roughly triple the test time.
+This is indeed expected to approximately triple the test time.
 
 
 
