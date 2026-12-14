@@ -4025,6 +4025,93 @@ remove the keyed phase and the trial carrier progression. Hopped coherent
 windows stay inside one hop. Long coherent windows on the coarse lattice
 can lose weak signals even when a finer coherent search can recover them.
 
+#### Checking blind DATA openings
+
+During ordinary nonhopping UTC acquisition outside Sub9, a candidate from
+energy scoring must also have enough support at its keyed tone placements.
+The check uses the existing power rows and the carrier shifts used to score
+the candidate. It compares the sum of the selected tone powers with the
+conditional distribution obtained by choosing an independent position from
+each measured row. The provisional ordinary energy cutoff remains the first
+gate. Strong coincidences in only a few rows can reach a high codebook
+contrast score while remaining plausible under the independent-placement
+model. A flat row provides no placement evidence.
+
+The conditional Chernoff cutoff charges the eligible timing, address, word,
+frequency, affine, projection and restart choices. It targets an expected
+maximum of one covered false opening per day, or one per 10,000 word
+durations when that interval is longer. This is a bound under the model of
+independent receive-key placements for a fixed capture and opening lattice.
+The live rate for a fixed key and real background interference remains
+unmeasured. Coherent-only and statistical decisions, already aligned DATA,
+and the separate Sub9, hopping, Helper-aided and fine-phase searches retain
+their own admission rules.
+
+The receiver checks passing energy, trajectory and restart finalists from
+the search. If the highest-scoring energy or trajectory candidate fails,
+a bounded list of distinct addresses and words can supply another candidate.
+It uses their retained powers, rebuilding the selected correction from
+rolling checkpoints when needed.
+The check can reject a nominee before a displayed Incoming row is created.
+The Matrix Processing tab and native CLI report how many opening candidates
+were checked and rejected and the elapsed verification work.
+[Conditional placement and wrong-key models](../_ref/algorithms-matrixModem/fsk-presence-calibration.md#noise-reference-and-wrong-key-calibration) ·
+[Chernoff bound under independence](https://cs229.stanford.edu/notes_archive/cs229-notes-all/hoeffding.pdf)
+
+In a bounded two-worker CPU comparison at the documented 201.4 dB UHF
+opening and propagation seed, the previous receiver admitted one
+unrelated-key word. With opening verification, all 134 shortlisted
+candidates were rejected. No DATA or closure was emitted.
+The verification took 0.070 s of the 18.20 s receiver service for 203 s of
+capture. The receiver continued searching blind after rejected candidates,
+so the previous run's early false alignment changes the total workload.
+Correct-key controls at nominal level and at the reserve point about 3 dB
+lower both recovered their scheduled DATA and scored quiet, with the
+original RF interruption. These comparisons used independent background
+noise and establish outcomes for the tested captures.
+
+In a separate 6.25 Hz one-copy overlap check, the receiver recovered the
+wanted word at 0.25 amplitude with a 0.8-amplitude unrelated-key word
+starting 0.64 s later, then scored quiet. The unrelated-key-only control
+admitted no DATA. This overlap check used no added noise and did not
+isolate the effect of retaining alternate finalists.
+
+Four 62.5 Hz one-copy flat-channel UTC controls at 22 dB word E/N₀ each
+recovered DATA and scored quiet after passing one placement check. In a
+separate three-capture quiet comparison at 62.5 Hz, each receiver processed
+54,336 energy hypotheses per capture and emitted zero DATA. None of the
+quiet nominees reached the verification stage in those short captures.
+
+The existing 64-tone fine-phase fixture also recovered the same wanted word
+when replayed with seven ordinal addresses and a ±18.75 Hz search. It scored
+25.54 against a coherent cutoff of 20 and 3.98 against an energy cutoff of
+6.70. Conditioning on the measured complex tone projections gave negative
+log tails of 24.71 with the quadratic bound and 35.69 with the best tested
+directional bound. Both fell short of the wide search's day-scale log trial
+charge of 38.83. The directional bound narrowly cleared the original
+one-address, ±4.6875 Hz phase-only charge of 35.51.
+
+The same winner's placement evidence was 7.33. Combining it with the
+directional phase check under the independent key-domain model gave a
+negative log tail of 39.23. It cleared the wide search's 10,000-word charge
+of 39.00 when phase received the entire false-opening budget. Dividing the
+budget equally between phase and other scoring raised the charge to 39.70
+and excluded this weak word.
+
+An ordinary coarse UTC replay with 64 tones and a ±18.75 Hz carrier search
+also recovered the correct DATA and scored quiet at 16 and 18 dB word E/N₀.
+The replay used payload 173, opening `1797235474` Unix seconds, zero injected
+carrier and arrival error, and Gaussian fixture seed 1. Each of its two
+onsets considered seven openings and two continuation addresses.
+At 16 dB the coherent and competing energy scores were 22.57 against 20
+and 3.69 against 6.70. Combined directional and placement evidence was
+24.50 against a day-scale charge of 28.67 for that UTC grid, even with the full
+opening budget assigned to phase. The 18 dB case cleared that bound with
+45.18. The 18 dB replay's same-noise quiet control admitted no DATA under
+the current rule. The combined calculation remains experimental.
+The documented coherent-only quiet admissions remain an open source of false
+openings. [Quadratic tail bound, Remark 2.3](https://www.cs.columbia.edu/~djhsu/papers/quadratic-ecp.pdf)
+
 The optional simulation and command-line **Fine phase acquire** searches
 integer sample apertures, sub-sample signed phase slopes, and residual carrier
 at half a cycle across the block or finer. It covers every word in the local

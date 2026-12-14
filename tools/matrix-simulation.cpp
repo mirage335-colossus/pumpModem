@@ -1395,6 +1395,8 @@ int main(int argc, char** argv) {
             print_work("gpu", result.processing.gpu);
             print_work("coherent", result.processing.coherent);
             print_work("statistical", result.processing.statistical);
+            print_work("opening_verification", result.processing.opening_verification);
+            std::cout << " opening_rejections=" << result.processing.opening_rejections;
             print_work("projection", result.processing.projection);
             print_work("projection_vulkan", result.processing.projection_vulkan);
             print_work("projection_cuda_fft", result.processing.projection_cuda_fft);

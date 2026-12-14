@@ -5,6 +5,7 @@
 #include "matrix/energy_search.hpp"
 #include "matrix/fractional.hpp"
 #include "matrix/long_power.hpp"
+#include "matrix/keyed_placement_tail.hpp"
 #include "matrix/scoring.hpp"
 #include "matrix/vulkan_placement.hpp"
 
@@ -32,6 +33,75 @@ using namespace datapump::matrix::detail;
 
 void require(bool condition, std::string_view message) {
     if (!condition) throw std::runtime_error(std::string(message));
+}
+
+void keyed_placement_tail_measures_conditional_consistency() {
+    constexpr unsigned positions = 16;
+    std::array<float, positions> one_supported{};
+    one_supported[0] = 1.f;
+
+    KeyedPlacementTail coherent;
+    for (unsigned row = 0; row < 32; ++row)
+        require(coherent.add(one_supported, 0), "Matrix tail rejected finite placement marks");
+    const double coherent_evidence = coherent.negative_log_bound();
+    const double exact_coherent = 32.0 * std::log(double(positions));
+    require(coherent.rows() == 32 && coherent_evidence > exact_coherent - 1e-9 &&
+            coherent_evidence <= exact_coherent,
+            "Matrix tail did not approach the exact all-rows placement probability conservatively");
+
+    KeyedPlacementTail sparse;
+    constexpr std::array<float, positions> flat_zero{};
+    for (unsigned row = 0; row < 32; ++row)
+        require(sparse.add(row < 6 ? std::span<const float>(one_supported)
+                                  : std::span<const float>(flat_zero), 0),
+                "Matrix tail rejected finite sparse placement marks");
+    const double sparse_evidence = sparse.negative_log_bound();
+    require(sparse.rows() == 32 && sparse_evidence > 0.0 &&
+            sparse_evidence < coherent_evidence &&
+            sparse_evidence <= 6.0 * std::log(double(positions)),
+            "Matrix tail gave sparse support the same evidence as a coherent word");
+
+    // Six rare coincidences can outrank support across the whole word when
+    // comparing standardized scores from different physical hypotheses.
+    constexpr unsigned tones = 32;
+    constexpr double narrow_mean = tones / 128.0;
+    constexpr double broad_mean = tones / 4.0;
+    const double sparse_z = (6 - narrow_mean) / std::sqrt(narrow_mean * (1 - 1 / 128.0));
+    const double full_z = (tones - broad_mean) / std::sqrt(broad_mean * (1 - 1 / 4.0));
+    std::array<float, 128> narrow{}, broad{};
+    narrow[0] = 1.f;
+    std::fill_n(broad.begin(), 32, 0.125f);
+    KeyedPlacementTail accidental, consistent;
+    for (unsigned row = 0; row < tones; ++row) {
+        require(accidental.add(narrow, row < 6 ? 0 : 1) && consistent.add(broad, 0),
+                "Matrix tail rejected the cross-hypothesis fixture");
+    }
+    require(sparse_z > full_z && accidental.negative_log_bound() < 30.0 &&
+            consistent.negative_log_bound() > 30.0,
+            "Matrix tail missed a placement-supported candidate behind a higher score");
+
+    KeyedPlacementTail flat;
+    constexpr std::array<float, 4> tied{3.f, 3.f, 3.f, 3.f};
+    for (unsigned row = 0; row < 32; ++row)
+        require(flat.add(tied, row % tied.size()), "Matrix tail rejected tied finite marks");
+    require(flat.negative_log_bound() == 0.0,
+            "Matrix tail assigned evidence to arbitrary flat placement rows");
+
+    // For two rows with two positions and marks {0,1}, selecting both 1s has
+    // exact null probability 1/4. The Chernoff result must not claim a smaller
+    // probability than this exhaustive count permits.
+    constexpr std::array<float, 2> binary{1.f, 0.f};
+    KeyedPlacementTail enumerated;
+    require(enumerated.add(binary, 0) && enumerated.add(binary, 0),
+            "Matrix tail rejected the exact-count fixture");
+    require(enumerated.negative_log_bound() > std::log(4.0) - 1e-9 &&
+            enumerated.negative_log_bound() <= std::log(4.0),
+            "Matrix tail contradicted the exactly enumerated placement probability");
+
+    constexpr std::array<float, 2> invalid{-1.f, 1.f};
+    KeyedPlacementTail rejected;
+    require(!rejected.add(invalid, 1) && rejected.negative_log_bound() == 0.0,
+            "Matrix tail used invalid detector evidence");
 }
 
 template <class Value>
@@ -2516,6 +2586,7 @@ void concurrent_cases_rotate_equivalent_vulkan_adapters() {
 
 int main() {
     try {
+        keyed_placement_tail_measures_conditional_consistency();
         concurrent_cases_rotate_equivalent_vulkan_adapters();
         lanes_wake_from_their_own_places();
         last_units_go_to_the_faster_finisher();

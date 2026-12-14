@@ -1378,7 +1378,7 @@ std::string Waterfall::scope_caption() const {
     if(!receipt)return "Waiting for received IQ samples · " + window_label + " · " + iq_span;
     const auto& observed=*receipt;
     if(observed.scope_iq.empty()||!observed.scope_sample_count)return "No observed IQ scope samples in this receipt · " + iq_span;
-    if(!reference)return "Raw acquisition observation · below cutoff · not DATA or closure · " + iq_span;
+    if(!reference)return "Raw acquisition observation · unconfirmed · " + iq_span;
     const auto end=selected_capture_end();
     const auto first=std::max(observed.scope_first_sample,end>desired?end-desired:0);
     const auto observed_end=std::min(end,observed.scope_first_sample+observed.scope_sample_count);

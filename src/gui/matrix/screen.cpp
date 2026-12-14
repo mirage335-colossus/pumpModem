@@ -29,7 +29,7 @@ Control simulation_diagnostic(Kind kind, Field field, unsigned row, const char* 
 Control search_observation_control(Page page,unsigned row) {
     auto result=control(Kind::bitmap,Field::count,Command::none,Bitmap::matrix_search_observation,page,row,
                         "Raw acquisition aperture",
-                        "Separate below-cutoff receiver search observation; it is not a DATA result or completion receipt.");
+                        "Unconfirmed receiver search observation during acquisition.");
     result.unslotted_height=128;
     return result;
 }

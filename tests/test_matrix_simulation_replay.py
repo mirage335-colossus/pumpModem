@@ -195,6 +195,7 @@ fields = fields_from(trial)
 assert -15.1 < float(fields["channel_center_fading_db"]) < -14.8, trial
 assert fields["admitted_data_address"] == "877556382" and fields["completion_address"] == "877556398", trial
 assert fields["data_words"] == fields["completion_count"] == "1" and fields["wrong_data"] == fields["input_gaps"] == "0", trial
+assert int(fields["opening_verification_assignments"]) > 0, trial
 
 # The same 20-second acquisition start window used by the Sub9 test suite
 # must be valid at 2.56 IQ samples/s, with blind DATA and physical quiet.
