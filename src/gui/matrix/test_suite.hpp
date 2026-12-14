@@ -27,18 +27,26 @@ inline constexpr std::array suite_words{suite_payload};
 inline constexpr auto eme_suite_lunar_delay = std::chrono::milliseconds(2560);
 inline constexpr std::size_t eme_suite_lead_in_suffix_words = 3;
 
-inline constexpr std::size_t eme_suite_late_entry_word_count(SpreadTestSuite suite) {
-    if (suite == SpreadTestSuite::eme_cb_lead_in) return 10;
-    return is_eme_acquisition_spread_test_suite(suite) ? eme_suite_lead_in_suffix_words : 0;
+inline std::size_t eme_suite_late_entry_word_count(const SuiteCase& test) {
+    if (!test.plan.fits) return 0;
+    if (test.suite != SpreadTestSuite::eme_cb_lead_in)
+        return is_eme_acquisition_spread_test_suite(test.suite) ? eme_suite_lead_in_suffix_words : 0;
+    const auto& plan = test.plan;
+    if (!(plan.word_seconds > 0. && plan.estimated_tuning_sweep_seconds > 0.))
+        throw std::logic_error("Matrix EME automatic tuning needs a planned sweep");
+    // The first pass may cross the signal during a scheduled RF outage.
+    const auto seconds = plan.estimated_tuning_seconds + plan.estimated_tuning_sweep_seconds;
+    return static_cast<std::size_t>(std::min(static_cast<double>(matrix::acquisition_words().size()),
+                                            std::ceil(seconds / plan.word_seconds)));
 }
 
-inline std::span<const std::uint16_t> suite_case_payloads(SpreadTestSuite suite) {
-    const auto suffix_words = eme_suite_late_entry_word_count(suite);
+inline std::span<const std::uint16_t> suite_case_payloads(const SuiteCase& test) {
+    const auto suffix_words = eme_suite_late_entry_word_count(test);
     if (!suffix_words) return suite_words;
     const auto late_entry_slots = suffix_words + 1 + suite_words.size();
     static const auto repetition = matrix::acquisition_train(suite_words, 1, 1);
-    if (repetition.size() <= late_entry_slots)
-        throw std::logic_error("Matrix EME suite needs a suffix of the repeated lead-in");
+    if (repetition.size() < late_entry_slots)
+        throw std::logic_error("Matrix EME suite exceeds the scheduled lead-in");
     return std::span{repetition}.last(late_entry_slots);
 }
 
@@ -138,6 +146,7 @@ struct SuiteDataEvidence {
 struct SuiteReceiverService {
     double capture_seconds = 0, service_seconds = 0, setup_seconds = 0;
     std::uint64_t input_gaps = 0;
+    unsigned tuning_gaps = 0;
     bool acquisition_exhausted = false;
     double projection_prefetch_wait_seconds = 0;
     matrix::ScoringContention scoring_contention;
@@ -167,8 +176,8 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
                                      std::span<const matrix::SimulationDataOutage> outages = {},
                                      std::span<const std::uint16_t> payloads = {}) {
     using namespace matrix;
-    const auto suffix_words = payloads.empty() ? eme_suite_late_entry_word_count(test.suite) : 0;
-    if (payloads.empty()) payloads = suite_case_payloads(test.suite);
+    const auto suffix_words = payloads.empty() ? eme_suite_late_entry_word_count(test) : 0;
+    if (payloads.empty()) payloads = suite_case_payloads(test);
     const auto quiet_count = std::size_t(std::ranges::count(payloads, quiet_transmit_slot));
     const auto expected_data = payloads.size() - quiet_count;
     const auto expected_completions = quiet_count + 1;
@@ -214,8 +223,7 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
     std::optional<SuiteDataEvidence> data;
     std::optional<SimulationTuningReport> tuning;
     std::optional<SimulationOscillatorReport> oscillators;
-    std::size_t next_slot = 0, received = 0, completions = 0;
-    bool received_lead_in = false;
+    std::size_t next_slot = 0, received = 0, received_lead_in = 0, completions = 0;
     unsigned unexpected_data = 0, unexpected_closures = 0;
     const auto matching_slot = [&](const Receipt& receipt, bool data_decision) -> std::optional<std::size_t> {
         const auto tolerance = data_decision ? 0u : quiet_tolerance;
@@ -244,7 +252,7 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
                 }
                 next_slot = *slot + 1;
                 if (data_decision) {
-                    if (*slot < suffix_words) received_lead_in = true;
+                    if (*slot < suffix_words) ++received_lead_in;
                     if (suffix_words ? *slot == payloads.size() - 1 : !data)
                         data = SuiteDataEvidence{receipt.ordinal, receipt.score, receipt.cutoff, receipt.keyed_placement};
                     ++received;
@@ -273,6 +281,9 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
     else if (expected_completions == 1) detail << " · scored quiet";
     else detail << " · " << completions << " scored quiet slots";
     if (suffix_words && !closed) detail << " · scored quiet " << completions << '/' << expected_completions;
+    if (suffix_words)
+        detail << " · lead-in DATA " << received_lead_in << '/' << suffix_words
+               << " · payload " << (data ? "received" : "missing");
     if (tuning) {
         detail << " · Auto tuning " << (tuning->confirmed ? "confirmed" : "unconfirmed") << " · "
                << tuning->commands << " commands · final RX correction " << std::fixed << std::setprecision(0)
@@ -294,6 +305,7 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
             .capture_seconds = double(processing.received) / profile.iq_rate_hz(),
             .service_seconds = work->receiver_seconds + work->receiver_setup_seconds,
             .setup_seconds = work->receiver_setup_seconds, .input_gaps = processing.input_gaps,
+            .tuning_gaps = planned_gaps,
             .acquisition_exhausted = processing.acquisition_exhausted,
             .projection_prefetch_wait_seconds = processing.projection_queue_wait_seconds,
             .scoring_contention = processing.scoring_contention};

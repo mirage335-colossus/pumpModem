@@ -1105,7 +1105,8 @@ LinkPlan plan_wide_capture_geometry(LinkPlan base, const LinkInputs& inputs, con
         const auto dwells = 1. + std::ceil(2. * scan_radius / simulation_tuning_step_hz);
         // A sweep includes a full dwell at each edge. After centering, allow
         // reacquisition from a partial word and the scheduled-start margin.
-        plan.estimated_tuning_seconds = dwells * simulation_tuning_dwell_seconds +
+        plan.estimated_tuning_sweep_seconds = dwells * simulation_tuning_dwell_seconds;
+        plan.estimated_tuning_seconds = plan.estimated_tuning_sweep_seconds +
             simulation_tuning_settle_seconds + 2. * plan.word_seconds + 2.;
         constexpr double startup_allowance_seconds = 20.;
         const auto phrase_seconds = static_cast<double>(acquisition_words().size()) * plan.word_seconds;

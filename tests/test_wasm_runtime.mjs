@@ -564,8 +564,8 @@ for(const section of sections.slice(emeStart,emeStart+2))
         'An ordinary EME case did not identify its planned RF setup');
 assert.match(sections[emeStart+2],/ · Wide IF on \(12000 Hz center[^\n]* · Preamble off · Shift tuning fixed USB RX -10450 Hz/,
     'Direct Wide IF did not identify capture geometry, preamble status or the fixed receive-dial adjustment');
-assert.match(sections[emeStart+3],/ · Wide IF on \(12000 Hz center[^\n]* · Preamble 10 of 35 words \(late-entry suffix\) · Shift tuning automatic RX sweep/,
-    'The CB-class replay did not identify its lead-in suffix and automatic tuning sweep');
+assert.match(sections[emeStart+3],/ · Wide IF on \(12000 Hz center[^\n]* · Preamble 14 of 35 words \(late-entry suffix\) · Shift tuning automatic RX sweep/,
+    'The CB-class replay did not show its lead-in budget for automatic tuning after a missed sweep');
 assert.match(sections[emeStart+4],/ · Wide IF on \(12000 Hz center[^\n]* · Preamble 3 of 35 words \(late-entry suffix\) · Shift tuning fixed USB RX -10450 Hz/,
     'The IC-class replay did not distinguish its shorter preamble and fixed receive-dial adjustment');
 const acousticSection=sections[acousticIndex];

@@ -2531,6 +2531,17 @@ same input duration and admitted neither DATA nor closure. Separate 44.1 kHz PCM
 stationary tones recovered DATA and scored quiet at both signed RF edges.
 Validation used controlled replays and software-generated PCM.
 
+At 199 dB, the VHF CB-class suite using the Sub9 Best spread missed DATA
+with seed `5225334605410469715` and opening `1797225756672000000` Unix ns.
+The two simulated paths stayed nearly cancelled across the word. The
+sampled channel-center gain averaged about −17.5 dB before the scheduled
+0.28 dB interruption penalty. A flat-channel control with the same RF
+trajectory decoded and scored quiet. The diffuse replay still missed
+with 6 dB of diagnostic input gain. With 12 dB of gain the split restart
+scorer recovered DATA and scored quiet. The 3 dB planning reserve uses
+nominal channel power, so this replay remains a failure at its original
+settings.
+
 The earlier 62.5 Hz/16.384 s VHF CB-class plan admitted 12 of the 13 suite
 spreads at 190 dB and quoted an upper audio edge as high as 18.811 kHz. Native
 44.1 kHz PCM fixtures recovered DATA and scored quiet at both signed carrier
@@ -2580,13 +2591,20 @@ applies IC-7100-class oscillator tolerance to the full 5.8 GHz translation
 and uses purpose-built wide receive audio. **EME IC-class Lead-in** uses
 that capture mode. **EME CB-class Lead-in** applies the CB SSB / ATS Mini
 V4-class oscillator model to the full 5.8 GHz translation. The IC case
-captures the last three words of the acquisition phrase. The CB case
-starts the simulated RF sweep during the last ten words and allows initial
-missed words while tuning. Both check UTC-addressed lead-in DATA, its scored
-quiet slot, and a separate 10-bit payload and scored quiet slot. These three
-cases model about 2.56 s lunar propagation delay in the capture UTC and
-apply phase-reset RF interruptions. The oscillator continues through each
-interruption.
+captures the last three words of the acquisition phrase. The automatic CB
+case sizes its late-entry capture for two RF sweeps and keyed confirmation,
+which takes 14 lead-in words in the current plan. This leaves time for a
+second sweep when an interruption covers the first pass. Both cases report
+lead-in DATA and payload delivery separately and check scored quiet for
+each burst. The three extended EME cases model about 2.56 s lunar
+propagation delay in the capture UTC and apply phase-reset RF interruptions.
+The oscillator continues through each interruption.
+
+In a 186 dB CB-class replay with propagation seed `12392118959969779172`,
+the interrupted first sweep missed the carrier. The former ten-word suffix
+ended before the tuner decoded a lead-in word. Starting at the same capture
+time, the 14-word suffix let the second sweep acquire during the lead-in.
+It recovered four lead-in words, the payload and both physical quiet slots.
 
 Bounded native CPU replays at the nominal EME link recovered DATA and scored
 quiet with the 144 MHz IC-7100 IF and externally tuned OCXO and CB options.
@@ -2796,11 +2814,13 @@ and check worker lanes, DSP lease and suite overlap. The log shows peak cases
 in flight and time with a peer case in flight. The **Scoring contention** line
 shows elapsed completed scoring rounds, gaps in host progress detected by the
 scheduler, and optional GPU scoring attempts declined because the adapter was
-already in use. CPU quota stops are counted over rounds with usable quota
-telemetry. Projection prefetch start delay can overlap other work. A single
-replay estimates capacity for its workload and resource allocation. A
-continuous busy stream or a capture that never acquires DATA can have a
-different cost.
+already in use. The CPU cgroup counter shows round intervals that overlapped
+throttling anywhere in the allocation. Several overlapping rounds can count
+the same event. A simulated tuner gap prevents a complete-input ceiling
+estimate and is identified in the log. Projection prefetch start delay can
+overlap other work. A single replay estimates capacity for its workload and
+resource allocation. A continuous busy stream or a capture that never
+acquires DATA can have a different cost.
 
 In a bounded local check, a 150 dB HF Typical replay and two concurrent
 copies of it each used one worker, pinned to the same logical CPU on a
@@ -3195,6 +3215,16 @@ supported, and fence wall time. Per-device stage totals overlap. Logical
 bytes measure data staged and copied, while physical PCIe traffic and
 GPU occupancy require device counters. Successful simulated rendering
 shares the same propagation field and fresh-noise law across routes.
+
+In one 349.3 s, 130-case suite on a 54-lane zLab allocation with two Vulkan
+devices, the 26 long HF IC-7100 and GPSDO replays set the finish time.
+Peak concurrency was 27 cases and peak DSP leases were 18.8 GiB. The GPU
+rendered 99.7% of IQ samples and projected about half the rolling cells.
+The long replays staged about 6.4 TiB of logical render input and 2.5 TiB
+of output. Their reported AES preparation, mapped-buffer handling and
+receiver projection costs were larger than the recorded GPU render command
+time. This run points to host preparation, transfer volume and receiver
+projection as performance costs on those profiles.
 
 In the 178.6 dB HF Worst replay, complete wall time was 208.19 s.
 Rendering took 167.32 s and receiver pushes 38.76 s. GPU rendering

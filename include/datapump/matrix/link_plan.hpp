@@ -119,7 +119,7 @@ struct LinkPlan {
     // A physical tuner must bring the full RF error into the sampled band.
     bool requires_automatic_tuning = false;
     unsigned recommended_lead_in_repeats = 0;
-    double estimated_tuning_seconds = 0.;
+    double estimated_tuning_seconds = 0., estimated_tuning_sweep_seconds = 0.;
 };
 
 // Returns a theoretical energy estimate and a receiver search proposal ranked

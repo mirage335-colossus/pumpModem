@@ -4314,6 +4314,37 @@ void matrix_test_suite_checks_data_and_scored_quiet() {
 
 }
 
+void matrix_eme_suite_acquires_after_a_missed_sweep() {
+    using namespace std::chrono_literals;
+    using namespace matrix_ui;
+    const auto cases=plan_spread_test_suite(SpreadTestSuite::eme_cb_lead_in);
+    check(cases.size()==1&&cases.front().plan.fits,
+          "Matrix did not plan the logged EME CB-class replay");
+    const auto& test=cases.front();
+    const auto& profile=test.plan.profile;
+    const auto suffix_words=eme_suite_late_entry_word_count(test);
+    constexpr matrix::UtcTime opening{1'797'225'779'200'000'000ns};
+    constexpr matrix::UtcTime suffix_opening{1'797'225'951'232'000'000ns};
+    constexpr std::uint64_t seed=12392118959969779172ull;
+    constexpr unsigned workers=2;
+    const auto workspace=suite_case_memory(test,workers,execution::worker_stack_bytes(),0,0);
+    // The seeded outage masks the carrier at the first sweep's dial crossing.
+    // Preserve the logged suffix opening while allowing a second sweep.
+    const auto result=simulate_suite_case(test,matrix::Compute::cpu,seed,opening,
+        [](unsigned,const matrix::Processing&) {},{},workers,std::size_t(workspace));
+    check(result.passed&&result.detail.find(" · 2 scored quiet slots")!=std::string::npos&&
+          result.detail.find(" · opens during lead-in")!=std::string::npos&&
+          result.detail.find(" · payload received")!=std::string::npos,result.detail.c_str());
+    const auto payload_address=matrix::utc_transmit_word_address(profile,suffix_opening,suffix_words+1);
+    check(result.scheduled_data_utc==suffix_opening&&result.data&&result.data->address==payload_address&&
+          result.data->score>result.data->cutoff,
+          "Matrix EME replay lost the scheduled UTC address or the final decoded payload");
+    check(result.receive_service&&result.receive_service->tuning_gaps>0&&
+          result.receive_service->input_gaps==result.receive_service->tuning_gaps&&
+          !result.receive_service->estimated_ceiling(),
+          "Matrix EME replay did not distinguish its tuning gaps from unexpected input loss");
+}
+
 void matrix_test_suite_admits_long_cases_with_headroom() {
     using namespace matrix_ui;
     using namespace std::chrono_literals;
@@ -4893,12 +4924,18 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
               std::abs(plan.uncompensated_rf_error_hz-(coarse?232000.:5800.))<1.&&
               plan.search.carrier_radius_hz>=(coarse?matrix::wide_eme_coarse_residual_hz:5800.),
               "EME lead-in suite did not exercise the full 5.8 GHz oscillator declaration and capture choice");
-        const auto slots=matrix_ui::suite_case_payloads(test_case.suite);
-        const auto suffix_size=matrix_ui::eme_suite_late_entry_word_count(test_case.suite);
-        check(suffix_size==(coarse?10u:3u)&&matrix::acquisition_words().size()==35&&slots.size()==suffix_size+2&&
+        const auto slots=matrix_ui::suite_case_payloads(test_case);
+        const auto suffix_size=matrix_ui::eme_suite_late_entry_word_count(test_case);
+        check(suffix_size==(coarse?14u:3u)&&matrix::acquisition_words().size()==35&&slots.size()==suffix_size+2&&
               std::ranges::equal(slots.first(suffix_size),matrix::acquisition_words().last(suffix_size))&&
               slots[suffix_size]==matrix::quiet_transmit_slot&&slots.back()==matrix_ui::suite_payload,
               "EME suite did not use the actual lead-in suffix and a physically separated exact payload");
+        if(coarse) {
+            const auto tuning_budget=plan.estimated_tuning_seconds+plan.estimated_tuning_sweep_seconds;
+            check(plan.estimated_tuning_sweep_seconds>0.&&suffix_size*plan.word_seconds>=tuning_budget&&
+                  (suffix_size-1)*plan.word_seconds<tuning_budget,
+                  "EME CB suite did not keep enough preamble for a missed sweep and reacquisition");
+        }
         const auto outages=matrix_ui::suite_data_outages(test_case,slots,0x65a733f24b180027ull);
         check(outages.size()==suffix_size+1&&outages.back().word_index==suffix_size+1&&
               std::ranges::none_of(outages,[&](const auto& outage) {return outage.word_index==suffix_size;}),
@@ -5195,7 +5232,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
                       "Matrix Test Suites omitted the wide IF center or required receive band");
             else check(line.find(" · Wide IF off")!=std::string::npos,
                        "Matrix Test Suites did not identify ordinary IF capture");
-            const auto suffix_words=matrix_ui::eme_suite_late_entry_word_count(test_case.suite);
+            const auto suffix_words=matrix_ui::eme_suite_late_entry_word_count(test_case);
             const auto preamble=suffix_words?
                 " · Preamble "+std::to_string(suffix_words)+" of "+std::to_string(matrix::acquisition_words().size())+
                     " words (late-entry suffix)":
@@ -5947,6 +5984,11 @@ int main(int argc,char* argv[]) {
             std::cout << "Matrix EME Console automatic tuning replay passed\n";
             return 0;
         }
+        if(argc==2&&std::string_view(argv[1])=="--eme-suite") {
+            matrix_eme_suite_acquires_after_a_missed_sweep();
+            std::cout << "Matrix EME Test Suite replay passed\n";
+            return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--sub9") {
             sub9_waterfall_preserves_millihertz_and_physical_time();
             sub9_decoded_scope_shows_measured_tone_excerpts();
@@ -6001,6 +6043,7 @@ int main(int argc,char* argv[]) {
         matrix_console_applies_rf_and_doppler_presets();
         matrix_receiver_assignments_expire_by_wall_time();
         matrix_test_suite_checks_data_and_scored_quiet();
+        matrix_eme_suite_acquires_after_a_missed_sweep();
         matrix_test_suite_admits_long_cases_with_headroom();
         matrix_test_suite_runs_the_accepted_spread_plans();
         matrix_test_to_fail_keeps_only_distinct_failures();

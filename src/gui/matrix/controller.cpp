@@ -1718,7 +1718,7 @@ struct Controller::Impl {
             out<<')';
         } else out<<"off";
         out<<" · Preamble ";
-        if(const auto words=eme_suite_late_entry_word_count(test.suite))
+        if(const auto words=eme_suite_late_entry_word_count(test))
             out<<words<<" of "<<datapump::matrix::acquisition_words().size()<<" words (late-entry suffix)";
         else out<<"off";
 
@@ -1783,9 +1783,9 @@ struct Controller::Impl {
             <<row.data->score<<" / cutoff "<<row.data->cutoff
             <<(row.data->keyed_placement?" (keyed placement)":"");
         if(row.propagation_seed)out<<" · propagation seed "<<*row.propagation_seed;
+        const auto lead_in_words=eme_suite_late_entry_word_count(test);
         for(const auto& outage:row.data_outages) {
             const auto energy=suite_outage_energy(test.plan,outage);
-            const auto lead_in_words=eme_suite_late_entry_word_count(test.suite);
             const auto data_word=outage.word_index+1-
                 (lead_in_words&&outage.word_index>lead_in_words?1:0);
             out<<"\n  Scheduled RF interruption · DATA word "<<data_word
@@ -1867,6 +1867,8 @@ struct Controller::Impl {
             out<<"\n  Estimated processing ceiling ";
             if(const auto rate=rx.estimated_ceiling())
                 out<<std::defaultfloat<<std::setprecision(4)<<*rate<<"× real time under replay load";
+            else if(rx.input_gaps==rx.tuning_gaps&&rx.tuning_gaps)
+                out<<"unavailable · "<<rx.tuning_gaps<<" simulated tuning gap"<<(rx.tuning_gaps==1?"":"s");
             else if(rx.input_gaps)out<<"unavailable · "<<rx.input_gaps<<" input gaps";
             else if(rx.acquisition_exhausted)out<<"unavailable · bounded acquisition stopped scoring";
             else out<<"unavailable · insufficient receiver timing";
@@ -1882,7 +1884,7 @@ struct Controller::Impl {
                     <<" · "<<scoring.host_pause_seconds<<" s detected host pauses";
                 if(scoring.quota_observed_rounds)
                     out<<" · "<<scoring.quota_throttled_rounds<<'/'<<scoring.quota_observed_rounds
-                        <<" measured rounds quota-throttled";
+                        <<" measured rounds overlapped CPU cgroup throttling";
                 else out<<" · CPU quota telemetry unavailable";
                 out<<" · "<<scoring.gpu_busy_sessions<<" busy GPU attempts";
             } else out<<" · no scoring rounds measured";

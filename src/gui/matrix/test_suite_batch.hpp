@@ -354,7 +354,7 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                 changed = true;
                 --waiting;
                 try {
-                    auto outages = suite_data_outages(cases[i], suite_case_payloads(cases[i].suite), seed);
+                    auto outages = suite_data_outages(cases[i], suite_case_payloads(cases[i]), seed);
                     execution::Task worker([&, i, lanes, seed, date, memory, outages,
                                              grouped = search.grouped_carrier_corrections](std::stop_token child_stop) {
                         std::stop_source cancellation;
