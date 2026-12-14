@@ -168,6 +168,12 @@ struct SuiteCase {
     matrix::LinkPlan plan;
     SpreadTestSuite suite;
     double attenuation_db = 0.;
+    std::optional<double> observer_time_ratio{};
+
+    double replay_block_en0_db() const { return std::min(100., plan.block_en0_db - attenuation_db); }
+    double replay_cn0_db_hz() const {
+        return plan.cn0_db_hz + (replay_block_en0_db() - plan.block_en0_db);
+    }
 };
 
 inline std::vector<SuiteCase> plan_spread_test_suite(SpreadTestSuite selected, std::stop_token stop = {}) {
@@ -222,8 +228,9 @@ inline std::vector<SuiteCase> plan_spread_test_suite(SpreadTestSuite selected, s
                         plan.fits = false;
                         plan.limit = "This suite cannot replay automatic receiver tuning with its scheduled RF restarts.";
                     }
-                    cases.push_back({spread.id, spread.name, path_loss_db, std::move(plan), suite,
-                        acoustic ? acoustic_suite_margin_ceiling_db : 0.});
+                    auto& test = cases.emplace_back(SuiteCase{spread.id, spread.name, path_loss_db,
+                        std::move(plan), suite, acoustic ? acoustic_suite_margin_ceiling_db : 0.});
+                    test.observer_time_ratio = matrix::radiometer_data_time_ratio(test.plan, test.replay_cn0_db_hz());
                     break;
                 }
                 // A rejection considers all eligible profiles. Lowering loss

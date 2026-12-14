@@ -1432,10 +1432,10 @@ LinkPlan plan_link_impl(const LinkInputs&, Profile, std::optional<Waveform>, std
 
 } // namespace
 
-std::optional<double> radiometer_data_time_ratio(const LinkPlan& plan) {
+std::optional<double> radiometer_data_time_ratio(const LinkPlan& plan, std::optional<double> cn0_db_hz) {
     if (!plan.fits || !(plan.word_seconds > 0.)) return {};
     const auto band_hz = plan.profile.position_count() * plan.profile.tone_spacing_hz();
-    const auto rho = std::pow(10., plan.cn0_db_hz / 10.) / band_hz;
+    const auto rho = std::pow(10., cn0_db_hz.value_or(plan.cn0_db_hz) / 10.) / band_hz;
     if (!(rho > 0.) || !std::isfinite(rho)) return {};
 
     // Independent complex Gaussian cells. The power sum has unit scale

@@ -2458,6 +2458,12 @@ sweeps include the command count, final correction relative to the configured
 receive dial, and confirmation state. Unfinished replays label the RF setup
 as planned.
 
+Accepted cases log **Modeled LPI Observer/RX** using the same [radiometer
+estimate as the Console](#observerrx-time). The suites use the replay's
+configured C/N₀, including Acoustic attenuation and any simulator energy cap.
+The ratio compares continuous DATA detection time with one planned DATA word's
+airtime. The log reports random interruptions and receive results separately.
+
 | HF suite | Baseband clock | RF shift oscillator |
 | --- | --- | --- |
 | IC-7100 | Free-running crystal | IC-7100, ±0.5 ppm per radio |

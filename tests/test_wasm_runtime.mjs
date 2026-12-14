@@ -522,6 +522,13 @@ const sections=suiteSections(combinedReport,[...earlierSuiteHeadings,...vhfUhfHe
 const suiteLosses=results=>[...results.matchAll(/planned (\d+\.\d+) dB loss/g)].map(match=>Number(match[1]));
 const suiteSpreads=section=>section.split('\n').filter(line=>/^\S.* · /.test(line))
     .map(line=>line.split(' · ',1)[0]);
+const checkObserverRatios=report=>{
+    for(const line of report.split('\n').filter(line=>/ · planned \d+(?:\.\d+)? dB loss/.test(line))) {
+        const value=Number(line.match(/ · Modeled LPI Observer\/RX ≈([\d.eE+-]+)×/)?.[1]);
+        assert(Number.isFinite(value)&&value>0,'A runnable Matrix case omitted its modeled LPI observer ratio');
+    }
+};
+checkObserverRatios(combinedReport);
 for(const section of sections.slice(0,suiteHeadings.length)) {
     const losses=suiteLosses(section);
     assert.equal(losses.length,13,'An accepted HF suite omitted a declared spread');
@@ -633,6 +640,7 @@ const verifyFailureLog=()=>{
     if(report)assert.match(report,/ · Failed\b/,'Matrix continuous results lack a failure record');
     if(report.includes(' s case wall'))assert.match(report,/\n  Estimated processing ceiling /,
         'Matrix continuous results omitted processing evidence for an executed failure');
+    if(report)checkObserverRatios(report);
 };
 verifyFailureLog();
 await act(4,control('Cancel').id);

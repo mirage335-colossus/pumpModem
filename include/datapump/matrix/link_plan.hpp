@@ -133,8 +133,8 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile = {},
                    std::optional<Waveform> waveform = {});
 
 // Ideal known-noise radiometer detection time over one planned DATA word.
-// Uses the declared C/N0 and nominal DATA band at the receiver site.
-std::optional<double> radiometer_data_time_ratio(const LinkPlan&);
+// Uses the declared C/N0 unless a different receive level is supplied.
+std::optional<double> radiometer_data_time_ratio(const LinkPlan&, std::optional<double> cn0_db_hz = {});
 
 // At most one third of the linear energy surplus above the receiver target.
 double interruption_energy_limit(double uninterrupted_margin_db);

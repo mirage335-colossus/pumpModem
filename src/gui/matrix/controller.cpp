@@ -1760,12 +1760,13 @@ struct Controller::Impl {
                     <<" · uninterrupted margin "<<*test.plan.uninterrupted_margin_db<<" dB";
             write_suite_rf_setup(out,test,row);
         } else out<<" · RF setup unavailable";
-        if(test.attenuation_db>0.) {
+        if(test.attenuation_db>0.)
             out<<" · "<<launch_command::format_number(test.attenuation_db)<<" dB simulated attenuation";
-            if(test.plan.fits)
-                out<<" · "<<std::fixed<<std::setprecision(2)<<test.plan.cn0_db_hz-test.attenuation_db
-                    <<" dB-Hz replay C/N₀";
-        }
+        if(test.plan.fits&&test.replay_cn0_db_hz()!=test.plan.cn0_db_hz)
+            out<<" · "<<std::fixed<<std::setprecision(2)<<test.replay_cn0_db_hz()<<" dB-Hz replay C/N₀";
+        if(test.observer_time_ratio)
+            out<<" · Modeled LPI Observer/RX ≈"<<std::defaultfloat<<std::setprecision(3)
+                <<*test.observer_time_ratio<<"×"<<std::fixed<<std::setprecision(2);
         if(const auto slew=test.plan.declared_oscillators.carrier_slew_hz_per_second)
             out<<" · slew ≤"<<launch_command::format_number(*slew)<<" Hz/s";
         out<<" · ";

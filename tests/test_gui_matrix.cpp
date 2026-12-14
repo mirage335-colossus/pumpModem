@@ -4174,6 +4174,12 @@ void matrix_test_suite_checks_data_and_scored_quiet() {
     check(plan.fits,"Conventional HF test suite success fixture did not fit the link");
     plan.search.workers=1;
     const matrix_ui::SuiteCase test{inputs.spread,"None",inputs.path_loss_db,std::move(plan),suite};
+    auto capped=test;
+    capped.plan.cn0_db_hz=110.;
+    capped.plan.block_en0_db=120.;
+    capped.attenuation_db=5.;
+    check(capped.replay_block_en0_db()==100.&&capped.replay_cn0_db_hz()==90.,
+          "Matrix suite observer estimate did not account for the replay energy cap");
     std::uint64_t cpu_assignments=0, gpu_assignments=0;
     std::uint64_t rendered_samples=0, received_samples=0;
     double receiver_seconds=0., receiver_setup_seconds=0.;
@@ -5103,6 +5109,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             })==std::ssize(expected),"Matrix family suite replayed the wrong number of cases");
         std::size_t search_from=0;
         std::optional<Suite> suite;
+        constexpr std::string_view observer_prefix=" · Modeled LPI Observer/RX ≈";
         for(auto it=expected.begin();it!=expected.end();++it) {
             const auto& test_case=*it;
             if(suite!=test_case.suite) {
@@ -5120,9 +5127,12 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             if(test_case.plan.declared_oscillators.carrier_slew_hz_per_second)
                 check(line.find(" · slew ≤")!=std::string::npos,
                       "Matrix Test Suites omitted its planned slew allowance");
+            const auto observer_at=line.find(observer_prefix);
             if(!test_case.plan.fits) {
                 check(line.find("Skipped · "+test_case.plan.limit)!=std::string::npos,
                       "Matrix Test Suites lost the explanation for an unsupported geometry");
+                check(observer_at==std::string::npos,
+                      "Matrix Test Suites estimated an observer ratio for a skipped case");
                 continue;
             }
             const auto tenths=std::lround(test_case.path_loss_db*10.);
@@ -5136,6 +5146,20 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
                 check(line.find(" · 96 dB simulated attenuation")!=std::string::npos&&
                       line.find(" · requested reserve 96 dB")!=std::string::npos,
                       "Acoustic suite did not display the sensitivity attenuation and 96 dB reserve");
+            check(observer_at!=std::string::npos,"Matrix Test Suites omitted its modeled LPI observer ratio");
+            const auto value_at=observer_at+observer_prefix.size();
+            const auto unit_at=line.find("×",value_at);
+            check(unit_at>value_at&&unit_at!=std::string::npos,
+                  "Matrix Test Suites omitted a numeric observer ratio");
+            double ratio=0.;
+            const auto parsed=std::from_chars(line.data()+value_at,line.data()+unit_at,ratio);
+            check(parsed.ec==std::errc{}&&parsed.ptr==line.data()+unit_at&&std::isfinite(ratio)&&ratio>0.,
+                  "Matrix Test Suites displayed an invalid observer ratio");
+            auto observer_plan=test_case.plan;
+            if(acoustic)observer_plan.cn0_db_hz=3.29;
+            const auto expected_ratio=matrix::radiometer_data_time_ratio(observer_plan);
+            check(expected_ratio&&std::abs(ratio / *expected_ratio - 1.)<.0051,
+                  "Matrix Test Suites observer ratio did not match the Console model at its replay C/N₀");
             if(line.find(" · Running")!=std::string::npos)
                 check(line.find(" worker lanes · launch +")!=std::string::npos,
                       "A running Matrix Test Suite case omitted its worker allocation or launch time");

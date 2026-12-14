@@ -192,7 +192,7 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
     apply_declared_simulation(channel, plan);
     // Keep the planned link quote intact for reports; attenuation models the
     // test's stated sensitivity endpoint on the generated receive signal.
-    channel.block_en0_db = std::min(100., plan.block_en0_db - test.attenuation_db);
+    channel.block_en0_db = test.replay_block_en0_db();
     channel.seed = seed;
     channel.automatic_tuning = suffix_words && test.suite == SpreadTestSuite::eme_cb_lead_in;
     if (is_eme_extended_spread_test_suite(test.suite))
