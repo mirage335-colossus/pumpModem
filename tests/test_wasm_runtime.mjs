@@ -522,6 +522,16 @@ const sections=suiteSections(combinedReport,[...earlierSuiteHeadings,...vhfUhfHe
 const suiteLosses=results=>[...results.matchAll(/planned (\d+\.\d+) dB loss/g)].map(match=>Number(match[1]));
 const suiteSpreads=section=>section.split('\n').filter(line=>/^\S.* · /.test(line))
     .map(line=>line.split(' · ',1)[0]);
+const propagationSeeds=report=>[...report.matchAll(/ · propagation seed (\d+)$/gm)].map(match=>match[1]);
+const seenSuiteSeeds=new Set();
+const checkFreshSuiteSeeds=report=>{
+    const seeds=propagationSeeds(report);
+    assert(seeds.length>0,'A launched Matrix suite omitted its propagation seeds');
+    for(const seed of seeds) {
+        assert(!seenSuiteSeeds.has(seed),'A Matrix suite reused its propagation seed');
+        seenSuiteSeeds.add(seed);
+    }
+};
 const checkObserverRatios=report=>{
     for(const line of report.split('\n').filter(line=>/ · planned \d+(?:\.\d+)? dB loss/.test(line))) {
         const value=Number(line.match(/ · Modeled LPI Observer\/RX ≈([\d.eE+-]+)×/)?.[1]);
@@ -529,6 +539,7 @@ const checkObserverRatios=report=>{
     }
 };
 checkObserverRatios(combinedReport);
+checkFreshSuiteSeeds(combinedReport);
 for(const section of sections.slice(0,suiteHeadings.length)) {
     const losses=suiteLosses(section);
     assert.equal(losses.length,13,'An accepted HF suite omitted a declared spread');
@@ -605,6 +616,7 @@ await act(11,matrixSuiteTab.id);
 await act(4,control(vhfUhfAllAction).id);
 await wait(()=>suiteResults()?.includes('\nUHF GPSDO\n')&&suiteResults()?.includes(' · Running'));
 const vhfUhfReport=suiteResults();
+checkFreshSuiteSeeds(vhfUhfReport);
 assert.match(vhfUhfReport,vhfUhfCeiling);
 assert(!vhfUhfReport.includes('\nUHF CB-class\n'),'VHF and UHF All Test Suites scheduled the removed UHF CB-class suite');
 assert(earlierSuiteHeadings.every(heading=>!vhfUhfReport.includes(`\n${heading}\n`)),
@@ -617,6 +629,7 @@ for(const index of [2,3]) {
     await act(4,control(hfSuiteActions[index]).id);
     await wait(()=>suiteResults()?.includes(`\n${suiteHeadings[index]}\n`)&&suiteResults()?.includes(' · Running'));
     const report=suiteResults();
+    checkFreshSuiteSeeds(report);
     assert(!suiteHeadings.some((heading,other)=>other!==index&&report.includes(`\n${heading}\n`)),
         'An individual HF action ran a different suite');
     assert.equal(suiteLosses(report).length,13,'An individual HF action omitted an accepted spread');
@@ -641,6 +654,9 @@ const verifyFailureLog=()=>{
     if(report.includes(' s case wall'))assert.match(report,/\n  Estimated processing ceiling /,
         'Matrix continuous results omitted processing evidence for an executed failure');
     if(report)checkObserverRatios(report);
+    const seeds=propagationSeeds(report);
+    assert(new Set(seeds).size===seeds.length&&seeds.every(seed=>!seenSuiteSeeds.has(seed)),
+        'Matrix continuous results reused a propagation seed');
 };
 verifyFailureLog();
 await act(4,control('Cancel').id);

@@ -2,10 +2,10 @@
 
 #include "test_suite.hpp"
 #include "test_suite_admission.hpp"
+#include "datapump/crypto.hpp"
 #include "datapump/execution.hpp"
 
 #include <mutex>
-#include <random>
 #include <span>
 
 namespace datapump::gui::matrix_ui {
@@ -57,6 +57,7 @@ struct SuiteRow {
     matrix::SimulationWork::VulkanStages vulkan_timing;
     std::optional<double> wall_seconds;
     std::optional<SuiteDataEvidence> data;
+    std::optional<matrix::SimulationOscillatorReport> oscillators;
     std::optional<matrix::UtcTime> scheduled_data_utc;
     std::optional<std::uint64_t> propagation_seed;
     std::vector<matrix::SimulationDataOutage> data_outages;
@@ -183,8 +184,8 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
     };
     std::vector<ActiveCase> active;
     active.reserve(case_limit);
-    std::random_device entropy;
-    std::mt19937_64 seeds((std::uint64_t(entropy()) << 32) ^ entropy());
+    // Bind seeds to cases before admission, independently of scheduling.
+    const auto seeds = random_simulation_seeds(cases.size());
 
     auto next_growth = Clock::now() + 2s;
     auto next_memory_sample = Clock::now();
@@ -345,7 +346,7 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                     if (search.grouped_carrier_corrections) memory = grouped;
                 }
 
-                const auto seed = seeds();
+                const auto seed = seeds[i];
                 const auto date = std::chrono::time_point_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now());
                 const auto launch = Clock::now();
                 record_overlap(launch);
@@ -418,6 +419,7 @@ inline void run_suite_batch(std::span<const SuiteCase> cases, matrix::Compute co
                             ? SuitePhase::cancelled : SuitePhase::failed;
                         current.wall_seconds = std::chrono::duration<double>(finished - started).count();
                         current.data = result.data;
+                        current.oscillators = result.oscillators;
                         current.scheduled_data_utc = result.scheduled_data_utc;
                         if (current.phase != SuitePhase::cancelled) current.receive_service = result.receive_service;
                         current.detail = current.phase == SuitePhase::cancelled ? "Cancelled" : std::move(result.detail);

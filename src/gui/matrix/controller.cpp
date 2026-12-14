@@ -1817,6 +1817,16 @@ struct Controller::Impl {
                 else out<<" · phase reset · RF reference stays on";
             } else if(outage.reset_rf_phase)out<<" · phase reset · RF reference stays on";
         }
+        if(const auto& model=row.oscillators) {
+            out<<"\n  Simulated oscillators · Clock "<<std::defaultfloat<<std::setprecision(5)
+                <<model->minimum_clock_ppm<<" to "<<model->maximum_clock_ppm<<" ppm · RF "
+                <<model->minimum_rf_hz<<" to "<<model->maximum_rf_hz<<" Hz";
+            if(model->carrier_slew_hz_per_second)
+                out<<" · Carrier slew "<<(model->carrier_ranges_are_bounds?"bounds ":"")
+                    <<model->minimum_carrier_slew_hz_per_second<<" to "
+                    <<model->maximum_carrier_slew_hz_per_second<<" Hz/s";
+            out<<std::fixed<<std::setprecision(2);
+        }
         if(row.receive_assignments[0]||row.receive_assignments[1]||!row.projection_route.empty()) {
             out<<"\n  RX batches CPU "<<row.receive_assignments[0]<<" / GPU "<<row.receive_assignments[1];
             if(row.energy_hypotheses[0]||row.energy_hypotheses[1])

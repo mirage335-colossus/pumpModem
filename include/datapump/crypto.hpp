@@ -13,6 +13,9 @@
 
 namespace datapump {
 
+// Replay seeds from AES-256-CTR under a fresh platform-random key on each call.
+std::vector<std::uint64_t> random_simulation_seeds(std::size_t count);
+
 // Numeric purpose slots and their HKDF labels are fixed by the current wire
 // format, including slots not presently used by the three-carrier source.
 enum class StreamPurpose : std::uint8_t { Data=0, Dsss=1, Scrambler=2, Fhss=3 };

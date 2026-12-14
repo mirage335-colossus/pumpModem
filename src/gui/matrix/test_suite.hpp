@@ -156,6 +156,7 @@ struct SuiteResult {
     std::optional<SuiteDataEvidence> data;
     std::optional<matrix::UtcTime> scheduled_data_utc;
     std::optional<SuiteReceiverService> receive_service{};
+    std::optional<matrix::SimulationOscillatorReport> oscillators{};
 };
 
 inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute compute, std::uint64_t seed,
@@ -212,6 +213,7 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
     const auto quiet_tolerance = profile.utc_uniform_calendar() && !profile.utc_exact_calendar() ? 1u : 0u;
     std::optional<SuiteDataEvidence> data;
     std::optional<SimulationTuningReport> tuning;
+    std::optional<SimulationOscillatorReport> oscillators;
     std::size_t next_slot = 0, received = 0, completions = 0;
     bool received_lead_in = false;
     unsigned unexpected_data = 0, unexpected_closures = 0;
@@ -230,6 +232,7 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
     const auto processing = simulate(profile, Crypto::amateur(), search, payloads, channel,
         [&](SessionUpdate update) {
             if (update.tuning) tuning = update.tuning;
+            if (update.oscillators && update.oscillators->observed_samples) oscillators = update.oscillators;
             for (const auto& receipt : update.receipts) {
                 const bool data_decision = receipt.decision == Decision::data;
                 if (!data_decision && receipt.decision != Decision::complete) continue;
@@ -285,6 +288,7 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
     if (unexpected_closures) detail << " · " << unexpected_closures << " unexpected closures";
     if (!gaps_match) detail << " · " << processing.input_gaps << " input gaps";
     SuiteResult result{passed, detail.str(), data, channel.scheduled_data_utc};
+    result.oscillators = oscillators;
     if (const auto& work = processing.simulation_work) {
         result.receive_service = SuiteReceiverService{
             .capture_seconds = double(processing.received) / profile.iq_rate_hz(),

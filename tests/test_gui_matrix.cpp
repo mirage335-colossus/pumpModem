@@ -29,6 +29,7 @@
 #include <span>
 #include <stdexcept>
 #include <thread>
+#include <vector>
 
 using namespace datapump;
 using namespace datapump::gui;
@@ -4205,6 +4206,18 @@ void matrix_test_suite_checks_data_and_scored_quiet() {
     check(last_progress==100&&cpu_assignments>0&&gpu_assignments==0&&
           rendered_samples==received_samples&&rendered_samples>test.plan.profile.block_samples(),
           "Completed CPU suite simulation did not publish its actual work totals");
+    const auto& oscillator=result.oscillators;
+    const auto within=[](double low,double high,double bound) {
+        return low<=high&&low>=-bound&&high<=bound;
+    };
+    check(oscillator&&oscillator->observed_samples==received_samples&&
+          within(oscillator->minimum_clock_ppm,oscillator->maximum_clock_ppm,oscillator->clock_bound_ppm)&&
+          within(oscillator->minimum_rf_hz,oscillator->maximum_rf_hz,
+                 oscillator->rf_bound_ppm*std::abs(oscillator->shift_hz)*1.e-6)&&
+          oscillator->carrier_slew_hz_per_second&&
+          within(oscillator->minimum_carrier_slew_hz_per_second,oscillator->maximum_carrier_slew_hz_per_second,
+                 *oscillator->carrier_slew_hz_per_second),
+          "Completed Matrix suite replay lost its oscillator measurements or exceeded the declared limits");
     check(result.receive_service&&result.receive_service->estimated_ceiling()&&
           receiver_seconds>0.&&result.receive_service->setup_seconds==receiver_setup_seconds&&
           result.receive_service->service_seconds==receiver_seconds+receiver_setup_seconds&&
@@ -4292,6 +4305,12 @@ void matrix_test_suite_checks_data_and_scored_quiet() {
     const auto multi=matrix_ui::simulate_suite_case(shared,matrix::Compute::cpu,seed,start,
         [](unsigned,const matrix::Processing&) {},{},1,0,true,phase_resets,payloads);
     check(multi.passed&&multi.detail.starts_with("Passed · DATA 3/3 · scored quiet"),multi.detail.c_str());
+    const auto& shared_oscillator=multi.oscillators;
+    const auto hertz_per_ppm=shared.plan.declared_oscillators.shift_hz*1.e-6;
+    check(shared_oscillator&&shared_oscillator->shared_reference&&
+          std::abs(shared_oscillator->minimum_rf_hz-shared_oscillator->minimum_clock_ppm*hertz_per_ppm)<1.e-12&&
+          std::abs(shared_oscillator->maximum_rf_hz-shared_oscillator->maximum_clock_ppm*hertz_per_ppm)<1.e-12,
+          "Matrix suite replay drew an independent RF error for a shared reference");
 
 }
 
@@ -5053,7 +5072,9 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
         check(details.find("\n  Scoring contention")!=std::string_view::npos,
               "A completed Matrix replay omitted its scoring contention telemetry");
     };
+    std::vector<std::uint64_t> seen_seeds;
     const auto check_report=[&](std::span<const matrix_ui::SuiteCase> expected,bool require_terminal=false) {
+        const auto previous_seed_count=seen_seeds.size();
         const auto log="\n"+app.field(F::matrix_suite_results).text;
         check(log.find("\nUHF CB-class\n")==std::string::npos,
               "Matrix reported a case from the removed UHF CB-class suite");
@@ -5160,7 +5181,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             const auto expected_ratio=matrix::radiometer_data_time_ratio(observer_plan);
             check(expected_ratio&&std::abs(ratio / *expected_ratio - 1.)<.0051,
                   "Matrix Test Suites observer ratio did not match the Console model at its replay C/N₀");
-            if(line.find(" · Running")!=std::string::npos)
+            const bool running=line.find(" · Running")!=std::string::npos;
+            if(running)
                 check(line.find(" worker lanes · launch +")!=std::string::npos,
                       "A running Matrix Test Suite case omitted its worker allocation or launch time");
             check(line.find(completed_replay(line)?" · RF setup used":" · RF setup planned")!=std::string::npos,
@@ -5198,9 +5220,20 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
                 const auto next_at=next==expected.end()?log.size():
                     log.find("\n"+std::string(next->label)+" · ",detail_start);
                 check(next_at!=std::string::npos,"Matrix report omitted the next completed replay");
-                check_processing_estimate(std::string_view(log).substr(search_from,next_at-search_from));
+                const auto details=std::string_view(log).substr(search_from,next_at-search_from);
+                check_processing_estimate(details);
+                check(details.find("\n  Simulated oscillators · Clock ")!=std::string_view::npos,
+                      "A completed Matrix replay omitted its simulated oscillator ranges");
             }
-            if(line.find(" · propagation seed ")!=std::string::npos) {
+            constexpr std::string_view seed_prefix=" · propagation seed ";
+            const auto seed_at=line.find(seed_prefix);
+            if(seed_at!=std::string::npos) {
+                std::uint64_t seed=0;
+                const auto end=line.data()+line.size();
+                const auto drawn=std::from_chars(line.data()+seed_at+seed_prefix.size(),end,seed);
+                check(drawn.ec==std::errc{}&&drawn.ptr==end&&std::ranges::find(seen_seeds,seed)==seen_seeds.end(),
+                      "A Matrix suite case reported an invalid or reused propagation seed");
+                seen_seeds.push_back(seed);
                 const bool shared=test_case.plan.declared_oscillators.shared_reference;
                 const bool eme=matrix_ui::is_eme_spread_test_suite(test_case.suite);
                 const auto rf_detail=acoustic?" · no RF shift":
@@ -5218,10 +5251,11 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
                       detail.find(rf_detail)!=std::string::npos,
                       "A launched Matrix Test Suite case omitted its reproducible outage and energy budget");
             } else {
-                check(!detail.starts_with("  Scheduled RF interruption"),
-                      "Matrix Test Suites attached an interruption to a case without a launch seed");
+                check(!running&&!completed_replay(line)&&!detail.starts_with("  Scheduled RF interruption"),
+                      "Matrix Test Suites omitted the seed for a launched case");
             }
         }
+        check(seen_seeds.size()>previous_seed_count,"A Matrix suite run omitted its case seeds");
     };
     const auto run_and_cancel=[&](const ui::Control& run, std::span<const matrix_ui::SuiteCase> expected,
                                  bool check_parallelism=true) {
@@ -5542,6 +5576,8 @@ void matrix_sub9_test_suites() {
           "Matrix Sub-9kHz report included HF cases, lost its fixed settings or missed shared processing activity");
     check(count("\n  Estimated processing ceiling ")==cases.size()&&count("\n  Scoring contention")==cases.size(),
           "Completed Sub9 replays did not report processing evidence alongside their DATA verdicts");
+    check(count("\n  Simulated oscillators · Clock ")==cases.size(),
+          "Completed Sub9 replays did not log their oscillator ranges");
     check(count(" · contrast modeled with 33.33% tone loss · uninterrupted margin ")==sub_suites.size()&&
           count(" of 32 · --data-outage ")==cases.size()-sub_suites.size()&&
           count(" of 64 · --data-outage ")==sub_suites.size(),

@@ -625,6 +625,21 @@ std::vector<KeyEntry> load_keyring_impl(const std::filesystem::path& path,const 
 
 } // namespace
 
+std::vector<std::uint64_t> random_simulation_seeds(std::size_t count) {
+    if (!count) return {};
+    constexpr auto seed_bytes = sizeof(std::uint64_t);
+    require(count <= static_cast<std::size_t>(std::numeric_limits<int>::max()) / seed_bytes,
+            "simulation seed request exceeds bounded operation");
+    Secret<32> key;
+    system_random_fill(key.bytes);
+    constexpr std::array<std::uint8_t, 16> counter{};
+    const auto bytes = aes_cipher(Bytes(count * seed_bytes, 0), key.bytes, counter, EVP_aes_256_ctr(), true);
+    std::vector<std::uint64_t> seeds(count);
+    for (std::size_t i = 0; i < count; ++i)
+        seeds[i] = get_u64(std::span(bytes).subspan(i * seed_bytes, seed_bytes));
+    return seeds;
+}
+
 struct AudioEntropySink::Impl {
     Hash512 hash;
     std::uint32_t rate=0;

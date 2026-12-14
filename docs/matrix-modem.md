@@ -2824,8 +2824,15 @@ extra DATA or input gaps. That replay used the full 55 Hz Gaussian spread,
 11 ms delay, independent aperiodic clock and RF motion, a −5.75 s UTC
 capture offset and fresh background noise.
 Each round runs the accepted cases once using the declared propagation and
-oscillator models with fresh background noise. HF, Sub-9kHz and EME use the
-nominal C/N₀ at their selected loss. Acoustic uses 96 dB of added attenuation.
+oscillator models with fresh background noise. Each case gets its own seed
+from AES-256-CTR, with a fresh key from the platform's secure random source
+for every round, including the first. The logged propagation seed reproduces
+the modeled frequency offsets, aperiodic slew, phase evolution, propagation
+and RF restarts with the same build and replay settings. Background noise uses
+separate fresh randomness. Completed cases report the simulated baseband clock
+and RF ranges, plus carrier slew or its bounds after independent RF restarts.
+HF, Sub-9kHz and EME use the nominal C/N₀ at their selected loss. Acoustic
+uses 96 dB of added attenuation.
 Each case uses the public Amateur key and sends `0101010101` in simulation.
 Sub-9kHz cases use blind UTC acquisition over the first 20 seconds of
 capture, which cover the one scheduled DATA opening. A missed word fails
