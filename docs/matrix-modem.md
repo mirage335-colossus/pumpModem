@@ -375,10 +375,23 @@ Each physical dwell has 20 ms of quiet per edge at 0.4 s and 60 ms per
 edge at longer dwells. Each group of flat tones has a 20 ms raised-cosine
 ramp at each end. Whole words sharing a dwell retain both quiet guards.
 The half- and third-dwell patterns reserve retune quiet at physical RF
-edges only. The receiver combines phase within each group and power
-across groups. Only complete flat tones count toward the receive energy
-budget. A dwell must fit at least one whole tone. A single-tone group
-has no phase pair, so energy scoring supplies DATA and quiet decisions.
+edges only. Only complete flat tones count toward the receive energy
+budget. A dwell must fit at least one whole tone.
+
+The RF shift readout holds its setting through these gaps. The audio
+center oscillator advances continuously across the FHSS transmission,
+including between successive DATA words. Each tone still starts with
+its own keyed phase. The receiver removes that known phase and decodes
+each word separately.
+
+Within a word, the receiver keeps the short coherent windows inside
+each group. Longer windows can span adjacent groups on the same RF
+setting, even when consecutive shuffled lists meet on the same channel.
+Carrier correction includes the actual time between flat tone onsets,
+including silence. A change of RF setting starts a new phase reference.
+The receiver adds power across that boundary. The optional covariance
+score also accounts for the time across gaps. The one-tone-per-dwell
+profile retains its energy detector without the coherent window search.
 
 For example, at 2 mW, 90 dB loss, −137 dBm/Hz noise, 10 dB reserve,
 crystal baseband, IC-7100 RF oscillator, 14 MHz shift and FT8 Disturbed
@@ -413,9 +426,26 @@ experimental in-band two-tone mode require RF hopping off.
 The focused native check `build/dev/test_matrix_simulation --fhss`
 covers shared dwells, UTC acquisition midway through a train, mismatched
 lists and keys, obstruction accounting, single-tone and rolling cases,
-and physical quiet completion. The native audio fixture also checks
-direct and calibrated playback. These software tests do not establish
-hardware tuning performance or an interception probability.
+and physical quiet completion. Its carrier checks include all the
+1 s and 2 s packing phases in the example above, nonzero coarse and
+fine frequency offsets, and a phase jump at an RF change. The native
+audio fixture checks direct and calibrated playback, including direct
+carrier phase across three words in a 4 s dwell.
+
+A paired native CPU replay compared the previous group boundaries
+with the longer same-frequency windows. It used one known start,
+32 tones of 32 ms, Fake FCC, payload 173, a half-bin offset, 14 dB
+flat-tone word energy to noise density and 32 matched Gaussian noise
+draws per case (seeds 8031–8062). At 2 s with both groups on the same
+frequency, correct words followed by scored quiet rose from 3 to 14.
+At 1 s they rose from 0 to 3. A half-turn at the second group gave
+1 correct word with either receiver on the same RF and 3 with either
+receiver across a real RF change. Neither receiver admitted an incorrect
+word, including 32 noise-only and 32 wrong-key trials at 44 dB.
+The longer windows use at most the existing full-word set of window
+sizes and retain the provisional cutoff. These small, fixed-geometry
+checks do not qualify false-admission rates, sensitivity in fading,
+hardware tuning performance or interception probability.
 
 ### Sub9 waveform and carrier
 
@@ -3287,7 +3317,9 @@ wanted weak-signal and active wrong-key controls.
 Test Suites report the measured pass/fail result of each enabled replay.
 
 The current model uses an idealized receive passband and a fixed settling
-interval. After acquisition, the receiver uses measured carrier error from
+interval for initial tuning and actual dial changes. A scan or candidate
+that retains the same setting incurs no additional settling gap.
+After acquisition, the receiver uses measured carrier error from
 decoded DATA to decide when to recenter. A recenter creates missing samples,
 and the receiver needs fresh keyed DATA to requalify the dial. Scoring across
 a physical quiet interval can close the message before recentering. A retune
@@ -5250,7 +5282,7 @@ group boundaries.
 | --- | --- | --- |
 | Aperture projection | CPU FFT, CPU sliding recurrence, batched Vulkan FFT, CUDA cuFFT, disjoint CPU and device FFT, compensated and bounded CUDA matrix DFT | Sliding reseeds from a full FFT on each eligible one-sample fine-phase tile. Exact held-cell projections on the same grid can share normalized CPU FFTs. Automatic keeps affine interpolation and FFTs together on the CPU where device staging slowed service. The compensated FP16 route remains explicit. The bounded INT8 route can compare against exact routes for eligible warm one-cell groups. It accepts certified negative results and replays other results using the reference FFT and complete scoring pipeline. See the [conditioning and decision bounds](../_ref/algorithms-matrixModem/fsk-gpu-routing.md#conditioning-a-tensor-core-projection). |
 | Coarse energy | CPU FP32 gather with AVX2 and scalar routes, scored in exact shift runs; Vulkan FP32 gather; both within one shared round | Vulkan shares strided projection rows and keyed maps across hypotheses. Position and quarter-turn phase are packed into one resident map bank, reused only while its map-bank identity and spans match. Each hypothesis returns a 20-byte maximum, moments and candidate summary. The host resolves candidates in the original FP32 addition and tie order, while the device runs its next tile. |
-| Coarse coherent search | CPU direct sums in exact shift runs and Vulkan direct sums, sharing one round with the energy jobs | Nonhopping schedules of up to 2,048 tones use dyadic sums. With two tones per hop each scorer sums coherent pairs, then adds power across hops, including any final singleton at its actual exposure. Energy and coherent Vulkan scoring share packed position-and-phase maps. Large ordinal menus are split into banks of complete schedules that share the projection grid. |
+| Coarse coherent search | CPU direct sums in exact shift runs and Vulkan direct sums, sharing one round with the energy jobs | Nonhopping schedules of up to 2,048 tones use dyadic sums. With independent two-tone hops each scorer sums coherent pairs, then adds power across hops, including any final singleton at its actual exposure. Schedules joining groups on the same RF use the host coherent scorer. Explicit Vulkan coherent scoring requires supported geometry. Energy and coherent Vulkan scoring share packed position-and-phase maps. Large ordinal menus are split into banks of complete schedules that share the projection grid. |
 | Fine-phase coherent search | CPU direct and shared keyed gathers, optional CUDA FP16 operands with FP32 matrix accumulation | CUDA batches compatible residuals within the same timing, ordinal and nearest FFT bin. Pair-only GEMM forms adjacent-tone sums, then a bounded device epilogue reconstructs the dyadic windows, including the final partial exposure. It requires a nonhopping schedule of up to 128 tones and at least eight residual trials per arrival. The CUDA pool can split complete arrival groups across devices when a batch has enough groups. CPU scoring covers other trials, including short residual groups. |
 
 The affine clock interpolator keeps a double-precision resampled bank capped at

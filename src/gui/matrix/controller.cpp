@@ -1892,9 +1892,9 @@ struct Controller::Impl {
         if(!position) {clear();return;}
         if(position==transmit_fhss_position)return;
         const auto shift=datapump::matrix::playback_fhss_shift(profile,*transmit_fhss_key,schedule,*position);
-        display=launch_command::format_matrix_rf_shift(shift);
         transmit_fhss_position=position;
-        ++revision;
+        const auto text=launch_command::format_matrix_rf_shift(shift);
+        if(display!=text) {display=text;++revision;}
     }
 
     void refresh_operation_status() {

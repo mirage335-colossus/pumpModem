@@ -315,9 +315,10 @@ private:
             schedule_word_ = word;
             const auto data = noise_ ? noise_word(key_, word) : payloads_[word];
             masked_word_ = (data & 0x03ffU) ^ schedule_.word_mask;
-            if (word_local_carrier_) {
-                // Direct AudioWaveform playback starts the carrier anew each
-                // word. Undo its offset against the continuous monitor.
+            if (word_local_carrier_ && !profile_.fhss.enabled()) {
+                // Non-FHSS direct playback starts the carrier anew each word.
+                // Undo its offset against the continuous monitor. FHSS direct
+                // playback carries the audio center phase across the train.
                 // A running noise stream can exceed the 32-bit PCM frame
                 // range even when every individual word fits on the host.
                 const auto frame = pcm_frame_at_iq(profile_, data_start_) +

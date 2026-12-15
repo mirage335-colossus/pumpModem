@@ -225,7 +225,7 @@ void reduce_dyadic_group_avx2(const Sample* left, const Sample* right, Sample* o
             const auto* right_components = reinterpret_cast<const float*>(right + word);
             sum = _mm256_add_ps(sum, _mm256_loadu_ps(right_components));
         }
-        _mm256_storeu_ps(reinterpret_cast<float*>(output + word), sum);
+        if (output) _mm256_storeu_ps(reinterpret_cast<float*>(output + word), sum);
         const auto real = _mm256_permutevar8x32_ps(sum, even);
         const auto imag = _mm256_permutevar8x32_ps(sum, odd);
         const auto norm = _mm256_add_ps(_mm256_mul_ps(real, real), _mm256_mul_ps(imag, imag));
@@ -472,6 +472,23 @@ void rung_statistics_portable(const double* power, unsigned lanes, double* maxim
 
 } // namespace
 
+bool shared_rf_groups(std::span<const Tone> tones, unsigned tones_per_hop) {
+    if (!tones_per_hop) return false;
+    for (std::size_t i = tones_per_hop; i < tones.size(); i += tones_per_hop)
+        if (tones[i].phase_group_offset) return true;
+    return false;
+}
+
+Sample phase_rotation(const Tone& tone, unsigned local_slot, std::size_t tone_samples,
+                      int shift, double residual_hz) {
+    // Each coarse shift is one cycle per 1024 IQ samples. Reduce it
+    // exactly before adding the residual on the receiver's 3.2 kHz grid.
+    const auto coarse = (unsigned(shift) * tone.phase_group_offset) % projection_bins;
+    const double elapsed = (tone.phase_group_offset + double(local_slot) * tone_samples) / sample_rate;
+    const double cycles = double(coarse) / projection_bins + residual_hz * elapsed;
+    return static_cast<Sample>(std::polar(1., -2 * std::numbers::pi * cycles));
+}
+
 CoherentGather gather_coherent(std::span<const Sample> spectra, const Hypothesis& hypothesis,
                                std::span<const Tone> tones, std::size_t tone_samples,
                                unsigned tones_per_hop, std::span<const float> clip_gains) {
@@ -536,13 +553,31 @@ CoherentMaximum score_coherent(std::span<const Sample> spectra, const Hypothesis
 
     const bool hopping = phase_trial.tones_per_hop != 0;
     const unsigned hop_tones = hopping ? phase_trial.tones_per_hop : count;
-    const unsigned rung_count = hopping
-        ? std::bit_width(hop_tones) - 1
-        : std::bit_width(count - 1);
+    const bool shared_groups = shared_rf_groups(tones, phase_trial.tones_per_hop);
+    // Preserve all short, group-local windows for fading and phase
+    // disturbances. Only longer windows bridge the intervening silence,
+    // and they stop at the first actual change of RF setting. This keeps
+    // a single partition per rung and at most the full-word bank.
+    const auto interval_end = [&](unsigned begin, unsigned window) {
+        auto end = begin + hop_tones;
+        if (window > hop_tones)
+            while (end < count && tones[end].phase_group_offset) end += hop_tones;
+        return std::min(end, count);
+    };
+    unsigned longest = hop_tones;
+    if (shared_groups) {
+        for (unsigned begin = 0; begin < count;) {
+            const auto end = interval_end(begin, count);
+            longest = std::max(longest, end - begin);
+            begin = end;
+        }
+    }
+    const unsigned rung_count = hopping && !shared_groups
+        ? std::bit_width(hop_tones) - 1 : std::bit_width(longest - 1);
     std::vector<WindowScores> scores(rung_count);
     const unsigned word_tile = count <= 128 ? minimum_word_tile : maximum_word_tile;
     std::vector<Sample> sums(count * word_tile);
-    const bool has_residual = phase_trial.residual_hz != 0;
+    const bool has_residual = phase_trial.residual_hz != 0 || (shared_groups && hypothesis.shift);
     const bool has_arrival = phase_trial.arrival_samples != 0;
 #if defined(DATAPUMP_MATRIX_COHERENT_AVX2)
     const bool use_avx2 = cpu_has_avx2();
@@ -556,9 +591,8 @@ CoherentMaximum score_coherent(std::span<const Sample> spectra, const Hypothesis
     if (has_residual) {
         for (unsigned slot = 0; slot < count; ++slot) {
             const unsigned local_slot = hopping ? slot % hop_tones : slot;
-            const double elapsed = double(local_slot) * tone_samples / sample_rate;
-            residual_phase[slot] = static_cast<Sample>(std::polar(
-                1., -2 * std::numbers::pi * phase_trial.residual_hz * elapsed));
+            residual_phase[slot] = phase_rotation(tones[slot], local_slot, tone_samples,
+                                                  hypothesis.shift, phase_trial.residual_hz);
         }
     }
     std::array<Sample, grid_positions> local_arrival_phase{};
@@ -577,8 +611,11 @@ CoherentMaximum score_coherent(std::span<const Sample> spectra, const Hypothesis
     for (unsigned rung = 0, window = 2; rung < rung_count; ++rung, window *= 2) {
         window_sizes[rung] = window;
         if (hopping) {
-            for (unsigned hop = 0; hop < count; hop += hop_tones)
-                group_counts[rung] += (std::min(count, hop + hop_tones) - hop + window - 1) / window;
+            for (unsigned hop = 0; hop < count;) {
+                const auto end = interval_end(hop, window);
+                group_counts[rung] += (end - hop + window - 1) / window;
+                hop = end;
+            }
         } else {
             group_counts[rung] = (count + window - 1) / window;
         }
@@ -647,19 +684,17 @@ CoherentMaximum score_coherent(std::span<const Sample> spectra, const Hypothesis
 
         if (hopping) {
             for (unsigned rung = 0, window = 2; rung < rung_count; ++rung, window *= 2) {
-                for (unsigned hop = 0; hop < count; hop += hop_tones) {
-                    const auto hop_end = std::min(count, hop + hop_tones);
+                for (unsigned hop = 0; hop < count;) {
+                    const auto hop_end = interval_end(hop, window);
                     for (unsigned begin = hop; begin < hop_end; begin += window) {
                         const auto exposure = std::min(window, hop_end - begin);
                         const auto weight = 1. / exposure;
 #if defined(DATAPUMP_MATRIX_COHERENT_AVX2)
-                        if (use_avx2 && hop_tones == 2) {
-                            auto* pair = sums.data() + begin * word_tile;
-                            // A one/two-tone hopping window is the common
-                            // case. Reuse the word-lane AVX2 reduction used
-                            // by the nonhopping tree while retaining this
-                            // hop's independent power accumulation.
-                            reduce_dyadic_group_avx2(pair, pair + word_tile, pair,
+                        if (use_avx2 && window == 2) {
+                            const auto* pair = sums.data() + begin * word_tile;
+                            // Longer windows need the original tones, so
+                            // accumulate power without overwriting the pair.
+                            reduce_dyadic_group_avx2(pair, pair + word_tile, nullptr,
                                 scores[rung].power.data() + first_word,
                                 word_tile, exposure == 2, weight);
                             continue;
@@ -673,6 +708,7 @@ CoherentMaximum score_coherent(std::span<const Sample> spectra, const Hypothesis
                                 double(std::norm(sum)) * weight;
                         }
                     }
+                    hop = hop_end;
                 }
             }
             continue;
@@ -716,8 +752,7 @@ CoherentMaximum score_coherent(std::span<const Sample> spectra, const Hypothesis
         double squared_deviation = 0;
         for (const auto score : values) squared_deviation += (score - mean) * (score - mean);
         const auto deviation = std::sqrt(squared_deviation / words);
-        const auto reported_window = hopping
-            ? window_sizes[rung] : std::min(window_sizes[rung], count);
+        const auto reported_window = std::min(window_sizes[rung], longest);
         selection.consider(*maximum, unsigned(maximum - values.begin()), mean, deviation,
                            group_counts[rung], reported_window);
     }
@@ -748,7 +783,7 @@ bool score_coherent_shifts(const ClippedRows& rows, const Hypothesis& first, std
     const auto available_rows = rows.real.size() / projection_bins;
     if (output.size() < coherent_shift_minimum || output.size() > coherent_shift_limit ||
         (tones_per_hop != 0 && tones_per_hop != 2) || rows.real.size() != rows.imag.size() ||
-        rows.real.size() % projection_bins)
+        rows.real.size() % projection_bins || shared_rf_groups(tones, tones_per_hop))
         return false;
     if (tones.size() < 2 || tones.size() > maximum_tones || !first.row_stride ||
         tone_samples % cell_samples || first.first_row >= available_rows ||

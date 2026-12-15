@@ -253,8 +253,9 @@ struct PlaybackFhssPosition {
     std::size_t word = 0, hop = 0;
     bool operator==(const PlaybackFhssPosition&) const = default;
 };
-// Returns no position during leading/trailing silence, quiet slots, or
-// outside this schedule. Empty payloads denote continuously generated noise.
+// Reports the tuned dwell through its muted guards and padding. Returns no
+// position before DATA, in explicit quiet slots, or after the schedule.
+// Empty payloads denote continuously generated noise.
 std::optional<PlaybackFhssPosition> playback_fhss_position(const Profile&, const PlaybackFhssSchedule&,
     std::span<const std::uint16_t> payloads, std::uint64_t supplied_frame);
 double playback_fhss_shift(const Profile&, const Crypto&, const PlaybackFhssSchedule&, PlaybackFhssPosition);

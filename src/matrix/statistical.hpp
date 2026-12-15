@@ -17,6 +17,7 @@ private:
     static constexpr unsigned lag_count = 8;
     static constexpr unsigned differences = 2 * grid_positions - 1;
     std::array<std::array<Sample, differences>, lag_count> weights_{};
+    double scatter_phase_per_tone_{};
 };
 
 } // namespace datapump::matrix::detail

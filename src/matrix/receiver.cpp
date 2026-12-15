@@ -2167,8 +2167,15 @@ struct Receiver::Impl {
         const bool energy_forced = search.compute == Compute::gpu;
         const bool score_coherence = !coherent.empty();
         const bool coherent_required = score_coherence && search.coherent_compute == StageCompute::accelerator;
+        auto runs = detail::shift_runs(hypotheses, detail::coherent_shift_limit);
+        // The two-tone device kernel assumes every pair ends a phase
+        // interval. A repeated RF channel can extend one across a guard.
         const bool coherent_eligible = score_coherence && tones <= detail::coherent_device_tone_limit &&
-            (!tones_per_hop || tones_per_hop == 2);
+            (!tones_per_hop || (tones_per_hop == 2 && (!profile.fhss.enabled() ||
+                std::ranges::none_of(runs, [&](const detail::ShiftRun& run) {
+                    const auto address = hypotheses[run.first].first_tone / tones;
+                    return detail::shared_rf_groups(schedules[address].tones, 2);
+                }))));
         if (coherent_required && !coherent_eligible)
             throw Error("Matrix Vulkan coherent scoring needs a supported schedule within its tone limit.");
         const bool prefer_gpu_coherence = score_coherence && energy_forced &&
@@ -2194,7 +2201,6 @@ struct Receiver::Impl {
         }
         const bool coherent_gpu_only = prefer_gpu_coherence && coherent_eligible && coherent_device_ready;
         const bool coherent_forced = coherent_required || coherent_gpu_only;
-        auto runs = detail::shift_runs(hypotheses, detail::coherent_shift_limit);
         std::size_t longest = 1;
         for (const auto& run : runs) longest = std::max(longest, run.count);
         const detail::StrategyCosts::Shape shift_shape{hypotheses.size(), runs.size(), available_lanes, devices};
@@ -4632,7 +4638,7 @@ struct Receiver::Impl {
             const auto phase_slot = profile.guarded_hops() ? slot % profile.tones_per_hop() : slot;
             const auto correction = tau / sample_rate *
                 ((first_bin + int(display.position)) * double(spacing_hz) * peak.fractional_arrival -
-                 peak.frequency * double(phase_slot * profile.tone_samples()));
+                 peak.frequency * double(tone.phase_group_offset + phase_slot * profile.tone_samples()));
             display.corrected_phase = std::arg(value * undo_phase[tone.phase_quarters] * Sample(std::polar(1., correction)));
         });
         return rows;

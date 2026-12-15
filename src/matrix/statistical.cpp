@@ -39,9 +39,9 @@ StatisticalModel::StatisticalModel(double tone_seconds, double delay_seconds,
     // this is a bounded nominal model, not a guarantee for every HF channel.
     const double cycles_per_bin = double(spacing_hz) * delay_seconds;
     const double phase_per_bin = -2. * std::numbers::pi * std::remainder(cycles_per_bin, 1.);
-    const double scatter_phase = std::numbers::pi * doppler_width_hz * tone_seconds;
+    scatter_phase_per_tone_ = std::numbers::pi * doppler_width_hz * tone_seconds;
     for (unsigned lag = 1; lag <= lag_count; ++lag) {
-        const double spread = scatter_phase * lag;
+        const double spread = scatter_phase_per_tone_ * lag;
         const double temporal = std::exp(-.5 * spread * spread) *
                                 (1. - double(lag) / (lag_count + 1));
         for (int delta = -difference_center; delta <= difference_center; ++delta) {
@@ -75,15 +75,15 @@ Maximum StatisticalModel::score(std::span<const Sample> spectra, const Hypothesi
     const unsigned cells = unsigned(tone_samples / cell_samples);
     const unsigned carrier_flip = cells & unsigned(hypothesis.shift) & 1;
     const int base = 2 * first_bin + hypothesis.shift;
-    const bool has_residual = phase_trial.residual_hz != 0.;
+    const bool shared_groups = shared_rf_groups(tones, phase_trial.tones_per_hop);
+    const bool has_residual = phase_trial.residual_hz != 0. || (shared_groups && hypothesis.shift);
     const bool has_arrival = phase_trial.arrival_samples != 0.;
     std::array<Sample, maximum_tones> residual_phase{};
     if (has_residual) {
         for (unsigned slot = 0; slot < count; ++slot) {
             const unsigned local_slot = hopping ? slot % hop_tones : slot;
-            const double elapsed = double(local_slot) * tone_samples / sample_rate;
-            residual_phase[slot] = static_cast<Sample>(std::polar(
-                1., -2. * std::numbers::pi * phase_trial.residual_hz * elapsed));
+            residual_phase[slot] = phase_rotation(tones[slot], local_slot, tone_samples,
+                                                  hypothesis.shift, phase_trial.residual_hz);
         }
     }
     std::array<Sample, grid_positions> arrival_phase{};
@@ -103,6 +103,7 @@ Maximum StatisticalModel::score(std::span<const Sample> spectra, const Hypothesi
     // remains required. Center its diagonal at the exact unit-exponential
     // clipped mean to retain a zero baseline for near-Gaussian noise.
     for (unsigned first_word = 0; first_word < words; first_word += word_tile) {
+        unsigned run_start = 0;
         std::array<std::array<Sample, word_tile>, history_rows> history{};
         std::array<std::array<std::uint16_t, word_tile>, history_rows> positions{};
         for (unsigned slot = 0; slot < count; ++slot) {
@@ -113,6 +114,20 @@ Maximum StatisticalModel::score(std::span<const Sample> spectra, const Hypothesi
             const auto correction = undo_phase[
                 (tone.phase_quarters + ((local_slot & carrier_flip) << 1)) & 3];
             const unsigned ring = slot % history_rows;
+            if (!local_slot && !tone.phase_group_offset) run_start = slot;
+            const unsigned available_lags = std::min(maximum_lag, slot - run_start);
+            // Within each group the stored Gaussian weights are exact.
+            // For a pair spanning silence, retain its Bartlett lag and
+            // apply only the extra Doppler decorrelation from the gap.
+            std::array<double, maximum_lag> gap_scale;
+            for (unsigned lag = local_slot + 1; lag <= available_lags; ++lag) {
+                const auto previous = slot - lag;
+                const auto elapsed = tone.phase_group_offset + local_slot * tone_samples -
+                    (tones[previous].phase_group_offset + previous % hop_tones * tone_samples);
+                const double actual_lag = double(elapsed) / tone_samples;
+                const double extra = (actual_lag - lag) * (actual_lag + lag);
+                gap_scale[lag - 1] = std::exp(-.5 * scatter_phase_per_tone_ * scatter_phase_per_tone_ * extra);
+            }
             for (unsigned lane = 0; lane < word_tile; ++lane) {
                 const unsigned word = first_word + lane;
                 const auto position = tone.position[word];
@@ -134,16 +149,16 @@ Maximum StatisticalModel::score(std::span<const Sample> spectra, const Hypothesi
                 item.excess += power - capped_noise_mean;
                 item.variance += 1.;
 
-                const unsigned available_lags = std::min<unsigned>(maximum_lag, local_slot);
                 for (unsigned lag = 1; lag <= available_lags; ++lag) {
                     const unsigned previous_ring = (slot - lag) % history_rows;
                     const int delta = int(position) - int(positions[previous_ring][lane]);
-                    const auto covariance = weights_[lag - 1][difference_center + delta];
+                    auto covariance = std::complex<double>(weights_[lag - 1][difference_center + delta]);
+                    if (lag > local_slot) covariance *= gap_scale[lag - 1];
                     const auto product = std::conj(std::complex<double>(value)) *
                                          std::complex<double>(history[previous_ring][lane]) *
-                                         std::complex<double>(covariance);
+                                         covariance;
                     item.excess += 2. * product.real();
-                    item.variance += 2. * std::norm(std::complex<double>(covariance));
+                    item.variance += 2. * std::norm(covariance);
                 }
             }
         }

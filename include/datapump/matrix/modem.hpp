@@ -607,6 +607,9 @@ struct Tone {
     std::uint8_t phase_quarters{};
     std::uint8_t symbol{};
     std::uint8_t fhss_channel{}; // Shift index at this tone's onset.
+    // Compact FHSS only. IQ samples from the first flat tone on this
+    // uninterrupted RF setting to the first flat tone in this group.
+    std::uint32_t phase_group_offset{};
 };
 
 struct Schedule {
@@ -620,7 +623,10 @@ struct Schedule {
 // Chunkable real-audio rendering for long held-tone profiles.
 class AudioWaveform {
 public:
-    AudioWaveform(const Profile&, const Schedule&, std::uint16_t payload, float amplitude = 1);
+    // The optional origin advances the audio-center carrier on the PCM
+    // timeline. Tone phase remains local to each keyed tone.
+    AudioWaveform(const Profile&, const Schedule&, std::uint16_t payload, float amplitude = 1,
+                  std::uint64_t carrier_start_frame = 0);
     std::size_t size_samples() const noexcept { return sample_count_; }
     std::size_t render(std::span<float> output, std::size_t first_frame) const;
 
@@ -632,6 +638,7 @@ private:
 
     Profile profile_;
     std::uint64_t ordinal_{};
+    std::uint64_t carrier_start_frame_{};
     std::vector<ToneState> tones_;
     std::size_t sample_count_{};
     float amplitude_{};
@@ -645,7 +652,8 @@ std::vector<double> fhss_shifts(const Profile&, const Crypto&, std::uint64_t ord
                                std::optional<std::uint64_t> opening, std::size_t first, std::size_t count);
 void modulate_into(const Profile&, const Schedule&, std::uint16_t payload, std::span<Sample>, float amplitude = 1);
 std::vector<Sample> modulate(const Profile&, const Schedule&, std::uint16_t payload, float amplitude = 1);
-std::vector<float> modulate_audio(const Profile&, const Schedule&, std::uint16_t payload, float amplitude = 1);
+std::vector<float> modulate_audio(const Profile&, const Schedule&, std::uint16_t payload, float amplitude = 1,
+                                  std::uint64_t carrier_start_frame = 0);
 
 namespace detail {
 // Integer-grid oscillator shared by long IQ rendering and simulation.

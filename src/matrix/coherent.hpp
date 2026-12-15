@@ -12,6 +12,13 @@ struct PhaseTrial {
     unsigned tones_per_hop = 0;
 };
 
+// The gather already removes the local integer-cell half-bin sign.
+// Account for the time between groups and the full fine frequency error.
+Sample phase_rotation(const Tone&, unsigned local_slot, std::size_t tone_samples,
+                      int shift, double residual_hz);
+
+bool shared_rf_groups(std::span<const Tone>, unsigned tones_per_hop);
+
 // Reused candidate projections for one start/address/coarse-bin combination.
 // Each array is tone-major with exactly words entries per tone.
 struct CoherentGather {

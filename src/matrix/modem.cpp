@@ -337,10 +337,18 @@ std::int64_t audio_phase_numerator(std::int64_t frequency, std::int64_t frame, s
 }
 
 double audio_phase(const AudioFrequencies& frequencies, int bin, std::uint8_t phase_quarters,
-                   std::int64_t sample_coordinate, std::int64_t tone_start_coordinate) {
-    const auto numerator = audio_phase_numerator(frequencies.center, sample_coordinate, frequencies.units_per_hz) +
-        audio_phase_numerator(bin * frequencies.bin, sample_coordinate - tone_start_coordinate, frequencies.units_per_hz);
+                   std::int64_t sample_coordinate, std::int64_t tone_start_coordinate,
+                   std::uint64_t carrier_start_frame) {
     const auto phase_modulus = frequencies.units_per_hz * audio_rate;
+    // Reduce the origin before adding it to the local coordinate. In
+    // particular, a long noise stream may exceed the signed frame range.
+    const auto center_frame = (static_cast<std::uint64_t>(sample_coordinate) % phase_modulus +
+                               carrier_start_frame % phase_modulus) % phase_modulus;
+    const auto center = audio_phase_numerator(frequencies.center, static_cast<std::int64_t>(center_frame),
+                                              frequencies.units_per_hz) % phase_modulus;
+    const auto tone = audio_phase_numerator(bin * frequencies.bin, sample_coordinate - tone_start_coordinate,
+                                            frequencies.units_per_hz) % phase_modulus;
+    const auto numerator = center + tone;
     const auto remainder = numerator % phase_modulus;
     return tau * static_cast<double>(remainder) / phase_modulus +
            static_cast<double>(phase_quarters) * (std::numbers::pi_v<double> / 2.0);
@@ -350,7 +358,8 @@ void render_audio_segment(std::span<float> output, std::size_t request_first,
                           std::size_t segment_first, std::size_t segment_size,
                           const AudioFrequencies& frequencies, int bin,
                           std::uint8_t phase_quarters, float amplitude,
-                          std::size_t tone_start, bool ramp_up = false, bool ramp_down = false) {
+                          std::size_t tone_start, bool ramp_up, bool ramp_down,
+                          std::uint64_t carrier_start_frame) {
     const auto overlap_first = std::max(request_first, segment_first);
     const auto request_end = request_first + output.size();
     const auto segment_end = segment_first + segment_size;
@@ -362,7 +371,8 @@ void render_audio_segment(std::span<float> output, std::size_t request_first,
     const double frequency = static_cast<double>(frequencies.center + bin * frequencies.bin) / frequencies.units_per_hz;
     const double increment = tau * frequency / audio_rate;
     const double phase = audio_phase(frequencies, bin, phase_quarters,
-                                     static_cast<std::int64_t>(overlap_first), static_cast<std::int64_t>(tone_start));
+                                     static_cast<std::int64_t>(overlap_first), static_cast<std::int64_t>(tone_start),
+                                     carrier_start_frame);
     double real = std::cos(phase), imag = std::sin(phase);
     const double step_real = std::cos(increment), step_imag = std::sin(increment);
     auto* destination = output.data() + (overlap_first - request_first);
@@ -765,6 +775,8 @@ Schedule make_addressed_schedule(const Profile& profile, const Crypto& key, std:
         schedule.hop_shift_bins[hop] = static_cast<std::int8_t>(static_cast<int>(shift.uniform(13)) - 6);
     }
 
+    const auto group_tones = profile.tones_per_hop();
+    std::size_t rf_start = 0;
     for (std::size_t tone_index = 0; tone_index < active_tones; ++tone_index) {
         // Independently keyed labels give the second visit new discrimination
         // between words, even where their first labels coincide.
@@ -772,8 +784,24 @@ Schedule make_addressed_schedule(const Profile& profile, const Crypto& key, std:
         auto& tone = schedule.tones[tone_index];
         const auto symbol = static_cast<std::size_t>(order[tone_index]);
         tone.symbol = static_cast<std::uint8_t>(symbol);
-        if (hops) tone.fhss_channel = hops->channel(
-            (profile.dwell_phase(ordinal) + profile.tone_offset(tone_index, ordinal)) / profile.dwell_samples());
+        if (hops) {
+            // The keyed phase changes on each tone. Only a new RF setting
+            // ends the common carrier phase, even at a permutation seam.
+            if (group_tones && tone_index % group_tones) {
+                const auto& previous = schedule.tones[tone_index - 1];
+                tone.fhss_channel = previous.fhss_channel;
+                tone.phase_group_offset = previous.phase_group_offset;
+            } else {
+                const auto onset = profile.tone_offset(tone_index, ordinal);
+                tone.fhss_channel = hops->channel((profile.dwell_phase(ordinal) + onset) / profile.dwell_samples());
+                if (group_tones) {
+                    if (!tone_index || tone.fhss_channel != schedule.tones[tone_index - 1].fhss_channel)
+                        rf_start = onset;
+                    // Validated compact words are bounded to 2^25 IQ samples.
+                    tone.phase_group_offset = static_cast<std::uint32_t>(onset - rf_start);
+                }
+            }
+        }
         const auto slot = std::uint32_t(tone_index) | (std::uint32_t(tone.fhss_channel) << 16);
         const auto& placement_key = hops ? hops->key : key;
         RandomStream phase(placement_key, source, phase_domain, slot);
@@ -921,8 +949,8 @@ std::vector<Sample> modulate(const Profile& profile, const Schedule& schedule,
 }
 
 AudioWaveform::AudioWaveform(const Profile& profile, const Schedule& schedule,
-                             std::uint16_t payload, float amplitude)
-    : profile_(profile), ordinal_(schedule.ordinal), amplitude_(amplitude) {
+                             std::uint16_t payload, float amplitude, std::uint64_t carrier_start_frame)
+    : profile_(profile), ordinal_(schedule.ordinal), carrier_start_frame_(carrier_start_frame), amplitude_(amplitude) {
     profile_.validate();
     if (!profile_.audio_samples_fit(profile_.word_samples(schedule.ordinal)))
         throw std::invalid_argument("Matrix waveform exceeds the platform audio sample range");
@@ -976,7 +1004,8 @@ std::size_t AudioWaveform::render(std::span<float> output, std::size_t first_fra
             const auto tone_start = profile_.audio_samples(profile_.tone_offset(tone_index, ordinal_));
             const auto bin = static_cast<int>(tone.position) + first_bin;
             render_audio_segment(destination, first_frame, tone_start, tone_audio_samples,
-                                 frequencies, bin, tone.phase_quarters, amplitude_, tone_start);
+                                 frequencies, bin, tone.phase_quarters, amplitude_, tone_start, false, false,
+                                 carrier_start_frame_);
         }
         if (profile_.fhss.enabled() && profile_.long_tone_energy()) {
             for (std::size_t sample = 0; sample < count; ++sample)
@@ -1001,25 +1030,28 @@ std::size_t AudioWaveform::render(std::span<float> output, std::size_t first_fra
         const auto ramp_up_start = profile_.audio_samples(profile_.tone_offset(first_tone, ordinal_) - ramp);
         const auto ramp_down_start = profile_.audio_samples(profile_.tone_offset(last_tone, ordinal_) + profile_.tone_samples());
         render_audio_segment(destination, first_frame, ramp_up_start, audio_ramp_samples,
-                             frequencies, first_tone_bin, first.phase_quarters, amplitude_, first_start, true, false);
+                             frequencies, first_tone_bin, first.phase_quarters, amplitude_, first_start, true, false,
+                             carrier_start_frame_);
         for (auto tone_index = first_tone; tone_index < end_tone; ++tone_index) {
             const auto& tone = tones_[tone_index];
             const auto tone_start = profile_.audio_samples(profile_.tone_offset(tone_index, ordinal_));
             const auto bin = static_cast<int>(tone.position) + first_bin;
             render_audio_segment(destination, first_frame, tone_start, tone_audio_samples,
-                                 frequencies, bin, tone.phase_quarters, amplitude_, tone_start);
+                                 frequencies, bin, tone.phase_quarters, amplitude_, tone_start, false, false,
+                                 carrier_start_frame_);
         }
         render_audio_segment(destination, first_frame, ramp_down_start, audio_ramp_samples,
-                             frequencies, last_tone_bin, last.phase_quarters, amplitude_, last_start, false, true);
+                             frequencies, last_tone_bin, last.phase_quarters, amplitude_, last_start, false, true,
+                             carrier_start_frame_);
     }
     return count;
 }
 
 std::vector<float> modulate_audio(const Profile& profile, const Schedule& schedule,
-                                 std::uint16_t payload, float amplitude) {
+                                 std::uint16_t payload, float amplitude, std::uint64_t carrier_start_frame) {
     if (profile.long_tone_energy() || profile.sub9())
         throw std::invalid_argument("Long Matrix DATA requires streaming audio rendering");
-    AudioWaveform waveform(profile, schedule, payload, amplitude);
+    AudioWaveform waveform(profile, schedule, payload, amplitude, carrier_start_frame);
     std::vector<float> output(waveform.size_samples());
     waveform.render(output, 0);
     return output;

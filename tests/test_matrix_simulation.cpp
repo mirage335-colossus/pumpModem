@@ -11,6 +11,7 @@
 #include "matrix/automatic_tuner.hpp"
 #include "../src/matrix/carrier_trajectory.hpp"
 #include "matrix/coherent_opening.hpp"
+#include "matrix/statistical.hpp"
 #include "../src/matrix/cover.hpp"
 #include "../src/matrix/fractional.hpp"
 #include "../src/matrix/fhss_loss.hpp"
@@ -812,6 +813,19 @@ void automatic_tuner_recenters_from_keyed_data() {
     using detail::AutomaticTuner;
     constexpr double word_seconds = 8.192;
     const auto word_samples = static_cast<std::size_t>(word_seconds * AutomaticTuner::sample_rate);
+    // A scan with one dial can revisit it, then find a centered candidate.
+    // Neither operation should command the same LO or mute another look.
+    {
+        AutomaticTuner centered(0., word_samples, 3502., 100., {});
+        std::array<Sample, AutomaticTuner::look_samples> look{};
+        for (unsigned i = 1; i <= 3; ++i) centered.observe(look, i * look.size(), {}, {});
+        require(!centered.settling() && centered.report().commands == 1 && !centered.dispatching_data(),
+                "Matrix tuning restarted the oscillator while revisiting the same scan frequency");
+        look.fill({1.f, 0.f});
+        for (unsigned i = 4; i <= 5; ++i) centered.observe(look, i * look.size(), {}, {});
+        require(centered.dispatching_data() && !centered.report().confirmed && centered.report().commands == 1,
+                "Matrix tuning muted a centered DATA candidate or skipped keyed confirmation");
+    }
     AutomaticTuner tuner(0., word_samples, 3502., 77.34 * word_seconds + 62.5, {});
     std::array<Sample, AutomaticTuner::look_samples> tone;
     for (std::size_t i = 0; i < tone.size(); ++i)
@@ -6492,6 +6506,125 @@ void matrix_fhss_fractional_dwell() {
     }
 }
 
+void matrix_fhss_carrier_phase() {
+    using namespace datapump::matrix;
+    using namespace datapump::matrix::detail;
+    const auto key = datapump::Crypto::amateur();
+    // Populate only the keyed projections. At the longest window the
+    // correct word has one independently phased sum per RF run. Choose
+    // the power so the active support bound is exactly 2.25 * 4.
+    for (const auto ms : {400u, 1000u, 2000u}) {
+        Profile p{.copies = 1, .waveform = ms == 400 ? Waveform::standard : Waveform::fast_31};
+        configure_fhss(p, Fhss{.mode = FhssMode::list, .dwell_ms = ms,
+                              .shifts_hz = {14e6, 14.01e6}});
+        const auto q = unsigned(p.tones_per_hop());
+        for (unsigned ordinal = 0; ordinal < p.groups_per_dwell(); ++ordinal) {
+            const auto schedule = make_schedule(p, key, ordinal);
+            const auto& tones = schedule.tones;
+            const auto word = 173u ^ schedule.word_mask;
+            unsigned runs = 0, longest = 0, first = 0;
+            for (unsigned i = 0; i < tones.size(); ++i) {
+                if (!i || tones[i].fhss_channel != tones[i - 1].fhss_channel) {
+                    first = i;
+                    ++runs;
+                }
+                longest = std::max(longest, i + 1 - first);
+                require(tones[i].phase_group_offset + i % q * p.tone_samples() ==
+                        p.tone_offset(i, ordinal) - p.tone_offset(first, ordinal),
+                        "Matrix FHSS phase clock lost a gap or crossed a change in RF");
+            }
+            if (ms == 400)
+                require(q == 2 && longest == 4, "Matrix fixture lost its repeated RF at a permutation seam");
+            const double power = (runs + 4. * std::sqrt(runs)) / tones.size();
+            const std::vector<float> gains(tones.size() * projection_bins, 1.f);
+            for (const auto [shift, residual] : {std::pair{1, 0.}, std::pair{-3, .173}}) {
+                const Hypothesis h{0, 0, shift};
+                const PhaseTrial trial{residual, 0., q};
+                std::vector<Sample> spectra(gains.size());
+                double excess = tones.size() * (power - (1. - std::exp(-8.)));
+                double variance = tones.size();
+                constexpr double doppler = .5;
+                for (unsigned i = 0; i < tones.size(); ++i) {
+                    const auto& tone = tones[i];
+                    if (!i || tone.fhss_channel != tones[i - 1].fhss_channel) first = i;
+                    const auto onset = p.tone_offset(i, ordinal);
+                    const auto bin = unsigned(2 * (first_bin + tone.position[word]) + shift) % projection_bins;
+                    const auto cycles = (shift / double(projection_bins) + residual / sample_rate) * onset +
+                        tone.phase_quarters * .25 + first * .137;
+                    spectra[i * projection_bins + bin] = Sample(std::polar(std::sqrt(power),
+                        2 * std::numbers::pi * cycles));
+                    for (unsigned lag = 1; lag <= std::min(8u, i - first); ++lag) {
+                        const double dt = double(onset - p.tone_offset(i - lag, ordinal)) / p.iq_rate();
+                        const double x = std::numbers::pi * doppler * dt;
+                        const double weight = (1. - lag / 9.) * std::exp(-.5 * x * x);
+                        excess += 2. * power * weight;
+                        variance += 2. * weight * weight;
+                    }
+                }
+                const auto direct = score_coherent(spectra, h, tones, p.tone_samples(), trial);
+                const auto gathered = gather_coherent(spectra, h, tones, p.tone_samples(), q, gains);
+                const auto reused = score_coherent(spectra, h, tones, p.tone_samples(), trial, gains, {}, &gathered);
+                for (const auto& result : {direct, reused})
+                    require(result.window == longest && result.word == word && std::abs(result.score - 9.) < 1.e-4,
+                            "Matrix FHSS lost coherent support across a same-frequency gap");
+                const StatisticalModel model(double(p.tone_samples()) / p.iq_rate(), 0., doppler);
+                const auto evidence = model.score(spectra, h, tones, p.tone_samples(), trial);
+                require(evidence.word == word && std::abs(evidence.score - excess / std::sqrt(variance)) < 1.e-4,
+                        "Matrix FHSS covariance lost physical phase or gap timing");
+                if (ms == 2000 && runs == 1) {
+                    // A real phase disturbance can still occur on a fixed dial.
+                    for (auto& z : std::span(spectra).subspan(q * projection_bins)) z = -z;
+                    const auto interrupted = score_coherent(spectra, h, tones, p.tone_samples(), trial);
+                    require(interrupted.word == word && interrupted.window == q &&
+                            std::abs(interrupted.score - 2.25 * 3. / std::sqrt(2.)) < 1.e-4,
+                            "Matrix FHSS lost its shorter coherent windows after a phase disturbance");
+                }
+            }
+        }
+    }
+
+    // A near-threshold native replay. The first address keeps both groups
+    // on one frequency. The second crosses a real RF change and receives
+    // a half-turn on return. Both must close on the following quiet word.
+    Profile p{.copies = 1, .waveform = Waveform::fast_31};
+    configure_fhss(p, Fhss{.mode = FhssMode::fcc, .dwell_ms = 2000});
+    for (unsigned ordinal : {0u, 1u}) {
+        const auto source = modulate(p, make_schedule(p, key, ordinal), 173);
+        std::vector<Sample> capture(p.word_offset(ordinal, 2) + 16);
+        std::mt19937_64 random(ordinal ? 8046 : 8042);
+        for (auto& z : capture) z = coherent_fixture_noise(random);
+        auto control = capture;
+        const float amplitude = std::sqrt(std::pow(10., 1.4) / p.data_energy_samples());
+        const auto boundary = p.tone_offset(p.tones_per_hop(), ordinal);
+        for (std::size_t i = 0; i < source.size(); ++i) {
+            const auto gain = ordinal && i >= boundary ? -amplitude : amplitude;
+            capture[i] += gain * source[i] * Sample(std::polar(1., 2 * std::numbers::pi * i / projection_bins));
+        }
+        Search search{.first_ordinal = ordinal, .ordinal_count = 1, .quiet_slots = 1,
+            .carrier_radius_hz = 3.125f, .workers = 1, .compute = Compute::cpu, .keep_detector = false,
+            .spread = false, .configured_start = true};
+        Receiver receiver(p, key, search);
+        const auto events = receiver.push(capture);
+        require(events.size() == 2 && events.front().decision == Decision::data && events.front().payload == 173 &&
+                events.front().coherent_window == (ordinal ? 16u : 32u) && events.back().decision == Decision::complete,
+                "Matrix FHSS phase-aware replay lost weak DATA or physical quiet");
+        if (!ordinal) {
+            search.diffuse_covariance_hz = .5f;
+            const auto wrong = key.confidentiality_child(std::array<std::uint8_t, 1>{1});
+            const auto rejects = [&](const datapump::Crypto& receive_key) {
+                Receiver rx(p, receive_key, search);
+                return std::ranges::none_of(rx.push(control), [](const Receipt& r) {
+                    return r.decision == Decision::data;
+                });
+            };
+            require(rejects(key), "Matrix FHSS admitted noise on a shared frequency");
+            for (std::size_t i = 0; i < source.size(); ++i)
+                control[i] += 31.622777f * (capture[i] - control[i]); // 30 dB stronger
+            require(rejects(wrong), "Matrix FHSS admitted strong wrong-key DATA on a shared frequency");
+        }
+    }
+}
+
 void matrix_fhss_packed_utc_stride() {
     using namespace datapump::matrix;
     using namespace std::chrono_literals;
@@ -6949,6 +7082,7 @@ int main(int argc, const char* const* argv) {
             matrix_fhss_short_dwell_reception();
             matrix_fhss_packed_reception();
             matrix_fhss_fractional_dwell();
+            matrix_fhss_carrier_phase();
             matrix_fhss_packed_utc_stride();
             matrix_fhss_reception();
             std::cout << "Matrix FHSS reception validation passed\n";
@@ -7092,6 +7226,7 @@ int main(int argc, const char* const* argv) {
         matrix_fhss_short_dwell_reception();
         matrix_fhss_packed_reception();
         matrix_fhss_fractional_dwell();
+        matrix_fhss_carrier_phase();
         matrix_fhss_packed_utc_stride();
         matrix_fhss_reception();
         coarse_group_ordering();

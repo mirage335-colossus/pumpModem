@@ -43,8 +43,8 @@ std::optional<PlaybackFhssPosition> playback_fhss_position(const Profile& profil
     const auto relative = supplied_frame - schedule.first_frame;
     if (relative < schedule.leading_frames) return {};
     const auto frame = relative - schedule.leading_frames;
-    const auto dwell_frames = profile.audio_samples(profile.dwell_samples());
-    if (!dwell_frames) return {};
+    const auto dwell = profile.dwell_samples();
+    if (!dwell) return {};
     const auto word64 = profile.word_index(schedule.ordinal, detail::iq_sample_at_pcm_frame(profile, frame));
     if (word64 > std::numeric_limits<std::size_t>::max()) return {};
     const auto word = static_cast<std::size_t>(word64);
@@ -54,26 +54,12 @@ std::optional<PlaybackFhssPosition> playback_fhss_position(const Profile& profil
         (!payloads.empty() && (word >= payloads.size() || payloads[word] == quiet_transmit_slot))) return {};
     const auto word_start = detail::pcm_frame_at_iq(profile, profile.word_offset(schedule.ordinal, word));
     if (frame < word_start) return {};
-    const auto within = static_cast<std::size_t>(frame - word_start);
-    std::size_t hop = 0;
-    if (profile.long_tone_energy()) {
-        if (profile.fhss_gain(within, audio_rate) == 0.f) return {};
-        hop = within / dwell_frames;
-    } else {
-        const auto layout = profile.dwell_layout();
-        const auto per_hop = layout.tones;
-        if (!per_hop) return {};
-        const auto position = layout.locate(ordinal, detail::iq_sample_at_pcm_frame(profile, within));
-        const auto first = static_cast<std::size_t>(position.group) * per_hop;
-        if (first >= profile.tone_count()) return {};
-        const auto last = std::min(first + per_hop, profile.tone_count()) - 1;
-        const auto ramp = profile.ramp_samples();
-        const auto begin = profile.audio_samples(profile.tone_offset(first, ordinal) - ramp);
-        const auto end = profile.audio_samples(profile.tone_offset(last, ordinal) + profile.tone_samples() + ramp);
-        if (within < begin || within >= end) return {};
-        hop = (profile.dwell_phase(ordinal) + profile.tone_offset(first, ordinal)) / profile.dwell_samples();
-    }
-    return PlaybackFhssPosition{word, hop};
+    // The tuner holds its channel throughout the dwell, including muted
+    // guards and padding. Packed words can share a physical dwell.
+    const auto within = detail::iq_sample_at_pcm_frame(profile, frame - word_start);
+    const auto hop = (profile.dwell_phase(ordinal) + within) / dwell;
+    if (hop > std::numeric_limits<std::size_t>::max()) return {};
+    return PlaybackFhssPosition{word, static_cast<std::size_t>(hop)};
 }
 
 double playback_fhss_shift(const Profile& profile, const Crypto& key, const PlaybackFhssSchedule& schedule,
@@ -1224,7 +1210,9 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
                 continue;
             }
             const auto schedule = detail::transmission_word_schedule(profile, key, address, i, opening_address);
-            waveforms.emplace_back(std::in_place, profile, schedule, word, amplitude);
+            const auto carrier_frame = profile.fhss.enabled()
+                ? detail::pcm_frame_at_iq(profile, profile.word_offset(address, i)) : 0;
+            waveforms.emplace_back(std::in_place, profile, schedule, word, amplitude, carrier_frame);
         }
         monitor.emplace(profile, key, address, payloads, 0, stop, observe, observe_tone, true, opening_address, noise);
     };
@@ -1252,7 +1240,9 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
                 if (noise && !word_cursor && word_index) {
                     if (stop.stop_requested()) break;
                     const auto schedule = detail::transmission_word_schedule(profile, key, prepared_address, word_index, opening);
-                    waveforms.front().emplace(profile, schedule, detail::noise_word(key, word_index), amplitude);
+                    const auto carrier_frame = profile.fhss.enabled()
+                        ? detail::pcm_frame_at_iq(profile, profile.word_offset(prepared_address, word_index)) : 0;
+                    waveforms.front().emplace(profile, schedule, detail::noise_word(key, word_index), amplitude, carrier_frame);
                 }
                 const auto destination = output.subspan(produced);
                 const auto& waveform = waveforms[noise ? 0 : word_index];

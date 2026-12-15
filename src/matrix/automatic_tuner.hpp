@@ -121,12 +121,15 @@ private:
     }
 
     void tune(double offset) {
-        report_.offset_hz = offset;
-        ++report_.commands;
-        settling_ = true;
         look_ = 0;
         first_peak_.reset();
         pending_correction_.reset();
+        // A new spectral look or promotion to a DATA candidate can keep
+        // the current LO. Only initial setup or a changed dial loses input.
+        if (report_.commands && offset == report_.offset_hz) return;
+        report_.offset_hz = offset;
+        ++report_.commands;
+        settling_ = true;
     }
 
     void tune_to_scan_step() {
@@ -148,8 +151,8 @@ private:
     void try_offset(double offset, std::uint64_t through) {
         mode_ = Mode::candidate;
         report_.confirmed = false;
-        confirmation_deadline_ = through + look_samples + confirmation_samples_;
         tune(offset);
+        confirmation_deadline_ = through + (settling_ ? look_samples : 0) + confirmation_samples_;
     }
 
     std::optional<double> spectral_peak(std::span<const Sample> input, std::stop_token stop) {

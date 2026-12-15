@@ -947,20 +947,25 @@ void require_playback_fhss_diagnostic() {
         playback_fhss_position(profile, schedule, words, 40 + word_frames) ||
         playback_fhss_position(profile, schedule, words, 40 + 3 * word_frames))
         throw std::runtime_error("FHSS diagnostic displayed a shift in a silent or absent slot");
-    const auto per_hop = profile.tones_per_hop();
     for (const std::size_t word : {std::size_t{0}, std::size_t{2}}) {
         const auto expected = expected_utc_schedule(profile, key, start, word);
-        for (std::size_t hop = 0; hop * per_hop < profile.tone_count(); ++hop) {
-            const auto first_tone = hop * per_hop;
-            const auto begin = profile.audio_samples(profile.tone_offset(first_tone) - profile.ramp_samples());
-            const auto frame = 40 + word * word_frames + begin + 1;
+        const auto dwell = profile.dwell_samples();
+        const auto phase = profile.dwell_phase(expected.ordinal);
+        const auto length = profile.word_samples(expected.ordinal);
+        const auto word_start = 40 + profile.audio_samples(profile.word_offset(schedule.ordinal, word));
+        for (std::size_t hop = 0; hop <= (phase + length - 1) / dwell; ++hop) {
+            const auto begin = hop ? hop * dwell - phase : 0;
+            const auto frame = word_start + profile.audio_samples(begin);
             const auto position = playback_fhss_position(profile, schedule, words, frame);
             if (!position || *position != PlaybackFhssPosition{word, hop} ||
                 playback_fhss_shift(profile, key, schedule, *position) !=
                     fhss_shifts(profile, key, expected.ordinal, expected.utc_opening, hop, 1).front())
                 throw std::runtime_error("FHSS diagnostic disagreed with the transmitted UTC hop");
-            if (begin && playback_fhss_position(profile, schedule, words, frame - 2))
-                throw std::runtime_error("FHSS diagnostic displayed a shift in the guarded gap");
+            if (hop) {
+                const auto previous = playback_fhss_position(profile, schedule, words, frame - 1);
+                if (!previous || *previous != PlaybackFhssPosition{word, hop - 1})
+                    throw std::runtime_error("FHSS diagnostic changed before the physical dwell boundary");
+            }
         }
     }
 
@@ -969,8 +974,10 @@ void require_playback_fhss_diagnostic() {
     const auto dwell = std::size_t(audio_rate) * rolling.fhss.dwell_ms / 1000;
     const auto first = playback_fhss_position(rolling, schedule, words, 40 + dwell / 2);
     const auto second = playback_fhss_position(rolling, schedule, words, 40 + dwell + dwell / 2);
-    if (playback_fhss_position(rolling, schedule, words, 40) ||
-        playback_fhss_position(rolling, schedule, words, 40 + dwell) ||
+    const auto leading_guard = playback_fhss_position(rolling, schedule, words, 40);
+    const auto next_guard = playback_fhss_position(rolling, schedule, words, 40 + dwell);
+    if (!leading_guard || *leading_guard != PlaybackFhssPosition{0, 0} ||
+        !next_guard || *next_guard != PlaybackFhssPosition{0, 1} ||
         !first || *first != PlaybackFhssPosition{0, 0} ||
         !second || *second != PlaybackFhssPosition{0, 1})
         throw std::runtime_error("FHSS diagnostic lost the rolling dwell or its quiet interval");
@@ -997,8 +1004,8 @@ void require_packed_fhss_diagnostic() {
         constexpr std::uint64_t lead = 40;
         const auto dwell = profile.dwell_samples();
         if (playback_fhss_position(profile, playback, words, 16) ||
-            playback_fhss_position(profile, playback, words, lead))
-            throw std::runtime_error("Matrix packed FHSS displayed a shift before the first guard");
+            playback_fhss_position(profile, playback, words, lead) != PlaybackFhssPosition{0, 0})
+            throw std::runtime_error("Matrix packed FHSS did not start tuning at the first guard");
 
         std::optional<std::uint64_t> last_dwell;
         double last_shift = 0.;
@@ -1014,19 +1021,29 @@ void require_packed_fhss_diagnostic() {
                 profile.word_index(first, offset + length) != word + 1)
                 throw std::runtime_error("Matrix packed FHSS inverse word calendar failed");
             const auto frame = lead + profile.audio_samples(offset);
-            const auto begin = profile.audio_samples(profile.tone_offset(0, ordinal) - profile.ramp_samples());
-            const auto end = profile.audio_samples(profile.tone_offset(profile.tone_count() - 1, ordinal) +
-                                                   profile.tone_samples() + profile.ramp_samples());
-            if ((begin && playback_fhss_position(profile, playback, words, frame + begin - 1)) ||
-                (end < profile.audio_samples(length) && playback_fhss_position(profile, playback, words, frame + end)))
-                throw std::runtime_error("Matrix packed FHSS displayed a shift in a word guard");
             if (words[word] == quiet_transmit_slot) {
-                if (playback_fhss_position(profile, playback, words, frame + begin + 1))
+                if (playback_fhss_position(profile, playback, words, frame) ||
+                    playback_fhss_position(profile, playback, words, frame + profile.audio_samples(length) - 1))
                     throw std::runtime_error("Matrix packed FHSS displayed a shift in a quiet word");
                 continue;
             }
             const auto expected = word ? make_schedule(profile, key, ordinal) :
                 make_utc_opening_schedule(profile, key, opening);
+            const auto phase = profile.dwell_phase(ordinal);
+            const auto check_tuned = [&](std::uint64_t pcm, std::size_t hop) {
+                const auto position = playback_fhss_position(profile, playback, words, pcm);
+                if (!position || *position != PlaybackFhssPosition{word, hop} ||
+                    playback_fhss_shift(profile, key, playback, *position) !=
+                        fhss_shifts(profile, key, expected.ordinal, expected.utc_opening, hop, 1).front())
+                    throw std::runtime_error("Matrix packed FHSS lost its tuned guard or dwell");
+            };
+            check_tuned(frame, 0);
+            check_tuned(frame + profile.audio_samples(length) - 1, (phase + length - 1) / dwell);
+            for (std::size_t hop = 1; hop * dwell - phase < length; ++hop) {
+                const auto boundary = frame + profile.audio_samples(hop * dwell - phase);
+                check_tuned(boundary - 1, hop - 1);
+                check_tuned(boundary, hop);
+            }
             for (std::size_t tone = 0; tone < profile.tone_count(); ++tone) {
                 const auto onset = profile.tone_offset(tone, ordinal) + profile.tone_samples() / 2;
                 const auto hop = (profile.dwell_phase(ordinal) + onset) / dwell;
@@ -1073,8 +1090,8 @@ void require_packed_fhss_diagnostic() {
             throw std::runtime_error("Matrix packed FHSS direct playback lost its exact duration");
         const auto direct_size = direct.size();
         for (std::size_t word = 0; word < data.size(); ++word) {
-            const auto expected = modulate_audio(profile, make_schedule(profile, key, ordinal + word), data[word], .22f);
             const auto at = profile.audio_samples(profile.word_offset(ordinal, word));
+            const auto expected = modulate_audio(profile, make_schedule(profile, key, ordinal + word), data[word], .22f, at);
             if (!std::equal(expected.begin(), expected.end(), direct.begin() + at,
                             [](float a, float b) { return std::abs(a - b) < 1.e-6f; }))
                 throw std::runtime_error("Matrix packed FHSS direct playback changed a word");
@@ -1135,8 +1152,8 @@ void require_packed_utc_playback_substeps() {
             const auto ordinal = utc_transmit_word_address(profile, start, word);
             if (ordinal != first + word * stride)
                 throw std::runtime_error("Matrix packed UTC continuation skipped the wrong substep");
-            const auto expected = modulate_audio(profile, make_schedule(profile, key, ordinal), words[word], .22f);
             const auto at = profile.audio_samples(profile.word_offset(first, word));
+            const auto expected = modulate_audio(profile, make_schedule(profile, key, ordinal), words[word], .22f, at);
             if (at > pcm.size() || expected.size() > pcm.size() - at ||
                 !std::equal(expected.begin(), expected.end(), pcm.begin() + at,
                             [](float a, float b) { return std::abs(a - b) < 1.e-6f; }))
@@ -1147,6 +1164,84 @@ void require_packed_utc_playback_substeps() {
     }
     if (!exercised)
         throw std::runtime_error("Matrix packed UTC playback did not exercise a nonzero substep and dwell phase");
+}
+
+void require_fhss_continuous_audio_center() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    constexpr double center = 1550.137;
+    constexpr float amplitude = .22f;
+    const Profile profile{.copies = 1, .address_mode = AddressMode::ordinal, .waveform = Waveform::fast_31,
+        .audio_carrier_hz = center,
+        .fhss = {.mode = FhssMode::list, .dwell_ms = 4000, .shifts_hz = {14e6, 14.01e6, 14.02e6}}};
+    const auto key = Crypto::amateur();
+    constexpr std::array<std::uint16_t, 3> words{173, 991, 42};
+    if (!profile.packed() || profile.groups_per_dwell() != 3)
+        throw std::runtime_error("Matrix continuous-carrier fixture lost its shared dwell");
+    fixture_iq_rate = profile.iq_rate();
+    monitored_iq_samples.store(0);
+    std::vector<ScopeTone> tones;
+    const auto before = transmitted.size();
+    transmit(profile, key, 0, words, "monitored-fixture", amplitude, {},
+        [&](CaptureRow row) { monitored_iq_samples.store(row.first_sample + row.sample_count); },
+        [&](ScopeTone tone) { tones.push_back(std::move(tone)); });
+    if (transmitted.size() != before + 1 || tones.size() != words.size() * profile.tone_count())
+        throw std::runtime_error("Matrix continuous-carrier playback lost its PCM or tone monitor");
+    const auto& pcm = transmitted.back();
+    if (pcm.size() != profile.audio_samples(profile.word_offset(0, words.size())))
+        throw std::runtime_error("Matrix continuous-carrier playback changed length");
+    bool distinguishes_reset = false;
+    double first_shift = 0.;
+    for (std::size_t word = 0; word < words.size(); ++word) {
+        const auto schedule = make_schedule(profile, key, word);
+        const auto& tone = schedule.tones.front();
+        const double shift = profile.fhss.shifts_hz[tone.fhss_channel];
+        if (!word) first_shift = shift;
+        else if (shift != first_shift)
+            throw std::runtime_error("Matrix continuous-carrier fixture changed RF within the dwell");
+        const auto origin = profile.audio_samples(profile.word_offset(0, word));
+        const auto onset = profile.audio_samples(profile.tone_offset(0, word));
+        const auto bin = first_bin + int(tone.position[words[word] ^ schedule.word_mask]);
+        const auto phase = tone.phase_quarters * std::numbers::pi / 2;
+        const auto expected = modulate_audio(profile, schedule, words[word], amplitude, origin);
+        if (!std::equal(expected.begin(), expected.end(), pcm.begin() + origin,
+                        [](float a, float b) { return std::abs(a - b) < 1.e-6f; }))
+            throw std::runtime_error("Matrix continuous-carrier playback reset the keyed PCM origin");
+        for (std::size_t i = 0; i < 16; ++i) {
+            const auto local = onset + i;
+            const auto angle = 2 * std::numbers::pi *
+                (center * (origin + local) + bin * profile.bin_spacing_hz() * i) / audio_rate + phase;
+            const auto reset = 2 * std::numbers::pi *
+                (center * local + bin * profile.bin_spacing_hz() * i) / audio_rate + phase;
+            const auto actual = pcm[origin + local];
+            if (std::abs(actual - amplitude * std::cos(angle)) > 2.e-5)
+                throw std::runtime_error("Matrix continuous-carrier PCM disagreed with the analytic phase");
+            if (word && std::abs(amplitude * (std::cos(angle) - std::cos(reset))) > .05)
+                distinguishes_reset = true;
+        }
+        const auto& observed = tones[word * profile.tone_count()];
+        constexpr std::array<Sample, 4> quarters{{{1, 0}, {0, 1}, {-1, 0}, {0, -1}}};
+        if (!observed.phase_alignment_verified || std::abs(observed.phase_correction) > 1.e-6 ||
+            observed.hop_shift_hz != shift || observed.position != tone.position[words[word] ^ schedule.word_mask] ||
+            std::abs(observed.iq[3] - amplitude * quarters[tone.phase_quarters]) > .035f)
+            throw std::runtime_error("Matrix continuous-carrier monitor retained a word-local phase reset");
+    }
+    if (!distinguishes_reset)
+        throw std::runtime_error("Matrix continuous-carrier fixture did not distinguish a word-local reset");
+    transmitted.resize(before);
+
+    // Without FHSS, direct playback retains the established word-local origin.
+    auto fixed = profile;
+    configure_fhss(fixed, {});
+    transmit(fixed, key, 0, words, "fixture", amplitude);
+    const auto& fixed_pcm = transmitted.back();
+    const auto second = modulate_audio(fixed, make_schedule(fixed, key, 1), words[1], amplitude);
+    const auto second_start = fixed.audio_samples(fixed.word_offset(0, 1));
+    if (second_start > fixed_pcm.size() || second.size() > fixed_pcm.size() - second_start ||
+        !std::equal(second.begin(), second.end(), fixed_pcm.begin() + second_start,
+                    [](float a, float b) { return std::abs(a - b) < 1.e-6f; }))
+        throw std::runtime_error("Matrix non-FHSS playback changed its word-local carrier origin");
+    transmitted.resize(before);
 }
 
 void require_fhss_audio() {
@@ -2026,6 +2121,7 @@ int main(int argc, char* argv[]) {
         require_playback_fhss_diagnostic();
         require_packed_fhss_diagnostic();
         require_packed_utc_playback_substeps();
+        require_fhss_continuous_audio_center();
         require_fhss_audio();
         require_noise_playback();
         std::cout << "Matrix audio round-trip and RX passband admission passed on fixture provider.\n";
