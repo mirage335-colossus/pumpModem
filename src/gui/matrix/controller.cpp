@@ -1497,13 +1497,11 @@ struct Controller::Impl {
         detail<<fhss_description(p);
         if(p.fhss.enabled()) {
             if(p.guarded_hops()) {
-                const auto active=p.tone_count()*p.tone_samples()+2*p.groups_per_word()*p.ramp_samples();
-                detail<<"\nScheduled audio including ramps · ";
-                if(p.words_per_dwell()>1)
-                    detail<<launch_command::format_number(active*p.words_per_dwell()/p.iq_rate_hz())
-                          <<" s active per full "<<seconds<<" dwell";
-                else detail<<launch_command::format_number(active/p.iq_rate_hz())
-                           <<" s active per "<<launch_command::format_number(p.mean_word_seconds())<<" s DATA word";
+                const auto layout=p.dwell_layout();
+                const auto active_seconds=p.mean_tx_active_samples()*layout.slots/(layout.groups*p.iq_rate_hz());
+                detail<<"\nScheduled audio including ramps · "
+                      <<launch_command::format_number(std::round(active_seconds*1.e6)/1.e6)
+                      <<" s active per "<<seconds<<" dwell (stream average)";
             }
             if(p.fhss.mode==datapump::matrix::FhssMode::list&&
                fields[index(Field::matrix_fhss_list)].text!=fhss::list_text(p.fhss.shifts_hz,'\n'))

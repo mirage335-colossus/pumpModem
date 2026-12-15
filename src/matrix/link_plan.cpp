@@ -1674,9 +1674,11 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
             configure_fhss(p, inputs.fhss, plan.cn0_db_hz, inputs.spread);
             if (!p.long_tone_energy()) {
                 plan.word_seconds = p.mean_word_seconds();
-                // Only complete, flat tones count toward the link budget.
-                // Each additional 20 ms cosine ramp costs 3/8 full power.
-                plan.tx_joules_per_bit *= 1. + .015 * p.groups_per_word() * p.iq_rate_hz() / p.data_energy_samples();
+                // Count physical RF energy, including tapers and the keyed
+                // extensions between adjacent groups. The receiver's scored
+                // flats remain a separate quantity.
+                const auto watts = std::pow(10., (inputs.transmit_dbm - 30.) / 10.);
+                plan.tx_joules_per_bit = watts * p.mean_tx_energy_samples() / p.iq_rate_hz() / 10.;
                 plan.search = plan_search_for_profile(inputs, p);
                 break;
             }

@@ -303,22 +303,22 @@ void render_iq_tone(std::span<Sample> destination, int bin, std::uint8_t phase_q
     }
 }
 
-void render_iq_ramp(std::span<Sample> destination, int bin, std::uint8_t phase_quarters,
-                    float amplitude, bool ramp_up) {
-    const float cycles_per_sample = static_cast<float>(bin) / cell_samples;
-    const auto step = tone_step(cycles_per_sample);
-    const float keyed_phase = static_cast<float>(phase_quarters) * static_cast<float>(std::numbers::pi_v<double> / 2.0);
-    const float phase = ramp_up ? keyed_phase - static_cast<float>(tau) * cycles_per_sample * static_cast<float>(destination.size()) : keyed_phase;
-    Sample value{std::cos(phase), std::sin(phase)};
+void render_iq_edge(std::span<Sample> destination, int bin, std::uint8_t phase_quarters,
+                    float amplitude, bool before, bool taper) {
+    // Every scored tone lasts an integral number of cells. The prefix
+    // counts back from its onset, and the suffix starts on the same phase.
+    const auto& phases = detail::iq_grid_phases();
+    auto phase = phase_quarters * (cell_samples / 4u);
+    if (before) phase -= unsigned(bin) * unsigned(destination.size());
     for (std::size_t sample = 0; sample < destination.size(); ++sample) {
-        const double fraction = static_cast<double>(sample) / (destination.size() - 1);
-        const float envelope = static_cast<float>(0.5 - 0.5 * std::cos(std::numbers::pi_v<double> * fraction));
-        destination[sample] = value * (amplitude * (ramp_up ? envelope : 1.0f - envelope));
-        value *= step;
-        if ((sample & 255U) == 255U) {
-            const auto magnitude = std::abs(value);
-            if (magnitude > 0.0f) value /= magnitude;
+        float gain = amplitude;
+        if (taper) {
+            const double fraction = static_cast<double>(sample) / (destination.size() - 1);
+            const float up = static_cast<float>(0.5 - 0.5 * std::cos(std::numbers::pi_v<double> * fraction));
+            gain *= before ? up : 1.f - up;
         }
+        destination[sample] = Sample(phases[phase & (cell_samples - 1u)]) * gain;
+        phase += unsigned(bin);
     }
 }
 
@@ -888,8 +888,31 @@ void detail::long_tone_cell(const Schedule& schedule, std::uint16_t payload, std
     }
 }
 
+double Profile::mean_tx_active_samples() const {
+    if (!guarded_hops()) return double(block_samples());
+    const auto layout = dwell_layout();
+    if (layout.slots == 1) return double(tone_count() * tone_samples() + 2 * layout.groups * ramp_samples());
+    const auto period = layout.slots / std::gcd(layout.groups, layout.slots);
+    double active = 0.;
+    for (std::size_t word = 0; word < period; ++word) {
+        for (std::size_t group = 0; group < layout.groups; ++group) {
+            const auto envelope = group_envelope(group, word * layout.stride, {true, true});
+            active += double(envelope.end - envelope.begin);
+        }
+    }
+    return active / period;
+}
+
+double Profile::mean_tx_energy_samples() const {
+    if (!guarded_hops()) return double(block_samples());
+    const auto layout = dwell_layout();
+    // Sum of squared raised-cosine samples including both endpoints.
+    const double ramp_energy = (3. * ramp_samples() + 1.) / 8.;
+    return mean_tx_active_samples() - 2. * (ramp_samples() - ramp_energy) * layout.groups / layout.slots;
+}
+
 void modulate_into(const Profile& profile, const Schedule& schedule, std::uint16_t payload,
-                   std::span<Sample> output, float amplitude) {
+                   std::span<Sample> output, float amplitude, DataNeighbors adjacent) {
     profile.validate();
     validate_message(profile, schedule, payload);
     if (!std::isfinite(amplitude) || amplitude < 0.0f || amplitude > 1.0f) throw std::invalid_argument("Matrix amplitude must be finite and between zero and one");
@@ -900,23 +923,24 @@ void modulate_into(const Profile& profile, const Schedule& schedule, std::uint16
     if (profile.guarded_hops()) {
         std::fill(output.begin(), output.end(), Sample{});
         const auto group = profile.tones_per_hop();
-        const auto ramp = profile.ramp_samples();
         for (std::size_t first_tone = 0; first_tone < schedule.tones.size(); first_tone += group) {
             const auto end_tone = std::min(first_tone + group, schedule.tones.size());
             const auto last_tone = end_tone - 1;
             const auto first_tone_bin = static_cast<int>(schedule.tones[first_tone].position[word]) + first_bin;
             const auto last_tone_bin = static_cast<int>(schedule.tones[last_tone].position[word]) + first_bin;
-            render_iq_ramp(output.subspan(profile.tone_offset(first_tone, schedule.ordinal) - ramp, ramp), first_tone_bin,
-                           schedule.tones[first_tone].phase_quarters, amplitude, true);
+            const auto edge = profile.group_envelope(first_tone / group, schedule.ordinal, adjacent);
+            const auto onset = profile.tone_offset(first_tone, schedule.ordinal);
+            render_iq_edge(output.subspan(edge.begin, onset - edge.begin), first_tone_bin,
+                           schedule.tones[first_tone].phase_quarters, amplitude, true, edge.ramp_up);
             for (auto tone_index = first_tone; tone_index < end_tone; ++tone_index) {
                 const auto offset = profile.tone_offset(tone_index, schedule.ordinal);
                 const auto bin = static_cast<int>(schedule.tones[tone_index].position[word]) + first_bin;
                 render_iq_tone(output.subspan(offset, tone_samples), bin,
                                schedule.tones[tone_index].phase_quarters, amplitude);
             }
-            const auto ramp_offset = profile.tone_offset(last_tone, schedule.ordinal) + tone_samples;
-            render_iq_ramp(output.subspan(ramp_offset, ramp), last_tone_bin,
-                           schedule.tones[last_tone].phase_quarters, amplitude, false);
+            const auto finish = profile.tone_offset(last_tone, schedule.ordinal) + tone_samples;
+            render_iq_edge(output.subspan(finish, edge.end - finish), last_tone_bin,
+                           schedule.tones[last_tone].phase_quarters, amplitude, false, edge.ramp_down);
         }
         return;
     }
@@ -939,18 +963,20 @@ void modulate_into(const Profile& profile, const Schedule& schedule, std::uint16
 }
 
 std::vector<Sample> modulate(const Profile& profile, const Schedule& schedule,
-                             std::uint16_t payload, float amplitude) {
+                             std::uint16_t payload, float amplitude, DataNeighbors adjacent) {
     profile.validate();
     if (profile.long_tone_energy())
         throw std::invalid_argument("Long Matrix DATA requires streaming waveform generation");
     std::vector<Sample> output(profile.word_samples(schedule.ordinal));
-    modulate_into(profile, schedule, payload, output, amplitude);
+    modulate_into(profile, schedule, payload, output, amplitude, adjacent);
     return output;
 }
 
 AudioWaveform::AudioWaveform(const Profile& profile, const Schedule& schedule,
-                             std::uint16_t payload, float amplitude, std::uint64_t carrier_start_frame)
-    : profile_(profile), ordinal_(schedule.ordinal), carrier_start_frame_(carrier_start_frame), amplitude_(amplitude) {
+                             std::uint16_t payload, float amplitude, std::uint64_t carrier_start_frame,
+                             DataNeighbors adjacent)
+    : profile_(profile), ordinal_(schedule.ordinal), carrier_start_frame_(carrier_start_frame),
+      adjacent_(adjacent), amplitude_(amplitude) {
     profile_.validate();
     if (!profile_.audio_samples_fit(profile_.word_samples(schedule.ordinal)))
         throw std::invalid_argument("Matrix waveform exceeds the platform audio sample range");
@@ -1016,8 +1042,6 @@ std::size_t AudioWaveform::render(std::span<float> output, std::size_t first_fra
 
     std::fill(destination.begin(), destination.end(), 0.0f);
     const auto group = profile_.tones_per_hop();
-    const auto ramp = profile_.ramp_samples();
-    const auto audio_ramp_samples = profile_.audio_samples(ramp);
     for (std::size_t first_tone = 0; first_tone < tones_.size(); first_tone += group) {
         const auto end_tone = std::min(first_tone + group, tones_.size());
         const auto last_tone = end_tone - 1;
@@ -1027,11 +1051,12 @@ std::size_t AudioWaveform::render(std::span<float> output, std::size_t first_fra
         const int last_tone_bin = static_cast<int>(last.position) + first_bin;
         const auto first_start = profile_.audio_samples(profile_.tone_offset(first_tone, ordinal_));
         const auto last_start = profile_.audio_samples(profile_.tone_offset(last_tone, ordinal_));
-        const auto ramp_up_start = profile_.audio_samples(profile_.tone_offset(first_tone, ordinal_) - ramp);
-        const auto ramp_down_start = profile_.audio_samples(profile_.tone_offset(last_tone, ordinal_) + profile_.tone_samples());
-        render_audio_segment(destination, first_frame, ramp_up_start, audio_ramp_samples,
-                             frequencies, first_tone_bin, first.phase_quarters, amplitude_, first_start, true, false,
-                             carrier_start_frame_);
+        const auto edge = profile_.group_envelope(first_tone / group, ordinal_, adjacent_);
+        const auto begin = profile_.audio_samples(edge.begin);
+        const auto finish = last_start + tone_audio_samples;
+        render_audio_segment(destination, first_frame, begin, first_start - begin,
+                             frequencies, first_tone_bin, first.phase_quarters, amplitude_, first_start,
+                             edge.ramp_up, false, carrier_start_frame_);
         for (auto tone_index = first_tone; tone_index < end_tone; ++tone_index) {
             const auto& tone = tones_[tone_index];
             const auto tone_start = profile_.audio_samples(profile_.tone_offset(tone_index, ordinal_));
@@ -1040,18 +1065,19 @@ std::size_t AudioWaveform::render(std::span<float> output, std::size_t first_fra
                                  frequencies, bin, tone.phase_quarters, amplitude_, tone_start, false, false,
                                  carrier_start_frame_);
         }
-        render_audio_segment(destination, first_frame, ramp_down_start, audio_ramp_samples,
-                             frequencies, last_tone_bin, last.phase_quarters, amplitude_, last_start, false, true,
-                             carrier_start_frame_);
+        render_audio_segment(destination, first_frame, finish, profile_.audio_samples(edge.end) - finish,
+                             frequencies, last_tone_bin, last.phase_quarters, amplitude_, last_start,
+                             false, edge.ramp_down, carrier_start_frame_);
     }
     return count;
 }
 
 std::vector<float> modulate_audio(const Profile& profile, const Schedule& schedule,
-                                 std::uint16_t payload, float amplitude, std::uint64_t carrier_start_frame) {
+                                 std::uint16_t payload, float amplitude, std::uint64_t carrier_start_frame,
+                                 DataNeighbors adjacent) {
     if (profile.long_tone_energy() || profile.sub9())
         throw std::invalid_argument("Long Matrix DATA requires streaming audio rendering");
-    AudioWaveform waveform(profile, schedule, payload, amplitude, carrier_start_frame);
+    AudioWaveform waveform(profile, schedule, payload, amplitude, carrier_start_frame, adjacent);
     std::vector<float> output(waveform.size_samples());
     waveform.render(output, 0);
     return output;

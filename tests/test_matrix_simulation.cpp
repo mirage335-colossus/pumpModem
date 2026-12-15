@@ -6255,6 +6255,43 @@ void matrix_fhss_short_dwell_reception() {
     check_fhss_utc_reception(profile);
 }
 
+void check_fhss_joined_waveform(const datapump::matrix::Profile& p, const datapump::matrix::Schedule& schedule,
+                                std::uint16_t payload, datapump::matrix::DataNeighbors neighbors,
+                                std::span<const datapump::matrix::Sample> iq) {
+    using namespace datapump::matrix;
+    const auto stride = p.address_step();
+    const bool join_before = neighbors.previous && p.dwell_phase(schedule.ordinal) != 0;
+    const bool join_after = neighbors.next && p.dwell_phase(schedule.ordinal + stride) != 0;
+    require(!iq.empty() && std::abs(std::abs(iq.front()) - (join_before ? 1.f : 0.f)) < 1.e-5f &&
+            std::abs(std::abs(iq.back()) - (join_after ? 1.f : 0.f)) < 1.e-5f,
+            "Matrix FHSS introduced silence at a shared DATA boundary or removed a dwell guard");
+    const auto pcm = modulate_audio(p, schedule, payload, 1.f, 0, neighbors);
+    AudioWaveform waveform(p, schedule, payload, 1.f, 0, neighbors);
+    require(waveform.size_samples() == pcm.size() && pcm.size() == p.audio_samples(iq.size()),
+            "Matrix joined FHSS audio length changed");
+    for (std::size_t group = 0; group < p.groups_per_word(); ++group) {
+        const auto edge = p.group_envelope(group, schedule.ordinal, neighbors);
+        const auto begin = p.audio_samples(edge.begin);
+        const auto end = p.audio_samples(edge.end);
+        const auto frames = std::span(pcm).subspan(begin, end - begin);
+        const auto active = std::ranges::count_if(frames, [](float sample) { return sample != 0.f; });
+        require(active > .99 * frames.size(), "Matrix packed word lost scheduled audio inside its envelope");
+        const auto first = edge.begin + (edge.ramp_up ? p.ramp_samples() : 0);
+        const auto last = edge.end - (edge.ramp_down ? p.ramp_samples() : 0);
+        for (auto sample : iq.subspan(first, last - first))
+            require(std::abs(std::norm(sample) - 1.f) < 5.e-5f,
+                    "Matrix packed IQ lost full level between adjacent tones");
+    }
+    std::array<float, 257> chunk{};
+    for (const auto offset : {std::size_t{0}, pcm.size() / 2, pcm.size() - chunk.size()}) {
+        const auto n = waveform.render(chunk, offset);
+        require(n == chunk.size(), "Matrix joined FHSS audio seek returned the wrong length");
+        for (std::size_t i = 0; i < n; ++i)
+            require(std::abs(chunk[i] - pcm[offset + i]) < 1.e-6f,
+                    "Matrix joined FHSS audio changed after a random-access seek");
+    }
+}
+
 void matrix_fhss_packed_reception() {
     using namespace datapump::matrix;
     using namespace std::chrono_literals;
@@ -6274,6 +6311,7 @@ void matrix_fhss_packed_reception() {
     constexpr std::array<std::uint16_t, 6> words{173, 991, 125, 444, 222, 333};
     constexpr std::size_t lead = 73;
     std::vector<Sample> capture(lead + p.word_offset(first, words.size() + 1) + 2048);
+    std::vector<Sample> reference(p.word_offset(first, words.size()));
     std::mt19937_64 random(8031);
     for (auto& sample : capture) sample = .002f * coherent_fixture_noise(random);
     std::array<unsigned, words.size()> channels{};
@@ -6289,15 +6327,14 @@ void matrix_fhss_packed_reception() {
         if (i % p.words_per_dwell())
             require(channels[i] == channels[i - 1], "Matrix changed RF shift between words in a shared dwell");
         const auto offset = p.word_offset(first, i);
-        const auto word = modulate(p, schedule, words[i]);
-        const auto pcm = modulate_audio(p, schedule, words[i]);
-        require(word.size() == p.word_samples(address) && pcm.size() == p.audio_samples(word.size()) &&
+        const DataNeighbors neighbors{i > 0, i + 1 < words.size()};
+        const auto word = modulate(p, schedule, words[i], 1.f, neighbors);
+        check_fhss_joined_waveform(p, schedule, words[i], neighbors, word);
+        require(word.size() == p.word_samples(address) &&
                 p.word_index(first, offset) == i &&
                 p.word_index(first, offset + word.size() - 1) == i,
                 "Matrix packed word length or inverse calendar changed");
-        const auto active = std::ranges::count_if(pcm, [](float sample) { return sample != 0.f; });
-        require(active > 1.05 * audio_rate && active < 1.07 * audio_rate,
-                "Matrix packed word did not emit its tones and ramps");
+        std::copy(word.begin(), word.end(), reference.begin() + offset);
         for (std::size_t n = 0; n < word.size(); ++n) capture[lead + offset + n] += word[n];
     }
     require(channels[0] != channels[3], "Matrix packed fixture did not hop at a dwell boundary");
@@ -6349,10 +6386,20 @@ void matrix_fhss_packed_reception() {
     settings.fhss_loss_fixture_seed = seed;
     std::vector<Receipt> received;
     std::optional<SimulationFhssLossReport> loss_report;
+    std::size_t compared = 0;
+    float max_error = 0.f;
     (void)simulate(p, key, search, words, settings, [&](SessionUpdate update) {
         if (update.fhss_loss) loss_report = update.fhss_loss;
         for (auto& receipt : update.receipts) received.push_back(std::move(receipt));
+    }, {}, [&](CaptureRow row) {
+        if (row.first_sample >= reference.size()) return;
+        const auto count = std::min(row.sample_count, reference.size() - std::size_t(row.first_sample));
+        for (std::size_t i = 0; i < count; ++i)
+            max_error = std::max(max_error, std::abs(row.iq[i] - reference[row.first_sample + i]));
+        compared += count;
     });
+    require(compared == reference.size() && max_error < 1.e-5f,
+            "Matrix packed simulator differs from joined native IQ at a word boundary");
     require(loss_report && loss_report->transmitted_dwells == 2 &&
             !loss_report->attenuated_dwells && !loss_report->noisy_dwells,
             "Matrix packed simulator counted words as transmitted dwells");
@@ -6365,6 +6412,23 @@ void matrix_fhss_packed_reception() {
             received.back().ordinal == utc_transmit_word_address(p, opening, words.size()) &&
             received.back().scored_through > received[words.size() - 1].scored_through,
             "Matrix packed simulator did not score physical quiet");
+
+    // A delayed copy crosses the joined word boundary through the channel.
+    auto delayed = settings;
+    delayed.channel = Channel::two_ray;
+    delayed.delay_ms = 1.5;
+    delayed.fhss_loss_percent = 0;
+    received.clear();
+    const auto one_dwell = std::span<const std::uint16_t>(words).first(3);
+    (void)simulate(p, key, search, one_dwell, delayed, [&](SessionUpdate update) {
+        for (auto& receipt : update.receipts) received.push_back(std::move(receipt));
+    });
+    require(received.size() == one_dwell.size() + 1 && received.back().decision == Decision::complete,
+            "Matrix delayed packed FHSS lost DATA or physical quiet");
+    for (std::size_t i = 0; i < one_dwell.size(); ++i)
+        require(received[i].decision == Decision::data && received[i].payload == one_dwell[i] &&
+                received[i].ordinal == utc_transmit_word_address(p, opening, i),
+                "Matrix delayed packed FHSS lost a joined UTC word");
 }
 
 void matrix_fhss_packed_loss() {
@@ -6448,7 +6512,9 @@ void matrix_fhss_fractional_dwell() {
             const auto schedule = i ? make_schedule(p, key, address) :
                 make_utc_opening_schedule(p, key, utc_opening_address(opening, p));
             const auto offset = p.word_offset(first, i);
-            const auto iq = modulate(p, schedule, words[i]);
+            const DataNeighbors neighbors{i > 0, i + 1 < words.size()};
+            const auto iq = modulate(p, schedule, words[i], 1.f, neighbors);
+            check_fhss_joined_waveform(p, schedule, words[i], neighbors, iq);
             require(iq.size() == p.word_samples(address) && p.word_index(first, offset) == i &&
                     p.word_index(first, offset + iq.size() - 1) == i,
                     "Matrix fractional FHSS inverse word clock changed");
@@ -6667,7 +6733,9 @@ void matrix_fhss_packed_utc_stride() {
             const auto schedule = i ? make_schedule(p, key, address) :
                 make_utc_opening_schedule(p, key, utc_opening_address(opening, p));
             const auto offset = p.word_offset(first, i);
-            const auto iq = modulate(p, schedule, words[i]);
+            const DataNeighbors neighbors{i > 0, i + 1 < words.size()};
+            const auto iq = modulate(p, schedule, words[i], 1.f, neighbors);
+            check_fhss_joined_waveform(p, schedule, words[i], neighbors, iq);
             require(iq.size() == p.word_samples(address) && p.word_index(first, offset) == i,
                     "Matrix packed UTC word clock changed");
             for (std::size_t tone = 0; tone < p.tone_count(); ++tone) {

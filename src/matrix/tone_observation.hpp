@@ -17,6 +17,12 @@
 
 namespace datapump::matrix::detail {
 
+inline DataNeighbors data_neighbors(std::span<const std::uint16_t> payloads, std::size_t word,
+                                    bool noise = false) {
+    return {word > 0 && (noise || payloads[word - 1] != quiet_transmit_slot),
+            noise || (word + 1 < payloads.size() && payloads[word + 1] != quiet_transmit_slot)};
+}
+
 // Convert absolute timeline offsets without narrowing to size_t. Word
 // boundaries in a packed calendar are aligned to whole PCM frames.
 inline std::uint64_t pcm_frame_at_iq(const Profile& profile, std::uint64_t sample) {

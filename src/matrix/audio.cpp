@@ -1212,7 +1212,8 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
             const auto schedule = detail::transmission_word_schedule(profile, key, address, i, opening_address);
             const auto carrier_frame = profile.fhss.enabled()
                 ? detail::pcm_frame_at_iq(profile, profile.word_offset(address, i)) : 0;
-            waveforms.emplace_back(std::in_place, profile, schedule, word, amplitude, carrier_frame);
+            waveforms.emplace_back(std::in_place, profile, schedule, word, amplitude, carrier_frame,
+                                   detail::data_neighbors(payloads, i, noise));
         }
         monitor.emplace(profile, key, address, payloads, 0, stop, observe, observe_tone, true, opening_address, noise);
     };
@@ -1242,7 +1243,8 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
                     const auto schedule = detail::transmission_word_schedule(profile, key, prepared_address, word_index, opening);
                     const auto carrier_frame = profile.fhss.enabled()
                         ? detail::pcm_frame_at_iq(profile, profile.word_offset(prepared_address, word_index)) : 0;
-                    waveforms.front().emplace(profile, schedule, detail::noise_word(key, word_index), amplitude, carrier_frame);
+                    waveforms.front().emplace(profile, schedule, detail::noise_word(key, word_index), amplitude,
+                                              carrier_frame, detail::data_neighbors(payloads, word_index, true));
                 }
                 const auto destination = output.subspan(produced);
                 const auto& waveform = waveforms[noise ? 0 : word_index];
@@ -1513,7 +1515,10 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
             if (payloads[i] == quiet_transmit_slot) continue;
             const auto schedule = detail::transmission_word_schedule(profile, key, address, i, opening_address);
             const auto offset = static_cast<std::size_t>(profile.word_offset(address, i));
-            modulate_into(profile, schedule, payloads[i], data.subspan(offset, profile.word_samples(schedule.ordinal)), 1.f);
+            // Calibrated noise is rendered in finite, separately keyed
+            // batches. Each batch retains its own guarded endpoints.
+            modulate_into(profile, schedule, payloads[i], data.subspan(offset, profile.word_samples(schedule.ordinal)),
+                          1.f, detail::data_neighbors(payloads, i));
         }
         long double data_power = 0;
         std::uint64_t data_samples = 0;

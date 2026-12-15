@@ -1032,8 +1032,16 @@ void check_fhss_planning() {
             compact.word_seconds == 40./33. &&
             manual.fits && manual.profile.fhss.dwell_ms == 4000 && manual.word_seconds == 4./3. &&
             compact.profile.data_energy_samples() == manual.profile.data_energy_samples() &&
-            compact.margin_db == manual.margin_db && compact.tx_joules_per_bit == manual.tx_joules_per_bit,
+            compact.margin_db == manual.margin_db && compact.tx_joules_per_bit < manual.tx_joules_per_bit,
             "Matrix FHSS fallback changed a manual dwell or useful tone energy");
+    // At 4 s the third word starts after two 21,333-sample slots. Only
+    // the two physical edges taper. The useful energy stays at 32 cells.
+    const double ramp_energy = (3. * 320 + 1.) / 8.;
+    const double active = 2. * 21333 + 32 * 512 + 2 * 320;
+    require(manual.profile.mean_tx_active_samples() == active / 3. &&
+            std::abs(manual.tx_joules_per_bit - .002 * (active - 2 * (320 - ramp_energy)) /
+                     (3. * 16000 * 10)) < 1.e-12,
+            "Matrix FHSS failed to charge the joined tones and physical ramps to transmitted energy");
     const auto longer = quote(110.), shortest = quote(110., 400), middle = quote(110., 2000);
     require(longer.fits && shortest.fits && middle.fits && longer.profile.fhss.dwell_ms == 40000 &&
             longer.word_seconds == 40./7. && middle.word_seconds == 6. && shortest.word_seconds == 6.4,
@@ -1223,6 +1231,19 @@ void check_fhss(const datapump::Crypto& key) {
                             first_flat >= p.group_offset(t / q, address) + p.ramp_samples() &&
                             end_flat + p.ramp_samples() <= p.group_offset(t / q + 1, address) &&
                             end_flat <= p.block_samples(), "Matrix group crossed an RF or scoring boundary");
+                    const auto begin = p.group_offset(t / q, address);
+                    const auto end = p.group_offset(t / q + 1, address);
+                    const bool starts = (p.dwell_phase(address) + begin) % p.dwell_samples() == 0;
+                    const bool ends = (p.dwell_phase(address) + end) % p.dwell_samples() == 0;
+                    const auto edge = p.group_envelope(t / q, address, {true, true});
+                    require(edge.ramp_up == starts && edge.ramp_down == ends &&
+                            edge.begin == (starts ? first_flat - p.ramp_samples() : begin) &&
+                            edge.end == (ends ? end_flat + p.ramp_samples() : end),
+                            "Queued DATA tapered inside one RF dwell or filled an RF guard");
+                    const auto isolated = p.group_envelope(t / q, address);
+                    require(isolated.ramp_up == (starts || !t) &&
+                            isolated.ramp_down == (ends || t + q >= p.tone_count()),
+                            "Isolated DATA lost its train edge or stopped between groups");
                 }
             }
         }
@@ -1343,14 +1364,26 @@ void check_fhss(const datapump::Crypto& key) {
                 const auto dwell_start = profile.group_offset(t / group, ordinal);
                 const auto up = profile.tone_offset(t, ordinal) - ramp;
                 const auto down = profile.tone_offset(end, ordinal) + profile.tone_samples();
-                require(std::abs(iq[up]) < 1.e-6 && std::abs(iq[down + ramp - 1]) < 1.e-6 &&
-                        std::abs(iq[up + ramp / 2]) > .45 && std::abs(iq[up + ramp / 2]) < .55,
-                        "Matrix FHSS IQ guard ramps are incorrect");
-                for (auto p = dwell_start; p < up; ++p)
-                    require(std::abs(iq[p]) < 1.e-6, "Matrix FHSS emitted during the leading quiet guard");
                 const auto dwell_end = profile.group_offset(t / group + 1, ordinal);
-                for (auto p = down + ramp; p < dwell_end; ++p)
-                    require(std::abs(iq[p]) < 1.e-6, "Matrix FHSS emitted during the trailing quiet guard");
+                const auto phase = profile.dwell_phase(ordinal);
+                if (!t || (phase + dwell_start) % profile.dwell_samples() == 0) {
+                    require(std::abs(iq[up]) < 1.e-6 && std::abs(std::abs(iq[up + ramp / 2]) - .5) < .05,
+                            "Matrix FHSS IQ leading ramp is incorrect");
+                    for (auto p = dwell_start; p < up; ++p)
+                        require(std::abs(iq[p]) < 1.e-6, "Matrix FHSS emitted during the leading quiet guard");
+                } else {
+                    for (auto p = dwell_start; p < up + ramp; ++p)
+                        require(std::abs(std::abs(iq[p]) - 1.) < 1.e-6, "Matrix tapered a joined IQ prefix");
+                }
+                if (end + 1 == s.tones.size() || (phase + dwell_end) % profile.dwell_samples() == 0) {
+                    require(std::abs(iq[down + ramp - 1]) < 1.e-6 && std::abs(std::abs(iq[down + ramp / 2]) - .5) < .05,
+                            "Matrix FHSS IQ trailing ramp is incorrect");
+                    for (auto p = down + ramp; p < dwell_end; ++p)
+                        require(std::abs(iq[p]) < 1.e-6, "Matrix FHSS emitted during the trailing quiet guard");
+                } else {
+                    for (auto p = down; p < dwell_end; ++p)
+                        require(std::abs(std::abs(iq[p]) - 1.) < 1.e-6, "Matrix tapered a joined IQ suffix");
+                }
             }
             const AudioWaveform audio(profile, s, payload);
             const auto pcm = modulate_audio(profile, s, payload);

@@ -596,9 +596,11 @@ public:
         // visit. Share this small immutable table instead of re-deriving the
         // full keyed codebook independently on each render lane.
         tones_.reserve(profile.tone_count() * payloads.size());
+        if (profile.guarded_hops()) neighbors_.reserve(payloads.size());
         for (std::size_t word = 0; word < payloads.size(); ++word) {
             execution::checkpoint();
             if (stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");
+            if (profile.guarded_hops()) neighbors_.push_back(detail::data_neighbors(payloads, word));
             if (payloads[word] == quiet_transmit_slot) {
                 tones_.insert(tones_.end(), profile.tone_count(), detail::simulation_muted_tone);
                 continue;
@@ -650,12 +652,12 @@ private:
         // The cached sinusoid response is valid only when the complete sinc
         // aperture lies on the flat part of the FHSS envelope. At a ramp or
         // quiet edge, interpolate the gated integer samples themselves.
-        const bool flat_gate = !profile_.fhss.enabled() ||
+        const bool flat_gate = !profile_.guarded_hops() && (!profile_.fhss.enabled() ||
             (profile_.long_tone_energy() &&
             (center >= detail::interpolation_left &&
              profile_.fhss_gain((center - detail::interpolation_left) % profile_.block_samples()) == 1.f &&
              profile_.fhss_gain((center + detail::interpolation_taps - detail::interpolation_left - 1) %
-                                profile_.block_samples()) == 1.f));
+                                profile_.block_samples()) == 1.f)));
         if (center < extent_ && local >= detail::interpolation_left && flat_gate &&
             tone_samples_ - local > detail::interpolation_taps - detail::interpolation_left - 1) {
             const auto tone = tone_at(center);
@@ -687,7 +689,7 @@ private:
 
     std::complex<double> integer_sample(std::uint64_t coordinate) const {
         if (coordinate >= extent_) return {};
-        if (profile_.fhss.enabled() && !profile_.long_tone_energy()) {
+        if (profile_.guarded_hops()) {
             // Random-access sources used by overlap and false-admission
             // simulations must follow the same guarded dwell layout as
             // modulate_into, including the keyed edge ramps.
@@ -695,25 +697,31 @@ private:
             const auto word = position.group / layout_.groups;
             const auto first = position.group % layout_.groups * layout_.tones;
             const auto count = std::min<std::uint64_t>(layout_.tones, profile_.tone_count() - first);
-            const auto in_dwell = position.sample;
-            const auto flat = layout_.groups > 1 && position.slot ? profile_.ramp_samples() : profile_.flat_offset();
+            const auto group = position.group % layout_.groups;
             const auto ramp = profile_.ramp_samples();
+            const auto joined = layout_.joins(group, position.slot, neighbors_[word]);
+            const auto local = position.sample;
+            const auto flat = layout_.groups > 1 && position.slot ? ramp : profile_.flat_offset();
             const auto end = flat + count * tone_samples_;
+            const auto begin_edge = joined.previous ? 0 : flat - ramp;
+            const auto end_edge = joined.next ? layout_.span + (position.slot + 1 == layout_.slots ? layout_.remainder : 0) : end + ramp;
+            if (local < begin_edge || local >= end_edge) return {};
             std::size_t tone_index, phase_sample;
             double gain = 1.;
-            if (in_dwell >= flat - ramp && in_dwell < flat) {
+            if (local < flat) {
                 tone_index = first;
-                const auto offset = in_dwell - (flat - ramp);
-                phase_sample = (offset % cell_samples + cell_samples - ramp % cell_samples) % cell_samples;
-                gain = .5 - .5 * std::cos(std::numbers::pi * double(offset) / double(ramp - 1));
-            } else if (in_dwell >= flat && in_dwell < end) {
-                tone_index = first + (in_dwell - flat) / tone_samples_;
-                phase_sample = (in_dwell - flat) % tone_samples_;
-            } else if (in_dwell >= end && in_dwell - end < ramp) {
+                phase_sample = (cell_samples - (flat - local) % cell_samples) % cell_samples;
+            } else if (local < end) {
+                tone_index = first + (local - flat) / tone_samples_;
+                phase_sample = (local - flat) % tone_samples_;
+            } else {
                 tone_index = first + count - 1;
-                phase_sample = tone_samples_ + in_dwell - end;
-                gain = .5 + .5 * std::cos(std::numbers::pi * double(in_dwell - end) / double(ramp - 1));
-            } else return {};
+                phase_sample = (local - end) % cell_samples;
+            }
+            if (!joined.previous && local - begin_edge < ramp)
+                gain = .5 - .5 * std::cos(std::numbers::pi * double(local - begin_edge) / double(ramp - 1));
+            if (!joined.next && end_edge - 1 - local < ramp)
+                gain = .5 + .5 * std::cos(std::numbers::pi * double(local - (end_edge - ramp)) / double(ramp - 1));
             const auto tone = tones_[word * profile_.tone_count() + tone_index];
             if (tone == detail::simulation_muted_tone) return {};
             return oscillator(tone, phase_sample) * gain;
@@ -731,6 +739,7 @@ private:
     const std::array<std::complex<double>, cell_samples>& phases_;
     const std::vector<std::array<std::complex<double>, detail::interpolation_phases>>& response_;
     std::vector<std::uint32_t> tones_;
+    std::vector<DataNeighbors> neighbors_;
 };
 
 struct RenderedSource {
@@ -962,20 +971,26 @@ class DataOutageRestarts {
 public:
     DataOutageRestarts(const DeclaredOscillators& oscillator, const Profile& profile, const RenderedSource& source,
                        std::uint64_t first_ordinal,
-                       std::span<const SimulationDataOutage> outages, std::uint64_t seed)
+                       std::span<const SimulationDataOutage> outages, std::span<const std::uint16_t> payloads,
+                       std::uint64_t seed)
         : oscillator_(oscillator), rate_(profile.iq_rate_hz()) {
         using channel_model::detail::random_process_mix;
         for (const auto& outage : outages) {
             if (!outage.phase_resets_on_return()) continue;
             const auto word = source.data_start + profile.word_offset(first_ordinal, outage.word_index);
             const auto returning_tone = outage.first_tone + outage.tone_count;
-            auto return_start = profile.tone_offset(returning_tone, first_ordinal + outage.word_index * profile.address_step());
+            const auto ordinal = first_ordinal + outage.word_index * profile.address_step();
+            auto return_start = profile.tone_offset(returning_tone, ordinal);
             // The first tone of a guarded dwell starts with a ramp. Keep the
             // phase change in the muted interval before that ramp. The phase
             // table changes only at cell boundaries, including when a dwell
             // or its guard is shorter than a cell.
-            if (const auto group = profile.tones_per_hop(); group && returning_tone % group == 0)
-                return_start -= profile.ramp_samples();
+            if (profile.guarded_hops()) {
+                const auto group = profile.tones_per_hop();
+                if (returning_tone % group == 0)
+                    return_start = profile.group_envelope(returning_tone / group, ordinal,
+                        detail::data_neighbors(payloads, outage.word_index)).begin;
+            }
             const auto after = (word + return_start) / cell_samples * cell_samples;
             const auto event_seed = random_process_mix(seed ^ random_process_mix(outage.word_index));
             std::mt19937_64 phase_random(event_seed ^ 0x508c34718a82c13dULL);
@@ -1633,16 +1648,21 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
         const auto schedule = detail::transmission_word_schedule(profile, key, first_ordinal, message, utc_opening);
         const auto first = source.size();
         source.resize(first + word_samples);
-        modulate_into(profile, schedule, payloads[message], std::span(source).subspan(first, word_samples));
+        modulate_into(profile, schedule, payloads[message], std::span(source).subspan(first, word_samples),
+                      1.f, detail::data_neighbors(payloads, message));
     }
     for (const auto& outage : settings.data_outages) {
         const auto word_start = data_start + profile.word_offset(first_ordinal, outage.word_index);
         for (std::size_t tone = outage.first_tone; tone < outage.first_tone + outage.tone_count; ++tone) {
-            auto first = word_start + profile.tone_offset(tone, first_ordinal + outage.word_index * profile.address_step());
+            const auto ordinal = first_ordinal + outage.word_index * profile.address_step();
+            auto first = word_start + profile.tone_offset(tone, ordinal);
             auto last = first + profile.tone_samples();
-            if (const auto group = profile.tones_per_hop(); group) {
-                if (tone % group == 0) first -= profile.ramp_samples();
-                if ((tone + 1) % group == 0 || tone + 1 == profile.tone_count()) last += profile.ramp_samples();
+            if (profile.guarded_hops()) {
+                const auto group = profile.tones_per_hop();
+                const auto edge = profile.group_envelope(tone / group, ordinal,
+                    detail::data_neighbors(payloads, outage.word_index));
+                if (tone % group == 0) first = word_start + edge.begin;
+                if ((tone + 1) % group == 0 || tone + 1 == profile.tone_count()) last = word_start + edge.end;
             }
             std::ranges::fill(std::span(source).subspan(first, last - first), Sample{});
         }
@@ -1680,7 +1700,8 @@ std::uint64_t simulation_source_workspace_bytes(const Profile& profile, std::siz
     std::uint64_t extra = 0;
     if (overlap) {
         const auto lanes = profile.long_tone_energy() ? batch_blocks : 1u;
-        const auto bytes = profile.tone_count() * sizeof(std::uint32_t) + sizeof(std::uint16_t);
+        const auto bytes = profile.tone_count() * sizeof(std::uint32_t) + sizeof(std::uint16_t) +
+            (profile.guarded_hops() ? sizeof(DataNeighbors) : 0);
         const auto count = overlap_word_bound(profile, payload_count);
         extra = sizeof(OverlapSource) + lanes * sizeof(SimulationRays) + profile.tone_count() * sizeof(Tone);
         if (count > (std::numeric_limits<std::uint64_t>::max() - extra) / bytes)
@@ -1996,7 +2017,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     }
     std::optional<DataOutageRestarts> data_restarts;
     if (outage_restarts)
-        data_restarts.emplace(*declared, profile, source, schedule.first_ordinal, settings.data_outages, settings.seed);
+        data_restarts.emplace(*declared, profile, source, schedule.first_ordinal, settings.data_outages, payloads, settings.seed);
     work.source_seconds = elapsed(source_started);
     work.render_seconds += work.source_seconds;
     if (stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");

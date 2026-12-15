@@ -214,6 +214,13 @@ struct Fhss {
     bool operator==(const Fhss&) const = default;
 };
 
+// Only immediately adjacent DATA words can share an envelope. A quiet slot,
+// the beginning of a train and its end are always separate transmission edges.
+struct DataNeighbors {
+    bool previous = false;
+    bool next = false;
+};
+
 struct Profile {
     unsigned copies = 2;
     unsigned cells_per_tone = 1;
@@ -380,13 +387,18 @@ struct Profile {
         return (hopping || fhss.dwell_ms == 400 ? 2 : 4) * ramp_samples();
     }
     // Tone groups are fixed across DATA words, including a possibly
-    // shorter last group. A dwell holds one or more such groups. A guard
-    // is needed at each RF edge, while every group has its own ramps.
+    // shorter last group. Each slot has room for an isolated transmission.
+    // Adjacent DATA inside a dwell shares one envelope.
     struct DwellLayout {
         std::size_t tones, groups, slots, span, remainder;
         std::size_t stride = 1;
         constexpr std::size_t phase(std::uint64_t ordinal) const {
             return (ordinal / stride % slots) * groups % slots;
+        }
+        // Group index within its word and slot index within its RF dwell.
+        constexpr DataNeighbors joins(std::size_t group, std::size_t slot, DataNeighbors adjacent) const {
+            return {slot != 0 && (group != 0 || adjacent.previous),
+                    slot + 1 < slots && (group + 1 < groups || adjacent.next)};
         }
         constexpr std::size_t longest() const {
             return groups * span + (groups + slots - 1) / slots * remainder;
@@ -477,6 +489,24 @@ struct Profile {
         return layout.offset(group, ordinal) + (interior ? ramp_samples() : flat_offset()) +
             slot % layout.tones * tone_samples();
     }
+    struct GroupEnvelope {
+        std::size_t begin, end; // Half-open word-relative IQ interval.
+        bool ramp_up, ramp_down;
+    };
+    // The scored tone windows never move. Within one physical dwell extend
+    // the bordering keyed tones to meet at the public group boundary.
+    constexpr GroupEnvelope group_envelope(std::size_t group, std::uint64_t ordinal,
+                                           DataNeighbors adjacent = {}) const {
+        const auto layout = dwell_layout();
+        const auto slot = (layout.phase(ordinal) + group) % layout.slots;
+        const auto joined = layout.joins(group, slot, adjacent);
+        const auto first = group * layout.tones;
+        const auto last = std::min(first + layout.tones, tone_count()) - 1;
+        return {joined.previous ? layout.offset(group, ordinal) : tone_offset(first, ordinal) - ramp_samples(),
+                joined.next ? layout.offset(group + 1, ordinal) :
+                              tone_offset(last, ordinal) + tone_samples() + ramp_samples(),
+                !joined.previous, !joined.next};
+    }
     // A fixed scoring span covers every flat tone. Only trailing padding
     // may extend into the additional samples of a longer word slot.
     constexpr std::size_t block_samples() const {
@@ -500,6 +530,10 @@ struct Profile {
     constexpr double data_energy_samples() const {
         return fhss.enabled() ? double(tone_count()) * tone_samples() : double(block_samples());
     }
+    // Mean per queued word for compact transmission, including unscored
+    // edge extensions. Long rolling holds use their separate gain model.
+    double mean_tx_active_samples() const;
+    double mean_tx_energy_samples() const;
     float fhss_gain(std::size_t word_sample, unsigned rate = 0) const;
     // Long, non-hopped words can exceed a platform's IQ or PCM index range.
     constexpr bool long_waveform_samples_fit() const {
@@ -626,7 +660,7 @@ public:
     // The optional origin advances the audio-center carrier on the PCM
     // timeline. Tone phase remains local to each keyed tone.
     AudioWaveform(const Profile&, const Schedule&, std::uint16_t payload, float amplitude = 1,
-                  std::uint64_t carrier_start_frame = 0);
+                  std::uint64_t carrier_start_frame = 0, DataNeighbors adjacent = {});
     std::size_t size_samples() const noexcept { return sample_count_; }
     std::size_t render(std::span<float> output, std::size_t first_frame) const;
 
@@ -639,6 +673,7 @@ private:
     Profile profile_;
     std::uint64_t ordinal_{};
     std::uint64_t carrier_start_frame_{};
+    DataNeighbors adjacent_;
     std::vector<ToneState> tones_;
     std::size_t sample_count_{};
     float amplitude_{};
@@ -650,10 +685,12 @@ Schedule make_utc_opening_schedule(const Profile&, const Crypto&, std::uint64_t 
 // avoids retaining millions of hops for a multi-day rolling word.
 std::vector<double> fhss_shifts(const Profile&, const Crypto&, std::uint64_t ordinal,
                                std::optional<std::uint64_t> opening, std::size_t first, std::size_t count);
-void modulate_into(const Profile&, const Schedule&, std::uint16_t payload, std::span<Sample>, float amplitude = 1);
-std::vector<Sample> modulate(const Profile&, const Schedule&, std::uint16_t payload, float amplitude = 1);
+void modulate_into(const Profile&, const Schedule&, std::uint16_t payload, std::span<Sample>,
+                   float amplitude = 1, DataNeighbors adjacent = {});
+std::vector<Sample> modulate(const Profile&, const Schedule&, std::uint16_t payload,
+                             float amplitude = 1, DataNeighbors adjacent = {});
 std::vector<float> modulate_audio(const Profile&, const Schedule&, std::uint16_t payload, float amplitude = 1,
-                                  std::uint64_t carrier_start_frame = 0);
+                                  std::uint64_t carrier_start_frame = 0, DataNeighbors adjacent = {});
 
 namespace detail {
 // Integer-grid oscillator shared by long IQ rendering and simulation.

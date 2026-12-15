@@ -106,11 +106,12 @@ Until the first successful Apply, selecting **Fake: List** leaves the
 previous mode selected. An empty or invalid draft preserves the last
 applied list. The Console reports the active RF channel count. The link
 plan and FHSS page show how many DATA words fit in the indicated number
-of dwells. The FHSS page also gives active audio time including ramps.
+of dwells. The FHSS page gives mean active audio time per dwell with DATA
+queued, including the ramps and extended tones that join adjacent groups.
 The three Fake modes keep the audio IF and external radio tuning fixed.
 During FHSS transmission, **RF shift** displays the current scheduled shift.
-It holds that value through ramps, muted guards and padding between words
-on the same frequency. The readout changes at the scheduled RF transition.
+It holds that value through the joined words, ramps and muted guards.
+The readout changes at the scheduled RF transition.
 Opening the dropdown still shows its ordinary choices and configured value.
 The diagnostic follows audio supplied for playback and the transmit clock.
 The audio device can introduce additional latency. The display returns to

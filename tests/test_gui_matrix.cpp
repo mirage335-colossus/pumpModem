@@ -4236,19 +4236,19 @@ void matrix_console_applies_link_presets() {
     settle();
     check(app.field(F::matrix_fhss_dwell).selected=="auto"&&
           app.field(F::matrix_link_plan).text.find("40 s dwell · 33 DATA words per dwell")!=std::string::npos&&
-          app.field(F::matrix_fhss_status).text.find("35.112 s active per full 40 s dwell")!=std::string::npos&&
+          app.field(F::matrix_fhss_status).text.find("39.85 s active per 40 s dwell")!=std::string::npos&&
           app.field(F::matrix_link_plan).text.find("1.21 s per 10-bit word")!=std::string::npos,
           "Matrix Console did not account for shared Auto FHSS dwells");
     app.select(F::matrix_fhss_dwell,"4");
     settle();
     check(app.field(F::matrix_link_plan).text.find("4 s dwell · 3 DATA words per dwell")!=std::string::npos&&
-          app.field(F::matrix_fhss_status).text.find("3.192 s active per full 4 s dwell")!=std::string::npos&&
+          app.field(F::matrix_fhss_status).text.find("3.730625 s active per 4 s dwell")!=std::string::npos&&
           app.field(F::matrix_link_plan).text.find("1.33 s per 10-bit word")!=std::string::npos&&
           launch_command::parse_matrix_link(app.field(F::matrix_link_command).text).fhss_dwell=="4",
           "Matrix Console lost the manual dwell or its shared word timing");
     app.select(F::matrix_fhss_dwell,"0.4");
     settle();
-    check(app.field(F::matrix_fhss_status).text.find("1.184 s active per 1.6 s DATA word")!=std::string::npos,
+    check(app.field(F::matrix_fhss_status).text.find("0.296 s active per 0.4 s dwell")!=std::string::npos,
           "Matrix Console lost the multi-dwell word timing");
     app.edit(command,"--tx-power 1W --path-loss-db 4.21 --noise-dbm-hz -73.5 --extra-margin-db 20 "
         "--oscillator crystal --rf-oscillator crystal --spread-preset acoustic-worst --waveform auto "
