@@ -106,7 +106,7 @@ Both transmitter and receiver must be designed to maximize computational ceiling
 
 
 
-- Keystreams keys should differ by shift frequency rounded to the nearest manually configured multiple of 10Hz, but should not differ by FHSS hop frequency. This is for possible use to filter interference as wrong-key admission.
+- Keystreams keys should differ by shift frequency rounded to the nearest manually configured multiple of 25Hz, but should not differ by FHSS hop frequency. This is for possible use to filter interference as wrong-key admission.
 
 
 
