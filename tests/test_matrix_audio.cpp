@@ -87,7 +87,7 @@ datapump::matrix::Schedule expected_utc_schedule(const datapump::matrix::Profile
                                                  const datapump::Crypto& key, datapump::matrix::UtcTime data_start,
                                                  std::size_t word) {
     using namespace datapump::matrix;
-    if (!word) return make_utc_opening_schedule(profile, key, utc_opening_address(data_start, profile.utc_opening_period()));
+    if (!word) return make_utc_opening_schedule(profile, key, utc_opening_address(data_start, profile));
     return make_schedule(profile, key, utc_transmit_word_address(profile, data_start, word));
 }
 
@@ -976,6 +976,179 @@ void require_playback_fhss_diagnostic() {
         throw std::runtime_error("FHSS diagnostic lost the rolling dwell or its quiet interval");
 }
 
+void require_packed_fhss_diagnostic() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    using namespace std::chrono;
+    const auto key = Crypto::amateur();
+    const std::array<std::uint16_t, 10> words{713, 714, 715, 716, quiet_transmit_slot, 718, 719, 720, 721, 722};
+    for (const unsigned dwell_ms : {1000u, 2000u, 4000u}) {
+        Profile profile{.copies = 1, .address_mode = AddressMode::utc, .waveform = Waveform::fast_31,
+            .fhss = {.mode = FhssMode::list, .dwell_ms = dwell_ms, .shifts_hz = {14e6, 14.01e6, 14.02e6}}};
+        profile.validate();
+        const unsigned groups = dwell_ms == 1000 ? 3 : dwell_ms == 2000 ? 2 : 1;
+        if (!profile.packed() || profile.groups_per_word() != groups || profile.tone_count() != 32 ||
+            profile.tone_samples() * 1000 != 32 * profile.iq_rate())
+            throw std::runtime_error("Matrix packed FHSS fixture lost its fractional dwell geometry");
+        const auto start = utc_data_start_at_or_after(UtcTime{seconds{1'800'000'000}}, profile);
+        const auto opening = utc_opening_address(start, profile);
+        const auto first = utc_transmit_word_address(profile, start, 0);
+        const PlaybackFhssSchedule playback{first, opening, 17, 23, words.size()};
+        constexpr std::uint64_t lead = 40;
+        const auto dwell = profile.dwell_samples();
+        if (playback_fhss_position(profile, playback, words, 16) ||
+            playback_fhss_position(profile, playback, words, lead))
+            throw std::runtime_error("Matrix packed FHSS displayed a shift before the first guard");
+
+        std::optional<std::uint64_t> last_dwell;
+        double last_shift = 0.;
+        unsigned transitions = 0;
+        for (std::size_t word = 0; word < words.size(); ++word) {
+            const auto ordinal = utc_transmit_word_address(profile, start, word);
+            if (ordinal != first + word)
+                throw std::runtime_error("Matrix packed FHSS UTC addresses did not advance by one");
+            const auto offset = profile.word_offset(first, word);
+            const auto length = profile.word_samples(ordinal);
+            if (profile.word_index(first, offset) != word ||
+                profile.word_index(first, offset + length - 1) != word ||
+                profile.word_index(first, offset + length) != word + 1)
+                throw std::runtime_error("Matrix packed FHSS inverse word calendar failed");
+            const auto frame = lead + profile.audio_samples(offset);
+            const auto begin = profile.audio_samples(profile.tone_offset(0, ordinal) - profile.ramp_samples());
+            const auto end = profile.audio_samples(profile.tone_offset(profile.tone_count() - 1, ordinal) +
+                                                   profile.tone_samples() + profile.ramp_samples());
+            if ((begin && playback_fhss_position(profile, playback, words, frame + begin - 1)) ||
+                (end < profile.audio_samples(length) && playback_fhss_position(profile, playback, words, frame + end)))
+                throw std::runtime_error("Matrix packed FHSS displayed a shift in a word guard");
+            if (words[word] == quiet_transmit_slot) {
+                if (playback_fhss_position(profile, playback, words, frame + begin + 1))
+                    throw std::runtime_error("Matrix packed FHSS displayed a shift in a quiet word");
+                continue;
+            }
+            const auto expected = word ? make_schedule(profile, key, ordinal) :
+                make_utc_opening_schedule(profile, key, opening);
+            for (std::size_t tone = 0; tone < profile.tone_count(); ++tone) {
+                const auto onset = profile.tone_offset(tone, ordinal) + profile.tone_samples() / 2;
+                const auto hop = (profile.dwell_phase(ordinal) + onset) / dwell;
+                const auto physical_dwell = (profile.dwell_phase(first) + offset + onset) / dwell;
+                const auto shift = profile.fhss.shifts_hz[expected.tones[tone].fhss_channel];
+                if (last_dwell && *last_dwell == physical_dwell && shift != last_shift)
+                    throw std::runtime_error("Matrix packed FHSS changed frequency inside a physical dwell");
+                if (last_dwell && *last_dwell != physical_dwell && shift != last_shift) ++transitions;
+                last_dwell = physical_dwell;
+                last_shift = shift;
+                const auto position = playback_fhss_position(profile, playback, words,
+                    frame + profile.audio_samples(onset));
+                if (!position || *position != PlaybackFhssPosition{word, hop} ||
+                    playback_fhss_shift(profile, key, playback, *position) != shift)
+                    throw std::runtime_error("Matrix packed FHSS diagnostic disagreed with the UTC schedule");
+            }
+            const auto pcm = modulate_audio(profile, expected, words[word]);
+            if (pcm.size() != profile.audio_samples(length) ||
+                std::ranges::count_if(pcm, [](float sample) { return sample != 0.f; }) < 1.02 * audio_rate)
+                throw std::runtime_error("Matrix packed FHSS did not emit the complete word");
+            const AudioWaveform audio(profile, expected, words[word]);
+            std::array<float, 128> chunk{};
+            const auto seek = pcm.size() - 97;
+            if (audio.render(chunk, seek) != 97 ||
+                !std::equal(chunk.begin(), chunk.begin() + 97, pcm.begin() + seek,
+                            [](float a, float b) { return std::abs(a - b) < 1.e-6f; }))
+                throw std::runtime_error("Matrix packed FHSS PCM seek changed the final subslot");
+        }
+        if (transitions < 2 ||
+            playback_fhss_position(profile, playback, words, lead + profile.audio_samples(profile.word_offset(first, words.size()))))
+            throw std::runtime_error("Matrix packed FHSS missed a dwell transition or exceeded the schedule");
+
+        // Exercise both operating playback paths with a finite ordinal train.
+        // The fixture stores logical PCM, so direct playback can be compared
+        // sample-for-sample with the individual native word renderers.
+        profile.address_mode = AddressMode::ordinal;
+        constexpr std::array<std::uint16_t, 4> data{31, 32, 33, 34};
+        constexpr std::uint64_t ordinal = 0;
+        const auto before = transmitted.size();
+        transmit(profile, key, ordinal, data, "fixture", .22f);
+        const auto& direct = transmitted.back();
+        if (transmitted.size() != before + 1 ||
+            direct.size() != profile.audio_samples(profile.word_offset(ordinal, data.size())))
+            throw std::runtime_error("Matrix packed FHSS direct playback lost its exact duration");
+        const auto direct_size = direct.size();
+        for (std::size_t word = 0; word < data.size(); ++word) {
+            const auto expected = modulate_audio(profile, make_schedule(profile, key, ordinal + word), data[word], .22f);
+            const auto at = profile.audio_samples(profile.word_offset(ordinal, word));
+            if (!std::equal(expected.begin(), expected.end(), direct.begin() + at,
+                            [](float a, float b) { return std::abs(a - b) < 1.e-6f; }))
+                throw std::runtime_error("Matrix packed FHSS direct playback changed a word");
+        }
+        RadioDriveReport report;
+        transmit(profile, key, ordinal, data, "fixture", RadioPower{}, report);
+        if (!report.supported || transmitted.size() != before + 2 ||
+            transmitted.back().size() != direct_size)
+            throw std::runtime_error("Matrix packed FHSS calibrated playback lost its exact duration");
+        transmitted.resize(before);
+    }
+}
+
+void require_packed_utc_playback_substeps() {
+    using namespace std::chrono;
+    using namespace datapump;
+    using namespace datapump::matrix;
+    const Profile profile{.copies = 1, .address_mode = AddressMode::utc,
+        .fhss = {.mode = FhssMode::list, .dwell_ms = 40000, .shifts_hz = {14e6, 14.01e6, 14.02e6}}};
+    const auto stride = profile.address_step();
+    if (!profile.packed() || profile.groups_per_dwell() != 7 || stride != 3)
+        throw std::runtime_error("Matrix packed UTC fixture lost its long-word substeps");
+    constexpr std::array<std::uint16_t, 3> words{317, 411, 901};
+    bool exercised = false;
+    for (unsigned attempt = 0; attempt < 4 && !exercised; ++attempt) {
+        // Pick a legal opening inside both the address stride and the RF dwell.
+        // A separate key per attempt avoids a previous UTC reservation.
+        const auto now = time_point_cast<nanoseconds>(system_clock::now());
+        auto target = utc_opening_address(utc_data_start_at_or_after(now + seconds(8), profile), profile);
+        for (unsigned i = 0; i < 3 * 7 &&
+             (target % stride == 0 || !profile.dwell_phase(target)); ++i) ++target;
+        if (target % stride == 0 || !profile.dwell_phase(target))
+            throw std::runtime_error("Matrix packed UTC fixture could not find a nonzero substep");
+        const auto requested = utc_opening_time(target, profile);
+        const auto key = Crypto::temporary();
+        request_playback_data_time(requested);
+        const auto before = transmitted.size();
+        const auto epochs = playback_epochs.size();
+        std::optional<PlaybackFhssSchedule> published;
+        std::vector<std::pair<std::uint64_t, std::uint64_t>> progress;
+        transmit(profile, key, 0, words, "fixture", .22f, {}, {}, {},
+            [&](auto supplied, auto total) { progress.emplace_back(supplied, total); }, 1., 0,
+            [&](const Crypto&, const PlaybackFhssSchedule& schedule) { published = schedule; });
+        playback_schedule_lead = .5;
+        if (transmitted.size() != before + 1 || playback_epochs.size() != epochs + 1 ||
+            !published || !published->utc_opening || published->words != words.size())
+            throw std::runtime_error("Matrix packed UTC playback did not publish its negotiated schedule");
+        const auto start = utc_opening_time(*published->utc_opening, profile);
+        const auto first = utc_transmit_word_address(profile, start, 0);
+        const auto scheduled_seconds = duration<double>(start.time_since_epoch()).count();
+        if (first != published->ordinal || std::abs(playback_epochs.back() - scheduled_seconds) > 1.e-6)
+            throw std::runtime_error("Matrix packed UTC playback used a different physical start");
+        const auto& pcm = transmitted.back();
+        if (pcm.size() != profile.audio_samples(profile.word_offset(first, words.size())))
+            throw std::runtime_error("Matrix packed UTC playback lost its exact duration");
+        require_tx_progress(progress, pcm.size());
+        for (std::size_t word = 0; word < words.size(); ++word) {
+            const auto ordinal = utc_transmit_word_address(profile, start, word);
+            if (ordinal != first + word * stride)
+                throw std::runtime_error("Matrix packed UTC continuation skipped the wrong substep");
+            const auto expected = modulate_audio(profile, make_schedule(profile, key, ordinal), words[word], .22f);
+            const auto at = profile.audio_samples(profile.word_offset(first, word));
+            if (at > pcm.size() || expected.size() > pcm.size() - at ||
+                !std::equal(expected.begin(), expected.end(), pcm.begin() + at,
+                            [](float a, float b) { return std::abs(a - b) < 1.e-6f; }))
+                throw std::runtime_error("Matrix packed UTC continuation emitted the wrong keyed PCM");
+        }
+        exercised = first % stride != 0 && profile.dwell_phase(first) != 0;
+        transmitted.resize(before);
+    }
+    if (!exercised)
+        throw std::runtime_error("Matrix packed UTC playback did not exercise a nonzero substep and dwell phase");
+}
+
 void require_fhss_audio() {
     using namespace datapump;
     using namespace datapump::matrix;
@@ -1851,6 +2024,8 @@ int main(int argc, char* argv[]) {
         require_compact_utc_skipped_key();
         require_extended_calibrated_transmit();
         require_playback_fhss_diagnostic();
+        require_packed_fhss_diagnostic();
+        require_packed_utc_playback_substeps();
         require_fhss_audio();
         require_noise_playback();
         std::cout << "Matrix audio round-trip and RX passband admission passed on fixture provider.\n";

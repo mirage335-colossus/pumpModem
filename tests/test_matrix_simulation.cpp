@@ -6210,18 +6210,18 @@ void check_fhss_utc_reception(const datapump::matrix::Profile& profile) {
     require(replay(other).empty(), "Matrix FHSS admitted a different RF shift list");
 }
 
-void matrix_fhss_auto_reception() {
+void matrix_fhss_short_dwell_reception() {
     using namespace datapump::matrix;
     using namespace std::chrono_literals;
     const LinkInputs inputs{.transmit_dbm = 10. * std::log10(2.), .path_loss_db = 90.,
         .noise_dbm_hz = -137., .reserve_db = 10., .shift_hz = 14e6,
         .baseband_oscillator = "crystal", .shift_oscillator = "ic-7100",
-        .spread = "ft8-disturbed", .fhss = {.mode = FhssMode::fcc}};
+        .spread = "ft8-disturbed", .fhss = {.mode = FhssMode::fcc, .dwell_ms = 400}};
     const auto plan = plan_link(inputs, Profile{.address_mode = AddressMode::utc});
     const auto& profile = plan.profile;
     require(plan.fits && profile.fhss.dwell_ms == 400 && plan.word_seconds == 1.6 &&
             profile.tones_per_hop() == 10 && profile.tone_count() == 32,
-            "Matrix Auto FHSS padded the short strong-link word");
+            "Matrix 400 ms FHSS padded the short strong-link word");
 
     const auto opening = utc_data_start_at_or_after(UtcTime{1'800'000'000s}, profile.utc_opening_period());
     const auto schedule = make_utc_opening_schedule(profile, datapump::Crypto::amateur(),
@@ -6230,15 +6230,350 @@ void matrix_fhss_auto_reception() {
     const auto dwell_frames = profile.audio_samples(profile.dwell_samples());
     // Ten, ten, ten and two 32 ms tones, plus a pair of 20 ms ramps per hop.
     constexpr std::array<unsigned, 4> active_ms{360, 360, 360, 104};
-    require(pcm.size() == active_ms.size() * dwell_frames, "Matrix Auto FHSS emitted the wrong dwell count");
+    require(pcm.size() == active_ms.size() * dwell_frames, "Matrix 400 ms FHSS emitted the wrong dwell count");
     for (std::size_t hop = 0; hop < active_ms.size(); ++hop) {
         const auto frames = std::span<const float>(pcm).subspan(hop * dwell_frames, dwell_frames);
         const auto active = std::ranges::count_if(frames, [](float sample) { return sample != 0.f; });
         const auto expected = active_ms[hop] * audio_rate / 1000;
         // Allow the real carrier to cross zero inside the active envelope.
-        require(active > expected * .99 && active <= expected, "Matrix Auto FHSS emitted the wrong active time");
+        require(active > expected * .99 && active <= expected, "Matrix 400 ms FHSS emitted the wrong active time");
     }
     check_fhss_utc_reception(profile);
+}
+
+void matrix_fhss_packed_reception() {
+    using namespace datapump::matrix;
+    using namespace std::chrono_literals;
+    const LinkInputs inputs{.transmit_dbm = 10. * std::log10(2.), .path_loss_db = 90.,
+        .noise_dbm_hz = -137., .reserve_db = 10., .shift_hz = 14e6,
+        .baseband_oscillator = "crystal", .shift_oscillator = "ic-7100",
+        .spread = "ft8-disturbed", .fhss = {.mode = FhssMode::fcc, .dwell_ms = 4000}};
+    const auto plan = plan_link(inputs, Profile{.address_mode = AddressMode::utc});
+    const auto& p = plan.profile;
+    require(plan.fits && p.fhss.dwell_ms == 4000 && p.words_per_dwell() == 3 &&
+            p.tone_count() == 32 && p.tone_samples() / p.iq_rate_hz() == .032,
+            "Matrix 4 s FHSS did not pack three complete short words");
+    const auto key = datapump::Crypto::amateur();
+    const auto opening = utc_data_start_at_or_after(UtcTime{1'800'000'000s}, p);
+    const auto first = utc_transmit_word_address(p, opening, 0);
+    require(first % p.words_per_dwell() == 0, "Matrix packed test opening is not dwell aligned");
+    constexpr std::array<std::uint16_t, 6> words{173, 991, 125, 444, 222, 333};
+    constexpr std::size_t lead = 73;
+    std::vector<Sample> capture(lead + p.word_offset(first, words.size() + 1) + 2048);
+    std::mt19937_64 random(8031);
+    for (auto& sample : capture) sample = .002f * coherent_fixture_noise(random);
+    std::array<unsigned, words.size()> channels{};
+    for (std::size_t i = 0; i < words.size(); ++i) {
+        const auto address = utc_transmit_word_address(p, opening, i);
+        require(address == first + i, "Matrix packed UTC word address did not advance once per word");
+        const auto schedule = i ? make_schedule(p, key, address) :
+            make_utc_opening_schedule(p, key, utc_opening_address(opening, p));
+        channels[i] = schedule.tones.front().fhss_channel;
+        require(std::ranges::all_of(schedule.tones, [&](const Tone& tone) {
+                    return tone.fhss_channel == channels[i];
+                }), "Matrix packed word changed RF shift within a dwell");
+        if (i % p.words_per_dwell())
+            require(channels[i] == channels[i - 1], "Matrix changed RF shift between words in a shared dwell");
+        const auto offset = p.word_offset(first, i);
+        const auto word = modulate(p, schedule, words[i]);
+        const auto pcm = modulate_audio(p, schedule, words[i]);
+        require(word.size() == p.word_samples(address) && pcm.size() == p.audio_samples(word.size()) &&
+                p.word_index(first, offset) == i &&
+                p.word_index(first, offset + word.size() - 1) == i,
+                "Matrix packed word length or inverse calendar changed");
+        const auto active = std::ranges::count_if(pcm, [](float sample) { return sample != 0.f; });
+        require(active > 1.05 * audio_rate && active < 1.07 * audio_rate,
+                "Matrix packed word did not emit its tones and ramps");
+        for (std::size_t n = 0; n < word.size(); ++n) capture[lead + offset + n] += word[n];
+    }
+    require(channels[0] != channels[3], "Matrix packed fixture did not hop at a dwell boundary");
+    Search search{.ordinal_count = 1, .quiet_slots = 1, .carrier_radius_hz = 0.f, .workers = 2,
+        .compute = Compute::cpu, .keep_detector = true, .spread = false, .acquisition_window_samples = 256};
+    const auto replay = [&](const Profile& profile, const datapump::Crypto& rx_key, std::size_t skip) {
+        const auto offset = p.word_offset(first, skip);
+        Receiver receiver(profile, rx_key, search);
+        receiver.set_capture_utc(opening + std::chrono::nanoseconds((std::int64_t(offset) - std::int64_t(lead)) *
+                                                                   p.iq_sample_period_ns()));
+        return receiver.push(std::span<const Sample>(capture).subspan(offset));
+    };
+    const auto events = replay(p, key, 0);
+    require(events.size() == words.size() + 1, "Matrix packed replay lost DATA or quiet");
+    for (std::size_t i = 0; i < words.size(); ++i)
+        require(events[i].decision == Decision::data && events[i].payload == words[i] &&
+                events[i].ordinal == utc_transmit_word_address(p, opening, i),
+                "Matrix packed replay lost a keyed UTC word");
+    require(events.back().decision == Decision::complete &&
+            events.back().ordinal == utc_transmit_word_address(p, opening, words.size()) &&
+            events.back().scored_through > events[words.size() - 1].scored_through,
+            "Matrix packed replay did not score physical quiet");
+    const auto joined = replay(p, key, 2);
+    require(std::ranges::any_of(joined, [&](const Receipt& r) {
+                return r.decision == Decision::data && r.payload == words[2] &&
+                       r.ordinal == utc_transmit_word_address(p, opening, 2);
+            }) && !joined.empty() && joined.back().decision == Decision::complete,
+            "Matrix packed receiver could not join inside a dwell");
+    auto mismatched = p;
+    mismatched.fhss.shifts_hz[1] += 250'001.;
+    require(replay(mismatched, key, 0).empty(), "Matrix packed receiver admitted a mismatched RF list");
+    const auto wrong_key = datapump::Crypto::temporary();
+    require(replay(p, wrong_key, 0).empty(), "Matrix packed receiver admitted a wrong key");
+
+    // Exercise the real simulator with loss enabled. Select a deterministic
+    // fixture whose first two physical dwells are unobstructed.
+    std::uint64_t seed = 218;
+    for (; seed < 234; ++seed) {
+        detail::FhssLossPlan fixture(p, words, 1, seed, first);
+        detail::FhssLossPlan::Reader loss(fixture);
+        if (loss.at(0.) == detail::FhssLoss::none &&
+            loss.at(double(p.dwell_samples())) == detail::FhssLoss::none) break;
+    }
+    require(seed < 234, "Matrix packed simulation could not select an unobstructed fixture");
+    Simulation settings{.channel = Channel::flat, .block_en0_db = 80., .carrier_hz = 0.,
+        .drift_hz_per_second = 0., .clock_ppm = 0., .arrival_seconds = 0., .delay_ms = 0.,
+        .spread_hz = 0., .scheduled_data_utc = opening};
+    settings.fhss_loss_percent = 1;
+    settings.fhss_loss_fixture_seed = seed;
+    std::vector<Receipt> received;
+    std::optional<SimulationFhssLossReport> loss_report;
+    (void)simulate(p, key, search, words, settings, [&](SessionUpdate update) {
+        if (update.fhss_loss) loss_report = update.fhss_loss;
+        for (auto& receipt : update.receipts) received.push_back(std::move(receipt));
+    });
+    require(loss_report && loss_report->transmitted_dwells == 2 &&
+            !loss_report->attenuated_dwells && !loss_report->noisy_dwells,
+            "Matrix packed simulator counted words as transmitted dwells");
+    require(received.size() == words.size() + 1, "Matrix packed simulator lost DATA or quiet");
+    for (std::size_t i = 0; i < words.size(); ++i)
+        require(received[i].decision == Decision::data && received[i].payload == words[i] &&
+                received[i].ordinal == utc_transmit_word_address(p, opening, i),
+                "Matrix packed simulator lost a keyed UTC word");
+    require(received.back().decision == Decision::complete &&
+            received.back().ordinal == utc_transmit_word_address(p, opening, words.size()) &&
+            received.back().scored_through > received[words.size() - 1].scored_through,
+            "Matrix packed simulator did not score physical quiet");
+}
+
+void matrix_fhss_packed_loss() {
+    using namespace datapump::matrix;
+    using detail::FhssLoss;
+    Profile p{.copies = 1, .address_mode = AddressMode::utc, .waveform = Waveform::fast_62};
+    configure_fhss(p, Fhss{.mode = FhssMode::list, .dwell_ms = 4000,
+        .shifts_hz = {14e6, 14.01e6, 14.02e6}});
+    require(p.words_per_dwell() > 1, "Matrix packed loss fixture has no shared dwells");
+    const auto m = p.words_per_dwell();
+    // Start in the last subslot, then place a wholly quiet dwell between DATA.
+    const std::uint64_t first = 1000 * m + m - 1;
+    std::vector<std::uint16_t> words(1 + 3 * m, 173);
+    std::fill(words.begin() + 1, words.begin() + 1 + m, quiet_transmit_slot);
+    detail::FhssLossPlan plan(p, words, 50, 218, first);
+    detail::FhssLossPlan::Reader reader(plan);
+    const auto report = plan.report();
+    std::uint64_t count = 0, attenuated = 0, noisy = 0;
+    std::optional<std::uint64_t> previous_dwell;
+    FhssLoss previous_loss = FhssLoss::none;
+    for (std::size_t i = 0; i < words.size(); ++i) {
+        const auto offset = p.word_offset(first, i);
+        const auto dwell = (first + i) / m;
+        const auto at_start = reader.at(double(offset));
+        const auto at_end = reader.at(double(offset + p.word_samples(first + i) - 1));
+        if (words[i] == quiet_transmit_slot) {
+            require(at_start == FhssLoss::none && at_end == FhssLoss::none,
+                    "Matrix packed FHSS applied loss to scored quiet");
+        } else {
+            require(at_start == at_end, "Matrix packed FHSS changed loss within a dwell");
+            if (previous_dwell && *previous_dwell == dwell) {
+                require(at_start == previous_loss, "Matrix packed words received independent dwell loss");
+            } else {
+                ++count;
+                attenuated += at_start == FhssLoss::attenuated;
+                noisy += at_start == FhssLoss::noisy;
+                previous_dwell = dwell;
+                previous_loss = at_start;
+            }
+        }
+    }
+    require(report.transmitted_dwells == count && report.attenuated_dwells == attenuated &&
+            report.noisy_dwells == noisy && reader.at(double(p.word_offset(first, words.size()))) == FhssLoss::none,
+            "Matrix packed FHSS loss counted words instead of transmitted dwells");
+}
+
+void matrix_fhss_fractional_dwell() {
+    using namespace datapump::matrix;
+    using namespace std::chrono_literals;
+    constexpr std::array<std::uint16_t, 6> words{173, 991, 125, 444, 222, 333};
+    const auto key = datapump::Crypto::amateur();
+    for (const auto dwell : {1000u, 2000u}) {
+        const LinkInputs inputs{.transmit_dbm = 10. * std::log10(2.), .path_loss_db = 90.,
+            .noise_dbm_hz = -137., .reserve_db = 10., .shift_hz = 14e6,
+            .baseband_oscillator = "crystal", .shift_oscillator = "ic-7100",
+            .spread = "ft8-disturbed", .fhss = {.mode = FhssMode::fcc, .dwell_ms = dwell}};
+        const auto plan = plan_link(inputs, Profile{.address_mode = AddressMode::utc});
+        const auto& p = plan.profile;
+        require(plan.fits && p.packed() && p.groups_per_word() == (dwell == 1000 ? 3u : 2u) &&
+                p.groups_per_dwell() == (dwell == 1000 ? 2u : 3u),
+                "Matrix fractional FHSS geometry changed");
+        const auto opening = utc_data_start_at_or_after(UtcTime{1'800'000'000s}, p);
+        const auto first = utc_transmit_word_address(p, opening, 0);
+        require(p.dwell_phase(first) == 0 && p.dwell_phase(first + 1) != 0,
+                "Matrix fractional FHSS fixture did not start at a dwell boundary");
+        constexpr std::size_t lead = 73;
+        std::vector<Sample> capture(lead + p.word_offset(first, words.size() + 1) + 2048);
+        std::mt19937_64 random(8031);
+        for (auto& sample : capture) sample = .002f * coherent_fixture_noise(random);
+        detail::FhssLossPlan loss_plan(p, words, 50, 218, first);
+        detail::FhssLossPlan::Reader loss(loss_plan);
+        const auto report = loss_plan.report();
+        std::optional<std::uint64_t> last_dwell;
+        std::optional<unsigned> last_channel;
+        detail::FhssLoss last_loss = detail::FhssLoss::none;
+        std::uint64_t dwells = 0, attenuated = 0, noisy = 0;
+        bool shared_across_words = false, crossed_within_word = false;
+        for (std::size_t i = 0; i < words.size(); ++i) {
+            const auto address = utc_transmit_word_address(p, opening, i);
+            require(address == first + i, "Matrix fractional FHSS UTC address skipped a word");
+            const auto schedule = i ? make_schedule(p, key, address) :
+                make_utc_opening_schedule(p, key, utc_opening_address(opening, p));
+            const auto offset = p.word_offset(first, i);
+            const auto iq = modulate(p, schedule, words[i]);
+            require(iq.size() == p.word_samples(address) && p.word_index(first, offset) == i &&
+                    p.word_index(first, offset + iq.size() - 1) == i,
+                    "Matrix fractional FHSS inverse word clock changed");
+            std::optional<std::uint64_t> word_first_dwell;
+            for (std::size_t tone = 0; tone < p.tone_count(); ++tone) {
+                const auto local = p.tone_offset(tone, address);
+                const auto physical = (p.dwell_phase(first) + offset + local) / p.dwell_samples();
+                const auto channel = schedule.tones[tone].fhss_channel;
+                const auto obstruction = loss.at(double(offset + local));
+                if (!word_first_dwell) word_first_dwell = physical;
+                crossed_within_word |= physical != *word_first_dwell;
+                if (last_dwell && *last_dwell == physical) {
+                    require(channel == *last_channel && obstruction == last_loss,
+                            "Matrix fractional FHSS changed RF shift or loss inside a dwell");
+                    shared_across_words |= tone == 0 && i != 0;
+                } else {
+                    ++dwells;
+                    attenuated += obstruction == detail::FhssLoss::attenuated;
+                    noisy += obstruction == detail::FhssLoss::noisy;
+                }
+                last_dwell = physical;
+                last_channel = channel;
+                last_loss = obstruction;
+            }
+            std::copy(iq.begin(), iq.end(), capture.begin() + lead + offset);
+        }
+        require(shared_across_words && crossed_within_word && report.transmitted_dwells == dwells &&
+                report.attenuated_dwells == attenuated && report.noisy_dwells == noisy,
+                "Matrix fractional FHSS did not share or count physical dwells");
+        Search search{.ordinal_count = 1, .quiet_slots = 1, .carrier_radius_hz = 0.f, .workers = 2,
+            .compute = Compute::cpu, .keep_detector = false, .spread = false, .acquisition_window_samples = 256};
+        const auto replay = [&](std::size_t skip) {
+            const auto offset = p.word_offset(first, skip);
+            Receiver receiver(p, key, search);
+            receiver.set_capture_utc(opening + std::chrono::nanoseconds(
+                (std::int64_t(offset) - std::int64_t(lead)) * p.iq_sample_period_ns()));
+            return receiver.push(std::span<const Sample>(capture).subspan(offset));
+        };
+        const auto events = replay(0);
+        require(events.size() == words.size() + 1, "Matrix fractional FHSS lost DATA or quiet");
+        for (std::size_t i = 0; i < words.size(); ++i)
+            require(events[i].decision == Decision::data && events[i].payload == words[i] &&
+                    events[i].ordinal == utc_transmit_word_address(p, opening, i),
+                    "Matrix fractional FHSS lost a keyed UTC word");
+        require(events.back().decision == Decision::complete &&
+                events.back().ordinal == utc_transmit_word_address(p, opening, words.size()) &&
+                events.back().scored_through > events[words.size() - 1].scored_through,
+                "Matrix fractional FHSS did not score physical quiet");
+        const auto joined = replay(1);
+        require(std::ranges::any_of(joined, [&](const Receipt& receipt) {
+                    return receipt.decision == Decision::data && receipt.payload == words[1] &&
+                           receipt.ordinal == utc_transmit_word_address(p, opening, 1);
+                }) && !joined.empty() && joined.back().decision == Decision::complete,
+                "Matrix fractional FHSS could not join inside a dwell");
+    }
+}
+
+void matrix_fhss_packed_utc_stride() {
+    using namespace datapump::matrix;
+    using namespace std::chrono_literals;
+    const LinkInputs inputs{.transmit_dbm = 10. * std::log10(2.), .path_loss_db = 110.,
+        .noise_dbm_hz = -137., .reserve_db = 10., .shift_hz = 14e6,
+        .baseband_oscillator = "crystal", .shift_oscillator = "ic-7100",
+        .spread = "ft8-disturbed", .fhss = {.mode = FhssMode::fcc}};
+    const auto plan = plan_link(inputs, Profile{.address_mode = AddressMode::utc});
+    require(plan.fits && plan.profile.fhss.dwell_ms == 40000 &&
+            plan.profile.groups_per_dwell() == 7 && plan.profile.groups_per_word() == 1 &&
+            plan.profile.address_step() == 3, "Matrix long packed UTC fixture changed");
+    Profile fractional{.copies = 2, .address_mode = AddressMode::utc, .waveform = Waveform::fast_31};
+    fractional.rf_shift_hz = 14e6;
+    configure_fhss(fractional, Fhss{.mode = FhssMode::fcc, .dwell_ms = 4000});
+    require(fractional.packed() && fractional.groups_per_dwell() == 3 &&
+            fractional.groups_per_word() == 2 && fractional.address_step() == 2,
+            "Matrix fractional packed UTC fixture changed");
+
+    const auto key = datapump::Crypto::amateur();
+    constexpr std::array<std::uint16_t, 4> words{173, 991, 125, 444};
+    constexpr std::size_t lead = 73;
+    for (const auto& p : {plan.profile, fractional}) {
+        const auto h = p.address_step();
+        const auto k = p.groups_per_dwell();
+        const auto near = utc_opening_address(utc_data_start_at_or_after(UtcTime{1'800'000'000s}, p), p);
+        // Exercise a nonzero address substep and a nonzero dwell phase.
+        const auto first = ((near / (h * k)) * k + 1) * h + 1;
+        const auto opening = utc_opening_time(first, p);
+        require(first % h == 1 && p.dwell_phase(first) != 0 && utc_opening_address(opening, p) == first,
+                "Matrix packed UTC fixture did not select the requested phase");
+        std::vector<Sample> capture(lead + p.word_offset(first, words.size() + 1) + 2048);
+        std::mt19937_64 random(8031);
+        for (auto& sample : capture) sample = .002f * coherent_fixture_noise(random);
+        std::optional<std::uint64_t> last_dwell;
+        std::optional<unsigned> last_channel;
+        bool shared = false;
+        for (std::size_t i = 0; i < words.size(); ++i) {
+            const auto address = utc_transmit_word_address(p, opening, i);
+            require(address == first + i * h, "Matrix packed UTC skipped its address stride");
+            const auto schedule = i ? make_schedule(p, key, address) :
+                make_utc_opening_schedule(p, key, utc_opening_address(opening, p));
+            const auto offset = p.word_offset(first, i);
+            const auto iq = modulate(p, schedule, words[i]);
+            require(iq.size() == p.word_samples(address) && p.word_index(first, offset) == i,
+                    "Matrix packed UTC word clock changed");
+            for (std::size_t tone = 0; tone < p.tone_count(); ++tone) {
+                const auto dwell = (p.dwell_phase(first) + offset + p.tone_offset(tone, address)) / p.dwell_samples();
+                const auto channel = schedule.tones[tone].fhss_channel;
+                if (last_dwell && *last_dwell == dwell) {
+                    require(channel == *last_channel, "Matrix packed UTC changed RF inside a dwell");
+                    shared |= tone == 0 && i != 0;
+                }
+                last_dwell = dwell;
+                last_channel = channel;
+            }
+            std::copy(iq.begin(), iq.end(), capture.begin() + lead + offset);
+        }
+        require(shared, "Matrix packed UTC fixture did not share a dwell between words");
+        Search search{.ordinal_count = 1, .quiet_slots = 1, .carrier_radius_hz = 0.f, .workers = 2,
+            .compute = Compute::cpu, .keep_detector = false, .spread = false, .acquisition_window_samples = 256};
+        const auto replay = [&](std::size_t skip) {
+            const auto offset = p.word_offset(first, skip);
+            Receiver receiver(p, key, search);
+            receiver.set_capture_utc(opening + std::chrono::nanoseconds(
+                (std::int64_t(offset) - std::int64_t(lead)) * p.iq_sample_period_ns()), 0.);
+            return receiver.push(std::span<const Sample>(capture).subspan(offset));
+        };
+        const auto events = replay(0);
+        require(events.size() == words.size() + 1, "Matrix packed UTC stride replay lost DATA or quiet");
+        for (std::size_t i = 0; i < words.size(); ++i)
+            require(events[i].decision == Decision::data && events[i].payload == words[i] &&
+                    events[i].ordinal == first + i * h, "Matrix packed UTC stride lost a keyed word");
+        require(events.back().decision == Decision::complete && events.back().ordinal == first + words.size() * h &&
+                events.back().scored_through > events[words.size() - 1].scored_through,
+                "Matrix packed UTC stride did not score physical quiet");
+        const auto joined = replay(1);
+        require(std::ranges::any_of(joined, [&](const Receipt& receipt) {
+                    return receipt.decision == Decision::data && receipt.payload == words[1] &&
+                           receipt.ordinal == first + h;
+                }) && !joined.empty() && joined.back().decision == Decision::complete,
+                "Matrix packed UTC stride could not join inside a dwell");
+    }
 }
 
 void matrix_fhss_reception() {
@@ -6610,7 +6945,11 @@ int main(int argc, const char* const* argv) {
         }
         if (argc == 2 && std::string_view(argv[1]) == "--fhss") {
             matrix_fhss_loss();
-            matrix_fhss_auto_reception();
+            matrix_fhss_packed_loss();
+            matrix_fhss_short_dwell_reception();
+            matrix_fhss_packed_reception();
+            matrix_fhss_fractional_dwell();
+            matrix_fhss_packed_utc_stride();
             matrix_fhss_reception();
             std::cout << "Matrix FHSS reception validation passed\n";
             return 0;
@@ -6749,7 +7088,11 @@ int main(int argc, const char* const* argv) {
         utc_calendar_reacquires_from_capture();
         matrix_channel_identity_reception();
         matrix_fhss_loss();
-        matrix_fhss_auto_reception();
+        matrix_fhss_packed_loss();
+        matrix_fhss_short_dwell_reception();
+        matrix_fhss_packed_reception();
+        matrix_fhss_fractional_dwell();
+        matrix_fhss_packed_utc_stride();
         matrix_fhss_reception();
         coarse_group_ordering();
         receive_partition_invariance();

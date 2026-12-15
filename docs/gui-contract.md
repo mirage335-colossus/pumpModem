@@ -105,7 +105,8 @@ row. **Matrix FHSS** holds the multiline RF Shift list and **Apply list**.
 Until the first successful Apply, selecting **Fake: List** leaves the
 previous mode selected. An empty or invalid draft preserves the last
 applied list. The Console reports the active RF channel count. The link
-plan and FHSS page distinguish channel count from dwells per DATA word.
+plan and FHSS page show how many DATA words fit in the indicated number
+of dwells. The FHSS page also gives active audio time including ramps.
 The three Fake modes keep the audio IF and external radio tuning fixed.
 During FHSS transmission, **RF shift** displays the current scheduled shift.
 Opening the dropdown still shows its ordinary choices and configured value.

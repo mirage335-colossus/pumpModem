@@ -168,9 +168,13 @@ std::string fhss_description(const datapump::matrix::Profile& p) {
     const auto mode=fhss_mode_name(p.fhss.mode);
     if(!p.fhss.enabled())return mode;
     const auto count=1+(p.block_samples()-1)/p.dwell_samples();
+    const auto cadence=p.fractional_dwell()?
+        std::to_string(p.groups_per_dwell())+" DATA words per "+std::to_string(p.groups_per_word())+" dwells":
+        p.words_per_dwell()>1?std::to_string(p.words_per_dwell())+" DATA words per dwell":
+        std::to_string(count)+(count==1?" dwell":" dwells")+" per DATA word";
     return std::string(mode)+" · "+std::to_string(p.fhss.shifts_hz.size())+" RF channels · "+
         launch_command::format_number(p.fhss.dwell_ms/1000.)+" s dwell · "+
-        std::to_string(count)+(count==1?" dwell":" dwells")+" per DATA word";
+        cadence;
 }
 struct LinkPreset {
     std::string_view id, label, command;
@@ -803,7 +807,7 @@ struct Controller::Impl {
     std::deque<ResultEvent> result_events;
     std::string unavailable_message;
     std::uint64_t receive_generation=0;
-    std::size_t receive_slot_samples=0;
+    datapump::matrix::Profile::DwellLayout receive_layout=datapump::matrix::Profile{}.dwell_layout();
     std::optional<std::uint64_t> open_message_ordinal;
     std::size_t completed_messages=0;
     struct PendingRadioReport {
@@ -1492,11 +1496,14 @@ struct Controller::Impl {
             <<"Apply list selects Fake: List. Use the same order at both ends.\n\n";
         detail<<fhss_description(p);
         if(p.fhss.enabled()) {
-            const auto count=1+(p.block_samples()-1)/p.dwell_samples();
             if(p.guarded_hops()) {
-                const auto active=p.tone_count()*p.tone_samples()+2*count*p.ramp_samples();
-                detail<<"\nScheduled audio including ramps · "<<launch_command::format_number(active/p.iq_rate_hz())
-                      <<" s active per "<<launch_command::format_number(p.block_samples()/p.iq_rate_hz())<<" s DATA word";
+                const auto active=p.tone_count()*p.tone_samples()+2*p.groups_per_word()*p.ramp_samples();
+                detail<<"\nScheduled audio including ramps · ";
+                if(p.words_per_dwell()>1)
+                    detail<<launch_command::format_number(active*p.words_per_dwell()/p.iq_rate_hz())
+                          <<" s active per full "<<seconds<<" dwell";
+                else detail<<launch_command::format_number(active/p.iq_rate_hz())
+                           <<" s active per "<<launch_command::format_number(p.mean_word_seconds())<<" s DATA word";
             }
             if(p.fhss.mode==datapump::matrix::FhssMode::list&&
                fields[index(Field::matrix_fhss_list)].text!=fhss::list_text(p.fhss.shifts_hz,'\n'))
@@ -1506,11 +1513,13 @@ struct Controller::Impl {
                 <<"Observer/RX assumes continuous capture of all RF channels.\n\n";
             if(key&&simulation_start) {
                 const auto address=datapump::matrix::utc_transmit_word_address(p,*simulation_start,0);
-                const auto opening=datapump::matrix::utc_opening_address(*simulation_start,p.utc_opening_period());
+                const auto opening=datapump::matrix::utc_opening_address(*simulation_start,p);
+                const auto phase=p.dwell_phase(address);
+                const auto count=1+(phase+p.word_samples(address)-1)/p.dwell_samples();
                 const auto preview=datapump::matrix::fhss_shifts(p,*key,address,opening,0,std::min<std::size_t>(count,12));
                 detail<<"Simulation · opening DATA address "<<address<<" · first "<<preview.size()<<" RF shifts in Hz\n";
                 for(std::size_t i=0;i<preview.size();++i)
-                    detail<<"+"<<launch_command::format_number(i*ms/1000.)<<" s   "
+                    detail<<"+"<<launch_command::format_number(i?i*ms/1000.-phase/p.iq_rate_hz():0.)<<" s   "
                           <<launch_command::format_number(preview[i])<<'\n';
                 detail<<'\n';
             }
@@ -1621,8 +1630,8 @@ struct Controller::Impl {
                 write_airtime(display,plan.word_seconds/10.);
                 display<<" per bit · "<<std::scientific<<plan.tx_joules_per_bit
                     <<" J/bit at transmitter\n"<<std::fixed
-                    <<"UTC start grid "<<launch_command::format_number(
-                        std::chrono::duration<double>(plan.profile.utc_opening_period()).count())
+                    <<(plan.profile.packed()?"UTC start spacing up to ":"UTC start grid ")
+                    <<launch_command::format_number(std::chrono::duration<double>(plan.profile.utc_opening_period()).count())
                     <<" s · Receive work "<<std::defaultfloat<<std::setprecision(3)<<plan.estimated_receiver_work
                     <<"× reference\n"<<std::fixed<<std::setprecision(2)
                     <<"Block E/N₀ "<<plan.block_en0_db<<" dB · provisional target "<<plan.required_en0_db
@@ -1635,7 +1644,10 @@ struct Controller::Impl {
                             <<observer_duration(observer->time_ratio*plan.word_seconds)<<" from DATA start";
                         if(plan.profile.fhss.enabled()) {
                             display<<" · "<<observer_duration(observer->seconds_from_emission)<<" from RF onset";
-                            const auto first_dwell=std::min(plan.word_seconds,plan.profile.fhss.dwell_ms/1000.);
+                            // A late opening can start in the final group of a dwell.
+                            const auto first_dwell=plan.profile.packed()?
+                                plan.profile.dwell_layout().span/plan.profile.iq_rate_hz():
+                                std::min(plan.word_seconds,plan.profile.fhss.dwell_ms/1000.);
                             if(observer->time_ratio*plan.word_seconds<=first_dwell)
                                 display<<" · within the first dwell";
                         }
@@ -1867,7 +1879,7 @@ struct Controller::Impl {
         if(!supplied||supplied<=schedule.first_frame) {clear();return;}
         double elapsed;
         if(schedule.utc_opening) {
-            const auto onset=datapump::matrix::utc_opening_time(*schedule.utc_opening,profile.utc_opening_period());
+            const auto onset=datapump::matrix::utc_opening_time(*schedule.utc_opening,profile);
             elapsed=std::chrono::duration<double>(std::chrono::system_clock::now()-onset).count()+
                 static_cast<double>(schedule.leading_frames)/datapump::matrix::audio_rate;
         } else elapsed=std::chrono::duration<double>(ReplayClock::now()-transmit_fhss_started).count();
@@ -1923,8 +1935,7 @@ struct Controller::Impl {
             try {
                 if(!draft_words.empty()) {
                     const auto geometry=profile();
-                    const auto signal=static_cast<double>(geometry.block_samples())*
-                        (draft_words.size()+lead_in_slots+quiet_slots)/geometry.iq_rate_hz();
+                    const auto signal=geometry.mean_word_seconds()*(draft_words.size()+lead_in_slots+quiet_slots);
                     label<<"Sim ~";
                     write_airtime(label,signal);
                     label<<" signal";
@@ -1939,7 +1950,7 @@ struct Controller::Impl {
         } else if(!draft_words.empty()) {
             try {
                 const auto geometry=profile();
-                const auto word_seconds=static_cast<double>(geometry.block_samples())/geometry.iq_rate_hz();
+                const auto word_seconds=geometry.mean_word_seconds();
                 const auto signal=word_seconds*(draft_words.size()+lead_in_slots);
                 const bool helper=fields[index(Field::matrix_helper_live_tx)].selected=="on";
                 const auto lead=helper?std::stod(fields[index(Field::matrix_helper_lead)].text):0.;
@@ -2869,7 +2880,7 @@ struct Controller::Impl {
     void accept_receipt(const std::shared_ptr<const datapump::matrix::Receipt>& observed) {
         const auto& receipt=*observed;
         messages.accept(receipt,signals(),signal_detail(),receive_generation,receipt.detector.empty()?
-            std::nullopt:std::optional{receipt.first_sample+receive_slot_samples},waterfall.iq_rate());
+            std::nullopt:std::optional{receipt.first_sample+receive_layout.offset(receive_layout.groups,receipt.ordinal)},waterfall.iq_rate());
         const auto address_label=receipt.address_mode==datapump::matrix::AddressMode::utc?"UTC address ":"ordinal ";
         const auto scored=static_cast<double>(receipt.scored_through)/waterfall.iq_rate();
         std::ostringstream line;
@@ -4205,7 +4216,7 @@ void Controller::activate(Command command) {
                 datapump::matrix::apply_declared_simulation(simulation,plan,model!="stationary");
                 simulation.automatic_tuning=plan.requires_automatic_tuning;
                 if(model=="restart") {
-                    const auto word=double(profile.block_samples())/profile.iq_rate_hz();
+                    const auto word=profile.mean_word_seconds();
                     const auto& oscillator=*simulation.oscillators;
                     if(oscillator.tuned_rf_error_hz)
                         throw std::invalid_argument("A full radio restart can invalidate the declared RX tuning. Use Declared or select Auto tuned RX error.");
@@ -4272,7 +4283,7 @@ void Controller::activate(Command command) {
         try {
             simulation.scheduled_data_utc=datapump::matrix::utc_data_start_at_or_after(
                 std::chrono::time_point_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now()),
-                profile.utc_opening_period());
+                profile);
             scheduled_address=datapump::matrix::utc_transmit_word_address(profile,*simulation.scheduled_data_utc,0);
         } catch(const std::exception& error) {report_error(error.what());return;}
     }
@@ -4442,7 +4453,7 @@ void Controller::activate(Command command) {
         // across half-duplex pauses without reusing a stale diagnostic timeline.
         if(command==Command::matrix_start) {
             ++impl_->receive_generation;
-            impl_->receive_slot_samples=profile.block_samples();
+            impl_->receive_layout=profile.dwell_layout();
             impl_->result_events.clear();
             impl_->open_message_ordinal.reset();
             impl_->pending_capture.clear();
@@ -4490,7 +4501,7 @@ void Controller::activate(Command command) {
         impl_->refresh_decision();
     }
     if(transmit) {
-        const auto seconds=static_cast<double>(profile.block_samples())*search.quiet_slots/profile.iq_rate_hz();
+        const auto seconds=static_cast<double>(profile.max_word_samples())*search.quiet_slots/profile.iq_rate_hz();
         impl_->transmit_quiet_duration=std::chrono::ceil<Impl::ReplayClock::duration>(std::chrono::duration<double>(seconds));
         impl_->messages.reset_pending(impl_->signals(),impl_->signal_detail());
     }
@@ -4552,7 +4563,7 @@ void Controller::activate(Command command) {
                 options.block_en0_db=simulation.block_en0_db;
                 if(simulation.scheduled_data_utc)
                     options.utc_opening=datapump::matrix::utc_opening_address(*simulation.scheduled_data_utc,
-                        profile.utc_opening_period());
+                        profile);
                 auto preview=std::make_shared<const datapump::matrix::TransmitPreview>(
                     datapump::matrix::preview_transmission(profile,*key,scheduled_address,words.front(),options,stop));
                 std::lock_guard lock(state->mutex);

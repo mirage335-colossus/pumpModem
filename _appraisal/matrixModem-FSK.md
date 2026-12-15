@@ -112,6 +112,13 @@ The 64-tone HF schedule carries ten bits in 10.24 s, about **0.98 payload bit/s*
 
 ### Interleaver span and lost hops
 
+**Current implementation note.** The whole-hop calculation below describes
+the original isolated-word geometry. For queued compact DATA the
+[shared FHSS calendar](../docs/matrix-modem.md#matrix-rf-hopping) also
+permits successive words and partial words in a physical dwell. Count
+the distinct RF dwell intervals actually touched when evaluating losses.
+A single lost dwell can affect more than one word.
+
 With hopping off a block lasts `32LCT`. With hopping on, `q = floor(flat cells per hop / C)` whole tones fit per hop and must be at least one. The block occupies `H = ceil(32L/q)` whole hops. Leave residual cells and unused final slots idle. A hop may carry more tones than there are copies of a label. The required span comes from the loss budget below. Both ends use the configured profile. A local clock supplies schedule hypotheses, and the receiver acquires their alignment and applicable ordinal from DATA. No length fields or feedback establish that alignment. [Independent DATA acquisition](#independent-data-acquisition-and-helper-assistance)
 
 **Spread the existing codeword across the full scheduled span.** For profiles designed to survive outages, balance a keyed, aperiodic placement across the span in time. Spread repeated labels across different hops or parts of the span when the geometry permits. Permutation alone adds no airtime. The acceptance test is the information and usable signal that survive, including when both copies of a label are lost.

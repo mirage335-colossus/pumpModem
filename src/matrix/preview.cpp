@@ -48,7 +48,7 @@ TransmitPreview preview_transmission(const Profile& profile, const Crypto& key,
 
     const std::size_t lead = options.helper ? options.helper->lead_samples() : 0;
     const std::size_t tail = options.helper ? options.helper->tail_samples() : 0;
-    const auto data_samples = profile.block_samples();
+    const auto data_samples = profile.word_samples(ordinal);
     if (!long_hold && (data_samples > maximum_preview_samples ||
         lead > maximum_preview_samples - data_samples ||
         tail > maximum_preview_samples - data_samples - lead))

@@ -342,8 +342,8 @@ channel effects. These examples do not establish regulatory compliance.
 - **Auto** uses 0.4 s at or above 800 MHz. Below that, the planner first
   looks for the longest supported dwell under 40 s that splits the word
   across hops and yields [Observer/RX](#observerrx-time) above 1× for the
-  candidate waveform, spread and padded word. If none qualifies, Auto
-  chooses the shortest complete DATA word, including guards and padding.
+  candidate waveform, spread and scheduled word. If none qualifies, Auto
+  minimizes average DATA word duration, including guards and padding.
   Equal word durations favor the longer dwell. Rolling words have no
   dwell padding, so their fallback stays at 40 s. Without a link C/N₀
   the below-800 MHz default remains 40 s. A manual dwell overrides Auto.
@@ -357,28 +357,49 @@ For example, append these options to a Matrix GUI link command.
 --fhss fake-list --fhss-dwell 0.4 --fhss-list '14 MHz,14.01 MHz,14.02 MHz'
 ```
 
-For short tones, each dwell has 20 ms of quiet per edge at 0.4 s and 60 ms
-per edge at longer dwells. A 20 ms raised-cosine ramp borders each end of
-the flat tones. Only complete flat tones count toward the receive energy
-budget. For these short tones the Matrix FHSS tab shows the active audio
-time including ramps alongside the total duration of each DATA word.
-Unused time in the last dwell stays quiet. Each DATA word occupies
-a whole number of dwells and the next scored quiet word is separate.
-The receiver combines phase evidence within a dwell and power across
-dwells. A dwell must fit at least one whole tone. With exactly one tone
-per dwell the energy search supplies both DATA and quiet decisions.
-There are no phase pairs to combine.
+**Dwell sets the RF hop cadence.** Successive queued DATA words can share
+the same frequency. Each word keeps its own key address and payload. The
+transmitter sends no extra copies to fill the last dwell of a message.
+The receiver scores the next quiet word on the same calendar.
+
+For short tones the scheduler first checks how many complete guarded
+words fit in a dwell. When at least two fit, it distributes those words
+evenly. Otherwise it compares whole dwells with half- and third-dwell
+groups and chooses the shortest average time per word. This lets part of
+the next word use space left by the previous one. A word can continue
+across an RF change. Halves and thirds limit the blind receiver to three
+possible timing patterns. Remaining space too short for the selected
+groups stays quiet.
+
+Each physical dwell has 20 ms of quiet per edge at 0.4 s and 60 ms per
+edge at longer dwells. Each group of flat tones has a 20 ms raised-cosine
+ramp at each end. Whole words sharing a dwell retain both quiet guards.
+The half- and third-dwell patterns reserve retune quiet at physical RF
+edges only. The receiver combines phase within each group and power
+across groups. Only complete flat tones count toward the receive energy
+budget. A dwell must fit at least one whole tone. A single-tone group
+has no phase pair, so energy scoring supplies DATA and quiet decisions.
 
 For example, at 2 mW, 90 dB loss, −137 dBm/Hz noise, 10 dB reserve,
 crystal baseband, IC-7100 RF oscillator, 14 MHz shift and FT8 Disturbed
 spread, Fake FCC with Auto waveform sends 32 tones of 32 ms each.
-With a manual 40 s dwell the transmitter is active for 1.064 s including
-ramps, then remains quiet for the rest of the word. Auto chooses four
-0.4 s dwells with 10, 10, 10 and 2 tones. This gives 1.184 s of active
-audio in a 1.6 s word. At 110 dB loss the tones are longer. A 2 s dwell
-gives a 6 s word, shorter than the 6.4 s word with 0.4 s dwells.
-When using an older peer, set the same explicit dwell at both ends if
-their Auto selections differ.
+The table gives the repeating schedule with DATA queued. Active time
+includes ramps. The Matrix FHSS tab shows the corresponding timing.
+
+| Selected dwell | Queued DATA | Mean seconds per word | Active time |
+| --- | --- | ---: | ---: |
+| 0.4 s | 1 word over 4 dwells | 1.600 | 74.0% |
+| 1 s | 2 words over 3 dwells | 1.500 | 76.3% |
+| 2 s | 3 words over 2 dwells | 1.333 | 82.8% |
+| 4 s | 3 words per dwell | 1.333 | 79.8% |
+| 10 s | 8 words per dwell | 1.250 | 85.1% |
+| 20 s | 16 words per dwell | 1.250 | 85.1% |
+| 40 s or Auto | 33 words per dwell | 1.212 | 87.8% |
+
+At 4 s the previous whole-dwell rule allowed one word with 1.064 s of
+active audio. The shared schedule gives 3.192 s in the same dwell.
+**Update both endpoints together** for shared schedules. An older peer
+can use different timing and keys even with the same manual dwell.
 
 Rolling holds can span many dwells. They retain the existing cell clock
 and apply the envelope within each hold, including a shortened final dwell.
@@ -390,12 +411,11 @@ currently rejected. Sub9, Helper, transmitted cover and the separate
 experimental in-band two-tone mode require RF hopping off.
 
 The focused native check `build/dev/test_matrix_simulation --fhss`
-checks active audio in each of the four Auto dwells above and exercises
-two-word UTC captures, a mismatched list, a single 320 ms tone
-per 400 ms dwell with covariance enabled, and rolling gated holds.
-It checks physical quiet completion. These are software regression cases.
-They establish neither hardware tuning performance nor a probability of
-interception.
+covers shared dwells, UTC acquisition midway through a train, mismatched
+lists and keys, obstruction accounting, single-tone and rolling cases,
+and physical quiet completion. The native audio fixture also checks
+direct and calibrated playback. These software tests do not establish
+hardware tuning performance or an interception probability.
 
 ### Sub9 waveform and carrier
 
@@ -624,8 +644,26 @@ datapump-gui --modem matrix --simulation --carrier 8.12515kHz --shift 0 \
 
 The live transmitter schedules first DATA on the next available launch point
 after audio preparation and playback lead. An optional Helper can start earlier.
-The remaining DATA words follow at the configured waveform cadence. The 6.25 Hz
-profile launches on even Unix UTC seconds. Its opening uses a separate key
+The remaining DATA words follow at the configured waveform cadence.
+
+For [shared FHSS dwells](#matrix-rf-hopping) the public calendar counts
+groups from the Unix epoch. With `g` groups per word and `k` per dwell, the
+base start for word `w` is group `w*g` in dwell `floor(w*g/k)`. Each group
+boundary falls on both the IQ and 48 kHz PCM grids. Residual samples go
+into the last group in each dwell, so the RF clock stays exact. On the
+4 s schedule above, a station ready at 2 s can launch near 2.667 s and
+retune at exactly 4 s. A late receiver derives the same phase from each
+candidate word address.
+
+For packed words longer than 2.048 s, additional launch points keep the
+wait within that limit. Divide the shortest word span into `h` intervals
+on the common sample grid, where `h` is the longest word span divided by
+2 s and rounded up. The address is `w*h + i`, where `i` selects a launch
+offset. Each continuation adds `h`, keeping that offset fixed for the
+entire transmission, including its RF changes and scored quiet slots.
+Shorter packed words have `h = 1`.
+
+Outside shared dwells, the 6.25 Hz profile launches on even Unix UTC seconds. Its opening uses a separate key
 context indexed by the even second divided by two. If the configured word
 lasts `W` seconds, each continuation uses `floor(scheduled word start / W)`.
 
@@ -2586,8 +2624,10 @@ stops computation or replay, and **Replay** starts the retained episode again.
 ### Observer/RX time
 
 The Console shows **Observer/RX** in both key modes. It divides the modeled
-time to detect DATA activity by the airtime of one accepted 10-bit DATA
-word, including padding. A smaller ratio means earlier detection relative to
+time to detect DATA activity by the mean scheduled duration of one
+accepted 10-bit DATA word, including padding. For shared dwells the
+estimate bounds elapsed time over the possible opening phases. It counts
+new RF choices at physical dwell changes. A smaller ratio means earlier detection relative to
 that word. For comparisons across waveforms, read the **time from DATA
 start** in the link plan. It includes leading quiet. A hopping plan also
 shows the time from the first emission. Padding alone can change the ratio
@@ -2609,7 +2649,7 @@ each in these examples below 800 MHz. EME uses 20 EU or 75 FCC shifts.
 
 | Preset | Off | Fake EU | Fake FCC | Detector at these settings |
 | --- | ---: | ---: | ---: | --- |
-| Acoustic | 31.25 µs¹ | 20.79 ms | 20.79 ms | First tone, fixed amplitude |
+| Acoustic | 31.25 µs¹ | 60.79 ms | 60.79 ms | First tone, fixed amplitude |
 | Sub9 | 117.3 s | Unsupported | Unsupported | First tone, diffuse |
 | EME | 0.655 ms | 29.81 ms | 30.04 ms | First tone, diffuse |
 | HF | 57.57 s | 3817 s | 3817 s | Sum of tone powers |
@@ -2781,7 +2821,9 @@ from 1%, 5%, 10% through 90% in steps of 10%, 95% and 99%. An independent
 cryptographic key for each replay selects affected dwells and assigns the
 two effects with equal probability. One removes the wanted signal during
 that dwell. The other raises the random background noise floor by 90 dB.
-Repeated visits to a frequency have separate draws. Quiet slots are excluded.
+All DATA groups in a shared dwell use the same draw, even when the
+payload changes. Repeated visits to a frequency have separate draws.
+Quiet slots are excluded.
 The receiver gets the resulting samples without the obstruction schedule.
 These runs omit the overlapping station and the ordinary scheduled tone
 interruption. The log gives transmitted, fully attenuated and noisy dwell
@@ -4494,10 +4536,13 @@ key domains from previous UTC formats.
 Enabled [RF hopping](#matrix-rf-hopping) appends a mode byte (FCC 1, EU 2,
 List 3) and a big-endian 32-bit dwell in milliseconds. The
 `datapump/matrix-fsk/rf-hop/v1` domain also binds the ordered Shift values
-as big-endian IEEE 754 binary64 Hz, canonicalizing zero. Each word starts a
-fresh series of Fisher–Yates permutations using the FHSS keystream indexed
-by cycle, with rejection sampling for unbiased draws. Random access uses
-the word address and dwell number without replaying prior words. Placement
+as big-endian IEEE 754 binary64 Hz, canonicalizing zero. The RF sequence
+uses Fisher–Yates permutations indexed by cycle, with rejection sampling
+for unbiased draws. For shared dwells, `datapump/matrix-fsk/address/packed/v1`
+and `datapump/matrix-fsk/address/utc/packed/v1` identify the two address
+modes. The RF permutation uses the launch offset and the global dwell
+number. Whitening, tone positions and phases remain word addressed.
+Other profiles restart the permutations for each word. Placement
 and phase use the derived hop key and the RF index at tone onset. An
 individual retune never changes the nominal FDMA or CDMA address.
 

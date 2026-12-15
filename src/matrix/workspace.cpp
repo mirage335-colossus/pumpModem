@@ -109,7 +109,7 @@ std::size_t workspace_budget_bytes(unsigned percent) {
 std::uint64_t estimate_workspace_bytes(const Profile& profile, const Search& search,
                                       WorkspaceUse use, std::optional<WorkspaceCarrier> carrier) {
     const auto tones = std::uint64_t{profile.tone_count()};
-    const auto samples = std::uint64_t{profile.block_samples()};
+    const auto samples = std::uint64_t{profile.max_word_samples()};
     const auto bins = std::uint64_t{2 * cell_samples};
     const auto rolling = profile.long_tone_energy();
     const auto deepest = profile.long_checkpoint_factor() == max_long_checkpoint_factor;

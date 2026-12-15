@@ -89,6 +89,9 @@ void append_u64(std::vector<std::uint8_t>& bytes, std::uint64_t value) {
 }
 
 std::string_view schedule_version(const Profile& profile, std::optional<std::uint64_t> opening) {
+    if (profile.packed())
+        return profile.address_mode == AddressMode::utc ? "datapump/matrix-fsk/address/utc/packed/v1" :
+                                                        "datapump/matrix-fsk/address/packed/v1";
     if (profile.address_mode != AddressMode::utc)
         return profile.utc_uniform_calendar() ? profile_address_version : address_version;
     if (profile.utc_uniform_calendar()) return profile.utc_exact_calendar() ? utc_uniform_version : utc_bucket_version;
@@ -199,11 +202,15 @@ void shuffle(std::span<int> values, RandomStream& random) {
     }
 }
 
-// A word starts a new independently addressed series of permutations.
+// Packed DATA indexes one public sequence by physical dwell. Other
+// profiles start a new independently addressed sequence at each word.
 // Bind the ordered list once, without treating individual hops as changes
 // to the nominal FDMA channel. The IF placement also follows the hop key.
 Crypto rf_hop_key(const Crypto& key, const ScheduleContext& source) {
-    auto context = address_context(source, rf_hop_domain);
+    Schedule origin{};
+    if (source.profile.packed()) origin.ordinal = source.schedule.ordinal % source.profile.address_step();
+    auto context = address_context({source.profile, source.profile.packed() ? origin : source.schedule,
+                                    source.version, source.channel}, rf_hop_domain);
     for (double shift : source.profile.fhss.shifts_hz)
         append_u64(context, std::bit_cast<std::uint64_t>(shift == 0. ? 0. : shift));
     return key.confidentiality_child(context);
@@ -212,22 +219,34 @@ Crypto rf_hop_key(const Crypto& key, const ScheduleContext& source) {
 class HopOrder {
 public:
     HopOrder(const Crypto& key, const ScheduleContext& source)
-        : key(rf_hop_key(key, source)), order(source.profile.fhss.shifts_hz.size()) {}
+        : key(rf_hop_key(key, source)), order(source.profile.fhss.shifts_hz.size()),
+          first(0) {
+        const auto layout = source.profile.dwell_layout();
+        if (layout.slots == 1) return;
+        const auto ordinal = source.schedule.ordinal / layout.stride;
+        const auto tail = (ordinal % layout.slots) * layout.groups / layout.slots;
+        if (ordinal / layout.slots > (std::numeric_limits<std::uint64_t>::max() - tail) / layout.groups)
+            throw std::overflow_error("Matrix FHSS dwell ordinal overflow.");
+        first = ordinal / layout.slots * layout.groups + tail;
+    }
 
     std::uint8_t channel(std::size_t hop) {
-        const auto cycle = hop / order.size();
+        if (hop > std::numeric_limits<std::uint64_t>::max() - first)
+            throw std::overflow_error("Matrix FHSS hop overflow.");
+        const auto index = first + hop;
+        const auto cycle = index / order.size();
         if (cycle != loaded) {
             RandomStream random(key, cycle);
             std::iota(order.begin(), order.end(), 0);
             shuffle(order, random);
             loaded = cycle;
         }
-        return static_cast<std::uint8_t>(order[hop % order.size()]);
+        return static_cast<std::uint8_t>(order[index % order.size()]);
     }
     const Crypto key;
 private:
     std::vector<int> order;
-    std::size_t loaded = std::numeric_limits<std::size_t>::max();
+    std::uint64_t first, loaded = std::numeric_limits<std::uint64_t>::max();
 };
 
 bool add_independent_row(std::array<std::uint16_t, 10>& basis, std::uint16_t row) {
@@ -555,7 +574,7 @@ void Profile::validate() const {
         high + extra_extent >= static_cast<double>(audio_rate) / 2.0) {
         throw std::invalid_argument("Matrix FSK allocation exceeds the non-aliased audio band");
     }
-    if (!long_hold && block_samples() > std::size_t(symbols) * 64 * cell_samples * 32) {
+    if (!long_hold && max_word_samples() > std::size_t(symbols) * 64 * cell_samples * 32) {
         throw std::invalid_argument("Matrix block exceeds the configured waveform bound");
     }
     if (long_hold && !long_waveform_samples_fit()) {
@@ -563,10 +582,88 @@ void Profile::validate() const {
     }
 }
 
+std::uint64_t Profile::word_offset(std::uint64_t first_ordinal, std::uint64_t words) const {
+    const auto layout = dwell_layout();
+    const auto block = layout.offset(layout.groups, 0);
+    constexpr auto limit = std::numeric_limits<std::uint64_t>::max();
+    if (!block || words > limit / block) throw std::overflow_error("Matrix word clock overflow.");
+    const auto span = words * block;
+    if (!layout.remainder) return span;
+    const auto k = layout.slots, rem = layout.groups % k;
+    const auto gaps = words / k * rem + (layout.phase(first_ordinal) + words % k * rem) / k;
+    if (gaps > (limit - span) / layout.remainder) throw std::overflow_error("Matrix dwell clock overflow.");
+    return span + gaps * layout.remainder;
+}
+
+std::uint64_t Profile::word_index(std::uint64_t first_ordinal, std::uint64_t sample) const {
+    const auto layout = dwell_layout();
+    if (!layout.remainder) return sample / (layout.groups * layout.span);
+    return layout.locate(first_ordinal, sample).group / layout.groups;
+}
+
+// Map the interleaved launch points onto the sampled calendar. A train
+// advances by stride each word, keeping the same delay from its base grid.
+// The last subinterval absorbs all residual samples at a physical retune.
+static std::uint64_t packed_opening_at_or_before(const Profile& p, std::uint64_t sample) {
+    const auto word = p.word_index(0, sample);
+    const auto stride = p.address_step();
+    if (stride == 1) return word;
+    const auto step = p.pcm_grid_step();
+    const auto within = (sample - p.word_offset(0, word)) / step;
+    const auto offset = ((within + 1) * stride - 1) / (p.block_samples() / step);
+    return word * stride + std::min(stride - 1, offset);
+}
+
+UtcTime utc_opening_time(std::uint64_t opening, const Profile& p) {
+    if (!p.packed()) return utc_opening_time(opening, p.utc_opening_period());
+    const auto stride = p.address_step();
+    const auto step = p.pcm_grid_step();
+    const auto offset = (opening % stride) * (p.block_samples() / step) / stride * step;
+    const auto base = p.word_offset(0, opening / stride);
+    if (base > std::numeric_limits<std::uint64_t>::max() - offset)
+        throw std::overflow_error("Matrix UTC packed opening exceeds the time range.");
+    return utc_address_time(base + offset, std::chrono::nanoseconds{p.iq_sample_period_ns()});
+}
+
+std::uint64_t utc_opening_address(UtcTime start, const Profile& p) {
+    if (!p.packed()) return utc_opening_address(start, p.utc_opening_period());
+    const auto sample = utc_opening_address(start, std::chrono::nanoseconds{p.iq_sample_period_ns()});
+    const auto address = packed_opening_at_or_before(p, sample);
+    if (utc_opening_time(address, p) != start)
+        throw std::invalid_argument("Matrix packed opening must begin at a scheduled DATA word.");
+    return address;
+}
+
+UtcTime utc_data_start_at_or_after(UtcTime time, const Profile& p) {
+    if (!p.packed()) return utc_data_start_at_or_after(time, p.utc_opening_period());
+    const auto sample = utc_address_for(time, std::chrono::nanoseconds{p.iq_sample_period_ns()});
+    const auto address = packed_opening_at_or_before(p, sample);
+    return utc_opening_time(address + (utc_opening_time(address, p) < time), p);
+}
+
+UtcAddressRange utc_packed_addresses(const Profile& p, UtcTime first, UtcTime last, UtcArrivalWindow arrival) {
+    if (!p.packed()) throw std::invalid_argument("Matrix UTC packed clock requires shared dwells.");
+    const auto [earliest, latest] = utc_capture_range(first, last, arrival);
+    if (earliest > latest) return {};
+    const auto tick = p.iq_sample_period_ns();
+    auto begin = packed_opening_at_or_before(p, earliest / tick);
+    if (utc_opening_time(begin, p).time_since_epoch().count() < earliest) ++begin;
+    const auto end = packed_opening_at_or_before(p, latest / tick);
+    if (end < begin) return {};
+    if (end - begin >= max_utc_candidates)
+        throw std::invalid_argument("Matrix UTC capture interval exceeds the supported packed menu.");
+    return {begin, static_cast<unsigned>(end - begin + 1)};
+}
+
 std::uint64_t utc_transmit_word_address(const Profile& profile, UtcTime physical_opening, std::size_t word) {
     profile.validate();
-    (void)utc_opening_address(physical_opening, profile.utc_opening_period());
+    const auto opening = utc_opening_address(physical_opening, profile);
     const auto start = physical_opening.time_since_epoch().count();
+    if (profile.packed()) {
+        if (profile.word_offset(opening, word) > std::uint64_t((max_utc_time - start) / profile.iq_sample_period_ns()))
+            throw std::overflow_error("Matrix UTC DATA word exceeds the time range.");
+        return opening + word * profile.address_step();
+    }
     const auto word_duration = profile.utc_slot().count();
     if (word > static_cast<std::uint64_t>((max_utc_time - start) / word_duration))
         throw std::overflow_error("Matrix UTC DATA word exceeds the time range.");
@@ -675,7 +772,8 @@ Schedule make_addressed_schedule(const Profile& profile, const Crypto& key, std:
         auto& tone = schedule.tones[tone_index];
         const auto symbol = static_cast<std::size_t>(order[tone_index]);
         tone.symbol = static_cast<std::uint8_t>(symbol);
-        if (hops) tone.fhss_channel = hops->channel(profile.tone_offset(tone_index) / profile.dwell_samples());
+        if (hops) tone.fhss_channel = hops->channel(
+            (profile.dwell_phase(ordinal) + profile.tone_offset(tone_index, ordinal)) / profile.dwell_samples());
         const auto slot = std::uint32_t(tone_index) | (std::uint32_t(tone.fhss_channel) << 16);
         const auto& placement_key = hops ? hops->key : key;
         RandomStream phase(placement_key, source, phase_domain, slot);
@@ -707,7 +805,10 @@ Schedule make_addressed_schedule(const Profile& profile, const Crypto& key, std:
 
 Schedule make_schedule(const Profile& profile, const Crypto& key, std::uint64_t ordinal) {
     profile.validate();
-    if (profile.address_mode == AddressMode::utc) (void)utc_address_time(ordinal, profile.utc_key_slot());
+    if (profile.address_mode == AddressMode::utc) {
+        if (profile.packed()) (void)utc_opening_time(ordinal, profile);
+        else (void)utc_address_time(ordinal, profile.utc_key_slot());
+    }
     return make_addressed_schedule(profile, key, ordinal, {});
 }
 
@@ -715,7 +816,7 @@ std::vector<double> fhss_shifts(const Profile& profile, const Crypto& key, std::
                                std::optional<std::uint64_t> opening, std::size_t first, std::size_t count) {
     profile.validate();
     if (!profile.fhss.enabled()) return {};
-    const auto limit = 1 + (profile.block_samples() - 1) / profile.dwell_samples();
+    const auto limit = 1 + (profile.dwell_phase(ordinal) + profile.word_samples(ordinal) - 1) / profile.dwell_samples();
     if (count > 200 || first > limit || count > limit - first)
         throw std::invalid_argument("Matrix FHSS preview exceeds its word or 200 hops.");
     Schedule word;
@@ -732,7 +833,7 @@ std::vector<double> fhss_shifts(const Profile& profile, const Crypto& key, std::
 Schedule make_utc_opening_schedule(const Profile& profile, const Crypto& key, std::uint64_t opening) {
     profile.validate();
     if (profile.address_mode != AddressMode::utc) throw std::invalid_argument("Matrix opening schedules require UTC addressing");
-    const auto ordinal = utc_address_for(utc_opening_time(opening, profile.utc_opening_period()), profile.utc_key_slot());
+    const auto ordinal = utc_transmit_word_address(profile, utc_opening_time(opening, profile), 0);
     if (profile.utc_uniform_calendar()) return make_addressed_schedule(profile, key, ordinal, {});
     return make_addressed_schedule(profile, key, ordinal, opening);
 }
@@ -764,7 +865,7 @@ void modulate_into(const Profile& profile, const Schedule& schedule, std::uint16
     profile.validate();
     validate_message(profile, schedule, payload);
     if (!std::isfinite(amplitude) || amplitude < 0.0f || amplitude > 1.0f) throw std::invalid_argument("Matrix amplitude must be finite and between zero and one");
-    if (output.size() != profile.block_samples())
+    if (output.size() != profile.word_samples(schedule.ordinal))
         throw std::invalid_argument("Matrix output span must match the configured DATA block");
     const auto word = static_cast<std::uint16_t>((payload & 0x03ffU) ^ schedule.word_mask);
     const auto tone_samples = profile.tone_samples();
@@ -777,15 +878,15 @@ void modulate_into(const Profile& profile, const Schedule& schedule, std::uint16
             const auto last_tone = end_tone - 1;
             const auto first_tone_bin = static_cast<int>(schedule.tones[first_tone].position[word]) + first_bin;
             const auto last_tone_bin = static_cast<int>(schedule.tones[last_tone].position[word]) + first_bin;
-            render_iq_ramp(output.subspan(profile.tone_offset(first_tone) - ramp, ramp), first_tone_bin,
+            render_iq_ramp(output.subspan(profile.tone_offset(first_tone, schedule.ordinal) - ramp, ramp), first_tone_bin,
                            schedule.tones[first_tone].phase_quarters, amplitude, true);
             for (auto tone_index = first_tone; tone_index < end_tone; ++tone_index) {
-                const auto offset = profile.tone_offset(tone_index);
+                const auto offset = profile.tone_offset(tone_index, schedule.ordinal);
                 const auto bin = static_cast<int>(schedule.tones[tone_index].position[word]) + first_bin;
                 render_iq_tone(output.subspan(offset, tone_samples), bin,
                                schedule.tones[tone_index].phase_quarters, amplitude);
             }
-            const auto ramp_offset = profile.tone_offset(last_tone) + tone_samples;
+            const auto ramp_offset = profile.tone_offset(last_tone, schedule.ordinal) + tone_samples;
             render_iq_ramp(output.subspan(ramp_offset, ramp), last_tone_bin,
                            schedule.tones[last_tone].phase_quarters, amplitude, false);
         }
@@ -814,16 +915,16 @@ std::vector<Sample> modulate(const Profile& profile, const Schedule& schedule,
     profile.validate();
     if (profile.long_tone_energy())
         throw std::invalid_argument("Long Matrix DATA requires streaming waveform generation");
-    std::vector<Sample> output(profile.block_samples());
+    std::vector<Sample> output(profile.word_samples(schedule.ordinal));
     modulate_into(profile, schedule, payload, output, amplitude);
     return output;
 }
 
 AudioWaveform::AudioWaveform(const Profile& profile, const Schedule& schedule,
                              std::uint16_t payload, float amplitude)
-    : profile_(profile), amplitude_(amplitude) {
+    : profile_(profile), ordinal_(schedule.ordinal), amplitude_(amplitude) {
     profile_.validate();
-    if (!profile_.audio_samples_fit(profile_.block_samples()))
+    if (!profile_.audio_samples_fit(profile_.word_samples(schedule.ordinal)))
         throw std::invalid_argument("Matrix waveform exceeds the platform audio sample range");
     validate_message(profile_, schedule, payload);
     if (!std::isfinite(amplitude_) || amplitude_ < 0.0f || amplitude_ > 1.0f) {
@@ -834,7 +935,7 @@ AudioWaveform::AudioWaveform(const Profile& profile, const Schedule& schedule,
     for (const auto& tone : schedule.tones) {
         tones_.push_back({tone.position[word], tone.phase_quarters});
     }
-    sample_count_ = profile_.audio_samples(profile_.block_samples());
+    sample_count_ = profile_.audio_samples(profile_.word_samples(schedule.ordinal));
 }
 
 float Profile::fhss_gain(std::size_t word_sample, unsigned rate) const {
@@ -872,7 +973,7 @@ std::size_t AudioWaveform::render(std::span<float> output, std::size_t first_fra
         const auto last_tone = last_frame / tone_audio_samples;
         for (auto tone_index = first_frame / tone_audio_samples; tone_index <= last_tone; ++tone_index) {
             const auto& tone = tones_[tone_index];
-            const auto tone_start = profile_.audio_samples(profile_.tone_offset(tone_index));
+            const auto tone_start = profile_.audio_samples(profile_.tone_offset(tone_index, ordinal_));
             const auto bin = static_cast<int>(tone.position) + first_bin;
             render_audio_segment(destination, first_frame, tone_start, tone_audio_samples,
                                  frequencies, bin, tone.phase_quarters, amplitude_, tone_start);
@@ -895,15 +996,15 @@ std::size_t AudioWaveform::render(std::span<float> output, std::size_t first_fra
         const auto& last = tones_[last_tone];
         const int first_tone_bin = static_cast<int>(first.position) + first_bin;
         const int last_tone_bin = static_cast<int>(last.position) + first_bin;
-        const auto first_start = profile_.audio_samples(profile_.tone_offset(first_tone));
-        const auto last_start = profile_.audio_samples(profile_.tone_offset(last_tone));
-        const auto ramp_up_start = profile_.audio_samples(profile_.tone_offset(first_tone) - ramp);
-        const auto ramp_down_start = profile_.audio_samples(profile_.tone_offset(last_tone) + profile_.tone_samples());
+        const auto first_start = profile_.audio_samples(profile_.tone_offset(first_tone, ordinal_));
+        const auto last_start = profile_.audio_samples(profile_.tone_offset(last_tone, ordinal_));
+        const auto ramp_up_start = profile_.audio_samples(profile_.tone_offset(first_tone, ordinal_) - ramp);
+        const auto ramp_down_start = profile_.audio_samples(profile_.tone_offset(last_tone, ordinal_) + profile_.tone_samples());
         render_audio_segment(destination, first_frame, ramp_up_start, audio_ramp_samples,
                              frequencies, first_tone_bin, first.phase_quarters, amplitude_, first_start, true, false);
         for (auto tone_index = first_tone; tone_index < end_tone; ++tone_index) {
             const auto& tone = tones_[tone_index];
-            const auto tone_start = profile_.audio_samples(profile_.tone_offset(tone_index));
+            const auto tone_start = profile_.audio_samples(profile_.tone_offset(tone_index, ordinal_));
             const auto bin = static_cast<int>(tone.position) + first_bin;
             render_audio_segment(destination, first_frame, tone_start, tone_audio_samples,
                                  frequencies, bin, tone.phase_quarters, amplitude_, tone_start);

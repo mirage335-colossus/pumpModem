@@ -4235,14 +4235,21 @@ void matrix_console_applies_link_presets() {
     app.activate(load);
     settle();
     check(app.field(F::matrix_fhss_dwell).selected=="auto"&&
-          app.field(F::matrix_link_plan).text.find("0.4 s dwell · 4 dwells per DATA word")!=std::string::npos&&
-          app.field(F::matrix_fhss_status).text.find("1.184 s active per 1.6 s DATA word")!=std::string::npos&&
-          app.field(F::matrix_link_plan).text.find("1.60 s per 10-bit word")!=std::string::npos,
-          "Matrix Console padded a short Auto FHSS word to a long dwell");
-    app.select(F::matrix_fhss_dwell,"40");
+          app.field(F::matrix_link_plan).text.find("40 s dwell · 33 DATA words per dwell")!=std::string::npos&&
+          app.field(F::matrix_fhss_status).text.find("35.112 s active per full 40 s dwell")!=std::string::npos&&
+          app.field(F::matrix_link_plan).text.find("1.21 s per 10-bit word")!=std::string::npos,
+          "Matrix Console did not account for shared Auto FHSS dwells");
+    app.select(F::matrix_fhss_dwell,"4");
     settle();
-    check(app.field(F::matrix_fhss_status).text.find("1.064 s active per 40 s DATA word")!=std::string::npos,
-          "Matrix Console lost the manual dwell or hid its quiet tail");
+    check(app.field(F::matrix_link_plan).text.find("4 s dwell · 3 DATA words per dwell")!=std::string::npos&&
+          app.field(F::matrix_fhss_status).text.find("3.192 s active per full 4 s dwell")!=std::string::npos&&
+          app.field(F::matrix_link_plan).text.find("1.33 s per 10-bit word")!=std::string::npos&&
+          launch_command::parse_matrix_link(app.field(F::matrix_link_command).text).fhss_dwell=="4",
+          "Matrix Console lost the manual dwell or its shared word timing");
+    app.select(F::matrix_fhss_dwell,"0.4");
+    settle();
+    check(app.field(F::matrix_fhss_status).text.find("1.184 s active per 1.6 s DATA word")!=std::string::npos,
+          "Matrix Console lost the multi-dwell word timing");
     app.edit(command,"--tx-power 1W --path-loss-db 4.21 --noise-dbm-hz -73.5 --extra-margin-db 20 "
         "--oscillator crystal --rf-oscillator crystal --spread-preset acoustic-worst --waveform auto "
         "--shift 0 --carrier auto --oscillator-environment verified-lock");
@@ -4302,7 +4309,7 @@ void matrix_console_applies_link_presets() {
     check_observer("first-tone search","0.03125 ms from DATA start",.0000610351562,true);
     app.select(F::matrix_fhss,"fake-fcc");
     settle();
-    check_observer("first-tone search","20.79 ms from DATA start",.0259915315);
+    check_observer("first-tone search","60.79 ms from DATA start",.0607932252*59./40.);
     check(app.field(F::matrix_link_plan).text.find("0.7932 ms from RF onset")!=std::string::npos,
           "Acoustic hopping did not separate the quiet guard from RF onset");
     app.select(F::matrix_fhss,"off");

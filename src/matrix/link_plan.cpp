@@ -1470,20 +1470,20 @@ void configure_fhss(Profile& profile, const Fhss& settings, std::optional<double
         // first so equal durations keep the larger coherent groups. Rolling
         // holds have no dwell padding, so their fallback stays at 40 s.
         auto fallback_ms = p.fhss.dwell_ms;
-        auto shortest_word = p.block_samples();
+        auto shortest_word = p.mean_word_seconds();
         // Keep the Auto policy tied to the displayed ratio for this
         // candidate's complete padded word. A bound is not a privacy test.
         for (auto it = fhss_dwells_ms.rbegin() + 1; it != fhss_dwells_ms.rend(); ++it) {
             p.fhss.dwell_ms = *it;
             if (p.guarded_hops() && !p.tones_per_hop()) break;
-            const auto word = p.block_samples();
+            const auto word = p.mean_word_seconds();
             if (word < shortest_word) {
                 shortest_word = word;
                 fallback_ms = *it;
             }
-            if (word <= p.dwell_samples()) continue;
+            if (p.block_samples() <= p.dwell_samples()) continue;
             candidate.profile = p;
-            candidate.word_seconds = word / p.iq_rate_hz();
+            candidate.word_seconds = word;
             const auto estimate = estimate_data_observer(candidate);
             if (estimate && estimate->time_ratio > 1.) {
                 profile = std::move(p);
@@ -1673,11 +1673,10 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
             auto& p = plan.profile;
             configure_fhss(p, inputs.fhss, plan.cn0_db_hz, inputs.spread);
             if (!p.long_tone_energy()) {
-                plan.word_seconds = p.block_samples() / p.iq_rate_hz();
+                plan.word_seconds = p.mean_word_seconds();
                 // Only complete, flat tones count toward the link budget.
                 // Each additional 20 ms cosine ramp costs 3/8 full power.
-                const auto dwells = p.block_samples() / p.dwell_samples();
-                plan.tx_joules_per_bit *= 1. + .015 * dwells * p.iq_rate_hz() / p.data_energy_samples();
+                plan.tx_joules_per_bit *= 1. + .015 * p.groups_per_word() * p.iq_rate_hz() / p.data_energy_samples();
                 plan.search = plan_search_for_profile(inputs, p);
                 break;
             }

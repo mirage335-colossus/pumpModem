@@ -379,18 +379,123 @@ struct Profile {
     constexpr std::size_t flat_offset() const {
         return (hopping || fhss.dwell_ms == 400 ? 2 : 4) * ramp_samples();
     }
-    constexpr std::size_t tones_per_hop() const {
-        return guarded_hops() && tone_samples() && dwell_samples() > 2 * flat_offset()
-            ? (dwell_samples() - 2 * flat_offset()) / tone_samples() : 0;
+    // Tone groups are fixed across DATA words, including a possibly
+    // shorter last group. A dwell holds one or more such groups. A guard
+    // is needed at each RF edge, while every group has its own ramps.
+    struct DwellLayout {
+        std::size_t tones, groups, slots, span, remainder;
+        std::size_t stride = 1;
+        constexpr std::size_t phase(std::uint64_t ordinal) const {
+            return (ordinal / stride % slots) * groups % slots;
+        }
+        constexpr std::size_t longest() const {
+            return groups * span + (groups + slots - 1) / slots * remainder;
+        }
+        constexpr std::size_t offset(std::size_t group, std::uint64_t ordinal) const {
+            return group * span + ((phase(ordinal) + group) / slots) * remainder;
+        }
+        struct Position {
+            std::uint64_t group;
+            std::size_t slot, sample;
+        };
+        // Invert the sampled calendar directly, including the last slot's
+        // residual samples. Splitting first keeps long stream offsets in range.
+        constexpr Position locate(std::uint64_t ordinal, std::uint64_t sample) const {
+            const auto dwell = slots * span + remainder;
+            const auto first = phase(ordinal);
+            const auto shifted = sample % dwell + first * span;
+            const auto local = static_cast<std::size_t>(shifted % dwell);
+            const auto slot = std::min(slots - 1, local / span);
+            return {(sample / dwell + shifted / dwell) * slots + slot - first, slot, local - slot * span};
+        }
+    };
+    constexpr std::size_t pcm_grid_step() const {
+        return iq_rate() / std::gcd(iq_rate(), audio_rate);
     }
-    constexpr std::size_t tone_offset(std::size_t slot) const {
-        const auto q = tones_per_hop();
-        if (!q) return slot * tone_samples();
-        return slot / q * dwell_samples() + flat_offset() + (slot % q) * tone_samples();
+    constexpr DwellLayout dwell_layout() const {
+        const auto n = tone_count(), tone = tone_samples(), dwell = dwell_samples(), edge = flat_offset();
+        if (!guarded_hops() || !n || !tone || dwell < 2 * edge + tone)
+            return {0, 1, 1, n * tone, 0};
+        const auto q = (dwell - 2 * edge) / tone;
+        DwellLayout best{q, (n + q - 1) / q, 1, dwell, 0};
+        if (!fhss.enabled()) return best;
+        // Round group boundaries to exact 48 kHz frame positions. Put
+        // the residual samples in the last group of each physical dwell.
+        const auto step = pcm_grid_step();
+        // Long packed words still need frequent legal UTC launches. Each
+        // launch offset is fixed throughout a train. Only the address
+        // stride changes, so it adds no new projection patterns.
+        const auto calendar = [&](DwellLayout layout) {
+            if (address_mode == AddressMode::utc && layout.slots > 1 &&
+                layout.longest() > std::size_t(max_automatic_utc_opening_period.count() / iq_sample_period_ns()))
+                layout.stride = 1 + (layout.longest() - 1) / (2 * iq_rate());
+            return layout;
+        };
+        const auto whole = dwell / (n * tone + 2 * edge);
+        if (whole >= 2) {
+            const auto span = dwell / whole / step * step;
+            return calendar({n, 1, whole, span, dwell - whole * span});
+        }
+        // When whole words fit poorly, try halves and thirds. These
+        // bound acquisition to at most three distinct timing templates.
+        // Each edge slot reserves one retune quiet interval and two ramps.
+        for (std::size_t k : {2u, 3u}) {
+            const auto span = dwell / k / step * step;
+            if (span < edge + ramp_samples() + tone) continue;
+            const auto capacity = (span - edge - ramp_samples()) / tone;
+            const auto groups = (n + capacity - 1) / capacity;
+            if (groups * best.slots >= best.groups * k) continue;
+            const auto per_group = (n + groups - 1) / groups;
+            best = {per_group, groups, k, span, dwell - k * span};
+        }
+        return calendar(best);
     }
+    constexpr std::size_t tones_per_hop() const { return dwell_layout().tones; }
+    constexpr std::size_t groups_per_word() const { return dwell_layout().groups; }
+    constexpr std::size_t groups_per_dwell() const { return dwell_layout().slots; }
+    constexpr bool packed() const { return groups_per_dwell() > 1; }
+    constexpr bool fractional_dwell() const {
+        const auto layout = dwell_layout();
+        return layout.slots > 1 && layout.groups > 1;
+    }
+    constexpr std::size_t words_per_dwell() const {
+        const auto layout = dwell_layout();
+        return layout.groups == 1 ? layout.slots : 1;
+    }
+    constexpr std::size_t group_offset(std::size_t group, std::uint64_t ordinal) const {
+        return dwell_layout().offset(group, ordinal);
+    }
+    constexpr std::size_t dwell_phase(std::uint64_t ordinal) const {
+        const auto layout = dwell_layout();
+        return layout.phase(ordinal) * layout.span;
+    }
+    constexpr std::size_t tone_offset(std::size_t slot, std::uint64_t ordinal = 0) const {
+        const auto layout = dwell_layout();
+        if (!layout.tones) return slot * tone_samples();
+        const auto group = slot / layout.tones;
+        const bool interior = layout.groups > 1 && (layout.phase(ordinal) + group) % layout.slots != 0;
+        return layout.offset(group, ordinal) + (interior ? ramp_samples() : flat_offset()) +
+            slot % layout.tones * tone_samples();
+    }
+    // A fixed scoring span covers every flat tone. Only trailing padding
+    // may extend into the additional samples of a longer word slot.
     constexpr std::size_t block_samples() const {
-        const auto q = tones_per_hop();
-        return q ? ((tone_count() + q - 1) / q) * dwell_samples() : tone_count() * tone_samples();
+        const auto layout = dwell_layout();
+        return layout.offset(layout.groups, 0);
+    }
+    constexpr std::size_t max_word_samples() const {
+        return dwell_layout().longest();
+    }
+    constexpr std::size_t word_samples(std::uint64_t ordinal) const {
+        const auto layout = dwell_layout();
+        return layout.offset(layout.groups, ordinal);
+    }
+    std::uint64_t word_offset(std::uint64_t first_ordinal, std::uint64_t words) const;
+    std::uint64_t word_index(std::uint64_t first_ordinal, std::uint64_t sample) const;
+    constexpr double mean_word_seconds() const {
+        const auto layout = dwell_layout();
+        return layout.slots > 1 ? (fhss.dwell_ms / 1000.) * layout.groups / layout.slots :
+            double(block_samples()) / iq_rate_hz();
     }
     constexpr double data_energy_samples() const {
         return fhss.enabled() ? double(tone_count()) * tone_samples() : double(block_samples());
@@ -440,12 +545,17 @@ struct Profile {
         const auto starts = short_ssb_confirmation_starts();
         return starts ? starts * acquisition_step_samples() + block_samples() / 2 : 0;
     }
-    constexpr bool utc_uniform_calendar() const { return waveform != Waveform::standard || long_tone_energy(); }
-    constexpr bool utc_exact_calendar() const { return utc_opening_period() != utc_data_start_period; }
+    constexpr bool utc_uniform_calendar() const {
+        return waveform != Waveform::standard || long_tone_energy() || packed();
+    }
+    constexpr bool utc_exact_calendar() const { return packed() || utc_opening_period() != utc_data_start_period; }
+    // Packed UTC openings have unequal intervals. This is the longest
+    // interval for sizing. Use the profile overloads below for UTC dates.
     constexpr std::chrono::nanoseconds utc_opening_period() const { return utc_calendar().period; }
     constexpr std::chrono::nanoseconds utc_key_slot() const { return utc_calendar().slot; }
     constexpr std::uint64_t address_step() const {
         if (address_mode != AddressMode::utc || !utc_uniform_calendar()) return 1;
+        if (packed()) return dwell_layout().stride;
         const auto [period, slot] = utc_calendar();
         return period == utc_data_start_period ? 1 : utc_slot() / slot;
     }
@@ -459,6 +569,15 @@ private:
     constexpr UtcCalendar utc_calendar() const {
         constexpr auto one_second = std::chrono::seconds(1);
         const auto word_duration = utc_slot();
+        if (packed()) {
+            const auto layout = dwell_layout();
+            const auto step = pcm_grid_step(), units = block_samples() / step;
+            const auto minimum = units / layout.stride * step;
+            const auto maximum = (units + layout.stride - 1) / layout.stride * step +
+                layout.longest() - block_samples();
+            const auto tick = std::chrono::nanoseconds(iq_sample_period_ns());
+            return {maximum * tick, minimum * tick};
+        }
         if (!utc_uniform_calendar()) return {utc_data_start_period, word_duration};
         const auto minimum_slot = word_duration >= utc_data_start_period ? utc_data_start_period :
             word_duration >= one_second ? one_second : std::chrono::milliseconds(500);
@@ -474,8 +593,14 @@ private:
     }
 };
 
+// Profile-aware conversions include the IQ/PCM rounding gap at each dwell boundary.
+UtcTime utc_data_start_at_or_after(UtcTime, const Profile&);
+UtcTime utc_opening_time(std::uint64_t opening, const Profile&);
+std::uint64_t utc_opening_address(UtcTime exact_start, const Profile&);
+
 // Address of a word on the physical DATA cadence from an exact legal opening.
 std::uint64_t utc_transmit_word_address(const Profile&, UtcTime physical_opening, std::size_t word);
+UtcAddressRange utc_packed_addresses(const Profile&, UtcTime first, UtcTime last, UtcArrivalWindow);
 
 struct Tone {
     std::array<std::uint16_t, words> position{};
@@ -506,6 +631,7 @@ private:
     };
 
     Profile profile_;
+    std::uint64_t ordinal_{};
     std::vector<ToneState> tones_;
     std::size_t sample_count_{};
     float amplitude_{};

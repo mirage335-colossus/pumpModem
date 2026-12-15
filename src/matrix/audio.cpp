@@ -43,27 +43,35 @@ std::optional<PlaybackFhssPosition> playback_fhss_position(const Profile& profil
     const auto relative = supplied_frame - schedule.first_frame;
     if (relative < schedule.leading_frames) return {};
     const auto frame = relative - schedule.leading_frames;
-    const auto word_frames = profile.audio_samples(profile.block_samples());
     const auto dwell_frames = profile.audio_samples(profile.dwell_samples());
-    if (!word_frames || !dwell_frames) return {};
-    if (frame / word_frames > std::numeric_limits<std::size_t>::max()) return {};
-    const auto word = static_cast<std::size_t>(frame / word_frames);
+    if (!dwell_frames) return {};
+    const auto word64 = profile.word_index(schedule.ordinal, detail::iq_sample_at_pcm_frame(profile, frame));
+    if (word64 > std::numeric_limits<std::size_t>::max()) return {};
+    const auto word = static_cast<std::size_t>(word64);
+    if (word64 > (std::numeric_limits<std::uint64_t>::max() - schedule.ordinal) / profile.address_step()) return {};
+    const auto ordinal = schedule.ordinal + word64 * profile.address_step();
     if ((schedule.words && word >= schedule.words) ||
         (!payloads.empty() && (word >= payloads.size() || payloads[word] == quiet_transmit_slot))) return {};
-    const auto within = static_cast<std::size_t>(frame % word_frames);
-    const auto hop = within / dwell_frames;
+    const auto word_start = detail::pcm_frame_at_iq(profile, profile.word_offset(schedule.ordinal, word));
+    if (frame < word_start) return {};
+    const auto within = static_cast<std::size_t>(frame - word_start);
+    std::size_t hop = 0;
     if (profile.long_tone_energy()) {
         if (profile.fhss_gain(within, audio_rate) == 0.f) return {};
+        hop = within / dwell_frames;
     } else {
-        const auto per_hop = profile.tones_per_hop();
+        const auto layout = profile.dwell_layout();
+        const auto per_hop = layout.tones;
         if (!per_hop) return {};
-        const auto first = hop * per_hop;
+        const auto position = layout.locate(ordinal, detail::iq_sample_at_pcm_frame(profile, within));
+        const auto first = static_cast<std::size_t>(position.group) * per_hop;
         if (first >= profile.tone_count()) return {};
         const auto last = std::min(first + per_hop, profile.tone_count()) - 1;
         const auto ramp = profile.ramp_samples();
-        const auto begin = profile.audio_samples(profile.tone_offset(first) - ramp);
-        const auto end = profile.audio_samples(profile.tone_offset(last) + profile.tone_samples() + ramp);
+        const auto begin = profile.audio_samples(profile.tone_offset(first, ordinal) - ramp);
+        const auto end = profile.audio_samples(profile.tone_offset(last, ordinal) + profile.tone_samples() + ramp);
         if (within < begin || within >= end) return {};
+        hop = (profile.dwell_phase(ordinal) + profile.tone_offset(first, ordinal)) / profile.dwell_samples();
     }
     return PlaybackFhssPosition{word, hop};
 }
@@ -74,7 +82,7 @@ double playback_fhss_shift(const Profile& profile, const Crypto& key, const Play
     auto opening = schedule.utc_opening;
     if (position.word) {
         if (opening) {
-            address = utc_transmit_word_address(profile, utc_opening_time(*opening, profile.utc_opening_period()),
+            address = utc_transmit_word_address(profile, utc_opening_time(*opening, profile),
                                                 position.word);
             opening.reset();
         } else {
@@ -112,7 +120,7 @@ void validate_transmit_words(const Profile& profile, std::span<const std::uint16
         for (const auto payload : payloads)
             if (payload > 0x03ffU) throw Error("Matrix payload words must be 10-bit values.");
     }
-    const auto block = profile.block_samples();
+    const auto block = profile.max_word_samples();
     if (!block || payloads.size() > std::numeric_limits<std::size_t>::max() / block)
         throw Error("Matrix transmission sample count overflows.");
     if (!profile.audio_samples_fit(block * payloads.size()))
@@ -185,7 +193,6 @@ void schedule_utc_transmission(const Profile& profile, const Crypto* reusable_ke
         reinterpret_cast<const std::uint8_t*>(identity_label.data()), identity_label.size()}) : Bytes{};
     const auto lead = ceil<nanoseconds>(duration<double>(audio::minimum_lead_seconds())) + handoff_slack;
     const auto helper_duration = nanoseconds(helper_lead * profile.iq_sample_period_ns());
-    const auto slot = profile.utc_slot();
     const auto period = profile.utc_opening_period();
     const auto clock = [] { return time_point_cast<nanoseconds>(system_clock::now()); };
     const auto check_stop = [&] {
@@ -199,14 +206,17 @@ void schedule_utc_transmission(const Profile& profile, const Crypto* reusable_ke
         const auto reserve = lead + helper_duration + preparation;
         if (start < UtcTime{} || reserve > UtcTime::max() - start)
             throw Error("Matrix transmit clock is outside the UTC address range");
-        const auto data_start = utc_data_start_at_or_after(std::max(first_unused_start, start + reserve), period);
-        if (word_count > static_cast<std::uint64_t>((UtcTime::max() - data_start) / slot))
-            throw Error("Matrix transmission end exceeds the UTC address range");
+        const auto data_start = utc_data_start_at_or_after(std::max(first_unused_start, start + reserve), profile);
         const auto address = utc_transmit_word_address(profile, data_start, 0);
+        const auto samples = profile.word_offset(address, word_count);
+        if (samples > static_cast<std::uint64_t>((UtcTime::max() - data_start).count() /
+                                                 profile.iq_sample_period_ns()))
+            throw Error("Matrix transmission end exceeds the UTC address range");
         const auto first_pcm = data_start - helper_duration;
-        const auto data_end = data_start + slot * static_cast<nanoseconds::rep>(word_count);
+        const auto data_end = data_start + nanoseconds(static_cast<nanoseconds::rep>(samples) *
+                                                       profile.iq_sample_period_ns());
         const auto began = steady_clock::now();
-        prepare(address, utc_opening_address(data_start, period));
+        prepare(address, utc_opening_address(data_start, profile));
         preparation = std::max(preparation, ceil<nanoseconds>(steady_clock::now() - began) + handoff_slack);
         auto now = clock();
         if (now < start) throw Error("Matrix transmit clock moved backwards during preparation");
@@ -229,7 +239,7 @@ void schedule_utc_transmission(const Profile& profile, const Crypto* reusable_ke
         }
         if (data_start > UtcTime::max() - period)
             throw Error("Matrix transmission has no later opening in the UTC address range");
-        first_unused_start = data_start + period;
+        first_unused_start = data_start + nanoseconds(1);
     }
     throw Error("Matrix could not prepare its waveform before the scheduled UTC audio start");
 }
@@ -1201,6 +1211,7 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
     std::optional<std::uint64_t> opening;
     std::uint64_t prepared_address = ordinal;
     std::optional<PlaybackMonitor> monitor;
+    std::optional<PlaybackProgressReporter> progress;
     const auto prepare = [&](std::uint64_t address, std::optional<std::uint64_t> opening_address = {}) {
         prepared_address = address;
         opening = opening_address;
@@ -1218,21 +1229,26 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
         monitor.emplace(profile, key, address, payloads, 0, stop, observe, observe_tone, true, opening_address, noise);
     };
     const auto publish_schedule = [&] {
+        // UTC preparation can retry with a different opening phase. Only
+        // publish progress for the schedule actually committed to playback.
+        progress.emplace(observe_progress, detail::pcm_frame_at_iq(profile, profile.word_offset(prepared_address, payloads.size())),
+                         bool(observe_fhss) && profile.fhss.enabled());
         if (observe_fhss && profile.fhss.enabled())
             observe_fhss(key, {prepared_address, opening, 0, 0, noise ? 0 : payloads.size()});
     };
     if (!use_utc) { prepare(ordinal); publish_schedule(); }
     std::size_t word_index = 0;
     std::size_t word_cursor = 0;
-    const auto word_frames = profile.audio_samples(profile.block_samples());
-    PlaybackProgressReporter progress(observe_progress, payloads.size() * word_frames,
-                                      bool(observe_fhss) && profile.fhss.enabled());
     audio::playback(audio_sample_rate, std::string(device),
         [&](std::span<float> output) {
             if (stop.stop_requested()) return std::size_t{0};
             if (!monitor) throw Error("Matrix audio playback did not report its negotiated format");
             std::size_t produced = 0;
             while (produced < output.size() && (noise || word_index < waveforms.size())) {
+                if (word_index > (std::numeric_limits<std::uint64_t>::max() - prepared_address) / profile.address_step())
+                    throw Error("Matrix transmission word address overflow.");
+                const auto word_address = prepared_address + word_index * profile.address_step();
+                const auto word_frames = profile.audio_samples(profile.word_samples(word_address));
                 if (noise && !word_cursor && word_index) {
                     if (stop.stop_requested()) break;
                     const auto schedule = detail::transmission_word_schedule(profile, key, prepared_address, word_index, opening);
@@ -1255,7 +1271,7 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
                 }
             }
             monitor->append(output.first(produced));
-            progress.append(produced);
+            progress->append(produced);
             return produced;
         }, stop,
         [&](const audio::StreamFormat& format) {
@@ -1389,7 +1405,7 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
     audio::Options options;
     options.transmit_gain = playback_gain;
     audio::validate_option_values(options);
-    const auto data_sample_count = payloads.size() * profile.block_samples();
+    auto data_sample_count = static_cast<std::size_t>(profile.word_offset(ordinal, payloads.size()));
     if (!std::isfinite(power.fsk_watts) || power.fsk_watts <= 0 ||
         !std::isfinite(power.cover_watts) || power.cover_watts < 0 ||
         !std::isfinite(power.calibrated_pep_watts) || power.calibrated_pep_watts <= 0)
@@ -1463,7 +1479,7 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
     }
     const auto stored_data_samples = long_hold
         ? payloads.size() * profile.tone_count() * cell_samples : data_sample_count;
-    if (stored_data_samples > std::max(calibrated_iq_sample_limit, long_hold ? std::size_t{0} : profile.block_samples()))
+    if (stored_data_samples > std::max(calibrated_iq_sample_limit, long_hold ? std::size_t{0} : profile.max_word_samples()))
         throw Error("Calibrated Matrix transmission exceeds its 8388608-sample DATA workspace bound.");
 
     std::vector<Sample> helper_iq;
@@ -1502,18 +1518,20 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
     std::vector<Sample> iq(power.helper ? helper_iq.size() : stored_data_samples);
     const auto fill_regular = [&](std::uint64_t address, std::optional<std::uint64_t> opening_address) {
         auto data = std::span(iq).subspan(helper_lead, data_sample_count);
-        const auto block = profile.block_samples();
         for (std::size_t i = 0; i < payloads.size(); ++i) {
             if (stop.stop_requested()) throw Error("Matrix calibrated transmission stopped");
+            if (payloads[i] == quiet_transmit_slot) continue;
             const auto schedule = detail::transmission_word_schedule(profile, key, address, i, opening_address);
-            modulate_into(profile, schedule, payloads[i], data.subspan(i * block, block), 1.f);
+            const auto offset = static_cast<std::size_t>(profile.word_offset(address, i));
+            modulate_into(profile, schedule, payloads[i], data.subspan(offset, profile.word_samples(schedule.ordinal)), 1.f);
         }
         long double data_power = 0;
         std::uint64_t data_samples = 0;
         for (std::size_t word = 0; word < payloads.size(); ++word) {
-            const auto word_offset = word * block;
+            if (payloads[word] == quiet_transmit_slot) continue;
+            const auto word_offset = static_cast<std::size_t>(profile.word_offset(address, word));
             for (std::size_t tone = 0; tone < profile.tone_count(); ++tone) {
-                const auto offset = word_offset + profile.tone_offset(tone);
+                const auto offset = word_offset + profile.tone_offset(tone, address + word * profile.address_step());
                 const auto flat = data.subspan(offset, profile.tone_samples());
                 for (const auto sample : flat) data_power += std::norm(std::complex<double>(sample));
                 data_samples += flat.size();
@@ -1549,11 +1567,21 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
         }
     };
     std::optional<PlaybackMonitor> monitor;
+    std::optional<PlaybackProgressReporter> progress;
+    std::size_t source_size = long_hold ? data_sample_count : iq.size();
     std::uint64_t prepared_address = ordinal;
     std::optional<std::uint64_t> prepared_opening;
     const auto prepare = [&](std::uint64_t address, std::optional<std::uint64_t> opening_address = {}) {
         prepared_address = address;
         prepared_opening = opening_address;
+        if (profile.packed()) {
+            const auto samples = profile.word_offset(address, payloads.size());
+            if (samples > std::numeric_limits<std::size_t>::max() ||
+                samples > std::max(calibrated_iq_sample_limit, profile.max_word_samples()))
+                throw Error("Calibrated Matrix transmission exceeds its DATA workspace bound.");
+            data_sample_count = static_cast<std::size_t>(samples);
+            iq.assign(data_sample_count, Sample{});
+        }
         if (long_hold) fill_long(address, opening_address);
         else fill_regular(address, opening_address);
 
@@ -1582,8 +1610,10 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
         else
             report.status = "Matrix FSK fits the calibrated PEP reference.";
         monitor.emplace(profile, key, address, payloads, helper_lead, stop, observe, observe_tone, false, opening_address);
+        source_size = long_hold ? data_sample_count : iq.size();
     };
     const auto publish_schedule = [&] {
+        progress.emplace(observe_progress, profile.audio_samples(source_size), bool(observe_fhss) && profile.fhss.enabled());
         if (observe_fhss && profile.fhss.enabled())
             observe_fhss(key, {prepared_address, prepared_opening, 0, profile.audio_samples(helper_lead), payloads.size()});
     };
@@ -1599,9 +1629,6 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
     audio::Resampler imag(profile.iq_rate(), audio_sample_rate);
     const double phase_step = 2 * std::numbers::pi * profile.transmit_audio_center_hz() / audio_sample_rate;
     const double drive = std::sqrt(.5) / std::sqrt(power.calibrated_pep_watts);
-    const auto source_size = long_hold ? data_sample_count : iq.size();
-    PlaybackProgressReporter progress(observe_progress, profile.audio_samples(source_size),
-                                      bool(observe_fhss) && profile.fhss.enabled());
     audio::playback(audio_sample_rate, std::string(device),
         [&](std::span<float> output) {
             if (!monitor) throw Error("Matrix audio playback did not report its negotiated format");
@@ -1635,7 +1662,7 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
             }
             if (stop.stop_requested()) return std::size_t{0};
             monitor->append(output.first(produced));
-            progress.append(produced);
+            progress->append(produced);
             return produced;
         }, stop,
         [&](const audio::StreamFormat& format) {
@@ -1683,7 +1710,7 @@ void transmit_noise(const Profile& profile, std::string_view device, float ampli
     // Calibrated PEP and protected-band leakage depend on the actual finite
     // composite. Preflight each burst, including any new cover and Helper
     // lead/tail. Aim for one minute of DATA or one longer word.
-    const auto block = profile.block_samples();
+    const auto block = profile.max_word_samples();
     const auto lead = power->helper ? power->helper->lead_samples() : 0;
     const auto tail = power->helper ? power->helper->tail_samples() : 0;
     const auto limit = power->helper ? helper_live_sample_limit : calibrated_iq_sample_limit;
@@ -1696,7 +1723,10 @@ void transmit_noise(const Profile& profile, std::string_view device, float ampli
     ObserveTone tones;
     PlaybackProgress progress;
     ObservePlaybackFhss schedules;
-    if (observe_fhss) schedules = [&](const Crypto& key, const PlaybackFhssSchedule& schedule) {
+    std::uint64_t batch_address = 0;
+    if (observe_fhss || profile.packed()) schedules = [&](const Crypto& key, const PlaybackFhssSchedule& schedule) {
+        batch_address = schedule.ordinal;
+        if (!observe_fhss) return;
         auto absolute = schedule;
         absolute.first_frame += first_frame;
         observe_fhss(key, absolute);
@@ -1719,7 +1749,7 @@ void transmit_noise(const Profile& profile, std::string_view device, float ampli
         for (std::size_t i = 0; i < count; ++i) words[i] = detail::noise_word(key, first_word + i);
         transmit_calibrated(profile, key, first_word * profile.address_step(), words, device, *power, report,
                             stop, rows, tones, progress, playback_gain, 0, true, schedules);
-        const auto samples = lead + count * block + tail;
+        const auto samples = lead + profile.word_offset(batch_address, count) + tail;
         first_sample += samples;
         first_frame += profile.audio_samples(samples);
         first_word += count;

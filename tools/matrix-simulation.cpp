@@ -719,10 +719,11 @@ std::optional<UtcTime> scheduled_data_start(const Options& options, const Profil
     const auto period = profile.utc_opening_period();
     if (options.data_utc_ns) {
         const UtcTime opening{std::chrono::nanoseconds{*options.data_utc_ns}};
-        (void)utc_opening_address(opening, period);
+        (void)utc_opening_address(opening, profile);
         return opening;
     }
-    if (!options.data_address) return utc_data_start_at_or_after(synthetic_utc_start, period);
+    if (!options.data_address) return utc_data_start_at_or_after(synthetic_utc_start, profile);
+    if (profile.packed()) return utc_opening_time(*options.data_address, profile);
     const auto slot = profile.utc_key_slot();
     const auto first = utc_address_time(*options.data_address, slot);
     const auto opening = utc_data_start_at_or_after(first, period);
@@ -967,7 +968,7 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
         if (options.quiet) {
             std::optional<UtcTime> capture_utc;
             if (channel.scheduled_data_utc) {
-                const auto start = utc_data_start_at_or_after(*channel.scheduled_data_utc, profile.utc_opening_period());
+                const auto start = utc_data_start_at_or_after(*channel.scheduled_data_utc, profile);
                 const double helper_lead = channel.helper ? double(channel.helper->lead_samples()) / iq_rate : 0.;
                 const double clock_rate = planned ? 1. : 1. + options.clock_ppm * 1.e-6;
                 const auto arrival = std::chrono::round<std::chrono::nanoseconds>(std::chrono::duration<double>{
@@ -978,7 +979,7 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
                 capture_utc = start + displacement;
                 if (search.configured_start) {
                     search.first_ordinal = utc_transmit_word_address(profile, start, 0);
-                    search.configured_utc_opening = utc_opening_address(start, profile.utc_opening_period());
+                    search.configured_utc_opening = utc_opening_address(start, profile);
                 }
             }
             Receiver receiver(profile, key, search);

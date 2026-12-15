@@ -53,7 +53,7 @@ inline std::span<const std::uint16_t> suite_case_payloads(const SuiteCase& test)
 inline matrix::UtcTime suite_opening(const matrix::Profile& profile, matrix::UtcTime requested_start,
                                      std::size_t suffix_words) {
     using namespace matrix;
-    const auto opening = utc_data_start_at_or_after(requested_start, profile.utc_opening_period());
+    const auto opening = utc_data_start_at_or_after(requested_start, profile);
     if (!suffix_words) return opening;
     // Keep every suffix word, the gap, and the payload at its original UTC
     // address. Only omit the unobserved prefix of the final repetition.

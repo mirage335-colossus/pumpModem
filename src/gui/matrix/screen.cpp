@@ -205,7 +205,7 @@ const std::vector<Control>& screen() {
                     "These schedules illustrate hopping without retuning hardware.");
             c.slot=Slot::matrix_fhss;c.open_upward=true;return c;}(),
         [] {auto c=matrix_page(Kind::choice,Field::matrix_fhss_dwell,Command::none,Page::console,0,"FHSS dwell",
-                    "Auto uses 0.4 s at 800 MHz and above. Below 800 MHz it prefers a dwell that splits DATA and reaches Observer/RX above 1×. Otherwise it minimizes word padding. Manual dwells can leave a long quiet tail.");
+                    "Auto uses 0.4 s at 800 MHz and above. Below 800 MHz it prefers a dwell that splits DATA and reaches Observer/RX above 1×. Otherwise it minimizes average word duration. When several complete DATA words fit in a dwell they share its frequency.");
             c.slot=Slot::matrix_fhss_dwell;c.open_upward=true;return c;}(),
         [] {auto c=matrix_page(Kind::choice,Field::matrix_link_baseband,Command::none,Page::console,1,"Baseband osc.",
                     "Sets the relative audio-clock error used by the receiver's clock trials. GPSDO estimates apply to usable output within the tolerance shown on Matrix Modem.");

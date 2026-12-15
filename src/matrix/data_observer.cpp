@@ -143,30 +143,74 @@ double radiometer_time(const Observer& observer, double band, double log_trials)
 struct FlatWindows {
     double word, dwell, start, full, last;
     std::size_t count;
+    std::size_t packed = 1;
+    double remainder = 0.;
+    const Profile* fractional = nullptr;
+    double delay = 0.;
+
+    double endpoint(double words, std::size_t tone, double after_flat_start) const {
+        if (!std::isfinite(words)) return std::numeric_limits<double>::infinity();
+        const auto& p = *fractional;
+        const auto phases = p.groups_per_dwell();
+        const auto cycles = std::floor(words / phases);
+        const auto remaining = static_cast<std::uint64_t>(std::fmod(words, double(phases)));
+        // Every group phase repeats after k words.
+        // Use a double number of complete cycles, then exact native offsets
+        // for the bounded suffix. This also avoids integer overflow for very
+        // weak theoretical links that need many repeated words.
+        const auto cycle_samples = p.word_offset(0, phases);
+        double worst = 0.;
+        for (std::uint64_t phase = 0; phase < phases; ++phase) {
+            const double samples = cycles * cycle_samples + p.word_offset(phase * p.address_step(), remaining) +
+                p.tone_offset(tone, (phase + remaining) * p.address_step());
+            worst = std::max(worst, samples / p.iq_rate_hz() + after_flat_start);
+        }
+        return worst;
+    }
+
+    double preceding_time(double words) const {
+        // Bound the elapsed time for any opening phase. Only one subslot
+        // per physical dwell includes the sampling-grid remainder.
+        return words * word + std::ceil(words / packed) * remainder;
+    }
 
     double elapsed(double exposure) const {
         const double per_word = (count - 1) * full + last;
         if (!(per_word > 0.) || !(full > 0.) || !std::isfinite(exposure))
             return std::numeric_limits<double>::infinity();
         const double words = std::max(0., std::ceil(exposure / per_word) - 1.);
+        if (!std::isfinite(words)) return std::numeric_limits<double>::infinity();
         const double rest = exposure - words * per_word;
         const double before = std::clamp(std::ceil(rest / full) - 1., 0., double(count - 1));
-        return words * word + before * dwell + start + (rest - before * full);
+        if (fractional)
+            return endpoint(words, static_cast<std::size_t>(before) * fractional->tones_per_hop(),
+                delay + rest - before * full);
+        return preceding_time(words) + before * dwell + start + (rest - before * full);
     }
 };
 
 FlatWindows flat_windows(const Profile& p, double delay) {
     const double rate = p.iq_rate_hz(), word = p.block_samples() / rate;
     const auto dwell = p.dwell_samples();
-    const auto count = 1 + (p.block_samples() - 1) / dwell;
+    const bool fractional = p.packed() && p.groups_per_word() > 1;
+    const auto count = fractional ? p.groups_per_word() : 1 + (p.block_samples() - 1) / dwell;
     const double offset = p.flat_offset() / rate;
     const auto flat = [&](std::size_t index) {
         if (p.guarded_hops())
             return std::min(p.tones_per_hop(), p.tone_count() - index * p.tones_per_hop()) / p.fsk_rate_hz();
         return std::min(dwell, p.block_samples() - index * dwell) / rate - 2. * offset;
     };
-    return {word, dwell / rate, offset + delay, flat(0) - delay,
-            std::max(0., flat(count - 1) - delay), count};
+    auto windows = FlatWindows{word, dwell / rate, offset + delay, flat(0) - delay,
+            std::max(0., flat(count - 1) - delay), count, p.words_per_dwell(),
+            (p.max_word_samples() - p.block_samples()) / rate};
+    if (fractional) {
+        windows.fractional = &p;
+        windows.delay = delay;
+        windows.start = 0.;
+        for (std::uint64_t phase = 0; phase < p.groups_per_dwell(); ++phase)
+            windows.start = std::max(windows.start, p.tone_offset(0, phase * p.address_step()) / rate + delay);
+    }
+    return windows;
 }
 
 double union_bandwidth(const Profile& p, double band) {
@@ -216,8 +260,7 @@ double tone_power_time(const Profile& p, const Observer& observer, const FlatWin
         return observer.sufficient(n * step, n, log_frequencies, fraction);
     });
     double best = windows.start + opening * step;
-    // A word boundary resets the schedule, not the observation. Keep
-    // whole groups exactly indexable and never expand a repeated waveform.
+    // Continue observation across words without expanding a repeated waveform.
     const auto repeated = [&](double groups_per_word, const auto& detects, const auto& finish) {
         double groups = groups_per_word;
         while (groups < 0x1p52 && !detects(groups)) groups *= 2.;
@@ -225,7 +268,9 @@ double tone_power_time(const Profile& p, const Observer& observer, const FlatWin
         if (!std::isfinite(n)) return;
         const double words = std::floor((n - 1.) / groups_per_word);
         const auto last = static_cast<std::size_t>(n - 1. - words * groups_per_word);
-        best = std::min(best, words * windows.word + finish(last));
+        const double elapsed = windows.fractional ? windows.endpoint(words, last, tone) :
+            windows.preceding_time(words) + finish(last);
+        best = std::min(best, elapsed);
     };
     if (std::isfinite(best)) return best;
     if (!rolling) {
@@ -233,7 +278,22 @@ double tone_power_time(const Profile& p, const Observer& observer, const FlatWin
         // dwell is short, this affine upper bound still covers its reset.
         const double hops_per_tone = double(windows.count) / p.tone_count();
         repeated(p.tone_count(), [&](double n) {
-            const double trials = n * log_positions + (1. + (n - 1.) * hops_per_tone) * log_channels;
+            double changes;
+            if (windows.fractional) {
+                const double words = std::floor((n - 1.) / p.tone_count());
+                const double last = n - 1. - words * p.tone_count();
+                const double groups = words * p.groups_per_word() + std::floor(last / p.tones_per_hop());
+                // Start in the last possible group of a physical dwell.
+                // A new RF choice occurs only after all k groups, even
+                // when the same dwell contains the next DATA word.
+                changes = std::ceil(groups / p.groups_per_dwell());
+            } else {
+                const double crossings = (n - 1.) * hops_per_tone;
+                // The first word could be the last in a shared dwell. Every
+                // later RF choice then requires a full dwell of queued words.
+                changes = std::min(crossings, (windows.packed - 1. + crossings) / windows.packed);
+            }
+            const double trials = n * log_positions + (1. + changes) * log_channels;
             return observer.sufficient(n * first, n * count, trials, fraction);
         }, [&](std::size_t last) { return p.tone_offset(last) / p.iq_rate_hz() + tone; });
     } else {
@@ -280,10 +340,11 @@ std::optional<DataObserverEstimate> estimate_data_observer(const LinkPlan& plan,
     if (!channels || (gated && (!p.dwell_samples() || (p.guarded_hops() && !p.tones_per_hop())))) return {};
     const double tone = 1. / p.fsk_rate_hz();
     const double ramp = gated ? p.ramp_samples() / p.iq_rate_hz() : 0.;
-    const double quiet = gated ? p.flat_offset() / p.iq_rate_hz() - ramp : 0.;
     const auto windows = gated ? flat_windows(p, observer.delay) :
         FlatWindows{plan.word_seconds, plan.word_seconds, observer.delay,
                     plan.word_seconds - observer.delay, plan.word_seconds - observer.delay, 1};
+    const double quiet = windows.fractional ? std::max(0., windows.start - observer.delay - ramp) :
+        gated ? p.flat_offset() / p.iq_rate_hz() - ramp : 0.;
     if (!(windows.full > 0.)) return {};
 
     // One endpoint, chosen before seeing the recording. Bonferroni controls

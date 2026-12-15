@@ -17,6 +17,20 @@
 
 namespace datapump::matrix::detail {
 
+// Convert absolute timeline offsets without narrowing to size_t. Word
+// boundaries in a packed calendar are aligned to whole PCM frames.
+inline std::uint64_t pcm_frame_at_iq(const Profile& profile, std::uint64_t sample) {
+    if (profile.sub9()) return sample * sub9_pcm_frames_per_iq_sample;
+    const auto rate = static_cast<std::uint64_t>(profile.iq_rate());
+    return sample / rate * audio_rate + sample % rate * audio_rate / rate;
+}
+
+inline std::uint64_t iq_sample_at_pcm_frame(const Profile& profile, std::uint64_t frame) {
+    if (profile.sub9()) return frame / sub9_pcm_frames_per_iq_sample;
+    const auto rate = static_cast<std::uint64_t>(profile.iq_rate());
+    return frame / audio_rate * rate + frame % audio_rate * rate / audio_rate;
+}
+
 // Keep whole-second fractional-carrier phase across PCM chunks and words.
 // Reducing the two terms separately avoids a large RF phase argument on
 // multi-day captures.
@@ -49,7 +63,7 @@ inline Schedule transmission_word_schedule(const Profile& profile, const Crypto&
                                             std::optional<std::uint64_t> opening_address) {
     if (opening_address) {
         if (word == 0) return make_utc_opening_schedule(profile, key, *opening_address);
-        const auto opening = utc_opening_time(*opening_address, profile.utc_opening_period());
+        const auto opening = utc_opening_time(*opening_address, profile);
         const auto address = utc_transmit_word_address(profile, opening, word);
         return make_schedule(profile, key, address);
     }
@@ -207,8 +221,8 @@ inline std::complex<double> project_scope_tone(ScopeTone& tone, std::span<const 
 // Long tones repeat on the cell grid. A guarded RF change can mute the
 // onset cell completely. Choose a complete flat cell without changing the
 // keyed phase or retaining IQ across a long hold.
-inline std::size_t transmit_scope_offset(const Profile& profile, std::size_t slot) {
-    const auto onset = profile.tone_offset(slot);
+inline std::size_t transmit_scope_offset(const Profile& profile, std::size_t slot, std::uint64_t ordinal = 0) {
+    const auto onset = profile.tone_offset(slot, ordinal);
     if (!profile.fhss.enabled() || !profile.long_tone_energy()) return onset;
     const auto dwell = profile.dwell_samples();
     const auto edge = profile.flat_offset();
@@ -235,7 +249,6 @@ public:
         if (!observe_) return;
         if (row.gap_before) samples_.clear();
         const auto row_size = std::min(row.sample_count, row.iq.size());
-        const auto block = profile_.block_samples();
         const auto tone_length = profile_.tone_samples();
         // Show a measured onset cell for an extended hold. Retaining its
         // entire duration would delay the scope and allocate up to 100 MiB.
@@ -247,29 +260,32 @@ public:
         while (used < row_size) {
             const auto sample = row.first_sample + used;
             const auto offset = sample - data_start_;
-            const auto word = offset / block;
+            const auto word = profile_.word_index(first_ordinal_, offset);
             if (!noise_ && word >= payloads_.size()) return;
-            const auto in_word = static_cast<std::size_t>(offset % block);
+            const auto word_start = profile_.word_offset(first_ordinal_, word);
+            const auto ordinal = first_ordinal_ + word * profile_.address_step();
+            const auto block = profile_.word_samples(ordinal);
+            const auto in_word = static_cast<std::size_t>(offset - word_start);
             if (!noise_ && payloads_[word] == quiet_transmit_slot) {
                 samples_.clear();
                 used += std::min(row_size - used, block - in_word);
                 continue;
             }
             const auto slot = std::ranges::upper_bound(slots, in_word, {}, [&](std::size_t i) {
-                return profile_.tone_offset(i) + tone_length;
+                return profile_.tone_offset(i, ordinal) + tone_length;
             });
             if (slot == slots.end()) {
                 used += std::min(row_size - used, block - in_word);
                 continue;
             }
-            const auto in_word_first = transmit_scope_offset(profile_, *slot);
+            const auto in_word_first = transmit_scope_offset(profile_, *slot, ordinal);
             if (in_word < in_word_first) {
                 used += std::min(row_size - used, in_word_first - in_word);
                 continue;
             }
             const auto tone_offset = in_word - in_word_first;
             if (tone_offset >= scope_length) {
-                used += std::min(row_size - used, profile_.tone_offset(*slot) + tone_length - in_word);
+                used += std::min(row_size - used, profile_.tone_offset(*slot, ordinal) + tone_length - in_word);
                 continue;
             }
             const auto first = sample - tone_offset;
@@ -304,8 +320,8 @@ private:
                 // word. Undo its offset against the continuous monitor.
                 // A running noise stream can exceed the 32-bit PCM frame
                 // range even when every individual word fits on the host.
-                const auto frame = profile_.audio_samples(data_start_) +
-                    std::uint64_t(word) * profile_.audio_samples(profile_.block_samples());
+                const auto frame = pcm_frame_at_iq(profile_, data_start_) +
+                    pcm_frame_at_iq(profile_, profile_.word_offset(first_ordinal_, word));
                 constexpr auto tau = 2 * std::numbers::pi;
                 const auto phase = audio_carrier_phase(profile_.transmit_audio_center_hz(), frame);
                 phase_correction_ = static_cast<float>(std::remainder(phase, tau));
@@ -317,8 +333,9 @@ private:
             .if_timebase = ScopeTimebase::from_profile(profile_)};
         if (profile_.fhss.enabled()) {
             const auto dwell = profile_.dwell_samples();
-            const auto hop = transmit_scope_offset(profile_, slot) / dwell;
-            tone.hop_shift_hz = hop == profile_.tone_offset(slot) / dwell ?
+            const auto phase = profile_.dwell_phase(schedule_.ordinal);
+            const auto hop = (phase + transmit_scope_offset(profile_, slot, schedule_.ordinal)) / dwell;
+            tone.hop_shift_hz = hop == (phase + profile_.tone_offset(slot, schedule_.ordinal)) / dwell ?
                 profile_.fhss.shifts_hz[planned.fhss_channel] :
                 fhss_shifts(profile_, key_, schedule_.ordinal, schedule_.utc_opening, hop, 1).front();
         }

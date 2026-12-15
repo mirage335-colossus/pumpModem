@@ -588,7 +588,8 @@ public:
     LongSource(const Profile& profile, const Crypto& key, std::uint64_t first_ordinal,
                std::optional<std::uint64_t> utc_opening, std::span<const std::uint16_t> payloads,
                std::span<const SimulationDataOutage> outages, std::stop_token stop)
-        : profile_(profile), extent_(profile.block_samples() * payloads.size()), tone_samples_(profile.tone_samples()),
+        : profile_(profile), layout_(profile.dwell_layout()), first_ordinal_(first_ordinal),
+          extent_(profile.word_offset(first_ordinal, payloads.size())), tone_samples_(profile.tone_samples()),
           interpolate_phases_(profile.sub9()), phases_(detail::iq_grid_phases()),
           response_(long_tone_interpolation()) {
         // The bounded message needs only one selected tone per physical
@@ -690,14 +691,12 @@ private:
             // Random-access sources used by overlap and false-admission
             // simulations must follow the same guarded dwell layout as
             // modulate_into, including the keyed edge ramps.
-            const auto word = coordinate / profile_.block_samples();
-            const auto local = static_cast<std::size_t>(coordinate % profile_.block_samples());
-            const auto group = local / profile_.dwell_samples();
-            const auto in_dwell = local % profile_.dwell_samples();
-            const auto first = group * profile_.tones_per_hop();
-            if (first >= profile_.tone_count()) return {};
-            const auto count = std::min(profile_.tones_per_hop(), profile_.tone_count() - first);
-            const auto flat = profile_.flat_offset();
+            const auto position = layout_.locate(first_ordinal_, coordinate);
+            const auto word = position.group / layout_.groups;
+            const auto first = position.group % layout_.groups * layout_.tones;
+            const auto count = std::min<std::uint64_t>(layout_.tones, profile_.tone_count() - first);
+            const auto in_dwell = position.sample;
+            const auto flat = layout_.groups > 1 && position.slot ? profile_.ramp_samples() : profile_.flat_offset();
             const auto ramp = profile_.ramp_samples();
             const auto end = flat + count * tone_samples_;
             std::size_t tone_index, phase_sample;
@@ -726,7 +725,8 @@ private:
     }
 
     Profile profile_;
-    std::uint64_t extent_, tone_samples_;
+    Profile::DwellLayout layout_;
+    std::uint64_t first_ordinal_, extent_, tone_samples_;
     bool interpolate_phases_;
     const std::array<std::complex<double>, cell_samples>& phases_;
     const std::vector<std::array<std::complex<double>, detail::interpolation_phases>>& response_;
@@ -766,15 +766,17 @@ public:
                 std::span<const std::uint16_t>(random_words).first(random_size);
             send_lead_in_ = !send_lead_in_;
             const auto first_sample = sample_at(next_);
-            const auto opening = utc_opening_address(next_, profile_.utc_opening_period());
+            const auto opening = utc_opening_address(next_, profile_);
             const auto first_ordinal = utc_transmit_word_address(profile_, next_, 0);
             const auto gap = quiet_slots_ + (lead_in_ ? 0 : random_() % 3);
-            const auto delta = profile_.utc_slot() * static_cast<std::int64_t>(payloads.size() + gap);
-            if (delta > UtcTime::max() - next_) throw std::length_error("Matrix false-admission UTC source horizon overflows");
-            next_ = utc_data_start_at_or_after(next_ + delta, profile_.utc_opening_period());
+            const auto elapsed = profile_.word_offset(first_ordinal, payloads.size() + gap);
+            const auto tick = profile_.iq_sample_period_ns();
+            if (elapsed > static_cast<std::uint64_t>((UtcTime::max() - next_).count() / tick))
+                throw std::length_error("Matrix false-admission UTC source horizon overflows");
+            next_ = utc_data_start_at_or_after(next_ + std::chrono::nanoseconds(elapsed * tick), profile_);
             // After a front-end hiatus, skip schedules that cannot contribute
             // even an interpolation tail to the requested slab.
-            if (first_sample + double(profile_.block_samples()) * payloads.size() +
+            if (first_sample + profile_.word_offset(first_ordinal, payloads.size()) +
                 detail::fractional_support_samples < first) continue;
             bursts_.emplace_back(first_sample, payloads.size(), profile_, key_, first_ordinal, opening, payloads, stop);
         }
@@ -793,13 +795,13 @@ public:
 
     void advance(double through, std::optional<double> in_band_since) {
         for (auto& burst : bursts_) {
-            const auto complete_words = static_cast<std::size_t>(std::clamp(
-                (through - burst.first) / profile_.block_samples(), 0., double(burst.words)));
+            auto complete_words = burst.counted;
+            while (complete_words < burst.words && burst.point(complete_words + 1, profile_) <= through)
+                ++complete_words;
             transmitted_words_ += complete_words - burst.counted;
             if (in_band_since) {
-                const auto first_in_band = static_cast<std::size_t>(std::ceil(std::clamp(
-                    (*in_band_since - burst.first) / profile_.block_samples(), 0., double(burst.words))));
-                const auto eligible = std::max(first_in_band, burst.counted);
+                auto eligible = burst.counted;
+                while (eligible < complete_words && burst.point(eligible, profile_) < *in_band_since) ++eligible;
                 if (complete_words > eligible) in_band_words_ += complete_words - eligible;
             }
             burst.counted = complete_words;
@@ -813,14 +815,18 @@ private:
     struct Burst {
         Burst(double start, std::size_t count, const Profile& profile, const Crypto& key, std::uint64_t ordinal,
               std::uint64_t opening, std::span<const std::uint16_t> payloads, std::stop_token stop)
-            : first(start), words(count), waveform(profile, key, ordinal, opening, payloads, {}, stop) {}
+            : first(start), address(ordinal), words(count), waveform(profile, key, ordinal, opening, payloads, {}, stop) {}
+        double point(std::size_t word, const Profile& profile) const {
+            return first + profile.word_offset(address, word);
+        }
         double first;
+        std::uint64_t address;
         std::size_t words, counted = 0;
         LongSource waveform;
     };
 
     double sample_at(UtcTime time) const { return double((time - start_).count()) / profile_.iq_sample_period_ns(); }
-    double after(const Burst& burst) const { return burst.first + double(burst.words) * profile_.block_samples(); }
+    double after(const Burst& burst) const { return burst.point(burst.words, profile_); }
 
     const Profile& profile_;
     UtcTime start_, next_;
@@ -955,14 +961,15 @@ private:
 class DataOutageRestarts {
 public:
     DataOutageRestarts(const DeclaredOscillators& oscillator, const Profile& profile, const RenderedSource& source,
+                       std::uint64_t first_ordinal,
                        std::span<const SimulationDataOutage> outages, std::uint64_t seed)
         : oscillator_(oscillator), rate_(profile.iq_rate_hz()) {
         using channel_model::detail::random_process_mix;
         for (const auto& outage : outages) {
             if (!outage.phase_resets_on_return()) continue;
-            const auto word = source.data_start + outage.word_index * profile.block_samples();
+            const auto word = source.data_start + profile.word_offset(first_ordinal, outage.word_index);
             const auto returning_tone = outage.first_tone + outage.tone_count;
-            auto return_start = profile.tone_offset(returning_tone);
+            auto return_start = profile.tone_offset(returning_tone, first_ordinal + outage.word_index * profile.address_step());
             // The first tone of a guarded dwell starts with a ramp. Keep the
             // phase change in the muted interval before that ramp. The phase
             // table changes only at cell boundaries, including when a dwell
@@ -1108,7 +1115,7 @@ struct SimulationLane : SimulationRays {
 };
 
 std::optional<double> sample_channel_center_fading(const Profile& profile, const Simulation& settings,
-        std::span<const std::uint16_t> payloads, std::size_t data_start,
+        std::span<const std::uint16_t> payloads, std::size_t data_start, std::uint64_t first_ordinal,
         std::complex<double> static_direct, std::complex<double> static_delayed) {
     const auto word_seconds = profile.block_samples() / profile.iq_rate_hz();
     // Sparse samples explain near-static fades. Rapidly changing channels
@@ -1130,7 +1137,7 @@ std::optional<double> sample_channel_center_fading(const Profile& profile, const
     // zero relative delay phase. Individual occupied tones can differ.
     channel_model::detail::FixedGaussianRay direct(settings.spread_hz, settings.seed ^ direct_seed_mask);
     channel_model::detail::FixedGaussianRay delayed(settings.spread_hz, settings.seed ^ delayed_seed_mask);
-    const auto first = data_start / profile.iq_rate_hz() + word * word_seconds;
+    const auto first = (data_start + profile.word_offset(first_ordinal, word)) / profile.iq_rate_hz();
     constexpr unsigned samples = 128;
     unsigned used = 0;
     double power = 0.;
@@ -1139,7 +1146,9 @@ std::optional<double> sample_channel_center_fading(const Profile& profile, const
         const auto tone = static_cast<unsigned>(position * profile.tone_count());
         if (outage != settings.data_outages.end() && tone >= outage->first_tone &&
             tone - outage->first_tone < outage->tone_count) continue;
-        const auto time = first + position * word_seconds;
+        const auto time = profile.packed() ?
+            first + (profile.tone_offset(tone, first_ordinal + word * profile.address_step()) + std::fmod(position * profile.tone_count(), 1.) *
+                     profile.tone_samples()) / profile.iq_rate_hz() : first + position * word_seconds;
         power += .5 * std::norm(direct.value(time) + delayed.value(time));
         ++used;
     }
@@ -1209,7 +1218,7 @@ struct OverlapSource {
                   throw std::length_error("Matrix overlap exceeds its reserved source horizon");
               std::vector<std::uint16_t> data(static_cast<std::size_t>(count));
               for (auto& word : data) word = static_cast<std::uint16_t>(random() % words);
-              const auto opening = utc_opening_address(*schedule.first_data_utc, profile.utc_opening_period());
+              const auto opening = utc_opening_address(*schedule.first_data_utc, profile);
               return LongSource(profile, Crypto::temporary(), schedule.first_ordinal, opening, data, {}, stop);
           }()) {
         if (settings.channel != Channel::diffuse) return;
@@ -1465,12 +1474,12 @@ SourceSchedule simulation_source_schedule(const Profile& profile, const Search& 
         if (settings.source_ordinal_offset != 0)
             throw std::invalid_argument("UTC Matrix simulation uses a scheduled DATA time instead of an ordinal offset");
         constexpr UtcTime synthetic_start{std::chrono::seconds{1'800'000'000}};
-        const auto slot = profile.utc_slot();
-        const auto start = utc_data_start_at_or_after(settings.scheduled_data_utc.value_or(synthetic_start),
-                                                     profile.utc_opening_period());
-        if (slots > static_cast<std::uint64_t>((UtcTime::max() - start) / slot))
+        const auto start = utc_data_start_at_or_after(settings.scheduled_data_utc.value_or(synthetic_start), profile);
+        const auto first = utc_transmit_word_address(profile, start, 0);
+        if (profile.word_offset(first, slots) > static_cast<std::uint64_t>(
+                (UtcTime::max() - start).count() / profile.iq_sample_period_ns()))
             throw std::invalid_argument("Matrix simulation source schedule exceeds the supported UTC range");
-        return {utc_transmit_word_address(profile, start, 0), start};
+        return {first, start};
     }
     if (settings.scheduled_data_utc || settings.capture_clock_offset != std::chrono::nanoseconds::zero())
         throw std::invalid_argument("Matrix simulation UTC settings require the UTC address mode");
@@ -1529,7 +1538,9 @@ void observe_transmitted_tail(RenderedSource& source, const Profile& profile, co
             row.first_sample = index * row_step;
             if (long_hold && profile.fhss.enabled()) {
                 const auto slot = index % profile.tone_count();
-                row.first_sample += detail::transmit_scope_offset(profile, slot) - profile.tone_offset(slot);
+                const auto ordinal = first_ordinal + index / profile.tone_count() * profile.address_step();
+                row.first_sample += detail::transmit_scope_offset(profile, slot, ordinal) -
+                                     profile.tone_offset(slot, ordinal);
             }
             row.sample_count = std::min<std::size_t>(cell_samples, source.physical_end - row.first_sample);
             if (long_hold) row.snapshot_step_samples = row_step;
@@ -1563,8 +1574,7 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
                              const Observe& observe, const ObserveTone& observe_tone) {
     RenderedSource rendered;
     auto& source = rendered.samples;
-    const auto block = profile.block_samples();
-    if (payloads.size() + search.quiet_slots > std::numeric_limits<std::size_t>::max() / block)
+    if (payloads.size() + search.quiet_slots > std::numeric_limits<std::size_t>::max() / profile.max_word_samples())
         throw std::length_error("Matrix simulation source horizon overflows");
     if (uses_streamed_source(profile) && (settings.helper || settings.cover_power_ratio))
         throw std::invalid_argument("Long and Sub9 Matrix simulations require Helper and cover off");
@@ -1579,10 +1589,11 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
         lead = settings.helper->lead_samples();
         tail = settings.helper->tail_samples();
     }
-    const auto data_samples = payloads.size() * block;
+    const auto data_samples = profile.word_offset(first_ordinal, payloads.size());
     if (data_samples > std::numeric_limits<std::size_t>::max() - lead)
         throw std::length_error("Matrix simulation source horizon overflows");
-    const auto trailing = std::max(std::size_t(search.quiet_slots) * block, tail);
+    const auto trailing = std::max<std::size_t>(
+        profile.word_offset(first_ordinal + payloads.size() * profile.address_step(), search.quiet_slots), tail);
     const auto data_start = lead;
     const auto data_end = data_start + data_samples;
     if (trailing > std::numeric_limits<std::size_t>::max() - data_end)
@@ -1614,19 +1625,20 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
     for (std::size_t message = 0; message < payloads.size(); ++message) {
         if (stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");
         execution::checkpoint();
+        const auto word_samples = profile.word_samples(first_ordinal + message * profile.address_step());
         if (payloads[message] == quiet_transmit_slot) {
-            source.resize(source.size() + block);
+            source.resize(source.size() + word_samples);
             continue;
         }
         const auto schedule = detail::transmission_word_schedule(profile, key, first_ordinal, message, utc_opening);
         const auto first = source.size();
-        source.resize(first + block);
-        modulate_into(profile, schedule, payloads[message], std::span(source).subspan(first, block));
+        source.resize(first + word_samples);
+        modulate_into(profile, schedule, payloads[message], std::span(source).subspan(first, word_samples));
     }
     for (const auto& outage : settings.data_outages) {
-        const auto word_start = data_start + outage.word_index * block;
+        const auto word_start = data_start + profile.word_offset(first_ordinal, outage.word_index);
         for (std::size_t tone = outage.first_tone; tone < outage.first_tone + outage.tone_count; ++tone) {
-            auto first = word_start + profile.tone_offset(tone);
+            auto first = word_start + profile.tone_offset(tone, first_ordinal + outage.word_index * profile.address_step());
             auto last = first + profile.tone_samples();
             if (const auto group = profile.tones_per_hop(); group) {
                 if (tone % group == 0) first -= profile.ramp_samples();
@@ -1685,7 +1697,7 @@ std::uint64_t simulation_source_workspace_bytes(const Profile& profile, std::siz
     }
     if (uses_streamed_source(profile)) return extra;
     const auto halo = detail::fractional_support_samples + (helper ? helper->lead_samples() + helper->tail_samples() : 0);
-    const auto block_bytes = std::uint64_t{profile.block_samples()} * sizeof(Sample);
+    const auto block_bytes = std::uint64_t{profile.max_word_samples()} * sizeof(Sample);
     const auto halo_bytes = std::uint64_t{halo} * sizeof(Sample);
     if (extra > std::numeric_limits<std::uint64_t>::max() - halo_bytes ||
         (block_bytes && payload_count > (std::numeric_limits<std::uint64_t>::max() - halo_bytes - extra) / block_bytes))
@@ -1868,7 +1880,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     } else if (profile.wide_eme_capture) {
         const auto first = settings.carrier_hz + settings.common_doppler_hz;
         const auto last = first + settings.drift_hz_per_second *
-            (settings.arrival_seconds + payloads.size() * (double(profile.block_samples()) / iq_rate) /
+            (settings.arrival_seconds + payloads.size() * (double(profile.max_word_samples()) / iq_rate) /
              (1. + settings.clock_ppm * fraction_per_ppm) + settings.delay_ms / 1000.);
         const auto band_edge = (tone_edge + ray_edge) * (1. + std::abs(settings.clock_ppm) * fraction_per_ppm);
         if (std::max(std::abs(first), std::abs(last)) + band_edge >= profile.capture_iq_edge_hz())
@@ -1876,7 +1888,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     } else if (profile.sub9()) {
         const auto first = settings.carrier_hz + settings.common_doppler_hz;
         const auto last = first + settings.drift_hz_per_second *
-            (payloads.size() * double(profile.block_samples()) / iq_rate + settings.delay_ms / 1000.);
+            (payloads.size() * double(profile.max_word_samples()) / iq_rate + settings.delay_ms / 1000.);
         const auto band_edge = profile.tone_spacing_hz() * profile.position_count() / 2. + 2. * settings.spread_hz;
         if (std::max(std::abs(first), std::abs(last)) + band_edge >= iq_rate / 2.)
             throw std::invalid_argument("Manual Sub9 carrier excursion exceeds the sampled IQ band");
@@ -1935,7 +1947,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     const auto schedule = simulation_source_schedule(profile, requested, settings,
         payloads.size() + requested.quiet_slots);
     const auto utc_opening = schedule.first_data_utc
-        ? std::optional(utc_opening_address(*schedule.first_data_utc, profile.utc_opening_period())) : std::nullopt;
+        ? std::optional(utc_opening_address(*schedule.first_data_utc, profile)) : std::nullopt;
     std::optional<Crypto> wrong_sender;
     if (settings.wrong_key_control) wrong_sender.emplace(wrong_key_fixture());
     const auto& tx_key = wrong_sender ? *wrong_sender : key;
@@ -1948,7 +1960,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     std::optional<detail::FhssLossPlan> fhss_loss;
     std::optional<SimulationFhssLossReport> fhss_loss_report;
     if (settings.fhss_loss_percent) {
-        fhss_loss.emplace(profile, payloads, settings.fhss_loss_percent, settings.fhss_loss_fixture_seed);
+        fhss_loss.emplace(profile, payloads, settings.fhss_loss_percent, settings.fhss_loss_fixture_seed,
+                          schedule.first_ordinal);
         fhss_loss_report = fhss_loss->report(stop);
     }
     std::optional<FalseAdmissionReport> endurance_report;
@@ -1978,11 +1991,12 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     std::optional<RadioRestart> restart;
     if (settings.radio_restart) {
         restart.emplace(*settings.radio_restart, *declared, profile, source,
-                        source.data_start + payloads.size() * profile.block_samples(), settings.seed);
+                        source.data_start + profile.word_offset(schedule.first_ordinal, payloads.size()), settings.seed);
         work.render_status = "CPU renderer for the simulated radio restart";
     }
     std::optional<DataOutageRestarts> data_restarts;
-    if (outage_restarts) data_restarts.emplace(*declared, profile, source, settings.data_outages, settings.seed);
+    if (outage_restarts)
+        data_restarts.emplace(*declared, profile, source, schedule.first_ordinal, settings.data_outages, settings.seed);
     work.source_seconds = elapsed(source_started);
     work.render_seconds += work.source_seconds;
     if (stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");
@@ -2000,7 +2014,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     const auto clock_margin_ppm = clock_bound_ppm +
         std::max(requested.clock_trial_ppm, requested.clock_tolerance_ppm);
     const auto clock_margin = static_cast<std::size_t>(
-        std::ceil(4 * profile.block_samples() * clock_margin_ppm * 1.001e-6));
+        std::ceil(4 * profile.max_word_samples() * clock_margin_ppm * 1.001e-6));
     const auto tail_samples = timing_guard + clock_margin +
         static_cast<std::size_t>(std::ceil(delay_samples)) + 2 * detail::fractional_support_samples;
     const double arrival = settings.arrival_seconds * iq_rate;
@@ -2126,7 +2140,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         static_delayed = {ray(propagation_random), ray(propagation_random)};
     }
     work.channel_center_fading_db = sample_channel_center_fading(profile, settings, payloads, source.data_start,
-                                                                 static_direct, static_delayed);
+                                                                 schedule.first_ordinal, static_direct, static_delayed);
     const auto noise_variance = profile.data_energy_samples() /
                                 std::pow(10.0, settings.block_en0_db / 10.0);
     const background_noise::Config noise_config{.mode = background_noise::Mode::RelativeWatts,

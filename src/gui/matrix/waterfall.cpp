@@ -232,7 +232,7 @@ int capture_tone_position(int position, const matrix::Receipt& receipt, const ma
     const auto start = branch ? branch->first_sample : receipt.score_first_sample;
     const auto elapsed = static_cast<double>((static_cast<long double>(sample) - start) / profile.iq_rate_hz());
     const bool returned = !branch && receipt.carrier_restart_tone && sample >= start &&
-        sample - start >= profile.tone_offset(receipt.carrier_restart_tone);
+        sample - start >= profile.tone_offset(receipt.carrier_restart_tone,receipt.ordinal);
     const auto carrier = branch ? branch->carrier_hz : returned ? receipt.carrier_after_restart_hz : receipt.carrier_hz;
     const auto drift = branch ? branch->drift_hz_per_second : receipt.drift_hz_per_second;
     const auto clock = branch ? branch->clock_ppm : receipt.clock_ppm;
@@ -381,11 +381,11 @@ BitmapSource iq_overview_source(std::vector<IQChunk> chunks, std::uint64_t first
     },BitmapSampling::continuous,{requested_width,requested_height,0,0});
 }
 std::pair<std::uint64_t,std::uint64_t> tone_interval(std::uint64_t first,double ppm,std::size_t rows,
-        std::size_t index,const std::optional<matrix::Profile>& profile) {
+        std::size_t index,const std::optional<matrix::Profile>& profile,std::uint64_t ordinal) {
     const auto scale=1.+ppm*1.e-6;
     if(!std::isfinite(scale)||scale<=0.)return {};
     const bool has_tones=profile&&rows<=profile->tone_count();
-    const auto offset=has_tones?profile->tone_offset(profile->tone_count()-rows+index):
+    const auto offset=has_tones?profile->tone_offset(profile->tone_count()-rows+index,ordinal):
         index*matrix::cell_samples;
     const auto samples=has_tones?profile->tone_samples():matrix::cell_samples;
     // Projection reads at branch_start + nominal_offset / scale. A pixel
@@ -829,7 +829,7 @@ void Waterfall::select_row(std::size_t newest_index) {
 
 std::pair<std::uint64_t,std::uint64_t> Waterfall::row_interval(const RowRef& row) const {
     const auto& receipt=*row.receipt;
-    auto interval=tone_interval(receipt.score_first_sample,receipt.clock_ppm,receipt.detector.size(),row.index,profile_);
+    auto interval=tone_interval(receipt.score_first_sample,receipt.clock_ppm,receipt.detector.size(),row.index,profile_,receipt.ordinal);
     if(profile_&&receipt.detector.size()<=profile_->tone_count()) {
         const auto slot=profile_->tone_count()-receipt.detector.size()+row.index;
         const auto tone=std::ranges::lower_bound(receipt.scope_tones,slot,{},&matrix::ScopeTone::slot);
@@ -850,7 +850,7 @@ std::pair<std::uint64_t,std::uint64_t> Waterfall::detector_interval(const RowRef
     const auto* branch=branch_for_track(receipt,track_);
     const auto first=branch?branch->first_sample:receipt.score_first_sample;
     const auto ppm=branch?branch->clock_ppm:receipt.clock_ppm;
-    return tone_interval(first,ppm,rows.size(),reference.index,profile_);
+    return tone_interval(first,ppm,rows.size(),reference.index,profile_,receipt.ordinal);
 }
 
 bool Waterfall::has_visible_detector() const {

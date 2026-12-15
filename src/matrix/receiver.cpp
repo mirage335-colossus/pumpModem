@@ -699,6 +699,12 @@ struct Receiver::Impl {
     unsigned accelerator_prefetch_skips = 0;
     double accelerator_prefetch_penalty = 0.;
     Affine tile_affine;
+    // Fractional dwell layouts use up to three public projection grids.
+    // A word address selects exactly one grid, even during cold acquisition.
+    std::size_t timing_phase = 0, projected_phase = 0;
+    std::size_t phase_of(std::size_t address) const {
+        return profile.fractional_dwell() ? schedules[address].ordinal / address_stride % profile.groups_per_dwell() : 0;
+    }
     Processing stats;
     std::size_t pending_capture_samples = 0;
 
@@ -807,7 +813,7 @@ struct Receiver::Impl {
         if (bucket_calendar && fixed_timing) {
             transmit_time = key_bucket(ordinal);
             if (search.configured_utc_opening) {
-                const auto start = utc_opening_time(*search.configured_utc_opening, profile.utc_opening_period());
+                const auto start = utc_opening_time(*search.configured_utc_opening, profile);
                 const auto ns = std::uint64_t(start.time_since_epoch().count());
                 transmit_time = TransmitTimeRange{ns, ns};
             }
@@ -990,6 +996,8 @@ struct Receiver::Impl {
         // search-window edge. The later timing fit does not change its key.
         const auto earliest = capture_time(first >= aperture_step ? first - aperture_step : 0, anchor);
         const auto latest = capture_time(last + aperture_step, anchor);
+        if (profile.packed())
+            return {utc_packed_addresses(profile, earliest, latest, arrival), {}};
         if (exact_calendar)
             return {utc_candidate_word_points(earliest, latest, key_quantum, exact_address_limit, arrival), {}};
         return {utc_candidate_addresses(earliest, latest, key_quantum, arrival),
@@ -1011,7 +1019,8 @@ struct Receiver::Impl {
     bool compatible_tracked_utc(std::uint64_t sample, std::uint64_t address) const {
         const auto& anchor = *tracked_capture_anchor;
         const auto captured = capture_time(sample, anchor);
-        const auto scheduled = utc_address_time(address, key_quantum);
+        const auto scheduled = profile.packed() ? utc_opening_time(address, profile) :
+            utc_address_time(address, key_quantum);
         const auto age = sample > anchor.sample ? sample - anchor.sample : anchor.sample - sample;
         const auto ns_per_sample = profile.iq_sample_period_ns();
         const long double clock_slip = static_cast<long double>(age) * ns_per_sample *
@@ -1022,7 +1031,7 @@ struct Receiver::Impl {
     }
 
     std::vector<StartAddress> start_addresses(std::uint64_t start, unsigned count,
-                                              std::size_t calendar_step = 0) const {
+                                              std::size_t calendar_step = 0, bool all_phases = false) const {
         std::vector<StartAddress> pairs;
         pairs.reserve(std::size_t(count) * (calendar_step ? 1 : schedules.size()));
         const auto* anchor = profile.address_mode == AddressMode::utc && !aligned ? &capture_anchor(start) : nullptr;
@@ -1060,6 +1069,8 @@ struct Receiver::Impl {
             if (std::ranges::any_of(pairs, compatible))
                 std::erase_if(pairs, [&](const auto& pair) { return !compatible(pair); });
         }
+        if (!all_phases && profile.fractional_dwell())
+            std::erase_if(pairs, [&](const auto& pair) { return phase_of(pair.address) != timing_phase; });
         return pairs;
     }
 
@@ -1131,7 +1142,7 @@ struct Receiver::Impl {
         const auto stride_per_cell = unsigned(cell_samples / aperture_step);
         const unsigned cells = profile.cells_per_tone;
         const auto future = aligned
-            ? next + block - (fixed_timing ? 0 : track_steps * aperture_step)
+            ? next + profile.word_samples(ordinal) - (fixed_timing ? 0 : track_steps * aperture_step)
             : start + std::uint64_t(count) * aperture_step;
         auto starts = count;
         if (!aligned && search.acquisition_window_samples) {
@@ -1155,7 +1166,7 @@ struct Receiver::Impl {
         const auto last_row = std::min(rows, first_row + prefetch_row_limit * 4);
         for (auto row = first_row; row < last_row && plan.size() < cache_rows; ++row) {
             const auto raw_start = future + (starts <= stride ? row % stride : row) * aperture_step;
-            const auto tone_offset = starts <= stride ? profile.tone_offset(unsigned(row / stride)) : 0;
+            const auto tone_offset = starts <= stride ? profile.tone_offset(unsigned(row / stride), aligned ? ordinal + address_stride : timing_phase * address_stride) : 0;
             for (unsigned cell = 0; cell < cells && plan.size() < cache_rows; ++cell) {
                 const auto coordinate = raw_start + tone_offset + std::uint64_t(cell) * cell_samples;
                 if (coordinate < origin || coordinate > received - cell_samples || prefetched_spectra.contains(coordinate))
@@ -1356,6 +1367,8 @@ struct Receiver::Impl {
             values.resize(row_count * projection_bins);
         };
         tile.stride = stride;
+        if (timing_phase != projected_phase) clock_starts = 0;
+        projected_phase = timing_phase;
         tile_affine = affine;
         retain_rows(tile.complex);
         retain_rows(tile.energy);
@@ -1372,7 +1385,7 @@ struct Receiver::Impl {
         projection_start.reset();
         const auto row_location = [&](std::size_t row) {
             const auto first = start + (start_count <= stride ? row % stride : row) * sample_step;
-            const auto offset = start_count <= stride ? profile.tone_offset(row / stride) : 0;
+            const auto offset = start_count <= stride ? profile.tone_offset(row / stride, timing_phase * address_stride) : 0;
             return std::pair{first, offset};
         };
         // Opposite drift trials share the same double-precision interpolation
@@ -4404,6 +4417,15 @@ struct Receiver::Impl {
         return output.front();
     }
 
+    static void merge_trials(SearchPeaks& result, const SearchPeaks& trial) {
+        if (ratio(trial.energy) > ratio(result.energy)) result.energy = trial.energy;
+        if (ratio(trial.coherent) > ratio(result.coherent)) {
+            result.coherent = trial.coherent;
+            result.coherent_opening = trial.coherent_opening;
+        }
+        if (ratio(trial.statistical) > ratio(result.statistical)) result.statistical = trial.statistical;
+    }
+
     void score_trials(std::uint64_t start, unsigned count, std::stop_token stop, CoarseGroups groups) {
         score_tile(start, count, stop, {}, false, groups);
         const std::array clocks{0.f, -search.clock_trial_ppm, search.clock_trial_ppm};
@@ -4417,21 +4439,31 @@ struct Receiver::Impl {
                 if (!clock && !drift) continue;
                 score_tile(start, count, stop, {clocks[clock], drifts[drift]}, false,
                     {trials, groups.starts_per_group, groups.calendar_step});
-                for (std::size_t i = 0; i < trials.size(); ++i) {
-                    auto& result = groups.results[i];
-                    const auto& trial = trials[i];
-                    if (ratio(trial.energy) > ratio(result.energy)) result.energy = trial.energy;
-                    if (ratio(trial.coherent) > ratio(result.coherent)) {
-                        result.coherent = trial.coherent;
-                        result.coherent_opening = trial.coherent_opening;
-                    }
-                    if (ratio(trial.statistical) > ratio(result.statistical)) result.statistical = trial.statistical;
-                }
+                for (std::size_t i = 0; i < trials.size(); ++i)
+                    merge_trials(groups.results[i], trials[i]);
             }
         }
     }
 
     SearchPeaks score(std::uint64_t start, unsigned count, std::stop_token stop) {
+        if (!profile.fractional_dwell() || schedules.size() == 1) {
+            timing_phase = phase_of(0);
+            return score_phase(start, count, stop);
+        }
+        std::array<bool, 3> eligible{};
+        for (const auto pair : start_addresses(start, count, 0, true))
+            eligible[phase_of(pair.address)] = true;
+        SearchPeaks result;
+        result.energy.start = start;
+        for (std::size_t phase = 0; phase < eligible.size(); ++phase) {
+            if (!eligible[phase]) continue;
+            timing_phase = phase;
+            merge_trials(result, score_phase(start, count, stop));
+        }
+        return result;
+    }
+
+    SearchPeaks score_phase(std::uint64_t start, unsigned count, std::stop_token stop) {
         SearchPeaks result;
         score_trials(start, count, stop, {std::span(&result, 1), count, 0});
         if (search.helper_assistance) {
@@ -4515,7 +4547,7 @@ struct Receiver::Impl {
                 const auto step = std::polar(1., -tau * ((first_bin + int(position)) * double(spacing_hz) + f) /
                                                      sample_rate);
                 std::complex<double> rotation = 1.;
-                auto data = aperture(first + profile.tone_offset(slot), tone_length + last_offset);
+                auto data = aperture(first + profile.tone_offset(slot, schedule.ordinal), tone_length + last_offset);
                 for (std::size_t i = 0; i < data.size(); ++i) {
                     auto sample = std::complex<double>(data[i]);
                     if (mean > 0) sample *= std::norm(sample) / mean - 1.;
@@ -4656,7 +4688,7 @@ struct Receiver::Impl {
         receipt.scope_tones.resize(schedule.tones.size());
         std::vector<std::complex<double>> projected(schedule.tones.size());
         energy_search.parallel(schedule.tones.size(), stop, [&](std::size_t slot) {
-            const auto nominal_onset = profile.tone_offset(slot) + peak.fractional_arrival;
+            const auto nominal_onset = profile.tone_offset(slot, schedule.ordinal) + peak.fractional_arrival;
             const auto onset = nominal_onset / clock_scale;
             const auto end = (nominal_onset + profile.tone_samples()) / clock_scale;
             // An input sample belongs to this half-open aperture when its
@@ -4740,7 +4772,7 @@ struct Receiver::Impl {
             }
         }
         for (std::size_t slot = 0; slot < schedule.tones.size() && !stop.stop_requested(); ++slot) {
-            const auto tone_offset = profile.tone_offset(slot);
+            const auto tone_offset = profile.tone_offset(slot, schedule.ordinal);
             const auto onset = peak.start + tone_offset;
             const auto end = std::min(onset + tone_samples - edge, receipt.scored_through);
             if (end <= onset + edge) break;
@@ -4831,7 +4863,9 @@ struct Receiver::Impl {
         }
         const bool admitted = receipt.decision == Decision::data;
         const auto retains = [&](const Peak& peak) {
-            if (tile_affine != peak.affine || peak.start < projected_group_start || !projected_start_step)
+            timing_phase = phase_of(peak.schedule);
+            if (timing_phase != projected_phase || tile_affine != peak.affine ||
+                peak.start < projected_group_start || !projected_start_step)
                 return false;
             const auto offset = peak.start - projected_group_start;
             return offset % projected_start_step == 0 && offset / projected_start_step < projected_group_count;
@@ -4980,7 +5014,8 @@ struct Receiver::Impl {
             ordinal = schedule.ordinal + receipt.address_step;
         }
         search.configured_utc_opening.reset();
-        next = receipt.first_sample + std::uint64_t(std::llround(block / (1. + tracked_clock_ppm * 1.e-6)));
+        next = receipt.first_sample + std::uint64_t(std::llround(
+            profile.word_samples(receipt.ordinal) / (1. + tracked_clock_ppm * 1.e-6)));
         if (receipt.decision == Decision::complete && !fixed_timing) {
             if ((long_power || profile.sub9()) && profile.address_mode == AddressMode::utc) {
                 // A newly opened message can follow the physical quiet
@@ -5004,12 +5039,12 @@ struct Receiver::Impl {
     }
 
     unsigned ready_groups(unsigned count) const {
-        if (long_power) return 1;
+        if (long_power || profile.fractional_dwell()) return 1;
         // Four Sub9 starts share a bounded UTC menu. A larger speculative
         // batch would exceed the menu before scoring its oldest onset.
         if (profile.sub9() && !aligned) return 1;
         if (fixed_timing && coarse_group_geometry()) {
-            if (received - next < 2 * block) return 1;
+            if (received - next < 2 * block || profile.word_samples(ordinal) != block) return 1;
             if (bucket_calendar) {
                 const auto range = *transmit_time;
                 return possible_buckets(range).count == 1 && possible_buckets(advance_bucket(range)).count == 1 ? 2 : 1;
@@ -5269,8 +5304,8 @@ Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
 #endif
     if (search.configured_utc_opening &&
         (profile.address_mode != AddressMode::utc || !search.configured_start ||
-         utc_address_for(utc_opening_time(*search.configured_utc_opening, profile.utc_opening_period()),
-                         profile.utc_key_slot()) != search.first_ordinal))
+         utc_transmit_word_address(profile, utc_opening_time(*search.configured_utc_opening,
+                                   profile), 0) != search.first_ordinal))
         throw Error("Matrix configured UTC opening must match the first DATA word address.");
     if (search.fine_phase_search && profile.cells_per_tone != 1)
         throw Error("Matrix fine phase search currently requires one-cell tones.");
