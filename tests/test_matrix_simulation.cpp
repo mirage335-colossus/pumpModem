@@ -3339,7 +3339,8 @@ void coherent_interference_finalists() {
     a.fill(0x5a);
     b.fill(0x93);
     const auto wanted = make_utc_opening_schedule(profile, key, address);
-    const auto other = make_utc_opening_schedule(profile, datapump::Crypto::from_independent_roots(a, b), address);
+    const auto other_key = datapump::Crypto::from_independent_roots(a, b);
+    const auto other = make_utc_opening_schedule(profile, other_key, address);
     const Search search{.ordinal_count = 1, .quiet_slots = 1, .carrier_radius_hz = 15.625f, .workers = 1,
                         .compute = Compute::cpu, .acquisition_window_samples = 0};
 
@@ -3425,6 +3426,99 @@ void coherent_interference_finalists() {
     overlap(18., 4);
     overlap(20., 8);
     overlap(20., 4, true); // Half-turn on return needs independent 16-tone windows.
+
+    // Nearby Acoustic. The +20 dB station straddles tone boundaries and
+    // stays on throughout the wanted outage and the scored quiet slot.
+    // A second unrelated key must not open a message with the same powers.
+    const auto train = [&](const datapump::Crypto& station, unsigned payload, unsigned count) {
+        auto signal = modulate(profile, make_utc_opening_schedule(profile, station, address), payload);
+        for (unsigned n = 1; n < count; ++n) {
+            const auto next = make_schedule(profile, station, utc_transmit_word_address(profile, opening, n));
+            const auto continued = modulate(profile, next, payload + n);
+            signal.insert(signal.end(), continued.begin(), continued.end());
+        }
+        return signal;
+    };
+    const auto loud = train(other_key, 542, 3);
+    const auto unrelated = modulate(profile, make_utc_opening_schedule(profile,
+        datapump::Crypto::from_independent_roots(b, a), address), 173);
+    const auto nearby = [&](unsigned slip, bool intended, double offset_hz = 0.) {
+        const auto& second = intended ? source : unrelated;
+        std::vector<Sample> capture(2 * source.size() + 2048);
+        std::mt19937_64 noise(2468);
+        for (std::size_t i = 0; i < capture.size(); ++i) {
+            capture[i] = .002f * coherent_fixture_noise(noise) + 10.f * loud[i + slip];
+            if (!offset_hz || i / cell_samples % 8 != 0) {
+                if (i < 12 * cell_samples) capture[i] += second[i];
+                else if (i >= 16 * cell_samples && i < second.size()) capture[i] += Sample(0, 1) * second[i];
+            }
+            if (offset_hz) {
+                // Near the search edge, omit every eighth tone as well.
+                // Model brief interpolation ripple at the louder station's
+                // transitions without telling the receiver which samples.
+                if ((i + slip) % cell_samples < 12) capture[i] *= i % 2 ? 1.1f : .9f;
+                capture[i] *= Sample(std::polar(1., 2 * std::numbers::pi * offset_hz * i / profile.iq_rate()));
+            }
+        }
+        Receiver rx(profile, key, search);
+        rx.set_capture_utc(opening);
+        const auto events = rx.push(capture);
+        if (!intended) {
+            require(events.empty() && rx.processing().acquisition_exhausted,
+                    "Matrix admitted two overlapping wrong-key Acoustic stations");
+            return;
+        }
+        require(events.size() == 2 && events.front().decision == Decision::data &&
+                events.front().ordinal == wanted.ordinal && events.front().payload == 173 &&
+                events.back().decision == Decision::complete &&
+                events.back().ordinal == utc_transmit_word_address(profile, opening, 1),
+                "Matrix lost a nearby Acoustic word or quiet closure under +20 dB asynchronous FSK");
+        auto strict = search;
+        strict.acquisition_energy_cutoff = 1.e9f;
+        strict.coherent_cutoff = 1.e9f;
+        Receiver disabled(profile, key, strict);
+        disabled.set_capture_utc(opening);
+        require(disabled.push(capture).empty(), "Matrix overlap recovery bypassed explicit cutoffs");
+    };
+    for (unsigned slip : {cell_samples / 2, 5 * cell_samples / 8}) {
+        nearby(slip, false);
+        nearby(slip, true);
+    }
+    for (double offset : {-15.625, 15.625}) {
+        nearby(cell_samples / 2, true, offset);
+        nearby(cell_samples / 2, false, offset);
+    }
+
+    // Start beyond the first timing group and between grid points. A raw
+    // timing fit on the louder station used to lose the third wanted word.
+    constexpr unsigned leading = 1106, slip = 404;
+    const auto strong = train(other_key, 613, 5);
+    const auto message = train(key, 173, 3);
+    std::vector<Sample> mixed(leading + 4 * source.size() + 2048);
+    std::mt19937_64 noise(5714);
+    for (std::size_t i = 0; i < mixed.size(); ++i) {
+        mixed[i] = .002f * coherent_fixture_noise(noise) + 10.f * strong[i + slip];
+        if (i < leading || i - leading >= message.size()) continue;
+        const auto slot = (i - leading) % source.size() / cell_samples;
+        if (slot < 12) mixed[i] += message[i - leading];
+        if (slot >= 16) mixed[i] += Sample(0, 1) * message[i - leading];
+    }
+    auto blind = search;
+    blind.acquisition_window_samples.reset();
+    Receiver tracking(profile, key, blind);
+    tracking.set_capture_utc(opening - std::chrono::nanoseconds(leading * profile.iq_sample_period_ns()));
+    const auto received = tracking.push(mixed);
+    require(received.size() == 4 && received.back().decision == Decision::complete &&
+            received.back().ordinal == utc_transmit_word_address(profile, opening, 3),
+            "Matrix lost closure tracking nearby Acoustic overlap");
+    for (unsigned n = 0; n < 3; ++n) {
+        const auto expected = leading + n * source.size();
+        require(received[n].decision == Decision::data && received[n].payload == 173 + n &&
+                received[n].ordinal == utc_transmit_word_address(profile, opening, n) &&
+                received[n].first_sample + cell_samples / 8 >= expected &&
+                received[n].first_sample <= expected + cell_samples / 8,
+                "Matrix followed the louder wrong-key station during a nearby Acoustic message");
+    }
 }
 
 void coherent_utc_openings() {

@@ -3529,6 +3529,150 @@ struct Receiver::Impl {
         return std::log(starts * (continuations + openings) * words * geometries * families * affine);
     }
 
+    // Two unequal constant-envelope transmitters produce a smooth beat in
+    // |y|^2. Ignore flat envelopes, broadband fluctuations and large steps.
+    // These bounds only gate the extra search, never the ordinary detectors.
+    static double beat_power(std::span<const Sample> cell) {
+        double sum = 0, squares = 0, differences = 0;
+        double previous = std::norm(cell.front());
+        for (auto sample : cell) {
+            const double power = std::norm(sample);
+            sum += power;
+            squares += power * power;
+            differences += (power - previous) * (power - previous);
+            previous = power;
+        }
+        const auto mean = sum / cell_samples;
+        const auto variation = squares - sum * mean;
+        // Require positive short-range correlation (roughly above 1/2).
+        // A resampled frequency step can contribute a burst of fast ripple
+        // even when there is a clear beat over the rest of the cell.
+        return variation > .00025 * sum * mean && variation < .15 * sum * mean &&
+               differences < variation ? mean : 0.;
+    }
+
+    // For y = A + s, the component y (|y|^2 - mean power) contains
+    // |A|^2 s and A^2 conj(s). The former preserves the weaker tone even
+    // when the loud transmitter A changes frequency inside this cell.
+    // The mirror and tone collisions can cost votes. Nominate at most one
+    // concentrated bin per cell, without consulting any keyed schedule.
+    std::optional<unsigned> beat_position(std::span<const Sample> cell, std::stop_token stop) const {
+        const auto mean = beat_power(cell);
+        if (!mean) return {};
+        std::array<Sample, cell_samples> residual;
+        double energy = 0;
+        const auto scale = 1. / std::sqrt(mean);
+        for (unsigned i = 0; i < cell_samples; ++i) {
+            residual[i] = Sample(std::complex<double>(cell[i]) * ((std::norm(cell[i]) / mean - 1.) * scale));
+            energy += std::norm(residual[i]);
+        }
+        fft(residual, false, fft_plan, stop);
+        double best = .18 * cell_samples * energy;
+        std::optional<unsigned> position;
+        for (unsigned p = 0; p < profile.position_count(); ++p) {
+            const auto bin = unsigned(profile.position_begin()) + p;
+            const auto power = std::norm(residual[fft_bin(bin) / 2]);
+            if (power > best) {
+                best = power;
+                position = bin;
+            }
+        }
+        return position;
+    }
+
+    Peak recover_overlap(std::uint64_t start, unsigned count, const Peak& primary, std::stop_token stop) {
+        Peak best;
+        if (profile.address_mode != AddressMode::utc || profile.waveform != Waveform::fast_62 ||
+            profile.hopping || profile.cells_per_tone != 1 || tones != symbols || shift_count > 1 ||
+            fixed_timing || search.fine_phase_search || search.helper_assistance ||
+            search.energy_cutoff != energy_reference || search.acquisition_energy_cutoff ||
+            search.coherent_cutoff != Search{}.coherent_cutoff) return best;
+
+        // Screen out ordinary noise and isolated FSK before any extra FFT.
+        // Probe the whole word if necessary. A few fixed probe locations
+        // can all hit an interruption or a collision with the other station.
+        unsigned beats = 0;
+        for (unsigned t = 0; t < symbols && beats < 2; ++t)
+            beats += beat_power(aperture(start + t * cell_samples, cell_samples)) > 0;
+        if (beats < 2) return best;
+
+        const auto began = Clock::now();
+        const bool timing_only = ratio(primary) > 1.f;
+        const auto pairs = start_addresses(start, count);
+        // Allocate this search an additional 1e-4 of the ordinary opening
+        // allowance, including all starts, addresses and 1024 possible words.
+        const double cutoff = opening_cutoff(best) / std::log(10.) + 4.;
+        const auto log_positions = std::log10(double(profile.position_count()));
+        constexpr unsigned minimum = symbols / 2;
+        // Successive onsets one cell apart share all but the last FFT.
+        // Keep these bounded, key-independent observations local to the group.
+        constexpr unsigned steps = cell_samples / timing_step;
+        constexpr auto max_rows = std::max(max_starts, 2 * max_tolerant_track_steps + 1);
+        std::array<std::optional<unsigned>, (symbols - 1) * steps + max_rows> cache{};
+        std::size_t checked = 0;
+        for (unsigned row = 0; row < count; ++row) {
+            const auto onset = start + row * aperture_step;
+            std::array<unsigned, symbols> slots;
+            std::array<std::uint16_t, symbols> positions;
+            unsigned valid = 0;
+            for (unsigned t = 0; t < symbols && valid + symbols - t >= minimum; ++t) {
+                auto& position = cache[row + t * steps];
+                if (!position) position = beat_position(aperture(onset + t * cell_samples, cell_samples), stop)
+                    .value_or(grid_positions);
+                if (*position < grid_positions) {
+                    slots[valid] = t;
+                    positions[valid++] = static_cast<std::uint16_t>(*position);
+                }
+            }
+            if (valid < minimum) continue;
+            for (const auto& pair : pairs) {
+                if (pair.row != row || (timing_only && pair.address != primary.schedule)) continue;
+                if (stop.stop_requested()) throw Error("Matrix reception stopped.");
+                const auto& schedule = schedules[pair.address];
+                unsigned word = primary.word, hits = 0;
+                if (timing_only) {
+                    // An ordinary admission owns the word and address. Check
+                    // only whether the residual supports fitting its timing.
+                    for (unsigned i = 0; i < valid; ++i)
+                        hits += schedule.tones[slots[i]].position[word] == positions[i];
+                } else {
+                    std::array<std::uint16_t, words> votes{};
+                    const auto tally = [&](unsigned first, unsigned end) {
+                        for (unsigned i = first; i < end; ++i) {
+                            const auto& labels = schedule.tones[slots[i]].position;
+                            for (unsigned w = 0; w < words; ++w)
+                                votes[w] += labels[w] == positions[i];
+                        }
+                        return unsigned(std::ranges::max(votes));
+                    };
+                    // Even a perfect suffix cannot rescue an unrelated
+                    // address without six matches in the prefix.
+                    constexpr unsigned suffix = minimum - 6;
+                    if (tally(0, valid - suffix) + suffix >= minimum) {
+                        hits = tally(valid - suffix, valid);
+                        if (hits >= minimum)
+                            word = unsigned(std::ranges::find(votes, hits) - votes.begin());
+                    }
+                }
+                ++checked;
+                if (hits < minimum) continue;
+                // Under independent per-tone placement the probability of
+                // any h matches is at most choose(valid,h) / positions^h.
+                double score = hits * log_positions;
+                for (unsigned i = 0; i < hits; ++i)
+                    score -= std::log10(double(valid - i) / (i + 1));
+                if (float(score) > float(cutoff) && float(score) > best.score) {
+                    best = Peak{onset, pair.address, word, 0, 0, float(score), float(cutoff), false, 0, {}};
+                    best.keyed_placement = true;
+                }
+            }
+        }
+        const auto elapsed = seconds(began);
+        add_work(stats.cpu, checked, elapsed);
+        host_scoring_seconds += elapsed;
+        return best;
+    }
+
     void coherent_clock_row(const Peak& peak, unsigned slot, int shift, unsigned position,
                             std::span<Sample, projection_bins> scratch, std::stop_token stop) const {
         // Interpolating the clock would correlate the noise bins. Instead
@@ -4247,7 +4391,7 @@ struct Receiver::Impl {
         return result;
     }
 
-    Peak refine(Peak peak, std::stop_token stop) {
+    Peak refine(Peak peak, std::stop_token stop, bool separate = false) {
         // Keep the admitted word and branch. This fit uses nothing outside the
         // bounded local observed support. It adjusts display/tracking, not the
         // whole-search decision. Only DATA decisions can steer the calendar.
@@ -4269,6 +4413,13 @@ struct Receiver::Impl {
         std::array<float, 2 * frequency_steps + 1> energies{};
         std::array<unsigned, energies.size()> arrivals{};
         const auto tone_length = profile.tone_samples();
+        // In near/far overlap a raw fit can follow a loud coincident bin
+        // off by a whole tone. Fit the confirmed weak component instead.
+        double mean = 0;
+        if (separate) {
+            for (auto sample : aperture(peak.start, block)) mean += std::norm(sample);
+            mean /= block;
+        }
         energy_search.parallel(energies.size(), stop, [&](std::size_t fi) {
             const double f = peak.frequency + (int(fi) - frequency_steps) * .25;
             if (std::abs(f) > search.carrier_radius_hz + bin_hz / 2) return;
@@ -4283,7 +4434,9 @@ struct Receiver::Impl {
                 std::complex<double> rotation = 1.;
                 auto data = aperture(first + profile.tone_offset(slot), tone_length + last_offset);
                 for (std::size_t i = 0; i < data.size(); ++i) {
-                    prefix[i + 1] = prefix[i] + std::complex<double>(data[i]) * rotation;
+                    auto sample = std::complex<double>(data[i]);
+                    if (mean > 0) sample *= std::norm(sample) / mean - 1.;
+                    prefix[i + 1] = prefix[i] + sample * rotation;
                     rotation *= step;
                 }
                 if (!short_cells) {
@@ -4626,12 +4779,16 @@ struct Receiver::Impl {
         const auto& energy = ratio(peaks.wander) > ratio(peaks.energy) ? peaks.wander : peaks.energy;
         const auto& phase_best = ratio(peaks.statistical) > ratio(peaks.coherent) ? peaks.statistical : peaks.coherent;
         const bool phase_admission = ratio(energy) <= 1 && ratio(phase_best) > 1;
-        const auto& winner = phase_admission ? phase_best : energy;
-        const auto& alternate = phase_admission ? energy : phase_best;
         // Complete all configured branches before assigning either absence or DATA.
         const bool scored = (long_power || profile.sub9() || peaks.coherent.window) && std::isfinite(energy.score);
+        const auto& primary = phase_admission ? phase_best : energy;
+        const auto recovered = scored ? recover_overlap(start, count, primary, stop) : Peak{};
+        const auto& winner = ratio(primary) <= 1 && recovered.keyed_placement ? recovered : primary;
+        const auto& alternate = phase_admission ? energy : phase_best;
         const bool admitted = scored && ratio(winner) > 1.f;
-        const auto peak = admitted ? refine(winner, stop) : winner;
+        auto peak = winner;
+        if (recovered.keyed_placement) peak.start = recovered.start;
+        if (admitted) peak = refine(peak, stop, recovered.keyed_placement);
         const auto& schedule = schedules[peak.schedule];
         Receipt receipt;
         receipt.ordinal = schedule.ordinal;

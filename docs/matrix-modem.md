@@ -2515,6 +2515,27 @@ interferers beyond the menu exposed losses, including a long blind search
 when Acoustic Worst missed the opening. These are individual simulated
 outcomes. They do not establish a delivery probability or a hardware limit.
 
+**Nearby Acoustic overlap.** The link margin compares the wanted signal
+with background noise. A much louder asynchronous FSK station can change
+tones during a receiver cell, spreading power into several bins and
+masking the wanted signal even when that margin is large. The 62.5 Hz
+rate and spacing receiver can also look for the beat between stations in
+the measured IQ. This applies to one-copy, nonhopping UTC words with one
+cell per tone, default thresholds and at most one half-bin of carrier
+search on each side. It excludes fixed timing, fine-phase and Helper
+searches. The ordinary detectors retain priority. If they admit a word,
+the beat can refine timing only for that same word and UTC address.
+
+Otherwise the additional detector needs at least 16 of 32 tone positions
+and a conditional placement score that clears the full opening trial
+count plus four decimal orders of safety. Interruption or an ambiguous
+tone can cost a vote. The receiver still waits for scored quiet to close
+the message. No extra bits, airtime, preamble or knowledge of either
+station's signal level is required. This approach depends on reasonably
+constant amplitudes within cells. Clipping, reverberation, deep fading
+and additional stations can spoil the separation.
+[Matched captures and limits](../_appraisal/algorithms-matrixModem/keyed-overlap/README.md#nearby-acoustic-recovery)
+
 Accepted cases log **Modeled LPI Observer/RX** using the same [radiometer
 estimate as the Console](#observerrx-time). The suites use the replay's
 configured C/N₀, including Acoustic attenuation and any simulator energy cap.
