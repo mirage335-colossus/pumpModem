@@ -24,6 +24,7 @@ constexpr std::string_view utc_address_version = "datapump/matrix-fsk/address/ut
 constexpr std::string_view utc_opening_version = "datapump/matrix-fsk/address/utc/opening/v5";
 constexpr std::string_view utc_bucket_version = "datapump/matrix-fsk/address/utc/grid/v6";
 constexpr std::string_view utc_uniform_version = "datapump/matrix-fsk/address/utc/grid/v7";
+constexpr std::string_view channel_version = "/channel/v1";
 constexpr std::string_view whitening_domain = "datapump/matrix-fsk/payload-whitening/v1";
 constexpr std::string_view order_domain = "datapump/matrix-fsk/symbol-order/v1";
 constexpr std::string_view matrix_domain = "datapump/matrix-fsk/matrices/v1";
@@ -90,26 +91,30 @@ struct ScheduleContext {
     const Profile& profile;
     const Schedule& schedule;
     std::string_view version;
+    ChannelAddress channel;
 };
 
 std::vector<std::uint8_t> address_context(const ScheduleContext& source, std::string_view domain,
                                          std::uint32_t item = 0) {
-    const auto& [profile, schedule, version] = source;
+    const auto& [profile, schedule, version, channel] = source;
     const bool utc = profile.address_mode == AddressMode::utc;
     const bool compact = profile.utc_uniform_calendar();
     const auto pool_domain = profile.position_pool == PositionPool::hf_guarded_128
         ? narrow_profile_suffix : std::string_view{};
     std::vector<std::uint8_t> context;
-    context.reserve(version.size() + domain.size() + pool_domain.size() + 26 +
+    context.reserve(version.size() + channel_version.size() + domain.size() + pool_domain.size() + 35 +
                     (utc || compact ? 11 : 0) + (schedule.utc_opening ? 8 : 0));
     context.insert(context.end(), version.begin(), version.end());
+    context.insert(context.end(), channel_version.begin(), channel_version.end());
     context.push_back(0);
     context.insert(context.end(), domain.begin(), domain.end());
     if (!pool_domain.empty()) context.insert(context.end(), pool_domain.begin(), pool_domain.end());
     context.push_back(0);
     append_u64(context, profile.epoch);
     append_u64(context, schedule.ordinal);
-    append_u32(context, static_cast<std::uint32_t>(profile.nominal_shift_hz / 10));
+    append_u32(context, channel.interval_millihz);
+    append_u64(context, static_cast<std::uint64_t>(channel.center_millihz));
+    context.push_back(static_cast<std::uint8_t>(channel.cdma_channel));
     append_u32(context, item);
     if (utc || compact) {
         append_u32(context, profile.copies);
@@ -416,6 +421,27 @@ UtcAddressRange utc_candidate_openings(UtcTime first_capture_start, UtcTime last
                                 max_utc_opening_candidates);
 }
 
+ChannelAddress Profile::channel_address() const {
+    const double carrier = absolute_carrier_hz.value_or(rf_shift_hz + transmit_audio_center_hz());
+    if (!std::isfinite(carrier) || std::abs(carrier) > max_rf_shift_hz + audio_rate ||
+        !std::isfinite(rf_shift_hz) || std::abs(rf_shift_hz) > max_rf_shift_hz || cdma_channel > max_cdma_channel)
+        throw std::invalid_argument("Invalid Matrix nominal frequency or CDMA channel");
+
+    // Count the full nominal tone slots, not just the distance between
+    // outer centers. Neither capture guards nor individual hops enter here.
+    const double bandwidth = double(position_count()) * tone_spacing_hz();
+    const auto interval = std::llround(std::min(25., .4 * bandwidth) * 1000.);
+    if (interval <= 0) throw std::invalid_argument("Invalid Matrix channel spacing");
+    // Compare against the midpoint in Hz. Scaling a decimal tie (e.g.
+    // 8125.005 Hz) before rounding can put it on the wrong side. All
+    // integer products below are exact even at the 300 GHz dial limit.
+    const double magnitude = std::abs(carrier);
+    auto index = static_cast<std::int64_t>(magnitude * 1000. / double(interval));
+    const double midpoint = double((2 * index + 1) * interval) / 2000.;
+    if (magnitude >= midpoint) ++index;
+    return {(carrier < 0 ? -index : index) * interval, static_cast<std::uint32_t>(interval), cdma_channel};
+}
+
 void Profile::validate() const {
     if (address_mode != AddressMode::ordinal && address_mode != AddressMode::utc)
         throw std::invalid_argument("Matrix address mode is unsupported");
@@ -459,6 +485,9 @@ void Profile::validate() const {
         throw std::invalid_argument("The guarded 128-position Matrix profile requires at least two copies per symbol");
     }
     if (nominal_shift_hz % 10 != 0) throw std::invalid_argument("Matrix nominal shift must be a multiple of 10 Hz");
+    if (!std::isfinite(rf_shift_hz) || std::abs(rf_shift_hz) > max_rf_shift_hz || cdma_channel > max_cdma_channel ||
+        (absolute_carrier_hz && !(*absolute_carrier_hz > 0. && *absolute_carrier_hz <= max_rf_shift_hz)))
+        throw std::invalid_argument("Invalid Matrix RF shift, carrier or CDMA channel");
     const double shifted_center = transmit_audio_center_hz();
     const double low = shifted_center + position_hz(position_begin());
     const double high = shifted_center + position_hz(position_begin() + position_extent() - 1);
@@ -493,7 +522,7 @@ Schedule make_addressed_schedule(const Profile& profile, const Crypto& key, std:
     Schedule schedule;
     schedule.ordinal = ordinal;
     schedule.utc_opening = opening;
-    const ScheduleContext source{profile, schedule, schedule_version(profile, opening)};
+    const ScheduleContext source{profile, schedule, schedule_version(profile, opening), profile.channel_address()};
     schedule.word_mask = payload_mask(key, source);
     const auto active_tones = profile.tone_count();
     schedule.tones.resize(active_tones);

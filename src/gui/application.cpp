@@ -954,6 +954,7 @@ int gui_main(int argc,char** argv,const char* backend,const std::function<int(La
                     <<"  --oscillator crystal --rf-oscillator ic-7100 --spread-preset ft8-disturbed\n"
                     <<"  --waveform auto --shift 14000000 --carrier auto --oscillator-environment auto\n"
                     <<"  --carrier auto|FREQUENCY selects the absolute carrier including RF shift.\n"
+                    <<"  --cdma-channel 0..10 selects the shared Matrix code channel (default 0).\n"
                     <<"  --doppler VELOCITY gives a fixed external RF shift adjustment, e.g. \"100 knots\".\n"
                     <<"  --oscillator-environment auto|steady-room|indoor-hvac|rapid-thermal|verified-lock|offset-only (default auto).\n"
                     <<"  --baseband-oscillator-environment ID and --rf-oscillator-environment ID override the common preset for each reference.\n"

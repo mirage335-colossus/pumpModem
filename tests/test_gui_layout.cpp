@@ -682,6 +682,7 @@ void matrix_console_geometry() {
         const auto brightness=layout[Slot::matrix_qr_brightness],operation=layout[Slot::matrix_operation];
         const auto security=layout[Slot::matrix_security],key=layout[Slot::matrix_key_entry];
         const auto open=layout[Slot::matrix_open_keyfile],generate=layout[Slot::matrix_generate_keyfile];
+        const auto cdma=layout[Slot::matrix_cdma_channel],observer=layout[Slot::matrix_observer_ratio];
         const auto key_status=layout[Slot::matrix_key_status],resume=layout[Slot::matrix_resume_key];
         const auto action=layout[Slot::matrix_run_operation];
         const auto cancel=layout[Slot::matrix_cancel],message=layout[Slot::matrix_message_editor];
@@ -733,9 +734,11 @@ void matrix_console_geometry() {
               layout[Slot::matrix_link_command]==Rect{}&&developer[Slot::matrix_qr]==Rect{}&&
               developer[Slot::matrix_qr_brightness]==Rect{},
               "Matrix QR brightness and preset must share the tab row above the larger square QR");
-        check(security.y==key.y&&key.y==open.y&&open.y==generate.y&&generate.y==key_status.y&&key_status.y==resume.y&&
+        check(security.y==key.y&&key.y==open.y&&open.y==generate.y&&generate.y==cdma.y&&cdma.y==key_status.y&&
+              key_status.y==resume.y&&observer.y==cdma.y&&
               security.x+security.w<key.x&&key.x+key.w<open.x&&open.x+open.w<generate.x&&
-              generate.x+generate.w<key_status.x&&key_status.x+key_status.w<resume.x&&
+              generate.x+generate.w<cdma.x&&cdma.w>=96&&cdma.x+cdma.w<key_status.x&&
+              key_status.x+key_status.w<resume.x&&observer.x>=key_status.x+key_status.w&&
               (size.w<min_width||key_status.w>=120)&&resume.x+resume.w<qr.x&&
               resume.y+resume.h<=operation.y-label_height,
               "Matrix Security and keyfile controls must share a Console row beside the QR");

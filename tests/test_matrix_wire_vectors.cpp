@@ -1,5 +1,6 @@
 #include "datapump/crypto.hpp"
 #include "datapump/compression.hpp"
+#include "datapump/matrix/link_plan.hpp"
 #include "datapump/matrix/message.hpp"
 #include "datapump/matrix/modem.hpp"
 
@@ -280,14 +281,14 @@ void check_utc_opening(const datapump::Crypto& key) {
     constexpr std::uint64_t q = 175'781'250;
     require(utc_address_for(start, profile.utc_slot()) == q && utc_address_for(start + 2s, profile.utc_slot()) == q,
             "Matrix restart fixture no longer places both openings in one logical bucket");
-    check_vector({"first opening at q", profile, q, 0x16d, 0xe1cf1c4aU, 0x56efb5d9386bbe4aULL, 0x005f,
-                  {0, 1, 7, 16, 31, 63}, {172, 33, 343, 187, 192, 176}, {9, 13, 26, 6, 18, 11}, {1, 1, 2, 0, 2, 0}},
+    check_vector({"first opening at q", profile, q, 0x16d, 0xed18ce70U, 0x9008b6bb077ffd50ULL, 0x010a,
+                  {0, 1, 7, 16, 31, 63}, {313, 176, 259, 40, 135, 299}, {9, 3, 8, 21, 12, 6}, {3, 1, 0, 0, 2, 1}},
                  key, first_opening);
-    check_vector({"restarted opening at q", profile, q, 0x16d, 0x9a0847b9U, 0xc343155d68d39ef9ULL, 0x011a,
-                  {0, 1, 7, 16, 31, 63}, {25, 211, 236, 154, 44, 67}, {21, 26, 21, 23, 10, 3}, {3, 0, 3, 2, 0, 3}},
+    check_vector({"restarted opening at q", profile, q, 0x16d, 0x00d1e38eU, 0x56c5fa332d08574eULL, 0x00f8,
+                  {0, 1, 7, 16, 31, 63}, {276, 202, 318, 208, 198, 31}, {15, 30, 16, 31, 9, 18}, {1, 1, 3, 1, 1, 2}},
                  key, second_opening);
-    check_vector({"continuation at q", profile, q, 0x16d, 0xcbe89892U, 0x1aa4b2e32d809832ULL, 0x0167,
-                  {0, 1, 7, 16, 31, 63}, {64, 76, 313, 37, 214, 150}, {3, 31, 13, 19, 9, 25}, {0, 0, 0, 1, 2, 3}}, key);
+    check_vector({"continuation at q", profile, q, 0x16d, 0x296c79beU, 0xdbf97be5637a3d7eULL, 0x02ef,
+                  {0, 1, 7, 16, 31, 63}, {268, 82, 138, 308, 40, 275}, {27, 14, 16, 19, 21, 5}, {2, 3, 0, 0, 2, 2}}, key);
 }
 
 void check_utc_addressing(const datapump::Crypto& key) {
@@ -359,18 +360,18 @@ void check_utc_addressing(const datapump::Crypto& key) {
     require(profile.utc_slot() == 12800ms && profile.address_step() == 1,
             "Matrix UTC word duration does not include hopping guard time");
     const auto hop_address = utc_address_for(transmit_start, profile.utc_slot());
-    const VectorCase utc_vector{"UTC hopping", profile, hop_address, 0x16d, 0x1d251c66U, 0x32cf91b0cd375526ULL,
-        0x035f, {0, 1, 7, 16, 31, 63}, {207, 288, 137, 22, 249, 301}, {22, 24, 31, 11, 1, 6}, {2, 2, 3, 2, 1, 2}};
+    const VectorCase utc_vector{"UTC hopping", profile, hop_address, 0x16d, 0x92318829U, 0x3f38b29486df5429ULL,
+        0x0096, {0, 1, 7, 16, 31, 63}, {114, 155, 130, 177, 65, 78}, {26, 5, 22, 14, 25, 29}, {2, 2, 3, 2, 3, 2}};
     check_vector(utc_vector, key);
-    require(make_schedule(profile, key, hop_address + 1).word_mask == 0x00ef,
+    require(make_schedule(profile, key, hop_address + 1).word_mask == 0x01bb,
             "Matrix UTC payload mask did not advance with the next DATA block");
     auto alternate = profile;
     alternate.address_mode = AddressMode::ordinal;
-    require(make_schedule(alternate, key, hop_address).word_mask == 0x0127,
+    require(make_schedule(alternate, key, hop_address).word_mask == 0x0102,
             "Matrix UTC and explicit ordinal masks share an address domain");
     alternate = profile;
     alternate.copies = 4;
-    require(make_schedule(alternate, key, hop_address).word_mask == 0x00a5,
+    require(make_schedule(alternate, key, hop_address).word_mask == 0x031e,
             "Matrix UTC payload mask did not distinguish waveform geometry");
 }
 
@@ -418,7 +419,7 @@ void check_utc_uniform_cadence(const datapump::Crypto& key) {
     const auto first = make_utc_opening_schedule(wide, key, opening);
     const auto restarted = make_utc_opening_schedule(wide, key, utc_opening_address(restart, opening_period));
     require(!first.utc_opening && !restarted.utc_opening && first.ordinal + 1 == restarted.ordinal &&
-            first.word_mask == 0x0160 && restarted.word_mask == 0x01a9,
+            first.word_mask == 0x00d1 && restarted.word_mask == 0x03cf,
             "Matrix compact restart reused the canceled opening's key");
     const auto slot = fastest.utc_key_slot();
     const auto ordinal = utc_transmit_word_address(fastest, start, 0);
@@ -458,8 +459,8 @@ void check_utc_compatible_periods(const datapump::Crypto& key) {
         require(utc_transmit_word_address(fallback, start, word) == baseline_addresses[word],
                 "Matrix compact fallback changed the v6 cadence");
     const VectorCase v6{"62.5 Hz seven-copy v6 fallback", fallback, baseline_addresses[0], 0x16d,
-        0x3c00a36fU, 0x1005b51e68a4010fULL, 0x00b4, {0, 1, 7, 16, 31, 223},
-        {186, 185, 180, 168, 190, 190}, {15, 13, 13, 19, 5, 30}, {1, 1, 0, 1, 2, 3}};
+        0x0b671b2eU, 0xf535bc89052ce7aeULL, 0x00b0, {0, 1, 7, 16, 31, 223},
+        {188, 181, 173, 181, 166, 185}, {19, 21, 29, 13, 27, 4}, {3, 1, 2, 2, 0, 1}};
     check_vector(v6, key, utc_opening_address(start, fallback.utc_opening_period()));
     check_vector(v6, key);
 
@@ -519,9 +520,9 @@ void check_long_tone_visits(const datapump::Crypto& key) {
                   !valid_long_tone_hold(4, 200) && !valid_long_tone_hold(2, 416) &&
                   !valid_long_tone_hold(2, 8001));
     constexpr std::array<Fingerprints, 3> expected{{
-        {0x497bb5ccU, 0x70f6e56a1145c14cULL},
-        {0x2327b0c8U, 0x66e9e795bfc73c88ULL},
-        {0xbe590a83U, 0x7a7bdf51aeb53823ULL},
+        {0x0ba5ecdbU, 0x2c1a165f909af91bULL},
+        {0x40f75badU, 0xe25536e15dcf50edULL},
+        {0x5257a8c3U, 0x282aedc425153c03ULL},
     }};
     for (std::size_t index = 0; index < expected.size(); ++index) {
         const unsigned copies = 1u << index;
@@ -571,32 +572,32 @@ void check_waveform_profiles(const datapump::Crypto& key) {
     };
     const std::array<Geometry, 7> geometries{{
         {{"31.25 Hz UTC", utc_profile(Waveform::fast_31), 878'906'251, 0x16d,
-          0xb841ad57U, 0x14aa2fb5f3c936b7ULL, 0x0198, {0, 1, 7, 16, 31, 63},
-          {207, 162, 146, 179, 153, 161}, {29, 15, 23, 21, 5, 31}, {1, 1, 2, 2, 2, 1}},
+          0xf072ffbaU, 0x5b3e2b7bca29857aULL, 0x0399, {0, 1, 7, 16, 31, 63},
+          {188, 195, 181, 164, 178, 198}, {11, 30, 15, 4, 20, 3}, {1, 1, 3, 3, 2, 2}},
          16000, 31.25, 31.25, 2048ms, 2048ms, 64},
         {{"62.5 Hz UTC", utc_profile(Waveform::fast_62), 1'757'812'502, 0x16d,
-          0x2b54c753U, 0x35aa9bf1d75da993ULL, 0x0040, {0, 1, 7, 16, 31, 63},
-          {161, 187, 177, 191, 162, 174}, {10, 24, 3, 22, 21, 28}, {3, 3, 1, 2, 0, 0}},
+          0x49b5e82bU, 0x08b75b4284c8f68bULL, 0x03f6, {0, 1, 7, 16, 31, 63},
+          {165, 186, 191, 166, 163, 189}, {17, 24, 12, 24, 11, 4}, {3, 3, 0, 1, 0, 2}},
          32000, 62.5, 62.5, 1024ms, 1024ms, 32},
         {{"125 Hz spacing UTC", utc_profile(Waveform::wide_125), 878'906'251, 0x16d,
-          0x430515a6U, 0x92a60571f073b1e6ULL, 0x01a9, {0, 1, 7, 16, 31, 63},
-          {168, 208, 184, 200, 168, 144}, {24, 24, 7, 11, 7, 27}, {3, 3, 1, 1, 3, 1}},
+          0x06198ba4U, 0x8d0593cf39285ae4ULL, 0x03cf, {0, 1, 7, 16, 31, 63},
+          {112, 136, 136, 144, 224, 176}, {4, 20, 13, 9, 4, 24}, {3, 1, 2, 3, 1, 0}},
          8000, 15.625, 125., 4096ms, 2048ms, 16},
         {{"15.625 Hz UTC", utc_profile(Waveform::mid_15), 878'906'251, 0x16d,
-          0x369f4603U, 0x41ae305da6df6ac3ULL, 0x02bc, {0, 1, 7, 16, 31, 63},
-          {238, 154, 148, 239, 214, 114}, {20, 14, 10, 0, 9, 22}, {2, 1, 3, 1, 0, 1}},
+          0x90c4d75cU, 0x7b79c71bd1dc00dcULL, 0x038a, {0, 1, 7, 16, 31, 63},
+          {239, 219, 159, 239, 184, 209}, {9, 14, 4, 25, 4, 19}, {2, 1, 2, 2, 2, 1}},
          8000, 15.625, 15.625, 4096ms, 2048ms, 128},
         {{"15.625/31.25 Hz UTC", utc_profile(Waveform::mid_15_31), 878'906'251, 0x16d,
-          0x0f6872f2U, 0xbbdb983706ec2712ULL, 0x0291, {0, 1, 7, 16, 31, 63},
-          {154, 182, 128, 166, 120, 174}, {25, 10, 3, 20, 16, 0}, {1, 3, 3, 1, 2, 1}},
+          0x843f0c0fU, 0xe3adbe718f95daafULL, 0x0398, {0, 1, 7, 16, 31, 63},
+          {212, 136, 134, 178, 150, 172}, {10, 8, 9, 30, 15, 31}, {0, 0, 1, 2, 3, 0}},
          8000, 15.625, 31.25, 4096ms, 2048ms, 64},
         {{"15.625/62.5 Hz UTC", utc_profile(Waveform::mid_15_62), 878'906'251, 0x16d,
-          0x240acb07U, 0x3cfd00252cd2d7c7ULL, 0x0098, {0, 1, 7, 16, 31, 63},
-          {180, 156, 140, 132, 140, 144}, {17, 24, 15, 4, 18, 10}, {3, 1, 0, 3, 1, 2}},
+          0xac22cfd5U, 0x1579f0bd887e7815ULL, 0x002f, {0, 1, 7, 16, 31, 63},
+          {140, 228, 164, 172, 184, 168}, {22, 18, 14, 1, 27, 7}, {0, 2, 3, 3, 2, 2}},
          8000, 15.625, 62.5, 4096ms, 2048ms, 32},
         {{"31.25/62.5 Hz UTC", utc_profile(Waveform::fast_31_62), 878'906'251, 0x16d,
-          0xb48ccbdeU, 0x2b64c41f67ea1b1eULL, 0x01d5, {0, 1, 7, 16, 31, 63},
-          {196, 184, 206, 160, 168, 192}, {11, 12, 0, 25, 9, 16}, {0, 2, 3, 1, 2, 3}},
+          0xac99b10eU, 0xf23f1a181164598eULL, 0x01ed, {0, 1, 7, 16, 31, 63},
+          {192, 198, 196, 166, 196, 200}, {26, 31, 22, 30, 29, 16}, {3, 1, 0, 3, 3, 2}},
          16000, 31.25, 62.5, 2048ms, 2048ms, 32},
     }};
     for (const auto& geometry : geometries) {
@@ -666,6 +667,69 @@ void check_waveform_profiles(const datapump::Crypto& key) {
     }
 }
 
+bool same_schedule(const Schedule& a, const Schedule& b) {
+    return a.ordinal == b.ordinal && a.utc_opening == b.utc_opening &&
+           a.word_mask == b.word_mask && a.hop_shift_bins == b.hop_shift_bins &&
+           std::ranges::equal(a.tones, b.tones, [](const Tone& x, const Tone& y) {
+               return x.symbol == y.symbol && x.phase_quarters == y.phase_quarters && x.position == y.position;
+           });
+}
+
+void check_channel_address(const datapump::Crypto& key) {
+    constexpr Profile microwave{.hopping = true, .rf_shift_hz = 5'800'000'000.};
+    constexpr ChannelAddress center{5'800'001'550'000, 25'000, 0};
+    require(microwave.channel_address() == center, "Matrix default channel lost the GHz translation or audio center");
+    constexpr std::uint64_t ordinal = 7;
+    const auto original = make_schedule(microwave, key, ordinal);
+    auto shifted = microwave;
+    shifted.nominal_shift_hz = 30;
+    shifted.rf_shift_hz -= 30.;
+    require(shifted.channel_address() == center && same_schedule(original, make_schedule(shifted, key, ordinal)),
+            "Matrix keyed the individual shift settings instead of the effective carrier");
+    shifted = microwave;
+    shifted.nominal_shift_hz = -10;
+    require(shifted.channel_address() == center && !original.hop_shift_bins.empty() &&
+            same_schedule(original, make_schedule(shifted, key, ordinal)),
+            "Matrix changed keyed DATA or scheduled hops within one FDMA interval");
+    shifted = microwave;
+    shifted.rf_shift_hz = std::nextafter(5'800'000'012.5, 0.);
+    require(shifted.channel_address() == center, "Matrix rounded the last GHz value below the FDMA midpoint up");
+    shifted.rf_shift_hz = 5'800'000'012.5;
+    const auto adjacent = make_schedule(shifted, key, ordinal);
+    require(shifted.channel_address() == ChannelAddress{5'800'001'575'000, 25'000, 0} &&
+            adjacent.word_mask != original.word_mask && adjacent.hop_shift_bins != original.hop_shift_bins &&
+            adjacent.tones.front().position != original.tones.front().position,
+            "Matrix adjacent FDMA fixture did not separate whitening, hops and keyed tones");
+    require(Profile{.rf_shift_hz = -1562.5}.channel_address() == ChannelAddress{-25'000, 25'000, 0} &&
+            Profile{.rf_shift_hz = -1537.5}.channel_address() == ChannelAddress{25'000, 25'000, 0} &&
+            Profile{.rf_shift_hz = -1550.}.channel_address() == ChannelAddress{0, 25'000, 0},
+            "Matrix signed FDMA midpoints must round away from zero");
+
+    // Fingerprint the generated schedules. The fingerprint header does not encode CDMA.
+    std::array<std::uint64_t, 11> hashes{};
+    for (unsigned channel = 0; channel < hashes.size(); ++channel) {
+        auto profile = microwave;
+        profile.cdma_channel = channel;
+        profile.validate();
+        require(profile.channel_address() == ChannelAddress{center.center_millihz, center.interval_millihz, channel},
+                "Matrix CDMA selection changed its FDMA address");
+        hashes[channel] = fingerprint(profile, make_schedule(profile, key, ordinal)).fnv64;
+    }
+    std::ranges::sort(hashes);
+    require(std::ranges::adjacent_find(hashes) == hashes.end(), "Matrix reused a keyed schedule across CDMA channels");
+
+    const auto reject = [](const Profile& profile) {
+        try { profile.validate(); } catch (const std::invalid_argument&) { return; }
+        throw std::runtime_error("Matrix accepted an invalid channel profile");
+    };
+    reject(Profile{.cdma_channel = 11});
+    reject(Profile{.cdma_channel = std::numeric_limits<unsigned>::max()});
+    reject(Profile{.rf_shift_hz = std::numeric_limits<double>::quiet_NaN()});
+    reject(Profile{.rf_shift_hz = std::numeric_limits<double>::infinity()});
+    reject(Profile{.rf_shift_hz = max_rf_shift_hz + 1.});
+    reject(Profile{.rf_shift_hz = -max_rf_shift_hz - 1.});
+}
+
 void check_wide_capture_waveform(const datapump::Crypto& key) {
     using namespace std::chrono_literals;
     constexpr auto variant = Waveform::fast_62_125;
@@ -701,10 +765,7 @@ void check_wide_capture_waveform(const datapump::Crypto& key) {
         const auto ordinal = utc_transmit_word_address(transmit, start, 0);
         const auto rx_schedule = make_schedule(receive, key, ordinal);
         const auto tx_schedule = make_utc_opening_schedule(transmit, key, opening);
-        require(rx_schedule.ordinal == tx_schedule.ordinal && rx_schedule.word_mask == tx_schedule.word_mask &&
-                std::ranges::equal(rx_schedule.tones, tx_schedule.tones, [](const Tone& a, const Tone& b) {
-                    return a.symbol == b.symbol && a.phase_quarters == b.phase_quarters && a.position == b.position;
-                }),
+        require(same_schedule(rx_schedule, tx_schedule),
                 "Matrix wide capture changed the keyed transmit schedule");
         if (hold == short_wide_offset_hold) {
             auto legacy = receive;
@@ -772,6 +833,8 @@ void check_sub9_waveform(const datapump::Crypto& key) {
     require(utc_address_time(utc_transmit_word_address(profile, start, 1), profile.utc_key_slot()) ==
             start + profile.utc_slot(), "Matrix Sub9 continuation does not preserve its exact UTC lattice");
     const auto schedule = make_utc_opening_schedule(profile, key, opening);
+    check_vector({"Sub9 UTC", profile, schedule.ordinal, 0x16d, 0x5c842e99U, 0xb130d0f6cf8bf4d9ULL, 0x00a0,
+                  {0, 1, 7, 16, 26, 31}, {178, 178, 177, 174, 175, 175}, {6, 29, 8, 22, 9, 18}, {1, 0, 2, 3, 0, 2}}, key, opening);
     auto fast = profile;
     fast.cells_per_tone = sub9_tone_holds.front();
     fast.validate();
@@ -782,8 +845,38 @@ void check_sub9_waveform(const datapump::Crypto& key) {
     auto translated = profile;
     translated.audio_carrier_hz = 8125.45;
     const auto translated_schedule = make_utc_opening_schedule(translated, key, opening);
-    require(fingerprint(profile, schedule).fnv64 == fingerprint(translated, translated_schedule).fnv64,
-            "Matrix Sub9 frequency translation changed its keyed schedule at the same UTC address");
+    require(profile.channel_address() == ChannelAddress{8'125'150, 10, 0} &&
+            translated.channel_address() == ChannelAddress{8'125'450, 10, 0} &&
+            schedule.tones.front().position != translated_schedule.tones.front().position,
+            "Matrix Sub9 reused keyed positions across separate 10 mHz channels");
+    translated.rf_shift_hz = -.30;
+    require(same_schedule(schedule, make_utc_opening_schedule(translated, key, opening)),
+            "Matrix Sub9 translated audio changed the schedule at the same absolute frequency");
+    translated.rf_shift_hz = 0.;
+    translated.audio_carrier_hz = std::nextafter(8125.005, 0.);
+    require(translated.channel_address() == ChannelAddress{8'125'000, 10, 0},
+            "Matrix Sub9 rounded the value below a decimal midpoint up");
+    translated.audio_carrier_hz = 8125.005;
+    require(translated.channel_address() == ChannelAddress{8'125'010, 10, 0},
+            "Matrix Sub9 rounded a decimal midpoint down");
+
+    // The audio center for a negative translation can lose one bit of the
+    // explicit carrier. Key exactly the same DATA as a direct-audio station.
+    LinkInputs tuning{.shift_hz = -100., .carrier_hz = 8125.015, .cdma_channel = 3};
+    tuning.apply_channel(translated);
+    auto direct = profile;
+    direct.audio_carrier_hz = 8125.015;
+    direct.cdma_channel = 3;
+    require(translated.channel_address() == ChannelAddress{8'125'020, 10, 3} &&
+            same_schedule(make_utc_opening_schedule(direct, key, opening),
+                          make_utc_opening_schedule(translated, key, opening)),
+            "Explicit Sub9 tuning changed the keys at a decimal midpoint");
+    tuning.carrier_hz.reset();
+    translated.waveform = Waveform::standard;
+    tuning.apply_channel(translated);
+    require(!translated.audio_carrier_hz && !translated.absolute_carrier_hz &&
+            translated.channel_address() == ChannelAddress{1'450'000, 25'000, 3},
+            "Matrix Auto retained an earlier explicit carrier");
 
     std::array<std::array<std::uint8_t, symbols>, words> codewords{};
     for (std::size_t slot = 0; slot < schedule.tones.size(); ++slot) {
@@ -879,13 +972,19 @@ int main() {
     hopping_negative.epoch = 0x8070605040302010ULL;
     hopping_negative.copies = 4;
 
-    const std::array<VectorCase, 6> vectors{{
-        {"wide-positive", wide_positive, 7, 0x16d, 0x28a15bf0U, 0xa8d49abb51a5a790ULL, 0x00bc, {0, 1, 7, 16, 31, 63}, {59, 277, 230, 253, 82, 23}, {13, 6, 27, 30, 0, 2}, {1, 2, 2, 2, 1, 0}},
-        {"wide-negative", wide_negative, 0x1122334455667788ULL, 0x025, 0xa8ffdc6eU, 0xa519403d8ce42c2eULL, 0x034d, {0, 1, 7, 16, 31, 127}, {195, 335, 177, 224, 8, 128}, {7, 22, 27, 12, 1, 26}, {2, 1, 2, 0, 1, 2}},
-        {"guarded-positive", guarded_positive, 42, 0x16d, 0x6852046dU, 0xcf9bef5ce7d1270dULL, 0x00cb, {0, 1, 7, 16, 31, 63}, {223, 186, 281, 220, 229, 244}, {4, 31, 11, 24, 13, 12}, {0, 1, 1, 0, 1, 1}},
-        {"guarded-negative", guarded_negative, 0x8877665544332211ULL, 0x025, 0x82f73dc6U, 0xa5c214bb520ecc86ULL, 0x0260, {0, 1, 7, 16, 31, 127}, {287, 256, 185, 237, 233, 253}, {11, 15, 15, 3, 19, 17}, {3, 0, 2, 0, 3, 2}},
-        {"hop-positive", hopping_positive, 23, 0x16d, 0x1dc04addU, 0x2befda402634e03dULL, 0x0313, {0, 1, 7, 16, 31, 63}, {104, 120, 95, 30, 307, 45}, {30, 4, 17, 27, 19, 8}, {2, 1, 3, 1, 2, 2}},
-        {"hop-negative", hopping_negative, 0x123456789abcdef0ULL, 0x025, 0xaaaa6e59U, 0x394afdd7505c1ef9ULL, 0x004e, {0, 1, 7, 16, 31, 127}, {113, 38, 43, 297, 229, 31}, {9, 10, 26, 17, 19, 3}, {1, 1, 1, 1, 3, 1}}
+    auto microwave = hopping_negative;
+    microwave.rf_shift_hz = 5'800'000'000.;
+    microwave.cdma_channel = 10;
+
+    const std::array<VectorCase, 7> vectors{{
+        {"microwave CDMA 10", microwave, 0x123456789abcdef0ULL, 0x025, 0x63c63fd2U, 0x2977f3cb85bbd352ULL, 0x013b,
+         {0, 1, 7, 16, 31, 127}, {157, 41, 236, 44, 251, 195}, {14, 18, 9, 27, 1, 13}, {0, 1, 3, 0, 0, 2}},
+        {"wide-positive", wide_positive, 7, 0x16d, 0xd36e33baU, 0x576273f46f4d669aULL, 0x00a7, {0, 1, 7, 16, 31, 63}, {77, 342, 137, 200, 54, 170}, {30, 8, 11, 28, 29, 2}, {2, 1, 2, 1, 2, 2}},
+        {"wide-negative", wide_negative, 0x1122334455667788ULL, 0x025, 0xd0e57a53U, 0xa04f12aba2315b13ULL, 0x00a3, {0, 1, 7, 16, 31, 127}, {201, 290, 17, 302, 283, 190}, {13, 7, 31, 21, 11, 20}, {2, 3, 0, 2, 1, 3}},
+        {"guarded-positive", guarded_positive, 42, 0x16d, 0xeaa90803U, 0x43e3725ee47de0e3ULL, 0x02a9, {0, 1, 7, 16, 31, 63}, {289, 284, 238, 242, 224, 283}, {17, 4, 5, 1, 13, 29}, {0, 2, 0, 1, 3, 3}},
+        {"guarded-negative", guarded_negative, 0x8877665544332211ULL, 0x025, 0x1e9ee930U, 0x23c1c3ad2afae330ULL, 0x001c, {0, 1, 7, 16, 31, 127}, {224, 259, 183, 201, 203, 272}, {31, 0, 18, 21, 18, 10}, {1, 2, 0, 3, 1, 2}},
+        {"hop-positive", hopping_positive, 23, 0x16d, 0xf5b5b6f1U, 0xd6881087c6398591ULL, 0x015c, {0, 1, 7, 16, 31, 63}, {36, 45, 243, 162, 301, 166}, {28, 15, 6, 27, 23, 15}, {3, 2, 0, 0, 1, 3}},
+        {"hop-negative", hopping_negative, 0x123456789abcdef0ULL, 0x025, 0xb9f8b8a1U, 0xf9af1b12b5602841ULL, 0x0285, {0, 1, 7, 16, 31, 127}, {126, 290, 303, 291, 100, 227}, {25, 28, 4, 23, 14, 31}, {2, 3, 0, 0, 1, 3}}
     }};
 
     const auto key = test_key();
@@ -899,6 +998,7 @@ int main() {
     check_utc_compatible_periods(key);
     check_long_tone_visits(key);
     check_waveform_profiles(key);
+    check_channel_address(key);
     check_wide_capture_waveform(key);
     check_sub9_waveform(key);
     std::cout << "Matrix experimental wire vectors passed\n";

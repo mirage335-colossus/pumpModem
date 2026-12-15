@@ -497,6 +497,12 @@ struct Controller::Impl {
             {"169423500","EU ISM 169,423.5 kHz"},{"169448500","EU ISM 169,448.5 kHz"},
             {"30000000","HF 30 MHz"},{"144000000","VHF 144 MHz"},
             {"450000000","UHF 450 MHz"},{"5800000000","EME 5.8 GHz"}});
+        auto& cdma=fields[index(Field::matrix_cdma_channel)];
+        cdma.selected="0";
+        for(unsigned i=0;i<=datapump::matrix::max_cdma_channel;++i) {
+            const auto id=std::to_string(i);
+            cdma.options.push_back({id,i?id:"0 (default)"});
+        }
         auto& doppler=fields[index(Field::matrix_link_doppler)];
         doppler.text=zero_doppler;
         doppler.enabled=false;
@@ -1075,7 +1081,12 @@ struct Controller::Impl {
     datapump::matrix::Profile profile() const {
         auto configured=configured_profile();
         if(!wide_offset_active()&&!sub9_active()) {
-            if(applied_link)configured.audio_carrier_hz=applied_link->profile.audio_carrier_hz;
+            if(applied_link) {
+                configured.audio_carrier_hz=applied_link->profile.audio_carrier_hz;
+                configured.rf_shift_hz=applied_link->profile.rf_shift_hz;
+                configured.absolute_carrier_hz=applied_link->profile.absolute_carrier_hz;
+                configured.cdma_channel=applied_link->profile.cdma_channel;
+            } else link_inputs(accepted_link_settings).apply_channel(configured);
             return configured;
         }
         auto effective=applied_link->profile;
@@ -1129,7 +1140,9 @@ struct Controller::Impl {
                 std::optional{fields[index(Field::matrix_link_if_oscillator)].selected}:std::nullopt,
             .wide_eme_capture=capture=="wide-eme"||capture=="wide-eme-coarse"?std::optional{true}:std::nullopt,
             .wide_eme_coarse=capture=="wide-eme-coarse"?std::optional{true}:std::nullopt,
-            .ordinary_eme_capture=capture=="ordinary"?std::optional{true}:std::nullopt,.doppler={}};
+            .ordinary_eme_capture=capture=="ordinary"?std::optional{true}:std::nullopt,.doppler={},.cdma_channel={}};
+        const auto& channel=fields[index(Field::matrix_cdma_channel)].selected;
+        if(channel!="0")settings.cdma_channel=static_cast<unsigned>(std::stoul(channel));
         if(fixed_doppler_available(settings)) {
             const auto doppler=tuning::parse_doppler(fields[index(Field::matrix_link_doppler)].text);
             if(doppler.velocity_c!=0.)settings.doppler=doppler.canonical;
@@ -1148,6 +1161,8 @@ struct Controller::Impl {
             .noise_dbm_hz=*settings.noise_dbm_hz,.reserve_db=*settings.reserve_db,.shift_hz=effective_rf_shift(settings),
             .baseband_oscillator=*settings.baseband_oscillator,.shift_oscillator=*settings.shift_oscillator,
             .spread=*settings.spread};
+        inputs.nominal_rf_shift_hz=settings.shift_hz;
+        inputs.cdma_channel=settings.cdma_channel.value_or(0);
         if(settings.carrier)inputs.carrier_hz=settings.carrier->hz;
         if(settings.receive_tuned_rf_error_hz&&*settings.receive_tuned_rf_error_hz!=0.)
             inputs.receive_tuned_rf_error_hz=settings.receive_tuned_rf_error_hz;
@@ -1295,6 +1310,10 @@ struct Controller::Impl {
                         <<active.cells_per_tone<<" cells per visit";
                 display<<'\n';
             }
+            const auto channel=active.channel_address();
+            display<<std::setprecision(3)<<"Active channel "<<channel.center_millihz/1000.
+                <<" Hz · "<<channel.interval_millihz/1000.<<" Hz grid · CDMA "<<channel.cdma_channel<<'\n'
+                <<std::setprecision(2);
             display<<"Received "<<plan.received_dbm<<" dBm · C/N₀ "<<plan.cn0_db_hz<<" dB-Hz\n";
             if(inputs.shift_hz!=*settings.shift_hz) {
                 display<<"Adjusted RF shift "<<launch_command::format_matrix_rf_shift(inputs.shift_hz);
@@ -2764,6 +2783,7 @@ void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch
         settings.carrier.reset();
         settings.carrier_motion.reset();
         settings.doppler.reset();
+        settings.cdma_channel.reset();
         settings.receive_tuned_rf_error_hz.reset();
         settings.if_frequency_hz.reset();
         settings.if_oscillator.reset();
@@ -2783,6 +2803,7 @@ void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch
     merge(&Patch::carrier_motion);
     merge(&Patch::carrier);
     merge(&Patch::doppler);
+    merge(&Patch::cdma_channel);
     merge(&Patch::receive_tuned_rf_error_hz);
     merge(&Patch::if_frequency_hz);
     merge(&Patch::if_oscillator);
@@ -2805,6 +2826,7 @@ void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch
     set_number(Field::matrix_link_reserve,*settings.reserve_db);
     impl_->fields[index(Field::matrix_link_rf_shift)].text=launch_command::format_matrix_rf_shift(*settings.shift_hz);
     impl_->fields[index(Field::matrix_link_doppler)].text=fixed_doppler_text(settings);
+    impl_->fields[index(Field::matrix_cdma_channel)].selected=std::to_string(settings.cdma_channel.value_or(0));
     impl_->fields[index(Field::matrix_link_tuned_rf_error)].text=settings.receive_tuned_rf_error_hz.value_or(0.)==0.?
         "Auto":launch_command::format_number(*settings.receive_tuned_rf_error_hz);
     impl_->fields[index(Field::matrix_link_if_frequency)].text=settings.if_frequency_hz.value_or(0.)==0.?
@@ -3185,9 +3207,11 @@ void Controller::select(Field field,std::string value) {
         if(preset==std::end(link_presets))return;
         selection=std::move(value);
         impl_->preset_reset_at=Impl::ReplayClock::now()+std::chrono::seconds(1);
-        apply_link_command(preset->command);
+        apply_link_command(std::string(preset->command)+" --cdma-channel "+
+            impl_->fields[index(Field::matrix_cdma_channel)].selected);
         return;
     }
+    if(field==Field::matrix_cdma_channel&&!impl_->preset_available())return;
     auto& state=impl_->fields[index(field)];
     if((field==Field::matrix_link_rf_environment||field==Field::matrix_preamble_repeats)&&!state.enabled)return;
     const auto found=std::find_if(state.options.begin(),state.options.end(),[&](const auto& option){return option.id==value&&option.enabled;});
@@ -3200,6 +3224,24 @@ void Controller::select(Field field,std::string value) {
     if(state.selected==value)return;
     const auto previous=state.selected;
     state.selected=std::move(value);
+    if(field==Field::matrix_cdma_channel) {
+        // Rekey without replacing manual waveform or receiver search settings.
+        const auto channel=static_cast<unsigned>(std::stoul(state.selected));
+        impl_->accepted_link_settings.cdma_channel=channel?std::optional{channel}:std::nullopt;
+        if(impl_->applied_link)impl_->applied_link->profile.cdma_channel=channel;
+        if(!impl_->link_command_edited)
+            impl_->fields[index(Field::matrix_link_command)].text=launch_command::format_matrix_link(impl_->accepted_link_settings);
+        impl_->refresh_link_plan();
+        if(!impl_->link_draft_changed) {
+            const auto feedback=impl_->link_feedback_until?impl_->link_feedback_result:
+                impl_->fields[index(Field::matrix_link_status)].text;
+            impl_->begin_link_feedback();
+            impl_->finish_link_feedback(feedback);
+        }
+        restart_live();
+        ++impl_->revision;
+        return;
+    }
     if(field==Field::matrix_preamble_repeats) {
         impl_->update_preamble_readout();
         impl_->refresh_operation_status();
@@ -4105,7 +4147,8 @@ const FieldState& Controller::field(Field field) const {
     if(field==Field::matrix_suite_test_to_fail)impl_->fields[index(field)].enabled=!impl_->suite_active();
     if(field>=Field::matrix_suite_overlap_1&&field<=Field::matrix_suite_overlap_3)
         impl_->fields[index(field)].enabled=!impl_->suite_active();
-    if(field==Field::matrix_link_preset)impl_->fields[index(field)].enabled=impl_->preset_available();
+    if(field==Field::matrix_link_preset||field==Field::matrix_cdma_channel)
+        impl_->fields[index(field)].enabled=impl_->preset_available();
     return impl_->fields[index(field)];
 }
 void Controller::report_error(std::string error) {

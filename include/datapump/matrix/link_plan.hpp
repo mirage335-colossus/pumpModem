@@ -59,6 +59,13 @@ struct LinkInputs {
     // Auto may use wider receive hardware when the ordinary capture fails.
     // An explicit capture declaration remains authoritative.
     bool allow_automatic_eme_capture = true;
+    // The dial before a fixed Doppler adjustment. Without an adjustment the
+    // physical shift and the nominal dial are identical.
+    std::optional<double> nominal_rf_shift_hz{};
+    std::optional<unsigned> cdma_channel{};
+
+    // Resolve the same nominal channel for manual and planned waveforms.
+    void apply_channel(Profile&) const;
 
     constexpr OscillatorEnvironment baseband_environment() const {
         return baseband_oscillator_environment.value_or(oscillator_environment);

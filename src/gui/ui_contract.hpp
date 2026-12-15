@@ -58,7 +58,7 @@ enum class Field {
     matrix_suite_overlap_1, matrix_suite_overlap_2, matrix_suite_overlap_3, matrix_qr_brightness,
     matrix_link_tuned_rf_error, matrix_link_if_frequency, matrix_link_if_oscillator, matrix_link_capture,
     matrix_preamble_repeats, matrix_header_status, matrix_link_preset, matrix_link_doppler,
-    matrix_observer_ratio, count
+    matrix_observer_ratio, matrix_cdma_channel, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,

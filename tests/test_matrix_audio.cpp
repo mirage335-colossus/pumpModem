@@ -1632,12 +1632,30 @@ int main(int argc, char* argv[]) {
         }
         if (!rollback_rejected || transmitted.size() != before_rollback || playback_epochs.size() != before_rollback_epochs)
             throw std::runtime_error("Matrix emitted PCM using a previously reserved UTC clock range");
+        auto equivalent = clock_fixture;
+        equivalent.nominal_shift_hz = 0; // 1550 Hz and 1560 Hz share the same 25 Hz channel.
+        bool alias_rejected = false;
+        try {
+            transmit(equivalent, key, 0, first_word, "fixture", .22f);
+        } catch (const Error& error) {
+            alias_rejected = std::string_view(error.what()).starts_with("Matrix UTC DATA time is already reserved");
+        }
+        if (!alias_rejected || transmitted.size() != before_rollback || playback_epochs.size() != before_rollback_epochs)
+            throw std::runtime_error("Matrix same-channel retuning bypassed the UTC clock rollback guard");
         const auto independent_key = Crypto::from_independent_roots(std::array<std::uint8_t, 64>{1},
                                                                   std::array<std::uint8_t, 64>{2});
         transmit(clock_fixture, independent_key, 0, first_word, "fixture", .22f);
         if (transmitted.size() != before_rollback + 1 || playback_epochs.size() != before_rollback_epochs + 1 ||
             scheduled_data_time(clock_fixture) >= occupied_start)
             throw std::runtime_error("Matrix UTC reservation incorrectly restricted an independently keyed transmission");
+        auto adjacent = clock_fixture;
+        adjacent.rf_shift_hz = 25.;
+        transmit(adjacent, key, 0, first_word, "fixture", .22f);
+        auto different_code = clock_fixture;
+        different_code.cdma_channel = 10;
+        transmit(different_code, key, 0, first_word, "fixture", .22f);
+        if (transmitted.size() != before_rollback + 3 || playback_epochs.size() != before_rollback_epochs + 3)
+            throw std::runtime_error("Matrix UTC reservation conflated independent FDMA or CDMA channels");
 
         require_fast_utc_audio();
         require_quiet_preset_audio();

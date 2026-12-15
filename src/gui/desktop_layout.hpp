@@ -73,7 +73,7 @@ enum class Slot {
     matrix_vhf_uhf_suite_frame, matrix_vhf_uhf_suite_title, matrix_vhf_uhf_suite_settings, matrix_vhf_uhf_suite_all,
     matrix_vhf_suite_cb, matrix_vhf_suite_ic, matrix_vhf_suite_gpsdo,
     matrix_uhf_suite_ic, matrix_uhf_suite_gpsdo,
-    matrix_observer_ratio,
+    matrix_observer_ratio, matrix_cdma_channel,
     matrix_false_suite_frame, matrix_false_suite_title, matrix_false_suite_settings, matrix_false_suite_all,
     matrix_false_suite_hf, matrix_false_suite_hf_gpsdo, matrix_false_suite_hf_mediocre, matrix_false_suite_hf_crystal,
     matrix_false_suite_sub9_tcxo, matrix_false_suite_sub9_ocxo,
@@ -381,15 +381,19 @@ struct DesktopLayout {
             out[Slot::matrix_qr]={matrix_command_x,matrix_qr_y,matrix_command_width,matrix_command_width};
         }
         constexpr std::array matrix_key_controls{Slot::matrix_security,Slot::matrix_key_entry,
-            Slot::matrix_open_keyfile,Slot::matrix_generate_keyfile};
-        constexpr std::array matrix_key_widths{134,166,116,144};
+            Slot::matrix_open_keyfile,Slot::matrix_generate_keyfile,Slot::matrix_cdma_channel};
+        // Keep the channel selector beside the key controls. Reserve space
+        // for the observer estimate even in the compact window layout.
+        constexpr std::array wide_key_widths{134,166,116,144,112};
+        constexpr std::array compact_key_widths{105,120,88,102,96};
+        const auto matrix_key_right=matrix_developer_mode?width-matrix_inset:matrix_command_x-matrix_gap;
+        const auto& matrix_key_widths=matrix_key_right-matrix_inset>=934?wide_key_widths:compact_key_widths;
         int matrix_key_x=matrix_inset;
         for(std::size_t i=0;i<matrix_key_controls.size();++i) {
             out[matrix_key_controls[i]]={matrix_key_x,matrix_key_y,matrix_key_widths[i],matrix_link_control_height};
             matrix_key_x+=matrix_key_widths[i]+matrix_control_gap;
         }
         constexpr int matrix_resume_width=100,matrix_observer_ratio_width=152;
-        const int matrix_key_right=matrix_developer_mode?width-matrix_inset:matrix_command_x-matrix_gap;
         const int matrix_observer_ratio_x=matrix_key_right-matrix_observer_ratio_width;
         const int matrix_resume_x=matrix_key_right-matrix_resume_width;
         out[Slot::matrix_key_status]={matrix_key_x,matrix_key_y,

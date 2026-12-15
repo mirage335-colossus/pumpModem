@@ -146,7 +146,8 @@ bool owns(Field field) {
            field==Field::matrix_qr_brightness||field==Field::matrix_link_tuned_rf_error||
            field==Field::matrix_link_if_frequency||field==Field::matrix_link_if_oscillator||
            field==Field::matrix_link_capture||field==Field::matrix_preamble_repeats||
-           field==Field::matrix_header_status||field==Field::matrix_link_preset||field==Field::matrix_link_doppler;
+           field==Field::matrix_header_status||field==Field::matrix_link_preset||field==Field::matrix_link_doppler||
+           field==Field::matrix_cdma_channel;
 }
 bool owns(Command command) {
     return (command >= Command::matrix_start && command <= Command::matrix_next)||
@@ -237,6 +238,9 @@ const std::vector<Control>& screen() {
                               "Open and validate a Data Pump keyfile.",1),
         console_header_action(Command::generate_keyfile,Slot::matrix_generate_keyfile,"Generate keyfile…",
                               "Generate a Data Pump keyfile at a new path and load its entries.",1),
+        [] {auto c=matrix_page(Kind::choice,Field::matrix_cdma_channel,Command::none,Page::console,2,"CDMA Channels",
+                    "Select the shared Matrix channel number. Both stations must use the same channel and nominal frequency.");
+            c.slot=Slot::matrix_cdma_channel;return c;}(),
         [] {auto c=matrix_page(Kind::label,Field::matrix_key_status,Command::none,Page::console,2,"",
                     "Current keyfile, key generation status or keyfile error.");
             c.slot=Slot::matrix_key_status;c.font_size=12;c.purpose=ControlPurpose::presentation;return c;}(),

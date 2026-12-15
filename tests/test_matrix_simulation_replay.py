@@ -94,6 +94,25 @@ def plan(*arguments):
 
 
 automatic = plan()
+assert automatic["cdma_channel"] == "0" and float(automatic["rf_shift_hz"]) == 0, automatic
+for channel in (0, 1, 10):
+    selected = plan("--cdma-channel", str(channel), "--shift", "1.44e8",
+                    "--rf-oscillator", "gpsdo-xo", "--oscillator-environment", "verified-lock")
+    assert selected["cdma_channel"] == str(channel), selected
+    assert float(selected["rf_shift_hz"]) == 144000000, selected
+for channel in ("-1", "11", "1.5", "abc"):
+    assert_rejected("--cdma-channel", "--cdma-channel", channel)
+assert_rejected("Repeated option --cdma-channel", "--cdma-channel", "0", "--cdma-channel", "1")
+assert_rejected("Repeated option --shift", "--shift", "0", "--shift", "1")
+assert_rejected("--shift", "--shift", "nan")
+
+# Manual waveform controls use the same channel and nominal RF translation.
+manual_channel = run("--waveform", "62.5", "--copies", "1", "--en0", "60", "--quiet-slots", "1",
+                     "--configured-start", "--channel", "flat", "--data-address", "4",
+                     "--cdma-channel", "10", "--shift", "144000000")
+assert manual_channel.returncode == 0, manual_channel
+manual_summary = fields_from(next(line for line in manual_channel.stdout.splitlines() if line.startswith("trials=")))
+assert manual_summary["cdma_channel"] == "10" and float(manual_summary["rf_shift_hz"]) == 144000000, manual_summary
 assert automatic["oscillator_environment"] == "auto", automatic
 assert float(automatic["resolved_carrier_slew_hz_per_second"]) > 0, automatic
 assert float(automatic["resolved_rf_slew_ppm_per_second"]) == 0, automatic

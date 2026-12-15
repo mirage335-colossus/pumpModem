@@ -482,6 +482,26 @@ void matrix_link_commands() {
           !partial.path_loss_db&&!partial.shift_oscillator&&!partial.waveform&&!partial.carrier_motion&&!partial.carrier&&
           parse_matrix_link(format_matrix_link(partial))==partial,
           "A partial Matrix command replaced omitted fields or lost the dBm declaration");
+    check(!partial.cdma_channel,"A partial Matrix command must preserve the selected CDMA channel");
+    for(unsigned channel=0;channel<=10;++channel) {
+        const auto patch=parse_matrix_link("--cdma-channel="+std::to_string(channel));
+        check(patch.cdma_channel==channel&&parse_matrix_link(format_matrix_link(patch))==patch,
+              "Matrix CDMA channel did not round trip, including explicit default");
+    }
+    rejects([]{(void)format_matrix_link({.cdma_channel=11});},
+            "Out-of-range programmatic Matrix CDMA channel accepted");
+    // Both sides of a channel boundary must survive command export exactly.
+    for(const double boundary:{8125.005,8125.015,30001512.5}) {
+        for(const double hz:{std::nextafter(boundary,0.),boundary,
+                             std::nextafter(boundary,std::numeric_limits<double>::infinity())}) {
+            MatrixLinkPatch patch;
+            patch.carrier=MatrixCarrier{hz};
+            patch.shift_hz=hz;
+            patch.cdma_channel=10;
+            check(parse_matrix_link(format_matrix_link(patch))==patch,
+                  "Matrix frequency near a channel boundary lost precision on export");
+        }
+    }
     const auto carrier=parse_matrix_link("--carrier '8.12345 kHz' --shift 119.375Hz");
     const auto carrier_auto=parse_matrix_link("--carrier Auto");
     check(carrier.carrier==MatrixCarrier{8123.45}&&carrier.shift_hz==119.375&&
@@ -573,6 +593,9 @@ void matrix_link_commands() {
                         "--modem robust --tx-power 1W","--shift --path-loss-db 5","--oscillator baseband-clock",
                         "--shift '45,00 kHz'","--shift '1,,000 kHz'","--shift '4.5e,8 Hz'","--doppler 1c",
                         "--carrier -1Hz","--carrier nAn","--carrier 1e10000Hz","--carrier ' '",
+                        "--cdma-channel -1","--cdma-channel 11","--cdma-channel 1.5","--cdma-channel 1e0",
+                        "--cdma-channel 99999999999999999999999","--cdma-channel",
+                        "--cdma-channel 0 --cdma-channel 1",
                         "--spread-preset 'unknown'","--waveform 15.625-22","--path-loss-db 150;echo","--rate 3600",
                         "--carrier-slew-hz-per-second -0.01","--oscillator-environment snow",
                         "--experimental-daily-carrier=yes","--experimental-daily-carrier --carrier-slew-hz-per-second 0",

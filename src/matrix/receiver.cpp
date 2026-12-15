@@ -3524,9 +3524,10 @@ struct Receiver::Impl {
             geometries *= detail::LongDiffuse::translated_planes;
         }
         const auto families = 1u + unsigned(bool(long_wander)) + unsigned(bool(search.carrier_restart_bins)) +
-            unsigned(verify_coherent_openings());
+            unsigned(verify_coherent_openings()) + unsigned(bool(covariance));
         const auto affine = (search.clock_trial_ppm ? 3u : 1u) * (search.drift_trial_hz_per_second ? 3u : 1u);
-        return std::log(starts * (continuations + openings) * words * geometries * families * affine);
+        const auto addresses = profile.address_mode == AddressMode::utc ? continuations + openings : search.ordinal_count;
+        return std::log(starts * addresses * words * geometries * families * affine);
     }
 
     // Two unequal constant-envelope transmitters produce a smooth beat in
@@ -3747,9 +3748,30 @@ struct Receiver::Impl {
         return false;
     }
 
+    // Covariance can reward accidental phase agreement on the sidelobes
+    // of strong unrelated FSK. Only request additional power evidence in
+    // that regime. The gate is independent of the proposed keyed positions.
+    bool loud_covariance_rows(const Peak& peak) const {
+        const auto start_row = (peak.start - projected_group_start) / projected_start_step;
+        const auto shift = int(std::lround(peak.frequency / bin_hz));
+        unsigned loud = 0;
+        for (unsigned tone = 0; tone < tones; ++tone) {
+            const auto offset = (start_row + tone * tile.stride) * projection_bins;
+            for (unsigned i = 0; i < profile.position_count(); ++i) {
+                const auto bin = fft_bin(profile.position_begin() + i * profile.position_stride(), shift);
+                if (std::norm(tile.complex[offset + bin]) > 32.f) {
+                    if (8 * ++loud >= tones) return true;
+                    break;
+                }
+            }
+        }
+        return false;
+    }
+
     void verify_opening(Peak& peak, std::uint64_t start, unsigned count, std::stop_token stop,
                         std::optional<CoherentOpeningEvidence>* opening = nullptr) {
         if (!(ratio(peak) > 1.f)) return;
+        if (peak.statistical && !loud_covariance_rows(peak)) return;
         const auto began = Clock::now();
         if (peak.window) {
             CoherentOpeningEvidence evidence;
@@ -3996,7 +4018,9 @@ struct Receiver::Impl {
                 contrast.rows = tile.noise_weighted;
                 score_coarse(hypotheses, contrast, {}, narrow_results, {}, {}, 0, stop);
                 consume_energy(narrow_results, false, long_diffuse_nominal_plane, Sub9Evidence::noise_weighted);
-                if (!aligned && profile.copies == 1 && profile.cells_per_tone == sub9_tone_holds.front() && exact_calendar &&
+                // The placement null counts one independent choice per
+                // visit. All single-round holds have the same 32 choices.
+                if (!aligned && profile.copies == 1 && exact_calendar &&
                     profile.address_mode == AddressMode::utc && !fixed_timing &&
                     search.energy_cutoff == energy_reference && !search.acquisition_energy_cutoff && energy_rejected())
                     confirm_sub9_placements(hypotheses, narrow_results, output, starts_per_group,
@@ -4005,6 +4029,7 @@ struct Receiver::Impl {
         }
         auto& independent = output.front().coherent;
         auto& statistical = output.front().statistical;
+        OpeningFinalists statistical_finalists;
         for (std::size_t index = 0; index < coherent.size(); ++index) {
             const auto& hypothesis = hypotheses[index];
             const auto& result = coherent[index];
@@ -4032,6 +4057,7 @@ struct Receiver::Impl {
                 const Peak peak{start + hypothesis.first_row * aperture_step,
                     hypothesis.first_tone / tones, result.word, 0, hypothesis.shift * double(bin_hz),
                     result.score, statistical_cutoff, false, 0, affine, true};
+                if (peak.score > peak.cutoff) statistical_finalists.offer(peak);
                 if (ratio(peak) > ratio(statistical)) statistical = peak;
             }
         }
@@ -4318,6 +4344,8 @@ struct Receiver::Impl {
                                              &output[i].coherent_opening);
             }
         }
+        if (covariance && !aligned && !profile.hopping && ratio(output.front().energy) <= 1.f)
+            verify_opening_finalists(statistical, statistical_finalists, start, count, stop);
         return output.front();
     }
 

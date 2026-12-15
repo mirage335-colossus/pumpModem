@@ -58,6 +58,8 @@ struct Options {
     unsigned jobs = 1;
     unsigned trials = 1;
     unsigned copies = 2;
+    std::optional<unsigned> cdma_channel;
+    std::optional<double> rf_shift_hz;
     unsigned hold = 1;
     unsigned spread_bins = 1;
     double en0 = 32;
@@ -164,7 +166,7 @@ Options parse(int argc, char** argv) {
         const std::string_view flag(argv[i]);
         if (flag == "--help") {
             std::cout << "matrix_simulation [--compute automatic|cpu|gpu] [--workers N] "
-                         "[--channel flat|two-ray|diffuse|bounded-rays] [--seed N] [--trials N] [--jobs N] [--payload 0..1023] "
+                         "[--channel flat|two-ray|diffuse|bounded-rays] [--cdma-channel 0..10] [--seed N] [--trials N] [--jobs N] [--payload 0..1023] "
                          "[--link-auto [--carrier auto|FREQUENCY] [--tx-dbm DBM --path-loss-db DB --noise-dbm-hz DBM_HZ --extra-margin-db DB] [--at-reserve]] "
                          "[--oscillator ID --rf-oscillator ID --shift HZ --spread-preset ID] "
                          "[--if-frequency HZ --if-oscillator ID] [--rx-tuning-error-hz auto|HZ] "
@@ -308,7 +310,7 @@ Options parse(int argc, char** argv) {
         const bool budget_field = flag == "--tx-dbm" || flag == "--path-loss-db" || flag == "--noise-dbm-hz" ||
             flag == "--extra-margin-db";
         if (budget_field) options.link_budget_explicit = true;
-        if (flag == "--oscillator" || flag == "--rf-oscillator" || flag == "--shift" ||
+        if (flag == "--oscillator" || flag == "--rf-oscillator" ||
             flag == "--spread-preset" || budget_field) {
             if (!options.declaration) options.declaration.emplace();
         }
@@ -316,6 +318,12 @@ Options parse(int argc, char** argv) {
         else if (flag == "--jobs") options.jobs = number<unsigned>(value, flag);
         else if (flag == "--trials") options.trials = number<unsigned>(value, flag);
         else if (flag == "--copies") options.copies = number<unsigned>(value, flag);
+        else if (flag == "--cdma-channel") {
+            if (options.cdma_channel) throw std::invalid_argument("Repeated option --cdma-channel");
+            options.cdma_channel = number<unsigned>(value, flag);
+            if (*options.cdma_channel > max_cdma_channel)
+                throw std::invalid_argument("--cdma-channel requires an integer from 0 through 10");
+        }
         else if (flag == "--seed") options.seed = number<std::uint64_t>(value, flag);
         else if (flag == "--data-address") options.data_address = number<std::uint64_t>(value, flag);
         else if (flag == "--data-utc-ns") options.data_utc_ns = number<std::int64_t>(value, flag);
@@ -331,7 +339,12 @@ Options parse(int argc, char** argv) {
         else if (flag == "--extra-margin-db") options.declaration->reserve_db = number<double>(value, flag);
         else if (flag == "--oscillator") options.declaration->baseband_oscillator = value;
         else if (flag == "--rf-oscillator") options.declaration->shift_oscillator = value;
-        else if (flag == "--shift") options.declaration->shift_hz = number<double>(value, flag);
+        else if (flag == "--shift") {
+            if (options.rf_shift_hz) throw std::invalid_argument("Repeated option --shift");
+            options.rf_shift_hz = number<double>(value, flag);
+            if (!std::isfinite(*options.rf_shift_hz) || std::abs(*options.rf_shift_hz) > max_rf_shift_hz)
+                throw std::invalid_argument("--shift requires a finite RF translation within 300 GHz");
+        }
         else if (flag == "--spread-preset") options.declaration->spread = value;
         else if (flag == "--if-frequency") {
             if (if_frequency_hz) throw std::invalid_argument("Repeated option --if-frequency");
@@ -523,6 +536,13 @@ Options parse(int argc, char** argv) {
         throw std::invalid_argument("An explicit worker budget must cover all concurrent trial jobs");
     if (options.copies == 0 || options.copies > 64)
         throw std::invalid_argument("Copies must be from 1 through 64");
+    // A shift on its own still requests the declared oscillator model.
+    // With an explicit manual channel it supplies only the nominal dial.
+    if (options.rf_shift_hz && !options.manual_channel && !options.declaration) options.declaration.emplace();
+    if (options.declaration) {
+        options.declaration->cdma_channel = options.cdma_channel.value_or(0);
+        if (options.rf_shift_hz) options.declaration->shift_hz = *options.rf_shift_hz;
+    }
     if (!options.link_auto && (options.link_budget_explicit || options.at_reserve || options.plan_only))
         throw std::invalid_argument("Link budget options, --at-reserve and --plan-only require --link-auto");
     if ((if_frequency_hz || if_oscillator || receive_tuning_declared) && !options.link_auto)
@@ -1132,6 +1152,8 @@ int main(int argc, char** argv) {
         profile.hopping = options.hopping;
         profile.position_pool = options.position_pool;
         profile.waveform = options.waveform;
+        profile.cdma_channel = options.cdma_channel.value_or(0);
+        if (options.rf_shift_hz) profile.rf_shift_hz = *options.rf_shift_hz;
         if (options.link_auto || options.utc_clock_offset || options.data_address || options.data_utc_ns)
             profile.address_mode = AddressMode::utc;
 
@@ -1156,6 +1178,7 @@ int main(int argc, char** argv) {
                 inputs.carrier_slew_hz_per_second ? std::string_view{"custom"} :
                 oscillator_environment_id(inputs.oscillator_environment);
             std::cout << "link_auto=1 plan_fits=" << planned->fits << " waveform=" << waveform_id(profile.waveform)
+                      << " cdma_channel=" << profile.cdma_channel << " rf_shift_hz=" << profile.rf_shift_hz
                       << " copies=" << profile.copies << " hold=" << profile.cells_per_tone
                       << " iq_rate=" << profile.iq_rate_hz() << " planned_path_loss_db=" << inputs.path_loss_db
                       << " word_seconds=" << planned->word_seconds
@@ -1566,6 +1589,7 @@ int main(int argc, char** argv) {
         }
         std::cout << "trials=" << options.trials << " jobs=" << options.jobs
                   << " waveform=" << waveform_id(profile.waveform) << " iq_rate=" << profile.iq_rate_hz()
+                  << " cdma_channel=" << profile.cdma_channel << " rf_shift_hz=" << profile.rf_shift_hz
                   << " copies=" << profile.copies << " hold=" << profile.cells_per_tone
                   << " payload=" << options.payload
                   << " background_noise=fresh_cryptographic"

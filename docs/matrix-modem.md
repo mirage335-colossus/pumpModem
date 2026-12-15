@@ -51,6 +51,8 @@ message browser until a new simulation runs or you clear the history.
 The Console **Security** and **Encryption key entry** controls select the
 public Amateur key or a named entry from a keyfile. Use **Open keyfile…**
 or **Generate keyfile…** to manage the file through the shared key service.
+Set [**CDMA Channels**](#frequency-and-cdma-channels) to the same number at
+both stations. The default is zero.
 The transmit editors sit above the received-message browser,
 followed by the I/Q scope and detector waterfall. The waterfall sits beside
 the selected receiver decision and per-tone phase plot. Select a received message
@@ -254,11 +256,42 @@ coherent scoring work to devices. The host prepares work, checks device results
 against the CPU reference and handles unsupported trials and numerical fallback.
 Matrix Processing shows the active mode, work counts by stage and any fallback.
 A running simulation retains the settings it started with.
-Agree on the address namespace (epoch), key, waveform, nominal shift, copies,
-tone hold, hopping and position pool at both ends. Keep both clocks
+Agree on the address namespace (epoch), key, waveform, nominal channel,
+CDMA channel, copies, tone hold, hopping and position pool at both ends. Keep both clocks
 synchronized to UTC.
 The built-in Amateur key is public. Each admitted ten-bit word is an inert
 numeric value.
+
+### Frequency and CDMA channels
+
+Use **CDMA Channels** beside the key controls on Console to select **0
+(default)** through **10**. Both stations must select the same number.
+The GUI and native simulator accept `--cdma-channel 7`, for example.
+Console presets keep the selected channel. A partial link command leaves it
+unchanged unless supplied. A complete link command without the option selects
+zero. The link plan shows the active rounded frequency, grid and code.
+
+Matrix rounds the nominal absolute transmit carrier to the nearest multiple
+of the smaller of **25 Hz** and **40% of nominal modulation bandwidth**.
+The bandwidth counts full tone slots, excluding receiver search room.
+Midpoints round away from zero. The 2,200 Hz waveform uses 25 Hz intervals.
+The 25 mHz Sub9 waveform uses 10 mHz intervals, so 8125.004 Hz maps to
+8125.000 Hz and 8125.005 Hz maps to 8125.010 Hz.
+
+With **Carrier frequency** set to **Auto**, the nominal carrier is the
+configured RF shift plus the waveform's transmit audio center. An explicit
+absolute carrier already includes the shift. Equivalent ways to tune the same
+carrier select the same channel. Fixed Doppler compensation, receiver IF
+translation, drift trials, oscillator error and individual scheduled hops
+leave the channel unchanged. The receiver searches physical offsets using
+only its own channel's schedule.
+
+**Update both endpoints together**, including stations using channel zero.
+The channel-aware schedule changes both payload whitening and tone generation.
+Keyfiles, word size, timing and on-air overhead are unchanged. Separate
+channels reduce accidental decoding, including on the public Amateur key.
+Overlapping signals can still interfere and occasional false admissions are
+possible. A channel number provides no sender authentication or secrecy.
 
 ### Sub9 waveform and carrier
 
@@ -364,7 +397,7 @@ come from the captured spectra. Related noncoherent combining
 research discusses normalization under fading and tone interference in a
 different waveform geometry. [Chen and Wang, 2002](https://hub.hku.hk/handle/10722/42925)
 
-For the shortest single-round Sub9 word during blind UTC acquisition with the
+For any single-round Sub9 word during blind UTC acquisition with the
 default thresholds, the receiver can confirm a noise-weighted nominee
 after the ordinary searches reject it. It checks
 measured power and compares the nominee's score with the conditional
@@ -379,6 +412,15 @@ bound assumes independent uniform keyed placements for a fixed hypothesis
 and interference independent of the tested schedule. The score shown on
 an accepted placement check is the negative base-10 logarithm of that
 tail bound. [Matrix presence calibration](../_ref/algorithms-matrixModem/fsk-presence-calibration.md)
+
+Changing the schedule exposed a marginal 1,600-second-per-tone TCXO case
+with nine of 32 visits interrupted. The score was 8.579 against 8.628.
+Applying the existing 32-visit check to the longer hold gave a conditional
+tail at most 8.39 × 10⁻¹⁷ against a limit of 2.21 × 10⁻¹⁵. All five
+interrupted Moderate fixtures decoded with scored closure. Wrong-key,
+noise and unkeyed-carrier controls for those five fixtures stayed closed.
+These are regression checks with fresh background noise. The two-round
+profile has 64 visits and remains outside this check.
 
 At 109 dB path loss, the reported GPSDO OCXO Sub9 Best word lost nine of
 32 visits despite a +9.70 dB energy-only margin. The CPU receiver before
@@ -617,9 +659,9 @@ Enter DATA transmit power in W, mW, uW or dBm, net path loss, input-referred
 receiver noise density and the extra margin to budget. The default −174 dBm/Hz
 is an ideal thermal reference near 290 K. Enter a higher noise density for
 receiver noise figure and site noise as appropriate. Spread, baseband oscillator
-and shift oscillator use the same declarations as Fast. RF shift is the
-physical translation frequency used to calculate oscillator error. The smaller
-nominal audio shift still addresses and places the keyed Matrix tones. The
+and shift oscillator use the same declarations as Fast. Physical RF translation
+sets the oscillator error allowance. The nominal RF dial and transmit audio
+center together determine the [keyed frequency channel](#frequency-and-cdma-channels). The
 oscillator presets supply pairwise ppm allowances and illustrative phase
 diffusion parameters. The spread preset supplies the Doppler law, width and
 path delay. Constant radial motion shifts the
@@ -4171,12 +4213,14 @@ Its opening uses `datapump/matrix-fsk/address/utc/opening/v5`. Compact UTC
 profiles with exact calendars use `datapump/matrix-fsk/address/utc/grid/v7`
 for every DATA word. The compact bucket fallback keeps
 `datapump/matrix-fsk/address/utc/grid/v6`.
-Each prefix is followed by a zero separator, a purpose string and a second
-zero separator. The guarded profile
+Append the ASCII suffix `/channel/v1` to each address prefix, including the
+two ordinal prefixes below. Follow it with a zero separator, a purpose
+string and a second zero separator. The guarded profile
 appends `/hf128-experimental-v1` to the purpose before the second separator.
 The fields are the namespace and UTC address as separate unsigned 64-bit
-values, nominal shift divided by 10 encoded modulo 2³², an unsigned 32-bit
-item index, copies and cells per tone as separate unsigned 32-bit values,
+values, an unsigned 32-bit grid interval in millihertz, the rounded signed
+carrier in millihertz encoded modulo 2⁶⁴, one CDMA channel byte, an unsigned
+32-bit item index, copies and cells per tone as separate unsigned 32-bit values,
 then one byte each for hopping, position pool and waveform. The opening
 context appends the unsigned 64-bit even-second index. The multibyte fields
 are big-endian. The explicit ordinal format uses `datapump/matrix-fsk/address/v1`,
@@ -4209,8 +4253,9 @@ position order before shuffling. Its pool covers all 352 positions for
 ordinary HF, indices 6 through 345 for hopping, or indices 164 through 291
 for guarded HF. The byte label selects a position modulo the pool size.
 The low two bits of the first per-tone phase byte give the keyed quarter-turn.
-The six [native and Wasm vectors](../tests/test_matrix_wire_vectors.cpp)
-cover each geometry with positive and negative nominal shifts and fixed keys,
+The [native and Wasm vectors](../tests/test_matrix_wire_vectors.cpp)
+cover positive and negative nominal shifts, GHz and Sub9 rounding, all
+eleven CDMA choices, equivalent tuning and hopping, with fixed keys,
 epochs, ordinals and words. They check the word mask, selected tone positions,
 symbols and phases, and fingerprint the complete keyed schedule and geometry.
 The appraisal waveform uses research schedules with a different address.
@@ -4528,8 +4573,12 @@ values for each dimension. The clock trial resamples observed IQ with the
 shared bandlimited interpolator. The drift trial removes a quadratic phase
 term. These settings are discrete hypotheses. A declared diffuse covariance
 adds an independent bounded eight-lag score for two equal-power Gaussian
-rays. The covariance branch's per-mark cap and full-codebook contrast guard
-reject the reproduced unrelated-key input in the uncapped covariance model.
+rays. A strong unrelated-key replay under the channel-aware schedule scored
+10.50 against 10 even after per-mark clipping and the codebook contrast guard.
+For blind, nonhopping covariance openings with strong tones in at least
+one eighth of rows (normalized bin power above 32), the receiver now checks
+the keyed power placement of up to three distinct finalists. Weak captures
+retain the covariance test without this additional power requirement.
 An optional wider triangular energy aperture runs alongside single-bin and
 coherent scoring. These branches use provisional cutoffs for the selected
 search geometry.

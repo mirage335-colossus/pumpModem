@@ -1438,6 +1438,10 @@ void receive_partition_invariance() {
         auto wrong_search = search;
         wrong_search.diffuse_covariance_hz = width;
         wrong_search.acquisition_window_samples = 1280;
+        if (width) {
+            Receiver matched_receiver(profile, key, wrong_search);
+            check_complete(matched_receiver.push(strong));
+        }
         Receiver wrong_receiver(profile, wrong_key, wrong_search);
         for (const auto& receipt : wrong_receiver.push(strong)) {
             if (receipt.decision == Decision::data || receipt.decision == Decision::complete)
@@ -2662,6 +2666,21 @@ void sub9_automatic_tone_hold() {
     const Profile utc{.address_mode = AddressMode::utc};
     const auto legacy = plan_link(inputs, utc, Waveform::sub9);
     const auto best = plan_link(inputs, utc);
+    for (const auto shift : {-8000., -100., 0., 100.}) {
+        auto translated = inputs;
+        translated.oscillator_environment = OscillatorEnvironment::verified_lock;
+        translated.shift_hz = shift;
+        translated.cdma_channel = 6;
+        constexpr double midpoint = 8125.015;
+        for (const double carrier : {std::nextafter(midpoint, 0.), midpoint, std::nextafter(midpoint, 9000.)}) {
+            translated.carrier_hz = carrier;
+            const auto tuned = plan_link(translated, utc);
+            const ChannelAddress expected{carrier < midpoint ? 8'125'010 : 8'125'020, 10, 6};
+            require(tuned.fits && tuned.profile.channel_address() == expected &&
+                    tuned.profile.transmit_audio_center_hz() == carrier - shift,
+                    "Matrix Sub9 channel rounding changed across RF translations");
+        }
+    }
     require(legacy.fits && legacy.profile.copies == 1 && legacy.profile.cells_per_tone == sub9_cells_per_tone &&
             legacy.word_seconds == 128000. && best.fits && best.profile.copies == 1 &&
             best.profile.cells_per_tone == 2 && best.word_seconds == 12800. &&
@@ -3351,10 +3370,10 @@ void coherent_interference_finalists() {
     for (unsigned t = 0; t < profile.tone_count(); ++t) {
         auto& tone = conditioned.tones[t];
         const auto& ref = wanted.tones[t];
-        const bool below = tone.position[969 ^ other.word_mask] < ref.position[173 ^ wanted.word_mask];
+        const bool below = tone.position[547 ^ other.word_mask] < ref.position[173 ^ wanted.word_mask];
         tone.phase_quarters = (ref.phase_quarters + 3 * t + 2 * below) & 3;
     }
-    auto iq = modulate(profile, conditioned, 969);
+    auto iq = modulate(profile, conditioned, 547);
     iq.resize(iq.size() + cell_samples);
     std::mt19937_64 random(4);
     for (std::size_t i = 0; i < iq.size(); ++i)
@@ -3370,8 +3389,8 @@ void coherent_interference_finalists() {
 
     // Place the receive aperture across two successive unrelated tones.
     // Each string freezes quarter-turn corrections to the 33 source tones,
-    // chosen by rounding each fragment's matched phase toward word 173.
-    // The earlier receiver admitted all three with 0, 2 and 3 loud rows.
+    // chosen to align their projections toward words 177, 178 and 174
+    // under /channel/v1. Preserve the cases with 0, 2 and 3 loud rows.
     const auto asynchronous = [&](unsigned payload, unsigned slip, std::string_view turns,
                                   unsigned seed, float floor) {
         const auto waveform = modulate(profile, other, payload);
@@ -3390,9 +3409,9 @@ void coherent_interference_finalists() {
                 rx.processing().coherent_maximum > search.coherent_cutoff,
                 "Matrix admitted a coherent wrong-key finalist straddling FSK transitions");
     };
-    asynchronous(735, cell_samples / 2, "232001133232103200001102131303210", 714, .55f);
-    asynchronous(586, cell_samples / 2, "011202120300223122011202112221232", 123, .37f);
-    asynchronous(495, 5 * cell_samples / 8, "313311001131031012112001022100033", 123, .37f);
+    asynchronous(97, cell_samples / 2, "310121000211321123012023331320113", 714, .55f);
+    asynchronous(952, cell_samples / 2, "203330002231103303210111232222301", 123, .37f);
+    asynchronous(364, 5 * cell_samples / 8, "331213311330322223221210332222032", 123, .37f);
 
     // Unmodified schedules. A 20 dB stronger other-key word overlaps
     // the wanted signal throughout, including the missing wanted tones.
@@ -3537,7 +3556,8 @@ void coherent_utc_openings() {
         Search search{.ordinal_count = 1, .quiet_slots = 2, .workers = 2, .compute = Compute::cpu,
                       .acquisition_window_samples = 64, .clock_trial_ppm = float(std::abs(clock_ppm))};
         const double variance = profile.block_samples() / std::pow(10., block_en0_db / 10.);
-        std::mt19937_64 rng(1);
+        // Exercise coherent-only acquisition for both clock signs with this codebook.
+        std::mt19937_64 rng(2);
         std::normal_distribution<double> noise(0, std::sqrt(variance / 2));
         const double arrival = clock_ppm ? detail::fractional_support_samples : 0.;
         const double carrier = clock_ppm ? 3.125 : 0.; // Half-bin shift reverses phase on odd slots.
@@ -5898,6 +5918,63 @@ void environmental_carrier_planning() {
             "Matrix Auto oscillator-environment replay did not recover the UTC DATA word and scored quiet");
 }
 
+void matrix_channel_identity_reception() {
+    using namespace datapump::matrix;
+    Profile receiver_profile{.copies = 1, .address_mode = AddressMode::utc, .waveform = Waveform::fast_62};
+    receiver_profile.rf_shift_hz = 100'000'000.;
+    receiver_profile.cdma_channel = 0;
+    const auto opening = utc_data_start_at_or_after(UtcTime{std::chrono::seconds{1'800'000'000}},
+                                                    receiver_profile.utc_opening_period());
+    const auto address = utc_opening_address(opening, receiver_profile.utc_opening_period());
+    const auto key = datapump::Crypto::amateur();
+    constexpr std::uint16_t payload = 173;
+    constexpr unsigned lead = 73; // Between acquisition grid points.
+    const Search search{.ordinal_count = 1, .quiet_slots = 1, .carrier_radius_hz = 31.25f, .workers = 2,
+                        .compute = Compute::cpu, .keep_detector = false, .acquisition_window_samples = 256};
+
+    const auto replay = [&](const Profile& transmitter, double received_offset_hz) {
+        const auto schedule = make_utc_opening_schedule(transmitter, key, address);
+        const auto source = modulate(transmitter, schedule, payload);
+        std::vector<Sample> capture(lead + 2 * source.size() + 2048);
+        std::mt19937_64 random(8031);
+        for (std::size_t i = 0; i < capture.size(); ++i) {
+            capture[i] = .002f * coherent_fixture_noise(random);
+            if (i < lead || i - lead >= source.size()) continue;
+            const auto n = i - lead;
+            const double phase = 2. * std::numbers::pi * received_offset_hz * n / receiver_profile.iq_rate_hz();
+            capture[i] += source[n] * Sample(std::polar(1., phase));
+        }
+        Receiver receiver(receiver_profile, key, search);
+        receiver.set_capture_utc(opening - std::chrono::nanoseconds(lead * receiver_profile.iq_sample_period_ns()));
+        return receiver.push(capture);
+    };
+
+    for (const double offset : {-25., 25.}) {
+        // Present exactly the same physical offset to each receiver. The
+        // wanted dial differs by only 10 Hz and stays in the same bucket.
+        auto same = receiver_profile;
+        same.rf_shift_hz += std::copysign(10., offset);
+        require(same.channel_address() == receiver_profile.channel_address(), "Matrix test selected different channel buckets");
+        const auto wanted = replay(same, offset);
+        require(wanted.size() == 2 && wanted[0].decision == Decision::data && wanted[0].acquired &&
+                wanted[0].payload == payload && wanted[0].ordinal == utc_transmit_word_address(receiver_profile, opening, 0) &&
+                wanted[1].decision == Decision::complete &&
+                wanted[1].ordinal == utc_transmit_word_address(receiver_profile, opening, 1) &&
+                wanted[1].scored_through > wanted[0].scored_through,
+                "Matrix could not acquire the same nominal channel with physical carrier error and scored quiet");
+        auto adjacent = receiver_profile;
+        adjacent.rf_shift_hz += offset;
+        require(replay(adjacent, offset).empty(), "Matrix admitted a neighboring nominal frequency on the Amateur key");
+        auto code = receiver_profile;
+        code.cdma_channel = 1;
+        require(replay(code, offset).empty(), "Matrix admitted a different CDMA channel on the Amateur key");
+    }
+    receiver_profile.cdma_channel = 10;
+    const auto selected = replay(receiver_profile, 0.);
+    require(selected.size() == 2 && selected.front().payload == payload && selected.back().decision == Decision::complete,
+            "Matrix failed to receive on a matching nonzero CDMA channel");
+}
+
 void sub9_blind_utc_capture() {
     using namespace datapump::matrix;
     using namespace std::chrono_literals;
@@ -6213,6 +6290,11 @@ void vhf_cb_wide_if_and_rf_restart(bool aurora_worst = false, bool check_wrong_k
 
 int main(int argc, const char* const* argv) {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--channel-identity") {
+            matrix_channel_identity_reception();
+            std::cout << "Matrix channel identity reception validation passed\n";
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--overlap") {
             simulated_wrong_key_overlap_levels();
             std::cout << "Matrix wrong-key overlap validation passed\n";
@@ -6340,6 +6422,7 @@ int main(int argc, const char* const* argv) {
         coherent_utc_openings();
         fine_phase_acquisition();
         utc_calendar_reacquires_from_capture();
+        matrix_channel_identity_reception();
         coarse_group_ordering();
         receive_partition_invariance();
         held_clock_tolerance();

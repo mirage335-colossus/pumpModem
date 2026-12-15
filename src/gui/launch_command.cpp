@@ -599,6 +599,7 @@ MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> argumen
         const bool known=flag=="--modem"||flag=="--tx-power"||flag=="--path-loss-db"||
             flag=="--noise-dbm-hz"||flag=="--extra-margin-db"||flag=="--oscillator"||
             flag=="--rf-oscillator"||flag=="--spread-preset"||flag=="--shift"||flag=="--waveform"||flag=="--carrier"||flag=="--doppler"||
+            flag=="--cdma-channel"||
             flag=="--carrier-slew-hz-per-second"||flag=="--oscillator-environment"||
             flag=="--baseband-oscillator-environment"||flag=="--rf-oscillator-environment"||
             flag=="--rx-tuning-error-hz"||flag=="--if-frequency"||flag=="--if-oscillator"||flag=="--receive-if";
@@ -616,6 +617,12 @@ MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> argumen
         else if(flag=="--shift")result.shift_hz=parse_matrix_rf_shift(value);
         else if(flag=="--doppler")result.doppler=tuning::parse_doppler(value).canonical;
         else if(flag=="--carrier")result.carrier=parse_matrix_carrier(value);
+        else if(flag=="--cdma-channel") {
+            if(result.cdma_channel)invalid("Repeated Matrix link option: --cdma-channel.");
+            const auto channel=unsigned_integer(value,flag);
+            if(channel>matrix::max_cdma_channel)invalid("--cdma-channel must be an integer from 0 through 10.");
+            result.cdma_channel=static_cast<unsigned>(channel);
+        }
         else if(flag=="--rx-tuning-error-hz")
             result.receive_tuned_rf_error_hz=value=="auto"?0.:number(value,flag,0,3500.);
         else if(flag=="--if-frequency")
@@ -687,6 +694,7 @@ std::string format_matrix_link(const MatrixLinkPatch& settings) {
     if(settings.shift_hz)add("--shift",numeric(*settings.shift_hz));
     if(settings.doppler)add("--doppler",tuning::parse_doppler(*settings.doppler).canonical);
     if(settings.carrier)add("--carrier",settings.carrier->hz?numeric(*settings.carrier->hz):"auto");
+    if(settings.cdma_channel)add("--cdma-channel",std::to_string(*settings.cdma_channel));
     if(settings.receive_tuned_rf_error_hz)add("--rx-tuning-error-hz",
         *settings.receive_tuned_rf_error_hz==0.?"auto":numeric(*settings.receive_tuned_rf_error_hz));
     if(settings.if_frequency_hz)add("--if-frequency",*settings.if_frequency_hz==0.?"off":numeric(*settings.if_frequency_hz));

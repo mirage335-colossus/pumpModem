@@ -96,6 +96,8 @@ struct MatrixLinkPatch {
     // Fixed radial adjustment to the RF translation. Omission preserves the
     // current selection when applying a partial declaration.
     std::optional<std::string> doppler;
+    // Matrix logical channel. Omission preserves the current selection.
+    std::optional<unsigned> cdma_channel;
     bool operator==(const MatrixLinkPatch&) const = default;
 };
 // Matrix accepts partial declarations. The Matrix controller validates the

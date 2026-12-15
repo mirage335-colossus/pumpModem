@@ -224,6 +224,9 @@ assert(!snapshot.controls.some(item=>item.kind==='action'&&item.label==='Transmi
 assert.equal(control('Lead-in repeats'),undefined,'Matrix showed lead-in configuration outside Developer mode');
 assert.equal(control('Security')?.kind,'choice','Matrix Console has no Security selector');
 assert.equal(control('Encryption key entry')?.kind,'choice','Matrix Console has no named key selector');
+assert.equal(control('CDMA Channels')?.selected,'0');
+assert.deepEqual(control('CDMA Channels').options.map(option=>option.id),
+    Array.from({length:11},(_,i)=>String(i)));
 assert.equal(control('Open keyfile…')?.kind,'action','Matrix Console has no Open keyfile action');
 assert.equal(control('Generate keyfile…')?.kind,'action','Matrix Console has no Generate keyfile action');
 const matrixObserverRatio=()=>snapshot.controls.find(item=>item.kind==='label'&&
@@ -360,6 +363,11 @@ assert.match(defaultLink,/--oscillator crystal --rf-oscillator ic-7100 --spread-
 assert.equal(Number(defaultLink.match(/--shift (\S+)/)?.[1]),14e6);
 assert.match(defaultLink,/--carrier auto(?:\s|$)/);
 assert.match(defaultLink,/--oscillator-environment auto(?:\s|$)/);
+await act(2,control('CDMA Channels').id,'10');
+assert.equal(control('CDMA Channels').selected,'10');
+assert.match(control('Link command').text,/--cdma-channel 10(?:\s|$)/);
+await act(2,control('CDMA Channels').id,'0');
+assert.equal(control('Link command').text,defaultLink);
 assert.equal(control('RF env.')?.selected,'inherit','Matrix did not inherit the automatic oscillator environment');
 assert(control('Load')?.enabled,'Developer mode did not expose Link command loading');
 assert.equal(matrixMessageText().text,'Matrix message QR draft','Developer mode toggle lost the text draft');

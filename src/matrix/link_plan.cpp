@@ -67,7 +67,10 @@ void validate_input(const LinkInputs& inputs) {
         !finite(inputs.path_loss_db) || inputs.path_loss_db < 0 || inputs.path_loss_db > max_link_path_loss_db ||
         !finite(inputs.noise_dbm_hz) || inputs.noise_dbm_hz < -300 || inputs.noise_dbm_hz > 50 ||
         !finite(inputs.reserve_db) || inputs.reserve_db < 0 || inputs.reserve_db > 100 ||
-        !finite(inputs.shift_hz) || std::abs(inputs.shift_hz) > 300.e9 ||
+        !finite(inputs.shift_hz) || std::abs(inputs.shift_hz) > max_rf_shift_hz ||
+        (inputs.nominal_rf_shift_hz && (!finite(*inputs.nominal_rf_shift_hz) ||
+                                        std::abs(*inputs.nominal_rf_shift_hz) > max_rf_shift_hz)) ||
+        inputs.cdma_channel.value_or(0) > max_cdma_channel ||
         !finite(inputs.drift_hz_per_second) || inputs.drift_hz_per_second < 0 ||
         inputs.drift_hz_per_second > 1 ||
         (inputs.carrier_hz && (!finite(*inputs.carrier_hz) || *inputs.carrier_hz <= 0. || *inputs.carrier_hz > 300.e9)))
@@ -1330,7 +1333,7 @@ LinkPlan plan_sub9(LinkPlan result, const LinkInputs& inputs, const tuning::Spre
         return result;
     }
     const auto half_width = .5 * profile.position_count() * profile.tone_spacing_hz();
-    const auto carrier = profile.transmit_audio_center_hz() + inputs.shift_hz;
+    const auto carrier = inputs.carrier_hz.value_or(profile.transmit_audio_center_hz() + inputs.shift_hz);
     if (!(carrier > half_width && carrier + half_width < 9000.)) {
         result.limit = "Matrix Sub9 requires the absolute carrier and its nominal 25 mHz channel below 9 kHz.";
         return result;
@@ -1537,7 +1540,7 @@ Search plan_search_for_profile(const LinkInputs& inputs, const Profile& profile)
     }
     if (profile.sub9()) {
         auto declaration = inputs;
-        declaration.carrier_hz = profile.transmit_audio_center_hz() + inputs.shift_hz;
+        declaration.carrier_hz = profile.absolute_carrier_hz.value_or(profile.transmit_audio_center_hz() + inputs.shift_hz);
         const auto plan = plan_link_impl(declaration, profile, Waveform::sub9, profile.cells_per_tone);
         if (!plan.word_seconds) throw std::invalid_argument(plan.limit);
         return plan.search;
@@ -1658,6 +1661,15 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
     return plan;
 }
 
+void LinkInputs::apply_channel(Profile& profile) const {
+    profile.audio_carrier_hz = carrier_hz ? std::optional{*carrier_hz - shift_hz} : std::nullopt;
+    // Subtracting a negative shift and adding it back can move a carrier
+    // by one ULP across a channel midpoint (e.g. 8125.015 Hz at -100 Hz).
+    profile.absolute_carrier_hz = carrier_hz;
+    profile.rf_shift_hz = nominal_rf_shift_hz.value_or(shift_hz);
+    profile.cdma_channel = cdma_channel.value_or(profile.cdma_channel);
+}
+
 namespace {
 
 LinkPlan plan_link_impl(const LinkInputs& inputs, Profile profile, std::optional<Waveform> waveform,
@@ -1680,7 +1692,7 @@ LinkPlan plan_link_impl(const LinkInputs& inputs, Profile profile, std::optional
         result.limit = "An explicit absolute carrier below 9 kHz requires the Sub9 waveform.";
         return result;
     }
-    profile.audio_carrier_hz = inputs.carrier_hz ? std::optional{*inputs.carrier_hz - inputs.shift_hz} : std::nullopt;
+    inputs.apply_channel(profile);
     const bool explicit_deep_hold = profile.position_pool == PositionPool::hf_wide_352 && profile.copies == 4 &&
         profile.cells_per_tone == extended_centered_visit_cells &&
         profile.waveform == Waveform::standard && (!waveform || *waveform == profile.waveform);

@@ -2857,6 +2857,86 @@ void matrix_console_qr_preview_tracks_text_draft() {
     app.close();
 }
 
+void matrix_console_cdma_channels() {
+    using F = ui::Field;
+    using C = ui::Command;
+    using namespace std::chrono_literals;
+    Application app({.simulation_only = true});
+    app.select(F::fast_mode, "matrix");
+    app.start();
+    app.select_page(ui::Page::console);
+
+    const auto& channel = matrix_console_field(F::matrix_cdma_channel);
+    const auto& command = matrix_console_field(F::matrix_link_command);
+    const auto& load = matrix_console_command(C::matrix_load_link_command);
+    const auto view = app.control(channel);
+    const auto& state = app.field(F::matrix_cdma_channel);
+    check(view.visible && view.enabled && state.selected == "0" && state.options.size() == 11,
+          "Matrix Console did not expose the default CDMA channel and all 11 choices");
+    for (unsigned n = 0; n <= 10; ++n) {
+        const auto id = std::to_string(n);
+        const auto label = n ? id : "0 (default)";
+        check(std::ranges::any_of(state.options, [&](const auto& option) {
+                  return option.id == id && option.label == label;
+              }), "Matrix CDMA channel options have incorrect values or labels");
+    }
+    const auto settle = [&] {
+        const auto deadline = std::chrono::steady_clock::now() + 2s;
+        while (app.field(F::matrix_link_status).text == "Applying…" &&
+               std::chrono::steady_clock::now() < deadline) {
+            app.tick();
+            std::this_thread::sleep_for(10ms);
+        }
+        check(app.field(F::matrix_link_status).text == "Accepted",
+              "Matrix rejected a valid CDMA channel configuration");
+    };
+    const auto exported_channel = [&] {
+        return launch_command::parse_matrix_link(app.field(F::matrix_link_command).text).cdma_channel.value_or(0);
+    };
+
+    app.select(channel, "7");
+    settle();
+    check(state.selected == "7" && exported_channel() == 7 &&
+          app.field(F::matrix_link_plan).text.find("Active channel 14001850.000 Hz · 25.000 Hz grid · CDMA 7") != std::string::npos,
+          "Matrix did not apply and export the selected CDMA channel");
+    const auto saved = app.field(F::matrix_link_command).text;
+    app.toggle(F::developer_mode, true); // Link command editing is a Developer control.
+    app.edit(command, "--path-loss-db 129");
+    app.activate(load);
+    settle();
+    check(state.selected == "7" && exported_channel() == 7,
+          "A partial Matrix link command lost the selected CDMA channel");
+    app.edit(command, "--cdma-channel 4");
+    app.activate(load);
+    settle();
+    check(state.selected == "4" && exported_channel() == 4,
+          "Matrix did not load an explicit CDMA channel");
+    app.edit(command, saved);
+    app.activate(load);
+    settle();
+    check(state.selected == "7" && exported_channel() == 7,
+          "A saved Matrix link command did not restore its CDMA channel");
+    app.toggle(F::developer_mode, false);
+    app.select(F::matrix_link_preset, "hf");
+    settle();
+    check(state.selected == "7" && exported_channel() == 7,
+          "A Matrix link preset unexpectedly changed the operating CDMA channel");
+    app.toggle(F::developer_mode, true);
+    app.edit(command, "--tx-power 2mW --path-loss-db 130 --noise-dbm-hz -137 --extra-margin-db 10 "
+        "--oscillator crystal --rf-oscillator ic-7100 --spread-preset ft8-disturbed "
+        "--waveform auto --shift 14e6 --carrier auto --oscillator-environment auto");
+    app.activate(load);
+    settle();
+    check(state.selected == "0" && exported_channel() == 0,
+          "A complete legacy Matrix link command did not restore the default CDMA channel");
+    app.edit(F::matrix_shift, "20");
+    app.select(channel, "10");
+    check(app.field(F::matrix_link_plan).text.starts_with("Manual waveform settings") &&
+          app.field(F::matrix_link_plan).text.find("Active channel 14001575.000 Hz · 25.000 Hz grid · CDMA 10") != std::string::npos,
+          "A Matrix channel change lost the manual shift or the accepted RF translation");
+    app.close();
+}
+
 void matrix_console_applies_only_supported_plans() {
     using F = ui::Field;
     using C = ui::Command;
@@ -3747,13 +3827,20 @@ void matrix_console_applies_rf_and_doppler_presets() {
               "Matrix link estimate did not show the adjusted RF shift in kHz");
         return launch_command::parse_matrix_rf_shift(estimate.substr(start,end+3-start));
     };
+    const auto channel_id=[&] {
+        const auto& estimate=app.field(F::matrix_link_plan).text;
+        const auto from=estimate.find("Active channel ");
+        check(from!=std::string::npos,"The active Matrix channel was missing");
+        return estimate.substr(from,estimate.find('\n',from)-from);
+    };
+    const auto nominal_channel=channel_id();
     for(const auto velocity:{"100 knots","-100 knots"}) {
         app.preset(doppler,velocity);
         settle();
         const auto motion=tuning::parse_doppler(velocity);
         const auto adjusted=adjusted_shift();
         check(std::abs(adjusted-tuning::doppler_carrier_hz(450e6,motion))<.002&&
-              settings().shift_hz==450e6&&settings().doppler==motion.canonical,
+              settings().shift_hz==450e6&&settings().doppler==motion.canonical&&channel_id()==nominal_channel,
               "Matrix fixed Doppler shifted the wrong frequency or rewrote its nominal RF shift");
         const auto exported=app.field(F::matrix_link_command).text;
         load_command(exported);
@@ -3763,6 +3850,7 @@ void matrix_console_applies_rf_and_doppler_presets() {
     }
     load_command("--carrier 450001850Hz --doppler '100 knots'");
     check(settings().carrier==launch_command::MatrixCarrier{450001850.}&&
+          channel_id().starts_with("Active channel 450001850.000 Hz · 25.000 Hz grid")&&
           app.field(F::matrix_link_plan).text.find("Carrier "+launch_command::format_number(450001850.)+" Hz")!=std::string::npos,
           "Matrix fixed Doppler did not preserve the explicit absolute carrier");
 
@@ -3774,6 +3862,7 @@ void matrix_console_applies_rf_and_doppler_presets() {
         "--waveform auto --shift 10Hz --carrier 8125 --doppler '100 knots' --oscillator-environment verified-lock");
     check(!app.control(doppler).enabled&&settings().shift_hz==10.&&
           settings().carrier==launch_command::MatrixCarrier{8125.}&&
+          channel_id().starts_with("Active channel 8125.000 Hz · 0.010 Hz grid")&&
           app.field(F::matrix_link_plan).text.find("Adjusted RF shift")==std::string::npos,
           "Matrix fixed Doppler remained active for Sub9");
     app.close();
@@ -6233,6 +6322,11 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
 
 int main(int argc,char* argv[]) {
     try {
+        if(argc==2&&std::string_view(argv[1])=="--cdma-channel") {
+            matrix_console_cdma_channels();
+            std::cout << "Matrix Console CDMA channel checks passed\n";
+            return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--overlap") {
             matrix_test_suite_runs_the_accepted_spread_plans();
             std::cout << "Matrix Test Suites overlap selection and replay passed\n";
@@ -6310,6 +6404,7 @@ int main(int argc,char* argv[]) {
         automatic_scope_tracks_visible_tones();
         live_is_the_default();
         matrix_console_key_workflow();
+        matrix_console_cdma_channels();
         matrix_console_qr_preview_tracks_text_draft();
         matrix_console_applies_only_supported_plans();
         matrix_console_applies_sub9_carrier_presets();

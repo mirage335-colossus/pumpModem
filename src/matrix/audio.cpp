@@ -77,7 +77,7 @@ void reserve_utc_transmit_address(const Profile& profile, const Bytes& fingerpri
                                   UtcTime data_start, UtcTime data_end) {
     constexpr std::size_t context_limit = 64;
     auto domain = std::tuple{fingerprint, profile.epoch, profile.copies, profile.cells_per_tone,
-        profile.nominal_shift_hz, profile.hopping, profile.position_pool, profile.waveform};
+        profile.channel_address(), profile.hopping, profile.position_pool, profile.waveform};
     struct Reservation {
         decltype(domain) identity;
         UtcTime opened;

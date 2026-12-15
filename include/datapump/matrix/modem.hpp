@@ -184,6 +184,17 @@ UtcAddressRange utc_candidate_word_points(UtcTime first_capture_start, UtcTime l
 UtcAddressRange utc_candidate_openings(UtcTime first_capture_start, UtcTime last_capture_start);
 
 // Waveform and address parameters are provisioned identically at both peers.
+inline constexpr unsigned max_cdma_channel = 10;
+inline constexpr double max_rf_shift_hz = 300.e9;
+
+// The same identity is used for stream derivation and UTC reuse protection.
+struct ChannelAddress {
+    std::int64_t center_millihz;
+    std::uint32_t interval_millihz;
+    unsigned cdma_channel;
+    bool operator==(const ChannelAddress&) const = default;
+};
+
 struct Profile {
     unsigned copies = 2;
     unsigned cells_per_tone = 1;
@@ -196,10 +207,16 @@ struct Profile {
     // Receive-only band selection. It does not enter the keyed waveform.
     bool wide_if_capture = false;
     // Explicit local audio carrier after subtracting the external RF shift.
-    // Frequency translation does not change the waveform's keyed geometry.
     std::optional<double> audio_carrier_hz{};
     // Receive-only selection for the independent wide IF with 32 kHz IQ.
     bool wide_eme_capture = false;
+    // Auto adds the uncorrected RF dial to the transmit audio center.
+    // Keep an explicit absolute carrier intact across IF conversions.
+    double rf_shift_hz = 0.;
+    std::optional<double> absolute_carrier_hz{};
+    unsigned cdma_channel = 0;
+
+    ChannelAddress channel_address() const;
 
     constexpr bool sub9() const { return waveform == Waveform::sub9; }
     constexpr bool wide_offset_pool() const {
